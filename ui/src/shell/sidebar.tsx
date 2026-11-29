@@ -17,7 +17,7 @@ import { comingBack, hiddenKey, hiddenPlaces, setHidden } from "~/shell/hidden-p
 import { leftDirects } from "~/shell/left-directs"
 import { openAsks } from "~/needs/open"
 import { openTasks } from "~/tasks/open"
-import { headerLine } from "~/now"
+import { headerLine } from "~/header-line"
 import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
 

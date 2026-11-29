@@ -1,4 +1,5 @@
 import { liveOf } from "~/doing"
+import { agents, startOfDay } from "~/header-line"
 import { t } from "~/i18n/i18n"
 import type { Channel, Message, Person, PullRequest, Task } from "~/model"
 import { shown } from "~/names"
@@ -12,12 +13,6 @@ const CLIP = 90
 function clip(text: string): string {
   const line = text.replace(/\s+/g, " ").trim()
   return line.length <= CLIP ? line : `${line.slice(0, CLIP - 1).trimEnd()}…`
-}
-
-export const startOfDay = (now: number): number => {
-  const d = new Date(now)
-  d.setHours(0, 0, 0, 0)
-  return d.getTime()
 }
 
 const live = (channel: Pick<Channel, "tasks">): Task[] => channel.tasks.filter((t) => !t.archived && !t.cancelled)
@@ -70,16 +65,6 @@ export function nowOf(channel: Pick<Channel, "tasks" | "next">, now = Date.now()
     done: done.slice(0, DONE_SHOWN),
     doneCount: done.length,
   }
-}
-
-const agents = (channel: Channel): Person[] => channel.people.filter((p) => p.kind === "agent" && !p.left)
-
-export function headerLine(channel: Channel, needs: number, now = Date.now()): string[] {
-  const working = agents(channel).filter((p) => liveOf(p)?.busy).length
-  const merged = (channel.mergedAt ?? []).filter((at) => at >= startOfDay(now)).length
-  return [working ? t("now.working", { count: working }) : null, merged ? t("now.merged.today", { count: merged }) : null, needs ? t("now.need.you", { count: needs }) : null].filter(
-    (x): x is string => !!x
-  )
 }
 
 interface Recent {

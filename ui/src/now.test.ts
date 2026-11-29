@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { wrote } from "~/words"
 import type { Channel, Message, Person, PullRequest, Task } from "~/model"
-import { headerLine, lanesOf, laneOf, nowOf, stageWords, startOfDay } from "~/now"
+import { headerLine, startOfDay } from "~/header-line"
+import { lanesOf, laneOf, nowOf, stageWords } from "~/now"
 
 const NOW = new Date(2026, 9, 28, 15, 0).getTime()
 const ago = (min: number): number => NOW - min * 60_000
