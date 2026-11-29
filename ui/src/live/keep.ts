@@ -5,52 +5,34 @@ import { shownSame } from "~/words"
 
 const NEAR = 4
 
-export function keepSame(prev: Message[], next: Message[]): Message[] {
-  if (!prev.length) return next
-  let places: Map<number, number> | undefined
+const inPlace = (): undefined => undefined
+
+export function keptList<T>(prev: T[], next: T[], keyOf: (item: T) => unknown = inPlace): T[] {
+  if (prev === next || !prev.length) return next
+  let places: Map<unknown, number> | undefined
   let top: number | undefined
   let shift = 0
   let changed = prev.length !== next.length
-  const newer = (seq: number): boolean => {
-    top ??= prev.reduce((most, m) => Math.max(most, m.seq), -Infinity)
-    return seq > top
+  const placeOf = (key: unknown, from: number): number | undefined => {
+    for (let at = from; at < prev.length && at < from + NEAR; at++) if (keyOf(prev[at] as T) === key) return at
+    if (typeof key === "number" && key > (top ??= prev.reduce((most, item) => Math.max(most, Number(keyOf(item))), -Infinity))) return undefined
+    places ??= new Map(prev.map((item, at) => [keyOf(item), at]))
+    return places.get(key)
   }
-  const placeOf = (seq: number, from: number): number | undefined => {
-    for (let at = from; at < prev.length && at < from + NEAR; at++) if (prev[at]?.seq === seq) return at
-    if (newer(seq)) return undefined
-    places ??= new Map(prev.map((m, at) => [m.seq, at]))
-    return places.get(seq)
-  }
-  const out = next.map((m, i) => {
-    let was: Message | undefined = prev[i + shift]
-    if (was?.seq !== m.seq) {
-      const at = placeOf(m.seq, Math.max(0, i + shift))
-      was = at === undefined ? undefined : prev[at]
-      if (at !== undefined) shift = at - i
-    }
-    const kept = was && shownSame(was, m) ? was : m
+  const out = next.map((item, i) => {
+    const at = placeOf(keyOf(item), Math.max(0, i + shift))
+    const was = at === undefined ? undefined : prev[at]
+    if (at !== undefined) shift = at - i
+    const kept = was !== undefined && shownSame(was, item) ? was : item
     if (kept !== prev[i]) changed = true
     return kept
   })
   return changed ? out : prev
 }
 
-const inPlace = (): undefined => undefined
+const seqOf = (m: Message): number => m.seq
 
-export function keptList<T>(prev: T[], next: T[], keyOf: (item: T) => unknown = inPlace): T[] {
-  if (prev === next || !prev.length) return next
-  let places: Map<unknown, T> | undefined
-  let changed = prev.length !== next.length
-  const out = next.map((item, i) => {
-    const there = prev[i]
-    const key = keyOf(item)
-    const was = there !== undefined && keyOf(there) === key ? there : (places ??= new Map(prev.map((p) => [keyOf(p), p]))).get(key)
-    const kept = was !== undefined && shownSame(was, item) ? was : item
-    if (kept !== there) changed = true
-    return kept
-  })
-  return changed ? out : prev
-}
+export const keepSame = (prev: Message[], next: Message[]): Message[] => keptList(prev, next, seqOf)
 
 function keeper<T>(): (list: T[], keyOf?: (item: T) => unknown) => T[] {
   let last: T[] = []

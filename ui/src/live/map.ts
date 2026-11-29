@@ -15,9 +15,9 @@ import { currentStep, stepMove, type LandingStep } from "@kiwi/core/steps.ts"
 import { runSight } from "@kiwi/core/state/landing-steps.ts"
 import { sharedWith } from "@kiwi/core/state/reset.ts"
 import { unchanged, watcher, type Reads } from "@kiwi/core/state/reads.ts"
-import { same } from "@kiwi/core/state/same.ts"
 import { editable, GENERAL_ROOM, ignored, isQuiet, isRasterMime, isOverlay, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf, sentTo } from "@kiwi/core/room-rules.ts"
+import { sameSeats } from "~/live/board"
 import { dmDocOf, dmRoomWith } from "~/live/dm"
 import type { Key } from "~/i18n/en"
 import { t, wordsVersion } from "~/i18n/i18n"
@@ -573,20 +573,6 @@ const sameList = (a: readonly unknown[], b: readonly unknown[]): boolean => {
 
 const sameThread = (a: Thread | undefined, b: Thread | undefined): boolean => a === b || (!!a && !!b && a.replies === b.replies && a.last === b.last && sameList(a.people, b.people))
 
-const SEAT_SHOWN = ["name", "display", "kind", "owner", "sponsor", "scopes", "active", "persona", "pk"] as const
-
-function sameSeats(a: Seats, b: Seats): boolean {
-  if (a === b) return true
-  if (a.size !== b.size) return false
-  const others = b.values()
-  for (const seat of a.values()) {
-    const other = others.next().value
-    if (!other) return false
-    for (const field of SEAT_SHOWN) if (!same(seat[field], other[field])) return false
-  }
-  return true
-}
-
 function current(cache: Context, state: ChannelState, context: readonly unknown[]): boolean {
   const held = !!cache.seats && sameList(context, cache.context) && sameSeats(cache.seats, state.members)
   cache.context = context
@@ -627,26 +613,6 @@ export function messagesOf(
   if (!current(cache, state, [me, state.rooms, pictures, wordsVersion()])) cache.rows.clear()
   const watch = watcher(state, IN_CONTEXT)
   for (const seq of cache.rows.keys()) if (!bySeq.has(seq)) cache.rows.delete(seq)
-  const held = (m: Wire, root: number | undefined, quotedEvent: boolean, froms: string, thread: Thread | undefined, ask: string | undefined, line: boolean): KeptRow | undefined => {
-    const was = cache.rows.get(m.seq)
-    return was &&
-      was.wire === m &&
-      was.root === root &&
-      was.quotedEvent === quotedEvent &&
-      was.froms === froms &&
-      sameThread(was.thread, thread) &&
-      was.ask === ask &&
-      was.line === line &&
-      unchanged(state, was.reads)
-      ? was
-      : undefined
-  }
-  const keep = (fresh: Message, reads: Reads, m: Wire, root: number | undefined, quotedEvent: boolean, froms: string, thread: Thread | undefined, ask: string | undefined, line: boolean): Message => {
-    const was = cache.rows.get(m.seq)
-    const row = was && shownSame(fresh, was.row) ? was.row : fresh
-    cache.rows.set(m.seq, { row, wire: m, reads, root, quotedEvent, froms, thread, ask, line })
-    return row
-  }
   const threads = new Map<number, Thread>()
   const rootOf = (m: Wire): number | undefined => {
     const root = state.threadOf.get(m.seq)
@@ -668,32 +634,35 @@ export function messagesOf(
   const out: Message[] = []
   for (const m of messages) {
     if (ignored(state.trust.get(m.seq)) || isOverlay(m)) continue
-    if (m.kind === "event") {
-      if (isQuiet(m)) continue
-      if ((state.placeOf.get(m.seq) ?? MAIN).kind === "dm") continue
-      const was = held(m, undefined, false, "", undefined, undefined, false)
-      if (was) {
-        out.push(was.row)
-        continue
-      }
-      const reads: Reads = []
-      out.push(keep(eventRow(watch(reads), m, me), reads, m, undefined, false, "", undefined, undefined, false))
-      continue
-    }
-    const root = rootOf(m)
-    const quoted = m.re?.[0]
+    const event = m.kind === "event"
+    if (event && (isQuiet(m) || (state.placeOf.get(m.seq) ?? MAIN).kind === "dm")) continue
+    const root = event ? undefined : rootOf(m)
+    const quoted = event ? undefined : m.re?.[0]
     const quotedEvent = quoted !== undefined && bySeq.get(quoted)?.kind === "event"
-    const froms = m.re?.length ? m.re.map((seq) => bySeq.get(seq)?.from ?? "").join("\u0000") : ""
-    const thread = threads.get(m.seq)
-    const ask = askOf.get(m.seq)
-    const line = marks.lines.has(m.seq)
-    const was = held(m, root, quotedEvent, froms, thread, ask, line)
-    if (was) {
+    const froms = !event && m.re?.length ? m.re.map((seq) => bySeq.get(seq)?.from ?? "").join("\u0000") : ""
+    const thread = event ? undefined : threads.get(m.seq)
+    const ask = event ? undefined : askOf.get(m.seq)
+    const line = !event && marks.lines.has(m.seq)
+    const was = cache.rows.get(m.seq)
+    if (
+      was &&
+      was.wire === m &&
+      was.root === root &&
+      was.quotedEvent === quotedEvent &&
+      was.froms === froms &&
+      sameThread(was.thread, thread) &&
+      was.ask === ask &&
+      was.line === line &&
+      unchanged(state, was.reads)
+    ) {
       out.push(was.row)
       continue
     }
     const reads: Reads = []
-    out.push(keep(row(watch(reads), m, root, quoted, quotedEvent, thread, ask, line), reads, m, root, quotedEvent, froms, thread, ask, line))
+    const built = event ? eventRow(watch(reads), m, me) : row(watch(reads), m, root, quoted, quotedEvent, thread, ask, line)
+    const kept = was && shownSame(built, was.row) ? was.row : built
+    cache.rows.set(m.seq, { row: kept, wire: m, reads, root, quotedEvent, froms, thread, ask, line })
+    out.push(kept)
   }
   function row(seen: ChannelState, m: Wire, root: number | undefined, quoted: number | undefined, quotedEvent: boolean, thread: Thread | undefined, ask: string | undefined, line: boolean): Message {
     const gone = seen.deleted.has(m.seq)

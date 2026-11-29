@@ -31,31 +31,22 @@ export function threadMembers(state: Pick<ChannelState, "members" | "tasks" | "l
 }
 
 export function summarize(placeOf: Map<number, Place>, tasks: Map<number, Task>, trust: Map<number, Trust>, before: Iterable<[Place, number, number]> = []): Map<string, PlaceSummary> {
-  const found: PlaceSummary[] = [];
-  const inTask = new Map<number, PlaceSummary>();
-  const direct = new Map<string, PlaceSummary>();
-  let main: PlaceSummary | undefined;
-  const made = (place: Place, count: number, last: number): PlaceSummary => {
-    const s: PlaceSummary = { place, last, count, ...(place.kind === "task" && tasks.get(place.task)?.state === "done" ? { done: true } : {}) };
-    found.push(s);
-    return s;
-  };
+  const found = new Map<number | string, PlaceSummary>();
   const add = (place: Place, count: number, last: number) => {
     const real = place.kind === "task" && !tasks.has(place.task) ? MAIN : place;
-    const s = real.kind === "main" ? main : real.kind === "task" ? inTask.get(real.task) : direct.get(placeKey(real));
+    const key = real.kind === "task" ? real.task : placeKey(real);
+    const s = found.get(key);
     if (s) {
       s.count += count;
       s.last = Math.max(s.last, last);
-    } else if (real.kind === "main") main = made(real, count, last);
-    else if (real.kind === "task") inTask.set(real.task, made(real, count, last));
-    else direct.set(placeKey(real), made(real, count, last));
+    } else found.set(key, { place: real, last, count, ...(real.kind === "task" && tasks.get(real.task)?.state === "done" ? { done: true } : {}) });
   };
   for (const [place, count, last] of before) add(place, count, last);
   placeOf.forEach((place, seq) => {
     if (!ignored(trust.get(seq))) add(place, 1, seq);
   });
   const out = new Map<string, PlaceSummary>();
-  for (const s of found) out.set(placeKey(s.place), s);
+  for (const s of found.values()) out.set(placeKey(s.place), s);
   return out;
 }
 

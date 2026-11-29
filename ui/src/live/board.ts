@@ -8,35 +8,28 @@ export const PER_MESSAGE: ReadonlySet<string> = new Set(["head", "members", "tru
 
 export const SEAT_COUNTERS: ReadonlySet<string> = new Set(["lastSeen", "messages"])
 
-type Fields = Readonly<Record<string, unknown>>
+type Seat = ChannelState["members"] extends ReadonlyMap<string, infer M> ? M : never
 
-function sameSeat(a: Fields, b: Fields): boolean {
-  for (const k in a) if (!SEAT_COUNTERS.has(k) && !(Object.hasOwn(b, k) && same(a[k], b[k]))) return false
-  for (const k in b) if (!SEAT_COUNTERS.has(k) && !Object.hasOwn(a, k)) return false
-  return true
-}
+const counted = (seat: Seat): Seat => ({ ...seat, lastSeen: 0, messages: 0 })
 
-function sameSeats(a: ChannelState["members"], b: ChannelState["members"]): boolean {
+export function sameSeats(a: ChannelState["members"], b: ChannelState["members"]): boolean {
+  if (a === b) return true
   if (a.size !== b.size) return false
   const others = b.values()
   for (const seat of a.values()) {
     const other = others.next().value
-    if (!other || !sameSeat(seat, other)) return false
+    if (seat !== other && (!other || !same(counted(seat), counted(other)))) return false
   }
   return true
 }
 
 function sameBoard(was: ChannelState, now: ChannelState): boolean {
-  const a: Fields = was
-  const b: Fields = now
-  for (const k in b) if (!PER_MESSAGE.has(k) && !(Object.hasOwn(a, k) && Object.is(a[k], b[k]))) return false
-  for (const k in a) if (!Object.hasOwn(b, k)) return false
+  const a: Readonly<Record<string, unknown>> = was
+  const b: Readonly<Record<string, unknown>> = now
+  for (const k in b) if (!PER_MESSAGE.has(k) && !Object.is(a[k], b[k])) return false
   if (!sameSeats(was.members, now.members)) return false
   for (const m of now.openAsks) if (!same(was.placeOf.get(m.seq), now.placeOf.get(m.seq))) return false
-  for (const t of now.tasks.values()) {
-    if (t.ask === undefined) continue
-    if (was.askHeads.has(t.ask) !== now.askHeads.has(t.ask) || !same(was.askHeads.get(t.ask), now.askHeads.get(t.ask))) return false
-  }
+  for (const t of now.tasks.values()) if (t.ask !== undefined && (was.askHeads.has(t.ask) !== now.askHeads.has(t.ask) || !same(was.askHeads.get(t.ask), now.askHeads.get(t.ask)))) return false
   return true
 }
 

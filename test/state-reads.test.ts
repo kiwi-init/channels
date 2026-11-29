@@ -20,7 +20,7 @@ const state = (): State => ({
   lead: "win",
 });
 
-const read = <T>(s: State, run: (seen: State) => T, unwatched?: ReadonlySet<string>): { reads: Reads; got: T } => {
+const read = <T>(s: State, run: (seen: State) => T, unwatched: ReadonlySet<string> = new Set()): { reads: Reads; got: T } => {
   const reads: Reads = [];
   return { reads, got: run(watcher(s, unwatched)(reads)) };
 };
@@ -57,12 +57,11 @@ test("walking a whole map holds only while the map is the same one", () => {
   }
 });
 
-test("maps and fields one level down are watched too", () => {
+test("a field that is not a map holds while it is the same value", () => {
   const s = state();
   const { reads } = read(s, (seen) => [seen.github.prs.get("a/b#1"), seen.github.runsSince]);
-  expect(unchanged({ ...s, github: { ...s.github } }, reads)).toBe(true);
-  expect(unchanged({ ...s, github: { ...s.github, prs: new Map([["a/b#1", { state: "open" }]]) } }, reads)).toBe(false);
-  expect(unchanged({ ...s, github: { ...s.github, runsSince: 5 } }, reads)).toBe(false);
+  expect(unchanged({ ...s, tasks: new Map() }, reads)).toBe(true);
+  expect(unchanged({ ...s, github: { ...s.github } }, reads)).toBe(false);
 });
 
 test("an unwatched field is read without a record", () => {
@@ -72,16 +71,18 @@ test("an unwatched field is read without a record", () => {
   expect(reads).toEqual([]);
 });
 
-test("listing a state's fields holds only for that very state", () => {
+test("a copy of a watched state reads each plain field, and its maps stay watched", () => {
   const s = state();
-  const { reads } = read(s, (seen) => ({ ...seen }));
-  expect(unchanged(s, reads)).toBe(true);
-  expect(unchanged({ ...s }, reads)).toBe(false);
+  const { reads, got } = read(s, (seen) => ({ ...seen }).tasks.get(1)?.title);
+  expect(got).toBe("one");
+  expect(unchanged({ ...s, trust: new Map() }, reads)).toBe(true);
+  expect(unchanged({ ...s, lead: null }, reads)).toBe(false);
+  expect(unchanged({ ...s, tasks: new Map([[1, { title: "one" }]]) }, reads)).toBe(false);
 });
 
 test("one watcher records each build into its own list", () => {
   const s = state();
-  const watch = watcher(s);
+  const watch = watcher(s, new Set());
   const first: Reads = [];
   const second: Reads = [];
   watch(first).tasks.get(1);

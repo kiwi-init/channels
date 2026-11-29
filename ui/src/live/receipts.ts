@@ -1,7 +1,6 @@
 import { ignored, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { MAIN, placeKey, taskId, type ChannelState } from "@kiwi/core/state.ts"
 import { onItOf, receiptOf, waitsOf, type Behind, type Busy, type Marks, type OnIt, type Reached, type Receipt, type Waits } from "@kiwi/core/receipts.ts"
-import { same } from "@kiwi/core/state/same.ts"
 import { roomOfMessage } from "@kiwi/app/rooms.ts"
 import { liveOf } from "~/doing"
 import { span, t } from "~/i18n/i18n"
@@ -89,18 +88,11 @@ function onItWords(o: OnIt): string {
   return t("live.receipts.on.it.for", { name: o.name, doing: o.busy.text, time: lasted })
 }
 
-const signed = new WeakMap<Message, { said: Under; row: Message }>()
-
 export function withReceipts(messages: Message[], receipts: ReadonlyMap<number, Under>): Message[] {
   if (!receipts.size) return messages
   return messages.map((m) => {
     const said = receipts.get(m.seq)
-    if (!said) return m
-    const was = signed.get(m)
-    if (was && same(was.said, said)) return was.row
-    const row = { ...m, ...said }
-    signed.set(m, { said, row })
-    return row
+    return said ? { ...m, ...said } : m
   })
 }
 
