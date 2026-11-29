@@ -8,28 +8,45 @@ export const PER_MESSAGE: ReadonlySet<string> = new Set(["head", "members", "tru
 
 export const SEAT_COUNTERS: ReadonlySet<string> = new Set(["lastSeen", "messages"])
 
-interface BoardKey {
-  whole: readonly [string, unknown][]
-  seen: unknown
+type Fields = Readonly<Record<string, unknown>>
+
+function sameSeat(a: Fields, b: Fields): boolean {
+  for (const k in a) if (!SEAT_COUNTERS.has(k) && !(Object.hasOwn(b, k) && same(a[k], b[k]))) return false
+  for (const k in b) if (!SEAT_COUNTERS.has(k) && !Object.hasOwn(a, k)) return false
+  return true
 }
 
-function boardKeyOf(state: ChannelState): BoardKey {
-  return {
-    whole: Object.entries(state).filter(([k]) => !PER_MESSAGE.has(k)),
-    seen: [
-      [...state.members.values()].map((m) => Object.entries(m).filter(([k]) => !SEAT_COUNTERS.has(k))),
-      state.openAsks.map((m) => state.placeOf.get(m.seq)),
-      [...state.tasks.values()].map((t) => (t.ask === undefined ? undefined : [state.askHeads.has(t.ask), state.askHeads.get(t.ask)])),
-    ],
+function sameSeats(a: ChannelState["members"], b: ChannelState["members"]): boolean {
+  if (a.size !== b.size) return false
+  const others = b.values()
+  for (const seat of a.values()) {
+    const other = others.next().value
+    if (!other || !sameSeat(seat, other)) return false
   }
+  return true
 }
 
-const sameBoard = (a: BoardKey, b: BoardKey): boolean => a.whole.length === b.whole.length && a.whole.every(([k, v], i) => b.whole[i]![0] === k && Object.is(v, b.whole[i]![1])) && same(a.seen, b.seen)
+function sameBoard(was: ChannelState, now: ChannelState): boolean {
+  const a: Fields = was
+  const b: Fields = now
+  for (const k in b) if (!PER_MESSAGE.has(k) && !(Object.hasOwn(a, k) && Object.is(a[k], b[k]))) return false
+  for (const k in a) if (!Object.hasOwn(b, k)) return false
+  if (!sameSeats(was.members, now.members)) return false
+  for (const m of now.openAsks) if (!same(was.placeOf.get(m.seq), now.placeOf.get(m.seq))) return false
+  for (const t of now.tasks.values()) {
+    if (t.ask === undefined) continue
+    if (was.askHeads.has(t.ask) !== now.askHeads.has(t.ask) || !same(was.askHeads.get(t.ask), now.askHeads.get(t.ask))) return false
+  }
+  return true
+}
 
-export function keptBoard(was: { state: ChannelState; key: BoardKey } | null, state: ChannelState): { state: ChannelState; key: BoardKey } {
+interface KeptBoard {
+  state: ChannelState
+}
+
+export function keptBoard(was: KeptBoard | null, state: ChannelState): KeptBoard {
   if (was?.state === state) return was
-  const key = boardKeyOf(state)
-  return was && sameBoard(key, was.key) ? was : { state, key }
+  return was && sameBoard(was.state, state) ? was : { state }
 }
 
 export function useBoard(state: ChannelState): ChannelState {

@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { wordsRaw } from "~/words"
 import { DEMO_CHANNEL } from "~/demo/data"
 import { longFeed } from "~/demo/long"
-import { keepSame, same } from "~/live/keep"
+import { same } from "@kiwi/core/state/same.ts"
+import { keepSame } from "~/live/keep"
 import type { Message } from "~/model"
 
 const general = { kind: "room", room: "general" } as const

@@ -14,12 +14,12 @@ import { lastPreview } from "@kiwi/app/preview.ts"
 import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/threads.ts"
 import { useNewMembers, useNewPowers } from "~/live/defaults"
-import { kept } from "~/live/keep"
+import { kept, useKept } from "~/live/keep"
 import { withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, resendDue, retryUnsent, unsentBlock, unsentIn } from "~/live/unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
-import { useBoard } from "~/live/board"
+import { useBoard, useStable } from "~/live/board"
 import { TASK_TICK_MS } from "~/tasks/tick"
 import { iconUrl } from "~/live/icon"
 import { usePinsHere } from "~/live/pins"
@@ -99,6 +99,9 @@ function useShown(): boolean {
   )
 }
 
+const nameOf = (item: { name: string }): string => item.name
+const idOf = (item: { id: string }): string => item.id
+
 export const OpenMember = memo(function OpenMember({ member, view }: { member: StoredMember; view: View }) {
   const live = useChannel(member)
   const {
@@ -148,11 +151,17 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const shown = useShown()
 
   usePublishFace(state, me, connection === "live", send)
-  const people = useMemo(
-    () => peopleOf(state, roster, online, me, wakes).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
-    [state, roster, online, me, wakes, elsewhere]
+  const people = useKept(
+    useMemo(
+      () => peopleOf(state, roster, online, me, wakes).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
+      [state, roster, online, me, wakes, elsewhere]
+    ),
+    nameOf
   )
-  const former = useMemo(() => formerOf(state, me), [state, me])
+  const former = useKept(
+    useMemo(() => formerOf(state, me), [state, me]),
+    nameOf
+  )
   const nicknameKey = [...state.members.values()].map((m) => `${m.name}\u0000${m.display ?? ""}`).join("\n")
   const nicknames = useMemo(() => nicknamesOf(nicknameKey ? nicknameKey.split("\n").map((line) => ({ name: line.split("\u0000")[0] ?? "", display: line.split("\u0000")[1] })) : []), [nicknameKey])
   const pins = usePinsHere(requests)
@@ -165,19 +174,26 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const reached = useMemo(() => reachedOf(online, asleep, answered), [online, asleep, answered])
   const receipts = useMemo(() => receiptsOf(state, shownWire, me, marks, pkOf, clock, busy, undefined, reached), [state, shownWire, me, marks, pkOf, busy, reached])
   const mapped = useMemo(() => kept(code, withReceipts(rows, receipts)), [code, rows, receipts])
-  const leftOut = useMemo(() => (isOwner ? leftOutOf(state, shownWire, me) : []), [isOwner, state, shownWire, me])
+  const leftOut = useKept(useMemo(() => (isOwner ? leftOutOf(state, shownWire, me) : []), [isOwner, state, shownWire, me]))
   const listed = useTasksNow(state, asks.held, me, messages)
   const board = useBoard(state)
   const tick = useNow(TASK_TICK_MS)
   const taskGroups = useMemo(() => groupsOf(board, me, tick), [board, me, tick])
   const specs = useMemo(() => specsOf(board, me), [board, me])
   const free = useMemo(() => freeOf(board), [board])
-  const everyAsk = useMemo(() => [...asks.asks, ...specAsksOf(specs)], [asks.asks, specs])
+  const everyAsk = useKept(
+    useMemo(() => [...asks.asks, ...specAsksOf(specs)], [asks.asks, specs]),
+    idOf
+  )
+  const settled = useKept(asks.settled, idOf)
   const from = roomsFrom(roomId)
   const { muted } = usePrefs()
-  const rooms = useMemo(() => roomsOf(state, messages, me, seen, from).map((r) => (isMuted(muted, code, r.id) ? { ...r, muted: true as const } : r)), [state, messages, me, seen, from, muted, code])
-  const directs = useMemo(() => directsOf(state, messages, me, seen), [state, messages, me, seen])
-  const taskMentions = useMemo(() => taskMentionsOf(state, messages, me, seen, from), [state, messages, me, seen, from])
+  const rooms = useKept(
+    useMemo(() => roomsOf(state, messages, me, seen, from).map((r) => (isMuted(muted, code, r.id) ? { ...r, muted: true as const } : r)), [state, messages, me, seen, from, muted, code]),
+    idOf
+  )
+  const directs = useKept(useMemo(() => directsOf(state, messages, me, seen), [state, messages, me, seen]))
+  const taskMentions = useStable(useMemo(() => taskMentionsOf(state, messages, me, seen, from), [state, messages, me, seen, from]))
   const tasks = useMemo(
     () =>
       listed.map((task) => {
@@ -186,9 +202,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       }),
     [listed, taskMentions]
   )
-  const threads = useMemo(() => threadsOf(state, messages, me, seen, from), [state, messages, me, seen, from])
+  const threads = useKept(useMemo(() => threadsOf(state, messages, me, seen, from), [state, messages, me, seen, from]))
   const follows = useMemo(() => followsIn(seen), [seen])
-  const theirs = useMemo(() => theirsOf(state, messages, me), [state, messages, me])
+  const theirs = useKept(useMemo(() => theirsOf(state, messages, me), [state, messages, me]))
   const others = useMemo(() => people.filter((p) => !p.you), [people])
   const title = channelTitle(
     { name: known.find((c) => c.code === code)?.name ?? member.name },
@@ -200,11 +216,14 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const prs = useMemo(() => prsOf(board), [board])
   const issues = useMemo(() => issuesOf(board), [board])
   const reviewCheck = reviewCheckOf(roomId)
-  const required = useMemo(() => reviewStillRequired(state, reviewCheck), [state, reviewCheck])
+  const required = useStable(useMemo(() => reviewStillRequired(state, reviewCheck), [state, reviewCheck]))
+  const stillRequired = useMemo(() => ({ repos: required, check: reviewCheck }), [required, reviewCheck])
+  const repos = useMemo(() => [...state.repos], [state.repos])
+  const hold = useMemo(() => (state.hold ? { ...(state.hold.note ? { note: state.hold.note } : {}), by: state.hold.by, at: state.hold.at } : undefined), [state.hold])
   const docs = useMemo(() => Object.fromEntries(state.docs), [state.docs])
   const mergedAt = useMemo(() => [...state.github.prs.values()].flatMap((p) => (p.state === "merged" ? [p.at] : [])), [state.github.prs])
 
-  const checkpoints = useMemo(() => checkpointRoundOf(state), [state])
+  const checkpoints = useStable(useMemo(() => checkpointRoundOf(state), [state]))
   const trusted = !isOwner && fullyTrusted(state.members.get(me))
   const channel = useMemo(
     (): Channel => ({
@@ -221,12 +240,12 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       ...(facts.length ? { facts } : {}),
       ...(next ? { next } : {}),
       mergedAt,
-      ...(state.hold ? { hold: { ...(state.hold.note ? { note: state.hold.note } : {}), by: state.hold.by, at: state.hold.at } } : {}),
+      ...(hold ? { hold } : {}),
       ...(state.compact ? { compact: state.compact } : {}),
       ...(state.compactProposal ? { proposal: state.compactProposal } : {}),
       newMembers,
       newPowers,
-      repos: [...state.repos],
+      repos,
       prs,
       issues,
       ...(github ? { github } : {}),
@@ -238,7 +257,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       ...(state.checkpointDaily ? { checkpointDaily: state.checkpointDaily } : {}),
       ...(checkpoints ? { checkpoints } : {}),
       ...(state.landing && state.landing !== "none" ? { landing: state.landing } : {}),
-      ...(required.length ? { reviewStillRequired: { repos: required, check: reviewCheck } } : {}),
+      ...(required.length ? { reviewStillRequired: stillRequired } : {}),
       rooms,
       directs,
       threads,
@@ -256,7 +275,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       ...(state.specsOnly !== null ? { specsOnly: true as const } : {}),
       free,
       asks: everyAsk,
-      ...(asks.settled.length ? { settled: asks.settled } : {}),
+      ...(settled.length ? { settled } : {}),
       connection,
       docs,
       ...(ready ? {} : { loading: true }),
@@ -273,12 +292,12 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       facts,
       next,
       mergedAt,
-      state.hold,
+      hold,
       state.compact,
       state.compactProposal,
       newMembers,
       newPowers,
-      state.repos,
+      repos,
       prs,
       issues,
       github,
@@ -291,7 +310,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       checkpoints,
       state.landing,
       required,
-      reviewCheck,
+      stillRequired,
       rooms,
       directs,
       threads,
@@ -310,7 +329,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       state.specsOnly,
       free,
       everyAsk,
-      asks.settled,
+      settled,
       connection,
       docs,
       ready,
