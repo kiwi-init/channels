@@ -19,6 +19,25 @@ const kept = <T>(value: T, was: T | undefined): T => (was !== undefined && same(
 
 const reused = <T>(value: T, was: T | undefined): T => (was !== undefined && same(value, was) ? was : value);
 
+function shared<K, V>(now: Map<K, V>, was: Map<K, V> | undefined, mine: boolean): Map<K, V> {
+  if (!was || now === was) return now;
+  let out = now;
+  let whole = now.size === was.size;
+  const order = was.keys();
+  now.forEach((value, key) => {
+    if (whole && order.next().value !== key) whole = false;
+    const old = was.get(key);
+    if (old === value) return;
+    if (old === undefined || !same(value, old)) {
+      whole = false;
+      return;
+    }
+    if (out === now && !mine) out = new Map(now);
+    out.set(key, old);
+  });
+  return whole ? was : out;
+}
+
 export function folded(messages: Message[], roster: Roster, now: number, roomsFloor?: RoomsFloor | null, guardFloor?: GuardFloor | null, given?: FoldBase | null, verify = false): Folded {
   const c = cursor(messages, roster, roomsFloor, guardFloor, given, true, tracked);
   const misses: string[] = [];
@@ -65,11 +84,11 @@ export function folded(messages: Message[], roster: Roster, now: number, roomsFl
     const was = last;
     const places = summarize(shownAs("placeOf"), v.tasks, shownAs("trust"), i.placesBefore);
     const state: ChannelStateDraft = {
-      members: reused(v.members, was?.members),
-      tasks: reused(v.tasks, was?.tasks),
-      facts: reused(v.facts, was?.facts),
+      members: shared(v.members, was?.members, true),
+      tasks: shared(v.tasks, was?.tasks, v.tasks !== next.tasks),
+      facts: shared(v.facts, was?.facts, v.facts !== next.facts),
       docs: shownAs("docs"),
-      leases: reused(v.leases, was?.leases),
+      leases: shared(v.leases, was?.leases, v.leases !== next.leases),
       trust: shownAs("trust"),
       scopeSets: shownAs("scopeSets"),
       roleSets: shownAs("roleSets"),
