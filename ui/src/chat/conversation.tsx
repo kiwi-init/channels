@@ -83,7 +83,8 @@ export function useNames(channel: Channel): ReadonlyMap<string, string> {
 }
 
 export function useTaskIds(channel: Channel): ReadonlySet<number> {
-  const key = channel.tasks.map((t) => t.id).join(",")
+  const list = channel.tasks
+  const key = useMemo(() => list.map((t) => t.id).join(","), [list])
   return useMemo(() => new Set(key ? key.split(",").map(Number) : []), [key])
 }
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useContext, useMemo, useRef, useState } from "react"
+import { lazy, memo, Suspense, useCallback, useContext, useMemo, useRef, useState } from "react"
 
 import { useHug } from "~/chat/hug"
 import { linked, useMentionParser } from "~/chat/linked"
@@ -13,7 +13,7 @@ import { personGo } from "~/person-go"
 
 const Markdown = lazy(loadMarkdown)
 
-export function Body({
+export const Body = memo(function Body({
   text,
   seq,
   names,
@@ -61,4 +61,4 @@ export function Body({
       </Suspense>
     </div>
   )
-}
+})

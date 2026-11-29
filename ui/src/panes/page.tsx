@@ -1,7 +1,7 @@
 import "~/i18n/en/shell-later"
 import "~/i18n/en/specs"
 import { LinkSquare02Icon } from "@hugeicons/core-free-icons"
-import { Suspense, useMemo, type ReactNode } from "react"
+import { Suspense, useCallback, useMemo, type ReactNode } from "react"
 
 import { Body } from "~/chat/body"
 import { useNames, useTaskIds } from "~/chat/conversation"
@@ -11,15 +11,17 @@ import { later } from "~/kit/later"
 import { openMessage } from "~/live/open-message"
 import type { Actions, Ask, Channel, CheckpointAgent, PullRequest, Spec, Task, TaskStatus } from "~/model"
 import { useAct, useApp } from "~/nav"
-import { clock } from "~/kit/time"
+import { clock, useNow } from "~/kit/time"
+import { useSightMemo } from "~/live/sight"
 import { lanesOf, nowOf } from "~/now"
-import { inert, lookupOf, pieces, seal, type Lookup, type Seal } from "~/panes/engine"
+import { inert, pieces, seal, useLookup, type Lookup, type Seal } from "~/panes/engine"
 import { usePane } from "~/panes/place"
 import type { DetailView, View } from "~/panes/place"
 import { statusOf } from "~/shell/sidebar"
 import { openImage } from "~/specs/comment-item"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
-import { t } from "~/i18n/i18n"
+import { t, wordsVersion } from "~/i18n/i18n"
+import { TASK_TICK_MS } from "~/tasks/tick"
 
 const Detail = later(() => import("~/panes/detail").then((m) => m.Detail))
 const NeedsYou = later(() => import("~/needs/needs").then((m) => m.NeedsYou))
@@ -203,20 +205,25 @@ export function PageText({ channel, md, seal, fields = NO_FIELDS, look }: { chan
   const { go } = useAct()
   const pane = usePane()
   const text = useMemo(() => wrote(md), [md])
-  const draw = useMemo(() => pieces({ ...lookupOf(channel), ...look }, pageMark, seal.owns, (name) => fields.get(name)?.()), [channel, seal, fields, look])
+  const find = useLookup(channel)
+  const draw = useMemo(() => pieces({ ...find, ...look }, pageMark, seal.owns, (name) => fields.get(name)?.()), [find, seal, fields, look])
   const code = channel.code
-  const onPage = (url: string) => {
-    if (url.startsWith("kiwi-do:")) return seal.run(url)
-    const gh = /^kiwi-(pr|issue):(.+)\/(\d+)$/.exec(url)
-    if (gh) return go({ to: "panel", panel: { kind: gh[1] === "pr" ? "pr" : "issue", repo: gh[2]!, number: Number(gh[3]) } })
-    const to = url.slice("kiwi-page:".length)
-    const spec = /^spec:(\d+)(?::(spec|inside|result))?$/.exec(to)
-    if (spec) return go({ to: "spec", ask: Number(spec[1]), part: spec[2] === "inside" || spec[2] === "result" ? spec[2] : "spec" })
-    if (to === "now") return pane?.show({ kind: "now" })
-    if (to === "specs") return go({ to: "spec", ask: null })
-    if (to === "agents" || to === "github" || to === "needs") return go({ to: "tab", tab: to })
-  }
-  const onMessage = (seq: number) => (channel.specs?.some((s) => s.ask === seq) ? go({ to: "spec", ask: seq, part: "spec" }) : openMessage(code, seq))
+  const specs = channel.specs
+  const onPage = useCallback(
+    (url: string) => {
+      if (url.startsWith("kiwi-do:")) return seal.run(url)
+      const gh = /^kiwi-(pr|issue):(.+)\/(\d+)$/.exec(url)
+      if (gh) return go({ to: "panel", panel: { kind: gh[1] === "pr" ? "pr" : "issue", repo: gh[2]!, number: Number(gh[3]) } })
+      const to = url.slice("kiwi-page:".length)
+      const spec = /^spec:(\d+)(?::(spec|inside|result))?$/.exec(to)
+      if (spec) return go({ to: "spec", ask: Number(spec[1]), part: spec[2] === "inside" || spec[2] === "result" ? spec[2] : "spec" })
+      if (to === "now") return pane?.show({ kind: "now" })
+      if (to === "specs") return go({ to: "spec", ask: null })
+      if (to === "agents" || to === "github" || to === "needs") return go({ to: "tab", tab: to })
+    },
+    [seal, go, pane]
+  )
+  const onMessage = useCallback((seq: number) => (specs?.some((s) => s.ask === seq) ? go({ to: "spec", ask: seq, part: "spec" }) : openMessage(code, seq)), [specs, go, code])
   return <Body text={text} seq={Number.MAX_SAFE_INTEGER} names={names} tasks={tasks} onImage={openImage} onMessage={onMessage} onPage={onPage} draw={draw} />
 }
 
@@ -252,7 +259,8 @@ export function Page({ channel, view }: { channel: Channel; view: View }) {
 
 function Board({ channel, view }: { channel: Channel; view: BoardView }) {
   const { app } = useApp()
-  const built = useMemo(() => boardText(channel, view, app.actions), [channel, view, app.actions])
+  const tick = useNow(TASK_TICK_MS)
+  const built = useSightMemo(channel, (seen) => boardText(seen, view, app.actions), [view, app.actions, tick, wordsVersion()])
   return (
     <PageFrame kind={view.kind}>
       <PageText channel={channel} md={built.md} seal={built.seal} />

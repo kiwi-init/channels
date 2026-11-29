@@ -1,6 +1,6 @@
 import "~/styles/github.css"
 import { CancelCircleIcon, CheckmarkCircle02Icon, CircleDashedIcon, Loading03Icon, MinusSignCircleIcon } from "@hugeicons/core-free-icons"
-import { Fragment, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react"
+import { Fragment, useMemo, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react"
 import type { ASTNode } from "react-native-enriched-markdown/lib/typescript/src/web/types"
 
 import type { Draw, DrawTools } from "~/chat/markdown"
@@ -29,13 +29,61 @@ export type Stranger = Pick<Person, "name" | "kind" | "harness" | "presence">
 
 export const NOTHING: Lookup = { task: () => undefined, person: () => undefined, pr: () => undefined, issue: () => undefined, tile: () => undefined }
 
-export const lookupOf = (channel: Channel): Lookup => ({
+const lookupOf = (channel: Channel): Lookup => ({
   ...NOTHING,
   task: (id) => channel.tasks.find((x) => x.id === id),
   person: (name) => memberOf(channel, name),
   pr: (key) => channel.prs?.find((p) => `${p.repo}/${p.number}` === key),
   issue: (key) => channel.issues?.find((i) => `${i.repo}/${i.number}` === key),
 })
+
+const ASKED = ["task", "person", "pr", "issue"] as const
+
+type Asked = (typeof ASKED)[number]
+
+type Answer = (key: unknown) => unknown
+
+interface Finder {
+  base: Lookup
+  asked: Record<Asked, Map<unknown, unknown>>
+  find: Lookup
+}
+
+function finderOf(base: Lookup): Finder {
+  const finder: Finder = { base, asked: { task: new Map(), person: new Map(), pr: new Map(), issue: new Map() }, find: NOTHING }
+  const ask =
+    (kind: Asked): Answer =>
+    (key) => {
+      const got = (finder.base[kind] as Answer)(key)
+      if (!finder.asked[kind].has(key)) finder.asked[kind].set(key, got)
+      return got
+    }
+  finder.find = { ...NOTHING, task: ask("task") as Lookup["task"], person: ask("person") as Lookup["person"], pr: ask("pr") as Lookup["pr"], issue: ask("issue") as Lookup["issue"] }
+  return finder
+}
+
+function answersHold(finder: Finder, base: Lookup): boolean {
+  for (const kind of ASKED) {
+    const asked = finder.asked[kind]
+    for (const key of asked.keys()) if ((base[kind] as Answer)(key) !== asked.get(key)) return false
+  }
+  return true
+}
+
+export function keptLookup(): (channel: Channel) => Lookup {
+  let last: Finder | undefined
+  return (channel) => {
+    const base = lookupOf(channel)
+    if (last && answersHold(last, base)) last.base = base
+    else last = finderOf(base)
+    return last.find
+  }
+}
+
+export function useLookup(channel: Channel): Lookup {
+  const [keep] = useState(keptLookup)
+  return useMemo(() => keep(channel), [keep, channel])
+}
 
 const ROW = /^kiwi-(?:task|msg|pr|issue|mention):|^kiwi-page:(?:channel|agent|spec):/
 const DO = "kiwi-do:"

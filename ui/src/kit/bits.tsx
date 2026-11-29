@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState, type CSSProperties, type ReactNode } from "react"
+import { memo, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from "react"
 
 import { t } from "~/i18n/i18n"
 import { useMoved } from "~/kit/glide"
@@ -13,7 +13,7 @@ export const cx = (...parts: (string | false | null | undefined)[]): string => p
 
 const RoleFace = later(() => import("~/kit/role-face").then((m) => m.RoleFace))
 
-export function Avatar({
+export const Avatar = memo(function Avatar({
   person,
   size = "md",
   pip,
@@ -50,7 +50,7 @@ export function Avatar({
       <span className={cx("pip", `is-${person.presence}`)} />
     </span>
   )
-}
+})
 
 export const STATUS_WORDS: Readonly<Record<TaskStatus, string>> = {
   get todo() {

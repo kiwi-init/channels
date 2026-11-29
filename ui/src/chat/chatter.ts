@@ -30,7 +30,8 @@ export interface ChatterRun {
 }
 
 export function chatterRuns(channel: Who, list: readonly Message[]): Map<number, ChatterRun> {
-  const bySeq = new Map(list.map((m) => [m.seq, m]))
+  const bySeq = new Map<number, Message>()
+  for (const m of list) bySeq.set(m.seq, m)
   const out = new Map<number, ChatterRun>()
   let i = 0
   while (i < list.length) {
@@ -51,9 +52,20 @@ export function chatterRuns(channel: Who, list: readonly Message[]): Map<number,
   return out
 }
 
+const named = new WeakMap<Message, readonly number[]>()
+
+function tasksNamed(m: Message): readonly number[] {
+  let found = named.get(m)
+  if (!found) {
+    found = [...(m.task !== undefined ? [m.task] : []), ...[...wordsRaw(m.text).matchAll(/\bT(\d+)\b/g)].map((x) => Number(x[1]))]
+    named.set(m, found)
+  }
+  return found
+}
+
 export function chatterLine(run: readonly Message[], names: (name: string) => string): string {
   const who = [...new Set(run.map((m) => m.from))]
-  const tasks = [...new Set(run.flatMap((m) => [...(m.task !== undefined ? [m.task] : []), ...[...wordsRaw(m.text).matchAll(/\bT(\d+)\b/g)].map((x) => Number(x[1]))]))].sort((a, b) => a - b)
+  const tasks = [...new Set(run.flatMap((m) => tasksNamed(m)))].sort((a, b) => a - b)
   const people = who.length <= 3 ? who.map(names).join(", ") : t("chat.chatter.agents", { count: who.length })
   if (!tasks.length) return t("chat.chatter.line", { people, count: run.length })
   const about = `${tasks
