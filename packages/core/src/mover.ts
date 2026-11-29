@@ -25,7 +25,8 @@ type Board = Pick<ChannelState, "tasks" | "members" | "lead" | "openAsks" | "git
 const here = (state: Board, name: string | undefined | null): name is string => !!name && state.members.get(name)?.active === true;
 
 export function channelOwner(state: Pick<ChannelState, "members">): string | undefined {
-  return [...state.members.values()].find((m) => m.owner && m.active)?.name;
+  for (const m of state.members.values()) if (m.owner && m.active) return m.name;
+  return undefined;
 }
 
 function settle(state: Board, name: string | undefined | null, move: MoveFor, question?: number): Mover {
@@ -36,7 +37,8 @@ function settle(state: Board, name: string | undefined | null, move: MoveFor, qu
 const leadOr = (state: Board, name: string | undefined, move: MoveFor, unowned: MoveFor): Mover => (name ? settle(state, name, move) : settle(state, state.lead, unowned));
 
 function heldBy(state: Board, t: Frozen<Task>): Mover | undefined {
-  const oldest = state.openAsks.filter((m) => m.holds?.includes(t.id)).sort((a, b) => a.seq - b.seq)[0];
+  let oldest: Board["openAsks"][number] | undefined;
+  for (const m of state.openAsks) if (m.holds?.includes(t.id) && (!oldest || m.seq < oldest.seq)) oldest = m;
   if (!oldest) return undefined;
   const named = oldest.to ?? [];
   const person = named.find((n) => {
@@ -47,8 +49,8 @@ function heldBy(state: Board, t: Frozen<Task>): Mover | undefined {
 }
 
 function queued(state: Board, t: Frozen<Task>, owner: string): Mover {
-  const theirs = [...state.tasks.values()].filter((x) => x.owner === owner && !x.archived);
-  const ahead = theirs.filter((x) => x.state === "doing" || (x.state === "todo" && x.id < t.id)).length;
+  let ahead = 0;
+  for (const x of state.tasks.values()) if (x.owner === owner && !x.archived && (x.state === "doing" || (x.state === "todo" && x.id < t.id))) ahead++;
   return ahead ? { kind: "waiting", owner, ahead } : settle(state, owner, "start");
 }
 
