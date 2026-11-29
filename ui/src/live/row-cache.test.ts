@@ -6,7 +6,7 @@ import { folded } from "@kiwi/core/state/fold-on.ts"
 import { same } from "@kiwi/core/state/same.ts"
 import { rendered } from "~/live/rendered"
 import { shownSame, wordsRaw, wrote } from "~/words"
-import { messagesOf, rowCache, type Pictures, type RowCache } from "~/live/map"
+import { historyCache, historyOf, messagesOf, rowCache, type Pictures, type RowCache } from "~/live/map"
 import { rng, roster as streamRoster, SEC, stream } from "../../../test/fold-stream.ts"
 
 const roster: Roster = [
@@ -148,6 +148,50 @@ describe("message rows are kept between new messages (T17818)", () => {
     expect(text(cached, 2)).toBe(text(uncached, 2))
     expect(rendered(cached)).toEqual(rendered(uncached))
   })
+
+  test("rows that were built every time are built once: a task event and a message with a pull request link", () => {
+    next = 0
+    let asked = 0
+    const counted: Pictures = { get: (seq, i, alt) => (asked++, waiting.get(seq, i, alt)) }
+    const cache = rowCache()
+    const log = [
+      wire({ from: "jow", pk: "pk-jow", kind: "event", body: "", ev: { op: "task.add", title: "A task" } }),
+      wire({ body: "see https://github.com/kiwi-init/channels/pull/12", imgs: [{ name: "a.png", mime: "image/png", size: 1, hash: "h" }] as Wire["imgs"] }),
+    ]
+    const f = folded(log, roster, 0)
+    const before = shown(f.state, log, cache, "jow", counted)
+    expect(before.find((m) => m.seq === 2)?.prs?.length).toBe(1)
+    expect(asked).toBe(1)
+    const more = [...log, wire({})]
+    const after = shown(f.next([more.at(-1)!], 0)!, more, cache, "jow", counted)
+    expect(asked).toBe(1)
+    expect(after[0]).toBe(before[0]!)
+    expect(after[1]).toBe(before[1]!)
+    expect(rendered(after)).toEqual(rendered(oracle(more)))
+  })
+
+  test("a task history kept between messages is the one a fresh fold gives, over random streams", () => {
+    let steps = 0
+    for (let seed = 1; seed <= 8; seed++) {
+      const r = rng(seed * 17)
+      const { messages, times } = stream(seed, 150)
+      const people = streamRoster()
+      const cache = historyCache()
+      let f = folded(messages.slice(0, 20), people, times[19]!)
+      let at = 20
+      while (at < messages.length) {
+        const batch = messages.slice(at, at + 1 + Math.floor(r() * 4))
+        at += batch.length
+        const now = times[at - 1]!
+        const held = messages.slice(Math.max(0, at - 90), at)
+        const state = f.next(batch, now) ?? (f = folded(messages.slice(0, at), people, now)).state
+        const me = r() < 0.1 ? "win" : "jow"
+        expect(rendered([...historyOf(state, held, me, cache)])).toEqual(rendered([...historyOf(fold(messages.slice(0, at), people, now), held, me)]))
+        steps++
+      }
+    }
+    expect(steps).toBeGreaterThan(300)
+  }, 120_000)
 
   test("rows compare their words by text, also nested", () => {
     expect(shownSame(wrote("a"), wrote("b"))).toBe(false)

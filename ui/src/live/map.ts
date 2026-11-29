@@ -14,11 +14,13 @@ import { moverOf, type Mover } from "@kiwi/core/mover.ts"
 import { currentStep, stepMove, type LandingStep } from "@kiwi/core/steps.ts"
 import { runSight } from "@kiwi/core/state/landing-steps.ts"
 import { sharedWith } from "@kiwi/core/state/reset.ts"
+import { unchanged, watcher, type Reads } from "@kiwi/core/state/reads.ts"
+import { same } from "@kiwi/core/state/same.ts"
 import { editable, GENERAL_ROOM, ignored, isQuiet, isRasterMime, isOverlay, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf, sentTo } from "@kiwi/core/room-rules.ts"
 import { dmDocOf, dmRoomWith } from "~/live/dm"
 import type { Key } from "~/i18n/en"
-import { t } from "~/i18n/i18n"
+import { t, wordsVersion } from "~/i18n/i18n"
 import { pickFor, taskCandidates } from "@kiwi/core/routing.ts"
 import { canPost } from "@kiwi/core/scopes.ts"
 import { versionName } from "@kiwi/core/status.ts"
@@ -166,6 +168,14 @@ function seatOfIn(state: ChannelState, m: StateMember): { seatOf?: string } {
   return root !== m.name && state.members.get(root)?.active ? { seatOf: root } : {}
 }
 
+const pictureUrls = new WeakMap<object, string>()
+
+function pictureUrl(picture: Frozen<{ mime: string; data: string }>): string {
+  let url = pictureUrls.get(picture)
+  if (!url) pictureUrls.set(picture, (url = `data:${picture.mime};base64,${picture.data}`))
+  return url
+}
+
 function personOf(state: ChannelState, m: StateMember, record: RosterMember | undefined, here: Online | undefined, me: string, wakes: ReadonlyMap<string, boolean>): Person {
   const human = isPerson(m)
   const raw = m.runs?.harness ?? m.card?.harness
@@ -185,7 +195,7 @@ function personOf(state: ChannelState, m: StateMember, record: RosterMember | un
     ...(m.name === state.lead ? { role: "lead" } : m.owner ? { role: "owner" } : m.persona ? { role: m.persona.name } : {}),
     ...dutyOf(state, m.name),
     ...(color ? { color } : {}),
-    ...(human && m.picture ? { picture: `data:${m.picture.mime};base64,${m.picture.data}` } : {}),
+    ...(human && m.picture ? { picture: pictureUrl(m.picture) } : {}),
     owner: m.owner,
     you: m.name === me,
     ...seatOfIn(state, m),
@@ -524,16 +534,84 @@ function pendingSpecMark(state: ChannelState, marks: SpecMarks, p: Pick<Pending,
   return line ? { specLine: true } : { onSpec: root }
 }
 
-export interface RowCache {
-  context: readonly unknown[]
-  rows: Map<number, { inputs: readonly unknown[] | null; row: Message }>
+interface Thread {
+  replies: number
+  last: number
+  people: string[]
 }
 
-export const rowCache = (): RowCache => ({ context: [], rows: new Map() })
+interface KeptRow {
+  row: Message
+  wire: Wire
+  reads: Reads
+  root: number | undefined
+  quotedEvent: boolean
+  froms: string
+  thread: Thread | undefined
+  ask: string | undefined
+  line: boolean
+}
 
-const sameList = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((x, i) => Object.is(x, b[i]))
+type Seats = ChannelState["members"]
 
-const seatsKey = (state: ChannelState): string => JSON.stringify([...state.members.values()].map((m) => [m.name, m.display, m.kind, m.owner, m.sponsor, m.scopes, m.active, m.persona, m.pk]))
+interface Context {
+  context: readonly unknown[]
+  seats: Seats | null
+}
+
+export interface RowCache extends Context {
+  rows: Map<number, KeptRow>
+}
+
+export const rowCache = (): RowCache => ({ context: [], seats: null, rows: new Map() })
+
+const sameList = (a: readonly unknown[], b: readonly unknown[]): boolean => {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false
+  return true
+}
+
+const sameThread = (a: Thread | undefined, b: Thread | undefined): boolean => a === b || (!!a && !!b && a.replies === b.replies && a.last === b.last && sameList(a.people, b.people))
+
+const SEAT_SHOWN = ["name", "display", "kind", "owner", "sponsor", "scopes", "active", "persona", "pk"] as const
+
+function sameSeats(a: Seats, b: Seats): boolean {
+  if (a === b) return true
+  if (a.size !== b.size) return false
+  const others = b.values()
+  for (const seat of a.values()) {
+    const other = others.next().value
+    if (!other) return false
+    for (const field of SEAT_SHOWN) if (!same(seat[field], other[field])) return false
+  }
+  return true
+}
+
+function current(cache: Context, state: ChannelState, context: readonly unknown[]): boolean {
+  const held = !!cache.seats && sameList(context, cache.context) && sameSeats(cache.seats, state.members)
+  cache.context = context
+  cache.seats = state.members
+  return held
+}
+
+const IN_CONTEXT: ReadonlySet<string> = new Set(["members"])
+
+function eventRow(state: ChannelState, m: Wire, me: string): Message {
+  const place = state.placeOf.get(m.seq) ?? MAIN
+  const where: Where = place.kind === "task" && !SUMMARISED(m) ? { kind: "task", task: place.task } : { kind: "room", room: GENERAL_ROOM }
+  const task = eventTask(m)
+  return {
+    seq: m.seq,
+    from: m.from,
+    at: m.ts,
+    text: wrote(eventText(m, state)),
+    where,
+    system: true,
+    ...(task !== undefined ? { task } : {}),
+    ...(m.ev?.op === "github" ? { github: m.ev.items } : {}),
+    ...(eventForYou(m, me) ? { mentionsYou: true } : {}),
+  }
+}
 
 export function messagesOf(
   state: ChannelState,
@@ -544,22 +622,32 @@ export function messagesOf(
   pending: readonly Pending[],
   cache: RowCache = rowCache()
 ): Message[] {
-  const bySeq = new Map(messages.map((m) => [m.seq, m]))
-  const context = [me, seatsKey(state), state.rooms, pictures]
-  if (!sameList(context, cache.context)) {
-    cache.context = context
-    cache.rows.clear()
-  }
+  const bySeq = new Map<number, Wire>()
+  for (const m of messages) bySeq.set(m.seq, m)
+  if (!current(cache, state, [me, state.rooms, pictures, wordsVersion()])) cache.rows.clear()
+  const watch = watcher(state, IN_CONTEXT)
   for (const seq of cache.rows.keys()) if (!bySeq.has(seq)) cache.rows.delete(seq)
-  const reused = (seq: number, inputs: readonly unknown[] | null, build: () => Message): Message => {
-    const was = cache.rows.get(seq)
-    if (was && inputs && was.inputs && sameList(inputs, was.inputs)) return was.row
-    const fresh = build()
-    const row = was && !inputs && shownSame(fresh, was.row) ? was.row : fresh
-    cache.rows.set(seq, { inputs, row })
+  const held = (m: Wire, root: number | undefined, quotedEvent: boolean, froms: string, thread: Thread | undefined, ask: string | undefined, line: boolean): KeptRow | undefined => {
+    const was = cache.rows.get(m.seq)
+    return was &&
+      was.wire === m &&
+      was.root === root &&
+      was.quotedEvent === quotedEvent &&
+      was.froms === froms &&
+      sameThread(was.thread, thread) &&
+      was.ask === ask &&
+      was.line === line &&
+      unchanged(state, was.reads)
+      ? was
+      : undefined
+  }
+  const keep = (fresh: Message, reads: Reads, m: Wire, root: number | undefined, quotedEvent: boolean, froms: string, thread: Thread | undefined, ask: string | undefined, line: boolean): Message => {
+    const was = cache.rows.get(m.seq)
+    const row = was && shownSame(fresh, was.row) ? was.row : fresh
+    cache.rows.set(m.seq, { row, wire: m, reads, root, quotedEvent, froms, thread, ask, line })
     return row
   }
-  const threads = new Map<number, { replies: number; last: number; people: string[] }>()
+  const threads = new Map<number, Thread>()
   const rootOf = (m: Wire): number | undefined => {
     const root = state.threadOf.get(m.seq)
     if (root === undefined || root === m.seq) return undefined
@@ -582,70 +670,40 @@ export function messagesOf(
     if (ignored(state.trust.get(m.seq)) || isOverlay(m)) continue
     if (m.kind === "event") {
       if (isQuiet(m)) continue
-      const place = state.placeOf.get(m.seq) ?? MAIN
-      if (place.kind === "dm") continue
-      const where: Where = place.kind === "task" && !SUMMARISED(m) ? { kind: "task", task: place.task } : { kind: "room", room: GENERAL_ROOM }
-      const task = eventTask(m)
-      out.push(
-        reused(m.seq, null, () => ({
-          seq: m.seq,
-          from: m.from,
-          at: m.ts,
-          text: wrote(eventText(m, state)),
-          where,
-          system: true,
-          ...(task !== undefined ? { task } : {}),
-          ...(m.ev?.op === "github" ? { github: m.ev.items } : {}),
-          ...(eventForYou(m, me) ? { mentionsYou: true } : {}),
-        }))
-      )
+      if ((state.placeOf.get(m.seq) ?? MAIN).kind === "dm") continue
+      const was = held(m, undefined, false, "", undefined, undefined, false)
+      if (was) {
+        out.push(was.row)
+        continue
+      }
+      const reads: Reads = []
+      out.push(keep(eventRow(watch(reads), m, me), reads, m, undefined, false, "", undefined, undefined, false))
       continue
     }
     const root = rootOf(m)
     const quoted = m.re?.[0]
-    const target = quoted === undefined ? undefined : bySeq.get(quoted)
-    const gone = state.deleted.has(m.seq)
-    const changed = state.edits.get(m.seq)
-    const text = gone ? "" : (changed?.body ?? m.body)
-    const links = prLinks(text)
+    const quotedEvent = quoted !== undefined && bySeq.get(quoted)?.kind === "event"
+    const froms = m.re?.length ? m.re.map((seq) => bySeq.get(seq)?.from ?? "").join("\u0000") : ""
     const thread = threads.get(m.seq)
-    const inputs = links.length
-      ? null
-      : [
-          m,
-          gone,
-          changed,
-          state.reactions.get(m.seq),
-          state.placeOf.get(m.seq),
-          state.roomOf.get(m.seq),
-          root,
-          target?.kind === "event",
-          (m.re ?? []).map((seq) => bySeq.get(seq)?.from ?? "").join("\u0000"),
-          thread ? `${thread.replies}\u0000${thread.last}\u0000${thread.people.join("\u0000")}` : "",
-          askOf.get(m.seq),
-          marks.lines.has(m.seq),
-          root !== undefined && state.specs.has(root),
-          m.kind === "done" && state.rejected.has(m.seq),
-        ]
-    out.push(reused(m.seq, inputs, () => row(m, root, quoted, target, gone, changed, text, links, thread)))
-  }
-  function row(
-    m: Wire,
-    root: number | undefined,
-    quoted: number | undefined,
-    target: Wire | undefined,
-    gone: boolean,
-    changed: ReturnType<typeof state.edits.get>,
-    text: string,
-    links: ReturnType<typeof prLinks>,
-    thread: ReturnType<typeof threads.get>
-  ): Message {
-    const where = whereOf(state, m, me)
-    const reactions = reactionsOf(state, m.seq)
-    const prs = links.map((link) => prOf(state, link))
-    const said = phraseOf(m, me, (name) => (name === me ? "you" : nameIn(state, name)), new Set((m.re ?? []).flatMap((seq) => bySeq.get(seq)?.from ?? [])))
-    const images = gone ? [] : (m.imgs ?? []).flatMap((img, i) => (isRasterMime(img.mime) ? [pictures.get(m.seq, i, img.name)] : []))
     const ask = askOf.get(m.seq)
+    const line = marks.lines.has(m.seq)
+    const was = held(m, root, quotedEvent, froms, thread, ask, line)
+    if (was) {
+      out.push(was.row)
+      continue
+    }
+    const reads: Reads = []
+    out.push(keep(row(watch(reads), m, root, quoted, quotedEvent, thread, ask, line), reads, m, root, quotedEvent, froms, thread, ask, line))
+  }
+  function row(seen: ChannelState, m: Wire, root: number | undefined, quoted: number | undefined, quotedEvent: boolean, thread: Thread | undefined, ask: string | undefined, line: boolean): Message {
+    const gone = seen.deleted.has(m.seq)
+    const changed = seen.edits.get(m.seq)
+    const text = gone ? "" : (changed?.body ?? m.body)
+    const where = whereOf(seen, m, me)
+    const reactions = reactionsOf(seen, m.seq)
+    const prs = prLinks(text).map((link) => prOf(seen, link))
+    const said = phraseOf(m, me, (name) => (name === me ? "you" : nameIn(seen, name)), new Set((m.re ?? []).flatMap((seq) => bySeq.get(seq)?.from ?? [])))
+    const images = gone ? [] : (m.imgs ?? []).flatMap((img, i) => (isRasterMime(img.mime) ? [pictures.get(m.seq, i, img.name)] : []))
     return {
       seq: m.seq,
       from: m.from,
@@ -653,16 +711,16 @@ export function messagesOf(
       text: wrote(text),
       where,
       ...(m.to?.length ? { to: m.to } : {}),
-      ...(state.rooms.get(roomOfMessage(state, m))?.dm ? { membersOnly: true as const } : {}),
+      ...(seen.rooms.get(roomOfMessage(seen, m))?.dm ? { membersOnly: true as const } : {}),
       ...(gone ? { deleted: true as const } : changed ? { edited: changed.at } : {}),
-      ...(!gone && editable(m) && sameAuthor(state.members.get(m.from), state.members.get(me)) ? { canChange: true as const } : {}),
+      ...(!gone && editable(m) && sameAuthor(seen.members.get(m.from), seen.members.get(me)) ? { canChange: true as const } : {}),
       ...(said ? { said } : {}),
       ...(root !== undefined ? { inThread: root } : {}),
       ...(root !== undefined && m.side ? { side: true as const } : {}),
-      ...(marks.lines.has(m.seq) ? { specLine: true as const } : root !== undefined && state.specs.has(root) ? { onSpec: root } : {}),
-      ...(quoted !== undefined && quoted !== root && target?.kind !== "event" ? { replyTo: quoted } : {}),
+      ...(line ? { specLine: true as const } : root !== undefined && seen.specs.has(root) ? { onSpec: root } : {}),
+      ...(quoted !== undefined && quoted !== root && !quotedEvent ? { replyTo: quoted } : {}),
       ...(thread ? { thread } : {}),
-      ...(m.kind === "done" && m.task !== undefined && !state.rejected.has(m.seq) ? { task: m.task, done: true } : {}),
+      ...(m.kind === "done" && m.task !== undefined && !seen.rejected.has(m.seq) ? { task: m.task, done: true } : {}),
       ...(prs.length ? { prs } : {}),
       ...(images.length ? { images } : {}),
       ...(!gone && m.files?.length ? { files: m.files } : {}),
@@ -769,40 +827,79 @@ function moveOf(state: ChannelState, m: Wire, ev: TaskUpdate): Move | null {
   return null
 }
 
-export function historyOf(state: ChannelState, messages: readonly Wire[], me: string): Map<number, TaskEvent[]> {
+interface Found {
+  id: number
+  event: TaskEvent
+  named?: string
+}
+
+interface KeptMoves {
+  wire: Wire
+  reads: Reads
+  found: readonly Found[]
+  round: number
+}
+
+export interface HistoryCache extends Context {
+  moves: Map<number, KeptMoves>
+  round: number
+}
+
+export const historyCache = (): HistoryCache => ({ context: [], seats: null, moves: new Map(), round: 0 })
+
+const NO_MOVES: readonly Found[] = []
+
+function movesOf(state: ChannelState, m: Wire, me: string): readonly Found[] {
+  if (ignored(state.trust.get(m.seq)) || isOverlay(m) || state.rejected.has(m.seq)) return NO_MOVES
+  const base = { seq: m.seq, by: m.from, at: m.ts }
+  const ev = m.ev
+  if (m.kind === "event") {
+    if (ev?.op === "task.add") return [{ id: m.seq, event: { ...base, what: "created", ...(ev.owner ? { to: ev.owner } : {}) } }]
+    if (ev?.op === "task.claim") return [{ id: ev.task, event: { ...base, what: "took" } }]
+    if (ev?.op !== "task.update") return NO_MOVES
+    const move = moveOf(state, m, ev)
+    return move ? [{ id: ev.task, event: { ...base, ...move } }] : NO_MOVES
+  }
+  if (!m.body) return NO_MOVES
+  const where = whereOf(state, m, me)
+  if (where.kind === "theirs") return NO_MOVES
+  const root = state.threadOf.get(m.seq) ?? m.seq
+  const found: Found[] = []
+  for (const hit of m.body.matchAll(TASK_REF)) {
+    const id = Number(hit[1])
+    if ((where.kind === "task" && where.task === id) || found.some((f) => f.id === id)) continue
+    found.push({ id, named: `${id}:${root}`, event: { ...base, what: "mention", where, root, note: wrote(m.body.slice(0, 600)) } })
+  }
+  return found.length ? found : NO_MOVES
+}
+
+export function historyOf(state: ChannelState, messages: readonly Wire[], me: string, cache: HistoryCache = historyCache()): Map<number, TaskEvent[]> {
+  if (!current(cache, state, [me])) cache.moves.clear()
+  const round = ++cache.round
+  const watch = watcher(state, IN_CONTEXT)
   const out = new Map<number, TaskEvent[]>()
   const named = new Set<string>()
-  const add = (id: number, e: TaskEvent) => {
-    if (!state.tasks.has(id)) return
-    const list = out.get(id)
-    if (list) list.push(e)
-    else out.set(id, [e])
-  }
   for (const m of messages) {
-    if (ignored(state.trust.get(m.seq)) || isOverlay(m) || state.rejected.has(m.seq)) continue
-    const base = { seq: m.seq, by: m.from, at: m.ts }
-    const ev = m.ev
-    if (m.kind === "event") {
-      if (ev?.op === "task.add") add(m.seq, { ...base, what: "created", ...(ev.owner ? { to: ev.owner } : {}) })
-      else if (ev?.op === "task.claim") add(ev.task, { ...base, what: "took" })
-      else if (ev?.op === "task.update") {
-        const move = moveOf(state, m, ev)
-        if (move) add(ev.task, { ...base, ...move })
-      }
-      continue
+    let kept = cache.moves.get(m.seq)
+    if (!kept || kept.wire !== m || !unchanged(state, kept.reads)) {
+      const reads: Reads = []
+      const found = movesOf(watch(reads), m, me)
+      kept = { wire: m, reads, found: kept && shownSame(found, kept.found) ? kept.found : found, round }
+      cache.moves.set(m.seq, kept)
     }
-    if (!m.body) continue
-    const where = whereOf(state, m, me)
-    if (where.kind === "theirs") continue
-    const root = state.threadOf.get(m.seq) ?? m.seq
-    for (const hit of m.body.matchAll(TASK_REF)) {
-      const id = Number(hit[1])
-      const key = `${id}:${root}`
-      if ((where.kind === "task" && where.task === id) || named.has(key)) continue
-      named.add(key)
-      add(id, { ...base, what: "mention", where, root, note: wrote(m.body.slice(0, 600)) })
+    kept.round = round
+    for (const f of kept.found) {
+      if (f.named !== undefined) {
+        if (named.has(f.named)) continue
+        named.add(f.named)
+      }
+      if (!state.tasks.has(f.id)) continue
+      const list = out.get(f.id)
+      if (list) list.push(f.event)
+      else out.set(f.id, [f.event])
     }
   }
+  if (cache.moves.size > messages.length) for (const [seq, kept] of cache.moves) if (kept.round !== round) cache.moves.delete(seq)
   return out
 }
 
@@ -1005,9 +1102,17 @@ export function asksOf(
   const open = new Set(state.openAsks.filter((m) => holdsWork(state, m)).map((m) => m.seq))
   const pending = new Set(state.openAsks.map((m) => m.seq))
   const decides = answersDecisions(state.members, me)
-  const bySeq = new Map(messages.map((m) => [m.seq, m]))
+  const bySeq = new Map<number, Wire>()
+  for (const m of messages) bySeq.set(m.seq, m)
   const replies = new Map<number, Wire[]>()
-  for (const m of messages) for (const seq of m.re ?? []) replies.set(seq, [...(replies.get(seq) ?? []), m])
+  for (const m of messages) {
+    if (!m.re) continue
+    for (const seq of m.re) {
+      const list = replies.get(seq)
+      if (list) list.push(m)
+      else replies.set(seq, [m])
+    }
+  }
   const asks: Ask[] = []
   const askOf = new Map<number, string>()
   const held = new Set<number>()
@@ -1017,7 +1122,7 @@ export function asksOf(
     if (m.ev?.op === "ask.close" && !state.rejected.has(m.seq) && !ignored(state.trust.get(m.seq)) && !closes.has(m.ev.ask))
       closes.set(m.ev.ask, { by: m.from, at: m.ts, ...(m.ev.why ? { why: m.ev.why } : {}) })
   for (const m of messages) {
-    if (m.from === me || ignored(state.trust.get(m.seq))) continue
+    if (m.from === me || (!m.permission && !isQuestion(m)) || ignored(state.trust.get(m.seq))) continue
     const place = state.placeOf.get(m.seq)
     const task = place?.kind === "task" ? place.task : m.task
     const id = String(m.seq)
@@ -1147,9 +1252,11 @@ function wakeOf(woke: NonNullable<ReturnType<typeof clockOf>>["woke"]): WakeSeen
 }
 
 function quietAsks(state: ChannelState, now: number): QuietAsk[] {
-  return [...state.tasks.values()].flatMap((t): QuietAsk[] => {
+  const out: QuietAsk[] = []
+  for (const t of state.tasks.values()) {
     const c = clockOf(state, t, now)
-    if (!c?.paged || c.step !== LADDER_TOP) return []
-    return [{ kind: "quiet", id: `quiet-${t.id}-${c.epoch}`, at: c.since + LADDER_TOP * state.quietMs, from: c.mover, task: t.id, since: c.since, wake: wakeOf(c.woke) }]
-  })
+    if (c?.paged && c.step === LADDER_TOP)
+      out.push({ kind: "quiet", id: `quiet-${t.id}-${c.epoch}`, at: c.since + LADDER_TOP * state.quietMs, from: c.mover, task: t.id, since: c.since, wake: wakeOf(c.woke) })
+  }
+  return out
 }

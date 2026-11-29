@@ -24,11 +24,15 @@ const listeners = new Set<() => void>()
 let shown: { pref: LangPref; lang: Lang } = { pref: "system", lang: "en" }
 let catalog: Catalog = en
 let asked = 0
+let version = 0
 const later = new Map<string, Msg>()
 
 export function addWords(words: Readonly<Record<string, Msg>>): void {
   for (const [key, msg] of Object.entries(words)) later.set(key, msg)
+  version++
 }
+
+export const wordsVersion = (): number => version
 
 export function langOf(tags: readonly string[]): Lang {
   for (const tag of tags) {
@@ -62,6 +66,7 @@ async function show(pref: LangPref): Promise<void> {
   const next = lang === "en" ? en : (await CATALOGS[lang]()).default
   if (ask !== asked) return
   catalog = next
+  version++
   shown = { pref, lang }
   if (typeof document !== "undefined") document.documentElement.lang = lang
   for (const l of listeners) l()
