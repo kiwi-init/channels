@@ -32,6 +32,7 @@ export { activityEnv, reachOf, seatRecordFor, wakeHooked, wakeOn, type Attached 
 export {
   adoptDaemon,
   daemonAdmit,
+  daemonAgent,
   daemonHarnesses,
   daemonUnpair,
   daemonHello,

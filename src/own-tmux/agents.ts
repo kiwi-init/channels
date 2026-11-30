@@ -1,5 +1,5 @@
 import type { Config, SeatRecord } from "../config.ts";
-import { loginShell } from "../login-shell.ts";
+import { loginPath, loginShell } from "../login-shell.ts";
 import { loginArgv } from "../loop/login-argv.ts";
 import { isLoopHarness, recipeFor, type LoopHarness } from "../loop/recipes.ts";
 import { stopTree } from "../stop-tree.ts";
@@ -34,18 +34,26 @@ export const isPane = (v: unknown): v is string => typeof v === "string" && PANE
 
 const failed = (what: string, r: Ran): Error => new Error(`${what}: ${r.stderr.trim() || `tmux exited with ${r.status ?? "a signal"}`}`);
 
-export function startsTyped(harness: LoopHarness): boolean {
-  return recipeFor(harness).screen !== null;
-}
-
-export function agentArgv(harness: string, line: string, shell: string = loginShell()): string[] {
+export function startable(harness: string): LoopHarness {
   if (!isLoopHarness(harness)) throw new Error(`Kiwi doesn't start ${harness} yet`);
   const recipe = recipeFor(harness);
   if (recipe.screen) throw new Error(`${recipe.label} takes its first prompt typed into its window, which a new agent can't do yet`);
+  return harness;
+}
+
+export async function harnessBin(harness: LoopHarness, env: Record<string, string | undefined> = process.env, login: () => Promise<string> = loginPath): Promise<string> {
+  const program = recipeFor(harness).program;
+  const bin = Bun.which(program, { PATH: env["PATH"] ?? "" }) ?? Bun.which(program, { PATH: await login() });
+  if (!bin) throw new Error(`${program} isn't on your login shell's PATH`);
+  return bin;
+}
+
+export function agentArgv(harness: string, line: string, bin: string, shell: string = loginShell()): string[] {
+  const recipe = recipeFor(startable(harness));
   const said = line.trim();
   if (!said || said.length > LINE_MAX) throw new Error(`the first prompt must be 1 to ${LINE_MAX} characters`);
   const prompt = [said, ...(recipe.firstLine ? [recipe.firstLine] : [])].join("\n\n");
-  return loginArgv(shell, recipe.argv({ bin: recipe.program, prompt }));
+  return loginArgv(shell, recipe.argv({ bin, prompt }));
 }
 
 export function windowName(name: string | undefined, harness: string): string {
@@ -96,9 +104,16 @@ export async function stopAgent(t: OwnServer, pane: string, stop: (pid: number) 
   await stop(state.pid);
 }
 
-export async function restartAgent(t: OwnServer, pane: string, dir: string, argv: readonly string[] | null, stop: (pid: number) => Promise<void> = stopTree): Promise<void> {
+export async function restartAgent(
+  t: OwnServer,
+  pane: string,
+  dir: string,
+  argv: readonly string[] | null,
+  stop: (pid: number) => Promise<void> = stopTree,
+  env: Readonly<Record<string, string>> = {},
+): Promise<void> {
   await stopAgent(t, pane, stop);
-  const r = await t.tmux(["respawn-pane", "-k", "-t", pane, "-c", dir, ...(argv ?? [])]);
+  const r = await t.tmux(["respawn-pane", "-k", "-t", pane, "-c", dir, ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]), ...(argv ?? [])]);
   if (r.status !== 0) throw failed(`couldn't start pane ${pane} again`, r);
   await t.tmux(["set-option", "-p", "-u", "-t", pane, "remain-on-exit"]);
 }

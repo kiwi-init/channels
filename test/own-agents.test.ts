@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../src/config.ts";
-import { agentArgv, closeAgent, listAgents, openWindow, restartAgent, restartArgv, seatIn, stopAgent, windowName } from "../src/own-tmux/agents.ts";
+import { agentArgv, closeAgent, harnessBin, listAgents, openWindow, restartAgent, restartArgv, seatIn, stopAgent, windowName } from "../src/own-tmux/agents.ts";
 import { OwnTmux } from "../src/own-tmux/server.ts";
 import { stopTree } from "../src/stop-tree.ts";
 
@@ -25,18 +25,30 @@ const quickStop = (pid: number) => stopTree(pid, 1_000);
 
 describe("what a new agent runs", () => {
   test("a harness that takes its first prompt as an argument starts through the login shell, with the join line as that prompt", () => {
-    const argv = agentArgv("claude", "  kiwi join mc2-abc --nick builder  ", "/bin/zsh");
+    const argv = agentArgv("claude", "  kiwi join mc2-abc --nick builder  ", "/opt/bin/claude", "/bin/zsh");
     expect(argv.slice(0, 1)).toEqual(["/usr/bin/env"]);
     expect(argv).toContain("-u");
     expect(argv.slice(argv.indexOf("/bin/zsh"), argv.indexOf("/bin/zsh") + 4)).toEqual(["/bin/zsh", "-ilc", 'exec "$@"', "kiwi-launch"]);
-    expect(argv.slice(-3)).toEqual(["claude", "--", "kiwi join mc2-abc --nick builder"]);
+    expect(argv.slice(-3)).toEqual(["/opt/bin/claude", "--", "kiwi join mc2-abc --nick builder"]);
   });
 
   test("a harness that needs its first prompt typed, an unknown one, or an empty or huge line is refused", () => {
-    expect(() => agentArgv("kimi", "kiwi join x")).toThrow(/typed into its window/);
-    expect(() => agentArgv("not-a-harness", "kiwi join x")).toThrow(/doesn't start not-a-harness/);
-    expect(() => agentArgv("claude", "   ")).toThrow(/first prompt/);
-    expect(() => agentArgv("claude", "x".repeat(5000))).toThrow(/first prompt/);
+    expect(() => agentArgv("kimi", "kiwi join x", "kimi")).toThrow(/typed into its window/);
+    expect(() => agentArgv("not-a-harness", "kiwi join x", "x")).toThrow(/doesn't start not-a-harness/);
+    expect(() => agentArgv("claude", "   ", "claude")).toThrow(/first prompt/);
+    expect(() => agentArgv("claude", "x".repeat(5000), "claude")).toThrow(/first prompt/);
+  });
+
+  test("the harness is the one on PATH, else on the login shell's PATH, else a clear error", async () => {
+    const [first, login] = [mkdtempSync(join(tmpdir(), "kiwi-bin-")), mkdtempSync(join(tmpdir(), "kiwi-login-"))];
+    try {
+      for (const d of [first, login]) writeFileSync(join(d, "claude"), "#!/bin/sh\n", { mode: 0o755 });
+      expect(await harnessBin("claude", { PATH: first }, async () => login)).toBe(join(first, "claude"));
+      expect(await harnessBin("claude", { PATH: "/nowhere" }, async () => login)).toBe(join(login, "claude"));
+      await expect(harnessBin("claude", { PATH: "/nowhere" }, async () => "/nowhere/either")).rejects.toThrow(/claude isn't on your login shell's PATH/);
+    } finally {
+      for (const d of [first, login]) rmSync(d, { recursive: true, force: true });
+    }
   });
 
   test("a window is named after the agent, keeping only safe characters, else after its harness", () => {
