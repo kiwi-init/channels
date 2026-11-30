@@ -52,7 +52,7 @@ import { codexControlSocket, codexHome, codexServing, type CodexServing } from "
 import { sampleRunning } from "../up/sample.ts";
 import { followOwnTmux } from "../own-tmux/follow.ts";
 import { Views, type View as TermView } from "../own-tmux/views.ts";
-import { readTermKey, TERM_MAX_SIDE, termSide } from "@kiwi/core/term-frame.ts";
+import { readTermKey, readTermMouse, TERM_MAX_SIDE, termSide } from "@kiwi/core/term-frame.ts";
 
 export const ACTIVITY_EVERY_MS = 3_000;
 
@@ -1024,6 +1024,12 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           sendLine(conn, JSON.stringify({ id, ok: await termView(conn, params.pane).paste(params.text) }));
           break;
         }
+        case "term-mouse": {
+          const mouse = readTermMouse(params.mouse);
+          if (!mouse) throw new Error('term-mouse needs {"pane", "mouse": {"action": "press", "release" or "motion", "button"?, "x", "y" (cells), "held"?, "shift"?, "ctrl"?, "alt"?, "meta"?}}');
+          sendLine(conn, JSON.stringify({ id, ok: await termView(conn, params.pane).mouse(mouse) }));
+          break;
+        }
         case "term-size": {
           const [cols, rows] = [termSide(params.cols), termSide(params.rows)];
           if (!cols || !rows) throw new Error(`term-size needs {"pane", "cols", "rows"}, each 1 to ${TERM_MAX_SIDE}`);
@@ -1044,7 +1050,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           break;
         default:
           throw new Error(
-            `unknown verb "${verb}" (hello, adopt, admit, listen, listening, hold, listeners, read, mark, peek, presence, harnesses, term, term-keys, term-paste, term-size, term-scroll, unpair, stop)`,
+            `unknown verb "${verb}" (hello, adopt, admit, listen, listening, hold, listeners, read, mark, peek, presence, harnesses, term, term-keys, term-paste, term-mouse, term-size, term-scroll, unpair, stop)`,
           );
       }
     } catch (err) {

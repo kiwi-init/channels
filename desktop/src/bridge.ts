@@ -15,7 +15,7 @@ import type { CachedKept, CachedRow, Reopened, Unread } from "@kiwi/core/cache-r
 import type { Channel, OpenKind, PresenceFields } from "@kiwi/core/client.ts";
 import type { PipeIn, PipeOut } from "@kiwi/core/doc/held-pipe.ts";
 import type { DeviceKeep, MemberPicture, Message, Presence, ReadMark } from "@kiwi/core/protocol.ts";
-import type { TermFrame, TermKey } from "@kiwi/core/term-frame.ts";
+import type { TermFrame, TermKey, TermMouse } from "@kiwi/core/term-frame.ts";
 import type { TextStep } from "./text-size.ts";
 import type { Wire } from "./wire.ts";
 
@@ -467,6 +467,8 @@ export interface KiwiBridge {
   termKeys(term: string, key: TermKey): Promise<void>;
   /** Pasted text: bracketed when the program asked for it, unsafe bytes stripped. */
   termPaste(term: string, text: string): Promise<void>;
+  /** A click, drag or wheel turn for a program that asked for mouse reports (frame.mouse): encoded by the daemon in the mode and format it chose. */
+  termMouse(term: string, mouse: TermMouse): Promise<void>;
   /** The panel's size in cells. Every panel on a pane shares it, and the smallest one wins. */
   termSize(term: string, cols: number, rows: number): Promise<void>;
   /** Scroll through the pane's history: rows (up is negative), or to the top or bottom. */

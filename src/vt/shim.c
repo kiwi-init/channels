@@ -15,6 +15,11 @@ __attribute__((visibility("default"))) GhosttyResult kiwi_vt_key_text(GhosttyKey
   return ghostty_key_event_set_utf8(event, utf8);
 }
 
+__attribute__((visibility("default"))) GhosttyResult kiwi_vt_mouse_position(GhosttyMouseEvent event, float x, float y) {
+  GhosttyMousePosition at = {.x = x, .y = y};
+  return ghostty_mouse_event_set_position(event, at);
+}
+
 __attribute__((visibility("default"))) uint32_t kiwi_vt_abi(void) {
-  return 1;
+  return 2;
 }

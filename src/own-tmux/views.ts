@@ -1,4 +1,4 @@
-import { encodeFrame, type TermFrame, type TermKey } from "@kiwi/core/term-frame.ts";
+import { encodeFrame, type TermFrame, type TermKey, type TermMouse } from "@kiwi/core/term-frame.ts";
 import type { Vt } from "../vt/vt.ts";
 import type { OwnTmux, OwnTmuxEvent } from "./server.ts";
 
@@ -11,6 +11,7 @@ export interface View {
   size(cols: number, rows: number): void;
   keys(key: TermKey): Promise<boolean>;
   paste(text: string): Promise<boolean>;
+  mouse(event: TermMouse): Promise<boolean>;
   scroll(by: number | "top" | "bottom"): void;
   close(): void;
 }
@@ -57,7 +58,7 @@ export class Views {
     const viewer: Viewer = { cols, rows, send };
     w.viewers.add(viewer);
     w.title = vt.title();
-    const frame = encodeFrame(vt.fullFrame(), w.title);
+    const frame = encodeFrame(vt.fullFrame(), w.title, vt.mouseTracking());
     this.fit(pane);
     const view: View = {
       size: (c, r) => {
@@ -72,6 +73,12 @@ export class Views {
       paste: async (text) => {
         const v = this.tmux.vt(pane);
         return !!v && (await this.type(pane, v.paste(text)));
+      },
+      mouse: async (event) => {
+        const v = this.tmux.vt(pane);
+        if (!v) return false;
+        const bytes = v.mouse(event);
+        return !bytes.length || (await this.type(pane, bytes));
       },
       scroll: (by) => {
         this.tmux.vt(pane)?.scroll(by);
@@ -141,7 +148,7 @@ export class Views {
 
   private broadcast(w: Watched, vt: Vt, screen: Parameters<typeof encodeFrame>[0]): void {
     const title = vt.title();
-    const frame = encodeFrame(screen, title !== w.title ? title : undefined);
+    const frame = encodeFrame(screen, title !== w.title ? title : undefined, vt.mouseTracking());
     w.title = title;
     for (const v of w.viewers) v.send({ frame });
   }

@@ -221,3 +221,60 @@ describe.skipIf(!lib)("a Vt over libghostty-vt", () => {
     }
   });
 });
+
+describe.skipIf(!lib)("the mouse, as the program asked for it", () => {
+  const text = (b: Uint8Array): string => new TextDecoder().decode(b);
+
+  test("a program that asked for nothing gets nothing, and the panel is told so", () => {
+    const vt = openVt(80, 24);
+    try {
+      expect(vt.mouseTracking()).toBe(false);
+      expect(vt.mouse({ action: "press", button: "left", x: 4, y: 2 }).length).toBe(0);
+    } finally {
+      vt.close();
+    }
+  });
+
+  test("clicks, releases and the wheel in SGR format, at the cell they happened in", () => {
+    const vt = openVt(80, 24);
+    try {
+      vt.write(`${ESC}[?1000h${ESC}[?1006h`);
+      expect(vt.mouseTracking()).toBe(true);
+      expect(text(vt.mouse({ action: "press", button: "left", x: 4.6, y: 2.1 }))).toBe(`${ESC}[<0;5;3M`);
+      expect(text(vt.mouse({ action: "release", button: "left", x: 4.6, y: 2.1 }))).toBe(`${ESC}[<0;5;3m`);
+      expect(text(vt.mouse({ action: "press", button: "right", x: 0, y: 0, ctrl: true }))).toBe(`${ESC}[<18;1;1M`);
+      expect(text(vt.mouse({ action: "press", button: "wheelUp", x: 9, y: 9 }))).toBe(`${ESC}[<64;10;10M`);
+      expect(text(vt.mouse({ action: "press", button: "wheelDown", x: 9, y: 9 }))).toBe(`${ESC}[<65;10;10M`);
+    } finally {
+      vt.close();
+    }
+  });
+
+  test("motion is sent only when the program asked for drags (1002) or every move (1003), once per cell", () => {
+    const vt = openVt(80, 24);
+    try {
+      vt.write(`${ESC}[?1000h${ESC}[?1006h`);
+      expect(vt.mouse({ action: "motion", x: 3, y: 3, held: true }).length).toBe(0);
+      vt.write(`${ESC}[?1002h`);
+      expect(text(vt.mouse({ action: "motion", button: "left", x: 3, y: 3, held: true }))).toBe(`${ESC}[<32;4;4M`);
+      expect(vt.mouse({ action: "motion", button: "left", x: 3.5, y: 3.5, held: true }).length).toBe(0);
+      expect(vt.mouse({ action: "motion", x: 5, y: 5 }).length).toBe(0);
+      vt.write(`${ESC}[?1003h`);
+      expect(text(vt.mouse({ action: "motion", x: 6, y: 5 }))).toBe(`${ESC}[<35;7;6M`);
+    } finally {
+      vt.close();
+    }
+  });
+
+  test("without SGR the old X10 encoding, and a position past the edge stays on the screen", () => {
+    const vt = openVt(80, 24);
+    try {
+      vt.write(`${ESC}[?1000h`);
+      expect([...vt.mouse({ action: "press", button: "left", x: 4, y: 2 })]).toEqual([0x1b, 0x5b, 0x4d, 32, 32 + 5, 32 + 3]);
+      vt.write(`${ESC}[?1006h`);
+      expect(text(vt.mouse({ action: "press", button: "left", x: 500, y: 500 }))).toBe(`${ESC}[<0;80;24M`);
+    } finally {
+      vt.close();
+    }
+  });
+});

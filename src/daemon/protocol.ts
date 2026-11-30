@@ -44,6 +44,7 @@ export type DaemonVerb =
   | "mine-close"
   | "term-keys"
   | "term-paste"
+  | "term-mouse"
   | "term-scroll"
   | "term-size"
   | "unpair"

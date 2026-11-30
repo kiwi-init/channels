@@ -56,6 +56,7 @@ process.stdin.setRawMode(true);
 const modes = process.argv[2] ?? "";
 if (modes.includes("app")) process.stdout.write("\\x1b[?1h");
 if (modes.includes("paste")) process.stdout.write("\\x1b[?2004h");
+if (modes.includes("mouse")) process.stdout.write("\\x1b[?1000h\\x1b[?1006h");
 process.stdout.write("keys>\\r\\n");
 process.stdin.on("data", (d) => process.stdout.write("[" + [...d].map((b) => b.toString(16).padStart(2, "0")).join(" ") + "]\\r\\n"));
 `;
@@ -149,6 +150,26 @@ describe.skipIf(!tmux || !lib)("terminal frames and input, from Channels' own tm
         .includes("61 0d 62"),
     );
     ob.view.close();
+    op.view.close();
+  });
+
+  test("a click reaches a program that asked for the mouse, and the frame says it asked; a program that didn't gets nothing", async () => {
+    const asked = await keysPane("mouse");
+    const plain = await keysPane();
+    const [a, p] = [new Screen(), new Screen()];
+    const oa = views.open(asked, 120, 40, a.take);
+    const op = views.open(plain, 120, 40, p.take);
+    if ("error" in oa || "error" in op) throw new Error("didn't open");
+    a.apply(oa.frame);
+    p.apply(op.frame);
+    expect([oa.frame.mouse, op.frame.mouse]).toEqual([true, false]);
+    expect(await oa.view.mouse({ action: "press", button: "left", x: 4, y: 2 })).toBe(true);
+    await until("the click's bytes", () => a.text().includes("[1b 5b 3c 30 3b 35 3b 33 4d]"));
+    expect(await op.view.mouse({ action: "press", button: "left", x: 4, y: 2 })).toBe(true);
+    await op.view.keys({ code: "KeyZ", text: "z" });
+    await until("the z after it", () => p.text().includes("[7a]"));
+    expect(p.text()).not.toContain("[1b 5b");
+    oa.view.close();
     op.view.close();
   });
 

@@ -1,5 +1,5 @@
 import { ptr, toArrayBuffer, type Pointer } from "bun:ffi";
-import { TERM_FLAG } from "@kiwi/core/term-frame.ts";
+import { TERM_FLAG, type TermMouse } from "@kiwi/core/term-frame.ts";
 import {
   CELL_DATA,
   DEC_MODE,
@@ -10,6 +10,9 @@ import {
   KEY_ACTION,
   KEY_ENCODER_OPT,
   MODS,
+  MOUSE_ACTION,
+  MOUSE_BUTTON,
+  MOUSE_ENCODER_OPT,
   NO_VALUE,
   OK,
   OUT_OF_SPACE,
@@ -98,6 +101,9 @@ export interface Vt {
   scroll(by: number | "top" | "bottom"): void;
   key(press: KeyPress): Uint8Array;
   paste(text: string): Uint8Array;
+  /** The bytes a mouse event sends the program, as its modes ask (none when it didn't ask for mouse reports). */
+  mouse(event: TermMouse): Uint8Array;
+  mouseTracking(): boolean;
   close(): void;
 }
 
@@ -109,6 +115,7 @@ const CELL_PX = { w: 8, h: 16 };
 const KEY_BUF = 128;
 const TEXT_BUF = 256;
 const PASTE_FRAME = 16;
+const MOUSE_SIZE_BYTES = 40;
 
 interface VtOptions {
   scrollback?: number;
@@ -218,6 +225,21 @@ export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt 
     ),
   );
 
+  const MOUSE_ENCODER = at(
+    make(
+      (o) => g.ghostty_mouse_encoder_new(null, o),
+      (p) => g.ghostty_mouse_encoder_free(p),
+      "mouse_encoder_new",
+    ),
+  );
+  const MOUSE_EVENT = at(
+    make(
+      (o) => g.ghostty_mouse_event_new(null, o),
+      (p) => g.ghostty_mouse_event_free(p),
+      "mouse_event_new",
+    ),
+  );
+
   const lines = new BigUint64Array([BigInt(options.scrollback ?? 10_000)]);
   must(g.ghostty_terminal_set(T, TERMINAL_OPT.scrollbackMaxLines, ptr(lines)), "set scrollback");
 
@@ -238,6 +260,11 @@ export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt 
   const str = new BigUint64Array(2);
   const bar = new BigUint64Array(3);
   const modeCfg = new Uint8Array(4);
+  const mouseSize = new Uint8Array(MOUSE_SIZE_BYTES);
+  new DataView(mouseSize.buffer).setBigUint64(0, BigInt(MOUSE_SIZE_BYTES), true);
+  const flag = new Uint8Array(1);
+  flag[0] = 1;
+  must(g.ghostty_mouse_encoder_set(MOUSE_ENCODER, MOUSE_ENCODER_OPT.trackLastCell, ptr(flag)), "mouse track last cell");
   let closed = false;
   let first = true;
 
@@ -442,6 +469,31 @@ export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt 
       const n = new BigUint64Array(1);
       must(g.ghostty_paste_encode(ptr(data), data.length, modeCfg[2] !== 0, ptr(out), out.length, ptr(n)), "paste encode");
       return out.slice(0, Number(n[0]));
+    },
+    mouse(m) {
+      alive();
+      must(g.ghostty_mouse_encoder_set_from_terminal(MOUSE_ENCODER, T), "mouse modes");
+      const dims = new DataView(mouseSize.buffer);
+      dims.setUint32(8, size.cols * CELL_PX.w, true);
+      dims.setUint32(12, size.rows * CELL_PX.h, true);
+      dims.setUint32(16, CELL_PX.w, true);
+      dims.setUint32(20, CELL_PX.h, true);
+      must(g.ghostty_mouse_encoder_set(MOUSE_ENCODER, MOUSE_ENCODER_OPT.size, ptr(mouseSize)), "mouse size");
+      flag[0] = m.held ? 1 : 0;
+      must(g.ghostty_mouse_encoder_set(MOUSE_ENCODER, MOUSE_ENCODER_OPT.anyButtonPressed, ptr(flag)), "mouse held");
+      must(g.ghostty_mouse_event_set_action(MOUSE_EVENT, MOUSE_ACTION[m.action]), "mouse action");
+      must(m.button ? g.ghostty_mouse_event_set_button(MOUSE_EVENT, MOUSE_BUTTON[m.button]) : g.ghostty_mouse_event_clear_button(MOUSE_EVENT), "mouse button");
+      must(g.ghostty_mouse_event_set_mods(MOUSE_EVENT, (m.shift ? MODS.shift : 0) | (m.ctrl ? MODS.ctrl : 0) | (m.alt ? MODS.alt : 0) | (m.meta ? MODS.super : 0)), "mouse mods");
+      const cell = (n: number, most: number): number => Math.min(Math.max(n, 0), most - 0.001);
+      must(g.kiwi_vt_mouse_position(MOUSE_EVENT, cell(m.x, size.cols) * CELL_PX.w, cell(m.y, size.rows) * CELL_PX.h), "mouse position");
+      written[0] = 0n;
+      must(g.ghostty_mouse_encoder_encode(MOUSE_ENCODER, MOUSE_EVENT, ptr(keyOut), KEY_BUF, ptr(written)), "mouse encode");
+      return keyOut.slice(0, Number(written[0]));
+    },
+    mouseTracking() {
+      alive();
+      must(g.ghostty_terminal_get(T, TERMINAL_DATA.mouseTracking, ptr(u8)), "mouse tracking");
+      return u8[0] !== 0;
     },
     close() {
       if (closed) return;

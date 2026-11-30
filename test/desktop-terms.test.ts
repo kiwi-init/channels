@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TermFrame } from "@kiwi/core/term-frame.ts";
 import type { TermEvent } from "../desktop/src/bridge.ts";
-import { termClose, termKeys, termOpen, termPaste, termScroll, termSize } from "../desktop/src/terms.ts";
+import { termClose, termKeys, termMouse, termOpen, termPaste, termScroll, termSize } from "../desktop/src/terms.ts";
 
 const home = mkdtempSync(join(tmpdir(), "kiwi-dt-"));
 writeFileSync(join(home, "daemon.token"), "tok\n");
 
-const frame = (full: boolean, text: string): TermFrame => ({ cols: 10, rows: 2, full, fg: 0xffffff, bg: 0, cursor: null, lines: [{ y: 0, spans: [[null, null, 0, text]] }] });
+const frame = (full: boolean, text: string): TermFrame => ({ cols: 10, rows: 2, full, fg: 0xffffff, bg: 0, cursor: null, mouse: false, lines: [{ y: 0, spans: [[null, null, 0, text]] }] });
 
 const got: Record<string, unknown>[] = [];
 let client: net.Socket | null = null;
@@ -64,12 +64,15 @@ describe("the app's terminals, relayed from the daemon", () => {
     termSize(view.term, 0, 30);
     termScroll(view.term, -5);
     termScroll(view.term, "sideways");
-    await until(() => got.length >= 5);
+    termMouse(view.term, { action: "press", button: "left", x: 2, y: 1 });
+    termMouse(view.term, { action: "press", x: 2, y: 1 });
+    await until(() => got.length >= 6);
     expect(got.slice(1).map(({ verb, id, pane, token, ...rest }) => ({ verb, id, pane, token, rest }))).toEqual([
       { verb: "term-keys", id: 2, pane: "%3", token: "tok", rest: { key: { code: "KeyA", text: "a", shift: false, ctrl: false, alt: false, meta: false, action: "press" } } },
       { verb: "term-paste", id: 3, pane: "%3", token: "tok", rest: { text: "pasted\ntext" } },
       { verb: "term-size", id: 4, pane: "%3", token: "tok", rest: { cols: 100, rows: 30 } },
       { verb: "term-scroll", id: 5, pane: "%3", token: "tok", rest: { by: -5 } },
+      { verb: "term-mouse", id: 6, pane: "%3", token: "tok", rest: { mouse: { action: "press", button: "left", x: 2, y: 1, held: false, shift: false, ctrl: false, alt: false, meta: false } } },
     ]);
 
     client!.write(`${JSON.stringify({ id: 1, ended: true })}\n`);

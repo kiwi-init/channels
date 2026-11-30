@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { encodeFrame, lineText, readTermKey, spanCells, TERM_FLAG, termSide, type TermCell, type TermScreen } from "@kiwi/core/term-frame.ts";
+import { encodeFrame, lineText, readTermKey, readTermMouse, spanCells, TERM_FLAG, termSide, type TermCell, type TermScreen } from "@kiwi/core/term-frame.ts";
 import { hexKeys } from "../src/own-tmux/views.ts";
 
 const cell = (text: string, over: Partial<TermCell> = {}): TermCell => ({ text, width: 1, fg: null, bg: null, flags: 0, ...over });
@@ -48,6 +48,26 @@ describe("keys from the page", () => {
     expect(readTermKey({ code: "Key A" })).toBeNull();
     expect(readTermKey({ code: "KeyA", text: "x".repeat(65) })).toBeNull();
     expect(readTermKey({ code: 3 })).toBeNull();
+  });
+
+  test("a mouse event is an action, a button and a cell; anything else is refused", () => {
+    expect(readTermMouse({ action: "press", button: "left", x: 3.5, y: 2, ctrl: true })).toEqual({
+      action: "press",
+      button: "left",
+      x: 3.5,
+      y: 2,
+      held: false,
+      shift: false,
+      ctrl: true,
+      alt: false,
+      meta: false,
+    });
+    expect(readTermMouse({ action: "motion", x: 1, y: 1, held: true })).toMatchObject({ action: "motion", held: true });
+    expect(readTermMouse({ action: "press", x: 1, y: 1 })).toBeNull();
+    expect(readTermMouse({ action: "press", button: "fourth", x: 1, y: 1 })).toBeNull();
+    expect(readTermMouse({ action: "click", button: "left", x: 1, y: 1 })).toBeNull();
+    expect(readTermMouse({ action: "press", button: "left", x: -1, y: 1 })).toBeNull();
+    expect(readTermMouse({ action: "press", button: "left", x: Number.NaN, y: 1 })).toBeNull();
   });
 
   test("a side is a whole number from 1 to 1000", () => {

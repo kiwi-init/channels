@@ -54,6 +54,8 @@ export interface TermFrame {
   bg: number;
   cursor: TermCursor | null;
   title?: string;
+  /** The program asked for mouse reports: clicks, drags and the wheel go to it (termMouse) instead of selecting text or scrolling history. */
+  mouse: boolean;
   lines: TermLine[];
 }
 
@@ -78,7 +80,7 @@ function spans(cells: readonly TermCell[]): TermSpan[] {
   return out;
 }
 
-export function encodeFrame(screen: TermScreen, title?: string): TermFrame {
+export function encodeFrame(screen: TermScreen, title?: string, mouse = false): TermFrame {
   return {
     cols: screen.cols,
     rows: screen.rows,
@@ -87,6 +89,7 @@ export function encodeFrame(screen: TermScreen, title?: string): TermFrame {
     bg: screen.bg,
     cursor: screen.cursor,
     ...(title === undefined ? {} : { title }),
+    mouse,
     lines: screen.lines.map((l) => ({ y: l.y, spans: spans(l.cells) })),
   };
 }
@@ -115,6 +118,47 @@ export interface TermKey {
   alt?: boolean;
   meta?: boolean;
   action?: "press" | "repeat" | "release";
+}
+
+type TermMouseButton = "left" | "right" | "middle" | "wheelUp" | "wheelDown" | "wheelLeft" | "wheelRight";
+
+export interface TermMouse {
+  action: "press" | "release" | "motion";
+  /** Which button pressed or released; none on a motion with no button held. Wheel turns are presses. */
+  button?: TermMouseButton;
+  /** Where, in cells from the top left (0-based), fractions allowed. */
+  x: number;
+  y: number;
+  /** A motion while a button is held (a drag). */
+  held?: boolean;
+  shift?: boolean;
+  ctrl?: boolean;
+  alt?: boolean;
+  meta?: boolean;
+}
+
+const BUTTONS: readonly TermMouseButton[] = ["left", "right", "middle", "wheelUp", "wheelDown", "wheelLeft", "wheelRight"];
+
+export function readTermMouse(v: unknown): TermMouse | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>;
+  if (r.action !== "press" && r.action !== "release" && r.action !== "motion") return null;
+  const at = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= TERM_MAX_SIDE;
+  if (!at(r.x) || !at(r.y)) return null;
+  if (r.button !== undefined && !BUTTONS.includes(r.button as TermMouseButton)) return null;
+  if (r.action !== "motion" && r.button === undefined) return null;
+  const flag = (k: string): boolean => r[k] === true;
+  return {
+    action: r.action,
+    ...(r.button === undefined ? {} : { button: r.button as TermMouseButton }),
+    x: r.x,
+    y: r.y,
+    held: flag("held"),
+    shift: flag("shift"),
+    ctrl: flag("ctrl"),
+    alt: flag("alt"),
+    meta: flag("meta"),
+  };
 }
 
 const KEY_CODE = /^[A-Za-z0-9]{1,24}$/;

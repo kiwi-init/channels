@@ -98,6 +98,7 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     termOpen: (pane, cols, rows) => t.call("termOpen", pane, cols, rows),
     termKeys: (term, key) => t.call("termKeys", term, key),
     termPaste: (term, text) => t.call("termPaste", term, text),
+    termMouse: (term, mouse) => t.call("termMouse", term, mouse),
     termSize: (term, cols, rows) => t.call("termSize", term, cols, rows),
     termScroll: (term, by) => t.call("termScroll", term, by),
     termClose: (term) => t.call("termClose", term),

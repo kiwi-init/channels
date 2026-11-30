@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import net from "node:net";
 
-import { readTermKey, termSide, type TermFrame } from "@kiwi/core/term-frame.ts";
+import { readTermKey, readTermMouse, termSide, type TermFrame } from "@kiwi/core/term-frame.ts";
 
 import type { TermEvent, TermOpenView } from "./bridge.ts";
 import { daemonSocketPath, daemonToken, kiwiHome } from "./daemon-client.ts";
@@ -89,6 +89,11 @@ export function termKeys(term: unknown, key: unknown): void {
 
 export function termPaste(term: unknown, text: unknown): void {
   if (typeof text === "string" && text.length > 0 && text.length <= PASTE_MAX) send(term, "term-paste", { text });
+}
+
+export function termMouse(term: unknown, mouse: unknown): void {
+  const m = readTermMouse(mouse);
+  if (m) send(term, "term-mouse", { mouse: m });
 }
 
 export function termSize(term: unknown, cols: unknown, rows: unknown): void {
