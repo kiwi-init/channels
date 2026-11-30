@@ -35,7 +35,7 @@ export { authenticate, authenticateSocket, gone, missingFingerprint, readMeta, r
 export { append, expire, idleExpired, leaseNow, leaseTake, markRead, storeBlob, touch } from "./room/messages.ts";
 export { create, directory, setIcon, setSettings, setSnapshot, setTitle, type CreateBody } from "./room/lifecycle.ts";
 export { docsListed, docsPrune, docVersion, docVersions } from "./room/docs.ts";
-export { approve, keysFor, remove, rotate, setCanPost, setRecord, type ApproveBody, type MemberBody } from "./room/members.ts";
+export { approve, keysFor, remove, rotate, setCanPost, setRecord, type ApproveBody } from "./room/members.ts";
 export { dropDelegation, listDelegations, liveDelegation, putDelegation } from "./room/delegations.ts";
 export { refuse, request, requestsChanged, requestsGone, requestStatus, requestTag, requestWait, requireChecked, reveal, setOwnerNonce, watchRequests, type RequestBody } from "./room/requests.ts";
 export { frame, msgFrame, onClientFrame, socketError, type SocketView, takesPresence, wantsEcho, wantsReads, wantsWatch, watchFrame, welcomeFrames } from "./room/sockets.ts";
