@@ -123,17 +123,11 @@ export const joinCommands: Record<string, Command> = {
       const picked = opt.as ?? process.env.KIWI_AS;
       const aliasHere = Object.entries(channels).find(([, c]) => c.roomId === roomId)?.[0];
       const found = picked || !aliasHere ? null : bindingFor(process.cwd(), { who, alias: aliasHere, claim: false });
-      if (found && !who.harness && local.includes(found.as)) {
-        return yield* die(
-          [
-            `this folder already has ${found.as}'s seat in ${aliasHere}, and kiwi can't tell what runs you, so it can't tell whether you are ${found.as}.`,
-            `If you are ${found.as}: kiwi join ${code} ${asOption(found.as)}`,
-            `If you're another agent: kiwi join ${code} --as NAME, then pass --as NAME (or set KIWI_AS=NAME) on every kiwi command you run from here.`,
-          ].join("\n"),
-          2,
-        );
-      }
       const seat = found && found.harness === who.harness && provenSeat(found, who) ? found : null;
+      if (found && !seat && local.includes(found.as))
+        process.stderr.write(
+          `kiwi: not resuming ${found.as}'s seat in ${aliasHere}: nothing shows this is ${found.as} (its session, its process or a launch naming it), so this asks for a new seat. If you are ${found.as}: kiwi join ${code} ${asOption(found.as)}\n`,
+        );
       const auto = !picked && !(seat && local.includes(seat.as));
       const askingKey = [roomId, process.cwd(), who.harness ?? "", shellKey(who)].join(" ");
       let name = picked ? yield* agentName() : seat && !auto ? seat.as : "";

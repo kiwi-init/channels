@@ -152,13 +152,13 @@ test("a join that opened the seat before a hold binds nothing once the seat went
   const opened = seatHolds(loadConfig(), "ch", "joiner");
   holdSeat("ch", "joiner", "loop");
   bindHeldSeat("ch", "joiner", "loop", { harness: "codex", session: "new" }, "loop");
-  expect(bindDirectory(dir, { alias: "ch", as: "joiner", harness: "codex", session: "old" }, () => false, opened)).toBe(false);
+  expect(bindDirectory(dir, { alias: "ch", as: "joiner", harness: "codex", session: "old" }, opened)).toBe(false);
   expect(
     all()
       .filter((b) => b.as === "joiner")
       .map((b) => b.session),
   ).toEqual(["new"]);
-  expect(bindDirectory(dir, { alias: "ch", as: "joiner", harness: "codex", session: "later" }, () => false, seatHolds(loadConfig(), "ch", "joiner"))).toBe(true);
+  expect(bindDirectory(dir, { alias: "ch", as: "joiner", harness: "codex", session: "later" }, seatHolds(loadConfig(), "ch", "joiner"))).toBe(true);
 });
 
 const killed = async (): Promise<number> => {

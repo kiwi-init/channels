@@ -246,18 +246,14 @@ function heldElsewhere(b: Binding, who: Here, listening: (alias: string, as: str
  * Remember that an agent working in `dir` is `b.as` on channel `b.alias`, alongside any other
  * agents working there. Returns false for home/root.
  */
-export function bindDirectory(dir: string, b: Binding, listening: (alias: string, as: string) => boolean = () => false, opened?: number): boolean {
+export function bindDirectory(dir: string, b: Binding, opened?: number): boolean {
   if (tooBroad(dir)) return false;
   const at = resolve(dir);
   let bound = true;
   updateConfig((cfg) => {
     bound = !seatHeldAway(cfg, b.alias, b.as) && (opened === undefined || seatRefusal(cfg, b.alias, b.as, opened) === null);
     if (!bound) return;
-    // Without a session nothing could tell two seats apart later, so a sessionless seat replaces the others like it (the last join wins, as before seats),
-    // except one whose agent is listening right now: that's another agent at work here, not an older seat of this one.
-    const others = seatsAt(cfg, at).filter(
-      (s) => !(s.alias === b.alias && s.as === b.as) && (!!s.hold || !(b.harness && !b.session && !s.session && s.harness === b.harness && !listening(s.alias, s.as))),
-    );
+    const others = seatsAt(cfg, at).filter((s) => !sameSeat(s, b));
     const holds = seatHolds(cfg, b.alias, b.as);
     const replaced = seatsAt(cfg, at).find((s) => sameSeat(s, b));
     store(cfg, at, [...others, { ...b, ...pinnedFor(b), ...(b.pid && !b.started ? startOf(b.pid) : {}), ...(holds ? { holds } : {}), at: Date.now() }]);
@@ -296,7 +292,7 @@ export interface SeatOptions {
 }
 
 function sameAgent(b: Binding, who: Here, launch: string | null): boolean {
-  if (launch !== null || (!!b.session && b.session === who.session)) return true;
+  if (launch !== null || (!!b.session && b.session === who.session && !/-pid-\d+$/.test(b.session))) return true;
   if (!who.pid || b.pid !== who.pid || !b.started) return false;
   return b.started === processStart(who.pid);
 }

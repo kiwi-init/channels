@@ -170,3 +170,47 @@ describe("a join resumes a seat only when it is that agent's (#20527)", () => {
     expect(listed.match(/^\S+\s+[a-z]+-[a-z]+ /gm)?.length).toBe(3);
   });
 });
+
+describe("a join that can't prove a seat asks for a new one and keeps the old one (#20527)", () => {
+  test("a harness with no session: the second join is admitted as a new seat, and both seats stay bound", async () => {
+    const owner = scratch("gem-own");
+    const code = created(await ok(owner, ["create", "alpha", "--as", "boss"]));
+    const h = scratch("gem");
+    const gemini = { CLAUDECODE: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_PID: "", CODEX_THREAD_ID: "", GEMINI_CLI: "1" };
+    try {
+      const first = youAre((await join_(owner, h, code, gemini)).out);
+      const again = await join_(owner, h, code, gemini);
+      const second = youAre(again.out);
+      expect(second).not.toBe(first);
+      expect(again.out).not.toContain("resumed");
+      expect(again.err).toContain(`not resuming ${first}'s seat in alpha`);
+      expect(
+        seatsIn(h)
+          .map((b) => b.as)
+          .sort(),
+      ).toEqual([first, second].sort());
+    } finally {
+      await stopDaemon(daemonSock(h));
+    }
+  });
+
+  test("a bare shell with a seat already in the folder asks for a new seat instead of stopping, and leaves that seat alone", async () => {
+    const owner = scratch("bare-own");
+    const code = created(await ok(owner, ["create", "alpha", "--as", "boss"]));
+    const h = scratch("bare");
+    const bare = { CLAUDECODE: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_PID: "", CODEX_THREAD_ID: "" };
+    try {
+      const first = youAre((await join_(owner, h, code, bare)).out);
+      const before = seatsIn(h);
+      const again = await run(h, ["join", code, "--timeout", "2s"], bare);
+      expect(again.code).toBe(3);
+      const asked = /asked to join as (\S+)\./.exec(again.out)?.[1];
+      expect(asked).toBeDefined();
+      expect(asked).not.toBe(first);
+      expect(again.err).toContain(`kiwi join ${code} --as ${first}`);
+      expect(seatsIn(h)).toEqual(before);
+    } finally {
+      await stopDaemon(daemonSock(h));
+    }
+  });
+});

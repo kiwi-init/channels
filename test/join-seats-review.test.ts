@@ -60,16 +60,17 @@ describe("review fixes (#1352)", () => {
     const PLAIN = { CLAUDECODE: "" };
     const first = youAre((await join_(owner, h, code, PLAIN)).out);
     expect(first).toMatch(HANDLE);
-    const again = await run(h, ["join", code], PLAIN);
-    expect(again.code).toBe(2);
-    expect(again.err).toContain(`this folder already has ${first}'s seat`);
+    const again = await join_(owner, h, code, PLAIN);
+    const second = youAre(again.out);
+    expect(second).not.toBe(first);
+    expect(again.err).toContain(`not resuming ${first}'s seat`);
     expect(again.err).toContain(`kiwi join ${code} --as ${first}`);
     expect((await join_(owner, h, code, PLAIN, h, ["--as", "glm"])).out).toContain('You\'re "glm"');
     const cfg = JSON.parse(readFileSync(join(h, "config.json"), "utf8")) as { bindings?: Record<string, { as: string } | { as: string }[]> };
     const seated = Object.values(cfg.bindings ?? {})
       .flatMap((v) => (Array.isArray(v) ? v : [v]))
       .map((b) => b.as);
-    expect(seated.sort()).toEqual([first, "glm"].sort());
+    expect(seated.sort()).toEqual([first, second, "glm"].sort());
     await ok(h, ["--as", first, "send", "from agent"], PLAIN);
     await ok(h, ["--as", "glm", "send", "from glm"], PLAIN);
     const log = await ok(owner, ["log"]);

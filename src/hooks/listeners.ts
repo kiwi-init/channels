@@ -15,7 +15,7 @@ export function seatsFor(dir: string, opts: Omit<SeatOptions, "listeners"> = {})
 }
 
 export function bindDirectory(dir: string, b: Binding, opened?: number): boolean {
-  return bindSeat(dir, b, isListening, opened);
+  return bindSeat(dir, b, opened);
 }
 
 function listenerDir(): string {
