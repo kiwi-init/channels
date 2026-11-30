@@ -3,11 +3,12 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { followOwnTmux } from "../src/own-tmux/follow.ts";
-import { OWN_SESSION, OwnTmux, ownTmuxSocket, type OwnTmuxEvent } from "../src/own-tmux/server.ts";
+import { OWN_SESSION, OwnTmux, ownTmuxRuns, ownTmuxSocket, type OwnTmuxEvent } from "../src/own-tmux/server.ts";
+import { ownTmuxBin } from "./own-tmux-bin.ts";
 import { findVtLibrary } from "../src/own-tools.ts";
 import type { Frame } from "../src/vt/vt.ts";
 
-const tmux = Bun.which("tmux");
+const tmux = ownTmuxBin();
 const lib = findVtLibrary();
 const ESC = "\x1b";
 
@@ -60,6 +61,14 @@ describe.skipIf(!tmux || !lib)("Channels' own tmux, followed in control mode", (
     const opts = await own.tmux(["show-options", "-g", "-v", "window-size"]);
     expect(opts.stdout.trim()).toBe("manual");
     expect(own.panes()).toEqual([]);
+  });
+
+  test("a tmux older than 3.7 is refused in plain words: it crashes under window-size manual", async () => {
+    expect(["tmux 3.6a", "tmux 3.4", "tmux 2.9"].map(ownTmuxRuns)).toEqual([false, false, false]);
+    expect(["tmux 3.7", "tmux 3.8", "tmux 4.0", "tmux next-3.9", "tmux master"].map(ownTmuxRuns)).toEqual([true, true, true, true, true]);
+    const fake = join(home, "old-tmux");
+    writeFileSync(fake, "#!/bin/sh\necho 'tmux 3.6a'\n", { mode: 0o755 });
+    await expect(new OwnTmux(join(home, "old"), fake).ensure()).rejects.toThrow(/tmux 3\.7 or newer, and .* is tmux 3\.6a/);
   });
 
   test("a home too deep for a Unix socket path is refused in plain words", async () => {

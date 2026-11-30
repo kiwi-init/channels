@@ -11,6 +11,14 @@ const RUN_MS = 5_000;
 const REATTACH_MS = 1_000;
 const DETACH_MS = 2_000;
 const SOCKET_MAX = 103;
+const MIN_TMUX: readonly [number, number] = [3, 7];
+
+export function ownTmuxRuns(version: string): boolean {
+  const m = /(\d+)\.(\d+)/.exec(version);
+  if (!m) return /\b(?:master|next)\b/.test(version);
+  const [major, minor] = [Number(m[1]), Number(m[2])];
+  return major > MIN_TMUX[0] || (major === MIN_TMUX[0] && minor >= MIN_TMUX[1]);
+}
 
 const OWN_TMUX_CONF = [
   "set -s exit-empty off",
@@ -126,8 +134,17 @@ export class OwnTmux {
     return this.vtWhy;
   }
 
+  async usable(): Promise<void> {
+    const version = (await run([this.bin, "-V"])).stdout.trim();
+    if (!ownTmuxRuns(version))
+      throw new Error(
+        `Channels runs agents in tmux ${MIN_TMUX.join(".")} or newer, and ${this.bin} is ${version || "not a tmux that runs"} (older ones crash with the window sizes Channels sets): the Channels app brings its own`,
+      );
+  }
+
   async resume(): Promise<boolean> {
     if (process.platform === "win32" || !(await this.alive())) return false;
+    await this.usable();
     await this.attach();
     return true;
   }
@@ -135,6 +152,7 @@ export class OwnTmux {
   async ensure(): Promise<void> {
     if (process.platform === "win32") throw new Error("Channels' own tmux doesn't run on Windows");
     if (Buffer.byteLength(this.socket) > SOCKET_MAX) throw new Error(`${this.socket} is longer than the ${SOCKET_MAX} bytes a Unix socket path can be: give Kiwi a shorter home`);
+    await this.usable();
     this.closing = false;
     privateDir(ownTmuxDir(this.home));
     writeFileSync(this.conf, OWN_TMUX_CONF, { mode: 0o600 });

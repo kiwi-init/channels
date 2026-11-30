@@ -198,11 +198,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - name: libkiwi-vt, so the own tmux tests run
+      - name: the app's own tmux and libkiwi-vt, so the own tmux tests run on what the app ships
         uses: ./.github/actions/own-tools
-        with:
-          tmux: "false"
       - run: bun scripts/ci-tests.ts flows
+        env:
+          KIWI_TEST_TMUX: ${{ github.workspace }}/dist/tmux
 
   # The app, the CLI binary and the worker, each built and smoke-tested.
   build:
