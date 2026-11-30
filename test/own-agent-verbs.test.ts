@@ -1,3 +1,4 @@
+import { ownTmuxBin } from "./own-tmux-bin.ts";
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +9,7 @@ import { agentVerb, isAgentVerb, type AgentDeps } from "../src/own-tmux/verbs.ts
 import { stopTree } from "../src/stop-tree.ts";
 import { pickAgent } from "../src/cli/commands/new.ts";
 
-const tmux = Bun.which("tmux");
+const tmux = ownTmuxBin();
 
 setDefaultTimeout(30_000);
 

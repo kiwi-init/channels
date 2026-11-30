@@ -1,3 +1,4 @@
+import { ownTmuxBin } from "./own-tmux-bin.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,7 @@ import { memoryBudget } from "./check.ts";
 
 setDefaultTimeout(90_000);
 
-const tmux = Bun.which("tmux");
+const tmux = ownTmuxBin();
 const main = join(import.meta.dir, "..", "src", "cli", "main.ts");
 
 async function until<T>(what: string, check: () => Promise<T | null | undefined | false>, ms = 20_000): Promise<T> {
@@ -32,7 +33,7 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
   const bin = join(root, "bin");
   const work = join(root, "work");
   const dataDir = join(root, "relay");
-  const saved = { KIWI_HOME: process.env.KIWI_HOME, PATH: process.env.PATH, SHELL: process.env.SHELL };
+  const saved = { KIWI_HOME: process.env.KIWI_HOME, PATH: process.env.PATH, SHELL: process.env.SHELL, KIWI_TMUX: process.env.KIWI_TMUX };
   let relay: ReturnType<typeof startRelay> | undefined;
   let daemon: Daemon | undefined;
   let env: Record<string, string> = {};
@@ -53,6 +54,7 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
     process.env.KIWI_HOME = home;
     process.env.PATH = `${bin}:${saved.PATH ?? ""}`;
     process.env.SHELL = "/bin/sh";
+    process.env.KIWI_TMUX = tmux!;
     env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
     relay = startRelay({ port: 0, hostname: "127.0.0.1", dataDir });
     const owner = await generateIdentity("human");
