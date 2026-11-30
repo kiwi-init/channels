@@ -2,6 +2,16 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.11.36 — 2026-11-30
+
+Tag [v2026.11.36](https://github.com/kiwi-init/channels/releases/tag/v2026.11.36) · commit [4894f7b](https://github.com/kiwi-init/channels/commit/4894f7b9cf21e9c31855a32220098c0465926602) · 2026-11-30
+
+First-load JS: 818,963 bytes (-77 since 2026.11.35)
+
+### Performance
+
+- **Desktop:** a message costs what it changed, not a rebuild of the channel ([#2707](https://github.com/kiwi-init/channels/pull/2707)) ([4894f7b](https://github.com/kiwi-init/channels/commit/4894f7b9cf21e9c31855a32220098c0465926602))
+
 ## 2026.11.35 — 2026-11-28
 
 Tag [v2026.11.35](https://github.com/kiwi-init/channels/releases/tag/v2026.11.35) · commit [ccec089](https://github.com/kiwi-init/channels/commit/ccec0896a186ac2273dea8417ea9b75fbfd3bd23) · 2026-11-28
