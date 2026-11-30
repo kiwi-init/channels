@@ -5,8 +5,10 @@ import { agentPort } from "./port.ts"
 
 const EVERY_MS = 2_000
 
+let last: OwnAgentView[] = []
+
 export function useOwnAgent(code: string, name: string | null): { agent: OwnAgentView | null; refresh: () => void } {
-  const [list, setList] = useState<OwnAgentView[]>([])
+  const [list, setList] = useState<OwnAgentView[]>(last)
   const [asked, setAsked] = useState(0)
   useEffect(() => {
     const port = agentPort()
@@ -17,7 +19,10 @@ export function useOwnAgent(code: string, name: string | null): { agent: OwnAgen
       void port
         .agents()
         .then(
-          (got) => live && setList(got),
+          (got) => {
+            last = got
+            if (live) setList(got)
+          },
           () => live && setList([])
         )
         .finally(() => {

@@ -211,6 +211,8 @@ const words = {
   "term.ended": "This terminal closed",
   "term.failed": "Couldn't open this terminal: {why}",
   "term.old.app": "this version of Channels has no terminals; update it",
+  "term.dm.view": "Show",
+  "term.dm.messages": "Messages",
   "panes.blank.title": "Drag something here",
   "panes.blank.hint": "A room, a task, a tab or another pane. Or pick one in the sidebar.",
   "panes.blank.specs": "Specs",

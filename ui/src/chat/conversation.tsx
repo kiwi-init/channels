@@ -21,7 +21,7 @@ import { Loading } from "~/kit/bits"
 import { land } from "~/kit/glide"
 import { later } from "~/kit/later"
 import { day, sameDay } from "~/kit/time"
-import { type Channel, type Message, type Person, type Where } from "~/model"
+import { memberOf, type Channel, type Message, type Person, type Where } from "~/model"
 import { liveOf, workingIn } from "~/doing"
 import { sameWhere, useGo, useActions, useNav, useChannelHere } from "~/nav"
 import { keepSpot, spotAt, spotKey, type Spot } from "~/places"
@@ -38,6 +38,7 @@ const HistoryFold = later(() => import("~/chat/compact").then((m) => m.HistoryFo
 const ProposalCard = later(() => import("~/chat/compact").then((m) => m.ProposalCard))
 const LiveThreadDoc = later(loadDocView)
 const QuotePick = later(() => import("~/chat/quote-pick").then((m) => m.QuotePick))
+const AgentDm = later(() => import("~/term/agent-dm").then((m) => m.AgentDm))
 const HoldBanner = later(() => import("~/chat/feed-notes").then((m) => m.HoldBanner))
 const Start = later(() => import("~/chat/feed-notes").then((m) => m.Start))
 
@@ -203,7 +204,7 @@ export function Conversation({ channel, jump }: { channel: Channel; jump: Jump |
           ? between(channel, where.between)
           : `T${where.task}`
 
-  return (
+  const chat = (
     <ReplyContext.Provider value={replying}>
       <EditHere.Provider value="main">
         {channel.hold && (
@@ -225,6 +226,14 @@ export function Conversation({ channel, jump }: { channel: Channel; jump: Jump |
         )}
       </EditHere.Provider>
     </ReplyContext.Provider>
+  )
+  if (where.kind !== "dm" || memberOf(channel, where.with)?.kind !== "agent") return chat
+  return (
+    <Suspense fallback={chat}>
+      <AgentDm key={where.with} channel={channel} name={where.with}>
+        {chat}
+      </AgentDm>
+    </Suspense>
   )
 }
 

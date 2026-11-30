@@ -125,6 +125,8 @@ export default {
   "term.ended": "Este terminal foi fechado",
   "term.failed": "Não foi possível abrir este terminal: {why}",
   "term.old.app": "esta versão do Channels não tem terminais; atualize-a",
+  "term.dm.view": "Mostrar",
+  "term.dm.messages": "Mensagens",
   "panes.blank.title": "Arraste algo para cá",
   "panes.blank.hint": "Uma sala, uma tarefa, uma aba ou outro painel. Ou escolha um na barra lateral.",
   "panes.blank.specs": "Especificações",
