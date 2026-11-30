@@ -143,9 +143,8 @@ export const joinCommands: Record<string, Command> = {
           name = mine && local.includes(mine) ? mine : freeHandle([...local.map((n) => ({ name: n })), ...waiting]);
           c.asking = asker === null ? asking : { ...asking, [askingKey]: { as: name, at: mine && local.includes(mine) ? asking[askingKey]!.at : now } };
         });
-        if (asker === null)
-          process.stderr.write(`kiwi: can't tell when this process started, so a retry can't find this request on its own; to wait on it again, run: kiwi join ${code} ${asOption(name)}\n`);
       }
+      const again = asker === null && !picked ? `run the same command again with ${asOption(name)} added` : "run exactly the same command again";
       const doneAsking = keys.update((c) => {
         if (c.asking && asker !== null) delete c.asking[askingKey];
       });
@@ -303,7 +302,7 @@ export const joinCommands: Record<string, Command> = {
           [
             `asked to join as ${name}.`,
             `your request says you run on: ${cardLine(card)}`,
-            `waiting for the owner to open your request… Leave this running until it prints "joined" (up to ${wait}). If your shell stops it first, run the exact same command again (same request; with a short tool timeout, add --timeout 2m and repeat). Never type or guess the code it shows.`,
+            `waiting for the owner to open your request… Leave this running until it prints "joined" (up to ${wait}). If your shell stops it first, ${again} (same request; with a short tool timeout, add --timeout 2m and repeat). Never type or guess the code it shows.`,
             background
               ? `If this command isn't running in the background, stop it and run it again ${background}: it waits for the owner, then keeps listening for you, and that is what wakes you in this session.`
               : null,
@@ -347,8 +346,8 @@ export const joinCommands: Record<string, Command> = {
       if (Option.isSome(admitted)) return yield* settle(admitted.value.access, admitted.value.how);
       return yield* die(
         shown
-          ? `still waiting for approval (code ${shown}). This isn't an error: run exactly the same command again to keep waiting (same request, same code).`
-          : "the owner hasn't opened your request yet. This isn't an error: run exactly the same command again to keep waiting (same request).",
+          ? `still waiting for approval (code ${shown}). This isn't an error: ${again} to keep waiting (same request, same code).`
+          : `the owner hasn't opened your request yet. This isn't an error: ${again} to keep waiting (same request).`,
         3,
       );
     }),

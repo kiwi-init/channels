@@ -214,3 +214,30 @@ describe("a join that can't prove a seat asks for a new one and keeps the old on
     }
   });
 });
+
+describe("the retry a pending join asks for finds the same request (#20527)", () => {
+  test("a process whose start can't be read is told to add --as, and doing so waits on the same request; an ordinary join is told to repeat itself", async () => {
+    const owner = scratch("retry-own");
+    const code = created(await ok(owner, ["create", "alpha", "--as", "boss"]));
+    const h = scratch("retry");
+    const unknownStart = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "", CLAUDE_PID: String(2 ** 22 + 4343), CODEX_THREAD_ID: "" };
+    const first = await run(h, ["join", code, "--timeout", "2s"], unknownStart);
+    expect(first.code).toBe(3);
+    const name = /asked to join as (\S+)\./.exec(first.out)![1]!;
+    const told = `run the same command again with --as ${name} added`;
+    expect(first.out).toContain(`If your shell stops it first, ${told} (same request;`);
+    expect(first.err).toContain(`This isn't an error: ${told} to keep waiting`);
+    expect(first.out + first.err).not.toContain("run exactly the same command again");
+    const retried = await run(h, ["join", code, "--as", name, "--timeout", "2s"], unknownStart);
+    expect(retried.code).toBe(3);
+    expect(retried.out).toContain(`asked to join as ${name}.`);
+    expect((await ok(owner, ["--as", "human", "requests"])).match(/^\S+\s+[a-z]+-[a-z]+ /gm)?.length).toBe(1);
+
+    const plain = scratch("retry-plain");
+    const bare = { CLAUDECODE: "", CLAUDE_CODE_SESSION_ID: "", CLAUDE_PID: "", CODEX_THREAD_ID: "" };
+    const ordinary = await run(plain, ["join", code, "--timeout", "2s"], bare);
+    expect(ordinary.code).toBe(3);
+    expect(ordinary.out).toContain("If your shell stops it first, run exactly the same command again (same request;");
+    expect(ordinary.err).toContain("This isn't an error: run exactly the same command again to keep waiting");
+  });
+});
