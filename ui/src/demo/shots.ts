@@ -19,6 +19,7 @@ export interface Shot {
   wm?: "floating"
   copyRefused?: true
   terminal?: true
+  agents?: true
 }
 
 const PAID: Partial<Usage> = { plan: "paid", used: 3_120, limit: 100_000, paidLimit: 100_000, upgradeUrl: null, billingUrl: "https://billing.stripe.com/demo" }
@@ -135,6 +136,10 @@ export const SHOTS: Record<string, Shot> = {
   invite: kiwi({ modal: { kind: "invite" } }),
   "add-agent": kiwi({ modal: { kind: "add-agent" } }),
   "add-agent-copy-refused": { ...kiwi({ modal: { kind: "add-agent" } }), copyRefused: true },
+  "add-agent-start": { ...kiwi({ modal: { kind: "add-agent" } }), agents: true },
+  "agent-terminal": { ...kiwi({ modal: { kind: "person", name: "win" } }), agents: true },
+  "agent-asking": { ...kiwi({ modal: { kind: "person", name: "atlas" } }), agents: true },
+  "agent-stopped": { ...kiwi({ modal: { kind: "person", name: "ridge" } }), agents: true },
   palette: kiwi({ dialog: "palette" }),
   "new-channel": kiwi({ dialog: "new-channel" }),
   join: kiwi({ dialog: "join" }),

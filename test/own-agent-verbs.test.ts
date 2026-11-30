@@ -9,6 +9,8 @@ import { agentVerb, isAgentVerb, seatCommand, type AgentDeps } from "../src/own-
 import { placedLauncher, type Launcher } from "../src/up/launch.ts";
 import { stopTree } from "../src/stop-tree.ts";
 import { pickAgent } from "../src/cli/commands/new.ts";
+import { findVtLibrary } from "../src/own-tools.ts";
+import type { OwnAgent } from "../src/own-tmux/agents.ts";
 
 const tmux = ownTmuxBin();
 
@@ -106,8 +108,47 @@ describe.skipIf(!tmux)("the agent verbs on Kiwi's own tmux", () => {
   });
 });
 
+describe.skipIf(!tmux || !findVtLibrary())("the agents list reads each pane's screen through libghostty", () => {
+  const home = mkdtempSync(join(existsSync("/tmp") ? "/tmp" : tmpdir(), "kiwi-as-"));
+  const dir = realpathSync(mkdtempSync(join(home, "work-")));
+  const own = new OwnTmux(home, tmux!, { reattachMs: 50 });
+  const d: AgentDeps = {
+    own,
+    home,
+    config: () => ({ channels: {}, bindings: {} }) as unknown as Config,
+    kiwi: () => ["kiwi"],
+    stop: (pid) => stopTree(pid, 1_000),
+    start: async (_harness, line) => ["sh", "-c", 'printf "%s\\n" "$1"; exec sleep 60', "agent", line],
+  };
+
+  afterAll(async () => {
+    await own.kill();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  test("a busy screen, a question and an empty prompt read as working, waiting and idle", async () => {
+    await agentVerb("agent-new", { harness: "claude", dir, line: "✻ Working… (esc to interrupt)", name: "busy" }, d);
+    await agentVerb("agent-new", { harness: "claude", dir, line: "Do you want to make this edit? (y/n)", name: "asking" }, d);
+    await agentVerb("agent-new", { harness: "claude", dir, line: ">", name: "idle" }, d);
+    const read = await until("every pane's screen read", async () => {
+      const { agents } = (await agentVerb("agents", {}, d)) as { agents: OwnAgent[] };
+      const by = Object.fromEntries(agents.map((a) => [a.name, a.activity]));
+      return by["busy"] === "working" && by["asking"] === "waiting" && by["idle"] === "idle" ? by : null;
+    });
+    expect(read).toEqual({ busy: "working", asking: "waiting", idle: "idle" });
+  });
+});
+
 test("kiwi agents finds one agent by its handle, its window's name or its pane, and says when a name is ambiguous", () => {
-  const a = (pane: string, name: string, seat: { alias: string; as: string } | null) => ({ pane, window: "@1", name, dir: "/w", dead: false, seat: seat && { ...seat, harness: "claude" } });
+  const a = (pane: string, name: string, seat: { alias: string; as: string } | null) => ({
+    pane,
+    window: "@1",
+    name,
+    dir: "/w",
+    dead: false,
+    activity: null,
+    seat: seat && { ...seat, code: null, harness: "claude" },
+  });
   const listed = [a("%1", "builder", { alias: "dev", as: "ann" }), a("%2", "builder", { alias: "ops", as: "bo" }), a("%3", "codex", null)];
   expect(pickAgent(listed, "ann")).toMatchObject({ pane: "%1" });
   expect(pickAgent(listed, "%3")).toMatchObject({ pane: "%3" });

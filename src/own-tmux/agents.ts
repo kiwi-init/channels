@@ -2,6 +2,8 @@ import type { Config, SeatRecord } from "../config.ts";
 import { loginPath, loginShell } from "../login-shell.ts";
 import { loginArgv } from "../loop/login-argv.ts";
 import { isLoopHarness, recipeFor, type LoopHarness } from "../loop/recipes.ts";
+import { screenActivity } from "../daemon/wake-pane.ts";
+import type { Vt } from "../vt/vt.ts";
 import { stopTree } from "../stop-tree.ts";
 import { seatArgv } from "../up/launch.ts";
 import { OWN_SESSION } from "./server.ts";
@@ -11,6 +13,7 @@ type Ran = { status: number | null; stdout: string; stderr: string };
 export interface OwnServer {
   readonly socket: string;
   tmux(args: readonly string[]): Promise<Ran>;
+  vt?(pane: string): Vt | null;
 }
 
 export interface Placed {
@@ -18,11 +21,14 @@ export interface Placed {
   window: string;
 }
 
+type PaneActivity = "working" | "waiting" | "idle";
+
 export interface OwnAgent extends Placed {
   name: string;
   dir: string;
   dead: boolean;
-  seat: { alias: string; as: string; harness: string | null } | null;
+  activity: PaneActivity | null;
+  seat: { alias: string; code: string | null; as: string; harness: string | null } | null;
 }
 
 const PANE = /^%\d+$/;
@@ -149,6 +155,15 @@ export async function listAgents(t: OwnServer, cfg: Config): Promise<OwnAgent[]>
     .filter(([pane, , , , , hold]) => isPane(pane) && hold !== "1")
     .map(([pane = "", window = "", name = "", dir = "", dead = ""]) => {
       const seat = seatIn(cfg, t.socket, pane);
-      return { pane, window, name, dir: seat?.dir ?? dir, dead: dead === "1", seat: seat ? { alias: seat.record.alias, as: seat.record.as, harness: seat.record.harness ?? null } : null };
+      const vt = dead === "1" ? null : (t.vt?.(pane) ?? null);
+      return {
+        pane,
+        window,
+        name,
+        dir: seat?.dir ?? dir,
+        dead: dead === "1",
+        activity: vt ? screenActivity(vt.screen(), seat?.record.harness, vt.look()) : null,
+        seat: seat ? { alias: seat.record.alias, code: cfg.channels[seat.record.alias]?.code ?? null, as: seat.record.as, harness: seat.record.harness ?? null } : null,
+      };
     });
 }

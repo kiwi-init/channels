@@ -124,3 +124,27 @@
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+.add-way {
+  display: flex;
+}
+
+.add-way button {
+  flex: 1;
+}
+
+.add-folder {
+  display: flex;
+  gap: 8px;
+}
+
+.add-folder .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.add-foot {
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}

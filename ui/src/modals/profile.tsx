@@ -4,10 +4,14 @@ import "~/styles/person.css"
 import type { SharedWork } from "@kiwi/core/shared-seats.ts"
 import { Fragment, useState, type ReactNode } from "react"
 
+import type { OwnAgentView } from "../../../desktop/src/bridge.ts"
+import { useOwnAgent } from "~/agents/own"
+import { agentPort } from "~/agents/port"
+
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { tr } from "~/i18n/rich"
-import { Avatar, Dot, statusWord } from "~/kit/bits"
+import { Avatar, cx, Dot, statusWord } from "~/kit/bits"
 import { Empty } from "~/kit/empty"
 import { Toggle } from "~/kit/form"
 import { Modal } from "~/kit/modal"
@@ -17,11 +21,12 @@ import { Icon } from "~/kit/icons"
 import { ageOf, ago } from "~/kit/time"
 import { copyText } from "~/kit/toasts"
 import { memberOf, trusted, type App, type Channel, type Person, type Task } from "~/model"
-import { useApp, useGo } from "~/nav"
+import { useApp, useGo, useToast } from "~/nav"
 import { devicesOf, nickname, roleWord, seatRoot, shown, Shown } from "~/names"
 import { contextOf, liveOf, restOf } from "~/doing"
 import { Confirm, Group, InlineEdit, Row } from "~/settings/controls"
 import { personGo } from "~/person-go"
+import { showDoc } from "~/panes/ops"
 
 const since = (at: number): string => {
   const age = ageOf(at)
@@ -81,7 +86,7 @@ export function Profile({ channel, name, onClose }: { channel: Channel; name: st
             : t("modals.profile.shares.elsewhere", { who: `@${o.agent}`, channel: o.alias })}
         </p>
       ))}
-      {!person.left && <Doors channel={channel} person={person} />}
+      {!person.left && <Doors channel={channel} person={person} onClose={onClose} />}
       <Tasks channel={channel} person={person} />
       <Facts channel={channel} person={person} />
       {manages && <Manage channel={channel} person={person} />}
@@ -162,8 +167,9 @@ function Tasks({ channel, person }: { channel: Channel; person: Person }) {
   )
 }
 
-function Doors({ channel, person }: { channel: Channel; person: Person }) {
+function Doors({ channel, person, onClose }: { channel: Channel; person: Person; onClose: () => void }) {
   const go = useGo()
+  const own = useOwnAgent(channel.code, person.kind === "agent" ? person.name : null)
   if (person.you)
     return (
       <div className="actions">
@@ -173,11 +179,70 @@ function Doors({ channel, person }: { channel: Channel; person: Person }) {
       </div>
     )
   return (
-    <div className="actions">
-      <button type="button" className="btn is-primary" onClick={() => go({ to: "where", where: { kind: "dm", with: seatRoot(channel, person.name) } })}>
-        {t("modals.profile.message")}
+    <>
+      <div className="actions">
+        <button type="button" className="btn is-primary" onClick={() => go({ to: "where", where: { kind: "dm", with: seatRoot(channel, person.name) } })}>
+          {t("modals.profile.message")}
+        </button>
+        {own.agent && <TerminalDoors code={channel.code} name={person.name} agent={own.agent} refresh={own.refresh} onClose={onClose} />}
+      </div>
+      {own.agent && <TerminalState agent={own.agent} />}
+    </>
+  )
+}
+
+const TERMINAL_STATE: Record<NonNullable<OwnAgentView["activity"]> | "stopped" | "running", Key> = {
+  working: "modals.profile.terminal.working",
+  waiting: "modals.profile.terminal.waiting",
+  idle: "modals.profile.terminal.idle",
+  stopped: "modals.profile.terminal.stopped",
+  running: "modals.profile.terminal.running",
+}
+
+const TERMINAL_TONE: Record<keyof typeof TERMINAL_STATE, string> = { working: "tone-doing", waiting: "tone-decide", idle: "dim", running: "dim", stopped: "dimmer" }
+
+function TerminalState({ agent }: { agent: OwnAgentView }) {
+  const state = agent.dead ? "stopped" : (agent.activity ?? "running")
+  return <p className={cx("person-terminal", TERMINAL_TONE[state])}>{t(TERMINAL_STATE[state])}</p>
+}
+
+function TerminalDoors({ code, name, agent, refresh, onClose }: { code: string; name: string; agent: OwnAgentView; refresh: () => void; onClose: () => void }) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const port = agentPort()
+  const act = (verb: "stop" | "restart") => {
+    if (!port) return
+    setBusy(true)
+    void (verb === "stop" ? port.agentStop(agent.pane) : port.agentRestart(agent.pane))
+      .then((r) => {
+        if (!r.ok) toast(t(verb === "stop" ? "modals.profile.terminal.stop.failed" : "modals.profile.terminal.restart.failed", { why: r.detail }), "error")
+      })
+      .finally(() => {
+        setBusy(false)
+        refresh()
+      })
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="btn"
+        onClick={() => {
+          showDoc(code, null, { kind: "terminal", pane: agent.pane, agent: name }, false)
+          onClose()
+        }}
+      >
+        {t("modals.profile.terminal.open")}
       </button>
-    </div>
+      <button type="button" className="btn" disabled={busy} onClick={() => act("restart")}>
+        {agent.dead ? t("modals.profile.terminal.start.again") : t("modals.profile.terminal.restart")}
+      </button>
+      {!agent.dead && (
+        <button type="button" className="btn is-quiet" disabled={busy} onClick={() => act("stop")}>
+          {t("modals.profile.terminal.stop")}
+        </button>
+      )}
+    </>
   )
 }
 

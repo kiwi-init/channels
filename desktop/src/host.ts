@@ -33,6 +33,7 @@ export interface Host {
   reload(): void;
   restartToUpdate(): boolean;
   saveDownload(name: string, text: string): Promise<string>;
+  pickFolder(): Promise<string | null>;
   tellKeys(m: HostToKeys): void;
 }
 

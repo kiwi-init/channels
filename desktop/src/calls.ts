@@ -141,5 +141,10 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     harnesses: () => t.call("harnesses"),
     machines: () => t.call("machines"),
     settingsOn: (machinePk) => t.call("settingsOn", machinePk),
+    agentNew: (req) => t.call("agentNew", req),
+    agents: () => t.call("agents"),
+    agentStop: (pane) => t.call("agentStop", pane),
+    agentRestart: (pane) => t.call("agentRestart", pane),
+    chooseFolder: () => t.call("chooseFolder"),
   };
 }

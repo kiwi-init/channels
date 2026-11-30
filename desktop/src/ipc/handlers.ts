@@ -1,4 +1,5 @@
 import type { Handlers } from "../calls.ts";
+import { agentsCalls } from "./agents.ts";
 import type { Host } from "../host.ts";
 import { daemonCalls } from "./daemon.ts";
 import { devicesCalls, storeDeviceHost } from "./devices.ts";
@@ -30,5 +31,6 @@ export function handlers(host: Host): Handlers {
     ...uiCalls(),
     ...meaningCalls(),
     ...termsCalls(host),
+    ...agentsCalls(host),
   };
 }

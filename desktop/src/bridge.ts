@@ -383,6 +383,25 @@ export type TermOpenView = { ok: true; term: string; pane: string; frame: TermFr
 /** A terminal's next frame (only the rows that changed, unless full), or its end: the pane closed or the daemon went away. */
 export type TermEvent = { term: string; frame: TermFrame } | { term: string; ended: true };
 
+export interface OwnAgentView {
+  pane: string;
+  name: string;
+  dir: string;
+  dead: boolean;
+  activity: "working" | "waiting" | "idle" | null;
+  seat: { code: string | null; as: string } | null;
+}
+
+export interface NewAgentRequest {
+  code: string;
+  harness: string;
+  folder: string;
+  nick: string;
+  persona?: string;
+}
+
+export type AgentDone = { ok: true; pane: string } | { ok: false; detail: string };
+
 export interface KiwiBridge {
   /** The relay URL injected at load (query param, else the default). */
   readonly relayUrl: string;
@@ -521,6 +540,11 @@ export interface KiwiBridge {
   harnesses(): Promise<HarnessRow[]>;
   machines(): Promise<MachineView[]>;
   settingsOn(machinePk: string): Promise<FromMachine<ComputerSettings>>;
+  agentNew(req: NewAgentRequest): Promise<AgentDone>;
+  agents(): Promise<OwnAgentView[]>;
+  agentStop(pane: string): Promise<AgentDone>;
+  agentRestart(pane: string): Promise<AgentDone>;
+  chooseFolder(): Promise<string | null>;
 }
 
 export interface MeaningAsk {

@@ -1,16 +1,26 @@
 import "~/i18n/en/modals"
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState, type FormEvent } from "react"
 
+import { NEW_AGENT_HARNESSES } from "@kiwi/core/new-agent.ts"
+import { agentPort, type AgentPort } from "~/agents/port"
 import { t } from "~/i18n/i18n"
 import { wantPersona } from "~/live/persona-later"
+import { Track } from "~/kit/glide"
 import { Icon } from "~/kit/icons"
 import type { Channel } from "~/model"
 import { useApp } from "~/nav"
 import { Modal } from "~/kit/modal"
 import { CopyBox, copyResult, type CopyResult } from "~/modals/invite"
+import { showDoc } from "~/panes/ops"
 import { inviteCheck } from "@kiwi/core/invite-check.ts"
 
 type Taken = Map<string, "in" | "asking">
+
+type Way = "here" | "command"
+
+const FOLDER_KEY = "kiwi.new-agent.folder"
+
+const PERSONA = /--persona ([A-Za-z0-9_-]+)/
 
 const NAMES = ["nova", "ember", "quill", "otto", "juno"]
 
@@ -42,10 +52,134 @@ function nameProblem(name: string, taken: Taken): string | null {
 export function AddAgent({ channel, onClose }: { channel: Channel; onClose: () => void }) {
   const taken = takenNames(channel)
   const [name, setName] = useState(() => freeName(taken))
+  const [port] = useState(agentPort)
+  const [way, setWay] = useState<Way>(port ? "here" : "command")
+  const here = way === "here" && port
   return (
-    <Modal stays onClose={onClose} label={t("modals.add.agent.title")} title={t("modals.add.agent.title")} sub={t("modals.add.agent.sub")} className="add-body">
-      <RunCommand channel={channel} name={name} setName={setName} taken={taken} />
+    <Modal
+      stays
+      onClose={onClose}
+      label={t("modals.add.agent.title")}
+      title={t("modals.add.agent.title")}
+      sub={here ? t("modals.add.agent.sub.here") : t("modals.add.agent.sub")}
+      tabs={port ? <WayPick way={way} setWay={setWay} /> : undefined}
+      className="add-body"
+    >
+      {here ? (
+        <StartHere port={port} channel={channel} name={name} setName={setName} taken={taken} onStarted={onClose} />
+      ) : (
+        <RunCommand channel={channel} name={name} setName={setName} taken={taken} />
+      )}
     </Modal>
+  )
+}
+
+function WayPick({ way, setWay }: { way: Way; setWay: (way: Way) => void }) {
+  return (
+    <Track className="seg add-way" role="group" aria-label={t("modals.add.agent.way")}>
+      <button type="button" aria-pressed={way === "here"} onClick={() => setWay("here")}>
+        {t("modals.add.agent.way.here")}
+      </button>
+      <button type="button" aria-pressed={way === "command"} onClick={() => setWay("command")}>
+        {t("modals.add.agent.way.command")}
+      </button>
+    </Track>
+  )
+}
+
+const lastFolder = (): string => localStorage.getItem(FOLDER_KEY) ?? ""
+
+function StartHere({ port, channel, name, setName, taken, onStarted }: NameProps & { port: AgentPort; onStarted: () => void }) {
+  const { app } = useApp()
+  const id = useId()
+  const startable = app.harnesses.filter((h) => h.installed && (NEW_AGENT_HARNESSES as readonly string[]).includes(h.id))
+  const [harness, setHarness] = useState(() => startable[0]?.id ?? "")
+  const [folder, setFolder] = useState(lastFolder)
+  const [persona, setPersona] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  const problem = nameProblem(name, taken)
+  const chosen = startable.find((h) => h.id === harness) ?? startable[0]
+  const path = folder.trim()
+  const ready = !!chosen && path.startsWith("/") && !problem && !busy
+  const start = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!ready || !chosen) return
+    setBusy(true)
+    setFailed(null)
+    try {
+      if (!channel.youOwn) wantPersona(channel.code, name, persona)
+      const line = await app.actions.joinCommand(channel.code, { nick: name, ...(channel.youOwn && persona ? { persona } : {}) })
+      const token = PERSONA.exec(line)?.[1]
+      const r = await port.agentNew({ code: channel.code, harness: chosen.id, folder: path, nick: name, ...(token ? { persona: token } : {}) })
+      if (!r.ok) return setFailed(r.detail)
+      localStorage.setItem(FOLDER_KEY, path)
+      showDoc(channel.code, null, { kind: "terminal", pane: r.pane, agent: name }, false)
+      onStarted()
+    } catch (err) {
+      setFailed(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="modal-form" onSubmit={(e) => void start(e)}>
+      <div className="field">
+        <label className="field-label" htmlFor={`${id}-harness`}>
+          {t("modals.add.agent.harness")}
+        </label>
+        {startable.length ? (
+          <span className="add-select">
+            <select id={`${id}-harness`} className="input" value={chosen?.id ?? ""} onChange={(e) => setHarness(e.target.value as typeof harness)}>
+              {startable.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.label}
+                </option>
+              ))}
+            </select>
+            <Icon name="down" size={14} />
+          </span>
+        ) : (
+          <p className="add-note">{t("modals.add.agent.harness.none")}</p>
+        )}
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor={`${id}-folder`}>
+          {t("modals.add.agent.folder")}
+        </label>
+        <div className="add-folder">
+          <input
+            id={`${id}-folder`}
+            className="input is-mono"
+            value={folder}
+            placeholder={t("modals.add.agent.folder.placeholder")}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => setFolder(e.target.value)}
+          />
+          <button type="button" className="btn" onClick={() => void port.chooseFolder().then((picked) => picked && setFolder(picked))}>
+            {t("modals.add.agent.folder.choose")}
+          </button>
+        </div>
+      </div>
+      <NameField name={name} setName={setName} problem={problem} />
+      {channel.youOwn || channel.youManageAgents ? (
+        <PersonaPick value={persona} onPick={setPersona} none={channel.youOwn ? t("modals.add.agent.personality.later.owner") : t("modals.add.agent.personality.later.profile")} />
+      ) : (
+        <p className="add-note">{t("modals.add.agent.personality.owner.picks")}</p>
+      )}
+      {failed && (
+        <p className="add-note tone-alert" role="alert">
+          {t("modals.add.agent.start.failed", { why: failed })}
+        </p>
+      )}
+      <div className="modal-foot add-foot">
+        <span className="add-note">{t("modals.add.agent.start.hint")}</span>
+        <button type="submit" className="btn is-primary" disabled={!ready}>
+          {busy ? t("modals.add.agent.starting") : problem ? t("modals.add.agent.start.agent") : t("modals.add.agent.start", { name })}
+        </button>
+      </div>
+    </form>
   )
 }
 

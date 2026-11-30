@@ -7,6 +7,9 @@ import type { Config } from "../src/config.ts";
 import { agentArgv, closeAgent, harnessBin, listAgents, openWindow, restartAgent, restartArgv, seatIn, stopAgent, windowName } from "../src/own-tmux/agents.ts";
 import { OwnTmux } from "../src/own-tmux/server.ts";
 import { stopTree } from "../src/stop-tree.ts";
+import type { Vt } from "../src/vt/vt.ts";
+import { NEW_AGENT_HARNESSES } from "@kiwi/core/new-agent.ts";
+import { LOOP_HARNESSES, recipeFor } from "../src/loop/recipes.ts";
 
 const tmux = ownTmuxBin();
 
@@ -141,4 +144,33 @@ describe.skipIf(!tmux)("agents in Kiwi's own tmux", () => {
 
 test("stopTree refuses pid 0, 1 or a non-number, which would signal a whole process group or init", async () => {
   for (const pid of [0, 1, -1, Number.NaN, 2.5]) await expect(stopTree(pid, 10)).rejects.toThrow(/refusing to stop process/);
+});
+
+test("the list says what each pane's screen shows, read from its terminal, and which channel its seat is in", async () => {
+  const screens: Record<string, string> = { "%1": "✻ Thinking… (esc to interrupt)", "%2": "Do you want to make this edit?\n❯ 1. Yes", "%3": "> " };
+  const rows = ["%1\t@1\tann\t/w\t0\t", "%2\t@2\tbo\t/w\t0\t", "%3\t@3\tcy\t/w\t0\t", "%4\t@4\tdee\t/w\t1\t", "%5\t@5\teve\t/w\t0\t"];
+  const t = {
+    socket: "/s",
+    tmux: async () => ({ status: 0, stderr: "", stdout: rows.join("\n") }),
+    vt: (pane: string) => {
+      const screen = screens[pane];
+      return screen === undefined ? null : ({ screen: () => screen, look: () => null } as unknown as Vt);
+    },
+  };
+  const cfg = { channels: { dev: { code: "mc2-dev" } }, bindings: { "/w": { alias: "dev", as: "ann", harness: "claude", tmux: { socket: "/s", pane: "%1" } } } } as unknown as Config;
+  const listed = await listAgents(t, cfg);
+  expect(listed.map((a) => [a.pane, a.activity])).toEqual([
+    ["%1", "working"],
+    ["%2", "waiting"],
+    ["%3", "idle"],
+    ["%4", null],
+    ["%5", null],
+  ]);
+  expect(listed[0]!.seat).toEqual({ alias: "dev", code: "mc2-dev", as: "ann", harness: "claude" });
+  expect(listed[1]!.seat).toBeNull();
+});
+
+test("the app offers New agent for exactly the harnesses the daemon can start", () => {
+  const offered: string[] = [...NEW_AGENT_HARNESSES];
+  expect(offered.sort()).toEqual(LOOP_HARNESSES.filter((h) => !recipeFor(h).screen).sort());
 });

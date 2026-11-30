@@ -144,3 +144,8 @@
 .person > .actions + .set-group {
   margin-top: 8px;
 }
+
+.person-terminal {
+  margin-top: -4px;
+  font: var(--t-meta) / 1.5 var(--ui);
+}

@@ -142,6 +142,15 @@ export async function daemonHarnesses(home: string = kiwiHome()): Promise<Harnes
   return rows.map(readHarnessRow).filter((row): row is HarnessRow => row !== null);
 }
 
+export async function daemonAgents(home: string = kiwiHome()): Promise<unknown[]> {
+  const r = await call(home, "agents", {}, 10_000);
+  return Array.isArray(r["agents"]) ? r["agents"] : [];
+}
+
+export function daemonAgentVerb(verb: "agent-new" | "agent-stop" | "agent-restart", params: object, home: string = kiwiHome(), timeoutMs = 30_000): Promise<Record<string, unknown>> {
+  return call(home, verb, params, timeoutMs);
+}
+
 export async function daemonKeep(room: string, agents: readonly { pk: string; from: string }[], home: string = kiwiHome()): Promise<KeepView | null> {
   const kept = (await call(home, "keep", { room, agents }, 15_000))["kept"];
   if (!kept || typeof kept !== "object") return null;
