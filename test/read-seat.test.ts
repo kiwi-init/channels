@@ -2,7 +2,8 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { daemonListeners, daemonSock } from "../src/daemon.ts";
-import { created, DEAD, joinSeats } from "./join-seats-setup.ts";
+import { created, joinSeats } from "./join-seats-setup.ts";
+import { spawnOwned } from "./owned.ts";
 
 setDefaultTimeout(90_000);
 
@@ -20,9 +21,9 @@ async function seated() {
   const projects = join(h, "projects");
   const repo = join(projects, "repo");
   mkdirSync(repo, { recursive: true });
-  await join_(ownerB, h, codeB, { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "Z", CLAUDE_PID: DEAD }, projects, ["--as", "sleeper"]);
+  await join_(ownerB, h, codeB, { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "Z", CLAUDE_PID: String(process.pid) }, projects, ["--as", "sleeper"]);
   await join_(ownerA, h, codeA, WORKER, repo, ["--as", "worker"]);
-  return { h, projects, repo, ownerB };
+  return { h, projects, repo, ownerB, codeB };
 }
 
 function ownership(h: string): unknown {
@@ -144,14 +145,16 @@ describe("a read-only command never takes over a seat (#2688)", () => {
   });
 
   test("a message shown to the session as a seat it no longer holds doesn't pick that seat for a reply", async () => {
-    const { h, projects, ownerB } = await seated();
-    const gone = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "G", CLAUDE_PID: String(2 ** 22 + 777) };
+    const { h, projects, ownerB, codeB } = await seated();
+    const gone = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "G", CLAUDE_PID: String(process.pid) };
+    const elsewhere = spawnOwned(["sleep", "120"]);
+    const claimer = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "R", CLAUDE_PID: String(elsewhere.pid) };
     const hook = (env: Record<string, string>, session: string, prompt: string) =>
       run(h, ["hook", "prompt"], env, projects, JSON.stringify({ session_id: session, cwd: projects, hook_event_name: "UserPromptSubmit", prompt }));
     expect((await hook(gone, "G", "hi")).code).toBe(0);
     const seq = /#(\d+)/.exec(await ok(ownerB, ["send", "--to", "sleeper", "shown to G"]))![1]!;
     expect((await hook(gone, "G", "anything new")).out).toContain("shown to G");
-    expect((await hook(RESTARTED, "R", "hi")).code).toBe(0);
+    expect((await run(h, ["join", codeB, "--as", "sleeper", "--timeout", "10s"], claimer, projects)).code).toBe(0);
     const seats = () => {
       const { bindings, taken } = ownership(h) as { bindings: unknown; taken: unknown };
       return { bindings, taken };
@@ -162,8 +165,9 @@ describe("a read-only command never takes over a seat (#2688)", () => {
     expect(stale.err).toContain("this session was shown that message as sleeper, and it isn't sleeper now: pass --as NAME to act as one");
     expect(seats()).toEqual(before);
     expect(await ok(ownerB, ["log"])).not.toContain("from a seat G lost");
-    expect((await run(h, ["reply", seq, "from the seat that holds it"], RESTARTED, projects)).code).toBe(0);
+    expect((await run(h, ["reply", seq, "from the seat that holds it"], claimer, projects)).code).toBe(0);
     expect(await ok(ownerB, ["log"])).toContain("from the seat that holds it");
+    elsewhere.kill();
   });
 
   test("the global board reads each channel only as a seat the session owns there, or as the one --as names", async () => {

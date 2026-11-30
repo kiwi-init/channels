@@ -245,7 +245,7 @@ describe("ZCode keeps its own listener running", () => {
     expect(command[0]).toEndWith(" hook stop # kiwi");
 
     const otherCode = created(await ok(owner, ["create", "zcode-other", "--as", "boss"]));
-    const joinedOther = zcode.background(["join", otherCode, "--timeout", "40s"]);
+    const joinedOther = zcode.background(["join", otherCode, "--timeout", "40s", "--also"]);
     await approve(owner, ["-c", "zcode-other"]);
     await until(() => joinedOther.out().includes("You're \""), "the other brief");
     const other = youAre(joinedOther.out());
@@ -588,7 +588,10 @@ describe("Antigravity CLI keeps its own listener running outside tmux, and binds
     expect((await stop())?.decision).toBe("continue");
 
     const tmuxHome = scratch("agy-tmux");
+    const tmux = join(bin, "tmux");
+    writeFileSync(tmux, ["#!/bin/sh", 'case "$7" in', `  %12) echo ${process.pid} ;;`, "  *) exit 1 ;;", "esac", ""].join("\n"), { mode: 0o755 });
     const T = {
+      KIWI_TMUX: tmux,
       ANTIGRAVITY_AGENT: "1",
       ANTIGRAVITY_CONVERSATION_ID: "conv-agy-tmux",
       KIWI_AGY_DIR: scratch("agy-tmux-hooks"),

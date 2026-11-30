@@ -48,6 +48,8 @@ export default {
   "shell.sidebar.unarmed.short": "리스너 준비 안 됨",
   "shell.sidebar.unarmed": "리스너가 준비되지 않음: {why}",
   "shell.sidebar.hidden": "숨김 {count}개",
+  "shell.sidebar.left.line": "나간 멤버 ({count})",
+  "shell.sidebar.left.title": "채널을 나간 멤버",
   "shell.sidebar.left.channel": "채널을 나갔습니다",
   "shell.sidebar.left": "나감",
   "shell.sidebar.your.profile": "내 프로필",

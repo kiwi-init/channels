@@ -568,7 +568,14 @@ describe("Claude Code hooks", () => {
     const o = home("hk-owner");
     const a = home("hk-agent");
     const code = /join code: (\S+)/.exec(await ok(o, "create", "hk", "--as", "boss"))![1]!;
-    await joinVia(o, a, code, "hk", "worker");
+    const before = process.env.CLAUDE_CODE_SESSION_ID;
+    process.env.CLAUDE_CODE_SESSION_ID = "s1";
+    try {
+      await joinVia(o, a, code, "hk", "worker");
+    } finally {
+      if (before === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = before;
+    }
 
     const settings = JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8"));
     for (const e of ["SessionStart", "UserPromptSubmit", "Stop"]) expect(JSON.stringify(settings.hooks[e])).toContain("# kiwi");
