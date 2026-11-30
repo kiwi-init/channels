@@ -469,6 +469,8 @@ export interface KiwiBridge {
   termPaste(term: string, text: string): Promise<void>;
   /** A click, drag or wheel turn for a program that asked for mouse reports (frame.mouse): encoded by the daemon in the mode and format it chose. */
   termMouse(term: string, mouse: TermMouse): Promise<void>;
+  /** The colours the person sees: programs in Channels' tmux that ask the terminal for its colours (OSC 10, 11, 12, DSR 996) hear these, and those that asked for theme reports hear the switch. */
+  termTheme(theme: { fg: string; bg: string; cursor: string }): Promise<void>;
   /** The panel's size in cells. Every panel on a pane shares it, and the smallest one wins. */
   termSize(term: string, cols: number, rows: number): Promise<void>;
   /** Scroll through the pane's history: rows (up is negative), or to the top or bottom. */

@@ -76,7 +76,7 @@ export const OK = 0;
 export const NO_VALUE = -4;
 export const OUT_OF_SPACE = -3;
 
-export const TERMINAL_OPT = { scrollbackMaxLines: 29 } as const;
+export const TERMINAL_OPT = { colorForeground: 12, colorBackground: 13, colorCursor: 14, scrollbackMaxLines: 29 } as const;
 export const TERMINAL_DATA = { cols: 1, rows: 2, cursorX: 3, cursorY: 4, cursorVisible: 7, scrollbar: 9, mouseTracking: 11, title: 12, mode: 37 } as const;
 export const DEC_MODE = { bracketedPaste: 2004 } as const;
 export const MOUSE_ACTION = { press: 0, release: 1, motion: 2 } as const;
