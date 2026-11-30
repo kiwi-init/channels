@@ -2,6 +2,7 @@ import { chmodSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { openVt, type Vt } from "../vt/vt.ts";
+import { loadTheme, rgbOf, saveTheme, themeCommands, type TermTheme } from "./theme.ts";
 import { listedPane, PANE_FORMAT, parseControl, seedBytes, tmuxCommand, type ListedPane, type PaneSize } from "./control.ts";
 
 export const OWN_SESSION = "channels";
@@ -104,6 +105,7 @@ export class OwnTmux {
   private readonly holds = new Set<string>();
   private readonly listeners = new Set<(e: OwnTmuxEvent) => void>();
   private makeVt: VtMaker | null;
+  private theme: TermTheme | null;
   private vtWhy: string | null = null;
   private closing = false;
   private attaching: Promise<void> | null = null;
@@ -118,6 +120,7 @@ export class OwnTmux {
     this.conf = join(ownTmuxDir(home), "channels.conf");
     this.makeVt = options.vt === undefined ? (cols, rows) => openVt(cols, rows) : options.vt;
     this.reattachMs = options.reattachMs ?? REATTACH_MS;
+    this.theme = loadTheme(ownTmuxDir(home));
   }
 
   tmux(args: readonly string[]): ReturnType<typeof run> {
@@ -162,6 +165,21 @@ export class OwnTmux {
       await this.tmux(["source-file", this.conf]);
     }
     await this.attach();
+  }
+
+  /** The app's theme: tmux answers colour queries with it and tells programs that asked when it changes; every Vt draws its default cells in it. Kept for the next start. */
+  async setTheme(theme: TermTheme): Promise<boolean> {
+    if (this.theme && this.theme.fg === theme.fg && this.theme.bg === theme.bg && this.theme.cursor === theme.cursor) return true;
+    this.theme = theme;
+    privateDir(ownTmuxDir(this.home));
+    saveTheme(ownTmuxDir(this.home), theme);
+    for (const t of this.tracked.values()) this.paint(t.vt);
+    if (!this.attached()) return true;
+    return (await this.commands(themeCommands(theme))).every((r) => r.ok);
+  }
+
+  private paint(vt: Vt | null): void {
+    if (vt && this.theme) vt.colors({ fg: rgbOf(this.theme.fg), bg: rgbOf(this.theme.bg), cursor: rgbOf(this.theme.cursor) });
   }
 
   on(fn: (e: OwnTmuxEvent) => void): () => void {
@@ -272,6 +290,7 @@ export class OwnTmux {
     });
     const listed = await this.command(["list-panes", "-s", "-t", `=${OWN_SESSION}`, "-F", `${PANE_FORMAT}\t#{${HOLD}}`]);
     if (!listed.ok) throw new Error(`tmux on ${this.socket} didn't list its panes: ${listed.lines.join(" ")}`);
+    if (this.theme) await this.commands(themeCommands(this.theme));
     this.follow(listed.lines);
   }
 
@@ -328,6 +347,7 @@ export class OwnTmux {
         const main = look.alternate && alternate?.ok ? alternate.lines : null;
         t.vt?.close();
         t.vt = this.vtFor(look);
+        this.paint(t.vt);
         t.vt?.write(seedBytes(look, all.lines, main));
         t.seeding = 0;
         this.emit({ type: "pane", pane, window: t.window });

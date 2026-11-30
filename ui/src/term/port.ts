@@ -1,7 +1,7 @@
 import type { KiwiBridge } from "../../../desktop/src/bridge.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 
-export type TermPort = Pick<KiwiBridge, "termOpen" | "termKeys" | "termPaste" | "termSize" | "termScroll" | "termClose" | "onTerm"> & Partial<Pick<KiwiBridge, "termMouse">>
+export type TermPort = Pick<KiwiBridge, "termOpen" | "termKeys" | "termPaste" | "termSize" | "termScroll" | "termClose" | "onTerm"> & Partial<Pick<KiwiBridge, "termMouse" | "termTheme">>
 
 let stand: TermPort | null = null
 

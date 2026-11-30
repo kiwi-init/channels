@@ -11,6 +11,7 @@ import { meant } from "./keys.ts"
 import { applyFrame, emptyState, textBetween, type TermState } from "./model.ts"
 import { measure, paint, type Metrics, type Selected, type TermLook } from "./paint.ts"
 import { termPort } from "./port.ts"
+import { hexOf, sendTheme } from "./theme.ts"
 
 const BLINK_MS = 530
 const IME_CHUNK = 32
@@ -135,6 +136,22 @@ export function TerminalPanel({ pane }: { pane: string }) {
       term = opened.term
       take(opened.frame)
     })
+
+    const tellTheme = (): void => {
+      const fg = hexOf(ctx, look.ink)
+      const bg = hexOf(ctx, look.bg)
+      if (fg && bg) sendTheme(b, { fg, bg, cursor: fg })
+    }
+    tellTheme()
+    const restyle = (): void => {
+      look = lookOf(box)
+      tellTheme()
+      dirty("all")
+    }
+    const themed = new MutationObserver(restyle)
+    themed.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-theme", "class"] })
+    const scheme = matchMedia("(prefers-color-scheme: dark)")
+    scheme.addEventListener("change", restyle)
 
     const resized = new ResizeObserver(() => {
       const was = m
@@ -272,6 +289,8 @@ export function TerminalPanel({ pane }: { pane: string }) {
       clearInterval(blink)
       cancelAnimationFrame(raf)
       resized.disconnect()
+      themed.disconnect()
+      scheme.removeEventListener("change", restyle)
       cv.removeEventListener("pointerdown", down)
       cv.removeEventListener("pointermove", move)
       cv.removeEventListener("pointerup", up)

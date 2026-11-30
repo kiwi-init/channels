@@ -104,6 +104,8 @@ export interface Vt {
   /** The bytes a mouse event sends the program, as its modes ask (none when it didn't ask for mouse reports). */
   mouse(event: TermMouse): Uint8Array;
   mouseTracking(): boolean;
+  /** The colours a cell with none of its own takes: the person's theme, so frames carry what the panel draws. */
+  colors(c: { fg: [number, number, number]; bg: [number, number, number]; cursor: [number, number, number] }): void;
   close(): void;
 }
 
@@ -489,6 +491,15 @@ export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt 
       written[0] = 0n;
       must(g.ghostty_mouse_encoder_encode(MOUSE_ENCODER, MOUSE_EVENT, ptr(keyOut), KEY_BUF, ptr(written)), "mouse encode");
       return keyOut.slice(0, Number(written[0]));
+    },
+    colors(c) {
+      alive();
+      for (const [opt, rgb] of [
+        [TERMINAL_OPT.colorForeground, c.fg],
+        [TERMINAL_OPT.colorBackground, c.bg],
+        [TERMINAL_OPT.colorCursor, c.cursor],
+      ] as const)
+        must(g.ghostty_terminal_set(T, opt, ptr(new Uint8Array(rgb))), "default colour");
     },
     mouseTracking() {
       alive();

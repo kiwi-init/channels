@@ -45,6 +45,7 @@ export type DaemonVerb =
   | "term-keys"
   | "term-paste"
   | "term-mouse"
+  | "term-theme"
   | "term-scroll"
   | "term-size"
   | "unpair"

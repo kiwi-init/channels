@@ -136,6 +136,10 @@ export async function daemonAdopt(home: string, params: AdoptParams, timeoutMs =
   await call(home, "adopt", params, timeoutMs);
 }
 
+export async function daemonTermTheme(theme: { fg: string; bg: string; cursor: string }, home: string = kiwiHome()): Promise<void> {
+  await call(home, "term-theme", { theme }, 5_000);
+}
+
 export async function daemonHarnesses(home: string = kiwiHome()): Promise<HarnessRow[]> {
   const r = await call(home, "harnesses", {}, 30_000);
   const rows = Array.isArray(r["harnesses"]) ? r["harnesses"] : [];
