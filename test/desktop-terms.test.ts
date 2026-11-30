@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TermFrame } from "@kiwi/core/term-frame.ts";
 import type { TermEvent } from "../desktop/src/bridge.ts";
+import { daemonTermTheme } from "../desktop/src/daemon-client.ts";
 import { termClose, termKeys, termMouse, termOpen, termPaste, termScroll, termSize } from "../desktop/src/terms.ts";
 
 const home = mkdtempSync(join(tmpdir(), "kiwi-dt-"));
@@ -24,7 +25,8 @@ const server = net.createServer((c) => {
       const msg = JSON.parse(buf.slice(0, nl)) as Record<string, unknown>;
       buf = buf.slice(nl + 1);
       got.push(msg);
-      if (msg.verb === "term" && msg.pane === "%9") c.write(`${JSON.stringify({ id: 1, ok: false, error: "no such pane" })}\n`);
+      if (msg.verb === "term-theme") c.write(`${JSON.stringify({ id: msg.id, ok: true })}\n`);
+      else if (msg.verb === "term" && msg.pane === "%9") c.write(`${JSON.stringify({ id: 1, ok: false, error: "no such pane" })}\n`);
       else if (msg.verb === "term") c.write(`${JSON.stringify({ id: 1, ok: true, stream: true, frame: frame(true, "hello") })}\n`);
     }
   });
@@ -92,6 +94,12 @@ describe("the app's terminals, relayed from the daemon", () => {
     termClose(view.term);
     await Bun.sleep(50);
     expect(events).toEqual([]);
+  });
+
+  test("the theme goes to the daemon on its own connection, with the token", async () => {
+    got.length = 0;
+    await daemonTermTheme({ fg: "#18181b", bg: "#ffffff", cursor: "#18181b" }, home);
+    expect(got).toEqual([{ id: 1, verb: "term-theme", theme: { fg: "#18181b", bg: "#ffffff", cursor: "#18181b" }, token: "tok" }]);
   });
 
   test("a refusal or bad arguments come back as a reason, never a throw", async () => {

@@ -23,6 +23,7 @@ export function demoTerminal(): void {
     termSize: took("termSize"),
     termScroll: took("termScroll"),
     termMouse: took("termMouse"),
+    termTheme: async (theme) => void calls.push(["termTheme", theme]),
     termClose: took("termClose"),
     onTerm: (cb) => {
       heard.add(cb)
