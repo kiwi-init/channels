@@ -15,6 +15,7 @@ export {
   updateConfig,
   type ChannelConfig,
   type Config,
+  type SeatOffered,
   type SeatRecord,
   type SeatTaken,
   type SeatTook,

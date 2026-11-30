@@ -6,8 +6,9 @@
 // (claude, codex…) and, when the harness says, its session and process:
 //
 //   - a session finds the seat it joined with;
-//   - a restarted agent (new session, same checkout, same harness) takes its old seat
-//     back, once the session that held it is gone;
+//   - a new session takes a seat whose session is gone only when it's provably that agent:
+//     the same harness process (a cleared session) or a launch naming the seat; otherwise
+//     its hooks are told the seat is there and how to claim it;
 //   - a second live agent in the same checkout never acts as the first;
 //   - a session that listens as an agent from here is that agent, even when a later join
 //     replaced its seat (the listener records which session started it);
@@ -17,12 +18,12 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { agyHere, deepcodeAncestor, geminiAncestor, kimiAncestor, kimiCodePid, mimoHere, piHere, zcodePid, type ProcessTree } from "./ancestry.ts";
-import { loadConfig, updateConfig, type Config, type SeatRecord, type SeatTaken, type SeatTook } from "./config.ts";
+import { loadConfig, updateConfig, type Config, type SeatOffered, type SeatRecord, type SeatTaken, type SeatTook } from "./config.ts";
 import { pinnedFor } from "./harness-bin.ts";
 import { holdsSeat, seatHeldAway, seatHolds, seatRefusal, upLaunch } from "./hold.ts";
 import { pidAlive, processStart } from "./pid.ts";
 import { omit } from "@kiwi/core/omit.ts";
-import { tmuxPlaceFrom } from "./tmux-pane.ts";
+import { tmuxPlaceFrom, truePlace } from "./tmux-pane.ts";
 
 type Harness = NonNullable<SeatRecord["harness"]>;
 
@@ -290,6 +291,13 @@ export interface SeatOptions {
   /** Record this session on the seat it takes (default true); "own" only keeps this session's own seats fresh. */
   claim?: boolean | "own";
   env?: Record<string, string | undefined>;
+  passed?: (b: Binding, dir: string) => void;
+}
+
+function sameAgent(b: Binding, who: Here, launch: string | null): boolean {
+  if (launch !== null || !b.session || b.session === who.session) return true;
+  if (!who.pid || b.pid !== who.pid) return false;
+  return !b.started || b.started === processStart(who.pid);
 }
 
 function startOf(pid: number | undefined): { started?: string } {
@@ -382,6 +390,10 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
     if (!pick) return [];
     if (takes && who.session && (pick.session !== who.session || (who.pid && pick.pid !== who.pid))) {
       if (pick.session !== who.session && seatedAnywhere(cfg, who, env)) continue;
+      if (!sameAgent(pick, who, launch)) {
+        opts.passed?.(pick, d);
+        continue;
+      }
       // The previous holder's process goes with it: this session's, or none.
       const rest = omit(pick, "pid", "model", "harnessSession", "loop", "started", "upKey", "tmux");
       const taken: Binding = {
@@ -390,7 +402,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
         ...(who.pid ? { pid: who.pid, ...startOf(who.pid) } : {}),
         ...(who.model ? { model: who.model } : {}),
         ...(who.harness && !pick.harness ? { harness: who.harness } : {}),
-        ...tmuxPlaceFrom(env),
+        ...truePlace(env),
         at: Date.now(),
         seen: Date.now(),
       };
@@ -436,6 +448,24 @@ export function claimTaken(session: string | undefined, still: readonly Binding[
   return lost;
 }
 
+const OFFERED_KEPT_MS = 7 * 86_400_000;
+
+export function offerOnce(session: string | undefined, passed: readonly { b: Binding; dir: string }[]): SeatOffered[] {
+  if (!session || !passed.length) return [];
+  const now = Date.now();
+  let fresh: SeatOffered[] = [];
+  updateConfig((c) => {
+    const kept = (c.offered ?? []).filter((o) => now - o.at < OFFERED_KEPT_MS);
+    fresh = passed
+      .filter(({ b }, i) => passed.findIndex((p) => sameSeat(p.b, b)) === i && !kept.some((o) => o.session === session && sameSeat(o, b)))
+      .map(({ b, dir }) => ({ alias: b.alias, as: b.as, session, dir, at: now }));
+    const all = [...kept, ...fresh];
+    if (all.length) c.offered = all;
+    else delete c.offered;
+  });
+  return fresh;
+}
+
 const TOOK_KEPT_MS = 7 * 86_400_000;
 
 function noteTook(c: Config, t: SeatTook): void {
@@ -457,8 +487,8 @@ export function claimTook(session: string | undefined): SeatTook[] {
 }
 
 export function notePlace(seats: readonly Binding[], env: Record<string, string | undefined> = process.env): void {
-  const { tmux } = tmuxPlaceFrom(env);
   if (!seats.length) return;
+  const { tmux } = truePlace(env);
   const keys = new Set(seats.map((b) => `${b.alias}\u0000${b.as}`));
   const same = (b: Binding) => keys.has(`${b.alias}\u0000${b.as}`);
   const held = (b: Binding): boolean => JSON.stringify(b.tmux ?? null) === JSON.stringify(tmux ?? null);
