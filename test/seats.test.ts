@@ -19,6 +19,7 @@ import {
   hereAs,
   offerOnce,
   provenSeat,
+  shellKey,
   sameHarness,
   seatsAt,
   seatsFor,
@@ -859,5 +860,18 @@ describe("a join resumes only a proven seat (#20527)", () => {
     expect(provenSeat(seatsAt(loadConfig(), dir)[0]!, kimi, {})).toBe(true);
     expect(provenSeat({ alias: "ch", as: "cx", harness: "codex", session: "t1" }, { harness: "codex", session: "t1" }, {})).toBe(true);
     expect(provenSeat({ alias: "ch", as: "cx", harness: "codex", session: "t1" }, { harness: "codex", session: "t2" }, {})).toBe(false);
+  });
+});
+
+describe("a pending join is keyed by who asks (#20527)", () => {
+  test("a real session keeps its key; a session made from a process id, or none, is keyed by that process and its start", () => {
+    const at = (start: string) => () => start;
+    expect(shellKey({ harness: "codex", session: "t1" }, at("A"))).toBe("t1");
+    expect(shellKey({ harness: "codex", session: "t1" }, at("B"))).toBe("t1");
+    const kimi = { harness: "kimi" as const, session: "kimi-pid-4242", pid: 4242 };
+    expect(shellKey(kimi, at("A"))).toBe(shellKey(kimi, at("A")));
+    expect(shellKey(kimi, at("A"))).not.toBe(shellKey(kimi, at("B")));
+    expect(shellKey({ harness: "claude", pid: 4242 }, at("A"))).not.toBe(shellKey({ harness: "claude", pid: 4242 }, at("B")));
+    expect(shellKey({}, at("A"))).not.toBe(shellKey({}, at("B")));
   });
 });
