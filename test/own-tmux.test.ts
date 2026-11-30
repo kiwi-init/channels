@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OWN_SESSION, OwnTmux, ownTmuxSocket, type OwnTmuxEvent } from "../src/own-tmux/server.ts";
@@ -29,7 +29,7 @@ const row = (f: Frame, y: number): string =>
     .trimEnd();
 
 describe.skipIf(!tmux || !lib)("Channels' own tmux, followed in control mode", () => {
-  const home = mkdtempSync(join(tmpdir(), "kiwi-own-tmux-"));
+  const home = mkdtempSync(join(existsSync("/tmp") ? "/tmp" : tmpdir(), "kiwi-ot-"));
   const script = join(home, "agent.sh");
   writeFileSync(script, `printf 'ready \\033[1;31mred\\033[0m\\n> '; exec cat\n`, { mode: 0o755 });
   const events: OwnTmuxEvent[] = [];
@@ -59,6 +59,11 @@ describe.skipIf(!tmux || !lib)("Channels' own tmux, followed in control mode", (
     const opts = await own.tmux(["show-options", "-g", "-v", "window-size"]);
     expect(opts.stdout.trim()).toBe("manual");
     expect(own.panes()).toEqual([]);
+  });
+
+  test("a home too deep for a Unix socket path is refused in plain words", async () => {
+    const deep = new OwnTmux(join(home, "x".repeat(120)), tmux!);
+    await expect(deep.ensure()).rejects.toThrow(/longer than the 103 bytes/);
   });
 
   test("a window opened after attaching is followed: its output lands in its own Vt", async () => {
