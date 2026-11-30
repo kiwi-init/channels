@@ -5,6 +5,7 @@ import { setAccessibilityOption } from "@kiwi/app/accessibility.ts"
 import { inviteLine } from "@kiwi/app/join-line.ts"
 import type { Personality } from "@kiwi/core/personality.ts"
 import { HANDOFF_DONE } from "@kiwi/core/protocol.ts"
+import { omit } from "@kiwi/core/omit.ts"
 
 import { stepReplyText } from "@kiwi/app/step-reply.ts"
 import { DEMO_ACCOUNT, DEMO_CHANNEL, DEMO_DEVICES, DEMO_EMPTY, DEMO_GUEST, DEMO_GUEST_MEMBER, DEMO_INTERLINKED, DEMO_LAUNCHED, DEMO_PREFS, DEMO_TILES, DEMO_WAITING } from "~/demo/data"
@@ -34,6 +35,11 @@ import { demoRound, withCheckpoints } from "~/demo/checkpoints"
 import { ownPrefs, setPrefs as setOwnPrefs } from "~/live/prefs"
 import { withLeadDuty } from "~/demo/lead-duty"
 import { withHeldStep, withTaskWait } from "~/demo/task-wait"
+
+function standbyAs(p: Person, on: boolean): Person {
+  if (on) return { ...p, standby: true, ...(p.duty ? {} : { duty: "standby" as const }) }
+  return p.duty === "standby" ? omit(p, "standby", "duty") : omit(p, "standby")
+}
 
 const unticked = (text: string): string => text.replace(/^(\s*[-*+]\s+)\[[xX]\]/gm, "$1[ ]").trim()
 
@@ -1165,6 +1171,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       removeMember: (code, name) => edit(code, (c) => ({ ...c, people: c.people.filter((p) => p.name !== name) })),
       setPersona: (code, name, persona) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, persona: persona ?? undefined } : p)) })),
       setReadOnly: (code, name, on) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, readOnly: on } : p)) })),
+      setStandby: (code, name, on) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? standbyAs(p, on) : p)) })),
       setWake: (code, name, on) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, wakes: on } : p)) })),
       setNickname: (code, name, nickname) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, display: nickname?.trim() || undefined } : p)) })),
       setPowers: (code, name, powers) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, ...powers } : p)) })),
