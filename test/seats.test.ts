@@ -808,6 +808,23 @@ describe("a fresh session never becomes another channel's agent on a guess (#204
     expect(seatsFor(dir, { who: cleared, listeners: listener("cleared"), proven: true }).map((b) => `${b.as}:${b.session}`)).toEqual(["lemur:cleared"]);
   });
 
+  test("a Grok Bot hook, which has no session, gets only its own recorded Grok Bot seat", () => {
+    const bot = { harness: "grok-bot" as const };
+    bindDirectory(dir, { alias: "ch", as: "muse", plain: true });
+    expect(seatsFor(dir, { who: bot, proven: true })).toEqual([]);
+    bindDirectory(dir, { alias: "other", as: "untyped" });
+    expect(seatsFor(dir, { who: bot, proven: true })).toEqual([]);
+    bindDirectory(dir, { alias: "ch", as: "grok", harness: "grok-bot" });
+    expect(seatsFor(dir, { who: bot, proven: true }).map((b) => b.as)).toEqual(["grok"]);
+    updateConfig((c) => {
+      c.bindings![dir] = [
+        { alias: "ch", as: "grok", harness: "grok-bot" },
+        { alias: "other", as: "grok-2", harness: "grok-bot" },
+      ];
+    });
+    expect(seatsFor(dir, { who: bot, proven: true })).toEqual([]);
+  });
+
   test("a hook that can't say which session it is gets no seat, even the folder's only one", () => {
     bindDirectory(dir, { alias: "ch", as: "lemur", harness: "codex", session: "old-thread" });
     const before = structuredClone(loadConfig().bindings);

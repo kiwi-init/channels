@@ -379,7 +379,11 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
     }
     if (!seats.length) continue;
     // A plain terminal in a folder with one agent acts as that agent, as before seats.
-    if (opts.proven && !who.session && who.harness !== "grok-bot") continue;
+    if (opts.proven && !who.session) {
+      const own = who.harness === "grok-bot" ? seats.filter((b) => b.harness === "grok-bot" && !b.plain) : [];
+      if (own.length === 1) return own;
+      continue;
+    }
     if (!who.session && !who.harness && seats.length === 1) return [seats[0]!];
     // Seats this agent could be: no other live session holds them, nobody else is listening as them, the harness fits
     // (or one side doesn't say), and a session never takes over a seat joined from a plain terminal.
