@@ -35,7 +35,7 @@ afterAll(() => {
 function run(home: string, args: string[]) {
   const p = spawnOwned(kiwiCmd(["join", ...args, "--model", "test-model"]), {
     cwd: scratch("work"),
-    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_JOIN_POLL_MS: "100", CLAUDECODE: "", CLAUDE_CONFIG_DIR: scratch("claude"), CLAUDE_PROJECT_DIR: "" },
+    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_JOIN_POLL_MS: "100", KIWI_NO_HOOKS: "1", CLAUDECODE: "", CLAUDE_CONFIG_DIR: scratch("claude"), CLAUDE_PROJECT_DIR: "" },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

@@ -1,3 +1,4 @@
+import { mintInvite } from "@kiwi/core/invite.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,7 +36,7 @@ afterAll(() => {
 async function ask(s: OwnerSetup, name: string, computer: PairedComputer): Promise<{ id: Identity; requestId: string }> {
   const id = await generateIdentity(name);
   const claim = await claimComputer(computer.machine, computer.cert, s.roomId, id.pk);
-  const { requestId } = await Channel.requestJoin(relay, s.code, id, { name }, { computer: claim });
+  const { requestId } = await Channel.requestJoin(relay, s.code, id, { name }, { computer: claim, invite: await mintInvite(s.owner, s.roomId) });
   return { id, requestId };
 }
 

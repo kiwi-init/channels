@@ -1,3 +1,4 @@
+import { mintInvite } from "@kiwi/core/invite.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,6 +51,7 @@ describe("a join request carries its computer's whole device list", () => {
     const claims = {
       computer: await claimComputer(computer.machine, computer.cert, s.roomId, agent.pk),
       device: await claimDevice(computer.machine, links, s.roomId, agent.pk),
+      invite: await mintInvite(s.owner, s.roomId),
     };
     expect(JSON.stringify(claims).length).toBeGreaterThan(4096 * 2);
     const { requestId, computer: delegate } = await Channel.requestJoin(s.relay, s.code, agent, { name: "nova" }, claims);

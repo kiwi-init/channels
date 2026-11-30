@@ -6,7 +6,8 @@ import { Channel } from "@kiwi/core/client.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { admitOwn } from "@kiwi/core/client/delegate.ts";
 import { generateIdentity, signText, sign, type Identity } from "@kiwi/core/identity.ts";
-import { inviteStatement, mintInvite, peekInvite, type InviteFor } from "@kiwi/core/invite.ts";
+import { inviteStatement, mintInvite, peekInvite, type InviteFor, type InviteRefusal } from "@kiwi/core/invite.ts";
+import type { Personality } from "@kiwi/core/personality.ts";
 import type { JoinClaims, MemberInfo } from "@kiwi/core/membership.ts";
 import { claimComputer } from "@kiwi/core/person.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
@@ -45,7 +46,7 @@ async function ask(name: string, claims: Omit<JoinClaims, "computer"> = {}, opts
   return { id, requestId };
 }
 
-const invite = (over: InviteFor & { expiresAt?: number; by?: Identity; room?: string } = {}) => mintInvite(over.by ?? s.owner, over.room ?? s.roomId, over);
+const invite = (over: InviteFor & { expiresAt?: number; by?: Identity; room?: string; persona?: Personality } = {}) => mintInvite(over.by ?? s.owner, over.room ?? s.roomId, over);
 
 async function appRound(joiners: { id: Identity; requestId: string }[]) {
   await s.ownerCh.autoApprove(s.person.pk, PRESETS);
@@ -134,7 +135,7 @@ describe("one invite admits one key, once", () => {
 });
 
 describe("a bad invite is refused with its reason, never left for a click", () => {
-  const cases: [string, () => Promise<{ claims: JoinClaims; info?: Partial<MemberInfo> }>, string][] = [
+  const cases: [string, () => Promise<{ claims: JoinClaims }>, InviteRefusal][] = [
     ["expired", async () => ({ claims: { invite: await invite({ expiresAt: Date.now() - 1 }) } }), "expired"],
     ["for another channel", async () => ({ claims: { invite: await invite({ room: "ab".repeat(16) }) } }), "channel"],
     ["for another handle", async () => ({ claims: { invite: await invite({ handle: "someone-else" }) } }), "handle"],

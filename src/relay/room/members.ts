@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import type { GoneHow } from "@kiwi/core/protocol.ts";
 import { verify } from "@kiwi/core/identity.ts";
-import { INVITE_REFUSED } from "@kiwi/core/invite.ts";
 import { BadRequest, Conflict, NotFound, TooLarge, TooMany } from "../failures.ts";
 import { Policy } from "../policy.ts";
 import { fits, MAX_RECORD, MAX_WRAPPED, MemberRecord } from "../schema.ts";
@@ -54,7 +53,7 @@ export const approve = Effect.fn("Room.approve")(function* (body: MemberBody & {
   const invite = body.request ? (db.sql.all<{ invite: string | null }>("SELECT invite FROM requests WHERE id = ? AND pk = ?", body.request, body.pk)[0]?.invite ?? null) : null;
   if (body.request && invite && (db.inviteSpentBy(invite) ?? body.pk) !== body.pk) {
     db.sql.run("UPDATE requests SET status = 'refused', reason = 'used', received = ? WHERE id = ?", Date.now(), body.request);
-    return yield* new Conflict({ message: INVITE_REFUSED.used });
+    return yield* new Conflict({ message: "invite already used" });
   }
   db.atomically(() => {
     writeMember(db, body, epoch, delegation);
