@@ -61,7 +61,9 @@ interface Tracked extends OwnPane {
 }
 
 interface Pending {
-  done: (reply: Reply) => void;
+  want: number;
+  got: Reply[];
+  done: (replies: Reply[]) => void;
 }
 
 type Client = Bun.Subprocess<"pipe", "pipe", "ignore">;
@@ -177,8 +179,13 @@ export class OwnTmux {
   }
 
   command(argv: readonly string[]): Promise<Reply> {
+    return this.commands([argv]).then((r) => r[0] ?? { ok: false, lines: ["tmux answered nothing"] });
+  }
+
+  /** Commands tmux runs as one list, with no output from a pane in between: a reply each, until the first that fails (tmux drops the rest). */
+  commands(list: readonly (readonly string[])[]): Promise<Reply[]> {
     return new Promise((resolve) => {
-      if (!this.send(argv, { done: resolve })) resolve({ ok: false, lines: ["Channels isn't attached to its tmux"] });
+      if (!this.send(list, resolve)) resolve([{ ok: false, lines: ["Channels isn't attached to its tmux"] }]);
     });
   }
 
@@ -216,16 +223,16 @@ export class OwnTmux {
     }
   }
 
-  private send(argv: readonly string[], pending: Pending): boolean {
+  private send(list: readonly (readonly string[])[], done: (replies: Reply[]) => void): boolean {
     if (!this.client || !this.attached()) return false;
     let line: string;
     try {
-      line = tmuxCommand(argv);
+      line = list.map(tmuxCommand).join(" ; ");
     } catch (err) {
-      pending.done({ ok: false, lines: [(err as Error).message] });
+      done([{ ok: false, lines: [(err as Error).message] }]);
       return true;
     }
-    this.pending.push(pending);
+    this.pending.push({ want: list.length, got: [], done });
     this.client.stdin.write(`${line}\n`);
     this.client.stdin.flush();
     return true;
@@ -281,7 +288,7 @@ export class OwnTmux {
     for (const t of this.tracked.values()) t.vt?.close();
     const gone = [...this.tracked.keys()];
     this.tracked.clear();
-    for (const r of this.pending.splice(0)) r.done({ ok: false, lines: ["tmux's control client went away"] });
+    for (const r of this.pending.splice(0)) r.done([...r.got, { ok: false, lines: ["tmux's control client went away"] }]);
     this.block = null;
     for (const pane of gone) this.emit({ type: "gone", pane });
   }
@@ -303,26 +310,29 @@ export class OwnTmux {
     t.window = window;
     const round = ++t.seeding;
     this.tracked.set(pane, t);
-    let look: ListedPane | null = null;
-    let main: string[] | null = null;
-    this.send(["display-message", "-p", "-t", pane, PANE_FORMAT], { done: (r) => (look = r.ok ? listedPane(r.lines[0] ?? "") : null) });
-    this.send(["capture-pane", "-p", "-e", "-N", "-a", "-t", pane], { done: (r) => (main = r.ok ? r.lines : null) });
-    const sent = this.send(["capture-pane", "-p", "-e", "-N", "-S", "-", "-t", pane], {
-      done: (r) => {
+    const sent = this.send(
+      [
+        ["display-message", "-p", "-t", pane, PANE_FORMAT],
+        ["capture-pane", "-p", "-q", "-e", "-N", "-a", "-t", pane],
+        ["capture-pane", "-p", "-e", "-N", "-S", "-", "-t", pane],
+      ],
+      ([shown, alternate, all]) => {
         if (this.tracked.get(pane) !== t || t.seeding !== round) return;
-        if (!r.ok || !look) {
+        const look = shown?.ok ? listedPane(shown.lines[0] ?? "") : null;
+        if (!all?.ok || !look || look.pane !== pane) {
           this.tracked.delete(pane);
           t.vt?.close();
           if (had) this.emit({ type: "gone", pane });
           return;
         }
+        const main = look.alternate && alternate?.ok ? alternate.lines : null;
         t.vt?.close();
         t.vt = this.vtFor(look);
-        t.vt?.write(seedBytes(look, r.lines, main));
+        t.vt?.write(seedBytes(look, all.lines, main));
         t.seeding = 0;
         this.emit({ type: "pane", pane, window: t.window });
       },
-    });
+    );
     if (!sent) this.tracked.delete(pane);
   }
 
@@ -372,7 +382,13 @@ export class OwnTmux {
       if ((e.kind === "end" || e.kind === "error") && e.number === this.block.number) {
         const { mine, lines } = this.block;
         this.block = null;
-        if (mine) this.pending.shift()?.done({ ok: e.kind === "end", lines });
+        const p = mine ? this.pending[0] : undefined;
+        if (!p) return;
+        p.got.push({ ok: e.kind === "end", lines });
+        if (e.kind === "error" || p.got.length >= p.want) {
+          this.pending.shift();
+          p.done(p.got);
+        }
       } else this.block.lines.push(new TextDecoder().decode(bytes));
       return;
     }

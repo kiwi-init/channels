@@ -180,6 +180,38 @@ describe.skipIf(!tmux || !lib)("Channels' own tmux, followed in control mode", (
     rmSync(empty, { recursive: true, force: true });
   });
 
+  test("a pane printing while it's seeded ends on tmux's own screen, cursor included", async () => {
+    const busy = join(home, "busy.sh");
+    writeFileSync(busy, `end=$(( $(date +%s) + 2 )); i=0; while [ $(date +%s) -lt $end ]; do printf 'r%d ' $i; [ $((i % 9)) -eq 0 ] && printf '\\n'; i=$((i+1)); done; printf '\\nend> '; exec cat\n`, {
+      mode: 0o755,
+    });
+    const pane = await window("busy", "sh", busy);
+    const seeded: OwnTmux[] = [];
+    for (let round = 0; round < 12; round++) {
+      const fresh = new OwnTmux(home, tmux!);
+      await fresh.resume();
+      seeded.push(fresh);
+      await Bun.sleep(40);
+    }
+    for (const fresh of seeded) await until("the end prompt", () => screen(fresh, pane)?.includes("end>"));
+    await own.command(["send-keys", "-t", pane, "-l", "typed"]);
+    const theirs = (await own.tmux(["capture-pane", "-p", "-t", pane])).stdout.trimEnd();
+    const [x, y] = (await own.tmux(["display-message", "-p", "-t", pane, "#{cursor_x} #{cursor_y}"])).stdout.trim().split(" ").map(Number);
+    for (const fresh of seeded) {
+      await until("the typed echo", () => screen(fresh, pane)?.includes("end> typed"));
+      const f = fresh.vt(pane)!.fullFrame();
+      expect(
+        f.lines
+          .map((_, r) => row(f, r))
+          .join("\n")
+          .trimEnd(),
+      ).toBe(theirs);
+      expect(f.cursor).toMatchObject({ x, y });
+      await fresh.detach();
+    }
+    await own.tmux(["kill-window", "-t", pane]);
+  });
+
   test("arguments with quotes, $ and backslashes reach tmux as they are", async () => {
     const r = await own.command(["display-message", "-p", `a "b" $HOME \\ ; c`]);
     expect(r).toEqual({ ok: true, lines: [`a "b" $HOME \\ ; c`] });
