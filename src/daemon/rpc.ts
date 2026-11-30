@@ -316,7 +316,7 @@ export async function daemonHarnesses(sock = daemonSock()): Promise<HarnessRow[]
 }
 
 export async function daemonAgent(
-  verb: "agent-new" | "agent-stop" | "agent-restart" | "agent-close" | "agents",
+  verb: "agent-seat" | "agent-new" | "agent-stop" | "agent-restart" | "agent-close" | "agents",
   params: Record<string, unknown> = {},
   sock = daemonSock(),
 ): Promise<Record<string, unknown>> {

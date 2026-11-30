@@ -11,7 +11,10 @@ import { recipeFor } from "../../loop/recipes.ts";
 import { loginPath, loginShell } from "../../login-shell.ts";
 import { bootId } from "../../pid.ts";
 import { outcomeJson, outcomeLine, upAll } from "../../up/all.ts";
-import { printedLine, tmuxLauncher } from "../../up/launch.ts";
+import { placedLauncher, printedLine, tmuxLauncher, type Launcher } from "../../up/launch.ts";
+import type { SeatAt } from "../../up/plan.ts";
+import { ownTmuxSocketPath } from "@kiwi/core/node/own-tools.ts";
+import { home } from "../../config/paths.ts";
 import { sessionLiveness } from "../../up/liveness.ts";
 import { planJson, planUp, runningAtShutdown, usedSince, withMembers, type Chooser, type Membership, type SeatPlan } from "../../up/plan.ts";
 import { beforeThisBoot, readRunning } from "../../up/running.ts";
@@ -170,6 +173,25 @@ const oneSeat = (handle: string, bindMs: number, report: string | null) =>
     }
   });
 
+function seatRecords(cfg: ReturnType<typeof loadConfig>, at: SeatAt): SeatRecord[] {
+  const v = cfg.bindings?.[at.dir];
+  return (Array.isArray(v) ? v : v ? [v] : []).filter((b) => b.alias === at.alias && b.as === at.as);
+}
+
+const ownLauncher: Launcher = {
+  name: "Kiwi's own tmux",
+  open: async (at, argv, env = {}) => {
+    const { daemonAgent, ensureDaemon } = await import("../../daemon.ts");
+    try {
+      await ensureDaemon();
+      await daemonAgent("agent-seat", { dir: at.dir, name: at.as, argv, env });
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  },
+};
+
 const everySeat = (bindMs: number) =>
   Effect.gen(function* () {
     const selection = readSelection(opt.only);
@@ -195,7 +217,10 @@ const everySeat = (bindMs: number) =>
         );
       return;
     }
-    const launcher = tmux ? tmuxLauncher(tmux) : null;
+    const theirs = tmux ? tmuxLauncher(tmux) : null;
+    const ownSocket = ownTmuxSocketPath(home());
+    const inOwn = (at: SeatAt) => planned.some((p) => p.alias === at.alias && p.as === at.as) && seatRecords(loadConfig(), at).some((b) => b.tmux?.socket === ownSocket);
+    const launcher = plans.some((p) => (p.kind === "restore" || p.kind === "loop") && inOwn(p)) ? placedLauncher(ownLauncher, theirs, inOwn) : theirs;
     if (!launcher && !opt.json && plans.some((p) => p.kind === "restore" || p.kind === "loop")) out("tmux isn't installed: run each line below in its own terminal");
     const outcomes = yield* Effect.promise(() =>
       upAll(plans, launcher, selfArgv(), bindMs / 1000, bindMs + READY_MS + SETTLE_MS, {

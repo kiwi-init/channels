@@ -49,6 +49,7 @@ export type DaemonVerb =
   | "term-size"
   | "unpair"
   | "keep"
+  | "agent-seat"
   | "agent-new"
   | "agent-stop"
   | "agent-restart"

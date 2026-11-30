@@ -3,8 +3,9 @@ import { isAbsolute } from "node:path";
 import type { Config } from "../config.ts";
 import { agentArgv, closeAgent, harnessBin, startable, isPane, listAgents, openWindow, restartAgent, restartArgv, seatIn, stopAgent, windowName, type OwnAgent, type Placed } from "./agents.ts";
 import type { OwnTmux } from "./server.ts";
+import { SEAT_TOKEN, UP_LOOP } from "../hold.ts";
 
-const AGENT_VERBS = ["agent-new", "agent-stop", "agent-restart", "agent-close", "agents"] as const;
+const AGENT_VERBS = ["agent-seat", "agent-new", "agent-stop", "agent-restart", "agent-close", "agents"] as const;
 
 export type AgentVerb = (typeof AGENT_VERBS)[number];
 
@@ -24,6 +25,14 @@ export type AgentAnswer = { placed: Placed } | { agents: OwnAgent[] } | Record<s
 async function defaultStart(harness: string, line: string): Promise<string[]> {
   const bin = await harnessBin(startable(harness));
   return agentArgv(harness, line, bin);
+}
+
+const SEAT_ENV = new Set([SEAT_TOKEN, UP_LOOP]);
+
+export function seatCommand(argv: readonly string[], kiwi: readonly string[]): boolean {
+  if (argv.length <= kiwi.length || kiwi.some((w, i) => argv[i] !== w)) return false;
+  const [verb, flag] = argv.slice(kiwi.length);
+  return (verb === "up" && flag === "--seat") || (verb === "loop" && flag === "--harness");
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
@@ -69,6 +78,18 @@ export async function agentVerb(verb: AgentVerb, params: Record<string, unknown>
       const argv = await (d.start ?? defaultStart)(harness, line);
       await own.ensure();
       return { placed: await openWindow(own, { dir, name: windowName(str(params["name"]), harness) }, argv, { KIWI_HOME: d.home }) };
+    }
+    case "agent-seat": {
+      const own = server(d);
+      const argv = params["argv"];
+      const env = params["env"] ?? {};
+      if (!Array.isArray(argv) || !argv.every((a) => typeof a === "string")) throw new Error('agent-seat needs {"dir", "name", "argv"}');
+      if (!seatCommand(argv, d.kiwi())) throw new Error("agent-seat starts only kiwi up --seat or kiwi loop");
+      if (typeof env !== "object" || env === null || Object.entries(env).some(([k, v]) => !SEAT_ENV.has(k) || typeof v !== "string"))
+        throw new Error(`agent-seat takes only ${[...SEAT_ENV].join(" and ")} in env`);
+      const dir = folder(params["dir"]);
+      await own.ensure();
+      return { placed: await openWindow(own, { dir, name: windowName(str(params["name"]), "kiwi") }, argv, { ...(env as Record<string, string>), KIWI_HOME: d.home }) };
     }
     case "agent-stop":
       await stopAgent(server(d), paneOf(verb, params), d.stop);

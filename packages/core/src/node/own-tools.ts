@@ -6,7 +6,7 @@ export const KIWI_VT_ABI = 2;
 
 export const OWN_TMUX_DIR = "tmux";
 export const OWN_VT_DIR = "kiwi-vt";
-export const OWN_TMUX_SOCKET = "channels.sock";
+const OWN_TMUX_SOCKET = "channels.sock";
 export const OWN_TMUX = /^tmux-(\d+)\.(\d+)([a-z]?)$/;
 
 export function vtLibraryFile(platform: string = process.platform): string {

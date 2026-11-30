@@ -1050,6 +1050,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           sendLine(conn, JSON.stringify({ id, ok: true }));
           setTimeout(() => void stop(), 50);
           break;
+        case "agent-seat":
         case "agent-new":
         case "agent-stop":
         case "agent-restart":
@@ -1060,7 +1061,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           break;
         default:
           throw new Error(
-            `unknown verb "${verb}" (hello, adopt, admit, listen, listening, hold, listeners, read, mark, peek, presence, harnesses, term, term-keys, term-paste, term-mouse, term-size, term-scroll, agent-new, agent-stop, agent-restart, agent-close, agents, unpair, stop)`,
+            `unknown verb "${verb}" (hello, adopt, admit, listen, listening, hold, listeners, read, mark, peek, presence, harnesses, term, term-keys, term-paste, term-mouse, term-size, term-scroll, agent-seat, agent-new, agent-stop, agent-restart, agent-close, agents, unpair, stop)`,
           );
       }
     } catch (err) {

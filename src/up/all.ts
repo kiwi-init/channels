@@ -75,7 +75,7 @@ export async function upAll(plans: readonly SeatPlan[], launcher: Launcher | nul
           );
           break;
         }
-        const failed = launcher.open(plan, seatArgv(kiwi, plan, { bindSeconds, report: id }), token === null ? {} : { [SEAT_TOKEN]: token, [UP_LOOP]: "1" });
+        const failed = await launcher.open(plan, seatArgv(kiwi, plan, { bindSeconds, report: id }), token === null ? {} : { [SEAT_TOKEN]: token, [UP_LOOP]: "1" });
         if (failed) {
           if (token !== null) deps.abandon(plan, token);
           done.set(plan, { plan, result: "failed", why: `${launcher.name} didn't open its window: ${failed}` });
