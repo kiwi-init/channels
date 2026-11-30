@@ -5,12 +5,11 @@ import { openSession } from "../../agent.ts";
 import { loadConfig, type SeatRecord } from "../../config.ts";
 import { pathOf } from "../../daemon/wake.ts";
 import { selfArgv } from "../../hooks/self.ts";
+import { stopTree } from "../../stop-tree.ts";
 import { claudeSession, claudeTranscript, claudeTranscriptAt } from "../../loop/claude.ts";
-import { descendantsOf } from "../../loop/kimi.ts";
 import { recipeFor } from "../../loop/recipes.ts";
-import { processes } from "../../loop/tmux.ts";
 import { loginPath, loginShell } from "../../login-shell.ts";
-import { bootId, pidAlive } from "../../pid.ts";
+import { bootId } from "../../pid.ts";
 import { outcomeJson, outcomeLine, upAll } from "../../up/all.ts";
 import { printedLine, tmuxLauncher } from "../../up/launch.ts";
 import { sessionLiveness } from "../../up/liveness.ts";
@@ -28,26 +27,8 @@ const USAGE = "usage: kiwi up [--dry-run] [--json] [--since 7d] [--only CHANNEL[
 const BIND_MS = 60_000;
 const SETTLE_MS = 15_000;
 const READY_MS = 15_000;
-const STOP_GRACE_MS = 5_000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function stopTree(pid: number): Promise<void> {
-  const tree = [pid, ...descendantsOf(pid, processes()).map((p) => p.pid)];
-  const signal = (sig: NodeJS.Signals) => {
-    for (const p of tree) {
-      try {
-        process.kill(p, sig);
-      } catch {
-        // Gone already (ESRCH), or not ours to signal: nothing left to stop there.
-      }
-    }
-  };
-  signal("SIGTERM");
-  const late = Date.now() + STOP_GRACE_MS;
-  while (tree.some(pidAlive) && Date.now() < late) await sleep(100);
-  signal("SIGKILL");
-}
 
 function seatChannel(handle: string): string | null {
   const given = opt.channel ?? process.env.KIWI_CHANNEL;
