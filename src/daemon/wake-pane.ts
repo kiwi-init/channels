@@ -6,7 +6,7 @@ import { typedInput } from "./screen-state.ts";
 const STILL_MS = 700;
 const BUSY = /esc to (?:cancel|interrupt|stop)|ctrl\+c to (?:stop|cancel|interrupt)|press esc to|\bworking\.\.\.|\bthinking\.\.\./i;
 const ASKING =
-  /do you want to|allow (?:once|always|this|for)|\(y\/n\)|\[y\/n\]|yes, allow|approve (?:this|once)|\b1\.\s*yes\b|trust this folder|waiting for (?:your )?(?:approval|confirmation)|↑\/↓ navigate|enter confirm/i;
+  /do you want to|allow (?:once|always|this|for)|\(y\/n\)|\[y\/n\]|yes, allow|approve (?:this|once)|\b1\.\s*yes\b|trust this folder|waiting for (?:your )?(?:approval|confirmation)|↑\/↓ navigate|enter (?:to )?confirm|press enter to continue|select login method|syntax theme: .+\(ctrl\+t to (?:disable|enable)\)/i;
 const OPENCODE_BUSY = /^\s*\S+ +esc interrupt\b/m;
 const AGY_INPUT = /^> ?(.*)$/;
 const AGY_HINT = /\(shift\+tab to cycle\)$/;
