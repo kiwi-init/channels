@@ -382,29 +382,40 @@ try {
     await page.close();
   }
   {
-    console.log("\nthe sidebar's agents");
+    console.log("\nthe sidebar's agents, and those who left");
     const page = await browser.newPage({ viewport: { width: 1280, height: 1180 } });
     await open(page, "channel");
     const agents = page.locator('.side section[aria-label="Agents"]');
+    const gone = page.locator('.side section[aria-label="Left the channel"]');
     const row = (name: string) => agents.locator(`.side-row:has-text("${name}")`);
+    const goneRow = (name: string) => gone.locator(`.side-row:has-text("${name}")`);
+    const leftLine = gone.getByRole("button", { name: "Left (1)" });
     expect((await row("atlas").count()) === 1 && (await row("pip").count()) === 1, "an agent with nothing to do keeps its own row");
-    expect((await row("scout").count()) === 0, "an agent that left has no row");
+    expect((await row("scout").count()) === 0 && (await agents.getByRole("button", { name: /hidden/ }).count()) === 0, "an agent that left has no row and no hidden line among the agents");
+    expect((await leftLine.count()) === 1 && (await goneRow("scout").count()) === 0, "those who left sit under their own folded line, Left (1), below the list");
     const rooms = page.locator('.side section[aria-label="Rooms"]');
     await rooms.locator('.side-row:has-text("design")').click({ button: "right" });
     await page.getByRole("menuitem", { name: "Hide #design" }).click();
     await page.waitForTimeout(300);
-    await agents.getByRole("button", { name: "1 hidden" }).click();
-    expect((await row("scout").innerText()).includes("left"), "the hidden row brings it back, marked as left");
+    await leftLine.click();
+    expect((await goneRow("scout").innerText()).includes("left"), "unfolding Left lists the agent, marked as left");
     expect(
       (await rooms.locator('.side-row:has-text("design")').count()) === 0 && (await rooms.getByRole("button", { name: "1 hidden" }).count()) === 1,
-      "opening the agents' hidden rows leaves the rooms' folded",
+      "unfolding Left leaves the rooms' hidden count folded",
     );
-    await row("scout").click();
-    await agents.getByRole("button", { name: "Show less" }).click();
-    expect((await row("scout").count()) === 1 && (await agents.getByRole("button", { name: "1 hidden" }).count()) === 0, "it stays listed while its conversation is open");
+    await goneRow("scout").click();
+    await page.waitForTimeout(300);
+    expect((await goneRow("scout").getAttribute("aria-current")) === "page", "a row under Left opens its direct thread");
+    await leftLine.click();
+    expect((await goneRow("scout").count()) === 1, "it stays listed while its conversation is open");
     await page.locator('.side-row:has-text("general")').first().click();
-    expect((await row("scout").count()) === 0 && (await agents.getByRole("button", { name: "1 hidden" }).count()) === 1, "and hides again once you go elsewhere");
+    expect((await goneRow("scout").count()) === 0 && (await leftLine.count()) === 1, "and folds again once you go elsewhere");
     await page.close();
+    const empty = await browser.newPage({ viewport: { width: 1280, height: 1180 } });
+    await open(empty, "needs-empty");
+    await empty.locator(".side").first().waitFor();
+    expect((await empty.locator('.side section[aria-label="Left the channel"]').count()) === 0, "with nobody left there is no Left line");
+    await empty.close();
   }
   for (const [width, height] of SIZES) {
     console.log(`\nthe sidebar's width, ${width}×${height}`);

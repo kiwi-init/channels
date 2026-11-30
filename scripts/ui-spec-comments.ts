@@ -221,8 +221,8 @@ try {
       await page.waitForTimeout(100);
       expect((await list.count()) > 0, `${where}: a new query at the same caret offset opens the list again`);
       await box.fill("Ask @sc");
-      await list.first().waitFor();
-      expect((await names(page)).includes("scout"), `${where}: a former member is suggested`);
+      await page.waitForTimeout(150);
+      expect(!(await names(page)).includes("scout"), `${where}: a member who left isn't suggested`);
 
       if (which === "plain") {
         await box.fill(`Meta ${where} @ma`);
@@ -248,14 +248,13 @@ try {
 
   {
     const page = await open("spec-draft");
-    await plainBox(page).fill("Thanks @sc");
-    await page.locator('[role="option"]').first().waitFor();
-    await plainBox(page).press("Enter");
-    const value = await plainBox(page).inputValue();
+    await plainBox(page).fill("Thanks @scout");
+    await page.waitForTimeout(150);
+    const offered = await page.locator('[role="option"]').count();
     await plainBox(page).press("Control+Enter");
     await page.waitForTimeout(150);
     const said = page.locator(".spec-comment", { hasText: "Thanks" }).last();
-    expect(value === "Thanks @scout " && (await said.innerText()).includes("scout"), "a former member completes to their handle, and the sent comment names them");
+    expect(offered === 0 && (await said.innerText()).includes("scout"), "a member who left isn't offered, and a comment that names them still shows the mention");
     await page.close();
   }
 

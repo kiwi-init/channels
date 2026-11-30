@@ -43,6 +43,8 @@ export default {
   "shell.sidebar.unarmed.short": "listener not armed",
   "shell.sidebar.unarmed": "listener not armed: {why}",
   "shell.sidebar.hidden": "{count} hidden",
+  "shell.sidebar.left.line": "Left ({count})",
+  "shell.sidebar.left.title": "Left the channel",
   "shell.sidebar.left.channel": "Left the channel",
   "shell.sidebar.left": "left",
   "shell.sidebar.your.profile": "Your profile",

@@ -48,6 +48,8 @@ export default {
   "shell.sidebar.unarmed.short": "リスナー未起動",
   "shell.sidebar.unarmed": "リスナーが起動していません: {why}",
   "shell.sidebar.hidden": "非表示 {count} 件",
+  "shell.sidebar.left.line": "退出済み（{count}）",
+  "shell.sidebar.left.title": "チャンネルを退出したメンバー",
   "shell.sidebar.left.channel": "チャンネルを退出しました",
   "shell.sidebar.left": "退出",
   "shell.sidebar.your.profile": "あなたのプロフィール",
