@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hooksFixture } from "./hooks-fixture.ts";
 
 setDefaultTimeout(60_000);
+
+const DEAD = 2 ** 22 + 12345;
 
 const pane = (agent: string, id: string) => ({ TMUX: `${join(agent, "tmux", "channels.sock")},4242,0`, TMUX_PANE: id });
 
@@ -14,7 +16,8 @@ beforeAll(() => fixture.start());
 afterAll(() => fixture.dispose());
 
 const send = (text: string) => ok(owner, ["send", `@${fixture.me} ${text}`], { CLAUDECODE: "" });
-const stopAs = (id: string, extra: Record<string, string>) => ok(agent, ["hook", "stop"], { ...session(id), HOME: agent, ...extra }, JSON.stringify({ session_id: id, cwd: agent }));
+const stopAs = (id: string, extra: Record<string, string>, cwd = agent) =>
+  ok(agent, ["hook", "stop"], { ...session(id), HOME: agent, CLAUDE_PROJECT_DIR: cwd, ...extra }, JSON.stringify({ session_id: id, cwd }));
 
 test("an agent Channels started in the home folder has its seat there: its session's Stop hook hands it the owner's message (T539)", async () => {
   await send("hello from home");
@@ -38,4 +41,32 @@ test("the pane counts as Kiwi's own when tmux names its socket by another path t
   writeFileSync(join(agent, "tmux", "channels.sock"), "");
   await send("through the real path");
   expect(await stopAs("real-path-session", { TMUX: `${realpathSync(join(agent, "tmux", "channels.sock"))},4242,0`, TMUX_PANE: "%7" })).toContain("through the real path");
+});
+
+test("a session a person starts in the home folder, or in a folder under it with no seat of its own, never resolves to the agent's seat", async () => {
+  const home = realpathSync(agent);
+  const sub = join(home, "code", "site");
+  mkdirSync(sub, { recursive: true });
+  await send("not for a person's session");
+  expect(await stopAs("person-in-home", {}, home)).not.toContain("not for a person's session");
+  expect(await stopAs("person-in-subfolder", {}, sub)).not.toContain("not for a person's session");
+  expect(await stopAs("pane-in-subfolder", pane(agent, "%8"), sub)).not.toContain("not for a person's session");
+  expect(await hook("stop")).toContain("not for a person's session");
+});
+
+test("with the agent's Claude gone, a person's session in the home folder or a folder under it still doesn't take its seat", async () => {
+  const path = join(agent, "config.json");
+  type Seat = { as: string; pid?: number; started?: string };
+  const cfg = JSON.parse(readFileSync(path, "utf8")) as { bindings?: Record<string, Seat | Seat[]> };
+  for (const [dir, v] of Object.entries(cfg.bindings ?? {})) {
+    const seats = (Array.isArray(v) ? v : [v]).map((s) => (s.as === fixture.me ? { ...s, pid: DEAD, started: undefined } : s));
+    cfg.bindings![dir] = Array.isArray(v) ? seats : seats[0]!;
+  }
+  writeFileSync(path, JSON.stringify(cfg, null, 2));
+  const home = realpathSync(agent);
+  const sub = join(home, "code", "site");
+  await send("still not for a person's session");
+  expect(await stopAs("person-in-home-later", {}, home)).not.toContain("still not for a person's session");
+  expect(await stopAs("person-in-subfolder-later", {}, sub)).not.toContain("still not for a person's session");
+  expect(await hook("stop")).toContain("still not for a person's session");
 });
