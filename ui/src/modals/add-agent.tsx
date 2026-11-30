@@ -9,6 +9,8 @@ import { useApp } from "~/nav"
 import { Modal } from "~/kit/modal"
 import { CopyBox, copyResult, type CopyResult } from "~/modals/invite"
 import { inviteCheck } from "@kiwi/core/invite-check.ts"
+import { peekInvite } from "@kiwi/core/invite.ts"
+import { lasting, useNow } from "~/kit/time"
 
 type Taken = Map<string, "in" | "asking">
 
@@ -169,7 +171,7 @@ function RunCommand({ channel, name, setName, taken }: NameProps) {
   const [persona, setPersona] = useState("")
   const problem = nameProblem(name, taken)
   const { line, failed, copy, retry } = useJoinCommand(channel.code, name, channel.youOwn ? persona : "")
-  const token = line ? /--persona ([A-Za-z0-9_-]+)/.exec(line)?.[1] : undefined
+  const token = line ? /--(?:invite|persona) ([A-Za-z0-9_-]+)/.exec(line)?.[1] : undefined
   const check = token && !failed ? inviteCheck(token) : null
   useEffect(() => {
     if (!channel.youOwn) wantPersona(channel.code, name, persona)
@@ -194,10 +196,18 @@ function RunCommand({ channel, name, setName, taken }: NameProps) {
         ) : (
           <CopyBox text={line} onCopy={copy} label={t("modals.add.agent.copy.command")} disabled={!!problem} wrap />
         )}
+        {!failed && <WorksOnce line={line} />}
         {check && <span className="field-hint">{t("modals.add.agent.invite.check", { check })}</span>}
       </div>
     </>
   )
+}
+
+function WorksOnce({ line }: { line: string | null }) {
+  const now = useNow(60_000)
+  const invite = line ? peekInvite(/--invite ([A-Za-z0-9_-]+)/.exec(line)?.[1]) : null
+  if (!invite) return null
+  return <span className="field-hint">{t("modals.add.agent.invite.once", { left: lasting(invite.expiresAt - now) })}</span>
 }
 
 export function AddAgentCard({ channel }: { channel: Channel }) {
@@ -215,7 +225,10 @@ export function AddAgentCard({ channel }: { channel: Channel }) {
           </button>
         </div>
       ) : (
-        <CopyBox text={line} onCopy={copy} label={t("modals.add.agent.copy.command")} wrap />
+        <>
+          <CopyBox text={line} onCopy={copy} label={t("modals.add.agent.copy.command")} wrap />
+          <WorksOnce line={line} />
+        </>
       )}
     </section>
   )
