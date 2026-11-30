@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { vtLibraryFile, OWN_VT_DIR, OWN_TMUX_DIR, TMUX_VERSION } from "@kiwi/core/node/own-tools.ts";
+import { ownTmuxSocketPath, vtLibraryFile, OWN_VT_DIR, OWN_TMUX_DIR, TMUX_VERSION } from "@kiwi/core/node/own-tools.ts";
 import { keepVtLibrary, keepTmux } from "../desktop/src/own-tools.ts";
-import { findVtLibrary, findTmux, ownTmuxes } from "../src/own-tools.ts";
+import { findVtLibrary, findTmux, ownTmuxes, tmuxFor } from "../src/own-tools.ts";
+import { ownTmuxSocket } from "../src/own-tmux/server.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -118,4 +119,15 @@ test("build-tmux.sh builds the tmux version the app checks for", () => {
 test("libkiwi-vt has one file name per platform, the one the app ships and the daemon loads", () => {
   expect(vtLibraryFile("darwin")).toBe("libkiwi-vt.dylib");
   expect(vtLibraryFile("linux")).toBe("libkiwi-vt.so");
+});
+
+test.if(unix)("a pane in Kiwi's own tmux is typed into with the app's tmux, any other pane with the person's", async () => {
+  const [home, bin] = [folder(), folder()];
+  const theirs = fakeTmux(bin, "tmux 3.5");
+  await keepTmux(fakeTmux(folder(), "tmux 3.8"), home);
+  expect(ownTmuxSocketPath(home)).toBe(ownTmuxSocket(home));
+  expect(tmuxFor(ownTmuxSocketPath(home), home, { PATH: bin })).toBe(join(home, OWN_TMUX_DIR, "tmux-3.8"));
+  expect(tmuxFor("/tmp/tmux-501/default", home, { PATH: bin })).toBe("tmux");
+  expect(tmuxFor("/tmp/tmux-501/default", home, { PATH: bin, KIWI_TMUX: theirs })).toBe(theirs);
+  expect(tmuxFor(ownTmuxSocketPath(folder()), home, { PATH: bin, KIWI_TMUX: theirs })).toBe(theirs);
 });

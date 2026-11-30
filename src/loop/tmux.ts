@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { tmuxFor } from "../own-tools.ts";
 
 interface Ran {
   status: number | null;
@@ -29,7 +30,7 @@ export function tmuxSocket(env: Env): string | undefined {
 }
 
 export function tmuxNow(socket: string, args: readonly string[], env: Env = process.env): string | null {
-  const r = runNow([env.KIWI_TMUX || "tmux", "-u", "-S", socket, ...args], 5_000);
+  const r = runNow([tmuxFor(socket, undefined, env), "-u", "-S", socket, ...args], 5_000);
   return r.status === 0 ? r.stdout : null;
 }
 
