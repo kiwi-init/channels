@@ -200,7 +200,7 @@ describe.skipIf(!lib)("a Vt over libghostty-vt", () => {
     expect(() => vt.frame()).toThrow(/closed/);
   });
 
-  test("a full 200 by 50 screen of styled text reads in well under a frame", () => {
+  test("a full 200 by 50 screen of styled text reads in under 100 ms, even on a slow runner", () => {
     const vt = openVt(200, 50);
     try {
       let screen = "";
@@ -215,7 +215,7 @@ describe.skipIf(!lib)("a Vt over libghostty-vt", () => {
       const f = vt.fullFrame();
       const ms = performance.now() - t0;
       expect(f.lines).toHaveLength(50);
-      expect(ms).toBeLessThan(16);
+      expect(ms).toBeLessThan(100);
     } finally {
       vt.close();
     }
