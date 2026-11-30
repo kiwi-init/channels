@@ -53,8 +53,8 @@ export const runHook = Effect.fn("Hooks.run")(function* (event: string, harness?
   const pass = (b: Binding, dir: string) => void passed.push({ b, dir });
   const seatsServed = Effect.gen(function* () {
     yield* Effect.promise(() => refreshListeners());
-    const project = seatsFor(process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? process.cwd(), { who, passed: pass });
-    const near = project.length ? project : seatsFor(input.cwd ?? process.cwd(), { who, passed: pass });
+    const project = seatsFor(process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? process.cwd(), { who, passed: pass, proven: true });
+    const near = project.length ? project : seatsFor(input.cwd ?? process.cwd(), { who, passed: pass, proven: true });
     const seats = [...near, ...seatsHeldAnywhere(who)].filter((b, i, all) => all.findIndex((o) => sameSeat(o, b)) === i);
     yield* Effect.sync(() => notePlace(seats));
     if (event === EVENTS.SessionStart) yield* Effect.sync(() => noteLaunchSeen(seats, who.session));

@@ -58,6 +58,11 @@ describe("a fresh session never becomes another agent on a guess (#20477)", () =
       expect(stranger.out).toContain(`join ${code} --as ${lemur}`);
       expect(seatsIn(h)).toEqual(seatsBefore);
       expect(cursorFiles(h)).toEqual(cursorsBefore);
+      const unnamed = await run(h, ["--harness", "codex", "hook", "prompt"], codex(""), h, JSON.stringify({ cwd: h, hook_event_name: "UserPromptSubmit" }));
+      expect(unnamed.code).toBe(0);
+      expect(unnamed.out).not.toContain("work waiting for lemur");
+      expect(seatsIn(h)).toEqual(seatsBefore);
+      expect(cursorFiles(h)).toEqual(cursorsBefore);
       const again = await prompt(h, "new-thread");
       expect(again.out).not.toContain(`has a seat as ${lemur}`);
       expect(seatsIn(h)).toEqual(seatsBefore);
@@ -101,6 +106,10 @@ describe("a fresh session never becomes another agent on a guess (#20477)", () =
           .sort(),
       ).toEqual([`alpha/${second}:one-thread`, `beta/${heron}:one-thread`].sort());
       expect(await ok(h, ["seat", "shared"], codex("one-thread"))).toContain(`runs in one session with @${heron} in "beta"`);
+      const rejoined = await run(h, ["join", codeA, "--timeout", "10s"], codex("one-thread"));
+      expect(rejoined.code).toBe(0);
+      expect(rejoined.out).toContain("resumed");
+      expect(youAre(rejoined.out)).toBe(second);
     } finally {
       await stopDaemon(daemonSock(h));
     }

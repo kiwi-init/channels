@@ -260,7 +260,7 @@ export function bindDirectory(dir: string, b: Binding, listening: (alias: string
     );
     const holds = seatHolds(cfg, b.alias, b.as);
     const replaced = seatsAt(cfg, at).find((s) => sameSeat(s, b));
-    store(cfg, at, [...others, { ...b, ...pinnedFor(b), ...(holds ? { holds } : {}), at: Date.now() }]);
+    store(cfg, at, [...others, { ...b, ...pinnedFor(b), ...(b.pid && !b.started ? startOf(b.pid) : {}), ...(holds ? { holds } : {}), at: Date.now() }]);
     if (replaced?.session && replaced.session !== b.session) noteTaken(cfg, { alias: b.alias, as: b.as, from: replaced.session, dir: at, at: Date.now() });
   });
   return bound;
@@ -292,12 +292,13 @@ export interface SeatOptions {
   claim?: boolean | "own";
   env?: Record<string, string | undefined>;
   passed?: (b: Binding, dir: string) => void;
+  proven?: true;
 }
 
 function sameAgent(b: Binding, who: Here, launch: string | null): boolean {
-  if (launch !== null || !b.session || b.session === who.session) return true;
-  if (!who.pid || b.pid !== who.pid) return false;
-  return !b.started || b.started === processStart(who.pid);
+  if (launch !== null || (!!b.session && b.session === who.session)) return true;
+  if (!who.pid || b.pid !== who.pid || !b.started) return false;
+  return b.started === processStart(who.pid);
 }
 
 function startOf(pid: number | undefined): { started?: string } {
@@ -371,6 +372,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
     }
     if (!seats.length) continue;
     // A plain terminal in a folder with one agent acts as that agent, as before seats.
+    if (opts.proven && !who.session) continue;
     if (!who.session && !who.harness && seats.length === 1) return [seats[0]!];
     // Seats this agent could be: no other live session holds them, nobody else is listening as them, the harness fits
     // (or one side doesn't say), and a session never takes over a seat joined from a plain terminal.
@@ -540,10 +542,11 @@ export function bindingFor(dir: string, opts: SeatOptions = {}): Binding | null 
 
 function keepSeen(dir: string, mine: Binding[], who: Here, seenOnly = false): Binding[] {
   const moved = (m: Binding) => !seenOnly && !!who.pid && m.pid !== who.pid;
-  const stale = mine.filter((m) => moved(m) || (!m.pid && Date.now() - (m.seen ?? m.at ?? 0) > SEEN_EVERY_MS));
+  const unstarted = (m: Binding) => !seenOnly && !!who.pid && m.pid === who.pid && !m.started;
+  const stale = mine.filter((m) => moved(m) || unstarted(m) || (!m.pid && Date.now() - (m.seen ?? m.at ?? 0) > SEEN_EVERY_MS));
   if (!stale.length) return mine;
   const now = Date.now();
-  const fresh = (b: Binding): Binding => (moved(b) ? { ...omit(b, "started"), pid: who.pid, ...startOf(who.pid), seen: now } : { ...b, seen: now });
+  const fresh = (b: Binding): Binding => (moved(b) || unstarted(b) ? { ...omit(b, "started"), pid: who.pid, ...startOf(who.pid), seen: now } : { ...b, seen: now });
   updateConfig((c) =>
     store(
       c,
