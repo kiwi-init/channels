@@ -96,10 +96,18 @@ async function screenOf(pane: string): Promise<string> {
 const { relay, port } = await startLocalRelay(join(root, "relay"), null, { rateLimits: false });
 const RELAY = `http://127.0.0.1:${port}`;
 const start = (n: number) => launch(exe, testEnv(root, join(root, `driver-${n}.sock`), RELAY), join(root, `app-${n}.log`));
+const pageNow = () => ({
+  href: location.href,
+  chan: !!document.querySelector(".chan"),
+  dialog: document.querySelector("dialog[open]")?.className ?? null,
+  text: (document.body?.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 600),
+});
+
 let app = start(1);
 let agent: OwnAgentView | null = null;
+let d: Driver | null = null;
 try {
-  let d = await attach(join(root, "driver-1.sock"));
+  d = await attach(join(root, "driver-1.sock"));
   await firstChannel(d, 0);
   await until("the kiwi daemon the app starts", 60_000, () => daemonHello(kiwiHome, 1_000));
   d.close();
@@ -108,19 +116,35 @@ try {
 
   app = start(2);
   const t0 = Date.now();
-  d = await attach(join(root, "driver-2.sock"));
+  const second = await attach(join(root, "driver-2.sock"));
+  d = second;
   const [pageAt, daemonAt] = await Promise.all([
-    until("the channel after the second start", 60_000, () => d.evaluate(() => (document.querySelector(".side-row") ? true : null), null, 2_000)).then(() => Date.now() - t0),
+    until("the page after the second start", 60_000, () => second.evaluate(() => (document.querySelector("#root")?.childElementCount ? true : null), null, 2_000)).then(() => Date.now() - t0),
     until("the daemon after the second start", 60_000, () => daemonHello(kiwiHome, 500)).then(() => Date.now() - t0),
   ]);
   const early = pageAt < daemonAt;
   console.log(
-    `second start, daemon stopped first: the channel showed at ${pageAt} ms, the daemon answered at ${daemonAt} ms${early ? "" : " (the daemon was first, so this run didn't cover a page that starts before its daemon)"}`,
+    `second start, daemon stopped first: the page was up at ${pageAt} ms, the daemon answered at ${daemonAt} ms${early ? "" : " (the daemon was first, so this run didn't cover a page that starts before its daemon)"}`,
   );
+  const landed = await second.evaluate(pageNow, null, 2_000);
+  console.log(`after the second start the window shows: ${JSON.stringify(landed)}`);
+  if (!landed.chan)
+    await step(second, "the cold channel", 20_000, () =>
+      second.evaluate(
+        () => {
+          if (document.querySelector(".chan")) return true;
+          const to = [...document.querySelectorAll<HTMLElement>("button, a, [role='tab']")].find((b) => (b.textContent ?? "").trim().startsWith("cold") && b.getClientRects().length > 0);
+          to?.click();
+          return false;
+        },
+        null,
+        2_000,
+      ),
+    );
 
-  await step(d, "Add an agent", 20_000, () => d.evaluate(clickButton, { name: "Add an agent", within: 'section[aria-label="Agents"]' }, 2_000));
+  await step(second, "Add an agent", 20_000, () => second.evaluate(clickButton, { name: "Add an agent", within: 'section[aria-label="Agents"]' }, 2_000));
   const harnesses = await until("Claude Code in the dialog's list", 75_000, () =>
-    d.evaluate(
+    second.evaluate(
       () => {
         const options = [...document.querySelectorAll("dialog[open] .modal-form select option")].map((o) => (o.textContent ?? "").trim());
         return options.some((o) => o.includes("Claude")) ? options : null;
@@ -131,8 +155,8 @@ try {
   ).catch((e: unknown) => (fail(`New agent's harness list: ${said(e)}`), null));
   if (harnesses) pass(`New agent lists ${harnesses.join(", ")} at ${Date.now() - t0} ms${early ? ", after a page that started before its daemon" : ""}`);
 
-  await step(d, "the folder field", 10_000, () => d.evaluate(fillIn, { selector: "dialog[open] .add-folder input", value: home }, 2_000));
-  const form = await d.evaluate(
+  await step(second, "the folder field", 10_000, () => second.evaluate(fillIn, { selector: "dialog[open] .add-folder input", value: home }, 2_000));
+  const form = await second.evaluate(
     () => {
       const label = document.querySelector<HTMLLabelElement>('dialog[open] .modal-form label[for$="-name"]');
       const name = label ? (document.getElementById(label.htmlFor) as HTMLInputElement | null)?.value : null;
@@ -144,8 +168,8 @@ try {
   );
   const name = form.name ?? "nova";
   console.log(`the dialog's defaults: name ${form.name}, harness ${form.harness}; folder set to the app's home folder ${home}`);
-  await step(d, "Start", 10_000, () =>
-    d.evaluate(
+  await step(second, "Start", 10_000, () =>
+    second.evaluate(
       () => {
         const b = document.querySelector<HTMLButtonElement>('dialog[open] .modal-form button[type="submit"]');
         if (!b || b.disabled) return false;
@@ -157,7 +181,7 @@ try {
     ),
   );
   const outcome = await until("the dialog closing on a started agent", 75_000, () =>
-    d.evaluate(
+    second.evaluate(
       () => {
         const alert = document.querySelector('dialog[open] .modal-form [role="alert"]');
         if (alert) return { failed: alert.textContent ?? "" };
@@ -181,8 +205,8 @@ try {
   if (agent.seat) pass(`the daemon's agents list ${name} on ${agent.pane} in ${agent.dir}, seated as ${agent.seat.as}`);
   const pane = agent.pane;
 
-  await step(d, `${name}'s row under Agents`, 90_000, () =>
-    d.evaluate(
+  await step(second, `${name}'s row under Agents`, 90_000, () =>
+    second.evaluate(
       (who: string) => {
         const row = [...document.querySelectorAll<HTMLButtonElement>('section[aria-label="Agents"] .side-member')].find((r) => r.querySelector(".side-name")?.textContent?.trim() === who);
         row?.click();
@@ -192,9 +216,9 @@ try {
       2_000,
     ),
   );
-  const before = (await d.main("terms")) as { term: string; pane: string }[];
+  const before = (await second.main("terms")) as { term: string; pane: string }[];
   const dm = await until("the agent's DM showing its terminal", 20_000, () =>
-    d.evaluate(
+    second.evaluate(
       () => {
         const box = document.querySelector(".main .agent-dm");
         if (!box) return null;
@@ -206,7 +230,7 @@ try {
     ),
   ).catch((e: unknown) => (fail(`the row opens the DM as the agent's terminal: ${said(e)}`), null));
   const opened = await until("the page's terminal on the agent's pane", 15_000, async () => {
-    const now = (await d.main("terms")) as { term: string; pane: string }[];
+    const now = (await second.main("terms")) as { term: string; pane: string }[];
     return now.some((t) => t.pane === pane) ? now : null;
   }).catch(() => null);
   if (dm && opened && !dm.says.includes("Couldn't open"))
@@ -215,10 +239,10 @@ try {
     );
   else if (dm) fail(`the DM's terminal: ${dm.says || "no text"}; the app's open terminals ${JSON.stringify(opened ?? before)}`);
 
-  await step(d, "Messages in the DM", 10_000, () => d.evaluate(clickButton, { name: "Messages", within: ".main .agent-dm" }, 2_000)).catch(() => null);
-  await step(d, "the owner's message", 30_000, () => d.evaluate(say, { text: PING }, 2_000));
+  await step(second, "Messages in the DM", 10_000, () => second.evaluate(clickButton, { name: "Messages", within: ".main .agent-dm" }, 2_000)).catch(() => null);
+  await step(second, "the owner's message", 30_000, () => second.evaluate(say, { text: PING }, 2_000));
   const answered = await until("the agent's answer in the DM", 150_000, () =>
-    d.evaluate((w: string) => ([...document.querySelectorAll(".main article.msg")].some((m) => m.textContent?.includes(w)) ? true : null), PONG, 2_000),
+    second.evaluate((w: string) => ([...document.querySelectorAll(".main article.msg")].some((m) => m.textContent?.includes(w)) ? true : null), PONG, 2_000),
   ).catch((e: unknown) => (fail(`the owner's message gets the agent's answer: ${said(e)}`), null));
   const screen = await screenOf(pane);
   if (answered) pass(`the owner's message reached ${name}${screen.includes(PING) ? " (its terminal shows it)" : ""} and its answer shows in the DM`);
@@ -230,9 +254,10 @@ try {
       .slice(-14)
       .join("\n")}`,
   );
-  d.close();
+  second.close();
 } catch (e) {
   fail(said(e));
+  if (d) console.log(`the window at the failure: ${JSON.stringify(await d.evaluate(pageNow, null, 2_000).catch((err: unknown) => said(err)))}`);
 } finally {
   if (agent) await agentControl("agent-stop", agent.pane, kiwiHome).catch(() => null);
   await stop(app);
