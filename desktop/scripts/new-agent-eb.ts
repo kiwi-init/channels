@@ -220,6 +220,15 @@ try {
   }).catch(async (e: unknown) => {
     const a = (await ownAgents(kiwiHome).catch(() => [])).find((x) => x.name === name) ?? null;
     fail(`the agent's seat: ${said(e)}; the daemon has ${JSON.stringify(a)}`);
+    if (a)
+      console.log(
+        `the agent's terminal:\n${(await screenOf(a.pane))
+          .trimEnd()
+          .split("\n")
+          .filter((l) => l.trim())
+          .slice(-25)
+          .join("\n")}`,
+      );
     return a;
   });
   if (!agent) throw new Error(`the daemon lists no agent named ${name}`);
