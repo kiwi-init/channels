@@ -906,10 +906,11 @@ function moverFor(state: ChannelState, t: Frozen<CoreTask>, now: number): TaskMo
   return { kind: "hold", until: m.until, reason: wrote(m.reason) }
 }
 
-function dutyOf(state: ChannelState, name: string): Pick<Person, "duty"> {
-  if (state.duty && name === state.lead) return { duty: "on" }
-  if (state.duty && name === state.homeLead) return { duty: "off" }
-  return state.standbys.has(name) ? { duty: "standby" } : {}
+function dutyOf(state: ChannelState, name: string): Pick<Person, "duty" | "standby"> {
+  const standby = state.standbys.has(name) ? { standby: true } : {}
+  if (state.duty && name === state.lead) return { duty: "on", ...standby }
+  if (state.duty && name === state.homeLead) return { duty: "off", ...standby }
+  return state.standbys.has(name) ? { duty: "standby", standby: true } : {}
 }
 
 function quietFor(state: ChannelState, t: Frozen<CoreTask>, now: number): TaskQuiet | undefined {

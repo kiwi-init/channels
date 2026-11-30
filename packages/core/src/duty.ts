@@ -1,6 +1,7 @@
 import { mentionsOf } from "./changes.ts";
 import { clockOf, nudgesDue } from "./clock.ts";
-import type { Message } from "./protocol.ts";
+import type { Event, Message } from "./protocol.ts";
+import { fullyTrusted } from "./state/people.ts";
 import { ago } from "./format.ts";
 import { inlineText } from "./membership.ts";
 import { handedTo } from "./state/asks.ts";
@@ -119,4 +120,16 @@ export function namesOffDutyLead(state: Frozen<Pick<ChannelState, "duty" | "offD
 export function leadsNow(state: Frozen<Pick<ChannelState, "members" | "lead" | "duty">>, name: string): boolean {
   const member = state.members.get(name);
   return !!member && (!!member.owner || state.lead === name || (state.duty === null && member.persona?.role === "lead"));
+}
+
+export const STANDBY_FROM_APP = "the owner approves a standby lead from the agent's profile in the app (Standby lead)";
+
+export function standbyEvent(name: string, on: boolean): { ev: Extract<Event, { op: "lead.standby" }>; body: string } {
+  return { ev: { op: "lead.standby", name, on }, body: on ? `approved ${name} as a standby lead` : `withdrew ${name}'s standby lead approval` };
+}
+
+export function standbyRefusal(state: Frozen<Pick<ChannelState, "members">>, me: string): string | null {
+  const member = state.members.get(me);
+  if (member?.owner || fullyTrusted(member)) return null;
+  return `only the owner or a person the owner trusts approves a standby lead: ${STANDBY_FROM_APP}; nothing was sent`;
 }
