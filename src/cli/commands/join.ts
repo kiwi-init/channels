@@ -12,7 +12,7 @@ import { heldText, seatHeldAway } from "../../hold.ts";
 import { decodeJoinCode, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { freeAgentName, handleFor, inlineText, type Member } from "@kiwi/core/membership.ts";
 import { freeHandle } from "@kiwi/core/handles.ts";
-import { baseName, seatsNear, tooBroad } from "../../seats.ts";
+import { baseName, provenSeat, seatsNear, shellKey, tooBroad } from "../../seats.ts";
 import { asOption, channelOption } from "@kiwi/core/wake.ts";
 import { cardLine, charterLines, holdLine, leadLine, parseDuration } from "@kiwi/core/format.ts";
 import { canPost, SCOPES } from "@kiwi/core/scopes.ts";
@@ -133,9 +133,9 @@ export const joinCommands: Record<string, Command> = {
           2,
         );
       }
-      const seat = found && found.harness === who.harness ? found : null;
+      const seat = found && found.harness === who.harness && provenSeat(found, who) ? found : null;
       const auto = !picked && !(seat && local.includes(seat.as));
-      const askingKey = [roomId, process.cwd(), who.harness ?? "", who.session ?? ""].join(" ");
+      const askingKey = [roomId, process.cwd(), who.harness ?? "", shellKey(who)].join(" ");
       let name = picked ? yield* agentName() : seat && !auto ? seat.as : "";
       if (!name) {
         yield* keys.update((c) => {

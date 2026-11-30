@@ -65,7 +65,7 @@ describe("joining without --as", () => {
     expect(guessed.code).toBe(1);
     expect(guessed.err).toContain("run kiwi join with the channel's code");
     expect(await ok(owner, ["log"])).not.toContain("from A2 by a guess");
-    const again = await run(h, ["join", code, "--timeout", "5s"], A2);
+    const again = await run(h, ["join", code, "--as", a, "--timeout", "5s"], A2);
     expect(again.code).toBe(0);
     expect(again.out).toContain("resumed");
     expect(youAre(again.out)).toBe(a);

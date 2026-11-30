@@ -301,6 +301,17 @@ function sameAgent(b: Binding, who: Here, launch: string | null): boolean {
   return b.started === processStart(who.pid);
 }
 
+export function provenSeat(b: Binding, who: Here, env: Record<string, string | undefined> = process.env): boolean {
+  const launch = upLaunch(env);
+  return launch !== null ? b.upKey === launch : sameAgent(b, who, null);
+}
+
+export function shellKey(who: Here): string {
+  if (who.session) return who.session;
+  const pid = who.pid ?? process.ppid;
+  return `${who.pid ? "pid" : "shell"}:${pid}:${processStart(pid) ?? ""}`;
+}
+
 function startOf(pid: number | undefined): { started?: string } {
   const started = pid ? processStart(pid) : null;
   return started ? { started } : {};
