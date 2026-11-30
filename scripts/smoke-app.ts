@@ -7,8 +7,8 @@ import { harnessDist } from "./ui-harness.ts";
 import { approveSpec, docOpen, passOnboarding, unfold, writeBlock } from "./perf-ui.ts";
 import { CallExited, poll, runCall } from "./smoke-calls.ts";
 import { pageErrors } from "./page-errors.ts";
-import { readInvite } from "../packages/core/src/invite.ts";
-import { decodeJoinCode } from "../packages/core/src/crypto.ts";
+import { readInvite } from "@kiwi/core/invite.ts";
+import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const DIST = harnessDist(process.argv[2]);
