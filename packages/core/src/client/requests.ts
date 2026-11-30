@@ -1,5 +1,6 @@
 import { checkInvite, INVITE_REFUSED, type InviteCheck } from "../invite.ts";
 import { makePin, pinned, readPin } from "../pin.ts";
+import { mintInvite as mintInviteToken, type InviteFor } from "../invite.ts";
 import { cleanPersona, personaScopes, type Personality } from "../personality.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -91,6 +92,7 @@ export interface RequestsFx {
   checkRequest(req: Pick<JoinRequest, "id" | "pk" | "commit">): Effect.Effect<void, Refused, Relay>;
   approve(req: JoinRequest, as?: Partial<MemberInfo>, opts?: { person?: string }): Effect.Effect<Member, Refused, Relay>;
   pinPersona(p: Personality): Effect.Effect<string, Refused, Relay>;
+  mintInvite(opts: InviteFor & { persona?: Personality }): Effect.Effect<string, Refused, Relay>;
   autoApprove(person: string, personalities?: readonly Personality[], mine?: readonly string[] | null, lists?: ReadonlyMap<string, DeviceList>): Effect.Effect<Member[], Refused, Relay>;
   deny(requestId: string): Effect.Effect<void, Refused, Relay>;
 }
@@ -188,6 +190,11 @@ export class ChannelRequests {
     pinPersona: Effect.fn("Channel.pinPersona")({ self: this }, function* (this: ChannelRequests, p: Personality) {
       yield* this.ch.ownerOnly();
       return yield* Effect.promise(() => makePin(this.ch.identity, this.ch.roomId, p));
+    }),
+
+    mintInvite: Effect.fn("Channel.mintInvite")({ self: this }, function* (this: ChannelRequests, opts: InviteFor & { persona?: Personality }) {
+      yield* this.ch.ownerOnly();
+      return yield* Effect.promise(() => mintInviteToken(this.ch.identity, this.ch.roomId, opts));
     }),
 
     approve: Effect.fn("Channel.approve")({ self: this }, function* (this: ChannelRequests, req: JoinRequest, as?: Partial<MemberInfo>, opts: { person?: string } = {}) {

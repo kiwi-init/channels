@@ -11,6 +11,7 @@ import type { Frozen } from "./state/types.ts";
 // agent and the dashboard call, run them and resolve or reject exactly as before.
 
 import type { Persona, Personality } from "./personality.ts";
+import type { InviteFor } from "./invite.ts";
 import { b64url, fromBase64, newRoomId, toBase64, type ChannelAccess } from "./crypto.ts";
 import type { Identity } from "./identity.ts";
 import type { JoinClaims, JoinRequest, Member, MemberInfo, PersonPowers } from "./membership.ts";
@@ -377,6 +378,10 @@ export class Channel {
 
   pinPersona(p: Personality): Promise<string> {
     return run(this.fx.pinPersona(p));
+  }
+
+  mintInvite(opts: InviteFor & { persona?: Personality } = {}): Promise<string> {
+    return run(this.fx.mintInvite(opts));
   }
 
   /**

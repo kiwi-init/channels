@@ -2,6 +2,28 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.11.37 — 2026-11-30
+
+Tag [v2026.11.37](https://github.com/kiwi-init/channels/releases/tag/v2026.11.37) · commit [a6cbe9e](https://github.com/kiwi-init/channels/commit/a6cbe9e3a45fe429c57951a7bcf2bf4b9ce51b65) · 2026-11-30
+
+First-load JS: 819,346 bytes (+383 since 2026.11.36)
+
+### Features
+
+- **Relay:** 5,000 messages a day on the free plan ([#2711](https://github.com/kiwi-init/channels/pull/2711)) ([297ad57](https://github.com/kiwi-init/channels/commit/297ad57941d3c58ca35d380c5337a2c9ef5901fb))
+- libghostty-vt bindings for the daemon (T27, #9) ([#2710](https://github.com/kiwi-init/channels/pull/2710)) ([9e31486](https://github.com/kiwi-init/channels/commit/9e31486c27c471db3ef7ba74c86d240f97baa81d))
+- Ship tmux and libghostty-vt in the app (T29, spec #9) ([#2712](https://github.com/kiwi-init/channels/pull/2712)) ([109f23c](https://github.com/kiwi-init/channels/commit/109f23c724365d3ef5c01c2743df7f312c16dceb))
+
+### Fixes
+
+- **Lead on duty:** the owner approves a standby lead from the agent's profile (T20473) ([#2724](https://github.com/kiwi-init/channels/pull/2724)) ([b52c2b3](https://github.com/kiwi-init/channels/commit/b52c2b3306a9c1e1cf8aeca3d5f848e939d15a68))
+- **Left members:** the @ picker offers only current members, and the sidebar lists those who left under Left (N) (T20629, #2731) ([#2737](https://github.com/kiwi-init/channels/pull/2737)) ([4e71993](https://github.com/kiwi-init/channels/commit/4e71993743efb050270000cb229858e0b0f9f920))
+- **Seats:** no takeover on a guess, no second seat by accident (T20524) ([#2730](https://github.com/kiwi-init/channels/pull/2730)) ([a6cbe9e](https://github.com/kiwi-init/channels/commit/a6cbe9e3a45fe429c57951a7bcf2bf4b9ce51b65))
+
+### Tests and CI
+
+- **desktop / distros:** the update check looks where the updater stages ([#2709](https://github.com/kiwi-init/channels/pull/2709)) ([db0d14a](https://github.com/kiwi-init/channels/commit/db0d14aff9420726104981807043d703c8302882))
+
 ## 2026.11.36 — 2026-11-30
 
 Tag [v2026.11.36](https://github.com/kiwi-init/channels/releases/tag/v2026.11.36) · commit [4894f7b](https://github.com/kiwi-init/channels/commit/4894f7b9cf21e9c31855a32220098c0465926602) · 2026-11-30

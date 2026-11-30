@@ -7,6 +7,7 @@ import { withAgentColors } from "@kiwi/app/avatar-pick.ts"
 import type { Personality } from "@kiwi/core/personality.ts"
 import { HANDOFF_DONE } from "@kiwi/core/protocol.ts"
 import { omit } from "@kiwi/core/omit.ts"
+import { INVITE_TTL_MS } from "@kiwi/core/invite.ts"
 
 import { stepReplyText } from "@kiwi/app/step-reply.ts"
 import { DEMO_ACCOUNT, DEMO_CHANNEL, DEMO_DEVICES, DEMO_EMPTY, DEMO_GUEST, DEMO_GUEST_MEMBER, DEMO_INTERLINKED, DEMO_LAUNCHED, DEMO_PREFS, DEMO_TILES, DEMO_WAITING } from "~/demo/data"
@@ -36,6 +37,21 @@ import { demoRound, withCheckpoints } from "~/demo/checkpoints"
 import { ownPrefs, setPrefs as setOwnPrefs } from "~/live/prefs"
 import { withLeadDuty } from "~/demo/lead-duty"
 import { withHeldStep, withTaskWait } from "~/demo/task-wait"
+
+function demoInvite(as: { nick?: string; persona?: string }): string {
+  const persona = as.persona ? { persona: { id: as.persona, name: as.persona, hash: "0".repeat(32) } } : {}
+  const token = {
+    what: "kiwi-invite",
+    room: "r7Kq2mXa",
+    nonce: "x7Qp2LmRx7Qp2LmRx7Qp2L",
+    exp: Date.now() + INVITE_TTL_MS,
+    ...(as.nick ? { nick: as.nick } : {}),
+    ...persona,
+    pk: "demo-owner-key",
+    sig: "demo-signature",
+  }
+  return btoa(JSON.stringify(token)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
 
 function standbyAs(p: Person, on: boolean): Person {
   if (on) return { ...p, standby: true, ...(p.duty ? {} : { duty: "standby" as const }) }
@@ -1215,9 +1231,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       joinCommand: async (code, as) =>
         inviteLine("https://channels.kiwiinit.com", `${code}-x7Qp2LmR`, {
           ...(as.nick ? { nick: as.nick } : {}),
-          persona: as.persona
-            ? "eyJyb29tIjoicjdLcTJtWGEiLCJwaW4iOnsiaWQiOiJsZWFkIiwibmFtZSI6IkxlYWQiLCJoYXNoIjoiOGYzYTYxYzI5ZDRlMGI3MWE1YzhmMDNkMmU5YjZhNDcifSwicGsiOiJRbTl2TFhCckxXVjRZVzF3YkdVdFptOXlMV1JsYlc4dGIyNXNlUzB3TVEiLCJzaWciOiJjMmxuYm1GMGRYSmxMV1Y0WVcxd2JHVXRabTl5TFdSbGJXOHRiMjVzZVMxdWIzUXRjbVZoYkMwd01USXpORFUyTnpnNVlXSmpaR1ZtIn0"
-            : null,
+          invite: demoInvite(as),
         }),
       inviteLink: async (code) => `https://channels.kiwiinit.com/#${code}-x7Qp2LmR`,
       leaveChannel: (code) => setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) })),
