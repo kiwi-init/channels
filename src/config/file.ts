@@ -50,6 +50,14 @@ export interface SeatTaken {
   at: number;
 }
 
+export interface SeatOffered {
+  alias: string;
+  as: string;
+  session: string;
+  dir: string;
+  at: number;
+}
+
 export interface SeatTook {
   alias: string;
   as: string;
@@ -88,6 +96,7 @@ export interface Config {
   bindings?: Record<string, SeatRecord | SeatRecord[]>;
   taken?: SeatTaken[];
   took?: SeatTook[];
+  offered?: SeatOffered[];
   claudeHooks?: "on" | "off";
   harnessHooks?: Partial<Record<"codex" | "gemini" | "cursor" | "grok" | "kimi" | "pi" | "mimo" | "zcode" | "agy", "on" | "off">>;
   zcodeHooksTurnedOn?: string[];

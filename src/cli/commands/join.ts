@@ -112,9 +112,16 @@ export const joinCommands: Record<string, Command> = {
       const relay = relayUrl();
       const roomId = decodeJoinCode(code).roomId;
       const who = declaredHere();
+      const channels = (yield* keys.config).channels;
+      const held = who.session ? seatsNear(process.cwd()).filter((b) => b.session === who.session) : [];
+      const seatedElsewhere = held.filter((b) => channels[b.alias]?.roomId !== roomId);
+      if (seatedElsewhere.length && !opt.also && !held.some((b) => channels[b.alias]?.roomId === roomId)) {
+        const seats = seatedElsewhere.map((b) => `${b.as} in ${b.alias}`).join(" and ");
+        return yield* die(`not joined: this session is already ${seats} from this folder, and joining would make it an agent in another channel too. To be both on purpose: kiwi join ${code} --also`);
+      }
       const local = yield* keys.identitiesIn(roomId);
       const picked = opt.as ?? process.env.KIWI_AS;
-      const aliasHere = Object.entries((yield* keys.config).channels).find(([, c]) => c.roomId === roomId)?.[0];
+      const aliasHere = Object.entries(channels).find(([, c]) => c.roomId === roomId)?.[0];
       const found = picked || !aliasHere ? null : bindingFor(process.cwd(), { who, alias: aliasHere, claim: false });
       if (found && !who.harness && local.includes(found.as)) {
         return yield* die(

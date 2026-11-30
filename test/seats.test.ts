@@ -8,7 +8,8 @@ import { join } from "node:path";
 import type { ProcessTree } from "../src/ancestry.ts";
 import { loadConfig, updateConfig, wipeChannel } from "../src/config.ts";
 import { freeAgentName } from "@kiwi/core/membership.ts";
-import { baseName, bindDirectory, bindingFor, canonicalHarness, claimTaken, here, hereAs, sameHarness, seatsAt, seatsFor, seatsHeldAnywhere } from "../src/seats.ts";
+import { keyOf, newSeatToken, SEAT_TOKEN, UP_LAUNCH } from "../src/hold.ts";
+import { baseName, bindDirectory, bindingFor, canonicalHarness, claimTaken, here, hereAs, offerOnce, sameHarness, seatsAt, seatsFor, seatsHeldAnywhere, sessionNeighbours } from "../src/seats.ts";
 
 let home = "";
 let dir = "";
@@ -100,7 +101,7 @@ test("a named harness with no session never takes a folder's only seat from anot
   expect(seatsFor(gem, { who: hereAs("gemini", parent, NO_TREE), claim: false }).map((b) => b.as)).toEqual(["gemini"]);
 });
 
-test("Gemini: its own process holds the seat, so a second live Gemini in the checkout is someone else and a restarted one takes its seat back", () => {
+test("Gemini: its own process holds the seat, so a second live Gemini in the checkout is someone else, and a new one never takes a gone one's seat by guessing", () => {
   const tree = (...names: string[]): ProcessTree => ({
     from: 50,
     lookup: (pid) => {
@@ -120,8 +121,8 @@ test("Gemini: its own process holds the seat, so a second live Gemini in the che
   expect(bindingFor(dir, { who: live })?.as).toBe("gem-one");
 
   bindDirectory(dir, { alias: "ch", as: "gem-gone", harness: "gemini", session: `gemini-pid-${DEAD}`, pid: DEAD });
-  expect(seatsFor(dir, { who: second }).map((b) => b.as)).toEqual(["gem-gone"]);
-  expect(seatsAt(loadConfig(), dir).find((b) => b.as === "gem-gone")).toMatchObject({ session: "gemini-pid-777", pid: 777 });
+  expect(seatsFor(dir, { who: second })).toEqual([]);
+  expect(seatsAt(loadConfig(), dir).find((b) => b.as === "gem-gone")).toMatchObject({ session: `gemini-pid-${DEAD}`, pid: DEAD });
 });
 
 test("MiMoCode and Kimi Code: the harness's own process holds the seat, over the CLAUDECODE they pass through", () => {
@@ -232,27 +233,39 @@ test("a session finds its own seat; a second live session in the same checkout f
   expect(bindingFor(dir, { who: { harness: "claude", session: "s2", pid: process.pid + 1 } })).toBeNull();
 });
 
-test("a restart takes its old seat back once the session that held it is gone", () => {
+test("a gone session's seat goes only to the same agent: its process under a new session, or a launch naming it", () => {
   bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "old", pid: DEAD });
-  const b = bindingFor(dir, { who: { harness: "claude", session: "new", pid: process.pid } });
-  expect(b?.as).toBe("claude");
-  // It's now this session's: the seat remembers it.
-  expect(seatsAt(loadConfig(), dir)[0]).toMatchObject({ session: "new", pid: process.pid });
+  const passed: string[] = [];
+  expect(bindingFor(dir, { who: { harness: "claude", session: "new", pid: process.pid }, passed: (b) => void passed.push(b.as) })).toBeNull();
+  expect(passed).toEqual(["claude"]);
+  expect(seatsAt(loadConfig(), dir)[0]).toMatchObject({ session: "old", pid: DEAD });
+
+  bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "old", pid: process.pid, started: "Mon Jan  1 00:00:00 2001" });
+  expect(bindingFor(dir, { who: { harness: "claude", session: "reused-pid", pid: process.pid } })).toBeNull();
+  bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "old", pid: process.pid });
+  expect(bindingFor(dir, { who: { harness: "claude", session: "cleared", pid: process.pid } })?.as).toBe("claude");
+  expect(seatsAt(loadConfig(), dir)[0]).toMatchObject({ session: "cleared", pid: process.pid });
+
+  const token = newSeatToken();
+  bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "old", pid: DEAD, upKey: keyOf(token) });
+  const launch = { [SEAT_TOKEN]: token, [UP_LAUNCH]: "1" };
+  expect(bindingFor(dir, { who: { harness: "claude", session: "launched", pid: process.pid }, env: launch })?.as).toBe("claude");
+  expect(seatsAt(loadConfig(), dir)[0]).toMatchObject({ session: "launched", pid: process.pid });
   // Another harness never takes a Claude seat.
   bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "x", pid: DEAD });
   expect(bindingFor(dir, { who: { harness: "codex", session: "t1" } })).toBeNull();
 });
 
-test("a restart on another model never takes the seat, one on the same or an unknown model does", () => {
-  bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "old", pid: DEAD, model: "claude-opus-5-5" });
+test("the same process under a new session on another model never takes the seat, one on the same or an unknown model does", () => {
+  bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "old", pid: process.pid, model: "claude-opus-5-5" });
   expect(bindingFor(dir, { who: { harness: "claude", session: "sonnet", pid: process.pid, model: "claude-sonnet-5-5" } })).toBeNull();
   expect(seatsAt(loadConfig(), dir)[0]).toMatchObject({ session: "old", model: "claude-opus-5-5" });
   expect(bindingFor(dir, { who: { harness: "claude", session: "opus", pid: process.pid, model: "Claude-Opus-5-5[1m]" } })?.as).toBe("claude");
   expect(seatsAt(loadConfig(), dir)[0]).toMatchObject({ session: "opus", model: "Claude-Opus-5-5[1m]" });
-  bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "gone", pid: DEAD, model: "claude-opus-5-5" });
+  bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "gone", pid: process.pid, model: "claude-opus-5-5" });
   expect(bindingFor(dir, { who: { harness: "claude", session: "unknown", pid: process.pid } })?.as).toBe("claude");
   expect(seatsAt(loadConfig(), dir)[0]?.model).toBeUndefined();
-  bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "gone-2", pid: DEAD });
+  bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "gone-2", pid: process.pid });
   expect(bindingFor(dir, { who: { harness: "claude", session: "any", pid: process.pid, model: "claude-sonnet-5-5" } })?.as).toBe("claude");
 });
 
@@ -353,18 +366,24 @@ test("free names: the base, then -2, -3…; every name anyone held stays taken",
 });
 
 test("taking a seat drops the previous holder's process when the new session names none", () => {
-  bindDirectory(dir, { alias: "ch", as: "codex", harness: "codex", session: "t0", pid: DEAD });
-  expect(bindingFor(dir, { who: { harness: "codex", session: "t1" } })?.as).toBe("codex");
+  const token = newSeatToken();
+  bindDirectory(dir, { alias: "ch", as: "codex", harness: "codex", session: "t0", pid: DEAD, upKey: keyOf(token) });
+  expect(bindingFor(dir, { who: { harness: "codex", session: "t1" }, env: { [SEAT_TOKEN]: token, [UP_LAUNCH]: "1" } })?.as).toBe("codex");
   expect(seatsAt(loadConfig(), dir)[0]!.pid).toBeUndefined();
 });
 
-test("a seat with no process to check is held by its session until it's gone quiet for half a day", () => {
+test("a seat with no process to check is held by its session until it's gone quiet for half a day, and even then a new session only hears of it", () => {
   bindDirectory(dir, { alias: "ch", as: "codex", harness: "codex", session: "t1" });
-  expect(bindingFor(dir, { who: { harness: "codex", session: "t2" } })).toBeNull();
+  const passed: string[] = [];
+  const pass = (b: { as: string }) => void passed.push(b.as);
+  expect(bindingFor(dir, { who: { harness: "codex", session: "t2" }, passed: pass })).toBeNull();
+  expect(passed).toEqual([]);
   updateConfig((c) => {
     c.bindings![dir] = { ...(c.bindings![dir] as object), at: Date.now() - 13 * 3600_000, seen: Date.now() - 13 * 3600_000 } as never;
   });
-  expect(bindingFor(dir, { who: { harness: "codex", session: "t2" } })?.as).toBe("codex");
+  expect(bindingFor(dir, { who: { harness: "codex", session: "t2" }, passed: pass })).toBeNull();
+  expect(passed).toEqual(["codex"]);
+  expect(seatsAt(loadConfig(), dir)[0]).toMatchObject({ session: "t1" });
 });
 
 test("several free seats of one harness: none is guessed", () => {
@@ -382,10 +401,10 @@ test("a suffixed name still fits in 32 characters", () => {
 });
 
 test("a session's hooks name its own seat, never the seat a plain terminal joined into the same checkout (T1571)", () => {
-  bindDirectory(dir, { alias: "ch", as: "claude" });
+  const coord = { harness: "claude" as const, session: "coord", pid: process.pid };
+  bindDirectory(dir, { alias: "ch", as: "claude", ...coord });
   bindDirectory(dir, { alias: "ch", as: "muse", plain: true });
   expect(seatsAt(loadConfig(), dir).map((b) => b.as)).toEqual(["claude", "muse"]);
-  const coord = { harness: "claude" as const, session: "coord", pid: process.pid };
   expect(bindingFor(dir, { who: coord })?.as).toBe("claude");
   expect(bindingFor(dir, { who: {} })?.as).toBe("muse");
 });
@@ -406,12 +425,13 @@ test("a session listening as an agent whose seat is gone gets it back beside the
   expect(bindingFor(dir, { who: {} })?.as).toBe("muse");
 });
 
-test("a seat with no session that someone else is listening as is never taken", () => {
+test("a seat with no session is never taken, whether or not someone else is listening as it", () => {
   bindDirectory(dir, { alias: "ch", as: "pic" });
   const other = () => [{ alias: "ch", as: "pic", cwd: dir }];
   expect(bindingFor(dir, { who: { harness: "claude", session: "s1", pid: process.pid }, listeners: other })).toBeNull();
-  // Nobody listening as it: a restarted agent takes its old seat back, as before.
-  expect(bindingFor(dir, { who: { harness: "claude", session: "s1", pid: process.pid } })?.as).toBe("pic");
+  const passed: string[] = [];
+  expect(bindingFor(dir, { who: { harness: "claude", session: "s1", pid: process.pid }, passed: (b) => void passed.push(b.as) })).toBeNull();
+  expect(passed).toEqual(["pic"]);
 });
 
 test("joining from a plain terminal doesn't push out an agent that's listening here", () => {
@@ -581,13 +601,13 @@ describe("a resumed session keeps its seat (#1676)", () => {
 
 describe("a session whose seat another session took learns it once (#1676)", () => {
   const lead = { harness: "claude" as const, session: "lead-session", pid: process.ppid };
-  const stranger = { harness: "claude" as const, session: "new-session", pid: process.pid };
+  const cleared = { harness: "claude" as const, session: "new-session", pid: process.pid };
 
   test("taking a seat from another session records it for that session, and the claim hands it over once", () => {
-    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: DEAD });
+    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: process.pid });
     const sub = join(dir, "web");
     mkdirSync(sub);
-    expect(seatsFor(sub, { who: stranger }).map((b) => b.session)).toEqual(["new-session"]);
+    expect(seatsFor(sub, { who: cleared }).map((b) => b.session)).toEqual(["new-session"]);
     expect(seatsFor(dir, { who: lead })).toEqual([]);
     expect(claimTaken("new-session", [])).toEqual([]);
     expect(claimTaken("lead-session", [])).toEqual([{ alias: "ch", as: "lead", from: "lead-session", dir, at: expect.any(Number) }]);
@@ -596,8 +616,8 @@ describe("a session whose seat another session took learns it once (#1676)", () 
   });
 
   test("a session that has the seat again is not told it lost it", () => {
-    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: DEAD });
-    seatsFor(dir, { who: stranger });
+    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: process.pid });
+    seatsFor(dir, { who: cleared });
     const back = { alias: "ch", as: "lead", harness: "claude" as const, session: "lead-session", pid: process.ppid };
     bindDirectory(dir, back);
     expect(claimTaken("lead-session", [back])).toEqual([]);
@@ -613,20 +633,20 @@ describe("a session whose seat another session took learns it once (#1676)", () 
   });
 
   test("a session joining its own seat again records nothing", () => {
-    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: DEAD });
+    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: process.pid });
     bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: process.ppid });
     expect(loadConfig().taken).toBeUndefined();
   });
 
   test("a resumed session keeps its seat, so nothing is recorded", () => {
-    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: DEAD });
+    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: process.pid });
     seatsFor(dir, { who: lead });
     expect(loadConfig().taken).toBeUndefined();
   });
 
   test("a read that doesn't claim takes nothing and records nothing", () => {
-    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: DEAD });
-    seatsFor(dir, { who: stranger, claim: false });
+    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: process.pid });
+    seatsFor(dir, { who: cleared, claim: false });
     expect(loadConfig().taken).toBeUndefined();
   });
 
@@ -637,8 +657,8 @@ describe("a session whose seat another session took learns it once (#1676)", () 
         { alias: "ch", as: "lead", from: "lead-session", dir, at: Date.now() - 1000 },
       ];
     });
-    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: DEAD });
-    seatsFor(dir, { who: stranger });
+    bindDirectory(dir, { alias: "ch", as: "lead", harness: "claude", session: "lead-session", pid: process.pid });
+    seatsFor(dir, { who: cleared });
     expect(loadConfig().taken?.map((t) => `${t.as}:${t.from}`)).toEqual(["lead:lead-session"]);
   });
 });
@@ -663,9 +683,11 @@ describe("a session that is already an agent never takes another agent's seat (#
     expect(loadConfig().took).toBeUndefined();
   });
 
-  test("a restarted agent that holds no seat still takes its old seat back", () => {
+  test("an agent that holds no seat takes its old seat back only when it is that agent's process (#20477)", () => {
     const repo = seated();
     const restarted = { harness: "claude" as const, session: "restarted", pid: process.pid };
+    expect(seatsFor(repo, { who: restarted, alias: "other" })).toEqual([]);
+    bindDirectory(dir, { alias: "other", as: "sleeper", harness: "claude", session: "gone-session", pid: process.pid });
     expect(seatsFor(repo, { who: restarted, alias: "other" }).map((b) => `${b.as}:${b.session}`)).toEqual(["sleeper:restarted"]);
     expect(loadConfig().taken?.map((t) => `${t.as}:${t.from}`)).toEqual(["sleeper:gone-session"]);
   });
@@ -697,11 +719,14 @@ describe("a read keeps only the reader's own seat fresh (#2688)", () => {
     expect(seatsAt(loadConfig(), dir)[0]).toMatchObject({ session: "thread-1" });
   });
 
-  test("without that read, the seat goes stale and a restart takes it", () => {
+  test("without that read, the seat goes stale, and a new session only hears of it", () => {
     setSystemTime(T0);
     bindDirectory(dir, { alias: "ch", as: "codex", harness: "codex", session: "thread-1" });
     setSystemTime(new Date(T0.getTime() + 13 * 3600_000));
-    expect(seatsFor(dir, { who: other }).map((b) => b.session)).toEqual(["thread-2"]);
+    const passed: string[] = [];
+    expect(seatsFor(dir, { who: other, passed: (b) => void passed.push(b.as) })).toEqual([]);
+    expect(passed).toEqual(["codex"]);
+    expect(seatsAt(loadConfig(), dir)[0]).toMatchObject({ session: "thread-1" });
   });
 
   test("a read by a resumed session leaves its seat's process alone", () => {
@@ -709,5 +734,103 @@ describe("a read keeps only the reader's own seat fresh (#2688)", () => {
     const before = seatsAt(loadConfig(), dir)[0];
     seatsFor(dir, { who: { harness: "claude", session: "lead-session", pid: process.pid }, claim: "own" });
     expect(seatsAt(loadConfig(), dir)[0]).toEqual(before);
+  });
+});
+
+describe("a fresh session never becomes another channel's agent on a guess (#20477)", () => {
+  const stale = () => {
+    bindDirectory(dir, { alias: "ch", as: "lemur", harness: "codex", session: "old-thread" });
+    updateConfig((c) => {
+      c.bindings![dir] = { ...(c.bindings![dir] as object), at: Date.now() - 13 * 3600_000, seen: Date.now() - 13 * 3600_000 } as never;
+    });
+  };
+  const fresh = { harness: "codex" as const, session: "new-thread" };
+
+  test("a stale seat in channel A, a fresh session's hook, then a join into channel B: one session, one seat", () => {
+    stale();
+    const passed: string[] = [];
+    expect(seatsFor(dir, { who: fresh, passed: (b) => void passed.push(`${b.alias}/${b.as}`) })).toEqual([]);
+    expect(passed).toEqual(["ch/lemur"]);
+    bindDirectory(dir, { alias: "other", as: "heron", harness: "codex", session: "new-thread" });
+    expect(seatsAt(loadConfig(), dir).map((b) => `${b.alias}/${b.as}:${b.session}`)).toEqual(["ch/lemur:old-thread", "other/heron:new-thread"]);
+    expect(seatsFor(dir, { who: fresh }).map((b) => b.as)).toEqual(["heron"]);
+    expect(loadConfig().taken).toBeUndefined();
+    expect(sessionNeighbours(loadConfig(), "other").size).toBe(0);
+  });
+
+  test("a session hears of each stale seat once", () => {
+    stale();
+    const [seat] = seatsAt(loadConfig(), dir);
+    expect(offerOnce("new-thread", [{ b: seat!, dir }])).toEqual([{ alias: "ch", as: "lemur", session: "new-thread", dir, at: expect.any(Number) }]);
+    expect(offerOnce("new-thread", [{ b: seat!, dir }])).toEqual([]);
+    expect(
+      offerOnce("another-thread", [
+        { b: seat!, dir },
+        { b: seat!, dir },
+      ]).map((o) => o.session),
+    ).toEqual(["another-thread"]);
+    expect(offerOnce(undefined, [{ b: seat!, dir }])).toEqual([]);
+  });
+
+  test("seats shared on purpose still show as one session in two channels", () => {
+    bindDirectory(dir, { alias: "ch", as: "lemur", harness: "codex", session: "both" });
+    bindDirectory(dir, { alias: "other", as: "heron", harness: "codex", session: "both" });
+    expect([...(sessionNeighbours(loadConfig(), "other").get("heron") ?? [])].map((b) => b.as)).toEqual(["lemur"]);
+  });
+
+  test("a seat no session holds is never taken by a session on a guess", () => {
+    bindDirectory(dir, { alias: "ch", as: "lemur", harness: "codex" });
+    const passed: string[] = [];
+    expect(seatsFor(dir, { who: fresh, passed: (b) => void passed.push(b.as) })).toEqual([]);
+    expect(passed).toEqual(["lemur"]);
+    expect(seatsAt(loadConfig(), dir)[0]?.session).toBeUndefined();
+  });
+
+  test("the same process counts only with the start time its seat recorded; the seat's own hook records it", () => {
+    updateConfig((c) => {
+      c.bindings = { [dir]: { alias: "ch", as: "lead", harness: "claude", session: "first", pid: process.pid } };
+    });
+    const cleared = { harness: "claude" as const, session: "cleared", pid: process.pid };
+    expect(seatsFor(dir, { who: cleared })).toEqual([]);
+    expect(seatsFor(dir, { who: { harness: "claude", session: "first", pid: process.pid } }).map((b) => b.as)).toEqual(["lead"]);
+    expect(seatsAt(loadConfig(), dir)[0]?.started).toEqual(expect.any(String));
+    expect(seatsFor(dir, { who: cleared }).map((b) => `${b.as}:${b.session}`)).toEqual(["lead:cleared"]);
+  });
+
+  test("a listener started by the same process under another session proves nothing; one started by this session does", () => {
+    bindDirectory(dir, { alias: "ch", as: "lemur", harness: "claude", session: "old", pid: DEAD });
+    const before = structuredClone(loadConfig().bindings);
+    const listener = (session: string) => () => [{ alias: "ch", as: "lemur", harness: "claude" as const, session, pid: process.pid, cwd: dir }];
+    const cleared = { harness: "claude" as const, session: "cleared", pid: process.pid };
+    expect(seatsFor(dir, { who: cleared, listeners: listener("old"), proven: true })).toEqual([]);
+    expect(seatsFor(dir, { who: cleared, listeners: listener("old") })).toEqual([]);
+    expect(loadConfig().bindings).toEqual(before);
+    expect(seatsFor(dir, { who: cleared, listeners: listener("cleared"), proven: true }).map((b) => `${b.as}:${b.session}`)).toEqual(["lemur:cleared"]);
+  });
+
+  test("a Grok Bot hook, which has no session, gets only its own recorded Grok Bot seat", () => {
+    const bot = { harness: "grok-bot" as const };
+    bindDirectory(dir, { alias: "ch", as: "muse", plain: true });
+    expect(seatsFor(dir, { who: bot, proven: true })).toEqual([]);
+    bindDirectory(dir, { alias: "other", as: "untyped" });
+    expect(seatsFor(dir, { who: bot, proven: true })).toEqual([]);
+    bindDirectory(dir, { alias: "ch", as: "grok", harness: "grok-bot" });
+    expect(seatsFor(dir, { who: bot, proven: true }).map((b) => b.as)).toEqual(["grok"]);
+    updateConfig((c) => {
+      c.bindings![dir] = [
+        { alias: "ch", as: "grok", harness: "grok-bot" },
+        { alias: "other", as: "grok-2", harness: "grok-bot" },
+      ];
+    });
+    expect(seatsFor(dir, { who: bot, proven: true })).toEqual([]);
+  });
+
+  test("a hook that can't say which session it is gets no seat, even the folder's only one", () => {
+    bindDirectory(dir, { alias: "ch", as: "lemur", harness: "codex", session: "old-thread" });
+    const before = structuredClone(loadConfig().bindings);
+    expect(seatsFor(dir, { who: { harness: "codex" }, proven: true })).toEqual([]);
+    expect(seatsFor(dir, { who: {}, proven: true })).toEqual([]);
+    expect(loadConfig().bindings).toEqual(before);
+    expect(seatsFor(dir, { who: {} }).map((b) => b.as)).toEqual(["lemur"]);
   });
 });

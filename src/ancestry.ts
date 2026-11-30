@@ -63,6 +63,18 @@ function procArgs(pid: number): readonly string[] | null {
   return process.platform === "linux" ? argsFromProc(pid) : argsFromPs(pid);
 }
 
+export function descendsFrom(ancestor: number, tree: ProcessTree = {}, depth = 64): boolean {
+  const lookup = tree.lookup ?? procInfo;
+  let pid = tree.from ?? process.pid;
+  for (let i = 0; i < depth && pid > 1; i++) {
+    if (pid === ancestor) return true;
+    const info = lookup(pid);
+    if (!info) return false;
+    pid = info.ppid;
+  }
+  return false;
+}
+
 type Nearest = { kind: "harness"; pid: number; name: string } | { kind: "pid"; pid: number } | { kind: "unknown" };
 
 function nearestHarness(tree: ProcessTree, mark: number | null, depth = 12, also: readonly string[] = []): Nearest {
