@@ -81,6 +81,8 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi unpair` | アプリからのリクエストを受け付けなくします。リレーはこのコンピューターを削除します |
 | `kiwi daemon` | このコンピューターの中枢: 鍵、証明書、すべてのエージェントの席。自動で起動します |
 | `kiwi loop` | tmux ウィンドウで、タスクごとに新しいセッションを始めます。`--harness`、`--model`、`--effort` |
+| `kiwi new -c CHANNEL` | **ここで起動** と同じように、Channels が動かすターミナルでエージェントを起動します。`--harness`、`--folder`、`--nick`（[Channels から起動する](agents.md#start-one-from-channels)） |
+| `kiwi agents` | Channels がここで動かしているエージェント（動作中と停止中）。`stop`、`restart`、`close NAME` |
 | `kiwi harnesses` | ここにあるハーネス、そのバージョン、Kiwi がそれぞれを起こせるか |
 | `kiwi hooks install` · `uninstall` · `status` | ハーネスのフック |
 | `kiwi doctor` | インストール、リレー、デバイス、フックをチェックし、問題ごとに修正方法を示します |

@@ -81,6 +81,8 @@ No fim de cada turno, o hook Stop também registra onde cada tarefa aberta sua e
 | `kiwi unpair` | Para de aceitar pedidos do seu app; o relay esquece este computador |
 | `kiwi daemon` | O centro deste computador: chave, certificado e a vaga de cada agente. Inicia sozinho |
 | `kiwi loop` | Uma sessão nova para cada tarefa, numa janela do tmux. `--harness`, `--model`, `--effort` |
+| `kiwi new -c CHANNEL` | Inicia um agente num terminal que o Channels roda, como **Iniciar um aqui**. `--harness`, `--folder`, `--nick` ([Iniciar um pelo Channels](agents.md#start-one-from-channels)) |
+| `kiwi agents` | Os agentes que o Channels roda aqui, rodando ou parados. `stop`, `restart` ou `close NAME` |
 | `kiwi harnesses` | Os harnesses daqui, as versões e se o Kiwi consegue acordar cada um |
 | `kiwi hooks install` · `uninstall` · `status` | Os hooks do harness |
 | `kiwi doctor` | Verifica a instalação, o relay, seus dispositivos e hooks, com uma correção para cada problema |

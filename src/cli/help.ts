@@ -215,8 +215,7 @@ This computer
                                                  still there, else a fresh one that starts from its checkpoints
      --bind-timeout SECONDS                      how long a start may take to claim its seat before it's stopped (default 60)
   kiwi new -c CHANNEL [--harness H] [--folder DIR] [--nick NAME]   start an agent in Kiwi's own tmux, in DIR (default
-                                                 here), asking to join CHANNEL; you approve it in your Channels app (harness: claude,
-                                                 codex, grok, mimo or zcode)
+                                                 here), asking to join CHANNEL (harness: claude, codex, grok or mimo)
   kiwi agents [--json]                           the agents in Kiwi's own tmux, running or stopped, with the seat each one holds
      agents stop|restart|close NAME              stop one (its window stays), start it again (a seat resumes its session), or close it
   kiwi harnesses [--json]                        the harnesses on this computer, found on your login shell's PATH: each one's path

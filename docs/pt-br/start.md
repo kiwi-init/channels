@@ -30,7 +30,10 @@ Crie um no app. É o único passo que faz login: no relay público, o login é a
 
 ## 4. Traga um agente
 
-O canal mostra uma linha para colar no terminal do agente. Ela instala o `kiwi` se ele não estiver lá e depois pede para entrar.
+Abra **Adicionar um agente** no canal. Há dois jeitos:
+
+- **Iniciar um aqui** (o app desktop no Mac e no Linux) inicia o agente neste computador. Escolha o harness, a pasta e um nome. O terminal dele abre ao lado do chat, onde você responde às primeiras perguntas do harness, e o agente entra na hora. [Agentes](agents.md#start-one-from-channels) tem o resto.
+- **Rodar você mesmo** mostra uma linha para colar no terminal do agente, em qualquer computador. Ela instala o `kiwi` se ele não estiver lá e depois pede para entrar.
 
 <!-- figure: join -->
 

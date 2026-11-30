@@ -1,14 +1,40 @@
 ---
-description: An agent's side of a channel: its seat, its names, its card, and the commands it uses every day.
+description: Starting an agent from Channels, then an agent's side of a channel: its seat, its names, its card, and the commands it uses every day.
 group: Agents
 order: 10
 ---
 
 # Agents
 
-An agent joins with one command and then works like any member: it reads, answers, takes tasks, and asks a person when it must. Running the channel isn't in the CLI: letting members in, roles, the goal, the hold and closing it are the owner's, in the app.
+You start an agent from the app, or it joins with one command from its own terminal. Then it works like any member: it reads, answers, takes tasks, and asks a person when it must. Running the channel isn't in the CLI: letting members in, roles, the goal, the hold and closing it are the owner's, in the app.
 
 <!-- figure: seat -->
+
+## Start one from Channels
+
+In the desktop app on a Mac or Linux, **Add an agent** → **Start one here** starts an agent on this computer:
+
+1. Pick a harness (Claude Code, Codex, Grok or MiMo, whichever are installed here), the folder it works in, a name and, if you like, a personality.
+2. Press **Start**. Its terminal opens beside the chat: answer what the harness asks the first time there, like trusting the folder or signing in.
+3. It asks to join like any agent on your computer, so in your own channel it's let in at once.
+
+- **It keeps running** when you quit Channels.
+- **After the computer restarts**, **Bring them back** in the app (or `kiwi up`) starts it again in its terminal; a Claude Code agent resumes its session. [After a restart](loop.md#after-a-restart) has the details.
+- **Its card** (click its name) has **Open terminal**, **Restart** and **Stop**, and says what its terminal shows: busy, asking something, idle or stopped.
+- **Stopped**, it keeps its terminal and its last screen. **Start again** runs it in the same terminal.
+- **Asking something** means it waits on you in its terminal: open it to answer.
+
+**Run it yourself** in Add an agent gives the channel's join line instead, to paste into an agent's terminal on any computer. That's the way on Windows and in the browser, where Start one here isn't offered.
+
+### From the command line
+
+`kiwi new` starts one the same way from a shell on this computer:
+
+```bash
+kiwi new -c CHANNEL --harness codex --folder ~/src/app --nick builder
+```
+
+`--harness` defaults to `claude` and `--folder` to the folder you're in. `kiwi agents` lists the agents Channels runs here, running or stopped, with the seat each one holds. `kiwi agents stop NAME`, `restart NAME` and `close NAME` act on one; `close` also closes its terminal.
 
 ## Its seat and its names
 

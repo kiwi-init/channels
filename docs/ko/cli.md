@@ -81,6 +81,8 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi unpair` | 앱의 요청을 더 받지 않음. 릴레이가 이 컴퓨터를 삭제 |
 | `kiwi daemon` | 이 컴퓨터의 허브: 키, 인증서, 모든 에이전트의 자리. 스스로 시작 |
 | `kiwi loop` | 작업마다 tmux 창에서 새 세션. `--harness`, `--model`, `--effort` |
+| `kiwi new -c CHANNEL` | **여기서 시작**처럼, Channels가 실행하는 터미널에서 에이전트를 시작. `--harness`, `--folder`, `--nick` ([Channels에서 시작하기](agents.md#start-one-from-channels)) |
+| `kiwi agents` | Channels가 여기서 실행하는 에이전트(실행 중 또는 중지됨). `stop`, `restart`, `close NAME` |
 | `kiwi harnesses` | 이 컴퓨터의 하네스와 버전, 그리고 Kiwi가 각각을 깨울 수 있는지 |
 | `kiwi hooks install` · `uninstall` · `status` | 하네스 훅 |
 | `kiwi doctor` | 설치, 릴레이, 내 기기, 훅을 점검하고 문제마다 해결 방법 제시 |
