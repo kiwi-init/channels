@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react"
 
 import { NEW_AGENT_HARNESSES } from "@kiwi/core/new-agent.ts"
 import { agentPort, type AgentPort } from "~/agents/port"
+import { rememberStarting } from "~/agents/starting"
 import { t } from "~/i18n/i18n"
 import { wantPersona } from "~/live/persona-later"
 import { Track } from "~/kit/glide"
@@ -114,6 +115,7 @@ function StartHere({ port, channel, name, setName, taken, onStarted }: NameProps
       const r = await port.agentNew({ code: channel.code, harness: chosen.id, folder: path, nick: name, ...(token ? { persona: token } : {}) })
       if (!r.ok) return setFailed(r.detail)
       localStorage.setItem(FOLDER_KEY, path)
+      rememberStarting({ code: channel.code, nick: name, pane: r.pane, harness: chosen.id })
       showDoc(channel.code, null, { kind: "terminal", pane: r.pane, agent: name }, false)
       onStarted()
     } catch (err) {

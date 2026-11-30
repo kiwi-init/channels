@@ -22,6 +22,7 @@ import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
 
 const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards))
+const StartingRows = later(() => import("~/agents/starting-rows").then((m) => m.StartingRows))
 
 function ViewRows({ channel }: { channel: Channel }) {
   const nav = useNav()
@@ -248,6 +249,9 @@ export function Sidebar({ channel }: { channel: Channel }) {
           {agents.map((p) => (
             <Member key={p.name} person={p} channel={channel} direct={directOf.get(p.name)} />
           ))}
+          <Suspense fallback={null}>
+            <StartingRows channel={channel} />
+          </Suspense>
           {leftAgents.filter(showLeft("agents")).map((d) => (
             <Former key={d.with} channel={channel} direct={d} />
           ))}

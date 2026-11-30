@@ -1,5 +1,3 @@
-import { useEffect, useSyncExternalStore } from "react"
-
 import type { ComputerSettings, SeatWake } from "@kiwi/core/computer-settings.ts"
 import type { HookHarness, HookRow, HookState } from "@kiwi/core/harnesses.ts"
 import type { UpChoices, UpOutcome, UpPick } from "@kiwi/core/up-outcome.ts"
@@ -44,15 +42,17 @@ function setRun(run: BackRun): void {
   if (now) computer.set({ ...now, run })
 }
 
-export function useComputer(): ThisComputer | null {
-  useEffect(() => void loadUpPlan().catch(() => {}), [])
-  useEffect(() => {
-    const again = () => void loadComputer().catch(() => {})
-    again()
-    window.addEventListener("focus", again)
-    return () => window.removeEventListener("focus", again)
-  }, [])
-  return useSyncExternalStore(computer.subscribe, computer.get)
+export function watchComputer(take: (now: ThisComputer | null) => void): () => void {
+  void loadUpPlan().catch(() => {})
+  const again = () => void loadComputer().catch(() => {})
+  again()
+  window.addEventListener("focus", again)
+  const off = computer.subscribe(() => take(computer.get()))
+  take(computer.get())
+  return () => {
+    window.removeEventListener("focus", again)
+    off()
+  }
 }
 
 export async function setHooks(harness: HookHarness, on: boolean): Promise<void> {

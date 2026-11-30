@@ -12,7 +12,6 @@ import { loadPicture } from "~/live/pictures"
 import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
-import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, setContextLine, setHooks } from "~/live/computer"
 import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
@@ -27,6 +26,7 @@ const rare = () => import("~/live/rare")
 const account = () => import("~/live/account-rare")
 const joining = () => import("~/live/join-rare")
 const auth = () => import("@kiwi/app/auth.ts")
+const computer = () => import("~/live/computer")
 import { setWake } from "~/live/wakes"
 import { findDoc } from "~/chat/doc/find-doc"
 import type { Actions } from "~/model"
@@ -319,13 +319,13 @@ export function makeActions(): Actions {
     saveTheme,
     deleteTheme,
     savePersonalities: (list) => attempt(t("live.actions.not.saved"), () => savePersonalities(list)),
-    setHooks,
-    checkComputer,
-    bringAgentsBack,
-    backChoices,
-    bringPickedBack,
-    computerSettings,
+    setHooks: async (harness, on) => (await computer()).setHooks(harness, on),
+    checkComputer: async () => (await computer()).checkComputer(),
+    bringAgentsBack: async () => (await computer()).bringAgentsBack(),
+    backChoices: async () => (await computer()).backChoices(),
+    bringPickedBack: async (picks) => (await computer()).bringPickedBack(picks),
+    computerSettings: async (id) => (await computer()).computerSettings(id),
     launchedFrom: async (ids) => (await account()).launchedFrom(ids),
-    setContextLine: (on) => attempt(t("live.actions.change.failed"), () => setContextLine(on)),
+    setContextLine: (on) => attempt(t("live.actions.change.failed"), async () => (await computer()).setContextLine(on)),
   }
 }
