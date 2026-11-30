@@ -105,7 +105,10 @@ try {
     await command.locator(".invite-part").first().waitFor();
     if (personality) {
       await add.getByRole("combobox", { name: "Personality" }).selectOption({ label: personality });
-      await command.getByText(/^--persona /).waitFor();
+      await page.waitForFunction(() => {
+        const token = /--invite ([A-Za-z0-9_-]+)/.exec(document.querySelector("dialog.modal[open] .invite-box code")?.textContent ?? "")?.[1];
+        return !!token && !!JSON.parse(atob(token.replace(/-/g, "+").replace(/_/g, "/"))).persona;
+      });
     }
     const height = () => add.evaluate((el) => (el as HTMLElement).offsetHeight);
     const settled = new Set([await height()]);

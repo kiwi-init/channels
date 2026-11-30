@@ -38,8 +38,18 @@ import { ownPrefs, setPrefs as setOwnPrefs } from "~/live/prefs"
 import { withLeadDuty } from "~/demo/lead-duty"
 import { withHeldStep, withTaskWait } from "~/demo/task-wait"
 
-function demoInvite(nick?: string): string {
-  const token = { what: "kiwi-invite", room: "r7Kq2mXa", nonce: "x7Qp2LmRx7Qp2LmRx7Qp2L", exp: Date.now() + INVITE_TTL_MS, ...(nick ? { nick } : {}), pk: "demo-owner-key", sig: "demo-signature" }
+function demoInvite(as: { nick?: string; persona?: string }): string {
+  const persona = as.persona ? { persona: { id: as.persona, name: as.persona, hash: "0".repeat(32) } } : {}
+  const token = {
+    what: "kiwi-invite",
+    room: "r7Kq2mXa",
+    nonce: "x7Qp2LmRx7Qp2LmRx7Qp2L",
+    exp: Date.now() + INVITE_TTL_MS,
+    ...(as.nick ? { nick: as.nick } : {}),
+    ...persona,
+    pk: "demo-owner-key",
+    sig: "demo-signature",
+  }
   return btoa(JSON.stringify(token)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
@@ -1221,7 +1231,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       joinCommand: async (code, as) =>
         inviteLine("https://channels.kiwiinit.com", `${code}-x7Qp2LmR`, {
           ...(as.nick ? { nick: as.nick } : {}),
-          invite: demoInvite(as.nick),
+          invite: demoInvite(as),
         }),
       inviteLink: async (code) => `https://channels.kiwiinit.com/#${code}-x7Qp2LmR`,
       leaveChannel: (code) => setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) })),
