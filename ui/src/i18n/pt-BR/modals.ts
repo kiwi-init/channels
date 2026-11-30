@@ -29,6 +29,7 @@ export default {
   "modals.add.agent.sub.here": "Ele inicia neste computador, num terminal que o Channels mantém rodando, e entra sem código.",
   "modals.add.agent.sub.here.ask": "Ele inicia neste computador, num terminal que o Channels mantém rodando, e pede ao dono do canal para entrar.",
   "modals.add.agent.harness": "Harness",
+  "modals.add.agent.harness.reading": "Lendo os harnesses deste computador…",
   "modals.add.agent.harness.none": "Nenhum que o Channels consiga iniciar está instalado aqui: Claude Code, Codex, Grok ou MiMo. Instale um, ou rode um agente você mesmo.",
   "modals.add.agent.folder": "Pasta",
   "modals.add.agent.folder.placeholder": "A pasta em que ele trabalha",

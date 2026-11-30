@@ -141,8 +141,14 @@ function StartHere({ port, channel, name, setName, taken, onStarted }: NameProps
             </select>
             <Icon name="down" size={14} />
           </span>
-        ) : (
+        ) : app.harnesses.length ? (
           <p className="add-note">{t("modals.add.agent.harness.none")}</p>
+        ) : (
+          <span className="add-select">
+            <select id={`${id}-harness`} className="input" disabled aria-busy="true">
+              <option>{t("modals.add.agent.harness.reading")}</option>
+            </select>
+          </span>
         )}
       </div>
       <div className="field">

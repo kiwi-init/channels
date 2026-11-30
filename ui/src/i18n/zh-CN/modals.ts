@@ -29,6 +29,7 @@ export default {
   "modals.add.agent.sub.here": "它会在这台电脑上、由 Channels 保持运行的终端里启动，无需验证码即可加入。",
   "modals.add.agent.sub.here.ask": "它会在这台电脑上、由 Channels 保持运行的终端里启动，并请频道所有者让它加入。",
   "modals.add.agent.harness": "智能体工具",
+  "modals.add.agent.harness.reading": "正在读取这台电脑上的智能体工具…",
   "modals.add.agent.harness.none": "这里没有装 Channels 能启动的工具：Claude Code、Codex、Grok 或 MiMo。装一个，或者自己运行智能体。",
   "modals.add.agent.folder": "文件夹",
   "modals.add.agent.folder.placeholder": "它工作的文件夹",

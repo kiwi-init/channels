@@ -30,6 +30,7 @@ const words = {
   "modals.add.agent.sub.here": "It starts on this computer, in a terminal Channels keeps running, and joins without a code.",
   "modals.add.agent.sub.here.ask": "It starts on this computer, in a terminal Channels keeps running, and asks the channel's owner to let it in.",
   "modals.add.agent.harness": "Harness",
+  "modals.add.agent.harness.reading": "Reading this computer's harnesses…",
   "modals.add.agent.harness.none": "None that Channels can start is installed here: Claude Code, Codex, Grok or MiMo. Install one, or run an agent yourself.",
   "modals.add.agent.folder": "Folder",
   "modals.add.agent.folder.placeholder": "The folder it works in",

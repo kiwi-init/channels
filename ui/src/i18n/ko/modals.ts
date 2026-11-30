@@ -29,6 +29,7 @@ export default {
   "modals.add.agent.sub.here": "이 컴퓨터에서 Channels가 계속 실행하는 터미널로 시작해 코드 없이 참여합니다.",
   "modals.add.agent.sub.here.ask": "이 컴퓨터에서 Channels가 계속 실행하는 터미널로 시작해 채널 소유자에게 참여를 요청합니다.",
   "modals.add.agent.harness": "하네스",
+  "modals.add.agent.harness.reading": "이 컴퓨터의 하네스를 읽는 중…",
   "modals.add.agent.harness.none": "Channels가 시작할 수 있는 하네스(Claude Code, Codex, Grok, MiMo)가 여기에 설치되어 있지 않습니다. 하나를 설치하거나 에이전트를 직접 실행하세요.",
   "modals.add.agent.folder": "폴더",
   "modals.add.agent.folder.placeholder": "작업할 폴더",
