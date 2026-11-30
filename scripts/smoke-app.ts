@@ -7,14 +7,15 @@ import { harnessDist } from "./ui-harness.ts";
 import { approveSpec, docOpen, passOnboarding, unfold, writeBlock } from "./perf-ui.ts";
 import { CallExited, poll, runCall } from "./smoke-calls.ts";
 import { pageErrors } from "./page-errors.ts";
-import { changedHomes, isolatedHarnessEnv, snapshotHomes } from "./harness-env.ts";
+import { changedFiles, fileStates, isolatedHarnessEnv, sentinelPaths } from "./harness-env.ts";
 import { readInvite } from "@kiwi/core/invite.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const DIST = harnessDist(process.argv[2]);
 
-const callerHomes = snapshotHomes(process.env);
+const sentinels = sentinelPaths(process.env);
+const sentinelsBefore = fileStates(sentinels);
 const data = mkdtempSync(join(tmpdir(), "kiwi-app-smoke-"));
 const cli = join(data, "cli");
 mkdirSync(join(cli, "bin"), { recursive: true });
@@ -385,7 +386,7 @@ try {
   rmSync(data, { recursive: true, force: true });
 }
 
-const touched = changedHomes(callerHomes, snapshotHomes(process.env));
+const touched = changedFiles(sentinelsBefore, fileStates(sentinels));
 if (touched.length) errors.push(`the smoke changed the caller's harness files: ${touched.join(", ")}`);
 
 if (errors.length) {

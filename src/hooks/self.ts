@@ -34,7 +34,7 @@ export type HookWrite = { kind: "wrote"; what: string } | { kind: "refused"; why
 class SourceHooks extends Error {}
 
 export function sourceHooksRefused(env: Record<string, string | undefined> = process.env, main: string = Bun.main, via: string | null = launcher): string | null {
-  if (via || !/\.(ts|js)$/.test(main) || env[SOURCE_HOOKS_ENV]) return null;
+  if (via || !/\.(ts|js)$/.test(main) || env[SOURCE_HOOKS_ENV] === "1") return null;
   return `wrote no hooks: this kiwi runs from source (${main}), so its hooks would run this checkout and break once it moves. Install them with the installed kiwi (\`kiwi hooks install\`), or set ${SOURCE_HOOKS_ENV}=1 to write them from here`;
 }
 

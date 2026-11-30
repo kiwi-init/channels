@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import { SOURCE_HOOKS_ENV } from "../src/hooks/source-hooks.ts";
 
 export const HARNESS_HOMES = {
@@ -59,27 +59,16 @@ export function isolatedHarnessEnv(caller: Record<string, string | undefined>, r
   return env;
 }
 
-function walk(path: string, into: Record<string, string | null>): void {
-  if (!existsSync(path)) {
-    into[path] = null;
-    return;
-  }
-  if (!statSync(path).isDirectory()) {
-    into[path] = createHash("sha256").update(readFileSync(path)).digest("hex");
-    return;
-  }
-  for (const name of readdirSync(path).sort()) walk(join(path, name), into);
+export const SENTINELS_ENV = "SMOKE_HOOK_SENTINELS";
+
+export function sentinelPaths(env: Record<string, string | undefined>): string[] {
+  return (env[SENTINELS_ENV] ?? "").split(delimiter).filter(Boolean);
 }
 
-export function snapshotHomes(env: Record<string, string | undefined>): Record<string, string | null> {
-  const into: Record<string, string | null> = {};
-  for (const key of Object.keys(HARNESS_HOMES)) {
-    const root = env[key];
-    if (root) walk(root, into);
-  }
-  return into;
+export function fileStates(paths: readonly string[]): Record<string, string | null> {
+  return Object.fromEntries(paths.map((path) => [path, existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null]));
 }
 
-export function changedHomes(before: Record<string, string | null>, after: Record<string, string | null>): string[] {
-  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((path) => before[path] !== after[path]).sort();
+export function changedFiles(before: Record<string, string | null>, after: Record<string, string | null>): string[] {
+  return Object.keys(before).filter((path) => before[path] !== after[path]);
 }

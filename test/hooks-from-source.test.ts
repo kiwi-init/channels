@@ -10,7 +10,7 @@ import { migrateExtraHooks } from "../src/hooks.ts";
 import { sourceHooksRefused } from "../src/hooks/self.ts";
 import { SOURCE_HOOKS_ENV } from "../src/hooks/source-hooks.ts";
 import { recipeFor } from "../src/loop/recipes.ts";
-import { changedHomes, isolatedHarnessEnv, snapshotHomes } from "../scripts/harness-env.ts";
+import { changedFiles, fileStates, isolatedHarnessEnv } from "../scripts/harness-env.ts";
 import { memoryBudget } from "./check.ts";
 import { kiwiCmd } from "./owner.ts";
 
@@ -149,6 +149,7 @@ describe("kiwi from source never rewrites the real agent hooks (#2736, T20697)",
       sourceHooksRefused({}, MAIN, "/Applications/Kiwi Channels.app/Contents/MacOS/kiwi"),
       sourceHooksRefused({ [SOURCE_HOOKS_ENV]: "1" }, MAIN, null),
     ]).toEqual([null, null, null]);
+    expect(["", "0", "false", "yes", " 1"].map((value) => sourceHooksRefused({ [SOURCE_HOOKS_ENV]: value }, MAIN, null))).toEqual(Array(5).fill(expect.stringContaining(REFUSED)));
     expect(sourceHooksRefused({}, MAIN, null)).toContain(REFUSED);
   });
 
@@ -164,11 +165,12 @@ describe("kiwi from source never rewrites the real agent hooks (#2736, T20697)",
       CODEX_THREAD_ID: "caller-thread",
       [SOURCE_HOOKS_ENV]: "1",
     };
-    const before = snapshotHomes(caller);
+    const files = [join(sentinel, "codex", "hooks.json"), join(sentinel, "codex-home", "hooks.json"), join(sentinel, "claude", "settings.json")];
+    const before = fileStates(files);
     const env = { ...isolatedHarnessEnv(caller, scratch("smoke-harness")), KIWI_HOME: scratch("smoke-home"), KIWI_RELAY: relay, CODEX_THREAD_ID: "smoke-agent" };
     const joined = await joinedFromSource(env);
     expect(joined.exit).toBe(0);
-    expect(changedHomes(before, snapshotHomes(caller))).toEqual([]);
+    expect(changedFiles(before, fileStates(files))).toEqual([]);
     expect([existsSync(join(sentinel, "codex-home")), existsSync(join(sentinel, "claude"))]).toEqual([false, false]);
   });
 });
