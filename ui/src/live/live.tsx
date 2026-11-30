@@ -1,6 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react"
 
-import type { HarnessRow } from "@kiwi/core/harnesses.ts"
 import type { Personality } from "@kiwi/core/personality.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import { useAutoApproval } from "@kiwi/app/auto-approval.ts"
@@ -21,7 +20,6 @@ import { OpenMember, type View } from "~/live/channel"
 import { iconUrl } from "~/live/icon"
 import { hashTarget, messageOfLink } from "~/live/links"
 import { openFromNote } from "~/live/open-message"
-import { harnessChoices, harnessLoader } from "~/live/harness-rows"
 import { OpenPending, pendingTitle } from "~/live/pending"
 import { usePrefs } from "~/live/prefs"
 import { useComputer } from "~/live/computer"
@@ -83,19 +81,31 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
 }
 
 function useHarnesses(): App["harnesses"] {
-  const [rows, setRows] = useState<HarnessRow[]>([])
+  const [choices, setChoices] = useState<App["harnesses"]>([])
   useEffect(() => {
     const b = bridge()
     if (!b) return
-    const loader = harnessLoader(() => b.harnesses(), setRows)
-    loader.load()
-    window.addEventListener("focus", loader.load)
+    let live = true
+    let stop = (): void => {}
+    void import("~/live/harness-rows").then(({ harnessChoices, harnessLoader }) => {
+      if (!live) return
+      const loader = harnessLoader(
+        () => b.harnesses(),
+        (rows) => setChoices(harnessChoices(rows))
+      )
+      loader.load()
+      window.addEventListener("focus", loader.load)
+      stop = () => {
+        loader.stop()
+        window.removeEventListener("focus", loader.load)
+      }
+    })
     return () => {
-      loader.stop()
-      window.removeEventListener("focus", loader.load)
+      live = false
+      stop()
     }
   }, [])
-  return useMemo(() => harnessChoices(rows), [rows])
+  return choices
 }
 
 function usePersonas(own: Personality[]): App["personas"] {

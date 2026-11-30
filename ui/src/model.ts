@@ -56,6 +56,7 @@ export interface Person {
   display?: string
   role?: string
   duty?: "on" | "off" | "standby"
+  standby?: boolean
   color?: Color
   picture?: string
   owner: boolean
@@ -868,6 +869,7 @@ export interface Actions {
   removeMember(code: string, name: string): void
   setPersona(code: string, name: string, persona: string | null): void
   setReadOnly(code: string, name: string, on: boolean): void
+  setStandby(code: string, name: string, on: boolean): void
   setWake(code: string, name: string, on: boolean): void
   setNickname(code: string, name: string, nickname: string | null): void
   setAgentColor(code: string, name: string, color: Color | null): void

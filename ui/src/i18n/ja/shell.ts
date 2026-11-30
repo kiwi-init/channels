@@ -125,6 +125,8 @@ export default {
   "term.ended": "このターミナルは閉じました",
   "term.failed": "このターミナルを開けませんでした: {why}",
   "term.old.app": "このバージョンの Channels にはターミナルがありません。アップデートしてください",
+  "term.dm.view": "表示",
+  "term.dm.messages": "メッセージ",
   "panes.blank.title": "ここに何かをドラッグ",
   "panes.blank.hint": "ルーム、タスク、タブ、または別のペイン。サイドバーから選ぶこともできます。",
   "panes.blank.specs": "仕様",

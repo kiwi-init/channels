@@ -124,6 +124,8 @@ export default {
   "term.ended": "此终端已关闭",
   "term.failed": "无法打开此终端：{why}",
   "term.old.app": "此版本的 Channels 没有终端，请更新",
+  "term.dm.view": "显示",
+  "term.dm.messages": "消息",
   "panes.blank.title": "把内容拖到这里",
   "panes.blank.hint": "房间、任务、标签页或其他窗格。也可以在侧边栏中选择。",
   "panes.blank.specs": "规格",

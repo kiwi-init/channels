@@ -125,6 +125,8 @@ export default {
   "term.ended": "이 터미널이 닫혔습니다",
   "term.failed": "이 터미널을 열 수 없습니다: {why}",
   "term.old.app": "이 버전의 Channels에는 터미널이 없습니다. 업데이트하세요",
+  "term.dm.view": "보기",
+  "term.dm.messages": "메시지",
   "panes.blank.title": "여기로 끌어다 놓으세요",
   "panes.blank.hint": "방, 작업, 탭 또는 다른 창. 사이드바에서 골라도 됩니다.",
   "panes.blank.specs": "스펙",

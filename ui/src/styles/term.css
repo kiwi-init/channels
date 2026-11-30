@@ -34,3 +34,20 @@
   color: var(--ink-3);
   font-size: var(--t-meta);
 }
+
+.agent-dm {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.agent-dm-seg {
+  align-self: center;
+  margin: 8px 0;
+}
+
+.agent-dm-term {
+  flex: 1;
+  min-height: 0;
+}

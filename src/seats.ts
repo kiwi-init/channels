@@ -17,12 +17,13 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { agyHere, deepcodeAncestor, geminiAncestor, kimiAncestor, kimiCodePid, mimoHere, piHere, zcodePid, type ProcessTree } from "./ancestry.ts";
-import { loadConfig, updateConfig, type Config, type SeatRecord, type SeatTaken, type SeatTook } from "./config.ts";
+import { home, loadConfig, updateConfig, type Config, type SeatRecord, type SeatTaken, type SeatTook } from "./config.ts";
 import { pinnedFor } from "./harness-bin.ts";
 import { holdsSeat, seatHeldAway, seatHolds, seatRefusal, upLaunch } from "./hold.ts";
 import { pidAlive, processStart } from "./pid.ts";
 import { omit } from "@kiwi/core/omit.ts";
-import { tmuxPlaceFrom } from "./tmux-pane.ts";
+import { tmuxPlaceFrom, type TmuxPlace } from "./tmux-pane.ts";
+import { ownTmuxSocketPath } from "@kiwi/core/node/own-tools.ts";
 
 type Harness = NonNullable<SeatRecord["harness"]>;
 
@@ -243,10 +244,10 @@ function heldElsewhere(b: Binding, who: Here, listening: (alias: string, as: str
 
 /**
  * Remember that an agent working in `dir` is `b.as` on channel `b.alias`, alongside any other
- * agents working there. Returns false for home/root.
+ * agents working there. Returns false for home/root, unless it's a session's seat in a pane of Kiwi's own tmux.
  */
 export function bindDirectory(dir: string, b: Binding, listening: (alias: string, as: string) => boolean = () => false, opened?: number): boolean {
-  if (tooBroad(dir)) return false;
+  if (tooBroad(dir) && !(b.session && inOwnTmux(b.tmux))) return false;
   const at = resolve(dir);
   let bound = true;
   updateConfig((cfg) => {
@@ -413,7 +414,8 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
     }
     return [pick];
   }
-  return seatsHeldAnywhere(who, { ...opts, env }).filter((b, i, all) => (!opts.alias || b.alias === opts.alias) && all.findIndex((o) => sameSeat(o, b)) === i);
+  const held = seatsHeldAnywhere(who, { ...opts, env }).filter((b, i, all) => (!opts.alias || b.alias === opts.alias) && all.findIndex((o) => sameSeat(o, b)) === i);
+  return held.length ? held : seatsInPane(who, opts, env);
 }
 
 const TAKEN_KEPT_MS = 7 * 86_400_000;
@@ -522,6 +524,51 @@ function keepSeen(dir: string, mine: Binding[], who: Here, seenOnly = false): Bi
     ),
   );
   return mine.map((m) => (stale.includes(m) ? fresh(m) : m));
+}
+
+function inOwnTmux(place: TmuxPlace | undefined): place is TmuxPlace {
+  return !!place && real(place.socket) === real(ownTmuxSocketPath(home()));
+}
+
+function seatsInPane(who: Here, opts: SeatOptions, env: Record<string, string | undefined>): Binding[] {
+  const place = tmuxPlaceFrom(env).tmux;
+  if (!who.session || !inOwnTmux(place)) return [];
+  const cfg = loadConfig();
+  const found = Object.keys(cfg.bindings ?? {})
+    .filter((d) => tooBroad(d))
+    .flatMap((d) =>
+      seatsAt(cfg, d)
+        .filter(
+          (b) =>
+            !!b.tmux &&
+            b.tmux.pane === place.pane &&
+            real(b.tmux.socket) === real(place.socket) &&
+            cfg.channels[b.alias] &&
+            (!opts.alias || b.alias === opts.alias) &&
+            !seatHeldAway(cfg, b.alias, b.as, env) &&
+            !heldElsewhere(b, who, () => false),
+        )
+        .map((b) => ({ d, b })),
+    );
+  if (found.length !== 1) return [];
+  const { d, b } = found[0]!;
+  if (opts.claim === false || opts.claim === "own" || b.session === who.session) return [b];
+  const taken: Binding = {
+    ...omit(b, "pid", "model", "harnessSession", "loop", "started", "upKey"),
+    session: who.session,
+    ...(who.pid ? { pid: who.pid, ...startOf(who.pid) } : {}),
+    ...(who.model ? { model: who.model } : {}),
+    at: Date.now(),
+    seen: Date.now(),
+  };
+  updateConfig((c) =>
+    store(
+      c,
+      d,
+      seatsAt(c, d).map((s) => (sameSeat(s, b) ? taken : s)),
+    ),
+  );
+  return [taken];
 }
 
 export function seatsHeldAnywhere(who: Here = here(), opts: Pick<SeatOptions, "claim" | "env"> = {}): Binding[] {

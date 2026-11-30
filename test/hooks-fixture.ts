@@ -11,7 +11,7 @@ import { trafficProxy } from "./traffic.ts";
 type Env = Record<string, string>;
 type Transport = { kind: "direct" } | { kind: "proxy"; start: typeof trafficProxy };
 
-export function hooksFixture(options: { prefix: string; sessionId: string; channel: string; transport: Transport; pollMs?: number }) {
+export function hooksFixture(options: { prefix: string; sessionId: string; channel: string; transport: Transport; pollMs?: number; env?: (dirs: { agent: string }) => Env }) {
   const cleanup: (() => void | Promise<unknown>)[] = [];
   const children = new Set<ReturnType<typeof spawn>>();
   let relay = "";
@@ -32,7 +32,7 @@ export function hooksFixture(options: { prefix: string; sessionId: string; chann
   })();
   const { dataDir, claudeDir, owner, agent } = dirs;
   const session = (id: string): Env => ({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: String(process.pid), AI_AGENT: "claude-code_2-1-296_agent" });
-  const env = session(options.sessionId);
+  const env = { ...session(options.sessionId), ...options.env?.({ agent }) };
   const input = JSON.stringify({ session_id: options.sessionId, cwd: agent });
 
   function spawn(home: string, args: string[], extra: Env = {}, stdin?: string) {

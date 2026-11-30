@@ -64,7 +64,8 @@
 }
 
 .add-card {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
   max-width: 560px;
   margin-top: 10px;
