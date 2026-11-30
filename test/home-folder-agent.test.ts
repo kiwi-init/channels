@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hooksFixture } from "./hooks-fixture.ts";
 
@@ -30,4 +31,11 @@ test("another session in the home folder isn't that agent, in a terminal of its 
 test("a new session in the agent's own pane, as after a restart, takes the seat back", async () => {
   await send("after the restart");
   expect(await stopAs("restarted-session", pane(agent, "%7"))).toContain("after the restart");
+});
+
+test("the pane counts as Kiwi's own when tmux names its socket by another path to the same file", async () => {
+  mkdirSync(join(agent, "tmux"), { recursive: true });
+  writeFileSync(join(agent, "tmux", "channels.sock"), "");
+  await send("through the real path");
+  expect(await stopAs("real-path-session", { TMUX: `${realpathSync(join(agent, "tmux", "channels.sock"))},4242,0`, TMUX_PANE: "%7" })).toContain("through the real path");
 });

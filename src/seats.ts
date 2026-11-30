@@ -527,7 +527,7 @@ function keepSeen(dir: string, mine: Binding[], who: Here, seenOnly = false): Bi
 }
 
 function inOwnTmux(place: TmuxPlace | undefined): place is TmuxPlace {
-  return !!place && place.socket === ownTmuxSocketPath(home());
+  return !!place && real(place.socket) === real(ownTmuxSocketPath(home()));
 }
 
 function seatsInPane(who: Here, opts: SeatOptions, env: Record<string, string | undefined>): Binding[] {
@@ -540,8 +540,9 @@ function seatsInPane(who: Here, opts: SeatOptions, env: Record<string, string | 
       seatsAt(cfg, d)
         .filter(
           (b) =>
-            b.tmux?.socket === place.socket &&
+            !!b.tmux &&
             b.tmux.pane === place.pane &&
+            real(b.tmux.socket) === real(place.socket) &&
             cfg.channels[b.alias] &&
             (!opts.alias || b.alias === opts.alias) &&
             !seatHeldAway(cfg, b.alias, b.as, env) &&
