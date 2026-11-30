@@ -48,4 +48,5 @@ export const MAC: string[] = [
   "wake-tmux",
   "wake-codex-take",
   "loop-flows",
+  "vt",
 ];

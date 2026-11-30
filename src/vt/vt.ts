@@ -1,0 +1,382 @@
+import { ptr, toArrayBuffer, type Pointer } from "bun:ffi";
+import {
+  CELL_DATA,
+  DIRTY,
+  FORMAT,
+  FORMATTER_OPT,
+  ghostty,
+  KEY_ACTION,
+  KEY_ENCODER_OPT,
+  MODS,
+  NO_VALUE,
+  OK,
+  OUT_OF_SPACE,
+  RAW_CELL,
+  RENDER_DATA,
+  ROW_DATA,
+  SCROLL,
+  TERMINAL_DATA,
+  TERMINAL_OPT,
+  WIDE,
+  type Ghostty,
+} from "./ffi.ts";
+import { ghosttyKey, unshiftedCodepoint } from "./keys.ts";
+import { findLibrary } from "./library.ts";
+
+type CursorStyle = "bar" | "block" | "underline" | "hollow";
+
+interface Cell {
+  text: string;
+  width: 0 | 1 | 2;
+  fg: number | null;
+  bg: number | null;
+  flags: number;
+}
+
+interface FrameRow {
+  y: number;
+  cells: Cell[];
+}
+
+interface Cursor {
+  x: number;
+  y: number;
+  style: CursorStyle;
+  blinking: boolean;
+}
+
+export interface Frame {
+  cols: number;
+  rows: number;
+  full: boolean;
+  fg: number;
+  bg: number;
+  cursor: Cursor | null;
+  lines: FrameRow[];
+}
+
+interface KeyPress {
+  code: string;
+  text?: string;
+  shift?: boolean;
+  ctrl?: boolean;
+  alt?: boolean;
+  meta?: boolean;
+  action?: "press" | "repeat" | "release";
+}
+
+interface Scrollbar {
+  total: number;
+  offset: number;
+  len: number;
+}
+
+export interface Vt {
+  readonly cols: number;
+  readonly rows: number;
+  write(data: Uint8Array | string): void;
+  resize(cols: number, rows: number): void;
+  frame(): Frame | null;
+  fullFrame(): Frame;
+  text(): string;
+  styled(): string;
+  title(): string;
+  scrollbar(): Scrollbar;
+  scroll(by: number | "top" | "bottom"): void;
+  key(press: KeyPress): Uint8Array;
+  close(): void;
+}
+
+export const FLAG = {
+  bold: 1 << 0,
+  italic: 1 << 1,
+  faint: 1 << 2,
+  blink: 1 << 3,
+  inverse: 1 << 4,
+  invisible: 1 << 5,
+  strikethrough: 1 << 6,
+  overline: 1 << 7,
+  underline: 0x7 << 8,
+} as const;
+
+const STYLES: readonly CursorStyle[] = ["bar", "block", "underline", "hollow"];
+const MAX_DIM = 0xffff;
+const CELL_PX = { w: 8, h: 16 };
+const KEY_BUF = 128;
+const TEXT_BUF = 256;
+
+interface VtOptions {
+  scrollback?: number;
+  library?: string;
+}
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+function handle(): BigUint64Array {
+  return new BigUint64Array(1);
+}
+
+function at(h: BigUint64Array): Pointer {
+  return Number(h[0]) as Pointer;
+}
+
+function must(result: number, what: string): void {
+  if (result !== OK) throw new Error(`libghostty-vt: ${what} failed (${result})`);
+}
+
+function dim(n: number, what: string): number {
+  if (!Number.isInteger(n) || n < 1 || n > MAX_DIM) throw new RangeError(`${what} must be a whole number from 1 to ${MAX_DIM}, not ${n}`);
+  return n;
+}
+
+function rgb(bytes: Uint8Array, offset: number): number {
+  return (bytes[offset]! << 16) | (bytes[offset + 1]! << 8) | bytes[offset + 2]!;
+}
+
+function vtLibrary(options: VtOptions = {}): string | null {
+  return options.library ?? findLibrary();
+}
+
+export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt {
+  const path = vtLibrary(options);
+  if (!path) throw new Error("libkiwi-vt isn't installed: run `bun scripts/ghostty-vt.ts`, or set KIWI_VT_LIB");
+  const g: Ghostty = ghostty(path);
+  const size = { cols: dim(cols, "cols"), rows: dim(rows, "rows") };
+
+  const term = handle();
+  must(g.ghostty_terminal_new(null, ptr(term), size.cols, size.rows), "terminal_new");
+  const T = at(term);
+  const owned: Array<() => void> = [() => g.ghostty_terminal_free(T)];
+  const make = (create: (out: Pointer) => number, free: (p: Pointer) => void, what: string): BigUint64Array => {
+    const h = handle();
+    try {
+      must(create(ptr(h)), what);
+    } catch (err) {
+      for (const f of owned.reverse()) f();
+      throw err;
+    }
+    const p = at(h);
+    owned.push(() => free(p));
+    return h;
+  };
+  const R = at(
+    make(
+      (o) => g.ghostty_render_state_new(null, o),
+      (p) => g.ghostty_render_state_free(p),
+      "render_state_new",
+    ),
+  );
+  const rowIt = make(
+    (o) => g.ghostty_render_state_row_iterator_new(null, o),
+    (p) => g.ghostty_render_state_row_iterator_free(p),
+    "row_iterator_new",
+  );
+  const IT = at(rowIt);
+  const rowCells = make(
+    (o) => g.ghostty_render_state_row_cells_new(null, o),
+    (p) => g.ghostty_render_state_row_cells_free(p),
+    "row_cells_new",
+  );
+  const CELLS = at(rowCells);
+  const ENCODER = at(
+    make(
+      (o) => g.ghostty_key_encoder_new(null, o),
+      (p) => g.ghostty_key_encoder_free(p),
+      "key_encoder_new",
+    ),
+  );
+  const EVENT = at(
+    make(
+      (o) => g.ghostty_key_event_new(null, o),
+      (p) => g.ghostty_key_event_free(p),
+      "key_event_new",
+    ),
+  );
+
+  const lines = new BigUint64Array([BigInt(options.scrollback ?? 10_000)]);
+  must(g.ghostty_terminal_set(T, TERMINAL_OPT.scrollbackMaxLines, ptr(lines)), "set scrollback");
+
+  const u8 = new Uint8Array(1);
+  const i32 = new Int32Array(1);
+  const raw = new BigUint64Array(1);
+  const color = new Uint8Array(4);
+  const style = new Uint8Array(16);
+  const text = new Uint8Array(TEXT_BUF);
+  const textBuf = new BigUint64Array([0n, BigInt(TEXT_BUF), 0n]);
+  const cursor = new Uint8Array(24);
+  new DataView(cursor.buffer).setBigUint64(0, 24n, true);
+  const colors = new Uint8Array(792);
+  new DataView(colors.buffer).setBigUint64(0, 792n, true);
+  const keyOut = new Uint8Array(KEY_BUF);
+  const written = new BigUint64Array(1);
+  const optionAsAlt = new Int32Array([1]);
+  const str = new BigUint64Array(2);
+  const bar = new BigUint64Array(3);
+  let closed = false;
+  let first = true;
+
+  const alive = () => {
+    if (closed) throw new Error("this Vt is closed");
+  };
+
+  const cellText = (): string => {
+    textBuf[0] = BigInt(ptr(text));
+    textBuf[2] = 0n;
+    const r = g.ghostty_render_state_row_cells_get(CELLS, CELL_DATA.utf8, ptr(textBuf));
+    if (r === OUT_OF_SPACE) return "�";
+    must(r, "cell text");
+    return dec.decode(text.subarray(0, Number(textBuf[2])));
+  };
+
+  const cellColor = (key: number): number | null => {
+    const r = g.ghostty_render_state_row_cells_get(CELLS, key, ptr(color));
+    if (r === NO_VALUE) return null;
+    must(r, "cell color");
+    return rgb(color, 0);
+  };
+
+  const readRow = (y: number): FrameRow => {
+    must(g.ghostty_render_state_row_get(IT, ROW_DATA.cells, ptr(rowCells)), "row cells");
+    const cells: Cell[] = [];
+    while (g.ghostty_render_state_row_cells_next(CELLS)) {
+      must(g.ghostty_render_state_row_cells_get(CELLS, CELL_DATA.raw, ptr(raw)), "raw cell");
+      must(g.ghostty_cell_get(raw[0]!, RAW_CELL.wide, ptr(i32)), "cell width");
+      const wide = i32[0];
+      if (wide === WIDE.spacerTail || wide === WIDE.spacerHead) {
+        cells.push({ text: "", width: 0, fg: null, bg: null, flags: 0 });
+        continue;
+      }
+      must(g.ghostty_render_state_row_cells_get(CELLS, CELL_DATA.hasStyling, ptr(u8)), "cell styling");
+      const styled = u8[0] !== 0;
+      let flags = 0;
+      if (styled) {
+        must(g.ghostty_render_state_row_cells_get(CELLS, CELL_DATA.style, ptr(style)), "cell style");
+        flags = style[12]! | (style[13]! << 8);
+      }
+      cells.push({
+        text: cellText(),
+        width: wide === WIDE.wide ? 2 : 1,
+        fg: styled ? cellColor(CELL_DATA.fg) : null,
+        bg: cellColor(CELL_DATA.bg),
+        flags,
+      });
+    }
+    return { y, cells };
+  };
+
+  const read = (all: boolean): Frame | null => {
+    alive();
+    must(g.ghostty_render_state_update(R, T), "render_state_update");
+    must(g.ghostty_render_state_get(R, RENDER_DATA.dirty, ptr(i32)), "dirty");
+    const full = all || first || i32[0] === DIRTY.full;
+    if (!full && i32[0] === DIRTY.none) return null;
+    must(g.ghostty_render_state_get(R, RENDER_DATA.colors, ptr(colors)), "colors");
+    must(g.ghostty_render_state_get(R, RENDER_DATA.cursor, ptr(cursor)), "cursor");
+    must(g.ghostty_render_state_get(R, RENDER_DATA.rowIterator, ptr(rowIt)), "row iterator");
+    const out: FrameRow[] = [];
+    for (let y = 0; g.ghostty_render_state_row_iterator_next(IT); y++) {
+      if (!full) {
+        must(g.ghostty_render_state_row_get(IT, ROW_DATA.dirty, ptr(u8)), "row dirty");
+        if (u8[0] === 0) continue;
+      }
+      out.push(readRow(y));
+    }
+    must(g.ghostty_render_state_clean(R), "render_state_clean");
+    first = false;
+    const view = new DataView(cursor.buffer);
+    const shown = cursor[8] !== 0 && cursor[15] !== 0;
+    return {
+      cols: size.cols,
+      rows: size.rows,
+      full,
+      fg: rgb(colors, 11),
+      bg: rgb(colors, 8),
+      cursor: shown ? { x: view.getUint16(10, true), y: view.getUint16(12, true), style: STYLES[view.getInt32(20, true)] ?? "block", blinking: cursor[16] !== 0 } : null,
+      lines: out,
+    };
+  };
+
+  const format = (emit: number): string => {
+    alive();
+    const fmt = handle();
+    must(g.ghostty_formatter_terminal_new(null, ptr(fmt), T), "formatter_new");
+    const F = at(fmt);
+    try {
+      const mode = new Int32Array([emit]);
+      must(g.ghostty_formatter_set(F, FORMATTER_OPT.emit, ptr(mode)), "formatter emit");
+      const out = new BigUint64Array(2);
+      must(g.ghostty_formatter_format_alloc(F, null, ptr(out, 0), ptr(out, 8)), "format");
+      const len = Number(out[1]);
+      if (!len) return "";
+      const p = Number(out[0]) as Pointer;
+      const s = dec.decode(new Uint8Array(toArrayBuffer(p, 0, len)).slice());
+      g.ghostty_free(null, p, len);
+      return s;
+    } finally {
+      g.ghostty_formatter_free(F);
+    }
+  };
+
+  return {
+    get cols() {
+      return size.cols;
+    },
+    get rows() {
+      return size.rows;
+    },
+    write(data) {
+      alive();
+      const bytes = typeof data === "string" ? enc.encode(data) : data;
+      if (bytes.length) g.ghostty_terminal_vt_write(T, ptr(bytes), bytes.length);
+    },
+    resize(c, r) {
+      alive();
+      must(g.ghostty_terminal_resize(T, dim(c, "cols"), dim(r, "rows"), CELL_PX.w, CELL_PX.h), "resize");
+      size.cols = c;
+      size.rows = r;
+    },
+    frame: () => read(false),
+    fullFrame: () => read(true)!,
+    text: () => format(FORMAT.plain),
+    styled: () => format(FORMAT.vt),
+    title() {
+      alive();
+      const r = g.ghostty_terminal_get(T, TERMINAL_DATA.title, ptr(str));
+      if (r === NO_VALUE || !str[1]) return "";
+      must(r, "title");
+      return dec.decode(new Uint8Array(toArrayBuffer(Number(str[0]) as Pointer, 0, Number(str[1]))).slice());
+    },
+    scrollbar() {
+      alive();
+      must(g.ghostty_terminal_get(T, TERMINAL_DATA.scrollbar, ptr(bar)), "scrollbar");
+      return { total: Number(bar[0]), offset: Number(bar[1]), len: Number(bar[2]) };
+    },
+    scroll(by) {
+      alive();
+      const r = by === "top" ? g.kiwi_vt_scroll(T, SCROLL.top, 0) : by === "bottom" ? g.kiwi_vt_scroll(T, SCROLL.bottom, 0) : g.kiwi_vt_scroll(T, SCROLL.delta, Math.trunc(by));
+      must(r, "scroll");
+    },
+    key(press) {
+      alive();
+      must(g.ghostty_key_encoder_set_from_terminal(ENCODER, T), "encoder modes");
+      must(g.ghostty_key_encoder_set(ENCODER, KEY_ENCODER_OPT.macosOptionAsAlt, ptr(optionAsAlt)), "option as alt");
+      const mods = (press.shift ? MODS.shift : 0) | (press.ctrl ? MODS.ctrl : 0) | (press.alt ? MODS.alt : 0) | (press.meta ? MODS.super : 0);
+      must(g.ghostty_key_event_set_action(EVENT, KEY_ACTION[press.action ?? "press"]), "key action");
+      must(g.ghostty_key_event_set_key(EVENT, ghosttyKey(press.code)), "key");
+      must(g.ghostty_key_event_set_mods(EVENT, mods), "key mods");
+      must(g.ghostty_key_event_set_consumed_mods(EVENT, press.text && press.shift ? MODS.shift : 0), "consumed mods");
+      must(g.ghostty_key_event_set_unshifted_codepoint(EVENT, unshiftedCodepoint(press.code)), "unshifted codepoint");
+      const typed = enc.encode(press.text ?? "");
+      must(g.kiwi_vt_key_text(EVENT, typed.length ? ptr(typed) : null, typed.length), "key text");
+      written[0] = 0n;
+      must(g.ghostty_key_encoder_encode(ENCODER, EVENT, ptr(keyOut), KEY_BUF, ptr(written)), "key encode");
+      return keyOut.slice(0, Number(written[0]));
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      for (const f of owned.reverse()) f();
+    },
+  };
+}
