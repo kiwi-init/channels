@@ -89,6 +89,8 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
     const request = await until("the owner to see its request with a code", async () => {
       const [req] = await ownerCh.requests({ budget });
       return req?.check === "ready" ? req : null;
+    }).catch(async (err: Error) => {
+      throw new Error(`${err.message}; the pane shows:\n${await screen(agent!.pane)}`);
     });
     const shown = await until("the same code on the pane", async () => {
       const s = await screen(agent!.pane);
