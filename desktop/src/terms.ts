@@ -19,6 +19,8 @@ interface Open {
 
 const open = new Map<string, Open>();
 
+export const openTerms = (): { term: string; pane: string }[] => [...open].map(([term, o]) => ({ term, pane: o.pane }));
+
 const isFrame = (v: unknown): v is TermFrame => !!v && typeof v === "object" && Array.isArray((v as TermFrame).lines) && termSide((v as TermFrame).cols) > 0 && termSide((v as TermFrame).rows) > 0;
 
 export function termOpen(pane: unknown, cols: unknown, rows: unknown, emit: (e: TermEvent) => void, home: string = kiwiHome()): Promise<TermOpenView> {
