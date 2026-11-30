@@ -84,8 +84,8 @@ function readMark(home: string, channel: string, who: string, seq: number): bool
 
 const PERSON = { CLAUDECODE: "" };
 
-async function joinAs(owner: string, joiner: string, code: string, name: string, env: Env, cwd = joiner): Promise<string> {
-  const p = spawn(joiner, ["join", code, "--as", name, "--timeout", "40s"], env, cwd);
+async function joinAs(owner: string, joiner: string, code: string, name: string, env: Env, cwd = joiner, extra: string[] = []): Promise<string> {
+  const p = spawn(joiner, ["join", code, "--as", name, "--timeout", "40s", ...extra], env, cwd);
   let listed = "";
   await until(async () => {
     listed = await ok(owner, ["--as", "boss", "requests"], PERSON);
@@ -110,7 +110,7 @@ async function twoSeats() {
   const codeB = created(await ok(ownerB, ["create", "beta", "--as", "boss"], PERSON));
   const h = scratch("agent");
   const first = await joinAs(ownerA, h, codeA, "planner", S);
-  const second = await joinAs(ownerB, h, codeB, "reviewer", S);
+  const second = await joinAs(ownerB, h, codeB, "reviewer", S, h, ["--also"]);
   return { ownerA, ownerB, h, codeB, joined: [first, second], input: JSON.stringify({ session_id: "M", cwd: h }) };
 }
 
@@ -462,7 +462,6 @@ describe("one Claude Code session that joined its second seat from another folde
 });
 
 describe("a Claude Code session whose seat another session took (#1676)", () => {
-  const DEAD = String(2 ** 22 + 12345);
   const lead = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "L", CLAUDE_PID: String(process.ppid), AI_AGENT: "claude-code_2-1-296_agent" };
   const taker = { ...lead, CLAUDE_CODE_SESSION_ID: "T", CLAUDE_PID: String(process.pid) };
 
@@ -470,7 +469,7 @@ describe("a Claude Code session whose seat another session took (#1676)", () => 
     const owner = scratch("own-taken");
     const code = created(await ok(owner, ["create", "alpha", "--as", "boss"], PERSON));
     const h = scratch("agent-taken");
-    await joinAs(owner, h, code, "lead", { ...lead, CLAUDE_PID: DEAD });
+    await joinAs(owner, h, code, "lead", { ...lead, CLAUDE_PID: String(process.pid) });
     const sub = join(h, "web");
     mkdirSync(sub);
     expect((await run(h, ["hook", "prompt"], taker, sub, JSON.stringify({ session_id: "T", cwd: sub, hook_event_name: "UserPromptSubmit", prompt: "hi" }))).code).toBe(0);

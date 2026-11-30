@@ -797,6 +797,17 @@ describe("a fresh session never becomes another channel's agent on a guess (#204
     expect(seatsFor(dir, { who: cleared }).map((b) => `${b.as}:${b.session}`)).toEqual(["lead:cleared"]);
   });
 
+  test("a listener started by the same process under another session proves nothing; one started by this session does", () => {
+    bindDirectory(dir, { alias: "ch", as: "lemur", harness: "claude", session: "old", pid: DEAD });
+    const before = structuredClone(loadConfig().bindings);
+    const listener = (session: string) => () => [{ alias: "ch", as: "lemur", harness: "claude" as const, session, pid: process.pid, cwd: dir }];
+    const cleared = { harness: "claude" as const, session: "cleared", pid: process.pid };
+    expect(seatsFor(dir, { who: cleared, listeners: listener("old"), proven: true })).toEqual([]);
+    expect(seatsFor(dir, { who: cleared, listeners: listener("old") })).toEqual([]);
+    expect(loadConfig().bindings).toEqual(before);
+    expect(seatsFor(dir, { who: cleared, listeners: listener("cleared"), proven: true }).map((b) => `${b.as}:${b.session}`)).toEqual(["lemur:cleared"]);
+  });
+
   test("a hook that can't say which session it is gets no seat, even the folder's only one", () => {
     bindDirectory(dir, { alias: "ch", as: "lemur", harness: "codex", session: "old-thread" });
     const before = structuredClone(loadConfig().bindings);

@@ -316,6 +316,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
   const listening = (alias: string, as: string) => live.some((l) => l.alias === alias && l.as === as);
   // A listener this very session started (its session, or its harness's process).
   const ours = (l: Listener) => (!!who.session && l.session === who.session) || (!!who.pid && l.pid === who.pid);
+  const heardMine = (l: Listener) => (who.session ? l.session === who.session : !opts.proven && !!who.pid && l.pid === who.pid);
   const cfg = loadConfig();
   // Every seat from here up, whoever holds it.
   const above: Binding[] = [];
@@ -349,7 +350,13 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
         ? undefined
         : live.find(
             (l) =>
-              ours(l) && !!l.cwd && within(l.cwd, d) && cfg.channels[l.alias] && (!opts.alias || l.alias === opts.alias) && (!opts.room || cfg.channels[l.alias]?.roomId === opts.room) && heardOk(l),
+              heardMine(l) &&
+              !!l.cwd &&
+              within(l.cwd, d) &&
+              cfg.channels[l.alias] &&
+              (!opts.alias || l.alias === opts.alias) &&
+              (!opts.room || cfg.channels[l.alias]?.roomId === opts.room) &&
+              heardOk(l),
           );
     if (heard) {
       const seat: Binding = {
@@ -372,7 +379,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
     }
     if (!seats.length) continue;
     // A plain terminal in a folder with one agent acts as that agent, as before seats.
-    if (opts.proven && !who.session) continue;
+    if (opts.proven && !who.session && who.harness !== "grok-bot") continue;
     if (!who.session && !who.harness && seats.length === 1) return [seats[0]!];
     // Seats this agent could be: no other live session holds them, nobody else is listening as them, the harness fits
     // (or one side doesn't say), and a session never takes over a seat joined from a plain terminal.
