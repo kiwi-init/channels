@@ -881,8 +881,8 @@ const routes: RoomRoute[] = [
     guard: "admitter",
     run: ({ me }, m) =>
       Effect.gen(function* () {
-        const { reason } = yield* json<{ reason?: unknown }>();
-        yield* refuse(m[1]!, reason, me === (yield* readMeta).ownerPk ? undefined : me);
+        const { reason, version } = yield* json<{ reason?: unknown; version?: unknown }>();
+        yield* refuse(m[1]!, reason, version, me === (yield* readMeta).ownerPk ? undefined : me);
         return { data: { refused: true } };
       }),
   },

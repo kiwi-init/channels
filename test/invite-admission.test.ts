@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { signRequest } from "@kiwi/core/auth.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { admitOwn } from "@kiwi/core/client/delegate.ts";
@@ -168,6 +169,45 @@ describe("an approval commits only the request the owner verified, while its inv
     await s.ownerCh.approve(current, undefined, { person: s.person.pk });
     expect((await statusOf(r)).status).toBe("approved");
     expect(await statusOf(r)).toEqual(await statusOf(r));
+  });
+});
+
+describe("a refusal names the request version it looked at", () => {
+  beforeAll(freshChannel);
+
+  const refuseAs = async (as: Identity, requestId: string, version: string) => {
+    const path = `/requests/${requestId}/refuse`;
+    const text = JSON.stringify({ reason: "expired", version });
+    return fetch(`${relay}/v1/rooms/${s.roomId}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${await signRequest(as, s.roomId, "POST", path, text)}` },
+      body: text,
+    });
+  };
+
+  test("an expired approval screen doesn't refuse the request the agent renewed meanwhile; the renewed one is let in", async () => {
+    const r = await ask("renewer", { invite: await invite({ expiresAt: Date.now() + 1_500 }) }, { computer: null });
+    const opened = (await checkedByHand(s.ownerCh, relay, s.code, [r])).find((x) => x.pk === r.id.pk)!;
+    await Channel.requestJoin(relay, s.code, r.id, { name: "renewer", runs }, { invite: await invite() });
+    await Bun.sleep(1_600);
+    await expect(s.ownerCh.approve(opened, undefined, { person: s.person.pk })).rejects.toThrow(/invite expired/);
+    expect((await statusOf(r)).status).toBe("pending");
+    const current = (await s.ownerCh.requests({ person: s.person.pk })).find((x) => x.pk === r.id.pk)!;
+    expect(current.invite).toMatchObject({ kind: "live" });
+    await s.ownerCh.approve(current, undefined, { person: s.person.pk });
+    expect((await statusOf(r)).status).toBe("approved");
+  });
+
+  test("the app's and the daemon's refusals of an old version leave the renewed request pending", async () => {
+    const r = await ask("refreshed", { invite: await invite({ expiresAt: Date.now() - 1 }) });
+    const old = (await s.ownerCh.requests({ person: s.person.pk })).find((x) => x.pk === r.id.pk)!;
+    expect(old.invite).toEqual({ kind: "refuse", reason: "expired" });
+    const claim = await claimComputer(pc.machine, pc.cert, s.roomId, r.id.pk);
+    await Channel.requestJoin(relay, s.code, r.id, { name: "refreshed", runs }, { computer: claim, invite: await invite() });
+    expect((await refuseAs(s.owner, r.requestId, old.version)).status).toBe(409);
+    expect((await refuseAs(pc.machine, r.requestId, old.version)).status).toBe(409);
+    expect((await statusOf(r)).status).toBe("pending");
+    expect((await appRound([r])).map((m) => m.pk)).toEqual([r.id.pk]);
   });
 });
 

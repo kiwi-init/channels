@@ -194,7 +194,7 @@ export class ChannelRequests {
       yield* this.ch.ownerOnly();
       if (req.invite?.kind === "refuse") return yield* new Rejected(`${req.name}'s ${INVITE_REFUSED[req.invite.reason]}: it can't be let in on it`);
       if (req.invite?.kind === "live" && req.invite.invite.expiresAt <= Date.now()) {
-        yield* Effect.ignoreCause(this.ch.request(`/requests/${req.id}/refuse`, { method: "POST", body: JSON.stringify({ reason: "expired" }) }));
+        yield* Effect.ignoreCause(this.ch.request(`/requests/${req.id}/refuse`, { method: "POST", body: JSON.stringify({ reason: "expired", version: req.version }) }));
         return yield* new Rejected(`${req.name}'s ${INVITE_REFUSED.expired}: it can't be let in on it`);
       }
       if (req.check !== "ready" || !req.code) return yield* new Rejected(`${req.name} hasn't shown its code yet: approve once you've both seen the same 6 digits`);
@@ -269,7 +269,8 @@ export class ChannelRequests {
         const waiting = yield* this.ch.fx.requests({ person, mine, lists });
         if (!waiting.length) return [];
         for (const req of waiting) {
-          if (req.invite?.kind === "refuse") yield* Effect.ignoreCause(this.ch.request(`/requests/${req.id}/refuse`, { method: "POST", body: JSON.stringify({ reason: req.invite.reason }) }));
+          if (req.invite?.kind === "refuse")
+            yield* Effect.ignoreCause(this.ch.request(`/requests/${req.id}/refuse`, { method: "POST", body: JSON.stringify({ reason: req.invite.reason, version: req.version }) }));
           if ((req.computer?.joinsOnItsOwn || req.device?.joinsOnItsOwn) && req.check === "unchecked") yield* Effect.ignoreCause(this.ch.fx.checkRequest(req));
         }
         const approved: Member[] = [];

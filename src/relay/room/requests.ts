@@ -105,13 +105,20 @@ const inviteOf = Effect.fn("Room.inviteOf")(function* (room: string, body: Reque
   return invite;
 });
 
-export const refuse = Effect.fn("Room.refuse")(function* (id: string, reason: unknown, delegate?: string) {
+export const refuse = Effect.fn("Room.refuse")(function* (id: string, reason: unknown, version: unknown, delegate?: string) {
   const db = yield* RoomStore;
   db.migrate();
   if (!isInviteRefusal(reason)) return yield* new BadRequest({ message: "reason: why the invite is refused" });
-  const r = db.sql.all<{ dpk: string | null }>("SELECT dpk FROM requests WHERE id = ? AND status = 'pending'", id)[0];
-  if (!r || (delegate && r.dpk !== delegate)) return yield* new NotFound({ message: "no such pending request" });
-  db.sql.run("UPDATE requests SET status = 'refused', reason = ?, received = ? WHERE id = ?", reason, Date.now(), id);
+  if (typeof version !== "string") return yield* new BadRequest({ message: "version: the request's signature, as it was checked" });
+  const outcome = db.atomically(() => {
+    const r = db.sql.all<{ dpk: string | null; sig: string }>("SELECT dpk, sig FROM requests WHERE id = ? AND status = 'pending'", id)[0];
+    if (!r || (delegate && r.dpk !== delegate)) return "missing";
+    if (r.sig !== version) return "stale";
+    db.sql.run("UPDATE requests SET status = 'refused', reason = ?, received = ? WHERE id = ?", reason, Date.now(), id);
+    return "refused";
+  });
+  if (outcome === "missing") return yield* new NotFound({ message: "no such pending request" });
+  if (outcome === "stale") return yield* new Conflict({ message: "this request changed or was settled since it was opened; open it again" });
 });
 
 export const requestStatus = Effect.fn("Room.requestStatus")(function* (id: string, pk: string) {
