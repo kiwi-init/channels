@@ -198,6 +198,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+      - name: libkiwi-vt, so the own tmux tests run
+        uses: ./.github/actions/own-tools
+        with:
+          tmux: "false"
       - run: bun scripts/ci-tests.ts flows
 
   # The app, the CLI binary and the worker, each built and smoke-tested.
