@@ -27,6 +27,7 @@ import { SENT } from "~/sent"
 import { revokedComputer } from "@kiwi/app/forgotten-computers.ts"
 import { forgottenComputer } from "@kiwi/core/client/requests.ts"
 import { checkpointAskFor } from "@kiwi/core/state/checkpoint-asks.ts"
+import { standbyEvent } from "@kiwi/core/duty.ts"
 import { wellFormedDaily, type CheckpointDaily } from "@kiwi/core/checkpoint-schedule.ts"
 
 function agentManager(code: string, name: string): { run: Run; m: RosterMember } {
@@ -89,6 +90,12 @@ async function scopesFor(run: Run, name: string, scopes: Scope[]): Promise<void>
 export async function setRole(code: string, name: string, role: string | null): Promise<void> {
   const { run } = agentManager(code, name)
   await event(run, role ? `made ${name} ${role}` : `cleared ${name}'s role`, { op: "role.set", member: name, role })
+}
+
+export async function setStandby(code: string, name: string, on: boolean): Promise<void> {
+  const run = setup(code)
+  const { ev, body } = standbyEvent(name, on)
+  await event(run, body, ev)
 }
 
 export async function removeMember(code: string, name: string): Promise<void> {

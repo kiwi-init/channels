@@ -1,9 +1,9 @@
 import * as Effect from "effect/Effect";
-import { heldSteps, offDutyLines, offDutySince, takenOverLines } from "@kiwi/core/duty.ts";
+import { heldSteps, offDutyLines, offDutySince, STANDBY_FROM_APP, takenOverLines } from "@kiwi/core/duty.ts";
 import type { ChannelState, Frozen } from "@kiwi/core/state.ts";
 import { stepText } from "@kiwi/core/steps.ts";
 import { args, opt } from "../args.ts";
-import { type Command, die, out, readSession, session } from "../context.ts";
+import { type Command, die, out, Quit, readSession, session } from "../context.ts";
 import { readText } from "../input.ts";
 
 const USAGE = "usage: kiwi lead · kiwi lead standby NAME [--clear] · kiwi lead hand NAME [--file checkpoint.md]";
@@ -39,7 +39,12 @@ export const leadCommands: Record<string, Command> = {
       }
       const name = args[2] ?? (yield* die(USAGE));
       if (sub === "standby") {
-        const s = yield* session();
+        const s = yield* session().pipe(
+          Effect.catchIf(
+            (e): e is Quit => e instanceof Quit,
+            (q) => die(`${q.message}\n${STANDBY_FROM_APP}`, q.code),
+          ),
+        );
         const after = yield* s.standbyLead(name, !opt.clear);
         return out(dutyLines(after).join("\n"));
       }
