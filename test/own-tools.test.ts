@@ -115,6 +115,52 @@ test("build-tmux.sh builds the tmux version the app checks for", () => {
   expect(/^TMUX_VERSION=(.+)$/m.exec(script)?.[1]).toBe(TMUX_VERSION);
 });
 
+test.if(unix)(
+  "build-tmux.sh's download tries again after a refused answer like HTTP 618, and says it was the download when it never comes",
+  async () => {
+    const [src, work] = [folder(), folder()];
+    mkdirSync(join(src, "pkg-1"));
+    writeFileSync(join(src, "pkg-1", "README"), "kept");
+    const tarball = join(folder(), "pkg-1.tar.gz");
+    expect(Bun.spawnSync(["tar", "-czf", tarball, "-C", src, "pkg-1"]).exitCode).toBe(0);
+    const bytes = readFileSync(tarball);
+    const sha = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+    let asked = 0;
+    const server = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        data(socket, data) {
+          const refused = /^GET \/gone\.tar\.gz /.test(data.toString()) || ++asked === 1;
+          socket.write(refused ? "HTTP/1.1 618 Unknown\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" : `HTTP/1.1 200 OK\r\nContent-Length: ${bytes.length}\r\nConnection: close\r\n\r\n`);
+          if (!refused) socket.write(bytes);
+          socket.end();
+        },
+      },
+    });
+    const script = readFileSync(join(import.meta.dir, "..", "scripts", "build-tmux.sh"), "utf8");
+    const fetchFn = /^fetch\(\) \{\n[\s\S]*?\n\}$/m.exec(script)![0];
+    const run = async (fn: string, file: string) => {
+      const child = Bun.spawn(["bash", "-c", `set -euo pipefail\nwork=${work}\n${fn}\nfetch "$1" "$2"`, "fetch", `http://127.0.0.1:${server.port}/${file}`, sha], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      return { code: await child.exited, said: await new Response(child.stderr).text() };
+    };
+    try {
+      expect((await run(fetchFn, "pkg-1.tar.gz")).code).toBe(0);
+      expect(asked).toBe(2);
+      expect(readFileSync(join(work, "pkg-1", "README"), "utf8")).toBe("kept");
+      const gone = await run(fetchFn.replace(/--retry \d+/, "--retry 0"), "gone.tar.gz");
+      expect(gone.code).toBe(1);
+      expect(gone.said).toContain(`build-tmux: could not download http://127.0.0.1:${server.port}/gone.tar.gz`);
+    } finally {
+      server.stop(true);
+    }
+  },
+  20_000,
+);
+
 test("libkiwi-vt has one file name per platform, the one the app ships and the daemon loads", () => {
   expect(vtLibraryFile("darwin")).toBe("libkiwi-vt.dylib");
   expect(vtLibraryFile("linux")).toBe("libkiwi-vt.so");
