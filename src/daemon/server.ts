@@ -48,6 +48,7 @@ import { liveAbout, LiveBlobs, relayLiveIo } from "./live-blobs.ts";
 import { pathOf, seatWakes } from "./wake.ts";
 import { codexControlSocket, codexHome, codexServing, type CodexServing } from "./codex-queue.ts";
 import { sampleRunning } from "../up/sample.ts";
+import { followOwnTmux } from "../own-tmux/follow.ts";
 
 export const ACTIVITY_EVERY_MS = 3_000;
 const PROBE_ANSWER_GAP_MS = 500;
@@ -1023,6 +1024,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     }
   }
   const boundIno = inodeOf(sock);
+  const ownTmux = followOwnTmux(dir, (line) => void process.stderr.write(`kiwi daemon: ${line}\n`));
 
   const tickMs = opts.tickMs ?? TICK_MS;
   const orphanTicks = Math.ceil((opts.orphanMs ?? ORPHAN_MS) / tickMs);
@@ -1105,6 +1107,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     }
     for (const seat of seats.values()) endSeat(seat);
     seats.clear();
+    await ownTmux.stop();
     const theirs = boundIno !== null && inodeOf(sock) !== null && inodeOf(sock) !== boundIno ? `${sock}.${process.pid}.aside` : null;
     const aside = theirs !== null && moved(sock, theirs);
     try {

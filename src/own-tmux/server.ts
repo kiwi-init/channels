@@ -12,7 +12,7 @@ const REATTACH_MS = 1_000;
 const DETACH_MS = 2_000;
 const SOCKET_MAX = 103;
 
-export const OWN_TMUX_CONF = [
+const OWN_TMUX_CONF = [
   "set -s exit-empty off",
   "set -s escape-time 0",
   "set -s focus-events on",
@@ -27,7 +27,7 @@ export const OWN_TMUX_CONF = [
   "",
 ].join("\n");
 
-export function ownTmuxDir(home: string): string {
+function ownTmuxDir(home: string): string {
   return join(home, "tmux");
 }
 

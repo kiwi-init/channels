@@ -2,12 +2,13 @@ import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { followOwnTmux } from "../src/own-tmux/follow.ts";
 import { OWN_SESSION, OwnTmux, ownTmuxSocket, type OwnTmuxEvent } from "../src/own-tmux/server.ts";
-import { findLibrary } from "../src/vt/library.ts";
+import { findVtLibrary } from "../src/own-tools.ts";
 import type { Frame } from "../src/vt/vt.ts";
 
 const tmux = Bun.which("tmux");
-const lib = findLibrary();
+const lib = findVtLibrary();
 const ESC = "\x1b";
 
 setDefaultTimeout(20_000);
@@ -133,6 +134,41 @@ describe.skipIf(!tmux || !lib)("Channels' own tmux, followed in control mode", (
     await until("the detach", () => events.some((e) => e.type === "detached"));
     await until("the reattach", () => own.attached() && own.vt(pane!));
     expect(screen(own, pane!)).toContain("ready red");
+  });
+
+  test("the daemon follows a server that's already running, and leaves it running when it stops", async () => {
+    const [pane] = own.panes().map((p) => p.pane);
+    const notes: string[] = [];
+    const following = followOwnTmux(
+      home,
+      (l) => notes.push(l),
+      () => ({ path: tmux!, from: "path" }),
+    );
+    await until("the daemon's view of the pane", () => following.tmux?.vt(pane!));
+    expect(following.tmux!.vt(pane!)!.text()).toContain("ready red");
+    await following.stop();
+    expect(following.tmux!.attached()).toBe(false);
+    expect(await own.alive()).toBe(true);
+    expect(notes).toEqual([]);
+  });
+
+  test("with no server of its own, the daemon starts none", async () => {
+    const empty = mkdtempSync(join(existsSync("/tmp") ? "/tmp" : tmpdir(), "kiwi-ot-"));
+    const following = followOwnTmux(
+      empty,
+      () => {},
+      () => ({ path: tmux!, from: "path" }),
+    );
+    await following.stop();
+    expect(existsSync(ownTmuxSocket(empty))).toBe(false);
+    expect(
+      followOwnTmux(
+        empty,
+        () => {},
+        () => null,
+      ).tmux,
+    ).toBeNull();
+    rmSync(empty, { recursive: true, force: true });
   });
 
   test("arguments with quotes, $ and backslashes reach tmux as they are", async () => {
