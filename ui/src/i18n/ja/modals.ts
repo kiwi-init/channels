@@ -26,7 +26,8 @@ export default {
   "modals.add.agent.way": "追加のしかた",
   "modals.add.agent.way.here": "ここで起動",
   "modals.add.agent.way.command": "自分で動かす",
-  "modals.add.agent.sub.here": "このコンピュータの、Channels が動かし続けるターミナルで起動し、参加を申請します。コードは「あなたの対応待ち」で確認します。",
+  "modals.add.agent.sub.here": "このコンピュータの、Channels が動かし続けるターミナルで起動し、コードなしで参加します。",
+  "modals.add.agent.sub.here.ask": "このコンピュータの、Channels が動かし続けるターミナルで起動し、チャンネルのオーナーに参加を申請します。",
   "modals.add.agent.harness": "ハーネス",
   "modals.add.agent.harness.none":
     "Channels が起動できるもの（Claude Code、Codex、Grok、MiMo）がここにはインストールされていません。どれかをインストールするか、エージェントを自分で動かしてください。",

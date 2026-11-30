@@ -61,7 +61,7 @@ export function AddAgent({ channel, onClose }: { channel: Channel; onClose: () =
       onClose={onClose}
       label={t("modals.add.agent.title")}
       title={t("modals.add.agent.title")}
-      sub={here ? t("modals.add.agent.sub.here") : t("modals.add.agent.sub")}
+      sub={here ? t(channel.youOwn ? "modals.add.agent.sub.here" : "modals.add.agent.sub.here.ask") : t("modals.add.agent.sub")}
       tabs={port ? <WayPick way={way} setWay={setWay} /> : undefined}
       className="add-body"
     >
