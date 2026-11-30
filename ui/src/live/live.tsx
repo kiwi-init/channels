@@ -21,7 +21,7 @@ import { OpenMember, type View } from "~/live/channel"
 import { iconUrl } from "~/live/icon"
 import { hashTarget, messageOfLink } from "~/live/links"
 import { openFromNote } from "~/live/open-message"
-import { harnessChoices } from "~/live/harness-rows"
+import { harnessChoices, harnessLoader } from "~/live/harness-rows"
 import { OpenPending, pendingTitle } from "~/live/pending"
 import { usePrefs } from "~/live/prefs"
 import { useComputer } from "~/live/computer"
@@ -87,17 +87,12 @@ function useHarnesses(): App["harnesses"] {
   useEffect(() => {
     const b = bridge()
     if (!b) return
-    let live = true
-    const load = () =>
-      void b.harnesses().then(
-        (r) => live && setRows(r),
-        () => {}
-      )
-    load()
-    window.addEventListener("focus", load)
+    const loader = harnessLoader(() => b.harnesses(), setRows)
+    loader.load()
+    window.addEventListener("focus", loader.load)
     return () => {
-      live = false
-      window.removeEventListener("focus", load)
+      loader.stop()
+      window.removeEventListener("focus", loader.load)
     }
   }, [])
   return useMemo(() => harnessChoices(rows), [rows])
