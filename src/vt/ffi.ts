@@ -1,5 +1,5 @@
 import { dlopen, FFIType } from "bun:ffi";
-import { KIWI_VT_ABI } from "@kiwi/core/own-tools.ts";
+import { KIWI_VT_ABI } from "@kiwi/core/node/own-tools.ts";
 
 const { ptr, u16, i32, i64, u32, u64, bool, void: none } = FFIType;
 

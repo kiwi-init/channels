@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { vtLibraryFile, OWN_VT_DIR, OWN_TMUX_DIR, TMUX_VERSION } from "@kiwi/core/own-tools.ts";
+import { vtLibraryFile, OWN_VT_DIR, OWN_TMUX_DIR, TMUX_VERSION } from "@kiwi/core/node/own-tools.ts";
 import { keepVtLibrary, keepTmux } from "../desktop/src/own-tools.ts";
 import { findVtLibrary, findTmux, ownTmuxes } from "../src/own-tools.ts";
 

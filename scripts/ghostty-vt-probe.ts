@@ -1,6 +1,8 @@
-import { dlopen, FFIType, ptr, toArrayBuffer } from "bun:ffi";
+import { dlopen, FFIType, ptr, toArrayBuffer, type Pointer } from "bun:ffi";
 
-import { KIWI_VT_ABI } from "@kiwi/core/own-tools.ts";
+import { KIWI_VT_ABI } from "@kiwi/core/node/own-tools.ts";
+
+const at = (cell: BigUint64Array): Pointer => Number(cell[0]) as Pointer;
 
 export type Probe = { version: string; abi: number; screen: string };
 
@@ -19,7 +21,7 @@ export function probe(lib: string): Probe {
   try {
     const term = new BigUint64Array(1);
     if (g.ghostty_terminal_new(null, ptr(term), 80, 24) !== 0) throw new Error("ghostty_terminal_new failed");
-    const t = Number(term[0]);
+    const t = at(term);
     const fmt = new BigUint64Array(1);
     try {
       const text = Buffer.from("Hello, \x1b[1;32mworld\x1b[0m!\r\n");
@@ -27,12 +29,12 @@ export function probe(lib: string): Probe {
       if (g.ghostty_formatter_terminal_new(null, ptr(fmt), t) !== 0) throw new Error("ghostty_formatter_terminal_new failed");
       const buf = new BigUint64Array(1);
       const len = new BigUint64Array(1);
-      if (g.ghostty_formatter_format_alloc(Number(fmt[0]), null, ptr(buf), ptr(len)) !== 0) throw new Error("ghostty_formatter_format_alloc failed");
-      const screen = Buffer.from(toArrayBuffer(Number(buf[0]), 0, Number(len[0]))).toString("utf8");
-      g.ghostty_free(null, Number(buf[0]), Number(len[0]));
+      if (g.ghostty_formatter_format_alloc(at(fmt), null, ptr(buf), ptr(len)) !== 0) throw new Error("ghostty_formatter_format_alloc failed");
+      const screen = Buffer.from(toArrayBuffer(at(buf), 0, Number(len[0]))).toString("utf8");
+      g.ghostty_free(null, at(buf), Number(len[0]));
       return { version: String(g.ghostty_version()), abi: g.kiwi_vt_abi(), screen };
     } finally {
-      if (fmt[0]) g.ghostty_formatter_free(Number(fmt[0]));
+      if (fmt[0]) g.ghostty_formatter_free(at(fmt));
       g.ghostty_terminal_free(t);
     }
   } finally {

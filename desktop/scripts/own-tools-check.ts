@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { GHOSTTY_VT_VERSION, KIWI_VT_ABI, vtLibraryFile, TMUX_VERSION } from "@kiwi/core/own-tools.ts";
+import { GHOSTTY_VT_VERSION, KIWI_VT_ABI, vtLibraryFile, TMUX_VERSION } from "@kiwi/core/node/own-tools.ts";
 import { probe } from "../../scripts/ghostty-vt-probe.ts";
 
 const resources = process.argv[2];

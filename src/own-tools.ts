@@ -1,7 +1,7 @@
 import { accessSync, constants, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { OWN_TMUX, OWN_TMUX_DIR, ownVtPath, vtLibraryFile } from "@kiwi/core/own-tools.ts";
+import { OWN_TMUX, OWN_TMUX_DIR, ownVtPath, vtLibraryFile } from "@kiwi/core/node/own-tools.ts";
 import { home as kiwiHome } from "./config/paths.ts";
 
 type Env = Record<string, string | undefined>;

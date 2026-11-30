@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-import { GHOSTTY_VT_VERSION, vtLibraryFile } from "@kiwi/core/own-tools.ts";
+import { GHOSTTY_VT_VERSION, vtLibraryFile } from "@kiwi/core/node/own-tools.ts";
 import { minisignVerifies } from "../src/cli/minisign.ts";
 
 const RELEASES = `https://release.files.ghostty.org/libghostty-vt/${GHOSTTY_VT_VERSION}`;

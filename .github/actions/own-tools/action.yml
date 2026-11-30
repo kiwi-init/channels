@@ -23,7 +23,7 @@ runs:
       run: |
         echo "arch=${ARCH:-$(bun -p process.arch)}" >> "$GITHUB_OUTPUT"
         echo "image=${ImageOS:-$RUNNER_OS}-${ImageVersion:-0}" >> "$GITHUB_OUTPUT"
-        echo "vt=$(bun -p 'require("./packages/core/src/own-tools.ts").vtLibraryFile()')" >> "$GITHUB_OUTPUT"
+        echo "vt=$(bun -p 'require("./packages/core/src/node/own-tools.ts").vtLibraryFile()')" >> "$GITHUB_OUTPUT"
     - id: cache
       if: inputs.cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -31,7 +31,7 @@ runs:
         path: |
           dist/tmux
           dist/${{ steps.key.outputs.vt }}
-        key: own-tools-${{ inputs.tmux == 'true' && 'tmux' || 'vt' }}-${{ runner.arch }}-${{ steps.key.outputs.arch }}-${{ steps.key.outputs.image }}-${{ hashFiles('scripts/build-tmux.sh', 'scripts/build-ghostty-vt.ts', 'src/vt/shim.c', 'packages/core/src/own-tools.ts') }}
+        key: own-tools-${{ inputs.tmux == 'true' && 'tmux' || 'vt' }}-${{ runner.arch }}-${{ steps.key.outputs.arch }}-${{ steps.key.outputs.image }}-${{ hashFiles('scripts/build-tmux.sh', 'scripts/build-ghostty-vt.ts', 'src/vt/shim.c', 'packages/core/src/node/own-tools.ts') }}
     - name: the tmux the app bundles, linked only to the system's own libraries
       if: inputs.tmux == 'true' && steps.cache.outputs.cache-hit != 'true'
       shell: bash

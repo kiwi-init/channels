@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { ownVtPath, ownTmuxPath } from "@kiwi/core/own-tools.ts";
+import { ownVtPath, ownTmuxPath } from "@kiwi/core/node/own-tools.ts";
 import { childEnv } from "./child-env.ts";
 
 const SAYS = /^tmux (\d+\.\d+[a-z]?)$/;

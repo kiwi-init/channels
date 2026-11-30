@@ -11,7 +11,7 @@ import { keepAlive } from "./daemon-keeper.ts";
 import { host } from "./host.ts";
 import { publicPerson } from "./guard.ts";
 import { keepVtLibrary, keepTmux } from "./own-tools.ts";
-import { vtLibraryFile } from "@kiwi/core/own-tools.ts";
+import { vtLibraryFile } from "@kiwi/core/node/own-tools.ts";
 import { requirePerson, store, upsertComputer } from "./store.ts";
 
 function bundledKiwi(): string {
