@@ -63,6 +63,8 @@ const addsAgents = (m: Member) => m.kind === "human" && !m.owner && !!m.addsAgen
 export const forgottenComputer = (name: string, computer: { label: string; personName: string }): string =>
   `${name} runs on ${computer.label}, a computer ${computer.personName} forgot from their devices: it can join again once that computer gets a new key (kiwi login on it)`;
 
+const spendOf = (req: Pick<JoinRequest, "invite">) => (req.invite?.kind === "live" ? { invite: { nonce: req.invite.invite.nonce, exp: req.invite.invite.expiresAt } } : {});
+
 export interface RequestsOptions {
   budget?: SigningBudget;
   person?: string;
@@ -162,6 +164,7 @@ export class ChannelRequests {
           xpk: r.xpk,
           ts: r.ts,
           commit: r.commit,
+          version: r.sig,
           ...check,
           sponsoredBy: null,
           ...(auto ? { askedAs: auto } : {}),
@@ -190,6 +193,10 @@ export class ChannelRequests {
     approve: Effect.fn("Channel.approve")({ self: this }, function* (this: ChannelRequests, req: JoinRequest, as?: Partial<MemberInfo>, opts: { person?: string } = {}) {
       yield* this.ch.ownerOnly();
       if (req.invite?.kind === "refuse") return yield* new Rejected(`${req.name}'s ${INVITE_REFUSED[req.invite.reason]}: it can't be let in on it`);
+      if (req.invite?.kind === "live" && req.invite.invite.expiresAt <= Date.now()) {
+        yield* Effect.ignoreCause(this.ch.request(`/requests/${req.id}/refuse`, { method: "POST", body: JSON.stringify({ reason: "expired" }) }));
+        return yield* new Rejected(`${req.name}'s ${INVITE_REFUSED.expired}: it can't be let in on it`);
+      }
       if (req.check !== "ready" || !req.code) return yield* new Rejected(`${req.name} hasn't shown its code yet: approve once you've both seen the same 6 digits`);
       if (req.computer?.revoked) return yield* new Rejected(forgottenComputer(req.name, req.computer));
       const kind = req.kind ?? "agent";
@@ -247,7 +254,10 @@ export class ChannelRequests {
       const post = canPost(scopesOf(info));
       const sealed = yield* Effect.promise(() => sealRecord(current, rec));
       const back = wasRemoved(this.ch.roomId, req.pk);
-      yield* this.ch.request("/members", { method: "POST", body: JSON.stringify({ pk: req.pk, xpk: req.xpk, rec: sealed, keys, request: req.id, ...(post ? {} : { post }) }) });
+      yield* this.ch.request("/members", {
+        method: "POST",
+        body: JSON.stringify({ pk: req.pk, xpk: req.xpk, rec: sealed, keys, request: req.id, version: req.version, ...spendOf(req), ...(post ? {} : { post }) }),
+      });
       if (back) yield* this.ch.fx.send(`let ${info.name} back in`, { kind: "event", ev: { op: "member.back", member: info.name, pk: req.pk } });
       return { pk: req.pk, xpk: req.xpk, ...info, owner: false, at: rec.at, active: true } satisfies Member;
     }),

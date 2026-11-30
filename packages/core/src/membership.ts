@@ -374,6 +374,8 @@ export interface JoinRequest extends MemberInfo {
   check: "unchecked" | "waiting" | "ready";
   /** The joiner's commitment, which the owner signs. */
   commit: string;
+  /** The request's own signature: approving names the version the owner verified, and the relay refuses one that changed since. */
+  version: string;
   ts: number;
   /**
    * The relay's word (from sign-in) for who vouches for this request. The relay no longer vouches

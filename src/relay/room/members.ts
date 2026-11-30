@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import type { GoneHow } from "@kiwi/core/protocol.ts";
 import { verify } from "@kiwi/core/identity.ts";
+import { INVITE_NONCE_RE } from "@kiwi/core/invite.ts";
 import { BadRequest, Conflict, NotFound, TooLarge, TooMany } from "../failures.ts";
 import { Policy } from "../policy.ts";
 import { fits, MAX_RECORD, MAX_WRAPPED, MemberRecord } from "../schema.ts";
@@ -36,7 +37,18 @@ function writeMember(db: RoomDb, m: MemberBody, epoch: number, delegation: strin
   }
 }
 
-export const approve = Effect.fn("Room.approve")(function* (body: MemberBody & { request?: string }, delegation: string | null = null) {
+type Spend = { nonce: string; exp: number };
+
+type Admission = { kind: "admitted" } | { kind: "stale" } | { kind: "refused"; reason: "used" | "expired" };
+
+function spendIn(x: unknown): Spend | null | "bad" {
+  if (x === undefined) return null;
+  const o = x as { nonce?: unknown; exp?: unknown } | null;
+  if (!o || typeof o !== "object" || typeof o.nonce !== "string" || !INVITE_NONCE_RE.test(o.nonce) || typeof o.exp !== "number" || !Number.isSafeInteger(o.exp)) return "bad";
+  return { nonce: o.nonce, exp: o.exp };
+}
+
+export const approve = Effect.fn("Room.approve")(function* (body: ApproveBody, delegation: string | null = null) {
   const db = yield* RoomStore;
   const policy = yield* Policy;
   const { epoch } = yield* readMeta;
@@ -48,22 +60,43 @@ export const approve = Effect.fn("Room.approve")(function* (body: MemberBody & {
   for (let e = 0; e <= epoch; e++) {
     if (!body.keys?.[String(e)]) return yield* new BadRequest({ message: `missing wrapped key for epoch ${e}` });
   }
-  if (!memberFits(body, epoch)) return yield* new BadRequest({ message: "bad member" });
+  const spend = spendIn(body.invite);
+  if (!memberFits(body, epoch) || spend === "bad" || (body.version !== undefined && typeof body.version !== "string")) return yield* new BadRequest({ message: "bad member" });
   db.migrate();
-  const invite = body.request ? (db.sql.all<{ invite: string | null }>("SELECT invite FROM requests WHERE id = ? AND pk = ?", body.request, body.pk)[0]?.invite ?? null) : null;
-  if (body.request && invite && (db.inviteSpentBy(invite) ?? body.pk) !== body.pk) {
-    db.sql.run("UPDATE requests SET status = 'refused', reason = 'used', received = ? WHERE id = ?", Date.now(), body.request);
-    return yield* new Conflict({ message: "invite already used" });
-  }
-  db.atomically(() => {
+  const now = Date.now();
+  const request = body.request;
+  const outcome = db.atomically((): Admission => {
+    if (request) {
+      const row = db.sql.all<{ status: string; sig: string; invite: string | null }>("SELECT status, sig, invite FROM requests WHERE id = ? AND pk = ?", request, body.pk)[0];
+      if (!row || row.status !== "pending") return { kind: "stale" };
+      if ((row.invite !== null || body.version !== undefined) && row.sig !== body.version) return { kind: "stale" };
+      if (row.invite !== (spend?.nonce ?? null)) return { kind: "stale" };
+      const refused = !spend ? null : spend.exp <= now ? "expired" : (db.inviteSpentBy(spend.nonce) ?? body.pk) !== body.pk ? "used" : null;
+      if (refused) {
+        db.sql.run("UPDATE requests SET status = 'refused', reason = ?, received = ? WHERE id = ?", refused, now, request);
+        return { kind: "refused", reason: refused };
+      }
+    }
     writeMember(db, body, epoch, delegation);
     db.changed("roster");
-    if (!body.request) return;
-    db.sql.run("UPDATE requests SET status = 'approved', received = ? WHERE id = ? AND pk = ?", Date.now(), body.request, body.pk);
-    if (!invite) return;
-    db.sql.run("INSERT OR IGNORE INTO invites (nonce, pk, at) VALUES (?, ?, ?)", invite, body.pk, Date.now());
-    db.sql.run("UPDATE requests SET status = 'refused', reason = 'used', received = ? WHERE invite = ? AND pk != ? AND status = 'pending'", Date.now(), invite, body.pk);
+    if (!request) return { kind: "admitted" };
+    db.sql.run("UPDATE requests SET status = 'approved', received = ? WHERE id = ? AND pk = ?", now, request, body.pk);
+    if (!spend) return { kind: "admitted" };
+    db.sql.run("INSERT OR IGNORE INTO invites (nonce, pk, at) VALUES (?, ?, ?)", spend.nonce, body.pk, now);
+    db.sql.run("UPDATE requests SET status = 'refused', reason = 'used', received = ? WHERE invite = ? AND pk != ? AND status = 'pending'", now, spend.nonce, body.pk);
+    return { kind: "admitted" };
   });
+  switch (outcome.kind) {
+    case "admitted":
+      return;
+    case "stale":
+      return yield* new Conflict({ message: "this request changed or was settled since it was opened; open it again" });
+    case "refused":
+      if (outcome.reason === "used") return yield* new Conflict({ message: "invite already used" });
+      return yield* new Conflict({ message: "invite expired" });
+    default:
+      return outcome satisfies never;
+  }
 });
 
 export const keysFor = Effect.fn("Room.keysFor")(function* (pk: string) {
@@ -155,6 +188,12 @@ export const rotate = Effect.fn("Room.rotate")(function* (
   if (owner) db.set("owner_sig", owner.sig);
   db.changed("info");
 });
+
+export interface ApproveBody extends MemberBody {
+  request?: string;
+  version?: unknown;
+  invite?: unknown;
+}
 
 export interface MemberBody {
   pk: string;

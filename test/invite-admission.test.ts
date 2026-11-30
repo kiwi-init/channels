@@ -13,6 +13,7 @@ import { claimComputer } from "@kiwi/core/person.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 import { commitTo, joinNonce } from "@kiwi/core/sas.ts";
 import { startRelay } from "../src/relay/bun.ts";
+import { checkedByHand } from "./check.ts";
 import { joinAgent, pairComputer, setupChannel, type OwnerSetup, type PairedComputer } from "./owner.ts";
 
 setDefaultTimeout(60_000);
@@ -23,13 +24,16 @@ let relay: string;
 let s: OwnerSetup;
 let pc: PairedComputer;
 
-beforeAll(async () => {
+beforeAll(() => {
   server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir });
   relay = server.url.origin;
+});
+
+async function freshChannel() {
   s = await setupChannel(relay);
   pc = await pairComputer(s.person, "mac-mini");
   await s.ownerCh.delegate({ pk: pc.machine.pk, xpk: pc.machine.xpk! }, s.person.pk);
-});
+}
 
 afterAll(() => {
   server.stop(true);
@@ -64,6 +68,8 @@ const statusOf = (j: { id: Identity; requestId: string }) => Channel.joinStatus(
 const memberOf = async (j: { id: Identity }) => (await s.ownerCh.members()).find((m) => m.pk === j.id.pk && m.active);
 
 describe("one invite admits one key, once", () => {
+  beforeAll(freshChannel);
+
   test("two sessions with different keys on one invite: one member, the other refused as already used", async () => {
     const token = await invite();
     const a = await ask("first-otter", { invite: token });
@@ -134,7 +140,40 @@ describe("one invite admits one key, once", () => {
   });
 });
 
+describe("an approval commits only the request the owner verified, while its invite is live", () => {
+  beforeAll(freshChannel);
+
+  test("an owner who approves after the invite expired lets nobody in, and the agent hears why", async () => {
+    const r = await ask("slow-click", { invite: await invite({ expiresAt: Date.now() + 1_500 }) }, { computer: null });
+    const opened = (await checkedByHand(s.ownerCh, relay, s.code, [r])).find((x) => x.pk === r.id.pk)!;
+    expect(opened).toMatchObject({ check: "ready", invite: { kind: "live" } });
+    await Bun.sleep(1_600);
+    await expect(s.ownerCh.approve(opened, undefined, { person: s.person.pk })).rejects.toThrow(/invite expired/);
+    expect(await memberOf(r)).toBeUndefined();
+    expect(await statusOf(r)).toEqual({ status: "refused", reason: "expired" });
+  });
+
+  test("a request replaced while the owner looks at it isn't admitted on the old look; the current one is", async () => {
+    const first = await invite();
+    const r = await ask("swapper", { invite: first }, { computer: null });
+    const opened = (await checkedByHand(s.ownerCh, relay, s.code, [r])).find((x) => x.pk === r.id.pk)!;
+    const second = await invite();
+    await Channel.requestJoin(relay, s.code, r.id, { name: "swapper", runs }, { invite: second });
+    await expect(s.ownerCh.approve(opened, undefined, { person: s.person.pk })).rejects.toThrow(/changed or was settled/);
+    expect(await memberOf(r)).toBeUndefined();
+    const other = await ask("first-holder", { invite: first }, { computer: null });
+    expect((await statusOf(other)).status).toBe("pending");
+    const current = (await s.ownerCh.requests({ person: s.person.pk })).find((x) => x.pk === r.id.pk)!;
+    expect(current.version).not.toBe(opened.version);
+    await s.ownerCh.approve(current, undefined, { person: s.person.pk });
+    expect((await statusOf(r)).status).toBe("approved");
+    expect(await statusOf(r)).toEqual(await statusOf(r));
+  });
+});
+
 describe("a bad invite is refused with its reason, never left for a click", () => {
+  beforeAll(freshChannel);
+
   const cases: [string, () => Promise<{ claims: JoinClaims }>, InviteRefusal][] = [
     ["expired", async () => ({ claims: { invite: await invite({ expiresAt: Date.now() - 1 }) } }), "expired"],
     ["for another channel", async () => ({ claims: { invite: await invite({ room: "ab".repeat(16) }) } }), "channel"],
@@ -164,6 +203,8 @@ describe("a bad invite is refused with its reason, never left for a click", () =
 });
 
 describe("on a certified computer", () => {
+  beforeAll(freshChannel);
+
   test("a live invite is let in with no click by the app", async () => {
     const r = await ask("app-invited", { invite: await invite({ handle: "app-invited", harness: "codex" }) });
     expect((await appRound([r])).map((m) => m.pk)).toEqual([r.id.pk]);
@@ -203,6 +244,8 @@ describe("on a certified computer", () => {
 });
 
 describe("an invite the machine key minted", () => {
+  beforeAll(freshChannel);
+
   test("admits that machine's own agent", async () => {
     const r = await ask("machine-own", { invite: await invite({ by: pc.machine }) });
     expect((await daemonRound([r])).admitted.map((m) => m.pk)).toEqual([r.id.pk]);
@@ -223,6 +266,8 @@ describe("an invite the machine key minted", () => {
 });
 
 describe("the relay", () => {
+  beforeAll(freshChannel);
+
   test("refuses an invite nonce the requesting key didn't sign", async () => {
     const id = await generateIdentity("forger");
     const nonce = peekInvite(await invite())!.nonce;
@@ -241,6 +286,8 @@ describe("the relay", () => {
 });
 
 describe("upgrade", () => {
+  beforeAll(freshChannel);
+
   test("an agent admitted before invites resumes with no invite and no new approval", async () => {
     const old = await joinAgent(s, "veteran", pc);
     const access = await Channel.resume(relay, s.code, old.id);

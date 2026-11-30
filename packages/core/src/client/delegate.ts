@@ -141,7 +141,13 @@ const delegateFx = {
       const rec = yield* Effect.promise(() => makeRecord(machine, roomId, { ...info, pk: r.pk, xpk: r.xpk }));
       const sealed = yield* Effect.promise(() => sealRecord(h.keys[String(h.epoch)]!, rec));
       const keys = yield* Effect.promise(() => wrapAllFor(machine, roomId, h.keys, r.pk, r.xpk));
-      const ok = yield* Effect.exit(callRelay(relay, roomId, "/members", { method: "POST", identity: machine, body: JSON.stringify({ pk: r.pk, xpk: r.xpk, rec: sealed, keys, request: r.id }) }));
+      const ok = yield* Effect.exit(
+        callRelay(relay, roomId, "/members", {
+          method: "POST",
+          identity: machine,
+          body: JSON.stringify({ pk: r.pk, xpk: r.xpk, rec: sealed, keys, request: r.id, version: r.sig, invite: { nonce: invite.invite.nonce, exp: invite.invite.expiresAt } }),
+        }),
+      );
       if (!Exit.isSuccess(ok)) continue;
       const member: Member = { pk: r.pk, xpk: r.xpk, ...info, owner: false, at: rec.at, active: true, signedBy: machine.pk };
       members.push(member);

@@ -98,7 +98,7 @@ import {
   watchRequests,
   type CreateBody,
   type Effects,
-  type MemberBody,
+  type ApproveBody,
   type RequestBody,
   type RoomDb,
   type RoomServices,
@@ -898,7 +898,7 @@ const routes: RoomRoute[] = [
     guard: "admitter",
     run: ({ me }) =>
       Effect.gen(function* () {
-        const b = yield* json<MemberBody & { request?: string }>();
+        const b = yield* json<ApproveBody>();
         const by = me === (yield* readMeta).ownerPk ? null : yield* liveDelegation(me);
         // The checks and the admission run as one step, with no await in between.
         yield* requireChecked(b.request, b.pk, by ? me : undefined);
