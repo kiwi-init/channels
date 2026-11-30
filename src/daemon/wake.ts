@@ -15,7 +15,9 @@ import { kimiServer, promptKimi } from "../kimi-server.ts";
 import { wakeArgv, wakeKey, wakePath, wakePrompt, type WakePath, type WakeVia } from "@kiwi/core/wake.ts";
 import { withDeadline, type DaemonWake } from "./protocol.ts";
 import { seatRecordFor, wakeOn } from "./reach.ts";
-import { tmuxPane } from "../tmux-pane.ts";
+import { tmuxPane, type Pane, type TmuxPlace } from "../tmux-pane.ts";
+import { ownPane } from "../own-tmux/pane.ts";
+import type { OwnTmux } from "../own-tmux/server.ts";
 import { typeWake } from "./wake-pane.ts";
 import type { Seat } from "./seat.ts";
 import { codexControlSocket, codexHome, codexLastTurn, codexRollout, codexWindowRestart, startCodexQueue } from "./codex-queue.ts";
@@ -113,9 +115,15 @@ interface WakeContext {
   wakeTakeMs: number;
   stopped: () => boolean;
   current: (seat: Seat) => boolean;
+  own?: () => OwnTmux | null;
 }
 
-export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wakeTakeMs, stopped, current }: WakeContext): {
+export function paneFor(place: TmuxPlace, own: OwnTmux | null, bin: string): Pane | null {
+  if (own && place.socket === own.socket) return ownPane(own, place.pane);
+  return tmuxPane(place, bin);
+}
+
+export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wakeTakeMs, stopped, current, own = () => null }: WakeContext): {
   scheduleWake: (seat: Seat, delay?: number) => void;
   stateOf: (seat: Seat) => Promise<ChannelState | null>;
   viewOf: (seat: Seat) => Promise<{ state: ChannelState; messages: Message[] } | null>;
@@ -353,7 +361,7 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
   const typeInto = async (seat: Seat, pane: string, prompt: string): Promise<{ why: string | null; retry: boolean }> => {
     const record = seatRecordFor(loadConfig(), seat.alias, seat.agent);
     const place = record?.tmux?.pane === pane ? record.tmux : null;
-    const typed = await typeWake(place ? tmuxPane(place, process.env.KIWI_TMUX || "tmux") : null, prompt, record?.harness);
+    const typed = await typeWake(place ? paneFor(place, own(), process.env.KIWI_TMUX || "tmux") : null, prompt, record?.harness);
     return typed.ok ? { why: null, retry: false } : { why: typed.why, retry: typed.retry };
   };
 

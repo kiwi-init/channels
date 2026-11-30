@@ -47,6 +47,12 @@ interface Cursor {
   blinking: boolean;
 }
 
+export interface Look {
+  fg: number;
+  bg: number;
+  rows: Cell[][];
+}
+
 export interface Frame {
   cols: number;
   rows: number;
@@ -81,6 +87,11 @@ export interface Vt {
   frame(): Frame | null;
   fullFrame(): Frame;
   text(): string;
+  /** The visible screen as text, one line per row (trailing blanks trimmed). Unlike frame(), it never takes the rows a panel is owed. */
+  screen(): string;
+  /** The visible rows as cells, with the default colours. Like screen(), it never takes the rows a panel is owed. */
+  look(): Look;
+  cursorAt(): { x: number; y: number; visible: boolean };
   styled(): string;
   title(): string;
   scrollbar(): Scrollbar;
@@ -173,6 +184,25 @@ export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt 
     "row_cells_new",
   );
   const CELLS = at(rowCells);
+  const seen = {
+    R: at(
+      make(
+        (o) => g.ghostty_render_state_new(null, o),
+        (p) => g.ghostty_render_state_free(p),
+        "render_state_new",
+      ),
+    ),
+    rowIt: make(
+      (o) => g.ghostty_render_state_row_iterator_new(null, o),
+      (p) => g.ghostty_render_state_row_iterator_free(p),
+      "row_iterator_new",
+    ),
+    rowCells: make(
+      (o) => g.ghostty_render_state_row_cells_new(null, o),
+      (p) => g.ghostty_render_state_row_cells_free(p),
+      "row_cells_new",
+    ),
+  };
   const ENCODER = at(
     make(
       (o) => g.ghostty_key_encoder_new(null, o),
@@ -215,45 +245,46 @@ export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt 
     if (closed) throw new Error("this Vt is closed");
   };
 
-  const cellText = (): string => {
+  const cellText = (cells: Pointer = CELLS): string => {
     textBuf[0] = BigInt(ptr(text));
     textBuf[2] = 0n;
-    const r = g.ghostty_render_state_row_cells_get(CELLS, CELL_DATA.utf8, ptr(textBuf));
+    const r = g.ghostty_render_state_row_cells_get(cells, CELL_DATA.utf8, ptr(textBuf));
     if (r === OUT_OF_SPACE) return "�";
     must(r, "cell text");
     return dec.decode(text.subarray(0, Number(textBuf[2])));
   };
 
-  const cellColor = (key: number): number | null => {
-    const r = g.ghostty_render_state_row_cells_get(CELLS, key, ptr(color));
+  const cellColor = (key: number, cells: Pointer = CELLS): number | null => {
+    const r = g.ghostty_render_state_row_cells_get(cells, key, ptr(color));
     if (r === NO_VALUE) return null;
     must(r, "cell color");
     return rgb(color, 0);
   };
 
-  const readRow = (y: number): FrameRow => {
-    must(g.ghostty_render_state_row_get(IT, ROW_DATA.cells, ptr(rowCells)), "row cells");
+  const readRow = (y: number, it: Pointer = IT, cellsH: BigUint64Array = rowCells): FrameRow => {
+    const cellsP = at(cellsH);
+    must(g.ghostty_render_state_row_get(it, ROW_DATA.cells, ptr(cellsH)), "row cells");
     const cells: Cell[] = [];
-    while (g.ghostty_render_state_row_cells_next(CELLS)) {
-      must(g.ghostty_render_state_row_cells_get(CELLS, CELL_DATA.raw, ptr(raw)), "raw cell");
+    while (g.ghostty_render_state_row_cells_next(cellsP)) {
+      must(g.ghostty_render_state_row_cells_get(cellsP, CELL_DATA.raw, ptr(raw)), "raw cell");
       must(g.ghostty_cell_get(raw[0]!, RAW_CELL.wide, ptr(i32)), "cell width");
       const wide = i32[0];
       if (wide === WIDE.spacerTail || wide === WIDE.spacerHead) {
         cells.push({ text: "", width: 0, fg: null, bg: null, flags: 0 });
         continue;
       }
-      must(g.ghostty_render_state_row_cells_get(CELLS, CELL_DATA.hasStyling, ptr(u8)), "cell styling");
+      must(g.ghostty_render_state_row_cells_get(cellsP, CELL_DATA.hasStyling, ptr(u8)), "cell styling");
       const styled = u8[0] !== 0;
       let flags = 0;
       if (styled) {
-        must(g.ghostty_render_state_row_cells_get(CELLS, CELL_DATA.style, ptr(style)), "cell style");
+        must(g.ghostty_render_state_row_cells_get(cellsP, CELL_DATA.style, ptr(style)), "cell style");
         flags = style[12]! | (style[13]! << 8);
       }
       cells.push({
-        text: cellText(),
+        text: cellText(cellsP),
         width: wide === WIDE.wide ? 2 : 1,
-        fg: styled ? cellColor(CELL_DATA.fg) : null,
-        bg: cellColor(CELL_DATA.bg),
+        fg: styled ? cellColor(CELL_DATA.fg, cellsP) : null,
+        bg: cellColor(CELL_DATA.bg, cellsP),
         flags,
       });
     }
@@ -290,6 +321,18 @@ export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt 
       cursor: shown ? { x: view.getUint16(10, true), y: view.getUint16(12, true), style: STYLES[view.getInt32(20, true)] ?? "block", blinking: cursor[16] !== 0 } : null,
       lines: out,
     };
+  };
+
+  const look = (): Look => {
+    alive();
+    const it = at(seen.rowIt);
+    must(g.ghostty_render_state_update(seen.R, T), "render_state_update");
+    must(g.ghostty_render_state_get(seen.R, RENDER_DATA.colors, ptr(colors)), "colors");
+    must(g.ghostty_render_state_get(seen.R, RENDER_DATA.rowIterator, ptr(seen.rowIt)), "row iterator");
+    const rows: FrameRow[] = [];
+    for (let y = 0; g.ghostty_render_state_row_iterator_next(it); y++) rows.push(readRow(y, it, seen.rowCells));
+    must(g.ghostty_render_state_clean(seen.R), "render_state_clean");
+    return { fg: rgb(colors, 11), bg: rgb(colors, 8), rows: rows.map((r) => r.cells) };
   };
 
   const format = (emit: number): string => {
@@ -334,6 +377,26 @@ export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt 
     frame: () => read(false),
     fullFrame: () => read(true)!,
     text: () => format(FORMAT.plain),
+    screen: () =>
+      look()
+        .rows.map((cells) =>
+          cells
+            .map((c) => (c.width === 0 ? "" : c.text || " "))
+            .join("")
+            .trimEnd(),
+        )
+        .join("\n")
+        .trimEnd(),
+    look,
+    cursorAt() {
+      alive();
+      const u16 = new Uint16Array(1);
+      must(g.ghostty_terminal_get(T, TERMINAL_DATA.cursorX, ptr(u16)), "cursor x");
+      const x = u16[0]!;
+      must(g.ghostty_terminal_get(T, TERMINAL_DATA.cursorY, ptr(u16)), "cursor y");
+      must(g.ghostty_terminal_get(T, TERMINAL_DATA.cursorVisible, ptr(u8)), "cursor visible");
+      return { x, y: u16[0]!, visible: u8[0] !== 0 };
+    },
     styled: () => format(FORMAT.vt),
     title() {
       alive();

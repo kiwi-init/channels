@@ -1,4 +1,5 @@
 import { runNow, tmuxSocket } from "./loop/tmux.ts";
+import type { Look } from "./vt/vt.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -9,9 +10,11 @@ export interface TmuxPlace {
 
 export interface Pane {
   screen(): string | null;
-  type(text: string): boolean;
-  enter(): boolean;
-  erase(count: number): boolean;
+  /** The screen as cells, where Kiwi keeps the pane's terminal state (Channels' own tmux). */
+  look?(): Look | null;
+  type(text: string): boolean | Promise<boolean>;
+  enter(): boolean | Promise<boolean>;
+  erase(count: number): boolean | Promise<boolean>;
 }
 
 const SOCKET = /^\/[\x20-\x7e]{1,1023}$/;

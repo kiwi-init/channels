@@ -46,6 +46,8 @@ import { CHECKPOINT_WINDOW_MS } from "@kiwi/core/checkpoint-schedule.ts";
 import { followDocs } from "./doc-follow.ts";
 import { liveAbout, LiveBlobs, relayLiveIo } from "./live-blobs.ts";
 import { pathOf, seatWakes } from "./wake.ts";
+import { screenActivity } from "./wake-pane.ts";
+import type { Vt } from "../vt/vt.ts";
 import { codexControlSocket, codexHome, codexServing, type CodexServing } from "./codex-queue.ts";
 import { sampleRunning } from "../up/sample.ts";
 import { followOwnTmux } from "../own-tmux/follow.ts";
@@ -53,6 +55,8 @@ import { Views, type View as TermView } from "../own-tmux/views.ts";
 import { readTermKey, TERM_MAX_SIDE, termSide } from "@kiwi/core/term-frame.ts";
 
 export const ACTIVITY_EVERY_MS = 3_000;
+
+const ownScreenActivity = (vt: Vt | null, harness: Parameters<typeof screenActivity>[1]): ReturnType<typeof screenActivity> => (vt ? screenActivity(vt.screen(), harness, vt.look()) : null);
 const PROBE_ANSWER_GAP_MS = 500;
 const PEEK_PROBE_MS = 250;
 const MAX_QUEUED_BYTES = 64 * 1024 * 1024;
@@ -229,7 +233,9 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     const record = seatRecordFor(cfg, seat.alias, seat.agent);
     const env = record ? activityEnv(record, process.env) : null;
     const { harnessActivity } = await import("../harness.ts");
-    const now = env ? await harnessActivity(env) : undefined;
+    const said = env ? await harnessActivity(env) : undefined;
+    const shown = (!said || said.state === "unknown") && record?.tmux && ownTmux.tmux?.socket === record.tmux.socket ? ownScreenActivity(ownTmux.tmux.vt(record.tmux.pane), record.harness) : null;
+    const now = shown ? { ...said, state: shown } : said;
     const attached = attachedTo(seat);
     const live = await servedLivePath(cfg, seat, attached, now);
     if (gen < seat.appliedGen || seatRecordFor(loadConfig(), seat.alias, seat.agent)?.session !== record?.session) return;
@@ -259,6 +265,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     wakeTakeMs: opts.wakeTakeMs ?? WAKE_TAKE_MS,
     stopped: () => stopped,
     current,
+    own: () => ownTmux.tmux,
   });
 
   const clockFor = (seat: Seat): ClockWatcher => {

@@ -1,10 +1,13 @@
 import type { WakeHarness } from "@kiwi/core/wake.ts";
 import type { Pane } from "../tmux-pane.ts";
+import type { Look } from "../vt/vt.ts";
+import { typedInput } from "./screen-state.ts";
 
 const STILL_MS = 700;
 const BUSY = /esc to (?:cancel|interrupt|stop)|ctrl\+c to (?:stop|cancel|interrupt)|press esc to|\bworking\.\.\.|\bthinking\.\.\./i;
 const ASKING =
   /do you want to|allow (?:once|always|this|for)|\(y\/n\)|\[y\/n\]|yes, allow|approve (?:this|once)|\b1\.\s*yes\b|trust this folder|waiting for (?:your )?(?:approval|confirmation)|↑\/↓ navigate|enter confirm/i;
+const OPENCODE_BUSY = /^\s*\S+ +esc interrupt\b/m;
 const AGY_INPUT = /^> ?(.*)$/;
 const AGY_HINT = /\(shift\+tab to cycle\)$/;
 const DEEPCODE_FOOTER = /^enter send · .+ · ctrl\+d exit$/;
@@ -49,16 +52,23 @@ function deepcodeState(lines: readonly string[]): Exclude<PromptState, "moving" 
   return input[0]?.startsWith(">") ? "draft" : "unknown";
 }
 
-export function promptState(before: string | null, after: string | null, harness?: WakeHarness): PromptState {
+export function promptState(before: string | null, after: string | null, harness?: WakeHarness, look: Look | null = null): PromptState {
   if (before === null || after === null) return "gone";
   const lines = bottom(after);
   const tail = lines.join("\n");
   if (ASKING.test(tail)) return "asking";
-  if (BUSY.test(tail)) return "busy";
+  if (BUSY.test(tail) || (harness === "opencode" && OPENCODE_BUSY.test(tail))) return "busy";
+  if (look && typedInput(look, harness)) return "draft";
   if (harness === "agy" && agyDraft(lines)) return "draft";
   const deepcode = harness === "deepcode" ? deepcodeState(lines) : "ready";
   if (deepcode !== "ready") return deepcode;
   return before === after ? "ready" : "moving";
+}
+
+const SHOWN: Partial<Record<PromptState, "working" | "waiting" | "idle">> = { busy: "working", asking: "waiting", ready: "idle", draft: "idle" };
+
+export function screenActivity(screen: string | null, harness?: WakeHarness, look: Look | null = null): "working" | "waiting" | "idle" | null {
+  return screen === null ? null : (SHOWN[promptState(screen, screen, harness, look)] ?? null);
 }
 
 const WHY: Record<Exclude<PromptState, "ready">, string> = {
@@ -76,8 +86,8 @@ export async function typeWake(pane: Pane | null, prompt: string, harness?: Wake
   if (!pane) return { ok: false, why: WHY.gone, retry: false };
   const before = pane.screen();
   await Bun.sleep(stillMs);
-  const state = promptState(before, pane.screen(), harness);
+  const state = promptState(before, pane.screen(), harness, pane.look?.() ?? null);
   if (state !== "ready") return { ok: false, why: WHY[state], retry: state !== "gone" };
-  if (!pane.type(prompt)) return { ok: false, why: "tmux didn't type into its pane", retry: true };
-  return pane.enter() ? { ok: true } : { ok: false, why: "tmux didn't press Enter in its pane", retry: true };
+  if (!(await pane.type(prompt))) return { ok: false, why: "tmux didn't type into its pane", retry: true };
+  return (await pane.enter()) ? { ok: true } : { ok: false, why: "tmux didn't press Enter in its pane", retry: true };
 }
