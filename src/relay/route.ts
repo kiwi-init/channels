@@ -72,6 +72,7 @@ import {
   msgFrame,
   readMeta,
   READS_PER_MINUTE,
+  refuse,
   remove,
   request,
   requestsChanged,
@@ -872,6 +873,17 @@ const routes: RoomRoute[] = [
         const { nonce } = yield* json<{ nonce?: unknown }>();
         yield* setOwnerNonce(m[1]!, nonce, me === (yield* readMeta).ownerPk ? undefined : me);
         return { data: { set: true } };
+      }),
+  },
+  {
+    method: "POST",
+    path: new RegExp(`^/requests/${ID}/refuse$`),
+    guard: "admitter",
+    run: ({ me }, m) =>
+      Effect.gen(function* () {
+        const { reason } = yield* json<{ reason?: unknown }>();
+        yield* refuse(m[1]!, reason, me === (yield* readMeta).ownerPk ? undefined : me);
+        return { data: { refused: true } };
       }),
   },
   {

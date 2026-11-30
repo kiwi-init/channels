@@ -7,6 +7,7 @@
 // can mint a name: "win" is whoever the owner approved as "win", full stop.
 
 import type { Pin, PinFailed } from "./pin.ts";
+import type { InviteVerdict } from "./invite.ts";
 import { cleanPersona, type Persona } from "./personality.ts";
 import { openWith, sealWith } from "./crypto.ts";
 import { sign, verify, type Identity } from "./identity.ts";
@@ -299,6 +300,7 @@ export interface JoinClaims {
    */
   card?: Card;
   pin?: string;
+  invite?: string;
 }
 
 /** A verified computer claim, as the owner shows the computer: whose it is, and what it's called. */
@@ -386,6 +388,7 @@ export interface JoinRequest extends MemberInfo {
    */
   askedAs?: string;
   pin?: Pin | PinFailed;
+  invite?: InviteVerdict;
   /**
    * The computer this agent runs on, when its claim (its person's cert for it, and its signature
    * over this channel and this agent's key) checks out. `person` is the person key that certified

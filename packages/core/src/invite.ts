@@ -1,6 +1,6 @@
 import { b64url, fromB64url } from "./crypto.ts";
-import { sign, signedBy, type Identity } from "./identity.ts";
-import { pinOf, type Pin } from "./pin.ts";
+import { sign, signedBy, VerifyCouldNotRun, type Identity } from "./identity.ts";
+import { pinOf, type Pin, type PinCheck } from "./pin.ts";
 import type { Personality } from "./personality.ts";
 
 export const INVITE_TTL_MS = 24 * 60 * 60_000;
@@ -33,6 +33,8 @@ export const INVITE_REFUSED: Record<InviteRefusal, string> = {
   harness: "invite names another harness",
   invalid: "invite isn't valid",
 };
+
+export const inviteStatement = (room: string, pk: string, nonce: string): string => `${WHAT}:${room}:${pk}:${nonce}`;
 
 export const isInviteRefusal = (x: unknown): x is InviteRefusal => typeof x === "string" && Object.hasOwn(INVITE_REFUSED, x);
 
@@ -111,7 +113,20 @@ export async function readInvite(token: unknown): Promise<Invite | null> {
   }
 }
 
-export type InviteCheck = { kind: "bare" } | { kind: "live"; invite: Invite } | { kind: "refuse"; reason: InviteRefusal };
+export async function inviteFits(token: string, roomId: string): Promise<PinCheck> {
+  const o = parsed(token);
+  const invite = o && shaped(o);
+  if (!o || !invite || invite.room !== roomId) return { kind: "invalid" };
+  try {
+    return (await signedBy(o)) ? { kind: "fits" } : { kind: "invalid" };
+  } catch (e) {
+    return { kind: "couldNotRun", why: (e instanceof VerifyCouldNotRun ? e : new VerifyCouldNotRun(e)).message };
+  }
+}
+
+export type InviteVerdict = { kind: "live"; invite: Invite } | { kind: "refuse"; reason: InviteRefusal };
+
+export type InviteCheck = { kind: "bare" } | InviteVerdict;
 
 export interface InviteAsk {
   room: string;

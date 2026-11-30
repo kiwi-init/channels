@@ -255,7 +255,7 @@ export class Keyring implements ChannelOps {
     const seat = this.seat(code, false);
     const id = identityOf(seat);
     const st = await Channel.joinStatus(this.host.relay(), code, id, seat.requestId ?? "");
-    if (st.status === "denied") return { status: "denied" };
+    if (st.status === "denied" || st.status === "refused") return { status: "denied" };
     if (st.status === "pending") return { status: "pending", code: st.code };
     const members: Member[] = await new Channel(st.access, this.host.relay(), id).members().catch(() => []);
     const record = members.find((x) => x.pk === id.pk && !x.unverified);

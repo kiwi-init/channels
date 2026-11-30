@@ -1,11 +1,12 @@
 import * as Effect from "effect/Effect";
 import type { GoneHow } from "@kiwi/core/protocol.ts";
 import { verify } from "@kiwi/core/identity.ts";
+import { INVITE_REFUSED } from "@kiwi/core/invite.ts";
 import { BadRequest, Conflict, NotFound, TooLarge, TooMany } from "../failures.ts";
 import { Policy } from "../policy.ts";
 import { fits, MAX_RECORD, MAX_WRAPPED, MemberRecord } from "../schema.ts";
 import { readMeta } from "./auth.ts";
-import { RoomStore } from "./db.ts";
+import { RoomStore, type RoomDb } from "./db.ts";
 import { rotateDelegations } from "./delegations.ts";
 
 export function memberFits(m: MemberBody, epoch: number): boolean {
@@ -16,6 +17,10 @@ export const putMember = Effect.fn("Room.putMember")(function* (m: MemberBody, e
   const db = yield* RoomStore;
   if (!memberFits(m, epoch)) return yield* new BadRequest({ message: "bad member" });
   db.migrate();
+  writeMember(db, m, epoch, delegation);
+});
+
+function writeMember(db: RoomDb, m: MemberBody, epoch: number, delegation: string | null): void {
   db.sql.run(
     "INSERT INTO members (pk, xpk, rec, rec_e, since, active, read_only, delegation) VALUES (?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT (pk) DO UPDATE SET xpk = excluded.xpk, rec = excluded.rec, rec_e = excluded.rec_e, active = 1, read_only = excluded.read_only, delegation = excluded.delegation",
     m.pk,
@@ -30,7 +35,7 @@ export const putMember = Effect.fn("Room.putMember")(function* (m: MemberBody, e
   for (const [e, wrapped] of Object.entries(m.keys ?? {})) {
     db.sql.run("INSERT OR REPLACE INTO keys (pk, e, wrapped) VALUES (?, ?, ?)", m.pk, Number(e), wrapped);
   }
-});
+}
 
 export const approve = Effect.fn("Room.approve")(function* (body: MemberBody & { request?: string }, delegation: string | null = null) {
   const db = yield* RoomStore;
@@ -44,9 +49,22 @@ export const approve = Effect.fn("Room.approve")(function* (body: MemberBody & {
   for (let e = 0; e <= epoch; e++) {
     if (!body.keys?.[String(e)]) return yield* new BadRequest({ message: `missing wrapped key for epoch ${e}` });
   }
-  yield* putMember(body, epoch, delegation);
-  db.changed("roster");
-  if (body.request) db.sql.run("UPDATE requests SET status = 'approved', received = ? WHERE id = ? AND pk = ?", Date.now(), body.request, body.pk);
+  if (!memberFits(body, epoch)) return yield* new BadRequest({ message: "bad member" });
+  db.migrate();
+  const invite = body.request ? (db.sql.all<{ invite: string | null }>("SELECT invite FROM requests WHERE id = ? AND pk = ?", body.request, body.pk)[0]?.invite ?? null) : null;
+  if (body.request && invite && (db.inviteSpentBy(invite) ?? body.pk) !== body.pk) {
+    db.sql.run("UPDATE requests SET status = 'refused', reason = 'used', received = ? WHERE id = ?", Date.now(), body.request);
+    return yield* new Conflict({ message: INVITE_REFUSED.used });
+  }
+  db.atomically(() => {
+    writeMember(db, body, epoch, delegation);
+    db.changed("roster");
+    if (!body.request) return;
+    db.sql.run("UPDATE requests SET status = 'approved', received = ? WHERE id = ? AND pk = ?", Date.now(), body.request, body.pk);
+    if (!invite) return;
+    db.sql.run("INSERT OR IGNORE INTO invites (nonce, pk, at) VALUES (?, ?, ?)", invite, body.pk, Date.now());
+    db.sql.run("UPDATE requests SET status = 'refused', reason = 'used', received = ? WHERE invite = ? AND pk != ? AND status = 'pending'", Date.now(), invite, body.pk);
+  });
 });
 
 export const keysFor = Effect.fn("Room.keysFor")(function* (pk: string) {
