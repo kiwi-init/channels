@@ -35,7 +35,7 @@ chmod +x "$extract/Channels.AppImage"
 (cd "$extract" && ./Channels.AppImage --appimage-extract > /dev/null 2>&1)
 [ -x "$extract/squashfs-root/Channels/bin/launcher" ] || { bad "the AppImage didn't extract: no Channels/bin/launcher in it"; exit 1; }
 missing=""
-for f in "$extract"/squashfs-root/Channels/bin/*.so "$extract"/squashfs-root/Channels/bin/bun "$extract"/squashfs-root/Channels/bin/electrobun-launcher "$extract"/squashfs-root/Channels/bin/launcher "$extract"/squashfs-root/Channels/Resources/tmux "$extract"/squashfs-root/Channels/Resources/libghostty-vt.so; do
+for f in "$extract"/squashfs-root/Channels/bin/*.so "$extract"/squashfs-root/Channels/bin/bun "$extract"/squashfs-root/Channels/bin/electrobun-launcher "$extract"/squashfs-root/Channels/bin/launcher "$extract"/squashfs-root/Channels/Resources/tmux "$extract"/squashfs-root/Channels/Resources/libkiwi-vt.so; do
   m=$(ldd "$f" 2> /dev/null | awk '/not found/ { print $1 }' | while read -r l; do [ -e "$extract/squashfs-root/Channels/bin/$l" ] || echo "$l"; done | tr '\n' ' ')
   [ -n "$m" ] && missing+="$(basename "$f"): $m; "
 done

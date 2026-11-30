@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { ownGhosttyVtPath, ownTmuxPath } from "@kiwi/core/own-tools.ts";
+import { ownVtPath, ownTmuxPath } from "@kiwi/core/own-tools.ts";
 import { childEnv } from "./child-env.ts";
 
 const SAYS = /^tmux (\d+\.\d+[a-z]?)$/;
@@ -46,10 +46,10 @@ export async function keepTmux(bundled: string, home: string): Promise<string | 
   return dest;
 }
 
-export async function keepGhosttyVt(bundled: string, home: string, platform: string = process.platform): Promise<string | null> {
+export async function keepVtLibrary(bundled: string, home: string, platform: string = process.platform): Promise<string | null> {
   const want = await sha256(bundled);
   if (!want) return null;
-  const dest = ownGhosttyVtPath(home, platform);
+  const dest = ownVtPath(home, platform);
   if ((await sha256(dest)) === want) return dest;
   await place(bundled, dest);
   return dest;

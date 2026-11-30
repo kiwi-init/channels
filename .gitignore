@@ -43,6 +43,3 @@ site/ko/
 site/zh-cn/
 site/demo/
 site/afk/
-
-# scripts/ghostty-vt.ts: libkiwi-vt, built from the signed libghostty-vt release
-.cache/kiwi-vt/

@@ -21,7 +21,7 @@ import {
   type Ghostty,
 } from "./ffi.ts";
 import { ghosttyKey, unshiftedCodepoint } from "./keys.ts";
-import { findLibrary } from "./library.ts";
+import { findVtLibrary } from "../own-tools.ts";
 
 type CursorStyle = "bar" | "block" | "underline" | "hollow";
 
@@ -135,12 +135,12 @@ function rgb(bytes: Uint8Array, offset: number): number {
 }
 
 function vtLibrary(options: VtOptions = {}): string | null {
-  return options.library ?? findLibrary();
+  return options.library ?? findVtLibrary()?.path ?? null;
 }
 
 export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt {
   const path = vtLibrary(options);
-  if (!path) throw new Error("libkiwi-vt isn't installed: run `bun scripts/ghostty-vt.ts`, or set KIWI_VT_LIB");
+  if (!path) throw new Error("libkiwi-vt isn't installed: run `bun scripts/build-ghostty-vt.ts`, or set KIWI_GHOSTTY_VT");
   const g: Ghostty = ghostty(path);
   const size = { cols: dim(cols, "cols"), rows: dim(rows, "rows") };
 

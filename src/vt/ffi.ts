@@ -1,4 +1,5 @@
 import { dlopen, FFIType } from "bun:ffi";
+import { KIWI_VT_ABI } from "@kiwi/core/own-tools.ts";
 
 const { ptr, u16, i32, i64, u32, u64, bool, void: none } = FFIType;
 
@@ -53,7 +54,7 @@ export function ghostty(path: string): Ghostty {
   const had = opened.get(path);
   if (had) return had;
   const lib = dlopen(path, symbols).symbols;
-  if (lib.kiwi_vt_abi() !== 1) throw new Error(`${path} isn't a kiwi-vt library this kiwi understands`);
+  if (lib.kiwi_vt_abi() !== KIWI_VT_ABI) throw new Error(`${path} isn't a kiwi-vt library this kiwi understands`);
   opened.set(path, lib);
   return lib;
 }

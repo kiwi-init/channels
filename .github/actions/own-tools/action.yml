@@ -1,10 +1,14 @@
 name: own-tools
-description: The tmux and libghostty-vt the app ships, built from their pinned sources into dist/, cached per runner image.
+description: The tmux and libkiwi-vt (libghostty-vt with src/vt/shim.c) the app ships, built from their pinned sources into dist/, cached per runner image.
 inputs:
   arch:
-    description: The app's arch (arm64 or x64); libghostty-vt is built for it.
+    description: The app's arch (arm64 or x64); libkiwi-vt is built for it.
     required: false
     default: ""
+  tmux:
+    description: Build tmux too; the unit tests need only libkiwi-vt.
+    required: false
+    default: "true"
   cache:
     description: Reuse a build from the cache; release builds pass false and build from the pinned sources.
     required: false
@@ -19,7 +23,7 @@ runs:
       run: |
         echo "arch=${ARCH:-$(bun -p process.arch)}" >> "$GITHUB_OUTPUT"
         echo "image=${ImageOS:-$RUNNER_OS}-${ImageVersion:-0}" >> "$GITHUB_OUTPUT"
-        echo "vt=$(bun -p 'require("./packages/core/src/own-tools.ts").ghosttyVtFile()')" >> "$GITHUB_OUTPUT"
+        echo "vt=$(bun -p 'require("./packages/core/src/own-tools.ts").vtLibraryFile()')" >> "$GITHUB_OUTPUT"
     - id: cache
       if: inputs.cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -27,17 +31,17 @@ runs:
         path: |
           dist/tmux
           dist/${{ steps.key.outputs.vt }}
-        key: own-tools-${{ runner.arch }}-${{ steps.key.outputs.arch }}-${{ steps.key.outputs.image }}-${{ hashFiles('scripts/build-tmux.sh', 'scripts/build-ghostty-vt.ts', 'packages/core/src/own-tools.ts') }}
+        key: own-tools-${{ inputs.tmux == 'true' && 'tmux' || 'vt' }}-${{ runner.arch }}-${{ steps.key.outputs.arch }}-${{ steps.key.outputs.image }}-${{ hashFiles('scripts/build-tmux.sh', 'scripts/build-ghostty-vt.ts', 'src/vt/shim.c', 'packages/core/src/own-tools.ts') }}
     - name: the tmux the app bundles, linked only to the system's own libraries
-      if: steps.cache.outputs.cache-hit != 'true'
+      if: inputs.tmux == 'true' && steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: bash scripts/build-tmux.sh dist/tmux
-    - name: the libghostty-vt the app bundles, checked against Ghostty's signature, linked only to libc
+    - name: the libkiwi-vt the app bundles, from libghostty-vt checked against Ghostty's signature, linked only to libc
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       run: bun scripts/build-ghostty-vt.ts --arch "${{ steps.key.outputs.arch }}" "dist/${{ steps.key.outputs.vt }}"
-    - name: both run here
+    - name: they're here, and tmux runs
       shell: bash
       run: |
-        dist/tmux -V
+        [ "${{ inputs.tmux }}" != true ] || dist/tmux -V
         [ -s "dist/${{ steps.key.outputs.vt }}" ]

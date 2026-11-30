@@ -1,7 +1,7 @@
 import { accessSync, constants, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { OWN_TMUX, OWN_TMUX_DIR, ownGhosttyVtPath } from "@kiwi/core/own-tools.ts";
+import { OWN_TMUX, OWN_TMUX_DIR, ownVtPath, vtLibraryFile } from "@kiwi/core/own-tools.ts";
 import { home as kiwiHome } from "./config/paths.ts";
 
 type Env = Record<string, string | undefined>;
@@ -20,7 +20,7 @@ function readable(file: string): boolean {
   try {
     return statSync(file).isFile();
   } catch {
-    // Missing: this place has no libghostty-vt.
+    // Missing: this place has no libkiwi-vt.
     return false;
   }
 }
@@ -47,7 +47,7 @@ export function ownTmuxes(home: string): string[] {
     .filter(runnable);
 }
 
-export type Found = { path: string; from: "app" | "env" | "path" };
+export type Found = { path: string; from: "app" | "env" | "path" | "repo" };
 
 export function findTmux(home: string = kiwiHome(), env: Env = process.env): Found | null {
   const own = ownTmuxes(home)[0];
@@ -61,9 +61,13 @@ export function findTmux(home: string = kiwiHome(), env: Env = process.env): Fou
   return bin ? { path: bin, from: "path" } : null;
 }
 
-export function findGhosttyVt(home: string = kiwiHome(), env: Env = process.env): Found | null {
-  const own = ownGhosttyVtPath(home);
+const REPO_DIST = join(import.meta.dir, "..", "dist");
+
+export function findVtLibrary(home: string = kiwiHome(), env: Env = process.env, repo: string = REPO_DIST): Found | null {
+  const own = ownVtPath(home);
   if (readable(own)) return { path: own, from: "app" };
   const named = env["KIWI_GHOSTTY_VT"];
-  return named && readable(named) ? { path: named, from: "env" } : null;
+  if (named) return readable(named) ? { path: named, from: "env" } : null;
+  const built = join(repo, vtLibraryFile());
+  return readable(built) ? { path: built, from: "repo" } : null;
 }

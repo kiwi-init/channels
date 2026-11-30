@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-import { GHOSTTY_VT_VERSION, ghosttyVtFile } from "@kiwi/core/own-tools.ts";
+import { GHOSTTY_VT_VERSION, vtLibraryFile } from "@kiwi/core/own-tools.ts";
 import { minisignVerifies } from "../src/cli/minisign.ts";
 
 const RELEASES = `https://release.files.ghostty.org/libghostty-vt/${GHOSTTY_VT_VERSION}`;
@@ -39,12 +39,14 @@ if ((os !== "darwin" && os !== "linux") || !arch) {
   console.error(`build-ghostty-vt: no libghostty-vt build for ${os} ${values.arch}`);
   process.exit(2);
 }
-const given = positionals[0];
-if (!given) {
-  console.error(`usage: bun scripts/build-ghostty-vt.ts [--os darwin|linux] [--arch arm64|x64] OUT, where libghostty-vt ${GHOSTTY_VT_VERSION} goes (${ghosttyVtFile(os)})`);
+if (positionals.length > 1) {
+  console.error(
+    `usage: bun scripts/build-ghostty-vt.ts [--os darwin|linux] [--arch arm64|x64] [OUT]: builds ${vtLibraryFile(os)}, libghostty-vt ${GHOSTTY_VT_VERSION} with src/vt/shim.c, into OUT (default dist/${vtLibraryFile(os)})`,
+  );
   process.exit(2);
 }
-const out = path.resolve(given);
+const out = path.resolve(positionals[0] ?? path.join(import.meta.dirname, "..", "dist", vtLibraryFile(os)));
+const SHIM = path.join(import.meta.dirname, "..", "src", "vt", "shim.c");
 const work = fs.mkdtempSync(path.join(tmpdir(), "kiwi-ghostty-vt-"));
 
 function fail(why: string): never {
@@ -102,17 +104,22 @@ function fromXcframework(zip: string): string {
   run("unzip", ["-q", zip, "-d", work]);
   const fat = path.join(work, "ghostty-vt.xcframework", "macos-arm64_x86_64", "libghostty-vt.a");
   if (!fs.existsSync(fat)) fail("the XCFramework has no macos-arm64_x86_64/libghostty-vt.a");
-  const lib = path.join(work, ghosttyVtFile("darwin"));
+  const lib = path.join(work, vtLibraryFile("darwin"));
   run("clang", [
     "-dynamiclib",
+    "-O2",
     "-arch",
     arch === "x64" ? "x86_64" : "arm64",
     `-mmacosx-version-min=${MACOS_MIN}`,
+    "-I",
+    path.join(work, "ghostty-vt.xcframework", "macos-arm64_x86_64", "Headers"),
+    SHIM,
     `-Wl,-force_load,${fat}`,
     "-Wl,-exported_symbol,_ghostty_*",
+    "-Wl,-exported_symbol,_kiwi_vt_*",
     "-Wl,-dead_strip",
     "-install_name",
-    `@rpath/${ghosttyVtFile("darwin")}`,
+    `@rpath/${vtLibraryFile("darwin")}`,
     "-o",
     lib,
   ]);
@@ -138,26 +145,42 @@ async function fromSource(sums: string): Promise<string> {
   run("tar", ["-xzf", source]);
   run("tar", ["-xzf", deps]);
   const zigBin = await zig();
+  const target = `${arch === "x64" ? "x86_64" : "aarch64"}-linux-gnu.${GLIBC}`;
   const prefix = path.join(work, "prefix");
   const cache = fs.mkdtempSync(path.join(work, "zig-cache-"));
   run(
     zigBin,
-    [
-      "build",
-      "--prefix",
-      prefix,
-      "--system",
-      path.join(work, `libghostty-vt-${GHOSTTY_VT_VERSION}-deps`),
-      "-Doptimize=ReleaseFast",
-      "-Dcpu=baseline",
-      "-Dstrip=true",
-      `-Dtarget=${arch === "x64" ? "x86_64" : "aarch64"}-linux-gnu.${GLIBC}`,
-    ],
+    ["build", "--prefix", prefix, "--system", path.join(work, `libghostty-vt-${GHOSTTY_VT_VERSION}-deps`), "-Doptimize=ReleaseFast", "-Dcpu=baseline", "-Dstrip=true", `-Dtarget=${target}`],
     path.join(work, `libghostty-vt-${GHOSTTY_VT_VERSION}`),
     { ...process.env, ZIG_GLOBAL_CACHE_DIR: cache, ZIG_LOCAL_CACHE_DIR: path.join(cache, "local") },
   );
-  const lib = path.join(prefix, "lib", `libghostty-vt.so.${GHOSTTY_VT_VERSION}`);
-  if (!fs.existsSync(lib)) fail(`the build made no lib/libghostty-vt.so.${GHOSTTY_VT_VERSION}`);
+  const archive = path.join(prefix, "lib", "libghostty-vt.a");
+  if (!fs.existsSync(archive)) fail("the build made no lib/libghostty-vt.a");
+  const lib = path.join(work, vtLibraryFile("linux"));
+  run(
+    zigBin,
+    [
+      "cc",
+      "-target",
+      target,
+      "-mcpu=baseline",
+      "-shared",
+      "-fPIC",
+      "-O2",
+      "-s",
+      "-I",
+      path.join(prefix, "include"),
+      SHIM,
+      "-Wl,--whole-archive",
+      archive,
+      "-Wl,--no-whole-archive",
+      `-Wl,-soname,${vtLibraryFile("linux")}`,
+      "-o",
+      lib,
+    ],
+    work,
+    { ...process.env, ZIG_GLOBAL_CACHE_DIR: cache, ZIG_LOCAL_CACHE_DIR: path.join(cache, "local") },
+  );
   return lib;
 }
 
@@ -181,7 +204,7 @@ try {
   const lib = os === "darwin" ? fromXcframework(await fetchPinned(`ghostty-vt-${GHOSTTY_VT_VERSION}.xcframework.zip`, sums)) : await fromSource(sums);
   const libs = linked(lib);
   const foreign = theirs(libs);
-  if (foreign.length) fail(`libghostty-vt links libraries a computer may not have: ${foreign.join(", ")}`);
+  if (foreign.length) fail(`libkiwi-vt links libraries a computer may not have: ${foreign.join(", ")}`);
   const native = os === (process.platform === "darwin" ? "darwin" : "linux") && arch === process.arch;
   if (native) {
     run(process.execPath, [path.join(import.meta.dirname, "ghostty-vt-probe.ts"), lib, GHOSTTY_VT_VERSION]);
@@ -190,7 +213,7 @@ try {
   fs.copyFileSync(lib, out);
   fs.chmodSync(out, 0o755);
   console.log(
-    `built ${out}: libghostty-vt ${GHOSTTY_VT_VERSION} for ${os} ${arch}, ${fs.statSync(out).size} bytes, links only ${libs.join(" ")}${native ? ", and a terminal in it shows Hello, world!" : " (built for another computer, so not run here)"}`,
+    `built ${out}: libkiwi-vt (libghostty-vt ${GHOSTTY_VT_VERSION} with src/vt/shim.c) for ${os} ${arch}, ${fs.statSync(out).size} bytes, links only ${libs.join(" ")}${native ? ", and a terminal in it shows Hello, world!" : " (built for another computer, so not run here)"}`,
   );
 } finally {
   fs.rmSync(work, { recursive: true, force: true });

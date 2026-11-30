@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { ghosttyVtFile } from "@kiwi/core/own-tools.ts";
+import { vtLibraryFile } from "@kiwi/core/own-tools.ts";
 import { DEFAULT_RELAY } from "@kiwi/core/relay-url.ts";
 import { JOIN_SCHEME } from "../src/deep-links.ts";
 import { PAGE_TEMPLATE, pageWithCsp } from "../src/eb-page.ts";
@@ -50,7 +50,7 @@ const cli = path.resolve(desktop, "../dist/kiwi.js");
 if (!fs.existsSync(cli)) throw new Error("dist/kiwi.js is missing: run `bun scripts/build-cli.ts --js dist/kiwi.js` in the repo root first");
 fs.copyFileSync(cli, path.join(resources[0] as string, "kiwi.js"));
 if (os !== "win") {
-  const vt = ghosttyVtFile(os === "macos" ? "darwin" : "linux");
+  const vt = vtLibraryFile(os === "macos" ? "darwin" : "linux");
   const tools: [string, string][] = [
     ["tmux", "bash scripts/build-tmux.sh dist/tmux"],
     [vt, `bun scripts/build-ghostty-vt.ts --arch ${arch} dist/${vt}`],

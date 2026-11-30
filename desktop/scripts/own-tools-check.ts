@@ -3,18 +3,18 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { GHOSTTY_VT_VERSION, ghosttyVtFile, TMUX_VERSION } from "@kiwi/core/own-tools.ts";
+import { GHOSTTY_VT_VERSION, KIWI_VT_ABI, vtLibraryFile, TMUX_VERSION } from "@kiwi/core/own-tools.ts";
 import { probe } from "../../scripts/ghostty-vt-probe.ts";
 
 const resources = process.argv[2];
 if (!resources) {
-  console.error("usage: bun desktop/scripts/own-tools-check.ts RESOURCES: the app's Resources folder, which must carry a tmux and a libghostty-vt that run");
+  console.error("usage: bun desktop/scripts/own-tools-check.ts RESOURCES: the app's Resources folder, which must carry a tmux and a libkiwi-vt that run");
   process.exit(2);
 }
 
 const problems: string[] = [];
 const tmux = path.join(resources, "tmux");
-const vt = path.join(resources, ghosttyVtFile());
+const vt = path.join(resources, vtLibraryFile());
 
 if (!fs.existsSync(tmux)) problems.push(`the app has no ${tmux}`);
 else {
@@ -45,11 +45,12 @@ else {
 if (!fs.existsSync(vt)) problems.push(`the app has no ${vt}`);
 else {
   try {
-    const { version, screen } = probe(vt);
-    if (version !== GHOSTTY_VT_VERSION) problems.push(`the app's libghostty-vt says it is ${version}, not ${GHOSTTY_VT_VERSION}`);
-    if (!screen.includes("Hello, world!")) problems.push(`a terminal in the app's libghostty-vt fed "Hello, world!" shows ${JSON.stringify(screen)}`);
+    const { version, abi, screen } = probe(vt);
+    if (abi !== KIWI_VT_ABI) problems.push(`the app's libkiwi-vt has kiwi-vt ABI ${abi}, not ${KIWI_VT_ABI}`);
+    if (version !== GHOSTTY_VT_VERSION) problems.push(`the app's libkiwi-vt says it is ${version}, not ${GHOSTTY_VT_VERSION}`);
+    if (!screen.includes("Hello, world!")) problems.push(`a terminal in the app's libkiwi-vt fed "Hello, world!" shows ${JSON.stringify(screen)}`);
   } catch (e) {
-    problems.push(`the app's libghostty-vt didn't load and run a terminal: ${(e as Error).message}`);
+    problems.push(`the app's libkiwi-vt didn't load and run a terminal: ${(e as Error).message}`);
   }
 }
 
@@ -57,4 +58,4 @@ if (problems.length) {
   for (const p of problems) console.error(`own-tools-check: ${p}`);
   process.exit(1);
 }
-console.log(`own-tools-check: the app's tmux ${TMUX_VERSION} runs a session and its libghostty-vt ${GHOSTTY_VT_VERSION} runs a terminal`);
+console.log(`own-tools-check: the app's tmux ${TMUX_VERSION} runs a session and its libkiwi-vt (libghostty-vt ${GHOSTTY_VT_VERSION}) runs a terminal`);

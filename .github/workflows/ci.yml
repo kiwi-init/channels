@@ -181,6 +181,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+      - name: libkiwi-vt, so the terminal tests run
+        uses: ./.github/actions/own-tools
+        with:
+          tmux: "false"
       - name: unit tests including CLI upgrades and desktop update recovery
         run: bun scripts/ci-tests.ts unit
 
@@ -1153,7 +1157,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       - run: brew install tmux
-      - run: bun scripts/ghostty-vt.ts
+      - uses: ./.github/actions/own-tools
+        with:
+          tmux: "false"
       - run: bun scripts/ci-tests.ts mac
       - run: |
           mkdir -p dist

@@ -28,12 +28,12 @@ licenses/tmux-COPYING, licenses/libevent-LICENSE, licenses/utf8proc-LICENSE.md a
 licenses/ncurses-COPYING. scripts/build-tmux.sh builds it from sources pinned by SHA-256.
 Kiwi runs it as its own tmux server, where agents started from the app live.
 
-The desktop app for macOS and Linux ships libghostty-vt 1.0.2
+The desktop app for macOS and Linux ships libkiwi-vt: libghostty-vt 1.0.2
 (https://github.com/ghostty-org/ghostty), Copyright (c) 2024 Mitchell Hashimoto, Ghostty
-contributors, licensed under the MIT License, with the code it links: Highway
-(https://github.com/google/highway, used under the 3-clause BSD License), simdutf
-(https://github.com/simdutf/simdutf, used under the MIT License), Wuffs
-(https://github.com/google/wuffs, used under the MIT License), translate-c
+contributors, licensed under the MIT License, linked with Kiwi's src/vt/shim.c.
+libghostty-vt links Highway (https://github.com/google/highway, used under the 3-clause
+BSD License), simdutf (https://github.com/simdutf/simdutf, used under the MIT License),
+Wuffs (https://github.com/google/wuffs, used under the MIT License), translate-c
 (https://github.com/ziglang/translate-c, MIT License) and uucode
 (https://github.com/jacobsandlund/uucode, MIT License, with its Unicode data under the
 Unicode License v3 and its UTF-8 decoder under Bjoern Hoehrmann's MIT License). Their

@@ -1,10 +1,13 @@
 import { dlopen, FFIType, ptr, toArrayBuffer } from "bun:ffi";
 
-export type Probe = { version: string; screen: string };
+import { KIWI_VT_ABI } from "@kiwi/core/own-tools.ts";
+
+export type Probe = { version: string; abi: number; screen: string };
 
 export function probe(lib: string): Probe {
   const { symbols: g, close } = dlopen(lib, {
     ghostty_version: { args: [], returns: FFIType.cstring },
+    kiwi_vt_abi: { args: [], returns: FFIType.u32 },
     ghostty_terminal_new: { args: [FFIType.ptr, FFIType.ptr, FFIType.u16, FFIType.u16], returns: FFIType.i32 },
     ghostty_terminal_vt_write: { args: [FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.void },
     ghostty_terminal_free: { args: [FFIType.ptr], returns: FFIType.void },
@@ -27,7 +30,7 @@ export function probe(lib: string): Probe {
       if (g.ghostty_formatter_format_alloc(Number(fmt[0]), null, ptr(buf), ptr(len)) !== 0) throw new Error("ghostty_formatter_format_alloc failed");
       const screen = Buffer.from(toArrayBuffer(Number(buf[0]), 0, Number(len[0]))).toString("utf8");
       g.ghostty_free(null, Number(buf[0]), Number(len[0]));
-      return { version: String(g.ghostty_version()), screen };
+      return { version: String(g.ghostty_version()), abi: g.kiwi_vt_abi(), screen };
     } finally {
       if (fmt[0]) g.ghostty_formatter_free(Number(fmt[0]));
       g.ghostty_terminal_free(t);
@@ -40,18 +43,22 @@ export function probe(lib: string): Probe {
 if (import.meta.main) {
   const lib = process.argv[2];
   if (!lib) {
-    console.error("usage: bun scripts/ghostty-vt-probe.ts LIB [VERSION]: loads libghostty-vt, writes Hello, world! to a terminal in it and reads the screen back");
+    console.error("usage: bun scripts/ghostty-vt-probe.ts LIB [VERSION]: loads libkiwi-vt, writes Hello, world! to a terminal in it and reads the screen back");
     process.exit(2);
   }
-  const { version, screen } = probe(lib);
+  const { version, abi, screen } = probe(lib);
   const want = process.argv[3];
   if (want && version !== want) {
     console.error(`${lib} says it is libghostty-vt ${version}, not ${want}`);
+    process.exit(1);
+  }
+  if (abi !== KIWI_VT_ABI) {
+    console.error(`${lib}'s src/vt/shim.c says ABI ${abi}, not ${KIWI_VT_ABI}`);
     process.exit(1);
   }
   if (!screen.includes("Hello, world!")) {
     console.error(`a terminal in ${lib} fed "Hello, world!" shows ${JSON.stringify(screen)}`);
     process.exit(1);
   }
-  console.log(`${lib}: libghostty-vt ${version}, and a terminal in it shows Hello, world!`);
+  console.log(`${lib}: libghostty-vt ${version} with kiwi-vt ABI ${abi}, and a terminal in it shows Hello, world!`);
 }

@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { ghosttyVtFile, OWN_GHOSTTY_VT_DIR, OWN_TMUX_DIR, TMUX_VERSION } from "@kiwi/core/own-tools.ts";
-import { keepGhosttyVt, keepTmux } from "../desktop/src/own-tools.ts";
-import { findGhosttyVt, findTmux, ownTmuxes } from "../src/own-tools.ts";
+import { vtLibraryFile, OWN_VT_DIR, OWN_TMUX_DIR, TMUX_VERSION } from "@kiwi/core/own-tools.ts";
+import { keepVtLibrary, keepTmux } from "../desktop/src/own-tools.ts";
+import { findVtLibrary, findTmux, ownTmuxes } from "../src/own-tools.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -75,36 +75,39 @@ test.if(unix)("with no tmux from the app, the daemon takes KIWI_TMUX, else the t
   expect(findTmux(home, { PATH: bin })).toEqual({ path: onPath, from: "path" });
 });
 
-test.if(unix)("the app's libghostty-vt lands in the Kiwi home, is kept while it's the same and replaced when the app ships another", async () => {
+test.if(unix)("the app's libkiwi-vt lands in the Kiwi home, is kept while it's the same and replaced when the app ships another", async () => {
   const [app, home] = [folder(), folder()];
-  const bundled = join(app, ghosttyVtFile());
+  const bundled = join(app, vtLibraryFile());
   writeFileSync(bundled, "library one");
-  const dest = join(home, OWN_GHOSTTY_VT_DIR, ghosttyVtFile());
-  expect(await keepGhosttyVt(bundled, home)).toBe(dest);
-  expect(statSync(join(home, OWN_GHOSTTY_VT_DIR)).mode & 0o777).toBe(0o700);
+  const dest = join(home, OWN_VT_DIR, vtLibraryFile());
+  expect(await keepVtLibrary(bundled, home)).toBe(dest);
+  expect(statSync(join(home, OWN_VT_DIR)).mode & 0o777).toBe(0o700);
   const placed = statSync(dest);
   await Bun.sleep(20);
-  expect(await keepGhosttyVt(bundled, home)).toBe(dest);
+  expect(await keepVtLibrary(bundled, home)).toBe(dest);
   expect(statSync(dest).mtimeMs).toBe(placed.mtimeMs);
   writeFileSync(bundled, "library two");
-  expect(await keepGhosttyVt(bundled, home)).toBe(dest);
+  expect(await keepVtLibrary(bundled, home)).toBe(dest);
   expect(readFileSync(dest, "utf8")).toBe("library two");
   expect(statSync(dest).ino).not.toBe(placed.ino);
-  expect(readdirSync(join(home, OWN_GHOSTTY_VT_DIR))).toEqual([ghosttyVtFile()]);
-  expect(await keepGhosttyVt(join(app, "missing"), folder())).toBeNull();
+  expect(readdirSync(join(home, OWN_VT_DIR))).toEqual([vtLibraryFile()]);
+  expect(await keepVtLibrary(join(app, "missing"), folder())).toBeNull();
 });
 
-test.if(unix)("the daemon loads the app's libghostty-vt, else KIWI_GHOSTTY_VT, else none", async () => {
-  const [home, dev] = [folder(), folder()];
-  const mine = join(dev, "libghostty-vt.custom");
+test.if(unix)("the daemon loads the app's libkiwi-vt, else KIWI_GHOSTTY_VT, else the repo's dist/ build, else none", async () => {
+  const [home, dev, repo] = [folder(), folder(), folder()];
+  const mine = join(dev, "libkiwi-vt.custom");
   writeFileSync(mine, "dev build");
-  expect(findGhosttyVt(home, {})).toBeNull();
-  expect(findGhosttyVt(home, { KIWI_GHOSTTY_VT: join(dev, "missing") })).toBeNull();
-  expect(findGhosttyVt(home, { KIWI_GHOSTTY_VT: mine })).toEqual({ path: mine, from: "env" });
-  const bundled = join(folder(), ghosttyVtFile());
+  expect(findVtLibrary(home, {}, repo)).toBeNull();
+  const built = join(repo, vtLibraryFile());
+  writeFileSync(built, "repo build");
+  expect(findVtLibrary(home, {}, repo)).toEqual({ path: built, from: "repo" });
+  expect(findVtLibrary(home, { KIWI_GHOSTTY_VT: join(dev, "missing") }, repo)).toBeNull();
+  expect(findVtLibrary(home, { KIWI_GHOSTTY_VT: mine }, repo)).toEqual({ path: mine, from: "env" });
+  const bundled = join(folder(), vtLibraryFile());
   writeFileSync(bundled, "app build");
-  const dest = (await keepGhosttyVt(bundled, home))!;
-  expect(findGhosttyVt(home, { KIWI_GHOSTTY_VT: mine })).toEqual({ path: dest, from: "app" });
+  const dest = (await keepVtLibrary(bundled, home))!;
+  expect(findVtLibrary(home, { KIWI_GHOSTTY_VT: mine }, repo)).toEqual({ path: dest, from: "app" });
 });
 
 test("build-tmux.sh builds the tmux version the app checks for", () => {
@@ -112,7 +115,7 @@ test("build-tmux.sh builds the tmux version the app checks for", () => {
   expect(/^TMUX_VERSION=(.+)$/m.exec(script)?.[1]).toBe(TMUX_VERSION);
 });
 
-test("libghostty-vt has one file name per platform, the one the app ships and the daemon loads", () => {
-  expect(ghosttyVtFile("darwin")).toBe("libghostty-vt.dylib");
-  expect(ghosttyVtFile("linux")).toBe("libghostty-vt.so");
+test("libkiwi-vt has one file name per platform, the one the app ships and the daemon loads", () => {
+  expect(vtLibraryFile("darwin")).toBe("libkiwi-vt.dylib");
+  expect(vtLibraryFile("linux")).toBe("libkiwi-vt.so");
 });

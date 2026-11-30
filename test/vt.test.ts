@@ -1,12 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { ghosttyKey, KEY_COUNT, unshiftedCodepoint } from "../src/vt/keys.ts";
-import { findLibrary, libraryCandidates, libraryName } from "../src/vt/library.ts";
+import { findVtLibrary } from "../src/own-tools.ts";
 import { FLAG, openVt, type Frame } from "../src/vt/vt.ts";
 
-const lib = findLibrary();
+const lib = findVtLibrary()?.path ?? null;
 const ESC = "\x1b";
 
 const row = (f: Frame, y: number): string =>
@@ -45,28 +42,8 @@ describe("the key table", () => {
 });
 
 describe("finding libkiwi-vt", () => {
-  test("KIWI_VT_LIB comes first, then next to the program, then the app's Resources, then the repo's cache", () => {
-    const [env, beside, resources, repo] = libraryCandidates({ KIWI_VT_LIB: "/opt/x/libkiwi-vt.dylib" }, "/Apps/Channels.app/Contents/MacOS/kiwi");
-    expect(env).toBe("/opt/x/libkiwi-vt.dylib");
-    expect(beside).toBe(`/Apps/Channels.app/Contents/MacOS/${libraryName()}`);
-    expect(resources).toBe(`/Apps/Channels.app/Contents/Resources/${libraryName()}`);
-    expect(repo).toContain(join(".cache", "kiwi-vt"));
-  });
-
-  test("the first one that exists wins, and none is null", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kiwi-vt-find-"));
-    try {
-      const exe = join(dir, "kiwi");
-      expect(findLibrary({ KIWI_VT_LIB: join(dir, "missing") }, exe) === join(dir, libraryName())).toBe(false);
-      writeFileSync(join(dir, libraryName()), "");
-      expect(findLibrary({ KIWI_VT_LIB: join(dir, "missing") }, exe)).toBe(join(dir, libraryName()));
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
   test("openVt says how to get the library when it can't find one", () => {
-    expect(() => openVt(10, 2, { library: "" })).toThrow(/scripts\/ghostty-vt\.ts|KIWI_VT_LIB/);
+    expect(() => openVt(10, 2, { library: "" })).toThrow(/scripts\/build-ghostty-vt\.ts|KIWI_GHOSTTY_VT/);
   });
 });
 
