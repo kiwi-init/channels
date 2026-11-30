@@ -5,7 +5,7 @@ import { DEMO_PREFS } from "~/demo/data"
 import { DEMO_HANDLES, navWithDemoHandles, renamedAgents, withDemoHandles } from "~/demo/handles"
 import { useDemo } from "~/demo/provider"
 import { pressCopyOnceReady, refuseCopies } from "~/demo/copy-refused"
-import { demoAgents } from "~/demo/agents"
+import { demoAgents, demoStarting } from "~/demo/agents"
 import { demoTerminal } from "~/demo/terminal"
 import { showDoc } from "~/panes/ops"
 import { layoutOf, setLayout, type Node } from "~/panes/store"
@@ -38,6 +38,7 @@ if (shot?.wm) document.documentElement.dataset["wm"] = shot.wm
 if (shot?.copyRefused) refuseCopies()
 if (shot?.terminal || shot?.agents) demoTerminal()
 if (shot?.agents) demoAgents()
+if (shot?.starting && shot.channel) demoStarting(shot.channel)
 
 const SWITCH_AFTER_MS = 400
 

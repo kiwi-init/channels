@@ -22,10 +22,9 @@ import { hashTarget, messageOfLink } from "~/live/links"
 import { openFromNote } from "~/live/open-message"
 import { OpenPending, pendingTitle } from "~/live/pending"
 import { usePrefs } from "~/live/prefs"
-import { useComputer } from "~/live/computer"
 import { useDeviceLists } from "~/live/devices"
 import { useGone, useHome, useOpened } from "~/live/store"
-import type { App, ChannelTile, HomeChannel } from "~/model"
+import type { App, ChannelTile, HomeChannel, ThisComputer } from "~/model"
 import { useOwned } from "~/live/owned"
 import { later } from "~/kit/later"
 import type { Go } from "~/nav"
@@ -106,6 +105,22 @@ function useHarnesses(): App["harnesses"] {
     }
   }, [])
   return choices
+}
+
+function useComputer(): ThisComputer | null {
+  const [now, setNow] = useState<ThisComputer | null>(null)
+  useEffect(() => {
+    let live = true
+    let stop = (): void => {}
+    void import("~/live/computer").then((m) => {
+      if (live) stop = m.watchComputer(setNow)
+    })
+    return () => {
+      live = false
+      stop()
+    }
+  }, [])
+  return now
 }
 
 function usePersonas(own: Personality[]): App["personas"] {

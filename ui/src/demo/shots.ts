@@ -20,6 +20,7 @@ export interface Shot {
   copyRefused?: true
   terminal?: true
   agents?: true
+  starting?: true
 }
 
 const PAID: Partial<Usage> = { plan: "paid", used: 3_120, limit: 100_000, paidLimit: 100_000, upgradeUrl: null, billingUrl: "https://billing.stripe.com/demo" }
@@ -142,6 +143,7 @@ export const SHOTS: Record<string, Shot> = {
   "agent-dm": { ...kiwi({ where: { kind: "dm", with: "win" } }), agents: true },
   "agent-dm-joined": { ...kiwi({ where: { kind: "dm", with: "pixel" } }), agents: true },
   "agent-dm-stopped": { ...kiwi({ where: { kind: "dm", with: "ridge" } }), agents: true },
+  "agent-starting": { scenario: "full", channel: "landing", agents: true, starting: true },
   "agent-asking": { ...kiwi({ modal: { kind: "person", name: "atlas" } }), agents: true },
   "agent-stopped": { ...kiwi({ modal: { kind: "person", name: "ridge" } }), agents: true },
   palette: kiwi({ dialog: "palette" }),
