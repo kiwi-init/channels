@@ -1,5 +1,5 @@
 import { loadConfig } from "../config.ts";
-import { extraInstalled, hooksInstalled, installExtra, installHooks } from "../hooks.ts";
+import { extraInstalled, hooksInstalled, installExtra, installHooks, writeHooks, type HookWrite } from "../hooks.ts";
 import type { HeldSession } from "../hold.ts";
 import { claudeArgv, claudeSession } from "./claude.ts";
 import { codexArgv, codexIdle, codexThread } from "./codex.ts";
@@ -35,7 +35,7 @@ export interface Recipe {
   program: string;
   bin: string;
   argv: (launch: Launch) => string[];
-  hooks: () => string | null;
+  hooks: () => HookWrite | null;
   firstLine: string | null;
   stopSignal: "SIGTERM" | "SIGINT";
   takesEffort: boolean;
@@ -61,7 +61,7 @@ export function recipeFor(harness: LoopHarness): Omit<Recipe, "bin"> {
         takesEffort: true,
         takesModel: true,
         screen: null,
-        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().claudeHooks === "off" || hooksInstalled() ? null : installHooks()),
+        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().claudeHooks === "off" || hooksInstalled() ? null : writeHooks(() => installHooks())),
         started: (pid) => {
           const found = claudeSession(pid);
           return found ? { id: found.sessionId, bound: { harness, session: found.sessionId, pid }, idle: () => claudeSession(pid) ?? { idle: false, since: null } } : null;
@@ -78,7 +78,7 @@ export function recipeFor(harness: LoopHarness): Omit<Recipe, "bin"> {
         takesEffort: true,
         takesModel: true,
         screen: null,
-        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().harnessHooks?.codex === "off" || extraInstalled("codex") ? null : installExtra("codex")),
+        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().harnessHooks?.codex === "off" || extraInstalled("codex") ? null : writeHooks(() => installExtra("codex"))),
         started: (pid, since, nonce) => {
           const found = codexThread(nonce, since);
           return found ? { id: found.thread, bound: { harness, session: found.thread, pid }, idle: () => codexIdle(found.rollout) } : null;
@@ -95,7 +95,7 @@ export function recipeFor(harness: LoopHarness): Omit<Recipe, "bin"> {
         takesEffort: true,
         takesModel: true,
         screen: null,
-        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().harnessHooks?.grok === "off" || extraInstalled("grok") ? null : installExtra("grok")),
+        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().harnessHooks?.grok === "off" || extraInstalled("grok") ? null : writeHooks(() => installExtra("grok"))),
         started: (pid, since, nonce) => {
           const found = grokSession(nonce, since);
           return found ? { id: found.session, bound: { harness, session: found.session, pid }, idle: () => grokIdle(found.dir) } : null;
@@ -112,7 +112,7 @@ export function recipeFor(harness: LoopHarness): Omit<Recipe, "bin"> {
         takesEffort: false,
         takesModel: true,
         screen: null,
-        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().harnessHooks?.mimo === "off" || mimoInstalled() ? null : installMimo()),
+        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().harnessHooks?.mimo === "off" || mimoInstalled() ? null : writeHooks(() => installMimo())),
         started: (pid, since, nonce) => {
           const found = mimoSession(nonce, since);
           return found ? { id: found, bound: { harness, session: found, pid }, idle: () => mimoIdle(found) } : null;
@@ -129,7 +129,7 @@ export function recipeFor(harness: LoopHarness): Omit<Recipe, "bin"> {
         takesEffort: false,
         takesModel: true,
         screen: kimiScreen,
-        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().harnessHooks?.kimi === "off" || extraInstalled("kimi") ? null : installExtra("kimi")),
+        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().harnessHooks?.kimi === "off" || extraInstalled("kimi") ? null : writeHooks(() => installExtra("kimi"))),
         started: (pid, since, nonce) => {
           const found = kimiSession(nonce, since);
           return found ? { id: found.session, bound: { harness, pid }, idle: () => kimiIdle(found.dir) } : null;
@@ -146,7 +146,7 @@ export function recipeFor(harness: LoopHarness): Omit<Recipe, "bin"> {
         takesEffort: false,
         takesModel: false,
         screen: zcodeScreen,
-        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().harnessHooks?.zcode === "off" || extraInstalled("zcode") ? null : installExtra("zcode")),
+        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().harnessHooks?.zcode === "off" || extraInstalled("zcode") ? null : writeHooks(() => installExtra("zcode"))),
         started: (pid, since, nonce) => {
           const session = zcodeSession(nonce, since);
           const zpid = session ? zcodeProcess(pid) : null;

@@ -157,6 +157,8 @@ function realHomeStamp(): string {
     .join("\n");
 }
 
+const wroteOf = (r: ReturnType<typeof autoInstallExtraHooks>): string | null => (r?.kind === "wrote" ? r.what : null);
+
 test("a harness session during tests does not touch the real home", () => {
   const root = homedir();
   for (const key of ["KIWI_CODEX_DIR", "KIWI_GEMINI_DIR", "KIWI_CURSOR_DIR", "KIWI_GROK_DIR", "KIWI_KIMI_DIR", "KIWI_PI_DIR", "KIWI_MIMO_DIR", "KIWI_ZCODE_DIR", "KIWI_AGY_DIR", "CLAUDE_CONFIG_DIR"]) {
@@ -178,8 +180,8 @@ test("a harness session during tests does not touch the real home", () => {
     GEMINI_CLI: "1",
     CURSOR_AGENT: "1",
   });
-  expect(autoInstallHooks()).toContain(process.env.CLAUDE_CONFIG_DIR!);
-  const extras = autoInstallExtraHooks();
+  expect(autoInstallHooks()).toEqual({ kind: "wrote", what: expect.stringContaining(process.env.CLAUDE_CONFIG_DIR!) });
+  const extras = wroteOf(autoInstallExtraHooks());
   expect(extras).toContain("Codex hooks");
   expect(extras).toContain("Gemini hooks");
   expect(extras).toContain("Cursor hooks");
@@ -205,7 +207,7 @@ test("CLAUDECODE plus GROK_SESSION_ID does not write Claude settings", () => {
   });
   expect(autoInstallHooks()).toBeNull();
   expect(existsSync(join(claude, "settings.json"))).toBe(false);
-  const extras = autoInstallExtraHooks();
+  const extras = wroteOf(autoInstallExtraHooks());
   expect(extras).toContain("Grok hooks");
   expect(existsSync(join(process.env.KIWI_GROK_DIR!, "hooks", "kiwi.json"))).toBe(true);
 });
@@ -406,7 +408,7 @@ test("joining from inside a harness installs that harness only", () => {
   for (const [name, env, value, path, label] of cases) {
     hideEnv(SESSION_ENVS);
     setEnv({ [env]: value });
-    const wrote = autoInstallExtraHooks();
+    const wrote = wroteOf(autoInstallExtraHooks());
     expect(wrote).toContain(`${label} hooks (${path})`);
     expect(autoInstallExtraHooks()).toBeNull();
     expect(extraInstalled(name)).toBe(true);
@@ -449,7 +451,7 @@ test("a corrupt harness file does not fail join", () => {
   const dirs = harnessHomes();
   writeFileSync(join(dirs.codex, "hooks.json"), "{");
   setEnv({ CODEX_THREAD_ID: "thr_1", GEMINI_CLI: "1" });
-  expect(autoInstallExtraHooks()).toContain("Gemini hooks");
+  expect(wroteOf(autoInstallExtraHooks())).toContain("Gemini hooks");
   expect(existsSync(join(dirs.gemini, "settings.json"))).toBe(true);
   expect(readFileSync(join(dirs.codex, "hooks.json"), "utf8")).toBe("{");
 });

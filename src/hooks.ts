@@ -41,4 +41,4 @@ export { withKimiHooks, withoutKimiHooks } from "./hooks/install/kimi-toml.ts";
 export { bindDirectory, bindingFor, isListening, liveListeners, refreshListeners, seatsFor } from "./hooks/listeners.ts";
 export { howMessagesReachYou } from "./hooks/reach.ts";
 export { runHook } from "./hooks/run.ts";
-export { IDENTITY_ARG, isOurHook, mcFor, PROBE_MS, PROBE_TTL_MS, selfIdentity } from "./hooks/self.ts";
+export { IDENTITY_ARG, isOurHook, mcFor, PROBE_MS, PROBE_TTL_MS, selfIdentity, sourceHooksRefused, writeHooks, type HookWrite } from "./hooks/self.ts";

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { HookRow } from "@kiwi/core/harnesses.ts";
 import { loadConfig } from "../../config.ts";
 import { here } from "../../seats.ts";
-import { EVENTS, hookCommand, isOurHook, LISTEN, LISTEN_SECONDS, PERMISSION } from "../self.ts";
+import { EVENTS, hookCommand, isOurHook, LISTEN, LISTEN_SECONDS, migrated, PERMISSION, refuseFromSource, writeHooks, type HookWrite } from "../self.ts";
 import { replaceOurs, stripOurs, type HookEntry, type Settings } from "./claude-shaped.ts";
 
 export { withoutOurs, type Settings } from "./claude-shaped.ts";
@@ -29,6 +29,7 @@ function writeSettings(s: Settings): void {
 }
 
 export function installHooks(keepListen = false, addListen = true): string {
+  refuseFromSource();
   const s = readSettings();
   s.hooks ??= {};
   const listen = keepListen || (addListen && (claudeVersion() ? rewakeCapable() : listenHooksOf(s) !== "absent"));
@@ -129,8 +130,8 @@ export function migrateClaudeHooks(): string | null {
   try {
     if (loadConfig().claudeHooks === "off") return null;
     const { events, permission, listen } = claudeHooks();
-    if (listen === "stale") return installHooks(true);
-    return events && !permission ? installHooks(listen === "current", false) : null;
+    if (listen === "stale") return migrated(() => installHooks(true));
+    return events && !permission ? migrated(() => installHooks(listen === "current", false)) : null;
   } catch {
     return null;
   }
@@ -175,10 +176,10 @@ export function listenHooksInstalled(): boolean {
   }
 }
 
-export function autoInstallHooks(): string | null {
+export function autoInstallHooks(): HookWrite | null {
   if (process.env.KIWI_NO_HOOKS || here().harness !== "claude" || loadConfig().claudeHooks === "off") return null;
   try {
-    return hooksInstalled() ? null : installHooks();
+    return hooksInstalled() ? null : writeHooks(() => installHooks());
   } catch {
     return null;
   }

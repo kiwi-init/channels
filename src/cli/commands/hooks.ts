@@ -12,6 +12,7 @@ import {
   installExtra,
   installHooks,
   runHook,
+  sourceHooksRefused,
   uninstallDetected,
   uninstallExtra,
   uninstallHooks,
@@ -45,6 +46,8 @@ export const hookCommands: Record<string, Command> = {
       const allOn = () => Object.fromEntries(EXTRA_HARNESSES.map((h) => [h, "on" as const]));
       const allOff = () => Object.fromEntries(EXTRA_HARNESSES.map((h) => [h, "off" as const]));
       if (sub === "install") {
+        const refused = sourceHooksRefused();
+        if (refused) return yield* die(refused);
         if (!name || name === "claude") {
           yield* keys.update((c) => {
             c.claudeHooks = "on";

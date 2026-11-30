@@ -60,7 +60,8 @@ const hold = (seat: LoopSeat) => Effect.suspend(() => heldOrDie(holdSeat(seat.al
 const hooksFirst = (recipe: Recipe) =>
   Effect.suspend(() => {
     const wrote = recipe.hooks();
-    return wrote ? say(`installed ${recipe.label}'s Kiwi hooks: ${wrote}`) : Effect.void;
+    if (wrote?.kind === "wrote") return say(`installed ${recipe.label}'s Kiwi hooks: ${wrote.what}`);
+    return wrote?.kind === "refused" ? say(`${recipe.label}'s Kiwi hooks: ${wrote.why}`) : Effect.void;
   });
 
 const pauseFor = (ms: number, stop: { asked: boolean }) =>

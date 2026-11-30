@@ -66,7 +66,7 @@ test("Pi: joining from inside Pi installs its extension once, and from elsewhere
   process.env.KIWI_HOME = scratch("kiwi-pi-home-");
   expect(autoInstallExtraHooks()).toBeNull();
   process.env.PI_CODING_AGENT = "true";
-  expect(autoInstallExtraHooks()).toBe(`Pi hooks (${piExtensionPath()})`);
+  expect(autoInstallExtraHooks()).toEqual({ kind: "wrote", what: `Pi hooks (${piExtensionPath()})` });
   expect(autoInstallExtraHooks()).toBeNull();
   expect(extraInstalled("pi")).toBe(true);
   uninstallExtra("pi");

@@ -7,12 +7,14 @@ import { harnessDist } from "./ui-harness.ts";
 import { approveSpec, docOpen, passOnboarding, unfold, writeBlock } from "./perf-ui.ts";
 import { CallExited, poll, runCall } from "./smoke-calls.ts";
 import { pageErrors } from "./page-errors.ts";
+import { changedHomes, isolatedHarnessEnv, snapshotHomes } from "./harness-env.ts";
 import { readInvite } from "@kiwi/core/invite.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const DIST = harnessDist(process.argv[2]);
 
+const callerHomes = snapshotHomes(process.env);
 const data = mkdtempSync(join(tmpdir(), "kiwi-app-smoke-"));
 const cli = join(data, "cli");
 mkdirSync(join(cli, "bin"), { recursive: true });
@@ -21,7 +23,13 @@ for (const opener of ["open", "xdg-open"]) {
   writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
   chmodSync(join(cli, "bin", opener), 0o755);
 }
-const cliEnv = { KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
+const cliEnv = {
+  KIWI_MODEL: "claude-sonnet-5-5",
+  ...isolatedHarnessEnv(process.env, join(cli, "harness")),
+  KIWI_HOME: join(cli, "home"),
+  CLAUDE_CONFIG_DIR: join(cli, "no-claude"),
+  PATH: `${join(cli, "bin")}:${process.env.PATH}`,
+};
 
 const CALL_MS = 30_000;
 const JOIN_MS = 90_000;
@@ -376,6 +384,9 @@ try {
   relay.kill();
   rmSync(data, { recursive: true, force: true });
 }
+
+const touched = changedHomes(callerHomes, snapshotHomes(process.env));
+if (touched.length) errors.push(`the smoke changed the caller's harness files: ${touched.join(", ")}`);
 
 if (errors.length) {
   console.error(`\nApp smoke failed:\n${errors.map((e) => `  ${e}`).join("\n")}\n(screenshot: ${join(tmpdir(), "kiwi-app-smoke-failure.png")})`);

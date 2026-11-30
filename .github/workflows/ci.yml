@@ -231,7 +231,14 @@ jobs:
       - name: app smoke
         if: ${{ !cancelled() && matrix.part == 'app' }}
         timeout-minutes: 5
-        run: bun scripts/smoke-app.ts
+        env:
+          CODEX_THREAD_ID: smoke-sentinel
+          KIWI_SOURCE_HOOKS: "1"
+        run: |
+          sentinel="$RUNNER_TEMP/harness-sentinel"
+          mkdir -p "$sentinel/codex"
+          printf '{"hooks":{"sentinel":[]}}\n' > "$sentinel/codex/hooks.json"
+          KIWI_CODEX_DIR="$sentinel/codex" CODEX_HOME="$sentinel/codex-home" CLAUDE_CONFIG_DIR="$sentinel/claude" KIWI_GEMINI_DIR="$sentinel/gemini" bun scripts/smoke-app.ts
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -5,7 +5,7 @@ import { agyHere, kimiCodePid, mimoHere, piHere, zcodePid } from "../../ancestry
 import { loadConfig } from "../../config.ts";
 import type { NamedHookHarness } from "../../seats.ts";
 import { isRecord, readJson, writeJson } from "../files.ts";
-import { EVENTS, hookCommand, isOurHook, isOurHookCommand } from "../self.ts";
+import { EVENTS, hookCommand, isOurHook, isOurHookCommand, migrated, refuseFromSource, sourceHooksRefused, type HookWrite } from "../self.ts";
 import type { HookRow } from "@kiwi/core/harnesses.ts";
 import { agyInstalled, installAgy, uninstallAgy } from "./agy.ts";
 import { claudeHooksRow, hooksInstalled, installHooks, uninstallHooks } from "./claude.ts";
@@ -121,6 +121,7 @@ function cursorFileInstalled(path: string): boolean {
 }
 
 export function installExtra(h: ExtraHarness): string {
+  refuseFromSource();
   const path = harnessPath(h);
   if (h === "codex") installClaudeShaped(path, "codex", EVENTS, (event) => (event === "UserPromptSubmit" ? 20 : 30));
   else if (h === "gemini") installClaudeShaped(path, "gemini", GEMINI_EVENTS, (event) => (event === "BeforeAgent" ? 20_000 : 30_000), "*");
@@ -177,7 +178,7 @@ export function migrateExtraHooks(): string[] {
   if (process.env.KIWI_NO_HOOKS) return [];
   try {
     const choice = loadConfig().harnessHooks ?? {};
-    return NAMED_HOOKS.filter((h) => choice[h] !== "off" && unflagged(h)).map((h) => installExtra(h));
+    return NAMED_HOOKS.filter((h) => choice[h] !== "off" && unflagged(h)).flatMap((h) => migrated(() => installExtra(h)) ?? []);
   } catch {
     // A hook must not fail over a hooks file it can't read or write.
     return [];
@@ -202,20 +203,22 @@ const HARNESS_LABEL: Record<ExtraHarness, string> = {
   agy: "Antigravity CLI",
 };
 
-export function autoInstallExtraHooks(): string | null {
+export function autoInstallExtraHooks(): HookWrite | null {
   if (process.env.KIWI_NO_HOOKS) return null;
+  const why = sourceHooksRefused();
   const choice = loadConfig().harnessHooks ?? {};
   const wrote: string[] = [];
   for (const h of EXTRA_HARNESSES) {
     if (!insideHarness(h) || choice[h] === "off") continue;
     try {
       if (extraInstalled(h)) continue;
+      if (why) return { kind: "refused", why };
       wrote.push(`${HARNESS_LABEL[h]} hooks (${installExtra(h)})`);
     } catch {
       // A corrupt file must not fail join.
     }
   }
-  return wrote.length ? wrote.join(", ") : null;
+  return wrote.length ? { kind: "wrote", what: wrote.join(", ") } : null;
 }
 
 export function installDetected(listen = false): string[] {

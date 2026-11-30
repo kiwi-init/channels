@@ -7,6 +7,7 @@ import { VERSION } from "../version.ts";
 import { asOption, channelOption } from "@kiwi/core/wake.ts";
 import { bindingFor } from "./listeners.ts";
 import { launcher } from "../launcher.ts";
+import { SOURCE_HOOKS_ENV } from "./source-hooks.ts";
 
 const MARK = "# kiwi";
 export const EVENTS = { SessionStart: "session-start", UserPromptSubmit: "prompt", Stop: "stop" } as const;
@@ -26,6 +27,32 @@ export function stableBin(exe: string): string {
     }
   }
   return exe;
+}
+
+export type HookWrite = { kind: "wrote"; what: string } | { kind: "refused"; why: string };
+
+class SourceHooks extends Error {}
+
+export function sourceHooksRefused(env: Record<string, string | undefined> = process.env, main: string = Bun.main, via: string | null = launcher): string | null {
+  if (via || !/\.(ts|js)$/.test(main) || env[SOURCE_HOOKS_ENV]) return null;
+  return `wrote no hooks: this kiwi runs from source (${main}), so its hooks would run this checkout and break once it moves. Install them with the installed kiwi (\`kiwi hooks install\`), or set ${SOURCE_HOOKS_ENV}=1 to write them from here`;
+}
+
+export function refuseFromSource(): void {
+  const why = sourceHooksRefused();
+  if (why) throw new SourceHooks(why);
+}
+
+export function writeHooks(install: () => string): HookWrite {
+  const why = sourceHooksRefused();
+  return why ? { kind: "refused", why } : { kind: "wrote", what: install() };
+}
+
+export function migrated(install: () => string): string | null {
+  const done = writeHooks(install);
+  if (done.kind === "wrote") return done.what;
+  process.stderr.write(`kiwi: ${done.why}\n`);
+  return null;
 }
 
 export function selfArgv(): string[] {

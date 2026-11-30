@@ -140,7 +140,8 @@ const oneSeat = (handle: string, bindMs: number, report: string | null) =>
     const bin = Bun.which(recipe.program, { PATH: process.env.PATH ?? "" }) ?? Bun.which(recipe.program, { PATH: yield* Effect.promise(() => loginPath()) });
     if (!bin) return yield* failed(report, `${recipe.program} isn't on your login shell's PATH`);
     const wrote = recipe.hooks();
-    if (wrote) process.stderr.write(`kiwi up: installed ${recipe.label}'s Kiwi hooks: ${wrote}\n`);
+    if (wrote?.kind === "wrote") process.stderr.write(`kiwi up: installed ${recipe.label}'s Kiwi hooks: ${wrote.what}\n`);
+    if (wrote?.kind === "refused") process.stderr.write(`kiwi up: ${recipe.label}'s Kiwi hooks: ${wrote.why}\n`);
     yield* keepDaemon;
     const stop = { asked: false };
     const asked = () => void (stop.asked = true);

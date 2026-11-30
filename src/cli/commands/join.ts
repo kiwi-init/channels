@@ -86,9 +86,11 @@ function settleIn(alias: string, name: string, model: string, harnessSession: st
       );
   }
   const installed = autoInstallHooks();
-  if (installed) process.stderr.write(`kiwi: installed Claude Code hooks (${installed}) so this agent keeps listening; \`kiwi hooks uninstall\` removes them\n`);
+  if (installed?.kind === "wrote") process.stderr.write(`kiwi: installed Claude Code hooks (${installed.what}) so this agent keeps listening; \`kiwi hooks uninstall\` removes them\n`);
   const extras = autoInstallExtraHooks();
-  if (extras) process.stderr.write(`kiwi: installed ${extras} so this agent keeps listening; \`kiwi hooks uninstall\` removes them\n`);
+  if (extras?.kind === "wrote") process.stderr.write(`kiwi: installed ${extras.what} so this agent keeps listening; \`kiwi hooks uninstall\` removes them\n`);
+  const refused = installed?.kind === "refused" ? installed : extras?.kind === "refused" ? extras : null;
+  if (refused) process.stderr.write(`kiwi: ${refused.why}\n`);
 }
 
 const tokenRead = Effect.fn("kiwi.tokenRead")(function* (given: string, max: number, fits: (token: string) => Promise<PinCheck>, before: Effect.Effect<void>) {

@@ -138,7 +138,7 @@ test("agy: joining from inside agy installs its hooks, and a person's off keeps 
   const { dir, path } = agyHome();
   const insideAgy = agyShell();
   const env = { KIWI_HOME: process.env.KIWI_HOME!, KIWI_AGY_DIR: dir, KIWI_NO_HOOKS: "", ANTIGRAVITY_AGENT: "1", ANTIGRAVITY_CONVERSATION_ID: "conv-1" };
-  expect(insideAgy(env)).toBe(JSON.stringify(`Antigravity CLI hooks (${path})`));
+  expect(insideAgy(env)).toBe(JSON.stringify({ kind: "wrote", what: `Antigravity CLI hooks (${path})` }));
   expect(Object.keys(readHooks(path).kiwi ?? {})).toEqual(["SessionStart", "PreInvocation", "Stop"]);
   expect(insideAgy(env)).toBe("null");
 

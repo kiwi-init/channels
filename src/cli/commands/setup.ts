@@ -6,7 +6,7 @@ import { home, Keystore } from "../../config.ts";
 import { daemonHello, stopDaemon } from "../../daemon.ts";
 import { cleanup } from "../../cleanup.ts";
 import { VERSION } from "../../version.ts";
-import { hooksInstalled, installHooks } from "../../hooks.ts";
+import { hooksInstalled, installHooks, writeHooks } from "../../hooks.ts";
 import { binDir, ensureOnPath, profileFor } from "@kiwi/core/node/shell-path.ts";
 import { compareVersions } from "@kiwi/core/versions.ts";
 import { opt } from "../args.ts";
@@ -41,8 +41,8 @@ export const setupCommands: Record<string, Command> = {
           yield* keys.update((c) => {
             c.claudeHooks = yes ? "on" : "off";
           });
-          if (yes) installHooks();
-          out(yes ? "   Added.\n" : "   Skipped. kiwi hooks install adds them any time.\n");
+          const done = yes ? writeHooks(() => installHooks()) : null;
+          out(done?.kind === "wrote" ? "   Added.\n" : done?.kind === "refused" ? `   Not added: ${done.why}.\n` : "   Skipped. kiwi hooks install adds them any time.\n");
         }
       }
       if (!Bun.which("kiwi")) {

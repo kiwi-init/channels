@@ -1,0 +1,1 @@
+export const SOURCE_HOOKS_ENV = "KIWI_SOURCE_HOOKS";

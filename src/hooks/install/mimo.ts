@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { loadConfig } from "../../config.ts";
-import { hookCommand, isOurHook, LISTEN } from "../self.ts";
+import { hookCommand, isOurHook, LISTEN, migrated, refuseFromSource } from "../self.ts";
 
 const MARK = "kiwi-mimo-plugin";
 
@@ -181,6 +181,7 @@ function listenIn(text: string): string | null {
 }
 
 export function installMimo(): string {
+  refuseFromSource();
   const path = mimoPluginPath();
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, mimoPluginSource(hookCommand(LISTEN)));
@@ -217,7 +218,7 @@ export function migrateMimo(): string | null {
     const text = readFileSync(mimoPluginPath(), "utf8");
     const listen = listenIn(text);
     if (!text.includes(`const MARK = "${MARK}";`) || !listen || !isOurHook(listen, LISTEN) || text === mimoPluginSource(listen)) return null;
-    return installMimo();
+    return migrated(installMimo);
   } catch {
     // No plugin file, or one we can't read or parse: there is no plugin of ours to bring up to date.
     return null;
