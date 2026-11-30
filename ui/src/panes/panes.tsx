@@ -73,6 +73,7 @@ function docName(channel: Channel, doc: Exclude<Doc, { kind: "panel" }>): string
   if (doc.kind === "now") return t("panes.now")
   if (doc.kind === "blank") return t("panes.blank.name")
   if (doc.kind === "activity") return t("panes.activity")
+  if (doc.kind === "terminal") return doc.agent ? nickname(channel, doc.agent) : t("term.label")
   const task = channel.tasks.find((x) => x.id === doc.task)
   return task ? `T${task.id} ${wordsPlain(task.title, channel.nicknames)}` : `T${doc.task}`
 }
@@ -91,6 +92,7 @@ function PanelDoc({ channel, panel }: { channel: Channel; panel: Panel }) {
 
 const Page = later(() => import("~/panes/page").then((m) => m.Page))
 const ActivityPage = later(() => import("~/panes/activity").then((m) => m.ActivityPage))
+const TerminalPanel = later(() => import("~/term/panel").then((m) => m.TerminalPanel))
 
 const PICKS: readonly { key: Key; page: PanePage }[] = [
   { key: "panes.now", page: { at: "doc", doc: { kind: "now" } } },
@@ -120,6 +122,7 @@ function DocView({ channel, id, doc }: { channel: Channel; id: string; doc: Doc 
   if (doc.kind === "panel") return <PanelDoc channel={channel} panel={doc.panel} />
   if (doc.kind === "blank") return <BlankPane code={channel.code} id={id} />
   if (doc.kind === "activity") return <ActivityPage channel={channel} />
+  if (doc.kind === "terminal") return <TerminalPanel pane={doc.pane} />
   return <Page channel={channel} view={doc} />
 }
 

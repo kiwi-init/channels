@@ -18,6 +18,7 @@ export interface Shot {
   broken?: true
   wm?: "floating"
   copyRefused?: true
+  terminal?: true
 }
 
 const PAID: Partial<Usage> = { plan: "paid", used: 3_120, limit: 100_000, paidLimit: 100_000, upgradeUrl: null, billingUrl: "https://billing.stripe.com/demo" }
@@ -98,6 +99,10 @@ export const SHOTS: Record<string, Shot> = {
   compacted: { scenario: "compacted", channel: "kiwi" },
   events: { scenario: "events", channel: "kiwi" },
   activity: { scenario: "events", channel: "kiwi", track: "activity" },
+  terminal: { ...kiwi(), terminal: true },
+  "terminal-cinder": { ...kiwi(), terminal: true, prefs: { darkTheme: "cinder-peak" } },
+  "terminal-oled": { ...kiwi(), terminal: true, prefs: { darkTheme: "channels-oled" } },
+  "terminal-cathode": { ...kiwi(), terminal: true, prefs: { darkTheme: "cathode-amber", lightTheme: "sunlit-parchment" } },
   "ci-live": { scenario: "ci-live", channel: "kiwi" },
   "event-runs": { scenario: "event-runs", channel: "kiwi" },
   stash: kiwi(),

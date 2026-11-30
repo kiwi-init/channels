@@ -4,7 +4,7 @@ import type { Where } from "~/model"
 import { startNav, type Nav, type Panel } from "~/nav"
 import type { Tab } from "~/places"
 
-export type Doc = { kind: "task"; task: number } | { kind: "now" } | { kind: "panel"; panel: Panel } | { kind: "blank" } | { kind: "activity" }
+export type Doc = { kind: "task"; task: number } | { kind: "now" } | { kind: "panel"; panel: Panel } | { kind: "blank" } | { kind: "activity" } | { kind: "terminal"; pane: string; agent?: string }
 
 export const BLANK: Page = { at: "doc", doc: { kind: "blank" } }
 
@@ -86,9 +86,17 @@ function grown(code: string, raw: unknown): Node | null {
   return { kind: "leaf", id: node.id, nav, ...(node.doc ? { doc: keptDoc(node.doc) } : {}) }
 }
 
-const DOCS: ReadonlySet<unknown> = new Set<Doc["kind"]>(["task", "now", "panel", "blank", "activity"])
+const DOCS: ReadonlySet<unknown> = new Set<Doc["kind"]>(["task", "now", "panel", "blank", "activity", "terminal"])
 
-const keptDoc = (doc: unknown): Doc => (doc && typeof doc === "object" && DOCS.has((doc as { kind?: unknown }).kind) ? (doc as Doc) : { kind: "blank" })
+const TMUX_PANE = /^%\d{1,10}$/
+
+function keptDoc(doc: unknown): Doc {
+  if (!doc || typeof doc !== "object" || !DOCS.has((doc as { kind?: unknown }).kind)) return { kind: "blank" }
+  const d = doc as Doc
+  if (d.kind !== "terminal") return d
+  if (typeof d.pane !== "string" || !TMUX_PANE.test(d.pane)) return { kind: "blank" }
+  return { kind: "terminal", pane: d.pane, ...(typeof d.agent === "string" && d.agent ? { agent: d.agent } : {}) }
+}
 
 export function savedLayouts(text: string): Map<string, Layout> {
   const out = new Map<string, Layout>()

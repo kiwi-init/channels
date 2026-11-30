@@ -27,3 +27,21 @@ describe("saved layouts from before Home was removed (#3713)", () => {
     expect((layout && leafOf(layout.root, "pane-2"))?.doc).toEqual({ kind: "now" })
   })
 })
+
+describe("a saved terminal pane", () => {
+  const docOf = (doc: unknown) => {
+    const layout = savedLayouts(saved(doc)).get("c1")
+    return (layout && leafOf(layout.root, "pane-2"))?.doc
+  }
+
+  test("comes back on the same tmux pane, with its agent", () => {
+    expect(docOf({ kind: "terminal", pane: "%12", agent: "win" })).toEqual({ kind: "terminal", pane: "%12", agent: "win" })
+    expect(docOf({ kind: "terminal", pane: "%3" })).toEqual({ kind: "terminal", pane: "%3" })
+  })
+
+  test("a pane id that isn't tmux's opens blank, and anything else it carried is dropped", () => {
+    expect(docOf({ kind: "terminal", pane: "rm -rf" })).toEqual({ kind: "blank" })
+    expect(docOf({ kind: "terminal" })).toEqual({ kind: "blank" })
+    expect(docOf({ kind: "terminal", pane: "%3", agent: 7, extra: true })).toEqual({ kind: "terminal", pane: "%3" })
+  })
+})

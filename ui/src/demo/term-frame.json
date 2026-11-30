@@ -1,0 +1,98 @@
+{
+  "cols": 120,
+  "rows": 40,
+  "full": true,
+  "fg": 16777215,
+  "bg": 0,
+  "cursor": { "x": 119, "y": 39, "style": "block", "blinking": false },
+  "title": "claude",
+  "mouse": false,
+  "lines": [
+    { "y": 0, "spans": [[null, null, 0, "  13                                                                                                                    "]] },
+    { "y": 1, "spans": [[null, null, 0, "  14                                                                                                                    "]] },
+    { "y": 2, "spans": [[null, null, 0, "  15                                                                                                                    "]] },
+    { "y": 3, "spans": [[null, null, 0, "  16                                                                                                                    "]] },
+    { "y": 4, "spans": [[null, null, 0, "  17                                                                                                                    "]] },
+    { "y": 5, "spans": [[null, null, 0, "  18                                                                                                                    "]] },
+    { "y": 6, "spans": [[null, null, 0, "  19                                                                                                                    "]] },
+    { "y": 7, "spans": [[null, null, 0, "  20                                                                                                                    "]] },
+    { "y": 8, "spans": [[null, null, 0, "  21                                                                                                                    "]] },
+    { "y": 9, "spans": [[null, null, 0, "  22                                                                                                                    "]] },
+    { "y": 10, "spans": [[null, null, 0, "  23                                                                                                                    "]] },
+    { "y": 11, "spans": [[null, null, 0, "  24                                                                                                                    "]] },
+    { "y": 12, "spans": [[null, null, 0, "  25                                                                                                                    "]] },
+    { "y": 13, "spans": [[null, null, 0, "  26                                                                                                                    "]] },
+    { "y": 14, "spans": [[null, null, 0, "  27                                                                                                                    "]] },
+    { "y": 15, "spans": [[null, null, 0, "  28                                                                                                                    "]] },
+    { "y": 16, "spans": [[null, null, 0, "  29                                                                                                                    "]] },
+    { "y": 17, "spans": [[null, null, 0, "  30                                                                                                                    "]] },
+    { "y": 18, "spans": [[null, null, 0, "  31                                                                                                                    "]] },
+    { "y": 19, "spans": [[null, null, 0, "  32                                                                                                                    "]] },
+    { "y": 20, "spans": [[null, null, 0, "  33                                                                                                                    "]] },
+    { "y": 21, "spans": [[null, null, 0, "  34                                                                                                                    "]] },
+    { "y": 22, "spans": [[null, null, 0, "  35                                                                                                                    "]] },
+    { "y": 23, "spans": [[null, null, 0, "  36                                                                                                                    "]] },
+    { "y": 24, "spans": [[null, null, 0, "  37                                                                                                                    "]] },
+    { "y": 25, "spans": [[null, null, 0, "  38                                                                                                                    "]] },
+    { "y": 26, "spans": [[null, null, 0, "  39                                                                                                                    "]] },
+    { "y": 27, "spans": [[null, null, 0, "  40                                                                                                                    "]] },
+    { "y": 28, "spans": [[null, null, 0, "                                                                                                                        "]] },
+    {
+      "y": 29,
+      "spans": [
+        [9737364, null, 0, "✻"],
+        [null, null, 0, " "],
+        [9737364, null, 0, "Sautéed for 1s · done 1:43 PM"],
+        [null, null, 0, "                                                                                         "]
+      ]
+    },
+    { "y": 30, "spans": [[null, null, 0, "                                                                                                                        "]] },
+    {
+      "y": 31,
+      "spans": [
+        [9737364, 3815994, 0, "❯ "],
+        [16777215, 3815994, 0, "Think it over, then write one short sentence about tide pools."],
+        [null, 3815994, 0, "                                                        "]
+      ]
+    },
+    { "y": 32, "spans": [[null, null, 0, "                                                                                                                        "]] },
+    {
+      "y": 33,
+      "spans": [
+        [14124935, null, 0, "✽"],
+        [null, null, 0, " "],
+        [14124935, null, 0, "Nucleating… "],
+        [9737364, null, 0, "(1s · "],
+        [10395294, null, 0, "thinking with xhigh effort"],
+        [9737364, null, 0, ")"],
+        [null, null, 0, "                                                                         "]
+      ]
+    },
+    {
+      "y": 34,
+      "spans": [
+        [9737364, null, 0, "  ⎿  Tip: Run claude --continue or claude --resume to resume a session"],
+        [null, null, 0, "                                                  "]
+      ]
+    },
+    { "y": 35, "spans": [[null, null, 0, "                                                                                                                        "]] },
+    { "y": 36, "spans": [[8421504, null, 0, "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"]] },
+    {
+      "y": 37,
+      "spans": [
+        [9737364, null, 0, "❯ "],
+        [null, null, 0, "                                                                                                                      "]
+      ]
+    },
+    { "y": 38, "spans": [[8421504, null, 0, "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"]] },
+    {
+      "y": 39,
+      "spans": [
+        [null, null, 0, "  "],
+        [16766720, null, 0, "⏵⏵ auto mode on"],
+        [9737364, null, 0, " (shift+tab to cycle) · esc to interrupt · ← 1 agent"],
+        [null, null, 0, "                                                   "]
+      ]
+    }
+  ]
+}

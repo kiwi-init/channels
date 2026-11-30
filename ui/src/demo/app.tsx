@@ -5,6 +5,9 @@ import { DEMO_PREFS } from "~/demo/data"
 import { DEMO_HANDLES, navWithDemoHandles, renamedAgents, withDemoHandles } from "~/demo/handles"
 import { useDemo } from "~/demo/provider"
 import { pressCopyOnceReady, refuseCopies } from "~/demo/copy-refused"
+import { demoTerminal } from "~/demo/terminal"
+import { showDoc } from "~/panes/ops"
+import { layoutOf, setLayout, type Node } from "~/panes/store"
 import { DEMO_FROZEN, SHOTS } from "~/demo/shots"
 import { SceneFrozen } from "~/meadow/settle"
 import { seedThreadDoc } from "~/demo/thread-doc"
@@ -32,6 +35,7 @@ if (!shot?.onboarding) rememberOnboarded(false)
 keepTab(shot?.track ?? "now")
 if (shot?.wm) document.documentElement.dataset["wm"] = shot.wm
 if (shot?.copyRefused) refuseCopies()
+if (shot?.terminal) demoTerminal()
 
 const SWITCH_AFTER_MS = 400
 
@@ -49,6 +53,21 @@ export function DemoApp() {
   const [mended, setMended] = useState(false)
   useEffect(uiBooted, [])
   useEffect(() => (shot?.copyRefused ? pressCopyOnceReady() : undefined), [])
+  useEffect(() => {
+    const code = shot?.terminal ? shot.channel : null
+    if (!code) return
+    const wider = (node: Node): Node => {
+      if (node.kind === "leaf") return node
+      const holds = [node.a, node.b].some((n) => n.kind === "leaf" && n.doc?.kind === "terminal")
+      return { ...node, ...(holds ? { ratio: 0.25 } : {}), a: wider(node.a), b: wider(node.b) }
+    }
+    const timer = setTimeout(() => {
+      showDoc(code, null, { kind: "terminal", pane: "%1", agent: "win" }, false)
+      const layout = layoutOf(code)
+      setLayout(code, { ...layout, root: wider(layout.root) })
+    }, SWITCH_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [])
   useKeepPlace(nav)
   useEffect(() => {
     const fromHash = () => {

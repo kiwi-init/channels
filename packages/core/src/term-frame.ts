@@ -120,7 +120,7 @@ export interface TermKey {
   action?: "press" | "repeat" | "release";
 }
 
-type TermMouseButton = "left" | "right" | "middle" | "wheelUp" | "wheelDown" | "wheelLeft" | "wheelRight";
+export type TermMouseButton = "left" | "right" | "middle" | "wheelUp" | "wheelDown" | "wheelLeft" | "wheelRight";
 
 export interface TermMouse {
   action: "press" | "release" | "motion";
@@ -162,6 +162,9 @@ export function readTermMouse(v: unknown): TermMouse | null {
 }
 
 const KEY_CODE = /^[A-Za-z0-9]{1,24}$/;
+
+/** The code of text that arrives with no key of its own: an IME's commit. */
+export const IME_CODE = "Unidentified";
 
 export function readTermKey(v: unknown): TermKey | null {
   if (!v || typeof v !== "object") return null;
