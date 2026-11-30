@@ -186,28 +186,40 @@ function RunCommand({ channel, name, setName, taken }: NameProps) {
       )}
       <div className="field">
         <span className="field-label">{t("modals.add.agent.command")}</span>
-        {failed ? (
-          <div className="invite-failed">
-            <span>{t("modals.add.agent.command.failed")}</span>
-            <button type="button" className="btn is-small" onClick={retry}>
-              {t("modals.add.agent.try.again")}
-            </button>
-          </div>
-        ) : (
-          <CopyBox text={line} onCopy={copy} label={t("modals.add.agent.copy.command")} disabled={!!problem} wrap />
-        )}
-        {!failed && <WorksOnce line={line} />}
+        <CommandBox line={line} failed={failed} copy={copy} retry={retry} disabled={!!problem} />
         {check && <span className="field-hint">{t("modals.add.agent.invite.check", { check })}</span>}
       </div>
     </>
   )
 }
 
-function WorksOnce({ line }: { line: string | null }) {
-  const now = useNow(60_000)
+export type InviteState = { kind: "live"; left: number } | { kind: "expired" }
+
+export function inviteState(line: string | null, now: number): InviteState | null {
   const invite = line ? peekInvite(/--invite ([A-Za-z0-9_-]+)/.exec(line)?.[1]) : null
   if (!invite) return null
-  return <span className="field-hint">{t("modals.add.agent.invite.once", { left: lasting(invite.expiresAt - now) })}</span>
+  const left = invite.expiresAt - now
+  return left > 0 ? { kind: "live", left } : { kind: "expired" }
+}
+
+export function CommandBox({ line, failed, copy, retry, disabled }: { line: string | null; failed: boolean; copy: () => Promise<CopyResult>; retry: () => void; disabled?: boolean }) {
+  const now = useNow(30_000)
+  const state = failed ? null : inviteState(line, now)
+  if (failed || state?.kind === "expired")
+    return (
+      <div className="invite-failed" role="status">
+        <span>{failed ? t("modals.add.agent.command.failed") : t("modals.add.agent.invite.expired")}</span>
+        <button type="button" className="btn is-small" onClick={retry}>
+          {failed ? t("modals.add.agent.try.again") : t("modals.add.agent.invite.renew")}
+        </button>
+      </div>
+    )
+  return (
+    <>
+      <CopyBox text={line} onCopy={copy} label={t("modals.add.agent.copy.command")} disabled={disabled} wrap />
+      {state && <span className="field-hint">{t("modals.add.agent.invite.once", { left: lasting(state.left) })}</span>}
+    </>
+  )
 }
 
 export function AddAgentCard({ channel }: { channel: Channel }) {
@@ -217,19 +229,7 @@ export function AddAgentCard({ channel }: { channel: Channel }) {
     <section className="add-card" aria-label={t("modals.add.agent.title")}>
       <p className="add-card-title">{t("modals.add.agent.title")}</p>
       <p className="dim">{t("modals.add.agent.card.hint")}</p>
-      {failed ? (
-        <div className="invite-failed">
-          <span>{t("modals.add.agent.command.failed")}</span>
-          <button type="button" className="btn is-small" onClick={retry}>
-            {t("modals.add.agent.try.again")}
-          </button>
-        </div>
-      ) : (
-        <>
-          <CopyBox text={line} onCopy={copy} label={t("modals.add.agent.copy.command")} wrap />
-          <WorksOnce line={line} />
-        </>
-      )}
+      <CommandBox line={line} failed={failed} copy={copy} retry={retry} />
     </section>
   )
 }
