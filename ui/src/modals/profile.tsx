@@ -272,7 +272,7 @@ function Manage({ channel, person }: { channel: Channel; person: Person }) {
   const persona = personaOf(app.personas, person.persona)
   const owns = channel.youOwn
   const edits = owns || (!!channel.youManageAgents && agent)
-  const approves = (owns || !!channel.youTrusted) && agent && person.role !== "lead" && !person.left
+  const approves = (owns || !!channel.youTrusted) && agent && person.name !== channel.lead && !person.left
   const trust = !person.readOnly && trusted({ addsAgents: !!person.addsAgents, answersDecisions: !!person.answersDecisions, managesAgents: !!person.managesAgents })
   const remove = () => {
     app.actions.removeMember(channel.code, person.name)

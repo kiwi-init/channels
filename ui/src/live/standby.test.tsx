@@ -39,7 +39,7 @@ const trustedSeat: Channel = { ...duty, youOwn: false, youManageAgents: true, yo
 const managerOnly: Channel = { ...duty, youOwn: false, youManageAgents: true, youTrusted: false }
 
 describe("the owner approves a standby lead from an agent's profile (#2723)", () => {
-  test("the owner and a person the owner trusts see the control on an agent; a manager who isn't trusted doesn't, nor does anyone on the channel's own lead", () => {
+  test("the owner and a person the owner trusts see the control on an agent; a manager who isn't trusted doesn't, and nobody sees it on the lead on duty", () => {
     const plain = duty.people.find((p) => p.kind === "agent" && !p.duty && !p.you)!.name
     expect([control(profile(owned, "win")), control(profile(owned, plain)), control(profile(trustedSeat, "win"))]).toEqual(["on", "off", "on"])
     expect([control(profile(managerOnly, "win")), control(profile(owned, "nova"))]).toEqual([null, null])

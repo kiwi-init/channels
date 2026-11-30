@@ -33,6 +33,7 @@ interface Said {
   from: string;
   body?: string;
   block?: { th: string; id: string };
+  ev?: { op: string; name?: string; on?: boolean };
 }
 
 const said = async (as: string): Promise<Said[]> =>
@@ -132,6 +133,46 @@ try {
       throw e;
     }
   });
+  await page.keyboard.press("Escape");
+  step(at);
+
+  at = "the owner approves the agent as a standby lead from its profile, and withdraws it";
+  const standbyOps = async (): Promise<Said[]> =>
+    (await kiwi(["-c", "smoke", "--as", "bot", "log", "--all", "-n", "80", "--json"]))
+      .split("\n")
+      .flatMap((line) => (line.trim().startsWith("{") ? [JSON.parse(line) as Said] : []))
+      .filter((m) => m.ev?.op === "lead.standby");
+  const signedStandby = async (on: boolean, count: number) => {
+    for (let i = 0; i < 75; i++) {
+      const ops = await standbyOps();
+      if (ops.length >= count) {
+        const last = ops.at(-1)!;
+        const want = { from: "smoke", body: on ? "approved bot as a standby lead" : "withdrew bot's standby lead approval", ev: { op: "lead.standby", name: "bot", on } };
+        const got = { from: last.from, body: last.body, ev: last.ev };
+        if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`the standby op the switch sent is ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+        return;
+      }
+      await page.waitForTimeout(200);
+    }
+    throw new Error(`the switch sent no lead.standby op (${on ? "approve" : "withdraw"})`);
+  };
+  await page.getByRole("region", { name: "Agents", exact: true }).getByRole("button", { name: /bot/ }).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "View profile" }).click();
+  const standbySwitch = page.getByRole("dialog").getByRole("switch", { name: "Standby lead" });
+  const standbyTag = page.getByRole("dialog").getByText("standby lead", { exact: true });
+  await standbySwitch.waitFor({ timeout: 15000 });
+  if ((await standbySwitch.getAttribute("aria-checked")) !== "false" || (await standbyTag.count())) throw new Error("the agent reads as a standby before the owner approved it");
+  await standbySwitch.click();
+  await signedStandby(true, 1);
+  await standbyTag.waitFor({ timeout: 15000 });
+  if ((await standbySwitch.getAttribute("aria-checked")) !== "true") throw new Error("the switch didn't turn on after the approval folded");
+  if (!(await kiwi(["-c", "smoke", "--as", "bot", "lead"])).includes("standby leads: bot")) throw new Error("kiwi lead doesn't list bot as a standby after the owner approved it in the app");
+  await shot("standby");
+  await standbySwitch.click();
+  await signedStandby(false, 2);
+  await standbyTag.waitFor({ state: "detached", timeout: 15000 });
+  if ((await standbySwitch.getAttribute("aria-checked")) !== "false") throw new Error("the switch didn't turn off after the withdrawal folded");
+  if (!(await kiwi(["-c", "smoke", "--as", "bot", "lead"])).includes("standby leads: none approved")) throw new Error("kiwi lead still lists a standby after the owner withdrew it in the app");
   await page.keyboard.press("Escape");
   step(at);
 
