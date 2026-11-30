@@ -160,7 +160,11 @@ describe("the daemon socket", () => {
     await expect(ask({ id: 1, verb: "listening" })).resolves.toEqual({ id: 1, ok: false, error: expect.stringMatching(/token/) });
     await expect(ask({ id: 1, verb: "listening", token: "not-the-one" })).resolves.toEqual({ id: 1, ok: false, error: expect.stringMatching(/token/) });
     await expect(ask({ id: 1, verb: "launch", token: "not-the-one" })).resolves.toEqual({ id: 1, ok: false, error: expect.stringMatching(/token/) });
-    await expect(ask({ id: 1, verb: "term", pane: "nope", cols: 80, rows: 24, token })).resolves.toEqual({ id: 1, ok: false, error: expect.stringMatching(/term needs \{"pane": "%3", "cols", "rows"\}/) });
+    await expect(ask({ id: 1, verb: "term", pane: "nope", cols: 80, rows: 24, token })).resolves.toEqual({
+      id: 1,
+      ok: false,
+      error: expect.stringMatching(/term needs \{"pane": "%3", "cols", "rows"\}/),
+    });
     for (const verb of ["launch", "loop", "folders"])
       await expect(ask({ id: 1, verb, token })).resolves.toEqual({ id: 1, ok: false, error: expect.stringMatching(new RegExp(`unknown verb "${verb}"`)) });
     await expect(ask({ id: 1, verb: "listening", token })).resolves.toMatchObject({ ok: true });

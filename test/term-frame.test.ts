@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { encodeFrame, lineText, readTermKey, spanCells, TERM_FLAG, termSide, type TermCell, type TermScreen } from "../packages/core/src/term-frame.ts";
+import { encodeFrame, lineText, readTermKey, spanCells, TERM_FLAG, termSide, type TermCell, type TermScreen } from "@kiwi/core/term-frame.ts";
 import { hexKeys } from "../src/own-tmux/views.ts";
 
 const cell = (text: string, over: Partial<TermCell> = {}): TermCell => ({ text, width: 1, fg: null, bg: null, flags: 0, ...over });
