@@ -10,6 +10,7 @@ const NEWLINE = 0x0a;
 const RUN_MS = 5_000;
 const REATTACH_MS = 1_000;
 const DETACH_MS = 2_000;
+const READY_MS = 3_000;
 const SOCKET_MAX = 103;
 const MIN_TMUX: readonly [number, number] = [3, 7];
 
@@ -176,6 +177,23 @@ export class OwnTmux {
   vt(pane: string): Vt | null {
     const t = this.tracked.get(pane);
     return t && !t.seeding ? t.vt : null;
+  }
+
+  async ready(pane: string, ms = READY_MS): Promise<Vt | null> {
+    if (this.vt(pane) || !this.attached()) return this.vt(pane);
+    if (!this.tracked.has(pane) && !(await this.command(["display-message", "-p", "-t", pane, "#{pane_id}"])).ok) return null;
+    if (this.vt(pane) || !this.attached()) return this.vt(pane);
+    return new Promise((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        off();
+        resolve(this.vt(pane));
+      };
+      const timer = setTimeout(done, ms);
+      const off = this.on((e) => {
+        if (e.type === "detached" || ((e.type === "pane" || e.type === "gone") && e.pane === pane)) done();
+      });
+    });
   }
 
   command(argv: readonly string[]): Promise<Reply> {

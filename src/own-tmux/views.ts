@@ -49,8 +49,8 @@ export class Views {
     return this.panes.get(pane)?.viewers.size ?? 0;
   }
 
-  open(pane: string, cols: number, rows: number, send: (out: ViewOut) => void): { view: View; frame: TermFrame } | { error: string } {
-    const vt = this.tmux.vt(pane);
+  async open(pane: string, cols: number, rows: number, send: (out: ViewOut) => void): Promise<{ view: View; frame: TermFrame } | { error: string }> {
+    const vt = await this.tmux.ready(pane);
     if (!vt) return { error: this.tmux.attached() ? `${pane} isn't a pane of Channels' tmux, or it has no screen yet` : "Channels isn't following its tmux" };
     const w = this.panes.get(pane) ?? { viewers: new Set<Viewer>(), timer: null, title: vt.title() };
     this.panes.set(pane, w);
@@ -67,15 +67,15 @@ export class Views {
         this.fit(pane);
       },
       keys: async (key) => {
-        const v = this.tmux.vt(pane);
+        const v = await this.tmux.ready(pane);
         return !!v && (await this.type(pane, v.key(key)));
       },
       paste: async (text) => {
-        const v = this.tmux.vt(pane);
+        const v = await this.tmux.ready(pane);
         return !!v && (await this.type(pane, v.paste(text)));
       },
       mouse: async (event) => {
-        const v = this.tmux.vt(pane);
+        const v = await this.tmux.ready(pane);
         if (!v) return false;
         const bytes = v.mouse(event);
         return !bytes.length || (await this.type(pane, bytes));

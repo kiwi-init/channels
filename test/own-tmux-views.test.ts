@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -94,7 +95,7 @@ describe.skipIf(!tmux || !lib)("terminal frames and input, from Channels' own tm
   test("a panel opens on a full frame of the pane's screen, then gets only the rows that changed", async () => {
     const pane = await keysPane();
     const s = new Screen();
-    const opened = views.open(pane, 120, 40, s.take);
+    const opened = await views.open(pane, 120, 40, s.take);
     if ("error" in opened) throw new Error(opened.error);
     s.apply(opened.frame);
     expect(opened.frame.full).toBe(true);
@@ -112,7 +113,7 @@ describe.skipIf(!tmux || !lib)("terminal frames and input, from Channels' own tm
   test("keys are encoded against the program's modes: arrows in application cursor mode, ctrl and alt", async () => {
     const pane = await keysPane("app");
     const s = new Screen();
-    const opened = views.open(pane, 120, 40, s.take);
+    const opened = await views.open(pane, 120, 40, s.take);
     if ("error" in opened) throw new Error(opened.error);
     s.apply(opened.frame);
     await opened.view.keys({ code: "ArrowUp" });
@@ -130,8 +131,8 @@ describe.skipIf(!tmux || !lib)("terminal frames and input, from Channels' own tm
     const bracketed = await keysPane("paste");
     const plain = await keysPane();
     const [b, p] = [new Screen(), new Screen()];
-    const ob = views.open(bracketed, 120, 40, b.take);
-    const op = views.open(plain, 120, 40, p.take);
+    const ob = await views.open(bracketed, 120, 40, b.take);
+    const op = await views.open(plain, 120, 40, p.take);
     if ("error" in ob || "error" in op) throw new Error("didn't open");
     b.apply(ob.frame);
     p.apply(op.frame);
@@ -157,8 +158,8 @@ describe.skipIf(!tmux || !lib)("terminal frames and input, from Channels' own tm
     const asked = await keysPane("mouse");
     const plain = await keysPane();
     const [a, p] = [new Screen(), new Screen()];
-    const oa = views.open(asked, 120, 40, a.take);
-    const op = views.open(plain, 120, 40, p.take);
+    const oa = await views.open(asked, 120, 40, a.take);
+    const op = await views.open(plain, 120, 40, p.take);
     if ("error" in oa || "error" in op) throw new Error("didn't open");
     a.apply(oa.frame);
     p.apply(op.frame);
@@ -176,7 +177,7 @@ describe.skipIf(!tmux || !lib)("terminal frames and input, from Channels' own tm
   test("a burst of output reaches a viewer as a few frames, not one per write", async () => {
     const pane = await window("sh", "-c", "sleep 0.3; i=0; while [ $i -lt 200 ]; do echo line $i; i=$((i+1)); done; exec cat");
     const s = new Screen();
-    const opened = views.open(pane, 120, 40, s.take);
+    const opened = await views.open(pane, 120, 40, s.take);
     if ("error" in opened) throw new Error(opened.error);
     s.apply(opened.frame);
     await until("the last line", () => s.text().includes("line 199"));
@@ -190,12 +191,12 @@ describe.skipIf(!tmux || !lib)("terminal frames and input, from Channels' own tm
   test("a second viewer gets a full frame without taking the first one's changes, and the smallest size wins", async () => {
     const pane = await keysPane();
     const [a, b] = [new Screen(), new Screen()];
-    const oa = views.open(pane, 100, 30, a.take);
+    const oa = await views.open(pane, 100, 30, a.take);
     if ("error" in oa) throw new Error(oa.error);
     a.apply(oa.frame);
     await until("100x30", async () => (await size(pane)) === "100x30");
     await oa.view.keys({ code: "KeyQ", text: "q" });
-    const ob = views.open(pane, 80, 20, b.take);
+    const ob = await views.open(pane, 80, 20, b.take);
     if ("error" in ob) throw new Error(ob.error);
     b.apply(ob.frame);
     await until("the first viewer's q", () => a.text().includes("[71]"));
@@ -208,13 +209,46 @@ describe.skipIf(!tmux || !lib)("terminal frames and input, from Channels' own tm
     expect(views.viewers(pane)).toBe(0);
   });
 
+  test("a panel opened, and keys typed, while a resize reseeds the pane's screen wait for the new screen", async () => {
+    const pane = await keysPane();
+    const reseeding = async (cols: number, rows: number): Promise<void> => {
+      void own.resize(pane, cols, rows);
+      const end = Date.now() + 8_000;
+      while (own.vt(pane) && Date.now() < end) await new Promise((resolve) => setImmediate(resolve));
+      expect(own.vt(pane)).toBeNull();
+    };
+    await reseeding(90, 25);
+    const s = new Screen();
+    const opened = await views.open(pane, 120, 40, s.take);
+    if ("error" in opened) throw new Error(opened.error);
+    s.apply(opened.frame);
+    expect(s.text()).toBe("keys>");
+    await reseeding(100, 30);
+    expect(await opened.view.keys({ code: "Enter" })).toBe(true);
+    await until("Enter's byte", () => s.text().includes("[0d]"));
+    opened.view.close();
+  });
+
+  test("a panel opened on a pane tmux made before Channels heard of it waits for its screen", async () => {
+    const made = spawnSync(tmux!, ["-u", "-S", own.socket, "new-window", "-d", "-t", `=${OWN_SESSION}:`, "-P", "-F", "#{pane_id}", process.execPath, keysJs], { encoding: "utf8" });
+    expect(made.status).toBe(0);
+    const pane = made.stdout.trim();
+    expect(own.vt(pane)).toBeNull();
+    const s = new Screen();
+    const opened = await views.open(pane, 120, 40, s.take);
+    if ("error" in opened) throw new Error(opened.error);
+    s.apply(opened.frame);
+    await until("the keys prompt", () => s.text().includes("keys>"));
+    opened.view.close();
+  });
+
   test("a pane that goes away ends its viewers", async () => {
     const pane = await window("sh", "-c", "sleep 0.5");
     const s = new Screen();
-    const opened = views.open(pane, 80, 24, s.take);
+    const opened = await views.open(pane, 80, 24, s.take);
     if ("error" in opened) throw new Error(opened.error);
     await until("the end", () => s.ended);
-    expect("error" in views.open("%99999", 80, 24, () => {})).toBe(true);
+    expect("error" in (await views.open("%99999", 80, 24, () => {}))).toBe(true);
   });
 
   describe("through the daemon's socket", () => {
@@ -248,11 +282,12 @@ describe.skipIf(!tmux || !lib)("terminal frames and input, from Channels' own tm
       await new Promise<void>((resolve) => conn.once("connect", () => resolve()));
       const s = new Screen();
       send({ id: 1, verb: "term", pane, cols: 90, rows: 25 });
-      const first = await until("the open reply", () => replies.find((r) => r.id === 1 && r.ok === true));
+      const first = await until("the open reply", () => replies.find((r) => r.id === 1 && "ok" in r));
+      expect(first).toMatchObject({ ok: true });
       s.apply(first.frame as TermFrame);
       expect(s.text()).toBe("keys>");
       send({ id: 2, verb: "term-keys", pane, key: { code: "Enter" } });
-      await until("the keys reply", () => replies.find((r) => r.id === 2)?.ok === true);
+      expect(await until("the keys reply", () => replies.find((r) => r.id === 2))).toMatchObject({ ok: true });
       await until("Enter's byte", () => {
         for (const r of replies.filter((x) => x.id === 1 && x.frame && !x.ok)) s.apply(r.frame as TermFrame);
         replies.splice(0, replies.length, ...replies.filter((x) => !(x.id === 1 && x.frame && !x.ok)));

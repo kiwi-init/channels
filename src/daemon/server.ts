@@ -1001,15 +1001,17 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           const [cols, rows] = [termSide(params.cols), termSide(params.rows)];
           if (typeof pane !== "string" || !PANE.test(pane) || !cols || !rows) throw new Error(`term needs {"pane": "%3", "cols", "rows"}, each side 1 to ${TERM_MAX_SIDE}`);
           if (!views) throw new Error("this computer has no tmux for Channels to run agents in");
-          if (termViews.get(conn)?.has(pane)) throw new Error(`${pane} is already open on this connection`);
-          const opened = views.open(pane, cols, rows, (out) => {
+          const already = (): boolean => !!termViews.get(conn)?.has(pane);
+          if (already()) throw new Error(`${pane} is already open on this connection`);
+          const opened = await views.open(pane, cols, rows, (out) => {
             if ("ended" in out) termViews.get(conn)?.delete(pane);
             sendLine(conn, JSON.stringify({ id, ...out }));
           });
           if ("error" in opened) throw new Error(opened.error);
-          if (conn.dead) {
+          if (conn.dead || already()) {
             opened.view.close();
-            break;
+            if (conn.dead) break;
+            throw new Error(`${pane} is already open on this connection`);
           }
           termViews.set(conn, (termViews.get(conn) ?? new Map<string, TermView>()).set(pane, opened.view));
           sendLine(conn, JSON.stringify({ id, ok: true, stream: true, frame: opened.frame }));
