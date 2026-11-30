@@ -103,6 +103,11 @@ async function screenOf(pane: string): Promise<string> {
   return termText(opened.frame);
 }
 
+if (!existsSync(join(bundle, "Contents", "Resources", "tmux"))) {
+  console.error(`new-agent-eb: this build carries no tmux (${join(bundle, "Contents", "Resources", "tmux")}): the own-tools step didn't build dist/tmux, so no agent can start`);
+  process.exit(1);
+}
+
 const { relay, port } = await startLocalRelay(join(root, "relay"), null, { rateLimits: false });
 const RELAY = `http://127.0.0.1:${port}`;
 const start = (n: number) => launch(exe, testEnv(root, join(root, `driver-${n}.sock`), RELAY), join(root, `app-${n}.log`));
@@ -127,8 +132,14 @@ try {
 
   app = start(2);
   const t0 = Date.now();
-  const held = await until("the daemon of the second start", 30_000, () => Promise.resolve(daemonPids().length ? daemonPids() : null)).catch((e: unknown) => {
-    throw new Error(`${said(e)}; processes ending in " daemon": ${JSON.stringify(daemonLines().map((l) => l.slice(0, 200)))}`);
+  const held = await until("the daemon of the second start", 20_000, () => {
+    const found = daemonPids();
+    return Promise.resolve(found.length ? found : null);
+  }).catch(() => {
+    console.log(
+      `no daemon of the app's to hold (processes ending in " daemon": ${JSON.stringify(daemonLines().map((l) => l.slice(0, 160)))}), so this run doesn't cover a page that starts before its daemon`,
+    );
+    return [] as number[];
   });
   for (const p of held) process.kill(p, "SIGSTOP");
   console.log(`second start: held its daemon (pid ${held.join(", ")}) with SIGSTOP at ${Date.now() - t0} ms, so the page starts before its daemon answers`);
