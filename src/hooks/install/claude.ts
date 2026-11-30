@@ -28,10 +28,10 @@ function writeSettings(s: Settings): void {
   writeFileSync(p, JSON.stringify(s, null, 2) + "\n");
 }
 
-export function installHooks(keepListen = false, addListen = true): string {
+export function installHooks(keepListen = false, addListen = true, version: readonly number[] | null = null): string {
   const s = readSettings();
   s.hooks ??= {};
-  const listen = keepListen || (addListen && (claudeVersion() ? rewakeCapable() : listenHooksOf(s) !== "absent"));
+  const listen = keepListen || (addListen && (version ? rewakes(version) : claudeVersion() ? rewakeCapable() : listenHooksOf(s) !== "absent"));
   for (const [event, arg] of Object.entries(EVENTS)) {
     replaceOurs(
       s,
@@ -78,13 +78,13 @@ function claudeHooks(): { events: boolean; permission: boolean; listen: ListenHo
   return { events: Object.entries(EVENTS).every(([event, arg]) => hasHook(s, event, arg)), permission: hasHook(s, PERMISSION_EVENT, PERMISSION), listen: listenHooksOf(s) };
 }
 
-function listenWanted(): boolean {
-  return !claudeVersion() || rewakeCapable();
+function listenWanted(version: readonly number[] | null = null): boolean {
+  return version ? rewakes(version) : !claudeVersion() || rewakeCapable();
 }
 
 type ClaudeHooksState = "installed" | "installed-without-listen" | "missing" | "permission-missing" | "listen-missing" | "listen-stale";
 
-function claudeHooksState(): ClaudeHooksState {
+function claudeHooksState(version: readonly number[] | null = null): ClaudeHooksState {
   const { events, permission, listen } = claudeHooks();
   if (!events) return "missing";
   if (!permission) return "permission-missing";
@@ -94,8 +94,8 @@ function claudeHooksState(): ClaudeHooksState {
     case "stale":
       return "listen-stale";
     case "absent":
-      if (!listenWanted()) return "installed";
-      return claudeVersion() ? "listen-missing" : "installed-without-listen";
+      if (!listenWanted(version)) return "installed";
+      return (version ?? claudeVersion()) ? "listen-missing" : "installed-without-listen";
   }
 }
 
@@ -143,8 +143,8 @@ export function installedListenSeconds(): number | null {
   return timeouts.length ? Math.min(...timeouts) : null;
 }
 
-export function hooksInstalled(): boolean {
-  const state = claudeHooksState();
+export function hooksInstalled(version: readonly number[] | null = null): boolean {
+  const state = claudeHooksState(version);
   return state === "installed" || state === "installed-without-listen";
 }
 
@@ -158,7 +158,11 @@ function claudeVersion(env: Record<string, string | undefined> = process.env): n
 export function rewakeCapable(env: Record<string, string | undefined> = process.env): boolean {
   if (here(env).harness !== "claude") return false;
   const v = claudeVersion(env);
-  return !!v && (v[0]! - REWAKE_SINCE[0] || v[1]! - REWAKE_SINCE[1] || v[2]! - REWAKE_SINCE[2]) >= 0;
+  return !!v && rewakes(v);
+}
+
+function rewakes(v: readonly number[]): boolean {
+  return (v[0]! - REWAKE_SINCE[0] || v[1]! - REWAKE_SINCE[1] || v[2]! - REWAKE_SINCE[2]) >= 0;
 }
 
 export function hooksListen(env: Record<string, string | undefined> = process.env): boolean {

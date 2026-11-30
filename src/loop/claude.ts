@@ -42,6 +42,17 @@ function claudeDir(env: Env): string {
   return env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
 }
 
+export async function claudeBinVersion(bin: string, ms = 5_000): Promise<number[] | null> {
+  try {
+    const p = Bun.spawn([bin, "--version"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: ms });
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec((await new Response(p.stdout).text()).trim());
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  } catch {
+    // A binary that won't say its version still starts: its hooks then go in as from a plain terminal, without the listening ones.
+    return null;
+  }
+}
+
 export function claudeSession(pid: number, env: Env = process.env): ClaudeSession | null {
   const file = join(claudeDir(env), "sessions", `${pid}.json`);
   if (!existsSync(file)) return null;

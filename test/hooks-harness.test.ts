@@ -470,6 +470,22 @@ test("the listener: installed from a Claude Code that runs it, kept by an instal
   expect(has()).toBe(false);
 });
 
+test("a Claude Code about to start gives its version: a plain terminal's hooks get the listener before one that runs it, and lose it before an older one", () => {
+  hideEnv(["AI_AGENT", "CLAUDE_CODE_EXECPATH", "CLAUDECODE"]);
+  setEnv({ CLAUDE_CONFIG_DIR: scratch("kiwi-listen-before-") });
+  const has = () => readFileSync(join(process.env.CLAUDE_CONFIG_DIR!, "settings.json"), "utf8").includes(" hook listen # kiwi");
+  installHooks();
+  expect(has()).toBe(false);
+  expect(hooksInstalled()).toBe(true);
+  expect(hooksInstalled([2, 1, 332])).toBe(false);
+  installHooks(false, true, [2, 1, 332]);
+  expect(has()).toBe(true);
+  expect(hooksInstalled([2, 1, 332])).toBe(true);
+  installHooks(false, true, [2, 1, 100]);
+  expect(has()).toBe(false);
+  expect(hooksInstalled([2, 1, 100])).toBe(true);
+});
+
 test("the listener's day is a week; an install with the old one-day timeout counts as not installed, and its listener keeps to it until rewritten", () => {
   hideEnv(["AI_AGENT", "CLAUDE_CODE_EXECPATH", "CLAUDECODE"]);
   setEnv({ CLAUDE_CONFIG_DIR: scratch("kiwi-listen-day-") });

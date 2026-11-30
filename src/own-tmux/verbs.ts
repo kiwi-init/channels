@@ -3,6 +3,8 @@ import { isAbsolute } from "node:path";
 import type { Config } from "../config.ts";
 import { agentArgv, closeAgent, harnessBin, startable, isPane, listAgents, openWindow, restartAgent, restartArgv, seatIn, stopAgent, windowName, type OwnAgent, type Placed } from "./agents.ts";
 import type { OwnTmux } from "./server.ts";
+import { claudeBinVersion } from "../loop/claude.ts";
+import { recipeFor } from "../loop/recipes.ts";
 import { SEAT_TOKEN, UP_LOOP } from "../hold.ts";
 
 const AGENT_VERBS = ["agent-seat", "agent-new", "agent-stop", "agent-restart", "agent-close", "agents"] as const;
@@ -23,7 +25,14 @@ export interface AgentDeps {
 export type AgentAnswer = { placed: Placed } | { agents: OwnAgent[] } | Record<string, never>;
 
 async function defaultStart(harness: string, line: string): Promise<string[]> {
-  const bin = await harnessBin(startable(harness));
+  const startup = startable(harness);
+  const bin = await harnessBin(startup);
+  const version = startup === "claude" ? await claudeBinVersion(bin) : null;
+  try {
+    recipeFor(startup).hooks(version);
+  } catch {
+    // A settings file Kiwi can't read or write is the person's: the agent still starts, and kiwi status shows its hooks as missing.
+  }
   return agentArgv(harness, line, bin);
 }
 

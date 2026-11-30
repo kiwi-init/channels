@@ -35,7 +35,7 @@ export interface Recipe {
   program: string;
   bin: string;
   argv: (launch: Launch) => string[];
-  hooks: () => string | null;
+  hooks: (version?: readonly number[] | null) => string | null;
   firstLine: string | null;
   stopSignal: "SIGTERM" | "SIGINT";
   takesEffort: boolean;
@@ -61,7 +61,7 @@ export function recipeFor(harness: LoopHarness): Omit<Recipe, "bin"> {
         takesEffort: true,
         takesModel: true,
         screen: null,
-        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().claudeHooks === "off" || hooksInstalled() ? null : installHooks()),
+        hooks: (version = null) => (process.env.KIWI_NO_HOOKS || loadConfig().claudeHooks === "off" || hooksInstalled(version) ? null : installHooks(false, true, version)),
         started: (pid) => {
           const found = claudeSession(pid);
           return found ? { id: found.sessionId, bound: { harness, session: found.sessionId, pid }, idle: () => claudeSession(pid) ?? { idle: false, since: null } } : null;
