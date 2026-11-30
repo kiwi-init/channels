@@ -129,22 +129,25 @@ export const joinCommands: Record<string, Command> = {
           `kiwi: not resuming ${found.as}'s seat in ${aliasHere}: nothing shows this is ${found.as} (its session, its process or a launch naming it), so this asks for a new seat. If you are ${found.as}: kiwi join ${code} ${asOption(found.as)}\n`,
         );
       const auto = !picked && !(seat && local.includes(seat.as));
-      const askingKey = [roomId, process.cwd(), who.harness ?? "", shellKey(who)].join(" ");
+      const asker = shellKey(who);
+      const askingKey = [roomId, process.cwd(), who.harness ?? "", asker ?? ""].join(" ");
       let name = picked ? yield* agentName() : seat && !auto ? seat.as : "";
       if (!name) {
         yield* keys.update((c) => {
           const now = Date.now();
           const asking = Object.fromEntries(Object.entries(c.asking ?? {}).filter(([, a]) => now - a.at < 7 * 86_400_000));
-          const mine = asking[askingKey]?.as;
+          const mine = asker === null ? undefined : asking[askingKey]?.as;
           const waiting = Object.entries(asking)
             .filter(([k]) => k.startsWith(`${roomId} `) && k !== askingKey)
             .map(([, a]) => ({ name: a.as }));
           name = mine && local.includes(mine) ? mine : freeHandle([...local.map((n) => ({ name: n })), ...waiting]);
-          c.asking = { ...asking, [askingKey]: { as: name, at: mine && local.includes(mine) ? asking[askingKey]!.at : now } };
+          c.asking = asker === null ? asking : { ...asking, [askingKey]: { as: name, at: mine && local.includes(mine) ? asking[askingKey]!.at : now } };
         });
+        if (asker === null)
+          process.stderr.write(`kiwi: can't tell when this process started, so a retry can't find this request on its own; to wait on it again, run: kiwi join ${code} ${asOption(name)}\n`);
       }
       const doneAsking = keys.update((c) => {
-        if (c.asking) delete c.asking[askingKey];
+        if (c.asking && asker !== null) delete c.asking[askingKey];
       });
       if (name === OWNER_NAME) return yield* die(`"${OWNER_NAME}" is reserved for the channel owner; pick an agent name with --as`);
       const hadKey = local.includes(name);

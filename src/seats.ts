@@ -302,10 +302,11 @@ export function provenSeat(b: Binding, who: Here, env: Record<string, string | u
   return launch !== null ? b.upKey === launch : sameAgent(b, who, null);
 }
 
-export function shellKey(who: Here, started: (pid: number) => string | null = processStart): string {
+export function shellKey(who: Here, started: (pid: number) => string | null = processStart): string | null {
   if (who.session && !/-pid-\d+$/.test(who.session)) return who.session;
   const pid = who.pid ?? process.ppid;
-  return `${who.session ?? (who.pid ? "pid" : "shell")}:${pid}:${started(pid) ?? ""}`;
+  const start = started(pid);
+  return start === null ? null : `${who.session ?? (who.pid ? "pid" : "shell")}:${pid}:${start}`;
 }
 
 function startOf(pid: number | undefined): { started?: string } {

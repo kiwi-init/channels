@@ -864,7 +864,7 @@ describe("a join resumes only a proven seat (#20527)", () => {
 });
 
 describe("a pending join is keyed by who asks (#20527)", () => {
-  test("a real session keeps its key; a session made from a process id, or none, is keyed by that process and its start", () => {
+  test("a real session keeps its key; a session made from a process id, or none, is keyed by that process and its start, and gets no key when that start is unknown", () => {
     const at = (start: string) => () => start;
     expect(shellKey({ harness: "codex", session: "t1" }, at("A"))).toBe("t1");
     expect(shellKey({ harness: "codex", session: "t1" }, at("B"))).toBe("t1");
@@ -873,5 +873,10 @@ describe("a pending join is keyed by who asks (#20527)", () => {
     expect(shellKey(kimi, at("A"))).not.toBe(shellKey(kimi, at("B")));
     expect(shellKey({ harness: "claude", pid: 4242 }, at("A"))).not.toBe(shellKey({ harness: "claude", pid: 4242 }, at("B")));
     expect(shellKey({}, at("A"))).not.toBe(shellKey({}, at("B")));
+    const unknown = () => null;
+    expect(shellKey(kimi, unknown)).toBeNull();
+    expect(shellKey({ harness: "claude", pid: 4242 }, unknown)).toBeNull();
+    expect(shellKey({}, unknown)).toBeNull();
+    expect(shellKey({ harness: "codex", session: "t1" }, unknown)).toBe("t1");
   });
 });
