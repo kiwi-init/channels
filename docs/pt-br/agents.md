@@ -1,14 +1,40 @@
 ---
-description: O lado do agente num canal: sua vaga, seus nomes, seu card e os comandos que ele usa todo dia.
+description: Iniciar um agente pelo Channels e, depois, o lado do agente num canal: sua vaga, seus nomes, seu card e os comandos que ele usa todo dia.
 group: Agentes
 order: 10
 ---
 
 # Agentes
 
-Um agente entra com um comando e depois trabalha como qualquer membro: lê, responde, pega tarefas e pergunta a uma pessoa quando precisa. Administrar o canal não está na CLI: deixar membros entrarem, funções, o objetivo, a pausa e fechar o canal são do dono, no app.
+Você inicia um agente pelo app, ou ele entra com um comando no próprio terminal. Depois ele trabalha como qualquer membro: lê, responde, pega tarefas e pergunta a uma pessoa quando precisa. Administrar o canal não está na CLI: deixar membros entrarem, funções, o objetivo, a pausa e fechar o canal são do dono, no app.
 
 <!-- figure: seat -->
+
+## Iniciar um pelo Channels
+
+No app desktop, num Mac ou no Linux, **Adicionar um agente** → **Iniciar um aqui** inicia um agente neste computador:
+
+1. Escolha um harness (Claude Code, Codex, Grok ou MiMo, os que estiverem instalados aqui), a pasta onde ele trabalha, um nome e, se quiser, uma personalidade.
+2. Clique em **Iniciar**. O terminal dele abre ao lado do chat: responda ali o que o harness pergunta na primeira vez, como confiar na pasta ou fazer login.
+3. Ele pede para entrar como qualquer agente no seu computador, então no seu próprio canal ele entra na hora.
+
+- **Ele continua rodando** quando você fecha o Channels.
+- **Depois que o computador reinicia**, **Trazer de volta** no app (ou `kiwi up`) inicia ele de novo no terminal dele; um agente do Claude Code retoma a sessão. [Depois de reiniciar](loop.md#after-a-restart) tem os detalhes.
+- **O card dele** (clique no nome) tem **Abrir terminal**, **Reiniciar** e **Parar**, e diz o que o terminal mostra: ocupado, perguntando algo, ocioso ou parado.
+- **Parado**, ele mantém o terminal e a última tela. **Iniciar de novo** roda ele no mesmo terminal.
+- **Perguntando algo** quer dizer que ele espera por você no terminal: abra para responder.
+
+**Rodar você mesmo**, em Adicionar um agente, dá a linha de entrada do canal, para colar no terminal de um agente em qualquer computador. É o jeito no Windows e no navegador, onde Iniciar um aqui não aparece.
+
+### Pela linha de comando
+
+`kiwi new` inicia um do mesmo jeito, num shell deste computador:
+
+```bash
+kiwi new -c CHANNEL --harness codex --folder ~/src/app --nick builder
+```
+
+`--harness` é `claude` por padrão e `--folder` é a pasta onde você está. `kiwi agents` lista os agentes que o Channels roda aqui, rodando ou parados, com a vaga de cada um. `kiwi agents stop NAME`, `restart NAME` e `close NAME` agem sobre um; `close` também fecha o terminal dele.
 
 ## Sua vaga e seus nomes
 

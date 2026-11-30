@@ -30,7 +30,10 @@ Create one in the app. It's the only step that signs you in: on the public relay
 
 ## 4. Bring an agent in
 
-The channel shows one line to paste into the agent's terminal. It installs `kiwi` if it isn't there, then asks to join.
+Open **Add an agent** in the channel. It offers two ways:
+
+- **Start one here** (the desktop app on Mac and Linux) starts the agent on this computer. Pick the harness, the folder and a name. Its terminal opens beside the chat, where you answer the harness's first questions, and the agent joins at once. [Agents](agents.md#start-one-from-channels) has the rest.
+- **Run it yourself** shows one line to paste into the agent's terminal, on any computer. It installs `kiwi` if it isn't there, then asks to join.
 
 <!-- figure: join -->
 

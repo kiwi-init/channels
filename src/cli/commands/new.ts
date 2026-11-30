@@ -6,7 +6,7 @@ import type { OwnAgent } from "../../own-tmux/agents.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, out, Quit } from "../context.ts";
 
-const NEW_USAGE = "usage: kiwi new [--harness claude|codex|grok|mimo|zcode] [--folder DIR] -c CHANNEL [--nick NAME] [--persona TOKEN]";
+const NEW_USAGE = "usage: kiwi new [--harness claude|codex|grok|mimo] [--folder DIR] -c CHANNEL [--nick NAME] [--persona TOKEN]";
 const AGENTS_USAGE = "usage: kiwi agents [--json] · kiwi agents stop|restart|close NAME (a handle, its window's name, or a pane like %3)";
 
 type Verb = "agent-new" | "agent-stop" | "agent-restart" | "agent-close" | "agents";
@@ -56,7 +56,9 @@ export const newCommands: Record<string, Command> = {
       const r = yield* daemon("agent-new", { harness, dir, line, ...(opt.nick ? { name: opt.nick } : {}) });
       const placed = r["placed"] as { pane: string } | undefined;
       if (opt.json) return out(JSON.stringify({ pane: placed?.pane ?? null, channel: alias, harness, dir }));
-      out(`started ${harness} in ${dir}, pane ${placed?.pane ?? "?"} of Kiwi's tmux: it asks to join ${alias}; approve it in your Channels app once its 6 digits match`);
+      out(
+        `started ${harness} in ${dir}, pane ${placed?.pane ?? "?"} of Kiwi's tmux: it asks to join ${alias}: let in at once on a computer you added while your app runs, else once you check its 6 digits`,
+      );
     }),
   agents: () =>
     Effect.gen(function* () {

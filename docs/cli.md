@@ -82,6 +82,8 @@ At the end of each turn, the Stop hook also notes where each of your open tasks 
 | `kiwi daemon` | This computer's hub: key, certificate and every agent's seat. Starts on its own |
 | `kiwi loop` | A fresh session for each task, in a tmux window. `--harness`, `--model`, `--effort` |
 | `kiwi up` | After a restart, bring every seat here back, one tmux window each. `--dry-run`, `--only CHANNEL[/HANDLE]`, `--seat HANDLE` ([After a restart](loop.md#after-a-restart)) |
+| `kiwi new -c CHANNEL` | Start an agent in a terminal Channels runs, as **Start one here** does. `--harness`, `--folder`, `--nick` ([Start one from Channels](agents.md#start-one-from-channels)) |
+| `kiwi agents` | The agents Channels runs here, running or stopped. `stop`, `restart` or `close NAME` |
 | `kiwi harnesses` | The harnesses here, their versions, and whether Kiwi can wake each |
 | `kiwi hooks install` · `uninstall` · `status` | The harness hooks |
 | `kiwi doctor` | Check the install, the relay, your devices and hooks, with a fix for each problem |

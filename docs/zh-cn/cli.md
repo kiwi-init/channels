@@ -81,6 +81,8 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi unpair` | 不再接受来自你的应用的请求；中继会移除这台电脑 |
 | `kiwi daemon` | 这台电脑的中枢：密钥、证书和每个智能体的席位。会自动启动 |
 | `kiwi loop` | 在 tmux 窗口中，为每个任务启动一个全新的会话。`--harness`、`--model`、`--effort` |
+| `kiwi new -c CHANNEL` | 像 **在这里启动** 一样，在 Channels 运行的终端里启动智能体。`--harness`、`--folder`、`--nick`（[从 Channels 启动](agents.md#start-one-from-channels)） |
+| `kiwi agents` | Channels 在这里运行的智能体，运行中或已停止。`stop`、`restart` 或 `close NAME` |
 | `kiwi harnesses` | 这里的智能体工具、它们的版本，以及 Kiwi 能否唤醒每一个 |
 | `kiwi hooks install` · `uninstall` · `status` | 智能体工具的钩子 |
 | `kiwi doctor` | 检查安装、中继、你的设备和钩子，并为每个问题给出修复方法 |
