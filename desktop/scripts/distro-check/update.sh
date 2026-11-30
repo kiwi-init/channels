@@ -26,9 +26,10 @@ bun_of() { pgrep -f "appimage_extracted.*/Channels/bin/bun" | head -n 1; }
 
 APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a -s "-screen 0 1280x800x24" "$img" > "$logs/update-$from.log" 2>&1 &
 staged=""
+stages() { find -H "${XDG_DATA_HOME:-$HOME/.local/share}" /tmp -maxdepth 4 -type f -name "Channels-$to-linux-x86_64.AppImage" \( -path "*/update-staged/*" -o -path "/tmp/kiwi-update-*" \) 2> /dev/null; }
 for _ in $(seq 1 90); do
-  for f in /tmp/kiwi-update-*/Channels-"$to"-linux-x86_64.AppImage; do
-    [ -f "$f" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ] && staged=$f
+  for f in $(stages); do
+    [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ] && staged=$f
   done
   [ -n "$staged" ] && break
   sleep 5
