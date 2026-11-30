@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { unchanged, watcher, type Reads } from "../packages/core/src/state/reads.ts";
+import { unchanged, watcher, type Reads } from "@kiwi/core/state/reads.ts";
 
 interface State {
   tasks: Map<number, { title: string }>;

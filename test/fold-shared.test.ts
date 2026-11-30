@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { Message } from "../packages/core/src/protocol.ts";
-import { fold } from "../packages/core/src/state.ts";
-import { folded } from "../packages/core/src/state/fold-on.ts";
+import type { Message } from "@kiwi/core/protocol.ts";
+import { fold } from "@kiwi/core/state.ts";
+import { folded } from "@kiwi/core/state/fold-on.ts";
 import { roster, stream } from "./fold-stream.ts";
 
 test("a new message keeps every member and task it didn't change as the same object", () => {
