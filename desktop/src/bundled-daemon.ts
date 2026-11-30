@@ -10,6 +10,8 @@ import { daemonAdopt, daemonHello, daemonSocketPath, daemonStop, daemonUnpair, k
 import { keepAlive } from "./daemon-keeper.ts";
 import { host } from "./host.ts";
 import { publicPerson } from "./guard.ts";
+import { keepGhosttyVt, keepTmux } from "./own-tools.ts";
+import { ghosttyVtFile } from "@kiwi/core/own-tools.ts";
 import { requirePerson, store, upsertComputer } from "./store.ts";
 
 function bundledKiwi(): string {
@@ -21,6 +23,19 @@ function bundledKiwi(): string {
   const fromRepo = path.join(__dirname, "..", "..", "dist", exe);
   if (fs.existsSync(fromRepo)) return fromRepo;
   throw new Error("the bundled kiwi binary is missing (repo root `bun run build` makes dist/kiwi)");
+}
+
+function bundled(name: string): string | null {
+  if (process.platform === "win32") return null;
+  const file = host().app.packaged() ? path.join(host().app.path("resources"), name) : path.join(__dirname, "..", "..", "dist", name);
+  return fs.existsSync(file) ? file : null;
+}
+
+async function keepOwnTools(): Promise<void> {
+  const tmux = bundled("tmux");
+  if (tmux) await keepTmux(tmux, kiwiHome()).catch((e: unknown) => noteDaemon(`the app's tmux wasn't placed in ${kiwiHome()}: ${(e as Error).message}`));
+  const vt = bundled(ghosttyVtFile());
+  if (vt) await keepGhosttyVt(vt, kiwiHome()).catch((e: unknown) => noteDaemon(`the app's libghostty-vt wasn't placed in ${kiwiHome()}: ${(e as Error).message}`));
 }
 
 async function runnableKiwi(): Promise<string> {
@@ -120,6 +135,7 @@ export async function keepDaemon(stopped: () => boolean): Promise<void> {
   }
   trimDaemonLog();
   const trimming = setInterval(() => trimDaemonLog(), LOG_TRIM_EVERY_MS);
+  await keepOwnTools();
   await ensureDaemon().catch(() => null);
   await keepAlive({
     hello: async () => {

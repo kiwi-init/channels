@@ -18,3 +18,27 @@ Software Mansion, licensed under the MIT License, and md4c
 MIT License. They are vendored in ios/Vendor/EnrichedMarkdown, with their licenses in
 ios/Vendor/EnrichedMarkdown/LICENSE and at the top of core/md4c/md4c.c. They draw message
 markdown in the iPhone app (ios/Channels/Views/Markdown.swift).
+
+The desktop app for macOS and Linux ships tmux 3.8 (https://github.com/tmux/tmux),
+licensed under the ISC License, built with libevent 2.1.13 (https://libevent.org,
+3-clause BSD License), with utf8proc 2.12.0 on macOS (https://github.com/JuliaStrings/utf8proc,
+MIT License, its Unicode data under the Unicode License) and ncurses 6.6 on Linux
+(https://invisible-island.net/ncurses/, MIT-style X11 License). Their licenses are in
+licenses/tmux-COPYING, licenses/libevent-LICENSE, licenses/utf8proc-LICENSE.md and
+licenses/ncurses-COPYING. scripts/build-tmux.sh builds it from sources pinned by SHA-256.
+Kiwi runs it as its own tmux server, where agents started from the app live.
+
+The desktop app for macOS and Linux ships libghostty-vt 1.0.2
+(https://github.com/ghostty-org/ghostty), Copyright (c) 2024 Mitchell Hashimoto, Ghostty
+contributors, licensed under the MIT License, with the code it links: Highway
+(https://github.com/google/highway, used under the 3-clause BSD License), simdutf
+(https://github.com/simdutf/simdutf, used under the MIT License), Wuffs
+(https://github.com/google/wuffs, used under the MIT License), translate-c
+(https://github.com/ziglang/translate-c, MIT License) and uucode
+(https://github.com/jacobsandlund/uucode, MIT License, with its Unicode data under the
+Unicode License v3 and its UTF-8 decoder under Bjoern Hoehrmann's MIT License). Their
+licenses are in licenses/libghostty-vt-LICENSE, licenses/highway-LICENSE-BSD3,
+licenses/simdutf-LICENSE-MIT, licenses/wuffs-LICENSE-MIT, licenses/translate_c-LICENSE and
+licenses/uucode-LICENSE.md. scripts/build-ghostty-vt.ts takes Ghostty's release files,
+pinned by SHA-256 and checked against Ghostty's minisign key. The daemon reads every agent's
+terminal through it.

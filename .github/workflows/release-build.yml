@@ -152,6 +152,11 @@ jobs:
       - name: The kiwi CLI the app bundles
         run: mkdir -p dist && bun scripts/build-cli.ts --js dist/kiwi.js
 
+      - name: The tmux and libghostty-vt the app bundles, built from their pinned sources
+        uses: ./.github/actions/own-tools
+        with:
+          cache: "false"
+
       - name: Build
         working-directory: desktop
         env:
@@ -218,6 +223,7 @@ jobs:
             export PACKAGE_PROBE_SELF="$RUNNER_TEMP/package-probe.js"
           fi
           bun desktop/scripts/package-probe.ts "$runtime" "$app/Resources/kiwi.js" "$app/Resources/app/bun/keys.js"
+          bun desktop/scripts/own-tools-check.ts "$app/Resources"
           rm -rf "$RUNNER_TEMP/probe"
 
       - name: Upload
@@ -273,6 +279,11 @@ jobs:
       - name: The kiwi CLI the app bundles
         run: mkdir -p dist && bun scripts/build-cli.ts --js dist/kiwi.js
 
+      - name: The tmux and libghostty-vt the app bundles, built from their pinned sources
+        uses: ./.github/actions/own-tools
+        with:
+          cache: "false"
+
       - name: Build
         working-directory: desktop
         env:
@@ -295,6 +306,7 @@ jobs:
           (cd "$RUNNER_TEMP" && "$img" --appimage-extract > /dev/null)
           root="$RUNNER_TEMP/squashfs-root/Channels"
           bun desktop/scripts/package-probe.ts "$root/bin/bun" "$root/Resources/kiwi.js" "$root/Resources/app/bun/keys.js"
+          bun desktop/scripts/own-tools-check.ts "$root/Resources"
           rm -rf "$RUNNER_TEMP/squashfs-root"
 
       - name: The AppImage starts
@@ -353,6 +365,11 @@ jobs:
       - name: The kiwi CLI the app bundles
         run: mkdir -p dist && bun scripts/build-cli.ts --js dist/kiwi.js
 
+      - name: The tmux and libghostty-vt the app bundles, built from their pinned sources
+        uses: ./.github/actions/own-tools
+        with:
+          cache: "false"
+
       - name: Build
         working-directory: desktop
         env:
@@ -375,6 +392,7 @@ jobs:
           (cd "$RUNNER_TEMP" && "$img" --appimage-extract > /dev/null)
           root="$RUNNER_TEMP/squashfs-root/Channels"
           bun desktop/scripts/package-probe.ts "$root/bin/bun" "$root/Resources/kiwi.js" "$root/Resources/app/bun/keys.js"
+          bun desktop/scripts/own-tools-check.ts "$root/Resources"
           rm -rf "$RUNNER_TEMP/squashfs-root"
 
       - name: The AppImage starts

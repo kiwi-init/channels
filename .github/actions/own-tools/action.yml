@@ -1,0 +1,43 @@
+name: own-tools
+description: The tmux and libghostty-vt the app ships, built from their pinned sources into dist/, cached per runner image.
+inputs:
+  arch:
+    description: The app's arch (arm64 or x64); libghostty-vt is built for it.
+    required: false
+    default: ""
+  cache:
+    description: Reuse a build from the cache; release builds pass false and build from the pinned sources.
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: |
+        echo "arch=${ARCH:-$(bun -p process.arch)}" >> "$GITHUB_OUTPUT"
+        echo "image=${ImageOS:-$RUNNER_OS}-${ImageVersion:-0}" >> "$GITHUB_OUTPUT"
+        echo "vt=$(bun -p 'require("./packages/core/src/own-tools.ts").ghosttyVtFile()')" >> "$GITHUB_OUTPUT"
+    - id: cache
+      if: inputs.cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          dist/tmux
+          dist/${{ steps.key.outputs.vt }}
+        key: own-tools-${{ runner.arch }}-${{ steps.key.outputs.arch }}-${{ steps.key.outputs.image }}-${{ hashFiles('scripts/build-tmux.sh', 'scripts/build-ghostty-vt.ts', 'packages/core/src/own-tools.ts') }}
+    - name: the tmux the app bundles, linked only to the system's own libraries
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: bash scripts/build-tmux.sh dist/tmux
+    - name: the libghostty-vt the app bundles, checked against Ghostty's signature, linked only to libc
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: bun scripts/build-ghostty-vt.ts --arch "${{ steps.key.outputs.arch }}" "dist/${{ steps.key.outputs.vt }}"
+    - name: both run here
+      shell: bash
+      run: |
+        dist/tmux -V
+        [ -s "dist/${{ steps.key.outputs.vt }}" ]

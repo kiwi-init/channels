@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { ghosttyVtFile } from "@kiwi/core/own-tools.ts";
 import { DEFAULT_RELAY } from "@kiwi/core/relay-url.ts";
 import { JOIN_SCHEME } from "../src/deep-links.ts";
 import { PAGE_TEMPLATE, pageWithCsp } from "../src/eb-page.ts";
@@ -48,6 +49,21 @@ if (fs.readdirSync(views).some((n) => n.toLowerCase() === "index.html")) throw n
 const cli = path.resolve(desktop, "../dist/kiwi.js");
 if (!fs.existsSync(cli)) throw new Error("dist/kiwi.js is missing: run `bun scripts/build-cli.ts --js dist/kiwi.js` in the repo root first");
 fs.copyFileSync(cli, path.join(resources[0] as string, "kiwi.js"));
+if (os !== "win") {
+  const vt = ghosttyVtFile(os === "macos" ? "darwin" : "linux");
+  const tools: [string, string][] = [
+    ["tmux", "bash scripts/build-tmux.sh dist/tmux"],
+    [vt, `bun scripts/build-ghostty-vt.ts --arch ${arch} dist/${vt}`],
+  ];
+  for (const [name, how] of tools) {
+    const built = path.resolve(desktop, "../dist", name);
+    if (fs.existsSync(built)) {
+      fs.copyFileSync(built, path.join(resources[0] as string, name));
+      fs.chmodSync(path.join(resources[0] as string, name), 0o755);
+    } else if (process.env.CHANNELS_EB_RELEASE === "1") throw new Error(`dist/${name} is missing: run \`${how}\` in the repo root first`);
+    else console.log(`eb-post-build: no dist/${name}, so this build's agents need one of the computer's own (${how} makes one)`);
+  }
+}
 const keysWorker = await Bun.build({ entrypoints: [path.join(desktop, "src", "keys-worker.ts")], target: "bun" });
 const keysOut = keysWorker.outputs[0];
 if (!keysWorker.success || !keysOut) throw new Error(`the keys worker didn't bundle: ${keysWorker.logs.join("\n")}`);
