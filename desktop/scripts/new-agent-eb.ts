@@ -67,7 +67,7 @@ const daemonLines = (): string[] =>
     .filter((l) => / daemon$/.test(l));
 const daemonPids = (): number[] =>
   daemonLines()
-    .filter((l) => l.includes(root) || l.includes(realRoot))
+    .filter((l) => l.includes(bundle) || l.includes(root) || l.includes(realRoot))
     .map((l) => Number(l.split(/\s+/)[0]));
 const pids = (pattern: string): number[] => spawnSync("pgrep", ["-f", pattern], { encoding: "utf8" }).stdout.split("\n").filter(Boolean).map(Number);
 const step = (d: Driver, what: string, ms: number, act: () => Promise<boolean>) =>
