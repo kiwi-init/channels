@@ -54,6 +54,8 @@ import { followOwnTmux } from "../own-tmux/follow.ts";
 import { Views, type View as TermView } from "../own-tmux/views.ts";
 import { readTermTheme } from "../own-tmux/theme.ts";
 import { readTermKey, readTermMouse, TERM_MAX_SIDE, termSide } from "@kiwi/core/term-frame.ts";
+import { agentVerb, isAgentVerb } from "../own-tmux/verbs.ts";
+import { selfArgv } from "../hooks/self.ts";
 
 export const ACTIVITY_EVERY_MS = 3_000;
 
@@ -1056,9 +1058,18 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           sendLine(conn, JSON.stringify({ id, ok: true }));
           setTimeout(() => void stop(), 50);
           break;
+        case "agent-seat":
+        case "agent-new":
+        case "agent-stop":
+        case "agent-restart":
+        case "agent-close":
+        case "agents":
+          if (!isAgentVerb(verb)) break;
+          sendLine(conn, JSON.stringify({ id, ok: true, ...(await agentVerb(verb, params, { own: ownTmux.tmux, home: dir, config: loadConfig, kiwi: selfArgv })) }));
+          break;
         default:
           throw new Error(
-            `unknown verb "${verb}" (hello, adopt, admit, listen, listening, hold, listeners, read, mark, peek, presence, harnesses, term, term-keys, term-paste, term-mouse, term-theme, term-size, term-scroll, unpair, stop)`,
+            `unknown verb "${verb}" (hello, adopt, admit, listen, listening, hold, listeners, read, mark, peek, presence, harnesses, term, term-keys, term-paste, term-mouse, term-theme, term-size, term-scroll, agent-seat, agent-new, agent-stop, agent-restart, agent-close, agents, unpair, stop)`,
           );
       }
     } catch (err) {

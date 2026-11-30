@@ -23,6 +23,9 @@ export const FLOWS: string[] = [
   "own-tmux-views",
   "own-tmux-wake",
   "own-tmux-theme",
+  "own-agents",
+  "own-agent-verbs",
+  "kiwi-new",
   "wake-codex-take",
   "seats",
   "multi-seat",
@@ -57,4 +60,7 @@ export const MAC: string[] = [
   "own-tmux-views",
   "own-tmux-wake",
   "own-tmux-theme",
+  "own-agents",
+  "own-agent-verbs",
+  "kiwi-new",
 ];

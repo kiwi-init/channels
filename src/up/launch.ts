@@ -4,7 +4,7 @@ import type { SeatAt, Startable } from "./plan.ts";
 
 export interface Launcher {
   name: string;
-  open: (at: SeatAt, argv: readonly string[], env?: Readonly<Record<string, string>>) => string | null;
+  open: (at: SeatAt, argv: readonly string[], env?: Readonly<Record<string, string>>) => string | null | Promise<string | null>;
 }
 
 const TMUX_SESSION = "kiwi";
@@ -49,4 +49,11 @@ const word = (s: string): string => (PLAIN_WORD.test(s) ? s : shellQuote(s));
 export function printedLine(p: Startable): string {
   const line = seatArgv(["kiwi"], p).map(word).join(" ");
   return p.kind === "restore" ? line : `cd ${word(p.dir)} && ${line}`;
+}
+
+export function placedLauncher(own: Launcher, theirs: Launcher | null, inOwn: (at: SeatAt) => boolean): Launcher {
+  return {
+    name: theirs?.name ?? own.name,
+    open: (at, argv, env) => (inOwn(at) || !theirs ? own : theirs).open(at, argv, env),
+  };
 }

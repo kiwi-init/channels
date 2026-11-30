@@ -50,9 +50,15 @@ export type DaemonVerb =
   | "term-size"
   | "unpair"
   | "keep"
+  | "agent-seat"
+  | "agent-new"
+  | "agent-stop"
+  | "agent-restart"
+  | "agent-close"
+  | "agents"
   | "stop";
 
-export const DAEMON_PROTOCOL = 10;
+export const DAEMON_PROTOCOL = 11;
 
 const ROOM_RE = /^[0-9a-f]{32}$/;
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;

@@ -18,6 +18,7 @@ import { seatRecordFor, wakeOn } from "./reach.ts";
 import { tmuxPane, type Pane, type TmuxPlace } from "../tmux-pane.ts";
 import { ownPane } from "../own-tmux/pane.ts";
 import type { OwnTmux } from "../own-tmux/server.ts";
+import { tmuxFor } from "../own-tools.ts";
 import { typeWake } from "./wake-pane.ts";
 import type { Seat } from "./seat.ts";
 import { codexControlSocket, codexHome, codexLastTurn, codexRollout, codexWindowRestart, startCodexQueue } from "./codex-queue.ts";
@@ -361,7 +362,7 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
   const typeInto = async (seat: Seat, pane: string, prompt: string): Promise<{ why: string | null; retry: boolean }> => {
     const record = seatRecordFor(loadConfig(), seat.alias, seat.agent);
     const place = record?.tmux?.pane === pane ? record.tmux : null;
-    const typed = await typeWake(place ? paneFor(place, own(), process.env.KIWI_TMUX || "tmux") : null, prompt, record?.harness);
+    const typed = await typeWake(place ? paneFor(place, own(), tmuxFor(place.socket)) : null, prompt, record?.harness);
     return typed.ok ? { why: null, retry: false } : { why: typed.why, retry: typed.retry };
   };
 

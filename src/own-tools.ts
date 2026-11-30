@@ -1,7 +1,7 @@
 import { accessSync, constants, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { OWN_TMUX, OWN_TMUX_DIR, ownVtPath, vtLibraryFile } from "@kiwi/core/node/own-tools.ts";
+import { OWN_TMUX, OWN_TMUX_DIR, ownTmuxSocketPath, ownVtPath, vtLibraryFile } from "@kiwi/core/node/own-tools.ts";
 import { home as kiwiHome } from "./config/paths.ts";
 
 type Env = Record<string, string | undefined>;
@@ -70,4 +70,10 @@ export function findVtLibrary(home: string = kiwiHome(), env: Env = process.env,
   if (named) return readable(named) ? { path: named, from: "env" } : null;
   const built = join(repo, vtLibraryFile());
   return readable(built) ? { path: built, from: "repo" } : null;
+}
+
+export function tmuxFor(socket: string, home: string = kiwiHome(), env: Env = process.env): string {
+  const theirs = env["KIWI_TMUX"] || "tmux";
+  if (socket !== ownTmuxSocketPath(home)) return theirs;
+  return findTmux(home, env)?.path ?? theirs;
 }

@@ -5,14 +5,16 @@ import { openSession } from "../../agent.ts";
 import { loadConfig, type SeatRecord } from "../../config.ts";
 import { pathOf } from "../../daemon/wake.ts";
 import { selfArgv } from "../../hooks/self.ts";
+import { stopTree } from "../../stop-tree.ts";
 import { claudeSession, claudeTranscript, claudeTranscriptAt } from "../../loop/claude.ts";
-import { descendantsOf } from "../../loop/kimi.ts";
 import { recipeFor } from "../../loop/recipes.ts";
-import { processes } from "../../loop/tmux.ts";
 import { loginPath, loginShell } from "../../login-shell.ts";
-import { bootId, pidAlive } from "../../pid.ts";
+import { bootId } from "../../pid.ts";
 import { outcomeJson, outcomeLine, upAll } from "../../up/all.ts";
-import { printedLine, tmuxLauncher } from "../../up/launch.ts";
+import { placedLauncher, printedLine, tmuxLauncher, type Launcher } from "../../up/launch.ts";
+import type { SeatAt } from "../../up/plan.ts";
+import { ownTmuxSocketPath } from "@kiwi/core/node/own-tools.ts";
+import { home } from "../../config/paths.ts";
 import { sessionLiveness } from "../../up/liveness.ts";
 import { planJson, planUp, runningAtShutdown, usedSince, withMembers, type Chooser, type Membership, type SeatPlan } from "../../up/plan.ts";
 import { beforeThisBoot, readRunning } from "../../up/running.ts";
@@ -28,26 +30,8 @@ const USAGE = "usage: kiwi up [--dry-run] [--json] [--since 7d] [--only CHANNEL[
 const BIND_MS = 60_000;
 const SETTLE_MS = 15_000;
 const READY_MS = 15_000;
-const STOP_GRACE_MS = 5_000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function stopTree(pid: number): Promise<void> {
-  const tree = [pid, ...descendantsOf(pid, processes()).map((p) => p.pid)];
-  const signal = (sig: NodeJS.Signals) => {
-    for (const p of tree) {
-      try {
-        process.kill(p, sig);
-      } catch {
-        // Gone already (ESRCH), or not ours to signal: nothing left to stop there.
-      }
-    }
-  };
-  signal("SIGTERM");
-  const late = Date.now() + STOP_GRACE_MS;
-  while (tree.some(pidAlive) && Date.now() < late) await sleep(100);
-  signal("SIGKILL");
-}
 
 function seatChannel(handle: string): string | null {
   const given = opt.channel ?? process.env.KIWI_CHANNEL;
@@ -189,6 +173,25 @@ const oneSeat = (handle: string, bindMs: number, report: string | null) =>
     }
   });
 
+function seatRecords(cfg: ReturnType<typeof loadConfig>, at: SeatAt): SeatRecord[] {
+  const v = cfg.bindings?.[at.dir];
+  return (Array.isArray(v) ? v : v ? [v] : []).filter((b) => b.alias === at.alias && b.as === at.as);
+}
+
+const ownLauncher: Launcher = {
+  name: "Kiwi's own tmux",
+  open: async (at, argv, env = {}) => {
+    const { daemonAgent, ensureDaemon } = await import("../../daemon.ts");
+    try {
+      await ensureDaemon();
+      await daemonAgent("agent-seat", { dir: at.dir, name: at.as, argv, env });
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  },
+};
+
 const everySeat = (bindMs: number) =>
   Effect.gen(function* () {
     const selection = readSelection(opt.only);
@@ -214,7 +217,10 @@ const everySeat = (bindMs: number) =>
         );
       return;
     }
-    const launcher = tmux ? tmuxLauncher(tmux) : null;
+    const theirs = tmux ? tmuxLauncher(tmux) : null;
+    const ownSocket = ownTmuxSocketPath(home());
+    const inOwn = (at: SeatAt) => planned.some((p) => p.alias === at.alias && p.as === at.as) && seatRecords(loadConfig(), at).some((b) => b.tmux?.socket === ownSocket);
+    const launcher = plans.some((p) => (p.kind === "restore" || p.kind === "loop") && inOwn(p)) ? placedLauncher(ownLauncher, theirs, inOwn) : theirs;
     if (!launcher && !opt.json && plans.some((p) => p.kind === "restore" || p.kind === "loop")) out("tmux isn't installed: run each line below in its own terminal");
     const outcomes = yield* Effect.promise(() =>
       upAll(plans, launcher, selfArgv(), bindMs / 1000, bindMs + READY_MS + SETTLE_MS, {

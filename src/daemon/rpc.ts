@@ -315,6 +315,19 @@ export async function daemonHarnesses(sock = daemonSock()): Promise<HarnessRow[]
   }
 }
 
+export async function daemonAgent(
+  verb: "agent-seat" | "agent-new" | "agent-stop" | "agent-restart" | "agent-close" | "agents",
+  params: Record<string, unknown> = {},
+  sock = daemonSock(),
+): Promise<Record<string, unknown>> {
+  const c = await openConn(sock, 30_000);
+  try {
+    return await c.call(verb, params);
+  } finally {
+    c.close();
+  }
+}
+
 export async function daemonUnpair(sock = daemonSock()): Promise<void> {
   const c = await openConn(sock);
   try {
