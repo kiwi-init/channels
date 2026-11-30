@@ -26,7 +26,7 @@ import { Rejected } from "@kiwi/core/refusals.ts";
 import { wellFormedRunId } from "@kiwi/core/checks.ts";
 import { currentStep, landedStepRefusal, stepById, stepText, type StepEdit, type StepSpec } from "@kiwi/core/steps.ts";
 import { stepEditRefusal } from "@kiwi/core/state/landing-steps.ts";
-import { leadsNow } from "@kiwi/core/duty.ts";
+import { leadsNow, standbyEvent, standbyRefusal } from "@kiwi/core/duty.ts";
 import { handoverCheckpointRefusal } from "@kiwi/core/state/lead.ts";
 import {
   isPerson,
@@ -130,7 +130,11 @@ export class SessionTasks extends SessionMessaging {
   readonly standbyLead = Effect.fn("AgentSession.standbyLead")(
     { self: this },
     function* (this: SessionTasks, name: string, on: boolean) {
-      const seq = yield* this.event({ op: "lead.standby", name, on }, on ? `approved ${name} as a standby lead` : `withdrew ${name}'s standby lead approval`);
+      const { state } = yield* this.state();
+      const refused = standbyRefusal(state, this.me);
+      if (refused) return yield* new Rejected(refused);
+      const { ev, body } = standbyEvent(name, on);
+      const seq = yield* this.event(ev, body);
       return yield* this.confirm(seq);
     },
     oneLook,

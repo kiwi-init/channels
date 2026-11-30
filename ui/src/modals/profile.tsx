@@ -337,6 +337,7 @@ function Manage({ channel, person }: { channel: Channel; person: Person }) {
   const persona = personaOf(app.personas, person.persona)
   const owns = channel.youOwn
   const edits = owns || (!!channel.youManageAgents && agent)
+  const approves = (owns || !!channel.youTrusted) && agent && person.name !== channel.lead && !person.left
   const trust = !person.readOnly && trusted({ addsAgents: !!person.addsAgents, answersDecisions: !!person.answersDecisions, managesAgents: !!person.managesAgents })
   const remove = () => {
     app.actions.removeMember(channel.code, person.name)
@@ -370,6 +371,11 @@ function Manage({ channel, person }: { channel: Channel; person: Person }) {
               ))}
             </Track>
           </Row>
+          {approves && (
+            <Row label={t("modals.profile.standby")} hint={person.standby ? t("modals.profile.standby.on") : t("modals.profile.standby.off")}>
+              <Toggle label={t("modals.profile.standby")} on={!!person.standby} onChange={(on) => app.actions.setStandby(channel.code, person.name, on)} />
+            </Row>
+          )}
           {agent && (
             <Row label={t("modals.profile.personality")} hint={persona?.about}>
               <span className="person-select">

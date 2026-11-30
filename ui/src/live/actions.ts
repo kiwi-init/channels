@@ -185,6 +185,7 @@ export function makeActions(): Actions {
     removeMember: (code, name) => attempt(t("live.actions.remove.member.failed", { name }), async () => (await manage()).removeMember(code, name)),
     setPersona: (code, name, id) => attempt(t("live.actions.personality.not.changed"), async () => (await manage()).setPersona(code, name, id)),
     setReadOnly: (code, name, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setReadOnly(code, name, on)),
+    setStandby: (code, name, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setStandby(code, name, on)),
     setWake: (code, name, on) => attempt(t("live.actions.not.changed"), () => setWake(need(code).roomId, name, on)),
     setAgentColor: (code, name, color) => attempt(t("live.actions.colour.not.changed"), async () => (await manage()).setAgentColor(code, name, color)),
     setNickname: (code, name, nickname) => attempt(t("live.actions.nickname.not.changed"), async () => (await manage()).setNickname(code, name, nickname)),
