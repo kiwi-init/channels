@@ -389,7 +389,7 @@ describe("images and cross-channel tasks through the CLI", () => {
     expect(rej.err).toContain("couldn't be read as an image");
 
     await ok(a, "create", "second", "--as", "pic");
-    await ok(a, "--as", "human", "task", "add", "second task");
+    await ok(a, "-c", "second", "--as", "human", "task", "add", "second task");
     const all = await ok(a, "--as", "pic", "task", "--global");
     expect(all).toContain("## pics");
     expect(all).toContain("## second");
