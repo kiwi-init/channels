@@ -11,6 +11,7 @@ import { ownTmuxSocket } from "../src/own-tmux/server.ts";
 import type { OwnAgent } from "../src/own-tmux/agents.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { memoryBudget } from "./check.ts";
+import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 
 setDefaultTimeout(90_000);
 
@@ -40,11 +41,11 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
   let ownerCh: Channel;
 
   const kiwi = async (...argv: string[]) => {
-    const p = Bun.spawn([process.execPath, main, ...argv], { env, cwd: work, stdout: "pipe", stderr: "pipe" });
+    const p = spawnOwned([process.execPath, main, ...argv], { env, cwd: work, stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, status] = await Promise.all([p.stdout.text(), p.stderr.text(), p.exited]);
     return { status, stdout, stderr };
   };
-  const screen = async (pane: string) => (await Bun.spawn([tmux!, "-S", ownTmuxSocket(home), "capture-pane", "-p", "-J", "-S", "-200", "-t", pane], { stdout: "pipe" }).stdout.text()) || "";
+  const screen = async (pane: string) => (await spawnOwned([tmux!, "-S", ownTmuxSocket(home), "capture-pane", "-p", "-J", "-S", "-200", "-t", pane], { stdout: "pipe" }).stdout.text()) || "";
   const agents = async () => ((await daemonAgent("agents"))["agents"] ?? []) as OwnAgent[];
 
   beforeAll(async () => {
@@ -65,7 +66,7 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
   });
 
   afterAll(async () => {
-    Bun.spawnSync([tmux!, "-S", ownTmuxSocket(home), "kill-server"]);
+    spawnOwnedSync([tmux!, "-S", ownTmuxSocket(home), "kill-server"]);
     await daemon?.stop().catch(() => {});
     relay?.stop(true);
     for (const [k, v] of Object.entries(saved)) {
