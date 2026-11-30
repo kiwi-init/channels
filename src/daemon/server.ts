@@ -49,11 +49,15 @@ import { pathOf, seatWakes } from "./wake.ts";
 import { codexControlSocket, codexHome, codexServing, type CodexServing } from "./codex-queue.ts";
 import { sampleRunning } from "../up/sample.ts";
 import { followOwnTmux } from "../own-tmux/follow.ts";
+import { Views, type View as TermView } from "../own-tmux/views.ts";
+import { readTermKey, TERM_MAX_SIDE, termSide } from "@kiwi/core/term-frame.ts";
 
 export const ACTIVITY_EVERY_MS = 3_000;
 const PROBE_ANSWER_GAP_MS = 500;
 const PEEK_PROBE_MS = 250;
 const MAX_QUEUED_BYTES = 64 * 1024 * 1024;
+const PANE = /^%\d{1,10}$/;
+const PASTE_MAX = 1_000_000;
 const lineEncoder = new TextEncoder();
 const TICK_MS = 5_000;
 const PRUNE_EVERY_MS = 24 * 3600_000;
@@ -132,6 +136,14 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     return m && (m.cert || m.device?.links.length) ? m.identity : null;
   });
   const conns = new Set<ConnState>();
+  const ownTmux = followOwnTmux(dir, (line) => void process.stderr.write(`kiwi daemon: ${line}\n`));
+  const views = ownTmux.tmux ? new Views(ownTmux.tmux) : null;
+  const termViews = new Map<ConnState, Map<string, TermView>>();
+  const termView = (conn: ConnState, pane: unknown): TermView => {
+    const view = typeof pane === "string" ? termViews.get(conn)?.get(pane) : undefined;
+    if (!view) throw new Error(`open ${typeof pane === "string" ? pane : "the pane"} with term on this connection first`);
+    return view;
+  };
   let stopped = false;
   let resolveStopped: () => void = () => {};
   const stoppedP = new Promise<void>((resolve) => (resolveStopped = resolve));
@@ -457,6 +469,8 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     if (conn.dead) return;
     conn.dead = true;
     conns.delete(conn);
+    for (const view of termViews.get(conn)?.values() ?? []) view.close();
+    termViews.delete(conn);
     for (const sub of [...conn.subs]) dropSub(sub);
     for (const l of conn.held) reachMoved(l.channel, l.agent);
   };
@@ -973,12 +987,58 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           sendLine(conn, JSON.stringify({ id, ok: true, kept: await keepProof(keep.room, keep.agents) }));
           break;
         }
+        case "term": {
+          const pane = params.pane;
+          const [cols, rows] = [termSide(params.cols), termSide(params.rows)];
+          if (typeof pane !== "string" || !PANE.test(pane) || !cols || !rows) throw new Error(`term needs {"pane": "%3", "cols", "rows"}, each side 1 to ${TERM_MAX_SIDE}`);
+          if (!views) throw new Error("this computer has no tmux for Channels to run agents in");
+          if (termViews.get(conn)?.has(pane)) throw new Error(`${pane} is already open on this connection`);
+          const opened = views.open(pane, cols, rows, (out) => {
+            if ("ended" in out) termViews.get(conn)?.delete(pane);
+            sendLine(conn, JSON.stringify({ id, ...out }));
+          });
+          if ("error" in opened) throw new Error(opened.error);
+          if (conn.dead) {
+            opened.view.close();
+            break;
+          }
+          termViews.set(conn, (termViews.get(conn) ?? new Map<string, TermView>()).set(pane, opened.view));
+          sendLine(conn, JSON.stringify({ id, ok: true, stream: true, frame: opened.frame }));
+          break;
+        }
+        case "term-keys": {
+          const key = readTermKey(params.key);
+          if (!key) throw new Error('term-keys needs {"pane", "key": {"code", "text"?, "shift"?, "ctrl"?, "alt"?, "meta"?}}');
+          sendLine(conn, JSON.stringify({ id, ok: await termView(conn, params.pane).keys(key) }));
+          break;
+        }
+        case "term-paste": {
+          if (typeof params.text !== "string" || params.text.length > PASTE_MAX) throw new Error(`term-paste needs {"pane", "text"}, at most ${PASTE_MAX} characters`);
+          sendLine(conn, JSON.stringify({ id, ok: await termView(conn, params.pane).paste(params.text) }));
+          break;
+        }
+        case "term-size": {
+          const [cols, rows] = [termSide(params.cols), termSide(params.rows)];
+          if (!cols || !rows) throw new Error(`term-size needs {"pane", "cols", "rows"}, each 1 to ${TERM_MAX_SIDE}`);
+          termView(conn, params.pane).size(cols, rows);
+          sendLine(conn, JSON.stringify({ id, ok: true }));
+          break;
+        }
+        case "term-scroll": {
+          const by = params.by === "top" || params.by === "bottom" ? params.by : typeof params.by === "number" && Number.isInteger(params.by) ? params.by : null;
+          if (by === null) throw new Error('term-scroll needs {"pane", "by": a whole number of rows (up is negative), "top" or "bottom"}');
+          termView(conn, params.pane).scroll(by);
+          sendLine(conn, JSON.stringify({ id, ok: true }));
+          break;
+        }
         case "stop":
           sendLine(conn, JSON.stringify({ id, ok: true }));
           setTimeout(() => void stop(), 50);
           break;
         default:
-          throw new Error(`unknown verb "${verb}" (hello, adopt, admit, listen, listening, hold, listeners, read, mark, peek, presence, harnesses, unpair, stop)`);
+          throw new Error(
+            `unknown verb "${verb}" (hello, adopt, admit, listen, listening, hold, listeners, read, mark, peek, presence, harnesses, term, term-keys, term-paste, term-size, term-scroll, unpair, stop)`,
+          );
       }
     } catch (err) {
       sendLine(conn, JSON.stringify({ id, ok: false, error: err instanceof Error ? err.message : String(err) }));
@@ -1024,7 +1084,6 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     }
   }
   const boundIno = inodeOf(sock);
-  const ownTmux = followOwnTmux(dir, (line) => void process.stderr.write(`kiwi daemon: ${line}\n`));
 
   const tickMs = opts.tickMs ?? TICK_MS;
   const orphanTicks = Math.ceil((opts.orphanMs ?? ORPHAN_MS) / tickMs);
@@ -1107,6 +1166,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     }
     for (const seat of seats.values()) endSeat(seat);
     seats.clear();
+    views?.stop();
     await ownTmux.stop();
     const theirs = boundIno !== null && inodeOf(sock) !== null && inodeOf(sock) !== boundIno ? `${sock}.${process.pid}.aside` : null;
     const aside = theirs !== null && moved(sock, theirs);

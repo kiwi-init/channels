@@ -15,6 +15,7 @@ import type { CachedKept, CachedRow, Reopened, Unread } from "@kiwi/core/cache-r
 import type { Channel, OpenKind, PresenceFields } from "@kiwi/core/client.ts";
 import type { PipeIn, PipeOut } from "@kiwi/core/doc/held-pipe.ts";
 import type { DeviceKeep, MemberPicture, Message, Presence, ReadMark } from "@kiwi/core/protocol.ts";
+import type { TermFrame, TermKey } from "@kiwi/core/term-frame.ts";
 import type { TextStep } from "./text-size.ts";
 import type { Wire } from "./wire.ts";
 
@@ -377,6 +378,11 @@ export interface MachineView {
 
 export type FromMachine<T> = { ok: true; value: T } | { ok: false; detail: string; why?: "not-registered" | "busy" | "no-answer" | "failed" };
 
+export type TermOpenView = { ok: true; term: string; pane: string; frame: TermFrame } | { ok: false; detail: string };
+
+/** A terminal's next frame (only the rows that changed, unless full), or its end: the pane closed or the daemon went away. */
+export type TermEvent = { term: string; frame: TermFrame } | { term: string; ended: true };
+
 export interface KiwiBridge {
   /** The relay URL injected at load (query param, else the default). */
   readonly relayUrl: string;
@@ -455,6 +461,18 @@ export interface KiwiBridge {
   windowControl(action: "minimize" | "maximize" | "close"): Promise<void>;
   windowMaximized(): Promise<boolean>;
   onMaximized(cb: (maximized: boolean) => void): () => void;
+  /** Open a pane of Channels' own tmux at the panel's size: its first frame is the whole screen, the rest come through onTerm. */
+  termOpen(pane: string, cols: number, rows: number): Promise<TermOpenView>;
+  /** A key, encoded by the daemon against the program's modes (cursor keys, kitty flags). */
+  termKeys(term: string, key: TermKey): Promise<void>;
+  /** Pasted text: bracketed when the program asked for it, unsafe bytes stripped. */
+  termPaste(term: string, text: string): Promise<void>;
+  /** The panel's size in cells. Every panel on a pane shares it, and the smallest one wins. */
+  termSize(term: string, cols: number, rows: number): Promise<void>;
+  /** Scroll through the pane's history: rows (up is negative), or to the top or bottom. */
+  termScroll(term: string, by: number | "top" | "bottom"): Promise<void>;
+  termClose(term: string): Promise<void>;
+  onTerm(cb: (e: TermEvent) => void): () => void;
   getUpdate(): Promise<UpdateView | null>;
   onUpdate(cb: (u: UpdateView) => void): () => void;
   /** Restart into the downloaded update. */

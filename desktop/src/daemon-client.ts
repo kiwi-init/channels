@@ -56,7 +56,7 @@ function daemonTokenFile(home: string): string {
   return path.join(home, "daemon.token");
 }
 
-function daemonToken(home: string): string | null {
+export function daemonToken(home: string): string | null {
   try {
     const read = fs.readFileSync(daemonTokenFile(home), "utf8").trim();
     return read || null;

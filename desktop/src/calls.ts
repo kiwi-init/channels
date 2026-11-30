@@ -1,4 +1,4 @@
-import type { KeysPort, KiwiBridge, StoreSnapshot, UiUpdateView, UpdateView } from "./bridge.ts";
+import type { KeysPort, KiwiBridge, StoreSnapshot, TermEvent, UiUpdateView, UpdateView } from "./bridge.ts";
 import type { UiCommand } from "./ui-command.ts";
 import type { TextStep } from "./text-size.ts";
 
@@ -20,6 +20,7 @@ export interface Pushes {
   accent: string | null;
   uiUpdate: UiUpdateView | null;
   maximized: boolean;
+  term: TermEvent;
 }
 
 export type Push = keyof Pushes;
@@ -94,6 +95,13 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     windowControl: (action) => t.call("windowControl", action),
     windowMaximized: () => t.call("windowMaximized"),
     onMaximized: (cb) => t.listen("maximized", cb),
+    termOpen: (pane, cols, rows) => t.call("termOpen", pane, cols, rows),
+    termKeys: (term, key) => t.call("termKeys", term, key),
+    termPaste: (term, text) => t.call("termPaste", term, text),
+    termSize: (term, cols, rows) => t.call("termSize", term, cols, rows),
+    termScroll: (term, by) => t.call("termScroll", term, by),
+    termClose: (term) => t.call("termClose", term),
+    onTerm: (cb) => t.listen("term", cb),
     getUpdate: () => t.call("getUpdate"),
     onUpdate: (cb) => t.listen("update", cb),
     installUpdate: () => t.call("installUpdate"),

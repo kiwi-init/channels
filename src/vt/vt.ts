@@ -1,6 +1,8 @@
 import { ptr, toArrayBuffer, type Pointer } from "bun:ffi";
+import { TERM_FLAG } from "@kiwi/core/term-frame.ts";
 import {
   CELL_DATA,
+  DEC_MODE,
   DIRTY,
   FORMAT,
   FORMATTER_OPT,
@@ -84,26 +86,18 @@ export interface Vt {
   scrollbar(): Scrollbar;
   scroll(by: number | "top" | "bottom"): void;
   key(press: KeyPress): Uint8Array;
+  paste(text: string): Uint8Array;
   close(): void;
 }
 
-export const FLAG = {
-  bold: 1 << 0,
-  italic: 1 << 1,
-  faint: 1 << 2,
-  blink: 1 << 3,
-  inverse: 1 << 4,
-  invisible: 1 << 5,
-  strikethrough: 1 << 6,
-  overline: 1 << 7,
-  underline: 0x7 << 8,
-} as const;
+export const FLAG = TERM_FLAG;
 
 const STYLES: readonly CursorStyle[] = ["bar", "block", "underline", "hollow"];
 const MAX_DIM = 0xffff;
 const CELL_PX = { w: 8, h: 16 };
 const KEY_BUF = 128;
 const TEXT_BUF = 256;
+const PASTE_FRAME = 16;
 
 interface VtOptions {
   scrollback?: number;
@@ -213,6 +207,7 @@ export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt 
   const optionAsAlt = new Int32Array([1]);
   const str = new BigUint64Array(2);
   const bar = new BigUint64Array(3);
+  const modeCfg = new Uint8Array(4);
   let closed = false;
   let first = true;
 
@@ -372,6 +367,18 @@ export function openVt(cols: number, rows: number, options: VtOptions = {}): Vt 
       written[0] = 0n;
       must(g.ghostty_key_encoder_encode(ENCODER, EVENT, ptr(keyOut), KEY_BUF, ptr(written)), "key encode");
       return keyOut.slice(0, Number(written[0]));
+    },
+    paste(pasted) {
+      alive();
+      const data = enc.encode(pasted);
+      if (!data.length) return new Uint8Array(0);
+      new DataView(modeCfg.buffer).setUint16(0, DEC_MODE.bracketedPaste, true);
+      modeCfg[2] = 0;
+      must(g.ghostty_terminal_get(T, TERMINAL_DATA.mode, ptr(modeCfg)), "bracketed paste mode");
+      const out = new Uint8Array(data.length + PASTE_FRAME);
+      const n = new BigUint64Array(1);
+      must(g.ghostty_paste_encode(ptr(data), data.length, modeCfg[2] !== 0, ptr(out), out.length, ptr(n)), "paste encode");
+      return out.slice(0, Number(n[0]));
     },
     close() {
       if (closed) return;

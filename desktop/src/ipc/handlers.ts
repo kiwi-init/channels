@@ -11,6 +11,7 @@ import { signInCalls } from "./signin.ts";
 import { storeCalls } from "./store.ts";
 import { hooksCalls } from "./hooks.ts";
 import { meaningCalls } from "./meaning.ts";
+import { termsCalls } from "./terms.ts";
 import { uiCalls } from "./ui.ts";
 
 export function handlers(host: Host): Handlers {
@@ -28,5 +29,6 @@ export function handlers(host: Host): Handlers {
     ...machineCalls(),
     ...uiCalls(),
     ...meaningCalls(),
+    ...termsCalls(host),
   };
 }

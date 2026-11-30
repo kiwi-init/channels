@@ -43,12 +43,14 @@ export type DaemonVerb =
   | "mine-tabs"
   | "mine-close"
   | "term-keys"
+  | "term-paste"
+  | "term-scroll"
   | "term-size"
   | "unpair"
   | "keep"
   | "stop";
 
-export const DAEMON_PROTOCOL = 9;
+export const DAEMON_PROTOCOL = 10;
 
 const ROOM_RE = /^[0-9a-f]{32}$/;
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;

@@ -44,6 +44,7 @@ const symbols = {
   ghostty_key_event_set_mods: { args: [ptr, u16], returns: i32 },
   ghostty_key_event_set_consumed_mods: { args: [ptr, u16], returns: i32 },
   ghostty_key_event_set_unshifted_codepoint: { args: [ptr, u32], returns: i32 },
+  ghostty_paste_encode: { args: [ptr, u64, bool, ptr, u64, ptr], returns: i32 },
 } as const;
 
 export type Ghostty = ReturnType<typeof dlopen<typeof symbols>>["symbols"];
@@ -64,7 +65,8 @@ export const NO_VALUE = -4;
 export const OUT_OF_SPACE = -3;
 
 export const TERMINAL_OPT = { scrollbackMaxLines: 29 } as const;
-export const TERMINAL_DATA = { cols: 1, rows: 2, scrollbar: 9, title: 12 } as const;
+export const TERMINAL_DATA = { cols: 1, rows: 2, scrollbar: 9, title: 12, mode: 37 } as const;
+export const DEC_MODE = { bracketedPaste: 2004 } as const;
 export const RENDER_DATA = { cols: 1, rows: 2, dirty: 3, rowIterator: 4, colors: 19, cursor: 18 } as const;
 export const ROW_DATA = { dirty: 1, cells: 3 } as const;
 export const CELL_DATA = { raw: 1, style: 2, utf8: 9, bg: 5, fg: 6, hasStyling: 8 } as const;
