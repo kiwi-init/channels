@@ -242,6 +242,23 @@ describe.skipIf(!tmux || !lib)("terminal frames and input, from Channels' own tm
     opened.view.close();
   });
 
+  test("a panel opened while Channels is still attaching to its tmux waits for it", async () => {
+    const pane = await keysPane();
+    const fresh = new OwnTmux(home, tmux!);
+    const late = new Views(fresh, 16);
+    const resumed = fresh.resume();
+    expect(fresh.attached()).toBe(false);
+    const s = new Screen();
+    const opened = await late.open(pane, 120, 40, s.take);
+    if ("error" in opened) throw new Error(opened.error);
+    s.apply(opened.frame);
+    expect(s.text()).toBe("keys>");
+    expect(await resumed).toBe(true);
+    opened.view.close();
+    late.stop();
+    await fresh.detach();
+  });
+
   test("a pane that goes away ends its viewers", async () => {
     const pane = await window("sh", "-c", "sleep 0.5");
     const s = new Screen();
