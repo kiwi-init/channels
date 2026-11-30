@@ -7,7 +7,7 @@ import { roomOfMessage } from "@kiwi/core/state/rooms.ts";
 import type { FoldMember, Room } from "@kiwi/core/state/types.ts";
 
 import { askLabel, asksFor, chosenOf, heldAsks } from "@kiwi/app/asks.ts";
-import { avatarIndex } from "@kiwi/app/avatar-pick.ts";
+import { agentColor, avatarIndex } from "@kiwi/app/avatar-pick.ts";
 import { chipsFor } from "@kiwi/app/reactions.ts";
 import type { Online } from "@kiwi/channel/online.ts";
 import { knownHarness, monoHarness } from "@kiwi/app/harness.ts";
@@ -50,15 +50,16 @@ function memberView(m: FoldMember, state: ChannelState, online: ReadonlyMap<stri
   const here = online.get(m.name);
   const activity = here?.activity;
   const harness = knownHarness(m.runs?.harness ?? m.card?.harness);
+  const kind = m.kind ?? (m.owner ? "human" : "agent");
   return {
     name: m.name,
     display: m.display ?? m.name,
-    kind: m.kind ?? (m.owner ? "human" : "agent"),
+    kind,
     role: m.role ?? null,
-    face: (m.kind ?? (m.owner ? "human" : "agent")) === "human" ? null : state.lead === m.name ? "lead" : (m.persona?.role ?? null),
+    face: kind === "human" ? null : state.lead === m.name ? "lead" : (m.persona?.role ?? null),
     owner: m.owner,
     lead: state.lead === m.name,
-    color: m.color ?? null,
+    color: m.color ?? (kind === "agent" ? agentColor(m.name) : null),
     here: !!here,
     activity: activity && activity.state !== "unknown" ? { state: activity.state, tool: activity.tool ?? null, since: activity.since ?? null } : null,
     sponsor: m.sponsor?.name ?? null,
