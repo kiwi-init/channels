@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TermFrame } from "@kiwi/core/term-frame.ts";
@@ -18,6 +18,7 @@ if (!process.argv[2]) {
 const exe = appExecutable(process.argv[2]);
 const bundle = appRoot(exe);
 const root = mkdtempSync(join(tmpdir(), "kiwi-new-agent-eb-"));
+const realRoot = realpathSync(root);
 const home = join(root, "home");
 const kiwiHome = join(root, ".kiwi");
 const bin = join(root, "bin");
@@ -59,11 +60,14 @@ writeFileSync(join(bin, "claude"), STAND_IN);
 chmodSync(join(bin, "claude"), 0o755);
 for (const profile of [".zprofile", ".bash_profile", ".profile"]) writeFileSync(join(home, profile), `export PATH="${bin}:$PATH"\n`);
 
-const daemonPids = (): number[] =>
+const daemonLines = (): string[] =>
   spawnSync("ps", ["-Ao", "pid=,command="], { encoding: "utf8" })
     .stdout.split("\n")
     .map((l) => l.trim())
-    .filter((l) => l.includes(root) && l.endsWith(" daemon"))
+    .filter((l) => / daemon$/.test(l));
+const daemonPids = (): number[] =>
+  daemonLines()
+    .filter((l) => l.includes(root) || l.includes(realRoot))
     .map((l) => Number(l.split(/\s+/)[0]));
 const pids = (pattern: string): number[] => spawnSync("pgrep", ["-f", pattern], { encoding: "utf8" }).stdout.split("\n").filter(Boolean).map(Number);
 const step = (d: Driver, what: string, ms: number, act: () => Promise<boolean>) =>
@@ -123,7 +127,9 @@ try {
 
   app = start(2);
   const t0 = Date.now();
-  const held = await until("the daemon of the second start", 30_000, () => Promise.resolve(daemonPids().length ? daemonPids() : null));
+  const held = await until("the daemon of the second start", 30_000, () => Promise.resolve(daemonPids().length ? daemonPids() : null)).catch((e: unknown) => {
+    throw new Error(`${said(e)}; processes ending in " daemon": ${JSON.stringify(daemonLines().map((l) => l.slice(0, 200)))}`);
+  });
   for (const p of held) process.kill(p, "SIGSTOP");
   console.log(`second start: held its daemon (pid ${held.join(", ")}) with SIGSTOP at ${Date.now() - t0} ms, so the page starts before its daemon answers`);
   const second = await attach(join(root, "driver-2.sock"));
@@ -271,7 +277,7 @@ try {
   if (tmux) spawnSync(join(own, tmux), ["-S", join(own, "channels.sock"), "kill-server"], { timeout: 10_000 });
   relay.kill();
   await later(1_000);
-  const left = [...pids(bundle), ...pids(root)];
+  const left = [...new Set([...pids(bundle), ...pids(root), ...pids(realRoot)])];
   if (left.length) fail(`still running after the check: ${left.join(", ")}`);
   killAll(left);
   rmSync(root, { recursive: true, force: true });
