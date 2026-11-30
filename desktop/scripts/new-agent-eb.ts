@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TermFrame } from "@kiwi/core/term-frame.ts";
@@ -39,7 +39,8 @@ if [ ! -x "$k" ]; then echo "no kiwi CLI on PATH or at $HOME/.kiwi/bin/kiwi"; wh
 export CLAUDECODE=1 CLAUDE_PID=$ CLAUDE_CODE_SESSION_ID=$(uuidgen | tr "[:upper:]" "[:lower:]")
 line=$(printf '%s\\n' "$prompt" | sed -n "s/.*' kiwi join /join /p" | head -n 1)
 if [ -z "$line" ]; then echo "no kiwi join line in the first prompt"; while :; do sleep 5; done; fi
-"$k" $line
+"$k" $line > "$HOME/join.log" 2>&1
+cat "$HOME/join.log"
 echo "stand-in agent: joined, listening"
 i=0
 while [ "$i" -lt 30 ]; do
@@ -221,6 +222,7 @@ try {
   }).catch(async (e: unknown) => {
     const a = (await ownAgents(kiwiHome).catch(() => [])).find((x) => x.name === name) ?? null;
     fail(`the agent's seat: ${said(e)}; the daemon has ${JSON.stringify(a)}`);
+    if (existsSync(join(home, "join.log"))) console.log(`the stand-in's kiwi join said:\n${readFileSync(join(home, "join.log"), "utf8").trimEnd()}`);
     if (a)
       console.log(
         `the agent's terminal:\n${(await screenOf(a.pane))
