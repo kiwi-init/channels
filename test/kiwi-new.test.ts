@@ -50,7 +50,7 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
   beforeAll(async () => {
     for (const d of [home, bin, work, dataDir]) mkdirSync(d, { recursive: true, mode: 0o700 });
     writeFileSync(join(bin, "kiwi"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(main)} "$@"\n`, { mode: 0o755 });
-    writeFileSync(join(bin, "claude"), `#!/bin/sh\nfor a; do p=$a; done\nprintf 'first prompt: %s\\n' "$p"\nKIWI_MODEL=test-model sh -c "$p"\nexec sleep 120\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "claude"), `#!/bin/sh\nfor a; do p=$a; done\nprintf 'first prompt: %s\\n' "$p"\nPATH=${bin}:$PATH KIWI_MODEL=test-model sh -c "$p"\nexec sleep 120\n`, { mode: 0o755 });
     process.env.KIWI_HOME = home;
     process.env.PATH = `${bin}:${saved.PATH ?? ""}`;
     process.env.SHELL = "/bin/sh";
