@@ -501,4 +501,16 @@ describe("an agent's colour on the phone (T623)", () => {
     expect(color("lead")).toBe("teal");
     expect(color("jow")).toBeNull();
   });
+
+  test("two agents whose names give the same colour wear different ones on the phone too", () => {
+    const pair: Roster = [
+      { name: "jow", pk: ids.jow!.pk, owner: true, at: 0, active: true, kind: "human" },
+      { name: "win", pk: "pk-win", owner: false, at: 1, active: true, kind: "agent" },
+      { name: "nova", pk: "pk-nova", owner: false, at: 2, active: true, kind: "agent" },
+    ];
+    const members = roomView({ ...inputOf([], "jow"), state: fold([], pair, T0) }).members;
+    const color = (name: string) => members.find((m) => m.name === name)?.color;
+    expect(color("win")).toBe(agentColor("win"));
+    expect(color("nova")).not.toBe(color("win"));
+  });
 });

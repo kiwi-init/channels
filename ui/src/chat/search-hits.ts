@@ -1,4 +1,5 @@
-import { buildIndex, countWords, indexOf, marks, rank, snippet, terms, type Counted, type Index } from "@kiwi/core/search-rank.ts"
+import { marks } from "@kiwi/core/search-marks.ts"
+import { buildIndex, countWords, indexOf, rank, snippet, terms, type Counted, type Index } from "@kiwi/core/search-rank.ts"
 
 import { preview } from "~/chat/preview"
 import type { Channel, Message, OlderHit, Task, Where } from "~/model"

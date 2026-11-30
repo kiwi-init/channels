@@ -50,6 +50,7 @@ import {
   type Task as CoreTask,
 } from "@kiwi/core/state.ts"
 import type { GithubCheck, GithubIssue, GithubPr } from "@kiwi/core/state/github.ts"
+import { withAgentColors } from "@kiwi/app/avatar-pick.ts"
 import { revokedComputer } from "@kiwi/app/forgotten-computers.ts"
 import { handoffLabel } from "@kiwi/app/handoff.ts"
 import { permissionCode, visibleText } from "@kiwi/app/permission-view.ts"
@@ -238,7 +239,7 @@ export function nextOf(state: ChannelState, now = Date.now()): string {
 
 export function peopleOf(state: ChannelState, roster: readonly RosterMember[], online: ReadonlyMap<string, Online>, me: string, wakes: ReadonlyMap<string, boolean>): Person[] {
   const byName = new Map(roster.filter((r) => r.active).map((r) => [r.name, r]))
-  return [...state.members.values()].filter((m) => m.active && m.kind !== "computer").map((m) => personOf(state, m, byName.get(m.name), online.get(m.name), me, wakes))
+  return withAgentColors([...state.members.values()].filter((m) => m.active && m.kind !== "computer").map((m) => personOf(state, m, byName.get(m.name), online.get(m.name), me, wakes)))
 }
 
 export function formerOf(state: ChannelState, me: string): Person[] {

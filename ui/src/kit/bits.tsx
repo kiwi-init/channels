@@ -20,13 +20,13 @@ export const Avatar = memo(function Avatar({
   size = "md",
   pip,
 }: {
-  person: (Pick<Person, "name" | "kind" | "harness" | "presence" | "color" | "picture" | "face"> & MoodOf) | undefined
+  person: (Pick<Person, "name" | "kind" | "harness" | "presence" | "color" | "autoColor" | "picture" | "face"> & MoodOf) | undefined
   size?: "sm" | "md" | "lg"
   pip?: boolean
 }) {
   const mood = useMood(person?.kind === "agent" ? person : undefined)
   if (!person) return <span className={cx("av", `av-${size}`, "av-gone")} aria-hidden="true" />
-  const color = person.color ?? (person.kind === "agent" ? agentColor(person.name) : undefined)
+  const color = person.color ?? person.autoColor ?? (person.kind === "agent" ? agentColor(person.name) : undefined)
   const face = (
     <span
       className={cx("av", `av-${size}`, person.kind === "agent" ? "av-face" : "av-human", person.presence === "offline" && "is-off")}

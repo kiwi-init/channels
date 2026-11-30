@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react"
 import { demoFile, demoImage, putDemoFile, putDemoImage } from "~/demo/doc-media"
 import { setAccessibilityOption } from "@kiwi/app/accessibility.ts"
 import { inviteLine } from "@kiwi/app/join-line.ts"
+import { withAgentColors } from "@kiwi/app/avatar-pick.ts"
 import type { Personality } from "@kiwi/core/personality.ts"
 import { HANDOFF_DONE } from "@kiwi/core/protocol.ts"
 import { omit } from "@kiwi/core/omit.ts"
@@ -1372,13 +1373,15 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
   }, [shownUsage, scenario])
 
   const home = useMemo(() => [...state.channels.values()].map((c) => homeOf(c)), [state.channels])
+  const opened = shown && state.gone?.code !== shown ? state.channels.get(shown) : undefined
+  const channel = useMemo(() => (opened ? { ...opened, people: withAgentColors(opened.people) } : null), [opened])
   const tiles = useMemo(() => state.tiles.map((t) => (state.channels.has(t.code) ? { ...t, own: !!state.channels.get(t.code)?.youOwn } : t)), [state.tiles, state.channels])
 
   return {
     account: state.account,
     channels: tiles,
     home,
-    channel: shown && state.gone?.code !== shown ? (state.channels.get(shown) ?? null) : null,
+    channel,
     ...(state.gone && state.gone.code === open ? { gone: state.gone } : {}),
     prefs: state.prefs,
     harnesses: HARNESSES,

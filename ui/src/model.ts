@@ -58,6 +58,7 @@ export interface Person {
   duty?: "on" | "off" | "standby"
   standby?: boolean
   color?: Color
+  autoColor?: Color
   picture?: string
   owner: boolean
   you: boolean
