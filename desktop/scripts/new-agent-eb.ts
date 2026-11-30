@@ -59,6 +59,12 @@ writeFileSync(join(bin, "claude"), STAND_IN);
 chmodSync(join(bin, "claude"), 0o755);
 for (const profile of [".zprofile", ".bash_profile", ".profile"]) writeFileSync(join(home, profile), `export PATH="${bin}:$PATH"\n`);
 
+const daemonPids = (): number[] =>
+  spawnSync("ps", ["-Ao", "pid=,command="], { encoding: "utf8" })
+    .stdout.split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.includes(root) && l.endsWith(" daemon"))
+    .map((l) => Number(l.split(/\s+/)[0]));
 const pids = (pattern: string): number[] => spawnSync("pgrep", ["-f", pattern], { encoding: "utf8" }).stdout.split("\n").filter(Boolean).map(Number);
 const step = (d: Driver, what: string, ms: number, act: () => Promise<boolean>) =>
   until(what, ms, () =>
@@ -108,41 +114,39 @@ let agent: OwnAgentView | null = null;
 let d: Driver | null = null;
 try {
   d = await attach(join(root, "driver-1.sock"));
-  await firstChannel(d, 0);
+  await firstChannel(d, 1);
   await until("the kiwi daemon the app starts", 60_000, () => daemonHello(kiwiHome, 1_000));
+  await later(2_000);
   d.close();
   await stop(app);
   await daemonStop(kiwiHome, 5_000);
 
   app = start(2);
   const t0 = Date.now();
+  const held = await until("the daemon of the second start", 30_000, () => Promise.resolve(daemonPids().length ? daemonPids() : null));
+  for (const p of held) process.kill(p, "SIGSTOP");
+  console.log(`second start: held its daemon (pid ${held.join(", ")}) with SIGSTOP at ${Date.now() - t0} ms, so the page starts before its daemon answers`);
   const second = await attach(join(root, "driver-2.sock"));
   d = second;
-  const [pageAt, daemonAt] = await Promise.all([
-    until("the page after the second start", 60_000, () => second.evaluate(() => (document.querySelector("#root")?.childElementCount ? true : null), null, 2_000)).then(() => Date.now() - t0),
-    until("the daemon after the second start", 60_000, () => daemonHello(kiwiHome, 500)).then(() => Date.now() - t0),
-  ]);
-  const early = pageAt < daemonAt;
-  console.log(
-    `second start, daemon stopped first: the page was up at ${pageAt} ms, the daemon answered at ${daemonAt} ms${early ? "" : " (the daemon was first, so this run didn't cover a page that starts before its daemon)"}`,
-  );
-  const landed = await second.evaluate(pageNow, null, 2_000);
-  console.log(`after the second start the window shows: ${JSON.stringify(landed)}`);
-  if (!landed.chan)
-    await step(second, "the cold channel", 20_000, () =>
-      second.evaluate(
-        () => {
-          if (document.querySelector(".chan")) return true;
-          const to = [...document.querySelectorAll<HTMLElement>("button, a, [role='tab']")].find((b) => (b.textContent ?? "").trim().startsWith("cold") && b.getClientRects().length > 0);
-          to?.click();
-          return false;
-        },
-        null,
-        2_000,
-      ),
-    );
-
+  await until("the page after the second start", 60_000, () => second.evaluate(() => (document.querySelector("#root")?.childElementCount ? true : null), null, 2_000));
+  await until("the channel after the second start", 30_000, () => second.evaluate(() => (document.querySelector(".chan") ? true : null), null, 2_000));
+  console.log(`the channel showed at ${Date.now() - t0} ms; the daemon answers: ${(await daemonHello(kiwiHome, 500).catch(() => null)) ? "yes" : "no"}`);
+  await later(3_000);
   await step(second, "Add an agent", 20_000, () => second.evaluate(clickButton, { name: "Add an agent", within: 'section[aria-label="Agents"]' }, 2_000));
+  await later(1_500);
+  const meanwhile = await second.evaluate(
+    () => ({
+      options: [...document.querySelectorAll("dialog[open] .modal-form select option")].map((o) => (o.textContent ?? "").trim()),
+      note: (document.querySelector("dialog[open] .modal-form .add-note")?.textContent ?? "").trim(),
+    }),
+    null,
+    2_000,
+  );
+  console.log(`New agent while the daemon is held: ${JSON.stringify(meanwhile)}`);
+  for (const p of held) process.kill(p, "SIGCONT");
+  const resumed = Date.now();
+  await until("the daemon answering again", 30_000, () => daemonHello(kiwiHome, 1_000));
+  console.log(`let the daemon go at ${resumed - t0} ms; it answered ${Date.now() - resumed} ms later`);
   const harnesses = await until("Claude Code in the dialog's list", 75_000, () =>
     second.evaluate(
       () => {
@@ -153,7 +157,7 @@ try {
       2_000,
     ),
   ).catch((e: unknown) => (fail(`New agent's harness list: ${said(e)}`), null));
-  if (harnesses) pass(`New agent lists ${harnesses.join(", ")} at ${Date.now() - t0} ms${early ? ", after a page that started before its daemon" : ""}`);
+  if (harnesses) pass(`New agent lists ${harnesses.join(", ")} ${Date.now() - resumed} ms after its daemon was let go, in a dialog opened while the daemon didn't answer`);
 
   await step(second, "the folder field", 10_000, () => second.evaluate(fillIn, { selector: "dialog[open] .add-folder input", value: home }, 2_000));
   const form = await second.evaluate(
