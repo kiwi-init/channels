@@ -1,4 +1,5 @@
 import type { Config, SeatRecord } from "../config.ts";
+import { harnessOn } from "../harness-inventory.ts";
 import { loginPath, loginShell } from "../login-shell.ts";
 import { loginArgv } from "../loop/login-argv.ts";
 import { isLoopHarness, recipeFor, type LoopHarness } from "../loop/recipes.ts";
@@ -47,9 +48,9 @@ export function startable(harness: string): LoopHarness {
   return harness;
 }
 
-export async function harnessBin(harness: LoopHarness, env: Record<string, string | undefined> = process.env, login: () => Promise<string> = loginPath): Promise<string> {
+export async function harnessBin(harness: LoopHarness, login: () => Promise<string> = loginPath): Promise<string> {
   const program = recipeFor(harness).program;
-  const bin = Bun.which(program, { PATH: env["PATH"] ?? "" }) ?? Bun.which(program, { PATH: await login() });
+  const bin = await harnessOn(harness, program, await login());
   if (!bin) throw new Error(`${program} isn't on your login shell's PATH`);
   return bin;
 }

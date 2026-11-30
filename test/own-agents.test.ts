@@ -9,6 +9,7 @@ import { OwnTmux } from "../src/own-tmux/server.ts";
 import { stopTree } from "../src/stop-tree.ts";
 import type { Vt } from "../src/vt/vt.ts";
 import { NEW_AGENT_HARNESSES } from "@kiwi/core/new-agent.ts";
+import { harnessInventory } from "../src/harness-inventory.ts";
 import { LOOP_HARNESSES, recipeFor } from "../src/loop/recipes.ts";
 
 const tmux = ownTmuxBin();
@@ -43,14 +44,17 @@ describe("what a new agent runs", () => {
     expect(() => agentArgv("claude", "x".repeat(5000), "claude")).toThrow(/first prompt/);
   });
 
-  test("the harness is the one on PATH, else on the login shell's PATH, else a clear error", async () => {
+  test("the harness is the one on the login shell's PATH, the one New agent lists, even when this process's PATH has another first; else a clear error", async () => {
     const [first, login] = [mkdtempSync(join(tmpdir(), "kiwi-bin-")), mkdtempSync(join(tmpdir(), "kiwi-login-"))];
+    const saved = process.env.PATH;
     try {
-      for (const d of [first, login]) writeFileSync(join(d, "claude"), "#!/bin/sh\n", { mode: 0o755 });
-      expect(await harnessBin("claude", { PATH: first }, async () => login)).toBe(join(first, "claude"));
-      expect(await harnessBin("claude", { PATH: "/nowhere" }, async () => login)).toBe(join(login, "claude"));
-      await expect(harnessBin("claude", { PATH: "/nowhere" }, async () => "/nowhere/either")).rejects.toThrow(/claude isn't on your login shell's PATH/);
+      for (const d of [first, login]) writeFileSync(join(d, "claude"), "#!/bin/sh\necho '2.1.332 (Claude Code)'\n", { mode: 0o755 });
+      process.env.PATH = `${first}:${saved ?? ""}`;
+      expect(await harnessBin("claude", async () => login)).toBe(join(login, "claude"));
+      expect((await harnessInventory(login)).find((r) => r.harness === "claude")?.path).toBe(join(login, "claude"));
+      await expect(harnessBin("claude", async () => "/nowhere/either")).rejects.toThrow(/claude isn't on your login shell's PATH/);
     } finally {
+      process.env.PATH = saved;
       for (const d of [first, login]) rmSync(d, { recursive: true, force: true });
     }
   });

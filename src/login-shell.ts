@@ -5,7 +5,7 @@ import { delimiter, isAbsolute, join } from "node:path";
 const MARK = "__kiwi_login_path__";
 const READ_MS = 5_000;
 
-let reading: Promise<string | null> | null = null;
+const reading = new Map<string, Promise<string | null>>();
 
 export function passwdShell(platform: NodeJS.Platform, entry: string): string | null {
   const shell = platform === "darwin" ? /^UserShell:\s*(\S+)/m.exec(entry)?.[1] : entry.trim().split(":")[6];
@@ -74,9 +74,15 @@ function fallbackPath(env: Record<string, string | undefined> = process.env): st
 
 export async function loginPath(): Promise<string> {
   if (process.platform === "win32") return process.env.PATH ?? "";
-  reading ??= readLoginPath(loginShell()).then((path) => {
-    if (!path) reading = null;
-    return path;
-  });
-  return (await reading) ?? fallbackPath();
+  const shell = loginShell();
+  const key = `${shell}\u0000${process.env.PATH ?? ""}`;
+  const known = reading.get(key);
+  const read =
+    known ??
+    readLoginPath(shell).then((path) => {
+      if (!path) reading.delete(key);
+      return path;
+    });
+  if (!known) reading.set(key, read);
+  return (await read) ?? fallbackPath();
 }

@@ -100,6 +100,14 @@ async function binaryOf(harness: KnownHarness, PATH: string): Promise<{ path: st
   return null;
 }
 
+function isKnown(harness: string): harness is KnownHarness {
+  return KNOWN_HARNESSES.some((h) => h === harness);
+}
+
+export async function harnessOn(harness: string, program: string, PATH: string): Promise<string | null> {
+  return isKnown(harness) ? ((await binaryOf(harness, PATH))?.path ?? null) : Bun.which(program, { PATH });
+}
+
 export function wakeOf(harness: KnownHarness, version: string | null): Pick<HarnessRow, "wake" | "why"> {
   const since = REWAKE_SINCE.join(".");
   if (harness === "claude" && version && compareVersions(version, since) < 0) return { wake: null, why: `Claude Code ${version} is older than ${since}, the first Kiwi can wake` };

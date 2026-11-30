@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import { saveConfig } from "../src/config.ts";
-import { daemonAgent, startDaemon, type Daemon } from "../src/daemon.ts";
+import { daemonAgent, daemonHarnesses, startDaemon, type Daemon } from "../src/daemon.ts";
 import { EVENTS } from "../src/hooks/self.ts";
 import { ownTmuxSocket } from "../src/own-tmux/server.ts";
 import type { OwnAgent } from "../src/own-tmux/agents.ts";
@@ -36,6 +36,8 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
   const work = join(root, "work");
   const dataDir = join(root, "relay");
   const claudeDir = join(root, "claude");
+  const decoy = join(root, "daemon-path");
+  const login = join(root, "login");
   const saved = { KIWI_HOME: process.env.KIWI_HOME, PATH: process.env.PATH, SHELL: process.env.SHELL, KIWI_TMUX: process.env.KIWI_TMUX, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
   let relay: ReturnType<typeof startRelay> | undefined;
   let daemon: Daemon | undefined;
@@ -51,7 +53,9 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
   const agents = async () => ((await daemonAgent("agents"))["agents"] ?? []) as OwnAgent[];
 
   beforeAll(async () => {
-    for (const d of [home, bin, work, dataDir, claudeDir]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    for (const d of [home, bin, work, dataDir, claudeDir, decoy]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    writeFileSync(join(decoy, "claude"), `#!/bin/sh\n[ "$1" = --version ] && { echo '2.1.332 (Claude Code)'; exit 0; }\necho "the claude on the daemon's own PATH"\nexec sleep 120\n`, { mode: 0o755 });
+    writeFileSync(login, `#!/bin/sh\n[ "$1" = "-ilc" ] || exit 3\nshift\nPATH='${bin}:/usr/bin:/bin'; export PATH\nexec /bin/sh -c "$@"\n`, { mode: 0o755 });
     writeFileSync(join(bin, "kiwi"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(main)} "$@"\n`, { mode: 0o755 });
     writeFileSync(
       join(bin, "claude"),
@@ -59,8 +63,8 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
       { mode: 0o755 },
     );
     process.env.KIWI_HOME = home;
-    process.env.PATH = `${bin}:${saved.PATH ?? ""}`;
-    process.env.SHELL = "/bin/sh";
+    process.env.PATH = `${decoy}:${bin}:${saved.PATH ?? ""}`;
+    process.env.SHELL = login;
     process.env.KIWI_TMUX = tmux!;
     process.env.CLAUDE_CONFIG_DIR = claudeDir;
     env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
@@ -128,5 +132,19 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
     expect((await kiwi("new", "-c", "team", "--folder", join(root, "missing"))).stderr).toContain("isn't a folder");
     expect((await kiwi("agents", "stop", "nobody")).stderr).toContain("no agent named nobody");
     expect((await kiwi("agents", "dance", "x")).stderr).toContain("usage: kiwi agents");
+  });
+
+  test("New agent starts the claude its harness list shows, from the login shell's PATH, not one earlier on the daemon's own PATH (T503)", async () => {
+    expect((await daemonHarnesses()).find((r) => r.harness === "claude")?.path).toBe(join(bin, "claude"));
+    const r = await kiwi("new", "-c", "team", "--nick", "picked", "--folder", work);
+    expect(r.status).toBe(0);
+    const agent = await until("the agent listed", async () => (await agents()).find((a) => a.name === "picked"));
+    const shown = await until("its claude to start", async () => {
+      const s = await screen(agent.pane);
+      return /first prompt:|daemon's own PATH/.test(s) ? s : null;
+    });
+    expect(shown).not.toContain("the claude on the daemon's own PATH");
+    expect(shown).toContain("first prompt: sh -c ");
+    expect((await kiwi("agents", "close", "picked")).stdout).toMatch(/closed picked/);
   });
 });
