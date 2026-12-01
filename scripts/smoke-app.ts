@@ -361,6 +361,16 @@ try {
   if (!compacted) throw new Error("the agent never saw the compact");
   step(at);
 
+  at = "after an agent leaves, an earlier message that mentions it still shows the mention as a link";
+  await writeBlock(page, "@bot thanks for the help");
+  const mention = page.locator(".msg-text", { hasText: "thanks for the help" }).locator('a[href="kiwi-mention:bot"]');
+  await mention.first().waitFor({ timeout: 15000 });
+  await kiwi(["-c", "smoke", "--as", "bot", "leave"]);
+  await page.locator(".side .side-label", { hasText: /^bot$/ }).first().waitFor({ state: "detached", timeout: 30000 });
+  await page.waitForTimeout(500);
+  if ((await mention.count()) === 0) throw new Error("the mention of an agent that left lost its link");
+  step(at);
+
   at = "the owner renames a room and gives the channel an image";
   await page.getByRole("button", { name: /: channel menu$/ }).click();
   await page.getByRole("menuitem", { name: "Channel settings", exact: true }).click();

@@ -2,10 +2,9 @@ import { describe, expect, test } from "bun:test"
 import { useRef } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 
-import { InlineText } from "~/chat/inline-text"
+import { linked } from "~/chat/linked"
 import { useSuggest, type Suggest } from "~/chat/suggest"
 import type { Channel, Person } from "~/model"
-import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
 
 const person = (name: string, presence: Person["presence"], left = false): Person => ({
   name,
@@ -43,14 +42,8 @@ describe("the @ picker offers only current members (#2731)", () => {
     expect([offered("ask @sc"), offered("ask @sl"), offered("ask @s")]).toEqual([["scribe"], ["sleeper"], ["scribe", "sleeper"]])
   })
 
-  test("an old message that mentions a member who left still renders the mention", () => {
-    const html = renderToStaticMarkup(
-      <AppContext.Provider value={{ app: { channel }, go: () => {} } as unknown as Ctx}>
-        <ActContext.Provider value={{ actions: {}, go: () => {}, toast: () => {} } as unknown as Act}>
-          <InlineText text="thanks @scout for the export" channel={channel} />
-        </ActContext.Provider>
-      </AppContext.Provider>
-    )
-    expect(html).toContain("@scout")
+  test("a message body links the mention of a member who left while the channel's nicknames still name them", () => {
+    expect(linked("thanks @scout for the export", channel.nicknames, new Set(), 1)).toContain("](kiwi-mention:scout)")
+    expect(linked("thanks @scout for the export", new Map(), new Set(), 1)).not.toContain("kiwi-mention:scout")
   })
 })
