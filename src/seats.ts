@@ -414,8 +414,8 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
       // Note that this session still uses it, so nobody takes it for stale (seats with no process to check).
       return opts.claim !== false ? keepSeen(d, mine, who, opts.claim === "own") : mine;
     }
-    const sameProc = who.session ? seats.filter((b) => sameProcess(b, who) && sameModel(b.model, who.model)) : [];
-    if (sameProc.length) return opts.claim !== false ? rebind(d, sameProc, who, env) : sameProc;
+    const sameProc = takes && who.session && !seatedAnywhere(cfg, who, env) ? seats.filter((b) => sameProcess(b, who) && sameModel(b.model, who.model)) : [];
+    if (sameProc.length) return rebind(d, sameProc, who, env);
     // This session listens as an agent from here: that's who it is, even when its seat was lost (a later join
     // from a plain terminal replaced it). It gets its seat back, beside the others.
     // Recorded where the listener runs, never deeper (the first level up from here that holds its folder).

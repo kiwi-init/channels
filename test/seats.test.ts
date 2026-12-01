@@ -295,12 +295,22 @@ describe("after /clear the agent keeps its seat (#22013)", () => {
     expect(seatsFor(dir, { who: cleared, proven: true }).map((b) => `${b.as}:${b.session}`)).toEqual(["me:after-clear"]);
   });
 
-  test("a read finds the seat by its process without moving it", () => {
+  test("only a claiming path takes the seat back by its process: a read neither finds nor moves it (#2688)", () => {
     deadSeats();
     bindDirectory(dir, { alias: "ch", as: "me", harness: "claude", session: "before-clear", pid: process.pid });
     const before = structuredClone(loadConfig().bindings);
-    expect(seatsFor(dir, { who: cleared, claim: false }).map((b) => `${b.as}:${b.session}`)).toEqual(["me:before-clear"]);
+    expect(seatsFor(dir, { who: cleared, claim: false })).toEqual([]);
+    expect(seatsFor(dir, { who: cleared, claim: "own" })).toEqual([]);
     expect(loadConfig().bindings).toEqual(before);
+    expect(loadConfig().taken).toBeUndefined();
+  });
+
+  test("a session that already holds a seat never takes another seat by its process (#2688)", () => {
+    deadSeats();
+    bindDirectory(dir, { alias: "ch", as: "me", harness: "claude", session: "before-clear", pid: process.pid });
+    bindDirectory(join(home, "elsewhere"), { alias: "other", as: "seated", harness: "claude", session: "after-clear", pid: process.pid });
+    expect(seatsFor(dir, { who: cleared, alias: "ch", proven: true })).toEqual([]);
+    expect(seatsAt(loadConfig(), dir).find((b) => b.as === "me")?.session).toBe("before-clear");
   });
 
   test("a different process with a new session id and no proof takes nothing (#20477)", () => {

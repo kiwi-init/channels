@@ -191,7 +191,7 @@ describe("one Claude Code session that holds two seats", () => {
 
   test("a session that holds neither seat, in a folder with seats in two channels, is told both channels and how to pick", async () => {
     const { h } = await twoSeats();
-    const restarted = await run(h, ["log"], { ...S, CLAUDE_CODE_SESSION_ID: "N", CLAUDE_PID: String(process.ppid) });
+    const restarted = await run(h, ["log"], { ...S, CLAUDE_CODE_SESSION_ID: "N" });
     expect(restarted.code).toBe(1);
     expect(restarted.err).toContain("this folder has seats in alpha and beta (planner in alpha, reviewer in beta): pass -c ALIAS --as NAME to say which");
     expect(restarted.err).not.toContain("isn't bound to a channel");
