@@ -192,7 +192,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
   };
   const servedLivePath = async (cfg: Config, seat: Seat, attached: Attached, activity = seat.activity): Promise<{ path: WakePath; served: CodexServing["kind"] | null }> => {
     const path = pulledPath(
-      listenedPath(await pathOf(cfg, seat.alias, seat.agent), listenedLately(seat, attached), activity?.state === "idle"),
+      listenedPath(await pathOf(cfg, seat.alias, seat.agent), listenedLately(seat, attached), activity?.state !== "working"),
       { harness: seatRecordFor(cfg, seat.alias, seat.agent)?.harness, held: seatHeldAway(cfg, seat.alias, seat.agent, {}) },
       attached === "listener",
     );

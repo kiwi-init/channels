@@ -7,6 +7,7 @@ import { UNREAD_MS, wakeSeen } from "@kiwi/core/state/clocks.ts";
 import type { Member, Task, Woke } from "@kiwi/core/state/types.ts";
 import { spanText } from "@kiwi/core/steps.ts";
 import type { DocWakeItem } from "../config/doc-wakes.ts";
+import { NOT_LISTENING } from "@kiwi/core/wake.ts";
 
 type Nudge = Extract<Event, { op: "task.nudge" }>;
 type Wake = Extract<Event, { op: "task.wake" }>;
@@ -85,7 +86,8 @@ interface Armed {
 
 const keyOf = (d: Pick<NudgeDue, "task" | "since" | "step" | "day">): string => `${d.task}:${d.since}:${d.step}:${d.day ?? ""}`;
 
-function wakeWords(woke: Woke | undefined): string {
+function wakeWords(woke: Woke | undefined, heard = true): string {
+  if (!heard) return NOT_LISTENING;
   if (!woke) return "no wake attempted";
   return `wake attempted, ${woke.delivered === undefined ? "not delivered" : "delivered"}, ${woke.read === undefined ? "not read" : "read"}`;
 }
@@ -232,7 +234,7 @@ export function watchClock(seat: ClockSeat, now: () => number = Date.now, every:
     sent.set(key, at);
     const told = (): void => {
       if (!t || !clock || due.to !== seat.agent || (due.step !== 2 && due.step !== 3)) return;
-      seat.add(toldItem(t, { ...due, step: due.step }, clock.mover, wakeWords(clock.woke), at));
+      seat.add(toldItem(t, { ...due, step: due.step }, clock.mover, wakeWords(clock.woke, seat.reachable(clock.mover)), at));
       seat.wake();
     };
     const seq = await post(

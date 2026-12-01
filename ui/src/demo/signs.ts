@@ -7,7 +7,7 @@ const GONE = new Set(["pixel", "nova"])
 
 function asleep(p: Person): Person {
   if (!GONE.has(p.name)) return p
-  const gone: Person = { ...p, presence: "offline" }
+  const gone: Person = { ...p, presence: "offline", deaf: true }
   delete gone.activity
   delete gone.reach
   return gone

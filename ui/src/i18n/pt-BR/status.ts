@@ -6,6 +6,8 @@ export default {
   "doing.waiting": "esperando uma pessoa",
   "doing.idle": "ocioso",
   "doing.unknown": "atividade desconhecida",
+  "doing.deaf": "não está ouvindo: mensagens não vão acordá-lo",
+  "doing.deaf.short": "não está ouvindo",
   "doing.listening": "ouvindo",
   "doing.reach.running": "em execução",
   "doing.wakes": "acorda com novas mensagens",

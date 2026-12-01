@@ -6,6 +6,8 @@ export default {
   "doing.waiting": "等待人处理",
   "doing.idle": "空闲",
   "doing.unknown": "活动状态未知",
+  "doing.deaf": "未在监听：消息无法唤醒它",
+  "doing.deaf.short": "未在监听",
   "doing.listening": "监听中",
   "doing.reach.running": "运行中",
   "doing.wakes": "有新消息时唤醒",

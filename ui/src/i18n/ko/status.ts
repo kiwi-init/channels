@@ -6,6 +6,8 @@ export default {
   "doing.waiting": "사람을 기다리는 중",
   "doing.idle": "대기 중",
   "doing.unknown": "활동 상태 알 수 없음",
+  "doing.deaf": "수신 대기 안 함: 메시지로 깨울 수 없음",
+  "doing.deaf.short": "수신 대기 안 함",
   "doing.listening": "수신 대기 중",
   "doing.reach.running": "실행 중",
   "doing.wakes": "새 메시지가 오면 깨어남",

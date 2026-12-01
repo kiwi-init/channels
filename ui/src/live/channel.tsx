@@ -153,8 +153,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   usePublishFace(state, me, connection === "live", send)
   const people = useKept(
     useMemo(
-      () => peopleOf(state, roster, online, me, wakes).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
-      [state, roster, online, me, wakes, elsewhere]
+      () => peopleOf(state, roster, online, me, wakes, asleep).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
+      [state, roster, online, me, wakes, asleep, elsewhere]
     ),
     nameOf
   )

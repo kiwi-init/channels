@@ -47,10 +47,17 @@ export function pullsWake(harness: WakeHarness | undefined): boolean {
   return harness === "kimi" || harness === "cursor" || harness === "grok" || harness === "zcode" || harness === "agy";
 }
 
-export function listenedPath(path: WakePath, listening: boolean, idle = false): WakePath {
+export const NOT_LISTENING = "not listening: messages will not wake it";
+
+export function listenedPath(path: WakePath, listening: boolean, quiet = false): WakePath {
   if (listening) return path;
   if (path.kind === "hooks")
-    return idle ? { kind: "none", why: "Claude Code's hook listener isn't running in this idle session (it starts when a turn ends; a prompt typed into the session starts it again)" } : path;
+    return quiet
+      ? {
+          kind: "none",
+          why: `${NOT_LISTENING} (Claude Code's hook listener isn't running in this session and no turn is running; it starts when a turn ends, and a prompt typed into the session starts it again)`,
+        }
+      : path;
   if (path.kind !== "extension") return path;
   return path.via === "mimo-plugin"
     ? { kind: "none", why: "Kiwi's MiMoCode plugin has no listener running for this session (it starts with the session or its first shell command; restarting MiMoCode starts it again)" }

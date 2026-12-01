@@ -6,6 +6,8 @@ export default {
   "doing.waiting": "waiting for a person",
   "doing.idle": "idle",
   "doing.unknown": "activity unknown",
+  "doing.deaf": "not listening: messages won't wake it",
+  "doing.deaf.short": "not listening",
   "doing.listening": "listening",
   "doing.reach.running": "running",
   "doing.wakes": "wakes on new messages",

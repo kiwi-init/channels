@@ -326,6 +326,7 @@ const rank = (p: Person): number => (liveOf(p) ? 0 : 3) + (p.role === "lead" ? 0
 export function statusOf(p: Person, channel: Channel, now = Date.now()): string {
   const unarmed = p.kind === "agent" ? unarmedAlert(p.unarmed, now) : null
   if (unarmed) return t("shell.sidebar.unarmed", { why: unarmed })
+  if (p.kind === "agent" && p.deaf) return t("doing.deaf")
   const live = liveOf(p)
   if (live) return live.text
   const task = taskOf(p, channel)
@@ -438,7 +439,8 @@ function Member({ person, channel, direct }: { person: Person; channel: Channel;
             </span>
           )
         )}
-        {!live && !unarmed && unsureOf(person) && <span className="side-state">{t("doing.unknown")}</span>}
+        {!live && !unarmed && person.deaf && <span className="side-state">{t("doing.deaf.short")}</span>}
+        {!live && !unarmed && !person.deaf && unsureOf(person) && <span className="side-state">{t("doing.unknown")}</span>}
         <Count n={unread} loud />
       </button>
     </li>

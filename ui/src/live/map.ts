@@ -237,9 +237,17 @@ export function nextOf(state: ChannelState, now = Date.now()): string {
   return note && (!note.expires || note.expires > now) ? note.value.trim() : ""
 }
 
-export function peopleOf(state: ChannelState, roster: readonly RosterMember[], online: ReadonlyMap<string, Online>, me: string, wakes: ReadonlyMap<string, boolean>): Person[] {
+export function peopleOf(
+  state: ChannelState,
+  roster: readonly RosterMember[],
+  online: ReadonlyMap<string, Online>,
+  me: string,
+  wakes: ReadonlyMap<string, boolean>,
+  asleep: readonly string[] = []
+): Person[] {
   const byName = new Map(roster.filter((r) => r.active).map((r) => [r.name, r]))
-  return withAgentColors([...state.members.values()].filter((m) => m.active && m.kind !== "computer").map((m) => personOf(state, m, byName.get(m.name), online.get(m.name), me, wakes)))
+  const deaf = (p: Person): Person => (p.kind === "agent" && !online.has(p.name) && asleep.includes(p.name) ? { ...p, deaf: true } : p)
+  return withAgentColors([...state.members.values()].filter((m) => m.active && m.kind !== "computer").map((m) => deaf(personOf(state, m, byName.get(m.name), online.get(m.name), me, wakes))))
 }
 
 export function formerOf(state: ChannelState, me: string): Person[] {

@@ -349,7 +349,7 @@ describe("one waker (#3930 §2, cases 2 and 22)", () => {
     expect(host.did.wakes).toBe(0);
   });
 
-  test("a seat with no listener and no way to wake it doesn't read the channel at all; another evaluator says no wake was attempted", async () => {
+  test("a seat with no listener and no way to wake it doesn't read the channel at all; another evaluator says no wake was attempted, and tells its lead the seat is not listening (#22013)", async () => {
     const c = channel();
     const { id, epoch } = await inReview(c);
     const host = seat(c, "mac", { wanted: false, wakes: false });
@@ -359,6 +359,7 @@ describe("one waker (#3930 §2, cases 2 and 22)", () => {
     expect(c.events("task.nudge")).toEqual([]);
     await lead.w.look();
     expect(c.events("task.nudge").map((m) => [m.from, m.ev])).toEqual([["owl", { op: "task.nudge", task: id, mover: "mac", since: epoch, step: 2, wake: "none" }]]);
+    expect(lead.pending().map((p) => p.text)).toEqual([`T${id} is still quiet with mac (not listening: messages will not wake it), and it is yours to chase`]);
   });
 
   test("case 2: the hosting daemon is offline: another evaluator tells the lead at N when the seat is unreachable, and waits 5 min when it looks reachable", async () => {

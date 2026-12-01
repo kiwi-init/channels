@@ -406,7 +406,7 @@ describe("seats always on", () => {
     }
   });
 
-  test("a live Claude seat that is idle with no hook listener says not listening, and one at work stays reachable (#1676)", async () => {
+  test("a live Claude seat with no hook listener says not listening when idle, waiting or unknown, and one mid-turn stays reachable (#1676, #22013)", async () => {
     const claudeDir = mkdtempSync(join(tmpdir(), "kiwi-daemon-seats-unheard-"));
     mkdirSync(join(claudeDir, "sessions"), { recursive: true });
     mkdirSync(join(claudeDir, "projects"), { recursive: true });
@@ -426,12 +426,24 @@ describe("seats always on", () => {
       expect(presenceWords(idle)).toStartWith("not listening");
       expect((await seatOf("claude"))?.wake.path).toEqual({
         kind: "none",
-        why: "Claude Code's hook listener isn't running in this idle session (it starts when a turn ends; a prompt typed into the session starts it again)",
+        why: "not listening: messages will not wake it (Claude Code's hook listener isn't running in this session and no turn is running; it starts when a turn ends, and a prompt typed into the session starts it again)",
       });
-      writeFileSync(registry, claudeRegistry({ status: "busy", statusUpdatedAt: 124 }));
-      await until("a Claude seat at work to be reachable again", () => {
+      writeFileSync(registry, claudeRegistry({ status: "waiting", statusUpdatedAt: 125 }));
+      await until("a Claude seat waiting at a prompt with no listener to say not listening", () => {
         const p = last();
-        return p?.activity?.state !== "idle" && p?.reach === "running" && p.wake === "hooks";
+        return p?.activity?.state === "waiting" && p.reach === "unreachable";
+      });
+      expect(presenceWords(last()!)).toStartWith("not listening");
+      writeFileSync(registry, claudeRegistry({ sessionId: "after-clear", status: "busy", statusUpdatedAt: 126 }));
+      await until("a Claude seat whose activity is unknown to say not listening", () => {
+        const p = last();
+        return p?.activity?.state === "unknown" && p.reach === "unreachable";
+      });
+      expect(presenceWords(last()!)).toStartWith("not listening");
+      saveConfig({ ...loadConfig(), bindings: { "/unheard": { alias: "test", as: "claude", harness: "claude", session: "after-clear", pid: process.pid } } });
+      await until("activity read for the live session once the seat is rebound to it, mid-turn with no listener and reachable", () => {
+        const p = last();
+        return p?.activity?.state === "working" && p?.reach === "running" && p.wake === "hooks";
       });
       expect(presenceWords(last()!)).toStartWith("reachable · wakes via");
       const gemini = await AgentSession.open("test", loadConfig().channels.test!, "gemini");
@@ -604,11 +616,12 @@ describe("reachOf", () => {
     expect(reachOf("none", seat({ harness: "opencode", session: "o" }), { state: "working" }, alive)).toBe("unreachable");
   });
 
-  test("a live Claude session that is idle with nothing to wake it is unreachable, and one at work is running (#1676)", () => {
+  test("a live Claude session with nothing to wake it is unreachable unless a turn runs: idle, waiting and unknown are not heard (#1676, #22013)", () => {
     expect(reachOf("none", seat({ harness: "claude", pid: 7 }), { state: "idle", since: 1 }, alive, false)).toBe("unreachable");
     expect(reachOf("none", seat({ harness: "claude", pid: 7 }), { state: "working", tool: "Bash" }, alive, false)).toBe("running");
-    expect(reachOf("none", seat({ harness: "claude", pid: 7 }), { state: "waiting" }, alive, false)).toBe("running");
-    expect(reachOf("none", seat({ harness: "claude", pid: 7 }), undefined, alive, false)).toBe("running");
+    expect(reachOf("none", seat({ harness: "claude", pid: 7 }), { state: "waiting" }, alive, false)).toBe("unreachable");
+    expect(reachOf("none", seat({ harness: "claude", pid: 7 }), { state: "unknown" }, alive, false)).toBe("unreachable");
+    expect(reachOf("none", seat({ harness: "claude", pid: 7 }), undefined, alive, false)).toBe("unreachable");
     expect(reachOf("none", seat({ harness: "claude", pid: 7 }), { state: "idle", since: 1 }, alive, true)).toBe("running");
     expect(reachOf("listener", seat({ harness: "claude", pid: 7 }), { state: "idle", since: 1 }, alive, false)).toBe("listening");
     expect(reachOf("session", seat({ harness: "claude", pid: 7 }), { state: "idle", since: 1 }, alive, false)).toBe("unreachable");
