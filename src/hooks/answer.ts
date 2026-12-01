@@ -11,7 +11,7 @@ import { detectWhere } from "../card.ts";
 import { contextLineOn, home, loadConfig, type ChannelConfig } from "../config.ts";
 import { wakeHooked, wakeOn } from "../daemon/reach.ts";
 import { appendRotated } from "../daemon/wake.ts";
-import { charterLines, formatMessage, handedNote, holdLine, leadLine, messageHead } from "@kiwi/core/format.ts";
+import { charterLines, deliveredMessage, handedNote, holdLine, leadLine, messageHead } from "@kiwi/core/format.ts";
 import { agyModelName } from "../harness.ts";
 import { kimiServer } from "../kimi-server.ts";
 import { here, type Binding, type Here } from "../seats.ts";
@@ -368,7 +368,7 @@ export const unreadText = Effect.fn("Hooks.unreadText")(function* (s: AgentSessi
   const hand = handOver(
     [
       ...messages.map((m) => ({
-        line: formatMessage(m, state.trust.get(m.seq), state, s.me),
+        line: deliveredMessage(m, mc, state.trust.get(m.seq), state, s.me),
         seq: m.seq,
         head: messageHead(m, state.trust.get(m.seq), state, s.me).length + 2,
       })),

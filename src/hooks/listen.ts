@@ -10,7 +10,7 @@ import { Cursor, home, loadConfig, type ChannelConfig } from "../config.ts";
 import { wakeOn } from "../daemon/reach.ts";
 import { reportUnarmed } from "../daemon/rpc.ts";
 import { appendWakeRow } from "../daemon/wake.ts";
-import { formatMessage, handedNote, messageHead } from "@kiwi/core/format.ts";
+import { deliveredMessage, handedNote, messageHead } from "@kiwi/core/format.ts";
 import type { ChannelState } from "@kiwi/core/state.ts";
 import { docWakeLine } from "../agent/docs.ts";
 import { pendingDocWakes, tellDocWakes } from "../config/doc-wakes.ts";
@@ -59,13 +59,15 @@ const tune = Effect.fn("Hooks.tune")(function* ({ b, cfg }: Served, who: Here, w
   const from = at;
   const peek = Cursor.of({ read: () => Effect.succeed(at), write: (_c, _a, seq) => Effect.sync(() => void (at = Math.max(at, seq))), seen: real.seen, markSeen: () => Effect.void });
   const got: Heard[] = [];
+  const mc = mcFor(b.alias, b.as, process.cwd(), who);
   let seen: Pick<ChannelState, "openAsks" | "leadAsks" | "lead"> | null = null;
   const hearing = s
     .listen(
       (m, state) =>
         Effect.andThen(
           Effect.sync(
-            () => void ((seen = state), got.push({ seq: m.seq, text: formatMessage(m, state.trust.get(m.seq), state, s.me), head: messageHead(m, state.trust.get(m.seq), state, s.me).length + 2 })),
+            () =>
+              void ((seen = state), got.push({ seq: m.seq, text: deliveredMessage(m, mc, state.trust.get(m.seq), state, s.me), head: messageHead(m, state.trust.get(m.seq), state, s.me).length + 2 })),
           ),
           woke,
         ),
@@ -80,7 +82,6 @@ const tune = Effect.fn("Hooks.tune")(function* ({ b, cfg }: Served, who: Here, w
       },
     )
     .pipe(Effect.provideService(Cursor, peek));
-  const mc = mcFor(b.alias, b.as, process.cwd(), who);
   const pulled = new Set<string>();
   const pullDocs = Effect.gen(function* () {
     const fresh = pendingDocWakes(b.alias, b.as).filter((w) => !pulled.has(w.block));

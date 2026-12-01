@@ -53,7 +53,7 @@ const pollDocs = (s: AgentSession, handed: Effect.Effect<void, never, Scope.Scop
 const readFrom = (s: AgentSession) =>
   Effect.gen(function* () {
     const { messages, state } = yield* s.read(yield* delivery(s));
-    for (const m of messages) out(render(m, state));
+    for (const m of messages) out(render(m, state, { mc: mcFor(s.alias, s.me) }));
     const docs = handDocs(s);
     if (!messages.length && !docs) process.stderr.write(`${yield* nothingUnread(s.alias, s.me)}\n`);
     yield* noteRead(s);
@@ -63,7 +63,7 @@ const tailFrom = (s: AgentSession) =>
   Effect.gen(function* () {
     yield* Effect.forkDetach(Effect.ignoreCause(s.refreshCard(detectCard())));
     yield* Effect.forkScoped(pollDocs(s, Effect.void));
-    yield* s.listen((m, state) => Effect.sync(() => out(render(m, state))), {
+    yield* s.listen((m, state) => Effect.sync(() => out(render(m, state, { mc: mcFor(s.alias, s.me) }))), {
       ...(yield* delivery(s)),
       onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
       onNotice: (text) => Effect.sync(() => out(`* ${text}`)),
@@ -79,7 +79,7 @@ const waitFrom = (s: AgentSession, wait: string | undefined) =>
     const listening = s.listen(
       (m, state) =>
         Effect.andThen(
-          Effect.sync(() => out(render(m, state))),
+          Effect.sync(() => out(render(m, state, { mc: mcFor(s.alias, s.me) }))),
           woke,
         ),
       {

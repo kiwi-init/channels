@@ -486,6 +486,21 @@ export function formatMessage(m: Message, trust?: Trust, state?: ChannelState, m
   return `${messageHead(m, trust, state, me)}: ${body}${takeSpec(m, state, me)}${kept}${link}${options}${typedNote(m, state, me)}`;
 }
 
+export function attachmentsHint(m: Message, mc = "kiwi", state?: ChannelState): string | null {
+  if (m.kind === "event" || state?.deleted.has(m.seq)) return null;
+  const images = m.imgs?.length ?? 0;
+  const files = m.files?.length ?? 0;
+  if (!images && !files) return null;
+  const what = images && files ? "its images and files" : images ? (images > 1 ? "its images" : "its image") : files > 1 ? "its files" : "its file";
+  return `  to open ${what}: \`${mc} show ${m.seq}\` saves ${images + files > 1 ? "them" : "it"} and prints where (a folder after the number saves there)`;
+}
+
+export function deliveredMessage(m: Message, mc: string, trust?: Trust, state?: ChannelState, me?: string): string {
+  const line = formatMessage(m, trust, state, me);
+  const hint = attachmentsHint(m, mc, state);
+  return hint ? `${line}\n${hint}` : line;
+}
+
 function typedNote(m: Message, state?: ChannelState, me?: string): string {
   if (!state?.tapToAnswer || !me || m.kind === "event" || m.pick || m.stepReply || m.from === me) return "";
   const asks = (m.re ?? []).filter((seq) => state.openAsks.some((a) => a.seq === seq && a.from === me && a.esc && !a.permission));
@@ -923,6 +938,7 @@ export function formatStatus({ alias, check, me, state, online, unread, now = Da
       for (const l of lines.slice(1)) out.push(`  │ ${l}`);
     }
   }
+  out.push("", "images and files show as [image: …] or [file: …]; kiwi show N saves those of message #N and prints where");
   return out.join("\n");
 }
 
