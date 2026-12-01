@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ChannelGone } from "@kiwi/core/client.ts";
 import { Keystore } from "../config.ts";
-import { claimTaken, hereAs, kimiHookHere, noteHarnessSession, noteLaunch, notePlace, offerOnce, onGrokBot, sameSeat, seatsHeldAnywhere, type Binding, type Here } from "../seats.ts";
+import { claimTaken, hereAs, kimiHookHere, noteHarnessSession, noteLaunch, notePlace, offerOnce, onGrokBot, ownSeatsUnserved, sameSeat, seatsHeldAnywhere, type Binding, type Here } from "../seats.ts";
 import { writeSync } from "node:fs";
 import { answer, answered, fromAgy, hookOutput, kimiReason, noticeKind, printed, seatBudget, tellKimi, type Answer, type HookInput } from "./answer.ts";
 import { holdAnswering } from "./delivered.ts";
@@ -16,7 +16,7 @@ import { decisionJson, runPermission, type PermissionInput } from "./permission.
 import { EVENTS, KIMI_STOP, LISTEN, PERMISSION } from "./self.ts";
 import { claudeLaunch } from "../up/launch-note.ts";
 import { noteLaunchSeen } from "../up/ready.ts";
-import { passedText, takenText } from "./taken.ts";
+import { passedText, takenText, unservedText } from "./taken.ts";
 
 const HOOK_MS = 1_800;
 const START_MS = 5_000;
@@ -123,6 +123,12 @@ export const runHook = Effect.fn("Hooks.run")(function* (event: string, harness?
               channels,
             ),
             passedText(offerOnce(who.session, passed), channels),
+            unservedText(
+              ownSeatsUnserved(
+                who,
+                served.map((s) => s.b),
+              ),
+            ),
           ].flatMap((text) => (text === null ? [] : [answered(kind, text)]));
     const out = hookOutput([...notices, ...got]);
     if (out === null) return 0;

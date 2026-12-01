@@ -14,7 +14,7 @@ import { appendRotated } from "../daemon/wake.ts";
 import { charterLines, deliveredMessage, handedNote, holdLine, leadLine, messageHead } from "@kiwi/core/format.ts";
 import { agyModelName } from "../harness.ts";
 import { kimiServer } from "../kimi-server.ts";
-import { here, type Binding, type Here } from "../seats.ts";
+import { forgetDeparted, here, type Binding, type Here } from "../seats.ts";
 import { tmuxPlaceFrom } from "../tmux-pane.ts";
 import { REENTRY_MAX, reentryText } from "@kiwi/core/reentry.ts";
 import { humanOf, type ChannelState } from "@kiwi/core/state.ts";
@@ -538,6 +538,7 @@ export const answer = Effect.fn("Hooks.answer")(function* (event: string, input:
     if (fresh !== null) yield* Effect.ignoreCause(s.markFresh(detectWhere(input.cwd ?? process.cwd()), fresh));
     yield* Effect.ignoreCause(s.refreshSession(who));
     const { state } = yield* s.state();
+    forgetDeparted(b.alias, state.members.values());
     const seat = state.members.get(b.as);
     const local = loadConfig();
     const listen = howMessagesReachYou(mc, wakeOn(local, b.alias, b.as), who, wakeHooked(local, b.alias, b.as));

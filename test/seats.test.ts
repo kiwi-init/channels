@@ -9,15 +9,18 @@ import type { ProcessTree } from "../src/ancestry.ts";
 import { loadConfig, updateConfig, wipeChannel } from "../src/config.ts";
 import { freeAgentName } from "@kiwi/core/membership.ts";
 import { keyOf, newSeatToken, SEAT_TOKEN, UP_LAUNCH } from "../src/hold.ts";
+import { unservedText } from "../src/hooks/taken.ts";
 import {
   baseName,
   bindDirectory,
   bindingFor,
   canonicalHarness,
   claimTaken,
+  forgetDeparted,
   here,
   hereAs,
   offerOnce,
+  ownSeatsUnserved,
   provenSeat,
   shellKey,
   sameHarness,
@@ -270,6 +273,87 @@ test("a gone session's seat goes only to the same agent: its process under a new
   // Another harness never takes a Claude seat.
   bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "x", pid: DEAD });
   expect(bindingFor(dir, { who: { harness: "codex", session: "t1" } })).toBeNull();
+});
+
+describe("after /clear the agent keeps its seat (#22013)", () => {
+  const cleared = { harness: "claude" as const, session: "after-clear", pid: process.pid };
+  const deadSeats = () => {
+    bindDirectory(dir, { alias: "ch", as: "gone-1", harness: "claude", session: "g1", pid: DEAD });
+    bindDirectory(dir, { alias: "ch", as: "gone-2", harness: "claude", session: "g2", pid: DEAD });
+  };
+
+  test("the same process with a new session id takes its seat by pid and process start, whatever dead seats the folder holds", () => {
+    deadSeats();
+    bindDirectory(dir, { alias: "ch", as: "me", harness: "claude", session: "before-clear", pid: process.pid });
+    expect(seatsFor(dir, { who: cleared, proven: true }).map((b) => `${b.as}:${b.session}`)).toEqual(["me:after-clear"]);
+    expect(seatsAt(loadConfig(), dir).find((b) => b.as === "me")).toMatchObject({ session: "after-clear", pid: process.pid });
+    expect(
+      seatsAt(loadConfig(), dir)
+        .filter((b) => b.as.startsWith("gone-"))
+        .map((b) => b.session),
+    ).toEqual(["g1", "g2"]);
+    expect(seatsFor(dir, { who: cleared, proven: true }).map((b) => `${b.as}:${b.session}`)).toEqual(["me:after-clear"]);
+  });
+
+  test("a read finds the seat by its process without moving it", () => {
+    deadSeats();
+    bindDirectory(dir, { alias: "ch", as: "me", harness: "claude", session: "before-clear", pid: process.pid });
+    const before = structuredClone(loadConfig().bindings);
+    expect(seatsFor(dir, { who: cleared, claim: false }).map((b) => `${b.as}:${b.session}`)).toEqual(["me:before-clear"]);
+    expect(loadConfig().bindings).toEqual(before);
+  });
+
+  test("a different process with a new session id and no proof takes nothing (#20477)", () => {
+    deadSeats();
+    bindDirectory(dir, { alias: "ch", as: "me", harness: "claude", session: "before-clear", pid: process.pid, started: "Mon Jan  1 00:00:00 2001" });
+    expect(seatsFor(dir, { who: cleared, proven: true })).toEqual([]);
+    bindDirectory(dir, { alias: "ch", as: "me", harness: "claude", session: "before-clear", pid: process.pid });
+    expect(seatsFor(dir, { who: { harness: "claude", session: "stranger", pid: process.ppid }, proven: true })).toEqual([]);
+    expect(seatsAt(loadConfig(), dir).find((b) => b.as === "me")?.session).toBe("before-clear");
+  });
+
+  test("a seat its process holds but this session can't hear is named with the reason, and a served one isn't", () => {
+    bindDirectory(dir, { alias: "ch", as: "me", harness: "claude", session: "before-clear", pid: process.pid });
+    bindDirectory(dir, { alias: "other", as: "held", harness: "claude", session: "before-clear", pid: process.pid });
+    updateConfig((c) => {
+      const seats = seatsAt(c, dir);
+      const held = seats.find((b) => b.as === "held");
+      if (held) held.hold = { key: keyOf("another start"), at: Date.now() };
+      c.bindings![dir] = seats;
+    });
+    bindDirectory(join(home, "elsewhere"), { alias: "left-channel", as: "orphan", harness: "claude", session: "before-clear", pid: process.pid });
+    const unserved = ownSeatsUnserved(cleared, [{ alias: "ch", as: "me" }]);
+    expect(unserved).toEqual([
+      { alias: "other", as: "held", why: "another start holds the seat (its loop or kiwi up)" },
+      { alias: "left-channel", as: "orphan", why: "this computer no longer has that channel" },
+    ]);
+    expect(unservedText(unserved)).toContain("this process holds the seat held in other, but this session doesn't hear it: another start holds the seat");
+    expect(unservedText([])).toBeNull();
+    expect(ownSeatsUnserved({ harness: "claude", session: "x", pid: process.ppid }, [])).toEqual([]);
+  });
+
+  test("a seat of a member who left or was removed is dropped, so the free-seat pick no longer counts it", () => {
+    bindDirectory(dir, { alias: "ch", as: "left-1", harness: "claude", session: "l1", pid: DEAD });
+    bindDirectory(dir, { alias: "ch", as: "left-2", harness: "claude", session: "l2", pid: DEAD });
+    bindDirectory(dir, { alias: "ch", as: "still-here", harness: "claude", session: "s1", pid: DEAD });
+    bindDirectory(dir, { alias: "other", as: "left-1", harness: "claude", session: "o1", pid: DEAD });
+    const fresh = { harness: "claude" as const, session: "fresh", pid: process.pid };
+    const passed: string[] = [];
+    expect(seatsFor(dir, { who: fresh, passed: (b) => void passed.push(b.as) })).toEqual([]);
+    expect(passed).toEqual([]);
+    forgetDeparted("ch", [
+      { name: "left-1", active: false },
+      { name: "left-2", active: false },
+      { name: "still-here", active: true },
+    ]);
+    expect(
+      seatsAt(loadConfig(), dir)
+        .map((b) => `${b.as}@${b.alias}`)
+        .sort(),
+    ).toEqual(["left-1@other", "still-here@ch"]);
+    expect(seatsFor(dir, { who: fresh, alias: "ch", passed: (b) => void passed.push(b.as) })).toEqual([]);
+    expect(passed).toEqual(["still-here"]);
+  });
 });
 
 test("the same process under a new session on another model never takes the seat, one on the same or an unknown model does", () => {

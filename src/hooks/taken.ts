@@ -1,5 +1,6 @@
 import { asOption } from "@kiwi/core/wake.ts";
 import type { ChannelConfig, SeatOffered, SeatTaken, SeatTook } from "../config.ts";
+import type { Unserved } from "../seats.ts";
 import { mcBin } from "./self.ts";
 
 export function takenText(lost: readonly SeatTaken[], channels: Record<string, ChannelConfig>): string | null {
@@ -11,6 +12,15 @@ export function takenText(lost: readonly SeatTaken[], channels: Record<string, C
     ];
   });
   return lines.length ? lines.join("\n") : null;
+}
+
+export function unservedText(unserved: readonly Unserved[]): string | null {
+  if (!unserved.length) return null;
+  return unserved
+    .map(
+      (u) => `Kiwi Channels: this process holds the seat ${u.as} in ${u.alias}, but this session doesn't hear it: ${u.why}. Messages for ${u.as} won't wake you; run \`${mcBin()} status\` to check.`,
+    )
+    .join("\n");
 }
 
 export function passedText(offered: readonly SeatOffered[], channels: Record<string, ChannelConfig>): string | null {

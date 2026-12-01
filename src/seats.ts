@@ -19,7 +19,7 @@ import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { agyHere, deepcodeAncestor, geminiAncestor, kimiAncestor, kimiCodePid, mimoHere, piHere, zcodePid, type ProcessTree } from "./ancestry.ts";
 import { loadConfig, updateConfig, type Config, type SeatOffered, type SeatRecord, type SeatTaken, type SeatTook } from "./config.ts";
-import type { LaunchRecord } from "./config/file.ts";
+import { dropSeats, type LaunchRecord } from "./config/file.ts";
 import { pinnedFor } from "./harness-bin.ts";
 import { holdsSeat, seatHeldAway, seatHolds, seatRefusal, upLaunch } from "./hold.ts";
 import { pidAlive, processStart } from "./pid.ts";
@@ -295,8 +295,70 @@ export interface SeatOptions {
 
 function sameAgent(b: Binding, who: Here, launch: string | null): boolean {
   if (launch !== null || (!!b.session && b.session === who.session && !/-pid-\d+$/.test(b.session))) return true;
+  return sameProcess(b, who);
+}
+
+function sameProcess(b: Pick<Binding, "pid" | "started">, who: Here): boolean {
   if (!who.pid || b.pid !== who.pid || !b.started) return false;
   return b.started === processStart(who.pid);
+}
+
+function rebind(dir: string, seats: readonly Binding[], who: Here, env: Record<string, string | undefined>): Binding[] {
+  const session = who.session;
+  if (!session) return [];
+  const now = Date.now();
+  const place = truePlace(env);
+  let moved: Binding[] = [];
+  updateConfig((c) => {
+    const from = seatsAt(c, dir).filter((b) => seats.some((s) => sameSeat(s, b) && s.session === b.session) && sameProcess(b, who) && !seatHeldAway(c, b.alias, b.as, env));
+    moved = from.map((b) => ({ ...omit(b, "model"), session, ...(who.model ? { model: who.model } : {}), ...place, seen: now }));
+    store(
+      c,
+      dir,
+      seatsAt(c, dir).map((b) => moved.find((m) => sameSeat(m, b)) ?? b),
+    );
+    for (const b of from.filter((x) => x.session && x.session !== session)) {
+      const was = b.session ?? "";
+      noteTaken(c, { alias: b.alias, as: b.as, from: was, dir, at: now });
+      noteTook(c, { alias: b.alias, as: b.as, from: was, to: session, dir, quiet: now - (b.seen ?? b.at ?? now), at: now });
+    }
+  });
+  return moved;
+}
+
+export interface Unserved {
+  alias: string;
+  as: string;
+  why: string;
+}
+
+export function ownSeatsUnserved(who: Here, served: readonly Pick<Binding, "alias" | "as">[], env: Record<string, string | undefined> = process.env): Unserved[] {
+  if (!who.pid) return [];
+  const cfg = loadConfig();
+  const launch = upLaunch(env);
+  return Object.keys(cfg.bindings ?? {})
+    .flatMap((d) => seatsAt(cfg, d))
+    .filter((b, i, all) => sameProcess(b, who) && !served.some((s) => sameSeat(s, b)) && all.findIndex((o) => sameSeat(o, b)) === i)
+    .map((b) => ({
+      alias: b.alias,
+      as: b.as,
+      why: !cfg.channels[b.alias]
+        ? "this computer no longer has that channel"
+        : seatHeldAway(cfg, b.alias, b.as, env)
+          ? "another start holds the seat (its loop or kiwi up)"
+          : launch !== null && b.upKey !== launch
+            ? "the seat belongs to another kiwi up start"
+            : "it is recorded in a folder this session doesn't work from, or for another model",
+    }));
+}
+
+export function forgetDeparted(alias: string, members: Iterable<{ name: string; active: boolean }>): void {
+  const names = new Set([...members].filter((m) => !m.active).map((m) => m.name));
+  if (!names.size) return;
+  const departed = (b: SeatRecord) => b.alias === alias && names.has(b.as);
+  const cfg = loadConfig();
+  if (!Object.keys(cfg.bindings ?? {}).some((d) => seatsAt(cfg, d).some(departed))) return;
+  updateConfig((c) => dropSeats(c, departed));
 }
 
 export function provenSeat(b: Binding, who: Here, env: Record<string, string | undefined> = process.env): boolean {
@@ -352,6 +414,8 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
       // Note that this session still uses it, so nobody takes it for stale (seats with no process to check).
       return opts.claim !== false ? keepSeen(d, mine, who, opts.claim === "own") : mine;
     }
+    const sameProc = who.session ? seats.filter((b) => sameProcess(b, who) && sameModel(b.model, who.model)) : [];
+    if (sameProc.length) return opts.claim !== false ? rebind(d, sameProc, who, env) : sameProc;
     // This session listens as an agent from here: that's who it is, even when its seat was lost (a later join
     // from a plain terminal replaced it). It gets its seat back, beside the others.
     // Recorded where the listener runs, never deeper (the first level up from here that holds its folder).

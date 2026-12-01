@@ -4,6 +4,7 @@ import { join as joinPath } from "node:path";
 import { home, Keystore, loadConfig, updateConfig } from "../../config.ts";
 import { taskId } from "@kiwi/core/state.ts";
 import { sharedLines, sharedSeats } from "../../shared-seats.ts";
+import { forgetDeparted } from "../../seats.ts";
 import { daemonSeat, type DaemonSeat } from "../../daemon.ts";
 import { isWakeVia, wakeKey, wakeWords } from "@kiwi/core/wake.ts";
 import { ago, holdLine, formatRooms, formatStatus, statusJson } from "@kiwi/core/format.ts";
@@ -131,6 +132,7 @@ export const channelCommands: Record<string, Command> = {
           },
         ]),
       );
+      forgetDeparted(s.alias, state.members.values());
       const snap = { alias: s.alias, check: reviewCheckOf(s.ch.roomId), me: s.me, state, online: on, unread: yield* s.unreadCount(state, messages) };
       const all = !!opt.all;
       out(opt.json ? JSON.stringify(statusJson(snap)) : formatStatus({ ...snap, all }));
