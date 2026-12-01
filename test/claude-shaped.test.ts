@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { type Settings, withoutOurs } from "../src/hooks/install/claude.ts";
 import type { Outcome } from "./claude-shaped-scenarios.ts";
+import { SOURCE_HOOKS_ENV } from "../src/hooks/source-hooks.ts";
 
 const base = JSON.parse(readFileSync(join(import.meta.dir, "claude-shaped-base.json"), "utf8")) as { base: string; outcomes: Outcome[] };
 const by = new Map(base.outcomes.map((o) => [o.scenario, o]));
@@ -15,7 +16,11 @@ describe("Claude-shaped hook installers share one module and keep each caller's 
   test("every phase of every scenario gives the same files, results and errors as base", () => {
     expect(base.base).toMatch(/^[0-9a-f]{40}$/);
     const home = mkdtempSync(join(tmpdir(), "kiwi-claude-shaped-home-"));
-    const run = spawnOwnedSync([process.execPath, join(import.meta.dir, "claude-shaped-scenarios.ts")], { env: { PATH: process.env.PATH ?? "", HOME: home }, stdout: "pipe", stderr: "pipe" });
+    const run = spawnOwnedSync([process.execPath, join(import.meta.dir, "claude-shaped-scenarios.ts")], {
+      env: { PATH: process.env.PATH ?? "", HOME: home, [SOURCE_HOOKS_ENV]: "1" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     rmSync(home, { recursive: true, force: true });
     expect(run.stderr.toString()).toBe("");
     const head = JSON.parse(run.stdout.toString()) as Outcome[];
