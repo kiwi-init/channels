@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { vtLibraryFile, OWN_VT_DIR, OWN_TMUX_DIR, TMUX_VERSION } from "@kiwi/core/node/own-tools.ts";
 import { keepVtLibrary, keepTmux } from "../desktop/src/own-tools.ts";
 import { findVtLibrary, findTmux, ownTmuxes } from "../src/own-tools.ts";
+import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -122,7 +123,7 @@ test.if(unix)(
     mkdirSync(join(src, "pkg-1"));
     writeFileSync(join(src, "pkg-1", "README"), "kept");
     const tarball = join(folder(), "pkg-1.tar.gz");
-    expect(Bun.spawnSync(["tar", "-czf", tarball, "-C", src, "pkg-1"]).exitCode).toBe(0);
+    expect(spawnOwnedSync(["tar", "-czf", tarball, "-C", src, "pkg-1"]).exitCode).toBe(0);
     const bytes = readFileSync(tarball);
     const sha = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
     let asked = 0;
@@ -141,7 +142,7 @@ test.if(unix)(
     const script = readFileSync(join(import.meta.dir, "..", "scripts", "build-tmux.sh"), "utf8");
     const fetchFn = /^fetch\(\) \{\n[\s\S]*?\n\}$/m.exec(script)![0];
     const run = async (fn: string, file: string) => {
-      const child = Bun.spawn(["bash", "-c", `set -euo pipefail\nwork=${work}\n${fn}\nfetch "$1" "$2"`, "fetch", `http://127.0.0.1:${server.port}/${file}`, sha], {
+      const child = spawnOwned(["bash", "-c", `set -euo pipefail\nwork=${work}\n${fn}\nfetch "$1" "$2"`, "fetch", `http://127.0.0.1:${server.port}/${file}`, sha], {
         stdout: "pipe",
         stderr: "pipe",
       });
