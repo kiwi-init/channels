@@ -362,7 +362,7 @@ try {
   if (tmux) spawnSync(tmux, ["-S", join(kiwiHome, "tmux", "channels.sock"), "kill-server"], { timeout: 10_000 });
   relay.kill();
   await later(1_000);
-  const left = [...new Set([...pids(bundle), ...pids(root), ...pids(realRoot)])];
+  const left = [...new Set([...pids(`${bundle}/`), ...pids(root), ...pids(realRoot)])].filter((p) => p !== process.pid && p !== process.ppid);
   if (left.length) fail(`still running after the check: ${left.join(", ")}`);
   killAll(left);
   rmSync(root, { recursive: true, force: true });
