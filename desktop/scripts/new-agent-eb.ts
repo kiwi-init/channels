@@ -36,7 +36,9 @@ for a in "$@"; do prompt=$a; done
 echo "stand-in Claude Code in $PWD"
 k=$(command -v kiwi || echo "$HOME/.kiwi/bin/kiwi")
 if [ ! -x "$k" ]; then echo "no kiwi CLI on PATH or at $HOME/.kiwi/bin/kiwi"; while :; do sleep 5; done; fi
-export CLAUDECODE=1 CLAUDE_PID=$ CLAUDE_CODE_SESSION_ID=$(uuidgen | tr "[:upper:]" "[:lower:]")
+export CLAUDECODE=1 CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID=$(uuidgen | tr "[:upper:]" "[:lower:]")
+mkdir -p "$HOME/.claude/projects/stand-in"
+printf '%s\\n' '{"type":"assistant","message":{"model":"claude-opus-5-5","content":[]}}' > "$HOME/.claude/projects/stand-in/$CLAUDE_CODE_SESSION_ID.jsonl"
 line=$(printf '%s\\n' "$prompt" | sed -n "s/.*' kiwi join /join /p" | head -n 1)
 if [ -z "$line" ]; then echo "no kiwi join line in the first prompt"; while :; do sleep 5; done; fi
 "$k" $line > "$HOME/join.log" 2>&1
