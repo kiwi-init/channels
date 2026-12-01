@@ -28,7 +28,7 @@ import { wellFormedRunId } from "@kiwi/core/checks.ts";
 import { currentStep, landedStepRefusal, stepById, stepText, type StepEdit, type StepSpec } from "@kiwi/core/steps.ts";
 import { stepEditRefusal } from "@kiwi/core/state/landing-steps.ts";
 import { leadsNow, standbyEvent, standbyRefusal } from "@kiwi/core/duty.ts";
-import { handoverCheckpointRefusal } from "@kiwi/core/state/lead.ts";
+import { senderCheckpointRefusal } from "@kiwi/core/state/lead.ts";
 import {
   isPerson,
   openRound,
@@ -149,7 +149,7 @@ export class SessionTasks extends SessionMessaging {
       const { state } = yield* this.state();
       const text = checkpoint?.trim();
       if (state.lead === this.me) {
-        const owed = handoverCheckpointRefusal(text, state.tasks.values(), state.openAsks);
+        const owed = senderCheckpointRefusal(text, state);
         if (owed) return yield* new Rejected(owed);
       }
       const seq = yield* this.event({ op: "lead.duty", to, from: state.duty?.since ?? 0, ...(text ? { checkpoint: text } : {}) }, `handed the lead to ${to}`);

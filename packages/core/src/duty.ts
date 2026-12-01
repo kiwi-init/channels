@@ -5,6 +5,7 @@ import { fullyTrusted } from "./state/people.ts";
 import { ago } from "./format.ts";
 import { inlineText } from "./membership.ts";
 import { handedTo } from "./state/asks.ts";
+import { HANDOVER_OPEN } from "./state/compact.ts";
 import type { ChannelState, Frozen, Task } from "./state/types.ts";
 import { holdOf, spanText, stepText, type LandingStep, type StepHold } from "./steps.ts";
 
@@ -30,7 +31,7 @@ const holdLine = (h: HeldStep): string => `T${h.task.id} step ${inlineText(stepT
 
 const section = (title: string, rows: readonly string[]): string[] => [`  ${title}: ${rows.length ? "" : "none"}`.trimEnd(), ...rows.map((r) => `    ${r}`)];
 
-const inFlight = (t: Frozen<Task>): boolean => !t.archived && (t.state === "doing" || t.state === "review" || t.state === "landing");
+const inFlight = (t: Frozen<Task>): boolean => !t.archived && HANDOVER_OPEN.has(t.state);
 
 function leadSteps(state: Frozen<ChannelState>, me: string, now: number): string[] {
   const due = new Map(
@@ -50,8 +51,9 @@ function leadSteps(state: Frozen<ChannelState>, me: string, now: number): string
 export function takenOverLines(state: Frozen<ChannelState>, me: string, now: number): string[] {
   const cp = state.checkpoint;
   const handed = handedTo(state, me);
-  const owned = [...state.leadOwned].filter(([, o]) => !o.answer).map(([seq, o]) => `#${seq} to ${o.to.map((n) => inlineText(n, 40)).join(", ")}, asked by ${inlineText(o.author, 40)}`);
-  const tasks = [...state.tasks.values()].filter(inFlight).map((t) => `T${t.id} ${inlineText(t.title, 80)}: ${t.state}${t.owner ? `, ${inlineText(t.owner, 40)}` : ""}`);
+  const open = new Set(state.openAsks.map((a) => a.seq));
+  const owned = [...state.leadOwned].filter(([seq]) => open.has(seq)).map(([seq, o]) => `#${seq} to ${o.to.map((n) => inlineText(n, 40)).join(", ")}, asked by ${inlineText(o.author, 40)}`);
+  const tasks = [...state.tasks.values()].filter(inFlight).map((t) => `T${t.id} ${inlineText(t.title, 80)}: ${t.state}, ${t.owner ? inlineText(t.owner, 40) : "no owner"}`);
   return [
     `Taken over as the lead on duty:`,
     cp ? `  checkpoint by ${inlineText(cp.by, 40)}, ${ago(cp.at, now)} (#${cp.seq}): ${inlineText(cp.text, 300)}` : "  checkpoint: none yet",
