@@ -1,3 +1,4 @@
+import { mintInvite } from "@kiwi/core/invite.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,9 +49,10 @@ async function listWithPhone(person: Identity): Promise<{ links: DeviceLink[]; d
   return { links, desk, phone };
 }
 
-async function ask(s: OwnerSetup, phone: Identity, links: DeviceLink[], name: string) {
+async function ask(s: OwnerSetup, phone: Identity, links: DeviceLink[], name: string, agent = false) {
   const id = await generateIdentity(name);
-  const { requestId } = await Channel.requestJoin(relay, s.code, id, { name }, { device: await claimDevice(phone, links, s.roomId, id.pk) });
+  const invite = agent ? { invite: await mintInvite(s.owner, s.roomId) } : {};
+  const { requestId } = await Channel.requestJoin(relay, s.code, id, { name }, { device: await claimDevice(phone, links, s.roomId, id.pk), ...invite });
   return { id, requestId };
 }
 
@@ -158,7 +160,7 @@ describe("a revoked device is cut out, and the newest list decides (T641)", () =
     const all = await grow(links, desk, { op: "add", device: box.pk, dxpk: box.xpk!, label: "box", os: "Linux", as: "computer", approve: false, until: certUntil(Date.now()) });
     const onPhone = await ask(s, phone, all, "owner");
     expect(await letThrough(s, onPhone)).toHaveLength(1);
-    const agent = await ask(s, box, all, "builder");
+    const agent = await ask(s, box, all, "builder", true);
     expect(await letThrough(s, agent)).toHaveLength(1);
     const members = await s.ownerCh.members();
     expect(members.find((m) => m.pk === onPhone.id.pk)?.device).toEqual({ pk: phone.pk, label: "phone", as: "phone" });
@@ -220,7 +222,7 @@ describe("forgetting a computer keeps the agents the person's current computer v
     const all = await grow(await grow(links, desk, add(old, "old-mac")), desk, add(mac, "mac"));
     const joined: Record<string, Identity> = {};
     for (const name of ["tortoise", "lost", "via-desk", "via-bob", "via-old", "swapped", "elsewhere", "seat-proof"]) {
-      const a = await ask(s, old, all, name);
+      const a = await ask(s, old, all, name, true);
       expect(await letThrough(s, a)).toHaveLength(1);
       joined[name] = a.id;
     }

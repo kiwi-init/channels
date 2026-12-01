@@ -7,6 +7,8 @@ import { harnessDist } from "./ui-harness.ts";
 import { approveSpec, docOpen, passOnboarding, unfold, writeBlock } from "./perf-ui.ts";
 import { CallExited, poll, runCall } from "./smoke-calls.ts";
 import { pageErrors } from "./page-errors.ts";
+import { readInvite } from "@kiwi/core/invite.ts";
+import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const DIST = harnessDist(process.argv[2]);
@@ -174,6 +176,30 @@ try {
   if ((await standbySwitch.getAttribute("aria-checked")) !== "false") throw new Error("the switch didn't turn off after the withdrawal folded");
   if (!(await kiwi(["-c", "smoke", "--as", "bot", "lead"])).includes("standby leads: none approved")) throw new Error("kiwi lead still lists a standby after the owner withdrew it in the app");
   await page.keyboard.press("Escape");
+  step(at);
+
+  at = "the owner's add-agent command carries a fresh single-use invite, and the card says it works once";
+  const addAgent = page.getByRole("dialog", { name: "Add an agent" });
+  const mintedInvite = async () => {
+    await page.getByRole("region", { name: "Agents", exact: true }).getByRole("button", { name: "Add an agent" }).click();
+    const box = addAgent.locator(".invite-box code");
+    for (let i = 0; i < 75 && ((await box.textContent()) ?? "…").trim() === "…"; i++) await page.waitForTimeout(200);
+    const line = ((await box.textContent()) ?? "").replace(/\s+/g, " ");
+    if (/--persona /.test(line)) throw new Error(`the owner's command still carries a bare persona token: ${line}`);
+    const token = /--invite ([A-Za-z0-9_-]+)/.exec(line)?.[1];
+    if (!token) throw new Error(`the owner's command carries no invite: ${line}`);
+    await addAgent.getByText(/^Works once, for one agent, and expires in /).waitFor({ timeout: 15000 });
+    const invite = await readInvite(token);
+    if (!invite) throw new Error("the invite in the owner's command doesn't verify");
+    if (invite.room !== decodeJoinCode(code).roomId) throw new Error("the invite is for another channel");
+    if (invite.expiresAt <= Date.now()) throw new Error("the invite has already expired");
+    await page.keyboard.press("Escape");
+    await addAgent.waitFor({ state: "detached" });
+    return invite.nonce;
+  };
+  const firstNonce = await mintedInvite();
+  await shot("add-agent-invite");
+  if ((await mintedInvite()) === firstNonce) throw new Error("opening Add an agent again gave the same invite");
   step(at);
 
   at = "the agent writes a spec, no task goes in before the person approves it, then the agent posts a message and a task";

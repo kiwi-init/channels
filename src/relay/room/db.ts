@@ -45,6 +45,8 @@ const DOCS_TABLE = "CREATE TABLE docs (th TEXT NOT NULL, dseq INTEGER NOT NULL, 
 
 const DOC_SNAPS_TABLE = "CREATE TABLE doc_snaps (th TEXT PRIMARY KEY, upto INTEGER NOT NULL, ts INTEGER NOT NULL, iv TEXT NOT NULL, ct TEXT NOT NULL, e INTEGER NOT NULL)";
 
+const INVITES_TABLE = "CREATE TABLE invites (nonce TEXT PRIMARY KEY, pk TEXT NOT NULL, at INTEGER NOT NULL)";
+
 const DOC_VERSIONS_TABLE = "CREATE TABLE doc_versions (th TEXT NOT NULL, upto INTEGER NOT NULL, ts INTEGER NOT NULL, iv TEXT NOT NULL, ct TEXT NOT NULL, e INTEGER NOT NULL, PRIMARY KEY (th, upto))";
 
 export interface DocVersion {
@@ -83,9 +85,11 @@ const REQUEST_COLUMNS = [
   ["dpk", "TEXT"],
   ["dbox", "TEXT"],
   ["dsig", "TEXT"],
+  ["invite", "TEXT"],
+  ["reason", "TEXT"],
 ] as const;
 
-type PendingRow = RequestBody & { kind: string; ownerNonce: string | null; reveal: string | null; dbox?: string; dsig?: string };
+type PendingRow = RequestBody & { kind: string; ownerNonce: string | null; reveal: string | null; invite: string | null; dbox?: string; dsig?: string };
 
 export interface StoredSnapshot {
   n: number;
@@ -186,6 +190,7 @@ export class RoomDb {
     this.sql.run(DOCS_TABLE);
     this.sql.run(DOC_SNAPS_TABLE);
     this.sql.run(DOC_VERSIONS_TABLE);
+    this.sql.run(INVITES_TABLE);
   }
 
   migrate(): void {
@@ -214,6 +219,7 @@ export class RoomDb {
     this.sql.run(DOCS_TABLE.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"));
     this.sql.run(DOC_SNAPS_TABLE.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"));
     this.sql.run(DOC_VERSIONS_TABLE.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"));
+    this.sql.run(INVITES_TABLE.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"));
     this.sql.run("DROP TABLE IF EXISTS secrets");
     migrated.add(this.sql);
   }
@@ -842,10 +848,14 @@ export class RoomDb {
 
   pendingRequests(delegate?: string): PendingRow[] {
     this.migrate();
-    const cols = 'id, pk, xpk, box, sig, ts, commit_to AS "commit", owner_nonce AS ownerNonce, reveal, kind';
+    const cols = 'id, pk, xpk, box, sig, ts, commit_to AS "commit", owner_nonce AS ownerNonce, reveal, kind, invite';
     const pending = "status = 'pending' AND commit_to IS NOT NULL";
     if (!delegate) return this.sql.all<PendingRow>(`SELECT ${cols} FROM requests WHERE ${pending} ORDER BY COALESCE(received, ts)`);
     return this.sql.all<PendingRow>(`SELECT ${cols}, dbox, dsig FROM requests WHERE ${pending} AND dpk = ? AND dbox IS NOT NULL AND dsig IS NOT NULL ORDER BY COALESCE(received, ts)`, delegate);
+  }
+
+  inviteSpentBy(nonce: string): string | null {
+    return this.sql.all<{ pk: string }>("SELECT pk FROM invites WHERE nonce = ?", nonce)[0]?.pk ?? null;
   }
 
   deny(id: string): void {

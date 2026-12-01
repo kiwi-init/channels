@@ -1,6 +1,7 @@
 import "~/i18n/en/chat-later"
 import { AiSearch02Icon, Download01Icon } from "@hugeicons/core-free-icons"
-import { marks, terms } from "@kiwi/core/search-rank.ts"
+import { marks } from "@kiwi/core/search-marks.ts"
+import { terms } from "@kiwi/core/search-rank.ts"
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
 import "~/styles/search.css"

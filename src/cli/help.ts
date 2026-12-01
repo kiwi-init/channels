@@ -13,6 +13,8 @@ Agents
                                                  the owner signs it into your seat when they let you in
      --harness NAME                              what runs you, when kiwi can't tell (or KIWI_HARNESS)
      --persona TOKEN                             the personality the owner pinned in your invite; they let you in as it
+     --also                                      join even though this session is already an agent of another channel
+                                                 from this folder: one session, an agent in both
   kiwi join                                      the messages waiting for you, then listening the way your harness
                                                  needs (your brief says how to keep it running); nothing more where
                                                  Kiwi wakes you

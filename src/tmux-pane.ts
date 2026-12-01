@@ -1,4 +1,5 @@
-import { runNow, tmuxSocket } from "./loop/tmux.ts";
+import { descendsFrom } from "./ancestry.ts";
+import { runNow, tmuxNow, tmuxSocket } from "./loop/tmux.ts";
 import type { Look } from "./vt/vt.ts";
 
 type Env = Record<string, string | undefined>;
@@ -24,6 +25,13 @@ export function tmuxPlaceFrom(env: Env): { tmux?: TmuxPlace } {
   const socket = tmuxSocket(env);
   const pane = env.TMUX_PANE?.trim();
   return socket && SOCKET.test(socket) && pane && PANE.test(pane) ? { tmux: { socket, pane } } : {};
+}
+
+export function truePlace(env: Env): { tmux?: TmuxPlace } {
+  const { tmux } = tmuxPlaceFrom(env);
+  if (!tmux) return {};
+  const pid = Number(tmuxNow(tmux.socket, ["display-message", "-p", "-t", tmux.pane, "#{pane_pid}"], env)?.trim());
+  return Number.isInteger(pid) && pid > 1 && descendsFrom(pid) ? { tmux } : {};
 }
 
 export function tmuxPane(place: TmuxPlace, bin: string): Pane {

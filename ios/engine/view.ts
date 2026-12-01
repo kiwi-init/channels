@@ -1,13 +1,13 @@
 import type { Frozen } from "@kiwi/core/state.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
-import { GENERAL_ROOM, ignored, isQuiet, ROBOT_FACES, type ChannelIcon, type Message } from "@kiwi/core/protocol.ts";
+import { GENERAL_ROOM, ignored, isQuiet, ROBOT_FACES, type ChannelIcon, type Color, type Message } from "@kiwi/core/protocol.ts";
 import { isPerson, personOf, rootOf, sentTo, type Seat } from "@kiwi/core/room-rules.ts";
 import { answersAsk, answersDecisions, decidersOf, dmPlace, MAIN, openRound, placeFromKey, placeKey, taskId, type ChannelState } from "@kiwi/core/state.ts";
 import { roomOfMessage } from "@kiwi/core/state/rooms.ts";
 import type { FoldMember, Room } from "@kiwi/core/state/types.ts";
 
 import { askLabel, asksFor, chosenOf, heldAsks } from "@kiwi/app/asks.ts";
-import { avatarIndex } from "@kiwi/app/avatar-pick.ts";
+import { agentColors, avatarIndex } from "@kiwi/app/avatar-pick.ts";
 import { chipsFor } from "@kiwi/app/reactions.ts";
 import type { Online } from "@kiwi/channel/online.ts";
 import { knownHarness, monoHarness } from "@kiwi/app/harness.ts";
@@ -46,19 +46,20 @@ const oneLine = (s: string, max: number): string => {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
-function memberView(m: FoldMember, state: ChannelState, online: ReadonlyMap<string, Online>): MemberView {
+function memberView(m: FoldMember, state: ChannelState, online: ReadonlyMap<string, Online>, worn: ReadonlyMap<string, Color>): MemberView {
   const here = online.get(m.name);
   const activity = here?.activity;
   const harness = knownHarness(m.runs?.harness ?? m.card?.harness);
+  const kind = m.kind ?? (m.owner ? "human" : "agent");
   return {
     name: m.name,
     display: m.display ?? m.name,
-    kind: m.kind ?? (m.owner ? "human" : "agent"),
+    kind,
     role: m.role ?? null,
-    face: (m.kind ?? (m.owner ? "human" : "agent")) === "human" ? null : state.lead === m.name ? "lead" : (m.persona?.role ?? null),
+    face: kind === "human" ? null : state.lead === m.name ? "lead" : (m.persona?.role ?? null),
     owner: m.owner,
     lead: state.lead === m.name,
-    color: m.color ?? null,
+    color: m.color ?? worn.get(m.name) ?? null,
     here: !!here,
     activity: activity && activity.state !== "unknown" ? { state: activity.state, tool: activity.tool ?? null, since: activity.since ?? null } : null,
     sponsor: m.sponsor?.name ?? null,
@@ -149,6 +150,8 @@ function standScope(state: ChannelState, me: string, key: string): StandScope {
 
 export function roomView(r: RoomInput): RoomView {
   const { state, me } = r;
+  const active = [...state.members.values()].filter((m) => m.active) as FoldMember[];
+  const worn = agentColors(active.filter((m) => (m.kind ?? (m.owner ? "human" : "agent")) === "agent"));
   const bySeq = new Map(r.messages.map((m) => [m.seq, m]));
   const repliesTo = new Map<number, Message[]>();
   for (const m of r.messages) for (const seq of m.re ?? []) repliesTo.set(seq, [...(repliesTo.get(seq) ?? []), m]);
@@ -339,7 +342,7 @@ export function roomView(r: RoomInput): RoomView {
     hold: state.hold ? (state.hold.note ?? "") : null,
     charter: state.charter?.text ?? null,
     lead: state.lead,
-    members: [...state.members.values()].filter((m) => m.active).map((m) => memberView(m as FoldMember, state, r.online)),
+    members: active.map((m) => memberView(m, state, r.online, worn)),
     messages,
     side,
     sideKey,

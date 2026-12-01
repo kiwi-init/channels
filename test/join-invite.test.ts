@@ -1,0 +1,92 @@
+import { spawnOwned } from "./owned.ts";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Channel } from "@kiwi/core/client.ts";
+import { generateIdentity } from "@kiwi/core/identity.ts";
+import { mintInvite } from "@kiwi/core/invite.ts";
+import { startRelay } from "../src/relay/bun.ts";
+import { memoryBudget } from "./check.ts";
+import { kiwiCmd } from "./owner.ts";
+
+setDefaultTimeout(90_000);
+
+const made: string[] = [];
+const scratch = (tag: string) => {
+  const d = mkdtempSync(join(tmpdir(), `kiwi-join-invite-${tag}-`));
+  made.push(d);
+  return d;
+};
+
+let server: ReturnType<typeof startRelay>;
+let relay: string;
+
+beforeAll(() => {
+  server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: scratch("relay") });
+  relay = server.url.origin;
+});
+
+afterAll(() => {
+  server.stop(true);
+  for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+
+function run(home: string, args: string[]) {
+  const p = spawnOwned(kiwiCmd(["join", ...args, "--model", "test-model"]), {
+    cwd: scratch("work"),
+    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_JOIN_POLL_MS: "100", KIWI_NO_HOOKS: "1", CLAUDECODE: "", CLAUDE_CONFIG_DIR: scratch("claude"), CLAUDE_PROJECT_DIR: "" },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()] as const).then(([exit, out, err]) => ({ exit, out, err }));
+}
+
+async function approveWhenReady(ownerCh: Channel, name: string) {
+  const budget = memoryBudget();
+  const end = Date.now() + 30_000;
+  for (;;) {
+    const req = (await ownerCh.requests({ budget })).find((r) => r.name === name);
+    if (req?.check === "ready") return { req, member: await ownerCh.approve(req) };
+    if (Date.now() > end) throw new Error(`${name}'s request never got ready`);
+    await Bun.sleep(100);
+  }
+}
+
+const cursorOf = (home: string, name: string) => {
+  const [alias] = readdirSync(join(home, "cursors"));
+  return readFileSync(join(home, "cursors", alias!, name), "utf8").trim();
+};
+
+test("kiwi join --invite asks under the invite's handle and nickname, and the next session on that invite is refused", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const ownerCh = new Channel(access, relay, owner);
+  const token = await mintInvite(owner, access.roomId, { handle: "brave-otter", nick: "Otter" });
+  const home = scratch("home");
+  const [joined, { req }] = await Promise.all([run(home, [code, "--invite", token, "--timeout", "60s"]), approveWhenReady(ownerCh, "brave-otter")]);
+  expect([joined.exit, joined.err]).toEqual([0, expect.stringContaining("joined")]);
+  expect(req).toMatchObject({ name: "brave-otter", display: "Otter", invite: { kind: "live" } });
+
+  const second = await run(scratch("home"), [code, "--invite", token, "--timeout", "20s"]);
+  expect([second.exit, second.err]).toEqual([1, expect.stringContaining("invite already used")]);
+  expect((await ownerCh.members()).filter((m) => m.active && m.name === "brave-otter")).toHaveLength(1);
+
+  await ownerCh.send("while you were away");
+  const before = cursorOf(home, "brave-otter");
+  const again = await run(home, [code, "--as", "brave-otter", "--timeout", "20s"]);
+  expect([again.exit, again.out]).toEqual([0, expect.stringContaining("this key is already a member: resumed, nothing new was granted.")]);
+  expect(cursorOf(home, "brave-otter")).toBe(before);
+});
+
+test("a token with one mistyped character is repaired before the request goes out", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const ownerCh = new Channel(access, relay, owner);
+  const token = await mintInvite(owner, access.roomId, { handle: "typo-otter" });
+  const at = 40;
+  const typo = `${token.slice(0, at)}${token[at] === "A" ? "B" : "A"}${token.slice(at + 1)}`;
+  const [joined] = await Promise.all([run(scratch("home"), [code, "--invite", typo, "--timeout", "60s"]), approveWhenReady(ownerCh, "typo-otter")]);
+  expect([joined.exit, joined.err]).toEqual([0, expect.stringContaining("joining with the corrected token")]);
+});

@@ -43,14 +43,12 @@ export function useSuggest({
   text,
   area,
   onText,
-  withFormer = false,
 }: {
   channel: Channel
   id: string
   text: string
   area: RefObject<HTMLTextAreaElement | null>
   onText: (value: string, at: number) => void
-  withFormer?: boolean
 }): Suggest {
   const [caret, setCaret] = useState(text.length)
   const [pick, setPick] = useState(0)
@@ -65,7 +63,7 @@ export function useSuggest({
   const query = closed ? undefined : MENTION.exec(typed)?.[2]
   const asked = closed || query !== undefined ? undefined : TASK_REF.exec(typed)?.[2]
   const taskQuery = asked !== undefined && refDone(asked) ? undefined : asked
-  const people = query === undefined ? [] : peopleMatches(withFormer ? [...channel.people, ...(channel.former ?? [])] : channel.people, query)
+  const people = query === undefined ? [] : peopleMatches(channel.people, query)
   const tasks = taskQuery === undefined ? [] : taskMatches(channel.tasks, taskQuery)
   const specs = taskQuery === undefined ? [] : specMatches(channel.specs ?? [], taskQuery)
   const mentions = useMemo(() => mentionNames(onePerPerson(channel.people), channel.former), [channel.people, channel.former])

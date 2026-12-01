@@ -88,6 +88,7 @@ export const CHANNEL_CALLS = [
   "checkRequest",
   "approve",
   "pinPersona",
+  "mintInvite",
   "autoApprove",
   "deny",
   "remove",

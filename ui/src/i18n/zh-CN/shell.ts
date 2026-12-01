@@ -48,6 +48,8 @@ export default {
   "shell.sidebar.unarmed.short": "监听器未就绪",
   "shell.sidebar.unarmed": "监听器未就绪：{why}",
   "shell.sidebar.hidden": "{count} 个已隐藏",
+  "shell.sidebar.left.line": "已离开（{count}）",
+  "shell.sidebar.left.title": "已离开频道的成员",
   "shell.sidebar.left.channel": "已离开频道",
   "shell.sidebar.left": "已离开",
   "shell.sidebar.your.profile": "你的资料",

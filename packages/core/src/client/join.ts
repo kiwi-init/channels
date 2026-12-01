@@ -3,6 +3,7 @@ import { decodeJoinCode, encodeJoinCode, newChannelKey, newRoomId, ownerFingerpr
 import { delegateStatement, readDelegation } from "../delegation.ts";
 import { readDeviceList } from "../devices.ts";
 import { sign, signText, verifyText, type Identity } from "../identity.ts";
+import { inviteStatement, isInviteRefusal, peekInvite, type InviteRefusal } from "../invite.ts";
 import { makeRecord, sealRecord, type JoinClaims, type MemberInfo } from "../membership.ts";
 import { MissingKey } from "../refusals.ts";
 import { commitTo, joinCheckCode, joinNonce, ownerNonceStatement, signedJoinNonce } from "../sas.ts";
@@ -36,11 +37,11 @@ async function delegateNonce(roomId: string, ownerPk: string, delegation: unknow
   return !!d && (await verifyText(d.delegate, nonce, statement));
 }
 
-export type JoinStatus = { status: "pending"; code: string | null } | { status: "denied" } | { status: "approved"; access: ChannelAccess };
+export type JoinStatus = { status: "pending"; code: string | null } | { status: "denied" } | { status: "refused"; reason: InviteRefusal } | { status: "approved"; access: ChannelAccess };
 
 export type JoinWatch = { tag: string | null; status: JoinStatus | null };
 
-type StatusReply = { status: string; ownerNonce?: string | null; revealed?: boolean; epoch?: number; keys?: Record<string, string>; delegation?: string };
+type StatusReply = { status: string; reason?: string; ownerNonce?: string | null; revealed?: boolean; epoch?: number; keys?: Record<string, string>; delegation?: string };
 
 const statusOf = Effect.fn("Channel.statusOf")(function* (
   relay: string,
@@ -51,6 +52,7 @@ const statusOf = Effect.fn("Channel.statusOf")(function* (
 ): Effect.fn.Return<JoinStatus, Refusal, Relay> {
   const { roomId, info, signedKeys } = pinned;
   if (r.status === "denied") return { status: "denied" };
+  if (r.status === "refused") return { status: "refused", reason: isInviteRefusal(r.reason) ? r.reason : "invalid" };
   if (r.status !== "approved") {
     const ownerNonce = r.ownerNonce;
     if (!ownerNonce) return { status: "pending", code: null };
@@ -112,6 +114,8 @@ export const joinFx = {
     const box = yield* Effect.promise(() => sealTo(room.ownerXpk, sealed, requestInfo(roomId)));
     const commit = yield* Effect.promise(async () => commitTo(roomId, id.pk, await joinNonce(id, roomId)));
     const body = yield* Effect.promise(() => sign(id, { room: roomId, xpk, box, ts: Date.now(), commit }));
+    const nonce = claims?.invite ? peekInvite(claims.invite)?.nonce : undefined;
+    const invite = nonce ? { invite: nonce, isig: yield* Effect.promise(() => signText(id, inviteStatement(roomId, id.pk, nonce))) } : {};
     const computer = yield* Effect.promise(() => computerOf(claims));
     const toComputer = computer
       ? yield* Effect.promise(async () => {
@@ -119,7 +123,7 @@ export const joinFx = {
           return { dpk: computer.pk, dbox, dsig: await signText(id, delegateStatement(roomId, id.pk, computer.pk, dbox)) };
         })
       : {};
-    const { id: requestId } = yield* callRelay<{ id: string }>(relay, roomId, "/requests", { method: "POST", body: JSON.stringify({ ...body, ...toComputer }) }, { fp: ownerFp });
+    const { id: requestId } = yield* callRelay<{ id: string }>(relay, roomId, "/requests", { method: "POST", body: JSON.stringify({ ...body, ...toComputer, ...invite }) }, { fp: ownerFp });
     return { roomId, requestId, ownerPk: room.ownerPk, computer: computer?.pk ?? null };
   }),
 

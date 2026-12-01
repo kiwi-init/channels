@@ -357,6 +357,7 @@ intents:
     triggers:
       - Search box in a channel
     code:
+      - packages/core/src/search-marks.ts
       - packages/core/src/search-rank.ts
       - ui/src/chat/search-box.tsx
       - ui/src/chat/search-hits.ts

@@ -107,7 +107,7 @@ function ViewRows({ channel }: { channel: Channel }) {
   )
 }
 
-type Tucked = "rooms" | "people" | "agents"
+type Tucked = "rooms" | "left"
 
 export function Sidebar({ channel }: { channel: Channel }) {
   const nav = useNav()
@@ -121,6 +121,7 @@ export function Sidebar({ channel }: { channel: Channel }) {
   const listed = new Set([...humans, ...agents].map((p) => p.name))
   const directOf = new Map(channel.directs.map((d) => [d.with, d]))
   const { people: leftPeople, agents: leftAgents } = leftDirects(channel, listed)
+  const gone = [...leftPeople, ...leftAgents]
   const onChat = nav.tab === "chat"
   const [openTheirs, setOpenTheirs] = useState(false)
   const sideRef = useGlide<HTMLDivElement>(".side-row.is-on")
@@ -142,8 +143,7 @@ export function Sidebar({ channel }: { channel: Channel }) {
   const showLeft = (section: Tucked) => (d: Direct) => isOpen(section) || openDm(d)
   const hiddenCount = channel.rooms.filter((r) => hidden.includes(roomKey(r.id))).length
   const tucked = (left: Direct[], section: Tucked) => (isOpen(section) ? left : left.filter((d) => !openDm(d)))
-  const tuckedPeople = tucked(leftPeople, "people")
-  const tuckedAgents = tucked(leftAgents, "agents")
+  const tuckedGone = tucked(gone, "left")
   const channelMenu = (at: DOMRect) => {
     const tile = now?.().channels.find((c) => c.code === channel.code)
     void import("~/shell/rail-menu").then((m) =>
@@ -215,7 +215,7 @@ export function Sidebar({ channel }: { channel: Channel }) {
         </ul>
       </section>
 
-      {(me || humans.length > 0 || leftPeople.length > 0 || channel.youOwn) && (
+      {(me || humans.length > 0 || channel.youOwn) && (
         <section aria-label={t("shell.sidebar.people")}>
           <Heading action={channel.youOwn ? <IconButton icon="plus" label={t("shell.sidebar.invite.people")} onClick={() => go({ to: "modal", modal: { kind: "invite" } })} /> : undefined}>
             {t("shell.sidebar.people")}
@@ -225,10 +225,6 @@ export function Sidebar({ channel }: { channel: Channel }) {
             {humans.map((p) => (
               <Member key={p.name} person={p} channel={channel} direct={directOf.get(p.name)} />
             ))}
-            {leftPeople.filter(showLeft("people")).map((d) => (
-              <Former key={d.with} channel={channel} direct={d} />
-            ))}
-            {tuckedPeople.length > 0 && <HiddenRows count={tuckedPeople.length} news={unreadIn(tuckedPeople)} open={isOpen("people")} toggle={toggleHidden("people")} />}
             {channel.youOwn && humans.length === 0 && (
               <li>
                 <button type="button" className={cx("side-row is-add", nav.modal?.kind === "invite" && "is-on")} onClick={() => go({ to: "modal", modal: { kind: "invite" } })}>
@@ -252,10 +248,6 @@ export function Sidebar({ channel }: { channel: Channel }) {
           <Suspense fallback={null}>
             <StartingRows channel={channel} />
           </Suspense>
-          {leftAgents.filter(showLeft("agents")).map((d) => (
-            <Former key={d.with} channel={channel} direct={d} />
-          ))}
-          {tuckedAgents.length > 0 && <HiddenRows count={tuckedAgents.length} news={unreadIn(tuckedAgents)} open={isOpen("agents")} toggle={toggleHidden("agents")} />}
           {agents.length === 0 && (
             <li>
               <button type="button" className={cx("side-row is-add", nav.modal?.kind === "add-agent" && "is-on")} onClick={() => go({ to: "modal", modal: { kind: "add-agent" } })}>
@@ -266,6 +258,23 @@ export function Sidebar({ channel }: { channel: Channel }) {
           )}
         </ul>
       </section>
+
+      {gone.length > 0 && (
+        <section aria-label={t("shell.sidebar.left.title")}>
+          <ul>
+            <li>
+              <button type="button" className="side-row is-add" aria-expanded={isOpen("left")} onClick={toggleHidden("left")}>
+                <Icon name={isOpen("left") ? "down" : "chevron"} size={14} />
+                <span className="side-label">{t("shell.sidebar.left.line", { count: gone.length })}</span>
+                {!isOpen("left") && <Count n={unreadIn(tuckedGone)} loud />}
+              </button>
+            </li>
+            {gone.filter(showLeft("left")).map((d) => (
+              <Former key={d.with} channel={channel} direct={d} />
+            ))}
+          </ul>
+        </section>
+      )}
 
       {channel.theirs.length > 0 && (
         <section aria-label={t("shell.sidebar.others")}>

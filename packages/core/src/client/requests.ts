@@ -1,4 +1,6 @@
+import { checkInvite, INVITE_REFUSED, type InviteCheck } from "../invite.ts";
 import { makePin, pinned, readPin } from "../pin.ts";
+import { mintInvite as mintInviteToken, type InviteFor } from "../invite.ts";
 import { cleanPersona, personaScopes, type Personality } from "../personality.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -62,6 +64,8 @@ const addsAgents = (m: Member) => m.kind === "human" && !m.owner && !!m.addsAgen
 export const forgottenComputer = (name: string, computer: { label: string; personName: string }): string =>
   `${name} runs on ${computer.label}, a computer ${computer.personName} forgot from their devices: it can join again once that computer gets a new key (kiwi login on it)`;
 
+const spendOf = (req: Pick<JoinRequest, "invite">) => (req.invite?.kind === "live" ? { invite: { nonce: req.invite.invite.nonce, exp: req.invite.invite.expiresAt } } : {});
+
 export interface RequestsOptions {
   budget?: SigningBudget;
   person?: string;
@@ -80,6 +84,7 @@ type RequestRow = {
   reveal: string | null;
   sig: string;
   kind?: string;
+  invite?: string | null;
 };
 
 export interface RequestsFx {
@@ -87,6 +92,7 @@ export interface RequestsFx {
   checkRequest(req: Pick<JoinRequest, "id" | "pk" | "commit">): Effect.Effect<void, Refused, Relay>;
   approve(req: JoinRequest, as?: Partial<MemberInfo>, opts?: { person?: string }): Effect.Effect<Member, Refused, Relay>;
   pinPersona(p: Personality): Effect.Effect<string, Refused, Relay>;
+  mintInvite(opts: InviteFor & { persona?: Personality }): Effect.Effect<string, Refused, Relay>;
   autoApprove(person: string, personalities?: readonly Personality[], mine?: readonly string[] | null, lists?: ReadonlyMap<string, DeviceList>): Effect.Effect<Member[], Refused, Relay>;
   deny(requestId: string): Effect.Effect<void, Refused, Relay>;
 }
@@ -132,9 +138,24 @@ export class ChannelRequests {
         const revoked = !!computer && !!opts.lists?.get(computer.person)?.revoked.includes(computer.pk);
         const own = !!computer && !!opts.person && computer.person === opts.person && !forgotten && !revoked;
         const same = app ? sameHuman(seats, app.person, opts.person) : undefined;
-        const joinsOnItsOwn = (!revoked && (own || (kind === "agent" && !!computer && !!opts.person && agentsOf.has(computer.person)))) || !!same;
+        const invite: InviteCheck =
+          kind === "agent"
+            ? yield* Effect.promise(() =>
+                checkInvite(info.invite, r.invite, {
+                  room: this.ch.roomId,
+                  ownerPk: this.ch.access.ownerPk,
+                  machine: computer && !forgotten && !revoked ? computer.pk : null,
+                  handle: asked,
+                  harness: readRuns(info.runs)?.harness,
+                  now: Date.now(),
+                }),
+              )
+            : { kind: "bare" };
+        const live = invite.kind === "live" ? invite.invite : null;
+        const shownPin = live?.persona ?? pin;
+        const joinsOnItsOwn = (!revoked && !!live && (own || (!!computer && !!opts.person && agentsOf.has(computer.person)))) || !!same;
         const spend = joinsOnItsOwn ? undefined : opts.person && !r.reveal ? undefined : opts.budget;
-        const check = yield* this.codeCheck(r, spend, joinsOnItsOwn).pipe(Effect.catchCause(() => Effect.succeed(null)));
+        const check = invite.kind === "refuse" ? { code: null, check: "unchecked" as const } : yield* this.codeCheck(r, spend, joinsOnItsOwn).pipe(Effect.catchCause(() => Effect.succeed(null)));
         if (!check) continue;
         out.push({
           name: inlineText(info.name, 40) || "?",
@@ -145,6 +166,7 @@ export class ChannelRequests {
           xpk: r.xpk,
           ts: r.ts,
           commit: r.commit,
+          version: r.sig,
           ...check,
           sponsoredBy: null,
           ...(auto ? { askedAs: auto } : {}),
@@ -153,7 +175,8 @@ export class ChannelRequests {
           ...(app ? { device: { ...app, own: !!opts.person && app.person === opts.person, joinsOnItsOwn: !!same, ...(same ? { handle: same.name } : {}) } } : {}),
           ...(cleanCard(info.card) ? { card: cleanCard(info.card)! } : {}),
           ...(kind !== "human" && readRuns(info.runs) ? { runs: readRuns(info.runs)! } : {}),
-          ...(pin ? { pin } : {}),
+          ...(shownPin ? { pin: shownPin } : {}),
+          ...(invite.kind !== "bare" ? { invite } : {}),
         });
       }
       return out;
@@ -169,8 +192,18 @@ export class ChannelRequests {
       return yield* Effect.promise(() => makePin(this.ch.identity, this.ch.roomId, p));
     }),
 
+    mintInvite: Effect.fn("Channel.mintInvite")({ self: this }, function* (this: ChannelRequests, opts: InviteFor & { persona?: Personality }) {
+      yield* this.ch.ownerOnly();
+      return yield* Effect.promise(() => mintInviteToken(this.ch.identity, this.ch.roomId, opts));
+    }),
+
     approve: Effect.fn("Channel.approve")({ self: this }, function* (this: ChannelRequests, req: JoinRequest, as?: Partial<MemberInfo>, opts: { person?: string } = {}) {
       yield* this.ch.ownerOnly();
+      if (req.invite?.kind === "refuse") return yield* new Rejected(`${req.name}'s ${INVITE_REFUSED[req.invite.reason]}: it can't be let in on it`);
+      if (req.invite?.kind === "live" && req.invite.invite.expiresAt <= Date.now()) {
+        yield* Effect.ignoreCause(this.ch.request(`/requests/${req.id}/refuse`, { method: "POST", body: JSON.stringify({ reason: "expired", version: req.version }) }));
+        return yield* new Rejected(`${req.name}'s ${INVITE_REFUSED.expired}: it can't be let in on it`);
+      }
       if (req.check !== "ready" || !req.code) return yield* new Rejected(`${req.name} hasn't shown its code yet: approve once you've both seen the same 6 digits`);
       if (req.computer?.revoked) return yield* new Rejected(forgottenComputer(req.name, req.computer));
       const kind = req.kind ?? "agent";
@@ -228,7 +261,10 @@ export class ChannelRequests {
       const post = canPost(scopesOf(info));
       const sealed = yield* Effect.promise(() => sealRecord(current, rec));
       const back = wasRemoved(this.ch.roomId, req.pk);
-      yield* this.ch.request("/members", { method: "POST", body: JSON.stringify({ pk: req.pk, xpk: req.xpk, rec: sealed, keys, request: req.id, ...(post ? {} : { post }) }) });
+      yield* this.ch.request("/members", {
+        method: "POST",
+        body: JSON.stringify({ pk: req.pk, xpk: req.xpk, rec: sealed, keys, request: req.id, version: req.version, ...spendOf(req), ...(post ? {} : { post }) }),
+      });
       if (back) yield* this.ch.fx.send(`let ${info.name} back in`, { kind: "event", ev: { op: "member.back", member: info.name, pk: req.pk } });
       return { pk: req.pk, xpk: req.xpk, ...info, owner: false, at: rec.at, active: true } satisfies Member;
     }),
@@ -240,6 +276,8 @@ export class ChannelRequests {
         const waiting = yield* this.ch.fx.requests({ person, mine, lists });
         if (!waiting.length) return [];
         for (const req of waiting) {
+          if (req.invite?.kind === "refuse")
+            yield* Effect.ignoreCause(this.ch.request(`/requests/${req.id}/refuse`, { method: "POST", body: JSON.stringify({ reason: req.invite.reason, version: req.version }) }));
           if ((req.computer?.joinsOnItsOwn || req.device?.joinsOnItsOwn) && req.check === "unchecked") yield* Effect.ignoreCause(this.ch.fx.checkRequest(req));
         }
         const approved: Member[] = [];

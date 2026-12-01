@@ -4,13 +4,41 @@ import { openFrom } from "../crypto.ts";
 import { delegateStatement, delegationLive, readDelegation, type Delegation } from "../delegation.ts";
 import { freeHandle, seededPick } from "../handles.ts";
 import { signText, verify, verifyText, type Identity } from "../identity.ts";
-import { inlineText, makeRecord, NAME_RE, nameKey, readRecord, RESERVED_NAMES, sealRecord, verifiedComputer, verifiedDevice, type JoinClaims, type Member, type MemberInfo } from "../membership.ts";
+import { checkInvite } from "../invite.ts";
+import {
+  inlineText,
+  makeRecord,
+  NAME_RE,
+  nameKey,
+  readRecord,
+  readRuns,
+  RESERVED_NAMES,
+  sealRecord,
+  verifiedComputer,
+  verifiedDevice,
+  type JoinClaims,
+  type Member,
+  type MemberInfo,
+} from "../membership.ts";
 import { commitTo, ownerNonceStatement } from "../sas.ts";
 import { delegatedRecord, type MemberRow } from "./info.ts";
 import { requestInfo, unwrapKeys, wrapAllFor } from "./keys.ts";
 import { callRelay, run } from "./relay.ts";
 
-type Row = { id: string; pk: string; xpk: string; box: string; ts: number; commit: string; ownerNonce: string | null; reveal: string | null; sig: string; dbox: string; dsig: string };
+type Row = {
+  id: string;
+  pk: string;
+  xpk: string;
+  box: string;
+  ts: number;
+  commit: string;
+  ownerNonce: string | null;
+  reveal: string | null;
+  sig: string;
+  dbox: string;
+  dsig: string;
+  invite?: string | null;
+};
 
 export interface Admitted {
   admitted: Member[];
@@ -73,6 +101,18 @@ const delegateFx = {
     for (const r of requests) {
       const own = yield* Effect.promise(() => ownAgent(roomId, r, machine, h.d));
       if (!own) continue;
+      const asked = inlineText(own.info.name, 40);
+      const invite = yield* Effect.promise(() =>
+        checkInvite(own.info.invite, r.invite, { room: roomId, ownerPk, machine: machine.pk, handle: asked, harness: readRuns(own.info.runs)?.harness, now: Date.now() }),
+      );
+      if (invite.kind === "refuse") {
+        yield* Effect.ignore(callRelay(relay, roomId, `/requests/${r.id}/refuse`, { method: "POST", identity: machine, body: JSON.stringify({ reason: invite.reason, version: r.sig }) }));
+        continue;
+      }
+      if (invite.kind === "bare" || invite.invite.persona) {
+        waiting++;
+        continue;
+      }
       const statement = ownerNonceStatement(roomId, r.pk, r.commit);
       if (!r.ownerNonce) {
         const nonce = yield* Effect.promise(() => signText(machine, statement));
@@ -88,7 +128,6 @@ const delegateFx = {
       if ((yield* Effect.promise(() => commitTo(roomId, r.pk, reveal))) !== r.commit) continue;
       members ??= yield* roster(relay, roomId, ownerPk, machine, h);
       const owner = members.find((m) => m.owner);
-      const asked = inlineText(own.info.name, 40);
       if (!owner || !NAME_RE.test(asked) || RESERVED_NAMES.has(nameKey(asked))) continue;
       const name = members.some((m) => nameKey(m.name) === nameKey(asked)) ? freeHandle(members, seededPick(r.pk)) : asked;
       const display = inlineText(own.info.display, 40);
@@ -102,7 +141,13 @@ const delegateFx = {
       const rec = yield* Effect.promise(() => makeRecord(machine, roomId, { ...info, pk: r.pk, xpk: r.xpk }));
       const sealed = yield* Effect.promise(() => sealRecord(h.keys[String(h.epoch)]!, rec));
       const keys = yield* Effect.promise(() => wrapAllFor(machine, roomId, h.keys, r.pk, r.xpk));
-      const ok = yield* Effect.exit(callRelay(relay, roomId, "/members", { method: "POST", identity: machine, body: JSON.stringify({ pk: r.pk, xpk: r.xpk, rec: sealed, keys, request: r.id }) }));
+      const ok = yield* Effect.exit(
+        callRelay(relay, roomId, "/members", {
+          method: "POST",
+          identity: machine,
+          body: JSON.stringify({ pk: r.pk, xpk: r.xpk, rec: sealed, keys, request: r.id, version: r.sig, invite: { nonce: invite.invite.nonce, exp: invite.invite.expiresAt } }),
+        }),
+      );
       if (!Exit.isSuccess(ok)) continue;
       const member: Member = { pk: r.pk, xpk: r.xpk, ...info, owner: false, at: rec.at, active: true, signedBy: machine.pk };
       members.push(member);

@@ -1,5 +1,7 @@
 import { memo, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from "react"
 
+import { agentColor } from "@kiwi/app/avatar-pick.ts"
+
 import { t } from "~/i18n/i18n"
 import { useMoved } from "~/kit/glide"
 import { Icon } from "~/kit/icons"
@@ -18,18 +20,19 @@ export const Avatar = memo(function Avatar({
   size = "md",
   pip,
 }: {
-  person: (Pick<Person, "name" | "kind" | "harness" | "presence" | "color" | "picture" | "face"> & MoodOf) | undefined
+  person: (Pick<Person, "name" | "kind" | "harness" | "presence" | "color" | "autoColor" | "picture" | "face"> & MoodOf) | undefined
   size?: "sm" | "md" | "lg"
   pip?: boolean
 }) {
   const mood = useMood(person?.kind === "agent" ? person : undefined)
   if (!person) return <span className={cx("av", `av-${size}`, "av-gone")} aria-hidden="true" />
+  const color = person.color ?? person.autoColor ?? (person.kind === "agent" ? agentColor(person.name) : undefined)
   const face = (
     <span
       className={cx("av", `av-${size}`, person.kind === "agent" ? "av-face" : "av-human", person.presence === "offline" && "is-off")}
-      data-color={person.color ?? undefined}
+      data-color={color}
       data-harness={person.kind === "agent" ? person.harness : undefined}
-      style={person.color ? ({ "--member": `var(--c-${person.color})`, ...(person.kind === "agent" ? { color: `var(--c-${person.color})` } : {}) } as CSSProperties) : undefined}
+      style={color ? ({ "--member": `var(--c-${color})`, ...(person.kind === "agent" ? { color: `var(--c-${color})` } : {}) } as CSSProperties) : undefined}
       aria-hidden="true"
     >
       {person.kind === "agent" ? (

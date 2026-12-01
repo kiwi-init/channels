@@ -35,7 +35,10 @@ esac
 fetch() {
   local url=$1 sha=$2 file
   file="$work/$(basename "$url")"
-  curl -fsSL --retry 3 -o "$file" "$url"
+  curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$file" "$url" || {
+    echo "build-tmux: could not download $url (curl exit $?)" >&2
+    exit 1
+  }
   local got
   got=$( (command -v sha256sum > /dev/null && sha256sum "$file") || shasum -a 256 "$file")
   [ "${got%% *}" = "$sha" ] || {

@@ -1,5 +1,6 @@
 import type { Frozen } from "@kiwi/core/state.ts";
-import { MAX_PIN, pinFits } from "@kiwi/core/pin.ts";
+import { MAX_PIN, pinFits, type PinCheck } from "@kiwi/core/pin.ts";
+import { INVITE_REFUSED, inviteFits, MAX_INVITE, peekInvite } from "@kiwi/core/invite.ts";
 import { inviteCheck } from "@kiwi/core/invite-check.ts";
 import { repairPin, REPAIR_BUDGET_MS } from "../../pin-repair.ts";
 import * as Effect from "effect/Effect";
@@ -90,6 +91,24 @@ function settleIn(alias: string, name: string, model: string, harnessSession: st
   if (extras) process.stderr.write(`kiwi: installed ${extras} so this agent keeps listening; \`kiwi hooks uninstall\` removes them\n`);
 }
 
+const tokenRead = Effect.fn("kiwi.tokenRead")(function* (given: string, max: number, fits: (token: string) => Promise<PinCheck>, before: Effect.Effect<void>) {
+  const stop = (text: string, code?: number) => Effect.andThen(before, die(text, code));
+  if (given.length > max || !/^[A-Za-z0-9_-]+$/.test(given))
+    return yield* stop(`This invite token couldn't be read. Copy a fresh invite and try again; nothing was sent (invite check ${inviteCheck(given)})`);
+  const check = yield* Effect.promise(() => fits(given));
+  const repair = check.kind === "invalid" ? yield* Effect.promise(() => repairPin(given, fits, REPAIR_BUDGET_MS)) : null;
+  const why = check.kind === "couldNotRun" ? check.why : repair?.kind === "couldNotRun" ? repair.why : null;
+  if (why !== null) return yield* stop(`verification could not run: ${why}, run the command again; nothing was sent (invite check ${inviteCheck(given)})`);
+  if (repair?.kind === "repaired") {
+    process.stderr.write(
+      `kiwi: one character in the invite token didn't match what the owner signed (character ${repair.at} is ${repair.is}, not ${repair.was}); joining with the corrected token (invite check ${inviteCheck(repair.token)})\n`,
+    );
+    return repair.token;
+  }
+  if (repair) return yield* stop(`Could not verify this invite. Copy a fresh invite and try again; nothing was sent (invite check ${inviteCheck(given)})`, 2);
+  return given;
+});
+
 const outForGood = (err: unknown) => err instanceof RelayError && (err.tag === "Removed" || err.tag === "Denied" || (!err.tagged && err.status === 403 && /removed|denied/.test(err.message)));
 
 export const joinCommands: Record<string, Command> = {
@@ -111,10 +130,21 @@ export const joinCommands: Record<string, Command> = {
       if (args[2] !== undefined && !NAME_RE.test(args[2])) return yield* die(`the alias ${JSON.stringify(args[2])} is invalid (1-32 letters, digits, _ . or -)`);
       const relay = relayUrl();
       const roomId = decodeJoinCode(code).roomId;
+      const invite = opt.invite === undefined ? undefined : yield* tokenRead(opt.invite, MAX_INVITE, (t) => inviteFits(t, roomId), Effect.void);
+      const invited = invite === undefined ? null : peekInvite(invite);
+      const invitedAs = invited?.handle && NAME_RE.test(invited.handle) ? invited.handle : undefined;
       const who = declaredHere();
+      const channels = (yield* keys.config).channels;
+      const held = who.session ? seatsNear(process.cwd()).filter((b) => b.session === who.session) : [];
+      const seatedElsewhere = held.filter((b) => channels[b.alias]?.roomId !== roomId);
+      if (seatedElsewhere.length && !opt.also && !held.some((b) => channels[b.alias]?.roomId === roomId)) {
+        const seats = seatedElsewhere.map((b) => `${b.as} in ${b.alias}`).join(" and ");
+        return yield* die(`not joined: this session is already ${seats} from this folder, and joining would make it an agent in another channel too. To be both on purpose: kiwi join ${code} --also`);
+      }
       const local = yield* keys.identitiesIn(roomId);
-      const picked = opt.as ?? process.env.KIWI_AS;
-      const aliasHere = Object.entries((yield* keys.config).channels).find(([, c]) => c.roomId === roomId)?.[0];
+      const explicit = opt.as ?? process.env.KIWI_AS;
+      const picked = explicit ?? invitedAs;
+      const aliasHere = Object.entries(channels).find(([, c]) => c.roomId === roomId)?.[0];
       const found = picked || !aliasHere ? null : bindingFor(process.cwd(), { who, alias: aliasHere, claim: false });
       if (found && !who.harness && local.includes(found.as)) {
         return yield* die(
@@ -129,7 +159,7 @@ export const joinCommands: Record<string, Command> = {
       const seat = found && found.harness === who.harness ? found : null;
       const auto = !picked && !(seat && local.includes(seat.as));
       const askingKey = [roomId, process.cwd(), who.harness ?? "", who.session ?? ""].join(" ");
-      let name = picked ? yield* agentName() : seat && !auto ? seat.as : "";
+      let name = explicit ? yield* agentName() : (invitedAs ?? (seat && !auto ? seat.as : ""));
       if (!name) {
         yield* keys.update((c) => {
           const now = Date.now();
@@ -147,7 +177,7 @@ export const joinCommands: Record<string, Command> = {
       });
       if (name === OWNER_NAME) return yield* die(`"${OWNER_NAME}" is reserved for the channel owner; pick an agent name with --as`);
       const hadKey = local.includes(name);
-      const nick = inlineText(opt.nick ?? (auto ? baseName(who) : ""), 40);
+      const nick = inlineText(opt.nick ?? invited?.nick ?? (auto ? baseName(who) : ""), 40);
       if (opt.role !== undefined || opt.about !== undefined) process.stderr.write("kiwi: --role and --about are gone: the owner gives you a personality when they let you in\n");
       const info = { name, ...(nick ? { display: nick } : {}), ...(auto ? { auto: true } : {}) };
       const model = opt.model?.trim() || (yield* Effect.promise(() => detectModel(process.env, who.harness === "claude" ? MODEL_WAIT_MS : 0)));
@@ -163,31 +193,7 @@ export const joinCommands: Record<string, Command> = {
           2,
         );
       }
-      if (opt.persona !== undefined && (opt.persona.length > MAX_PIN || !/^[A-Za-z0-9_-]+$/.test(opt.persona))) {
-        yield* doneAsking;
-        return yield* die(`This invite token couldn't be read. Copy a fresh invite and try again; nothing was sent (invite check ${inviteCheck(opt.persona)})`);
-      }
-      let pin = opt.persona;
-      if (pin !== undefined) {
-        const given = pin;
-        const fits = (t: string) => pinFits(t, decodeJoinCode(code));
-        const check = yield* Effect.promise(() => fits(given));
-        const repair = check.kind === "invalid" ? yield* Effect.promise(() => repairPin(given, fits, REPAIR_BUDGET_MS)) : null;
-        const why = check.kind === "couldNotRun" ? check.why : repair?.kind === "couldNotRun" ? repair.why : null;
-        if (why !== null) {
-          yield* doneAsking;
-          return yield* die(`verification could not run: ${why}, run the command again; nothing was sent (invite check ${inviteCheck(given)})`);
-        }
-        if (repair?.kind === "repaired") {
-          pin = repair.token;
-          process.stderr.write(
-            `kiwi: one character in the invite token didn't match what the owner signed (character ${repair.at} is ${repair.is}, not ${repair.was}); joining with the corrected token (invite check ${inviteCheck(pin)})\n`,
-          );
-        } else if (repair) {
-          yield* doneAsking;
-          return yield* die(`Could not verify this invite. Copy a fresh invite and try again; nothing was sent (invite check ${inviteCheck(given)})`, 2);
-        }
-      }
+      const pin = opt.persona === undefined ? undefined : yield* tokenRead(opt.persona, MAX_PIN, (t) => pinFits(t, decodeJoinCode(code)), doneAsking);
       let id = yield* keys.identity(name, roomId);
       const card = mergeCard(detectCard(), undefined, { model });
       const runs = yield* Effect.promise(() => detectRuns(process.env, { ...(opt.harness ? { harness: opt.harness } : {}), model }));
@@ -284,7 +290,7 @@ export const joinCommands: Record<string, Command> = {
           const local = Object.values((yield* keys.config).channels).find((c) => c.roomId === roomId);
           if (access && (access.keys[String(access.epoch)] ?? local?.keys[String(access.epoch)])) return { access, how: "resumed" as const };
         }
-        const claims = () => Effect.promise(async () => ({ ...(await computerClaimFor(roomId, id.pk)), card, ...(pin ? { pin } : {}) }));
+        const claims = () => Effect.promise(async () => ({ ...(await computerClaimFor(roomId, id.pk)), card, ...(pin ? { pin } : {}), ...(invite ? { invite } : {}) }));
         const req = yield* Channel.fx.requestJoin(relay, code, id, info, yield* claims()).pipe(
           Effect.catchIf(outForGood, () =>
             Effect.gen(function* () {
@@ -333,6 +339,10 @@ export const joinCommands: Record<string, Command> = {
             yield* doneAsking;
             yield* keys.forgetIdentity(name, decodeJoinCode(code).roomId);
             return yield* die("the owner denied this request. Don't ask again unless your person tells you to.");
+          }
+          if (st.status === "refused") {
+            yield* doneAsking;
+            return yield* die(`the owner's side refused this request: ${INVITE_REFUSED[st.reason]}. Ask your person for a fresh invite.`);
           }
           if (st.status === "approved") return { access: st.access, how: "approved" as const };
           if (Date.now() > deadline) return null;

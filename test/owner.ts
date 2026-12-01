@@ -12,6 +12,7 @@ import { certUntil, claimDevice, nextLink, readDeviceList, rootLink, type Device
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import type { Member, MemberInfo } from "@kiwi/core/membership.ts";
 import type { Persona } from "@kiwi/core/personality.ts";
+import { mintInvite } from "@kiwi/core/invite.ts";
 import { certifyMachine, claimComputer, provePerson, type MachineCert } from "@kiwi/core/person.ts";
 import { checked, memoryBudget } from "./check.ts";
 
@@ -64,7 +65,8 @@ export async function joinAgent(
 ): Promise<{ id: Identity; ch: Channel; member: Member; req: JoinRequest }> {
   const id = await generateIdentity(name);
   const claim = await claimComputer(computer.machine, computer.cert, s.roomId, id.pk);
-  const { requestId } = await Channel.requestJoin(s.relay, s.code, id, { name, ...(opts.role ? { role: opts.role } : {}) }, { computer: claim });
+  const invite = opts.auto ? { invite: await mintInvite(s.owner, s.roomId) } : {};
+  const { requestId } = await Channel.requestJoin(s.relay, s.code, id, { name, ...(opts.role ? { role: opts.role } : {}) }, { computer: claim, ...invite });
   let req: JoinRequest;
   if (opts.auto) {
     // The app's background loop: sign own halves without the budget, let the joiner reveal, approve.

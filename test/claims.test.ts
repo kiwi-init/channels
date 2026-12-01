@@ -2,6 +2,7 @@
 // proof, all sealed to the owner. The owner verifies both; the relay never sees them. Sponsors
 // are worked out by the owner's client and signed into member records.
 
+import { mintInvite } from "@kiwi/core/invite.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -124,6 +125,7 @@ describe("auto-approval", () => {
       { name: "own-agent" },
       {
         computer: await claimComputer(own.machine, own.cert, s.roomId, ownId.pk),
+        invite: await mintInvite(s.owner, s.roomId),
       },
     );
     const otherId = await generateIdentity("other-agent");
@@ -165,7 +167,13 @@ describe("auto-approval", () => {
 
   async function askFrom(s: OwnerSetup, name: string, computer: PairedComputer, claims: Omit<JoinClaims, "computer"> = {}) {
     const id = await generateIdentity(name);
-    const { requestId } = await Channel.requestJoin(relay, s.code, id, { name }, { computer: await claimComputer(computer.machine, computer.cert, s.roomId, id.pk), ...claims });
+    const { requestId } = await Channel.requestJoin(
+      relay,
+      s.code,
+      id,
+      { name },
+      { computer: await claimComputer(computer.machine, computer.cert, s.roomId, id.pk), invite: await mintInvite(s.owner, s.roomId), ...claims },
+    );
     await s.ownerCh.requests({ person: s.person.pk });
     await Channel.joinStatus(relay, s.code, id, requestId);
     return { id, requestId };
@@ -199,7 +207,7 @@ describe("auto-approval", () => {
     await joinPerson(s, "pinner", pinnerPerson, { addsAgents: true });
     const plain = await askFrom(s, "plain-agent", await pairComputer(plainPerson, "plain-box"));
     const reader = await askFrom(s, "reader-agent", await pairComputer(readerPerson, "reader-box"));
-    const pinner = await askFrom(s, "pinned-agent", await pairComputer(pinnerPerson, "pinner-box"), { pin: await s.ownerCh.pinPersona(builder) });
+    const pinner = await askFrom(s, "pinned-agent", await pairComputer(pinnerPerson, "pinner-box"), { invite: await mintInvite(s.owner, s.roomId, { persona: builder }) });
     expect(await s.ownerCh.autoApprove(s.person.pk, PRESETS)).toEqual([]);
     const waiting = await s.ownerCh.requests({ person: s.person.pk });
     expect(waiting.find((r) => r.id === plain.requestId)).toMatchObject({ check: "unchecked", computer: { joinsOnItsOwn: false } });
@@ -256,7 +264,7 @@ describe("auto-approval", () => {
   test("an own computer's agent pinned to a personality joins as it", async () => {
     const s = await setupChannel(relay);
     const own = await pairComputer(s.person, "own-box");
-    await askFromOwn(s, "pinned-agent", own, { pin: await s.ownerCh.pinPersona(builder) });
+    await askFromOwn(s, "pinned-agent", own, { invite: await mintInvite(s.owner, s.roomId, { persona: builder }) });
     const approved = await s.ownerCh.autoApprove(s.person.pk, PRESETS);
     expect(approved.map((m) => m.name)).toEqual(["pinned-agent"]);
     expect(approved[0]!.persona).toEqual(personaOf(builder));
@@ -267,7 +275,7 @@ describe("auto-approval", () => {
   test("a pin the person no longer has as it was waits for a person, and says so", async () => {
     const s = await setupChannel(relay);
     const own = await pairComputer(s.person, "own-box");
-    const requestId = await askFromOwn(s, "stale-pin", own, { pin: await s.ownerCh.pinPersona(builder) });
+    const requestId = await askFromOwn(s, "stale-pin", own, { invite: await mintInvite(s.owner, s.roomId, { persona: builder }) });
     const edited = PRESETS.map((p) => (p.id === "builder" ? { ...p, instructions: `${p.instructions} Also deploy.` } : p));
     expect(await s.ownerCh.autoApprove(s.person.pk, edited)).toEqual([]);
     expect(await s.ownerCh.autoApprove(s.person.pk)).toEqual([]);
@@ -284,7 +292,7 @@ describe("auto-approval", () => {
     budget.save(s.roomId, spent);
     const id = await generateIdentity("own-agent");
     const computer = await claimComputer(own.machine, own.cert, s.roomId, id.pk);
-    const { requestId } = await Channel.requestJoin(relay, s.code, id, { name: "own-agent" }, { computer, pin: await s.ownerCh.pinPersona(builder) });
+    const { requestId } = await Channel.requestJoin(relay, s.code, id, { name: "own-agent" }, { computer, invite: await mintInvite(s.owner, s.roomId, { persona: builder }) });
     await s.ownerCh.requests({ budget, person: s.person.pk });
     await Channel.joinStatus(relay, s.code, id, requestId);
     expect((await s.ownerCh.requests({ budget, person: s.person.pk })).find((r) => r.id === requestId)).toMatchObject({ check: "ready" });

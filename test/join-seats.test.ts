@@ -41,7 +41,7 @@ describe("joining without --as", () => {
     expect(second.out.split("\n").filter(Boolean).length).toBeLessThan(13);
   });
 
-  test("two agents in one checkout each act as themselves; a restart takes its seat back", async () => {
+  test("two agents in one checkout each act as themselves; a restart takes its seat back by joining, never by guessing", async () => {
     const owner = scratch("own2");
     const code = created(await ok(owner, ["create", "shared", "--as", "boss"]));
     const h = scratch("same");
@@ -61,12 +61,16 @@ describe("joining without --as", () => {
     aProcess.kill();
     await aProcess.exited;
     const A2 = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "A2", CLAUDE_PID: String(process.ppid) };
-    await ok(h, ["send", "from A2"], A2);
-    expect(await ok(owner, ["log"])).toContain(`${a} (claude) → all: from A2`);
+    const guessed = await run(h, ["send", "from A2 by a guess"], A2);
+    expect(guessed.code).toBe(1);
+    expect(guessed.err).toContain("run kiwi join with the channel's code");
+    expect(await ok(owner, ["log"])).not.toContain("from A2 by a guess");
     const again = await run(h, ["join", code, "--timeout", "5s"], A2);
     expect(again.code).toBe(0);
     expect(again.out).toContain("resumed");
     expect(youAre(again.out)).toBe(a);
+    await ok(h, ["send", "from A2"], A2);
+    expect(await ok(owner, ["log"])).toContain(`${a} (claude) → all: from A2`);
 
     // A third live Claude Code that never joined isn't anyone here. (The same process under a new
     // session id, after /clear, is still the same agent: that's why it's a different process here.)
@@ -78,11 +82,13 @@ describe("joining without --as", () => {
     expect(refused.err).toContain("in another session");
   });
 
-  test("a session that takes an idle session's seat is told once, with the handle, channel, session and quiet time (#2590)", async () => {
+  test("a cleared session that takes its process's idle seat is told once, with the handle, channel, session and quiet time (#2590)", async () => {
     const owner = scratch("own-idle");
     const code = created(await ok(owner, ["create", "idles", "--as", "boss"]));
     const h = scratch("idle");
-    const s1 = await join_(owner, h, code, { CODEX_THREAD_ID: "t1" });
+    const C1 = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "c1", CLAUDE_PID: String(process.pid) };
+    const C2 = { ...C1, CLAUDE_CODE_SESSION_ID: "c2" };
+    const s1 = await join_(owner, h, code, C1);
     const handle = youAre(s1.out);
     await until(async () => (await daemonListening(daemonSock(h)).catch(() => [])).some((s) => s.agent === handle), "the joiner's daemon holding its seat");
     await stopDaemon(daemonSock(h));
@@ -105,21 +111,21 @@ describe("joining without --as", () => {
       const seats = (Array.isArray(v) ? v : [v!]) as { session?: string }[];
       return seats[0]!;
     };
-    const read = await run(h, ["status"], { CODEX_THREAD_ID: "t2" });
+    const read = await run(h, ["status"], C2);
     expect(read.code).toBe(1);
-    expect(seat().session).toBe("t1");
-    const first = await run(h, ["send", "back after a restart"], { CODEX_THREAD_ID: "t2" });
+    expect(seat().session).toBe("c1");
+    const first = await run(h, ["send", "back after a restart"], C2);
     expect(first.code).toBe(0);
-    expect(seat().session).toBe("t2");
-    const notices = first.err.split("\n").filter((l) => l.includes("t1"));
+    expect(seat().session).toBe("c2");
+    const notices = first.err.split("\n").filter((l) => l.includes("c1"));
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain(handle);
     expect(notices[0]).toContain("idles");
     expect(notices[0]).toMatch(/13/);
-    const second = await run(h, ["status"], { CODEX_THREAD_ID: "t2" });
+    const second = await run(h, ["status"], C2);
     expect(second.code).toBe(0);
     expect(second.out).toContain(handle);
-    expect(second.err).not.toContain("t1");
+    expect(second.err).not.toContain("c1");
   });
 
   test("a command that targets another channel leaves the idle seat beside it alone, even when resolving that channel fails (#2590)", async () => {
@@ -305,7 +311,9 @@ describe("a Deep Code seat (T7367)", () => {
     expect(seat()?.tmux).toBeUndefined();
     expect(await ok(dc, ["wake"], plain)).toContain("can't be woken");
 
-    const inTmux = { ...plain, TMUX: `${join(dc, "tmux-sock")},1,0`, TMUX_PANE: "%9", KIWI_HARNESS: "deepcode" };
+    const tmux = join(dc, "tmux");
+    writeFileSync(tmux, ["#!/bin/sh", 'case "$7" in', `  %9) echo ${process.pid} ;;`, "  *) exit 1 ;;", "esac", ""].join("\n"), { mode: 0o755 });
+    const inTmux = { ...plain, TMUX: `${join(dc, "tmux-sock")},1,0`, TMUX_PANE: "%9", KIWI_HARNESS: "deepcode", KIWI_TMUX: tmux };
     await ok(dc, ["send", "ready for reviews"], inTmux);
     expect(seat()?.tmux?.pane).toBe("%9");
     await ok(dc, ["send", "from another terminal"], plain);

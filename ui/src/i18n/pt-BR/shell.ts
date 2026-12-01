@@ -48,6 +48,8 @@ export default {
   "shell.sidebar.unarmed.short": "ouvinte não armado",
   "shell.sidebar.unarmed": "ouvinte não armado: {why}",
   "shell.sidebar.hidden": "{count} ocultos",
+  "shell.sidebar.left.line": "Saíram ({count})",
+  "shell.sidebar.left.title": "Saíram do canal",
   "shell.sidebar.left.channel": "Saiu do canal",
   "shell.sidebar.left": "saiu",
   "shell.sidebar.your.profile": "Seu perfil",

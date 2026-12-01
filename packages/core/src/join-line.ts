@@ -8,6 +8,7 @@ export interface JoinAs {
   nick?: string;
   about?: string;
   persona?: string | null;
+  invite?: string | null;
 }
 
 /** `kiwi join CODE`, naming this relay when it isn't the one kiwi uses by default (self-hosted, local). */
@@ -18,6 +19,7 @@ export const kiwiJoin = (origin: string, code: string, as: JoinAs = {}) =>
     as.nick?.trim() && `--nick ${word(as.nick.trim())}`,
     as.about?.trim() && `--about ${word(as.about.trim())}`,
     as.persona && `--persona ${word(as.persona)}`,
+    as.invite && `--invite ${word(as.invite)}`,
   ]
     .filter(Boolean)
     .join(" ");

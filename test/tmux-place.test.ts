@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnOwned } from "./owned.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, updateConfig } from "../src/config.ts";
@@ -14,7 +15,15 @@ const temp = (prefix: string): string => {
   return dir;
 };
 
+const stranger = spawnOwned(["sleep", "120"]);
+const shim = join(temp("kiwi-tmux-shim-"), "tmux");
+writeFileSync(shim, ["#!/bin/sh", 'case "$7" in', `  %7) echo ${process.ppid} ;;`, `  %8) echo ${stranger.pid} ;;`, '  *) echo "can\'t find pane: $7" >&2; exit 1 ;;', "esac", ""].join("\n"), {
+  mode: 0o755,
+});
+const inPane = (pane: string) => ({ TMUX: `${SOCKET},1,0`, TMUX_PANE: pane, KIWI_TMUX: shim });
+
 afterAll(() => {
+  stranger.kill();
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -46,10 +55,24 @@ describe("the tmux pane a seat runs in", () => {
 
     test("a hook in tmux stores the pane, and a hook outside takes it back", () => {
       const seat = { alias: "ch", as: "ana" };
-      notePlace([seat], { TMUX: `${SOCKET},1,0`, TMUX_PANE: "%7" });
+      notePlace([seat], inPane("%7"));
       expect(loadConfig().bindings?.[folder]).toEqual({ alias: "ch", as: "ana", tmux: { socket: SOCKET, pane: "%7" } });
       notePlace([{ ...seat, tmux: { socket: SOCKET, pane: "%7" } }], { TERM_PROGRAM: "ghostty" });
       expect(loadConfig().bindings?.[folder]).toEqual({ alias: "ch", as: "ana" });
+    });
+
+    test("a pane that is gone, or that another process runs in, is never recorded and clears the old one (#20477)", () => {
+      const seat = { alias: "ch", as: "ana" };
+      const kept = { ...seat, tmux: { socket: SOCKET, pane: "%7" } };
+      notePlace([seat], inPane("%7"));
+      expect(loadConfig().bindings?.[folder]).toEqual(kept);
+      notePlace([kept], inPane("%4"));
+      expect(loadConfig().bindings?.[folder]).toEqual(seat);
+      notePlace([seat], inPane("%7"));
+      notePlace([kept], inPane("%8"));
+      expect(loadConfig().bindings?.[folder]).toEqual(seat);
+      notePlace([seat], inPane("%8"));
+      expect(loadConfig().bindings?.[folder]).toEqual(seat);
     });
   });
 });

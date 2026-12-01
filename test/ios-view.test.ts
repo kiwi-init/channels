@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import type { Event, Message, Step, StepReply } from "@kiwi/core/protocol.ts";
 import { fold, type Roster } from "@kiwi/core/state.ts";
+import { agentColor } from "@kiwi/app/avatar-pick.ts";
 
 import { roomsFor, roomView, type RoomInput } from "../ios/engine/view.ts";
 import type { RoomView } from "../ios/engine/wire.ts";
@@ -489,5 +490,27 @@ describe("only replies core accepts answer a step on the phone (#2515 round 1)",
     const forged = [log[0]!, { ...log[1]!, sigOk: false }];
     expect(card(forged, "jow", 1)?.waiting).toBe(true);
     expect(card(forged, "jow", 1)?.chosen).toBeNull();
+  });
+});
+
+describe("an agent's colour on the phone (T623)", () => {
+  test("an agent nobody picked a colour for wears the one its name gives, a picked one wins, a person has none", async () => {
+    const log = await signedLog([ev("jow", { op: "color.set", member: "lead", color: "teal" })]);
+    const color = (name: string) => view(log, "jow").members.find((m) => m.name === name)?.color;
+    expect(color("dev")).toBe(agentColor("dev"));
+    expect(color("lead")).toBe("teal");
+    expect(color("jow")).toBeNull();
+  });
+
+  test("two agents whose names give the same colour wear different ones on the phone too", () => {
+    const pair: Roster = [
+      { name: "jow", pk: ids.jow!.pk, owner: true, at: 0, active: true, kind: "human" },
+      { name: "win", pk: "pk-win", owner: false, at: 1, active: true, kind: "agent" },
+      { name: "nova", pk: "pk-nova", owner: false, at: 2, active: true, kind: "agent" },
+    ];
+    const members = roomView({ ...inputOf([], "jow"), state: fold([], pair, T0) }).members;
+    const color = (name: string) => members.find((m) => m.name === name)?.color;
+    expect(color("win")).toBe(agentColor("win"));
+    expect(color("nova")).not.toBe(color("win"));
   });
 });
