@@ -2,6 +2,35 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.1 — 2026-12-01
+
+Tag [v2026.12.1](https://github.com/kiwi-init/channels/releases/tag/v2026.12.1) · commit [ae3158f](https://github.com/kiwi-init/channels/commit/ae3158ffeb48d632283185655594538f471b33e1) · 2026-12-01
+
+First-load JS: 819,972 bytes (+1,104 since 2026.12.0)
+
+### Features
+
+- **Bring back:** a seat is back at its first answer, not when its hooks bind (T21550) ([#2761](https://github.com/kiwi-init/channels/pull/2761)) ([8c0c77b](https://github.com/kiwi-init/channels/commit/8c0c77b761b5511dab627dbaa4a895781ef7e990))
+
+### Fixes
+
+- **kiwi spec tick:** two ticks at once both land (T1039) ([#2753](https://github.com/kiwi-init/channels/pull/2753)) ([4303572](https://github.com/kiwi-init/channels/commit/4303572524876ac2d02dc44b8d68f6d6838f798a))
+- **Lead handover:** the printout lists only open asks and every open task, owner or not; the handing client names landing tasks too (T21538, #2758) ([#2760](https://github.com/kiwi-init/channels/pull/2760)) ([0e0a7a1](https://github.com/kiwi-init/channels/commit/0e0a7a1d88d98d12fc8e9979a2f8dd44b81f891a))
+- **Bring back:** the picker lists only members, folds what can't start with its reason, and names each row by nickname (T21555, #2759) ([#2762](https://github.com/kiwi-init/channels/pull/2762)) ([d5f34a9](https://github.com/kiwi-init/channels/commit/d5f34a98eb17b10aac73e89a9e71b66c8f8044cc))
+- **Bring back:** resume a Claude seat the way it was launched (T21550) ([#2763](https://github.com/kiwi-init/channels/pull/2763)) ([129010c](https://github.com/kiwi-init/channels/commit/129010c67d6bef895723467861a2ddec2003e2ab))
+- **desktop:** keep the app's tmux without running it (T21642) ([#2767](https://github.com/kiwi-init/channels/pull/2767)) ([53c9318](https://github.com/kiwi-init/channels/commit/53c9318f9add510a83a5ac4dc8318756d3bc5d92))
+- A delivered message with an image or file says how to open it (T21918) ([#2769](https://github.com/kiwi-init/channels/pull/2769)) ([9923bff](https://github.com/kiwi-init/channels/commit/9923bffbfd7df081a3651d08b7cfcb9c9d5d957a))
+- **Bring back:** start in the pane the agent ran in (T21553) ([#2765](https://github.com/kiwi-init/channels/pull/2765)) ([6d9c641](https://github.com/kiwi-init/channels/commit/6d9c6410cf23078132a4dd39a0faa0e180a58911))
+- A broken relay answer is unreachable, not success (T21973) ([#2771](https://github.com/kiwi-init/channels/pull/2771)) ([b1da4ef](https://github.com/kiwi-init/channels/commit/b1da4efefa59ecf52b211c87db742a063fb069ca))
+- **Bring back:** the modal shows each agent's result and follows the late ones (T21555, #2759) ([#2764](https://github.com/kiwi-init/channels/pull/2764)) ([aa8daf8](https://github.com/kiwi-init/channels/commit/aa8daf8287d59e89d3acaaba224ca214a4d188b1))
+- **Bring back:** the modal asks for a seat's launcher and keeps it; result rows name the place (T21555, closes #2759) ([#2773](https://github.com/kiwi-init/channels/pull/2773)) ([e016bfe](https://github.com/kiwi-init/channels/commit/e016bfeb6d743c0687b08e80fc3f0c09fbce5efc))
+- After /clear an agent keeps its seat and hears (T22098) ([#2774](https://github.com/kiwi-init/channels/pull/2774)) ([ae3158f](https://github.com/kiwi-init/channels/commit/ae3158ffeb48d632283185655594538f471b33e1))
+
+### Tests and CI
+
+- **Left members:** a test that old mentions still render (T21417) ([#2757](https://github.com/kiwi-init/channels/pull/2757)) ([2d210ca](https://github.com/kiwi-init/channels/commit/2d210ca8dd098fb50a8cd825969cbad5046151b7))
+- **desktop / mac:** keep the app's output and crash reports, fix the fd 3 probe race (T21371) ([#2755](https://github.com/kiwi-init/channels/pull/2755)) ([280e58a](https://github.com/kiwi-init/channels/commit/280e58ad3766962111d14a9b2a4bcd906b2e9cc6))
+
 ## 2026.12.0 — 2026-12-01
 
 Tag [v2026.12.0](https://github.com/kiwi-init/channels/releases/tag/v2026.12.0) · commit [80505ce](https://github.com/kiwi-init/channels/commit/80505cea9830e4d6f9b18685484775e531055598) · 2026-12-01
