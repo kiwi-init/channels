@@ -24,6 +24,13 @@ type Way = "here" | "command"
 const FOLDER_KEY = "kiwi.new-agent.folder"
 
 const PERSONA = /--persona ([A-Za-z0-9_-]+)/
+const INVITE = /--invite ([A-Za-z0-9_-]+)/
+
+export const startTokens = (line: string): { persona?: string; invite?: string } => {
+  const persona = PERSONA.exec(line)?.[1]
+  const invite = INVITE.exec(line)?.[1]
+  return { ...(persona ? { persona } : {}), ...(invite ? { invite } : {}) }
+}
 
 const NAMES = ["nova", "ember", "quill", "otto", "juno"]
 
@@ -113,8 +120,7 @@ function StartHere({ port, channel, name, setName, taken, onStarted }: NameProps
     try {
       if (!channel.youOwn) wantPersona(channel.code, name, persona)
       const line = await app.actions.joinCommand(channel.code, { nick: name, ...(channel.youOwn && persona ? { persona } : {}) })
-      const token = PERSONA.exec(line)?.[1]
-      const r = await port.agentNew({ code: channel.code, harness: chosen.id, folder: path, nick: name, ...(token ? { persona: token } : {}) })
+      const r = await port.agentNew({ code: channel.code, harness: chosen.id, folder: path, nick: name, ...startTokens(line) })
       if (!r.ok) return setFailed(r.detail)
       localStorage.setItem(FOLDER_KEY, path)
       rememberStarting({ code: channel.code, nick: name, pane: r.pane, harness: chosen.id })

@@ -71,6 +71,19 @@ describe("New agent from the app", () => {
     );
   });
 
+  test("the owner's invite rides the join line, and the daemon is asked with the same fields as before, so an older daemon starts it too", async () => {
+    const invite = "eyJ3aGF0Ijoia2l3aS1pbnZpdGUifQ";
+    const bare = { code: asked.code, harness: asked.harness, folder: asked.folder, nick: asked.nick };
+    expect(newAgentRequestOf({ ...bare, invite })).toEqual({ ...bare, invite });
+    expect(newAgentRequestOf({ ...bare, invite: "'$(id)'" })).toBeNull();
+    await agentNew(bare, "https://channels.kiwiinit.com", home);
+    const before = got.at(-1)!;
+    expect(await agentNew({ ...bare, invite }, "https://channels.kiwiinit.com", home)).toEqual({ ok: true, pane: "%7" });
+    const sent = got.at(-1)!;
+    expect(Object.keys(sent).sort()).toEqual(Object.keys(before).sort());
+    expect(sent.line).toEndWith(` kiwi join mc2-dev --nick nova --invite ${invite}`);
+  });
+
   test("a refused request says why, and one the app can't check never reaches the daemon", async () => {
     expect(await agentNew({ ...asked, folder: "/gone" }, "https://channels.kiwiinit.com", home)).toEqual({ ok: false, detail: "/gone isn't a folder on this computer" });
     const before = got.length;

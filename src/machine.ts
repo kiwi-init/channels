@@ -73,6 +73,11 @@ export async function computerClaimFor(roomId: string, agentPk: string): Promise
   return computer || device ? { ...(computer ? { computer } : {}), ...(device ? { device } : {}) } : undefined;
 }
 
+export function certifiedMachine(): Identity | null {
+  const m = loadMachine() as (MachineFile & { cert?: MachineCert }) | null;
+  return m?.cert && m.cert.machine === m.identity.pk ? m.identity : null;
+}
+
 export async function keepProof(roomId: string, agents: readonly { pk: string; from: string }[]): Promise<{ links: DeviceLink[]; keep: DeviceKeep } | null> {
   const m = loadMachine();
   const links = m?.device?.links;

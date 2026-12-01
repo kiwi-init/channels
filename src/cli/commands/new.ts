@@ -1,7 +1,9 @@
 import { resolve } from "node:path";
 import * as Effect from "effect/Effect";
+import { mintInvite } from "@kiwi/core/invite.ts";
 import { inviteLine } from "@kiwi/core/join-line.ts";
 import { loadConfig } from "../../config.ts";
+import { certifiedMachine } from "../../machine.ts";
 import type { OwnAgent } from "../../own-tmux/agents.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, out, Quit } from "../context.ts";
@@ -52,7 +54,13 @@ export const newCommands: Record<string, Command> = {
       if (!channel?.code) return yield* die(`this computer has no join code for ${alias}: join it again from your own terminal`);
       const harness = opt.harness ?? "claude";
       const dir = resolve(opt.folder ?? process.cwd());
-      const line = inviteLine(channel.relay, channel.code, { ...(opt.nick ? { nick: opt.nick } : {}), persona: opt.persona ?? null });
+      const machine = yield* Effect.try({
+        try: () => certifiedMachine(),
+        catch: (err) => new Quit({ message: `kiwi new couldn't read this computer's key: ${err instanceof Error ? err.message : String(err)}`, code: 1 }),
+      });
+      const nick = opt.nick ? { nick: opt.nick } : {};
+      const invite = machine ? yield* Effect.promise(() => mintInvite(machine, channel.roomId, nick)) : null;
+      const line = inviteLine(channel.relay, channel.code, { ...nick, persona: opt.persona ?? null, invite });
       const r = yield* daemon("agent-new", { harness, dir, line, ...(opt.nick ? { name: opt.nick } : {}) });
       const placed = r["placed"] as { pane: string } | undefined;
       if (opt.json) return out(JSON.stringify({ pane: placed?.pane ?? null, channel: alias, harness, dir }));

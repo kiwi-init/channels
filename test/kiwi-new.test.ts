@@ -4,14 +4,15 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
-import { generateIdentity } from "@kiwi/core/identity.ts";
 import { saveConfig } from "../src/config.ts";
-import { daemonAgent, daemonHarnesses, startDaemon, type Daemon } from "../src/daemon.ts";
+import { daemonAgent, daemonHarnesses, startDaemon, type Daemon, type PairedMachine } from "../src/daemon.ts";
+import { saveMachine } from "../src/machine.ts";
 import { EVENTS } from "../src/hooks/self.ts";
 import { ownTmuxSocket } from "../src/own-tmux/server.ts";
 import type { OwnAgent } from "../src/own-tmux/agents.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { memoryBudget } from "./check.ts";
+import { pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
 import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 
 setDefaultTimeout(90_000);
@@ -43,6 +44,7 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
   let daemon: Daemon | undefined;
   let env: Record<string, string> = {};
   let ownerCh: Channel;
+  let s: OwnerSetup;
 
   const kiwi = async (...argv: string[]) => {
     const p = spawnOwned([process.execPath, main, ...argv], { env, cwd: work, stdout: "pipe", stderr: "pipe" });
@@ -69,10 +71,9 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
     process.env.CLAUDE_CONFIG_DIR = claudeDir;
     env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
     relay = startRelay({ port: 0, hostname: "127.0.0.1", dataDir });
-    const owner = await generateIdentity("human");
-    const made = await Channel.create(relay.url.origin, owner, { name: "human" }, []);
-    ownerCh = new Channel(made.access, relay.url.origin, owner);
-    saveConfig({ channels: { team: { ...made.access, relay: relay.url.origin, code: made.code } } } as never);
+    s = await setupChannel(relay.url.origin);
+    ownerCh = s.ownerCh;
+    saveConfig({ channels: { team: { ...s.access, relay: relay.url.origin, code: s.code } } } as never);
     daemon = await startDaemon();
   });
 
@@ -146,5 +147,24 @@ describe.skipIf(!tmux || process.platform === "win32")("kiwi new and kiwi agents
     expect(shown).not.toContain("the claude on the daemon's own PATH");
     expect(shown).toContain("first prompt: sh -c ");
     expect((await kiwi("agents", "close", "picked")).stdout).toMatch(/closed picked/);
+  });
+
+  test("on a computer the owner paired, kiwi new's agent comes in seated with no click: its join carries an invite this computer signed", async () => {
+    const pc = await pairComputer(s.person, "mac-mini");
+    const paired: PairedMachine = { identity: pc.machine, label: "mac-mini", relay: s.relay, cert: pc.cert, person: { pk: s.person.pk, xpk: s.person.xpk!, name: "owner" } };
+    saveMachine(paired);
+    await ownerCh.delegate({ pk: pc.machine.pk, xpk: pc.machine.xpk! }, s.person.pk);
+    const solo = join(root, "solo");
+    mkdirSync(solo, { recursive: true });
+    const r = await kiwi("new", "-c", "team", "--nick", "solo", "--folder", solo);
+    expect(r.status).toBe(0);
+    const agent = await until("the agent listed", async () => (await agents()).find((a) => a.name === "solo"));
+    const seat = await until("solo seated with no click", async () => (await agents()).find((a) => a.pane === agent.pane)?.seat, 60_000).catch(async (err: Error) => {
+      throw new Error(`${err.message}; the pane shows:\n${await screen(agent.pane)}`);
+    });
+    expect(seat).toMatchObject({ alias: "team" });
+    expect((await ownerCh.members()).find((m) => m.name === seat.as)).toMatchObject({ kind: "agent", signedBy: pc.machine.pk });
+    expect(await screen(agent.pane)).toContain("--invite ");
+    expect((await kiwi("agents", "close", "solo")).status).toBe(0);
   });
 });

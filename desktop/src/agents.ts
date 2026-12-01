@@ -15,13 +15,14 @@ const said = (err: unknown): string => (err instanceof Error ? err.message : Str
 export function newAgentRequestOf(v: unknown): NewAgentRequest | null {
   if (!v || typeof v !== "object") return null;
   const x = v as Record<string, unknown>;
-  const { code, harness, folder, nick, persona } = x;
+  const { code, harness, folder, nick, persona, invite } = x;
   if (typeof code !== "string" || !CODE.test(code)) return null;
   if (typeof harness !== "string" || !(NEW_AGENT_HARNESSES as readonly string[]).includes(harness)) return null;
   if (typeof folder !== "string" || !folder.startsWith("/") || folder.length > 4096) return null;
   if (typeof nick !== "string" || !NICK.test(nick)) return null;
   if (persona !== undefined && (typeof persona !== "string" || !TOKEN.test(persona))) return null;
-  return { code, harness, folder, nick, ...(persona ? { persona } : {}) };
+  if (invite !== undefined && (typeof invite !== "string" || !TOKEN.test(invite))) return null;
+  return { code, harness, folder, nick, ...(persona ? { persona } : {}), ...(invite ? { invite } : {}) };
 }
 
 export function ownAgentOf(v: unknown): OwnAgentView | null {
@@ -44,7 +45,7 @@ export async function agentNew(v: unknown, relay: string, home: string = kiwiHom
   const req = newAgentRequestOf(v);
   if (!req) return { ok: false, detail: "the app asked for an agent it can't check" };
   try {
-    const line = inviteLine(relay, req.code, { nick: req.nick, persona: req.persona ?? null });
+    const line = inviteLine(relay, req.code, { nick: req.nick, persona: req.persona ?? null, invite: req.invite ?? null });
     const r = await daemonAgentVerb("agent-new", { harness: req.harness, dir: req.folder, line, name: req.nick }, home);
     const placed = r["placed"] as { pane?: unknown } | undefined;
     return typeof placed?.pane === "string" && PANE.test(placed.pane) ? { ok: true, pane: placed.pane } : { ok: false, detail: "the daemon opened no pane" };
