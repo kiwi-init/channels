@@ -55,6 +55,22 @@ const insideCodex = (codexDir: string, optIn: boolean): Record<string, string | 
   [SOURCE_HOOKS_ENV]: optIn ? "1" : "",
 });
 
+function withEnv<T>(over: Record<string, string | undefined>, body: () => T): T {
+  const was = Object.fromEntries(Object.keys(over).map((key) => [key, process.env[key]]));
+  const put = (values: Record<string, string | undefined>) => {
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+  put(over);
+  try {
+    return body();
+  } finally {
+    put(was);
+  }
+}
+
 async function joinedFromSource(env: Record<string, string | undefined>) {
   const owner = await generateIdentity("boss");
   const { code, access } = await Channel.create(relay, owner, { name: "boss" });
@@ -106,20 +122,10 @@ describe("kiwi from source never rewrites the real agent hooks (#2736, T20697)",
 
   test("a loop recipe from source writes nothing and says why; with the opt-in it writes", () => {
     const codex = scratch("codex-recipe");
-    const was = { dir: process.env.KIWI_CODEX_DIR, optIn: process.env[SOURCE_HOOKS_ENV], noHooks: process.env.KIWI_NO_HOOKS };
-    delete process.env.KIWI_NO_HOOKS;
-    process.env.KIWI_CODEX_DIR = codex;
-    try {
-      process.env[SOURCE_HOOKS_ENV] = "";
-      expect(recipeFor("codex").hooks()).toEqual({ kind: "refused", why: expect.stringContaining(REFUSED) });
-      expect(existsSync(join(codex, "hooks.json"))).toBe(false);
-      process.env[SOURCE_HOOKS_ENV] = "1";
-      expect(recipeFor("codex").hooks()).toEqual({ kind: "wrote", what: join(codex, "hooks.json") });
-    } finally {
-      process.env.KIWI_CODEX_DIR = was.dir;
-      process.env[SOURCE_HOOKS_ENV] = was.optIn;
-      process.env.KIWI_NO_HOOKS = was.noHooks;
-    }
+    const base = { KIWI_CODEX_DIR: codex, KIWI_NO_HOOKS: undefined };
+    expect(withEnv({ ...base, [SOURCE_HOOKS_ENV]: undefined }, () => recipeFor("codex").hooks())).toEqual({ kind: "refused", why: expect.stringContaining(REFUSED) });
+    expect(existsSync(join(codex, "hooks.json"))).toBe(false);
+    expect(withEnv({ ...base, [SOURCE_HOOKS_ENV]: "1" }, () => recipeFor("codex").hooks())).toEqual({ kind: "wrote", what: join(codex, "hooks.json") });
   });
 
   test("the startup migration of an existing hooks file from source leaves it byte-identical and says why; with the opt-in it migrates", () => {
@@ -127,23 +133,35 @@ describe("kiwi from source never rewrites the real agent hooks (#2736, T20697)",
     const path = join(codex, "hooks.json");
     const old = JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: `'${MAIN}' hook session-start # kiwi` }] }] } }, null, 2) + "\n";
     writeFileSync(path, old);
-    const was = { dir: process.env.KIWI_CODEX_DIR, optIn: process.env[SOURCE_HOOKS_ENV], noHooks: process.env.KIWI_NO_HOOKS };
-    delete process.env.KIWI_NO_HOOKS;
+    const base = { KIWI_CODEX_DIR: codex, KIWI_NO_HOOKS: undefined };
     const said = spyOn(process.stderr, "write").mockImplementation(() => true);
-    process.env.KIWI_CODEX_DIR = codex;
     try {
-      process.env[SOURCE_HOOKS_ENV] = "";
-      expect(migrateExtraHooks()).toEqual([]);
+      expect(withEnv({ ...base, [SOURCE_HOOKS_ENV]: undefined }, migrateExtraHooks)).toEqual([]);
       expect(readFileSync(path, "utf8")).toBe(old);
       expect(said.mock.calls.map(([text]) => String(text)).join("")).toContain(REFUSED);
-      process.env[SOURCE_HOOKS_ENV] = "1";
-      expect(migrateExtraHooks()).toEqual([path]);
-      expect(readFileSync(path, "utf8")).toContain("--harness codex hook session-start # kiwi");
     } finally {
       said.mockRestore();
-      process.env.KIWI_CODEX_DIR = was.dir;
-      process.env[SOURCE_HOOKS_ENV] = was.optIn;
-      process.env.KIWI_NO_HOOKS = was.noHooks;
+    }
+    expect(withEnv({ ...base, [SOURCE_HOOKS_ENV]: "1" }, migrateExtraHooks)).toEqual([path]);
+    expect(readFileSync(path, "utf8")).toContain("--harness codex hook session-start # kiwi");
+  });
+
+  test("a test's environment changes are undone after it: a variable that was absent is absent again, one that was set keeps its value", () => {
+    const absent = "KIWI_TEST_ABSENT_ENV";
+    const present = "KIWI_TEST_PRESENT_ENV";
+    process.env[present] = "kept";
+    delete process.env[absent];
+    try {
+      withEnv({ [absent]: "set", [present]: undefined }, () => expect([process.env[absent], process.env[present]]).toEqual(["set", undefined]));
+      expect([absent in process.env, process.env[present]]).toEqual([false, "kept"]);
+      expect(() =>
+        withEnv({ [absent]: "set", [present]: "changed" }, () => {
+          throw new Error("boom");
+        }),
+      ).toThrow("boom");
+      expect([absent in process.env, process.env[present]]).toEqual([false, "kept"]);
+    } finally {
+      delete process.env[present];
     }
   });
 
