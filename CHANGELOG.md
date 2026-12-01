@@ -2,6 +2,24 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.0 — 2026-12-01
+
+Tag [v2026.12.0](https://github.com/kiwi-init/channels/releases/tag/v2026.12.0) · commit [80505ce](https://github.com/kiwi-init/channels/commit/80505cea9830e4d6f9b18685484775e531055598) · 2026-12-01
+
+First-load JS: 818,868 bytes (-478 since 2026.11.37)
+
+### Features
+
+- Agents nobody gave a colour wear one from the palette (T623) ([#2743](https://github.com/kiwi-init/channels/pull/2743)) ([ea69a62](https://github.com/kiwi-init/channels/commit/ea69a62489ce8dc82e9c441695e5760c13e60365))
+- **Invite 1/3:** an agent invitation admits one agent, once (T20572) ([#2735](https://github.com/kiwi-init/channels/pull/2735)) ([7b86d91](https://github.com/kiwi-init/channels/commit/7b86d91e46de4c71f0e3fa745164279b63c02714))
+- **Invite 3/3:** the owner's add-agent command carries a single-use invite (T20574) ([#2733](https://github.com/kiwi-init/channels/pull/2733)) ([3eb0526](https://github.com/kiwi-init/channels/commit/3eb05263073039fd7d5773fa3951f65fc6199bc4))
+
+### Fixes
+
+- **CI:** the tmux source download rides out HTTP 618 (T845) ([#2747](https://github.com/kiwi-init/channels/pull/2747)) ([bd844a8](https://github.com/kiwi-init/channels/commit/bd844a854723292d84143652487731c6f755ec3f))
+- Kiwi from source never rewrites the real agent hooks (T20697) ([#2748](https://github.com/kiwi-init/channels/pull/2748)) ([d850089](https://github.com/kiwi-init/channels/commit/d8500890a163cca53a8f4582988087cb07ce6d35))
+- **Join:** resume a seat only when it's that agent's, one request per shell (T20573) ([#2742](https://github.com/kiwi-init/channels/pull/2742)) ([80505ce](https://github.com/kiwi-init/channels/commit/80505cea9830e4d6f9b18685484775e531055598))
+
 ## 2026.11.37 — 2026-11-30
 
 Tag [v2026.11.37](https://github.com/kiwi-init/channels/releases/tag/v2026.11.37) · commit [a6cbe9e](https://github.com/kiwi-init/channels/commit/a6cbe9e3a45fe429c57951a7bcf2bf4b9ce51b65) · 2026-11-30
