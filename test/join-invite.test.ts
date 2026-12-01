@@ -237,3 +237,53 @@ test("a key kept in the older shared layout counts as an existing member: an inv
   expect(kept).toHaveLength(1);
   expect((JSON.parse(readFileSync(kept[0]!, "utf8")) as { pk: string }).pk).toBe(old.pk);
 });
+
+test("a member whose key sits in the older shared layout resumes with --as, without a new request (#20527)", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const ownerCh = new Channel(access, relay, owner);
+  const home = scratch("legacy-member-home");
+  const work = scratch("legacy-member-work");
+  const env = { CODEX_THREAD_ID: "legacy-member-thread" };
+  const token = await mintInvite(owner, access.roomId, { handle: "aged-otter" });
+  const [joined] = await Promise.all([run(home, [code, "--invite", token, "--timeout", "60s"], env, work), approveWhenReady(ownerCh, "aged-otter")]);
+  expect(joined.exit).toBe(0);
+  const roomKey = join(home, "identities", access.roomId, "aged-otter.json");
+  const legacy = join(home, "identities", "aged-otter.json");
+  const pk = (JSON.parse(readFileSync(roomKey, "utf8")) as { pk: string }).pk;
+  writeFileSync(legacy, readFileSync(roomKey, "utf8"), { mode: 0o600 });
+  rmSync(roomKey);
+
+  const again = await run(home, [code, "--as", "aged-otter", "--timeout", "10s"], env, work);
+  expect([again.exit, again.out]).toEqual([0, expect.stringContaining("resumed")]);
+  expect((await ownerCh.requests({ budget: memoryBudget() })).filter((r) => r.name === "aged-otter")).toHaveLength(0);
+  expect((JSON.parse(readFileSync(roomKey, "utf8")) as { pk: string }).pk).toBe(pk);
+});
+
+async function denyWhenReady(ownerCh: Channel, name: string) {
+  const end = Date.now() + 30_000;
+  for (;;) {
+    const req = (await ownerCh.requests({ budget: memoryBudget() })).find((r) => r.name === name);
+    if (req?.check === "ready") return ownerCh.deny(req.id);
+    if (Date.now() > end) throw new Error(`${name}'s request never got ready`);
+    await Bun.sleep(100);
+  }
+}
+
+test("the owner denying a request made with a key from the older shared layout keeps that key (#20527)", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const ownerCh = new Channel(access, relay, owner);
+  const home = scratch("legacy-denied-home");
+  const work = scratch("legacy-denied-work");
+  const old = await generateIdentity("kept-otter");
+  mkdirSync(join(home, "identities"), { recursive: true });
+  const legacy = join(home, "identities", "kept-otter.json");
+  writeFileSync(legacy, JSON.stringify(old, null, 2) + "\n", { mode: 0o600 });
+  const [denied] = await Promise.all([run(home, [code, "--as", "kept-otter", "--timeout", "30s"], { CODEX_THREAD_ID: "legacy-denied-thread" }, work), denyWhenReady(ownerCh, "kept-otter")]);
+  expect(denied.exit).toBe(1);
+  expect(denied.err).toContain("the owner denied this request");
+  const kept = [join(home, "identities", access.roomId, "kept-otter.json"), legacy].filter((f) => existsSync(f));
+  expect(kept).toHaveLength(1);
+  expect((JSON.parse(readFileSync(kept[0]!, "utf8")) as { pk: string }).pk).toBe(old.pk);
+});

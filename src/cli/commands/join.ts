@@ -201,7 +201,7 @@ export const joinCommands: Record<string, Command> = {
           );
         }
       }
-      const hadKey = local.includes(name);
+      const hadKey = yield* keys.hasIdentity(name, roomId);
       const nick = inlineText(opt.nick ?? invited?.nick ?? (auto ? baseName(who) : ""), 40);
       if (opt.role !== undefined || opt.about !== undefined) process.stderr.write("kiwi: --role and --about are gone: the owner gives you a personality when they let you in\n");
       const info = { name, ...(nick ? { display: nick } : {}), ...(auto ? { auto: true } : {}) };
@@ -305,6 +305,10 @@ export const joinCommands: Record<string, Command> = {
       const wait = opt.timeout ?? "30m";
       const deadline = startedAt + parseDuration(wait) * 1000;
       let shown: string | null = null;
+      const forgetOurKey = Effect.gen(function* () {
+        const stillOurs = (yield* keys.identitiesIn(roomId)).includes(name) && (yield* keys.identity(name, roomId)).pk === id.pk;
+        if ((created || ownsPending) && stillOurs) yield* keys.forgetIdentity(name, roomId);
+      });
       const admission = Effect.gen(function* () {
         if (hadKey) {
           const access = yield* Channel.fx.resume(relay, code, id).pipe(
@@ -364,13 +368,12 @@ export const joinCommands: Record<string, Command> = {
           }
           if (st.status === "denied") {
             yield* doneAsking;
-            yield* keys.forgetIdentity(name, decodeJoinCode(code).roomId);
+            yield* forgetOurKey;
             return yield* die("the owner denied this request. Don't ask again unless your person tells you to.");
           }
           if (st.status === "refused") {
             yield* doneAsking;
-            const stillOurs = (yield* keys.identitiesIn(roomId)).includes(name) && (yield* keys.identity(name, roomId)).pk === id.pk;
-            if ((created || ownsPending) && stillOurs) yield* keys.forgetIdentity(name, roomId);
+            yield* forgetOurKey;
             return yield* die(`the owner's side refused this request: ${INVITE_REFUSED[st.reason]}. Ask your person for a fresh invite.`);
           }
           if (st.status === "approved") return { access: st.access, how: "approved" as const };
