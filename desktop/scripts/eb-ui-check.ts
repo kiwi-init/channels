@@ -5,7 +5,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { startLocalRelay } from "../../scripts/local-relay.ts";
 import { buildUipack, generateSigningKey, signManifest, uipackFileName, type UiManifest } from "../.hutch/devkit/api/sdks/main/appengine/format.ts";
 import { UI_CONTRACT } from "../src/ui-contract.ts";
-import { appExecutable, appRoot, attach, launch, stop, testEnv, until, type Driver } from "./eb-drive.ts";
+import { appExecutable, appRoot, attach, launch, outputOf, showOutputs, stop, testEnv, until, type Driver } from "./eb-drive.ts";
 
 if (!process.argv[2] || process.platform !== "darwin") {
   console.error("usage (on a Mac): bun desktop/scripts/eb-ui-check.ts <Channels.app built with CHANNELS_EB_TEST=1>");
@@ -104,8 +104,8 @@ const outputs: string[] = [];
 
 async function run(what: (d: Driver) => Promise<void>): Promise<void> {
   const output = join(root, `app-${outputs.length + 1}.log`);
-  outputs.push(output);
   const started = launch(exe, env, output);
+  outputs.push(outputOf(started) ?? output);
   try {
     const d = await attach(join(root, "driver.sock"));
     try {
@@ -193,11 +193,7 @@ try {
   problems.push(e instanceof Error ? e.message : String(e));
 } finally {
   if (problems.length) {
-    for (const [i, output] of outputs.entries()) {
-      const lines = existsSync(output) ? readFileSync(output, "utf8").trimEnd().split("\n").slice(-40) : [];
-      console.error(`the app's output, start ${i + 1} of ${outputs.length}${lines.length ? ":" : ": nothing"}`);
-      for (const line of lines) console.error(`  ${line}`);
-    }
+    showOutputs(outputs);
     const state = engineState();
     console.error(`the channel's requests: ${requests.length ? `\n  ${requests.join("\n  ")}` : "none"}`);
     console.error(`engine.json: ${state ? JSON.stringify({ current: state.current?.uiVersion ?? null, good: state.good.map((m) => m.uiVersion), bad: state.bad }) : "none"}`);

@@ -1,6 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 
 export interface Driver {
   evaluate<A, R>(fn: (arg: A) => R | Promise<R>, arg: A, ms?: number): Promise<R>;
@@ -67,14 +67,58 @@ export function appRoot(exe: string): string {
   return exe.endsWith(`/${LINUX_ENTRY}`) ? dirname(dirname(exe)) : exe;
 }
 
+export const RUNS_ENV = "KIWI_EB_RUNS";
+
+export const RUNS_FILE = "launches.jsonl";
+
+export type LaunchLine =
+  | { kind: "start"; output: string; app: string; check: string; pid: number | null; at: number }
+  | { kind: "end"; output: string; at: number; code: number | null; signal: string | null };
+
+const outputs = new WeakMap<ChildProcess, string>();
+
+export const outputOf = (app: ChildProcess): string | null => outputs.get(app) ?? null;
+
+let launches = 0;
+
+function recorded(runs: string): { output: string; check: string; note: (line: LaunchLine) => void } {
+  mkdirSync(runs, { recursive: true });
+  const check = basename(process.argv[1] ?? "check").replace(/\.ts$/, "");
+  launches += 1;
+  return {
+    output: join(runs, `${Date.now()}-${check}-${process.pid}-${launches}.log`),
+    check,
+    note: (line) => appendFileSync(join(runs, RUNS_FILE), `${JSON.stringify(line)}\n`),
+  };
+}
+
 export function launch(exe: string, env: NodeJS.ProcessEnv, output?: string): ChildProcess {
   if (!existsSync(exe)) throw new Error(`no app at ${exe}`);
-  if (!output) return spawn(exe, [], { env, stdio: "ignore", detached: true });
-  const fd = openSync(output, "a");
+  const runs = process.env[RUNS_ENV];
+  const run = runs ? recorded(runs) : null;
+  const into = run?.output ?? output;
+  if (!into) return spawn(exe, [], { env, stdio: "ignore", detached: true });
+  const fd = openSync(into, "a");
+  const started = Date.now();
+  let app: ChildProcess;
   try {
-    return spawn(exe, [], { env, stdio: ["ignore", fd, fd], detached: true });
+    app = spawn(exe, [], { env, stdio: ["ignore", fd, fd], detached: true });
   } finally {
     closeSync(fd);
+  }
+  outputs.set(app, into);
+  if (run) {
+    run.note({ kind: "start", output: into, app: realpathSync(appRoot(exe)), check: run.check, pid: app.pid ?? null, at: started });
+    app.once("exit", (code, signal) => run.note({ kind: "end", output: into, at: Date.now(), code, signal }));
+  }
+  return app;
+}
+
+export function showOutputs(paths: readonly string[], lines = 40): void {
+  for (const [i, path] of paths.entries()) {
+    const tail = existsSync(path) ? readFileSync(path, "utf8").trimEnd().split("\n").slice(-lines) : [];
+    console.error(`the app's output, start ${i + 1} of ${paths.length}${tail.length ? ":" : ": nothing"}`);
+    for (const line of tail) console.error(`  ${line}`);
   }
 }
 

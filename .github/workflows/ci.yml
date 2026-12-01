@@ -655,6 +655,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: every launch of the app keeps its output, for the crash report step
+        run: echo "KIWI_EB_RUNS=$RUNNER_TEMP/app-runs" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup
       - run: bun run ui:build
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -749,6 +751,16 @@ jobs:
         with:
           name: glass-mac
           path: ${{ runner.temp }}/glass
+          if-no-files-found: ignore
+          overwrite: true
+      - name: the app's output for every launch, and the crash reports of the launches that crashed
+        if: ${{ failure() }}
+        run: bun desktop/scripts/eb-crash-reports.ts "$RUNNER_TEMP/app-runs"
+      - if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-runs-mac
+          path: ${{ runner.temp }}/app-runs
           if-no-files-found: ignore
           overwrite: true
 

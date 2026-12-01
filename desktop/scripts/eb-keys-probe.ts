@@ -22,6 +22,23 @@ async function step(fn: () => Promise<string | null>): Promise<ProbeStep> {
   }
 }
 
+export type FileId = { dev: bigint; ino: bigint };
+
+export function fileId(fd: number): FileId | null {
+  try {
+    const s = fs.fstatSync(fd, { bigint: true });
+    return { dev: s.dev, ino: s.ino };
+  } catch {
+    // EBADF: nothing is open at that number.
+    return null;
+  }
+}
+
+export function holds(fd: number, file: FileId): boolean {
+  const now = fileId(fd);
+  return now !== null && now.dev === file.dev && now.ino === file.ino;
+}
+
 async function answer(ch: LineChannel, line: string): Promise<string | null> {
   const a = parseAnswer(await ch.request(line));
   return a.kind === "key" ? a.value : a.kind;
@@ -107,12 +124,15 @@ function nativeChild(): string {
 async function probe(): Promise<ProbeReport> {
   const passedOn = inherited(5);
   const other = fs.openSync("/dev/fd/3", fs.constants.O_RDWR | O_CLOEXEC);
+  const channel = fileId(other);
   const ch = launcherChannel();
-  if (!ch) return { channel: { error: "no key channel" } };
+  if (!ch || !channel) return { channel: { error: "no key channel" } };
+  const taker = fs.openSync("/dev/null", "r");
   const key = launcherKey(ch);
   const report: ProbeReport = {
     inherited: { ok: passedOn },
-    fd3: { ok: inherited(3) },
+    fd3: { ok: holds(3, channel) ? "open" : null },
+    fd3Next: { ok: taker === 3 ? "another file" : `fd ${taker}` },
     env: { ok: process.env[KEY_FD_ENV] ?? null },
     first: await step(() => key.get()),
   };
@@ -141,6 +161,7 @@ async function probe(): Promise<ProbeReport> {
   });
   report["after"] = { ok: afterDone(other) };
   fs.closeSync(other);
+  fs.closeSync(taker);
   const child = spawnSync("/usr/bin/perl", ["-e", CHILD], { encoding: "utf8" });
   report["child"] = { ok: child.stdout.trim() || child.stderr.trim() };
   return report;

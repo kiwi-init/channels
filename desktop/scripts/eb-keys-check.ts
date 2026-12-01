@@ -176,7 +176,7 @@ try {
   expect(
     "the JS runtime moves the channel off fd 3 at once and drops KIWI_KEY_FD",
     okOf(first, "fd3") === null && okOf(first, "env") === null,
-    JSON.stringify([first.report?.["fd3"], first.report?.["env"]]),
+    JSON.stringify([first.report?.["fd3"], first.report?.["fd3Next"], first.report?.["env"]]),
   );
   expect(
     "done ends the session: another copy of the socket gets nothing after it",

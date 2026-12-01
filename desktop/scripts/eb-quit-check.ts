@@ -1,10 +1,10 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { payloadOf, shippedApp } from "./eb-app.ts";
-import { killAll } from "./eb-drive.ts";
+import { killAll, launch } from "./eb-drive.ts";
 import { homeKeychain } from "./eb-home-keychain.ts";
 
 const given = resolve(process.argv[2] ?? "");
@@ -92,7 +92,7 @@ async function quitAt(moment: Moment): Promise<string[]> {
   const home = mkdtempSync(join(tmp, "home-"));
   mkdirSync(join(home, "Library", "Application Support"), { recursive: true });
   const dropKeychain = homeKeychain(home);
-  const child = spawn(join(macos, read("CFBundleExecutable")), [], { env: { ...process.env, HOME: home }, stdio: "ignore", detached: true });
+  const child = launch(join(macos, read("CFBundleExecutable")), { ...process.env, HOME: home });
   const groups = new Set<number>([child.pid!]);
   const look = (): Proc[] => {
     const all = processes();

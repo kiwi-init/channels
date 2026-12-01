@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { startLocalRelay } from "../../scripts/local-relay.ts";
 import { TEST_STORE_FILE } from "../src/eb-test-store.ts";
-import { appExecutable, attach, launch, stop, testEnv, until, type Driver } from "./eb-drive.ts";
+import { appExecutable, attach, launch, outputOf, showOutputs, stop, testEnv, until, type Driver } from "./eb-drive.ts";
 import { firstChannel } from "./eb-first-run.ts";
 
 if (!process.argv[2] || process.platform !== "darwin") {
@@ -18,6 +18,7 @@ const { relay, port } = await startLocalRelay(join(root, "relay"), null, { rateL
 const env = testEnv(root, join(root, "driver.sock"), `http://127.0.0.1:${port}`);
 const problems: string[] = [];
 const JUNK = "{ this was a store, and is not JSON any more";
+const outputs: string[] = [];
 
 function find(dir: string, name: string): string | null {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -31,7 +32,9 @@ function find(dir: string, name: string): string | null {
 }
 
 async function run(what: (d: Driver) => Promise<void>): Promise<void> {
-  const started = launch(exe, env);
+  const output = join(root, `app-${outputs.length + 1}.log`);
+  const started = launch(exe, env, output);
+  outputs.push(outputOf(started) ?? output);
   try {
     const d = await attach(join(root, "driver.sock"));
     try {
@@ -71,6 +74,7 @@ try {
   const log = find(join(root, "home"), "main.log");
   console.error(`main.log: ${log ? readFileSync(log, "utf8").slice(-3000) : "none"}`);
 } finally {
+  if (problems.length) showOutputs(outputs);
   relay.kill();
   rmSync(root, { recursive: true, force: true });
 }

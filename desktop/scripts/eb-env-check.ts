@@ -1,11 +1,11 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { payloadOf, shippedApp } from "./eb-app.ts";
-import { killAll } from "./eb-drive.ts";
+import { killAll, launch } from "./eb-drive.ts";
 import { homeKeychain, stuck } from "./eb-home-keychain.ts";
 import { sealApp } from "./eb-seal.ts";
 
@@ -149,7 +149,7 @@ if (id === "com.kiwiinit.channels" && !process.env.CI) {
     NODE_OPTIONS: `--require=${preload}`,
     DYLD_INSERT_LIBRARIES: marker,
   };
-  const child = spawn(join(macos, read("CFBundleExecutable")), [], { env, stdio: "ignore", detached: true });
+  const child = launch(join(macos, read("CFBundleExecutable")), env);
   const bun = join(macos, onBun ? "bun" : "main");
   const up = async () => {
     for (const end = Date.now() + 60_000; Date.now() < end; await later(250)) if (spawnSync("pgrep", ["-f", bun], { encoding: "utf8" }).stdout.trim()) return true;
