@@ -783,8 +783,18 @@ test("the picker's plan decodes strictly: a malformed row or a missing tmux is n
 const entry = (type: "user" | "assistant", text: string, error = false) =>
   JSON.stringify({ type, message: { role: type, content: [{ type: "text", text }] }, ...(error ? { isApiErrorMessage: true } : {}) });
 
+const newFormatResume = (prompt: string) => [
+  JSON.stringify({ type: "api-request-blob", hash: "h1", sessionId: "s", message: { role: "user", content: [{ type: "text", text: prompt }] } }),
+  JSON.stringify({ type: "api-request", sessionId: "s" }),
+  JSON.stringify({ type: "last-prompt", lastPrompt: prompt, sessionId: "s" }),
+  JSON.stringify({ type: "ai-title", title: "x" }),
+];
+
+const answerFrom = (model: string, text: string, error = false) =>
+  JSON.stringify({ type: "assistant", message: { role: "assistant", model, content: [{ type: "text", text }] }, ...(error ? { isApiErrorMessage: true } : {}) });
+
 test("the first answer is read from the transcript after the resume prompt: an error answer, a real one, a turn begun, nothing yet (#21470)", () => {
-  const before = [entry("user", RESUMED_PROMPT), entry("assistant", "an answer from an earlier resume")].join("\n");
+  const before = [entry("user", RESUMED_PROMPT), answerFrom("claude-opus-5-5", "an answer from an earlier resume")].join("\n");
   expect(answerIn(`${before}\n`, RESUMED_PROMPT)).toEqual({ kind: "answered" });
   expect(answerIn("", RESUMED_PROMPT)).toEqual({ kind: "none" });
   expect(answerIn(entry("assistant", "an answer before any prompt"), RESUMED_PROMPT)).toEqual({ kind: "none" });
@@ -795,6 +805,16 @@ test("the first answer is read from the transcript after the resume prompt: an e
   });
   expect(answerIn([entry("user", FRESH_PROMPT), entry("assistant", "on it")].join("\n"), FRESH_PROMPT)).toEqual({ kind: "answered" });
   expect(answerIn([entry("user", RESUMED_PROMPT), entry("user", "[Request interrupted by user]")].join("\n"), RESUMED_PROMPT)).toEqual({ kind: "interrupted" });
+});
+
+test("the first answer is read in the newer transcript format too: the prompt in api-request-blob and last-prompt, synthetic entries are no answer (#21470)", () => {
+  const resumed = newFormatResume(RESUMED_PROMPT);
+  expect(answerIn(resumed.join("\n"), RESUMED_PROMPT)).toEqual({ kind: "begun" });
+  expect(answerIn([...resumed, answerFrom("<synthetic>", "API Error: 401 invalid x-api-key", true)].join("\n"), RESUMED_PROMPT)).toEqual({ kind: "error", line: "API Error: 401 invalid x-api-key" });
+  expect(answerIn([...resumed, answerFrom("<synthetic>", "No response requested.")].join("\n"), RESUMED_PROMPT)).toEqual({ kind: "begun" });
+  expect(answerIn([...resumed, answerFrom("<synthetic>", "No response requested."), answerFrom("claude-opus-5-5", "checking kiwi status")].join("\n"), RESUMED_PROMPT)).toEqual({ kind: "answered" });
+  expect(answerIn([JSON.stringify({ type: "last-prompt", lastPrompt: RESUMED_PROMPT }), answerFrom("glm-4.6", "on it")].join("\n"), RESUMED_PROMPT)).toEqual({ kind: "answered" });
+  expect(answerIn([answerFrom("claude-opus-5-5", `quoting it: ${RESUMED_PROMPT}`), answerFrom("claude-opus-5-5", "more")].join("\n"), RESUMED_PROMPT)).toEqual({ kind: "none" });
 });
 
 test("an answer from before the resume never counts: only the transcript past its size at launch is read (#21470)", () => {
@@ -945,7 +965,7 @@ test("--answer-wait reaches every seat's own kiwi up", () => {
   ]);
 });
 
-test("kiwi up --reports gives each report's state, keeps a waiting one and forgets a settled one (#21470)", async () => {
+test("kiwi up --reports gives each report's state and keeps it, so a read lost on the way is never a failure; only a report never written is (#21470)", async () => {
   const waiting = "c".repeat(16);
   const done = "d".repeat(16);
   writeReport(waiting, { result: "waiting", why: "started, no answer yet" });
@@ -967,9 +987,10 @@ test("kiwi up --reports gives each report's state, keeps a waiting one and forge
     { report: done, result: "restored", why: "it resumed its session and answered" },
   ]);
   expect(readReport(waiting)).toEqual({ result: "waiting", why: "started, no answer yet" });
-  expect(readReport(done)).toBeNull();
   const again = await run("--reports", done, "--json");
-  expect(readUpReports(again.out)?.[0]?.result).toBe("failed");
+  expect(readUpReports(again.out)).toEqual([{ report: done, result: "restored", why: "it resumed its session and answered" }]);
+  const never = await run("--reports", "e".repeat(16), "--json");
+  expect(readUpReports(never.out)).toEqual([{ report: "e".repeat(16), result: "failed", why: "no report for it: the seat's kiwi up ended without writing one" }]);
   const bad = await run("--reports", "nope", "--json");
   expect(bad.code).not.toBe(0);
   const noJson = await run("--reports", waiting);

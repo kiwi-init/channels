@@ -35,6 +35,7 @@ export interface RestoreDeps {
 export type Restored = { kind: "restored"; session: string; resumed: boolean; dir: string; exited: Promise<number> } | { kind: "running"; why: string } | { kind: "failed"; why: string };
 
 const POLL_MS = 100;
+const LATE_POLL_MS = 1_000;
 const READY_GRACE_MS = 15_000;
 
 export const RESUMED_PROMPT = "kiwi up restarted this session after the computer restarted. Check `kiwi status` and the repository before you carry on: things may have moved since.";
@@ -182,7 +183,7 @@ export async function restoreSeat(alias: string, as: string, bindMs: number, dep
         told = true;
         deps.waiting();
       }
-      await deps.sleep(POLL_MS);
+      await deps.sleep(told ? LATE_POLL_MS : POLL_MS);
     }
   }
 }

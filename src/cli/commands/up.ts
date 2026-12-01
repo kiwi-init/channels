@@ -233,8 +233,7 @@ const reportsNow = (ids: readonly string[]) =>
   Effect.sync(() =>
     ids.map((report) => {
       const r = readReport(report);
-      if (r && r.result !== "waiting") forgetReport(report);
-      return r ? { report, result: r.result, why: r.why } : { report, result: "failed" as const, why: "its report is gone: the seat's kiwi up ended without one, or it was already read" };
+      return r ? { report, result: r.result, why: r.why } : { report, result: "failed" as const, why: "no report for it: the seat's kiwi up ended without writing one" };
     }),
   );
 

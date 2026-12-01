@@ -101,6 +101,20 @@ function entryText(content: unknown): string {
   return content.map((c: unknown) => (typeof c === "object" && c !== null && "type" in c && c.type === "text" && "text" in c && typeof c.text === "string" ? c.text : "")).join("\n");
 }
 
+const PROMPT_ENTRIES: ReadonlySet<unknown> = new Set(["user", "api-request-blob"]);
+
+const SYNTHETIC_MODEL = "<synthetic>";
+
+function messageOf(e: object): { text: string; model: unknown } {
+  if (!("message" in e) || typeof e.message !== "object" || e.message === null) return { text: "", model: undefined };
+  return { text: "content" in e.message ? entryText(e.message.content) : "", model: "model" in e.message ? e.message.model : undefined };
+}
+
+function holdsPrompt(e: object & { type: unknown }, prompt: string): boolean {
+  if (e.type === "last-prompt") return "lastPrompt" in e && typeof e.lastPrompt === "string" && e.lastPrompt.includes(prompt);
+  return PROMPT_ENTRIES.has(e.type) && messageOf(e).text.includes(prompt);
+}
+
 export function answerIn(lines: string, prompt: string): ClaudeAnswer {
   let begun = false;
   for (const line of lines.split("\n")) {
@@ -111,16 +125,16 @@ export function answerIn(lines: string, prompt: string): ClaudeAnswer {
       // A torn last line, or a blank one: Claude Code is still writing; the next read sees it whole.
       continue;
     }
-    if (typeof e !== "object" || e === null || !("type" in e) || !("message" in e) || typeof e.message !== "object" || e.message === null) continue;
-    const text = "content" in e.message ? entryText(e.message.content) : "";
+    if (typeof e !== "object" || e === null || !("type" in e)) continue;
     if (!begun) {
-      if (e.type === "user" && text.includes(prompt)) begun = true;
+      begun = holdsPrompt(e, prompt);
       continue;
     }
+    const { text, model } = messageOf(e);
     if (e.type === "user" && text.startsWith(INTERRUPTED)) return { kind: "interrupted" };
     if (e.type !== "assistant") continue;
     if ("isApiErrorMessage" in e && e.isApiErrorMessage === true) return { kind: "error", line: (text.split("\n")[0] ?? "").trim().slice(0, ERROR_LINE_MAX) || "an API error with no text" };
-    return { kind: "answered" };
+    if (model !== SYNTHETIC_MODEL) return { kind: "answered" };
   }
   return begun ? { kind: "begun" } : { kind: "none" };
 }
