@@ -144,7 +144,12 @@ function show(runs: string): void {
   for (const { file, report } of reports) {
     const launch = report && launchOf(report, launches, now);
     if (report && launch) ours.set(launch, [...(ours.get(launch) ?? []), report]);
-    else others.push(report ? `${basename(file)}: ${report.procPath}, pid ${report.pid} (parent ${report.parentPid}), launched ${iso(report.launched)}, ${report.exception}` : `${basename(file)}: not a report this script reads`);
+    else
+      others.push(
+        report
+          ? `${basename(file)}: ${report.procPath}, pid ${report.pid} (parent ${report.parentPid}), launched ${iso(report.launched)}, ${report.exception}`
+          : `${basename(file)}: not a report this script reads`,
+      );
   }
 
   console.log(`${launches.length} launches of the app recorded, ${reports.length} crash reports on this runner`);
