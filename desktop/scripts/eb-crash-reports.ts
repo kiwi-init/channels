@@ -12,7 +12,7 @@ export type CrashReport = { file: string; procName: string; procPath: string; pi
 
 export const REPORT_DIRS = [join(homedir(), "Library", "Logs", "DiagnosticReports"), "/Library/Logs/DiagnosticReports"];
 
-const SLACK_MS = 2_000;
+const SLACK_MS = 250;
 const TAIL_LINES = 60;
 const FRAMES = 20;
 
@@ -109,12 +109,19 @@ export function crashReport(file: string, raw: string): CrashReport | null {
   };
 }
 
+export function inApp(procPath: string, app: string): boolean {
+  const hidden = procPath.indexOf("/*/");
+  if (hidden < 0) return procPath.startsWith(`${app}/`);
+  const shown = app.replace(/^\/Users\/[^/]+\//, "/Users/USER/");
+  return shown.startsWith(procPath.slice(0, hidden + 1)) && procPath.slice(hidden + 3).startsWith(`${basename(app)}/`);
+}
+
 export function launchOf(report: CrashReport, launches: readonly Launch[], now: number): Launch | null {
   const fits = launches.filter((l, i) => {
     const until = l.ended?.at ?? launches.slice(i + 1).find((n) => n.app === l.app)?.started ?? now;
-    return report.procPath.startsWith(`${l.app}/`) && report.launched >= l.started - SLACK_MS && report.launched <= until + SLACK_MS;
+    return inApp(report.procPath, l.app) && report.launched >= l.started - SLACK_MS && report.launched <= until + SLACK_MS;
   });
-  return fits.reduce<Launch | null>((best, l) => (best === null || Math.abs(report.launched - l.started) < Math.abs(report.launched - best.started) ? l : best), null);
+  return fits.reduce<Launch | null>((last, l) => (l.started <= report.launched + SLACK_MS && (last === null || l.started > last.started) ? l : last), null);
 }
 
 function reportFiles(): string[] {

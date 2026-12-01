@@ -81,6 +81,31 @@ describe("matching a macOS crash report to a launch of the app (spec #21133)", (
     expect(launchOf(r, one, at("2026-11-30T22:12:10Z"))).toBeNull();
   });
 
+  test("macOS hides the home and temp folders in a report's path; the location kind and the app's name still have to match (drill run 46660238887)", () => {
+    const TMP_APP = "/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/kiwi-env-check-2BP33t/app/Channels.app";
+    const drill = launchesOf([
+      { kind: "start", output: "/r/1.log", app: TMP_APP, check: "eb-env-check", pid: 2929, at: at("2026-12-01T13:50:37.932Z") },
+      { kind: "end", output: "/r/1.log", at: at("2026-12-01T13:50:40.516Z"), code: 133, signal: null },
+      { kind: "start", output: "/r/4.log", app: APP, check: "eb-frame-check", pid: 4421, at: at("2026-12-01T13:40:25.696Z") },
+      { kind: "end", output: "/r/4.log", at: at("2026-12-01T13:40:27.708Z"), code: 0, signal: null },
+      { kind: "start", output: "/r/5.log", app: APP, check: "eb-frame-check", pid: 4465, at: at("2026-12-01T13:40:27.713Z") },
+      { kind: "end", output: "/r/5.log", at: at("2026-12-01T13:40:28.218Z"), code: 133, signal: null },
+    ]);
+    const now = at("2026-12-01T14:00:00Z");
+    const of = (path: string, launched: string): string | null => {
+      const r = crashReport("drill.ips", ips(path, launched));
+      if (!r) throw new Error("the report didn't parse");
+      return launchOf(r, drill, now)?.output ?? null;
+    };
+    expect(of("/private/var/folders/*/Channels.app/Contents/MacOS/main", "2026-12-01 13:50:38.006 +0000")).toBe("/r/1.log");
+    expect(of("/Users/USER/*/Channels-dev.app/Contents/MacOS/main", "2026-12-01 13:40:27.776 +0000")).toBe("/r/5.log");
+    expect(of("/Users/USER/*/Channels-dev.app/Contents/MacOS/main", "2026-12-01 13:40:26.100 +0000")).toBe("/r/4.log");
+    expect(of("/Users/USER/*/Channels.app/Contents/MacOS/main", "2026-12-01 13:50:38.006 +0000")).toBeNull();
+    expect(of("/private/var/folders/*/Channels-dev.app/Contents/MacOS/main", "2026-12-01 13:40:27.776 +0000")).toBeNull();
+    expect(of("/Users/USER/*/Other.app/Contents/MacOS/main", "2026-12-01 13:40:27.776 +0000")).toBeNull();
+    expect(of("/Users/USER/*/Channels-dev.app/Contents/MacOS/main", "2026-12-01 13:40:30.000 +0000")).toBeNull();
+  });
+
   test("a recorded line that isn't one is skipped, and an exit joins its launch", () => {
     expect(launchLine("{ cut sho")).toBeNull();
     expect(launchLine(JSON.stringify({ kind: "start", output: "/r/1.log", at: 1 }))).toBeNull();
