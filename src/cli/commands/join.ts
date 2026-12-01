@@ -193,6 +193,13 @@ export const joinCommands: Record<string, Command> = {
             `another session on this computer is already asking to join as ${name} with an invite, and two sessions can't share one handle. If that session is gone, run kiwi join ${code} ${asOption(name)} from its folder; otherwise ask the owner for an invite that names another handle.`,
             2,
           );
+        if (!ownsPending && (yield* keys.identitiesIn(roomId)).includes(name)) {
+          yield* doneAsking;
+          return yield* die(
+            `another session on this computer became ${name} while this join started, so kiwi won't act as ${name}. If you are ${name}: kiwi join ${code} ${asOption(name)}. Otherwise ask the owner for an invite that names another handle.`,
+            2,
+          );
+        }
       }
       const hadKey = local.includes(name);
       const nick = inlineText(opt.nick ?? invited?.nick ?? (auto ? baseName(who) : ""), 40);
@@ -360,7 +367,8 @@ export const joinCommands: Record<string, Command> = {
           }
           if (st.status === "refused") {
             yield* doneAsking;
-            if (!hadKey || ownsPending) yield* keys.forgetIdentity(name, decodeJoinCode(code).roomId);
+            const stillOurs = (yield* keys.identitiesIn(roomId)).includes(name) && (yield* keys.identity(name, roomId)).pk === id.pk;
+            if ((!hadKey || ownsPending) && stillOurs) yield* keys.forgetIdentity(name, roomId);
             return yield* die(`the owner's side refused this request: ${INVITE_REFUSED[st.reason]}. Ask your person for a fresh invite.`);
           }
           if (st.status === "approved") return { access: st.access, how: "approved" as const };

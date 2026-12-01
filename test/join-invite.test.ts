@@ -185,3 +185,24 @@ test("a first invite refused by the owner's side leaves no key behind, so a repl
   const [joined] = await Promise.all([run(home, [code, "--invite", fresh, "--timeout", "60s"], env, work), approveWhenReady(ownerCh, "late-otter")]);
   expect([joined.exit, joined.err]).toEqual([0, expect.stringContaining("joined")]);
 });
+
+test("a second session starting while the first is admitted on that invite never takes the new member's key (#20527)", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const ownerCh = new Channel(access, relay, owner);
+  const home = scratch("overlap-home");
+  const work = scratch("overlap-work");
+  const token = await mintInvite(owner, access.roomId, { handle: "quick-otter" });
+  const [winner, , loser] = await Promise.all([
+    run(home, [code, "--invite", token, "--timeout", "60s"], { CODEX_THREAD_ID: "winner-thread" }, work),
+    approveWhenReady(ownerCh, "quick-otter"),
+    Bun.sleep(300).then(() => run(home, [code, "--invite", token, "--timeout", "10s"], { CODEX_THREAD_ID: "loser-thread" }, work)),
+  ]);
+  expect([winner.exit, winner.err]).toEqual([0, expect.stringContaining("joined")]);
+  expect(loser.exit).toBe(2);
+  expect(loser.out).not.toContain("resumed");
+  const member = (await ownerCh.members()).filter((m) => m.active && m.name === "quick-otter");
+  expect(member).toHaveLength(1);
+  const stored = JSON.parse(readFileSync(join(home, "identities", access.roomId, "quick-otter.json"), "utf8")) as { pk: string };
+  expect(stored.pk).toBe(member[0]!.pk);
+});
