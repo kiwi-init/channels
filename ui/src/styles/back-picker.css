@@ -76,7 +76,7 @@ label.back-seat:hover {
   background: var(--wash-2);
 }
 
-.back-seat input {
+.back-seat > input[type="checkbox"] {
   flex: none;
   width: 14px;
   height: 14px;
@@ -265,10 +265,15 @@ label.back-seat:hover {
 .back-launcher-form > .input {
   flex: 1;
   min-width: 0;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.back-launcher > .btn.is-quiet {
+  margin-left: -8px;
 }
 
 .back-seat-place {
   margin-left: 6px;
   color: var(--ink-3);
-  font-family: var(--mono);
+  font: var(--t-meta) var(--mono);
 }

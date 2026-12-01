@@ -93,7 +93,7 @@ function LauncherForm({ seat, ctl, open }: { seat: UpOutcome; ctl: LauncherCtl; 
             value={words}
             onChange={(e) => setWords(e.target.value)}
           />
-          <button type="submit" className="btn is-small" disabled={!words.trim() || saving}>
+          <button type="submit" className="btn" disabled={!words.trim() || saving}>
             {saving ? t("shell.back.launch.saving") : t("shell.back.launch.save")}
           </button>
         </form>

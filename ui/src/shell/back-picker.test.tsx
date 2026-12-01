@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import type { UpOutcome } from "@kiwi/core/up-outcome.ts"
-import { notAnsweringWhy } from "@kiwi/core/up-outcome.ts"
+import { notAnsweringWhy, placedWhy } from "@kiwi/core/up-outcome.ts"
 import type { BackRun } from "~/model"
-import { byChannel, checkedSeats, listedSeats, named, PickerBody, picksOf, ResultBody, seatKey, type PickerLoad } from "~/shell/back-picker"
+import { byChannel, checkedSeats, launcherSays, listedSeats, named, PickerBody, picksOf, ResultBody, seatKey, type LauncherCtl, type LauncherSaid, type PickerLoad } from "~/shell/back-picker"
 
 const SEATS: UpOutcome[] = [
   { channel: "kiwi", handle: "atlas", folder: "/w/kiwi", result: "planned", why: "kiwi up --seat atlas -c kiwi", before: true },
@@ -172,5 +172,89 @@ describe("Bring them back results (spec #21470)", () => {
   test("result rows take the nickname from the list, since kiwi up's result carries none", () => {
     expect(named([{ channel: "kiwi", handle: "atlas", folder: "/w", result: "restored", why: "" }], seats)[0]?.nickname).toBe("coder-one")
     expect(named([{ channel: "site", handle: "scout", folder: "/w", result: "restored", why: "" }], seats)[0]?.nickname).toBeUndefined()
+  })
+})
+
+describe("Bring them back launcher and place (spec #21470)", () => {
+  const quill: UpOutcome = {
+    channel: "kiwi",
+    handle: "quill",
+    folder: "/w/kiwi",
+    result: "skipped",
+    why: "its launcher set ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, which kiwi up can't restore: set the command you start it with (kiwi up --set-launcher)",
+    skip: "launch",
+    launch: "needs-launcher",
+    vars: ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"],
+    nickname: "writer",
+  }
+  const odd: UpOutcome = { ...quill, handle: "odd", nickname: "odd", launch: "not-replayable", why: "it was started with --foo, which kiwi up doesn't replay: start it yourself in its folder" }
+  const fresh: UpOutcome = { channel: "kiwi", handle: "atlas", folder: "/w/kiwi", result: "planned", why: "kiwi up --seat atlas -c kiwi", launch: "unrecorded" }
+  const kept: UpOutcome = { channel: "kiwi", handle: "win", folder: "/w/kiwi", result: "planned", why: "kiwi up --seat win -c kiwi", launch: "replayable" }
+  const seats = [fresh, kept, quill, odd]
+  const ctl = (said: [string, LauncherSaid][] = []): LauncherCtl => ({ said: new Map(said), onSave: () => {} })
+  const render = (launcher: LauncherCtl | null) =>
+    renderToStaticMarkup(<PickerBody load={{ at: "ready", choices: { seats, tmux: true } }} off={new Set()} onToggle={() => {}} onRetry={() => {}} onCopy={() => {}} launcher={launcher} />)
+
+  test("a seat whose launcher set variables kiwi up can't restore is asked for its command in the open, not folded away; one that can't be replayed stays in the fold", () => {
+    const html = render(ctl())
+    const needs = html.slice(html.indexOf('<section class="back-needs"'), html.indexOf("</section>"))
+    expect(needs).toContain("Needs the command you start it with (1)")
+    expect(needs).toContain("writer")
+    expect(needs).toContain("ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN")
+    expect(needs).toContain('aria-label="The command you start writer with"')
+    expect(needs).toContain('type="submit"')
+    const fold = html.slice(html.indexOf("<details"), html.indexOf("</details>"))
+    expect(fold).toContain("Can&#x27;t start from here (1)")
+    expect(fold).toContain("doesn&#x27;t replay")
+    expect(fold).not.toContain("writer")
+  })
+
+  test("a seat with no launch record says so on its row and offers a launcher; a replayable one shows nothing extra", () => {
+    const html = render(ctl())
+    const atlas = html.slice(html.indexOf("@atlas") >= 0 ? html.indexOf("@atlas") : html.indexOf(">atlas<"), html.indexOf(">win<"))
+    expect(atlas).toContain("Its launch wasn&#x27;t recorded: it starts as plain claude.")
+    expect(atlas).toContain("Set launcher")
+    const win = html.slice(html.indexOf(">win<"), html.indexOf('<section class="back-needs"'))
+    expect(win).not.toContain("Set launcher")
+  })
+
+  test("an app that can't set a launcher keeps every row that can't start in the fold, with no form", () => {
+    const html = render(null)
+    expect(html).not.toContain("back-needs")
+    expect(html).not.toContain("Set launcher")
+    expect(html).toContain("Can&#x27;t start from here (2)")
+  })
+
+  test("after saving, the row says which kind of command it found, and refuses in kiwi up's words", () => {
+    expect(launcherSays({ at: "kept", launcher: "claude-work --fast", found: "executable" })).toEqual({ text: "Saved: kiwi up starts it with claude-work --fast.", bad: false })
+    expect(launcherSays({ at: "kept", launcher: "glm", found: "alias" })?.text).toBe("Saved, but glm is an alias: it runs only when the agent starts in its own pane.")
+    expect(launcherSays({ at: "kept", launcher: "cw", found: "function" })?.text).toContain("cw is a shell function")
+    expect(launcherSays({ at: "kept", launcher: "cw", found: "function" })?.bad).toBe(true)
+    expect(launcherSays({ at: "refused", why: "nope isn't a command" })).toEqual({ text: "Not saved: nope isn&apos;t a command".replace("&apos;", "'"), bad: true })
+    expect(launcherSays({ at: "saving" })).toBeNull()
+    const html = render(ctl([[seatKey(quill), { at: "kept", launcher: "claude-work", found: "executable" }]]))
+    expect(html).toContain('role="status"')
+    expect(html).toContain("Saved: kiwi up starts it with claude-work.")
+  })
+
+  test("a result row names its place, and the hand-start command comes without it", () => {
+    const html = renderToStaticMarkup(
+      <ResultBody
+        run={{
+          at: "done",
+          outcomes: [
+            { channel: "kiwi", handle: "atlas", folder: "/w", result: "restored", why: placedWhy("it resumed its session and answered", "kiwi:2"), place: "kiwi:2" },
+            { channel: "kiwi", handle: "win", folder: "/w", result: "failed", why: placedWhy(notAnsweringWhy("API Error: 401", "cd /w && claude --resume s1"), "kiwi:3"), place: "kiwi:3" },
+          ],
+        }}
+        sent={[]}
+        seats={[]}
+        onCopy={() => {}}
+      />
+    )
+    expect(html).toContain('<span class="back-seat-place">in kiwi:2</span>')
+    expect(html).toContain('<span class="back-seat-place">in kiwi:3</span>')
+    expect(html).toContain("<code>cd /w &amp;&amp; claude --resume s1</code>")
+    expect(html).not.toContain("answered, in kiwi:2")
   })
 })

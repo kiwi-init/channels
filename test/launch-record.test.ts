@@ -1,4 +1,5 @@
 import { spawnOwned } from "./owned.ts";
+import { launcherArgs, readLauncherSet } from "@kiwi/core/up-outcome.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -235,4 +236,34 @@ test("kiwi up --set-launcher keeps a launcher for that seat on this computer, re
   const cleared = await run("--set-launcher", "", "--seat", "dev", "-c", "ch");
   expect(cleared.code).toBe(0);
   expect(seats()[0]?.launcher).toBeUndefined();
+});
+
+test("the app's launcher call runs the same command: what it saves, the kind it found, and a refusal in kiwi up's own words (#21470)", async () => {
+  const dir = join(home, "proj");
+  mkdirSync(dir);
+  updateConfig((c) => {
+    c.bindings = { [dir]: { alias: "ch", as: "dev", harness: "claude", session: "s1", at: 1 } };
+  });
+  const app = async (words: string) => {
+    const argv = launcherArgs({ channel: "ch", handle: "dev" }, words);
+    if (!argv) throw new Error("no argv");
+    const p = spawnOwned(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...argv], {
+      cwd: home,
+      env: { ...process.env, HOME: home, SHELL: "/bin/sh", KIWI_HOME: home, KIWI_NO_HOOKS: "1", CLAUDE_CONFIG_DIR: join(home, "claude"), CLAUDECODE: "" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    await p.exited;
+    return readLauncherSet(out, err);
+  };
+  expect(await app("sh --norc")).toEqual({ ok: true, launcher: "sh --norc", kind: "executable" });
+  expect(seats()[0]?.launcher).toBe("sh --norc");
+  expect(await app("no-such-launcher-xyz")).toEqual({ ok: false, why: "no-such-launcher-xyz isn't a command, function or alias your login shell knows, so nothing was set" });
+  expect((await app("--seat=other")).ok).toBe(false);
+  expect(seats()[0]?.launcher).toBe("sh --norc");
+  expect(launcherArgs({ channel: "ch", handle: "dev" }, "a\nb")).toBeNull();
+  expect(launcherArgs({ channel: "c/h", handle: "dev" }, "sh")).toBeNull();
+  expect(readLauncherSet("", "")).toEqual({ ok: false, why: "kiwi up didn't answer" });
+  expect(readLauncherSet(JSON.stringify({ launcher: "x", kind: "missing" }), "")).toEqual({ ok: false, why: "kiwi up didn't answer" });
 });

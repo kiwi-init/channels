@@ -99,6 +99,40 @@ try {
   await inside("the copy button", win.getByRole("button", { name: "Copy" }).boundingBox());
   await inside("the Close button", modal.locator(".modal-foot").getByRole("button", { name: "Close" }).boundingBox());
   await inside("the row's channel", win.locator(".back-seat-channel").boundingBox());
+  expect((await win.locator(".back-seat-place").innerText()) === "in kiwi:3", "a result row names the place it started in");
+  expect(!(await win.locator("code").innerText()).includes(", in "), "the hand-start command comes without the place");
+  await modal.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
+  await modal.waitFor({ state: "detached" });
+
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=back-picker`);
+  await seats.first().waitFor();
+  const needs = modal.locator("section.back-needs");
+  expect((await needs.count()) === 1 && (await needs.isVisible()), "a seat that needs its launcher is asked in the open, not under the fold");
+  expect((await needs.innerText()).includes("ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN"), "it names the variables kiwi up can't restore");
+  const unrecorded = modal.locator(".back-seat-wrap").filter({ hasText: "@win" });
+  expect((await unrecorded.innerText()).includes("Its launch wasn't recorded"), "a seat with no launch record says so on its row");
+  expect((await unrecorded.getByRole("button", { name: "Set launcher" }).count()) === 1, "and offers a launcher");
+  const field = needs.getByRole("textbox", { name: "The command you start writer with" });
+  const fieldBox = await field.boundingBox();
+  const saveBox = await needs.getByRole("button", { name: "Save" }).boundingBox();
+  expect(
+    !!fieldBox && !!saveBox && fieldBox.height >= saveBox.height - 1 && fieldBox.width > 200,
+    `the launcher field is as tall as its Save button and wide enough to type in (got ${fieldBox?.width}x${fieldBox?.height})`,
+  );
+  await field.fill("nope");
+  await needs.getByRole("button", { name: "Save" }).click();
+  await needs.getByRole("status").waitFor();
+  expect((await needs.getByRole("status").innerText()).startsWith("Not saved: nope isn't a command"), "a refused launcher says why in kiwi up's words and stays asked");
+  await page.evaluate(() => sessionStorage.removeItem("kiwi.demo.back.launcher"));
+  await field.fill("claude-work --fast");
+  await needs.getByRole("button", { name: "Save" }).click();
+  await needs.waitFor({ state: "detached" });
+  const kept = await page.evaluate((key) => sessionStorage.getItem(key), "kiwi.demo.back.launcher");
+  expect(kept === JSON.stringify({ seat: { channel: "kiwi", handle: "quill" }, words: "claude-work --fast" }), `Save hands the bridge that seat and those words (got ${kept})`);
+  const quill = modal.locator(".back-seat-wrap").filter({ hasText: "@quill" });
+  expect((await quill.locator("input[type=checkbox]").count()) === 1, "once its launcher is kept, the seat can start and is checked");
+  expect((await quill.getByRole("status").innerText()) === "Saved: kiwi up starts it with claude-work --fast.", "the row says what was saved and which kind it found");
+  expect((await modal.getByRole("button", { name: "Start 4 in tmux" }).count()) === 1, "it counts toward Start");
 } finally {
   await browser.close();
   await server.stop(true);

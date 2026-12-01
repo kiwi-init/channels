@@ -9,7 +9,7 @@ import { abandonReserved, adoptReserved, bindHeldSeat, holdSeat, keyOf, reserveS
 import { answerIn, claudeAnswer, claudeArgv, claudeTranscript, claudeTranscriptSize, type ClaudeAnswer, type ClaudeStatus } from "../src/loop/claude.ts";
 import { processStart } from "../src/pid.ts";
 import { seatsFor } from "../src/seats.ts";
-import { onlyArgs, readNotAnswering, readUpChoices, readUpOutcomes, readUpPicks, readUpReports, reportIds } from "@kiwi/core/up-outcome.ts";
+import { notAnsweringWhy, onlyArgs, placedWhy, readNotAnswering, readUpChoices, readUpOutcomes, readUpPicks, readUpReports, reportIds, unplacedWhy } from "@kiwi/core/up-outcome.ts";
 import { outcomeJson, outcomeLine, upAll } from "../src/up/all.ts";
 import { printedLine, seatArgv, tmuxLauncher, type Launcher } from "../src/up/launch.ts";
 import { sessionLiveness, type Probe } from "../src/up/liveness.ts";
@@ -1057,6 +1057,26 @@ test("kiwi up --reports gives each report's state and keeps it, so a read lost o
   expect(noJson.code).not.toBe(0);
   const badWait = await run("--seat", "dev", "--answer-wait", "0");
   expect(badWait.err).toContain("--answer-wait takes whole seconds, 1 to 3600");
+});
+
+test("a report keeps its place and the variables it couldn't restore in --reports, and the app strips the place to find the hand-start command (#21470)", async () => {
+  const id = "f".repeat(16);
+  const silent = notAnsweringWhy("API Error: 401", "cd /w && claude --resume s1");
+  writeReport(id, { result: "failed", why: silent, place: "kiwi:3", vars: ["ANTHROPIC_BASE_URL"] });
+  const p = spawnOwned(["bun", join(import.meta.dir, "../src/cli/main.ts"), "up", "--reports", id, "--json"], {
+    cwd: home,
+    env: { ...process.env, KIWI_HOME: home, KIWI_NO_HOOKS: "1", KIWI_TMUX: "kiwi-test-no-tmux", CLAUDE_CONFIG_DIR: join(home, "claude"), CLAUDECODE: "" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const out = await new Response(p.stdout).text();
+  await p.exited;
+  const [got] = readUpReports(out) ?? [];
+  expect(got).toEqual({ report: id, result: "failed", why: `${silent}, in kiwi:3`, place: "kiwi:3", vars: ["ANTHROPIC_BASE_URL"] });
+  expect(readNotAnswering(unplacedWhy(got?.why ?? "", got?.place))).toEqual({ line: "API Error: 401", byHand: "cd /w && claude --resume s1" });
+  expect(unplacedWhy(placedWhy("it answered", "kiwi:2"), "kiwi:2")).toBe("it answered");
+  expect(unplacedWhy("it answered, in kiwi:2", "kiwi:9")).toBe("it answered, in kiwi:2");
+  expect(unplacedWhy("it answered", undefined)).toBe("it answered");
 });
 
 const launched = (argv: readonly string[]): string[] => argv.slice(argv.indexOf("kiwi-launch") + 1);
