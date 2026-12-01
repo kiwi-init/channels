@@ -57,7 +57,8 @@ try {
   expect((await start.count()) === 1, "unchecking an agent leaves two to start");
   await page.evaluate(() => sessionStorage.clear());
   await start.click();
-  await modal.waitFor({ state: "detached" });
+  const results = modal.locator(".back-results .back-seat.is-result");
+  await results.first().waitFor();
   const sent = await page.evaluate((key) => sessionStorage.getItem(key), "kiwi.demo.back.picks");
   expect(
     sent ===
@@ -67,6 +68,37 @@ try {
       ]),
     `Start hands the bridge exactly the checked agents (got ${sent})`,
   );
+  expect(await modal.isVisible(), "after Start the modal stays open with a row per agent sent");
+  const row = (name: string) => results.filter({ hasText: name });
+  await modal.locator('[data-result="restored"]').first().waitFor();
+  expect((await results.count()) === 2, "only the two agents sent get a result row");
+  expect((await row("@atlas").getAttribute("data-result")) === "restored" && (await row("@atlas").innerText()).includes("Back"), "an agent that answered says Back");
+  expect((await row("@atlas").innerText()).includes("builder"), "a result row keeps the nickname");
+  const scout = row("scout");
+  expect((await scout.getAttribute("data-result")) === "waiting" && (await scout.innerText()).includes("Started, no answer yet"), "an agent with no answer yet says so");
+  expect((await scout.locator(".back-seat-channel").innerText()) === "site", "a result row names its channel");
+  await modal.locator('.back-seat[data-result="waiting"]').waitFor({ state: "detached", timeout: 10_000 });
+  expect((await scout.getAttribute("data-result")) === "restored", "the row changes to Back when its answer comes, with the modal still open");
+  await modal.locator(".modal-foot").getByRole("button", { name: "Close" }).click();
+  await modal.waitFor({ state: "detached" });
+
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=back-picker`);
+  await seats.first().waitFor();
+  await modal.getByRole("button", { name: "Start 3 in tmux" }).click();
+  const win = row("@win");
+  await modal.locator('[data-result="silent"]').waitFor();
+  const winText = await win.innerText();
+  expect(winText.includes("Started, but it isn't answering") && winText.includes("API Error: 401"), "an agent that isn't answering says so, with its error line");
+  expect((await win.locator("code").innerText()).startsWith("cd ~/code/kiwi && claude --resume "), "it gives the command to start it by hand");
+  expect((await win.getByRole("button", { name: "Copy" }).count()) === 1, "the command has a copy button");
+  const box = await modal.boundingBox();
+  const inside = async (what: string, at: Promise<{ x: number; width: number } | null>) => {
+    const b = await at;
+    expect(!!box && !!b && b.x >= box.x && b.x + b.width <= box.x + box.width, `${what} sits inside the modal, not pushed past its edge by a long command`);
+  };
+  await inside("the copy button", win.getByRole("button", { name: "Copy" }).boundingBox());
+  await inside("the Close button", modal.locator(".modal-foot").getByRole("button", { name: "Close" }).boundingBox());
+  await inside("the row's channel", win.locator(".back-seat-channel").boundingBox());
 } finally {
   await browser.close();
   await server.stop(true);

@@ -1,6 +1,7 @@
-import { describe, expect, mock, test } from "bun:test"
+import { describe, expect, jest, mock, test } from "bun:test"
 
 import type { HookRow, KnownHarness } from "@kiwi/core/harnesses.ts"
+import type { UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts"
 
 const calls: string[] = []
 let presses = 0
@@ -71,15 +72,36 @@ let choices: { seats: { channel: string; handle: string; folder: string; result:
   seats: [{ channel: "kiwi", handle: "atlas", folder: "/w", result: "planned", why: "kiwi up --seat atlas -c kiwi" }],
   tmux: true,
 }
+let sentBack: ((picks: UpPick[]) => UpOutcome[]) | null = null
+let reports: UpReport[] = []
+const asked: string[][] = []
 const picker = {
   upChoices: async () => choices,
-  bringBackOnly: async (picks: { channel: string; handle: string }[]) => (picked.push(picks), picks.map((p) => ({ ...p, folder: "/w", result: "restored" as const, why: "it resumed its session" }))),
+  bringBackOnly: async (picks: UpPick[]): Promise<UpOutcome[]> => (
+    picked.push(picks),
+    sentBack ? sentBack(picks) : picks.map((p) => ({ ...p, folder: "/w", result: "restored" as const, why: "it resumed its session" }))
+  ),
+  upReports: async (ids: string[]) => (asked.push(ids), reports),
 }
 let bridged = false
 let older = false
 mock.module("@kiwi/secrets/secrets.ts", () => ({ bridge: () => (bridged ? (older ? fake : Object.assign(Object.create(fake), picker)) : null) }))
-const { backChoices, bringPickedBack, canPickBack, backPrompt, bringAgentsBack, checkComputer, loadUpPlan, upPlanNow, computerNow, computerSettings, loadComputer, setContextLine, setHooks } =
-  await import("~/live/computer")
+const {
+  backChoices,
+  bringPickedBack,
+  canPickBack,
+  backPrompt,
+  bringAgentsBack,
+  checkComputer,
+  loadUpPlan,
+  upPlanNow,
+  computerNow,
+  computerSettings,
+  loadComputer,
+  setContextLine,
+  setHooks,
+  settleReports,
+} = await import("~/live/computer")
 const { backCard } = await import("~/shell/back-card")
 const { backRow } = await import("~/settings/back-row")
 const { acts } = await import("~/settings/sheet")
@@ -252,6 +274,95 @@ describe("the Bring them back picker's calls (spec #18549)", () => {
     expect(picked).toEqual([[{ channel: "kiwi", handle: "atlas" }]])
     expect(run).toEqual({ at: "done", outcomes: [{ channel: "kiwi", handle: "atlas", folder: "/w", result: "restored", why: "it resumed its session" }] })
     expect(presses).toBe(before)
+  })
+
+  test("a seat with no answer yet is followed by its report until it answers, and Settings shows the change; a settled seat is never asked about (#21470)", async () => {
+    const waitingId = "b".repeat(16)
+    const silentId = "c".repeat(16)
+    sentBack = (picks) => [
+      { channel: "kiwi", handle: "atlas", folder: "/w", result: "restored", why: "it resumed its session and answered" },
+      ...picks.slice(1).map((p, i): UpOutcome => ({ ...p, folder: "/w", result: "waiting", why: "started, no answer yet", report: i ? silentId : waitingId })),
+    ]
+    asked.length = 0
+    reports = [
+      { report: waitingId, result: "waiting", why: "started, no answer yet" },
+      { report: silentId, result: "waiting", why: "started, no answer yet" },
+    ]
+    const flush = async () => {
+      for (let i = 0; i < 5; i++) {
+        jest.advanceTimersByTime(0)
+        await Promise.resolve()
+      }
+    }
+    jest.useFakeTimers()
+    try {
+      const run = await bringPickedBack([
+        { channel: "kiwi", handle: "atlas" },
+        { channel: "kiwi", handle: "win" },
+        { channel: "site", handle: "scout" },
+      ])
+      expect(run.at === "done" ? run.outcomes.map((o) => o.result) : run.at).toEqual(["restored", "waiting", "waiting"])
+      expect(asked).toEqual([])
+      jest.advanceTimersByTime(2_000)
+      await flush()
+      expect(asked).toEqual([[waitingId, silentId]])
+      expect(computerNow()?.run).toEqual(run)
+      reports = [
+        { report: waitingId, result: "restored", why: "it resumed its session and answered" },
+        { report: silentId, result: "waiting", why: "started, no answer yet" },
+      ]
+      jest.advanceTimersByTime(2_000)
+      await flush()
+      const later = computerNow()?.run
+      expect(later?.at === "done" ? later.outcomes.map((o) => `${o.handle} ${o.result}`) : later).toEqual(["atlas restored", "win restored", "scout waiting"])
+      const row = settingsRow()
+      expect(row).toContain("win · kiwi")
+      expect(row).toContain("Back: it resumed its session and answered")
+      reports = [{ report: silentId, result: "failed", why: "started, but it is not answering: API Error: 401; to start it by hand: cd /w && claude --resume s1" }]
+      jest.advanceTimersByTime(2_000)
+      await flush()
+      expect(asked.at(-1)).toEqual([silentId])
+      const last = computerNow()?.run
+      expect(last?.at === "done" ? last.outcomes.map((o) => o.result) : last).toEqual(["restored", "restored", "failed"])
+      const calls = asked.length
+      jest.advanceTimersByTime(10_000)
+      await flush()
+      expect(asked.length).toBe(calls)
+    } finally {
+      jest.useRealTimers()
+      sentBack = null
+    }
+  })
+
+  test("a newer bring-back stops following the older one's reports", async () => {
+    sentBack = (picks) => picks.map((p): UpOutcome => ({ ...p, folder: "/w", result: "waiting", why: "started, no answer yet", report: "d".repeat(16) }))
+    asked.length = 0
+    reports = [{ report: "d".repeat(16), result: "waiting", why: "started, no answer yet" }]
+    jest.useFakeTimers()
+    try {
+      await bringPickedBack([{ channel: "kiwi", handle: "atlas" }])
+      sentBack = null
+      await bringPickedBack([{ channel: "kiwi", handle: "atlas" }])
+      jest.advanceTimersByTime(6_000)
+      for (let i = 0; i < 5; i++) await Promise.resolve()
+      expect(asked).toEqual([])
+    } finally {
+      jest.useRealTimers()
+      sentBack = null
+    }
+  })
+
+  test("a report only changes a waiting row with its own id", () => {
+    const rows: UpOutcome[] = [
+      { channel: "kiwi", handle: "atlas", folder: "/w", result: "restored", why: "ok", report: "e".repeat(16) },
+      { channel: "kiwi", handle: "win", folder: "/w", result: "waiting", why: "started, no answer yet", report: "f".repeat(16) },
+    ]
+    const got = settleReports(rows, [
+      { report: "e".repeat(16), result: "failed", why: "late" },
+      { report: "a".repeat(16), result: "restored", why: "someone else's" },
+    ])
+    expect(got).toEqual(rows)
+    expect(settleReports(rows, [{ report: "f".repeat(16), result: "restored", why: "answered" }])[1]).toEqual({ ...rows[1], result: "restored", why: "answered" })
   })
 
   test("a plan that doesn't answer is an error, not an empty list", async () => {

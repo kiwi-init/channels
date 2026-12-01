@@ -170,3 +170,49 @@ label.back-seat:hover {
   display: grid;
   gap: 6px;
 }
+
+.back-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.back-seat.is-result {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  padding: 6px 8px;
+}
+
+.back-seat-state {
+  margin-right: 6px;
+  font-weight: 600;
+}
+
+.back-seat-state.tone-live {
+  color: var(--live);
+}
+
+.back-seat-state.tone-wait {
+  color: var(--doing);
+}
+
+.back-seat-state.tone-bad {
+  color: var(--alert);
+}
+
+.back-seat-state.tone-quiet {
+  color: var(--ink-2);
+}
+
+.back-seat.is-result > .codebox,
+.back-by-hand {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.back-by-hand {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-top: 4px;
+}

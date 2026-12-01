@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react"
 
 import type { ComputerSettings, SeatWake } from "@kiwi/core/computer-settings.ts"
 import type { HookHarness, HookRow, HookState } from "@kiwi/core/harnesses.ts"
-import type { UpChoices, UpOutcome, UpPick } from "@kiwi/core/up-outcome.ts"
+import type { UpChoices, UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import type { Key } from "~/i18n/en"
@@ -75,11 +75,52 @@ export async function loadUpPlan(): Promise<void> {
   if (now) computer.set({ ...now, back: backPrompt(plan.get()) })
 }
 
+const FOLLOW_EVERY_MS = 2_000
+const FOLLOW_FOR_MS = 15 * 60_000
+let following = 0
+
+const waitingReports = (outcomes: readonly UpOutcome[]): string[] => outcomes.flatMap((o) => (o.result === "waiting" && o.report ? [o.report] : []))
+
+export function settleReports(outcomes: readonly UpOutcome[], reports: readonly UpReport[]): UpOutcome[] {
+  const byId = new Map(reports.map((r) => [r.report, r]))
+  return outcomes.map((o) => {
+    const r = o.result === "waiting" && o.report ? byId.get(o.report) : undefined
+    return r && r.result !== "waiting" ? { ...o, result: r.result, why: r.why } : o
+  })
+}
+
+function followReports(first: UpOutcome[]): void {
+  const b = bridge()
+  if (!b || typeof b.upReports !== "function" || !waitingReports(first).length) return
+  const mine = ++following
+  const until = Date.now() + FOLLOW_FOR_MS
+  let outcomes = first
+  const tick = async (): Promise<void> => {
+    if (mine !== following) return
+    const ids = waitingReports(outcomes)
+    if (!ids.length || Date.now() > until) return
+    const got = await b.upReports(ids).catch(() => null)
+    if (mine !== following) return
+    if (got) {
+      const next = settleReports(outcomes, got)
+      if (next.some((o, i) => o !== outcomes[i])) {
+        outcomes = next
+        setRun({ at: "done", outcomes })
+        if (!waitingReports(outcomes).length) await loadUpPlan().catch(() => {})
+      }
+    }
+    setTimeout(() => void tick(), FOLLOW_EVERY_MS)
+  }
+  setTimeout(() => void tick(), FOLLOW_EVERY_MS)
+}
+
 async function runBack(call: () => Promise<UpOutcome[] | null>): Promise<BackRun> {
+  following++
   setRun({ at: "working" })
   const outcomes = await call().catch(() => null)
   const run: BackRun = outcomes ? { at: "done", outcomes } : { at: "no.answer" }
   setRun(run)
+  if (outcomes) followReports(outcomes)
   await loadUpPlan().catch(() => {})
   return run
 }

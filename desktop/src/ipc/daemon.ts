@@ -6,12 +6,13 @@ import type { DeviceHost } from "../devices.ts";
 import { readDoctorFindings } from "../doctor-view.ts";
 import { osName } from "./devices.ts";
 import { runKiwi } from "./kiwi.ts";
-import { onlyArgs, readUpChoices, readUpOutcomes, readUpPicks } from "@kiwi/core/up-outcome.ts";
+import { onlyArgs, readUpChoices, readUpOutcomes, readUpPicks, readUpReports, reportIds } from "@kiwi/core/up-outcome.ts";
 
 const BRING_BACK_MS = 10 * 60_000;
 const PLAN_MS = 60_000;
+const REPORTS_MS = 15_000;
 
-export function daemonCalls(devices: DeviceHost): Serves<"daemonStatus" | "daemonAdopt" | "installCli" | "doctor" | "bringBack" | "upPlan" | "upChoices" | "bringBackOnly"> {
+export function daemonCalls(devices: DeviceHost): Serves<"daemonStatus" | "daemonAdopt" | "installCli" | "doctor" | "bringBack" | "upPlan" | "upChoices" | "bringBackOnly" | "upReports"> {
   return {
     daemonStatus: async (): Promise<DaemonStatus> => {
       const hello = await daemonHello();
@@ -28,6 +29,11 @@ export function daemonCalls(devices: DeviceHost): Serves<"daemonStatus" | "daemo
       const picks = readUpPicks(given);
       if (!picks) throw new Error("pick at least one seat to bring back");
       return readUpOutcomes((await runKiwi(["up", "--json", ...onlyArgs(picks)], BRING_BACK_MS)).stdout);
+    },
+    upReports: async (given) => {
+      const ids = reportIds(given);
+      if (!ids) throw new Error("ask for one report or more");
+      return readUpReports((await runKiwi(["up", "--reports", ids.join(","), "--json"], REPORTS_MS)).stdout);
     },
   };
 }

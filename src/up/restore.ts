@@ -5,6 +5,7 @@ import { launchShell, loginArgv } from "../loop/login-argv.ts";
 import type { CommandKind } from "../login-shell.ts";
 import { basename } from "node:path";
 import { seatsFor } from "../seats.ts";
+import { notAnsweringWhy } from "@kiwi/core/up-outcome.ts";
 import { word } from "./launch.ts";
 import { launchView, missingNames } from "./launch-record.ts";
 import type { TypedLaunch } from "./pane.ts";
@@ -214,7 +215,7 @@ export async function restoreSeat(alias: string, as: string, bindMs: number, dep
       launch.kind === "ready" && !launch.checked
         ? "; its launcher wasn't checked (the login shell's variables couldn't be read): if it was started through one, set it with kiwi up --set-launcher"
         : "";
-    if (silent) return undo(`started, but it is not answering: ${silent}${unchecked}; to start it by hand: ${byHand(session)}`);
+    if (silent) return undo(notAnsweringWhy(`${silent}${unchecked}`, byHand(session)));
     const names = deps.envNames(pid);
     const missing = launch.kind === "ready" && names ? missingNames(launch.vars, names) : [];
     return { kind: "restored", session, resumed: !!resume, dir, missing, place: run.place, exited: run.exited };

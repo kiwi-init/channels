@@ -1,15 +1,17 @@
 import "~/i18n/en/shell-later"
 import "~/styles/back-picker.css"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
-import type { UpChoices, UpOutcome, UpPick } from "@kiwi/core/up-outcome.ts"
+import { readNotAnswering, type UpChoices, type UpOutcome, type UpPick, type UpResult } from "@kiwi/core/up-outcome.ts"
+import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
 import { Modal } from "~/kit/modal"
 import { copyText } from "~/kit/toasts"
-import { useActions, useGo, useToast } from "~/nav"
+import type { BackRun } from "~/model"
+import { useActions, useApp, useGo, useToast } from "~/nav"
 import { backToast } from "~/shell/back-card"
 
 export type PickerLoad = { at: "loading" } | { at: "failed"; why: string } | { at: "ready"; choices: UpChoices }
@@ -57,6 +59,87 @@ function StillRow({ seat }: { seat: UpOutcome }) {
       <SeatName seat={seat} />
       <span className="back-seat-channel">{seat.channel}</span>
       <span className={cx("back-seat-why", seat.result === "running" && "tone-live")}>{seat.result === "running" ? t("shell.back.pick.running") : seat.why}</span>
+    </div>
+  )
+}
+
+type Tone = "live" | "wait" | "bad" | "quiet"
+
+const RESULT: Record<UpResult, { key: Key; tone: Tone }> = {
+  restored: { key: "shell.back.result.back", tone: "live" },
+  running: { key: "shell.back.pick.running", tone: "live" },
+  waiting: { key: "shell.back.result.waiting", tone: "wait" },
+  failed: { key: "shell.back.result.failed", tone: "bad" },
+  skipped: { key: "shell.back.result.skipped", tone: "quiet" },
+  printed: { key: "shell.back.result.printed", tone: "quiet" },
+  planned: { key: "shell.back.result.planned", tone: "quiet" },
+}
+
+function CopyLine({ line, onCopy }: { line: string; onCopy: (line: string) => void }) {
+  return (
+    <div className="codebox">
+      <code>{line}</code>
+      <button type="button" className="icon-btn" aria-label={t("shell.back.pick.copy")} title={t("shell.back.pick.copy")} onClick={() => onCopy(line)}>
+        <Icon name="copy" />
+      </button>
+    </div>
+  )
+}
+
+function ResultRow({ seat, onCopy }: { seat: UpOutcome; onCopy: (line: string) => void }) {
+  const silent = seat.result === "failed" ? readNotAnswering(seat.why) : null
+  const says = silent ? { key: "shell.back.result.silent" as const, tone: "bad" as const } : RESULT[seat.result]
+  const detail = silent ? silent.line : seat.result === "waiting" ? t("shell.back.result.watching") : seat.why
+  return (
+    <div className="back-seat is-result" data-result={silent ? "silent" : seat.result}>
+      <SeatName seat={seat} />
+      <span className="back-seat-channel">{seat.channel}</span>
+      <span className="back-seat-why">
+        <span className={cx("back-seat-state", `tone-${says.tone}`)}>{t(says.key)}</span>
+        {seat.result === "printed" ? null : <span className="back-seat-detail">{detail}</span>}
+      </span>
+      {seat.result === "printed" && <CopyLine line={seat.why} onCopy={onCopy} />}
+      {silent && (
+        <div className="back-by-hand">
+          <span className="back-hint">{t("shell.back.result.by.hand")}</span>
+          <CopyLine line={silent.byHand} onCopy={onCopy} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function named(outcomes: readonly UpOutcome[], seats: readonly UpOutcome[]): UpOutcome[] {
+  const nicknames = new Map(seats.flatMap((s) => (s.nickname ? [[seatKey(s), s.nickname] as const] : [])))
+  return outcomes.map((o) => {
+    const nickname = o.nickname ?? nicknames.get(seatKey(o))
+    return nickname ? { ...o, nickname } : o
+  })
+}
+
+export function ResultBody({ run, sent, seats, onCopy }: { run: BackRun; sent: readonly UpPick[]; seats: readonly UpOutcome[]; onCopy: (line: string) => void }) {
+  if (run.at === "no.answer")
+    return (
+      <p className="back-hint is-error" role="alert">
+        {t("shell.updates.back.no.answer")}
+      </p>
+    )
+  if (run.at === "done" && !run.outcomes.length) return <p className="back-hint">{t("shell.updates.back.nothing")}</p>
+  const rows = run.at === "done" ? named(run.outcomes, seats) : null
+  const starting = seats.filter((s) => sent.some((p) => seatKey(p) === seatKey(s)))
+  return (
+    <div className="back-results" aria-live="polite">
+      {rows
+        ? rows.map((seat) => <ResultRow key={seatKey(seat)} seat={seat} onCopy={onCopy} />)
+        : starting.map((seat) => (
+            <div key={seatKey(seat)} className="back-seat is-result" data-result="starting">
+              <SeatName seat={seat} />
+              <span className="back-seat-channel">{seat.channel}</span>
+              <span className="back-seat-why">
+                <span className="back-seat-state tone-wait">{t("shell.back.result.starting")}</span>
+              </span>
+            </div>
+          ))}
     </div>
   )
 }
@@ -119,12 +202,7 @@ export function PickerBody({
       {lines.length > 0 && (
         <div className="back-lines">
           {lines.map((s) => (
-            <div key={seatKey(s)} className="codebox">
-              <code>{s.why}</code>
-              <button type="button" className="icon-btn" aria-label={t("shell.back.pick.copy")} title={t("shell.back.pick.copy")} onClick={() => onCopy(s.why)}>
-                <Icon name="copy" />
-              </button>
-            </div>
+            <CopyLine key={seatKey(s)} line={s.why} onCopy={onCopy} />
           ))}
         </div>
       )}
@@ -140,9 +218,17 @@ export function BringBackDialog() {
 function BackPicker({ onClose }: { onClose: () => void }) {
   const actions = useActions()
   const toast = useToast()
+  const shownRun = useApp().app.computer?.run
   const [load, setLoad] = useState<PickerLoad>({ at: "loading" })
   const [off, setOff] = useState<ReadonlySet<string>>(new Set())
-  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState<{ picks: UpPick[]; run: BackRun } | null>(null)
+  const open = useRef(true)
+  useEffect(
+    () => () => {
+      open.current = false
+    },
+    []
+  )
   const fetchChoices = useCallback(
     () =>
       actions.backChoices().then(
@@ -166,34 +252,44 @@ function BackPicker({ onClose }: { onClose: () => void }) {
   const ready = load.at === "ready" ? load.choices : null
   const tmux = ready?.tmux ?? true
   const picks = ready ? picksOf(checkedSeats(ready.seats, off)) : []
+  const copy = (line: string) => void copyText(line, t("shell.back.pick.copied"))
   const start = () => {
-    if (!picks.length || busy || !tmux) return
-    setBusy(true)
+    if (!picks.length || sent || !tmux) return
+    setSent({ picks, run: { at: "working" } })
     actions.bringPickedBack(picks).then(
       (run) => {
-        const say = backToast(run)
+        setSent((was) => (was ? { ...was, run } : was))
+        const say = open.current ? null : backToast(run)
         if (say) toast(say.text, say.tone)
-        onClose()
       },
       () => {
-        toast(t("shell.updates.back.no.answer"), "error")
-        setBusy(false)
+        if (open.current) setSent((was) => (was ? { ...was, run: { at: "no.answer" } } : was))
+        else toast(t("shell.updates.back.no.answer"), "error")
       }
     )
   }
+  const run = sent ? (shownRun && shownRun.at !== "idle" ? shownRun : sent.run) : null
   return (
     <Modal onClose={onClose} stays={!tmux} label={t("shell.back.pick.title")} title={t("shell.back.pick.title")} sub={t("shell.back.pick.tmux")}>
       <div className="back-form">
-        <PickerBody load={load} off={off} onToggle={toggle} onRetry={read} onCopy={(line) => void copyText(line, t("shell.back.pick.copied"))} />
+        {sent && run ? <ResultBody run={run} sent={sent.picks} seats={ready?.seats ?? []} onCopy={copy} /> : <PickerBody load={load} off={off} onToggle={toggle} onRetry={read} onCopy={copy} />}
         <div className="modal-foot">
-          {ready && tmux && ready.seats.some((s) => s.result === "planned") && !picks.length && <span className="back-hint">{t("shell.back.pick.none")}</span>}
-          <button type="button" className="btn is-quiet" onClick={onClose}>
-            {tmux ? t("kit.context.menu.cancel") : t("shell.back.pick.close")}
-          </button>
-          {tmux && (
-            <button type="button" className="btn is-primary" disabled={!picks.length || busy} onClick={start}>
-              {busy ? t("shell.updates.back.busy") : t("shell.back.pick.start", { count: picks.length })}
+          {!sent && ready && tmux && ready.seats.some((s) => s.result === "planned") && !picks.length && <span className="back-hint">{t("shell.back.pick.none")}</span>}
+          {sent ? (
+            <button type="button" className="btn is-primary" onClick={onClose}>
+              {t("shell.back.pick.close")}
             </button>
+          ) : (
+            <>
+              <button type="button" className="btn is-quiet" onClick={onClose}>
+                {tmux ? t("kit.context.menu.cancel") : t("shell.back.pick.close")}
+              </button>
+              {tmux && (
+                <button type="button" className="btn is-primary" disabled={!picks.length} onClick={start}>
+                  {t("shell.back.pick.start", { count: picks.length })}
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>

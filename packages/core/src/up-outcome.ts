@@ -105,6 +105,27 @@ export function readUpReports(stdout: string): UpReport[] | null {
   });
 }
 
+const NOT_ANSWERING = "started, but it is not answering: ";
+const BY_HAND = "; to start it by hand: ";
+
+export const notAnsweringWhy = (line: string, byHand: string): string => `${NOT_ANSWERING}${line}${BY_HAND}${byHand}`;
+
+export function readNotAnswering(why: string): { line: string; byHand: string } | null {
+  if (!why.startsWith(NOT_ANSWERING)) return null;
+  const rest = why.slice(NOT_ANSWERING.length);
+  const at = rest.lastIndexOf(BY_HAND);
+  return at < 0 ? null : { line: rest.slice(0, at), byHand: rest.slice(at + BY_HAND.length) };
+}
+
+export const reportIds = (x: unknown): string[] | null => {
+  if (!Array.isArray(x) || !x.length || x.length > SEATS_MAX) return null;
+  const ids = x.flatMap((v) => {
+    const id = reportId(v);
+    return id ? [id] : [];
+  });
+  return ids.length === x.length ? ids : null;
+};
+
 export interface UpChoices {
   seats: UpOutcome[];
   tmux: boolean;

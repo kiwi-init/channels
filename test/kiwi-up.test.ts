@@ -9,7 +9,7 @@ import { abandonReserved, adoptReserved, bindHeldSeat, holdSeat, keyOf, reserveS
 import { answerIn, claudeAnswer, claudeArgv, claudeTranscript, claudeTranscriptSize, type ClaudeAnswer, type ClaudeStatus } from "../src/loop/claude.ts";
 import { processStart } from "../src/pid.ts";
 import { seatsFor } from "../src/seats.ts";
-import { onlyArgs, readUpChoices, readUpOutcomes, readUpPicks, readUpReports } from "@kiwi/core/up-outcome.ts";
+import { onlyArgs, readNotAnswering, readUpChoices, readUpOutcomes, readUpPicks, readUpReports, reportIds } from "@kiwi/core/up-outcome.ts";
 import { outcomeJson, outcomeLine, upAll } from "../src/up/all.ts";
 import { printedLine, seatArgv, tmuxLauncher, type Launcher } from "../src/up/launch.ts";
 import { sessionLiveness, type Probe } from "../src/up/liveness.ts";
@@ -898,6 +898,7 @@ test("drill: a resume whose first answer is an API error is not answering; its s
   f.answer.value = { kind: "error", line: "API Error: 401 invalid x-api-key" };
   const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
   expect(r).toEqual({ kind: "failed", why: `started, but it is not answering: API Error: 401 invalid x-api-key; to start it by hand: cd ${dir} && claude --resume dev-old` });
+  expect(r.kind === "failed" ? readNotAnswering(r.why) : null).toEqual({ line: "API Error: 401 invalid x-api-key", byHand: `cd ${dir} && claude --resume dev-old` });
   expect(f.stopped.length).toBe(1);
   expect({ ...seatOf("dev"), holds: undefined }).toEqual({ ...before, holds: undefined });
   expect(seatOf("dev")?.upKey).toBeUndefined();
@@ -990,6 +991,20 @@ test("kiwi up reports a seat still waiting for its first answer with the report 
     ),
   ).toEqual([{ report: "b".repeat(16), result: "restored", why: "it resumed its session and answered" }]);
   expect(readUpReports("not json")).toBeNull();
+});
+
+test("the app reads a not-answering failure's error line and hand-start command, and asks only for well-formed report ids (#21470)", () => {
+  expect(readNotAnswering("started, but it is not answering: API Error: 529 overloaded; retry; to start it by hand: cd /w && claude --resume s1")).toEqual({
+    line: "API Error: 529 overloaded; retry",
+    byHand: "cd /w && claude --resume s1",
+  });
+  expect(readNotAnswering("Claude Code didn't start a session within 60s")).toBeNull();
+  expect(readNotAnswering("started, but it is not answering: no command")).toBeNull();
+  expect(reportIds(["b".repeat(16), "c".repeat(24)])).toEqual(["b".repeat(16), "c".repeat(24)]);
+  expect(reportIds([])).toBeNull();
+  expect(reportIds(["b".repeat(16), "../x"])).toBeNull();
+  expect(reportIds("b".repeat(16))).toBeNull();
+  expect(reportIds(Array.from({ length: 201 }, () => "b".repeat(16)))).toBeNull();
 });
 
 test("--answer-wait reaches every seat's own kiwi up", () => {

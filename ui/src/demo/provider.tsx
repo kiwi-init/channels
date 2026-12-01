@@ -24,7 +24,7 @@ import { homeOf } from "~/home"
 import { CALM_CHANNELS, CALM_TILES } from "~/demo/home-calm"
 import { openedTab, TABS_3, TABS_8 } from "~/demo/tabs"
 import { DEMO_FROZEN } from "~/demo/shots"
-import type { UpChoices, UpOutcome } from "@kiwi/core/up-outcome.ts"
+import { notAnsweringWhy, type UpChoices, type UpOutcome, type UpPick } from "@kiwi/core/up-outcome.ts"
 import type { Account, Actions, App, BackRun, Enrolling, Finding, GithubSignIn, ThisComputer, Channel, ChannelTile, GoneChannel, Message, Person, Prefs, Spec, Task, TaskStep, Usage } from "~/model"
 import { deletedTheme, savedTheme } from "~/theme/themes"
 import { announce } from "~/kit/toasts"
@@ -141,6 +141,20 @@ const CHOICES: UpOutcome[] = [
 ]
 
 const DEMO_PICKS = "kiwi.demo.back.picks"
+const DEMO_ANSWER_MS = 1_500
+
+function pickedBack(p: UpPick): UpOutcome {
+  const folder = CHOICES.find((s) => s.channel === p.channel && s.handle === p.handle)?.folder ?? ""
+  if (p.handle === "win")
+    return {
+      ...p,
+      folder,
+      result: "failed",
+      why: notAnsweringWhy("API Error: 401 authentication_error: invalid x-api-key", "cd ~/code/kiwi && claude --resume 6f1d2c0e-41b7-4f0a-9d55-2a8e3c7b9f10"),
+    }
+  if (p.handle === "scout") return { ...p, folder, result: "waiting", why: "started, no answer yet", report: "5d1e0c9a7b3f2e4d6c8a1b0f" }
+  return { ...p, folder, result: "restored", why: "it resumed its session and answered" }
+}
 
 const BROUGHT_BACK: UpOutcome[] = [
   { channel: "kiwi", handle: "atlas", folder: "~/code/kiwi", result: "restored", why: "it resumed its session" },
@@ -1387,15 +1401,15 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setComputer((c) => ({ ...c, run: { at: "working" } }))
         return new Promise<BackRun>((done) =>
           setTimeout(() => {
-            const outcomes = picks.map((p): UpOutcome => ({
-              ...p,
-              folder: CHOICES.find((s) => s.channel === p.channel && s.handle === p.handle)?.folder ?? "",
-              result: "restored",
-              why: "it resumed its session",
-            }))
+            const outcomes = picks.map(pickedBack)
             const run: BackRun = { at: "done", outcomes }
             setComputer((c) => ({ ...c, back: null, run }))
             done(run)
+            if (outcomes.some((o) => o.result === "waiting"))
+              setTimeout(() => {
+                const answered = outcomes.map((o): UpOutcome => (o.result === "waiting" ? { ...o, result: "restored", why: "it resumed its session and answered" } : o))
+                setComputer((c) => ({ ...c, run: { at: "done", outcomes: answered } }))
+              }, DEMO_ANSWER_MS)
           }, 400)
         )
       },
