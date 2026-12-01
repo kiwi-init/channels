@@ -24,6 +24,10 @@ on:
         description: "desktop / linux runs its window-controls check this many times, a fresh app each, and keeps every loop's log in the window-controls artifact, beside the screenshots each width takes; empty runs it once"
         required: false
         default: ""
+      artifacts:
+        description: "off: desktop / linux keeps no artifacts (no screenshots, logs or packages), for a dispatch whose screens mustn't be public yet"
+        required: false
+        default: ""
       release:
         description: "desktop / distros checks this published version's AppImage (checked against its SHA256SUMS) instead of this run's build, and doesn't wait for desktop / linux"
         required: false
@@ -715,9 +719,9 @@ jobs:
       - name: smoke
         if: ${{ !cancelled() }}
         run: bun desktop/scripts/smoke-eb.ts desktop/release-eb/build/dev-macos-*/*.app
-      - name: New agent starts one in the home folder, its row opens its terminal as the DM, and it answers the owner (T582)
+      - name: New agent starts one in the home folder, its row opens its terminal as the DM, it answers the owner, and it keeps running through a quit and reopen (T582, T36)
         if: ${{ !cancelled() }}
-        timeout-minutes: 8
+        timeout-minutes: 10
         run: bun desktop/scripts/new-agent-eb.ts desktop/release-eb/build/dev-macos-*/*.app
       - name: the window opens where it was left, at the size it was left (NSWindow frame autosave)
         if: ${{ !cancelled() }}
@@ -859,7 +863,7 @@ jobs:
           export XVFB_FBDIR="$RUNNER_TEMP/start-failure-fb"
           mkdir -p "$XVFB_FBDIR"
           xvfb-run -a -s "-screen 0 1280x800x24 -fbdir $XVFB_FBDIR" bun desktop/scripts/start-failure-check.ts "$APP" "$RUNNER_TEMP/start-failure"
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && inputs.artifacts != 'off' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: start-failure-${{ matrix.os }}
@@ -878,6 +882,13 @@ jobs:
         env:
           CHANNELS_EB_TEST: "1"
           DASH_RELEASE_OFFLINE: "1"
+      - name: New agent starts one in the home folder, its row opens its terminal as the DM, it answers the owner, and it keeps running through a quit and reopen (T582, T36)
+        if: ${{ !cancelled() && matrix.drive }}
+        timeout-minutes: 10
+        run: |
+          test=$(ls -d "$PWD"/desktop/release-eb/build/dev-linux-*/* 2>/dev/null | head -n 1)
+          [ -n "$test" ] || { echo "no dev-linux test build under desktop/release-eb/build"; exit 1; }
+          xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/new-agent-eb.ts "$test"
       - name: with real X clicks under openbox, the Settings gear opens and closes Settings, a double-click or a drag on it leaves the window still, and a drag on the empty tabs rail moves it, in both layouts
         if: ${{ !cancelled() && matrix.drive }}
         timeout-minutes: 5
@@ -907,14 +918,14 @@ jobs:
           done
           echo "window controls: $failed of $LOOPS loops failed"
           [ "$failed" -eq 0 ]
-      - if: ${{ !cancelled() && matrix.drive }}
+      - if: ${{ !cancelled() && matrix.drive && inputs.artifacts != 'off' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: window-controls
           path: ${{ runner.temp }}/window-controls
           if-no-files-found: ignore
           overwrite: true
-      - if: ${{ !cancelled() && matrix.drive }}
+      - if: ${{ !cancelled() && matrix.drive && inputs.artifacts != 'off' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: icon-theme-check-${{ matrix.os }}
@@ -1057,7 +1068,7 @@ jobs:
         if: ${{ !cancelled() && matrix.drive }}
         timeout-minutes: 8
         run: bash desktop/scripts/floating-check/weston.sh "$PWD/${{ steps.test-app.outputs.path }}" "$RUNNER_TEMP/floating-check"
-      - if: ${{ !cancelled() && matrix.drive }}
+      - if: ${{ !cancelled() && matrix.drive && inputs.artifacts != 'off' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: floating-check
@@ -1067,7 +1078,7 @@ jobs:
             ${{ runner.temp }}/floating-check/*.log
           if-no-files-found: warn
           retention-days: 3
-      - if: ${{ !cancelled() && matrix.drive }}
+      - if: ${{ !cancelled() && matrix.drive && inputs.artifacts != 'off' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wlroots-check
@@ -1095,7 +1106,7 @@ jobs:
           echo "unshare -Urn under kiwi-userns-probe: $(try aa-exec -p kiwi-userns-probe -- unshare -Urn ip link set lo up)"
           echo "unshare -Urn, unprofiled: $(try unshare -Urn ip link set lo up)"
           sudo apparmor_parser -R "$RUNNER_TEMP/kiwi-userns-probe" || true
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && inputs.artifacts != 'off' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-packages-${{ matrix.os }}

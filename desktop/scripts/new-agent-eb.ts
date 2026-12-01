@@ -36,7 +36,8 @@ for a in "$@"; do prompt=$a; done
 echo "stand-in Claude Code in $PWD"
 k=$(command -v kiwi || echo "$HOME/.kiwi/bin/kiwi")
 if [ ! -x "$k" ]; then echo "no kiwi CLI on PATH or at $HOME/.kiwi/bin/kiwi"; while :; do sleep 5; done; fi
-export CLAUDECODE=1 CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID=$(uuidgen | tr "[:upper:]" "[:lower:]")
+sid=$( (uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid) | tr "[:upper:]" "[:lower:]")
+export CLAUDECODE=1 CLAUDE_PID=$$ CLAUDE_CODE_SESSION_ID=$sid
 mkdir -p "$HOME/.claude/projects/stand-in"
 printf '%s\\n' '{"type":"assistant","message":{"model":"claude-opus-5-5","content":[]}}' > "$HOME/.claude/projects/stand-in/$CLAUDE_CODE_SESSION_ID.jsonl"
 line=$(printf '%s\\n' "$prompt" | sed -n "s/.*' kiwi join /join /p" | head -n 1)
@@ -51,10 +52,11 @@ while [ "$i" -lt 30 ]; do
   case "$got" in
     *"${PING}"*)
       n=$(printf '%s\\n' "$got" | grep -o '#[0-9][0-9]*' | head -n 1 | tr -d '#')
-      if [ -n "$n" ]; then "$k" reply "$n" "${PONG}"; fi ;;
+      if [ -n "$n" ]; then "$k" reply "$n" "${PONG}"; i=30; fi ;;
   esac
   i=$((i + 1))
 done
+echo "stand-in agent: done listening"
 while :; do sleep 5; done
 `;
 
@@ -100,6 +102,41 @@ const say = ({ text }: { text: string }): boolean => {
 
 const termText = (frame: TermFrame): string => frame.lines.map((l) => l.spans.map((s) => (typeof s[3] === "string" ? s[3] : s[3].join(""))).join("")).join("\n");
 
+const ownTmuxBin = (): string | null => {
+  const own = join(kiwiHome, "tmux");
+  const tmux = existsSync(own) ? readdirSync(own).find((n) => /^tmux-[\d.]+[a-z]?$/.test(n)) : undefined;
+  return tmux ? join(own, tmux) : null;
+};
+
+const panePid = (pane: string): number | null => {
+  const tmux = ownTmuxBin();
+  if (!tmux) return null;
+  const r = spawnSync(tmux, ["-S", join(kiwiHome, "tmux", "channels.sock"), "display-message", "-p", "-t", pane, "#{pane_pid}"], { encoding: "utf8", timeout: 5_000 });
+  const pid = Number(r.stdout.trim());
+  return r.status === 0 && pid > 0 ? pid : null;
+};
+
+const rowsDiffer = (a: string, b: string): number => {
+  const x = a.split("\n");
+  const y = b.split("\n");
+  let n = 0;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? "").trimEnd() !== (y[i] ?? "").trimEnd()) n++;
+  return n;
+};
+
+const clickRow = (who: string): boolean => {
+  const row = [...document.querySelectorAll<HTMLButtonElement>('section[aria-label="Agents"] .side-member')].find((r) => r.querySelector(".side-name")?.textContent?.trim() === who);
+  row?.click();
+  return !!row;
+};
+
+const dmTerm = (): { term: true; says: string } | null => {
+  const box = document.querySelector(".main .agent-dm");
+  if (!box) return null;
+  const term = box.querySelector(".agent-dm-term .term");
+  return term ? { term: true, says: (box.querySelector(".agent-dm-term")?.textContent ?? "").trim().slice(0, 200) } : null;
+};
+
 async function screenOf(pane: string): Promise<string> {
   const opened = await termOpen(pane, 100, 30, () => undefined, kiwiHome);
   if (!opened.ok) return `(the daemon didn't open ${pane}: ${opened.detail})`;
@@ -107,8 +144,9 @@ async function screenOf(pane: string): Promise<string> {
   return termText(opened.frame);
 }
 
-if (!existsSync(join(bundle, "Contents", "Resources", "tmux"))) {
-  console.error(`new-agent-eb: this build carries no tmux (${join(bundle, "Contents", "Resources", "tmux")}): the own-tools step didn't build dist/tmux, so no agent can start`);
+const resources = process.platform === "darwin" ? join(bundle, "Contents", "Resources") : join(bundle, "Resources");
+if (!existsSync(join(resources, "tmux"))) {
+  console.error(`new-agent-eb: this build carries no tmux (${join(resources, "tmux")}): the own-tools step didn't build dist/tmux, so no agent can start`);
   process.exit(1);
 }
 
@@ -240,30 +278,11 @@ try {
   if (agent.seat) pass(`the daemon's agents list ${name} on ${agent.pane} in ${agent.dir}, seated as ${agent.seat.as}`);
   const pane = agent.pane;
 
-  await step(second, `${name}'s row under Agents`, 90_000, () =>
-    second.evaluate(
-      (who: string) => {
-        const row = [...document.querySelectorAll<HTMLButtonElement>('section[aria-label="Agents"] .side-member')].find((r) => r.querySelector(".side-name")?.textContent?.trim() === who);
-        row?.click();
-        return !!row;
-      },
-      name,
-      2_000,
-    ),
-  );
+  await step(second, `${name}'s row under Agents`, 90_000, () => second.evaluate(clickRow, name, 2_000));
   const before = (await second.main("terms")) as { term: string; pane: string }[];
-  const dm = await until("the agent's DM showing its terminal", 20_000, () =>
-    second.evaluate(
-      () => {
-        const box = document.querySelector(".main .agent-dm");
-        if (!box) return null;
-        const term = box.querySelector(".agent-dm-term .term");
-        return term ? { term: true, says: (box.querySelector(".agent-dm-term")?.textContent ?? "").trim().slice(0, 200) } : null;
-      },
-      null,
-      2_000,
-    ),
-  ).catch((e: unknown) => (fail(`the row opens the DM as the agent's terminal: ${said(e)}`), null));
+  const dm = await until("the agent's DM showing its terminal", 20_000, () => second.evaluate(dmTerm, null, 2_000)).catch(
+    (e: unknown) => (fail(`the row opens the DM as the agent's terminal: ${said(e)}`), null),
+  );
   const opened = await until("the page's terminal on the agent's pane", 15_000, async () => {
     const now = (await second.main("terms")) as { term: string; pane: string }[];
     return now.some((t) => t.pane === pane) ? now : null;
@@ -289,7 +308,39 @@ try {
       .slice(-14)
       .join("\n")}`,
   );
+
+  await until("the stand-in done listening", 30_000, async () => ((await screenOf(pane)).includes("stand-in agent: done listening") ? true : null)).catch(() => null);
+  await later(1_000);
+  const kept = { pid: panePid(pane), screen: await screenOf(pane), daemons: daemonPids() };
   second.close();
+  d = null;
+  await stop(app);
+  const pidAfterQuit = panePid(pane);
+  console.log(`quit the app: ${name}'s pane ${pane} pid ${kept.pid} → ${pidAfterQuit ?? "gone"}; the app's daemon ${kept.daemons.join(", ") || "none"} → ${daemonPids().join(", ") || "stopped"}`);
+  app = start(3);
+  const third = await attach(join(root, "driver-3.sock"));
+  d = third;
+  await until("the page after reopening", 60_000, () => third.evaluate(() => (document.querySelector("#root")?.childElementCount ? true : null), null, 2_000));
+  await until("the channel after reopening", 30_000, () => third.evaluate(() => (document.querySelector(".chan") ? true : null), null, 2_000));
+  await step(third, `${name}'s row after reopening`, 60_000, () => third.evaluate(clickRow, name, 2_000));
+  const dmAgain = await until("the agent's DM showing its terminal after reopening", 20_000, () => third.evaluate(dmTerm, null, 2_000)).catch(() => null);
+  const openAgain = await until("the reopened app's terminal on the agent's pane", 15_000, async () => {
+    const now = (await third.main("terms")) as { term: string; pane: string }[];
+    return now.some((t) => t.pane === pane) ? now : null;
+  }).catch(() => null);
+  await later(1_000);
+  const pidNow = panePid(pane);
+  const screenAgain = await screenOf(pane);
+  const differ = rowsDiffer(kept.screen, screenAgain);
+  if (kept.pid && pidAfterQuit === kept.pid && pidNow === kept.pid && dmAgain && openAgain && !dmAgain.says.includes("Couldn't open") && differ === 0)
+    pass(
+      `quit and reopen: ${name} kept running (pane ${pane} pid ${kept.pid}, ${pidAfterQuit} after the quit, ${pidNow} after reopening), its row opens its terminal again, and the screen is the same (rows that differ: 0 of ${screenAgain.split("\n").length})`,
+    );
+  else {
+    fail(`quit and reopen: pid ${kept.pid} → ${pidAfterQuit} → ${pidNow}; the DM's terminal ${JSON.stringify(dmAgain)}; open terminals ${JSON.stringify(openAgain)}; rows that differ ${differ}`);
+    if (differ) console.log(`the screen before the quit:\n${kept.screen}\nafter reopening:\n${screenAgain}`);
+  }
+  third.close();
 } catch (e) {
   fail(said(e));
   if (d) console.log(`the window at the failure: ${JSON.stringify(await d.evaluate(pageNow, null, 2_000).catch((err: unknown) => said(err)))}`);
@@ -297,9 +348,8 @@ try {
   if (agent) await agentControl("agent-stop", agent.pane, kiwiHome).catch(() => null);
   await stop(app);
   await daemonStop(kiwiHome, 5_000).catch(() => false);
-  const own = join(kiwiHome, "tmux");
-  const tmux = existsSync(own) ? readdirSync(own).find((n) => /^tmux-[\d.]+[a-z]?$/.test(n)) : undefined;
-  if (tmux) spawnSync(join(own, tmux), ["-S", join(own, "channels.sock"), "kill-server"], { timeout: 10_000 });
+  const tmux = ownTmuxBin();
+  if (tmux) spawnSync(tmux, ["-S", join(kiwiHome, "tmux", "channels.sock"), "kill-server"], { timeout: 10_000 });
   relay.kill();
   await later(1_000);
   const left = [...new Set([...pids(bundle), ...pids(root), ...pids(realRoot)])];
