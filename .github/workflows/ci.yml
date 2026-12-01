@@ -715,6 +715,10 @@ jobs:
       - name: smoke
         if: ${{ !cancelled() }}
         run: bun desktop/scripts/smoke-eb.ts desktop/release-eb/build/dev-macos-*/*.app
+      - name: New agent starts one in the home folder, its row opens its terminal as the DM, and it answers the owner (T582)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bun desktop/scripts/new-agent-eb.ts desktop/release-eb/build/dev-macos-*/*.app
       - name: the window opens where it was left, at the size it was left (NSWindow frame autosave)
         if: ${{ !cancelled() }}
         timeout-minutes: 5

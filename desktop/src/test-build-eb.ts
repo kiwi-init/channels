@@ -10,6 +10,7 @@ import { launchArgs } from "./single-instance.ts";
 import { dataDir } from "./host-eb.ts";
 import { forceFrostForTest, frostAllowed, opaqueForTest, windowLooks } from "./native-eb.ts";
 import { brokenStore, mutate, openStore } from "./store.ts";
+import { openTerms } from "./terms.ts";
 
 declare const KIWI_EB_TEST: boolean;
 
@@ -38,6 +39,7 @@ export function driveForTests(win: BrowserWindow): void {
         window: () => ({ visible: win.isVisible(), minimized: win.isMinimized(), maximized: win.isMaximized() }),
         frame: () => win.getFrame(),
         spellCheck: () => win.spellCheck,
+        terms: () => openTerms(),
         looks: () => windowLooks(),
         frostAllowed: () => frostAllowed(),
         solidForTest: () => (forceFrostForTest(false), true),
