@@ -106,7 +106,8 @@ describe("kiwi from source never rewrites the real agent hooks (#2736, T20697)",
 
   test("a loop recipe from source writes nothing and says why; with the opt-in it writes", () => {
     const codex = scratch("codex-recipe");
-    const was = { dir: process.env.KIWI_CODEX_DIR, optIn: process.env[SOURCE_HOOKS_ENV] };
+    const was = { dir: process.env.KIWI_CODEX_DIR, optIn: process.env[SOURCE_HOOKS_ENV], noHooks: process.env.KIWI_NO_HOOKS };
+    delete process.env.KIWI_NO_HOOKS;
     process.env.KIWI_CODEX_DIR = codex;
     try {
       process.env[SOURCE_HOOKS_ENV] = "";
@@ -117,6 +118,7 @@ describe("kiwi from source never rewrites the real agent hooks (#2736, T20697)",
     } finally {
       process.env.KIWI_CODEX_DIR = was.dir;
       process.env[SOURCE_HOOKS_ENV] = was.optIn;
+      process.env.KIWI_NO_HOOKS = was.noHooks;
     }
   });
 
@@ -125,7 +127,8 @@ describe("kiwi from source never rewrites the real agent hooks (#2736, T20697)",
     const path = join(codex, "hooks.json");
     const old = JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: `'${MAIN}' hook session-start # kiwi` }] }] } }, null, 2) + "\n";
     writeFileSync(path, old);
-    const was = { dir: process.env.KIWI_CODEX_DIR, optIn: process.env[SOURCE_HOOKS_ENV] };
+    const was = { dir: process.env.KIWI_CODEX_DIR, optIn: process.env[SOURCE_HOOKS_ENV], noHooks: process.env.KIWI_NO_HOOKS };
+    delete process.env.KIWI_NO_HOOKS;
     const said = spyOn(process.stderr, "write").mockImplementation(() => true);
     process.env.KIWI_CODEX_DIR = codex;
     try {
@@ -140,6 +143,7 @@ describe("kiwi from source never rewrites the real agent hooks (#2736, T20697)",
       said.mockRestore();
       process.env.KIWI_CODEX_DIR = was.dir;
       process.env[SOURCE_HOOKS_ENV] = was.optIn;
+      process.env.KIWI_NO_HOOKS = was.noHooks;
     }
   });
 
