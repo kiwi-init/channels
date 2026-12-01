@@ -6,7 +6,7 @@ import { omit } from "../omit.ts";
 import type { ChannelCore } from "./core.ts";
 import type { Refused } from "./errors.ts";
 import { wrapAllFor } from "./keys.ts";
-import type { Relay } from "./relay.ts";
+import { listIn, type Relay } from "./relay.ts";
 
 export interface Computer {
   pk: string;
@@ -45,7 +45,7 @@ export class ChannelDelegations {
 
     delegations: Effect.fn("Channel.delegations")({ self: this }, function* (this: ChannelDelegations) {
       yield* this.ch.ownerOnly();
-      const { delegations } = yield* this.ch.request<{ delegations: { d: string }[] }>("/delegations");
+      const delegations = yield* listIn((yield* this.ch.request<{ delegations: { d: string }[] }>("/delegations")).delegations, "GET /delegations");
       const out: Delegation[] = [];
       for (const row of delegations) {
         const d = yield* Effect.promise(() => readDelegation(row.d, this.ch.roomId, this.ch.access.ownerPk));

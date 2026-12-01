@@ -46,7 +46,7 @@ import { ChannelSnapshots, type DocsPruned, type DocStat, type DocVersionStat } 
 
 const COMPACT_WAIT_MS = 30_000;
 
-export { ChannelGone, goneText, RelayError, Unreachable, type Refused } from "./client/errors.ts";
+export { ChannelGone, goneText, KeyNotRenewed, NotRemoved, RelayError, StillListed, Unreachable, type Refused } from "./client/errors.ts";
 export type { DocsPruned, DocStat, DocVersionStat } from "./client/snapshots.ts";
 export { downWhy, fetchRelay, keepAnswersIn, OfflineReads, Relay, relayConfig, relayDown, settle, type AnswerMemory, type HumanSession } from "./client/relay.ts";
 export { eachLive, QUIET_DROP_MS, reason, type Live, type OpenKind, type PresenceFields, type StreamOptions } from "./client/live.ts";

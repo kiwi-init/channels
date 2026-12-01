@@ -8,7 +8,7 @@ import { publicView } from "../room-rules.ts";
 import type { ChannelCore } from "./core.ts";
 import type { MemberRefusal, Refused } from "./errors.ts";
 import type { ChannelHistory } from "./history.ts";
-import type { Relay } from "./relay.ts";
+import { listIn, type Relay } from "./relay.ts";
 
 export interface SnapshotsFx {
   snapshot(): Effect.Effect<FoldBase | null, MemberRefusal, Relay>;
@@ -77,7 +77,7 @@ export class ChannelSnapshots {
 
     docList: Effect.fn("Channel.docList")({ self: this }, function* (this: ChannelSnapshots) {
       yield* this.ch.ownerOnly();
-      return (yield* this.ch.request<{ docs: DocStat[] }>("/docs")).docs;
+      return yield* listIn((yield* this.ch.request<{ docs: DocStat[] }>("/docs")).docs, "GET /docs");
     }),
 
     pruneDocs: Effect.fn("Channel.pruneDocs")({ self: this }, function* (this: ChannelSnapshots, th: readonly string[]) {
@@ -87,7 +87,7 @@ export class ChannelSnapshots {
     }),
 
     docVersions: Effect.fn("Channel.docVersions")({ self: this }, function* (this: ChannelSnapshots, th: string) {
-      return (yield* this.ch.request<{ versions: DocVersionStat[] }>("/docs/versions", {}, { th })).versions;
+      return yield* listIn((yield* this.ch.request<{ versions: DocVersionStat[] }>("/docs/versions", {}, { th })).versions, "GET /docs/versions");
     }),
 
     docVersion: Effect.fn("Channel.docVersion")({ self: this }, function* (this: ChannelSnapshots, th: string, upto: number) {

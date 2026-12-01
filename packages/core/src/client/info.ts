@@ -11,7 +11,7 @@ import { MissingKey, Rejected } from "../refusals.ts";
 import type { ChannelCore } from "./core.ts";
 import { gone, type MemberRefusal, type Refusal, type Refused } from "./errors.ts";
 import { titlesSigned } from "./keys.ts";
-import { callUnlessUnchanged, type Relay } from "./relay.ts";
+import { callUnlessUnchanged, listIn, type Relay } from "./relay.ts";
 import { freshInfo, newestEpoch, noteSeen, notOlder, openSealed, ownerSigned, sealFor, signedAt, type SealedBlob } from "./sealed.ts";
 
 export const INFO_MAX_AGE_MS = 30_000;
@@ -194,7 +194,7 @@ export class ChannelInfo {
       if (reusable) return structuredClone(yield* Fiber.join(was.fiber));
       const fiber = yield* Effect.forkDetach(
         callUnlessUnchanged<{ members: MemberRow[] }>(this.ch.relay, this.ch.roomId, "members", "/members", { identity: this.ch.identity }).pipe(
-          Effect.map((r) => r.members),
+          Effect.flatMap((r) => listIn(r.members, "GET /members")),
           Effect.mapError(gone),
         ),
       );

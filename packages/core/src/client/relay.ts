@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Schedule from "effect/Schedule";
 import { signRequest } from "../auth.ts";
 import type { Identity } from "../identity.ts";
 import { RelayError, Unreachable, type Refusal } from "./errors.ts";
@@ -42,8 +43,23 @@ const NOT_THE_RELAY = "the answer didn't come from the relay: a sign-in page or 
 
 export const notTheRelay = (url?: string): Unreachable => new Unreachable({ cause: new Error(NOT_THE_RELAY), ...(url ? { url } : {}) });
 
+class BrokenAnswer extends Error {}
+
+const BROKE_OFF = "the relay's answer broke off before it was complete";
+const CAME_EMPTY = "the relay's answer came back empty";
+const RETRY_BROKEN_MS = 300;
+
+const originOf = (res: Response) => new URL(res.url || "http://unknown").origin;
+
+const broken = (res: Response, why: string) => new Unreachable({ cause: new BrokenAnswer(why), url: originOf(res) });
+
+export const brokenAnswer = (err: unknown): boolean => err instanceof Unreachable && err.cause instanceof BrokenAnswer;
+
+export function listIn<T>(list: T[] | undefined, call: string): Effect.Effect<T[], Unreachable> {
+  return Array.isArray(list) ? Effect.succeed(list) : Effect.fail(new Unreachable({ cause: new BrokenAnswer(`the relay's answer to ${call} had no list in it`) }));
+}
+
 function parsed(text: string): object | null {
-  if (!text.trim()) return {};
   try {
     const json: unknown = JSON.parse(text);
     return typeof json === "object" && json !== null ? json : null;
@@ -54,14 +70,12 @@ function parsed(text: string): object | null {
 }
 
 const answered = <T>(res: Response) =>
-  Effect.flatMap(
-    Effect.promise(() => res.text().catch(() => "")),
-    (text): Effect.Effect<T, Refusal> => {
-      const json = parsed(text) as (T & { error?: string; tag?: string; retryAfter?: number }) | null;
-      if (res.ok) return json ? Effect.succeed(json) : Effect.fail(notTheRelay(new URL(res.url || "http://unknown").origin));
-      return Effect.fail(new RelayError(res.status, json?.error ?? `the relay returned ${res.status}`, json?.tag, res.headers.get("retry-after") ?? json?.retryAfter));
-    },
-  );
+  Effect.flatMap(Effect.tryPromise({ try: () => res.text(), catch: () => broken(res, BROKE_OFF) }), (text): Effect.Effect<T, Refusal> => {
+    if (res.ok && !text.trim()) return Effect.fail(broken(res, CAME_EMPTY));
+    const json = parsed(text) as (T & { error?: string; tag?: string; retryAfter?: number }) | null;
+    if (res.ok) return json ? Effect.succeed(json) : Effect.fail(notTheRelay(originOf(res)));
+    return Effect.fail(new RelayError(res.status, json?.error ?? `the relay returned ${res.status}`, json?.tag, res.headers.get("retry-after") ?? json?.retryAfter));
+  });
 
 const expired = (err: Refusal) => err instanceof RelayError && err.status === 401 && err.message === EXPIRED_SIGNATURE;
 
@@ -85,11 +99,15 @@ export const fetchRelay: RelayApi = {
         const data = yield* answered<T>(res);
         return { fresh: true, etag: res.headers.get("etag"), data } as const;
       });
-      return Effect.retry(inTime(u, once), { times: 1, while: (err) => !!identity && expired(err) });
+      return Effect.retry(inTime(u, once), {
+        schedule: Schedule.spaced(RETRY_BROKEN_MS),
+        times: 2,
+        while: (err) => (!!identity && expired(err)) || (method === "GET" && brokenAnswer(err)),
+      });
     }),
   config: (relay) =>
     Effect.suspend(() => inTime(new URL(relay), reach(new URL("/v1/config", relay), {}))).pipe(
-      Effect.flatMap((res) => (res.ok ? Effect.promise(() => res.json() as Promise<RelayConfig>) : Effect.succeed({}))),
+      Effect.flatMap((res) => (res.ok ? Effect.tryPromise({ try: () => res.json() as Promise<RelayConfig>, catch: () => broken(res, BROKE_OFF) }) : Effect.succeed({}))),
     ),
   blob: (relay, roomId, id, identity, put) =>
     Effect.suspend(() => {

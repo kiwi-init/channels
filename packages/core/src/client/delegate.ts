@@ -23,7 +23,7 @@ import {
 import { commitTo, ownerNonceStatement } from "../sas.ts";
 import { delegatedRecord, type MemberRow } from "./info.ts";
 import { requestInfo, unwrapKeys, wrapAllFor } from "./keys.ts";
-import { callRelay, run } from "./relay.ts";
+import { callRelay, listIn, run } from "./relay.ts";
 
 type Row = {
   id: string;
@@ -60,7 +60,7 @@ const held = Effect.fn("Delegate.held")(function* (relay: string, roomId: string
 });
 
 const roster = Effect.fn("Delegate.roster")(function* (relay: string, roomId: string, ownerPk: string, machine: Identity, h: Held) {
-  const { members } = yield* callRelay<{ members: MemberRow[] }>(relay, roomId, "/members", { identity: machine });
+  const members = yield* listIn((yield* callRelay<{ members: MemberRow[] }>(relay, roomId, "/members", { identity: machine })).members, "GET /members");
   const out: Member[] = [];
   for (const m of members) {
     const key = h.keys[String(m.e)];
@@ -94,7 +94,7 @@ const delegateFx = {
     if (!machine.xsk) return { admitted: [], waiting: 0 } satisfies Admitted;
     const h = yield* held(relay, roomId, ownerPk, machine).pipe(Effect.catchTag("RelayError", () => Effect.succeed(null)));
     if (!h) return { admitted: [], waiting: 0 } satisfies Admitted;
-    const { requests } = yield* callRelay<{ requests: Row[] }>(relay, roomId, "/requests", { identity: machine }, { v: 2 });
+    const requests = yield* listIn((yield* callRelay<{ requests: Row[] }>(relay, roomId, "/requests", { identity: machine }, { v: 2 })).requests, "GET /requests");
     const admitted: Member[] = [];
     let waiting = 0;
     let members: Member[] | null = null;

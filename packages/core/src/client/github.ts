@@ -6,7 +6,7 @@ import type { RetiredHead } from "../review-check.ts";
 import { githubNews, type GithubRelease, type GithubRules, type GithubState } from "../state.ts";
 import type { ChannelCore } from "./core.ts";
 import type { Refused } from "./errors.ts";
-import type { Relay } from "./relay.ts";
+import { listIn, type Relay } from "./relay.ts";
 
 const sameList = <T>(a: readonly T[], b: readonly T[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -67,7 +67,7 @@ export class ChannelGithub {
   readonly fx: GithubFx = {
     setGithubRepos: Effect.fn("Channel.setGithubRepos")({ self: this }, function* (this: ChannelGithub, repos: string[], token: string | null = null) {
       yield* this.ch.ownerOnly();
-      return (yield* this.ch.request<{ repos: string[] }>("/github/repos", { method: "PUT", body: JSON.stringify(token ? { repos, token } : { repos }) })).repos;
+      return yield* listIn((yield* this.ch.request<{ repos: string[] }>("/github/repos", { method: "PUT", body: JSON.stringify(token ? { repos, token } : { repos }) })).repos, "PUT /github/repos");
     }),
 
     githubDiff: Effect.fn("Channel.githubDiff")({ self: this }, function* (this: ChannelGithub, repo: string, sha: string) {
@@ -116,11 +116,13 @@ export class ChannelGithub {
       let sent = 0;
       for (const repo of repos) {
         const tags = known.filter((k) => k.repo.toLowerCase() === repo.toLowerCase()).map((k) => k.tag);
-        const { releases, gone = [] } = yield* this.ch.request<{ releases: { tag: string; at: number; shas: string[]; prs: number[] }[]; gone?: string[] }>(
+        const listed = yield* this.ch.request<{ releases: { tag: string; at: number; shas: string[]; prs: number[] }[]; gone?: string[] }>(
           "/github/releases",
           {},
           { repo, known: tags.slice(-50).join("\n") },
         );
+        const releases = yield* listIn(listed.releases, "GET /github/releases");
+        const gone = listed.gone ?? [];
         for (const tag of gone) {
           const was = known.find((k) => k.repo.toLowerCase() === repo.toLowerCase() && k.tag === tag);
           const ev = { op: "github.release" as const, repo, tag, at: was?.at ?? 0, shas: [], prs: [], gone: true as const };
@@ -151,6 +153,7 @@ export class ChannelGithub {
         let after: string | null = null;
         for (let page = 0; page < SYNC_PAGES; page++) {
           const got: { items: unknown[]; next: string | null } = yield* this.ch.request<{ items: unknown[]; next: string | null }>("/github/sync", {}, { repo, list, ...(after ? { after } : {}) });
+          yield* listIn(got.items, "GET /github/sync");
           const notes = githubNews(
             known,
             got.items.flatMap((i) => cleanGithubNote(i) ?? []),
@@ -169,7 +172,7 @@ export class ChannelGithub {
 
     drainGithub: Effect.fn("Channel.drainGithub")({ self: this }, function* (this: ChannelGithub) {
       yield* this.ch.ownerOnly();
-      const { items } = yield* this.ch.request<{ items: ({ id: number } & Record<string, unknown>)[] }>("/github/queue");
+      const items = yield* listIn((yield* this.ch.request<{ items: ({ id: number } & Record<string, unknown>)[] }>("/github/queue")).items, "GET /github/queue");
       if (!items.length) return 0;
       const notes = items.flatMap((i) => {
         const note = cleanGithubNote(i);

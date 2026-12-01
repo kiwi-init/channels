@@ -44,7 +44,7 @@ export default {
   "live.actions.not.accepted": "Not accepted",
   "live.actions.not.dropped": "Not dropped",
   "live.actions.role.not.changed": "Role not changed",
-  "live.actions.remove.member.failed": "Couldn't remove {name}",
+  "live.actions.remove.member.failed": "Couldn't remove {name}.",
   "live.actions.personality.not.changed": "Personality not changed",
   "live.actions.colour.not.changed": "Colour not changed",
   "live.actions.nickname.not.changed": "Nickname not changed",

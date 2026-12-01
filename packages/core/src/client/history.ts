@@ -9,7 +9,7 @@ import { fileAttachment, isEvent, PAGE_LIMIT, rasterAttachment, wellFormed, type
 import type { FoldBase } from "../state.ts";
 import type { ChannelCore } from "./core.ts";
 import { RelayError, type MemberRefusal } from "./errors.ts";
-import { notTheRelay, type Relay } from "./relay.ts";
+import { listIn, notTheRelay, type Relay } from "./relay.ts";
 
 interface PageOffer {
   cap: string;
@@ -146,17 +146,18 @@ export class ChannelHistory {
       for (;;) {
         const from = since;
         const page = yield* this.ch.request<{ head: number; messages: Envelope[]; pages?: PageOffer }>("/messages", {}, { since, ...ask });
+        const got = yield* listIn(page.messages, "GET /messages");
         ask = {};
         head = page.head;
-        first ??= page.messages[0]?.seq ?? null;
-        yield* take(page.messages);
+        first ??= got[0]?.seq ?? null;
+        yield* take(got);
         const offer = page.pages;
         if (offer && typeof offer.cap === "string" && Number.isSafeInteger(offer.next) && offer.next % PAGE_LIMIT === 0 && offer.next >= since && offer.next < head) {
           since = offer.next;
           for (let k = offer.next / PAGE_LIMIT; (k + 1) * PAGE_LIMIT <= head; k++) {
-            const exit = yield* Effect.exit(this.ch.request<{ messages: Envelope[] }>(`/pages/${k}`, {}, { cap: offer.cap }));
+            const exit = yield* Effect.exit(Effect.flatMap(this.ch.request<{ messages: Envelope[] }>(`/pages/${k}`, {}, { cap: offer.cap }), (p) => listIn(p.messages, "GET /pages")));
             if (Exit.isFailure(exit)) break;
-            yield* take(exit.value.messages.filter((e) => e.seq > k * PAGE_LIMIT && e.seq <= (k + 1) * PAGE_LIMIT));
+            yield* take(exit.value.filter((e) => e.seq > k * PAGE_LIMIT && e.seq <= (k + 1) * PAGE_LIMIT));
             since = (k + 1) * PAGE_LIMIT;
           }
           if (since >= head) break;
@@ -168,12 +169,13 @@ export class ChannelHistory {
     }),
 
     envelopes: Effect.fn("Channel.envelopes")({ self: this }, function* (this: ChannelHistory, since: number, limit: number) {
-      return yield* this.ch.request<{ head: number; messages: Envelope[] }>("/messages", {}, { since, limit });
+      const page = yield* this.ch.request<{ head: number; messages: Envelope[] }>("/messages", {}, { since, limit });
+      return { ...page, messages: yield* listIn(page.messages, "GET /messages") };
     }),
 
     page: Effect.fn("Channel.page")({ self: this }, function* (this: ChannelHistory, since: number, limit: number) {
       const page = yield* this.ch.request<{ head: number; messages: Envelope[] }>("/messages", {}, { since, limit });
-      const decrypted = yield* Effect.forEach(page.messages, (e) => this.ch.fx.decrypt(e), { concurrency: "unbounded" });
+      const decrypted = yield* Effect.forEach(yield* listIn(page.messages, "GET /messages"), (e) => this.ch.fx.decrypt(e), { concurrency: "unbounded" });
       return decrypted.filter((m): m is Message => !!m);
     }),
   };

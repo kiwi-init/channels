@@ -9,14 +9,14 @@ import { MAX_NICKNAME } from "../protocol.ts";
 import { sign } from "../identity.ts";
 import { inlineText, makeRecord, sealRecord, type Member, type MemberInfo, type PersonPowers } from "../membership.ts";
 import { omit } from "../omit.ts";
-import { Rejected } from "../refusals.ts";
+import { Rejected, type OwnerOnly } from "../refusals.ts";
 import { canPost, SCOPES, scopesOf, type Scope } from "../scopes.ts";
 import type { ChannelState } from "../state.ts";
 import type { ChannelCore } from "./core.ts";
-import { RelayError, type MemberRefusal, type Refused } from "./errors.ts";
+import { ChannelGone, KeyNotRenewed, NotRemoved, RelayError, StillListed, Unreachable, type MemberRefusal, type Refused } from "./errors.ts";
 import type { ChannelInfo, MemberRow } from "./info.ts";
 import { ownerStatement, wrapFor } from "./keys.ts";
-import type { Relay } from "./relay.ts";
+import { brokenAnswer, downWhy, type Relay } from "./relay.ts";
 import { newestEpoch, stale } from "./sealed.ts";
 
 const NO_RECORD = "that key has no record the owner signed: remove it instead";
@@ -32,7 +32,7 @@ export interface MembersFx {
   updateNickname(m: Member, nickname: string | null): Effect.Effect<void, Refused, Relay>;
   updatePowers(m: Member, powers: PersonPowers): Effect.Effect<void, Refused, Relay>;
   reconcilePosting(state: Reconciled, members?: Member[]): Effect.Effect<string[], Refused, Relay>;
-  remove(pk: string): Effect.Effect<void, Refused, Relay>;
+  remove(pk: string): Effect.Effect<void, ChannelGone | KeyNotRenewed | NotRemoved | StillListed | OwnerOnly, Relay>;
   cutDevices(list: DeviceList, keeps?: Keeps): Effect.Effect<Member[], Refused, Relay>;
   goneDevices(list: DeviceList, keeps?: Keeps): Effect.Effect<Member[], Refused, Relay>;
   dropDelegates(pks: readonly string[]): Effect.Effect<string[], Refused, Relay>;
@@ -181,11 +181,35 @@ export class ChannelMembers {
 
     remove: Effect.fn("Channel.remove")({ self: this }, function* (this: ChannelMembers, pk: string) {
       yield* this.ch.ownerOnly();
-      const who = (yield* this.ch.fx.members()).find((m) => m.pk === pk);
-      if (who) yield* this.ch.fx.send(`removed ${who.name}`, { kind: "event", ev: { op: "member.gone", member: who.name, pk } });
-      yield* this.ch.request(`/members/${pk}`, { method: "DELETE" });
+      let name = `${pk.slice(0, 8)}…`;
+      let logged = false;
+      yield* Effect.gen({ self: this }, function* () {
+        const who = (yield* this.ch.fx.members()).find((m) => m.pk === pk);
+        if (who) {
+          name = who.name;
+          yield* this.ch.fx.send(`removed ${who.name}`, { kind: "event", ev: { op: "member.gone", member: who.name, pk } });
+          logged = true;
+        }
+        yield* this.ch.request(`/members/${pk}`, { method: "DELETE" });
+      }).pipe(
+        Effect.mapError((err) =>
+          err instanceof ChannelGone
+            ? err
+            : logged
+              ? new StillListed({ message: `${name} is logged as removed, but the relay still lists their key (${reasonOf(err)}): remove them again` })
+              : new NotRemoved({ message: `${name} wasn't removed: ${reasonOf(err)}. Nothing was changed` }),
+        ),
+      );
       yield* Effect.ignore(Effect.try({ try: () => this.info.markGone(pk), catch: (err) => err }));
-      yield* this.rotation(pk);
+      yield* this.rotation(pk).pipe(
+        Effect.mapError((err) =>
+          err instanceof ChannelGone
+            ? err
+            : new KeyNotRenewed({
+                message: `removed ${name}, but the channel's key isn't renewed yet (${reasonOf(err)}); the relay keeps the renewal due, and it happens the next time the owner's app or CLI reaches the relay`,
+              }),
+        ),
+      );
     }),
 
     goneDevices: Effect.fn("Channel.goneDevices")({ self: this }, function* (this: ChannelMembers, list: DeviceList, keeps: Keeps = {}) {
@@ -317,6 +341,8 @@ export class ChannelMembers {
     return new Rejected(`the relay still lists a key this channel removed (${pk8}…), so it won't take the new key: that's the relay's doing; ask whoever runs it (${said})`);
   }
 }
+
+const reasonOf = (err: unknown): string => (err instanceof Unreachable ? (brokenAnswer(err) ? downWhy(err) : "the relay couldn't be reached") : err instanceof Error ? err.message : String(err));
 
 type Cuttable = Pick<MemberInfo, "name" | "person" | "device" | "from" | "sponsor">;
 

@@ -13,6 +13,12 @@ export function goneText(err: ChannelGone, alias: string | undefined, name: stri
 
 export class Unreachable extends Data.TaggedError("Unreachable")<{ readonly cause: unknown; readonly url?: string }> {}
 
+export class NotRemoved extends Data.TaggedError("NotRemoved")<{ readonly message: string }> {}
+
+export class StillListed extends Data.TaggedError("StillListed")<{ readonly message: string }> {}
+
+export class KeyNotRenewed extends Data.TaggedError("KeyNotRenewed")<{ readonly message: string }> {}
+
 export class Dropped extends Data.TaggedError("Dropped")<{ readonly code: number; readonly reason: string }> {}
 
 export type Refusal = RelayError | Unreachable;

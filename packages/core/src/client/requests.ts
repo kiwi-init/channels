@@ -32,7 +32,7 @@ import type { MemberRefusal, Refused } from "./errors.ts";
 import { wasRemoved } from "./info.ts";
 import { requestInfo, wrapAllFor } from "./keys.ts";
 import type { DeviceList } from "../devices.ts";
-import type { Relay } from "./relay.ts";
+import { listIn, type Relay } from "./relay.ts";
 
 const deviceName = (members: readonly Pick<Member, "name">[], base: string): string => {
   for (let n = 2; ; n++) {
@@ -103,7 +103,7 @@ export class ChannelRequests {
   readonly fx: RequestsFx = {
     requests: Effect.fn("Channel.requests")({ self: this }, function* (this: ChannelRequests, opts: RequestsOptions = {}) {
       yield* this.ch.ownerOnly();
-      const { requests } = yield* this.ch.request<{ requests: RequestRow[] }>("/requests", {}, { v: 2 });
+      const requests = yield* listIn((yield* this.ch.request<{ requests: RequestRow[] }>("/requests", {}, { v: 2 })).requests, "GET /requests");
       const out: JoinRequest[] = [];
       const everyone = requests.length ? yield* this.ch.fx.members(undefined, true) : [];
       const seats = everyone.filter((m) => m.active && !m.unverified);
