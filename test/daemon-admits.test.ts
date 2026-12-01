@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
+import { mintInvite } from "@kiwi/core/invite.ts";
 import { claimComputer } from "@kiwi/core/person.ts";
 import { daemonListening, daemonSock, startDaemon, stopDaemon, type Daemon, type PairedMachine } from "../src/daemon.ts";
 import { saveMachine } from "../src/machine.ts";
@@ -39,7 +40,7 @@ async function until<T>(check: () => Promise<T | null | undefined | false>, labe
 async function ask(name: string): Promise<{ id: Identity; requestId: string }> {
   const id = await generateIdentity(name);
   const claim = await claimComputer(pc.machine, pc.cert, s.roomId, id.pk);
-  const { requestId } = await Channel.requestJoin(relay, s.code, id, { name }, { computer: claim });
+  const { requestId } = await Channel.requestJoin(relay, s.code, id, { name }, { computer: claim, invite: await mintInvite(pc.machine, s.roomId) });
   return { id, requestId };
 }
 
@@ -70,9 +71,10 @@ afterAll(async () => {
 });
 
 test("with the owner's app closed, kiwi join on a delegated computer is let in by that computer's daemon", async () => {
-  const p = spawnOwned(kiwiCmd(["join", s.code, "--as", "bot", "--model", "test-model", "--timeout", "60s"]), {
+  const invite = await mintInvite(pc.machine, s.roomId);
+  const p = spawnOwned(kiwiCmd(["join", s.code, "--as", "bot", "--invite", invite, "--model", "test-model", "--timeout", "60s"]), {
     cwd: work,
-    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, CLAUDECODE: "", CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_PROJECT_DIR: "" },
+    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_NO_HOOKS: "1", CLAUDECODE: "", CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_PROJECT_DIR: "" },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

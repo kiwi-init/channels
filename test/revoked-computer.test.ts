@@ -1,3 +1,4 @@
+import { mintInvite } from "@kiwi/core/invite.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,7 +29,7 @@ async function grow(from: DeviceLink[], signer: Identity, body: DeviceLinkBody):
 async function agentAsks(name: string): Promise<{ id: Identity; requestId: string }> {
   const id = await generateIdentity(name);
   const claim = await claimComputer(mac.machine, mac.cert, s.roomId, id.pk);
-  const { requestId } = await Channel.requestJoin(s.relay, s.code, id, { name }, { computer: claim });
+  const { requestId } = await Channel.requestJoin(s.relay, s.code, id, { name }, { computer: claim, invite: await mintInvite(s.owner, s.roomId) });
   return { id, requestId };
 }
 

@@ -208,7 +208,7 @@ interface RowProps {
   older?: boolean
 }
 
-const face = (p: Person | undefined): string => (p ? [p.kind, p.harness, p.presence, p.color, p.role, p.runs].join("\n") : "")
+const face = (p: Person | undefined): string => (p ? [p.kind, p.harness, p.presence, p.color, p.autoColor, p.role, p.runs].join("\n") : "")
 
 const chip = (c: Channel, id: number | undefined): string => {
   const t = id === undefined ? undefined : c.tasks.find((t) => t.id === id)

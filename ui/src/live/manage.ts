@@ -18,6 +18,7 @@ import { loadMember } from "@kiwi/channel/store.ts"
 import { inviteLine } from "@kiwi/app/join-line.ts"
 import type { Color } from "@kiwi/core/protocol.ts"
 import { openedChannel, openedRun, type Run } from "~/live/store"
+import { appCan } from "~/live/app-can"
 import type { Actions, JoinChoice, Powers } from "~/model"
 import { BRANCH_PREFIX_RE, isLanding, MAX_QUIET_MINUTES, POWERS, quietMinutes, ROOM_ID_RE } from "@kiwi/core/protocol.ts"
 import { newRoomId, sponsorsAgent } from "@kiwi/core/state.ts"
@@ -381,6 +382,12 @@ export const joinCommand: Actions["joinCommand"] = async (code, as) => {
   if (!loadMember(code)) throw new Error(t("live.run.not.in.channel"))
   const picked = as.persona ? personalities().find((p) => p.id === as.persona) : undefined
   if (as.persona && !picked) throw new Error(t("live.manage.personality.missing"))
+  const nick = as.nick ? { nick: as.nick } : {}
+  const run = openedRun(code)
+  if (run?.isOwner && (await appCan("mintInvite"))) {
+    const invite = await run.ch.mintInvite({ ...nick, ...(picked ? { persona: picked } : {}) })
+    return inviteLine(relayUrl(), code, { ...nick, invite })
+  }
   const pin = picked ? await owner(code).ch.pinPersona(picked) : null
-  return inviteLine(relayUrl(), code, { ...(as.nick ? { nick: as.nick } : {}), persona: pin })
+  return inviteLine(relayUrl(), code, { ...nick, persona: pin })
 }

@@ -18,8 +18,12 @@ async function personaHash(p: Persona): Promise<string> {
   return [...digest.slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export async function pinOf(p: Personality): Promise<Pin> {
+  return { id: p.id, name: p.name, hash: await personaHash(personaOf(p)) };
+}
+
 export async function makePin(owner: Identity, room: string, p: Personality): Promise<string> {
-  const signed = await sign(owner, { room, pin: { id: p.id, name: p.name, hash: await personaHash(personaOf(p)) } });
+  const signed = await sign(owner, { room, pin: await pinOf(p) });
   return b64url(new TextEncoder().encode(JSON.stringify(signed)));
 }
 

@@ -1,4 +1,4 @@
-import { marks } from "@kiwi/core/search-rank.ts"
+import { marks } from "@kiwi/core/search-marks.ts"
 
 const NAME = "search-hit"
 

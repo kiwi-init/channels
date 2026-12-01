@@ -1,3 +1,4 @@
+import { mintInvite } from "@kiwi/core/invite.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -276,7 +277,7 @@ describe("kiwi login enrolls a computer (T637)", () => {
     const agent = await generateIdentity("atlas");
     const claims = await computerClaimFor(s.roomId, agent.pk);
     expect(claims?.computer?.cert).toMatchObject({ machine: loadMachine()!.identity.pk, pk: s.person.pk });
-    const { requestId } = await Channel.requestJoin(rooms.url.origin, s.code, agent, { name: "atlas" }, claims);
+    const { requestId } = await Channel.requestJoin(rooms.url.origin, s.code, agent, { name: "atlas" }, { ...claims, invite: await mintInvite(s.owner, s.roomId) });
     const req = (await s.ownerCh.requests({ person: s.person.pk })).find((r) => r.id === requestId);
     expect(req).toMatchObject({ kind: "agent", computer: { pk: loadMachine()!.identity.pk, person: s.person.pk, own: true, joinsOnItsOwn: true } });
     expect(req?.computer?.forgotten).toBeUndefined();

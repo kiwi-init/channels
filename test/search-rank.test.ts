@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import { buildIndex, marks, rank, snippet, terms } from "@kiwi/core/search-rank.ts";
+import { marks } from "@kiwi/core/search-marks.ts";
+import { buildIndex, rank, snippet, terms } from "@kiwi/core/search-rank.ts";
 
 const docs = [
   { id: 1, text: "deploy the relay to staging" },

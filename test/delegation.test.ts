@@ -1,3 +1,4 @@
+import { mintInvite, peekInvite } from "@kiwi/core/invite.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,11 +33,12 @@ afterAll(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-async function ask(s: OwnerSetup, name: string, computer: PairedComputer): Promise<{ id: Identity; requestId: string }> {
+async function ask(s: OwnerSetup, name: string, computer: PairedComputer): Promise<{ id: Identity; requestId: string; invite: string }> {
   const id = await generateIdentity(name);
   const claim = await claimComputer(computer.machine, computer.cert, s.roomId, id.pk);
-  const { requestId } = await Channel.requestJoin(relay, s.code, id, { name }, { computer: claim });
-  return { id, requestId };
+  const invite = await mintInvite(s.owner, s.roomId);
+  const { requestId } = await Channel.requestJoin(relay, s.code, id, { name }, { computer: claim, invite });
+  return { id, requestId, invite };
 }
 
 async function call(s: OwnerSetup, as: Identity, method: string, path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
@@ -179,7 +181,7 @@ describe("the daemon admits its own computer's agents with the app closed (T677)
     ];
     const { s, pc } = await delegated();
     for (const [what, extra] of overreach) {
-      const { id, requestId } = await ask(s, `agent-${overreach.findIndex(([w]) => w === what)}`, pc);
+      const { id, requestId, invite } = await ask(s, `agent-${overreach.findIndex(([w]) => w === what)}`, pc);
       await admitOwn(relay, s.roomId, s.owner.pk, pc.machine);
       await Channel.joinStatus(relay, s.code, id, requestId);
       const info: MemberInfo = {
@@ -191,7 +193,10 @@ describe("the daemon admits its own computer's agents with the app closed (T677)
       };
       const rec = await sealRecord(s.access.keys["0"]!, await makeRecord(pc.machine, s.roomId, { ...info, pk: id.pk, xpk: id.xpk! }));
       const keys = await wrapAllFor(pc.machine, s.roomId, s.access.keys, id.pk, id.xpk!);
-      expect((await call(s, pc.machine, "POST", "/members", { pk: id.pk, xpk: id.xpk, rec, keys, request: requestId })).status).toBe(200);
+      const listed = (await call(s, pc.machine, "GET", "/requests")).json as { requests: { id: string; sig: string }[] };
+      const version = listed.requests.find((r) => r.id === requestId)?.sig;
+      const spend = { nonce: peekInvite(invite)?.nonce, exp: peekInvite(invite)?.expiresAt };
+      expect((await call(s, pc.machine, "POST", "/members", { pk: id.pk, xpk: id.xpk, rec, keys, request: requestId, version, invite: spend })).status).toBe(200);
       const seen = (await s.ownerCh.members()).find((m) => m.pk === id.pk);
       expect([what, seen?.unverified]).toEqual([what, true]);
     }

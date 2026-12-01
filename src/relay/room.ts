@@ -35,9 +35,9 @@ export { authenticate, authenticateSocket, gone, missingFingerprint, readMeta, r
 export { append, expire, idleExpired, leaseNow, leaseTake, markRead, storeBlob, touch } from "./room/messages.ts";
 export { create, directory, setIcon, setSettings, setSnapshot, setTitle, type CreateBody } from "./room/lifecycle.ts";
 export { docsListed, docsPrune, docVersion, docVersions } from "./room/docs.ts";
-export { approve, keysFor, remove, rotate, setCanPost, setRecord, type MemberBody } from "./room/members.ts";
+export { approve, keysFor, remove, rotate, setCanPost, setRecord, type ApproveBody } from "./room/members.ts";
 export { dropDelegation, listDelegations, liveDelegation, putDelegation } from "./room/delegations.ts";
-export { request, requestsChanged, requestsGone, requestStatus, requestTag, requestWait, requireChecked, reveal, setOwnerNonce, watchRequests, type RequestBody } from "./room/requests.ts";
+export { refuse, request, requestsChanged, requestsGone, requestStatus, requestTag, requestWait, requireChecked, reveal, setOwnerNonce, watchRequests, type RequestBody } from "./room/requests.ts";
 export { frame, msgFrame, onClientFrame, socketError, type SocketView, takesPresence, wantsEcho, wantsReads, wantsWatch, watchFrame, welcomeFrames } from "./room/sockets.ts";
 export { errorResponse, gateRoom, parseRoomPath, relayConfig } from "./room/http.ts";
 
@@ -50,6 +50,7 @@ export { errorResponse, gateRoom, parseRoomPath, relayConfig } from "./room/http
  *   POST   /requests/<id>/reveal      the requester: its half of the code check
  *   GET    /requests?v=2              owner: pending requests
  *   POST   /requests/<id>/nonce       owner: its half of the code check (a signature)
+ *   POST   /requests/<id>/refuse      owner, or a delegate for its own agents: the request's invite is refused, with the reason
  *   POST   /requests/<id>/deny        owner
  *   POST   /members                   owner: approve (enroll a key, hand it wrapped keys)
  *   GET    /members                   member: the sealed member records

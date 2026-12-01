@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import { delegateStatement } from "@kiwi/core/delegation.ts";
 import { verify, verifyText } from "@kiwi/core/identity.ts";
+import { INVITE_NONCE_RE, inviteStatement, isInviteRefusal } from "@kiwi/core/invite.ts";
 import { JOIN_BOX_MAX } from "@kiwi/core/membership.ts";
 import { commitTo, NONCE_RE, ownerNonceStatement } from "@kiwi/core/sas.ts";
 import { BadRequest, Conflict, Denied, NotFound, Removed, TooLarge, TooMany, UpdateRequired } from "../failures.ts";
@@ -22,11 +23,30 @@ export const request = Effect.fn("Room.request")(function* (body: RequestBody) {
   if (!(yield* Effect.promise(() => verify({ room: db.roomId, pk, xpk, box, ts, commit, sig })))) return yield* new BadRequest({ message: "bad request signature" });
   if (Math.abs(Date.now() - ts) > REQUEST_TTL_MS) return yield* new BadRequest({ message: "request timestamp out of range" });
   const toDelegate = yield* delegateBox(db.roomId, body);
+  const invite = yield* inviteOf(db.roomId, body);
   if (db.isMember(pk)) return yield* new Conflict({ message: "already a member" });
   db.sql.run("DELETE FROM requests WHERE COALESCE(received, ts) < ?", Date.now() - REQUEST_TTL_MS);
-  const existing = db.sql.all<{ id: string; status: string }>("SELECT id, status FROM requests WHERE pk = ?", pk)[0];
+  const existing = db.sql.all<{ id: string; status: string; invite: string | null }>("SELECT id, status, invite FROM requests WHERE pk = ?", pk)[0];
   if (existing?.status === "denied") return yield* new Denied({ message: "this key was denied" });
   if (db.sql.all("SELECT 1 FROM members WHERE pk = ? AND active = 0", pk).length) return yield* new Removed({ message: "this key was removed; join with a new identity" });
+  const spent = invite !== null && (db.inviteSpentBy(invite) ?? pk) !== pk;
+  const status = spent ? "refused" : "pending";
+  const reason = spent ? "used" : null;
+  if (existing && (existing.status === "refused" || existing.invite !== invite)) {
+    db.sql.run(
+      "UPDATE requests SET box = ?, sig = ?, ts = ?, invite = ?, status = ?, reason = ?, dpk = ?, dbox = ?, dsig = ? WHERE id = ? AND status IN ('pending', 'refused')",
+      box,
+      sig,
+      ts,
+      invite,
+      status,
+      reason,
+      toDelegate?.dpk ?? null,
+      toDelegate?.dbox ?? null,
+      toDelegate?.dsig ?? null,
+      existing.id,
+    );
+  }
   if (existing) {
     db.sql.run(
       "UPDATE requests SET commit_to = ?, box = ?, sig = ?, ts = ?, owner_nonce = NULL, reveal = NULL, dpk = ?, dbox = ?, dsig = ? WHERE id = ? AND status = 'pending' AND commit_to IS NOT ?",
@@ -46,13 +66,16 @@ export const request = Effect.fn("Room.request")(function* (body: RequestBody) {
   if (pending >= MAX_PENDING) return yield* new TooMany({ message: "too many pending join requests" });
   const id = crypto.randomUUID();
   db.sql.run(
-    "INSERT INTO requests (id, pk, xpk, box, sig, ts, status, kind, received, commit_to, dpk, dbox, dsig) VALUES (?, ?, ?, ?, ?, ?, 'pending', 'agent', ?, ?, ?, ?, ?)",
+    "INSERT INTO requests (id, pk, xpk, box, sig, ts, status, reason, invite, kind, received, commit_to, dpk, dbox, dsig) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'agent', ?, ?, ?, ?, ?)",
     id,
     pk,
     xpk,
     box,
     sig,
     ts,
+    status,
+    reason,
+    invite,
     Date.now(),
     commit,
     toDelegate?.dpk ?? null,
@@ -74,15 +97,40 @@ const delegateBox = Effect.fn("Room.delegateBox")(function* (room: string, body:
   return { dpk, dbox, dsig };
 });
 
+const inviteOf = Effect.fn("Room.inviteOf")(function* (room: string, body: RequestBody) {
+  const { pk, invite, isig } = body;
+  if (invite === undefined && isig === undefined) return null;
+  if (typeof invite !== "string" || !INVITE_NONCE_RE.test(invite) || typeof isig !== "string" || !SIG_RE.test(isig)) return yield* new BadRequest({ message: "bad request" });
+  if (!(yield* Effect.promise(() => verifyText(pk, isig, inviteStatement(room, pk, invite))))) return yield* new BadRequest({ message: "bad request signature" });
+  return invite;
+});
+
+export const refuse = Effect.fn("Room.refuse")(function* (id: string, reason: unknown, version: unknown, delegate?: string) {
+  const db = yield* RoomStore;
+  db.migrate();
+  if (!isInviteRefusal(reason)) return yield* new BadRequest({ message: "reason: why the invite is refused" });
+  if (typeof version !== "string") return yield* new BadRequest({ message: "version: the request's signature, as it was checked" });
+  const outcome = db.atomically(() => {
+    const r = db.sql.all<{ dpk: string | null; sig: string }>("SELECT dpk, sig FROM requests WHERE id = ? AND status = 'pending'", id)[0];
+    if (!r || (delegate && r.dpk !== delegate)) return "missing";
+    if (r.sig !== version) return "stale";
+    db.sql.run("UPDATE requests SET status = 'refused', reason = ?, received = ? WHERE id = ?", reason, Date.now(), id);
+    return "refused";
+  });
+  if (outcome === "missing") return yield* new NotFound({ message: "no such pending request" });
+  if (outcome === "stale") return yield* new Conflict({ message: "this request changed or was settled since it was opened; open it again" });
+});
+
 export const requestStatus = Effect.fn("Room.requestStatus")(function* (id: string, pk: string) {
   const db = yield* RoomStore;
   yield* readMeta;
   db.migrate();
-  const r = db.sql.all<{ pk: string; status: string; owner_nonce: string | null; reveal: string | null; dpk: string | null }>(
-    "SELECT pk, status, owner_nonce, reveal, dpk FROM requests WHERE id = ?",
+  const r = db.sql.all<{ pk: string; status: string; owner_nonce: string | null; reveal: string | null; dpk: string | null; reason: string | null }>(
+    "SELECT pk, status, owner_nonce, reveal, dpk, reason FROM requests WHERE id = ?",
     id,
   )[0];
   if (!r || r.pk !== pk) return yield* new NotFound({ message: "no such request" });
+  if (r.status === "refused") return { status: r.status, reason: isInviteRefusal(r.reason) ? r.reason : "invalid" } satisfies RequestStatus;
   if (r.status === "pending") {
     const delegation = r.owner_nonce && r.dpk ? (yield* liveDelegation(r.dpk))?.d : undefined;
     return { status: r.status, ownerNonce: r.owner_nonce, revealed: !!r.reveal, ...(delegation ? { delegation } : {}) } satisfies RequestStatus;
@@ -91,7 +139,7 @@ export const requestStatus = Effect.fn("Room.requestStatus")(function* (id: stri
   return { status: "approved", ...(yield* keysFor(pk)) } satisfies RequestStatus;
 });
 
-type RequestStatus = { status: string; ownerNonce?: string | null; revealed?: boolean; epoch?: number; keys?: Record<string, string>; delegation?: string };
+type RequestStatus = { status: string; reason?: string; ownerNonce?: string | null; revealed?: boolean; epoch?: number; keys?: Record<string, string>; delegation?: string };
 
 export const requestTag = (status: RequestStatus): string => {
   let h = 0x811c9dc5;
@@ -206,4 +254,6 @@ export interface RequestBody {
   dpk?: string;
   dbox?: string;
   dsig?: string;
+  invite?: string;
+  isig?: string;
 }

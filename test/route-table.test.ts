@@ -55,6 +55,7 @@ test("every route declares its check", () => {
     "DELETE /members/me member",
     "GET /requests requester",
     "POST /^\\/requests\\/([0-9a-f-]{36})\\/nonce$/ admitter",
+    "POST /^\\/requests\\/([0-9a-f-]{36})\\/refuse$/ admitter",
     "POST /^\\/requests\\/([0-9a-f-]{36})\\/deny$/ owner",
     "POST /members admitter",
     "DELETE /^\\/members\\/([A-Za-z0-9_-]{20,})$/ owner",

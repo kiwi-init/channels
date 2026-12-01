@@ -133,6 +133,7 @@ function parse() {
         context: { type: "string" },
         harness: { type: "string" },
         persona: { type: "string" },
+        invite: { type: "string" },
         folder: { type: "string" },
         tools: { type: "string" },
         stay: { type: "boolean" },

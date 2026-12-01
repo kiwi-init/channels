@@ -105,6 +105,7 @@ export class ChannelLink {
   updateScopes = (...a: Args<"updateScopes">) => this.c("updateScopes", ...a);
   updatePersona = (...a: Args<"updatePersona">) => this.c("updatePersona", ...a);
   pinPersona = (...a: Args<"pinPersona">) => this.c("pinPersona", ...a);
+  mintInvite = (...a: Args<"mintInvite">) => this.c("mintInvite", ...a);
   updateNickname = (...a: Args<"updateNickname">) => this.c("updateNickname", ...a);
   updatePowers = (...a: Args<"updatePowers">) => this.c("updatePowers", ...a);
   reconcilePosting = (...a: Args<"reconcilePosting">) => this.c("reconcilePosting", ...a);
