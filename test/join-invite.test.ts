@@ -1,6 +1,6 @@
 import { spawnOwned } from "./owned.ts";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
@@ -49,6 +49,22 @@ async function approveWhenReady(ownerCh: Channel, name: string) {
   for (;;) {
     const req = (await ownerCh.requests({ budget })).find((r) => r.name === name);
     if (req?.check === "ready") return { req, member: await ownerCh.approve(req) };
+    if (Date.now() > end) throw new Error(`${name}'s request never got ready`);
+    await Bun.sleep(100);
+  }
+}
+
+async function approveAfterExpiry(ownerCh: Channel, name: string, at: number) {
+  const end = Date.now() + 30_000;
+  for (;;) {
+    const req = (await ownerCh.requests({ budget: memoryBudget() })).find((r) => r.name === name);
+    if (req?.check === "ready") {
+      await Bun.sleep(Math.max(0, at - Date.now()));
+      return ownerCh.approve(req).then(
+        () => "approved",
+        (err: unknown) => String(err),
+      );
+    }
     if (Date.now() > end) throw new Error(`${name}'s request never got ready`);
     await Bun.sleep(100);
   }
@@ -158,23 +174,7 @@ test("a first invite refused by the owner's side leaves no key behind, so a repl
   const work = scratch("refused-work");
   const env = { CODEX_THREAD_ID: "refused-thread" };
   const stale = await mintInvite(owner, access.roomId, { handle: "late-otter", expiresAt: Date.now() + 1_500 });
-  const start = Date.now();
-  const refusing = (async () => {
-    const end = Date.now() + 30_000;
-    for (;;) {
-      const req = (await ownerCh.requests({ budget: memoryBudget() })).find((r) => r.name === "late-otter");
-      if (req?.check === "ready") {
-        await Bun.sleep(Math.max(0, 1_600 - (Date.now() - start)));
-        return ownerCh.approve(req).then(
-          () => "approved",
-          (err: unknown) => String(err),
-        );
-      }
-      if (Date.now() > end) throw new Error("late-otter's request never got ready");
-      await Bun.sleep(100);
-    }
-  })();
-  const [refused, approval] = await Promise.all([run(home, [code, "--invite", stale, "--timeout", "30s"], env, work), refusing]);
+  const [refused, approval] = await Promise.all([run(home, [code, "--invite", stale, "--timeout", "30s"], env, work), approveAfterExpiry(ownerCh, "late-otter", Date.now() + 1_600)]);
   expect(approval).not.toBe("approved");
   expect(refused.exit).toBe(1);
   expect(refused.err).toContain("the owner's side refused this request");
@@ -205,4 +205,35 @@ test("a second session starting while the first is admitted on that invite never
   expect(member).toHaveLength(1);
   const stored = JSON.parse(readFileSync(join(home, "identities", access.roomId, "quick-otter.json"), "utf8")) as { pk: string };
   expect(stored.pk).toBe(member[0]!.pk);
+});
+
+test("a key kept in the older shared layout counts as an existing member: an invite can't take it, and a refusal never deletes it (#20527)", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const ownerCh = new Channel(access, relay, owner);
+  const home = scratch("legacy-home");
+  const work = scratch("legacy-work");
+  const old = await generateIdentity("old-otter");
+  mkdirSync(join(home, "identities"), { recursive: true });
+  const legacy = join(home, "identities", "old-otter.json");
+  writeFileSync(legacy, JSON.stringify(old, null, 2) + "\n", { mode: 0o600 });
+  const env = { CODEX_THREAD_ID: "legacy-thread" };
+
+  const named = await mintInvite(owner, access.roomId, { handle: "old-otter" });
+  const fresh = await run(home, [code, "--invite", named, "--timeout", "10s"], env, work);
+  expect(fresh.exit).toBe(2);
+  expect(fresh.err).toContain("the invite names old-otter, who is already a member with a key on this computer");
+  expect((JSON.parse(readFileSync(legacy, "utf8")) as { pk: string }).pk).toBe(old.pk);
+
+  const stale = await mintInvite(owner, access.roomId, { handle: "old-otter", expiresAt: Date.now() + 1_500 });
+  const [refused, approval] = await Promise.all([
+    run(home, [code, "--as", "old-otter", "--invite", stale, "--timeout", "30s"], env, work),
+    approveAfterExpiry(ownerCh, "old-otter", Date.now() + 1_600),
+  ]);
+  expect(approval).not.toBe("approved");
+  expect(refused.exit).toBe(1);
+  expect(refused.err).toContain("the owner's side refused this request");
+  const kept = [join(home, "identities", access.roomId, "old-otter.json"), legacy].filter((f) => existsSync(f));
+  expect(kept).toHaveLength(1);
+  expect((JSON.parse(readFileSync(kept[0]!, "utf8")) as { pk: string }).pk).toBe(old.pk);
 });

@@ -174,7 +174,7 @@ export const joinCommands: Record<string, Command> = {
       if (name === OWNER_NAME) return yield* die(`"${OWNER_NAME}" is reserved for the channel owner; pick an agent name with --as`);
       const invitePath = !explicit && name === invitedAs;
       const ownsPending = invitePath && asker !== null && (yield* keys.config).asking?.[askingKey]?.as === name;
-      const invitedMember = invitePath && local.includes(name);
+      const invitedMember = invitePath && (yield* keys.hasIdentity(name, roomId));
       if (invitedMember && !ownsPending && !seatsNear(process.cwd()).some((b) => b.as === name && channels[b.alias]?.roomId === roomId && provenSeat(b, who)))
         return yield* die(
           `the invite names ${name}, who is already a member with a key on this computer, and nothing shows this session is ${name} (its session, its process or a launch naming it), so kiwi won't act as ${name}. If you are ${name}: kiwi join ${code} ${asOption(name)}. Otherwise ask the owner for an invite that names another handle.`,
@@ -193,7 +193,7 @@ export const joinCommands: Record<string, Command> = {
             `another session on this computer is already asking to join as ${name} with an invite, and two sessions can't share one handle. If that session is gone, run kiwi join ${code} ${asOption(name)} from its folder; otherwise ask the owner for an invite that names another handle.`,
             2,
           );
-        if (!ownsPending && (yield* keys.identitiesIn(roomId)).includes(name)) {
+        if (!ownsPending && (yield* keys.hasIdentity(name, roomId))) {
           yield* doneAsking;
           return yield* die(
             `another session on this computer became ${name} while this join started, so kiwi won't act as ${name}. If you are ${name}: kiwi join ${code} ${asOption(name)}. Otherwise ask the owner for an invite that names another handle.`,
@@ -219,6 +219,7 @@ export const joinCommands: Record<string, Command> = {
         );
       }
       const pin = opt.persona === undefined ? undefined : yield* tokenRead(opt.persona, MAX_PIN, (t) => pinFits(t, decodeJoinCode(code)), doneAsking);
+      let created = !(yield* keys.hasIdentity(name, roomId));
       let id = yield* keys.identity(name, roomId);
       const card = mergeCard(detectCard(), undefined, { model });
       const runs = yield* Effect.promise(() => detectRuns(process.env, { ...(opt.harness ? { harness: opt.harness } : {}), model }));
@@ -321,6 +322,7 @@ export const joinCommands: Record<string, Command> = {
             Effect.gen(function* () {
               yield* keys.forgetIdentity(name, roomId);
               id = yield* keys.identity(name, roomId);
+              created = true;
               return yield* Channel.fx.requestJoin(relay, code, id, info, yield* claims());
             }),
           ),
@@ -368,7 +370,7 @@ export const joinCommands: Record<string, Command> = {
           if (st.status === "refused") {
             yield* doneAsking;
             const stillOurs = (yield* keys.identitiesIn(roomId)).includes(name) && (yield* keys.identity(name, roomId)).pk === id.pk;
-            if ((!hadKey || ownsPending) && stillOurs) yield* keys.forgetIdentity(name, roomId);
+            if ((created || ownsPending) && stillOurs) yield* keys.forgetIdentity(name, roomId);
             return yield* die(`the owner's side refused this request: ${INVITE_REFUSED[st.reason]}. Ask your person for a fresh invite.`);
           }
           if (st.status === "approved") return { access: st.access, how: "approved" as const };

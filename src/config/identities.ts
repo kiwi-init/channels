@@ -31,6 +31,10 @@ export function identityDir(roomId: string): string {
   return join(home(), "identities", safe(roomId));
 }
 
+export function hasIdentity(name: string, roomId: string): boolean {
+  return existsSync(join(identityDir(roomId), `${safe(name)}.json`)) || existsSync(join(home(), "identities", `${safe(name)}.json`));
+}
+
 export function forgetIdentity(name: string, roomId: string): void {
   rmSync(join(identityDir(roomId), `${safe(name)}.json`), { force: true });
 }
