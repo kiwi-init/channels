@@ -20,7 +20,6 @@ import { followKey, followMark } from "~/live/threads"
 import { lastIn, seenKeyOf } from "~/live/seen-place"
 import { closeOpened, leavingOnPurpose, openedRun, type Run } from "~/live/store"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
-import { failedToast } from "~/kit/failed"
 import { refusal } from "~/live/refused"
 
 const manage = () => import("~/live/manage")
@@ -183,7 +182,7 @@ export function makeActions(): Actions {
       ),
     deleteSpec: (code, ask) => attempt(t("live.actions.not.deleted"), async () => (await rare()).deleteSpec(code, ask)),
     setRole: (code, name, role) => attempt(t("live.actions.role.not.changed"), async () => (await manage()).setRole(code, name, role)),
-    removeMember: (code, name) => void (async () => (await manage()).removeMember(code, name))().catch((err: unknown) => failedToast(t("live.actions.remove.member.failed", { name }), err)),
+    removeMember: (code, name) => void manage().then((m) => m.removeMemberSaying(code, name)),
     setPersona: (code, name, id) => attempt(t("live.actions.personality.not.changed"), async () => (await manage()).setPersona(code, name, id)),
     setReadOnly: (code, name, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setReadOnly(code, name, on)),
     setStandby: (code, name, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setStandby(code, name, on)),

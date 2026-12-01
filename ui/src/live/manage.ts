@@ -6,7 +6,7 @@ import { pinned } from "@kiwi/core/pin.ts"
 import { describeScopes, SCOPES, wireScopes, type Scope } from "@kiwi/core/scopes.ts"
 import { secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
-import { Plain, plainly } from "~/kit/failed"
+import { failedToast, Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
 import { newMemberPowers, newMemberScopes } from "~/live/defaults"
 import { attempt, event, memberOf, need, owner, personalities, say, setup } from "~/live/run"
@@ -121,6 +121,8 @@ export async function removeMember(code: string, name: string): Promise<void> {
   if (renewed) announce(t("live.manage.removed", { name: m.display || name }))
   else announce(t("live.manage.removed.key.later", { name: m.display || name }), "error")
 }
+
+export const removeMemberSaying = (code: string, name: string): Promise<void> => removeMember(code, name).catch((err: unknown) => failedToast(t("live.actions.remove.member.failed", { name }), err))
 
 export async function setAgentColor(code: string, name: string, color: Color | null): Promise<void> {
   const { run } = agentManager(code, name)

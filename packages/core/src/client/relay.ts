@@ -99,11 +99,8 @@ export const fetchRelay: RelayApi = {
         const data = yield* answered<T>(res);
         return { fresh: true, etag: res.headers.get("etag"), data } as const;
       });
-      return Effect.retry(inTime(u, once), {
-        schedule: Schedule.spaced(RETRY_BROKEN_MS),
-        times: 2,
-        while: (err) => (!!identity && expired(err)) || (method === "GET" && brokenAnswer(err)),
-      });
+      const fetched = Effect.retry(inTime(u, once), { schedule: Schedule.spaced(RETRY_BROKEN_MS), times: 2, while: (err) => method === "GET" && brokenAnswer(err) });
+      return Effect.retry(fetched, { times: 1, while: (err) => !!identity && expired(err) });
     }),
   config: (relay) =>
     Effect.suspend(() => inTime(new URL(relay), reach(new URL("/v1/config", relay), {}))).pipe(
