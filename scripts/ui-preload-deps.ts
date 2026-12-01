@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 if (process.argv.includes("--help")) {
-  console.log(`The preload lists of lazy imports don't carry the first load: reads ui/dist's index.html, checks it still modulepreloads exactly what the entry imports statically, and that no lazy import's preload list names a file the first load already has.
+  console.log(`The preload lists of lazy imports don't carry the first load: reads ui/dist's index.html, checks it still modulepreloads exactly what the entry imports statically, that no lazy import's preload list names a file the first load already has, and that no chunk calls the preload map by Vite's long name.
 
   bun scripts/ui-preload-deps.ts [--dist ui/dist]`);
   process.exit(0);
@@ -47,6 +47,12 @@ const listed = lists.reduce((n, l) => n + l.deps.length, 0);
 expect(
   named.length === 0,
   `no lazy import's preload list names a first-load file: ${listed} entries in ${lists.length} lists${named.length ? `, ${named.length} of them already loaded: ${named.slice(0, 5).join(", ")}${named.length > 5 ? ", …" : ""}` : ""}`,
+);
+
+const longName = readdirSync(join(dist, "assets")).filter((f) => f.endsWith(".js") && code(`assets/${f}`).includes("__vite__mapDeps"));
+expect(
+  longName.length === 0,
+  `no chunk calls Vite's preload map by its long name, which the minifier never shortens (ui/vite.config.ts shortPreloadMap)${longName.length ? `: ${longName.slice(0, 5).join(", ")}` : ""}`,
 );
 
 if (fails.length) {

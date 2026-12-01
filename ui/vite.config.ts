@@ -77,8 +77,29 @@ function firstLoadChunks(): Plugin {
   }
 }
 
+const PRELOAD_MAP = "__vite__mapDeps"
+const SHORT_PRELOAD_MAP = "__vM"
+
+function shortPreloadMap(): Plugin {
+  return {
+    name: "short-preload-map",
+    apply: "build",
+    enforce: "post",
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type !== "chunk" || !chunk.code.includes(PRELOAD_MAP)) continue
+          if (chunk.code.includes(SHORT_PRELOAD_MAP)) this.error(`${chunk.fileName} already holds ${SHORT_PRELOAD_MAP}, so ${PRELOAD_MAP} can't take that name`)
+          chunk.code = chunk.code.replaceAll(PRELOAD_MAP, SHORT_PRELOAD_MAP)
+        }
+      },
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), compactIcons(), lazyLinksAfterThePage(), firstLoadChunks()],
+  plugins: [react(), compactIcons(), lazyLinksAfterThePage(), firstLoadChunks(), shortPreloadMap()],
   css: { postcss: { plugins: [hoverWithAMouse] } },
   build: { modulePreload: { polyfill: false, resolveDependencies: (_file, deps, { hostType }) => (hostType === "js" ? deps.filter((dep) => !firstLoad.has(dep)) : deps) } },
   define: { __DEV__: "false", ...(mode === "harness" ? { "import.meta.env.DEV": "true" } : {}) },
