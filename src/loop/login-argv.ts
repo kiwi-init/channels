@@ -45,8 +45,13 @@ export const SESSION_MARKERS = [
 
 const pairs = (env: Record<string, string>): string[] => Object.entries(env).map(([key, value]) => `${key}=${value}`);
 
+export function launchShell(shell: string): string {
+  const name = basename(shell);
+  return name === "fish" || POSIX.has(name) ? shell : "/bin/sh";
+}
+
 export function loginArgv(shell: string, argv: readonly string[], env: Record<string, string> = {}): string[] {
   const name = basename(shell);
-  const login = name === "fish" ? [shell, "-ilc", "exec $argv"] : [POSIX.has(name) ? shell : "/bin/sh", "-ilc", 'exec "$@"', "kiwi-launch"];
+  const login = name === "fish" ? [shell, "-ilc", "exec $argv"] : [launchShell(shell), "-ilc", 'exec "$@"', "kiwi-launch"];
   return ["/usr/bin/env", ...SESSION_MARKERS.flatMap((key) => ["-u", key]), ...pairs(env), ...login, ...argv];
 }

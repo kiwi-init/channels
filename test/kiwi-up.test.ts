@@ -17,6 +17,7 @@ import { membershipIn, nicknameOf, NO_SAMPLE, planJson, planUp, runningAtShutdow
 import { pickSeats, readersFor, readSelection } from "../src/up/select.ts";
 import { beforeThisBoot, nextRunning, noteRunning, readRunning } from "../src/up/running.ts";
 import { FRESH_PROMPT, RESUMED_PROMPT, restoreSeat, type RestoreDeps } from "../src/up/restore.ts";
+import { launchView } from "../src/up/launch-record.ts";
 import { readReport, writeReport, type Report } from "../src/up/ready.ts";
 
 let home = "";
@@ -78,6 +79,7 @@ interface Fake {
   waited: { count: number };
   sizes: Map<string, number>;
   asked: { session: string; from: number; prompt: string }[];
+  envNow: { value: string[] | null };
 }
 
 function fake(): Fake {
@@ -92,6 +94,7 @@ function fake(): Fake {
   const waited = { count: 0 };
   const sizes = new Map<string, number>();
   const asked: Fake["asked"] = [];
+  const envNow: Fake["envNow"] = { value: null };
   let answerPolls = 0;
   const bound = new Map<string, string>();
   let clock = Date.now();
@@ -101,6 +104,8 @@ function fake(): Fake {
     shell: "/bin/sh",
     bin: "claude",
     answerMs: 60_000,
+    baseline: () => null,
+    envNames: () => envNow.value,
     spawn: (argv, cwd, env) => {
       const child = spawnOwned(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
       children.push(child);
@@ -143,7 +148,7 @@ function fake(): Fake {
     now: () => clock,
     aborted: () => false,
   };
-  return { deps, spawned, stopped, bindAfter, transcripts, wakeWhy, hooked, answer, status, waited, sizes, asked };
+  return { deps, spawned, stopped, bindAfter, transcripts, wakeWhy, hooked, answer, status, waited, sizes, asked, envNow };
 }
 
 const hookView = (who: string, env: Record<string, string>, pid?: number) => seatsFor(dir, { who: { harness: "claude", session: who, ...(pid ? { pid } : {}) }, env, claim: false }).map((b) => b.as);
@@ -571,7 +576,7 @@ test("a session whose hooks never report taking the seat is stopped and the seat
 });
 
 test("--bind-timeout reaches every seat's own kiwi up, shorter or longer than the default", () => {
-  const p = { kind: "restore" as const, harness: "claude" as const, alias: "ch", as: "dev", dir };
+  const p = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir };
   expect(seatArgv(["kiwi"], p, { bindSeconds: 15, report: "f".repeat(16) })).toEqual(["kiwi", "up", "--seat", "dev", "-c", "ch", "--bind-timeout", "15", "--report", "f".repeat(16)]);
   expect(seatArgv(["kiwi"], p, { bindSeconds: 600 })).toEqual(["kiwi", "up", "--seat", "dev", "-c", "ch", "--bind-timeout", "600"]);
 });
@@ -606,7 +611,7 @@ test("after kiwi up times out, its late loop adopts nothing: not the released se
 });
 
 test("kiwi up --json reads back on the desktop side, seat by seat, and anything else is no answer", () => {
-  const plan = { kind: "restore" as const, harness: "claude" as const, alias: "ch", as: "dev", dir: "/w" };
+  const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir: "/w" };
   const json = JSON.stringify({
     seats: [outcomeJson({ plan, result: "restored", why: "it resumed its session" }), outcomeJson({ plan, result: "printed", line: "kiwi up --seat dev -c ch" }), { handle: "broken" }],
   });
@@ -725,10 +730,10 @@ test("kiwi up --only refuses a bad selector, an unknown seat and --seat on the c
 }, 30_000);
 
 test("the desktop side reads the picker's plan with tmux, and passes only well-formed picks to kiwi up --only", () => {
-  const plan = { kind: "restore" as const, harness: "claude" as const, alias: "ch", as: "dev", dir: "/w" };
+  const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir: "/w" };
   const seats = [planJson(plan, true)];
   expect(readUpChoices(JSON.stringify({ seats, tmux: false }))).toEqual({
-    seats: [{ channel: "ch", handle: "dev", folder: "/w", result: "planned", why: "kiwi up --seat dev -c ch", before: true }],
+    seats: [{ channel: "ch", handle: "dev", folder: "/w", result: "planned", why: "kiwi up --seat dev -c ch", before: true, launch: "unrecorded" }],
     tmux: false,
   });
   expect(readUpChoices(JSON.stringify({ seats }))).toBeNull();
@@ -766,7 +771,7 @@ test("the picker's plan carries each member's nickname from the channel's roster
   expect(membershipIn("ch", roll, "never")).toEqual({ kind: "left" });
   expect(membershipIn("ch", "no agent here could read it", "dev")).toEqual({ kind: "unverified", why: "no agent here could read it" });
   expect(membershipIn("ch", undefined, "dev")).toEqual({ kind: "unverified", why: "ch's members weren't read" });
-  const plan = { kind: "restore" as const, harness: "claude" as const, alias: "ch", as: "dev", dir: "/w" };
+  const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir: "/w" };
   const seats = [planJson(plan, true, nicknameOf(membershipIn("ch", roll, "dev"))), planJson({ ...plan, as: "ops" }, true, nicknameOf(membershipIn("ch", roll, "ops")))];
   expect(readUpChoices(JSON.stringify({ seats, tmux: true }))?.seats.map((s) => [s.handle, s.nickname])).toEqual([
     ["dev", "coder-one"],
@@ -972,7 +977,7 @@ test("kiwi up reports a seat still waiting for its first answer with the report 
 });
 
 test("--answer-wait reaches every seat's own kiwi up", () => {
-  const p = { kind: "restore" as const, harness: "claude" as const, alias: "ch", as: "dev", dir };
+  const p = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "ch", as: "dev", dir };
   expect(seatArgv(["kiwi"], p, { bindSeconds: 60, answerSeconds: 90, report: "f".repeat(16) })).toEqual([
     "kiwi",
     "up",
@@ -1021,4 +1026,96 @@ test("kiwi up --reports gives each report's state and keeps it, so a read lost o
   expect(noJson.code).not.toBe(0);
   const badWait = await run("--seat", "dev", "--answer-wait", "0");
   expect(badWait.err).toContain("--answer-wait takes whole seconds, 1 to 3600");
+});
+
+const launched = (argv: readonly string[]): string[] => argv.slice(argv.indexOf("kiwi-launch") + 1);
+
+const wrapped = (extra: Partial<SeatRecord> = {}): SeatRecord => ({
+  ...deadClaude("dev"),
+  launch: { kind: "replayable", args: ["--dangerously-skip-permissions"], env: ["HOME", "PATH", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"] },
+  ...extra,
+});
+
+test("reproduction: a seat launched through a wrapper with a flag comes back through that wrapper with that flag, not the bare binary (#21470)", async () => {
+  place(dir, wrapped({ launcher: "claude-glm" }));
+  const f = fake();
+  f.transcripts.add("dev-old");
+  f.deps.baseline = () => new Set(["HOME", "PATH"]);
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r.kind).toBe("restored");
+  expect(launched(f.spawned[0]!.argv)).toEqual(["claude-glm", "--dangerously-skip-permissions", "--resume", "dev-old", "--", RESUMED_PROMPT]);
+});
+
+test("with launcher variables recorded and no launcher set, nothing starts and the row names the variables it can't restore (#21470)", async () => {
+  place(dir, wrapped());
+  const f = fake();
+  f.transcripts.add("dev-old");
+  f.deps.baseline = () => new Set(["HOME", "PATH"]);
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r).toEqual({ kind: "failed", why: "its launcher set ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, which kiwi up can't restore: set the command you start it with (kiwi up --set-launcher)" });
+  expect(f.spawned).toEqual([]);
+});
+
+test("a launch kiwi up can't replay starts nothing and says which flags (#21470)", async () => {
+  place(dir, { ...deadClaude("dev"), launch: { kind: "not-replayable", flags: ["--mcp-config"], env: ["HOME"] } });
+  const f = fake();
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r).toEqual({ kind: "failed", why: "it was started with --mcp-config, which kiwi up doesn't replay: start it yourself in its folder" });
+  expect(f.spawned).toEqual([]);
+});
+
+test("a seat with no launch record resumes as today, and through a launcher once the person sets one (#21470)", async () => {
+  place(dir, deadClaude("dev"));
+  const f = fake();
+  f.transcripts.add("dev-old");
+  f.deps.baseline = () => new Set(["HOME"]);
+  expect((await restoreSeat("ch", "dev", 5_000, f.deps, {})).kind).toBe("restored");
+  expect(launched(f.spawned[0]!.argv)).toEqual(["claude", "--resume", "dev-old", "--", RESUMED_PROMPT]);
+
+  place(dir, { ...deadClaude("dev"), launcher: "claude-glm --x" });
+  const g = fake();
+  g.transcripts.add("dev-old");
+  expect((await restoreSeat("ch", "dev", 5_000, g.deps, {})).kind).toBe("restored");
+  expect(launched(g.spawned[0]!.argv)).toEqual(["claude-glm", "--x", "--resume", "dev-old", "--", RESUMED_PROMPT]);
+});
+
+test("when the login shell's variables couldn't be read, the row says the launch wasn't checked, and a seat that then doesn't answer is told about --set-launcher (#21470)", async () => {
+  place(dir, wrapped());
+  expect(planUp(loadConfig(), testLive, undefined, (b) => launchView(b, null)).map((p) => planJson(p, true).launch)).toEqual(["unchecked"]);
+  const f = fake();
+  f.transcripts.add("dev-old");
+  f.answer.value = { kind: "error", line: "API Error: 401 invalid x-api-key" };
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r.kind).toBe("failed");
+  if (r.kind === "failed") expect(r.why).toContain("its launcher wasn't checked (the login shell's variables couldn't be read): if it was started through one, set it with kiwi up --set-launcher");
+});
+
+test("after a resume, a recorded launcher variable the new session doesn't have is named (#21470)", async () => {
+  place(dir, wrapped({ launcher: "claude-glm" }));
+  const f = fake();
+  f.transcripts.add("dev-old");
+  f.deps.baseline = () => new Set(["HOME", "PATH"]);
+  f.envNow.value = ["HOME", "PATH", "ANTHROPIC_BASE_URL"];
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  if (r.kind !== "restored") throw new Error(`not restored: ${r.why}`);
+  expect(r.missing).toEqual(["ANTHROPIC_AUTH_TOKEN"]);
+
+  place(dir, wrapped({ launcher: "claude-glm" }));
+  const launcher: Launcher = { name: "tmux", open: () => null };
+  const deps = {
+    load: loadConfig,
+    now: () => Date.now(),
+    sleep: async () => {},
+    newId: () => "f".repeat(16),
+    report: (): Report | null => ({ result: "restored", why: "it resumed its session and answered; not restored: ANTHROPIC_AUTH_TOKEN", vars: ["ANTHROPIC_AUTH_TOKEN"] }),
+    forget: () => {},
+    token: () => "t",
+    keyOf: (t: string) => t,
+    reserve: () => ({ kind: "held" as const, prior: [] }),
+    abandon: () => {},
+  };
+  const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 10_000, deps);
+  const rows = outcomes.map(outcomeJson);
+  expect(rows[0]).toMatchObject({ result: "restored", vars: ["ANTHROPIC_AUTH_TOKEN"] });
+  expect(readUpOutcomes(JSON.stringify({ seats: rows }))?.[0]?.vars).toEqual(["ANTHROPIC_AUTH_TOKEN"]);
 });

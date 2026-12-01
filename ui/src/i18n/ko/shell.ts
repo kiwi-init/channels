@@ -67,6 +67,7 @@ export default {
   "shell.updates.back.why.unsupported": "이 하네스는 아직 지원되지 않음",
   "shell.updates.back.why.unverified": "멤버 여부 확인 안 됨",
   "shell.updates.back.why.unknown": "여기서는 확인할 수 없음",
+  "shell.updates.back.why.launch": "시작할 때 쓴 명령이 필요함",
   "shell.updates.back.act": "되돌리기",
   "shell.updates.back.busy": "되돌리는 중…",
   "shell.updates.back.dismiss": "닫기",

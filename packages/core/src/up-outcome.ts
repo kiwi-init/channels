@@ -1,6 +1,8 @@
 export type UpResult = "restored" | "running" | "skipped" | "failed" | "printed" | "planned" | "waiting";
 
-type UpSkip = "unsupported" | "unverified" | "left" | "idle" | "unknown";
+type UpSkip = "unsupported" | "unverified" | "left" | "idle" | "unknown" | "launch";
+
+type UpLaunch = "unrecorded" | "replayable" | "unchecked" | "needs-launcher" | "not-replayable";
 
 export interface UpOutcome {
   channel: string;
@@ -12,12 +14,18 @@ export interface UpOutcome {
   before?: boolean;
   report?: string;
   nickname?: string;
+  launch?: UpLaunch;
+  vars?: string[];
 }
 
 const RESULTS: readonly UpResult[] = ["restored", "running", "skipped", "failed", "printed", "planned", "waiting"];
 const REPORT_ID = /^[a-f0-9]{16,64}$/;
 const reportId = (v: unknown): string | null => (typeof v === "string" && REPORT_ID.test(v) ? v : null);
-const SKIPS: readonly UpSkip[] = ["unsupported", "unverified", "left", "idle", "unknown"];
+const SKIPS: readonly UpSkip[] = ["unsupported", "unverified", "left", "idle", "unknown", "launch"];
+const LAUNCHES: readonly UpLaunch[] = ["unrecorded", "replayable", "unchecked", "needs-launcher", "not-replayable"];
+const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const VARS_MAX = 100;
+const varNames = (v: unknown): string[] | null => (Array.isArray(v) && v.length <= VARS_MAX && v.every((n) => typeof n === "string" && VAR_NAME.test(n)) ? v : null);
 const TEXT_MAX = 2_000;
 const SEATS_MAX = 200;
 
@@ -34,8 +42,22 @@ function readOutcome(x: unknown): UpOutcome | null {
   const before = "before" in x && typeof x.before === "boolean" ? x.before : undefined;
   const report = "report" in x ? reportId(x.report) : null;
   const nickname = "nickname" in x ? text(x.nickname) : null;
+  const launch = "launch" in x ? LAUNCHES.find((k) => k === x.launch) : undefined;
+  const vars = "vars" in x ? varNames(x.vars) : null;
   return channel && handle && folder !== null && why !== null && result
-    ? { channel, handle, folder, result, why, ...(skip ? { skip } : {}), ...(before !== undefined ? { before } : {}), ...(report ? { report } : {}), ...(nickname ? { nickname } : {}) }
+    ? {
+        channel,
+        handle,
+        folder,
+        result,
+        why,
+        ...(skip ? { skip } : {}),
+        ...(before !== undefined ? { before } : {}),
+        ...(report ? { report } : {}),
+        ...(nickname ? { nickname } : {}),
+        ...(launch ? { launch } : {}),
+        ...(vars ? { vars } : {}),
+      }
     : null;
 }
 

@@ -22,6 +22,8 @@ interface SeatHold {
   up?: true;
 }
 
+export type LaunchRecord = { kind: "replayable"; args: string[]; env: string[] } | { kind: "not-replayable"; flags: string[]; env: string[] };
+
 export interface SeatRecord {
   alias: string;
   as: string;
@@ -37,6 +39,8 @@ export interface SeatRecord {
   plain?: true;
   model?: string;
   tmux?: TmuxPlace;
+  launch?: LaunchRecord;
+  launcher?: string;
   hold?: SeatHold;
   holds?: number;
   loop?: true;

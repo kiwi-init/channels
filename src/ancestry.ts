@@ -59,8 +59,23 @@ function argsFromPs(pid: number): readonly string[] | null {
   return r.status === 0 ? r.stdout.trim().split(/\s+/) : null;
 }
 
-function procArgs(pid: number): readonly string[] | null {
+export function procArgs(pid: number): readonly string[] | null {
   return process.platform === "linux" ? argsFromProc(pid) : argsFromPs(pid);
+}
+
+export function procEnvNames(pid: number): string[] | null {
+  if (process.platform !== "linux") return null;
+  try {
+    return readFileSync(`/proc/${pid}/environ`, "utf8")
+      .split("\0")
+      .flatMap((pair) => {
+        const at = pair.indexOf("=");
+        return at > 0 ? [pair.slice(0, at)] : [];
+      });
+  } catch {
+    // Another user's process, or one gone already: its environment can't be read.
+    return null;
+  }
 }
 
 export function descendsFrom(ancestor: number, tree: ProcessTree = {}, depth = 64): boolean {

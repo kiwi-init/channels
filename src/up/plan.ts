@@ -2,6 +2,7 @@ import type { Config, SeatRecord } from "../config.ts";
 import type { UpOutcome } from "@kiwi/core/up-outcome.ts";
 import { holderGone, OLDER_LOOP, type Liveness } from "../hold.ts";
 import { printedLine } from "./launch.ts";
+import { launchView, type LaunchView } from "./launch-record.ts";
 import { isLoopHarness, type LoopHarness } from "../loop/recipes.ts";
 
 export interface SeatAt {
@@ -11,7 +12,8 @@ export interface SeatAt {
 }
 
 export type SeatPlan =
-  | (SeatAt & { kind: "restore"; harness: "claude" })
+  | (SeatAt & { kind: "restore"; harness: "claude"; launch: Extract<LaunchView, { kind: "unrecorded" | "ready" }> })
+  | (SeatAt & { kind: "launch"; why: string; launch: Extract<LaunchView, { kind: "needs-launcher" | "not-replayable" }> })
   | (SeatAt & { kind: "loop"; harness: LoopHarness; staleHold: boolean })
   | (SeatAt & { kind: "running"; why: string })
   | (SeatAt & { kind: "unsupported"; why: string })
@@ -22,6 +24,8 @@ export type SeatPlan =
 export type Startable = Extract<SeatPlan, { kind: "restore" | "loop" }>;
 
 export type Chooser = (p: Startable, b: SeatRecord) => string | null;
+
+export type ViewLaunch = (b: SeatRecord, dir: string) => LaunchView;
 
 export type Membership = { kind: "member"; nickname?: string } | { kind: "left" } | { kind: "unverified"; why: string };
 
@@ -46,7 +50,7 @@ function primary(first: Placed, rest: readonly Placed[]): Placed {
   return rest.reduce((best, p) => (best.record.hold ? best : p.record.hold || (p.record.at ?? 0) > (best.record.at ?? 0) ? p : best), first);
 }
 
-function planOne(at: SeatAt, b: SeatRecord, live: (b: SeatRecord) => Liveness): SeatPlan {
+function planOne(at: SeatAt, b: SeatRecord, live: (b: SeatRecord) => Liveness, view: ViewLaunch): SeatPlan {
   if (b.hold && !b.hold.holder) return { ...at, kind: "unknown", why: OLDER_LOOP };
   if (b.hold && !holderGone(b.hold)) return { ...at, kind: "running", why: b.hold.up ? "another kiwi up is starting it" : "its kiwi loop holds it" };
   if (b.hold && !b.hold.up)
@@ -55,22 +59,33 @@ function planOne(at: SeatAt, b: SeatRecord, live: (b: SeatRecord) => Liveness): 
       : { ...at, kind: "unsupported", why: `its loop ran ${b.harness ?? "an unknown harness"}` };
   const state = live(b);
   if (state.kind === "alive") return { ...at, kind: "running", why: "its session is still running" };
-  const start = startOf(at, b);
+  const start = startOf(at, b, view);
   return state.kind === "unknown" && start.kind !== "unsupported" ? { ...at, kind: "unknown", why: state.why } : start;
 }
 
-function startOf(at: SeatAt, b: SeatRecord): SeatPlan {
+function startOf(at: SeatAt, b: SeatRecord, view: ViewLaunch): SeatPlan {
   if (b.loop)
     return b.harness && isLoopHarness(b.harness)
       ? { ...at, kind: "loop", harness: b.harness, staleHold: false }
       : { ...at, kind: "unsupported", why: `its loop ran ${b.harness ?? "an unknown harness"}` };
   if (b.plain) return { ...at, kind: "unsupported", why: "it was joined from a plain terminal, not an agent's session" };
   if (!b.harness) return { ...at, kind: "unsupported", why: "it records no harness to start" };
-  if (b.harness === "claude") return { ...at, kind: "restore", harness: "claude" };
+  if (b.harness === "claude") {
+    const launch = view(b, at.dir);
+    switch (launch.kind) {
+      case "needs-launcher":
+        return { ...at, kind: "launch", launch, why: `its launcher set ${launch.vars.join(", ")}, which kiwi up can't restore: set the command you start it with (kiwi up --set-launcher)` };
+      case "not-replayable":
+        return { ...at, kind: "launch", launch, why: `it was started with ${launch.flags.join(", ")}, which kiwi up doesn't replay: start it yourself in its folder` };
+      case "unrecorded":
+      case "ready":
+        return { ...at, kind: "restore", harness: "claude", launch };
+    }
+  }
   return { ...at, kind: "unsupported", why: `kiwi up doesn't restore ${b.harness} seats yet: start it yourself in its folder` };
 }
 
-export function planUp(cfg: Config, live: (b: SeatRecord) => Liveness, choose: Chooser = () => null): SeatPlan[] {
+export function planUp(cfg: Config, live: (b: SeatRecord) => Liveness, choose: Chooser = () => null, view: ViewLaunch = (b) => launchView(b, null)): SeatPlan[] {
   const groups = new Map<string, [Placed, ...Placed[]]>();
   for (const p of placed(cfg)) {
     if (!cfg.channels[p.alias]) continue;
@@ -81,7 +96,7 @@ export function planUp(cfg: Config, live: (b: SeatRecord) => Liveness, choose: C
   }
   return [...groups.values()].map(([first, ...rest]) => {
     const { record, ...at } = primary(first, rest);
-    const plan = planOne(at, record, live);
+    const plan = planOne(at, record, live, view);
     if (plan.kind !== "restore" && plan.kind !== "loop") return plan;
     const why = choose(plan, record);
     return why === null ? plan : { alias: plan.alias, as: plan.as, dir: plan.dir, kind: "idle", why, start: plan };
@@ -109,8 +124,11 @@ export function planJson(p: SeatPlan, before: boolean, nickname?: string): UpOut
   const at = { channel: p.alias, handle: p.as, folder: p.dir, before, ...(nickname ? { nickname } : {}) };
   switch (p.kind) {
     case "restore":
+      return { ...at, result: "planned", why: printedLine(p), ...launchFields(p.launch) };
     case "loop":
       return { ...at, result: "planned", why: printedLine(p) };
+    case "launch":
+      return { ...at, result: "skipped", why: p.why, skip: "launch", ...launchFields(p.launch) };
     case "running":
       return { ...at, result: "running", why: p.why };
     case "unsupported":
@@ -124,9 +142,22 @@ export function planJson(p: SeatPlan, before: boolean, nickname?: string): UpOut
   }
 }
 
+function launchFields(v: LaunchView): Pick<UpOutcome, "launch" | "vars"> {
+  switch (v.kind) {
+    case "unrecorded":
+      return { launch: "unrecorded" };
+    case "ready":
+      return { launch: v.checked ? "replayable" : "unchecked", ...(v.vars.length ? { vars: v.vars } : {}) };
+    case "needs-launcher":
+      return { launch: "needs-launcher", vars: v.vars };
+    case "not-replayable":
+      return { launch: "not-replayable" };
+  }
+}
+
 export function withMembers(plans: readonly SeatPlan[], member: (alias: string, as: string) => Membership): SeatPlan[] {
   return plans.map((p) => {
-    if (p.kind !== "restore" && p.kind !== "loop" && p.kind !== "idle" && p.kind !== "unsupported") return p;
+    if (p.kind !== "restore" && p.kind !== "loop" && p.kind !== "idle" && p.kind !== "unsupported" && p.kind !== "launch") return p;
     const m = member(p.alias, p.as);
     if (m.kind === "member") return p;
     return m.kind === "left"

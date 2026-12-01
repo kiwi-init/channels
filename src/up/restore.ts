@@ -4,7 +4,8 @@ import { claudeArgv, type ClaudeAnswer, type ClaudeStatus } from "../loop/claude
 import { loginArgv } from "../loop/login-argv.ts";
 import { seatsFor } from "../seats.ts";
 import { word } from "./launch.ts";
-import { planUp } from "./plan.ts";
+import { launchView, missingNames } from "./launch-record.ts";
+import { planUp, type SeatPlan } from "./plan.ts";
 
 interface Child {
   pid: number;
@@ -15,6 +16,8 @@ export interface RestoreDeps {
   shell: string;
   bin: string;
   answerMs: number;
+  baseline: (dir: string) => ReadonlySet<string> | null;
+  envNames: (pid: number) => string[] | null;
   spawn: (argv: string[], cwd: string, env: Record<string, string>) => Child;
   started: (pid: number) => string | null;
   transcript: (session: string) => boolean;
@@ -32,7 +35,10 @@ export interface RestoreDeps {
   aborted: () => boolean;
 }
 
-export type Restored = { kind: "restored"; session: string; resumed: boolean; dir: string; exited: Promise<number> } | { kind: "running"; why: string } | { kind: "failed"; why: string };
+export type Restored =
+  | { kind: "restored"; session: string; resumed: boolean; dir: string; missing: string[]; exited: Promise<number> }
+  | { kind: "running"; why: string }
+  | { kind: "failed"; why: string };
 
 const POLL_MS = 100;
 const LATE_POLL_MS = 1_000;
@@ -50,13 +56,16 @@ function priorOf(prior: readonly PlacedSeat[]): PlacedSeat | null {
   return prior.reduce<PlacedSeat | null>((best, p) => (!best || (p.record.at ?? 0) > (best.record.at ?? 0) ? p : best), null);
 }
 
-function refusal(alias: string, as: string, deps: RestoreDeps): Restored | null {
-  const plan = planUp(loadConfig(), deps.live).find((p) => p.alias === alias && p.as === as);
+type Launchable = Extract<SeatPlan, { kind: "restore" }>["launch"];
+
+function refusal(alias: string, as: string, deps: RestoreDeps): Restored | { kind: "go"; launch: Launchable } {
+  const plan = planUp(loadConfig(), deps.live, undefined, (b, dir) => launchView(b, deps.baseline(dir))).find((p) => p.alias === alias && p.as === as);
   if (!plan) return { kind: "failed", why: `${as} has no seat in ${alias} on this computer` };
   switch (plan.kind) {
     case "restore":
+      return { kind: "go", launch: plan.launch };
     case "idle":
-      return null;
+      return { kind: "go", launch: plan.start.kind === "restore" ? plan.start.launch : { kind: "unrecorded", launcher: null } };
     case "running":
       return { kind: "running", why: plan.why };
     case "loop":
@@ -64,13 +73,15 @@ function refusal(alias: string, as: string, deps: RestoreDeps): Restored | null 
     case "unsupported":
     case "unknown":
     case "skipped":
+    case "launch":
       return { kind: "failed", why: plan.why };
   }
 }
 
 export async function restoreSeat(alias: string, as: string, bindMs: number, deps: RestoreDeps, env: Record<string, string | undefined> = process.env): Promise<Restored> {
   const refused = refusal(alias, as, deps);
-  if (refused) return refused;
+  if (refused.kind !== "go") return refused;
+  const launch = refused.launch;
   const token = newSeatToken();
   const reserved = reserveSeat(alias, as, token, deps.live);
   switch (reserved.kind) {
@@ -94,10 +105,11 @@ export async function restoreSeat(alias: string, as: string, bindMs: number, dep
   const resume = last.record.session && deps.transcript(last.record.session) ? last.record.session : undefined;
   const prompt = resume ? RESUMED_PROMPT : FRESH_PROMPT;
   const from = resume ? deps.transcriptSize(resume) : 0;
-  const argv = loginArgv(deps.shell, claudeArgv({ bin: deps.bin, ...(resume ? { resume } : {}), ...(last.record.model ? { model: last.record.model } : {}), prompt }), {
-    KIWI_CHANNEL: alias,
-    KIWI_AS: as,
-  });
+  const words = launch.launcher ?? [deps.bin];
+  const replay = launch.kind === "ready" ? launch.args : [];
+  const model = last.record.model && !replay.includes("--model") ? { model: last.record.model } : {};
+  const tail = claudeArgv({ bin: "", ...(resume ? { resume } : {}), ...model, prompt }).slice(1);
+  const argv = loginArgv(deps.shell, [...words, ...replay, ...tail], { KIWI_CHANNEL: alias, KIWI_AS: as });
   const childEnvOf = childEnv(env, token);
   const dir = last.dir;
   const child = deps.spawn(argv, dir, childEnvOf);
@@ -148,12 +160,18 @@ export async function restoreSeat(alias: string, as: string, bindMs: number, dep
     const noWake = await deps.wake(alias, as);
     if (noWake) return undo(`the new session can't be woken: ${noWake}`);
     const silent = await answered(session, () => exited);
-    if (silent) return undo(`started, but it is not answering: ${silent}; to start it by hand: ${byHand(session)}`);
-    return { kind: "restored", session, resumed: !!resume, dir, exited: child.exited };
+    const unchecked =
+      launch.kind === "ready" && !launch.checked
+        ? "; its launcher wasn't checked (the login shell's variables couldn't be read): if it was started through one, set it with kiwi up --set-launcher"
+        : "";
+    if (silent) return undo(`started, but it is not answering: ${silent}${unchecked}; to start it by hand: ${byHand(session)}`);
+    const names = deps.envNames(child.pid);
+    const missing = launch.kind === "ready" && names ? missingNames(launch.vars, names) : [];
+    return { kind: "restored", session, resumed: !!resume, dir, missing, exited: child.exited };
   }
 
   function byHand(session: string): string {
-    return `cd ${word(dir)} && ${[deps.bin, ...(resume ? ["--resume", session] : [])].map(word).join(" ")}`;
+    return `cd ${word(dir)} && ${[...words, ...replay, ...(resume ? ["--resume", session] : [])].map(word).join(" ")}`;
   }
 
   async function answered(session: string, gone: () => boolean): Promise<string | null> {

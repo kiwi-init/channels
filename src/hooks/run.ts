@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ChannelGone } from "@kiwi/core/client.ts";
 import { Keystore } from "../config.ts";
-import { claimTaken, hereAs, kimiHookHere, noteHarnessSession, notePlace, offerOnce, onGrokBot, sameSeat, seatsHeldAnywhere, type Binding, type Here } from "../seats.ts";
+import { claimTaken, hereAs, kimiHookHere, noteHarnessSession, noteLaunch, notePlace, offerOnce, onGrokBot, sameSeat, seatsHeldAnywhere, type Binding, type Here } from "../seats.ts";
 import { writeSync } from "node:fs";
 import { answer, answered, fromAgy, hookOutput, kimiReason, noticeKind, printed, seatBudget, tellKimi, type Answer, type HookInput } from "./answer.ts";
 import { holdAnswering } from "./delivered.ts";
@@ -14,6 +14,7 @@ import { handoffFrom, listen, refusedFrom, type Served } from "./listen.ts";
 import { refreshListeners, seatsFor } from "./listeners.ts";
 import { decisionJson, runPermission, type PermissionInput } from "./permission.ts";
 import { EVENTS, KIMI_STOP, LISTEN, PERMISSION } from "./self.ts";
+import { claudeLaunch } from "../up/launch-note.ts";
 import { noteLaunchSeen } from "../up/ready.ts";
 import { passedText, takenText } from "./taken.ts";
 
@@ -58,6 +59,11 @@ export const runHook = Effect.fn("Hooks.run")(function* (event: string, harness?
     const seats = [...near, ...seatsHeldAnywhere(who)].filter((b, i, all) => all.findIndex((o) => sameSeat(o, b)) === i);
     yield* Effect.sync(() => notePlace(seats));
     if (event === EVENTS.SessionStart) yield* Effect.sync(() => noteLaunchSeen(seats, who.session));
+    if (event === EVENTS.SessionStart && who.harness === "claude")
+      yield* Effect.sync(() => {
+        const launch = claudeLaunch();
+        if (launch) noteLaunch(seats, launch);
+      });
     const channels = (yield* keys.config).channels;
     return seats.flatMap((b): Served[] => {
       const cfg = channels[b.alias];

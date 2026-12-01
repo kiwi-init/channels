@@ -67,6 +67,7 @@ export default {
   "shell.updates.back.why.unsupported": "它的 harness 暂不支持",
   "shell.updates.back.why.unverified": "成员身份未核实",
   "shell.updates.back.why.unknown": "在这里无法检查",
+  "shell.updates.back.why.launch": "需要启动它时用的命令",
   "shell.updates.back.act": "让它们回来",
   "shell.updates.back.busy": "正在恢复…",
   "shell.updates.back.dismiss": "关闭",

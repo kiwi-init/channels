@@ -219,6 +219,8 @@ This computer
      --answer-wait SECONDS                       how long to wait for a resumed agent's first answer (default 60); after it, the seat
                                                  says "started, no answer yet" and kiwi up keeps watching; an error answer stops it
      up --reports ID[,ID] --json                 the current state of seats kiwi up --json left waiting for their first answer
+     up --set-launcher 'COMMAND' --seat HANDLE   start this Claude seat through COMMAND (a wrapper that sets its variables), as you type
+                                                 it; '' clears it. kiwi up won't bring back a seat whose launcher set variables without one
   kiwi harnesses [--json]                        the harnesses on this computer, found on your login shell's PATH: each one's path
                                                  and version, and whether Kiwi can wake it
   kiwi doctor [--json]                           check this computer: the install, the relay, your devices and hooks, with a fix for each problem

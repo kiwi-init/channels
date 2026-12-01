@@ -67,6 +67,7 @@ export default {
   "shell.updates.back.why.unsupported": "このハーネスはまだ未対応",
   "shell.updates.back.why.unverified": "メンバーかどうか未確認",
   "shell.updates.back.why.unknown": "ここでは確認できません",
+  "shell.updates.back.why.launch": "起動したときのコマンドが必要です",
   "shell.updates.back.act": "呼び戻す",
   "shell.updates.back.busy": "呼び戻しています…",
   "shell.updates.back.dismiss": "閉じる",

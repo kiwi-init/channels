@@ -13,6 +13,7 @@ const words = {
   "shell.updates.back.why.unsupported": "its harness isn't supported yet",
   "shell.updates.back.why.unverified": "membership not checked",
   "shell.updates.back.why.unknown": "can't check it here",
+  "shell.updates.back.why.launch": "needs the command it was started with",
   "shell.updates.back.act": "Bring them back",
   "shell.updates.back.busy": "Bringing back…",
   "shell.updates.back.dismiss": "Dismiss",

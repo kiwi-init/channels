@@ -19,6 +19,7 @@ import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { agyHere, deepcodeAncestor, geminiAncestor, kimiAncestor, kimiCodePid, mimoHere, piHere, zcodePid, type ProcessTree } from "./ancestry.ts";
 import { loadConfig, updateConfig, type Config, type SeatOffered, type SeatRecord, type SeatTaken, type SeatTook } from "./config.ts";
+import type { LaunchRecord } from "./config/file.ts";
 import { pinnedFor } from "./harness-bin.ts";
 import { holdsSeat, seatHeldAway, seatHolds, seatRefusal, upLaunch } from "./hold.ts";
 import { pidAlive, processStart } from "./pid.ts";
@@ -256,7 +257,8 @@ export function bindDirectory(dir: string, b: Binding, opened?: number): boolean
     const others = seatsAt(cfg, at).filter((s) => !sameSeat(s, b));
     const holds = seatHolds(cfg, b.alias, b.as);
     const replaced = seatsAt(cfg, at).find((s) => sameSeat(s, b));
-    store(cfg, at, [...others, { ...b, ...pinnedFor(b), ...(b.pid && !b.started ? startOf(b.pid) : {}), ...(holds ? { holds } : {}), at: Date.now() }]);
+    const kept = { ...(replaced?.launcher && !b.launcher ? { launcher: replaced.launcher } : {}), ...(replaced?.launch && !b.launch ? { launch: replaced.launch } : {}) };
+    store(cfg, at, [...others, { ...b, ...kept, ...pinnedFor(b), ...(b.pid && !b.started ? startOf(b.pid) : {}), ...(holds ? { holds } : {}), at: Date.now() }]);
     if (replaced?.session && replaced.session !== b.session) noteTaken(cfg, { alias: b.alias, as: b.as, from: replaced.session, dir: at, at: Date.now() });
   });
   return bound;
@@ -522,6 +524,25 @@ export function notePlace(seats: readonly Binding[], env: Record<string, string 
         c,
         dir,
         at.map((b) => (same(b) ? { ...omit(b, "tmux"), ...(tmux ? { tmux } : {}) } : b)),
+      );
+    }
+  });
+}
+
+export function noteLaunch(seats: readonly Binding[], launch: LaunchRecord): void {
+  if (!seats.length) return;
+  const keys = new Set(seats.map((b) => `${b.alias}\u0000${b.as}`));
+  const same = (b: Binding) => keys.has(`${b.alias}\u0000${b.as}`);
+  const held = (b: Binding): boolean => JSON.stringify(b.launch ?? null) === JSON.stringify(launch);
+  if (seats.every(held)) return;
+  updateConfig((c) => {
+    for (const dir of Object.keys(c.bindings ?? {})) {
+      const at = seatsAt(c, dir);
+      if (!at.some(same)) continue;
+      store(
+        c,
+        dir,
+        at.map((b) => (same(b) ? { ...b, launch } : b)),
       );
     }
   });

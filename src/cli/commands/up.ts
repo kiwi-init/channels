@@ -1,6 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { parseDuration } from "@kiwi/core/format.ts";
+import { omit } from "@kiwi/core/omit.ts";
 import { openSession } from "../../agent.ts";
 import { loadConfig, type SeatRecord } from "../../config.ts";
 import { pathOf } from "../../daemon/wake.ts";
@@ -9,7 +10,11 @@ import { claudeAnswer, claudeSession, claudeTranscript, claudeTranscriptAt, clau
 import { descendantsOf } from "../../loop/kimi.ts";
 import { recipeFor } from "../../loop/recipes.ts";
 import { processes } from "../../loop/tmux.ts";
-import { loginPath, loginShell } from "../../login-shell.ts";
+import { commandKind, loginEnvNames, loginPath, loginShell } from "../../login-shell.ts";
+import { launchShell } from "../../loop/login-argv.ts";
+import { procEnvNames } from "../../ancestry.ts";
+import { launcherWords, launchView } from "../../up/launch-record.ts";
+import { updateConfig } from "../../config.ts";
 import { bootId, pidAlive } from "../../pid.ts";
 import { outcomeJson, outcomeLine, upAll, type Outcome } from "../../up/all.ts";
 import { printedLine, tmuxLauncher } from "../../up/launch.ts";
@@ -25,7 +30,7 @@ import { args, opt } from "../args.ts";
 import { type Command, die, keepDaemon, out } from "../context.ts";
 
 const USAGE =
-  "usage: kiwi up [--dry-run] [--json] [--since 7d] [--only CHANNEL[/HANDLE]]... [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --seat HANDLE [-c CHANNEL] [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --reports ID[,ID]... --json";
+  "usage: kiwi up [--dry-run] [--json] [--since 7d] [--only CHANNEL[/HANDLE]]... [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --seat HANDLE [-c CHANNEL] [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --reports ID[,ID]... --json · kiwi up --set-launcher 'COMMAND' --seat HANDLE [-c CHANNEL] [--json]";
 const BIND_MS = 60_000;
 const ANSWER_MS = 60_000;
 const REPORT_KEEP_MS = 86_400_000;
@@ -96,10 +101,21 @@ const membership = (plans: readonly SeatPlan[]) =>
     const asked = new Map<string, string[]>();
     const order = [...plans.filter((p) => p.kind === "running"), ...plans.filter((p) => p.kind !== "running")];
     for (const p of order) asked.set(p.alias, [...(asked.get(p.alias) ?? []), p.as]);
-    const wanted = new Set(plans.filter((p) => p.kind === "restore" || p.kind === "loop" || p.kind === "idle" || p.kind === "unsupported").map((p) => p.alias));
+    const wanted = new Set(plans.filter((p) => p.kind === "restore" || p.kind === "loop" || p.kind === "idle" || p.kind === "unsupported" || p.kind === "launch").map((p) => p.alias));
     const found = new Map<string, Roll>();
     for (const [alias, handles] of asked) if (wanted.has(alias)) found.set(alias, yield* readMembers(alias, handles));
     return (alias: string, as: string): Membership => membershipIn(alias, found.get(alias), as);
+  });
+
+const baselinesFor = (wanted: (b: SeatRecord) => boolean) =>
+  Effect.promise(async () => {
+    const dirs = Object.entries(loadConfig().bindings ?? {})
+      .filter(([, v]) => (Array.isArray(v) ? v : [v]).some((b) => b.harness === "claude" && b.launch !== undefined && wanted(b)))
+      .map(([dir]) => dir);
+    const shell = launchShell(loginShell());
+    const read = await Promise.all(dirs.map(async (dir) => [dir, await loginEnvNames(shell, dir, process.env)] as const));
+    const found = new Map(read.map(([dir, names]) => [dir, names ? new Set(names) : null]));
+    return (dir: string): ReadonlySet<string> | null => found.get(dir) ?? null;
   });
 
 const lastUsed = (b: SeatRecord): number => Math.max(b.at ?? 0, b.seen ?? 0, (b.harness === "claude" && b.session ? claudeTranscriptAt(b.session) : null) ?? 0);
@@ -140,6 +156,7 @@ const oneSeat = (handle: string, bindMs: number, answerMs: number, report: strin
     if (wrote?.kind === "wrote") process.stderr.write(`kiwi up: installed ${recipe.label}'s Kiwi hooks: ${wrote.what}\n`);
     if (wrote?.kind === "refused") process.stderr.write(`kiwi up: ${recipe.label}'s Kiwi hooks: ${wrote.why}\n`);
     yield* keepDaemon;
+    const baseline = yield* baselinesFor((b) => b.alias === alias && b.as === handle);
     const stop = { asked: false };
     const asked = () => void (stop.asked = true);
     process.on("SIGTERM", asked);
@@ -149,6 +166,8 @@ const oneSeat = (handle: string, bindMs: number, answerMs: number, report: strin
       shell: loginShell(),
       bin,
       answerMs,
+      baseline,
+      envNames: procEnvNames,
       spawn: (argv, cwd, env) => {
         const child = Bun.spawn(argv, { cwd, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
         return { pid: child.pid, exited: child.exited };
@@ -182,7 +201,11 @@ const oneSeat = (handle: string, bindMs: number, answerMs: number, report: strin
       writeReport(
         report,
         restored.kind === "restored"
-          ? { result: "restored", why: restored.resumed ? "it resumed its session and answered" : "a fresh session took the seat and answered" }
+          ? {
+              result: "restored",
+              why: `${restored.resumed ? "it resumed its session and answered" : "a fresh session took the seat and answered"}${restored.missing.length ? `; not restored: ${restored.missing.join(", ")}` : ""}`,
+              ...(restored.missing.length ? { vars: restored.missing } : {}),
+            }
           : { result: restored.kind, why: restored.why },
       );
     switch (restored.kind) {
@@ -236,7 +259,13 @@ const everySeat = (bindMs: number, answerMs: number) =>
     if (typeof selection === "string") return yield* die(`${selection}; ${USAGE}`);
     const choose = chooser(opt.since);
     if (typeof choose === "string") return yield* die(choose);
-    const every = planUp(loadConfig(), (b) => sessionLiveness(b), choose);
+    const baseline = yield* baselinesFor(() => true);
+    const every = planUp(
+      loadConfig(),
+      (b) => sessionLiveness(b),
+      choose,
+      (b, dir) => launchView(b, baseline(dir)),
+    );
     const planned = pickSeats(every, selection);
     if (typeof planned === "string") return yield* die(planned);
     const tmux = Bun.which(process.env.KIWI_TMUX || "tmux");
@@ -283,10 +312,39 @@ const everySeat = (bindMs: number, answerMs: number) =>
     return lateFailed || outcomes.some((o) => o.result === "failed") ? 1 : 0;
   });
 
+const setLauncher = (text: string, handle: string | undefined) =>
+  Effect.gen(function* () {
+    if (handle === undefined) return yield* die(`--set-launcher needs --seat HANDLE; ${USAGE}`);
+    const alias = seatChannel(handle);
+    if (!alias) return yield* die(`${handle} has a seat in several channels, or none, on this computer: pass -c CHANNEL`);
+    const clear = !text.trim();
+    const words = clear ? null : launcherWords(text);
+    if (!clear && !words) return yield* die("a launcher is a command and its arguments in plain words (letters, digits and @%+=:,./-_), as you type it");
+    const kind = words ? yield* Effect.promise(() => commandKind(launchShell(loginShell()), words[0] ?? "", process.env)) : null;
+    if (words && kind === "missing") return yield* die(`${words[0]} isn't a command, function or alias your login shell knows, so nothing was set`);
+    let found = false;
+    updateConfig((c) => {
+      for (const [dir, v] of Object.entries(c.bindings ?? {})) {
+        const seats = Array.isArray(v) ? v : [v];
+        if (!seats.some((b) => b.alias === alias && b.as === handle)) continue;
+        found = true;
+        const next = seats.map((b) => {
+          if (b.alias !== alias || b.as !== handle) return b;
+          return words ? { ...b, launcher: words.join(" ") } : omit(b, "launcher");
+        });
+        c.bindings = { ...c.bindings, [dir]: next.length === 1 && next[0] ? next[0] : next };
+      }
+    });
+    if (!found) return yield* die(`${handle} has no seat in ${alias} on this computer`);
+    if (opt.json) return out(JSON.stringify({ channel: alias, handle, launcher: words ? words.join(" ") : null, kind }));
+    return out(words ? `${handle} in ${alias} now starts with: ${words.join(" ")} (${kind ?? "unchecked"})` : `${handle} in ${alias} starts with claude again`);
+  });
+
 export const upCommands: Record<string, Command> = {
   up: () =>
     Effect.gen(function* () {
       if (args[1] !== undefined) return yield* die(USAGE);
+      if (opt["set-launcher"] !== undefined) return yield* setLauncher(opt["set-launcher"], opt.seat);
       if (opt.reports !== undefined) {
         const ids = opt.reports.split(",").filter(Boolean);
         if (!opt.json || !ids.length || !ids.every(isReportId) || opt.seat !== undefined || opt.only !== undefined || opt["dry-run"]) return yield* die(USAGE);

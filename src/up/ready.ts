@@ -27,7 +27,7 @@ export function forgetLaunch(key: string): void {
   rmSync(fileOf(key), { force: true });
 }
 
-export type Report = { result: "restored" | "running" | "failed" | "waiting"; why: string };
+export type Report = { result: "restored" | "running" | "failed" | "waiting"; why: string; vars?: string[] };
 
 export const NO_ANSWER_YET = "started, no answer yet";
 
@@ -47,7 +47,8 @@ export function readReport(id: string): Report | null {
   try {
     const r: unknown = JSON.parse(readFileSync(reportOf(id), "utf8"));
     if (typeof r !== "object" || r === null || !("result" in r) || !("why" in r) || typeof r.why !== "string") return null;
-    return r.result === "restored" || r.result === "running" || r.result === "failed" || r.result === "waiting" ? { result: r.result, why: r.why } : null;
+    const vars = "vars" in r && Array.isArray(r.vars) && r.vars.every((v: unknown) => typeof v === "string") ? { vars: r.vars as string[] } : {};
+    return r.result === "restored" || r.result === "running" || r.result === "failed" || r.result === "waiting" ? { result: r.result, why: r.why, ...vars } : null;
   } catch {
     // The seat's own kiwi up hasn't reported yet.
     return null;

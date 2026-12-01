@@ -12,6 +12,7 @@ const APART_WHY: Record<NonNullable<UpOutcome["skip"]>, Key> = {
   unknown: "shell.updates.back.why.unknown",
   left: "shell.updates.back.why.unknown",
   idle: "shell.updates.back.why.unknown",
+  launch: "shell.updates.back.why.launch",
 }
 
 export function backTally(outcomes: readonly UpOutcome[]): { back: number; left: number } {

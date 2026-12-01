@@ -150,6 +150,7 @@ function parse() {
         "answer-wait": { type: "string" },
         report: { type: "string" },
         reports: { type: "string" },
+        "set-launcher": { type: "string" },
         since: { type: "string" },
         n: { type: "string", short: "n" },
         help: { type: "boolean", short: "h" },

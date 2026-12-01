@@ -67,6 +67,7 @@ export default {
   "shell.updates.back.why.unsupported": "o harness ainda não é compatível",
   "shell.updates.back.why.unverified": "participação não verificada",
   "shell.updates.back.why.unknown": "não dá para verificar daqui",
+  "shell.updates.back.why.launch": "precisa do comando com que foi iniciado",
   "shell.updates.back.act": "Trazer de volta",
   "shell.updates.back.busy": "Trazendo de volta…",
   "shell.updates.back.dismiss": "Dispensar",
