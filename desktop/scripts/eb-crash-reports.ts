@@ -138,7 +138,15 @@ function show(runs: string): void {
   const lines = existsSync(recorded) ? readFileSync(recorded, "utf8").split("\n").filter(Boolean) : [];
   const launches = launchesOf(lines.map(launchLine).filter((l) => l !== null));
   const now = Date.now();
-  const reports = reportFiles().map((file) => ({ file, report: crashReport(file, readFileSync(file, "utf8")) }));
+  const reports = reportFiles().flatMap((file) => {
+    try {
+      return [{ file, report: crashReport(file, readFileSync(file, "utf8")) }];
+    } catch (e) {
+      // Gone between the listing and the read (ReportCrash retires old reports): say so, and the rest still print.
+      console.log(`${basename(file)} couldn't be read: ${e instanceof Error ? e.message : String(e)}`);
+      return [];
+    }
+  });
   const ours = new Map<Launch, CrashReport[]>();
   const others: string[] = [];
   for (const { file, report } of reports) {
@@ -167,7 +175,12 @@ function show(runs: string): void {
   if (ours.size) mkdirSync(join(runs, "crash-reports"), { recursive: true });
   for (const [l, crashed] of ours) {
     for (const r of crashed) {
-      copyFileSync(r.file, join(runs, "crash-reports", basename(r.file)));
+      try {
+        copyFileSync(r.file, join(runs, "crash-reports", basename(r.file)));
+      } catch (e) {
+        // Gone after it was read: its frames still print below, only the upload misses it.
+        console.log(`${basename(r.file)} couldn't be copied for the upload: ${e instanceof Error ? e.message : String(e)}`);
+      }
       console.log(`CRASH ${basename(r.file)}: ${r.procName} pid ${r.pid} (parent ${r.parentPid}), launched ${iso(r.launched)}, ${r.exception}`);
       console.log(`  from ${l.check}'s launch at ${iso(l.started)} (launcher pid ${l.pid}): ${r.procPath}`);
       for (const [n, f] of r.frames.slice(0, FRAMES).entries()) console.log(`  ${String(n).padStart(2)}  ${f.image}  ${f.symbol ?? "???"}${f.offset === null ? "" : ` + ${f.offset}`}`);
