@@ -32,9 +32,9 @@ afterAll(() => {
   for (const d of made) rmSync(d, { recursive: true, force: true });
 });
 
-function run(home: string, args: string[], extra: Record<string, string> = {}) {
+function run(home: string, args: string[], extra: Record<string, string> = {}, cwd = scratch("work")) {
   const p = spawnOwned(kiwiCmd(["join", ...args, "--model", "test-model"]), {
-    cwd: scratch("work"),
+    cwd,
     env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_JOIN_POLL_MS: "100", KIWI_NO_HOOKS: "1", CLAUDECODE: "", CLAUDE_CONFIG_DIR: scratch("claude"), CLAUDE_PROJECT_DIR: "", ...extra },
     stdin: "ignore",
     stdout: "pipe",
@@ -110,4 +110,26 @@ test("an invite naming a member whose key this computer holds doesn't make a fre
 
   const named = await run(home, [code, "--as", "calm-heron", "--timeout", "20s"], { CODEX_THREAD_ID: "fresh-thread" });
   expect([named.exit, named.out]).toEqual([0, expect.stringContaining("resumed")]);
+});
+
+test("an invite join that timed out before approval is finished by the same caller repeating it, on the same request (#20527)", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const ownerCh = new Channel(access, relay, owner);
+  const home = scratch("retry-home");
+  const token = await mintInvite(owner, access.roomId, { handle: "slow-otter" });
+  const env = { CODEX_THREAD_ID: "waiting-thread" };
+  const work = scratch("retry-work");
+  const first = await run(home, [code, "--invite", token, "--timeout", "3s"], env, work);
+  expect(first.exit).toBe(3);
+  expect(first.out).toContain("asked to join as slow-otter.");
+  expect(first.out + first.err).toContain("run exactly the same command again");
+
+  const stranger = await run(home, [code, "--invite", token, "--timeout", "5s"], { CODEX_THREAD_ID: "other-thread" }, work);
+  expect(stranger.exit).toBe(2);
+  expect(stranger.err).toContain("the invite names slow-otter, who is already a member with a key on this computer");
+
+  const [again] = await Promise.all([run(home, [code, "--invite", token, "--timeout", "60s"], env, work), approveWhenReady(ownerCh, "slow-otter")]);
+  expect([again.exit, again.err]).toEqual([0, expect.stringContaining("joined")]);
+  expect((await ownerCh.members()).filter((m) => m.active && m.name === "slow-otter")).toHaveLength(1);
 });

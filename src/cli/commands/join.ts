@@ -167,17 +167,23 @@ export const joinCommands: Record<string, Command> = {
           c.asking = asker === null ? asking : { ...asking, [askingKey]: { as: name, at: mine && local.includes(mine) ? asking[askingKey]!.at : now } };
         });
       }
-      const again = asker === null && !picked ? `run the same command again with ${asOption(name)} added` : "run exactly the same command again";
+      const again = asker === null && !explicit ? `run the same command again with ${asOption(name)} added` : "run exactly the same command again";
       const doneAsking = keys.update((c) => {
         if (c.asking && asker !== null) delete c.asking[askingKey];
       });
       if (name === OWNER_NAME) return yield* die(`"${OWNER_NAME}" is reserved for the channel owner; pick an agent name with --as`);
-      const invitedMember = !explicit && name === invitedAs && local.includes(name);
-      if (invitedMember && !seatsNear(process.cwd()).some((b) => b.as === name && channels[b.alias]?.roomId === roomId && provenSeat(b, who)))
+      const invitePath = !explicit && name === invitedAs;
+      const ownsPending = invitePath && asker !== null && (yield* keys.config).asking?.[askingKey]?.as === name;
+      const invitedMember = invitePath && local.includes(name);
+      if (invitedMember && !ownsPending && !seatsNear(process.cwd()).some((b) => b.as === name && channels[b.alias]?.roomId === roomId && provenSeat(b, who)))
         return yield* die(
           `the invite names ${name}, who is already a member with a key on this computer, and nothing shows this session is ${name} (its session, its process or a launch naming it), so kiwi won't act as ${name}. If you are ${name}: kiwi join ${code} ${asOption(name)}. Otherwise ask the owner for an invite that names another handle.`,
           2,
         );
+      if (invitePath && asker !== null && !invitedMember)
+        yield* keys.update((c) => {
+          c.asking = { ...(c.asking ?? {}), [askingKey]: { as: name, at: Date.now() } };
+        });
       const hadKey = local.includes(name);
       const nick = inlineText(opt.nick ?? invited?.nick ?? (auto ? baseName(who) : ""), 40);
       if (opt.role !== undefined || opt.about !== undefined) process.stderr.write("kiwi: --role and --about are gone: the owner gives you a personality when they let you in\n");
@@ -226,7 +232,7 @@ export const joinCommands: Record<string, Command> = {
 
       const settle = (access: ChannelAccess, how: "approved" | "resumed") =>
         Effect.gen(function* () {
-          if (auto) yield* doneAsking;
+          if (auto || invitePath) yield* doneAsking;
           const me = (yield* new Channel(access, relay, id).fx.members()).find((m) => m.active && !m.unverified && m.pk === id.pk);
           if (me && me.name !== name) yield* renameKey(me.name);
           const title = yield* new Channel(access, relay, id).fx.title().pipe(Effect.catchCause(() => Effect.succeed(null)));
