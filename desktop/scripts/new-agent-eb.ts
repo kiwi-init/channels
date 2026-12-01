@@ -309,8 +309,18 @@ try {
       .join("\n")}`,
   );
 
+  await step(second, "the DM's terminal again", 10_000, () =>
+    second.evaluate(
+      () => {
+        document.querySelector<HTMLButtonElement>(".main .agent-dm .agent-dm-seg button")?.click();
+        return !!document.querySelector(".main .agent-dm .agent-dm-term .term");
+      },
+      null,
+      2_000,
+    ),
+  ).catch(() => fail("the DM's terminal tab didn't show the terminal again before the quit"));
   await until("the stand-in done listening", 30_000, async () => ((await screenOf(pane)).includes("stand-in agent: done listening") ? true : null)).catch(() => null);
-  await later(1_000);
+  await later(1_500);
   const kept = { pid: panePid(pane), screen: await screenOf(pane), daemons: daemonPids() };
   second.close();
   d = null;
