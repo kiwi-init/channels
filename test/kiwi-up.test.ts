@@ -1,15 +1,15 @@
 import { spawnOwned } from "./owned.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { wakePath } from "@kiwi/core/wake.ts";
 import { loadConfig, updateConfig, type Config, type SeatRecord } from "../src/config.ts";
 import { abandonReserved, adoptReserved, bindHeldSeat, holdSeat, reserveSeat, SEAT_TOKEN, UP_LAUNCH, type Liveness } from "../src/hold.ts";
-import { claudeArgv, claudeTranscript } from "../src/loop/claude.ts";
+import { answerIn, claudeAnswer, claudeArgv, claudeTranscript, claudeTranscriptSize, type ClaudeAnswer, type ClaudeStatus } from "../src/loop/claude.ts";
 import { processStart } from "../src/pid.ts";
 import { seatsFor } from "../src/seats.ts";
-import { onlyArgs, readUpChoices, readUpOutcomes, readUpPicks } from "@kiwi/core/up-outcome.ts";
+import { onlyArgs, readUpChoices, readUpOutcomes, readUpPicks, readUpReports } from "@kiwi/core/up-outcome.ts";
 import { outcomeJson, outcomeLine, upAll } from "../src/up/all.ts";
 import { printedLine, seatArgv, tmuxLauncher, type Launcher } from "../src/up/launch.ts";
 import { sessionLiveness, type Probe } from "../src/up/liveness.ts";
@@ -17,7 +17,7 @@ import { NO_SAMPLE, planJson, planUp, runningAtShutdown, usedSince, withMembers,
 import { pickSeats, readersFor, readSelection } from "../src/up/select.ts";
 import { beforeThisBoot, nextRunning, noteRunning, readRunning } from "../src/up/running.ts";
 import { FRESH_PROMPT, RESUMED_PROMPT, restoreSeat, type RestoreDeps } from "../src/up/restore.ts";
-import type { Report } from "../src/up/ready.ts";
+import { readReport, writeReport, type Report } from "../src/up/ready.ts";
 
 let home = "";
 let dir = "";
@@ -73,6 +73,11 @@ interface Fake {
   transcripts: Set<string>;
   wakeWhy: { value: string | null };
   hooked: { value: boolean };
+  answer: { value: ClaudeAnswer; after: number };
+  status: { value: { status: ClaudeStatus; since: number | null } | null };
+  waited: { count: number };
+  sizes: Map<string, number>;
+  asked: { session: string; from: number; prompt: string }[];
 }
 
 function fake(): Fake {
@@ -82,6 +87,12 @@ function fake(): Fake {
   const transcripts = new Set<string>();
   const wakeWhy: { value: string | null } = { value: null };
   const hooked = { value: true };
+  const answer: Fake["answer"] = { value: { kind: "answered" }, after: 0 };
+  const status: Fake["status"] = { value: null };
+  const waited = { count: 0 };
+  const sizes = new Map<string, number>();
+  const asked: Fake["asked"] = [];
+  let answerPolls = 0;
   const bound = new Map<string, string>();
   let clock = Date.now();
   const polls = new Map<number, number>();
@@ -89,6 +100,7 @@ function fake(): Fake {
   const deps: RestoreDeps = {
     shell: "/bin/sh",
     bin: "claude",
+    answerMs: 60_000,
     spawn: (argv, cwd, env) => {
       const child = spawnOwned(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
       children.push(child);
@@ -108,6 +120,14 @@ function fake(): Fake {
     seen: (token) => (hooked.value ? (bound.get(token) ?? null) : null),
     forget: (token) => void bound.delete(token),
     transcript: (session) => transcripts.has(session),
+    transcriptSize: (session) => sizes.get(session) ?? 0,
+    answer: (session, from, prompt) => {
+      asked.push({ session, from, prompt });
+      answerPolls += 1;
+      return answerPolls > answer.after ? answer.value : { kind: "none" };
+    },
+    status: () => status.value,
+    waiting: () => void (waited.count += 1),
     stop: async (pid) => {
       stopped.push(pid);
       const child = children.find((c) => c.pid === pid);
@@ -123,7 +143,7 @@ function fake(): Fake {
     now: () => clock,
     aborted: () => false,
   };
-  return { deps, spawned, stopped, bindAfter, transcripts, wakeWhy, hooked };
+  return { deps, spawned, stopped, bindAfter, transcripts, wakeWhy, hooked, answer, status, waited, sizes, asked };
 }
 
 const hookView = (who: string, env: Record<string, string>, pid?: number) => seatsFor(dir, { who: { harness: "claude", session: who, ...(pid ? { pid } : {}) }, env, claim: false }).map((b) => b.as);
@@ -310,7 +330,7 @@ test("with no launcher, kiwi up prints one quoted line per seat and changes noth
   });
   const before = JSON.stringify(loadConfig());
   const plans = planUp(loadConfig(), testLive);
-  const outcomes = await upAll(plans, null, ["kiwi"], 60, 1_000, {
+  const outcomes = await upAll(plans, null, ["kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 1_000, {
     load: loadConfig,
     sleep: async () => {},
     now: () => Date.now(),
@@ -352,10 +372,10 @@ test("kiwi up opens one window per seat and reports each as restored once its se
     reserve: () => ({ kind: "held" as const, prior: [] }),
     abandon: () => {},
   };
-  const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["/bin/kiwi"], 300, 10_000, deps);
+  const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["/bin/kiwi"], { bindSeconds: 300, answerSeconds: 60 }, 10_000, deps);
   expect(opened).toEqual([
-    ["ok", dir, "/bin/kiwi", "up", "--seat", "ok", "-c", "ch", "--bind-timeout", "300", "--report", "0000000000000001"],
-    ["stuck", dir, "/bin/kiwi", "up", "--seat", "stuck", "-c", "ch", "--bind-timeout", "300", "--report", "0000000000000002"],
+    ["ok", dir, "/bin/kiwi", "up", "--seat", "ok", "-c", "ch", "--bind-timeout", "300", "--answer-wait", "60", "--report", "0000000000000001"],
+    ["stuck", dir, "/bin/kiwi", "up", "--seat", "stuck", "-c", "ch", "--bind-timeout", "300", "--answer-wait", "60", "--report", "0000000000000002"],
   ]);
   expect(forgotten).toEqual(["0000000000000001", "0000000000000002"]);
   expect(outcomes.map((o) => [o.plan.as, o.result])).toEqual([
@@ -504,9 +524,9 @@ test("two kiwi up runs on a dead loop: the second, planned before the first loop
     reserve: (p: { alias: string; as: string }, token: string) => reserveSeat(p.alias, p.as, token, sessionLiveness),
     abandon: () => {},
   };
-  const a = await upAll(plansA, launcher, ["kiwi"], 60, 10_000, deps);
+  const a = await upAll(plansA, launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 10_000, deps);
   expect(a.map((o) => o.result)).toEqual(["restored"]);
-  const b = await upAll(plansB, launcher, ["kiwi"], 60, 10_000, deps);
+  const b = await upAll(plansB, launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 10_000, deps);
   expect(b.map((o) => o.result)).toEqual(["running"]);
   expect(opened.length).toBe(1);
   expect(seatOf("lp")).toMatchObject({ session: "live", pid: child.pid, loop: true });
@@ -534,7 +554,7 @@ test("the parent waits for each seat's own report: an intermediate bind that lat
     reserve: () => ({ kind: "held" as const, prior: [] }),
     abandon: () => {},
   };
-  const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["kiwi"], 60, 10_000, deps);
+  const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 10_000, deps);
   expect(outcomes.map((o) => (o.result === "printed" ? o.line : [o.result, o.why]))).toEqual([["failed", "the new session can't be woken: hooks missing"]]);
   expect(ticks).toBe(3);
 });
@@ -639,7 +659,7 @@ test("--only starts only the picked seats: two channels, three seats, one picked
   const other = twoChannels();
   const opened: string[] = [];
   const launcher: Launcher = { name: "tmux", open: (at) => (opened.push(`${at.alias}/${at.as}`), null) };
-  const outcomes = await upAll(picked(planUp(loadConfig(), testLive), ["ops/c"]), launcher, ["/bin/kiwi"], 60, 1_000, noOpen());
+  const outcomes = await upAll(picked(planUp(loadConfig(), testLive), ["ops/c"]), launcher, ["/bin/kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 1_000, noOpen());
   expect(opened).toEqual(["ops/c"]);
   expect(outcomes.map((o) => [o.plan.alias, o.plan.as, o.plan.dir, o.result])).toEqual([["ops", "c", other, "restored"]]);
 });
@@ -666,7 +686,14 @@ test("a picked seat that came back since the plan was shown is reported running 
   expect(planUp(loadConfig(), testLive).find((p) => p.as === "c")?.kind).toBe("restore");
   place(other, { ...deadClaude("c"), alias: "ops", pid: process.pid, started: processStart(process.pid) ?? "" });
   const opened: string[] = [];
-  const outcomes = await upAll(picked(planUp(loadConfig(), testLive), ["ops/c"]), { name: "tmux", open: (at) => (opened.push(at.as), null) }, ["/bin/kiwi"], 60, 1_000, noOpen());
+  const outcomes = await upAll(
+    picked(planUp(loadConfig(), testLive), ["ops/c"]),
+    { name: "tmux", open: (at) => (opened.push(at.as), null) },
+    ["/bin/kiwi"],
+    { bindSeconds: 60, answerSeconds: 60 },
+    1_000,
+    noOpen(),
+  );
   expect(opened).toEqual([]);
   expect(outcomes.map((o) => [o.plan.as, o.result])).toEqual([["c", "running"]]);
 });
@@ -751,4 +778,202 @@ test("the picker's plan decodes strictly: a malformed row or a missing tmux is n
   expect(readUpChoices(JSON.stringify({ tmux: true, seats: [] }))).toEqual({ seats: [], tmux: true });
   expect(readUpChoices(JSON.stringify({ tmux: false, seats: [good] }))).toEqual({ seats: [good], tmux: false });
   expect(readUpOutcomes(JSON.stringify({ seats: [good, { handle: "broken" }] }))).toEqual([good]);
+});
+
+const entry = (type: "user" | "assistant", text: string, error = false) =>
+  JSON.stringify({ type, message: { role: type, content: [{ type: "text", text }] }, ...(error ? { isApiErrorMessage: true } : {}) });
+
+test("the first answer is read from the transcript after the resume prompt: an error answer, a real one, a turn begun, nothing yet (#21470)", () => {
+  const before = [entry("user", RESUMED_PROMPT), entry("assistant", "an answer from an earlier resume")].join("\n");
+  expect(answerIn(`${before}\n`, RESUMED_PROMPT)).toEqual({ kind: "answered" });
+  expect(answerIn("", RESUMED_PROMPT)).toEqual({ kind: "none" });
+  expect(answerIn(entry("assistant", "an answer before any prompt"), RESUMED_PROMPT)).toEqual({ kind: "none" });
+  expect(answerIn(`${entry("user", RESUMED_PROMPT)}\n{"type":"assist`, RESUMED_PROMPT)).toEqual({ kind: "begun" });
+  expect(answerIn([entry("user", RESUMED_PROMPT), entry("assistant", "API Error: 400 bad request\nmore detail", true)].join("\n"), RESUMED_PROMPT)).toEqual({
+    kind: "error",
+    line: "API Error: 400 bad request",
+  });
+  expect(answerIn([entry("user", FRESH_PROMPT), entry("assistant", "on it")].join("\n"), FRESH_PROMPT)).toEqual({ kind: "answered" });
+  expect(answerIn([entry("user", RESUMED_PROMPT), entry("user", "[Request interrupted by user]")].join("\n"), RESUMED_PROMPT)).toEqual({ kind: "interrupted" });
+});
+
+test("an answer from before the resume never counts: only the transcript past its size at launch is read (#21470)", () => {
+  const claude = join(home, "claude");
+  const env = { CLAUDE_CONFIG_DIR: claude };
+  mkdirSync(join(claude, "projects", "p"), { recursive: true });
+  const file = join(claude, "projects", "p", "s-1.jsonl");
+  writeFileSync(file, [entry("user", RESUMED_PROMPT), entry("assistant", "answered last time")].join("\n") + "\n");
+  const from = claudeTranscriptSize("s-1", env);
+  expect(from).toBeGreaterThan(0);
+  expect(claudeAnswer("s-1", 0, RESUMED_PROMPT, env)).toEqual({ kind: "answered" });
+  expect(claudeAnswer("s-1", from, RESUMED_PROMPT, env)).toEqual({ kind: "none" });
+  appendFileSync(file, entry("user", RESUMED_PROMPT) + "\n");
+  expect(claudeAnswer("s-1", from, RESUMED_PROMPT, env)).toEqual({ kind: "begun" });
+  appendFileSync(file, entry("assistant", "back now") + "\n");
+  expect(claudeAnswer("s-1", from, RESUMED_PROMPT, env)).toEqual({ kind: "answered" });
+  expect(claudeTranscriptSize("nobody", env)).toBe(0);
+});
+
+test("a resumed agent is back at its first answer while its turn still runs, read past the transcript it had (#21470)", async () => {
+  place(dir, deadClaude("dev"));
+  const f = fake();
+  f.transcripts.add("dev-old");
+  f.sizes.set("dev-old", 4_321);
+  f.status.value = { status: "busy", since: null };
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r.kind).toBe("restored");
+  expect(f.stopped).toEqual([]);
+  expect(f.asked[0]).toEqual({ session: "dev-old", from: 4_321, prompt: RESUMED_PROMPT });
+  expect(f.waited.count).toBe(0);
+});
+
+test("drill: a resume whose first answer is an API error is not answering; its session is stopped and the seat is free again (#21470)", async () => {
+  place(dir, deadClaude("dev"));
+  const before = seatOf("dev");
+  const f = fake();
+  f.transcripts.add("dev-old");
+  f.answer.value = { kind: "error", line: "API Error: 401 invalid x-api-key" };
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r).toEqual({ kind: "failed", why: `started, but it is not answering: API Error: 401 invalid x-api-key; to start it by hand: cd ${dir} && claude --resume dev-old` });
+  expect(f.stopped.length).toBe(1);
+  expect({ ...seatOf("dev"), holds: undefined }).toEqual({ ...before, holds: undefined });
+  expect(seatOf("dev")?.upKey).toBeUndefined();
+});
+
+test("a person interrupting the first turn in the agent's window takes it over: the session is kept, not stopped as failed (#21470)", async () => {
+  place(dir, deadClaude("dev"));
+  const f = fake();
+  f.answer.value = { kind: "interrupted" };
+  f.status.value = { status: "idle", since: Number.MAX_SAFE_INTEGER };
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r.kind).toBe("restored");
+  expect(f.stopped).toEqual([]);
+});
+
+test("a session that reports idle before its first turn begins is not taken as failed (#21470)", async () => {
+  place(dir, deadClaude("dev"));
+  const f = fake();
+  f.status.value = { status: "idle", since: 1 };
+  f.answer.after = 5;
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r.kind).toBe("restored");
+  expect(f.stopped).toEqual([]);
+});
+
+test("a stale idle after the prompt is not a failure; idle written after the turn began is, and stops the session (#21470)", async () => {
+  place(dir, deadClaude("dev"));
+  const stale = fake();
+  stale.answer.value = { kind: "begun" };
+  stale.status.value = { status: "idle", since: 1 };
+  stale.deps.answerMs = 300;
+  const pending = restoreSeat("ch", "dev", 5_000, stale.deps, {});
+  await new Promise((r) => setTimeout(r, 100));
+  stale.answer.value = { kind: "answered" };
+  expect((await pending).kind).toBe("restored");
+  expect(stale.stopped).toEqual([]);
+
+  place(dir, deadClaude("dev"));
+  const f = fake();
+  f.answer.value = { kind: "begun" };
+  f.status.value = { status: "idle", since: Number.MAX_SAFE_INTEGER };
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r).toEqual({ kind: "failed", why: `started, but it is not answering: its first turn ended without an answer; to start it by hand: cd ${dir} && claude` });
+  expect(f.stopped.length).toBe(1);
+});
+
+test("with no answer within the wait, the seat says so once, nothing is stopped, and it is back when the answer comes (#21470)", async () => {
+  place(dir, deadClaude("dev"));
+  const f = fake();
+  f.deps.answerMs = 1_000;
+  f.answer.after = 30;
+  f.status.value = { status: "busy", since: null };
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r.kind).toBe("restored");
+  expect(f.waited.count).toBe(1);
+  expect(f.stopped).toEqual([]);
+});
+
+test("kiwi up reports a seat still waiting for its first answer with the report to follow, and keeps that report (#21470)", async () => {
+  place(dir, deadClaude("dev"));
+  const launcher: Launcher = { name: "tmux", open: () => null };
+  const forgotten: string[] = [];
+  const deps = {
+    load: loadConfig,
+    now: () => Date.now(),
+    sleep: async () => {},
+    newId: () => "b".repeat(16),
+    report: (): Report | null => ({ result: "waiting", why: "started, no answer yet" }),
+    forget: (id: string) => void forgotten.push(id),
+    token: () => "t",
+    keyOf: (t: string) => t,
+    reserve: () => ({ kind: "held" as const, prior: [] }),
+    abandon: () => {},
+  };
+  const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 90 }, 10_000, deps);
+  expect(outcomes.map(outcomeJson)).toEqual([{ channel: "ch", handle: "dev", folder: dir, result: "waiting", why: "started, no answer yet", report: "b".repeat(16) }]);
+  expect(forgotten).toEqual([]);
+  expect(outcomeLine(outcomes[0]!)).toBe(`waiting  dev in ch (${dir}): started, no answer yet`);
+  expect(readUpOutcomes(JSON.stringify({ seats: outcomes.map(outcomeJson) }))).toEqual(outcomes.map(outcomeJson));
+  expect(
+    readUpReports(
+      JSON.stringify({
+        reports: [
+          { report: "b".repeat(16), result: "restored", why: "it resumed its session and answered" },
+          { report: "nope", result: "restored", why: "x" },
+        ],
+      }),
+    ),
+  ).toEqual([{ report: "b".repeat(16), result: "restored", why: "it resumed its session and answered" }]);
+  expect(readUpReports("not json")).toBeNull();
+});
+
+test("--answer-wait reaches every seat's own kiwi up", () => {
+  const p = { kind: "restore" as const, harness: "claude" as const, alias: "ch", as: "dev", dir };
+  expect(seatArgv(["kiwi"], p, { bindSeconds: 60, answerSeconds: 90, report: "f".repeat(16) })).toEqual([
+    "kiwi",
+    "up",
+    "--seat",
+    "dev",
+    "-c",
+    "ch",
+    "--bind-timeout",
+    "60",
+    "--answer-wait",
+    "90",
+    "--report",
+    "f".repeat(16),
+  ]);
+});
+
+test("kiwi up --reports gives each report's state, keeps a waiting one and forgets a settled one (#21470)", async () => {
+  const waiting = "c".repeat(16);
+  const done = "d".repeat(16);
+  writeReport(waiting, { result: "waiting", why: "started, no answer yet" });
+  writeReport(done, { result: "restored", why: "it resumed its session and answered" });
+  const run = async (...args: string[]) => {
+    const p = spawnOwned(["bun", join(import.meta.dir, "../src/cli/main.ts"), "up", ...args], {
+      cwd: home,
+      env: { ...process.env, KIWI_HOME: home, KIWI_NO_HOOKS: "1", KIWI_TMUX: "kiwi-test-no-tmux", CLAUDE_CONFIG_DIR: join(home, "claude"), CLAUDECODE: "" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    return { code: await p.exited, out, err };
+  };
+  const got = await run("--reports", `${waiting},${done}`, "--json");
+  expect(got.code).toBe(0);
+  expect(readUpReports(got.out)).toEqual([
+    { report: waiting, result: "waiting", why: "started, no answer yet" },
+    { report: done, result: "restored", why: "it resumed its session and answered" },
+  ]);
+  expect(readReport(waiting)).toEqual({ result: "waiting", why: "started, no answer yet" });
+  expect(readReport(done)).toBeNull();
+  const again = await run("--reports", done, "--json");
+  expect(readUpReports(again.out)?.[0]?.result).toBe("failed");
+  const bad = await run("--reports", "nope", "--json");
+  expect(bad.code).not.toBe(0);
+  const noJson = await run("--reports", waiting);
+  expect(noJson.code).not.toBe(0);
+  const badWait = await run("--seat", "dev", "--answer-wait", "0");
+  expect(badWait.err).toContain("--answer-wait takes whole seconds, 1 to 3600");
 });

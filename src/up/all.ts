@@ -5,7 +5,10 @@ import type { SeatPlan, Startable } from "./plan.ts";
 import type { Report } from "./ready.ts";
 import { SEAT_TOKEN, UP_LOOP, type Reservation } from "../hold.ts";
 
-export type Outcome = { plan: SeatPlan; result: "restored" | "running" | "failed" | "skipped"; why: string } | { plan: Startable; result: "printed"; line: string };
+export type Outcome =
+  | { plan: SeatPlan; result: "restored" | "running" | "failed" | "skipped"; why: string }
+  | { plan: Startable; result: "waiting"; why: string; report: string }
+  | { plan: Startable; result: "printed"; line: string };
 
 export interface UpDeps {
   load: () => Config;
@@ -37,10 +40,18 @@ function settled(cfg: Config, w: Pending, deps: UpDeps): Outcome | null {
     return back ? { plan: w.plan, result: "restored", why: "its kiwi loop runs again" } : null;
   }
   const r = deps.report(w.id);
-  return r ? { plan: w.plan, ...r } : null;
+  if (!r) return null;
+  return r.result === "waiting" ? { plan: w.plan, result: "waiting", why: r.why, report: w.id } : { plan: w.plan, result: r.result, why: r.why };
 }
 
-export async function upAll(plans: readonly SeatPlan[], launcher: Launcher | null, kiwi: readonly string[], bindSeconds: number, waitMs: number, deps: UpDeps): Promise<Outcome[]> {
+export async function upAll(
+  plans: readonly SeatPlan[],
+  launcher: Launcher | null,
+  kiwi: readonly string[],
+  run: { bindSeconds: number; answerSeconds: number },
+  waitMs: number,
+  deps: UpDeps,
+): Promise<Outcome[]> {
   const done = new Map<SeatPlan, Outcome>();
   const pending: Pending[] = [];
   for (const plan of plans) {
@@ -75,7 +86,7 @@ export async function upAll(plans: readonly SeatPlan[], launcher: Launcher | nul
           );
           break;
         }
-        const failed = launcher.open(plan, seatArgv(kiwi, plan, { bindSeconds, report: id }), token === null ? {} : { [SEAT_TOKEN]: token, [UP_LOOP]: "1" });
+        const failed = launcher.open(plan, seatArgv(kiwi, plan, { ...run, report: id }), token === null ? {} : { [SEAT_TOKEN]: token, [UP_LOOP]: "1" });
         if (failed) {
           if (token !== null) deps.abandon(plan, token);
           done.set(plan, { plan, result: "failed", why: `${launcher.name} didn't open its window: ${failed}` });
@@ -102,7 +113,7 @@ export async function upAll(plans: readonly SeatPlan[], launcher: Launcher | nul
     }
     await deps.sleep(POLL_MS);
   }
-  for (const w of pending) deps.forget(w.id);
+  for (const w of pending) if (done.get(w.plan)?.result !== "waiting") deps.forget(w.id);
   return plans.flatMap((p) => {
     const outcome = done.get(p);
     return outcome ? [outcome] : [];
@@ -111,7 +122,9 @@ export async function upAll(plans: readonly SeatPlan[], launcher: Launcher | nul
 
 export function outcomeJson(o: Outcome): UpOutcome {
   const at = { channel: o.plan.alias, handle: o.plan.as, folder: o.plan.dir };
-  return o.result === "printed" ? { ...at, result: "printed", why: o.line } : { ...at, result: o.result, why: o.why };
+  if (o.result === "printed") return { ...at, result: "printed", why: o.line };
+  if (o.result === "waiting") return { ...at, result: "waiting", why: o.why, report: o.report };
+  return { ...at, result: o.result, why: o.why };
 }
 
 export function outcomeLine(o: Outcome): string {

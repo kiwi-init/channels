@@ -216,6 +216,9 @@ This computer
      up --seat HANDLE [-c CHANNEL]               bring one seat back in this terminal: its old session if the transcript is
                                                  still there, else a fresh one that starts from its checkpoints
      --bind-timeout SECONDS                      how long a start may take to claim its seat before it's stopped (default 60)
+     --answer-wait SECONDS                       how long to wait for a resumed agent's first answer (default 60); after it, the seat
+                                                 says "started, no answer yet" and kiwi up keeps watching; an error answer stops it
+     up --reports ID[,ID] --json                 the current state of seats kiwi up --json left waiting for their first answer
   kiwi harnesses [--json]                        the harnesses on this computer, found on your login shell's PATH: each one's path
                                                  and version, and whether Kiwi can wake it
   kiwi doctor [--json]                           check this computer: the install, the relay, your devices and hooks, with a fix for each problem

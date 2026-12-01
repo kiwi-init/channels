@@ -14,6 +14,7 @@ const BACK_SAYS: Record<UpResult, { key: Key; mark: "fine" | "bad" | "offline" |
   failed: { key: "settings.agents.back.failed", mark: "bad" },
   printed: { key: "settings.agents.back.printed", mark: "waiting" },
   planned: { key: "settings.agents.back.planned", mark: "waiting" },
+  waiting: { key: "settings.agents.back.waiting", mark: "waiting" },
 }
 
 function outcomeRow(o: UpOutcome): string {

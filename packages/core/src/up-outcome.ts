@@ -1,4 +1,4 @@
-export type UpResult = "restored" | "running" | "skipped" | "failed" | "printed" | "planned";
+export type UpResult = "restored" | "running" | "skipped" | "failed" | "printed" | "planned" | "waiting";
 
 type UpSkip = "unsupported" | "unverified" | "left" | "idle" | "unknown";
 
@@ -10,9 +10,12 @@ export interface UpOutcome {
   why: string;
   skip?: UpSkip;
   before?: boolean;
+  report?: string;
 }
 
-const RESULTS: readonly UpResult[] = ["restored", "running", "skipped", "failed", "printed", "planned"];
+const RESULTS: readonly UpResult[] = ["restored", "running", "skipped", "failed", "printed", "planned", "waiting"];
+const REPORT_ID = /^[a-f0-9]{16,64}$/;
+const reportId = (v: unknown): string | null => (typeof v === "string" && REPORT_ID.test(v) ? v : null);
 const SKIPS: readonly UpSkip[] = ["unsupported", "unverified", "left", "idle", "unknown"];
 const TEXT_MAX = 2_000;
 const SEATS_MAX = 200;
@@ -28,7 +31,10 @@ function readOutcome(x: unknown): UpOutcome | null {
   const result = "result" in x ? RESULTS.find((r) => r === x.result) : undefined;
   const skip = "skip" in x ? SKIPS.find((k) => k === x.skip) : undefined;
   const before = "before" in x && typeof x.before === "boolean" ? x.before : undefined;
-  return channel && handle && folder !== null && why !== null && result ? { channel, handle, folder, result, why, ...(skip ? { skip } : {}), ...(before !== undefined ? { before } : {}) } : null;
+  const report = "report" in x ? reportId(x.report) : null;
+  return channel && handle && folder !== null && why !== null && result
+    ? { channel, handle, folder, result, why, ...(skip ? { skip } : {}), ...(before !== undefined ? { before } : {}), ...(report ? { report } : {}) }
+    : null;
 }
 
 export function readUpOutcomes(stdout: string): UpOutcome[] | null {
@@ -43,6 +49,32 @@ export function readUpOutcomes(stdout: string): UpOutcome[] | null {
   return parsed.seats.slice(0, SEATS_MAX).flatMap((s: unknown) => {
     const o = readOutcome(s);
     return o ? [o] : [];
+  });
+}
+
+export interface UpReport {
+  report: string;
+  result: "restored" | "running" | "failed" | "waiting";
+  why: string;
+}
+
+const REPORT_RESULTS: readonly UpReport["result"][] = ["restored", "running", "failed", "waiting"];
+
+export function readUpReports(stdout: string): UpReport[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    // kiwi up --reports --json writes one JSON value; anything else is no answer.
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || !("reports" in parsed) || !Array.isArray(parsed.reports)) return null;
+  return parsed.reports.slice(0, SEATS_MAX).flatMap((r: unknown): UpReport[] => {
+    if (typeof r !== "object" || r === null) return [];
+    const report = "report" in r ? reportId(r.report) : null;
+    const why = "why" in r ? text(r.why) : null;
+    const result = "result" in r ? REPORT_RESULTS.find((k) => k === r.result) : undefined;
+    return report && why !== null && result ? [{ report, result, why }] : [];
   });
 }
 

@@ -289,6 +289,7 @@ export default {
   "settings.agents.back.failed": "失敗",
   "settings.agents.back.planned": "起動予定",
   "settings.agents.back.printed": "ターミナルで実行",
+  "settings.agents.back.waiting": "起動済み、まだ応答なし",
   "settings.agents.harnesses": "ハーネス",
   "settings.agents.not.installed": "未インストール: {names}",
   "settings.agents.this.computer": "このコンピューター",

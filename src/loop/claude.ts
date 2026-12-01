@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -21,7 +21,11 @@ const CLAUDE_1M = 1_000_000;
 
 const CLAUDE_MODES: Record<Permission, string | null> = { default: null, "accept-edits": "acceptEdits", plan: "plan", bypass: "bypassPermissions" };
 
-export type ClaudeSession = { sessionId: string; idle: boolean; since: number | null };
+export type ClaudeStatus = "busy" | "idle" | "shell" | "waiting";
+
+export type ClaudeSession = { sessionId: string; idle: boolean; status: ClaudeStatus | null; since: number | null };
+
+const STATUSES: readonly ClaudeStatus[] = ["busy", "idle", "shell", "waiting"];
 
 export function claudeArgv({ bin, model, effort, permission, context, tools, resume, prompt }: ClaudeStart): string[] {
   const id = model && context === CLAUDE_1M ? `${model}[1m]` : model;
@@ -50,7 +54,7 @@ export function claudeSession(pid: number, env: Env = process.env): ClaudeSessio
     if (typeof r !== "object" || r === null || !("sessionId" in r) || typeof r.sessionId !== "string" || !r.sessionId) return null;
     const status = "status" in r && typeof r.status === "string" ? r.status : "";
     const since = "statusUpdatedAt" in r && typeof r.statusUpdatedAt === "number" ? r.statusUpdatedAt : null;
-    return { sessionId: r.sessionId, idle: status === "idle", since };
+    return { sessionId: r.sessionId, idle: status === "idle", status: STATUSES.find((k) => k === status) ?? null, since };
   } catch {
     // Claude Code rewrites the file in place; a half-written one reads as not there yet.
     return null;
@@ -59,18 +63,82 @@ export function claudeSession(pid: number, env: Env = process.env): ClaudeSessio
 
 const SESSION_ID = /^[\w-]{1,128}$/;
 
-export function claudeTranscriptAt(sessionId: string, env: Env = process.env): number | null {
-  if (!SESSION_ID.test(sessionId)) return null;
+function claudeTranscripts(sessionId: string, env: Env): { file: string; mtime: number; size: number }[] {
+  if (!SESSION_ID.test(sessionId)) return [];
   const projects = join(claudeDir(env), "projects");
   try {
-    const times = readdirSync(projects).flatMap((project) => {
+    return readdirSync(projects).flatMap((project) => {
       const file = join(projects, project, `${sessionId}.jsonl`);
-      return existsSync(file) ? [statSync(file).mtimeMs] : [];
+      if (!existsSync(file)) return [];
+      const st = statSync(file);
+      return [{ file, mtime: st.mtimeMs, size: st.size }];
     });
-    return times.length ? Math.max(...times) : null;
   } catch {
     // No projects folder, or a transcript gone between listing and reading: Claude Code has kept none here.
-    return null;
+    return [];
+  }
+}
+
+const latest = (sessionId: string, env: Env) => claudeTranscripts(sessionId, env).reduce<{ file: string; mtime: number; size: number } | null>((a, b) => (!a || b.mtime > a.mtime ? b : a), null);
+
+export function claudeTranscriptAt(sessionId: string, env: Env = process.env): number | null {
+  return latest(sessionId, env)?.mtime ?? null;
+}
+
+export function claudeTranscriptSize(sessionId: string, env: Env = process.env): number {
+  return latest(sessionId, env)?.size ?? 0;
+}
+
+export type ClaudeAnswer = { kind: "none" } | { kind: "begun" } | { kind: "answered" } | { kind: "interrupted" } | { kind: "error"; line: string };
+
+const INTERRUPTED = "[Request interrupted by user";
+
+const ERROR_LINE_MAX = 300;
+
+function entryText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((c: unknown) => (typeof c === "object" && c !== null && "type" in c && c.type === "text" && "text" in c && typeof c.text === "string" ? c.text : "")).join("\n");
+}
+
+export function answerIn(lines: string, prompt: string): ClaudeAnswer {
+  let begun = false;
+  for (const line of lines.split("\n")) {
+    let e: unknown;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      // A torn last line, or a blank one: Claude Code is still writing; the next read sees it whole.
+      continue;
+    }
+    if (typeof e !== "object" || e === null || !("type" in e) || !("message" in e) || typeof e.message !== "object" || e.message === null) continue;
+    const text = "content" in e.message ? entryText(e.message.content) : "";
+    if (!begun) {
+      if (e.type === "user" && text.includes(prompt)) begun = true;
+      continue;
+    }
+    if (e.type === "user" && text.startsWith(INTERRUPTED)) return { kind: "interrupted" };
+    if (e.type !== "assistant") continue;
+    if ("isApiErrorMessage" in e && e.isApiErrorMessage === true) return { kind: "error", line: (text.split("\n")[0] ?? "").trim().slice(0, ERROR_LINE_MAX) || "an API error with no text" };
+    return { kind: "answered" };
+  }
+  return begun ? { kind: "begun" } : { kind: "none" };
+}
+
+export function claudeAnswer(sessionId: string, from: number, prompt: string, env: Env = process.env): ClaudeAnswer {
+  const found = latest(sessionId, env);
+  if (!found || found.size <= from) return { kind: "none" };
+  let fd: number | null = null;
+  try {
+    fd = openSync(found.file, "r");
+    const buf = Buffer.alloc(found.size - from);
+    readSync(fd, buf, 0, buf.length, from);
+    return answerIn(buf.toString("utf8"), prompt);
+  } catch {
+    // The transcript went away or was rotated between the stat and the read: nothing seen this time.
+    return { kind: "none" };
+  } finally {
+    if (fd !== null) closeSync(fd);
   }
 }
 

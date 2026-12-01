@@ -289,6 +289,7 @@ export default {
   "settings.agents.back.failed": "Falhou",
   "settings.agents.back.planned": "Seria iniciado",
   "settings.agents.back.printed": "Rode no terminal",
+  "settings.agents.back.waiting": "Iniciado, ainda sem resposta",
   "settings.agents.harnesses": "Harnesses",
   "settings.agents.not.installed": "Não instalados: {names}",
   "settings.agents.this.computer": "Este computador",

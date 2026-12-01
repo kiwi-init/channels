@@ -370,9 +370,9 @@ describe("the Claude Code recipe", () => {
       writeFileSync(join(dir, "sessions", "42.json"), "{half");
       expect(claudeSession(42, env)).toBeNull();
       writeFileSync(join(dir, "sessions", "42.json"), JSON.stringify({ pid: 42, sessionId: "s-1", status: "busy", statusUpdatedAt: 5 }));
-      expect(claudeSession(42, env)).toEqual({ sessionId: "s-1", idle: false, since: 5 });
+      expect(claudeSession(42, env)).toEqual({ sessionId: "s-1", idle: false, status: "busy", since: 5 });
       writeFileSync(join(dir, "sessions", "42.json"), JSON.stringify({ pid: 42, sessionId: "s-1", status: "idle" }));
-      expect(claudeSession(42, env)).toEqual({ sessionId: "s-1", idle: true, since: null });
+      expect(claudeSession(42, env)).toEqual({ sessionId: "s-1", idle: true, status: "idle", since: null });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -287,6 +287,7 @@ export default {
   "settings.agents.back.failed": "失败",
   "settings.agents.back.planned": "将会启动",
   "settings.agents.back.printed": "在终端中运行",
+  "settings.agents.back.waiting": "已启动，尚无回应",
   "settings.agents.harnesses": "智能体工具",
   "settings.agents.not.installed": "未安装：{names}",
   "settings.agents.this.computer": "这台电脑",

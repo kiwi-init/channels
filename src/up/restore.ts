@@ -1,8 +1,9 @@
 import { loadConfig, type SeatRecord } from "../config.ts";
 import { abandonReserved, bindReserved, newSeatToken, reserveSeat, SEAT_TOKEN, unbindReserved, UP_LAUNCH, type Liveness, type PlacedSeat } from "../hold.ts";
-import { claudeArgv } from "../loop/claude.ts";
+import { claudeArgv, type ClaudeAnswer, type ClaudeStatus } from "../loop/claude.ts";
 import { loginArgv } from "../loop/login-argv.ts";
 import { seatsFor } from "../seats.ts";
+import { word } from "./launch.ts";
 import { planUp } from "./plan.ts";
 
 interface Child {
@@ -13,9 +14,14 @@ interface Child {
 export interface RestoreDeps {
   shell: string;
   bin: string;
+  answerMs: number;
   spawn: (argv: string[], cwd: string, env: Record<string, string>) => Child;
   started: (pid: number) => string | null;
   transcript: (session: string) => boolean;
+  transcriptSize: (session: string) => number;
+  answer: (session: string, from: number, prompt: string) => ClaudeAnswer;
+  status: (pid: number) => { status: ClaudeStatus; since: number | null } | null;
+  waiting: () => void;
   stop: (pid: number) => Promise<void>;
   wake: (alias: string, as: string) => Promise<string | null>;
   seen: (token: string, alias: string, as: string) => string | null;
@@ -85,11 +91,12 @@ export async function restoreSeat(alias: string, as: string, bindMs: number, dep
     return { kind: "failed", why: `${as} has no seat in ${alias} on this computer` };
   }
   const resume = last.record.session && deps.transcript(last.record.session) ? last.record.session : undefined;
-  const argv = loginArgv(
-    deps.shell,
-    claudeArgv({ bin: deps.bin, ...(resume ? { resume } : {}), ...(last.record.model ? { model: last.record.model } : {}), prompt: resume ? RESUMED_PROMPT : FRESH_PROMPT }),
-    { KIWI_CHANNEL: alias, KIWI_AS: as },
-  );
+  const prompt = resume ? RESUMED_PROMPT : FRESH_PROMPT;
+  const from = resume ? deps.transcriptSize(resume) : 0;
+  const argv = loginArgv(deps.shell, claudeArgv({ bin: deps.bin, ...(resume ? { resume } : {}), ...(last.record.model ? { model: last.record.model } : {}), prompt }), {
+    KIWI_CHANNEL: alias,
+    KIWI_AS: as,
+  });
   const childEnvOf = childEnv(env, token);
   const dir = last.dir;
   const child = deps.spawn(argv, dir, childEnvOf);
@@ -139,6 +146,43 @@ export async function restoreSeat(alias: string, as: string, bindMs: number, dep
     if (seen !== session) return undo(exited ? "Claude Code exited before its hooks took the seat" : "the new session's hooks never reported taking the seat (kiwi hooks status)");
     const noWake = await deps.wake(alias, as);
     if (noWake) return undo(`the new session can't be woken: ${noWake}`);
+    const silent = await answered(session, () => exited);
+    if (silent) return undo(`started, but it is not answering: ${silent}; to start it by hand: ${byHand(session)}`);
     return { kind: "restored", session, resumed: !!resume, dir, exited: child.exited };
+  }
+
+  function byHand(session: string): string {
+    return `cd ${word(dir)} && ${[deps.bin, ...(resume ? ["--resume", session] : [])].map(word).join(" ")}`;
+  }
+
+  async function answered(session: string, gone: () => boolean): Promise<string | null> {
+    const since = session === resume ? from : 0;
+    const waitBy = deps.now() + deps.answerMs;
+    let begunAt: number | null = null;
+    let sawBusy = false;
+    let told = false;
+    for (;;) {
+      const seen = deps.answer(session, since, prompt);
+      if (seen.kind === "answered" || seen.kind === "interrupted") return null;
+      if (seen.kind === "error") return seen.line;
+      if (seen.kind === "begun") begunAt ??= deps.now();
+      const st = deps.status(child.pid);
+      if (st?.status === "busy" || st?.status === "waiting") {
+        sawBusy = true;
+        begunAt ??= deps.now();
+      }
+      const idle = st?.status === "idle" || st?.status === "shell";
+      if (begunAt !== null && idle && (sawBusy || (st !== null && st.since !== null && st.since > begunAt))) {
+        const again = deps.answer(session, since, prompt);
+        if (again.kind === "answered" || again.kind === "interrupted") return null;
+        return again.kind === "error" ? again.line : "its first turn ended without an answer";
+      }
+      if (gone()) return "Claude Code exited before it answered";
+      if (!told && deps.now() >= waitBy) {
+        told = true;
+        deps.waiting();
+      }
+      await deps.sleep(POLL_MS);
+    }
   }
 }

@@ -290,6 +290,7 @@ const words = {
   "settings.agents.back.failed": "Failed",
   "settings.agents.back.planned": "Would start",
   "settings.agents.back.printed": "Run in a terminal",
+  "settings.agents.back.waiting": "Started, no answer yet",
   "settings.agents.harnesses": "Harnesses",
   "settings.agents.not.installed": "Not installed: {names}",
   "settings.agents.this.computer": "This computer",

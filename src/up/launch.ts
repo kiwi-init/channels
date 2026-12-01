@@ -37,14 +37,24 @@ export function tmuxLauncher(tmux: string, env: Record<string, string | undefine
   };
 }
 
-export function seatArgv(kiwi: readonly string[], p: Startable, run: { bindSeconds?: number; report?: string } = {}): string[] {
+export function seatArgv(kiwi: readonly string[], p: Startable, run: { bindSeconds?: number; answerSeconds?: number; report?: string } = {}): string[] {
   if (p.kind === "loop") return [...kiwi, "loop", "--harness", p.harness, "-c", p.alias, "--as", p.as];
-  return [...kiwi, "up", "--seat", p.as, "-c", p.alias, ...(run.bindSeconds !== undefined ? ["--bind-timeout", String(run.bindSeconds)] : []), ...(run.report ? ["--report", run.report] : [])];
+  return [
+    ...kiwi,
+    "up",
+    "--seat",
+    p.as,
+    "-c",
+    p.alias,
+    ...(run.bindSeconds !== undefined ? ["--bind-timeout", String(run.bindSeconds)] : []),
+    ...(run.answerSeconds !== undefined ? ["--answer-wait", String(run.answerSeconds)] : []),
+    ...(run.report ? ["--report", run.report] : []),
+  ];
 }
 
 const PLAIN_WORD = /^[\w@%+=:,./-]+$/;
 
-const word = (s: string): string => (PLAIN_WORD.test(s) ? s : shellQuote(s));
+export const word = (s: string): string => (PLAIN_WORD.test(s) ? s : shellQuote(s));
 
 export function printedLine(p: Startable): string {
   const line = seatArgv(["kiwi"], p).map(word).join(" ");

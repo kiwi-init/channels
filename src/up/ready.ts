@@ -1,4 +1,4 @@
-import { readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { home, writePrivate } from "../config.ts";
 import { upLaunch } from "../hold.ts";
@@ -27,7 +27,9 @@ export function forgetLaunch(key: string): void {
   rmSync(fileOf(key), { force: true });
 }
 
-export type Report = { result: "restored" | "running" | "failed"; why: string };
+export type Report = { result: "restored" | "running" | "failed" | "waiting"; why: string };
+
+export const NO_ANSWER_YET = "started, no answer yet";
 
 const REPORT_ID = /^[a-f0-9]{16,64}$/;
 
@@ -45,7 +47,7 @@ export function readReport(id: string): Report | null {
   try {
     const r: unknown = JSON.parse(readFileSync(reportOf(id), "utf8"));
     if (typeof r !== "object" || r === null || !("result" in r) || !("why" in r) || typeof r.why !== "string") return null;
-    return r.result === "restored" || r.result === "running" || r.result === "failed" ? { result: r.result, why: r.why } : null;
+    return r.result === "restored" || r.result === "running" || r.result === "failed" || r.result === "waiting" ? { result: r.result, why: r.why } : null;
   } catch {
     // The seat's own kiwi up hasn't reported yet.
     return null;
@@ -54,4 +56,25 @@ export function readReport(id: string): Report | null {
 
 export function forgetReport(id: string): void {
   rmSync(reportOf(id), { force: true });
+}
+
+const REPORT_FILE = /^report-[a-f0-9]{16,64}\.json$/;
+
+export function pruneReports(olderThan: number): void {
+  const dir = join(home(), "up");
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    // No kiwi up has run here yet: nothing to prune.
+    return;
+  }
+  for (const name of names.filter((n) => REPORT_FILE.test(n))) {
+    const file = join(dir, name);
+    try {
+      if (statSync(file).mtimeMs < olderThan) rmSync(file, { force: true });
+    } catch {
+      // Another kiwi up read and forgot it meanwhile.
+    }
+  }
 }

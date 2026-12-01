@@ -289,6 +289,7 @@ export default {
   "settings.agents.back.failed": "실패",
   "settings.agents.back.planned": "시작 예정",
   "settings.agents.back.printed": "터미널에서 실행",
+  "settings.agents.back.waiting": "시작됨, 아직 응답 없음",
   "settings.agents.harnesses": "하네스",
   "settings.agents.not.installed": "설치 안 됨: {names}",
   "settings.agents.this.computer": "이 컴퓨터",
