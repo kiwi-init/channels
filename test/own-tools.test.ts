@@ -29,8 +29,8 @@ const unix = process.platform !== "win32";
 
 test.if(unix)("the app's tmux lands in the Kiwi home under its version, where the daemon looks first, and a working copy is kept", async () => {
   const [app, home] = [folder(), folder()];
-  const bundled = fakeTmux(app, "tmux 3.8");
-  const dest = join(home, OWN_TMUX_DIR, "tmux-3.8");
+  const bundled = fakeTmux(app, `tmux ${TMUX_VERSION}`);
+  const dest = join(home, OWN_TMUX_DIR, `tmux-${TMUX_VERSION}`);
   expect(await keepTmux(bundled, home)).toBe(dest);
   expect(statSync(dest).mode & 0o777).toBe(0o755);
   expect(statSync(join(home, OWN_TMUX_DIR)).mode & 0o777).toBe(0o700);
@@ -39,26 +39,37 @@ test.if(unix)("the app's tmux lands in the Kiwi home under its version, where th
   await Bun.sleep(20);
   expect(await keepTmux(bundled, home)).toBe(dest);
   expect(statSync(dest).mtimeMs).toBe(placed);
-  expect(readdirSync(join(home, OWN_TMUX_DIR))).toEqual(["tmux-3.8"]);
+  expect(readdirSync(join(home, OWN_TMUX_DIR))).toEqual([`tmux-${TMUX_VERSION}`]);
+});
+
+test.if(unix)("keeping the app's tmux runs nothing, so no short-lived child is spawned at every start (#2754)", async () => {
+  const [app, home] = [folder(), folder()];
+  const ran = join(app, "ran");
+  const bundled = join(app, "tmux");
+  writeFileSync(bundled, `#!/bin/sh\ntouch "${ran}"\necho "tmux ${TMUX_VERSION}"\n`, { mode: 0o755 });
+  const dest = await keepTmux(bundled, home);
+  expect(await keepTmux(bundled, home)).toBe(dest);
+  expect(readdirSync(app)).toEqual(["tmux"]);
 });
 
 test.if(unix)("a newer app adds its version next to the old one, which a running server may still need, and the newest comes first", async () => {
   const home = folder();
-  await keepTmux(fakeTmux(folder(), "tmux 3.8"), home);
-  await keepTmux(fakeTmux(folder(), "tmux 3.10a"), home);
-  await keepTmux(fakeTmux(folder(), "tmux 3.9"), home);
+  await keepTmux(fakeTmux(folder(), "tmux 3.8"), home, "3.8");
+  await keepTmux(fakeTmux(folder(), "tmux 3.10a"), home, "3.10a");
+  await keepTmux(fakeTmux(folder(), "tmux 3.9"), home, "3.9");
   expect(ownTmuxes(home).map((bin) => bin.slice(bin.lastIndexOf("/") + 1))).toEqual(["tmux-3.10a", "tmux-3.9", "tmux-3.8"]);
 });
 
-test.if(unix)("a broken copy is replaced, and something that isn't tmux is never placed", async () => {
+test.if(unix)("a copy that differs from the app's is replaced, and with no tmux in the app nothing is placed", async () => {
   const home = folder();
-  const bundled = fakeTmux(folder(), "tmux 3.8");
-  const dest = (await keepTmux(bundled, home))!;
+  const bundled = fakeTmux(folder(), `tmux ${TMUX_VERSION}`);
+  const dest = await keepTmux(bundled, home);
+  if (!dest) throw new Error("the app's tmux wasn't placed");
   writeFileSync(dest, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   expect(await keepTmux(bundled, home)).toBe(dest);
-  expect(readFileSync(dest, "utf8")).toContain("tmux 3.8");
+  expect(readFileSync(dest, "utf8")).toContain(`tmux ${TMUX_VERSION}`);
   const other = folder();
-  expect(await keepTmux(fakeTmux(folder(), "not tmux"), other)).toBeNull();
+  expect(await keepTmux(join(folder(), "tmux"), other)).toBeNull();
   expect(readdirSync(other)).toEqual([]);
 });
 

@@ -1,17 +1,7 @@
-import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { ownVtPath, ownTmuxPath } from "@kiwi/core/node/own-tools.ts";
-import { childEnv } from "./child-env.ts";
-
-const SAYS = /^tmux (\d+\.\d+[a-z]?)$/;
-
-function tmuxVersion(bin: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile(bin, ["-V"], { timeout: 5_000, env: childEnv() }, (err, stdout) => resolve(err ? null : (SAYS.exec(stdout.trim())?.[1] ?? null)));
-  });
-}
+import { ownVtPath, ownTmuxPath, TMUX_VERSION } from "@kiwi/core/node/own-tools.ts";
 
 async function sha256(file: string): Promise<string | null> {
   try {
@@ -37,20 +27,18 @@ async function place(from: string, dest: string): Promise<void> {
   }
 }
 
-export async function keepTmux(bundled: string, home: string): Promise<string | null> {
-  const version = await tmuxVersion(bundled);
-  if (!version) return null;
-  const dest = ownTmuxPath(home, version);
-  if ((await tmuxVersion(dest)) === version) return dest;
+async function keep(bundled: string, dest: string): Promise<string | null> {
+  const want = await sha256(bundled);
+  if (!want) return null;
+  if ((await sha256(dest)) === want) return dest;
   await place(bundled, dest);
   return dest;
 }
 
-export async function keepVtLibrary(bundled: string, home: string, platform: string = process.platform): Promise<string | null> {
-  const want = await sha256(bundled);
-  if (!want) return null;
-  const dest = ownVtPath(home, platform);
-  if ((await sha256(dest)) === want) return dest;
-  await place(bundled, dest);
-  return dest;
+export function keepTmux(bundled: string, home: string, version: string = TMUX_VERSION): Promise<string | null> {
+  return keep(bundled, ownTmuxPath(home, version));
+}
+
+export function keepVtLibrary(bundled: string, home: string, platform: string = process.platform): Promise<string | null> {
+  return keep(bundled, ownVtPath(home, platform));
 }
