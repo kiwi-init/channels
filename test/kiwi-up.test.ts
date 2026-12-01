@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { wakePath } from "@kiwi/core/wake.ts";
 import { loadConfig, updateConfig, type Config, type SeatRecord } from "../src/config.ts";
-import { abandonReserved, adoptReserved, bindHeldSeat, holdSeat, reserveSeat, SEAT_TOKEN, UP_LAUNCH, type Liveness } from "../src/hold.ts";
+import { abandonReserved, adoptReserved, bindHeldSeat, holdSeat, keyOf, reserveSeat, SEAT_TOKEN, UP_LAUNCH, type Liveness } from "../src/hold.ts";
 import { answerIn, claudeAnswer, claudeArgv, claudeTranscript, claudeTranscriptSize, type ClaudeAnswer, type ClaudeStatus } from "../src/loop/claude.ts";
 import { processStart } from "../src/pid.ts";
 import { seatsFor } from "../src/seats.ts";
@@ -106,6 +106,10 @@ function fake(): Fake {
     answerMs: 60_000,
     baseline: () => null,
     envNames: () => envNow.value,
+    claudeUnder: (root) => root,
+    place: () => null,
+    kind: async () => null,
+    pane: null,
     spawn: (argv, cwd, env) => {
       const child = spawnOwned(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
       children.push(child);
@@ -346,6 +350,8 @@ test("with no launcher, kiwi up prints one quoted line per seat and changes noth
     keyOf: (t: string) => t,
     reserve: () => ({ kind: "held" as const, prior: [] }),
     abandon: () => {},
+    pane: () => null,
+    detach: () => null,
   });
   expect(outcomes.map(outcomeLine)).toEqual(["kiwi up --seat dev -c ch", `cd '${odd.replace("'", "'\\''")}' && kiwi loop --harness codex -c ch --as lp`, "kiwi up --seat 'x;y' -c 'my ch'"]);
   expect(JSON.stringify(loadConfig())).toBe(before);
@@ -359,7 +365,7 @@ test("kiwi up opens one window per seat and reports each as restored once its se
     name: "tmux",
     open: (at, argv) => {
       opened.push([at.as, at.dir, ...argv]);
-      return null;
+      return { kind: "opened", place: null };
     },
   };
   let ticks = 0;
@@ -376,6 +382,8 @@ test("kiwi up opens one window per seat and reports each as restored once its se
     keyOf: (t: string) => t,
     reserve: () => ({ kind: "held" as const, prior: [] }),
     abandon: () => {},
+    pane: () => null,
+    detach: () => null,
   };
   const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["/bin/kiwi"], { bindSeconds: 300, answerSeconds: 60 }, 10_000, deps);
   expect(opened).toEqual([
@@ -389,22 +397,22 @@ test("kiwi up opens one window per seat and reports each as restored once its se
   ]);
 });
 
-test("the tmux launcher starts a detached kiwi session, adds windows to it after, and uses the current session inside tmux", () => {
+test("the tmux launcher starts a detached kiwi session, adds windows to it after, uses the current session inside tmux, and names the window it opened", () => {
   const calls: string[][] = [];
   let has = 1;
   const run = (argv: readonly string[]) => {
     calls.push([...argv]);
-    return { status: argv[1] === "has-session" ? has : 0, stdout: "@7\n", stderr: "" };
+    return { status: argv[1] === "has-session" ? has : 0, stdout: "@7\tkiwi:2\n", stderr: "" };
   };
   const at = { alias: "ch", as: "dev", dir: "/w" };
-  expect(tmuxLauncher("tmux", {}, run).open(at, ["kiwi", "up"])).toBeNull();
+  expect(tmuxLauncher("tmux", {}, run).open(at, ["kiwi", "up"])).toEqual({ kind: "opened", place: "kiwi:2" });
   has = 0;
   tmuxLauncher("tmux", {}, run).open(at, ["kiwi", "up"]);
   tmuxLauncher("tmux", { TMUX: "/tmp/s,1,0" }, run).open(at, ["kiwi", "up"]);
   expect(calls.filter((c) => c[1] !== "has-session" && c[1] !== "set-option")).toEqual([
-    ["tmux", "new-session", "-d", "-s", "kiwi", "-P", "-F", "#{window_id}", "-c", "/w", "-n", "dev", "kiwi", "up"],
-    ["tmux", "new-window", "-d", "-t", "=kiwi:", "-P", "-F", "#{window_id}", "-c", "/w", "-n", "dev", "kiwi", "up"],
-    ["tmux", "new-window", "-d", "-P", "-F", "#{window_id}", "-c", "/w", "-n", "dev", "kiwi", "up"],
+    ["tmux", "new-session", "-d", "-s", "kiwi", "-P", "-F", "#{window_id}\t#{session_name}:#{window_index}", "-c", "/w", "-n", "dev", "kiwi", "up"],
+    ["tmux", "new-window", "-d", "-t", "=kiwi:", "-P", "-F", "#{window_id}\t#{session_name}:#{window_index}", "-c", "/w", "-n", "dev", "kiwi", "up"],
+    ["tmux", "new-window", "-d", "-P", "-F", "#{window_id}\t#{session_name}:#{window_index}", "-c", "/w", "-n", "dev", "kiwi", "up"],
   ]);
   expect(calls).toContainEqual(["tmux", "set-option", "-w", "-t", "@7", "remain-on-exit", "failed"]);
 });
@@ -510,10 +518,10 @@ test("two kiwi up runs on a dead loop: the second, planned before the first loop
     open: (_at, _argv, env = {}) => {
       opened.push({ ...env });
       const token = env[SEAT_TOKEN];
-      if (!token) return "no token";
+      if (!token) return { kind: "failed", why: "no token" };
       holdSeat("ch", "lp", token, Date.now(), process.pid);
       bindHeldSeat("ch", "lp", token, { harness: "claude", session: "live", pid: child.pid }, "loop");
-      return null;
+      return { kind: "opened", place: null };
     },
   };
   let n = 0;
@@ -528,6 +536,8 @@ test("two kiwi up runs on a dead loop: the second, planned before the first loop
     keyOf: (t: string) => t,
     reserve: (p: { alias: string; as: string }, token: string) => reserveSeat(p.alias, p.as, token, sessionLiveness),
     abandon: () => {},
+    pane: () => null,
+    detach: () => null,
   };
   const a = await upAll(plansA, launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 10_000, deps);
   expect(a.map((o) => o.result)).toEqual(["restored"]);
@@ -539,7 +549,7 @@ test("two kiwi up runs on a dead loop: the second, planned before the first loop
 
 test("the parent waits for each seat's own report: an intermediate bind that later fails wake checks is reported failed, not restored", async () => {
   place(dir, deadClaude("dev"));
-  const launcher: Launcher = { name: "tmux", open: () => null };
+  const launcher: Launcher = { name: "tmux", open: () => ({ kind: "opened", place: null }) };
   let ticks = 0;
   const deps = {
     load: loadConfig,
@@ -558,6 +568,8 @@ test("the parent waits for each seat's own report: an intermediate bind that lat
     keyOf: (t: string) => t,
     reserve: () => ({ kind: "held" as const, prior: [] }),
     abandon: () => {},
+    pane: () => null,
+    detach: () => null,
   };
   const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 10_000, deps);
   expect(outcomes.map((o) => (o.result === "printed" ? o.line : [o.result, o.why]))).toEqual([["failed", "the new session can't be woken: hooks missing"]]);
@@ -634,6 +646,8 @@ const noOpen = () => ({
   keyOf: (t: string) => t,
   reserve: () => ({ kind: "held" as const, prior: [] }),
   abandon: () => {},
+  pane: () => null,
+  detach: () => null,
 });
 
 function twoChannels(): string {
@@ -663,7 +677,7 @@ const names = (got: SeatPlan[] | string) => (typeof got === "string" ? got : got
 test("--only starts only the picked seats: two channels, three seats, one picked", async () => {
   const other = twoChannels();
   const opened: string[] = [];
-  const launcher: Launcher = { name: "tmux", open: (at) => (opened.push(`${at.alias}/${at.as}`), null) };
+  const launcher: Launcher = { name: "tmux", open: (at) => (opened.push(`${at.alias}/${at.as}`), { kind: "opened", place: null }) };
   const outcomes = await upAll(picked(planUp(loadConfig(), testLive), ["ops/c"]), launcher, ["/bin/kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 1_000, noOpen());
   expect(opened).toEqual(["ops/c"]);
   expect(outcomes.map((o) => [o.plan.alias, o.plan.as, o.plan.dir, o.result])).toEqual([["ops", "c", other, "restored"]]);
@@ -693,7 +707,7 @@ test("a picked seat that came back since the plan was shown is reported running 
   const opened: string[] = [];
   const outcomes = await upAll(
     picked(planUp(loadConfig(), testLive), ["ops/c"]),
-    { name: "tmux", open: (at) => (opened.push(at.as), null) },
+    { name: "tmux", open: (at) => (opened.push(at.as), { kind: "opened", place: null }) },
     ["/bin/kiwi"],
     { bindSeconds: 60, answerSeconds: 60 },
     1_000,
@@ -944,7 +958,7 @@ test("with no answer within the wait, the seat says so once, nothing is stopped,
 
 test("kiwi up reports a seat still waiting for its first answer with the report to follow, and keeps that report (#21470)", async () => {
   place(dir, deadClaude("dev"));
-  const launcher: Launcher = { name: "tmux", open: () => null };
+  const launcher: Launcher = { name: "tmux", open: () => ({ kind: "opened", place: null }) };
   const forgotten: string[] = [];
   const deps = {
     load: loadConfig,
@@ -957,6 +971,8 @@ test("kiwi up reports a seat still waiting for its first answer with the report 
     keyOf: (t: string) => t,
     reserve: () => ({ kind: "held" as const, prior: [] }),
     abandon: () => {},
+    pane: () => null,
+    detach: () => null,
   };
   const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 90 }, 10_000, deps);
   expect(outcomes.map(outcomeJson)).toEqual([{ channel: "ch", handle: "dev", folder: dir, result: "waiting", why: "started, no answer yet", report: "b".repeat(16) }]);
@@ -1101,7 +1117,7 @@ test("after a resume, a recorded launcher variable the new session doesn't have 
   expect(r.missing).toEqual(["ANTHROPIC_AUTH_TOKEN"]);
 
   place(dir, wrapped({ launcher: "claude-glm" }));
-  const launcher: Launcher = { name: "tmux", open: () => null };
+  const launcher: Launcher = { name: "tmux", open: () => ({ kind: "opened", place: null }) };
   const deps = {
     load: loadConfig,
     now: () => Date.now(),
@@ -1113,9 +1129,126 @@ test("after a resume, a recorded launcher variable the new session doesn't have 
     keyOf: (t: string) => t,
     reserve: () => ({ kind: "held" as const, prior: [] }),
     abandon: () => {},
+    pane: () => null,
+    detach: () => null,
   };
   const outcomes = await upAll(planUp(loadConfig(), testLive), launcher, ["kiwi"], { bindSeconds: 60, answerSeconds: 60 }, 10_000, deps);
   const rows = outcomes.map(outcomeJson);
   expect(rows[0]).toMatchObject({ result: "restored", vars: ["ANTHROPIC_AUTH_TOKEN"] });
   expect(readUpOutcomes(JSON.stringify({ seats: rows }))?.[0]?.vars).toEqual(["ANTHROPIC_AUTH_TOKEN"]);
+});
+
+function typedPane(f: Fake, at = "main:2") {
+  const claude = spawnOwned(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
+  children.push(claude);
+  const typed: { argv: readonly string[]; vars: Readonly<Record<string, string>>; dir: string; token: string }[] = [];
+  const stops: number[] = [];
+  let polls = 0;
+  f.deps.pane = async (launch, token) => {
+    typed.push({ ...launch, token });
+    return {
+      place: at,
+      claude: () => (++polls > 2 ? claude.pid : null),
+      exited: claude.exited,
+      stop: async () => {
+        stops.push(claude.pid);
+        claude.kill("SIGKILL");
+        await claude.exited;
+      },
+    };
+  };
+  f.deps.started = (pid) => (pid === claude.pid ? "dev-old" : null);
+  f.deps.seen = () => "dev-old";
+  return { claude, typed, stops };
+}
+
+test("an agent typed into its own pane is found by its markers, takes the seat with its own process, and is reported with the pane's place (#21470)", async () => {
+  place(dir, wrapped({ launcher: "claude-glm" }));
+  const f = fake();
+  f.transcripts.add("dev-old");
+  const p = typedPane(f);
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r).toMatchObject({ kind: "restored", session: "dev-old", resumed: true, dir, place: "main:2" });
+  expect(f.spawned).toEqual([]);
+  expect(p.typed.map((t) => [t.argv, t.vars, t.dir])).toEqual([
+    [["claude-glm", "--dangerously-skip-permissions", "--resume", "dev-old", "--", RESUMED_PROMPT], { KIWI_CHANNEL: "ch", KIWI_AS: "dev" }, dir],
+  ]);
+  expect(seatOf("dev")).toMatchObject({ session: "dev-old", pid: p.claude.pid, upKey: keyOf(p.typed[0]!.token) });
+  expect(seatOf("dev")?.hold).toBeUndefined();
+  expect(p.stops).toEqual([]);
+});
+
+test("drill in a pane: a typed agent whose first answer is an error is stopped the same way, the seat is free again, and the row names its pane (#21470)", async () => {
+  place(dir, deadClaude("dev"));
+  const before = seatOf("dev");
+  const f = fake();
+  f.transcripts.add("dev-old");
+  f.answer.value = { kind: "error", line: "API Error: 401 invalid x-api-key" };
+  const p = typedPane(f);
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r).toEqual({ kind: "failed", why: `started, but it is not answering: API Error: 401 invalid x-api-key; to start it by hand: cd ${dir} && claude --resume dev-old`, place: "main:2" });
+  expect(p.stops).toEqual([p.claude.pid]);
+  expect(seatOf("dev")).toEqual(before);
+});
+
+test("a pane that can't take the start any more starts nothing and frees the reservation (#21470)", async () => {
+  place(dir, deadClaude("dev"));
+  const before = seatOf("dev");
+  const f = fake();
+  f.deps.pane = async () => "its pane can't take it any more (its pane main:2 is running vim): run kiwi up again";
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r).toEqual({ kind: "failed", why: "its pane can't take it any more (its pane main:2 is running vim): run kiwi up again" });
+  expect(f.spawned).toEqual([]);
+  if (!before) throw new Error("no seat before the run");
+  expect(seatOf("dev")).toEqual({ ...before, holds: 1 });
+  expect(seatOf("dev")?.hold).toBeUndefined();
+});
+
+test("a launcher the start path can't run is refused by its kind and nothing starts; in its own pane an alias runs (#21470, box 6)", async () => {
+  place(dir, wrapped({ launcher: "cg" }));
+  const before = seatOf("dev");
+  const f = fake();
+  f.transcripts.add("dev-old");
+  f.deps.kind = async () => "alias";
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(r).toEqual({
+    kind: "failed",
+    why: "its launcher cg is an alias, which runs only when kiwi up types it into the agent's own pane, and that pane can't take it now: make it a script on your PATH",
+  });
+  expect(f.spawned).toEqual([]);
+  expect(seatOf("dev")).toEqual(before);
+  f.deps.shell = "/bin/bash";
+  f.deps.kind = async () => "function";
+  const fn = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  expect(fn.kind === "failed" && fn.why).toContain("its launcher cg is a bash function");
+  f.deps.shell = "/usr/bin/zsh";
+  expect((await restoreSeat("ch", "dev", 5_000, f.deps, {})).kind).toBe("restored");
+  expect(launched(f.spawned[0]!.argv)[0]).toBe("cg");
+
+  place(dir, wrapped({ launcher: "cg" }));
+  const g = fake();
+  g.transcripts.add("dev-old");
+  g.deps.kind = async () => "alias";
+  const p = typedPane(g);
+  expect((await restoreSeat("ch", "dev", 5_000, g.deps, {})).kind).toBe("restored");
+  expect(p.typed[0]?.argv[0]).toBe("cg");
+});
+
+test("a launcher that runs Claude Code as its child: the session is found under it, and missing names are read from Claude's own process (#21470, #21727)", async () => {
+  place(dir, wrapped({ launcher: "claude-glm" }));
+  const f = fake();
+  f.transcripts.add("dev-old");
+  f.deps.baseline = () => new Set(["HOME", "PATH"]);
+  const claude = spawnOwned(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
+  children.push(claude);
+  f.deps.claudeUnder = () => claude.pid;
+  f.deps.started = (pid) => (pid === claude.pid ? "dev-old" : null);
+  f.deps.seen = () => "dev-old";
+  const read: number[] = [];
+  f.deps.envNames = (pid) => (read.push(pid), ["HOME", "PATH", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"]);
+  const r = await restoreSeat("ch", "dev", 5_000, f.deps, {});
+  if (r.kind !== "restored") throw new Error(`not restored: ${r.why}`);
+  expect(r.missing).toEqual([]);
+  expect(read).toEqual([claude.pid]);
+  expect(seatOf("dev")?.pid).toBe(claude.pid);
 });

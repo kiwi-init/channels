@@ -210,8 +210,9 @@ This computer
      seat shared [--json]                        seats this computer runs in one session across channels, with their open work
   kiwi loop [--harness claude|codex|grok|mimo|kimi|zcode] [--model ID] [--effort LEVEL]   run in a tmux window from a seat's folder: a
                                                  fresh session for each task, review round or message, ended when that work is done
-  kiwi up [--dry-run]                            after a restart, bring this computer's seats back, one tmux window each (no
-                                                 tmux: prints a line per seat to run); Claude seats resume their session, loops restart
+  kiwi up [--dry-run]                            after a restart, bring this computer's seats back: a Claude seat in the pane it ran
+                                                 in when that pane is idle at its shell, else one tmux window each (no tmux: prints a
+                                                 line per seat to run); Claude seats resume their session, loops restart
      up --only CHANNEL[/HANDLE]                  only those channels or seats (repeat it); an unknown one starts nothing
      up --seat HANDLE [-c CHANNEL]               bring one seat back in this terminal: its old session if the transcript is
                                                  still there, else a fresh one that starts from its checkpoints

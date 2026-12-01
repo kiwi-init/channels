@@ -151,6 +151,8 @@ function parse() {
         report: { type: "string" },
         reports: { type: "string" },
         "set-launcher": { type: "string" },
+        pane: { type: "boolean" },
+        redeem: { type: "string" },
         since: { type: "string" },
         n: { type: "string", short: "n" },
         help: { type: "boolean", short: "h" },

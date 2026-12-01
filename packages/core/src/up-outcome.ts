@@ -16,6 +16,7 @@ export interface UpOutcome {
   nickname?: string;
   launch?: UpLaunch;
   vars?: string[];
+  place?: string;
 }
 
 const RESULTS: readonly UpResult[] = ["restored", "running", "skipped", "failed", "printed", "planned", "waiting"];
@@ -44,6 +45,7 @@ function readOutcome(x: unknown): UpOutcome | null {
   const nickname = "nickname" in x ? text(x.nickname) : null;
   const launch = "launch" in x ? LAUNCHES.find((k) => k === x.launch) : undefined;
   const vars = "vars" in x ? varNames(x.vars) : null;
+  const place = "place" in x ? text(x.place) : null;
   return channel && handle && folder !== null && why !== null && result
     ? {
         channel,
@@ -57,6 +59,7 @@ function readOutcome(x: unknown): UpOutcome | null {
         ...(nickname ? { nickname } : {}),
         ...(launch ? { launch } : {}),
         ...(vars ? { vars } : {}),
+        ...(place ? { place } : {}),
       }
     : null;
 }

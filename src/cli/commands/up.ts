@@ -9,10 +9,12 @@ import { selfArgv } from "../../hooks/self.ts";
 import { claudeAnswer, claudeSession, claudeTranscript, claudeTranscriptAt, claudeTranscriptSize } from "../../loop/claude.ts";
 import { descendantsOf } from "../../loop/kimi.ts";
 import { recipeFor } from "../../loop/recipes.ts";
-import { processes } from "../../loop/tmux.ts";
+import { processes, tmuxNow, tmuxSocket } from "../../loop/tmux.ts";
 import { commandKind, loginEnvNames, loginPath, loginShell } from "../../login-shell.ts";
 import { launchShell } from "../../loop/login-argv.ts";
 import { procEnvNames } from "../../ancestry.ts";
+import { dropTicket, hostPaneProbe, hostPaneRun, newTicket, paneFor, paneSession, pruneTickets, redeemTicket, seatPane, typedLine, typeInPane, type TypedLaunch } from "../../up/pane.ts";
+import { spawn } from "node:child_process";
 import { launcherWords, launchView } from "../../up/launch-record.ts";
 import { updateConfig } from "../../config.ts";
 import { bootId, pidAlive } from "../../pid.ts";
@@ -21,8 +23,8 @@ import { printedLine, tmuxLauncher } from "../../up/launch.ts";
 import { sessionLiveness } from "../../up/liveness.ts";
 import { membershipIn, nicknameOf, planJson, planUp, runningAtShutdown, usedSince, withMembers, type Chooser, type Membership, type Roll, type SeatPlan } from "../../up/plan.ts";
 import { beforeThisBoot, readRunning } from "../../up/running.ts";
-import { forgetLaunch, forgetReport, isReportId, launchSeen, NO_ANSWER_YET, pruneReports, readReport, writeReport, type Report } from "../../up/ready.ts";
-import { restoreSeat, type RestoreDeps } from "../../up/restore.ts";
+import { forgetLaunch, forgetReport, isReportId, launchSeen, NO_ANSWER_YET, placed, pruneReports, readReport, writeReport, type Report } from "../../up/ready.ts";
+import { restoreSeat, type RestoreDeps, type Started } from "../../up/restore.ts";
 import { pickSeats, readersFor, readSelection } from "../../up/select.ts";
 import { abandonReserved, keyOf, newSeatToken, reserveSeat } from "../../hold.ts";
 import { randomBytes } from "node:crypto";
@@ -30,7 +32,7 @@ import { args, opt } from "../args.ts";
 import { type Command, die, keepDaemon, out } from "../context.ts";
 
 const USAGE =
-  "usage: kiwi up [--dry-run] [--json] [--since 7d] [--only CHANNEL[/HANDLE]]... [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --seat HANDLE [-c CHANNEL] [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --reports ID[,ID]... --json · kiwi up --set-launcher 'COMMAND' --seat HANDLE [-c CHANNEL] [--json]";
+  "usage: kiwi up [--dry-run] [--json] [--since 7d] [--only CHANNEL[/HANDLE]]... [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --seat HANDLE [-c CHANNEL] [--pane] [--bind-timeout SECONDS] [--answer-wait SECONDS] · kiwi up --reports ID[,ID]... --json · kiwi up --set-launcher 'COMMAND' --seat HANDLE [-c CHANNEL] [--json]";
 const BIND_MS = 60_000;
 const ANSWER_MS = 60_000;
 const REPORT_KEEP_MS = 86_400_000;
@@ -55,6 +57,38 @@ async function stopTree(pid: number): Promise<void> {
   const late = Date.now() + STOP_GRACE_MS;
   while (tree.some(pidAlive) && Date.now() < late) await sleep(100);
   signal("SIGKILL");
+}
+
+const tmuxBin = (): string => Bun.which(process.env.KIWI_TMUX || "tmux") ?? "tmux";
+
+const SCAN_MS = 500;
+
+function claudeUnder(): (root: number) => number | null {
+  let scanned = 0;
+  return (root) => {
+    if (claudeSession(root)) return root;
+    if (Date.now() - scanned < SCAN_MS) return null;
+    scanned = Date.now();
+    return descendantsOf(root, processes()).find((p) => claudeSession(p.pid) !== null)?.pid ?? null;
+  };
+}
+
+function ownPlace(): string | null {
+  const socket = tmuxSocket(process.env);
+  const pane = process.env.TMUX_PANE;
+  if (!socket || !pane) return null;
+  return tmuxNow(socket, ["display-message", "-p", "-t", pane, "#{session_name}:#{window_index}"])?.trim() || null;
+}
+
+function detach(argv: readonly string[]): string | null {
+  const [cmd, ...rest] = argv;
+  if (!cmd) return "nothing to start";
+  try {
+    spawn(cmd, rest, { detached: true, stdio: "ignore" }).unref();
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
 }
 
 function seatChannel(handle: string): string | null {
@@ -142,7 +176,28 @@ const failed = (report: string | null, why: string) =>
     return die(why);
   });
 
-const oneSeat = (handle: string, bindMs: number, answerMs: number, report: string | null) =>
+const typedStart =
+  (alias: string, handle: string, tickets: string[]) =>
+  async (launch: TypedLaunch, token: string): Promise<Started | string> => {
+    const at = seatPane(loadConfig(), alias, handle);
+    const tmux = tmuxBin();
+    const check = paneFor(at?.tmux, launch.dir, hostPaneProbe(tmux));
+    if (check.kind === "elsewhere") return `its pane can't take it any more (${check.why}): run kiwi up again`;
+    const { spot } = check;
+    const ticket = newTicket(token);
+    tickets.push(ticket);
+    const home = process.env.KIWI_HOME;
+    const run = hostPaneRun(tmux, spot.socket);
+    const typed = await typeInPane(spot, typedLine({ ...launch, vars: { ...launch.vars, ...(home ? { KIWI_HOME: home } : {}) } }, spot.cwd, ticket, selfArgv()), run);
+    if (typed) {
+      dropTicket(ticket);
+      return typed;
+    }
+    const session = paneSession(spot, ticket, run);
+    return { place: spot.place, claude: session.claude, exited: session.exited, stop: session.stop };
+  };
+
+const oneSeat = (handle: string, bindMs: number, answerMs: number, report: string | null, pane: boolean) =>
   Effect.gen(function* () {
     const alias = seatChannel(handle);
     if (!alias) return yield* failed(report, `${handle} has a seat in several channels, or none, on this computer: pass -c CHANNEL`);
@@ -162,6 +217,7 @@ const oneSeat = (handle: string, bindMs: number, answerMs: number, report: strin
     process.on("SIGTERM", asked);
     process.on("SIGHUP", asked);
     process.on("SIGINT", asked);
+    const tickets: string[] = [];
     const deps: RestoreDeps = {
       shell: loginShell(),
       bin,
@@ -172,6 +228,10 @@ const oneSeat = (handle: string, bindMs: number, answerMs: number, report: strin
         const child = Bun.spawn(argv, { cwd, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
         return { pid: child.pid, exited: child.exited };
       },
+      claudeUnder: claudeUnder(),
+      place: ownPlace,
+      kind: (command) => commandKind(launchShell(loginShell()), command, process.env),
+      pane: pane ? typedStart(alias, handle, tickets) : null,
       started: (pid) => claudeSession(pid)?.sessionId ?? null,
       seen: (token, a, as) => launchSeen(keyOf(token), a, as),
       forget: (token) => forgetLaunch(keyOf(token)),
@@ -196,7 +256,7 @@ const oneSeat = (handle: string, bindMs: number, answerMs: number, report: strin
       now: () => Date.now(),
       aborted: () => stop.asked,
     };
-    const restored = yield* Effect.promise(() => restoreSeat(alias, handle, bindMs, deps));
+    const restored = yield* Effect.promise(() => restoreSeat(alias, handle, bindMs, deps).finally(() => tickets.forEach(dropTicket)));
     if (report)
       writeReport(
         report,
@@ -205,17 +265,21 @@ const oneSeat = (handle: string, bindMs: number, answerMs: number, report: strin
               result: "restored",
               why: `${restored.resumed ? "it resumed its session and answered" : "a fresh session took the seat and answered"}${restored.missing.length ? `; not restored: ${restored.missing.join(", ")}` : ""}`,
               ...(restored.missing.length ? { vars: restored.missing } : {}),
+              ...(restored.place ? { place: restored.place } : {}),
             }
-          : { result: restored.kind, why: restored.why },
+          : { result: restored.kind, why: restored.why, ...(restored.kind === "failed" && restored.place ? { place: restored.place } : {}) },
       );
     switch (restored.kind) {
       case "running":
         out(`${handle} in ${alias}: ${restored.why}; nothing started`);
         return 0;
       case "failed":
-        return yield* die(`${handle} in ${alias} didn't come back: ${restored.why}`);
+        return yield* die(`${handle} in ${alias} didn't come back: ${placed(restored.why, restored.place)}`);
       case "restored": {
-        process.stderr.write(`kiwi up: ${handle} in ${alias} is back in ${restored.dir}, ${restored.resumed ? "resuming" : "in a fresh"} session ${restored.session}\n`);
+        process.stderr.write(
+          `kiwi up: ${handle} in ${alias} is back in ${restored.dir}, ${restored.resumed ? "resuming" : "in a fresh"} session ${restored.session}${restored.place ? `, in ${restored.place}` : ""}\n`,
+        );
+        if (pane) return 0;
         process.removeListener("SIGINT", asked);
         process.on("SIGINT", () => {});
         return yield* Effect.promise(() => restored.exited);
@@ -237,7 +301,7 @@ const followWaiting = (waiting: readonly Extract<Outcome, { result: "waiting" }>
         if (settledReport(r)) {
           forgetReport(w.report);
           failed ||= r.result === "failed";
-          out(outcomeLine({ plan: w.plan, result: r.result, why: r.why }));
+          out(outcomeLine({ plan: w.plan, result: r.result, why: r.why, ...(r.place ? { place: r.place } : w.place ? { place: w.place } : {}) }));
         } else still.push(w);
       }
       open = still;
@@ -249,7 +313,7 @@ const reportsNow = (ids: readonly string[]) =>
   Effect.sync(() =>
     ids.map((report) => {
       const r = readReport(report);
-      return r ? { report, result: r.result, why: r.why } : { report, result: "failed" as const, why: "no report for it: the seat's kiwi up ended without writing one" };
+      return r ? { report, result: r.result, why: placed(r.why, r.place) } : { report, result: "failed" as const, why: "no report for it: the seat's kiwi up ended without writing one" };
     }),
   );
 
@@ -271,6 +335,7 @@ const everySeat = (bindMs: number, answerMs: number) =>
     const tmux = Bun.which(process.env.KIWI_TMUX || "tmux");
     if (!planned.length) return out(opt.json ? JSON.stringify({ seats: [], tmux: tmux !== null }) : "no seats on this computer");
     pruneReports(Date.now() - REPORT_KEEP_MS);
+    pruneTickets();
     const member = yield* membership(readersFor(every, planned));
     const plans = withMembers(planned, member);
     if (opt["dry-run"] && opt.json) {
@@ -300,6 +365,12 @@ const everySeat = (bindMs: number, answerMs: number) =>
         keyOf,
         reserve: (p, token) => reserveSeat(p.alias, p.as, token, (b) => sessionLiveness(b)),
         abandon: (p, token) => void abandonReserved(p.alias, p.as, token),
+        pane: (p) => {
+          const at = seatPane(loadConfig(), p.alias, p.as);
+          const check = paneFor(at?.tmux, at?.dir ?? p.dir, hostPaneProbe(tmux ?? "tmux"));
+          return check.kind === "pane" ? { place: check.spot.place } : null;
+        },
+        detach,
       }),
     );
     if (opt.json) {
@@ -344,6 +415,11 @@ export const upCommands: Record<string, Command> = {
   up: () =>
     Effect.gen(function* () {
       if (args[1] !== undefined) return yield* die(USAGE);
+      if (opt.redeem !== undefined) {
+        const token = redeemTicket(opt.redeem);
+        if (token) out(token);
+        return token ? 0 : 1;
+      }
       if (opt["set-launcher"] !== undefined) return yield* setLauncher(opt["set-launcher"], opt.seat);
       if (opt.reports !== undefined) {
         const ids = opt.reports.split(",").filter(Boolean);
@@ -357,7 +433,7 @@ export const upCommands: Record<string, Command> = {
         if (opt.only !== undefined) return yield* die(`--only picks among every seat; drop --seat. ${USAGE}`);
         const report = opt.report ?? null;
         if (report !== null && !isReportId(report)) return yield* die(USAGE);
-        return yield* oneSeat(opt.seat, bindMs, answerMs, report);
+        return yield* oneSeat(opt.seat, bindMs, answerMs, report, opt.pane === true);
       }
       return yield* everySeat(bindMs, answerMs);
     }),

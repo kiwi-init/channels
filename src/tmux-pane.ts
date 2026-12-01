@@ -3,9 +3,15 @@ import { runNow, tmuxNow, tmuxSocket } from "./loop/tmux.ts";
 
 type Env = Record<string, string | undefined>;
 
+export interface PaneAddress {
+  server: string;
+  address: string;
+}
+
 export interface TmuxPlace {
   socket: string;
   pane: string;
+  where?: PaneAddress;
 }
 
 export interface Pane {
@@ -18,6 +24,18 @@ export interface Pane {
 const SOCKET = /^\/[\x20-\x7e]{1,1023}$/;
 const PANE = /^%\d{1,10}$/;
 
+const SERVER_START = /^\d{1,20}$/;
+
+const ADDRESS = /^[^\t\n:]{1,256}:\d{1,6}\.\d{1,6}$/;
+
+export const PLACE_FORMAT = "#{pane_pid}\t#{start_time}\t#{session_name}:#{window_index}.#{pane_index}";
+
+export function placeFacts(line: string): { pid: number; where?: PaneAddress } {
+  const [pid, server, address] = line.trim().split("\t");
+  const where = server && address && SERVER_START.test(server) && ADDRESS.test(address) ? { where: { server, address } } : {};
+  return { pid: Number(pid), ...where };
+}
+
 export function tmuxPlaceFrom(env: Env): { tmux?: TmuxPlace } {
   const socket = tmuxSocket(env);
   const pane = env.TMUX_PANE?.trim();
@@ -27,8 +45,8 @@ export function tmuxPlaceFrom(env: Env): { tmux?: TmuxPlace } {
 export function truePlace(env: Env): { tmux?: TmuxPlace } {
   const { tmux } = tmuxPlaceFrom(env);
   if (!tmux) return {};
-  const pid = Number(tmuxNow(tmux.socket, ["display-message", "-p", "-t", tmux.pane, "#{pane_pid}"], env)?.trim());
-  return Number.isInteger(pid) && pid > 1 && descendsFrom(pid) ? { tmux } : {};
+  const { pid, where } = placeFacts(tmuxNow(tmux.socket, ["display-message", "-p", "-t", tmux.pane, PLACE_FORMAT], env) ?? "");
+  return Number.isInteger(pid) && pid > 1 && descendsFrom(pid) ? { tmux: { ...tmux, ...(where ? { where } : {}) } } : {};
 }
 
 export function tmuxPane(place: TmuxPlace, bin: string): Pane {

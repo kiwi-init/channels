@@ -1,15 +1,25 @@
 import { loadConfig, type SeatRecord } from "../config.ts";
 import { abandonReserved, bindReserved, newSeatToken, reserveSeat, SEAT_TOKEN, unbindReserved, UP_LAUNCH, type Liveness, type PlacedSeat } from "../hold.ts";
 import { claudeArgv, type ClaudeAnswer, type ClaudeStatus } from "../loop/claude.ts";
-import { loginArgv } from "../loop/login-argv.ts";
+import { launchShell, loginArgv } from "../loop/login-argv.ts";
+import type { CommandKind } from "../login-shell.ts";
+import { basename } from "node:path";
 import { seatsFor } from "../seats.ts";
 import { word } from "./launch.ts";
 import { launchView, missingNames } from "./launch-record.ts";
+import type { TypedLaunch } from "./pane.ts";
 import { planUp, type SeatPlan } from "./plan.ts";
 
 interface Child {
   pid: number;
   exited: Promise<number>;
+}
+
+export interface Started {
+  place: string | null;
+  claude: () => number | null;
+  exited: Promise<number>;
+  stop: () => Promise<void>;
 }
 
 export interface RestoreDeps {
@@ -19,6 +29,10 @@ export interface RestoreDeps {
   baseline: (dir: string) => ReadonlySet<string> | null;
   envNames: (pid: number) => string[] | null;
   spawn: (argv: string[], cwd: string, env: Record<string, string>) => Child;
+  claudeUnder: (root: number) => number | null;
+  place: () => string | null;
+  kind: (command: string) => Promise<CommandKind | null>;
+  pane: ((launch: TypedLaunch, token: string) => Promise<Started | string>) | null;
   started: (pid: number) => string | null;
   transcript: (session: string) => boolean;
   transcriptSize: (session: string) => number;
@@ -36,9 +50,9 @@ export interface RestoreDeps {
 }
 
 export type Restored =
-  | { kind: "restored"; session: string; resumed: boolean; dir: string; missing: string[]; exited: Promise<number> }
+  | { kind: "restored"; session: string; resumed: boolean; dir: string; missing: string[]; place: string | null; exited: Promise<number> }
   | { kind: "running"; why: string }
-  | { kind: "failed"; why: string };
+  | { kind: "failed"; why: string; place?: string };
 
 const POLL_MS = 100;
 const LATE_POLL_MS = 1_000;
@@ -78,10 +92,31 @@ function refusal(alias: string, as: string, deps: RestoreDeps): Restored | { kin
   }
 }
 
+export function launcherRefusal(command: string, kind: CommandKind | null, typed: boolean, shell: string): string | null {
+  switch (kind) {
+    case null:
+    case "executable":
+      return null;
+    case "function":
+      return typed || basename(launchShell(shell)) === "zsh"
+        ? null
+        : `its launcher ${command} is a ${basename(launchShell(shell))} function, which runs only when kiwi up types it into the agent's own pane, and that pane can't take it now: make it a script on your PATH`;
+    case "alias":
+      return typed ? null : `its launcher ${command} is an alias, which runs only when kiwi up types it into the agent's own pane, and that pane can't take it now: make it a script on your PATH`;
+    case "builtin":
+      return `its launcher ${command} is a shell builtin, not a command that starts Claude Code`;
+    case "missing":
+      return `its launcher ${command} isn't a command your login shell knows`;
+  }
+}
+
 export async function restoreSeat(alias: string, as: string, bindMs: number, deps: RestoreDeps, env: Record<string, string | undefined> = process.env): Promise<Restored> {
   const refused = refusal(alias, as, deps);
   if (refused.kind !== "go") return refused;
   const launch = refused.launch;
+  const first = launch.launcher?.[0];
+  const unrunnable = first ? launcherRefusal(first, await deps.kind(first), deps.pane !== null, deps.shell) : null;
+  if (unrunnable) return { kind: "failed", why: unrunnable };
   const token = newSeatToken();
   const reserved = reserveSeat(alias, as, token, deps.live);
   switch (reserved.kind) {
@@ -109,31 +144,45 @@ export async function restoreSeat(alias: string, as: string, bindMs: number, dep
   const replay = launch.kind === "ready" ? launch.args : [];
   const model = last.record.model && !replay.includes("--model") ? { model: last.record.model } : {};
   const tail = claudeArgv({ bin: "", ...(resume ? { resume } : {}), ...model, prompt }).slice(1);
-  const argv = loginArgv(deps.shell, [...words, ...replay, ...tail], { KIWI_CHANNEL: alias, KIWI_AS: as });
+  const argv = [...words, ...replay, ...tail];
+  const vars = { KIWI_CHANNEL: alias, KIWI_AS: as };
   const childEnvOf = childEnv(env, token);
   const dir = last.dir;
-  const child = deps.spawn(argv, dir, childEnvOf);
+  const run = await begin();
+  if (typeof run === "string") {
+    abandonReserved(alias, as, token);
+    return { kind: "failed", why: run };
+  }
+  const place = run.place ? { place: run.place } : {};
   try {
-    return await settle();
+    return await settle(run);
   } finally {
     deps.forget(token);
   }
 
-  async function settle(): Promise<Restored> {
+  async function begin(): Promise<Started | string> {
+    if (deps.pane) return deps.pane({ argv, vars, dir }, token);
+    const child = deps.spawn(loginArgv(deps.shell, argv, vars), dir, childEnvOf);
+    return { place: deps.place(), claude: () => deps.claudeUnder(child.pid), exited: child.exited, stop: () => deps.stop(child.pid) };
+  }
+
+  async function settle(run: Started): Promise<Restored> {
     let exited = false;
-    void child.exited.then(() => void (exited = true));
+    void run.exited.then(() => void (exited = true));
     const deadline = deps.now() + bindMs;
-    let session: string | null = null;
-    while (!session && !exited && !deps.aborted() && deps.now() < deadline) {
-      session = deps.started(child.pid);
-      if (!session) await deps.sleep(POLL_MS);
+    let found: { pid: number; session: string } | null = null;
+    while (!found && !exited && !deps.aborted() && deps.now() < deadline) {
+      const pid = run.claude();
+      const session = pid === null ? null : deps.started(pid);
+      if (pid !== null && session) found = { pid, session };
+      else await deps.sleep(POLL_MS);
     }
     const giveUp = async (why: string): Promise<Restored> => {
-      await deps.stop(child.pid);
+      await run.stop();
       abandonReserved(alias, as, token);
-      return { kind: "failed", why };
+      return { kind: "failed", why, ...place };
     };
-    if (!session)
+    if (!found)
       return giveUp(
         exited
           ? "Claude Code exited before it started a session"
@@ -141,14 +190,15 @@ export async function restoreSeat(alias: string, as: string, bindMs: number, dep
             ? "stopped before the session took the seat"
             : `Claude Code didn't start a session within ${Math.round(bindMs / 1000)}s`,
       );
-    const bound = bindReserved(alias, as, token, { harness: "claude", session, pid: child.pid });
+    const { pid, session } = found;
+    const bound = bindReserved(alias, as, token, { harness: "claude", session, pid });
     if (bound.kind !== "changed") return giveUp("its reservation was gone before the session could take the seat");
     const undo = async (why: string): Promise<Restored> => {
-      await deps.stop(child.pid);
+      await run.stop();
       unbindReserved(alias, as, token, prior);
-      return { kind: "failed", why };
+      return { kind: "failed", why, ...place };
     };
-    const who = { harness: "claude" as const, session, pid: child.pid };
+    const who = { harness: "claude" as const, session, pid };
     if (!seatsFor(dir, { who, env: childEnvOf, claim: false }).some((b) => b.alias === alias && b.as === as)) return undo("the new session doesn't find its seat from its folder");
     const readyBy = Math.max(deadline, deps.now() + READY_GRACE_MS);
     let seen = deps.seen(token, alias, as);
@@ -159,22 +209,22 @@ export async function restoreSeat(alias: string, as: string, bindMs: number, dep
     if (seen !== session) return undo(exited ? "Claude Code exited before its hooks took the seat" : "the new session's hooks never reported taking the seat (kiwi hooks status)");
     const noWake = await deps.wake(alias, as);
     if (noWake) return undo(`the new session can't be woken: ${noWake}`);
-    const silent = await answered(session, () => exited);
+    const silent = await answered(session, pid, () => exited);
     const unchecked =
       launch.kind === "ready" && !launch.checked
         ? "; its launcher wasn't checked (the login shell's variables couldn't be read): if it was started through one, set it with kiwi up --set-launcher"
         : "";
     if (silent) return undo(`started, but it is not answering: ${silent}${unchecked}; to start it by hand: ${byHand(session)}`);
-    const names = deps.envNames(child.pid);
+    const names = deps.envNames(pid);
     const missing = launch.kind === "ready" && names ? missingNames(launch.vars, names) : [];
-    return { kind: "restored", session, resumed: !!resume, dir, missing, exited: child.exited };
+    return { kind: "restored", session, resumed: !!resume, dir, missing, place: run.place, exited: run.exited };
   }
 
   function byHand(session: string): string {
     return `cd ${word(dir)} && ${[...words, ...replay, ...(resume ? ["--resume", session] : [])].map(word).join(" ")}`;
   }
 
-  async function answered(session: string, gone: () => boolean): Promise<string | null> {
+  async function answered(session: string, pid: number, gone: () => boolean): Promise<string | null> {
     const since = session === resume ? from : 0;
     const waitBy = deps.now() + deps.answerMs;
     let begunAt: number | null = null;
@@ -185,7 +235,7 @@ export async function restoreSeat(alias: string, as: string, bindMs: number, dep
       if (seen.kind === "answered" || seen.kind === "interrupted") return null;
       if (seen.kind === "error") return seen.line;
       if (seen.kind === "begun") begunAt ??= deps.now();
-      const st = deps.status(child.pid);
+      const st = deps.status(pid);
       if (st?.status === "busy" || st?.status === "waiting") {
         sawBusy = true;
         begunAt ??= deps.now();

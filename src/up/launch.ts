@@ -2,9 +2,11 @@ import { shellQuote } from "../hooks/self.ts";
 import { runNow } from "../loop/tmux.ts";
 import type { SeatAt, Startable } from "./plan.ts";
 
+export type Opened = { kind: "opened"; place: string | null } | { kind: "failed"; why: string };
+
 export interface Launcher {
   name: string;
-  open: (at: SeatAt, argv: readonly string[], env?: Readonly<Record<string, string>>) => string | null;
+  open: (at: SeatAt, argv: readonly string[], env?: Readonly<Record<string, string>>) => Opened;
 }
 
 const TMUX_SESSION = "kiwi";
@@ -21,7 +23,7 @@ export function tmuxLauncher(tmux: string, env: Record<string, string | undefine
         ...(inside ? ["new-window", "-d"] : where),
         "-P",
         "-F",
-        "#{window_id}",
+        "#{window_id}\t#{session_name}:#{window_index}",
         "-c",
         at.dir,
         "-n",
@@ -29,15 +31,15 @@ export function tmuxLauncher(tmux: string, env: Record<string, string | undefine
         ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
         ...argv,
       ]);
-      if (r.status !== 0) return r.stderr.trim() || `tmux exited with ${r.status ?? "a signal"}`;
-      const window = r.stdout.trim();
+      if (r.status !== 0) return { kind: "failed", why: r.stderr.trim() || `tmux exited with ${r.status ?? "a signal"}` };
+      const [window, place] = r.stdout.trim().split("\t");
       if (window) run([tmux, "set-option", "-w", "-t", window, "remain-on-exit", "failed"]);
-      return null;
+      return { kind: "opened", place: place || null };
     },
   };
 }
 
-export function seatArgv(kiwi: readonly string[], p: Startable, run: { bindSeconds?: number; answerSeconds?: number; report?: string } = {}): string[] {
+export function seatArgv(kiwi: readonly string[], p: Startable, run: { bindSeconds?: number; answerSeconds?: number; report?: string; pane?: boolean } = {}): string[] {
   if (p.kind === "loop") return [...kiwi, "loop", "--harness", p.harness, "-c", p.alias, "--as", p.as];
   return [
     ...kiwi,
@@ -49,6 +51,7 @@ export function seatArgv(kiwi: readonly string[], p: Startable, run: { bindSecon
     ...(run.bindSeconds !== undefined ? ["--bind-timeout", String(run.bindSeconds)] : []),
     ...(run.answerSeconds !== undefined ? ["--answer-wait", String(run.answerSeconds)] : []),
     ...(run.report ? ["--report", run.report] : []),
+    ...(run.pane ? ["--pane"] : []),
   ];
 }
 

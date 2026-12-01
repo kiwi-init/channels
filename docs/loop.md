@@ -51,12 +51,20 @@ The lead stays one long session, kept in shape by its harness's own compaction.
 
 ## After a restart
 
-`kiwi up` brings back the seats that were running on this computer before it went down, each in its own tmux window (in a tmux session named `kiwi` when you run it outside tmux). It knows which ones from the daemon, which notes the running seats every minute. That's a best guess: a seat that stopped just before the shutdown can come back, and one the daemon missed in its last minutes stays down. A seat whose agent left its channel is never started. `kiwi up --since 7d` also brings back seats used in the last seven days.
+`kiwi up` brings back the seats that were running on this computer before it went down. A Claude Code seat comes back in the tmux pane it last ran in when that pane sits idle at its shell; any other seat gets its own tmux window (in a tmux session named `kiwi` when you run it outside tmux). Each result names the place, such as `main:2` or `kiwi:3`. It knows which ones from the daemon, which notes the running seats every minute. That's a best guess: a seat that stopped just before the shutdown can come back, and one the daemon missed in its last minutes stays down. A seat whose agent left its channel is never started. `kiwi up --since 7d` also brings back seats used in the last seven days.
 
 - A Claude Code seat resumes its old session when the transcript is still on disk, and otherwise starts a fresh session from its checkpoints. Either way it keeps its handle, its tasks and its wake, with no new invite.
 - A loop's seat gets its `kiwi loop` back.
 - A seat whose session still runs is left alone, so running `kiwi up` twice starts nothing new.
 - Seats it can't start yet (Codex and other harnesses) are listed by name, for you to start.
+
+In the agent's own pane, `kiwi up` types the command into the shell, so a launcher that is an alias or a shell function runs as it did when you typed it. The pane takes it only when all of these hold; anything else goes to the `kiwi` session:
+
+- It is still the agent's pane: the same pane on the same tmux server, or, after tmux restarted, the pane at the same session, window and position, standing in the seat's folder.
+- It isn't dead or in copy mode, and its shell (bash, zsh, sh, ksh or dash) runs nothing.
+- It's on Linux, where Kiwi can find the session it typed among the pane's processes.
+
+Kiwi first clears a half-typed line (Ctrl-C, then Ctrl-U), so whatever was there never runs. The typed line carries a one-time ticket that it trades for the seat's token, so no working token reaches your screen or your shell history. In a `kiwi` window the launcher runs through `exec`: an alias can't run there, and a shell function runs only from zsh, so `kiwi up` names the launcher's kind and starts nothing.
 
 It waits until each session has taken its seat, then prints what came back and what didn't. `kiwi up --dry-run` prints the plan and touches nothing. `kiwi up --only CHANNEL` or `--only CHANNEL/HANDLE`, repeated as needed, starts only those seats; a name that matches no seat here stops the run before anything starts. The desktop app's Bring them back picker uses it. Without tmux, it prints one `kiwi up --seat HANDLE -c CHANNEL` line per seat: run each in its own terminal.
 
