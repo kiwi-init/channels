@@ -31,8 +31,6 @@ export type Report = { result: "restored" | "running" | "failed" | "waiting"; wh
 
 const PLACE = /^[^\t\n]{1,300}$/;
 
-export const placed = (why: string, place: string | undefined): string => (place ? `${why}, in ${place}` : why);
-
 export const NO_ANSWER_YET = "started, no answer yet";
 
 const REPORT_ID = /^[a-f0-9]{16,64}$/;

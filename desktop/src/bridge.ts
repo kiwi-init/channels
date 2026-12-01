@@ -7,7 +7,7 @@ import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import type { HarnessRow, HookHarness, HookRow } from "@kiwi/core/harnesses.ts";
-import type { UpChoices, UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts";
+import type { LauncherAnswer, UpChoices, UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts";
 import type { WakeSeat } from "@kiwi/core/wake.ts";
 import type { SharedSeat } from "@kiwi/core/shared-seats.ts";
 import type { Personality } from "@kiwi/core/personality.ts";
@@ -440,6 +440,7 @@ export interface KiwiBridge {
   /** Runs `kiwi up --only` for the picked seats; at least one, never every seat. */
   bringBackOnly(picks: UpPick[]): Promise<UpOutcome[] | null>;
   upReports(ids: string[]): Promise<UpReport[] | null>;
+  setLauncher(seat: UpPick, words: string): Promise<LauncherAnswer>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;
   /** Put the bundled kiwi binary in ~/.kiwi/bin and on the PATH (the app also does this on every start). */

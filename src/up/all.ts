@@ -1,8 +1,8 @@
-import type { UpOutcome } from "@kiwi/core/up-outcome.ts";
+import { placedWhy, type UpOutcome } from "@kiwi/core/up-outcome.ts";
 import type { Config, SeatRecord } from "../config.ts";
 import { printedLine, seatArgv, type Launcher, type Opened } from "./launch.ts";
 import type { SeatPlan, Startable } from "./plan.ts";
-import { placed, type Report } from "./ready.ts";
+import type { Report } from "./ready.ts";
 import { SEAT_TOKEN, UP_LOOP, type Reservation } from "../hold.ts";
 
 export type Outcome =
@@ -142,11 +142,11 @@ export function outcomeJson(o: Outcome): UpOutcome {
   const at = { channel: o.plan.alias, handle: o.plan.as, folder: o.plan.dir };
   if (o.result === "printed") return { ...at, result: "printed", why: o.line };
   const where = o.place ? { place: o.place } : {};
-  if (o.result === "waiting") return { ...at, result: "waiting", why: placed(o.why, o.place), report: o.report, ...where };
-  return { ...at, result: o.result, why: placed(o.why, o.place), ...(o.vars?.length ? { vars: o.vars } : {}), ...where };
+  if (o.result === "waiting") return { ...at, result: "waiting", why: placedWhy(o.why, o.place), report: o.report, ...where };
+  return { ...at, result: o.result, why: placedWhy(o.why, o.place), ...(o.vars?.length ? { vars: o.vars } : {}), ...where };
 }
 
 export function outcomeLine(o: Outcome): string {
   const seat = `${o.plan.as} in ${o.plan.alias} (${o.plan.dir})`;
-  return o.result === "printed" ? o.line : `${o.result.padEnd(8)} ${seat}: ${placed(o.why, o.place)}`;
+  return o.result === "printed" ? o.line : `${o.result.padEnd(8)} ${seat}: ${placedWhy(o.why, o.place)}`;
 }

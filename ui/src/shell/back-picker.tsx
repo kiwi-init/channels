@@ -3,7 +3,7 @@ import "~/styles/back-picker.css"
 
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { readNotAnswering, type UpChoices, type UpOutcome, type UpPick, type UpResult } from "@kiwi/core/up-outcome.ts"
+import { readNotAnswering, unplacedWhy, type LauncherKind, type UpChoices, type UpOutcome, type UpPick, type UpResult } from "@kiwi/core/up-outcome.ts"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
@@ -38,6 +38,99 @@ function SeatName({ seat }: { seat: UpOutcome }) {
       {seat.nickname ?? seat.handle}
       {seat.nickname && seat.nickname !== seat.handle && <span className="back-seat-handle">@{seat.handle}</span>}
     </span>
+  )
+}
+
+export type LauncherSaid = { at: "saving" } | { at: "kept"; launcher: string; found: LauncherKind } | { at: "refused"; why: string }
+
+export type LauncherCtl = { said: ReadonlyMap<string, LauncherSaid>; onSave: (seat: UpPick, words: string) => void }
+
+const KEPT: Record<LauncherKind, Key> = {
+  executable: "shell.back.launch.kept.executable",
+  function: "shell.back.launch.kept.function",
+  alias: "shell.back.launch.kept.alias",
+  builtin: "shell.back.launch.kept.builtin",
+}
+
+export function launcherSays(said: LauncherSaid): { text: string; bad: boolean } | null {
+  switch (said.at) {
+    case "saving":
+      return null
+    case "kept":
+      return { text: t(KEPT[said.found], { launcher: said.launcher, name: said.launcher.split(" ")[0] ?? said.launcher }), bad: said.found !== "executable" }
+    case "refused":
+      return { text: t("shell.back.launch.refused", { why: said.why }), bad: true }
+  }
+}
+
+const needsLauncher = (s: UpOutcome): boolean => s.skip === "launch" && s.launch === "needs-launcher"
+
+const LAUNCH_NOTE: Partial<Record<NonNullable<UpOutcome["launch"]>, Key>> = {
+  unrecorded: "shell.back.launch.unrecorded",
+  unchecked: "shell.back.launch.unchecked",
+}
+
+function LauncherForm({ seat, ctl, open }: { seat: UpOutcome; ctl: LauncherCtl; open: boolean }) {
+  const [shown, setShown] = useState(open)
+  const [words, setWords] = useState("")
+  const said = ctl.said.get(seatKey(seat))
+  const say = said ? launcherSays(said) : null
+  const saving = said?.at === "saving"
+  return (
+    <div className="back-launcher">
+      {shown ? (
+        <form
+          className="back-launcher-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (words.trim() && !saving) ctl.onSave({ channel: seat.channel, handle: seat.handle }, words.trim())
+          }}
+        >
+          <input
+            className="input is-mono"
+            aria-label={t("shell.back.launch.label", { name: seat.nickname ?? seat.handle })}
+            placeholder={t("shell.back.launch.placeholder")}
+            value={words}
+            onChange={(e) => setWords(e.target.value)}
+          />
+          <button type="submit" className="btn is-small" disabled={!words.trim() || saving}>
+            {saving ? t("shell.back.launch.saving") : t("shell.back.launch.save")}
+          </button>
+        </form>
+      ) : (
+        <button type="button" className="btn is-quiet is-small" onClick={() => setShown(true)}>
+          {t("shell.back.launch.set")}
+        </button>
+      )}
+      {say && (
+        <p className={cx("back-hint", say.bad && "is-error")} role="status">
+          {say.text}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function LaunchNote({ seat, ctl }: { seat: UpOutcome; ctl: LauncherCtl | null }) {
+  const note = seat.launch ? LAUNCH_NOTE[seat.launch] : undefined
+  const said = ctl?.said.get(seatKey(seat))
+  if (!note && !said) return null
+  return (
+    <div className="back-seat-note">
+      {note && <span className="back-hint">{t(note)}</span>}
+      {ctl && <LauncherForm seat={seat} ctl={ctl} open={false} />}
+    </div>
+  )
+}
+
+function NeedsRow({ seat, ctl }: { seat: UpOutcome; ctl: LauncherCtl }) {
+  return (
+    <div className="back-seat is-still is-needs">
+      <SeatName seat={seat} />
+      <span className="back-seat-channel">{seat.channel}</span>
+      <span className="back-seat-why">{seat.why}</span>
+      <LauncherForm seat={seat} ctl={ctl} open />
+    </div>
   )
 }
 
@@ -87,9 +180,10 @@ function CopyLine({ line, onCopy }: { line: string; onCopy: (line: string) => vo
 }
 
 function ResultRow({ seat, onCopy }: { seat: UpOutcome; onCopy: (line: string) => void }) {
-  const silent = seat.result === "failed" ? readNotAnswering(seat.why) : null
+  const why = unplacedWhy(seat.why, seat.place)
+  const silent = seat.result === "failed" ? readNotAnswering(why) : null
   const says = silent ? { key: "shell.back.result.silent" as const, tone: "bad" as const } : RESULT[seat.result]
-  const detail = silent ? silent.line : seat.result === "waiting" ? t("shell.back.result.watching") : seat.why
+  const detail = silent ? silent.line : seat.result === "waiting" ? t("shell.back.result.watching") : why
   return (
     <div className="back-seat is-result" data-result={silent ? "silent" : seat.result}>
       <SeatName seat={seat} />
@@ -97,6 +191,7 @@ function ResultRow({ seat, onCopy }: { seat: UpOutcome; onCopy: (line: string) =
       <span className="back-seat-why">
         <span className={cx("back-seat-state", `tone-${says.tone}`)}>{t(says.key)}</span>
         {seat.result === "printed" ? null : <span className="back-seat-detail">{detail}</span>}
+        {seat.place && <span className="back-seat-place">{t("shell.back.result.place", { place: seat.place })}</span>}
       </span>
       {seat.result === "printed" && <CopyLine line={seat.why} onCopy={onCopy} />}
       {silent && (
@@ -150,12 +245,14 @@ export function PickerBody({
   onToggle,
   onRetry,
   onCopy,
+  launcher = null,
 }: {
   load: PickerLoad
   off: ReadonlySet<string>
   onToggle: (key: string, on: boolean) => void
   onRetry: () => void
   onCopy: (line: string) => void
+  launcher?: LauncherCtl | null
 }) {
   if (load.at === "loading") return <p className="back-hint">{t("shell.back.pick.loading")}</p>
   if (load.at === "failed")
@@ -171,7 +268,8 @@ export function PickerBody({
   const seats = listedSeats(load.choices.seats)
   if (!seats.length) return <p className="back-hint">{t("shell.back.pick.empty")}</p>
   const startable = seats.filter((s) => s.result === "planned")
-  const still = seats.filter((s) => s.result !== "planned")
+  const needs = launcher ? seats.filter(needsLauncher) : []
+  const still = seats.filter((s) => s.result !== "planned" && !needs.includes(s))
   const lines = tmux ? [] : checkedSeats(seats, off)
   return (
     <div className="back-pick">
@@ -184,10 +282,21 @@ export function PickerBody({
         <fieldset key={channel} className="back-group">
           <legend>{channel}</legend>
           {list.map((seat) => (
-            <SeatRow key={seatKey(seat)} seat={seat} off={off} onToggle={onToggle} />
+            <div key={seatKey(seat)} className="back-seat-wrap">
+              <SeatRow seat={seat} off={off} onToggle={onToggle} />
+              <LaunchNote seat={seat} ctl={launcher} />
+            </div>
           ))}
         </fieldset>
       ))}
+      {launcher && needs.length > 0 && (
+        <section className="back-needs" aria-label={t("shell.back.launch.needs", { count: needs.length })}>
+          <h3 className="back-needs-title">{t("shell.back.launch.needs", { count: needs.length })}</h3>
+          {needs.map((seat) => (
+            <NeedsRow key={seatKey(seat)} seat={seat} ctl={launcher} />
+          ))}
+        </section>
+      )}
       {still.length > 0 && (
         <details className="back-still">
           <summary>
@@ -218,10 +327,12 @@ export function BringBackDialog() {
 function BackPicker({ onClose }: { onClose: () => void }) {
   const actions = useActions()
   const toast = useToast()
-  const shownRun = useApp().app.computer?.run
+  const computer = useApp().app.computer
+  const shownRun = computer?.run
   const [load, setLoad] = useState<PickerLoad>({ at: "loading" })
   const [off, setOff] = useState<ReadonlySet<string>>(new Set())
   const [sent, setSent] = useState<{ picks: UpPick[]; run: BackRun } | null>(null)
+  const [said, setSaid] = useState<ReadonlyMap<string, LauncherSaid>>(new Map())
   const open = useRef(true)
   useEffect(
     () => () => {
@@ -253,6 +364,21 @@ function BackPicker({ onClose }: { onClose: () => void }) {
   const tmux = ready?.tmux ?? true
   const picks = ready ? picksOf(checkedSeats(ready.seats, off)) : []
   const copy = (line: string) => void copyText(line, t("shell.back.pick.copied"))
+  const tell = (key: string, now: LauncherSaid) => setSaid((was) => new Map(was).set(key, now))
+  const saveLauncher = (seat: UpPick, words: string) => {
+    const key = seatKey(seat)
+    tell(key, { at: "saving" })
+    actions.setLauncher(seat, words).then(
+      (answer) => {
+        if (!answer.ok) return tell(key, { at: "refused", why: answer.why })
+        if (!answer.launcher || !answer.kind) return tell(key, { at: "refused", why: t("shell.updates.back.no.answer") })
+        tell(key, { at: "kept", launcher: answer.launcher, found: answer.kind })
+        void fetchChoices()
+      },
+      (err: unknown) => tell(key, { at: "refused", why: err instanceof Error ? err.message : String(err) })
+    )
+  }
+  const launcher: LauncherCtl | null = computer?.launcher ? { said, onSave: saveLauncher } : null
   const start = () => {
     if (!picks.length || sent || !tmux) return
     setSent({ picks, run: { at: "working" } })
@@ -272,7 +398,11 @@ function BackPicker({ onClose }: { onClose: () => void }) {
   return (
     <Modal onClose={onClose} stays={!tmux} label={t("shell.back.pick.title")} title={t("shell.back.pick.title")} sub={t("shell.back.pick.tmux")}>
       <div className="back-form">
-        {sent && run ? <ResultBody run={run} sent={sent.picks} seats={ready?.seats ?? []} onCopy={copy} /> : <PickerBody load={load} off={off} onToggle={toggle} onRetry={read} onCopy={copy} />}
+        {sent && run ? (
+          <ResultBody run={run} sent={sent.picks} seats={ready?.seats ?? []} onCopy={copy} />
+        ) : (
+          <PickerBody load={load} off={off} onToggle={toggle} onRetry={read} onCopy={copy} launcher={launcher} />
+        )}
         <div className="modal-foot">
           {!sent && ready && tmux && ready.seats.some((s) => s.result === "planned") && !picks.length && <span className="back-hint">{t("shell.back.pick.none")}</span>}
           {sent ? (

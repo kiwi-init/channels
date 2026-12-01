@@ -84,6 +84,7 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     upChoices: () => t.call("upChoices"),
     bringBackOnly: (picks) => t.call("bringBackOnly", picks),
     upReports: (ids) => t.call("upReports", ids),
+    setLauncher: (seat, words) => t.call("setLauncher", seat, words),
     daemonAdopt: () => t.call("daemonAdopt"),
     installCli: () => t.call("installCli"),
     keysAtRest: () => t.call("keysAtRest"),

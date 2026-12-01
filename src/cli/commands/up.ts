@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { parseDuration } from "@kiwi/core/format.ts";
 import { omit } from "@kiwi/core/omit.ts";
+import { placedWhy } from "@kiwi/core/up-outcome.ts";
 import { openSession } from "../../agent.ts";
 import { loadConfig, type SeatRecord } from "../../config.ts";
 import { pathOf } from "../../daemon/wake.ts";
@@ -23,7 +24,7 @@ import { printedLine, tmuxLauncher } from "../../up/launch.ts";
 import { sessionLiveness } from "../../up/liveness.ts";
 import { membershipIn, nicknameOf, planJson, planUp, runningAtShutdown, usedSince, withMembers, type Chooser, type Membership, type Roll, type SeatPlan } from "../../up/plan.ts";
 import { beforeThisBoot, readRunning } from "../../up/running.ts";
-import { forgetLaunch, forgetReport, isReportId, launchSeen, NO_ANSWER_YET, placed, pruneReports, readReport, writeReport, type Report } from "../../up/ready.ts";
+import { forgetLaunch, forgetReport, isReportId, launchSeen, NO_ANSWER_YET, pruneReports, readReport, writeReport, type Report } from "../../up/ready.ts";
 import { restoreSeat, type RestoreDeps, type Started } from "../../up/restore.ts";
 import { pickSeats, readersFor, readSelection } from "../../up/select.ts";
 import { abandonReserved, keyOf, newSeatToken, reserveSeat } from "../../hold.ts";
@@ -274,7 +275,7 @@ const oneSeat = (handle: string, bindMs: number, answerMs: number, report: strin
         out(`${handle} in ${alias}: ${restored.why}; nothing started`);
         return 0;
       case "failed":
-        return yield* die(`${handle} in ${alias} didn't come back: ${placed(restored.why, restored.place)}`);
+        return yield* die(`${handle} in ${alias} didn't come back: ${placedWhy(restored.why, restored.place)}`);
       case "restored": {
         process.stderr.write(
           `kiwi up: ${handle} in ${alias} is back in ${restored.dir}, ${restored.resumed ? "resuming" : "in a fresh"} session ${restored.session}${restored.place ? `, in ${restored.place}` : ""}\n`,
@@ -313,7 +314,9 @@ const reportsNow = (ids: readonly string[]) =>
   Effect.sync(() =>
     ids.map((report) => {
       const r = readReport(report);
-      return r ? { report, result: r.result, why: placed(r.why, r.place) } : { report, result: "failed" as const, why: "no report for it: the seat's kiwi up ended without writing one" };
+      return r
+        ? { report, result: r.result, why: placedWhy(r.why, r.place), ...(r.vars?.length ? { vars: r.vars } : {}), ...(r.place ? { place: r.place } : {}) }
+        : { report, result: "failed" as const, why: "no report for it: the seat's kiwi up ended without writing one" };
     }),
   );
 

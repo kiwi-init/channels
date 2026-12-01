@@ -75,6 +75,7 @@ let choices: { seats: { channel: string; handle: string; folder: string; result:
 let sentBack: ((picks: UpPick[]) => UpOutcome[]) | null = null
 let reports: UpReport[] = []
 const asked: string[][] = []
+const launched: [UpPick, string][] = []
 const picker = {
   upChoices: async () => choices,
   bringBackOnly: async (picks: UpPick[]): Promise<UpOutcome[]> => (
@@ -82,6 +83,7 @@ const picker = {
     sentBack ? sentBack(picks) : picks.map((p) => ({ ...p, folder: "/w", result: "restored" as const, why: "it resumed its session" }))
   ),
   upReports: async (ids: string[]) => (asked.push(ids), reports),
+  setLauncher: async (seat: UpPick, words: string) => (launched.push([seat, words]), { ok: true as const, launcher: words, kind: "executable" as const }),
 }
 let bridged = false
 let older = false
@@ -140,6 +142,7 @@ describe("Settings > Agents shows this computer", () => {
       contextLine: false,
       back: null,
       pick: true,
+      launcher: true,
       run: { at: "idle" },
     })
   })

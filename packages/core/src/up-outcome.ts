@@ -83,7 +83,15 @@ export interface UpReport {
   report: string;
   result: "restored" | "running" | "failed" | "waiting";
   why: string;
+  vars?: string[];
+  place?: string;
 }
+
+const PLACE_SUFFIX = ", in ";
+
+export const placedWhy = (why: string, place: string | undefined): string => (place ? `${why}${PLACE_SUFFIX}${place}` : why);
+
+export const unplacedWhy = (why: string, place: string | undefined): string => (place && why.endsWith(`${PLACE_SUFFIX}${place}`) ? why.slice(0, -(PLACE_SUFFIX.length + place.length)) : why);
 
 const REPORT_RESULTS: readonly UpReport["result"][] = ["restored", "running", "failed", "waiting"];
 
@@ -101,7 +109,9 @@ export function readUpReports(stdout: string): UpReport[] | null {
     const report = "report" in r ? reportId(r.report) : null;
     const why = "why" in r ? text(r.why) : null;
     const result = "result" in r ? REPORT_RESULTS.find((k) => k === r.result) : undefined;
-    return report && why !== null && result ? [{ report, result, why }] : [];
+    const vars = "vars" in r ? varNames(r.vars) : null;
+    const place = "place" in r ? text(r.place) : null;
+    return report && why !== null && result ? [{ report, result, why, ...(vars?.length ? { vars } : {}), ...(place ? { place } : {}) }] : [];
   });
 }
 
@@ -174,3 +184,36 @@ export function readUpPicks(x: unknown): [UpPick, ...UpPick[]] | null {
 }
 
 export const onlyArgs = (picks: readonly UpPick[]): string[] => picks.map((p) => `--only=${p.channel}/${p.handle}`);
+
+export type LauncherKind = "executable" | "function" | "alias" | "builtin";
+
+export type LauncherAnswer = { ok: true; launcher: string | null; kind: LauncherKind | null } | { ok: false; why: string };
+
+const LAUNCHER_KINDS: readonly LauncherKind[] = ["executable", "function", "alias", "builtin"];
+const LAUNCHER_MAX = 500;
+
+export const launcherArgs = (seat: UpPick, words: string): string[] | null => {
+  const channel = part(seat.channel);
+  const handle = part(seat.handle);
+  return channel && handle && words.length <= LAUNCHER_MAX && !/[\r\n\0]/.test(words) ? ["up", `--set-launcher=${words}`, `--seat=${handle}`, `--channel=${channel}`, "--json"] : null;
+};
+
+export function readLauncherSet(stdout: string, stderr: string): LauncherAnswer {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    // A refused --set-launcher writes its reason to stderr and nothing to stdout.
+    const said =
+      stderr
+        .trim()
+        .split("\n")
+        .at(-1)
+        ?.replace(/^kiwi: /, "") ?? "";
+    return { ok: false, why: text(said) || "kiwi up didn't answer" };
+  }
+  if (typeof parsed !== "object" || parsed === null) return { ok: false, why: "kiwi up didn't answer" };
+  const launcher = "launcher" in parsed ? (parsed.launcher === null ? null : (text(parsed.launcher) ?? undefined)) : undefined;
+  const kind = "kind" in parsed ? (parsed.kind === null ? null : (LAUNCHER_KINDS.find((k) => k === parsed.kind) ?? undefined)) : undefined;
+  return launcher === undefined || kind === undefined ? { ok: false, why: "kiwi up didn't answer" } : { ok: true, launcher, kind };
+}

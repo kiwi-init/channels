@@ -216,3 +216,59 @@ label.back-seat:hover {
   gap: 4px;
   margin-top: 4px;
 }
+
+.back-seat-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.back-seat-note {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 4px;
+  padding: 0 8px 6px 32px;
+}
+
+.back-needs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.back-needs-title {
+  margin: 0 0 4px;
+  color: var(--ink-3);
+  font: 600 var(--t-meta) var(--ui);
+}
+
+.back-seat.is-needs {
+  padding-left: 8px;
+}
+
+.back-launcher {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  flex-basis: 100%;
+  gap: 4px;
+  min-width: 0;
+}
+
+.back-launcher-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.back-launcher-form > .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.back-seat-place {
+  margin-left: 6px;
+  color: var(--ink-3);
+  font-family: var(--mono);
+}

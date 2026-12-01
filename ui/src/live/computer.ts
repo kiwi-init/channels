@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react"
 
 import type { ComputerSettings, SeatWake } from "@kiwi/core/computer-settings.ts"
 import type { HookHarness, HookRow, HookState } from "@kiwi/core/harnesses.ts"
-import type { UpChoices, UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts"
+import type { LauncherAnswer, UpChoices, UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import type { Key } from "~/i18n/en"
@@ -34,6 +34,7 @@ export async function loadComputer(): Promise<void> {
     contextLine: line === null ? null : line === "on",
     back: backPrompt(plan.get()),
     pick: canPickBack(),
+    launcher: canSetLauncher(),
     run: lastRun.get(),
   })
 }
@@ -85,7 +86,7 @@ export function settleReports(outcomes: readonly UpOutcome[], reports: readonly 
   const byId = new Map(reports.map((r) => [r.report, r]))
   return outcomes.map((o) => {
     const r = o.result === "waiting" && o.report ? byId.get(o.report) : undefined
-    return r && r.result !== "waiting" ? { ...o, result: r.result, why: r.why } : o
+    return r && r.result !== "waiting" ? { ...o, result: r.result, why: r.why, ...(r.place ? { place: r.place } : {}), ...(r.vars ? { vars: r.vars } : {}) } : o
   })
 }
 
@@ -138,6 +139,15 @@ export async function bringAgentsBack(): Promise<BackRun> {
 export function canPickBack(): boolean {
   const b = bridge()
   return !!b && typeof b.upChoices === "function" && typeof b.bringBackOnly === "function"
+}
+
+export function canSetLauncher(): boolean {
+  const b = bridge()
+  return !!b && typeof b.setLauncher === "function"
+}
+
+export function setSeatLauncher(seat: UpPick, words: string): Promise<LauncherAnswer> {
+  return need().setLauncher({ channel: seat.channel, handle: seat.handle }, words)
 }
 
 export async function backChoices(): Promise<UpChoices> {
