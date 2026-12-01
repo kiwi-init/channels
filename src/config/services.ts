@@ -10,7 +10,7 @@ import type { FoldBase } from "@kiwi/core/state.ts";
 import { appendCache, dropBase, fileAnswerMemory, fileBlobMemory, fileRecordMemory, keepBase, readBase, readCache, replaceCache, trimCache } from "./cache.ts";
 import { markSeen, readCursor, readSeen, writeCursor } from "./cursors.ts";
 import { loadConfig, saveAccess, updateConfig, type Config } from "./file.ts";
-import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, loadIdentity, saveIdentity } from "./identities.ts";
+import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, loadIdentity, saveIdentity } from "./identities.ts";
 import { signingBudget } from "./paths.ts";
 import { forgetMember, wipeChannel } from "./wipe.ts";
 import { seatHeldAway } from "../hold.ts";
@@ -21,6 +21,7 @@ export interface KeystoreApi {
   readonly identity: (name: string, roomId: string) => Effect.Effect<Identity>;
   readonly identitiesIn: (roomId: string) => Effect.Effect<string[]>;
   readonly hasIdentity: (name: string, roomId: string) => Effect.Effect<boolean>;
+  readonly identitiesNear: (roomId: string) => Effect.Effect<string[]>;
   readonly forgetIdentity: (name: string, roomId: string) => Effect.Effect<void>;
   readonly saveIdentity: (id: Identity, roomId: string) => Effect.Effect<void>;
   readonly forgetIdentities: (roomId: string) => Effect.Effect<void>;
@@ -64,6 +65,7 @@ const fileKeystore: KeystoreApi = {
   identity: (name, roomId) => Effect.promise(() => loadIdentity(name, roomId)),
   identitiesIn: (roomId) => Effect.sync(() => identitiesIn(roomId)),
   hasIdentity: (name, roomId) => Effect.sync(() => hasIdentity(name, roomId)),
+  identitiesNear: (roomId) => Effect.sync(() => identitiesNear(roomId)),
   forgetIdentity: (name, roomId) => Effect.sync(() => forgetIdentity(name, roomId)),
   saveIdentity: (id, roomId) => Effect.sync(() => saveIdentity(id, roomId)),
   forgetIdentities: (roomId) => Effect.sync(() => forgetIdentities(roomId)),

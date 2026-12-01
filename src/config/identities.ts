@@ -54,6 +54,23 @@ export function identitiesIn(roomId: string): string[] {
     .filter((n): n is string => !!n);
 }
 
+export function identitiesNear(roomId: string): string[] {
+  const shared = join(home(), "identities");
+  const legacy = existsSync(shared)
+    ? readdirSync(shared, { withFileTypes: true })
+        .filter((f) => f.isFile() && f.name.endsWith(".json"))
+        .map((f) => {
+          try {
+            return (JSON.parse(readFileSync(join(shared, f.name), "utf8")) as Identity).name;
+          } catch {
+            return null;
+          }
+        })
+        .filter((n): n is string => !!n)
+    : [];
+  return [...new Set([...identitiesIn(roomId), ...legacy])];
+}
+
 export function forgetIdentities(roomId: string): void {
   rmSync(identityDir(roomId), { recursive: true, force: true });
 }

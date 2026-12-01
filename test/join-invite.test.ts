@@ -9,6 +9,8 @@ import { mintInvite } from "@kiwi/core/invite.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { memoryBudget } from "./check.ts";
 import { kiwiCmd } from "./owner.ts";
+import { newHandle } from "../src/cli/commands/join.ts";
+import { identitiesIn, identitiesNear } from "../src/config/identities.ts";
 
 setDefaultTimeout(90_000);
 
@@ -286,4 +288,50 @@ test("the owner denying a request made with a key from the older shared layout k
   const kept = [join(home, "identities", access.roomId, "kept-otter.json"), legacy].filter((f) => existsSync(f));
   expect(kept).toHaveLength(1);
   expect((JSON.parse(readFileSync(kept[0]!, "utf8")) as { pk: string }).pk).toBe(old.pk);
+});
+
+test("a bare join from a session with a proven seat resumes it while its key sits in the older shared layout (#20527)", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const ownerCh = new Channel(access, relay, owner);
+  const home = scratch("legacy-seat-home");
+  const work = scratch("legacy-seat-work");
+  const env = { CODEX_THREAD_ID: "legacy-seat-thread" };
+  const token = await mintInvite(owner, access.roomId, { handle: "seat-otter" });
+  const [joined] = await Promise.all([run(home, [code, "--invite", token, "--timeout", "60s"], env, work), approveWhenReady(ownerCh, "seat-otter")]);
+  expect(joined.exit).toBe(0);
+  const roomKey = join(home, "identities", access.roomId, "seat-otter.json");
+  const pk = (JSON.parse(readFileSync(roomKey, "utf8")) as { pk: string }).pk;
+  writeFileSync(join(home, "identities", "seat-otter.json"), readFileSync(roomKey, "utf8"), { mode: 0o600 });
+  rmSync(roomKey);
+
+  const again = await run(home, [code, "--timeout", "10s"], env, work);
+  expect([again.exit, again.out]).toEqual([0, expect.stringContaining("resumed")]);
+  expect(again.out).toContain('You\'re "seat-otter"');
+  expect((await ownerCh.requests({ budget: memoryBudget() })).filter((r) => r.name !== "boss")).toHaveLength(0);
+  expect((JSON.parse(readFileSync(roomKey, "utf8")) as { pk: string }).pk).toBe(pk);
+});
+
+test("a new automatic handle never takes a name held by a key in the older shared layout (#20527)", async () => {
+  const home = scratch("legacy-names");
+  const room = "room-legacy-names";
+  const counting = () => {
+    let i = 0;
+    return (n: number) => i++ % n;
+  };
+  const first = newHandle([], [], counting());
+  mkdirSync(join(home, "identities", room), { recursive: true });
+  writeFileSync(join(home, "identities", `${first}.json`), JSON.stringify(await generateIdentity(first), null, 2) + "\n", { mode: 0o600 });
+  const before = process.env.KIWI_HOME;
+  process.env.KIWI_HOME = home;
+  try {
+    expect(newHandle(identitiesIn(room), [], counting())).toBe(first);
+    expect(identitiesNear(room)).toEqual([first]);
+    const picked = newHandle(identitiesNear(room), [], counting());
+    expect(picked).not.toBe(first);
+    expect(picked).toBe(newHandle([first], [], counting()));
+  } finally {
+    if (before === undefined) delete process.env.KIWI_HOME;
+    else process.env.KIWI_HOME = before;
+  }
 });

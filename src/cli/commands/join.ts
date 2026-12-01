@@ -111,6 +111,8 @@ const tokenRead = Effect.fn("kiwi.tokenRead")(function* (given: string, max: num
 
 const outForGood = (err: unknown) => err instanceof RelayError && (err.tag === "Removed" || err.tag === "Denied" || (!err.tagged && err.status === 403 && /removed|denied/.test(err.message)));
 
+export const newHandle = (local: readonly string[], waiting: readonly { name: string }[], pick?: (n: number) => number): string => freeHandle([...local.map((name) => ({ name })), ...waiting], pick);
+
 export const joinCommands: Record<string, Command> = {
   join: () =>
     Effect.gen(function* () {
@@ -141,7 +143,7 @@ export const joinCommands: Record<string, Command> = {
         const seats = seatedElsewhere.map((b) => `${b.as} in ${b.alias}`).join(" and ");
         return yield* die(`not joined: this session is already ${seats} from this folder, and joining would make it an agent in another channel too. To be both on purpose: kiwi join ${code} --also`);
       }
-      const local = yield* keys.identitiesIn(roomId);
+      const local = yield* keys.identitiesNear(roomId);
       const explicit = opt.as ?? process.env.KIWI_AS;
       const picked = explicit ?? invitedAs;
       const aliasHere = Object.entries(channels).find(([, c]) => c.roomId === roomId)?.[0];
@@ -163,7 +165,7 @@ export const joinCommands: Record<string, Command> = {
           const waiting = Object.entries(asking)
             .filter(([k]) => k.startsWith(`${roomId} `) && k !== askingKey)
             .map(([, a]) => ({ name: a.as }));
-          name = mine && local.includes(mine) ? mine : freeHandle([...local.map((n) => ({ name: n })), ...waiting]);
+          name = mine && local.includes(mine) ? mine : newHandle(local, waiting);
           c.asking = asker === null ? asking : { ...asking, [askingKey]: { as: name, at: mine && local.includes(mine) ? asking[askingKey]!.at : now } };
         });
       }
