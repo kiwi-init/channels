@@ -67,7 +67,7 @@ describe("the line a message is delivered with (#2768)", () => {
   test("the brief an agent starts with and kiwi status say how attachments open", () => {
     expect(briefText({ alias: "c", agent: "ana", mc: "kiwi", listen: "" })).toContain("`kiwi show N` saves them and prints where");
     const state = fold([], roster);
-    expect(formatStatus({ alias: "c", check: "none", me: "jon", state, online: new Map(), unread: 0 })).toContain("attachments: kiwi show N saves message #N's images and files");
+    expect(formatStatus({ alias: "c", check: "none", me: "jon", state, online: new Map(), unread: 0 })).toContain("kiwi show N saves #N's attachments");
   });
 });
 

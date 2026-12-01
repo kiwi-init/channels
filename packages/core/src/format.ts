@@ -938,7 +938,7 @@ export function formatStatus({ alias, check, me, state, online, unread, now = Da
       for (const l of lines.slice(1)) out.push(`  │ ${l}`);
     }
   }
-  out.push("", "attachments: kiwi show N saves message #N's images and files");
+  out.push("", "kiwi show N saves #N's attachments");
   return out.join("\n");
 }
 
