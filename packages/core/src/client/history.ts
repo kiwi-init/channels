@@ -88,7 +88,10 @@ export class ChannelHistory {
       const key = yield* this.keyFor(env.e ?? 0);
       if (!key) return null;
       const p = (yield* Effect.promise(() => open(key, this.ch.roomId, env.iv, env.ct).catch(() => null))) as unknown;
-      if (!wellFormed(p)) return null;
+      if (!wellFormed(p)) {
+        if (p !== null) this.ch.malformed.add(env.seq);
+        return null;
+      }
       return yield* this.ch.fx.unseal(received(p, env.seq, env.ts, yield* Effect.promise(() => verify(p)), typeof env.occ === "string" ? env.occ : undefined));
     }),
 
@@ -113,7 +116,11 @@ export class ChannelHistory {
         return null;
       }
       const inner = yield* Effect.promise(async () => (await rooms()).openLetter(this.ch.roomId, ev, key));
-      if (!wellFormed(inner) || inner.from !== m.from) return null;
+      if (!wellFormed(inner)) {
+        this.ch.malformed.add(m.seq);
+        return null;
+      }
+      if (inner.from !== m.from) return null;
       const opened = received(inner, m.seq, m.rts ?? m.ts, yield* Effect.promise(() => verify(inner)), m.rocc);
       if (opened.pk !== m.pk) return null;
       return { ...opened, room: ev.room, sealed: { room: ev.room, n: ev.n } };

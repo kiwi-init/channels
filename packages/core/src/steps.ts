@@ -1,4 +1,5 @@
 import type { Frozen } from "./state/types.ts";
+import { missed } from "./text-limit.ts";
 import { wellFormedArtifact, wellFormedRunId, type CheckArtifact } from "./checks.ts";
 
 type StepDetector = { kind: "pr-merged" } | { kind: "answered"; ask: number };
@@ -76,7 +77,7 @@ const REASON_MAX = 300;
 const WAIT_MAX_MS = 366 * 24 * 60 * 60 * 1000;
 
 const record = (x: unknown): Record<string, unknown> | null => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : null);
-const text = (x: unknown, max: number): x is string => typeof x === "string" && x.trim().length > 0 && x.length <= max && !/[\r\n]/.test(x);
+const text = (x: unknown, max: number): x is string => (typeof x === "string" && x.trim().length > 0 && x.length <= max && !/[\r\n]/.test(x)) || missed({ value: x, max, oneLine: true });
 const span = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) > 0 && (x as number) <= WAIT_MAX_MS;
 const only = (r: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(r).every((k) => keys.includes(k));
 

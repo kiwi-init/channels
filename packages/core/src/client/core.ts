@@ -28,6 +28,7 @@ export class ChannelCore {
   rotating = false;
   readonly roomKeys = new Map<string, string>();
   readonly hidden = new Set<number>();
+  readonly malformed = new Set<number>();
   readonly publicRooms = new Set<string>();
   readonly memberRooms = new Map<string, { members: RoomMember[]; dm?: true; self?: true; seq?: number }>();
   readonly roomNow = new Map<string, RoomNow>();

@@ -5,6 +5,7 @@
 // coordination events, signatures) lives inside the encrypted payload.
 
 import { wellFormedArtifact, wellFormedCheck, wellFormedRunId, type CheckArtifact, type CheckAsk } from "./checks.ts";
+import { fieldOf, missed, textWhy, watchMisses } from "./text-limit.ts";
 import { wellFormedStepEdit, wellFormedStepLanded, wellFormedStepSpecs, type StepEdit, type StepLanded, type StepSpec } from "./steps.ts";
 import { DEVICE_LIST_MAX, type DeviceLink } from "./devices.ts";
 import { wellFormedSnapshot, type SnapshotFacts } from "./task-snapshot.ts";
@@ -1149,7 +1150,7 @@ export interface Presence {
   sig?: string;
 }
 
-const str = (x: unknown, max = 10_000): x is string => typeof x === "string" && x.length <= max;
+const str = (x: unknown, max = 10_000): x is string => (typeof x === "string" && x.length <= max) || missed({ value: x, max, oneLine: false });
 const strs = (x: unknown, n: number): x is string[] => Array.isArray(x) && x.length <= n && x.every((y) => str(y, 512));
 const nums = (x: unknown, n: number): x is number[] => Array.isArray(x) && x.length <= n && x.every((y) => Number.isSafeInteger(y) && y >= 0);
 const opt = <T>(x: unknown, ok: (v: unknown) => v is T): boolean => x === undefined || ok(x);
@@ -1477,40 +1478,98 @@ function wellFormedBlockRef(x: unknown): x is DocBlockRef {
   return !!b && typeof b.th === "string" && DOC_THREAD_RE.test(b.th) && typeof b.id === "string" && DOC_THREAD_RE.test(b.id);
 }
 
+type Clause = readonly [why: string, ok: (m: Record<string, unknown>) => boolean];
+
+const replied = (m: Record<string, unknown>): boolean => m.kind !== "event" && Array.isArray(m.re) && m.re.length > 0;
+
+const STEP_WHY = "a step needs what it holds, why, why a person must do it, and at least one instruction, command or https link; it has no decision kind, options or browser handoff";
+
+const EVENT_CLAUSE: Clause = ["its event is malformed", (m) => m.ev === undefined || wellFormedEvent(m.ev) || wellFormedNewer(m.ev)];
+
+const PAYLOAD: readonly Clause[] = [
+  ["it was written for another protocol version", (m) => m.v === PROTOCOL_VERSION],
+  ["its id must be text of at most 100 characters", (m) => str(m.id, 100)],
+  ["its sender must be a name of at most 64 characters", (m) => str(m.from, 64)],
+  ["a message body must be text", (m) => str(m.body, MAX_BODY_LENGTH)],
+  ["its kind isn't one Kiwi knows", (m) => typeof m.kind === "string" && (KINDS as readonly string[]).includes(m.kind)],
+  ["its time must be a time", (m) => time(m.ts)],
+  ["its ops version must be a whole number", (m) => opt(m.ops, opsVersion)],
+  ["it names at most 50 people, each at most 512 characters", (m) => opt(m.to, (x): x is string[] => strs(x, 50))],
+  ["it answers at most 20 messages, by number", (m) => opt(m.re, (x): x is number[] => nums(x, 20))],
+  ["its room isn't a room id", (m) => opt(m.room, roomId)],
+  ["its task must be a task number", (m) => m.task === undefined || (Number.isSafeInteger(m.task) && (m.task as number) > 0)],
+  ["a direct message is marked with true", (m) => m.dm === undefined || m.dm === true],
+  ["a side answer is marked with true", (m) => m.side === undefined || m.side === true],
+  ["a pick answers a question and isn't an event", (m) => m.pick === undefined || (m.pick === true && m.kind !== "event" && Array.isArray(m.re) && m.re.length > 0)],
+  [
+    "a block reference belongs on a message, an ask or a blocking note, and names a doc block",
+    (m) => m.block === undefined || ((m.kind === "msg" || m.kind === "ask" || m.kind === "blocking") && wellFormedBlockRef(m.block)),
+  ],
+  ["an escalation is marked with true", (m) => m.esc === undefined || m.esc === true],
+  ["a browser handoff belongs on an escalation and must be well formed", (m) => m.handoff === undefined || (m.esc === true && wellFormedHandoff(m.handoff))],
+  ["options belong on an escalation without a browser handoff, 2 to 6 of them", (m) => m.choices === undefined || (m.esc === true && m.handoff === undefined && wellFormedChoices(m.choices))],
+  ["what an escalation holds must be tasks or messages", (m) => m.holds === undefined || (m.esc === true && wellFormedHolds(m.holds))],
+  ["a decision kind belongs on an escalation", (m) => m.decision === undefined || (m.esc === true && isDecisionKind(m.decision))],
+  [
+    "an area belongs on a plain escalation and must be well formed",
+    (m) => m.area === undefined || (m.esc === true && m.handoff === undefined && m.step === undefined && m.permission === undefined && wellFormedArea(m.area)),
+  ],
+  [STEP_WHY, (m) => m.step === undefined || (m.esc === true && m.handoff === undefined && m.choices === undefined && m.decision === undefined && wellFormedHolds(m.holds) && wellFormedStep(m.step))],
+  [
+    "a check needs its options, what it holds and a well-formed check, on a plain escalation",
+    (m) =>
+      m.check === undefined ||
+      (m.esc === true && m.handoff === undefined && m.step === undefined && m.permission === undefined && wellFormedChoices(m.choices) && wellFormedHolds(m.holds) && wellFormedCheck(m.check)),
+  ],
+  [
+    "a step answer needs a reply target and either Done with optional output, or Can't do it or Not needed with a reason",
+    (m) => m.stepReply === undefined || (replied(m) && wellFormedStepReply(m.stepReply)),
+  ],
+  ["a permission prompt is malformed", (m) => m.permission === undefined || (m.esc === true && permissionChoices(m.choices) && wellFormedPermission(m.permission))],
+  ["a permission answer is malformed", (m) => m.perm === undefined || (replied(m) && wellFormedPermReply(m.perm))],
+  ["a permission close is malformed", (m) => m.settled === undefined || (replied(m) && wellFormedSettled(m.settled))],
+  EVENT_CLAUSE,
+  ["an event message carries an event", (m) => m.kind !== "event" || m.ev !== undefined],
+];
+
+const FIELD_WORDS: Readonly<Record<string, string>> = {
+  body: "a message",
+  "task.landed note": "a landing note",
+  "task.landed link": "a landing link",
+  "task.add title": "a task title",
+  "task.add detail": "a task body",
+  "task.update title": "a task title",
+  "task.update detail": "a task body",
+  "task.update note": "a task note",
+  "task.wait reason": "a wait reason",
+  "fact.set value": "a note",
+  "spec.set text": "a spec",
+};
+
+function eventWhy(ev: unknown): string {
+  if (!ev || typeof ev !== "object") return "an event must be an object";
+  const op = (ev as Record<string, unknown>).op;
+  const watched = watchMisses(() => eventCheck(ev));
+  if (watched.result === null || typeof op !== "string") return "its event names no op Kiwi can read";
+  const miss = watched.misses.at(-1);
+  const field = miss ? fieldOf(ev, miss.value) : null;
+  return miss && field ? textWhy(miss, FIELD_WORDS[`${op} ${field}`] ?? `the ${field} of a ${op} event`) : `a ${op} event is malformed`;
+}
+
+export function malformationOf(p: unknown): string | null {
+  if (!p || typeof p !== "object") return "a message must be an object";
+  const m = p as Record<string, unknown>;
+  const watched = watchMisses(() => PAYLOAD.findIndex(([, ok]) => !ok(m)));
+  const at = watched.result;
+  if (at < 0) return null;
+  if (PAYLOAD[at] === EVENT_CLAUSE) return eventWhy(m.ev);
+  const miss = watched.misses.at(-1);
+  const field = miss ? fieldOf(m, miss.value, 1) : null;
+  return miss && field ? textWhy(miss, FIELD_WORDS[field] ?? `its ${field}`) : (PAYLOAD[at]?.[0] ?? "it is malformed");
+}
+
 export function wellFormed(p: unknown): p is WirePayload {
   if (!p || typeof p !== "object") return false;
   const m = p as Record<string, unknown>;
-  return (
-    m.v === PROTOCOL_VERSION &&
-    str(m.id, 100) &&
-    str(m.from, 64) &&
-    str(m.body, MAX_BODY_LENGTH) &&
-    typeof m.kind === "string" &&
-    (KINDS as readonly string[]).includes(m.kind) &&
-    time(m.ts) &&
-    opt(m.ops, opsVersion) &&
-    opt(m.to, (x): x is string[] => strs(x, 50)) &&
-    opt(m.re, (x): x is number[] => nums(x, 20)) &&
-    opt(m.room, roomId) &&
-    (m.task === undefined || (Number.isSafeInteger(m.task) && (m.task as number) > 0)) &&
-    (m.dm === undefined || m.dm === true) &&
-    (m.side === undefined || m.side === true) &&
-    (m.pick === undefined || (m.pick === true && m.kind !== "event" && Array.isArray(m.re) && m.re.length > 0)) &&
-    (m.block === undefined || ((m.kind === "msg" || m.kind === "ask" || m.kind === "blocking") && wellFormedBlockRef(m.block))) &&
-    (m.esc === undefined || m.esc === true) &&
-    (m.handoff === undefined || (m.esc === true && wellFormedHandoff(m.handoff))) &&
-    (m.choices === undefined || (m.esc === true && m.handoff === undefined && wellFormedChoices(m.choices))) &&
-    (m.holds === undefined || (m.esc === true && wellFormedHolds(m.holds))) &&
-    (m.decision === undefined || (m.esc === true && isDecisionKind(m.decision))) &&
-    (m.area === undefined || (m.esc === true && m.handoff === undefined && m.step === undefined && m.permission === undefined && wellFormedArea(m.area))) &&
-    (m.step === undefined || (m.esc === true && m.handoff === undefined && m.choices === undefined && m.decision === undefined && wellFormedHolds(m.holds) && wellFormedStep(m.step))) &&
-    (m.check === undefined ||
-      (m.esc === true && m.handoff === undefined && m.step === undefined && m.permission === undefined && wellFormedChoices(m.choices) && wellFormedHolds(m.holds) && wellFormedCheck(m.check))) &&
-    (m.stepReply === undefined || (m.kind !== "event" && Array.isArray(m.re) && m.re.length > 0 && wellFormedStepReply(m.stepReply))) &&
-    (m.permission === undefined || (m.esc === true && permissionChoices(m.choices) && wellFormedPermission(m.permission))) &&
-    (m.perm === undefined || (m.kind !== "event" && Array.isArray(m.re) && m.re.length > 0 && wellFormedPermReply(m.perm))) &&
-    (m.settled === undefined || (m.kind !== "event" && Array.isArray(m.re) && m.re.length > 0 && wellFormedSettled(m.settled))) &&
-    (m.ev === undefined || wellFormedEvent(m.ev) || wellFormedNewer(m.ev)) &&
-    (m.kind !== "event" || m.ev !== undefined)
-  );
+  return PAYLOAD.every(([, ok]) => ok(m));
 }

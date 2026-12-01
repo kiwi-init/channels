@@ -132,6 +132,10 @@ export class Channel {
     return this.core.relay;
   }
 
+  dropped(seq: number): boolean {
+    return this.core.malformed.has(seq);
+  }
+
   get identity(): Identity {
     return this.core.identity;
   }

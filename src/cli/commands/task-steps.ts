@@ -2,8 +2,8 @@ import * as Effect from "effect/Effect";
 import { wellFormedRunId } from "@kiwi/core/checks.ts";
 import { stepLines } from "@kiwi/core/format.ts";
 import { isLanding } from "@kiwi/core/protocol.ts";
-import { taskId, type ChannelState } from "@kiwi/core/state.ts";
-import { parseSpan, STEP_WORDS_MAX, STEPS_MAX, stepsOfThen, wellFormedStepId, wellFormedStepSpec, type StepEdit, type StepSpec } from "@kiwi/core/steps.ts";
+import { taskId, type ChannelState, type Frozen, type Task } from "@kiwi/core/state.ts";
+import { parseSpan, STEP_WORDS_MAX, STEPS_MAX, stepById, stepsOfThen, wellFormedStepId, wellFormedStepSpec, type StepEdit, type StepSpec } from "@kiwi/core/steps.ts";
 import { args, opt, optionsInOrder } from "../args.ts";
 import { die, out, type session } from "../context.ts";
 
@@ -74,6 +74,13 @@ export function landingFromOptions(): Landed {
   return { kind: "steps", steps };
 }
 
+export function landedLine(t: Frozen<Task>, step: string): string {
+  const next = t.state === "done" ? `${taskId(t.id)} is done` : `${taskId(t.id)} is still ${t.state}`;
+  return stepById(t, step)?.progress.kind === "ended"
+    ? `ended step ${step} of ${taskId(t.id)}: ${next}`
+    : `sent the end of step ${step} of ${taskId(t.id)}, but the task doesn't show it yet: check with kiwi task show ${taskId(t.id)}`;
+}
+
 const LANDED_USAGE = 'usage: kiwi task landed T7 [--step ID] [--link https://…] ["note"]';
 
 export const taskLanded = (s: Session, id: number) =>
@@ -88,8 +95,7 @@ export const taskLanded = (s: Session, id: number) =>
     const done = yield* s.taskLanded(id, { ...(step !== undefined ? { step } : {}), ...(link ? { link } : {}), ...(note ? { note } : {}) });
     const t = done.state.tasks.get(id);
     if (!t) return yield* die(`no task ${taskId(id)}`);
-    const next = t.state === "done" ? `${taskId(id)} is done` : `${taskId(id)} is still ${t.state}`;
-    return out([`ended step ${done.step} of ${taskId(id)}: ${next}`, ...stepLines(done.state, t, Date.now())].join("\n"));
+    return out([landedLine(t, done.step), ...stepLines(done.state, t, Date.now())].join("\n"));
   });
 
 const STEPS_EDIT_USAGE = [

@@ -19,6 +19,7 @@ import {
   PROTOCOL_VERSION,
   fileAttachment,
   rasterAttachment,
+  malformationOf,
   wellFormed,
   wellFormedChoices,
   wellFormedHandoff,
@@ -182,12 +183,8 @@ export class ChannelSending {
         ...(opts.block && !opts.ev ? { block: opts.block } : {}),
         ts: Date.now(),
       };
-      if (payload.step && !wellFormed(payload))
-        return yield* new Rejected(
-          "a step needs what it holds, why, why a person must do it, and at least one instruction, command or https link; it has no decision kind, options or browser handoff",
-        );
-      if (payload.stepReply && !wellFormed(payload)) return yield* new Rejected("a step answer needs a reply target and either Done with optional output, or Can't do it or Not needed with a reason");
-      if ((payload.permission || payload.perm || payload.settled) && !wellFormed(payload)) return yield* new Rejected("a permission prompt, its answer or its close is malformed");
+      const malformed = malformationOf(payload);
+      if (malformed) return yield* new Rejected(`${malformed}; nothing was sent`);
       if (opts.after && !wellFormedAfter(opts.after)) return yield* new Rejected("a send on a known head names that head and the time it was judged at as whole numbers");
       const named = opts.room && opts.room !== GENERAL_ROOM ? opts.room : undefined;
       const known = (id: string) => this.ch.publicRooms.has(id) || this.ch.memberRooms.has(id) || !!this.ch.roomNow.get(id)?.meta;

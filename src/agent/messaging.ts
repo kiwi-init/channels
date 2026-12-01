@@ -508,6 +508,7 @@ export class SessionMessaging extends SessionListen {
       const { state } = yield* this.state();
       const why = state.rejected.get(seq);
       if (why) return yield* new Rejected(why);
+      if (this.ch.dropped(seq)) return yield* new Rejected(`#${seq} was not accepted: every member's app drops it as malformed, so nothing changed`);
       return state;
     });
   }
