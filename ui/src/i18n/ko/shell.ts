@@ -81,7 +81,7 @@ export default {
   "shell.back.pick.retry": "다시 시도",
   "shell.back.pick.empty": "이 컴퓨터에 에이전트가 없습니다",
   "shell.back.pick.running": "이미 실행 중",
-  "shell.back.pick.skipped": "여기서 시작할 수 없음",
+  "shell.back.pick.still": "여기서 시작할 수 없음 ({count})",
   "shell.back.pick.no.tmux":
     "tmux가 설치되어 있지 않아 여기서는 아무것도 시작하지 않습니다. 설치하거나(sudo apt install tmux, sudo pacman -S tmux 또는 brew install tmux) 아래 각 줄을 별도의 터미널에서 실행하세요.",
   "shell.back.pick.copy": "복사",

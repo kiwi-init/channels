@@ -13,7 +13,7 @@ import { onlyArgs, readUpChoices, readUpOutcomes, readUpPicks, readUpReports } f
 import { outcomeJson, outcomeLine, upAll } from "../src/up/all.ts";
 import { printedLine, seatArgv, tmuxLauncher, type Launcher } from "../src/up/launch.ts";
 import { sessionLiveness, type Probe } from "../src/up/liveness.ts";
-import { NO_SAMPLE, planJson, planUp, runningAtShutdown, usedSince, withMembers, type SeatPlan } from "../src/up/plan.ts";
+import { membershipIn, nicknameOf, NO_SAMPLE, planJson, planUp, runningAtShutdown, usedSince, withMembers, type SeatPlan } from "../src/up/plan.ts";
 import { pickSeats, readersFor, readSelection } from "../src/up/select.ts";
 import { beforeThisBoot, nextRunning, noteRunning, readRunning } from "../src/up/running.ts";
 import { FRESH_PROMPT, RESUMED_PROMPT, restoreSeat, type RestoreDeps } from "../src/up/restore.ts";
@@ -751,6 +751,30 @@ test("the desktop side reads the picker's plan with tmux, and passes only well-f
     null,
     null,
     null,
+  ]);
+});
+
+test("the picker's plan carries each member's nickname from the channel's roster; one who left or was removed is no member (spec #21470)", () => {
+  const roll = new Map([
+    ["dev", { active: true, display: "coder-one" }],
+    ["ops", { active: true }],
+    ["gone", { active: false, display: "old-name" }],
+  ]);
+  expect(membershipIn("ch", roll, "dev")).toEqual({ kind: "member", nickname: "coder-one" });
+  expect(membershipIn("ch", roll, "ops")).toEqual({ kind: "member" });
+  expect(membershipIn("ch", roll, "gone")).toEqual({ kind: "left" });
+  expect(membershipIn("ch", roll, "never")).toEqual({ kind: "left" });
+  expect(membershipIn("ch", "no agent here could read it", "dev")).toEqual({ kind: "unverified", why: "no agent here could read it" });
+  expect(membershipIn("ch", undefined, "dev")).toEqual({ kind: "unverified", why: "ch's members weren't read" });
+  const plan = { kind: "restore" as const, harness: "claude" as const, alias: "ch", as: "dev", dir: "/w" };
+  const seats = [planJson(plan, true, nicknameOf(membershipIn("ch", roll, "dev"))), planJson({ ...plan, as: "ops" }, true, nicknameOf(membershipIn("ch", roll, "ops")))];
+  expect(readUpChoices(JSON.stringify({ seats, tmux: true }))?.seats.map((s) => [s.handle, s.nickname])).toEqual([
+    ["dev", "coder-one"],
+    ["ops", undefined],
+  ]);
+  const [gone] = withMembers([{ ...plan, as: "gone" }], (alias, as) => membershipIn(alias, roll, as));
+  expect(readUpChoices(JSON.stringify({ seats: [planJson(gone!, true)], tmux: true }))?.seats).toEqual([
+    { channel: "ch", handle: "gone", folder: "/w", result: "skipped", why: "it left the channel or was removed", skip: "left", before: true },
   ]);
 });
 

@@ -11,6 +11,7 @@ export interface UpOutcome {
   skip?: UpSkip;
   before?: boolean;
   report?: string;
+  nickname?: string;
 }
 
 const RESULTS: readonly UpResult[] = ["restored", "running", "skipped", "failed", "printed", "planned", "waiting"];
@@ -32,8 +33,9 @@ function readOutcome(x: unknown): UpOutcome | null {
   const skip = "skip" in x ? SKIPS.find((k) => k === x.skip) : undefined;
   const before = "before" in x && typeof x.before === "boolean" ? x.before : undefined;
   const report = "report" in x ? reportId(x.report) : null;
+  const nickname = "nickname" in x ? text(x.nickname) : null;
   return channel && handle && folder !== null && why !== null && result
-    ? { channel, handle, folder, result, why, ...(skip ? { skip } : {}), ...(before !== undefined ? { before } : {}), ...(report ? { report } : {}) }
+    ? { channel, handle, folder, result, why, ...(skip ? { skip } : {}), ...(before !== undefined ? { before } : {}), ...(report ? { report } : {}), ...(nickname ? { nickname } : {}) }
     : null;
 }
 

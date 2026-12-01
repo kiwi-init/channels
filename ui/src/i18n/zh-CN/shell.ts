@@ -81,7 +81,7 @@ export default {
   "shell.back.pick.retry": "重试",
   "shell.back.pick.empty": "这台电脑上没有智能体",
   "shell.back.pick.running": "已在运行",
-  "shell.back.pick.skipped": "无法从这里启动",
+  "shell.back.pick.still": "无法从这里启动（{count}）",
   "shell.back.pick.no.tmux": "未安装 tmux，因此这里不会启动任何内容。请安装它（sudo apt install tmux、sudo pacman -S tmux 或 brew install tmux），或在各自的终端中运行下面的每一行。",
   "shell.back.pick.copy": "复制",
   "shell.back.pick.copied": "命令已复制",

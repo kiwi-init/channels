@@ -509,6 +509,9 @@ jobs:
       - name: ui stash clicks in WebKit
         if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         run: bun scripts/ui-stash-click.ts --dist ui/dist
+      - name: ui the bring-back picker lists, folds and starts what is checked, in ${{ matrix.engine }}
+        if: ${{ !cancelled() }}
+        run: bun scripts/ui-back-picker.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: shots wait for reaction requests in ${{ matrix.engine }}
         if: ${{ !cancelled() }}
         run: bun scripts/shots-settle.ts --browser ${{ matrix.engine }} --dist ui/dist

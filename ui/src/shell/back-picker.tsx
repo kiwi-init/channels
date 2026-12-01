@@ -28,22 +28,36 @@ export function checkedSeats(seats: readonly UpOutcome[], off: ReadonlySet<strin
 
 export const picksOf = (seats: readonly UpOutcome[]): UpPick[] => seats.map((s) => ({ channel: s.channel, handle: s.handle }))
 
+export const listedSeats = (seats: readonly UpOutcome[]): UpOutcome[] => seats.filter((s) => s.skip !== "left")
+
+function SeatName({ seat }: { seat: UpOutcome }) {
+  return (
+    <span className="back-seat-name">
+      {seat.nickname ?? seat.handle}
+      {seat.nickname && seat.nickname !== seat.handle && <span className="back-seat-handle">@{seat.handle}</span>}
+    </span>
+  )
+}
+
 function SeatRow({ seat, off, onToggle }: { seat: UpOutcome; off: ReadonlySet<string>; onToggle: (key: string, on: boolean) => void }) {
   const key = seatKey(seat)
-  if (seat.result !== "planned")
-    return (
-      <div className="back-seat is-still" title={seat.why}>
-        <span className="back-seat-name">{seat.handle}</span>
-        <span className={cx("back-seat-state", seat.result === "running" && "tone-live")}>{t(seat.result === "running" ? "shell.back.pick.running" : "shell.back.pick.skipped")}</span>
-      </div>
-    )
   const on = !off.has(key)
   return (
     <label className={cx("back-seat", on && "is-on")} title={seat.folder}>
       <input type="checkbox" checked={on} onChange={(e) => onToggle(key, e.target.checked)} />
-      <span className="back-seat-name">{seat.handle}</span>
+      <SeatName seat={seat} />
       <span className="back-seat-folder">{seat.folder}</span>
     </label>
+  )
+}
+
+function StillRow({ seat }: { seat: UpOutcome }) {
+  return (
+    <div className="back-seat is-still">
+      <SeatName seat={seat} />
+      <span className="back-seat-channel">{seat.channel}</span>
+      <span className={cx("back-seat-why", seat.result === "running" && "tone-live")}>{seat.result === "running" ? t("shell.back.pick.running") : seat.why}</span>
+    </div>
   )
 }
 
@@ -70,8 +84,11 @@ export function PickerBody({
         </button>
       </div>
     )
-  const { seats, tmux } = load.choices
+  const { tmux } = load.choices
+  const seats = listedSeats(load.choices.seats)
   if (!seats.length) return <p className="back-hint">{t("shell.back.pick.empty")}</p>
+  const startable = seats.filter((s) => s.result === "planned")
+  const still = seats.filter((s) => s.result !== "planned")
   const lines = tmux ? [] : checkedSeats(seats, off)
   return (
     <div className="back-pick">
@@ -80,7 +97,7 @@ export function PickerBody({
           {t("shell.back.pick.no.tmux")}
         </p>
       )}
-      {byChannel(seats).map(([channel, list]) => (
+      {byChannel(startable).map(([channel, list]) => (
         <fieldset key={channel} className="back-group">
           <legend>{channel}</legend>
           {list.map((seat) => (
@@ -88,6 +105,17 @@ export function PickerBody({
           ))}
         </fieldset>
       ))}
+      {still.length > 0 && (
+        <details className="back-still">
+          <summary>
+            <Icon name="chevron" size={12} />
+            {t("shell.back.pick.still", { count: still.length })}
+          </summary>
+          {still.map((seat) => (
+            <StillRow key={seatKey(seat)} seat={seat} />
+          ))}
+        </details>
+      )}
       {lines.length > 0 && (
         <div className="back-lines">
           {lines.map((s) => (

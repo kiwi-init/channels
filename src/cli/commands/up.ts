@@ -14,7 +14,7 @@ import { bootId, pidAlive } from "../../pid.ts";
 import { outcomeJson, outcomeLine, upAll, type Outcome } from "../../up/all.ts";
 import { printedLine, tmuxLauncher } from "../../up/launch.ts";
 import { sessionLiveness } from "../../up/liveness.ts";
-import { planJson, planUp, runningAtShutdown, usedSince, withMembers, type Chooser, type Membership, type SeatPlan } from "../../up/plan.ts";
+import { membershipIn, nicknameOf, planJson, planUp, runningAtShutdown, usedSince, withMembers, type Chooser, type Membership, type Roll, type SeatPlan } from "../../up/plan.ts";
 import { beforeThisBoot, readRunning } from "../../up/running.ts";
 import { forgetLaunch, forgetReport, isReportId, launchSeen, NO_ANSWER_YET, pruneReports, readReport, writeReport, type Report } from "../../up/ready.ts";
 import { restoreSeat, type RestoreDeps } from "../../up/restore.ts";
@@ -74,8 +74,6 @@ const secondsOpt = (name: "bind-timeout" | "answer-wait", fallback: number) =>
     return Number.isInteger(seconds) && seconds > 0 && seconds <= 3600 ? Effect.succeed(seconds * 1000) : die(`--${name} takes whole seconds, 1 to 3600; ${USAGE}`);
   });
 
-type Members = Map<string, boolean> | string;
-
 const readMembers = (alias: string, handles: readonly string[]) =>
   Effect.gen(function* () {
     const ch = loadConfig().channels[alias];
@@ -84,7 +82,7 @@ const readMembers = (alias: string, handles: readonly string[]) =>
     for (const as of handles) {
       const read = yield* openSession(alias, ch, as).pipe(
         Effect.flatMap((s) => s.state()),
-        Effect.map(({ state }): Members => new Map([...state.members.values()].map((m) => [m.name, m.active]))),
+        Effect.map(({ state }): Roll => new Map([...state.members.values()].map((m) => [m.name, { active: m.active, ...(m.display ? { display: m.display } : {}) }]))),
         Effect.catchCause((cause) => Effect.succeed((Cause.pretty(cause).split("\n")[0] ?? "the channel couldn't be read").replace(/^Error: /, ""))),
       );
       if (typeof read !== "string") return read;
@@ -99,14 +97,9 @@ const membership = (plans: readonly SeatPlan[]) =>
     const order = [...plans.filter((p) => p.kind === "running"), ...plans.filter((p) => p.kind !== "running")];
     for (const p of order) asked.set(p.alias, [...(asked.get(p.alias) ?? []), p.as]);
     const wanted = new Set(plans.filter((p) => p.kind === "restore" || p.kind === "loop" || p.kind === "idle" || p.kind === "unsupported").map((p) => p.alias));
-    const found = new Map<string, Members>();
+    const found = new Map<string, Roll>();
     for (const [alias, handles] of asked) if (wanted.has(alias)) found.set(alias, yield* readMembers(alias, handles));
-    return (alias: string, as: string): Membership => {
-      const m = found.get(alias);
-      if (m === undefined) return { kind: "unverified", why: `${alias}'s members weren't read` };
-      if (typeof m === "string") return { kind: "unverified", why: m };
-      return m.get(as) ? { kind: "member" } : { kind: "left" };
-    };
+    return (alias: string, as: string): Membership => membershipIn(alias, found.get(alias), as);
   });
 
 const lastUsed = (b: SeatRecord): number => Math.max(b.at ?? 0, b.seen ?? 0, (b.harness === "claude" && b.session ? claudeTranscriptAt(b.session) : null) ?? 0);
@@ -249,10 +242,11 @@ const everySeat = (bindMs: number, answerMs: number) =>
     const tmux = Bun.which(process.env.KIWI_TMUX || "tmux");
     if (!planned.length) return out(opt.json ? JSON.stringify({ seats: [], tmux: tmux !== null }) : "no seats on this computer");
     pruneReports(Date.now() - REPORT_KEEP_MS);
-    const plans = withMembers(planned, yield* membership(readersFor(every, planned)));
+    const member = yield* membership(readersFor(every, planned));
+    const plans = withMembers(planned, member);
     if (opt["dry-run"] && opt.json) {
       const ran = new Set((ranBefore() ?? []).map((s) => `${s.alias}\u0000${s.as}`));
-      return out(JSON.stringify({ seats: plans.map((p) => planJson(p, ran.has(`${p.alias}\u0000${p.as}`))), tmux: tmux !== null }));
+      return out(JSON.stringify({ seats: plans.map((p) => planJson(p, ran.has(`${p.alias}\u0000${p.as}`), nicknameOf(member(p.alias, p.as)))), tmux: tmux !== null }));
     }
     if (opt["dry-run"]) {
       for (const p of plans)

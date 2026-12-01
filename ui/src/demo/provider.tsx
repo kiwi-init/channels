@@ -112,12 +112,35 @@ const RESTARTED: NonNullable<ThisComputer["back"]> = {
 }
 
 const CHOICES: UpOutcome[] = [
-  { channel: "kiwi", handle: "atlas", folder: "~/code/kiwi", result: "planned", why: "kiwi up --seat atlas -c kiwi", before: true },
-  { channel: "kiwi", handle: "win", folder: "~/code/kiwi", result: "planned", why: "kiwi up --seat win -c kiwi", before: true },
-  { channel: "kiwi", handle: "lead", folder: "~/code/kiwi", result: "running", why: "its session is still running", before: true },
-  { channel: "kiwi", handle: "sage", folder: "~/code/kiwi", result: "skipped", why: "kiwi up doesn't restore codex seats yet", skip: "unsupported", before: true },
+  { channel: "kiwi", handle: "atlas", folder: "~/code/kiwi", result: "planned", why: "kiwi up --seat atlas -c kiwi", before: true, nickname: "builder" },
+  { channel: "kiwi", handle: "win", folder: "~/code/kiwi", result: "planned", why: "kiwi up --seat win -c kiwi", before: true, nickname: "reviewer" },
+  { channel: "kiwi", handle: "lead", folder: "~/code/kiwi", result: "running", why: "its session is still running", before: true, nickname: "lead" },
+  {
+    channel: "kiwi",
+    handle: "sage",
+    folder: "~/code/kiwi",
+    result: "skipped",
+    why: "kiwi up doesn't restore codex seats yet: start it yourself in its folder",
+    skip: "unsupported",
+    before: true,
+    nickname: "second-look",
+  },
+  { channel: "kiwi", handle: "moss", folder: "~/code/kiwi", result: "skipped", why: "it left the channel or was removed", skip: "left", before: true },
+  { channel: "kiwi", handle: "fern", folder: "~/code/kiwi", result: "skipped", why: "it left the channel or was removed", skip: "left", before: false },
   { channel: "site", handle: "scout", folder: "~/code/site", result: "planned", why: "kiwi up --seat scout -c site", before: true },
+  {
+    channel: "site",
+    handle: "dune",
+    folder: "~/code/site",
+    result: "skipped",
+    why: "it was joined from a plain terminal, not an agent's session",
+    skip: "unsupported",
+    before: true,
+    nickname: "docs",
+  },
 ]
+
+const DEMO_PICKS = "kiwi.demo.back.picks"
 
 const BROUGHT_BACK: UpOutcome[] = [
   { channel: "kiwi", handle: "atlas", folder: "~/code/kiwi", result: "restored", why: "it resumed its session" },
@@ -1356,6 +1379,11 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       },
       backChoices: async (): Promise<UpChoices> => ({ seats: CHOICES, tmux: scenario !== "restarted-no-tmux" }),
       bringPickedBack: (picks) => {
+        try {
+          sessionStorage.setItem(DEMO_PICKS, JSON.stringify(picks))
+        } catch {
+          // a browser without session storage only loses what the picker check reads back
+        }
         setComputer((c) => ({ ...c, run: { at: "working" } }))
         return new Promise<BackRun>((done) =>
           setTimeout(() => {

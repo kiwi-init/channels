@@ -23,7 +23,18 @@ export type Startable = Extract<SeatPlan, { kind: "restore" | "loop" }>;
 
 export type Chooser = (p: Startable, b: SeatRecord) => string | null;
 
-export type Membership = { kind: "member" } | { kind: "left" } | { kind: "unverified"; why: string };
+export type Membership = { kind: "member"; nickname?: string } | { kind: "left" } | { kind: "unverified"; why: string };
+
+export type Roll = ReadonlyMap<string, { active: boolean; display?: string }> | string;
+
+export function membershipIn(alias: string, roll: Roll | undefined, as: string): Membership {
+  if (roll === undefined) return { kind: "unverified", why: `${alias}'s members weren't read` };
+  if (typeof roll === "string") return { kind: "unverified", why: roll };
+  const seat = roll.get(as);
+  return seat?.active ? { kind: "member", ...(seat.display ? { nickname: seat.display } : {}) } : { kind: "left" };
+}
+
+export const nicknameOf = (m: Membership): string | undefined => (m.kind === "member" ? m.nickname : undefined);
 
 type Placed = SeatAt & { record: SeatRecord };
 
@@ -94,8 +105,8 @@ export function usedSince(after: number, used: (b: SeatRecord) => number): Choos
   };
 }
 
-export function planJson(p: SeatPlan, before: boolean): UpOutcome {
-  const at = { channel: p.alias, handle: p.as, folder: p.dir, before };
+export function planJson(p: SeatPlan, before: boolean, nickname?: string): UpOutcome {
+  const at = { channel: p.alias, handle: p.as, folder: p.dir, before, ...(nickname ? { nickname } : {}) };
   switch (p.kind) {
     case "restore":
     case "loop":
