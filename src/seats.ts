@@ -575,8 +575,9 @@ function inOwnTmux(place: TmuxPlace | undefined): place is TmuxPlace {
 }
 
 function seatsInPane(who: Here, opts: SeatOptions, env: Record<string, string | undefined>): Binding[] {
-  const place = tmuxPlaceFrom(env).tmux;
-  if (!who.session || !inOwnTmux(place)) return [];
+  if (!who.session || !inOwnTmux(tmuxPlaceFrom(env).tmux)) return [];
+  const place = truePlace(env).tmux;
+  if (!place) return [];
   const cfg = loadConfig();
   const found = Object.keys(cfg.bindings ?? {})
     .filter((d) => tooBroad(d))
