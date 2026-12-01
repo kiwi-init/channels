@@ -1,6 +1,6 @@
 import { spawnOwnedSync } from "./owned.ts";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readUpOutcomes } from "@kiwi/core/up-outcome.ts";
@@ -182,6 +182,18 @@ describe("the typed line", () => {
     pruneTickets();
     expect(redeemTicket(kept)).toBe("tok-6");
   });
+
+  test("a redeem that died between taking the ticket and removing it leaves a file that is pruned once stale", () => {
+    newTicket("tok-7");
+    const up = join(home, "up");
+    const [name] = readdirSync(up);
+    if (!name) throw new Error("no ticket file");
+    renameSync(join(up, name), join(up, `${name}.4242.0123456789ab.taken`));
+    pruneTickets();
+    expect(readdirSync(up)).toEqual([`${name}.4242.0123456789ab.taken`]);
+    pruneTickets(Date.now() + 121_000);
+    expect(readdirSync(up)).toEqual([]);
+  });
 });
 
 describe("launcher kinds (spec #21470, box 6)", () => {
@@ -309,9 +321,15 @@ describe.skipIf(!realPanes)("typing the start into a real tmux pane", () => {
     }
   };
 
-  for (const shell of shells) {
-    test(`${shell[0]}: a half-typed line is cleared and never run, the agent starts there by markers, the token never shows, and it stops like the other`, async () => {
-      const session = `s-${shell[0]}`;
+  const waiting = [
+    { at: "the prompt", first: [] },
+    { at: "a continuation line", first: ["echo 'unclosed"] },
+  ];
+
+  for (const { shell, before } of shells.flatMap((sh) => waiting.map((w) => ({ shell: sh, before: w })))) {
+    test(`${shell[0]}, at ${before.at}: a half-typed line is cleared and never run, the agent starts there by markers, the token never shows, and it stops like the other`, async () => {
+      const session = `s-${shell[0]}-${before.first.length}`;
+      const half = join(out, `half-${session}`);
       const clean = ["env", "-i", `HOME=${dir}`, "PATH=/usr/bin:/bin", "TERM=xterm-256color", "HISTFILE=/dev/null", ...shell];
       expect(tmux("new-session", "-d", "-s", session, "-x", "200", "-y", "50", "-c", dir, ...clean).exitCode).toBe(0);
       const place = placeFacts(text(tmux("display-message", "-p", "-t", `${session}:0.0`, PLACE_FORMAT)));
@@ -321,7 +339,11 @@ describe.skipIf(!realPanes)("typing the start into a real tmux pane", () => {
       const p = hostPaneProbe(tmuxBin ?? "tmux");
       await until("the shell's prompt", () => paneFor(rec, dir, p).kind === "pane");
 
-      tmux("send-keys", "-t", pane, "-l", `touch ${out}/half-${shell[0]}`);
+      for (const line of before.first) {
+        tmux("send-keys", "-t", pane, "-l", line);
+        tmux("send-keys", "-t", pane, "Enter");
+      }
+      tmux("send-keys", "-t", pane, "-l", `touch ${half}`);
       await Bun.sleep(200);
 
       const check = paneFor(rec, dir, p);
@@ -344,14 +366,14 @@ describe.skipIf(!realPanes)("typing the start into a real tmux pane", () => {
       expect([env[SEAT_TOKEN], env[UP_LAUNCH], env[UP_TICKET], env.KIWI_CHANNEL, env.KIWI_AS]).toEqual([token, "1", ticket, "ch", "dev"]);
       expect(readFileSync(join(out, "args"), "utf8").split("\n")).toEqual(["--resume", "s-1", "kiwi up restarted this session. Check `kiwi status`.", ""]);
       expect(redeemTicket(ticket)).toBeNull();
-      expect(existsSync(join(out, `half-${shell[0]}`))).toBe(false);
+      expect(existsSync(half)).toBe(false);
       expect(text(tmux("capture-pane", "-p", "-J", "-S", "-", "-t", pane))).not.toContain(token);
       expect(paneFor(rec, dir, p)).toEqual({ kind: "elsewhere", why: `its pane ${session}:0 is running sleep` });
 
       await started.stop();
       await until("the stopped session to leave its pane at the shell", () => paneFor(rec, dir, p).kind === "pane");
       expect(await Promise.race([started.exited, Bun.sleep(3_000).then(() => "still running")])).toBe(0);
-      expect(existsSync(join(out, `half-${shell[0]}`))).toBe(false);
+      expect(existsSync(half)).toBe(false);
 
       tmux("copy-mode", "-t", pane);
       expect(paneFor(rec, dir, p)).toEqual({ kind: "elsewhere", why: `its pane ${session}:0 is in copy or view mode` });

@@ -143,6 +143,9 @@ export function redeemTicket(ticket: string, now = Date.now()): string | null {
   try {
     const token = readFileSync(taken, "utf8").trim();
     return token && now - statSync(taken).mtimeMs <= TICKET_MS ? token : null;
+  } catch {
+    // A stale taken file can be pruned while it is read: a stale ticket gives nothing.
+    return null;
   } finally {
     rmSync(taken, { force: true });
   }
@@ -152,7 +155,7 @@ export function dropTicket(ticket: string): void {
   rmSync(ticketFile(ticket), { force: true });
 }
 
-const TICKET_FILE = /^ticket-[a-f0-9]{64}$/;
+const TICKET_FILE = /^ticket-[a-f0-9]{64}(\.\d+\.[a-f0-9]{12}\.taken)?$/;
 
 export function pruneTickets(now = Date.now()): void {
   const dir = join(home(), "up");
