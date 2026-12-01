@@ -12,7 +12,7 @@ const MAX_COMMENTS = 100;
 export type SpecStage = "draft" | "queued" | "working" | "delivered" | "accepted" | "dropped";
 
 type SpecEvent =
-  | { op: "spec.set"; ask: number; text: string }
+  | { op: "spec.set"; ask: number; text: string; v?: number }
   | { op: "spec.approve"; ask: number; v: number }
   | { op: "spec.ready"; ask: number; v: number }
   | { op: "spec.unready"; ask: number; v: number }
@@ -67,6 +67,7 @@ export function foldSpec(
   if (spec?.result) return `#${ev.ask}'s spec is ${spec.result.verdict === "accepted" ? "accepted" : "dropped"}, so it no longer changes`;
   const mark = { seq: m.seq, by: m.from, at };
   if (ev.op === "spec.set") {
+    if (ev.v !== undefined && ev.v !== spec?.v) return `#${ev.ask}'s spec changed since that version: read it again, then change it`;
     if (!spec) {
       specs.set(ev.ask, { ask: ev.ask, text: ev.text, v: m.seq, by: m.from, at, started: mark, edits: 1, editors: [m.from], backs: [] });
       return null;

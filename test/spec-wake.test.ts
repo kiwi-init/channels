@@ -178,6 +178,17 @@ describe("in a channel, an approved spec gets started without anyone asking", ()
     expect(await lines(lead)).toEqual([expect.stringContaining(`comment on #${ask}'s spec: > PR merged with ci-ok`)]);
   });
 
+  test("two agents tick two boxes of one spec at the same moment, and both ticks land (T1039)", async () => {
+    const both = SPEC.replace("- [ ] PR merged", "- [x] PR merged").replace("- [ ] Ana OKs", "- [x] Ana OKs");
+    for (const round of [1, 2, 3]) {
+      const ask = await owner.ownerCh.send(`export the labels, round ${round}`);
+      await run(lead.writeSpec(ask, SPEC));
+      await Promise.all([run(lead.tickSpec(ask, "PR merged", true)), run(dev.tickSpec(ask, "Ana OKs", true))]);
+      expect({ round, text: (await run(lead.state())).state.specs.get(ask)?.text }).toEqual({ round, text: both });
+      expect({ round, text: (await run(dev.state())).state.specs.get(ask)?.text }).toEqual({ round, text: both });
+    }
+  });
+
   test("spec ready, then spec ready --undo: the mark comes and goes, and a second undo sends nothing (#2489)", async () => {
     const ask = await owner.ownerCh.send("export the labels too");
     const written = await run(dev.writeSpec(ask, SPEC));

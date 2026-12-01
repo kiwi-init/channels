@@ -1,4 +1,5 @@
 import type { Frozen } from "@kiwi/core/state.ts";
+import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import {
   CHECKPOINT_MAX_LENGTH,
@@ -56,6 +57,8 @@ import { branchAreas } from "../areas.ts";
 import type { AskBody } from "@kiwi/core/state/checkpoint-asks.ts";
 import { SessionMessaging } from "./messaging.ts";
 import { oneLook } from "./shared.ts";
+
+const TICK_TRIES = 8;
 
 const CLAIM_TTL = 120_000;
 
@@ -519,7 +522,7 @@ export class SessionTasks extends SessionMessaging {
 
   readonly writeSpec = Effect.fn("AgentSession.writeSpec")(
     { self: this },
-    function* (this: SessionTasks, ask: number, text: string) {
+    function* (this: SessionTasks, ask: number, text: string, v?: number) {
       const body = text.trim();
       if (!body) return yield* new Rejected("a spec needs words: what it's for, when it's done, what's in and out");
       if (body.length > MAX_SPEC) return yield* new Rejected(`the spec is ${body.length} characters, the most a spec takes is ${MAX_SPEC}: link the rest`);
@@ -528,7 +531,7 @@ export class SessionTasks extends SessionMessaging {
       const was = state.specs.get(ask);
       if (was?.result) return yield* new Rejected(`#${ask}'s spec is ${was.result.verdict}, so it no longer changes`);
       if (was && was.text.trim() === body) return was;
-      const seq = yield* this.event({ op: "spec.set", ask, text: body }, `spec of #${ask}`);
+      const seq = yield* this.event({ op: "spec.set", ask, text: body, ...(v !== undefined ? { v } : {}) }, `spec of #${ask}`);
       const after = yield* this.confirm(seq);
       return after.specs.get(ask)!;
     },
@@ -566,12 +569,17 @@ export class SessionTasks extends SessionMessaging {
   readonly tickSpec = Effect.fn("AgentSession.tickSpec")(
     { self: this },
     function* (this: SessionTasks, ask: number, words: string, done: boolean) {
-      const { state } = yield* this.state();
-      const spec = state.specs.get(ask);
-      if (!spec) return yield* new Rejected(`#${ask} has no spec`);
-      const ticked = tickDoneWhen(spec.text, words, done);
-      if ("why" in ticked) return yield* new Rejected(ticked.why);
-      return yield* this.writeSpec(ask, ticked.text);
+      for (let tries = 1; ; tries++) {
+        const { state } = yield* this.state();
+        const spec = state.specs.get(ask);
+        if (!spec) return yield* new Rejected(`#${ask} has no spec`);
+        const ticked = tickDoneWhen(spec.text, words, done);
+        if ("why" in ticked) return yield* new Rejected(ticked.why);
+        const wrote = yield* Effect.exit(this.writeSpec(ask, ticked.text, spec.v));
+        if (Exit.isSuccess(wrote)) return wrote.value;
+        const moved = (yield* this.state()).state.specs.get(ask)?.v !== spec.v;
+        if (!moved || tries >= TICK_TRIES) return yield* Effect.failCause(wrote.cause);
+      }
     },
     oneLook,
   );

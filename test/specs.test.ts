@@ -113,6 +113,8 @@ describe("a spec: humans and agents write it, a person approves it", () => {
     expect(wellFormed({ ...p, ev: { op: "spec.set", ask: 1, text: SPEC } })).toBe(true);
     expect(wellFormed({ ...p, ev: { op: "spec.set", ask: 1, text: "   " } })).toBe(false);
     expect(wellFormed({ ...p, ev: { op: "spec.set", ask: 1, text: "a".repeat(20_001) } })).toBe(false);
+    expect(wellFormed({ ...p, ev: { op: "spec.set", ask: 1, text: SPEC, v: 2 } })).toBe(true);
+    for (const v of [0, -1, 1.5, "2"]) expect(wellFormed({ ...p, ev: { op: "spec.set", ask: 1, text: SPEC, v } })).toBe(false);
     expect(wellFormed({ ...p, ev: { op: "spec.approve", ask: 1, v: 0 } })).toBe(false);
     expect(wellFormed({ ...p, ev: { op: "spec.result", ask: 1, verdict: "back" } })).toBe(false);
     expect(wellFormed({ ...p, ev: { op: "spec.result", ask: 1, verdict: "back", note: "the dates are off" } })).toBe(true);
@@ -144,6 +146,23 @@ describe("approved, it starts by itself when an agent is free, and comes back as
     expect(s.rejected.get(8)).toContain("accepted, so it no longer changes");
     expect(s.rejected.get(9)).toContain("accepted, so it no longer changes");
     expect(changedSinceApproval(at(s, 1))).toBe(false);
+  });
+
+  test("a tick names the version it read: a second tick from that same version is refused, its retry lands, and a write naming none still replaces the text (T1039)", async () => {
+    const tick = (from: string, words: string, text: string, v: number) => ev(from, { op: "spec.set", ask: 1, text: tickBox(text, words), v });
+    const log = await signedLog([
+      say("ana", "export please"),
+      write("lead", 1, SPEC),
+      tick("dev", "merged", SPEC, 2),
+      tick("ops", "sample", SPEC, 2),
+      tick("ops", "sample", tickBox(SPEC, "merged"), 3),
+      write("lead", 1, SPEC),
+    ]);
+    const raced = fold(log.slice(0, 4), roster, T0);
+    expect(raced.rejected.get(4)).toBe("#1's spec changed since that version: read it again, then change it");
+    expect(at(raced, 1)).toMatchObject({ text: tickBox(SPEC, "merged"), v: 3, edits: 2 });
+    expect(at(fold(log.slice(0, 5), roster, T0), 1)).toMatchObject({ text: tickBox(tickBox(SPEC, "merged"), "sample"), v: 5, edits: 3 });
+    expect(at(fold(log, roster, T0), 1)).toMatchObject({ text: SPEC, v: 6, edits: 4 });
   });
 
   test("ticking a Done when box isn't a change to the spec; any other edit after approval is, and leaves the queue", async () => {

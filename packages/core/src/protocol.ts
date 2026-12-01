@@ -398,7 +398,7 @@ export type Event =
   | { op: "member.back"; member: string; pk: string }
   /** An agent's nickname (null: none), from the owner or a person who manages agents; the owner's app re-signs the agent's record with it. */
   | { op: "nickname.set"; member: string; pk: string; nickname: string | null }
-  | { op: "spec.set"; ask: number; text: string }
+  | { op: "spec.set"; ask: number; text: string; v?: number }
   | { op: "spec.approve"; ask: number; v: number }
   | { op: "spec.ready"; ask: number; v: number }
   | { op: "spec.unready"; ask: number; v: number }
@@ -1438,7 +1438,7 @@ function eventCheck(ev: unknown): boolean | null {
     case "ask.close":
       return n(e.ask) && (e.ask as number) > 0 && (e.why === undefined || str(e.why, 500));
     case "spec.set":
-      return n(e.ask) && (e.ask as number) > 0 && str(e.text, MAX_SPEC) && (e.text as string).trim().length > 0;
+      return n(e.ask) && (e.ask as number) > 0 && str(e.text, MAX_SPEC) && (e.text as string).trim().length > 0 && (e.v === undefined || (n(e.v) && (e.v as number) > 0));
     case "spec.approve":
     case "spec.ready":
     case "spec.unready":
