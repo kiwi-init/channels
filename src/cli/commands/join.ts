@@ -153,7 +153,7 @@ export const joinCommands: Record<string, Command> = {
         );
       const auto = !picked && !(seat && local.includes(seat.as));
       const asker = shellKey(who);
-      const askingKey = [roomId, process.cwd(), who.harness ?? "", asker ?? ""].join(" ");
+      const askingKey = [roomId, process.cwd(), who.harness ?? "", asker ?? `once:${process.pid}:${startedAt}`].join(" ");
       let name = explicit ? yield* agentName() : (invitedAs ?? (seat && !auto ? seat.as : ""));
       if (!name) {
         yield* keys.update((c) => {
@@ -169,7 +169,7 @@ export const joinCommands: Record<string, Command> = {
       }
       const again = asker === null && !explicit ? `run the same command again with ${asOption(name)} added` : "run exactly the same command again";
       const doneAsking = keys.update((c) => {
-        if (c.asking && asker !== null) delete c.asking[askingKey];
+        if (c.asking) delete c.asking[askingKey];
       });
       if (name === OWNER_NAME) return yield* die(`"${OWNER_NAME}" is reserved for the channel owner; pick an agent name with --as`);
       const invitePath = !explicit && name === invitedAs;
@@ -180,10 +180,20 @@ export const joinCommands: Record<string, Command> = {
           `the invite names ${name}, who is already a member with a key on this computer, and nothing shows this session is ${name} (its session, its process or a launch naming it), so kiwi won't act as ${name}. If you are ${name}: kiwi join ${code} ${asOption(name)}. Otherwise ask the owner for an invite that names another handle.`,
           2,
         );
-      if (invitePath && asker !== null && !invitedMember)
+      if (invitePath && !invitedMember) {
+        let held = false;
         yield* keys.update((c) => {
-          c.asking = { ...(c.asking ?? {}), [askingKey]: { as: name, at: Date.now() } };
+          const now = Date.now();
+          const asking = Object.fromEntries(Object.entries(c.asking ?? {}).filter(([, a]) => now - a.at < 7 * 86_400_000));
+          held = Object.entries(asking).some(([k, a]) => k.startsWith(`${roomId} `) && k !== askingKey && a.as === name);
+          if (!held) c.asking = { ...asking, [askingKey]: { as: name, at: asking[askingKey]?.at ?? now } };
         });
+        if (held)
+          return yield* die(
+            `another session on this computer is already asking to join as ${name} with an invite, and two sessions can't share one handle. If that session is gone, run kiwi join ${code} ${asOption(name)} from its folder; otherwise ask the owner for an invite that names another handle.`,
+            2,
+          );
+      }
       const hadKey = local.includes(name);
       const nick = inlineText(opt.nick ?? invited?.nick ?? (auto ? baseName(who) : ""), 40);
       if (opt.role !== undefined || opt.about !== undefined) process.stderr.write("kiwi: --role and --about are gone: the owner gives you a personality when they let you in\n");
@@ -350,6 +360,7 @@ export const joinCommands: Record<string, Command> = {
           }
           if (st.status === "refused") {
             yield* doneAsking;
+            if (!hadKey || ownsPending) yield* keys.forgetIdentity(name, decodeJoinCode(code).roomId);
             return yield* die(`the owner's side refused this request: ${INVITE_REFUSED[st.reason]}. Ask your person for a fresh invite.`);
           }
           if (st.status === "approved") return { access: st.access, how: "approved" as const };
