@@ -334,6 +334,48 @@ describe("the Bring them back picker's calls (spec #18549)", () => {
     }
   })
 
+  test("a seat that answers hours later still turns Back: following slows down, every 2 s, then 15 s, then a minute, and stops only when the report settles (#21470)", async () => {
+    const id = "a1".repeat(8)
+    sentBack = (picks) => picks.map((p): UpOutcome => ({ ...p, folder: "/w", result: "waiting", why: "started, no answer yet", report: id }))
+    asked.length = 0
+    reports = [{ report: id, result: "waiting", why: "started, no answer yet" }]
+    const pass = async (ms: number, times: number) => {
+      for (let n = 0; n < times; n++) {
+        jest.advanceTimersByTime(ms)
+        for (let i = 0; i < 5; i++) await Promise.resolve()
+      }
+    }
+    jest.useFakeTimers()
+    try {
+      await bringPickedBack([{ channel: "kiwi", handle: "atlas" }])
+      await pass(2_000, 30)
+      expect(asked.length).toBe(30)
+      await pass(2_000, 1)
+      expect(asked.length).toBe(30)
+      await pass(13_000, 1)
+      expect(asked.length).toBe(31)
+      await pass(15_000, 55)
+      expect(asked.length).toBe(86)
+      await pass(15_000, 1)
+      expect(asked.length).toBe(86)
+      await pass(45_000, 1)
+      expect(asked.length).toBe(87)
+      await pass(60_000, 179)
+      expect(asked.length).toBe(266)
+      const still = computerNow()?.run
+      expect(still?.at === "done" ? still.outcomes[0]?.result : still).toBe("waiting")
+      reports = [{ report: id, result: "restored", why: "it resumed its session and answered" }]
+      await pass(60_000, 1)
+      const back = computerNow()?.run
+      expect(back?.at === "done" ? back.outcomes[0]?.result : back).toBe("restored")
+      await pass(60_000, 5)
+      expect(asked.length).toBe(267)
+    } finally {
+      jest.useRealTimers()
+      sentBack = null
+    }
+  })
+
   test("a newer bring-back stops following the older one's reports", async () => {
     sentBack = (picks) => picks.map((p): UpOutcome => ({ ...p, folder: "/w", result: "waiting", why: "started, no answer yet", report: "d".repeat(16) }))
     asked.length = 0

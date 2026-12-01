@@ -75,8 +75,8 @@ export async function loadUpPlan(): Promise<void> {
   if (now) computer.set({ ...now, back: backPrompt(plan.get()) })
 }
 
-const FOLLOW_EVERY_MS = 2_000
-const FOLLOW_FOR_MS = 15 * 60_000
+const followDelay = (waited: number): number => (waited < 60_000 ? 2_000 : waited < 15 * 60_000 ? 15_000 : 60_000)
+
 let following = 0
 
 const waitingReports = (outcomes: readonly UpOutcome[]): string[] => outcomes.flatMap((o) => (o.result === "waiting" && o.report ? [o.report] : []))
@@ -93,12 +93,17 @@ function followReports(first: UpOutcome[]): void {
   const b = bridge()
   if (!b || typeof b.upReports !== "function" || !waitingReports(first).length) return
   const mine = ++following
-  const until = Date.now() + FOLLOW_FOR_MS
+  let waited = 0
+  const later = () => {
+    const delay = followDelay(waited)
+    waited += delay
+    setTimeout(() => void tick(), delay)
+  }
   let outcomes = first
   const tick = async (): Promise<void> => {
     if (mine !== following) return
     const ids = waitingReports(outcomes)
-    if (!ids.length || Date.now() > until) return
+    if (!ids.length) return
     const got = await b.upReports(ids).catch(() => null)
     if (mine !== following) return
     if (got) {
@@ -109,9 +114,9 @@ function followReports(first: UpOutcome[]): void {
         if (!waitingReports(outcomes).length) await loadUpPlan().catch(() => {})
       }
     }
-    setTimeout(() => void tick(), FOLLOW_EVERY_MS)
+    later()
   }
-  setTimeout(() => void tick(), FOLLOW_EVERY_MS)
+  later()
 }
 
 async function runBack(call: () => Promise<UpOutcome[] | null>): Promise<BackRun> {
