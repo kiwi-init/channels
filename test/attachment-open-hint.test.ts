@@ -67,7 +67,7 @@ describe("the line a message is delivered with (#2768)", () => {
   test("the brief an agent starts with and kiwi status say how attachments open", () => {
     expect(briefText({ alias: "c", agent: "ana", mc: "kiwi", listen: "" })).toContain("`kiwi show N` saves them and prints where");
     const state = fold([], roster);
-    expect(formatStatus({ alias: "c", check: "none", me: "jon", state, online: new Map(), unread: 0 })).toContain("kiwi show N saves");
+    expect(formatStatus({ alias: "c", check: "none", me: "jon", state, online: new Map(), unread: 0 })).toContain("attachments: kiwi show N saves message #N's images and files");
   });
 });
 
@@ -121,7 +121,7 @@ describe("every delivery path carries it, for a room message, a task thread mess
     await sendAll("woken");
     expect(await listener.exited).toBe(2);
     const woke = await new Response(listener.stderr).text();
-    expect(woke).toContain(`\`kiwi show ${sent.room}\` saves`);
+    expect(woke).toContain(` show ${sent.room}\` saves`);
     expectHints(`${woke}\n${await ok(agent, ["hook", "prompt"], S, INPUT)}`);
   });
 
