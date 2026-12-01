@@ -32,10 +32,10 @@ afterAll(() => {
   for (const d of made) rmSync(d, { recursive: true, force: true });
 });
 
-function run(home: string, args: string[]) {
+function run(home: string, args: string[], extra: Record<string, string> = {}) {
   const p = spawnOwned(kiwiCmd(["join", ...args, "--model", "test-model"]), {
     cwd: scratch("work"),
-    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_JOIN_POLL_MS: "100", KIWI_NO_HOOKS: "1", CLAUDECODE: "", CLAUDE_CONFIG_DIR: scratch("claude"), CLAUDE_PROJECT_DIR: "" },
+    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_JOIN_POLL_MS: "100", KIWI_NO_HOOKS: "1", CLAUDECODE: "", CLAUDE_CONFIG_DIR: scratch("claude"), CLAUDE_PROJECT_DIR: "", ...extra },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -89,4 +89,25 @@ test("a token with one mistyped character is repaired before the request goes ou
   const typo = `${token.slice(0, at)}${token[at] === "A" ? "B" : "A"}${token.slice(at + 1)}`;
   const [joined] = await Promise.all([run(scratch("home"), [code, "--invite", typo, "--timeout", "60s"]), approveWhenReady(ownerCh, "typo-otter")]);
   expect([joined.exit, joined.err]).toEqual([0, expect.stringContaining("joining with the corrected token")]);
+});
+
+test("an invite naming a member whose key this computer holds doesn't make a fresh session that member; --as does (#20527)", async () => {
+  const owner = await generateIdentity("boss");
+  const { code, access } = await Channel.create(relay, owner, { name: "boss" });
+  const ownerCh = new Channel(access, relay, owner);
+  const home = scratch("shared-home");
+  const first = await mintInvite(owner, access.roomId, { handle: "calm-heron" });
+  const [joined] = await Promise.all([run(home, [code, "--invite", first, "--timeout", "60s"], { CODEX_THREAD_ID: "first-thread" }), approveWhenReady(ownerCh, "calm-heron")]);
+  expect(joined.exit).toBe(0);
+
+  const again = await mintInvite(owner, access.roomId, { handle: "calm-heron" });
+  const fresh = await run(home, [code, "--invite", again, "--timeout", "10s"], { CODEX_THREAD_ID: "fresh-thread" });
+  expect(fresh.exit).toBe(2);
+  expect(fresh.err).toContain("the invite names calm-heron, who is already a member with a key on this computer");
+  expect(fresh.err).toContain(`kiwi join ${code} --as calm-heron`);
+  expect(fresh.out).not.toContain("resumed");
+  expect((await ownerCh.requests({ budget: memoryBudget() })).filter((r) => r.name === "calm-heron")).toHaveLength(0);
+
+  const named = await run(home, [code, "--as", "calm-heron", "--timeout", "20s"], { CODEX_THREAD_ID: "fresh-thread" });
+  expect([named.exit, named.out]).toEqual([0, expect.stringContaining("resumed")]);
 });

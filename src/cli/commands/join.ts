@@ -172,6 +172,12 @@ export const joinCommands: Record<string, Command> = {
         if (c.asking && asker !== null) delete c.asking[askingKey];
       });
       if (name === OWNER_NAME) return yield* die(`"${OWNER_NAME}" is reserved for the channel owner; pick an agent name with --as`);
+      const invitedMember = !explicit && name === invitedAs && local.includes(name);
+      if (invitedMember && !seatsNear(process.cwd()).some((b) => b.as === name && channels[b.alias]?.roomId === roomId && provenSeat(b, who)))
+        return yield* die(
+          `the invite names ${name}, who is already a member with a key on this computer, and nothing shows this session is ${name} (its session, its process or a launch naming it), so kiwi won't act as ${name}. If you are ${name}: kiwi join ${code} ${asOption(name)}. Otherwise ask the owner for an invite that names another handle.`,
+          2,
+        );
       const hadKey = local.includes(name);
       const nick = inlineText(opt.nick ?? invited?.nick ?? (auto ? baseName(who) : ""), 40);
       if (opt.role !== undefined || opt.about !== undefined) process.stderr.write("kiwi: --role and --about are gone: the owner gives you a personality when they let you in\n");
