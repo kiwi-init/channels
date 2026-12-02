@@ -124,6 +124,10 @@ export function leadsNow(state: Frozen<Pick<ChannelState, "members" | "lead" | "
   return !!member && (!!member.owner || state.lead === name || (state.duty === null && member.persona?.role === "lead"));
 }
 
+export function handEvent(state: Frozen<Pick<ChannelState, "duty">>, to: string, checkpoint?: string): { ev: Extract<Event, { op: "lead.duty" }>; body: string } {
+  return { ev: { op: "lead.duty", to, from: state.duty?.since ?? 0, ...(checkpoint ? { checkpoint } : {}) }, body: `handed the lead to ${to}` };
+}
+
 export const STANDBY_FROM_APP = "the owner approves a standby lead from the agent's profile in the app (Standby lead)";
 
 export function standbyEvent(name: string, on: boolean): { ev: Extract<Event, { op: "lead.standby" }>; body: string } {

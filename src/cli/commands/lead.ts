@@ -13,7 +13,7 @@ export function dutyLines(state: Frozen<Pick<ChannelState, "lead" | "homeLead" |
   const home = state.duty && state.homeLead && state.homeLead !== state.lead ? ` (the channel's own lead: ${state.homeLead})` : "";
   return [
     `lead on duty: ${state.lead ?? "nobody"}${home}`,
-    `assignment: ${state.duty ? `#${state.duty.since}, by ${state.duty.by}` : "the channel's own lead, never handed over"}`,
+    `assignment: ${state.duty ? `#${state.duty.since}, by ${state.duty.by}` : "the channel's own lead, no standby on duty"}`,
     `standby leads: ${standbys.length ? standbys.join(", ") : "none approved"}`,
   ];
 }

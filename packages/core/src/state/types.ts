@@ -413,6 +413,7 @@ export interface Duty {
   lead: string;
   since: number;
   by: string;
+  at?: number;
 }
 
 export interface LeadCheckpoint {

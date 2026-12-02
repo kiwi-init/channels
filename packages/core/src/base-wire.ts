@@ -146,7 +146,7 @@ function wellFormedDuty(x: unknown): boolean {
   if (x === undefined || x === null) return true;
   if (typeof x !== "object") return false;
   const d = x as Record<string, unknown>;
-  return nameOk(d.lead) && seqOk(d.since) && nameOk(d.by);
+  return nameOk(d.lead) && seqOk(d.since) && nameOk(d.by) && (d.at === undefined || Number.isFinite(d.at));
 }
 
 function wellFormedCheckpoint(x: unknown): boolean {

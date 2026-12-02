@@ -58,6 +58,12 @@ function standbyAs(p: Person, on: boolean): Person {
   return p.duty === "standby" ? omit(p, "standby", "duty") : omit(p, "standby")
 }
 
+function handedAs(p: Person, to: string): Person {
+  if (p.name === to) return { ...p, duty: "on" }
+  if (p.duty !== "on") return p
+  return p.standby ? { ...p, duty: "standby" } : { ...p, duty: "off" }
+}
+
 const unticked = (text: string): string => text.replace(/^(\s*[-*+]\s+)\[[xX]\]/gm, "$1[ ]").trim()
 
 interface State {
@@ -1271,6 +1277,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       setPersona: (code, name, persona) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, persona: persona ?? undefined } : p)) })),
       setReadOnly: (code, name, on) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, readOnly: on } : p)) })),
       setStandby: (code, name, on) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? standbyAs(p, on) : p)) })),
+      handLead: (code, name) => edit(code, (c) => ({ ...c, lead: name, people: c.people.map((p) => handedAs(p, name)) })),
       setWake: (code, name, on) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, wakes: on } : p)) })),
       setNickname: (code, name, nickname) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, display: nickname?.trim() || undefined } : p)) })),
       setPowers: (code, name, powers) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, ...powers } : p)) })),

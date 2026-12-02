@@ -184,6 +184,31 @@ try {
   await standbyTag.waitFor({ state: "detached", timeout: 15000 });
   if ((await standbySwitch.getAttribute("aria-checked")) !== "false") throw new Error("the switch didn't turn off after the withdrawal folded");
   if (!(await kiwi(["-c", "smoke", "--as", "bot", "lead"])).includes("standby leads: none approved")) throw new Error("kiwi lead still lists a standby after the owner withdrew it in the app");
+  step(at);
+
+  at = "the owner hands the lead to an approved standby from its profile, with the same op kiwi lead hand sends (spec #22389)";
+  const handButton = page.getByRole("dialog").getByRole("button", { name: "Hand the lead" });
+  if (await handButton.count()) throw new Error("the profile offers to hand the lead to an agent that isn't an approved standby");
+  await standbySwitch.click();
+  await signedStandby(true, 3);
+  await handButton.waitFor({ timeout: 15000 });
+  await handButton.click();
+  let handed: Said | undefined;
+  for (let i = 0; i < 75 && !handed; i++) {
+    handed = (await kiwi(["-c", "smoke", "--as", "bot", "log", "--all", "-n", "80", "--json"]))
+      .split("\n")
+      .flatMap((line) => (line.trim().startsWith("{") ? [JSON.parse(line) as Said] : []))
+      .find((m) => m.ev?.op === "lead.duty");
+    if (!handed) await page.waitForTimeout(200);
+  }
+  if (!handed) throw new Error("the button sent no lead.duty op");
+  const handWant = { from: "smoke", body: "handed the lead to bot", ev: { op: "lead.duty", to: "bot", from: 0 } };
+  const handGot = { from: handed.from, body: handed.body, ev: handed.ev };
+  if (JSON.stringify(handGot) !== JSON.stringify(handWant)) throw new Error(`the handover op the button sent is ${JSON.stringify(handGot)}, not ${JSON.stringify(handWant)}`);
+  for (let i = 0; i < 75 && !(await kiwi(["-c", "smoke", "--as", "bot", "lead"])).startsWith("lead on duty: bot"); i++) await page.waitForTimeout(200);
+  if (!(await kiwi(["-c", "smoke", "--as", "bot", "lead"])).startsWith("lead on duty: bot"))
+    throw new Error("kiwi lead doesn't name bot as the lead on duty after the owner handed it the lead in the app");
+  await handButton.waitFor({ state: "detached", timeout: 15000 });
   await page.keyboard.press("Escape");
   step(at);
 

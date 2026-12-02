@@ -311,6 +311,13 @@ function Manage({ channel, person }: { channel: Channel; person: Person }) {
               <Toggle label={t("modals.profile.standby")} on={!!person.standby} onChange={(on) => app.actions.setStandby(channel.code, person.name, on)} />
             </Row>
           )}
+          {approves && (person.standby || person.duty === "off") && (
+            <Row label={t("modals.profile.hand")} hint={t("modals.profile.hand.hint", { name: person.display ?? person.name })}>
+              <button type="button" className="btn is-small" onClick={() => app.actions.handLead(channel.code, person.name)}>
+                {t("modals.profile.hand.do")}
+              </button>
+            </Row>
+          )}
           {agent && (
             <Row label={t("modals.profile.personality")} hint={persona?.about}>
               <span className="person-select">

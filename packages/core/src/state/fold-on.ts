@@ -99,7 +99,7 @@ export function folded(messages: Message[], roster: Roster, now: number, roomsFl
       askHeads: shownAs("askHeads"),
       specs: shownAs("specs"),
       specsOnly: i.specsOnly,
-      duty: i.duty,
+      duty: i.liveDuty(),
       checkpoint: i.checkpoint,
       offDuty: keptOffDuty(i.dutyLeft, i.dutyNotes),
       standbys: reused(new Map(i.standbys), was?.standbys),

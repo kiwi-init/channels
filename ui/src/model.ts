@@ -872,6 +872,7 @@ export interface Actions {
   setPersona(code: string, name: string, persona: string | null): void
   setReadOnly(code: string, name: string, on: boolean): void
   setStandby(code: string, name: string, on: boolean): void
+  handLead(code: string, name: string): void
   setWake(code: string, name: string, on: boolean): void
   setNickname(code: string, name: string, nickname: string | null): void
   setAgentColor(code: string, name: string, color: Color | null): void

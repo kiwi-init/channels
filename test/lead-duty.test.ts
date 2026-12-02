@@ -105,7 +105,7 @@ describe("one lead on duty", () => {
     const s = fold([...log, task, hand, staleDelete], roster, now());
     expect(s.lead).toBe("spare");
     expect(s.homeLead).toBe("lead");
-    expect(s.duty).toEqual({ lead: "spare", since: hand.seq, by: "lead" });
+    expect(s.duty).toEqual({ lead: "spare", since: hand.seq, by: "lead", at: hand.rts });
     expect(s.rejected.get(staleDelete.seq)).toContain("only a person or the lead deletes");
     const onDutyDelete = await ev("spare", { op: "task.delete", task: task.seq });
     expect(fold([...log, task, hand, onDutyDelete], roster, now()).rejected.has(onDutyDelete.seq)).toBe(false);
@@ -123,7 +123,7 @@ describe("one lead on duty", () => {
     const s = fold([...log, out, back], roster, now());
     expect(s.rejected.has(back.seq)).toBe(false);
     expect(s.lead).toBe("lead");
-    expect(s.duty).toEqual({ lead: "lead", since: back.seq, by: "spare" });
+    expect(s.duty).toEqual({ lead: "lead", since: back.seq, by: "spare", at: back.rts });
     const byAna = await ev("ana", { op: "lead.duty", to: "spare", from: back.seq });
     expect(fold([...log, out, back, byAna], roster, now()).lead).toBe("spare");
   });
@@ -148,7 +148,7 @@ describe("one authoritative order", () => {
     const s = fold([...log, out, back, old, fresh], roster, now());
     expect(s.rejected.get(old.seq)).toContain("the lead on duty changed since you looked");
     expect(s.rejected.has(fresh.seq)).toBe(false);
-    expect(s.duty).toEqual({ lead: "spare", since: fresh.seq, by: "jon" });
+    expect(s.duty).toEqual({ lead: "spare", since: fresh.seq, by: "jon", at: fresh.rts });
   });
 
   test("a stale lead command after the handover is refused, and a snapshot plus resume agrees with a full replay", async () => {
@@ -217,7 +217,7 @@ describe("the duty in a snapshot", () => {
     const base = baseOf([...log, out]);
     const wire = JSON.parse(JSON.stringify(toWire(base))) as Record<string, unknown>;
     const back = baseFromWire(wire);
-    expect(back?.duty).toEqual({ lead: "spare", since: out.seq, by: "lead" });
+    expect(back?.duty).toEqual({ lead: "spare", since: out.seq, by: "lead", at: out.rts });
     expect(back?.standbys).toEqual([["spare", { since: log.at(-1)!.seq, by: "jon" }]]);
     const legacy = { ...wire };
     delete legacy.duty;

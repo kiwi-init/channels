@@ -246,6 +246,7 @@ interface Inner {
   leadAsks: ReadonlyMap<number, LeadAsk>;
   leadOwned: ReadonlyMap<number, LeadOwned>;
   dutyLead: (home: string | null) => string | null;
+  liveDuty: () => Duty | null;
   head: number;
   seen: Set<number>;
   forward: Set<number>;
@@ -394,8 +395,13 @@ export function cursor(
     const lead = personaLead.get(member.name);
     return lead === "roster" ? undefined : lead;
   };
-  const leads = (member: FoldMember): boolean =>
-    duty ? member.owner || member.name === duty.lead : member.owner || isLeadRole(member.role) || (logged(member) ?? (signed.has(member.name) && member.persona?.role === "lead"));
+  const homeLeads = (member: FoldMember): boolean => isLeadRole(member.role) || (logged(member) ?? (signed.has(member.name) && member.persona?.role === "lead"));
+  const leads = (member: FoldMember): boolean => {
+    if (member.owner) return true;
+    if (!duty) return homeLeads(member);
+    if (member.name === duty.lead) return heldWhenSent(duty, member);
+    return !holds(duty) && homeLeads(member);
+  };
   const scopesByKey = new Map<string, Scope[]>();
   for (const r of roster) scopesByKey.set(r.pk, scopesOf(r));
   for (const [pk, scopes] of from?.scopesByKey ?? []) scopesByKey.set(pk, scopes);
@@ -510,7 +516,7 @@ export function cursor(
     held,
     trusted,
     leads,
-    onDuty: () => duty !== null,
+    onDuty: () => liveDuty() !== null,
     leadOnDuty: () => leadNow(),
     checkpointed: (cp: LeadCheckpoint) => void (checkpoint = cp),
     dutyNote,
@@ -580,8 +586,15 @@ export function cursor(
     const who = members.get(name);
     return present(who) && !isPerson(who);
   };
+  const rejoined = (d: Duty, who: FoldMember): boolean => d.at !== undefined && who.joined > d.at;
+  const holds = (d: Duty): boolean => {
+    const who = members.get(d.lead);
+    return present(who) && !rejoined(d, who);
+  };
+  const heldWhenSent = (d: Duty, who: FoldMember): boolean => !present(who) || !rejoined(d, who) || stepAt < who.joined;
+  const liveDuty = (): Duty | null => (duty && holds(duty) ? duty : null);
   const homeLead = (): string | null => leadOf(members, lead, signed, present);
-  const dutyLead = (home: string | null): string | null => (duty ? (present(members.get(duty.lead)) ? duty.lead : null) : home);
+  const dutyLead = (home: string | null): string | null => liveDuty()?.lead ?? home;
   const leadNow = (): string | null => dutyLead(homeLead());
   const ownerHere = (): string | undefined => [...members.values()].find((x) => x.owner && x.active)?.name;
   const leadHere = (): string | undefined => leadNow() ?? ownerHere();
@@ -617,6 +630,7 @@ export function cursor(
   for (const t of tasks.values()) timeTask(t);
 
   const stepped: Message[] = [];
+  let stepAt = Infinity;
   const step = (m: Message): void => {
     if (m.seq <= after) return;
     stepped.push(m);
@@ -627,6 +641,7 @@ export function cursor(
     try {
       head = Math.max(head, m.seq);
       const at = m.rts ?? m.ts;
+      stepAt = at;
       rollTimed(at);
       if (doubled.has(m.seq)) {
         trust.set(m.seq, "refused");
@@ -945,7 +960,7 @@ export function cursor(
       }
       if (ev.op === "lead.duty") {
         placeOf.set(m.seq, MAIN);
-        const current = duty?.since ?? 0;
+        const current = liveDuty()?.since ?? 0;
         const onDuty = leadNow();
         const home = homeLead();
         if (ev.from !== current) reject(`the lead on duty changed since you looked: hand over from the current assignment (${current ? `#${current}` : "the channel's own lead"})`);
@@ -958,7 +973,7 @@ export function cursor(
           const owed = handing ? handoverCheckpointRefusal(ev.checkpoint, tasks.values(), [...(from?.asks ?? []), ...stepped].filter(stillOpen)) : null;
           if (owed) reject(owed);
           else {
-            duty = { lead: ev.to, since: m.seq, by: m.from };
+            duty = { lead: ev.to, since: m.seq, by: m.from, at };
             if (onDuty) dutyLeft.set(onDuty, m.seq);
             if (ev.checkpoint !== undefined) checkpoint = { text: ev.checkpoint, by: m.from, seq: m.seq, at };
           }
@@ -1176,7 +1191,7 @@ export function cursor(
       askHeads,
       specs,
       specsOnly,
-      duty,
+      duty: liveDuty(),
       checkpoint,
       offDuty: keptOffDuty(dutyLeft, dutyNotes),
       standbys: new Map(standbys),
@@ -1334,6 +1349,7 @@ export function cursor(
     leadAsks,
     leadOwned,
     dutyLead,
+    liveDuty,
     head,
     seen,
     forward,
