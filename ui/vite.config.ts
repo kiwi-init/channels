@@ -80,20 +80,25 @@ function firstLoadChunks(): Plugin {
 const PRELOAD_MAP = "__vite__mapDeps"
 const SHORT_PRELOAD_MAP = "__vM"
 const ASSETS = "assets/"
-const BASE_JOIN = "function(e){return`/`+e}"
-const ASSETS_JOIN = `function(e){return\`/${ASSETS}\`+e}`
+const baseJoin = (base: string): string => `function(e){return\`${base}\`+e}`
+const NAMED_CHUNKS = new Set(["markdown", "editor", "md4c", "mention-tree"])
 const MAP_LIST = /m\.f=\[([^\]]*)\]/g
 
 function shortPreloadMap(): Plugin {
+  let base = "/"
   return {
     name: "short-preload-map",
     apply: "build",
     enforce: "post",
+    configResolved(config) {
+      base = config.base
+    },
     generateBundle: {
       order: "post",
       handler(_, bundle) {
         const chunks = Object.values(bundle).flatMap((c) => (c.type === "chunk" && c.code.includes(PRELOAD_MAP) ? [c] : []))
         if (!chunks.length) return
+        const BASE_JOIN = baseJoin(base)
         const joins = Object.values(bundle).flatMap((c) => (c.type === "chunk" && c.code.includes(BASE_JOIN) ? [c] : []))
         const join = joins[0]
         if (!join || joins.length > 1 || join.code.split(BASE_JOIN).length !== 2)
@@ -105,7 +110,7 @@ function shortPreloadMap(): Plugin {
           if (outside !== undefined) this.error(`${chunk.fileName} preloads ${outside}, outside ${ASSETS}, so the map can't drop that folder`)
           chunk.code = chunk.code.replaceAll(PRELOAD_MAP, SHORT_PRELOAD_MAP).replace(MAP_LIST, (list) => list.replaceAll(`"${ASSETS}`, '"'))
         }
-        if (join) join.code = join.code.replace(BASE_JOIN, ASSETS_JOIN)
+        if (join) join.code = join.code.replace(BASE_JOIN, baseJoin(`${base}${ASSETS}`))
       },
     },
   }
@@ -117,7 +122,10 @@ export default defineConfig(({ mode }) => ({
   build: {
     modulePreload: { polyfill: false, resolveDependencies: (_file, deps, { hostType }) => (hostType === "js" ? deps.filter((dep) => !firstLoad.has(dep)) : deps) },
     rolldownOptions: {
-      output: { chunkFileNames: "assets/[hash].js", assetFileNames: (asset) => (asset.names.some((n) => n.endsWith(".css")) ? "assets/[hash][extname]" : "assets/[name]-[hash][extname]") },
+      output: {
+        chunkFileNames: (chunk) => (NAMED_CHUNKS.has(chunk.name) ? "assets/[name]-[hash].js" : "assets/[hash].js"),
+        assetFileNames: (asset) => (asset.names.some((n) => n.endsWith(".css")) ? "assets/[hash][extname]" : "assets/[name]-[hash][extname]"),
+      },
     },
   },
   define: { __DEV__: "false", ...(mode === "harness" ? { "import.meta.env.DEV": "true" } : {}) },

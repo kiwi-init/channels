@@ -49,7 +49,7 @@ expect(
   `no lazy import's preload list names a first-load file: ${listed} entries in ${lists.length} lists${named.length ? `, ${named.length} of them already loaded: ${named.slice(0, 5).join(", ")}${named.length > 5 ? ", …" : ""}` : ""}`,
 );
 
-const joins = readdirSync(join(dist, "assets")).filter((f) => f.endsWith(".js") && code(`assets/${f}`).includes("function(e){return`/assets/`+e}"));
+const joins = readdirSync(join(dist, "assets")).filter((f) => f.endsWith(".js") && /function\(e\)\{return`[^`]*\/assets\/`\+e\}/.test(code(`assets/${f}`)));
 expect(
   lists.length === 0 || (joins.length === 1 && lists.every(({ f }) => !code(`assets/${f}`).match(/m\.f=\[\s*"assets\//))),
   `the preload maps name files inside assets/ and the preload helper puts that folder back once (${joins.length} helper${joins.length === 1 ? "" : "s"}, ui/vite.config.ts shortPreloadMap)`,
