@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 if (process.argv.includes("--help")) {
-  console.log(`The preload lists of lazy imports don't carry the first load: reads ui/dist's index.html, checks it still modulepreloads exactly what the entry imports statically, that no lazy import's preload list names a file the first load already has, and that no chunk calls the preload map by Vite's long name.
+  console.log(`The preload lists of lazy imports don't carry the first load: reads ui/dist's index.html, checks it still modulepreloads exactly what the entry imports statically, that no lazy import's preload list names a file the first load already has, that the lists leave out the assets/ folder the preload helper puts back, and that no chunk calls the preload map by Vite's long name.
 
   bun scripts/ui-preload-deps.ts [--dist ui/dist]`);
   process.exit(0);
@@ -41,12 +41,18 @@ expect(
 
 const lists = readdirSync(join(dist, "assets"))
   .filter((f) => f.endsWith(".js"))
-  .flatMap((f) => [...code(`assets/${f}`).matchAll(/m\.f=\[([^\]]*)\]/g)].map(([, list = ""]) => ({ f, deps: [...list.matchAll(/"([^"]+)"/g)].map(([, d = ""]) => d) })));
+  .flatMap((f) => [...code(`assets/${f}`).matchAll(/m\.f=\[([^\]]*)\]/g)].map(([, list = ""]) => ({ f, deps: [...list.matchAll(/"([^"]+)"/g)].map(([, d = ""]) => `assets/${d}`) })));
 const named = lists.flatMap(({ f, deps }) => deps.filter((d) => firstLoad.has(d)).map((d) => `${d} (in ${f})`));
 const listed = lists.reduce((n, l) => n + l.deps.length, 0);
 expect(
   named.length === 0,
   `no lazy import's preload list names a first-load file: ${listed} entries in ${lists.length} lists${named.length ? `, ${named.length} of them already loaded: ${named.slice(0, 5).join(", ")}${named.length > 5 ? ", …" : ""}` : ""}`,
+);
+
+const joins = readdirSync(join(dist, "assets")).filter((f) => f.endsWith(".js") && code(`assets/${f}`).includes("function(e){return`/assets/`+e}"));
+expect(
+  lists.length === 0 || (joins.length === 1 && lists.every(({ f }) => !code(`assets/${f}`).match(/m\.f=\[\s*"assets\//))),
+  `the preload maps name files inside assets/ and the preload helper puts that folder back once (${joins.length} helper${joins.length === 1 ? "" : "s"}, ui/vite.config.ts shortPreloadMap)`,
 );
 
 const longName = readdirSync(join(dist, "assets")).filter((f) => f.endsWith(".js") && code(`assets/${f}`).includes("__vite__mapDeps"));

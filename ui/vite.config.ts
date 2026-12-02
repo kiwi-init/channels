@@ -79,6 +79,10 @@ function firstLoadChunks(): Plugin {
 
 const PRELOAD_MAP = "__vite__mapDeps"
 const SHORT_PRELOAD_MAP = "__vM"
+const ASSETS = "assets/"
+const BASE_JOIN = "function(e){return`/`+e}"
+const ASSETS_JOIN = `function(e){return\`/${ASSETS}\`+e}`
+const MAP_LIST = /m\.f=\[([^\]]*)\]/g
 
 function shortPreloadMap(): Plugin {
   return {
@@ -88,11 +92,20 @@ function shortPreloadMap(): Plugin {
     generateBundle: {
       order: "post",
       handler(_, bundle) {
-        for (const chunk of Object.values(bundle)) {
-          if (chunk.type !== "chunk" || !chunk.code.includes(PRELOAD_MAP)) continue
+        const chunks = Object.values(bundle).flatMap((c) => (c.type === "chunk" && c.code.includes(PRELOAD_MAP) ? [c] : []))
+        if (!chunks.length) return
+        const joins = Object.values(bundle).flatMap((c) => (c.type === "chunk" && c.code.includes(BASE_JOIN) ? [c] : []))
+        const join = joins[0]
+        if (!join || joins.length > 1 || join.code.split(BASE_JOIN).length !== 2)
+          this.error(`Vite's preload helper should join the base and a dep once, as ${BASE_JOIN}; found it ${joins.length} times`)
+        for (const chunk of chunks) {
           if (chunk.code.includes(SHORT_PRELOAD_MAP)) this.error(`${chunk.fileName} already holds ${SHORT_PRELOAD_MAP}, so ${PRELOAD_MAP} can't take that name`)
-          chunk.code = chunk.code.replaceAll(PRELOAD_MAP, SHORT_PRELOAD_MAP)
+          const listed = [...chunk.code.matchAll(MAP_LIST)].flatMap(([, list = ""]) => [...list.matchAll(/"([^"]*)"/g)].map(([, dep = ""]) => dep))
+          const outside = listed.find((dep) => !dep.startsWith(ASSETS))
+          if (outside !== undefined) this.error(`${chunk.fileName} preloads ${outside}, outside ${ASSETS}, so the map can't drop that folder`)
+          chunk.code = chunk.code.replaceAll(PRELOAD_MAP, SHORT_PRELOAD_MAP).replace(MAP_LIST, (list) => list.replaceAll(`"${ASSETS}`, '"'))
         }
+        if (join) join.code = join.code.replace(BASE_JOIN, ASSETS_JOIN)
       },
     },
   }
@@ -101,7 +114,12 @@ function shortPreloadMap(): Plugin {
 export default defineConfig(({ mode }) => ({
   plugins: [react(), compactIcons(), lazyLinksAfterThePage(), firstLoadChunks(), shortPreloadMap()],
   css: { postcss: { plugins: [hoverWithAMouse] } },
-  build: { modulePreload: { polyfill: false, resolveDependencies: (_file, deps, { hostType }) => (hostType === "js" ? deps.filter((dep) => !firstLoad.has(dep)) : deps) } },
+  build: {
+    modulePreload: { polyfill: false, resolveDependencies: (_file, deps, { hostType }) => (hostType === "js" ? deps.filter((dep) => !firstLoad.has(dep)) : deps) },
+    rolldownOptions: {
+      output: { chunkFileNames: "assets/[hash].js", assetFileNames: (asset) => (asset.names.some((n) => n.endsWith(".css")) ? "assets/[hash][extname]" : "assets/[name]-[hash][extname]") },
+    },
+  },
   define: { __DEV__: "false", ...(mode === "harness" ? { "import.meta.env.DEV": "true" } : {}) },
   resolve: {
     alias: {
