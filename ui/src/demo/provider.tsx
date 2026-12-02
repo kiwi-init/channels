@@ -160,6 +160,15 @@ const CHOICES: UpOutcome[] = [
   { channel: "site", handle: "scout", folder: "~/code/site", result: "planned", why: "kiwi up --seat scout -c site", before: true },
   {
     channel: "site",
+    handle: "ember",
+    folder: "~/code/site",
+    result: "planned",
+    why: "kiwi up --seat ember -c site",
+    before: false,
+    stopped: "it stopped at 14:05, after this computer started: its session's process ended",
+  },
+  {
+    channel: "site",
     handle: "dune",
     folder: "~/code/site",
     result: "skipped",

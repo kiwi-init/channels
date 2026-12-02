@@ -21,13 +21,13 @@ import { launcherWords, launchView } from "../../up/launch-record.ts";
 import { updateConfig } from "../../config.ts";
 import { bootId, pidAlive } from "../../pid.ts";
 import { outcomeJson, outcomeLine, upAll, type Outcome } from "../../up/all.ts";
-import { printedLine, tmuxLauncher } from "../../up/launch.ts";
+import { tmuxLauncher } from "../../up/launch.ts";
 import { sessionLiveness } from "../../up/liveness.ts";
-import { membershipIn, nicknameOf, planJson, planUp, runningAtShutdown, usedSince, withMembers, type Chooser, type Membership, type Roll, type SeatPlan } from "../../up/plan.ts";
-import { beforeThisBoot, readRunning } from "../../up/running.ts";
+import { dryRunLine, membershipIn, nicknameOf, planJson, planUp, runningAtShutdown, usedSince, withMembers, type Chooser, type Membership, type Roll, type SeatPlan } from "../../up/plan.ts";
+import { beforeThisBoot, readRunning, stoppedThisBoot, type StoppedSeat } from "../../up/running.ts";
 import { forgetLaunch, forgetReport, isReportId, launchSeen, NO_ANSWER_YET, pruneReports, readReport, writeReport, type Report } from "../../up/ready.ts";
 import { restoreSeat, type RestoreDeps, type Started } from "../../up/restore.ts";
-import { pickSeats, readersFor, readSelection } from "../../up/select.ts";
+import { namedOnly, pickSeats, readersFor, readSelection } from "../../up/select.ts";
 import { abandonReserved, keyOf, newSeatToken, reserveSeat } from "../../hold.ts";
 import { randomBytes } from "node:crypto";
 import { args, opt } from "../args.ts";
@@ -145,7 +145,9 @@ const membership = (plans: readonly SeatPlan[]) =>
     const order = [...plans.filter((p) => p.kind === "running"), ...plans.filter((p) => p.kind !== "running")];
     for (const p of order) asked.set(p.alias, [...(asked.get(p.alias) ?? []), p.as]);
     const wanted = new Set(
-      plans.filter((p) => p.kind === "restore" || p.kind === "loop" || p.kind === "idle" || p.kind === "unsupported" || p.kind === "tool" || p.kind === "launch").map((p) => p.alias),
+      plans
+        .filter((p) => p.kind === "restore" || p.kind === "loop" || p.kind === "idle" || p.kind === "stopped" || p.kind === "unsupported" || p.kind === "tool" || p.kind === "launch")
+        .map((p) => p.alias),
     );
     const found = new Map<string, Roll>();
     for (const [alias, handles] of asked) if (wanted.has(alias)) found.set(alias, yield* readMembers(alias, handles));
@@ -173,12 +175,17 @@ function chooser(since: string | undefined): Chooser | string {
       return `${err instanceof Error ? err.message : String(err)}; ${USAGE}`;
     }
   }
-  return runningAtShutdown(ranBefore());
+  return runningAtShutdown(ranBefore(), stoppedNow());
 }
 
 function ranBefore(): readonly { alias: string; as: string }[] | null {
   const boot = bootId();
   return boot === null ? null : (beforeThisBoot(readRunning(), boot)?.seats ?? null);
+}
+
+function stoppedNow(): readonly StoppedSeat[] {
+  const boot = bootId();
+  return boot === null ? [] : stoppedThisBoot(readRunning(), boot);
 }
 
 const failed = (report: string | null, why: string) =>
@@ -344,8 +351,9 @@ const everySeat = (bindMs: number, answerMs: number) =>
       choose,
       (b, dir) => launchView(b, baseline(dir)),
     );
-    const planned = pickSeats(every, selection);
-    if (typeof planned === "string") return yield* die(planned);
+    const picked = pickSeats(every, selection);
+    if (typeof picked === "string") return yield* die(picked);
+    const planned = picked.map((p) => (p.kind === "stopped" && namedOnly(selection, p) ? p.start : p));
     const tmux = Bun.which(process.env.KIWI_TMUX || "tmux");
     if (!planned.length) return out(opt.json ? JSON.stringify({ seats: [], tmux: tmux !== null }) : "no seats on this computer");
     pruneReports(Date.now() - REPORT_KEEP_MS);
@@ -357,12 +365,7 @@ const everySeat = (bindMs: number, answerMs: number) =>
       return out(JSON.stringify({ seats: plans.map((p) => planJson(p, ran.has(`${p.alias}\u0000${p.as}`), nicknameOf(member(p.alias, p.as)))), tmux: tmux !== null }));
     }
     if (opt["dry-run"]) {
-      for (const p of plans)
-        out(
-          p.kind === "restore" || p.kind === "loop"
-            ? `start    ${p.as} in ${p.alias} (${p.dir}): ${printedLine(p)}`
-            : `${p.kind === "running" ? "running " : "skip    "} ${p.as} in ${p.alias} (${p.dir}): ${p.kind === "idle" ? `${p.why}; to bring it back: ${printedLine(p.start)}` : p.why}`,
-        );
+      for (const p of plans) out(dryRunLine(p));
       return;
     }
     const launcher = tmux ? tmuxLauncher(tmux) : null;

@@ -73,6 +73,7 @@ export async function upAll(
         done.set(plan, { plan, result: "skipped", why: plan.why });
         break;
       case "idle":
+      case "stopped":
         done.set(plan, { plan, result: "skipped", why: `${plan.why}; to bring it back: ${printedLine(plan.start)}` });
         break;
       case "restore":

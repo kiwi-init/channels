@@ -33,6 +33,8 @@ export function pickSeats<P extends SeatAt>(plans: readonly P[], selection: Sele
   return plans.filter((p) => selection.selectors.some((s) => matches(s, p)));
 }
 
+export const namedOnly = (selection: Selection, p: SeatAt): boolean => selection.kind === "only" && selection.selectors.some((s) => s.kind === "seat" && matches(s, p));
+
 export function readersFor<P extends SeatAt>(every: readonly P[], picked: readonly P[]): P[] {
   const channels = new Set(picked.map((p) => p.alias));
   return every.filter((p) => channels.has(p.alias));

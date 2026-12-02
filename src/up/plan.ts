@@ -4,6 +4,7 @@ import { holderGone, OLDER_LOOP, type Liveness } from "../hold.ts";
 import { printedLine } from "./launch.ts";
 import { launchView, type LaunchView } from "./launch-record.ts";
 import { isLoopHarness, type LoopHarness } from "../loop/recipes.ts";
+import type { StoppedSeat } from "./running.ts";
 
 export interface SeatAt {
   alias: string;
@@ -20,11 +21,16 @@ export type SeatPlan =
   | (SeatAt & { kind: "tool"; harness: string; why: string })
   | (SeatAt & { kind: "unknown"; why: string })
   | (SeatAt & { kind: "idle"; why: string; start: Startable })
+  | (SeatAt & { kind: "stopped"; why: string; start: Startable })
   | (SeatAt & { kind: "skipped"; why: string; reason: "left" | "unverified" });
 
 export type Startable = Extract<SeatPlan, { kind: "restore" | "loop" }>;
 
-export type Chooser = (p: Startable, b: SeatRecord) => string | null;
+type Choice = { kind: "start" } | { kind: "idle"; why: string } | { kind: "stopped"; why: string };
+
+export type Chooser = (p: Startable, b: SeatRecord) => Choice;
+
+const START: Choice = { kind: "start" };
 
 export type ViewLaunch = (b: SeatRecord, dir: string) => LaunchView;
 
@@ -87,7 +93,7 @@ function startOf(at: SeatAt, b: SeatRecord, view: ViewLaunch): SeatPlan {
   return { ...at, kind: "tool", harness: b.harness, why: `kiwi up doesn't restore ${b.harness} seats yet: start it yourself in its folder` };
 }
 
-export function planUp(cfg: Config, live: (b: SeatRecord) => Liveness, choose: Chooser = () => null, view: ViewLaunch = (b) => launchView(b, null)): SeatPlan[] {
+export function planUp(cfg: Config, live: (b: SeatRecord) => Liveness, choose: Chooser = () => START, view: ViewLaunch = (b) => launchView(b, null)): SeatPlan[] {
   const groups = new Map<string, [Placed, ...Placed[]]>();
   for (const p of placed(cfg)) {
     if (!cfg.channels[p.alias]) continue;
@@ -100,8 +106,14 @@ export function planUp(cfg: Config, live: (b: SeatRecord) => Liveness, choose: C
     const { record, ...at } = primary(first, rest);
     const plan = planOne(at, record, live, view);
     if (plan.kind !== "restore" && plan.kind !== "loop") return plan;
-    const why = choose(plan, record);
-    return why === null ? plan : { alias: plan.alias, as: plan.as, dir: plan.dir, kind: "idle", why, start: plan };
+    const chosen = choose(plan, record);
+    switch (chosen.kind) {
+      case "start":
+        return plan;
+      case "idle":
+      case "stopped":
+        return { alias: plan.alias, as: plan.as, dir: plan.dir, kind: chosen.kind, why: chosen.why, start: plan };
+    }
   });
 }
 
@@ -109,17 +121,47 @@ const keyOfSeat = (s: { alias: string; as: string }): string => `${s.alias}\u000
 
 export const NO_SAMPLE = "kiwi up has no record of which seats ran before this restart (the daemon starts keeping one once this version runs)";
 
-export function runningAtShutdown(seats: readonly { alias: string; as: string }[] | null): Chooser {
-  if (seats === null) return () => NO_SAMPLE;
-  const ran = new Set(seats.map(keyOfSeat));
-  return (p) => (ran.has(keyOfSeat(p)) ? null : "it wasn't running when this computer went down");
+const clock = (at: number): string => new Date(at).toTimeString().slice(0, 5);
+
+const stoppedWhy = (s: Pick<StoppedSeat, "at" | "why">): string => `it stopped at ${clock(s.at)}, after this computer started: ${s.why}`;
+
+export function runningAtShutdown(seats: readonly { alias: string; as: string }[] | null, stopped: readonly StoppedSeat[] = []): Chooser {
+  const ran = seats === null ? null : new Set(seats.map(keyOfSeat));
+  const gone = new Map(stopped.map((s) => [keyOfSeat(s), s]));
+  return (p) => {
+    if (ran?.has(keyOfSeat(p))) return START;
+    const s = gone.get(keyOfSeat(p));
+    if (s) return { kind: "stopped", why: stoppedWhy(s) };
+    return { kind: "idle", why: ran === null ? NO_SAMPLE : "it wasn't running when this computer went down" };
+  };
 }
 
 export function usedSince(after: number, used: (b: SeatRecord) => number): Chooser {
   return (_p, b) => {
     const last = used(b);
-    return last >= after ? null : `idle since ${new Date(last).toISOString().slice(0, 10)}`;
+    return last >= after ? START : { kind: "idle", why: `idle since ${new Date(last).toISOString().slice(0, 10)}` };
   };
+}
+
+export function dryRunLine(p: SeatPlan): string {
+  const at = `${p.as} in ${p.alias} (${p.dir})`;
+  switch (p.kind) {
+    case "restore":
+    case "loop":
+      return `start    ${at}: ${printedLine(p)}`;
+    case "running":
+      return `running  ${at}: ${p.why}`;
+    case "stopped":
+      return `offer    ${at}: ${p.why}; to bring it back: ${printedLine(p.start)}`;
+    case "idle":
+      return `skip     ${at}: ${p.why}; to bring it back: ${printedLine(p.start)}`;
+    case "launch":
+    case "unsupported":
+    case "tool":
+    case "unknown":
+    case "skipped":
+      return `skip     ${at}: ${p.why}`;
+  }
 }
 
 export function planJson(p: SeatPlan, before: boolean, nickname?: string): UpOutcome {
@@ -141,6 +183,8 @@ export function planJson(p: SeatPlan, before: boolean, nickname?: string): UpOut
       return { ...at, result: "skipped", why: p.why, skip: "unknown" };
     case "idle":
       return { ...at, result: "skipped", why: `${p.why}; to bring it back: ${printedLine(p.start)}`, skip: "idle" };
+    case "stopped":
+      return { ...at, result: "planned", why: printedLine(p.start), stopped: p.why };
     case "skipped":
       return { ...at, result: "skipped", why: p.why, skip: p.reason };
   }
@@ -161,7 +205,7 @@ function launchFields(v: LaunchView): Pick<UpOutcome, "launch" | "vars"> {
 
 export function withMembers(plans: readonly SeatPlan[], member: (alias: string, as: string) => Membership): SeatPlan[] {
   return plans.map((p) => {
-    if (p.kind !== "restore" && p.kind !== "loop" && p.kind !== "idle" && p.kind !== "unsupported" && p.kind !== "tool" && p.kind !== "launch") return p;
+    if (p.kind !== "restore" && p.kind !== "loop" && p.kind !== "idle" && p.kind !== "stopped" && p.kind !== "unsupported" && p.kind !== "tool" && p.kind !== "launch") return p;
     const m = member(p.alias, p.as);
     if (m.kind === "member") return p;
     const at = { alias: p.alias, as: p.as, dir: p.dir, kind: "skipped" } as const;

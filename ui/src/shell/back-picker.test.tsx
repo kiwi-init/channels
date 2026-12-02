@@ -15,6 +15,7 @@ import {
   picksOf,
   ResultBody,
   seatKey,
+  stoppedOff,
   type LauncherCtl,
   type LauncherSaid,
   type PickerLoad,
@@ -60,6 +61,27 @@ describe("Bring them back picker (spec #18549)", () => {
       { channel: "site", handle: "scout" },
     ])
     expect(body({ at: "ready", choices: { seats: SEATS, tmux: true } }, off).match(/checked=""/g)?.length).toBe(2)
+  })
+
+  test("an agent that stopped after this computer started is listed to start, unchecked, with when and why it stopped (#2782)", () => {
+    const stopped: UpOutcome = {
+      channel: "kiwi",
+      handle: "hedgehog",
+      folder: "/w/kiwi",
+      result: "planned",
+      why: "kiwi up --seat hedgehog -c kiwi",
+      before: false,
+      stopped: "it stopped at 14:05, after this computer started: its session's process ended",
+    }
+    const seats = [...SEATS, stopped]
+    const off = new Set(stoppedOff(seats))
+    expect([...off]).toEqual([seatKey(stopped)])
+    expect(picksOf(checkedSeats(seats, off)).some((p) => p.handle === "hedgehog")).toBe(false)
+    const html = body({ at: "ready", choices: { seats, tmux: true } }, off)
+    expect(html.match(/type="checkbox"/g)?.length).toBe(4)
+    expect(html.match(/checked=""/g)?.length).toBe(3)
+    expect(html).toContain("it stopped at 14:05, after this computer started: its session&#x27;s process ended")
+    expect(picksOf(checkedSeats(seats, new Set())).some((p) => p.handle === "hedgehog")).toBe(true)
   })
 
   test("a plan that failed shows its error and a retry, never an empty list", () => {

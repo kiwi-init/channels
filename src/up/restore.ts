@@ -80,6 +80,7 @@ function refusal(alias: string, as: string, deps: RestoreDeps): Restored | { kin
     case "restore":
       return { kind: "go", launch: plan.launch };
     case "idle":
+    case "stopped":
       return { kind: "go", launch: plan.start.kind === "restore" ? plan.start.launch : { kind: "unrecorded", launcher: null } };
     case "running":
       return { kind: "running", why: plan.why };

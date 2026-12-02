@@ -12,6 +12,7 @@ export interface UpOutcome {
   why: string;
   skip?: UpSkip;
   before?: boolean;
+  stopped?: string;
   report?: string;
   nickname?: string;
   launch?: UpLaunch;
@@ -41,6 +42,7 @@ function readOutcome(x: unknown): UpOutcome | null {
   const result = "result" in x ? RESULTS.find((r) => r === x.result) : undefined;
   const skip = "skip" in x ? SKIPS.find((k) => k === x.skip) : undefined;
   const before = "before" in x && typeof x.before === "boolean" ? x.before : undefined;
+  const stopped = "stopped" in x ? text(x.stopped) : null;
   const report = "report" in x ? reportId(x.report) : null;
   const nickname = "nickname" in x ? text(x.nickname) : null;
   const launch = "launch" in x ? LAUNCHES.find((k) => k === x.launch) : undefined;
@@ -55,6 +57,7 @@ function readOutcome(x: unknown): UpOutcome | null {
         why,
         ...(skip ? { skip } : {}),
         ...(before !== undefined ? { before } : {}),
+        ...(stopped ? { stopped } : {}),
         ...(report ? { report } : {}),
         ...(nickname ? { nickname } : {}),
         ...(launch ? { launch } : {}),

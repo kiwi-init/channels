@@ -30,6 +30,8 @@ export function checkedSeats(seats: readonly UpOutcome[], off: ReadonlySet<strin
 
 export const picksOf = (seats: readonly UpOutcome[]): UpPick[] => seats.map((s) => ({ channel: s.channel, handle: s.handle }))
 
+export const stoppedOff = (seats: readonly UpOutcome[]): string[] => seats.filter((s) => s.result === "planned" && !!s.stopped).map(seatKey)
+
 export const listedSeats = (seats: readonly UpOutcome[]): UpOutcome[] => seats.filter((s) => s.skip !== "left")
 
 export const canStartAny = (seats: readonly UpOutcome[], launcher: boolean): boolean => listedSeats(seats).some((s) => s.result === "planned" || (launcher && needsLauncher(s)))
@@ -144,6 +146,7 @@ function SeatRow({ seat, off, onToggle }: { seat: UpOutcome; off: ReadonlySet<st
       <input type="checkbox" checked={on} onChange={(e) => onToggle(key, e.target.checked)} />
       <SeatName seat={seat} />
       <span className="back-seat-folder">{seat.folder}</span>
+      {seat.stopped && <span className="back-seat-why">{seat.stopped}</span>}
     </label>
   )
 }
@@ -362,7 +365,10 @@ function BackPicker({ onClose }: { onClose: () => void }) {
   const fetchChoices = useCallback(
     () =>
       actions.backChoices().then(
-        (choices) => setLoad({ at: "ready", choices }),
+        (choices) => {
+          setOff((was) => new Set([...was, ...stoppedOff(choices.seats)]))
+          setLoad({ at: "ready", choices })
+        },
         (err: unknown) => setLoad({ at: "failed", why: err instanceof Error ? err.message : String(err) })
       ),
     [actions]

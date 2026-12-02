@@ -36,7 +36,10 @@ try {
   await seats.first().waitFor();
   const names = await modal.locator(".back-seat-name").allInnerTexts();
   expect(!names.some((n) => /moss|fern|reed/.test(n)), "members who left or were removed, and agents of a channel the owner closed, aren't listed");
-  expect((await seats.count()) === 3, "the three agents that can start are listed, each with a checkbox");
+  expect((await seats.count()) === 4, "the four agents that can start are listed, each with a checkbox");
+  const ember = seats.filter({ hasText: "ember" });
+  expect((await ember.count()) === 1 && !(await ember.locator("input").isChecked()), "an agent that stopped after this computer started is offered, unchecked");
+  expect((await ember.innerText()).includes("it stopped at 14:05, after this computer started: its session's process ended"), "its row says when and why it stopped");
   expect((await seats.filter({ hasText: "builder" }).filter({ hasText: "@atlas" }).count()) === 1, "a row shows the nickname with the handle");
 
   const folds = modal.locator("details.back-still");
@@ -149,6 +152,18 @@ try {
   expect((await quill.locator("input[type=checkbox]").count()) === 1, "once its launcher is kept, the seat can start and is checked");
   expect((await quill.getByRole("status").innerText()) === "Saved: kiwi up starts it with claude-work --fast.", "the row says what was saved and which kind it found");
   expect((await modal.getByRole("button", { name: "Start 4 in tmux" }).count()) === 1, "it counts toward Start");
+
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=back-picker`);
+  await seats.first().waitFor();
+  for (const name of ["@atlas", "@win", "scout"]) await seats.filter({ hasText: name }).locator("input").uncheck();
+  await seats.filter({ hasText: "ember" }).locator("input").check();
+  await page.evaluate(() => sessionStorage.clear());
+  await modal.getByRole("button", { name: "Start 1 in tmux" }).click();
+  await results.first().waitFor();
+  const picked = await page.evaluate((key) => sessionStorage.getItem(key), "kiwi.demo.back.picks");
+  expect(picked === JSON.stringify([{ channel: "site", handle: "ember" }]), `checking the stopped agent alone hands the bridge just that agent (got ${picked})`);
+  await modal.locator('[data-result="restored"]').first().waitFor();
+  expect((await row("ember").getAttribute("data-result")) === "restored", "the agent that stopped this boot comes back");
 } finally {
   await browser.close();
   await server.stop(true);
