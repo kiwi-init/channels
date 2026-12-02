@@ -83,6 +83,7 @@ export default {
   "shell.back.pick.empty": "戻せるエージェントはいません",
   "shell.back.pick.running": "すでに実行中",
   "shell.back.pick.still": "ここからは起動できません（{count}）",
+  "shell.back.pick.running.fold": "すでに実行中（{count}）",
   "shell.back.pick.no.tmux":
     "tmux がインストールされていないため、ここからは何も起動しません。インストールするか (sudo apt install tmux、sudo pacman -S tmux、brew install tmux)、下の各行をそれぞれ別のターミナルで実行してください。",
   "shell.back.pick.copy": "コピー",

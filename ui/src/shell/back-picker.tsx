@@ -146,13 +146,28 @@ function SeatRow({ seat, off, onToggle }: { seat: UpOutcome; off: ReadonlySet<st
   )
 }
 
-function StillRow({ seat }: { seat: UpOutcome }) {
+function StillRow({ seat, why }: { seat: UpOutcome; why: boolean }) {
   return (
     <div className="back-seat is-still">
       <SeatName seat={seat} />
       <span className="back-seat-channel">{seat.channel}</span>
-      <span className={cx("back-seat-why", seat.result === "running" && "tone-live")}>{seat.result === "running" ? t("shell.back.pick.running") : seat.why}</span>
+      {why && <span className="back-seat-why">{seat.why}</span>}
     </div>
+  )
+}
+
+function Fold({ title, seats, why }: { title: string; seats: readonly UpOutcome[]; why: boolean }) {
+  if (!seats.length) return null
+  return (
+    <details className="back-still">
+      <summary>
+        <Icon name="chevron" size={12} />
+        {title}
+      </summary>
+      {seats.map((seat) => (
+        <StillRow key={seatKey(seat)} seat={seat} why={why} />
+      ))}
+    </details>
   )
 }
 
@@ -269,7 +284,8 @@ export function PickerBody({
   if (!seats.length) return <p className="back-hint">{t("shell.back.pick.empty")}</p>
   const startable = seats.filter((s) => s.result === "planned")
   const needs = launcher ? seats.filter(needsLauncher) : []
-  const still = seats.filter((s) => s.result !== "planned" && !needs.includes(s))
+  const running = seats.filter((s) => s.result === "running")
+  const still = seats.filter((s) => s.result !== "planned" && s.result !== "running" && !needs.includes(s))
   const lines = tmux ? [] : checkedSeats(seats, off)
   return (
     <div className="back-pick">
@@ -297,17 +313,8 @@ export function PickerBody({
           ))}
         </section>
       )}
-      {still.length > 0 && (
-        <details className="back-still">
-          <summary>
-            <Icon name="chevron" size={12} />
-            {t("shell.back.pick.still", { count: still.length })}
-          </summary>
-          {still.map((seat) => (
-            <StillRow key={seatKey(seat)} seat={seat} />
-          ))}
-        </details>
-      )}
+      <Fold title={t("shell.back.pick.still", { count: still.length })} seats={still} why />
+      <Fold title={t("shell.back.pick.running.fold", { count: running.length })} seats={running} why={false} />
       {lines.length > 0 && (
         <div className="back-lines">
           {lines.map((s) => (

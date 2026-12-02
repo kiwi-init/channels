@@ -797,6 +797,15 @@ test("the picker's plan carries each member's nickname from the channel's roster
   ]);
 });
 
+test("a seat in a channel the owner closed goes like a member who left, not as one whose membership couldn't be checked (T22415)", () => {
+  const plan = { kind: "restore" as const, harness: "claude" as const, launch: { kind: "unrecorded" as const, launcher: null }, alias: "old", as: "dev", dir: "/w" };
+  expect(membershipIn("old", { kind: "closed" }, "dev")).toEqual({ kind: "closed" });
+  const [closed] = withMembers([plan], (alias, as) => membershipIn(alias, { kind: "closed" }, as));
+  expect(readUpChoices(JSON.stringify({ seats: [planJson(closed!, true)], tmux: true }))?.seats).toEqual([
+    { channel: "old", handle: "dev", folder: "/w", result: "skipped", why: "the owner closed its channel", skip: "left", before: true },
+  ]);
+});
+
 test("--only still reads a picked channel's roster through every local seat in it: a picked seat without a usable key is checked through its neighbour", () => {
   twoChannels();
   const every = planUp(loadConfig(), testLive);

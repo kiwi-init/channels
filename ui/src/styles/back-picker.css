@@ -115,10 +115,6 @@ label.back-seat:hover {
   font: var(--t-meta) / 1.5 var(--ui);
 }
 
-.back-seat-why.tone-live {
-  color: var(--live);
-}
-
 .back-still {
   display: grid;
   gap: 2px;

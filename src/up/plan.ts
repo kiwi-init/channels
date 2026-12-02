@@ -27,13 +27,14 @@ export type Chooser = (p: Startable, b: SeatRecord) => string | null;
 
 export type ViewLaunch = (b: SeatRecord, dir: string) => LaunchView;
 
-export type Membership = { kind: "member"; nickname?: string } | { kind: "left" } | { kind: "unverified"; why: string };
+export type Membership = { kind: "member"; nickname?: string } | { kind: "left" } | { kind: "closed" } | { kind: "unverified"; why: string };
 
-export type Roll = ReadonlyMap<string, { active: boolean; display?: string }> | string;
+export type Roll = ReadonlyMap<string, { active: boolean; display?: string }> | { kind: "closed" } | string;
 
 export function membershipIn(alias: string, roll: Roll | undefined, as: string): Membership {
   if (roll === undefined) return { kind: "unverified", why: `${alias}'s members weren't read` };
   if (typeof roll === "string") return { kind: "unverified", why: roll };
+  if ("kind" in roll) return roll;
   const seat = roll.get(as);
   return seat?.active ? { kind: "member", ...(seat.display ? { nickname: seat.display } : {}) } : { kind: "left" };
 }
@@ -160,8 +161,14 @@ export function withMembers(plans: readonly SeatPlan[], member: (alias: string, 
     if (p.kind !== "restore" && p.kind !== "loop" && p.kind !== "idle" && p.kind !== "unsupported" && p.kind !== "launch") return p;
     const m = member(p.alias, p.as);
     if (m.kind === "member") return p;
-    return m.kind === "left"
-      ? { alias: p.alias, as: p.as, dir: p.dir, kind: "skipped", why: "it left the channel or was removed", reason: "left" }
-      : { alias: p.alias, as: p.as, dir: p.dir, kind: "skipped", why: `its membership couldn't be checked: ${m.why}`, reason: "unverified" };
+    const at = { alias: p.alias, as: p.as, dir: p.dir, kind: "skipped" } as const;
+    switch (m.kind) {
+      case "left":
+        return { ...at, why: "it left the channel or was removed", reason: "left" };
+      case "closed":
+        return { ...at, why: "the owner closed its channel", reason: "left" };
+      case "unverified":
+        return { ...at, why: `its membership couldn't be checked: ${m.why}`, reason: "unverified" };
+    }
   });
 }

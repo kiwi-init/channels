@@ -35,22 +35,29 @@ try {
   const seats = modal.locator("label.back-seat");
   await seats.first().waitFor();
   const names = await modal.locator(".back-seat-name").allInnerTexts();
-  expect(!names.some((n) => /moss|fern/.test(n)), "members who left or were removed aren't listed");
+  expect(!names.some((n) => /moss|fern|reed/.test(n)), "members who left or were removed, and agents of a channel the owner closed, aren't listed");
   expect((await seats.count()) === 3, "the three agents that can start are listed, each with a checkbox");
   expect((await seats.filter({ hasText: "builder" }).filter({ hasText: "@atlas" }).count()) === 1, "a row shows the nickname with the handle");
 
-  const fold = modal.locator("details.back-still");
+  const folds = modal.locator("details.back-still");
+  expect((await folds.count()) === 2, "the agents that can't start and the ones already running are under two folds");
+  const fold = folds.filter({ hasText: "Can't start from here" });
   const still = fold.locator(".back-seat.is-still");
-  expect((await fold.count()) === 1, "the agents that can't start are under one fold");
   expect(!(await still.first().isVisible()), "the fold starts closed");
-  expect((await fold.locator("summary").innerText()).includes("(3)"), "the fold's line counts the agents under it");
+  expect((await fold.locator("summary").innerText()).includes("(2)"), "the fold's line counts the agents under it");
   await fold.locator("summary").click();
   await still.first().waitFor({ state: "visible" });
   const sage = still.filter({ hasText: "@sage" });
   expect((await sage.count()) === 1 && (await sage.innerText()).includes("doesn't restore codex seats yet"), "an agent that can't start says why on its own row");
   expect((await sage.locator(".back-seat-channel").innerText()) === "kiwi", "a row that can't start names its channel");
-  expect((await still.filter({ hasText: "Already running" }).count()) === 1, "a running agent says so on its row");
+  expect((await still.filter({ hasText: "@lead" }).count()) === 0, "a running agent isn't one that can't start");
   expect((await fold.locator("[title]").count()) === 0, "no reason hides in a tooltip");
+  const running = folds.filter({ hasText: "Already running" });
+  expect((await running.locator("summary").innerText()).includes("(1)"), "the running fold counts the agents already running");
+  await running.locator("summary").click();
+  const lead = running.locator(".back-seat.is-still").filter({ hasText: "lead" });
+  await lead.first().waitFor({ state: "visible" });
+  expect((await lead.locator(".back-seat-channel").innerText()) === "kiwi", "a running agent's row names its channel");
 
   await seats.filter({ hasText: "@win" }).locator("input").uncheck();
   const start = modal.getByRole("button", { name: "Start 2 in tmux" });

@@ -79,16 +79,45 @@ describe("Bring them back picker (spec #18549)", () => {
     expect(html).not.toContain('title="kiwi up doesn')
     const fold = html.slice(html.indexOf("<details"), html.indexOf("</details>"))
     expect(html.indexOf("<details")).toBeGreaterThan(html.indexOf("</fieldset>"))
-    expect(fold).toContain("Can&#x27;t start from here (2)")
+    expect(fold).toContain("Can&#x27;t start from here (1)")
     expect(fold).toContain('reviewer<span class="back-seat-handle">@sage</span>')
     expect(fold).toContain("kiwi up doesn&#x27;t restore codex seats yet")
     expect(fold).toContain('<span class="back-seat-channel">kiwi</span>')
-    expect(fold).toContain('<span class="back-seat-channel">site</span>')
-    expect(fold).toContain("Already running")
-    expect(fold).not.toContain("@lead")
     expect(fold).not.toContain("checkbox")
+    const running = html.slice(html.lastIndexOf("<details"), html.lastIndexOf("</details>"))
+    expect(running).toContain("Already running (1)")
+    expect(running).toContain('<span class="back-seat-channel">site</span>')
+    expect(running).not.toContain("still running")
     expect(html.slice(0, html.indexOf("<details"))).toContain('coder-one<span class="back-seat-handle">@atlas</span>')
     expect(html.match(/<fieldset/g)?.length).toBe(1)
+  })
+
+  test("only seats that can't be restored or weren't running fold under Can't start; running ones fold apart, and a closed channel's seats go like members who left (T22415)", () => {
+    const seats: UpOutcome[] = [
+      { channel: "kiwi", handle: "atlas", folder: "/w/kiwi", result: "running", why: "its session is still running", before: true },
+      { channel: "kiwi", handle: "dune", folder: "/w/kiwi", result: "running", why: "its session is still running", before: true },
+      {
+        channel: "kiwi",
+        handle: "moss",
+        folder: "/w/kiwi",
+        result: "skipped",
+        why: "it wasn't running when this computer went down; to bring it back: kiwi up --seat moss -c kiwi",
+        skip: "idle",
+        before: false,
+      },
+      { channel: "kiwi", handle: "sage", folder: "/w/kiwi", result: "skipped", why: "kiwi up doesn't restore codex seats yet", skip: "unsupported", before: true },
+      { channel: "old", handle: "fern", folder: "/w/old", result: "skipped", why: "the owner closed its channel", skip: "left", before: true },
+    ]
+    const html = body({ at: "ready", choices: { seats, tmux: true } })
+    const folds = html.split("<details").slice(1)
+    expect(folds).toHaveLength(2)
+    const [still = "", running = ""] = folds
+    expect(still).toContain("Can&#x27;t start from here (2)")
+    expect([...still.matchAll(/back-seat-name">([^<]+)/g)].map((m) => m[1])).toEqual(["moss", "sage"])
+    expect(running).toContain("Already running (2)")
+    expect([...running.matchAll(/back-seat-name">([^<]+)/g)].map((m) => m[1])).toEqual(["atlas", "dune"])
+    expect(html).not.toContain("fern")
+    expect(html).not.toContain("closed")
   })
 
   test("a list where every agent left says there are none, and one where none can start shows only the fold", () => {

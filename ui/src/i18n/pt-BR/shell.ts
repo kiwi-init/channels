@@ -83,6 +83,7 @@ export default {
   "shell.back.pick.empty": "Nenhum agente para trazer de volta",
   "shell.back.pick.running": "Já está rodando",
   "shell.back.pick.still": "Não iniciam daqui ({count})",
+  "shell.back.pick.running.fold": "Já estão rodando ({count})",
   "shell.back.pick.no.tmux":
     "O tmux não está instalado, então nada inicia daqui. Instale-o (sudo apt install tmux, sudo pacman -S tmux ou brew install tmux) ou rode cada linha abaixo no próprio terminal.",
   "shell.back.pick.copy": "Copiar",

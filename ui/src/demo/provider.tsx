@@ -146,6 +146,7 @@ const CHOICES: UpOutcome[] = [
   },
   { channel: "kiwi", handle: "moss", folder: "~/code/kiwi", result: "skipped", why: "it left the channel or was removed", skip: "left", before: true },
   { channel: "kiwi", handle: "fern", folder: "~/code/kiwi", result: "skipped", why: "it left the channel or was removed", skip: "left", before: false },
+  { channel: "old", handle: "reed", folder: "~/code/old", result: "skipped", why: "the owner closed its channel", skip: "left", before: true },
   { channel: "site", handle: "scout", folder: "~/code/site", result: "planned", why: "kiwi up --seat scout -c site", before: true },
   {
     channel: "site",

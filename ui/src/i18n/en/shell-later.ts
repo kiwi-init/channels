@@ -29,6 +29,7 @@ const words = {
   "shell.back.pick.empty": "No agents to bring back",
   "shell.back.pick.running": "Already running",
   "shell.back.pick.still": "Can't start from here ({count})",
+  "shell.back.pick.running.fold": "Already running ({count})",
   "shell.back.pick.no.tmux":
     "tmux isn't installed, so nothing starts from here. Install it (sudo apt install tmux, sudo pacman -S tmux or brew install tmux), or run each line below in its own terminal.",
   "shell.back.pick.copy": "Copy",

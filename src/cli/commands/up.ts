@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import { ChannelGone } from "@kiwi/core/client.ts";
 import { parseDuration } from "@kiwi/core/format.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import { placedWhy } from "@kiwi/core/up-outcome.ts";
@@ -114,6 +115,13 @@ const secondsOpt = (name: "bind-timeout" | "answer-wait", fallback: number) =>
     return Number.isInteger(seconds) && seconds > 0 && seconds <= 3600 ? Effect.succeed(seconds * 1000) : die(`--${name} takes whole seconds, 1 to 3600; ${USAGE}`);
   });
 
+const CLOSED: Roll = { kind: "closed" };
+
+const closedIn = (cause: Cause.Cause<unknown>): boolean => {
+  const err = Cause.squash(cause);
+  return err instanceof ChannelGone && err.why === "closed";
+};
+
 const readMembers = (alias: string, handles: readonly string[]) =>
   Effect.gen(function* () {
     const ch = loadConfig().channels[alias];
@@ -123,7 +131,7 @@ const readMembers = (alias: string, handles: readonly string[]) =>
       const read = yield* openSession(alias, ch, as).pipe(
         Effect.flatMap((s) => s.state()),
         Effect.map(({ state }): Roll => new Map([...state.members.values()].map((m) => [m.name, { active: m.active, ...(m.display ? { display: m.display } : {}) }]))),
-        Effect.catchCause((cause) => Effect.succeed((Cause.pretty(cause).split("\n")[0] ?? "the channel couldn't be read").replace(/^Error: /, ""))),
+        Effect.catchCause((cause) => Effect.succeed(closedIn(cause) ? CLOSED : (Cause.pretty(cause).split("\n")[0] ?? "the channel couldn't be read").replace(/^Error: /, ""))),
       );
       if (typeof read !== "string") return read;
       why = read;
@@ -204,6 +212,7 @@ const oneSeat = (handle: string, bindMs: number, answerMs: number, report: strin
     if (!alias) return yield* failed(report, `${handle} has a seat in several channels, or none, on this computer: pass -c CHANNEL`);
     const member = (yield* membership(planUp(loadConfig(), (b) => sessionLiveness(b)).filter((p) => p.alias === alias)))(alias, handle);
     if (member.kind === "left") return yield* failed(report, `${handle} left ${alias} or was removed: kiwi up starts only current members`);
+    if (member.kind === "closed") return yield* failed(report, `the owner closed ${alias}: kiwi up starts only current members`);
     if (member.kind === "unverified") return yield* failed(report, `${handle}'s membership in ${alias} couldn't be checked, so nothing started: ${member.why}`);
     const recipe = recipeFor("claude");
     const bin = Bun.which(recipe.program, { PATH: process.env.PATH ?? "" }) ?? Bun.which(recipe.program, { PATH: yield* Effect.promise(() => loginPath()) });
