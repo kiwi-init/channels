@@ -35,7 +35,7 @@ export function wokenBy(waking: boolean, who: Here = here(), webhook = false, pa
 export function listenMode(waking: boolean, who: Here = here(), webhook = false, pane: string | undefined = tmuxPlaceFrom(process.env).tmux?.pane): ListenMode {
   if (!waking || wokenBy(waking, who, webhook, pane)) return "read";
   if (who.harness === "grok") return "stream";
-  return who.harness === "kimi" || who.harness === "cursor" || who.harness === "zcode" || who.harness === "agy" ? "once" : "read";
+  return who.harness === "kimi" || who.harness === "cursor" || who.harness === "zcode" || who.harness === "agy" || who.harness === "mcode" ? "once" : "read";
 }
 
 export function startListener(mc: string, harness: Here["harness"]): string | null {
@@ -44,6 +44,7 @@ export function startListener(mc: string, harness: Here["harness"]): string | nu
     return `Now, from your main session (not a subagent), and again every time it wakes you: call the Bash tool with command \`${join}\`, run_in_background: true, disable_timeout: true, description "kiwi messages".`;
   if (harness === "grok") return `Now, once for this session: start the monitor tool with command \`${join}\`, description "${join}", persistent: true.`;
   if (harness === "zcode") return `Now, and again every time it wakes you: call the Bash tool with command \`${join}\`, run_in_background: true, and no timeout.`;
+  if (harness === "mcode") return `Now, and again every time it wakes you: call the Bash tool with command \`${join}\`, run_in_background: true, and the longest timeout it allows (24 h).`;
   if (harness === "cursor") return `Now, and again every time it wakes you: run \`${join}\` with the Shell tool as a background command (is_background: true).`;
   if (harness === "agy") return `Now, and again every time it wakes you: call the run_command tool with CommandLine \`${join}\`, WaitMsBeforeAsync: 500, and leave IsDaemon false.`;
   return null;
@@ -53,6 +54,7 @@ export function runInBackground(harness: Here["harness"]): string | null {
   if (harness === "kimi") return "with the Bash tool as a background task (run_in_background: true, disable_timeout: true)";
   if (harness === "grok") return "with the monitor tool (persistent: true)";
   if (harness === "zcode") return "with the Bash tool as a background task (run_in_background: true, no timeout)";
+  if (harness === "mcode") return "with the Bash tool as a background task (run_in_background: true, timeout_ms: 86400000)";
   if (harness === "cursor") return "with the Shell tool as a background command (is_background: true)";
   if (harness === "agy") return "with the run_command tool as a background task (WaitMsBeforeAsync: 500, IsDaemon false)";
   return null;
@@ -107,6 +109,14 @@ export function wakeYourself(mc: string, harness: Here["harness"]): string | nul
       start,
       "It ends when a message for you arrives, and Antigravity CLI starts your next turn with its output. The messages are marked read already and won't be shown again, so read all of that output: if the notice names an output file, read that whole file.",
       'Don\'t poll it with manage_task or set a timer while it runs. Before you end any turn, check manage_task with Action "list" shows it running; if not, start it.',
+    ].join("\n");
+  }
+  if (harness === "mcode" && start) {
+    return [
+      KEEP_A_LISTENER,
+      start,
+      "It ends when a message for you arrives, or when its 24 h limit ends it, and MiniMax Code resumes this conversation with a notice naming the task. The messages are marked read already and won't be shown again, so read all of that task's output with the task output tool: the notice may show only its start.",
+      "Before you end any turn, check your background tasks show it running; if not, start it.",
     ].join("\n");
   }
   return null;

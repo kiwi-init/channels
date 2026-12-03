@@ -193,6 +193,15 @@ describe("wake paths, commands and words", () => {
     expect(agy).toContain("Antigravity CLI starts your next turn with its output");
     expect(agy).toContain('check manage_task with Action "list" shows it running; if not, start it.');
     expect(agy).not.toMatch(/ listen\b/);
+    const mcode = howMessagesReachYou("kiwi -c ch --as finch", true, { harness: "mcode", session: "mcode-pid-7", pid: 7 });
+    expect(mcode).toContain("call the Bash tool with command `kiwi -c ch --as finch join`, run_in_background: true, and the longest timeout it allows (24 h)");
+    expect(mcode).toContain("MiniMax Code resumes this conversation with a notice naming the task");
+    expect(mcode).toContain("read all of that task's output with the task output tool");
+    expect(mcode).toContain("Before you end any turn, check your background tasks show it running; if not, start it.");
+    expect(mcode).not.toMatch(/ listen\b/);
+    expect(pullsWake("mcode")).toBe(true);
+    const mcodeTmux = howMessagesReachYou("kiwi", true, { harness: "mcode", session: "mcode-pid-7", pid: 7 }, false, "%5");
+    expect(mcodeTmux).toBe("Kiwi wakes you in this session when a message for you arrives (typing into its tmux pane). Don't keep a listener running.");
     const off = howMessagesReachYou("kiwi", false, { harness: "codex", session: "t" });
     expect(off).toContain("Kiwi won't wake you");
     expect(off).toContain("Run `kiwi join` at the start of every turn");
@@ -213,6 +222,11 @@ describe("wake paths, commands and words", () => {
     expect(agyUnarmed.kind === "none" && agyUnarmed.why.startsWith("its background listener isn't running")).toBe(true);
     const agyTmux = wakePath({ ...agySeat, tmux: { pane: "%4" } }, true);
     expect(pulledPath(agyTmux, agySeat, true)).toEqual({ kind: "command", via: "tmux-typing", session: "%4" });
+    const mcodeSeat = { harness: "mcode" as const, session: "mcode-pid-7" };
+    const mcode = wakePath(mcodeSeat, true);
+    expect(pulledPath(mcode, mcodeSeat, true)).toEqual({ kind: "listener" });
+    expect(pulledPath(mcode, mcodeSeat, false).kind).toBe("none");
+    expect(pulledPath(wakePath({ ...mcodeSeat, tmux: { pane: "%4" } }, true), mcodeSeat, true)).toEqual({ kind: "command", via: "tmux-typing", session: "%4" });
     const gemini = wakePath({ harness: "gemini", session: "g" }, true);
     expect(pulledPath(gemini, { harness: "gemini" }, true)).toBe(gemini);
     const codex = wakePath({ harness: "codex", session: "t" }, true);
@@ -254,6 +268,10 @@ describe("wake paths, commands and words", () => {
     expect(listenMode(true, { harness: "kimi", session: "k", pid: 7 })).toBe("once");
     expect(listenMode(true, { harness: "cursor", session: "c" })).toBe("once");
     expect(listenMode(true, { harness: "zcode", session: "z", pid: 7 })).toBe("once");
+    expect(listenMode(true, { harness: "mcode", session: "mcode-pid-7", pid: 7 })).toBe("once");
+    expect(listenMode(true, { harness: "mcode", session: "mcode-pid-7", pid: 7 }, false, "%5")).toBe("read");
+    expect(wokenBy(true, { harness: "mcode", session: "mcode-pid-7", pid: 7 }, false, "%5")).toBe("typing into its tmux pane");
+    expect(wokenBy(true, { harness: "mcode", session: "mcode-pid-7", pid: 7 }, false, undefined)).toBeNull();
     expect(listenMode(true, { harness: "agy", session: "c" }, false, undefined)).toBe("once");
     expect(listenMode(true, { harness: "agy", session: "c" }, false, "%7")).toBe("read");
     expect(listenMode(true, { harness: "grok", session: "g" })).toBe("stream");

@@ -293,3 +293,69 @@ describe("the wake route for a Deep Code seat", () => {
     expect(wakePath({ harness: "deepcode", tmux: { pane: "%16" }, held: true }, false).kind).toBe("none");
   });
 });
+
+const mcode = (name: string): string => readFileSync(join(import.meta.dir, "fixtures", "mcode-screens", `${name}.txt`), "utf8");
+const mcodeState = (name: string) => promptState(mcode(name), mcode(name), "mcode");
+
+describe("MiniMax Code's own screens, as mcode 0.8.2 draws them: only its empty prompt is ready", () => {
+  test("idle at its prompt, even where the prompt sits far above the bottom of a tall screen: ready", () => {
+    expect(mcodeState("idle")).toBe("ready");
+  });
+
+  test("a turn in progress, with its spinner and stop hints above the prompt: busy", () => {
+    expect(mcodeState("working")).toBe("busy");
+  });
+
+  test("a permission dialog: asking", () => {
+    expect(mcodeState("asking")).toBe("asking");
+  });
+
+  test("a half-typed prompt, on one line or two, is a draft", () => {
+    for (const name of ["draft", "draft-wake", "draft-multiline"]) expect(mcodeState(name)).toBe("draft");
+  });
+
+  test("any screen that isn't its empty prompt is not ready, even a still one", () => {
+    expect(promptState("> \n", "> \n", "mcode")).toBe("unknown");
+    expect(promptState("", "", "mcode")).toBe("unknown");
+    const notAPrompt = mcode("idle").replace(/›\s+Ask Mcode to do anything/, "not a prompt at all");
+    expect(promptState(notAPrompt, notAPrompt, "mcode")).toBe("unknown");
+    const rows = mcode("idle").split("\n");
+    const withoutClose = rows.filter((_, i) => i !== rows.findLastIndex((l) => /^\s*─{3,}\s*$/.test(l))).join("\n");
+    expect(promptState(withoutClose, withoutClose, "mcode")).toBe("unknown");
+  });
+
+  test("the same screens without the harness keep the generic reading", () => {
+    expect(promptState(mcode("draft"), mcode("draft"))).toBe("ready");
+  });
+
+  test("a screen still changing is moving", () => {
+    expect(promptState(mcode("working"), mcode("idle"), "mcode")).toBe("moving");
+  });
+});
+
+describe("typing a wake into a MiniMax Code pane", () => {
+  test("an empty prompt gets the prompt pasted and Enter pressed", async () => {
+    const pane = fakePane([mcode("idle"), mcode("idle")]);
+    expect(await typeWake(pane, "You have new messages", "mcode", 0)).toEqual({ ok: true });
+    expect(pane.typed).toEqual(["You have new messages"]);
+    expect(pane.entered).toBe(1);
+  });
+
+  test("busy, asking or a draft waits for a retry and types nothing", async () => {
+    for (const [name, why] of [
+      ["working", "it's in the middle of a turn"],
+      ["asking", "it's asking a question on its screen"],
+      ["draft", "someone has started typing at its prompt"],
+      ["draft-multiline", "someone has started typing at its prompt"],
+    ] as const) {
+      const pane = fakePane([mcode(name), mcode(name)]);
+      expect(await typeWake(pane, "wake", "mcode", 0)).toEqual({ ok: false, why, retry: true });
+      expect(pane.typed).toEqual([]);
+      expect(pane.entered).toBe(0);
+    }
+  });
+
+  test("the wake prompt typed into its input is a draft, which is how the paste is seen", () => {
+    expect(pasteShown(mcode("idle"), mcode("draft-wake"), "New Kiwi messages", "mcode")).toBe(true);
+  });
+});

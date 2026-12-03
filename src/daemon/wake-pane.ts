@@ -23,6 +23,12 @@ const DEEPCODE_STATUSES: Readonly<Record<string, "ready" | "busy" | "asking">> =
   waiting_for_user: "asking",
 };
 
+const MCODE_RULE = /^\s*─{3,}\s*$/;
+const MCODE_PROMPT = /^\s*›(?:\s|$)/;
+const MCODE_EMPTY = /^\s*›(?:\s+Ask Mcode to do anything)?\s*$/;
+const MCODE_LIVE = /^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s|\b(?:Alt\+Enter queue|Enter steer|Ctrl\+O details|Esc stop)\b/i;
+const MCODE_DIALOG = /^\s*│[^\n]*↑\/↓ choose[^\n]*│\s*$/m;
+
 export type PromptState = "ready" | "busy" | "asking" | "draft" | "unknown" | "moving" | "gone";
 
 function bottom(screen: string): string[] {
@@ -49,6 +55,19 @@ function deepcodeState(lines: readonly string[]): Exclude<PromptState, "moving" 
   return input[0]?.startsWith(">") ? "draft" : "unknown";
 }
 
+function mcodeState(screen: string): Exclude<PromptState, "moving" | "gone"> {
+  if (MCODE_DIALOG.test(screen)) return "asking";
+  const rows = screen.split("\n").map((l) => l.trimEnd());
+  const close = rows.findLastIndex((l) => MCODE_RULE.test(l));
+  const open = close > 0 ? rows.findLastIndex((l, i) => i < close && MCODE_RULE.test(l)) : -1;
+  if (open < 0) return "unknown";
+  const chrome = [...rows.slice(Math.max(0, open - 6), open), ...rows.slice(close + 1, close + 4)];
+  if (chrome.some((l) => MCODE_LIVE.test(l))) return "busy";
+  const input = rows.slice(open + 1, close);
+  if (input.length === 1 && MCODE_EMPTY.test(input[0] ?? "")) return "ready";
+  return input[0] !== undefined && MCODE_PROMPT.test(input[0]) ? "draft" : "unknown";
+}
+
 export function promptState(before: string | null, after: string | null, harness?: WakeHarness): PromptState {
   if (before === null || after === null) return "gone";
   const lines = bottom(after);
@@ -58,6 +77,8 @@ export function promptState(before: string | null, after: string | null, harness
   if (harness === "agy" && agyDraft(lines)) return "draft";
   const deepcode = harness === "deepcode" ? deepcodeState(lines) : "ready";
   if (deepcode !== "ready") return deepcode;
+  const mcode = harness === "mcode" ? mcodeState(after) : "ready";
+  if (mcode !== "ready") return mcode;
   return before === after ? "ready" : "moving";
 }
 

@@ -41,10 +41,10 @@ export function wakesInSession(via: string | undefined): boolean {
   return via === "hooks" || via === "pi-extension" || via === "mimo-plugin";
 }
 
-const TYPED_IN_TMUX = new Set<WakeHarness | undefined>(["agy", "gemini", "deepcode"]);
+const TYPED_IN_TMUX = new Set<WakeHarness | undefined>(["agy", "gemini", "deepcode", "mcode"]);
 
 export function pullsWake(harness: WakeHarness | undefined): boolean {
-  return harness === "kimi" || harness === "cursor" || harness === "grok" || harness === "zcode" || harness === "agy";
+  return harness === "kimi" || harness === "cursor" || harness === "grok" || harness === "zcode" || harness === "agy" || harness === "mcode";
 }
 
 export const NOT_LISTENING = "not listening: messages will not wake it";
