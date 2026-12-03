@@ -123,8 +123,8 @@ export default defineConfig(({ mode }) => ({
     modulePreload: { polyfill: false, resolveDependencies: (_file, deps, { hostType }) => (hostType === "js" ? deps.filter((dep) => !firstLoad.has(dep)) : deps) },
     rolldownOptions: {
       output: {
-        chunkFileNames: (chunk) => (NAMED_CHUNKS.has(chunk.name) ? "assets/[name]-[hash].js" : "assets/[hash].js"),
-        assetFileNames: (asset) => (asset.names.some((n) => n.endsWith(".css")) ? "assets/[hash][extname]" : "assets/[name]-[hash][extname]"),
+        chunkFileNames: (chunk) => (NAMED_CHUNKS.has(chunk.name) ? "assets/[name]-[hash].js" : "assets/[hash:7].js"),
+        assetFileNames: (asset) => (asset.names.some((n) => n.endsWith(".css")) ? "assets/[hash:7][extname]" : "assets/[name]-[hash][extname]"),
       },
     },
   },

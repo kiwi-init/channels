@@ -40,19 +40,15 @@ export function addResetRefusal(members: ReadonlyMap<string, Pick<Member, "reset
 }
 
 export function noReviewer(members: Frozen<ReadonlyMap<string, Member>>, task: Frozen<Pick<Task, "owner" | "workedBy">>): string | null {
-  const reviewers = [...members.values()].filter((m) => m.active && !isPerson(m) && m.persona?.role === "reviewer");
-  const blocked = reviewers.map((m) => {
+  const why: string[] = [];
+  for (const m of members.values()) {
+    if (!m.active || isPerson(m) || m.persona?.role !== "reviewer") continue;
     const mark = needsReset(members, m.name);
-    const worked = m.name === task.owner || task.workedBy.includes(m.name);
-    return { name: m.name, why: mark ? `needs a fresh session since verdict #${mark.verdict}` : worked ? "has worked on it" : null };
-  });
-  if (!blocked.length || blocked.some((b) => b.why === null)) return null;
-  return `no reviewer can take it: ${blocked.map((b) => `${b.name} ${b.why}`).join(", ")}`;
-}
-
-export function noReviewerWarning(members: Frozen<ReadonlyMap<string, Member>>, task: Frozen<Pick<Task, "id" | "owner" | "workedBy" | "review">>): string | null {
-  const none = task.review === "*" ? noReviewer(members, task) : null;
-  return none ? `warning: ${none}; the lead gives ${taskId(task.id)} a reviewer, or one of them starts a new session` : null;
+    if (mark) why.push(since(m.name, mark));
+    else if (m.name === task.owner || task.workedBy.includes(m.name)) why.push(`${m.name} has worked on it`);
+    else return null;
+  }
+  return why.length ? `no reviewer can take it: ${why.join(", ")}` : null;
 }
 
 export function markReset(on: boolean, giver: Pick<Member, "reset" | "card">, verdict: number): void {

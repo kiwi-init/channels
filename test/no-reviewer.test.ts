@@ -3,7 +3,7 @@ import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identi
 import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { fold, type ChannelState, type Roster } from "@kiwi/core/state.ts";
 import { moverOf, moverText } from "@kiwi/core/mover.ts";
-import { noReviewerWarning } from "@kiwi/core/state/reset.ts";
+import { noReviewerWarning } from "../src/cli/no-reviewer.ts";
 import type { Persona } from "@kiwi/core/personality.ts";
 
 const ids: Record<string, Identity> = {};

@@ -8,7 +8,7 @@ import { reviewCheckOf, type TaskState } from "@kiwi/core/protocol.ts";
 import { linkedPr } from "@kiwi/core/stage.ts";
 import { compareHeads, gitIn, repoOf, targetOf } from "../../approval-kept.ts";
 import { leadCheckpointRefusal } from "@kiwi/core/reentry.ts";
-import { noReviewerWarning } from "@kiwi/core/state/reset.ts";
+import { noReviewerWarning } from "../no-reviewer.ts";
 import { askRefusal, isPerson, taskSpecRefusal, leadCheckpointKey, mayNameGoal, openRound, parseTaskId, similarOpenTasks, taskId, type ChannelState } from "@kiwi/core/state.ts";
 import { pickFor, taskCandidates } from "@kiwi/core/routing.ts";
 import { formatCandidates, reasonText } from "@kiwi/core/routing-text.ts";
