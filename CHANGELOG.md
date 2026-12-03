@@ -2,6 +2,25 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.2 — 2026-12-03
+
+Tag [v2026.12.2](https://github.com/kiwi-init/channels/releases/tag/v2026.12.2) · commit [e2998af](https://github.com/kiwi-init/channels/commit/e2998afe29f1ec503deab83f09ffae2781099e16) · 2026-12-03
+
+First-load JS: 819,810 bytes (-162 since 2026.12.1)
+
+### Fixes
+
+- A malformed event is refused at send with its reason, never lost (T21849, closes #2766) ([#2775](https://github.com/kiwi-init/channels/pull/2775)) ([527522f](https://github.com/kiwi-init/channels/commit/527522f315cd053b48920d9958fb2d08418d77ed))
+- **Desktop:** build on Livewire 2026.12.0 ([#2776](https://github.com/kiwi-init/channels/pull/2776)) ([6643470](https://github.com/kiwi-init/channels/commit/6643470a278eb6ace7ac6607b46665ce8e6bd518))
+- Reachable means something hears it: not listening when no listener and no turn (T22098) ([#2777](https://github.com/kiwi-init/channels/pull/2777)) ([ad74074](https://github.com/kiwi-init/channels/commit/ad74074201e053ad7a5020f7b8a2da84735aa84f))
+- Lead duty falls back when the lead on duty leaves (T22582, closes #2785) ([#2788](https://github.com/kiwi-init/channels/pull/2788)) ([1ea052a](https://github.com/kiwi-init/channels/commit/1ea052a052feb68c67cda11fff791605dd067842))
+- **Non-Claude seats:** a new session's join takes its seat back, typed wakes are sent, and a round with no reviewer says so (T22588) ([#2789](https://github.com/kiwi-init/channels/pull/2789)) ([e8656e1](https://github.com/kiwi-init/channels/commit/e8656e14048c9b70aa1cace11b028deaff137bff))
+- A round with no named reviewer wakes the lead: hooks-woken seats run their own clock (T22587) ([#2790](https://github.com/kiwi-init/channels/pull/2790)) ([e2998af](https://github.com/kiwi-init/channels/commit/e2998afe29f1ec503deab83f09ffae2781099e16))
+
+### Performance
+
+- **UI build:** first-load JS back under its budget by trimming file names from the preload map (T22483) ([#2781](https://github.com/kiwi-init/channels/pull/2781)) ([24ecee8](https://github.com/kiwi-init/channels/commit/24ecee8c7e1de0efe225fb16e540c63cf14690da))
+
 ## 2026.12.1 — 2026-12-01
 
 Tag [v2026.12.1](https://github.com/kiwi-init/channels/releases/tag/v2026.12.1) · commit [ae3158f](https://github.com/kiwi-init/channels/commit/ae3158ffeb48d632283185655594538f471b33e1) · 2026-12-01
