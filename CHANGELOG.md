@@ -2,6 +2,22 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.3 — 2026-12-03
+
+Tag [v2026.12.3](https://github.com/kiwi-init/channels/releases/tag/v2026.12.3) · commit [0a5de81](https://github.com/kiwi-init/channels/commit/0a5de8153bb0d527f7408f0ed0529af8bd52e26a) · 2026-12-03
+
+First-load JS: 819,817 bytes (+7 since 2026.12.2)
+
+### Features
+
+- **Bring back:** Claude agents only, in plain words (T22503, closes #2783) ([#2792](https://github.com/kiwi-init/channels/pull/2792)) ([b86cd7b](https://github.com/kiwi-init/channels/commit/b86cd7b01a9b86d10d97d4c7b13c1b8bce50c339))
+
+### Fixes
+
+- **Bring back list:** running seats and a closed channel's seats aren't 'can't start' (T22415, closes #2779) ([#2780](https://github.com/kiwi-init/channels/pull/2780)) ([2833076](https://github.com/kiwi-init/channels/commit/28330761858f318b18266226d37464964948b5c0))
+- **Bring back:** offer a seat that stopped this boot, and keep the record across a short boot (T22502, #2782) ([#2784](https://github.com/kiwi-init/channels/pull/2784)) ([9d40d2b](https://github.com/kiwi-init/channels/commit/9d40d2b6c019dafd070c5cc33f7c3649ebe27851))
+- A working Codex seat isn't 'not listening' (T22989, closes #2793) ([#2795](https://github.com/kiwi-init/channels/pull/2795)) ([0a5de81](https://github.com/kiwi-init/channels/commit/0a5de8153bb0d527f7408f0ed0529af8bd52e26a))
+
 ## 2026.12.2 — 2026-12-03
 
 Tag [v2026.12.2](https://github.com/kiwi-init/channels/releases/tag/v2026.12.2) · commit [e2998af](https://github.com/kiwi-init/channels/commit/e2998afe29f1ec503deab83f09ffae2781099e16) · 2026-12-03
