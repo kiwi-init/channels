@@ -5,6 +5,7 @@ import type { Channel, PresenceFields, Probe } from "@kiwi/core/client.ts";
 import { AFTER_SKEW_MS, KEEP_MAX, type Message } from "@kiwi/core/protocol.ts";
 import { DEFAULT_RELAY, hasKiwiState, home, identitiesIn, loadConfig, loadIdentity, saveAccess, writePrivate, type Config } from "../config.ts";
 import { readCursor } from "../config/cursors.ts";
+import { savedIdentityKey } from "../config/identities.ts";
 import { keepProof, saveMachine, takeDeviceList } from "../machine.ts";
 import { isNewerList, listedComputer, readDeviceList, type DeviceLink } from "@kiwi/core/devices.ts";
 import { readMachineCert } from "@kiwi/core/person.ts";
@@ -64,6 +65,7 @@ const RETRY_MAX_MS = 30 * 60_000;
 const SYNC_ON_REQUEST_MS = 2_000;
 
 class NotAgentSeat extends Error {}
+class UnverifiedSeat extends Error {}
 
 export interface Daemon {
   readonly sock: string;
@@ -139,7 +141,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
   const opening = new Map<string, { promise: Promise<Seat>; waiters: Set<Waiting>; last: () => string | null }>();
   let beacons = 0;
   const reads = new Map<string, DaemonRead>();
-  const retries = new Map<string, { at: number; delay: number; fp: string }>();
+  const retries = new Map<string, { at: number; delay: number; fp: string; reason: string }>();
   const people = new Set<string>();
   const keeper: Waiting = { tell: () => {}, alive: () => !stopped };
 
@@ -147,10 +149,13 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     `${key}\u0000${JSON.stringify(channel)}\u0000${readCursor(alias, agent) === null ? "" : "joined"}`;
   const fingerprintOf = (key: string, alias: string, agent: string): string => fingerprint(key, loadConfig().channels[alias] ?? null, alias, agent);
 
-  const backoff = (key: string, fp: string): void => {
+  const backoff = (key: string, fp: string, err?: unknown): void => {
     const prev = retries.get(key);
-    const delay = prev && prev.fp === fp ? Math.min(prev.delay * 2, RETRY_MAX_MS) : (opts.retryFirstMs ?? RETRY_FIRST_MS);
-    retries.set(key, { at: Date.now() + delay, delay, fp });
+    const unverified = err instanceof UnverifiedSeat;
+    const initial = opts.retryFirstMs ?? RETRY_FIRST_MS;
+    const delay = unverified ? Math.min(initial, RETRY_FIRST_MS) : prev && prev.fp === fp ? Math.min(prev.delay * 2, RETRY_MAX_MS) : initial;
+    const reason = unverified ? err.message : "the daemon is retrying its relay connection";
+    retries.set(key, { at: Date.now() + delay, delay, fp, reason });
   };
 
   const stillWanted = (alias: string, roomId: string, agent: string): boolean => {
@@ -197,7 +202,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
       attached === "listener",
     );
     if (path.kind !== "command" || path.via !== "codex-queue") return { path, served: null };
-    return { path, served: (await codexServing(codexControlSocket(codexHome()), path.session, seatRecordFor(cfg, seat.alias, seat.agent)?.bin)).kind };
+    return { path, served: (await codexServing(codexControlSocket(codexHome()), path.session, seatRecordFor(cfg, seat.alias, seat.agent) ?? undefined)).kind };
   };
   const shownPath = (seat: Seat, path: WakePath, served: CodexServing["kind"] | null): WakePath => {
     if (served === null || path.kind !== "command") return path;
@@ -574,7 +579,9 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
       if (!anyone.alive()) throw new Error("nobody is waiting for this channel any more");
       if (!stillWanted(alias, c.roomId, agent)) throw new Error(`"${agent}" no longer has a key in "${alias}" on this computer`);
       const self = (await ch.members()).find((m) => m.pk === id.pk);
-      if (!self || self.unverified || self.owner || self.kind === "human") throw new NotAgentSeat(`"${agent}" isn't an agent in "${alias}": the daemon holds seats for agents only`);
+      if (!self || self.unverified) throw new UnverifiedSeat("the relay hasn't returned a verified membership record yet");
+      if (self.owner || self.kind === "human") throw new NotAgentSeat(`"${agent}" isn't an agent in "${alias}": the daemon holds seats for agents only`);
+      if (!self.active) throw new Error(`"${agent}" isn't an active member of "${alias}"`);
       if (stopped) throw new Error("the daemon is stopping");
       const seat: Seat = {
         key,
@@ -794,7 +801,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           () => void retries.delete(key),
           (err: unknown) => {
             if (err instanceof NotAgentSeat) people.add(key);
-            else if (!stopped) backoff(key, fp);
+            else if (!stopped) backoff(key, fp, err);
           },
         );
       }
@@ -913,6 +920,24 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           const seat = [...seats.values()].find((s) => s.alias === params.channel && s.agent === params.as);
           const since = seat?.probe ? seat.openedAt : null;
           sendLine(conn, JSON.stringify(seat && since !== null ? { id, ok: true, live: true, since, beaconMs, presence: [...seat.heard.values()] } : { id, ok: true, live: false }));
+          break;
+        }
+        case "hosting": {
+          const { channel, agents } = params;
+          if (typeof channel !== "string" || !Array.isArray(agents) || !agents.every((agent): agent is string => typeof agent === "string")) throw new Error("hosting needs a channel and agent names");
+          const room = loadConfig().channels[channel];
+          if (!room) throw new Error("this daemon doesn't know that channel");
+          const notes = agents.map((agent) => {
+            const pk = savedIdentityKey(agent, room.roomId);
+            if (!pk) return [agent, "this computer has no local key for the seat"];
+            const key = `${room.roomId}/${pk}`;
+            const hosted = seats.get(key);
+            if (hosted?.probe) return [agent, null];
+            if (hosted || opening.has(key)) return [agent, "the daemon is opening its relay stream"];
+            if (people.has(key) || pk === room.ownerPk) return [agent, "the local key belongs to a person"];
+            return [agent, retries.get(key)?.reason ?? "the daemon hasn't picked up its local key yet"];
+          });
+          sendLine(conn, JSON.stringify({ id, ok: true, notes }));
           break;
         }
         case "listening":

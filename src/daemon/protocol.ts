@@ -34,6 +34,7 @@ export type DaemonVerb =
   | "mark"
   | "peek"
   | "presence"
+  | "hosting"
   | "harnesses"
   | "folders"
   | "launch"

@@ -6,10 +6,11 @@ import { join } from "node:path";
 import { presenceWords } from "@kiwi/core/format.ts";
 import { hear } from "@kiwi/channel/online.ts";
 import { howHere } from "@kiwi/channel/presence.ts";
-import { codexLastTurn, resumedSession } from "../src/daemon/codex-queue.ts";
+import { codexControlSocket, codexLastTurn, codexServing, resumedSession } from "../src/daemon/codex-queue.ts";
 import { AgentSession } from "../src/agent.ts";
 import * as Effect from "effect/Effect";
 import { wakeHarness } from "./wake-harness.ts";
+import { processStart } from "../src/pid.ts";
 
 setDefaultTimeout(60_000);
 
@@ -322,6 +323,34 @@ describe("a Codex seat reads as wakeable only while Codex serves its thread (#26
       await client.exited;
     }
     await until("the app dimming claude once the client is gone", lit(null), 15_000);
+  });
+
+  test.if(exactArgv)("a fresh idle Codex TUI serves its open rollout even before the app-server loads it", async () => {
+    const id = "01a1e000-0000-7000-8000-000000000059";
+    thread(id, [{ type: "task_complete", at: Date.now() - 60_000 }]);
+    loadedList = { pages: [[OTHER]] };
+    const dir = join(codex, "fresh-client");
+    mkdirSync(dir);
+    const bin = join(dir, "codex");
+    const ready = join(dir, "ready");
+    writeFileSync(bin, '#!/bin/sh\nexec 3>>"$1"\ntouch "$2"\nread -r line\n', { mode: 0o755 });
+    const client = spawnOwned([bin, join(sessions, `rollout-${id}.jsonl`), ready], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+    try {
+      await until("the fresh client opening its rollout", () => existsSync(ready));
+      const started = processStart(client.pid);
+      if (!started) throw new Error("the fresh client has no process start");
+      const info = { pid: client.pid, started, bin };
+      const socket = codexControlSocket(codex);
+      expect(await codexServing(socket, id, { ...info, started: "stale" })).toEqual({ kind: "absent" });
+      expect(await codexServing(socket, "other-thread", info)).toEqual({ kind: "absent" });
+      bindAs({ harness: "codex", session: id, ...info });
+      await until("the idle seat to wake through its queue", () => lit("running")() && last().wake === "codex-queue" && last().activity?.state === "idle");
+      expect((await seat())?.wake.path).toEqual({ kind: "command", via: "codex-queue", session: id });
+    } finally {
+      client.kill();
+      await client.exited;
+    }
+    await until("the app dimming claude once the fresh client is gone", lit(null), 15_000);
   });
 
   test("a seat Codex doesn't serve, with a wake no turn read, stays dim until its thread is loaded and a turn reads", async () => {

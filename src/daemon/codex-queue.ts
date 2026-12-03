@@ -1,8 +1,9 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { SeatRecord } from "../config.ts";
 import { processes, tmuxNow, type Proc } from "../loop/tmux.ts";
+import { processStart } from "../pid.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -302,9 +303,37 @@ function codexClientSeen(thread: string, bin: string | undefined, procs: () => r
   });
 }
 
-export async function codexServing(socket: string, thread: string, bin?: string, procs: () => readonly Proc[] = processes): Promise<CodexServing> {
+async function codexRolloutOpen(thread: string, seat: Pick<SeatRecord, "pid" | "started" | "bin">): Promise<boolean> {
+  const { pid, started, bin } = seat;
+  if (process.platform !== "linux" || !pid || !started || processStart(pid) !== started) return false;
+  if (
+    !exactArgv(pid)
+      ?.slice(0, 2)
+      .some((word) => isCodex(word, bin))
+  )
+    return false;
+  const rollout = await codexRollout(codexHome(), thread);
+  if (!rollout) return false;
+  const dir = `/proc/${pid}/fd`;
+  try {
+    const target = realpathSync(rollout);
+    const open = readdirSync(dir).some((fd) => {
+      try {
+        if (readlinkSync(join(dir, fd)) !== target) return false;
+        return /^flags:\s*[0-7]*[12]$/m.test(readFileSync(`/proc/${pid}/fdinfo/${fd}`, "utf8"));
+      } catch {
+        return false;
+      }
+    });
+    return open && processStart(pid) === started;
+  } catch {
+    return false;
+  }
+}
+
+export async function codexServing(socket: string, thread: string, seat?: Pick<SeatRecord, "pid" | "started" | "bin">): Promise<CodexServing> {
   const loaded = await codexLoaded(socket, thread);
-  if (loaded.kind === "serving" || codexClientSeen(thread, bin, procs)) return { kind: "serving" };
+  if (loaded.kind === "serving" || codexClientSeen(thread, seat?.bin, processes) || (seat && (await codexRolloutOpen(thread, seat)))) return { kind: "serving" };
   return loaded;
 }
 

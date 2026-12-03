@@ -1,5 +1,6 @@
 import { spawnOwned } from "./owned.ts";
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -510,6 +511,65 @@ describe("seats always on", () => {
     await until("claude's seat after the restart", async () => (await seatOf("claude")) !== null);
     await Bun.sleep(1_000);
     expect(await seatOf("gemini")).toBeNull();
+  });
+
+  test("a late Codex join gets idle queue presence after its first roster omits its key", async () => {
+    const codex = await generateIdentity("late-codex");
+    const ask = await Channel.requestJoin(relay, code, codex, { name: codex.name });
+    await ownerCh.approve((await checked(ownerCh, relay, code, [{ id: codex, requestId: ask.requestId }]))[0]!);
+    const codexHome = mkdtempSync(join(tmpdir(), "kiwi-daemon-late-codex-"));
+    const session = "late-codex-thread";
+    const rollout = join(codexHome, "rollout.jsonl");
+    writeFileSync(rollout, `${JSON.stringify({ payload: { type: "task_complete" } })}\n`);
+    const db = new Database(join(codexHome, "state_5.sqlite"));
+    db.run("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT)");
+    db.run("INSERT INTO threads VALUES (?, ?)", [session, rollout]);
+    db.close();
+    const prev = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = codexHome;
+    let reads = 0;
+    const members = Channel.prototype.members;
+    const roster = spyOn(Channel.prototype, "members").mockImplementation(async function (this: Channel) {
+      const rows = await members.call(this);
+      return this.identity.pk === codex.pk && ++reads === 1 ? rows.filter((m) => m.pk !== codex.pk) : rows;
+    });
+    try {
+      const cfg = loadConfig();
+      saveConfig({ ...cfg, bindings: { ...cfg.bindings, [codexHome]: { alias: "test", as: codex.name, harness: "codex", session, pid: process.pid } } });
+      saveIdentity(codex, roomId);
+      await until("the first Codex roster read", () => reads === 1);
+      await until(
+        "idle Codex presence via its queue after the temporary roster omission",
+        () => from(codex.pk).some((p) => p.sigOk && p.client === "daemon" && p.reach === "running" && p.wake === "codex-queue" && p.activity?.state === "idle"),
+        12_000,
+      );
+      expect(await seatOf(codex.name)).toMatchObject({ subscribers: 0, wake: { path: { kind: "command", via: "codex-queue", session } } });
+    } finally {
+      roster.mockRestore();
+      forgetIdentity(codex.name, roomId);
+      const cfg = loadConfig();
+      saveConfig({ ...cfg, bindings: omit(cfg.bindings ?? {}, codexHome) });
+      if (prev === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = prev;
+      rmSync(codexHome, { recursive: true, force: true });
+    }
+  });
+
+  test("status explains why the daemon cannot host a locally recorded seat", async () => {
+    const agent = await generateIdentity("keyless-codex");
+    const ask = await Channel.requestJoin(relay, code, agent, { name: agent.name });
+    await ownerCh.approve((await checked(ownerCh, relay, code, [{ id: agent, requestId: ask.requestId }]))[0]!);
+    const cfg = loadConfig();
+    const dir = join(home, agent.name);
+    saveConfig({ ...cfg, bindings: { ...cfg.bindings, [dir]: { alias: "test", as: agent.name, harness: "codex", session: "keyless-thread" } } });
+    try {
+      const status = await cli(["-c", "test", "--as", "claude", "status"]);
+      expect(identitiesIn(roomId)).not.toContain(agent.name);
+      expect(status).toMatch(/keyless-codex.* · not listening on this computer · this computer has no local key for the seat/);
+    } finally {
+      const current = loadConfig();
+      saveConfig({ ...current, bindings: omit(current.bindings ?? {}, dir) });
+    }
   });
 });
 

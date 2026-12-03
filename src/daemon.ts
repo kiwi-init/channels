@@ -33,6 +33,7 @@ export {
   adoptDaemon,
   daemonAdmit,
   daemonHarnesses,
+  daemonHosting,
   daemonUnpair,
   daemonHello,
   daemonListeners,

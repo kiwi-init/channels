@@ -423,6 +423,24 @@ export interface DaemonPresence {
   presence: { presence: Presence & { sigOk: boolean }; at: number }[];
 }
 
+export async function daemonHosting(channel: string, agents: string[], sock = daemonSock()): Promise<Map<string, string>> {
+  if (!agents.length) return new Map();
+  const ask = async (): Promise<Map<string, string>> => {
+    const c = await openConn(sock, 2_000);
+    try {
+      const r = await c.call("hosting", { channel, agents });
+      const notes = new Map<string, string>();
+      for (const row of Array.isArray(r.notes) ? r.notes : []) {
+        if (Array.isArray(row) && typeof row[0] === "string" && typeof row[1] === "string") notes.set(row[0], row[1]);
+      }
+      return notes;
+    } finally {
+      c.close();
+    }
+  };
+  return withDeadline(ask(), 2_000).catch(() => new Map(agents.map((agent) => [agent, "the local daemon didn't report whether it hosts this seat"])));
+}
+
 export async function daemonPresence(channel: string, agent: string, sock = daemonSock()): Promise<DaemonPresence | null> {
   if (process.platform !== "win32" && !existsSync(sock)) return null;
   const ask = async (): Promise<DaemonPresence | null> => {

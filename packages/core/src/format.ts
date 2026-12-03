@@ -672,6 +672,7 @@ export interface Snapshot {
   me: string;
   state: ChannelState;
   online: Map<string, { client: string; role?: string; reach?: Reach; readAt?: number; wake?: WakeVia }>;
+  localSeatNotes?: ReadonlyMap<string, string>;
   unread: number;
   now?: number;
   all?: boolean;
@@ -812,7 +813,7 @@ export function handedNote(state: Pick<ChannelState, "openAsks" | "leadAsks" | "
     : `* ${handed.length} decisions handed to you wait, the oldest (#${first.ask.seq}) from ${since}: \`${mc} status\` lists them, oldest first.`;
 }
 
-export function formatStatus({ alias, check, me, state, online, unread, now = Date.now(), all = false }: Snapshot): string {
+export function formatStatus({ alias, check, me, state, online, localSeatNotes, unread, now = Date.now(), all = false }: Snapshot): string {
   const out: string[] = [];
   const meM = state.members.get(me);
   out.push(`channel ${alias} · you are ${me}${meM?.persona ? ` (${inlineText(meM.persona?.name, 80)})` : ""} · head #${state.head}${unread ? ` · ${unread} unread` : ""}`);
@@ -855,7 +856,8 @@ export function formatStatus({ alias, check, me, state, online, unread, now = Da
   for (const name of [...names].sort()) {
     const m = state.members.get(name);
     const on = online.get(name);
-    const where = on ? presenceWords(on, now) : m ? `last seen ${ago(m.lastSeen, now)}` : "online";
+    const local = localSeatNotes?.get(name);
+    const where = on ? presenceWords(on, now) : local ? `not listening on this computer · ${inlineText(local, 200)}` : m ? `last seen ${ago(m.lastSeen, now)}` : "online";
     const role = m?.persona ? `${inlineText(m.persona.name, 40)} (${ROLE_LABEL[m.persona.role]})` : "";
     const key = all && m?.pk ? ` · key ${m.pk.slice(0, 8)}` : "";
     const kind =

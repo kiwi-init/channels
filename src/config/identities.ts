@@ -35,6 +35,15 @@ export function hasIdentity(name: string, roomId: string): boolean {
   return existsSync(join(identityDir(roomId), `${safe(name)}.json`)) || existsSync(join(home(), "identities", `${safe(name)}.json`));
 }
 
+export function savedIdentityKey(name: string, roomId: string): string | null {
+  try {
+    const record: unknown = JSON.parse(readFileSync(join(identityDir(roomId), `${safe(name)}.json`), "utf8"));
+    return record && typeof record === "object" && "pk" in record && typeof record.pk === "string" ? record.pk : null;
+  } catch {
+    return null;
+  }
+}
+
 export function forgetIdentity(name: string, roomId: string): void {
   rmSync(join(identityDir(roomId), `${safe(name)}.json`), { force: true });
 }
