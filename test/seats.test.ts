@@ -224,6 +224,24 @@ test("Deep Code: declared by KIWI_HARNESS or --harness, or found as a deepcode p
   expect(baseName(here({ KIWI_HARNESS: "deepcode" }, chain(zsh)))).toBe("deepcode");
 });
 
+test("MiniMax Code: its own process holds the seat, over the Claude markers it passes through, unless a harness runs nearer", () => {
+  const chain = (...names: string[]) => {
+    const procs = new Map(names.map((name, i) => [100 - i, { ppid: i === names.length - 1 ? 1 : 99 - i, name }]));
+    return { from: 100, lookup: (pid: number) => procs.get(pid) ?? null };
+  };
+  expect(here({}, chain("zsh", "minimax-code", "tmux: server"))).toEqual({ harness: "mcode", session: "mcode-pid-99", pid: 99 });
+  expect(here({}, chain("zsh", "mcode"))).toEqual({ harness: "mcode", session: "mcode-pid-99", pid: 99 });
+  expect(here({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "c1" }, chain("zsh", "minimax-code", "claude"))).toEqual({ harness: "mcode", session: "mcode-pid-99", pid: 99 });
+  expect(here({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "c1" }, chain("zsh", "claude", "minimax-code"))).toEqual({ harness: "claude", session: "c1" });
+  expect(here({}, chain("zsh", "mcode-notes"))).toEqual({});
+  expect(here({ KIWI_HARNESS: "mcode" }, chain("zsh", "tmux: server"))).toEqual({ harness: "mcode" });
+  expect(here({ KIWI_HARNESS: "minimax-code" }, chain("zsh", "tmux: server"))).toEqual({ harness: "mcode" });
+  expect(hereAs("mcode", {}, chain("zsh", "minimax-code"))).toEqual({ harness: "mcode", session: "mcode-pid-99", pid: 99 });
+  expect(baseName(here({}, chain("zsh", "minimax-code")))).toBe("mcode");
+  expect(canonicalHarness("mcode")).toBe("minimax-code");
+  expect(sameHarness("mcode", "minimax-code")).toBe(true);
+});
+
 test("the nearest harness process decides when one harness runs inside another", () => {
   const chain = (...names: string[]) => {
     const procs = new Map(names.map((name, i) => [100 - i, { ppid: i === names.length - 1 ? 1 : 99 - i, name }]));

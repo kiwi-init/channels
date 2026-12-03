@@ -14,7 +14,7 @@ import type { DocBlockRef, GithubNote, Step, StepReply, Unarmed } from "@kiwi/co
 import type { CheckpointDaily } from "@kiwi/core/checkpoint-schedule.ts"
 import type { DocEvent } from "../../desktop/src/bridge.ts"
 
-export type Harness = "claude" | "codex" | "opencode" | "gemini" | "cursor" | "grok" | "kimi" | "mimo" | "pi" | "grok-bot" | "zcode" | "agy" | "other"
+export type Harness = "claude" | "codex" | "opencode" | "gemini" | "cursor" | "grok" | "kimi" | "mimo" | "pi" | "grok-bot" | "zcode" | "agy" | "mcode" | "other"
 
 type Presence = "online" | "away" | "offline"
 

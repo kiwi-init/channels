@@ -156,6 +156,19 @@ describe("harnessModel", () => {
     expect(await harnessModel(env, { cwd: dir() })).toBeUndefined();
   });
 
+  test("MiniMax Code: the default model its config names, as the id after the provider, read only under a minimax-code process", async () => {
+    const home = dir();
+    mkdirSync(join(home, ".minimax"), { recursive: true });
+    const tree = { from: 9, lookup: () => ({ ppid: 1, name: "minimax-code" }) };
+    writeFileSync(join(home, ".minimax", "config.yaml"), "defaultModel: minimax/MiniMax-M4\ndefaultModelContextWindow: 400000\n");
+    expect(await harnessModel({ HOME: home }, { tree })).toBe("MiniMax-M4");
+    expect(await harnessModel({ HOME: home }, { tree: { from: 9, lookup: () => ({ ppid: 1, name: "zsh" }) } })).toBeUndefined();
+    writeFileSync(join(home, ".minimax", "config.yaml"), 'defaultModel: "minimax/MiniMax-M4#high" # mine\n');
+    expect(await harnessModel({ HOME: home }, { tree })).toBe("MiniMax-M4#high");
+    writeFileSync(join(home, ".minimax", "config.yaml"), "providers:\n  minimax:\n    defaultModel: other/thing\n");
+    expect(await harnessModel({ HOME: home }, { tree })).toBeUndefined();
+  });
+
   test("can't tell: no harness, an unknown session, or files that aren't there", async () => {
     expect(await harnessModel({})).toBeUndefined();
     expect(await harnessModel({ CODEX_THREAD_ID: "t-9", CODEX_HOME: dir() })).toBeUndefined();

@@ -374,6 +374,10 @@ describe("reading the machine", () => {
     expect(detectHarness(agy, { from: 9, lookup: () => ({ ppid: 1, name: "agy" }) })).toBe("antigravity");
     expect(detectHarness(agy, { from: 9, lookup: () => ({ ppid: 1, name: "claude" }) })).toBe("claude-code");
     expect(detectHarness({ ANTIGRAVITY_AGENT: "1", CLAUDECODE: "1" }, { from: 9, lookup: () => ({ ppid: 1, name: "agy" }) })).toBe("claude-code");
+    const mcode = { from: 9, lookup: () => ({ ppid: 1, name: "minimax-code" }) };
+    expect(detectHarness({}, mcode)).toBe("mcode");
+    expect(detectHarness({ CLAUDECODE: "1" }, mcode)).toBe("mcode");
+    expect(detectHarness({ CLAUDECODE: "1" }, { from: 9, lookup: () => ({ ppid: 1, name: "claude" }) })).toBe("claude-code");
     expect(detectHarness({})).toBeUndefined();
   });
 

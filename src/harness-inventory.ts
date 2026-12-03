@@ -25,6 +25,7 @@ const BINARIES: Record<KnownHarness, readonly Binary[]> = {
   mimo: [{ bin: "mimo" }],
   pi: [{ bin: "pi", vouch: /pi-coding-agent/ }],
   agy: [{ bin: "agy" }],
+  mcode: [{ bin: "mcode" }],
 };
 
 const VERSION_MS = 5_000;

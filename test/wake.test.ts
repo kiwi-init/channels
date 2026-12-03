@@ -92,6 +92,10 @@ describe("wake paths, commands and words", () => {
     expect(wakePath({ harness: "gemini" }, true).kind).toBe("none");
     expect(wakePath({ harness: "cursor" }, true).kind).toBe("none");
     expect(wakePath({ harness: "zcode", session: "zcode-pid-9" }, true)).toEqual({ kind: "none", why: "ZCode gives Kiwi no way to start a turn in a running session" });
+    expect(wakePath({ harness: "mcode", session: "mcode-pid-9" }, true)).toEqual({
+      kind: "none",
+      why: "its background listener isn't running: MiniMax Code starts a turn only when the agent's own background kiwi join ends, and the agent starts it again after each message (in tmux, Kiwi types into its pane)",
+    });
     expect(wakePath({ harness: "agy", session: "conv-1" }, true).kind).toBe("none");
     expect(wakePath({ harness: "kimi", session: "kimi-pid-9" }, true)).toEqual({
       kind: "none",

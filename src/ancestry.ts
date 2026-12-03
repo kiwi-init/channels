@@ -32,9 +32,11 @@ function procInfo(pid: number): ProcInfo | null {
   return process.platform === "linux" ? fromProc(pid) : fromPs(pid);
 }
 
-const HARNESS_PROCESSES: readonly string[] = ["claude", "codex", "opencode", "grok", "gemini", "cursor-agent", "mimo", "kimi-code", "kimi", "zcode-cli", "agy"];
+const HARNESS_PROCESSES: readonly string[] = ["claude", "codex", "opencode", "grok", "gemini", "cursor-agent", "mimo", "kimi-code", "kimi", "zcode-cli", "agy", "minimax-code", "mcode"];
 
 const KIMI_PROCESSES: readonly string[] = ["kimi-code", "kimi"];
+
+const MCODE_PROCESSES: readonly string[] = ["minimax-code", "mcode"];
 
 const GEMINI_PROCESSES: readonly string[] = ["gemini", "node"];
 
@@ -121,6 +123,11 @@ export function kimiCodePid(env: Record<string, string | undefined>, tree: Proce
 export function kimiAncestor(tree: ProcessTree = {}): number | null {
   const near = nearestHarness(tree, null);
   return near.kind === "harness" && KIMI_PROCESSES.includes(near.name) ? near.pid : null;
+}
+
+export function mcodeAncestor(tree: ProcessTree = {}): number | null {
+  const near = nearestHarness(tree, null);
+  return near.kind === "harness" && MCODE_PROCESSES.includes(near.name) ? near.pid : null;
 }
 
 export function geminiAncestor(tree: ProcessTree = {}): number | null {

@@ -27,7 +27,7 @@ export type LaunchRecord = { kind: "replayable"; args: string[]; env: string[] }
 export interface SeatRecord {
   alias: string;
   as: string;
-  harness?: "claude" | "codex" | "gemini" | "cursor" | "grok" | "opencode" | "kimi" | "mimo" | "grok-bot" | "pi" | "zcode" | "agy" | "deepcode";
+  harness?: "claude" | "codex" | "gemini" | "cursor" | "grok" | "opencode" | "kimi" | "mimo" | "grok-bot" | "pi" | "zcode" | "agy" | "deepcode" | "mcode";
   session?: string;
   harnessSession?: string;
   bin?: string;

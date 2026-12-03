@@ -49,6 +49,7 @@ export function activityEnv(record: SeatRecord, base: Env): Env | null {
     case "zcode":
     case "agy":
     case "deepcode":
+    case "mcode":
     case undefined:
       return null;
   }

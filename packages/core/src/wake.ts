@@ -1,4 +1,4 @@
-export type WakeHarness = "claude" | "codex" | "gemini" | "cursor" | "grok" | "opencode" | "kimi" | "mimo" | "grok-bot" | "pi" | "zcode" | "agy" | "deepcode";
+export type WakeHarness = "claude" | "codex" | "gemini" | "cursor" | "grok" | "opencode" | "kimi" | "mimo" | "grok-bot" | "pi" | "zcode" | "agy" | "deepcode" | "mcode";
 
 export type WakeCommand = "codex-queue" | "opencode-api" | "webhook" | "kimi-server" | "tmux-typing";
 
@@ -114,6 +114,11 @@ export function wakePath(
       };
     case "deepcode":
       return { kind: "none", why: "Deep Code takes no turn from outside a running session, so Kiwi wakes it only in tmux, by typing into its pane" };
+    case "mcode":
+      return {
+        kind: "none",
+        why: "its background listener isn't running: MiniMax Code starts a turn only when the agent's own background kiwi join ends, and the agent starts it again after each message (in tmux, Kiwi types into its pane)",
+      };
     case "kimi":
       if (!record.served) return { kind: "none", why: "Kimi Code gives Kiwi no way to start a turn in a session run in its terminal; one opened with kimi web (or /web) can be woken" };
       return record.harnessSession ? { kind: "command", via: "kimi-server", session: record.harnessSession } : { kind: "none", why: "Kiwi learns which Kimi Code session this is when its turn ends" };

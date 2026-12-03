@@ -17,7 +17,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, r
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
-import { agyHere, kimiCodePid, mimoHere, piHere, type ProcessTree } from "./ancestry.ts";
+import { agyHere, kimiCodePid, mcodeAncestor, mimoHere, piHere, type ProcessTree } from "./ancestry.ts";
 import { pidAlive, processStart } from "./pid.ts";
 import type { Activity, ContextUse } from "@kiwi/core/protocol.ts";
 
@@ -198,6 +198,13 @@ function agyModel(env: Env): string | undefined {
   return agyModelName(settings.model);
 }
 
+function mcodeModel(env: Env): string | undefined {
+  const yaml = readFileSync(join(env.HOME || homedir(), ".minimax", "config.yaml"), "utf8");
+  const said = /^defaultModel:[ \t]*(?:"([^"\n]{1,120})"|'([^'\n]{1,120})'|([^\s"'#]{1,120}))[ \t]*(?:#.*)?$/m.exec(yaml);
+  const model = said?.[1] ?? said?.[2] ?? said?.[3];
+  return slug(model?.slice(model.lastIndexOf("/") + 1));
+}
+
 function tomlString(v: string | undefined): string | undefined {
   const m = v === undefined ? null : /^\s*(?:"([^"\\]{1,120})"|'([^']{1,120})')\s*(?:#.*)?$/.exec(v);
   return m ? (m[1] ?? m[2]) : undefined;
@@ -297,6 +304,7 @@ export async function harnessModel(env: Env = process.env, where: HarnessWhere =
   else if (mimoHere(env, where.tree)) tries.push(() => mimoModel(env, where.cwd ?? process.cwd()));
   else if (kimiCodePid(env, where.tree)) tries.push(() => kimiModel(env));
   else if (agyHere(env, where.tree)) tries.push(() => agyModel(env));
+  else if (mcodeAncestor(where.tree)) tries.push(() => mcodeModel(env));
   else {
     if (env.GROK_SESSION_ID) tries.push(() => grokModel(env));
     if (env.CLAUDECODE) tries.push(() => claudeModel(env));

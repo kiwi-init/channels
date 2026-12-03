@@ -7,7 +7,7 @@ import type { Frozen } from "@kiwi/core/state.ts";
 import { execFileSync } from "node:child_process";
 import { cpus, hostname, totalmem } from "node:os";
 
-import { agyHere, kimiCodePid, mimoHere, piHere, zcodePid, type ProcessTree } from "./ancestry.ts";
+import { agyHere, kimiCodePid, mcodeAncestor, mimoHere, piHere, zcodePid, type ProcessTree } from "./ancestry.ts";
 import { harnessModel } from "./harness.ts";
 import type { Runs } from "@kiwi/core/membership.ts";
 import type { Card } from "@kiwi/core/protocol.ts";
@@ -58,6 +58,7 @@ export function detectHarness(env: Record<string, string | undefined> = process.
   if (kimiCodePid(env, tree)) return "kimi-code";
   if (zcodePid(env, tree)) return "zcode";
   if (agyHere(env, tree)) return "antigravity";
+  if (mcodeAncestor(tree)) return "mcode";
   if (env.GROK_SESSION_ID) return "grok";
   if (env.CLAUDECODE) return "claude-code";
   if (env.CODEX_THREAD_ID || env.CODEX_SANDBOX) return "codex";

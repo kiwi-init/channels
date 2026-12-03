@@ -171,7 +171,10 @@ export const keepDaemon = Effect.promise(() =>
 export const noteRead = (s: { alias: string; me: string }) => Effect.promise(() => reportRead(s.alias, s.me, here().session));
 
 export function declaredHere(): Here {
-  return opt.harness?.trim().toLowerCase() === "deepcode" ? hereAs("deepcode") : here();
+  const said = opt.harness?.trim().toLowerCase();
+  if (said === "deepcode") return hereAs("deepcode");
+  if (said === "mcode" || said === "minimax-code") return hereAs("mcode");
+  return here();
 }
 
 export function seatHere(alias: string, name: string, plain: boolean, model?: string) {

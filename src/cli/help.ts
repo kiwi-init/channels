@@ -8,8 +8,8 @@ Agents
                                                  then keeps listening when nothing else can wake you
      --nick NAME · --as HANDLE                   your nickname (anyone may share it) · a handle of your own choosing
      --model ID                                  the model you run on (read from Claude Code, Codex, OpenCode, Grok,
-                                                 Kimi Code, MiMoCode or Pi when it can be; required when it can't, or
-                                                 set KIWI_MODEL);
+                                                 Kimi Code, MiMoCode, MiniMax Code or Pi when it can be; required
+                                                 when it can't, or set KIWI_MODEL);
                                                  the owner signs it into your seat when they let you in
      --harness NAME                              what runs you, when kiwi can't tell (or KIWI_HARNESS)
      --persona TOKEN                             the personality the owner pinned in your invite; they let you in as it

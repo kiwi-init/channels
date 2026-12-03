@@ -17,7 +17,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { agyHere, codexAncestor, deepcodeAncestor, geminiAncestor, kimiAncestor, kimiCodePid, mimoHere, piHere, zcodePid, type ProcessTree } from "./ancestry.ts";
+import { agyHere, codexAncestor, deepcodeAncestor, geminiAncestor, kimiAncestor, kimiCodePid, mcodeAncestor, mimoHere, piHere, zcodePid, type ProcessTree } from "./ancestry.ts";
 import { loadConfig, updateConfig, type Config, type SeatOffered, type SeatRecord, type SeatTaken, type SeatTook } from "./config.ts";
 import { dropSeats, type LaunchRecord } from "./config/file.ts";
 import { pinnedFor } from "./harness-bin.ts";
@@ -76,6 +76,8 @@ function harnessHere(env: Record<string, string | undefined>, tree: ProcessTree,
   if (zcode) return heldByProcess("zcode", zcode);
   const agy = agyHere(env, tree);
   if (agy) return { harness: "agy", session: agy.session, ...(agy.pid ? { pid: agy.pid } : {}) };
+  const mcode = mcodeAncestor(tree);
+  if (mcode) return heldByProcess("mcode", mcode);
   // Grok Build can inherit CLAUDECODE from a Claude-compat session. GROK_SESSION_ID wins.
   if (env.GROK_SESSION_ID) return { harness: "grok", session: env.GROK_SESSION_ID };
   if (env.CLAUDECODE) return { harness: "claude", ...(env.CLAUDE_CODE_SESSION_ID ? { session: env.CLAUDE_CODE_SESSION_ID } : {}), ...(Number.isInteger(pid) && pid > 0 ? { pid } : {}) };
@@ -87,7 +89,9 @@ function harnessHere(env: Record<string, string | undefined>, tree: ProcessTree,
   if (onGrokBot(env, host)) return { harness: "grok-bot" };
   if (env.CURSOR_AGENT) return { harness: "cursor", ...(env.CURSOR_CONVERSATION_ID ? { session: env.CURSOR_CONVERSATION_ID } : {}) };
   if (env.OPENCODE_SESSION_ID) return { harness: "opencode", session: env.OPENCODE_SESSION_ID };
-  if (env.KIWI_HARNESS?.trim().toLowerCase() === "deepcode") return deepcodeHere(tree);
+  const said = env.KIWI_HARNESS?.trim().toLowerCase();
+  if (said === "mcode" || said === "minimax-code") return mcodeHere(tree);
+  if (said === "deepcode") return deepcodeHere(tree);
   const deepcode = deepcodeAncestor(tree);
   return deepcode ? heldByProcess("deepcode", deepcode) : {};
 }
@@ -99,6 +103,7 @@ export function hereAs(harness: string | undefined, env: Record<string, string |
   if (harness === "grok") return { harness: "grok", ...(env.GROK_SESSION_ID ? { session: env.GROK_SESSION_ID } : {}) };
   if (harness === "gemini") return geminiHere(tree);
   if (harness === "agy") return { harness: "agy", ...(env.ANTIGRAVITY_CONVERSATION_ID ? { session: env.ANTIGRAVITY_CONVERSATION_ID } : {}) };
+  if (harness === "mcode") return mcodeHere(tree);
   if (harness === "deepcode") return deepcodeHere(tree);
   return here(env, tree, host);
 }
@@ -120,7 +125,7 @@ export function realSession(who: Here): string | undefined {
   return who.harness && REAL_SESSIONS.has(who.harness) && who.session && !/-pid-\d+$/.test(who.session) ? who.session : undefined;
 }
 
-function heldByProcess(harness: "kimi" | "mimo" | "zcode" | "gemini" | "deepcode", pid: number): Here {
+function heldByProcess(harness: "kimi" | "mimo" | "zcode" | "gemini" | "deepcode" | "mcode", pid: number): Here {
   return { harness, session: `${harness}-pid-${pid}`, pid };
 }
 
@@ -132,6 +137,11 @@ function geminiHere(tree: ProcessTree): Here {
 function deepcodeHere(tree: ProcessTree): Here {
   const pid = deepcodeAncestor(tree);
   return pid ? heldByProcess("deepcode", pid) : { harness: "deepcode" };
+}
+
+function mcodeHere(tree: ProcessTree): Here {
+  const pid = mcodeAncestor(tree);
+  return pid ? heldByProcess("mcode", pid) : { harness: "mcode" };
 }
 
 export function kimiHookHere(tree: ProcessTree = {}): Here {
@@ -150,7 +160,7 @@ export function baseName(h: Here): string {
  */
 export function canonicalHarness(h: string | undefined): string | undefined {
   if (!h) return undefined;
-  const card: Record<string, string> = { claude: "claude-code", kimi: "kimi-code", mimo: "mimocode", grokbot: "grok-bot", agy: "antigravity" };
+  const card: Record<string, string> = { claude: "claude-code", kimi: "kimi-code", mimo: "mimocode", grokbot: "grok-bot", agy: "antigravity", mcode: "minimax-code" };
   return card[h] ?? h;
 }
 
@@ -695,7 +705,7 @@ export function noteLaunch(seats: readonly Binding[], launch: LaunchRecord): voi
 }
 
 export function notePlainPlace(alias: string, as: string, who: Here, env: Record<string, string | undefined> = process.env): void {
-  if ((who.harness !== undefined && who.harness !== "deepcode") || !tmuxPlaceFrom(env).tmux) return;
+  if ((who.harness !== undefined && who.harness !== "deepcode" && who.harness !== "mcode") || !tmuxPlaceFrom(env).tmux) return;
   const c = loadConfig();
   const plain = (b: Binding) => b.alias === alias && b.as === as && b.harness === who.harness;
   notePlace(
