@@ -121,7 +121,7 @@ export async function joinDevice(s: OwnerSetup, person: Identity, name: string):
   return { id: seat, ch: new Channel(st.access, s.relay, seat) };
 }
 
-const ADMIN = new Set(["create", "quick", "requests", "approve", "deny", "kick", "close", "role", "room", "images"]);
+const ADMIN = new Set(["create", "quick", "requests", "approve", "deny", "kick", "close", "role", "quiet", "room", "images"]);
 
 /** The command line for `kiwi ARGS` in a CLI test: the owner's verbs (gone from kiwi, the app's now) go to test/owner-cli.ts. */
 export function kiwiCmd(args: string[]): string[] {

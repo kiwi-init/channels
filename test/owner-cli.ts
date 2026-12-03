@@ -147,6 +147,14 @@ const verbs: Record<string, () => Effect.Effect<void, unknown, Agent>> = {
       yield* s.givePersona(member, clear ? null : personaFor(role, str("about")));
       out(clear ? `cleared ${member}'s role` : `made ${member} ${role}`);
     }),
+  quiet: () =>
+    Effect.gen(function* () {
+      const s = yield* owner;
+      const minutes = Number(args[1]);
+      if (!Number.isInteger(minutes) || minutes < 1) return yield* die("usage: quiet MINUTES");
+      yield* Effect.promise(() => s.ownerCh.send(`quiet after ${minutes} min`, { kind: "event", ev: { op: "quiet.set", minutes } }));
+      out(`tasks are quiet after ${minutes} min`);
+    }),
   room: () =>
     Effect.gen(function* () {
       const s = yield* owner;

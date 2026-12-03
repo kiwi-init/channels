@@ -52,8 +52,9 @@ export interface ClockSeat {
   wakes: () => Promise<boolean>;
   reachable: (name: string) => boolean;
   stateOf: () => Promise<ChannelState | null>;
-  nudge: (ev: Nudge, to: string | undefined, after: SendAfter) => Promise<number | "moved" | "off-clock" | null>;
+  nudge: (ev: Nudge, to: string | undefined, after: SendAfter) => Promise<number | "moved" | "off-clock" | { refused: string } | null>;
   offClock: () => void;
+  refused: (ev: Nudge, why: string) => void;
   got: (ev: Wake) => Promise<void>;
   pending: () => DocWakeItem[];
   told: (block: string) => boolean;
@@ -186,6 +187,10 @@ export function watchClock(seat: ClockSeat, now: () => number = Date.now, every:
       if (got === "off-clock" && !warned) {
         warned = true;
         seat.offClock();
+      }
+      if (typeof got === "object" && got !== null) {
+        seat.refused(ev, got.refused);
+        return null;
       }
       if (got !== "moved" && got !== "off-clock") return got;
     }

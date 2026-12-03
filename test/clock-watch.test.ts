@@ -68,12 +68,13 @@ interface Rig {
   oldRelay?: boolean;
   skew?: number;
   ahead?: number;
+  refuse?: string;
 }
 
 function seat(c: Channel, agent: Name, rig: Rig = {}) {
   const pending: DocWakeItem[] = [];
   const told = new Set<string>();
-  const did = { wakes: 0, sends: 0, reads: 0, offClock: 0 };
+  const did = { wakes: 0, sends: 0, reads: 0, offClock: 0, refused: [] as string[] };
   const set = { ...rig };
   const w = watchClock(
     {
@@ -98,6 +99,7 @@ function seat(c: Channel, agent: Name, rig: Rig = {}) {
       nudge: async (ev, to, after) => {
         did.sends++;
         if (set.lose === "post" || set.oldRelay) return null;
+        if (set.refuse) return { refused: set.refuse };
         if (set.racers) {
           set.racers--;
           await c.say("zed", "msg", "meanwhile");
@@ -114,6 +116,7 @@ function seat(c: Channel, agent: Name, rig: Rig = {}) {
       drop: (blocks) => void blocks.forEach((b) => told.add(b)),
       wake: () => void did.wakes++,
       offClock: () => void did.offClock++,
+      refused: (ev, why) => void did.refused.push(`T${ev.task} step ${ev.step}: ${why}`),
     },
     () => c.now() + (set.ahead ?? 0),
     undefined,
@@ -621,5 +624,52 @@ describe("a mark the host would refuse never reaches the log (#2491)", () => {
     await lead.w.look();
     expect(lead.pending()).toHaveLength(1);
     expect(lead.did.wakes).toBe(1);
+  });
+});
+
+describe("a round open to anyone wakes the lead on duty (spec #22555)", () => {
+  async function openToAnyone(c: Channel): Promise<number> {
+    const id = (await c.ev("owl", { op: "task.add", title: "ship", owner: "win", review: "*" })).seq;
+    await c.ev("win", { op: "task.update", task: id, state: "review", at: A });
+    return id;
+  }
+
+  test("after the quiet time the lead's own daemon posts step 1 and wakes the lead", async () => {
+    const c = channel();
+    const id = await openToAnyone(c);
+    const lead = seat(c, "owl");
+    c.wait(N);
+    await lead.w.look();
+    await lead.w.look();
+    expect(c.events("task.nudge").map((m) => [m.from, m.ev?.op === "task.nudge" ? m.ev.step : null, m.ev && "task" in m.ev ? m.ev.task : null])).toEqual([["owl", 1, id]]);
+    expect(lead.did.wakes).toBe(1);
+    expect(lead.pending().map((p) => p.text)).toEqual([`T${id} has been quiet 20m and it's your move`]);
+  });
+
+  test("a refused step-1 nudge is named once for the daemon log, wakes nobody, and isn't tried again", async () => {
+    const c = channel();
+    const id = await openToAnyone(c);
+    const lead = seat(c, "owl", { refuse: "the relay said no" });
+    c.wait(N);
+    await lead.w.look();
+    await lead.w.look();
+    await lead.w.look();
+    expect(lead.did.refused).toEqual([`T${id} step 1: the relay said no`]);
+    expect(lead.did.sends).toBe(1);
+    expect(lead.did.wakes).toBe(0);
+    expect(c.events("task.nudge")).toEqual([]);
+  });
+
+  test("a lead that has posted since the round opened is still woken after the quiet time", async () => {
+    const c = channel();
+    const id = await openToAnyone(c);
+    await c.say("owl", "msg", "morning plan");
+    const lead = seat(c, "owl");
+    c.wait(N);
+    await lead.w.look();
+    await lead.w.look();
+    expect(c.events("task.nudge").map((m) => m.from)).toEqual(["owl"]);
+    expect(lead.did.wakes).toBe(1);
+    expect(lead.pending().map((p) => p.text)).toEqual([`T${id} has been quiet 20m and it's your move`]);
   });
 });

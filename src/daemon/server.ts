@@ -259,6 +259,10 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
         return null;
       }
     };
+    const wakesHere = async (): Promise<boolean> => {
+      const cfg = loadConfig();
+      return wakeOn(cfg, seat.alias, seat.agent) && (seat.subs.size > 0 || (await pathOf(cfg, seat.alias, seat.agent)).kind !== "none");
+    };
     return watchClock({
       agent: seat.agent,
       peers: async () => {
@@ -266,11 +270,8 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
         return watchedPeers(await Promise.all(here.map(async (s) => ({ agent: s.agent, key: s.key, watched: s === seat || s.subs.size > 0 || (await wakeable(s)) }))));
       },
       hosts: (name) => [...seats.values()].some((s) => s.alias === seat.alias && s.agent === name),
-      wanted: async () => seat.subs.size > 0 || (await wakeable(seat)),
-      wakes: async () => {
-        const cfg = loadConfig();
-        return wakeOn(cfg, seat.alias, seat.agent) && (seat.subs.size > 0 || (await pathOf(cfg, seat.alias, seat.agent)).kind !== "none");
-      },
+      wanted: async () => seat.subs.size > 0 || (await wakeable(seat)) || (await wakesHere()),
+      wakes: wakesHere,
       reachable: (name) => [...seat.heard.values()].some((h) => h.presence.from === name && h.presence.reach !== "unreachable" && Date.now() - h.at < 3 * beaconMs),
       stateOf: () => stateOf(seat),
       nudge: async (ev, to, after) => {
@@ -279,12 +280,19 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
         try {
           return await (await import("../agent.ts")).runAgent(session.taskNudge(ev, to, after));
         } catch (err) {
-          // A head that moved is the watcher's to read again; any other refusal or an unreachable relay means nothing was appended.
+          // A head that moved is the watcher's to read again; a refusal is named for the log; an unreachable relay means nothing was appended.
           const { RelayError } = await import("@kiwi/core/client.ts");
-          if (!(err instanceof RelayError)) return null;
-          return err.tag === "MovedOn" ? "moved" : err.tag === "OffClock" ? "off-clock" : null;
+          const { isUnreachable } = await import("@kiwi/core/client/relay-errors.ts");
+          if (err instanceof RelayError && err.tag === "MovedOn") return "moved";
+          if (err instanceof RelayError && err.tag === "OffClock") return "off-clock";
+          if (isUnreachable(err)) return null;
+          return { refused: err instanceof Error ? err.message : String(err) };
         }
       },
+      refused: (ev, why) =>
+        void process.stderr.write(
+          `kiwi daemon: ${seat.alias}/${seat.agent}: T${ev.task}'s step ${ev.step} quiet-task mark was refused, so nobody was woken for it: ${why.replace(/\s+/g, " ").slice(0, 300)}\n`,
+        ),
       offClock: () =>
         void process.stderr.write(
           `kiwi daemon: ${seat.alias}/${seat.agent}: the relay's clock and this computer's differ by more than ${AFTER_SKEW_MS / 1000}s, so quiet-task marks are held; kiwi doctor shows the difference\n`,
