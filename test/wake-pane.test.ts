@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isWakeVia, wakePath, wakeWords } from "@kiwi/core/wake.ts";
-import { promptState, typeWake } from "../src/daemon/wake-pane.ts";
+import { pasteShown, promptState, typeWake } from "../src/daemon/wake-pane.ts";
 import { howMessagesReachYou } from "../src/hooks/reach.ts";
 import type { Pane } from "../src/tmux-pane.ts";
 
@@ -15,7 +15,7 @@ function fakePane(screens: readonly string[]): Pane & { typed: string[]; entered
     entered: 0,
     screen: () => {
       const base = screens[Math.min(shown++, screens.length - 1)] ?? null;
-      return base !== null && pane.typed.length ? `${base}\n${pane.typed.join("")}` : base;
+      return base !== null && pane.typed.length ? `${base}\n> ${pane.typed.join("")}` : base;
     },
     type: (text: string) => {
       pane.typed.push(text);
@@ -97,31 +97,50 @@ describe("typing a wake into a pane", () => {
     }
   });
 
-  test("a pane that takes the paste slowly gets its Enter only once the text is on its screen", async () => {
+  test("a pane that takes the paste slowly gets its Enter only once the text is in its input", async () => {
     const idle = screen("idle");
+    const ticked = idle.replace("low", "low · 09:41");
     let typedAt = 0;
     const onScreen: boolean[] = [];
     const slow: Pane = {
-      screen: () => (typedAt && Date.now() - typedAt >= 400 ? `${idle}\n> You have new messages` : idle),
+      screen: () =>
+        !typedAt
+          ? idle
+          : Date.now() - typedAt < 400
+            ? ticked
+            : `${ticked.trimEnd().split("\n").slice(0, -3).join("\n")}\n> You have new messages\n${ticked.trimEnd().split("\n").slice(-2).join("\n")}`,
       type: () => {
         typedAt = Date.now();
         return true;
       },
       enter: () => {
-        onScreen.push(slow.screen()?.includes("You have new messages") ?? false);
+        onScreen.push(promptState(slow.screen(), slow.screen(), "agy") === "draft");
         return true;
       },
       erase: () => true,
     };
-    expect(await typeWake(slow, "You have new messages", "agy", 0, { waitMs: 3_000, settleMs: 150, pollMs: 20 })).toEqual({ ok: true });
+    expect(await typeWake(slow, "You have new messages", "agy", 0, { waitMs: 3_000, pollMs: 20 })).toEqual({ ok: true });
     expect(onScreen).toEqual([true]);
     expect(Date.now() - typedAt).toBeGreaterThanOrEqual(400);
+  });
+
+  test("an unrelated screen update before the paste lands doesn't count as the paste", () => {
+    const idle = screen("idle");
+    expect(pasteShown(idle, idle.replace("low", "low · 09:41"), "You have new messages", "agy")).toBe(false);
+    expect(pasteShown(idle, `${idle}\n> You have new messages`, "You have new messages", "agy")).toBe(true);
+  });
+
+  test("for a harness whose input Kiwi can't read, the paste shows as one more copy of its text or a collapsed placeholder", () => {
+    const old = "earlier: You have new messages\n$ ";
+    expect(pasteShown(old, `${old}\n· clock 09:41`, "You have new messages")).toBe(false);
+    expect(pasteShown(old, `${old}You have new messages`, "You have new messages")).toBe(true);
+    expect(pasteShown(old, `${old}[Pasted text #1 +3 lines]`, "You have new messages\nmore")).toBe(true);
   });
 
   test("a pane whose screen never shows the paste still gets its Enter when the wait runs out", async () => {
     const pane: Pane & { entered: number } = { entered: 0, screen: () => screen("idle"), type: () => true, enter: () => ++pane.entered > 0, erase: () => true };
     const started = Date.now();
-    expect(await typeWake(pane, "wake", "agy", 0, { waitMs: 200, settleMs: 50, pollMs: 20 })).toEqual({ ok: true });
+    expect(await typeWake(pane, "wake", "agy", 0, { waitMs: 200, pollMs: 20 })).toEqual({ ok: true });
     expect(pane.entered).toBe(1);
     expect(Date.now() - started).toBeGreaterThanOrEqual(200);
   });
