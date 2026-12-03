@@ -229,7 +229,7 @@ test("the nearest harness process decides when one harness runs inside another",
     const procs = new Map(names.map((name, i) => [100 - i, { ppid: i === names.length - 1 ? 1 : 99 - i, name }]));
     return { from: 100, lookup: (pid: number) => procs.get(pid) ?? null };
   };
-  expect(here({ TERM: "dumb", NO_COLOR: "1", CODEX_THREAD_ID: "codex-child" }, chain("zsh", "codex", "kimi-code"))).toEqual({ harness: "codex", session: "codex-child" });
+  expect(here({ TERM: "dumb", NO_COLOR: "1", CODEX_THREAD_ID: "codex-child" }, chain("zsh", "codex", "kimi-code"))).toEqual({ harness: "codex", session: "codex-child", pid: 99 });
   expect(here({ GROK_SESSION_ID: "parent-grok", MIMOCODE: "1", MIMOCODE_PID: "50" }, chain("zsh", "bun", "grok"))).toEqual({ harness: "grok", session: "parent-grok" });
   expect(here({ GROK_SESSION_ID: "parent-grok", MIMOCODE: "1", MIMOCODE_PID: "98" }, chain("zsh", "mimo-worker", "mimo", "grok"))).toEqual({ harness: "mimo", session: "mimo-pid-98", pid: 98 });
   expect(here({ GROK_SESSION_ID: "child-grok", MIMOCODE: "1", MIMOCODE_PID: "98" }, chain("zsh", "grok", "mimo"))).toEqual({ harness: "grok", session: "child-grok" });

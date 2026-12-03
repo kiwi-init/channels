@@ -17,7 +17,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { agyHere, deepcodeAncestor, geminiAncestor, kimiAncestor, kimiCodePid, mimoHere, piHere, zcodePid, type ProcessTree } from "./ancestry.ts";
+import { agyHere, codexAncestor, deepcodeAncestor, geminiAncestor, kimiAncestor, kimiCodePid, mimoHere, piHere, zcodePid, type ProcessTree } from "./ancestry.ts";
 import { loadConfig, updateConfig, type Config, type SeatOffered, type SeatRecord, type SeatTaken, type SeatTook } from "./config.ts";
 import { dropSeats, type LaunchRecord } from "./config/file.ts";
 import { pinnedFor } from "./harness-bin.ts";
@@ -79,7 +79,10 @@ function harnessHere(env: Record<string, string | undefined>, tree: ProcessTree,
   // Grok Build can inherit CLAUDECODE from a Claude-compat session. GROK_SESSION_ID wins.
   if (env.GROK_SESSION_ID) return { harness: "grok", session: env.GROK_SESSION_ID };
   if (env.CLAUDECODE) return { harness: "claude", ...(env.CLAUDE_CODE_SESSION_ID ? { session: env.CLAUDE_CODE_SESSION_ID } : {}), ...(Number.isInteger(pid) && pid > 0 ? { pid } : {}) };
-  if (env.CODEX_THREAD_ID) return { harness: "codex", session: env.CODEX_THREAD_ID };
+  if (env.CODEX_THREAD_ID) {
+    const codex = codexAncestor(tree);
+    return { harness: "codex", session: env.CODEX_THREAD_ID, ...(codex ? { pid: codex } : {}) };
+  }
   if (env.GEMINI_CLI) return geminiHere(tree);
   if (onGrokBot(env, host)) return { harness: "grok-bot" };
   if (env.CURSOR_AGENT) return { harness: "cursor", ...(env.CURSOR_CONVERSATION_ID ? { session: env.CURSOR_CONVERSATION_ID } : {}) };
@@ -325,6 +328,85 @@ function rebind(dir: string, seats: readonly Binding[], who: Here, env: Record<s
   });
   return moved;
 }
+
+export type Rejoin = { kind: "same"; seat: Binding } | { kind: "rebound"; seat: Binding; from: string } | { kind: "refused"; why: string };
+
+function processGone(b: Pick<Binding, "pid" | "started">): boolean | null {
+  if (!b.pid) return null;
+  if (!pidAlive(b.pid)) return true;
+  return b.started ? processStart(b.pid) !== b.started : null;
+}
+
+export function rejoinSeat(from: string, alias: string, as: string | undefined, who: Here, live: readonly Listener[], env: Record<string, string | undefined> = process.env): Rejoin | null {
+  const session = realSession(who);
+  if (!session) return null;
+  const cfg = loadConfig();
+  if (!cfg.channels[alias]) return null;
+  const home = seatHome(cfg, from);
+  let dir = "";
+  let found: Binding[] = [];
+  for (let d = resolve(home); !tooBroad(d) && !found.length; d = dirname(d)) {
+    const here = seatsAt(cfg, d).filter((b) => b.alias === alias && (as ? b.as === as : b.harness === who.harness));
+    if (here.length) {
+      dir = d;
+      found = here;
+    }
+  }
+  if (found.length !== 1) return null;
+  const b = found[0]!;
+  if (b.session === session) return { kind: "same", seat: b };
+  if (b.harness && b.harness !== who.harness) return null;
+  const name = `${b.as} in ${alias}`;
+  if (seatHeldAway(cfg, alias, b.as, env)) return { kind: "refused", why: `${name} is held by its loop or a kiwi up start` };
+  const other = Object.keys(cfg.bindings ?? {})
+    .flatMap((d) => seatsAt(cfg, d))
+    .find((o) => o.session === session && cfg.channels[o.alias] && !sameSeat(o, b));
+  if (other) return { kind: "refused", why: `this session is already ${other.as} in ${other.alias}, and one session takes one seat` };
+  const listener = live.find((l) => l.alias === alias && l.as === b.as && l.session !== session && !(who.pid && l.pid === who.pid));
+  if (listener)
+    return {
+      kind: "refused",
+      why: `${name} is still listened for by another session${listener.pid ? ` in process ${listener.pid}` : ""}${listener.session ? ` (session ${listener.session})` : ""}: end that session (quit it, or \`kill ${listener.pid ?? "PID"}\`), then join again`,
+    };
+  if (!sameProcess(b, who)) {
+    const gone = processGone(b);
+    if (gone === false) return { kind: "refused", why: `${name} belongs to another session whose process ${b.pid} still runs: end that session, then join again` };
+    if (gone === null)
+      return {
+        kind: "refused",
+        why: `nothing shows ${name}'s old session ended (the seat recorded no process it could check): join once with the channel's code and ${asFlag(b.as)} to take it back`,
+      };
+  }
+  const now = Date.now();
+  let moved: Binding | null = null;
+  updateConfig((c) => {
+    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && x.session === b.session);
+    if (!was || seatHeldAway(c, alias, b.as, env)) return;
+    const next: Binding = {
+      ...omit(was, "pid", "started", "model", "harnessSession", "loop", "upKey"),
+      session,
+      ...(who.harness ? { harness: who.harness } : {}),
+      ...(who.pid ? { pid: who.pid, ...startOf(who.pid) } : {}),
+      ...(who.model ? { model: who.model } : {}),
+      ...truePlace(env),
+      at: now,
+      seen: now,
+    };
+    moved = next;
+    store(
+      c,
+      dir,
+      seatsAt(c, dir).map((x) => (sameSeat(x, b) ? next : x)),
+    );
+    if (was.session) {
+      noteTaken(c, { alias, as: b.as, from: was.session, dir, at: now });
+      noteTook(c, { alias, as: b.as, from: was.session, to: session, dir, quiet: now - (was.seen ?? was.at ?? now), at: now });
+    }
+  });
+  return moved ? { kind: "rebound", seat: moved, from: b.session ?? "" } : { kind: "refused", why: `${name} changed while this join ran: run it again` };
+}
+
+const asFlag = (as: string): string => `--as ${as}`;
 
 export interface Unserved {
   alias: string;

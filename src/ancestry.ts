@@ -155,6 +155,11 @@ export function zcodePid(env: Record<string, string | undefined>, tree: ProcessT
   return near.kind === "harness" && near.name === "zcode-cli" ? near.pid : null;
 }
 
+export function codexAncestor(tree: ProcessTree = {}): number | null {
+  const near = nearestHarness(tree, null);
+  return near.kind === "harness" && near.name === "codex" ? near.pid : null;
+}
+
 export function agyHere(env: Record<string, string | undefined>, tree: ProcessTree = {}): { session: string; pid: number | null } | null {
   const session = env.ANTIGRAVITY_CONVERSATION_ID;
   if (env.ANTIGRAVITY_AGENT !== "1" || !session) return null;

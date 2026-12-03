@@ -13,7 +13,10 @@ function fakePane(screens: readonly string[]): Pane & { typed: string[]; entered
   const pane = {
     typed: [] as string[],
     entered: 0,
-    screen: () => screens[Math.min(shown++, screens.length - 1)] ?? null,
+    screen: () => {
+      const base = screens[Math.min(shown++, screens.length - 1)] ?? null;
+      return base !== null && pane.typed.length ? `${base}\n${pane.typed.join("")}` : base;
+    },
     type: (text: string) => {
       pane.typed.push(text);
       return true;
@@ -92,6 +95,35 @@ describe("typing a wake into a pane", () => {
       expect(await typeWake(pane, "wake", "agy", 0)).toEqual({ ok: false, why, retry: true });
       expect(pane.typed).toEqual([]);
     }
+  });
+
+  test("a pane that takes the paste slowly gets its Enter only once the text is on its screen", async () => {
+    const idle = screen("idle");
+    let typedAt = 0;
+    const onScreen: boolean[] = [];
+    const slow: Pane = {
+      screen: () => (typedAt && Date.now() - typedAt >= 400 ? `${idle}\n> You have new messages` : idle),
+      type: () => {
+        typedAt = Date.now();
+        return true;
+      },
+      enter: () => {
+        onScreen.push(slow.screen()?.includes("You have new messages") ?? false);
+        return true;
+      },
+      erase: () => true,
+    };
+    expect(await typeWake(slow, "You have new messages", "agy", 0, { waitMs: 3_000, settleMs: 150, pollMs: 20 })).toEqual({ ok: true });
+    expect(onScreen).toEqual([true]);
+    expect(Date.now() - typedAt).toBeGreaterThanOrEqual(400);
+  });
+
+  test("a pane whose screen never shows the paste still gets its Enter when the wait runs out", async () => {
+    const pane: Pane & { entered: number } = { entered: 0, screen: () => screen("idle"), type: () => true, enter: () => ++pane.entered > 0, erase: () => true };
+    const started = Date.now();
+    expect(await typeWake(pane, "wake", "agy", 0, { waitMs: 200, settleMs: 50, pollMs: 20 })).toEqual({ ok: true });
+    expect(pane.entered).toBe(1);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(200);
   });
 
   test("a screen still changing waits, and a gone pane gives up", async () => {

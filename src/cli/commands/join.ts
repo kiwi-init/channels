@@ -13,7 +13,8 @@ import { heldText, seatHeldAway } from "../../hold.ts";
 import { decodeJoinCode, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { freeAgentName, handleFor, inlineText, type Member } from "@kiwi/core/membership.ts";
 import { freeHandle } from "@kiwi/core/handles.ts";
-import { baseName, provenSeat, seatsNear, shellKey, tooBroad } from "../../seats.ts";
+import { baseName, provenSeat, rejoinSeat, seatsNear, shellKey, tooBroad } from "../../seats.ts";
+import { liveListeners, refreshListeners } from "../../hooks/listeners.ts";
 import { asOption, channelOption } from "@kiwi/core/wake.ts";
 import { cardLine, charterLines, holdLine, leadLine, parseDuration } from "@kiwi/core/format.ts";
 import { canPost, SCOPES } from "@kiwi/core/scopes.ts";
@@ -28,7 +29,7 @@ import { notePersonaTold, personaMark } from "../../hooks/persona-line.ts";
 import { detectCard, detectModel, detectRuns, mergeCard } from "../../card.ts";
 import { listenMode, runInBackground } from "../../hooks/reach.ts";
 import { args, opt } from "../args.ts";
-import { agentName, type Command, config, declaredHere, die, keepDaemon, NAME_RE, out, relayUrl, seatHere, session } from "../context.ts";
+import { agentName, channelAlias, type Command, config, declaredHere, die, keepDaemon, NAME_RE, out, relayUrl, seatHere, session } from "../context.ts";
 import { listenAs, modeFor } from "./listen.ts";
 
 const JOIN_POLL_MS = /^[1-9]\d*$/.test(process.env.KIWI_JOIN_POLL_MS ?? "") ? Number(process.env.KIWI_JOIN_POLL_MS) : 1500;
@@ -121,7 +122,16 @@ export const joinCommands: Record<string, Command> = {
       const keys = yield* Keystore;
       const cursor = yield* Cursor;
       if (args[1] === undefined) {
+        const alias = yield* channelAlias();
+        const who = declaredHere();
+        yield* Effect.promise(() => refreshListeners());
+        const rejoin = rejoinSeat(process.cwd(), alias, opt.as ?? process.env.KIWI_AS, who, liveListeners());
+        if (rejoin?.kind === "refused") return yield* die(`not rejoined: ${rejoin.why}`);
         const held = yield* session();
+        if (rejoin?.kind === "rebound") {
+          yield* Effect.ignoreCause(held.refreshSession(who));
+          process.stderr.write(`kiwi: ${rejoin.seat.as} in ${alias} is this session's now (it was ${rejoin.from || "no session"}'s)\n`);
+        }
         return yield* listenAs(held, modeFor(held));
       }
       const code = args[1].trim();

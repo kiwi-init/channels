@@ -8,6 +8,7 @@ import { reviewCheckOf, type TaskState } from "@kiwi/core/protocol.ts";
 import { linkedPr } from "@kiwi/core/stage.ts";
 import { compareHeads, gitIn, repoOf, targetOf } from "../../approval-kept.ts";
 import { leadCheckpointRefusal } from "@kiwi/core/reentry.ts";
+import { noReviewerWarning } from "@kiwi/core/state/reset.ts";
 import { askRefusal, isPerson, taskSpecRefusal, leadCheckpointKey, mayNameGoal, openRound, parseTaskId, similarOpenTasks, taskId, type ChannelState } from "@kiwi/core/state.ts";
 import { pickFor, taskCandidates } from "@kiwi/core/routing.ts";
 import { formatCandidates, reasonText } from "@kiwi/core/routing-text.ts";
@@ -132,7 +133,10 @@ export const taskCommands: Record<string, Command> = {
           const lines = [`added ${taskId(id)}${yield* started(id)}`];
           if (like.length) lines.push(`added anyway (--force): ${looksLikeLine(like)}`);
           const { state: added } = yield* s.state();
-          const ask = added.tasks.get(id)?.ask;
+          const filed = added.tasks.get(id);
+          const unreviewed = filed ? noReviewerWarning(added.members, filed) : null;
+          if (unreviewed) lines.push(unreviewed);
+          const ask = filed?.ask;
           if (opt.goal !== undefined) {
             if (ask === undefined) lines.push(`no goal named: ${taskId(id)} isn't filed under a person's message`);
             else lines.push(`goal of #${ask}: ${(yield* s.nameGoal(ask, opt.goal)).goal}`);
@@ -325,6 +329,8 @@ export const taskCommands: Record<string, Command> = {
         if (kept) return out(`${taskId(id)}'s review moved to ${t.review === "*" ? "anyone who hasn't worked on it" : t.review}: ${keptAt}`);
         out(`${taskId(id)} ${taskStateWord(t)}${t.owner ? ` @${t.owner}` : ""}: ${inlineText(t.title, 200)}`);
         if ((sub === "done" || sub === "review") && t.areas?.length) out(`folders it changed (for kiwi task who): ${t.areas.join(", ")}`);
+        const unreviewed = sub === "review" && openRound(t) ? noReviewerWarning(state.members, t) : null;
+        if (unreviewed) out(unreviewed);
         if (sub === "checkpoint" && opt.fresh) out(`checkpoint saved: end your turn, and the loop starts a fresh session on ${taskId(id)} from it`);
         else if (sub === "checkpoint") out(contextLineOn(loadConfig()) ? `checkpoint saved: a new session of yours starts ${taskId(id)} from it` : `checkpoint saved on ${taskId(id)}`);
         else if (sub === "wait" && opt.end) out(`${taskId(id)} is back on its clock, from now`);

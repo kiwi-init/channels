@@ -72,12 +72,38 @@ const WHY: Record<Exclude<PromptState, "ready">, string> = {
 
 export type Typed = { ok: true } | { ok: false; why: string; retry: boolean };
 
-export async function typeWake(pane: Pane | null, prompt: string, harness?: WakeHarness, stillMs = STILL_MS): Promise<Typed> {
+export interface PasteWait {
+  waitMs: number;
+  settleMs: number;
+  pollMs: number;
+}
+
+const PASTE_WAIT: PasteWait = { waitMs: 3_000, settleMs: 300, pollMs: 100 };
+
+async function pasteShown(pane: Pane, over: string | null, wait: PasteWait): Promise<void> {
+  const until = Date.now() + wait.waitMs;
+  let last: string | null = null;
+  let since = 0;
+  while (Date.now() < until) {
+    const now = pane.screen();
+    if (now !== null && now !== over) {
+      if (now !== last) {
+        last = now;
+        since = Date.now();
+      } else if (Date.now() - since >= wait.settleMs) return;
+    }
+    await Bun.sleep(wait.pollMs);
+  }
+}
+
+export async function typeWake(pane: Pane | null, prompt: string, harness?: WakeHarness, stillMs = STILL_MS, paste: PasteWait = PASTE_WAIT): Promise<Typed> {
   if (!pane) return { ok: false, why: WHY.gone, retry: false };
   const before = pane.screen();
   await Bun.sleep(stillMs);
-  const state = promptState(before, pane.screen(), harness);
+  const ready = pane.screen();
+  const state = promptState(before, ready, harness);
   if (state !== "ready") return { ok: false, why: WHY[state], retry: state !== "gone" };
   if (!pane.type(prompt)) return { ok: false, why: "tmux didn't type into its pane", retry: true };
+  await pasteShown(pane, ready, paste);
   return pane.enter() ? { ok: true } : { ok: false, why: "tmux didn't press Enter in its pane", retry: true };
 }

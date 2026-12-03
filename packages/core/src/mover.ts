@@ -2,7 +2,7 @@ import type { Frozen } from "./state/types.ts";
 import { inlineText } from "./membership.ts";
 import { isPerson } from "./state/people.ts";
 import { landerOf, openRound } from "./state/tasks.ts";
-import { needsReset } from "./state/reset.ts";
+import { needsReset, noReviewer } from "./state/reset.ts";
 import type { ChannelState, Task } from "./state/types.ts";
 import { pausingStep, runSight } from "./state/landing-steps.ts";
 import { waitActive } from "./state/clocks.ts";
@@ -13,7 +13,7 @@ type MoveFor = "work" | "start" | "assign" | "review" | "route" | "revise" | "an
 type RunTrouble = "run failed" | "run can't be seen" | "run overran";
 
 export type Mover =
-  | { kind: "member"; name: string; move: MoveFor; question?: number; step?: string; why?: RunTrouble; reviewer?: string }
+  | { kind: "member"; name: string; move: MoveFor; question?: number; step?: string; why?: RunTrouble; reviewer?: string; noReviewer?: string }
   | { kind: "waiting"; owner: string; ahead: number }
   | { kind: "run"; step: string; behind: string; due: number; left: number }
   | { kind: "hold"; step: string; until: number; left: number; reason: string }
@@ -93,7 +93,10 @@ export function moverOf(state: Board, t: Frozen<Task>, now: number = Date.now())
     const lead = settle(state, state.lead, "reset");
     return lead.kind === "member" ? { ...lead, reviewer: t.review } : lead;
   }
-  return t.review && t.review !== "*" ? settle(state, t.review, "review") : settle(state, state.lead, "route");
+  if (t.review && t.review !== "*") return settle(state, t.review, "review");
+  const route = settle(state, state.lead, "route");
+  const none = t.review === "*" ? noReviewer(state.members, t) : null;
+  return route.kind === "member" && none ? { ...route, noReviewer: none } : route;
 }
 
 const MOVE_WORDS: Record<MoveFor, string> = {
@@ -112,7 +115,7 @@ const MOVE_WORDS: Record<MoveFor, string> = {
 const memberWords = (m: Extract<Mover, { kind: "member" }>): string =>
   m.move === "reset" && m.reviewer
     ? `${inlineText(m.name, 40)} to reset ${inlineText(m.reviewer, 40)}'s session or move its review`
-    : `${inlineText(m.name, 40)} ${MOVE_WORDS[m.move]}${m.question !== undefined ? ` #${m.question}` : ""}`;
+    : `${inlineText(m.name, 40)} ${MOVE_WORDS[m.move]}${m.question !== undefined ? ` #${m.question}` : ""}${m.noReviewer ? ` (${inlineText(m.noReviewer, 300)})` : ""}`;
 
 export function moverText(m: Mover): string {
   if (m.kind === "waiting") return `waiting, ${m.ahead} ahead of it for ${inlineText(m.owner, 40)}`;

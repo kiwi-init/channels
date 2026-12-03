@@ -2,6 +2,7 @@ import type { Frozen } from "./types.ts";
 import { sessionPrint } from "../protocol.ts";
 import { taskId } from "./tasks.ts";
 import type { Member, Task } from "./types.ts";
+import { isPerson } from "./people.ts";
 
 type Needs = { kind: "needs"; verdict: number; session: string };
 
@@ -36,6 +37,22 @@ export function addResetRefusal(members: ReadonlyMap<string, Pick<Member, "reset
   const named = review?.trim();
   const mark = named && named !== "*" ? needsReset(members, named) : undefined;
   return named && mark ? `${since(named, mark)}: a new task's review goes to someone else until it rejoins from a new session` : null;
+}
+
+export function noReviewer(members: Frozen<ReadonlyMap<string, Member>>, task: Frozen<Pick<Task, "owner" | "workedBy">>): string | null {
+  const reviewers = [...members.values()].filter((m) => m.active && !isPerson(m) && m.persona?.role === "reviewer");
+  const blocked = reviewers.map((m) => {
+    const mark = needsReset(members, m.name);
+    const worked = m.name === task.owner || task.workedBy.includes(m.name);
+    return { name: m.name, why: mark ? `needs a fresh session since verdict #${mark.verdict}` : worked ? "has worked on it" : null };
+  });
+  if (!blocked.length || blocked.some((b) => b.why === null)) return null;
+  return `no reviewer can take it: ${blocked.map((b) => `${b.name} ${b.why}`).join(", ")}`;
+}
+
+export function noReviewerWarning(members: Frozen<ReadonlyMap<string, Member>>, task: Frozen<Pick<Task, "id" | "owner" | "workedBy" | "review">>): string | null {
+  const none = task.review === "*" ? noReviewer(members, task) : null;
+  return none ? `warning: ${none}; the lead gives ${taskId(task.id)} a reviewer, or one of them starts a new session` : null;
 }
 
 export function markReset(on: boolean, giver: Pick<Member, "reset" | "card">, verdict: number): void {

@@ -229,7 +229,7 @@ describe("a Codex wake is checked until the bound session reads it", () => {
     await wakeOf("for a session that moved on");
     await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_MS * 4);
     expect((await untaken())?.why).toBe(
-      "Codex queued the wake for thread 01a1e000-0000-7000-8000-00000000000c but no turn read it in 2 s: if the session moved to another thread, run a kiwi command there",
+      "Codex queued the wake for thread 01a1e000-0000-7000-8000-00000000000c but no turn read it in 2 s: if the session moved to another thread, run `kiwi -c test --as claude join` in the Codex session you use now, so Kiwi wakes that one",
     );
     await until("the alert in claude's presence", () => !!w.heard.findLast((p) => p.from === "claude")?.untaken, 10_000);
     expect(presenceWords(w.heard.findLast((p) => p.from === "claude")!)).toContain("wake not taken for ");

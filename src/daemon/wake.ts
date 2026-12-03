@@ -233,6 +233,8 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
     seat.taking = { thread, seqs, at, resumed, timer };
   };
 
+  const rejoinHint = (seat: Seat): string => `run \`kiwi -c ${seat.alias} --as ${seat.agent} join\` in the Codex session you use now, so Kiwi wakes that one`;
+
   const checkTake = async (seat: Seat): Promise<void> => {
     const t = seat.taking;
     seat.taking = null;
@@ -255,7 +257,7 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
     const home = codexHome();
     const rollout = await codexRollout(home, t.thread);
     if (!rollout) {
-      setUntaken(seat, `Codex took the wake but has no record of thread ${t.thread}: run a kiwi command in the Codex session you use, so Kiwi wakes that one`);
+      setUntaken(seat, `Codex took the wake but has no record of thread ${t.thread}: ${rejoinHint(seat)}`);
       return again();
     }
     const last = codexLastTurn(rollout);
@@ -264,12 +266,12 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
         last.at < t.at
           ? `the wake is queued behind thread ${t.thread}'s turn that started at ${utc(last.at)}, before the wake, and is still running`
           : `a turn on thread ${t.thread} started at ${utc(last.at)}, after the wake, but hasn't read it yet`;
-      const quiet = last.quietFor >= CODEX_QUIET_MS ? `; nothing written to it since ${utc(Date.now() - last.quietFor)}: if the session moved to another thread, run a kiwi command there` : "";
+      const quiet = last.quietFor >= CODEX_QUIET_MS ? `; nothing written to it since ${utc(Date.now() - last.quietFor)}: if the session moved to another thread, ${rejoinHint(seat)}` : "";
       setUntaken(seat, `${turn}${quiet}`);
       return again();
     }
     if (last.kind !== "aborted") {
-      setUntaken(seat, `Codex queued the wake for thread ${t.thread} but no turn read it in ${Math.round(wakeTakeMs / 1000)} s: if the session moved to another thread, run a kiwi command there`);
+      setUntaken(seat, `Codex queued the wake for thread ${t.thread} but no turn read it in ${Math.round(wakeTakeMs / 1000)} s: if the session moved to another thread, ${rejoinHint(seat)}`);
       return again();
     }
     const restart = codexWindowRestart(bound, t.thread, last.at);
