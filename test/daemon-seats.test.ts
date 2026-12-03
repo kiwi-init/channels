@@ -574,7 +574,8 @@ describe("presenceWords", () => {
     expect(presenceWords({ client: "daemon", reach: "unreachable", wake: "hooks" }, now)).toStartWith("not listening · wakes via ");
     expect(presenceWords({ client: "daemon", reach: "listening" }, now)).toBe("reachable · can't be woken · not read yet");
     expect(presenceWords({ client: "daemon", reach: "listening", wake: "listener" }, now)).toBe("reachable · wakes via its background listener · not read yet");
-    expect(presenceWords({ client: "daemon", reach: "running" }, now)).toBe("reachable · can't be woken · not read yet");
+    expect(presenceWords({ client: "daemon", reach: "running" }, now)).toBe("reachable · working; reads its messages when this turn ends · not read yet");
+    expect(presenceWords({ client: "daemon", reach: "unreachable" }, now)).toBe("not listening · can't be woken · not read yet");
     expect(presenceWords({ client: "daemon", reach: "running", wake: "pi-extension" }, now)).toBe("reachable · wakes via Kiwi's Pi extension · not read yet");
   });
 
@@ -614,6 +615,12 @@ describe("reachOf", () => {
   test("a Codex or OpenCode session's last saved state is no proof it still runs", () => {
     expect(reachOf("none", seat({ harness: "codex", session: "c" }), { state: "working" }, alive)).toBe("unreachable");
     expect(reachOf("none", seat({ harness: "opencode", session: "o" }), { state: "working" }, alive)).toBe("unreachable");
+    expect(reachOf("none", seat({ harness: "opencode", session: "o" }), { state: "working" }, alive, false, true)).toBe("unreachable");
+  });
+
+  test("a Codex session mid-turn whose rollout is still being written is reachable: it reads its messages when the turn ends (spec #22968)", () => {
+    expect(reachOf("none", seat({ harness: "codex", session: "c" }), { state: "working" }, alive, false, true)).toBe("running");
+    expect(reachOf("none", seat({ harness: "codex", session: "c" }), { state: "idle", since: 1 }, alive, false, true)).toBe("unreachable");
   });
 
   test("a live Claude session with nothing to wake it is unreachable unless a turn runs: idle, waiting and unknown are not heard (#1676, #22013)", () => {

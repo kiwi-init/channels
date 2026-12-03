@@ -1,12 +1,12 @@
 import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { presenceWords } from "@kiwi/core/format.ts";
 import { hear } from "@kiwi/channel/online.ts";
 import { howHere } from "@kiwi/channel/presence.ts";
-import { resumedSession } from "../src/daemon/codex-queue.ts";
+import { codexLastTurn, resumedSession } from "../src/daemon/codex-queue.ts";
 import { AgentSession } from "../src/agent.ts";
 import * as Effect from "effect/Effect";
 import { wakeHarness } from "./wake-harness.ts";
@@ -177,6 +177,22 @@ describe("the session a codex command line resumes", () => {
   });
 });
 
+describe("a Codex thread's last turn, however far back it started (spec #22968)", () => {
+  test("is found past several 256 KB stretches, a line longer than one of them included", () => {
+    const file = join(codex, "last-turn.jsonl");
+    const event = (type: string, at: number) => `${JSON.stringify({ timestamp: new Date(at).toISOString(), type: "event_msg", payload: { type } })}\n`;
+    const item = `${JSON.stringify({ timestamp: new Date().toISOString(), type: "response_item", payload: { type: "message", text: "y".repeat(2_000) } })}\n`;
+    const huge = `${JSON.stringify({ timestamp: new Date().toISOString(), type: "response_item", payload: { type: "custom_tool_call_output", output: "z".repeat(300 * 1024) } })}\n`;
+    const started = Date.now() - 600_000;
+    writeFileSync(file, event("task_complete", started - 1_000) + event("task_started", started) + item.repeat(200) + huge + item.repeat(200));
+    expect(codexLastTurn(file)).toMatchObject({ kind: "running", at: started });
+    appendFileSync(file, event("task_complete", Date.now()));
+    expect(codexLastTurn(file).kind).toBe("done");
+    writeFileSync(file, item.repeat(400));
+    expect(codexLastTurn(file)).toEqual({ kind: "none" });
+  });
+});
+
 describe("a Codex wake is checked until the bound session reads it", () => {
   test("an idle seat takes a queued wake, and nothing is flagged or resumed", async () => {
     thread("01a1e000-0000-7000-8000-000000000001", [{ type: "task_complete", at: Date.now() - 60_000 }]);
@@ -204,22 +220,28 @@ describe("a Codex wake is checked until the bound session reads it", () => {
     expect(rpc).toEqual([]);
   });
 
-  test("a wake queued behind a turn that started before it is flagged at its deadline, however busy that turn's rollout is", async () => {
+  test("a wake queued behind a turn that is still writing isn't flagged; once that turn goes quiet for ten minutes, it is, with the rejoin hint", async () => {
     const id = "01a1e000-0000-7000-8000-000000000010";
     thread(id, [{ type: "task_started", at: Date.now() - 3_600_000 }]);
     const rollout = join(sessions, `rollout-${id}.jsonl`);
     const busy = setInterval(() => appendFileSync(rollout, `${JSON.stringify({ timestamp: new Date().toISOString(), type: "response_item", payload: { type: "message" } })}\n`), 200);
     try {
       bindAs({ harness: "codex", session: id });
-      await wakeOf("for a seat stuck in an old turn");
-      await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_MS * 4);
-      expect((await untaken())?.why).toMatch(new RegExp(`^the wake is queued behind thread ${id}'s turn that started at \\d\\d:\\d\\d UTC, before the wake, and is still running$`));
-      await Bun.sleep(TAKE_MS * 2);
-      expect(await untaken()).not.toBeNull();
-      expect(rpc).toEqual([]);
+      await wakeOf("for a seat busy in an old turn");
+      await Bun.sleep(TAKE_MS * 3);
+      expect(await untaken()).toBeNull();
     } finally {
       clearInterval(busy);
     }
+    const quietSince = new Date(Date.now() - 11 * 60_000);
+    utimesSync(rollout, quietSince, quietSince);
+    await until("the wake-not-taken alert once the turn is quiet", async () => (await untaken()) !== null, TAKE_MS * 4);
+    expect((await untaken())?.why).toMatch(
+      new RegExp(
+        `^the wake is queued behind thread ${id}'s turn that started at \\d\\d:\\d\\d UTC, before the wake, and is still running; nothing written to it since \\d\\d:\\d\\d UTC: if the session moved to another thread, run \`kiwi -c test --as claude join\``,
+      ),
+    );
+    expect(rpc).toEqual([]);
     await readAll();
   });
 
@@ -352,19 +374,92 @@ describe("a Codex seat reads as wakeable only while Codex serves its thread (#26
     await until("the app lighting claude again through slow answers", lit("wakes"), 20_000);
   });
 
-  test("a live seat busy on an earlier turn stays lit with its wake not taken, and reads it when free", async () => {
+  test("a live seat on a turn gone quiet stays lit with its wake not taken, and reads it when free", async () => {
     const id = "01a1e000-0000-7000-8000-000000000056";
     thread(id, [{ type: "task_started", at: Date.now() - 3_600_000 }]);
+    const quietSince = new Date(Date.now() - 11 * 60_000);
+    utimesSync(join(sessions, `rollout-${id}.jsonl`), quietSince, quietSince);
     loadedList = { pages: [[id]] };
     bindAs({ harness: "codex", session: id });
     await wakeOf("for a seat busy on an old turn");
     await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_MS * 4);
     await until("the alert in claude's presence", () => !!last().untaken, 10_000);
-    expect(appHow()).toBe("wakes");
+    expect(appHow()).not.toBeNull();
     expect(presenceWords(last())).toContain("wake not taken for ");
     await readAll();
     await until("the alert clearing once the wake is read", async () => (await untaken()) === null, 15_000);
-    expect(appHow()).toBe("wakes");
+    expect(appHow()).not.toBeNull();
+  });
+});
+
+describe("a Codex seat mid-turn is reachable, however long the turn (spec #22968)", () => {
+  const last = () => w.heard.findLast((p) => p.from === "claude")!;
+  const appHow = () => {
+    const p = last();
+    return howHere(hear(new Map(), p, Date.now()).get(p.pk!));
+  };
+  const rollout = (id: string) => join(sessions, `rollout-${id}.jsonl`);
+  const work = (id: string, bytes: number): void => {
+    const line = `${JSON.stringify({ timestamp: new Date().toISOString(), type: "response_item", payload: { type: "message", text: "x".repeat(4_000) } })}\n`;
+    appendFileSync(rollout(id), line.repeat(Math.ceil(bytes / line.length)));
+  };
+  const turnEnds = (id: string): void =>
+    appendFileSync(rollout(id), `${JSON.stringify({ timestamp: new Date().toISOString(), type: "event_msg", payload: { type: "task_complete", turn_id: "t" } })}\n`);
+
+  test("a running turn that has written more than 256 KB since it started isn't read as finished: no alert, and the seat reads reachable", async () => {
+    const id = "01a1e000-0000-7000-8000-000000000060";
+    thread(id, [{ type: "task_started", at: Date.now() - 120_000 }]);
+    work(id, 300 * 1024);
+    loadedList = { pages: [[OTHER]] };
+    bindAs({ harness: "codex", session: id });
+    const busy = setInterval(() => work(id, 1_000), 200);
+    try {
+      await wakeOf("for a seat deep in a long turn");
+      await Bun.sleep(TAKE_MS * 3);
+      expect(await untaken()).toBeNull();
+      await until("claude's presence as running", () => !!w.heard.findLast((p) => p.from === "claude") && appHow() === "running", 15_000);
+      expect(presenceWords(last())).toStartWith("reachable · working; reads its messages when this turn ends");
+      expect(await status()).toMatch(/claude \(you\).* reachable · working; reads its messages when this turn ends/);
+      expect(await status()).not.toContain("not listening");
+    } finally {
+      clearInterval(busy);
+    }
+    await readAll();
+  });
+
+  test("a wake waiting on a turn that runs past the deadline is flagged only once that turn ends unread", async () => {
+    const id = "01a1e000-0000-7000-8000-000000000061";
+    thread(id, [{ type: "task_started", at: Date.now() - 30_000 }]);
+    loadedList = { pages: [[id]] };
+    bindAs({ harness: "codex", session: id });
+    const busy = setInterval(() => work(id, 1_000), 200);
+    try {
+      await wakeOf("for a seat mid-turn");
+      await Bun.sleep(TAKE_MS * 4);
+      expect(await untaken()).toBeNull();
+      expect(appHow()).not.toBeNull();
+    } finally {
+      clearInterval(busy);
+    }
+    turnEnds(id);
+    await until("the wake-not-taken alert after the turn ended unread", async () => (await untaken()) !== null, TAKE_MS * 6);
+    expect((await untaken())?.why).toContain(`Codex queued the wake for thread ${id} but no turn read it`);
+    await readAll();
+    await until("the alert clearing once the wake is read", async () => (await untaken()) === null, 15_000);
+  });
+
+  test("a seat whose thread is really gone still reads not listening, with the rejoin hint", async () => {
+    const id = "01a1e000-0000-7000-8000-000000000062";
+    loadedList = { pages: [[OTHER]] };
+    bindAs({ harness: "codex", session: id });
+    await wakeOf("for a seat whose thread is gone");
+    await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_MS * 4);
+    expect((await untaken())?.why).toBe(`Codex took the wake but has no record of thread ${id}: run \`kiwi -c test --as claude join\` in the Codex session you use now, so Kiwi wakes that one`);
+    await until("claude dimmed", () => !!w.heard.findLast((p) => p.from === "claude") && appHow() === null, 15_000);
+    const line = await status();
+    expect(line).toMatch(/claude \(you\).* not listening · can't be woken/);
+    expect(line).toContain("join` in the Codex session you use now");
+    await readAll();
   });
 });
 

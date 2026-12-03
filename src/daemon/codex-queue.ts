@@ -31,29 +31,54 @@ export async function codexRollout(home: string, thread: string): Promise<string
   return null;
 }
 
+export const CODEX_QUIET_MS = 10 * 60_000;
+
+export async function codexWriting(thread: string, home = codexHome(), now = Date.now()): Promise<boolean> {
+  const rollout = await codexRollout(home, thread);
+  return !!rollout && now - statSync(rollout).mtimeMs < CODEX_QUIET_MS;
+}
+
 export type CodexLastTurn = { kind: "none" } | { kind: "running"; at: number; quietFor: number } | { kind: "done"; at: number } | { kind: "aborted"; at: number; turn: string };
 
-function tail(file: string, bytes: number): string[] {
-  const size = statSync(file).size;
-  const len = Math.min(size, bytes);
-  const buf = Buffer.alloc(len);
+const CHUNK = 256 * 1024;
+
+function* backwards(file: string): Generator<string> {
   const fd = openSync(file, "r");
   try {
-    readSync(fd, buf, 0, len, size - len);
+    let end = statSync(file).size;
+    let carry = Buffer.alloc(0);
+    while (end > 0) {
+      const len = Math.min(end, CHUNK);
+      const buf = Buffer.alloc(len);
+      readSync(fd, buf, 0, len, end - len);
+      end -= len;
+      const joined = Buffer.concat([buf, carry]);
+      const first = joined.indexOf(10);
+      if (first === -1) {
+        carry = joined;
+        continue;
+      }
+      carry = joined.subarray(0, first);
+      const lines = joined
+        .subarray(first + 1)
+        .toString("utf8")
+        .split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) yield lines[i]!;
+    }
+    if (carry.length) yield carry.toString("utf8");
   } finally {
     closeSync(fd);
   }
-  return buf.toString("utf8").split("\n").reverse();
 }
 
 export function codexLastTurn(rollout: string, now = Date.now()): CodexLastTurn {
-  for (const line of tail(rollout, 256 * 1024)) {
+  for (const line of backwards(rollout)) {
     if (!line.includes("task_started") && !line.includes("task_complete") && !line.includes("turn_aborted")) continue;
     let event: unknown;
     try {
       event = JSON.parse(line);
     } catch {
-      // A line cut by the tail's start: an older one may still say.
+      // A line that isn't whole JSON: an older one may still say.
       continue;
     }
     if (!event || typeof event !== "object") continue;

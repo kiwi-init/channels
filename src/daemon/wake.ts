@@ -18,7 +18,7 @@ import { seatRecordFor, wakeOn } from "./reach.ts";
 import { tmuxPane } from "../tmux-pane.ts";
 import { typeWake } from "./wake-pane.ts";
 import type { Seat } from "./seat.ts";
-import { codexControlSocket, codexHome, codexLastTurn, codexRollout, codexWindowRestart, startCodexQueue } from "./codex-queue.ts";
+import { CODEX_QUIET_MS, codexControlSocket, codexHome, codexLastTurn, codexRollout, codexWindowRestart, startCodexQueue } from "./codex-queue.ts";
 
 const WAKE_LOG_KEEP_BYTES = 1_000_000;
 
@@ -72,7 +72,6 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim().slice(0, 200);
 }
 const UNREAD_CHECK_MS = 30_000;
-const CODEX_QUIET_MS = 10 * 60_000;
 const UNTAKEN_WHY_MAX = 300;
 
 const utc = (at: number): string => `${new Date(at).toISOString().slice(11, 16)} UTC`;
@@ -262,14 +261,18 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
     }
     const last = codexLastTurn(rollout);
     if (last.kind === "running") {
+      if (last.quietFor < CODEX_QUIET_MS) {
+        setUntaken(seat, null);
+        return again();
+      }
       const turn =
         last.at < t.at
           ? `the wake is queued behind thread ${t.thread}'s turn that started at ${utc(last.at)}, before the wake, and is still running`
           : `a turn on thread ${t.thread} started at ${utc(last.at)}, after the wake, but hasn't read it yet`;
-      const quiet = last.quietFor >= CODEX_QUIET_MS ? `; nothing written to it since ${utc(Date.now() - last.quietFor)}: if the session moved to another thread, ${rejoinHint(seat)}` : "";
-      setUntaken(seat, `${turn}${quiet}`);
+      setUntaken(seat, `${turn}; nothing written to it since ${utc(Date.now() - last.quietFor)}: if the session moved to another thread, ${rejoinHint(seat)}`);
       return again();
     }
+    if (last.kind === "done" && Date.now() - last.at < wakeTakeMs) return again();
     if (last.kind !== "aborted") {
       setUntaken(seat, `Codex queued the wake for thread ${t.thread} but no turn read it in ${Math.round(wakeTakeMs / 1000)} s: if the session moved to another thread, ${rejoinHint(seat)}`);
       return again();

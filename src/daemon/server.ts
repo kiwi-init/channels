@@ -46,7 +46,7 @@ import { CHECKPOINT_WINDOW_MS } from "@kiwi/core/checkpoint-schedule.ts";
 import { followDocs } from "./doc-follow.ts";
 import { liveAbout, LiveBlobs, relayLiveIo } from "./live-blobs.ts";
 import { pathOf, seatWakes } from "./wake.ts";
-import { codexControlSocket, codexHome, codexServing, type CodexServing } from "./codex-queue.ts";
+import { codexControlSocket, codexHome, codexServing, codexWriting, type CodexServing } from "./codex-queue.ts";
 import { sampleRunning } from "../up/sample.ts";
 
 export const ACTIVITY_EVERY_MS = 3_000;
@@ -227,7 +227,8 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     seat.wasAbsent = absent;
     const path = shownPath(seat, live.path, live.served);
     const via = wakeOn(cfg, seat.alias, seat.agent) ? viaOf(path) : null;
-    const reach = reachOf(attached, record, now, pidAlive, path.kind !== "none");
+    const writing = record?.harness === "codex" && record.session && now?.state === "working" ? await codexWriting(record.session) : false;
+    const reach = reachOf(attached, record, now, pidAlive, path.kind !== "none", writing);
     void seat.live?.tick(now).catch(() => {});
     if (!force && JSON.stringify(now) === JSON.stringify(seat.activity) && via === seat.wakeVia && reach === seat.reach) return;
     seat.activity = now;

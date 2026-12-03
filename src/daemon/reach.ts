@@ -56,12 +56,13 @@ export function activityEnv(record: SeatRecord, base: Env): Env | null {
 
 export type Attached = "listener" | "session" | "none";
 
-export function reachOf(attached: Attached, record: SeatRecord | null, activity: Activity | undefined, alive: (pid: number) => boolean = pidAlive, wakes = true): Reach {
+export function reachOf(attached: Attached, record: SeatRecord | null, activity: Activity | undefined, alive: (pid: number) => boolean = pidAlive, wakes = true, writing = false): Reach {
   if (attached === "listener") return "listening";
   const heard = wakes || activity?.state === "working";
   if (attached === "session") return heard ? "running" : "unreachable";
   if (record?.pid) return alive(record.pid) && heard ? "running" : "unreachable";
-  return record?.harness === "grok" && activity?.state === "working" ? "running" : "unreachable";
+  const working = activity?.state === "working";
+  return (record?.harness === "grok" && working) || (record?.harness === "codex" && working && writing) ? "running" : "unreachable";
 }
 
 export function wakeHooked(cfg: Config, alias: string, agent: string): boolean {

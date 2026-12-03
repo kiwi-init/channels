@@ -659,7 +659,7 @@ export function presenceAnswers(on: { client: string; reach?: Reach; wake?: stri
 
 export function presenceWords(on: { client: string; reach?: Reach; readAt?: number; wake?: string; unarmed?: Unarmed; untaken?: Unarmed }, now = Date.now()): string {
   if (on.client !== "daemon") return `online (${inlineText(on.client, 40)})`;
-  const wake = isWakeVia(on.wake) ? `wakes via ${wakeWords(on.wake)}` : "can't be woken";
+  const wake = isWakeVia(on.wake) ? `wakes via ${wakeWords(on.wake)}` : on.reach === "running" ? "working; reads its messages when this turn ends" : "can't be woken";
   const alert = unarmedAlert(on.unarmed, now);
   const unarmed = alert ? ` · listener not armed for ${ago(on.unarmed?.since ?? now, now).replace(/ ago$/, "")}: ${inlineText(alert, 200)}` : "";
   const untaken = on.untaken ? ` · wake not taken for ${ago(on.untaken.since, now).replace(/ ago$/, "")}: ${inlineText(on.untaken.why, 300)}` : "";
