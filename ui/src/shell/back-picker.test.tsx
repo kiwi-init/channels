@@ -4,7 +4,21 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { UpOutcome } from "@kiwi/core/up-outcome.ts"
 import { notAnsweringWhy, placedWhy } from "@kiwi/core/up-outcome.ts"
 import type { BackRun } from "~/model"
-import { byChannel, checkedSeats, launcherSays, listedSeats, named, PickerBody, picksOf, ResultBody, seatKey, type LauncherCtl, type LauncherSaid, type PickerLoad } from "~/shell/back-picker"
+import {
+  byChannel,
+  canStartAny,
+  checkedSeats,
+  launcherSays,
+  listedSeats,
+  named,
+  PickerBody,
+  picksOf,
+  ResultBody,
+  seatKey,
+  type LauncherCtl,
+  type LauncherSaid,
+  type PickerLoad,
+} from "~/shell/back-picker"
 
 const SEATS: UpOutcome[] = [
   { channel: "kiwi", handle: "atlas", folder: "/w/kiwi", result: "planned", why: "kiwi up --seat atlas -c kiwi", before: true },
@@ -204,6 +218,69 @@ describe("Bring them back results (spec #21470)", () => {
   })
 })
 
+describe("Bring agents back: Claude agents only, in plain words (spec #22464)", () => {
+  const claude: UpOutcome = { channel: "kiwi", handle: "atlas", folder: "/w/kiwi", result: "planned", why: "kiwi up --seat atlas -c kiwi", nickname: "builder" }
+  const tool = (handle: string, harness: string, channel: string): UpOutcome => ({
+    channel,
+    handle,
+    folder: `/w/${channel}/${handle}`,
+    result: "skipped",
+    why: `kiwi up doesn't restore ${harness} seats yet: start it yourself in its folder`,
+    skip: "tool",
+  })
+  const others = [tool("sol", "codex", "kiwi"), tool("puff", "agy", "site"), tool("moon", "kimi", "site")]
+  const plain: UpOutcome = { channel: "site", handle: "dune", folder: "/w/site", result: "skipped", why: "it was joined from a plain terminal, not an agent's session", skip: "unsupported" }
+
+  test("Claude seats keep their rows; Codex, agy and Kimi seats are one line that opens to their names, channels and folders", () => {
+    const html = body({ at: "ready", choices: { seats: [claude, ...others, plain], tmux: true } })
+    expect(html.match(/type="checkbox"/g)?.length).toBe(1)
+    expect(html).toContain('builder<span class="back-seat-handle">@atlas</span>')
+    const folds = html.split("<details").slice(1)
+    const line = folds.filter((f) => f.includes("on other tools"))
+    expect(line).toHaveLength(1)
+    expect(line[0]).toContain("3 agents on other tools: start these yourself")
+    expect([...line[0]!.matchAll(/back-seat-name">([^<]+)/g)].map((m) => m[1])).toEqual(["sol", "puff", "moon"])
+    expect([...line[0]!.matchAll(/back-seat-path">([^<]+)/g)].map((m) => m[1])).toEqual(["/w/kiwi/sol", "/w/site/puff", "/w/site/moon"])
+    expect([...line[0]!.matchAll(/back-seat-channel">([^<]+)/g)].map((m) => m[1])).toEqual(["kiwi", "site", "site"])
+    expect(line[0]).not.toContain("doesn&#x27;t restore")
+    const still = folds.find((f) => f.includes("Can&#x27;t start from here"))
+    expect(still).toContain("Can&#x27;t start from here (1)")
+    expect(still).toContain('back-seat-name">dune<')
+    expect(still).not.toMatch(/sol|puff|moon/)
+    expect(html).not.toContain("Nothing here can start")
+  })
+
+  test("one agent on another tool reads in the singular", () => {
+    expect(body({ at: "ready", choices: { seats: [claude, others[0]!], tmux: true } })).toContain("1 agent on another tool: start it yourself")
+  })
+
+  test("with nothing startable and nothing to set up, the list says so in one line", () => {
+    const html = body({ at: "ready", choices: { seats: [...others, plain], tmux: true } })
+    expect(html).toContain("Nothing here can start from this computer")
+    expect(html).not.toContain("<fieldset")
+    const withLauncher = renderToStaticMarkup(
+      <PickerBody
+        load={{ at: "ready", choices: { seats: [...others, { ...plain, handle: "quill", skip: "launch", launch: "needs-launcher", vars: ["ANTHROPIC_AUTH_TOKEN"] }], tmux: true } }}
+        off={new Set()}
+        onToggle={() => {}}
+        onRetry={() => {}}
+        onCopy={() => {}}
+        launcher={{ said: new Map(), onSave: () => {} }}
+      />
+    )
+    expect(withLauncher).not.toContain("Nothing here can start")
+  })
+
+  test("the Start button shows only when something can start or be set up", () => {
+    const needs: UpOutcome = { ...plain, handle: "quill", skip: "launch", launch: "needs-launcher", vars: ["ANTHROPIC_AUTH_TOKEN"] }
+    expect(canStartAny([...others, plain], true)).toBe(false)
+    expect(canStartAny([...others, needs], true)).toBe(true)
+    expect(canStartAny([...others, needs], false)).toBe(false)
+    expect(canStartAny([claude, ...others], false)).toBe(true)
+    expect(canStartAny([{ ...claude, skip: "left" }], true)).toBe(false)
+  })
+})
+
 describe("Bring them back launcher and place (spec #21470)", () => {
   const quill: UpOutcome = {
     channel: "kiwi",
@@ -229,7 +306,8 @@ describe("Bring them back launcher and place (spec #21470)", () => {
     const needs = html.slice(html.indexOf('<section class="back-needs"'), html.indexOf("</section>"))
     expect(needs).toContain("Needs the command you start it with (1)")
     expect(needs).toContain("writer")
-    expect(needs).toContain("ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN")
+    expect(needs).toContain("writer starts through its own command. Type it once (for example claude-glm).")
+    expect(needs).not.toMatch(/ANTHROPIC|_TOKEN|_URL/)
     expect(needs).toContain('aria-label="The command you start writer with"')
     expect(needs).toContain('type="submit"')
     const fold = html.slice(html.indexOf("<details"), html.indexOf("</details>"))

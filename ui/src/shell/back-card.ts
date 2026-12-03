@@ -8,6 +8,7 @@ import type { BackRun, ThisComputer } from "~/model"
 
 const APART_WHY: Record<NonNullable<UpOutcome["skip"]>, Key> = {
   unsupported: "shell.updates.back.why.unsupported",
+  tool: "shell.updates.back.why.unsupported",
   unverified: "shell.updates.back.why.unverified",
   unknown: "shell.updates.back.why.unknown",
   left: "shell.updates.back.why.unknown",

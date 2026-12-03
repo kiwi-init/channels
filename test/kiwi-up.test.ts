@@ -304,9 +304,10 @@ test("seats kiwi up can't start are reported by name, never started", async () =
   place(dir, { alias: "ch", as: "rev", harness: "codex", session: "t", at: 1 }, { alias: "ch", as: "me", plain: true, at: 1 });
   const plans = planUp(loadConfig(), testLive);
   expect(plans.map((p) => [p.as, p.kind])).toEqual([
-    ["rev", "unsupported"],
+    ["rev", "tool"],
     ["me", "unsupported"],
   ]);
+  expect(plans.map((p) => planJson(p, true).skip)).toEqual(["tool", "unsupported"]);
   const [rev] = plans;
   if (!rev) throw new Error("no plan for rev");
   expect(outcomeLine({ plan: rev, result: "skipped", why: "x" })).toContain("rev in ch");

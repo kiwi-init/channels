@@ -158,7 +158,8 @@ label.back-seat:hover {
   text-overflow: ellipsis;
 }
 
-.back-seat-folder {
+.back-seat-folder,
+.back-seat-path {
   font-family: var(--mono);
 }
 

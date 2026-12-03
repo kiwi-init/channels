@@ -1,6 +1,6 @@
 export type UpResult = "restored" | "running" | "skipped" | "failed" | "printed" | "planned" | "waiting";
 
-type UpSkip = "unsupported" | "unverified" | "left" | "idle" | "unknown" | "launch";
+type UpSkip = "unsupported" | "tool" | "unverified" | "left" | "idle" | "unknown" | "launch";
 
 type UpLaunch = "unrecorded" | "replayable" | "unchecked" | "needs-launcher" | "not-replayable";
 
@@ -22,7 +22,7 @@ export interface UpOutcome {
 const RESULTS: readonly UpResult[] = ["restored", "running", "skipped", "failed", "printed", "planned", "waiting"];
 const REPORT_ID = /^[a-f0-9]{16,64}$/;
 const reportId = (v: unknown): string | null => (typeof v === "string" && REPORT_ID.test(v) ? v : null);
-const SKIPS: readonly UpSkip[] = ["unsupported", "unverified", "left", "idle", "unknown", "launch"];
+const SKIPS: readonly UpSkip[] = ["unsupported", "tool", "unverified", "left", "idle", "unknown", "launch"];
 const LAUNCHES: readonly UpLaunch[] = ["unrecorded", "replayable", "unchecked", "needs-launcher", "not-replayable"];
 const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const VARS_MAX = 100;

@@ -164,7 +164,7 @@ export async function bringPickedBack(picks: readonly UpPick[]): Promise<BackRun
 
 export type BackPrompt = NonNullable<ThisComputer["back"]>
 
-const APART = new Set(["unsupported", "unverified", "unknown"])
+const APART = new Set(["unsupported", "tool", "unverified", "unknown"])
 
 export function backPrompt(seats: readonly UpOutcome[] | null): BackPrompt | null {
   const before = (seats ?? []).filter((s) => s.before)

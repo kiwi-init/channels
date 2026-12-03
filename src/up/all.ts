@@ -66,6 +66,7 @@ export async function upAll(
         done.set(plan, { plan, result: "running", why: plan.why });
         break;
       case "unsupported":
+      case "tool":
       case "unknown":
       case "skipped":
       case "launch":

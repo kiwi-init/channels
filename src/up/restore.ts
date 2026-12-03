@@ -86,6 +86,7 @@ function refusal(alias: string, as: string, deps: RestoreDeps): Restored | { kin
     case "loop":
       return { kind: "failed", why: `${as} in ${alias} runs under kiwi loop: run kiwi up without --seat, and it starts the loop again` };
     case "unsupported":
+    case "tool":
     case "unknown":
     case "skipped":
     case "launch":

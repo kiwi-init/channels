@@ -144,7 +144,9 @@ const membership = (plans: readonly SeatPlan[]) =>
     const asked = new Map<string, string[]>();
     const order = [...plans.filter((p) => p.kind === "running"), ...plans.filter((p) => p.kind !== "running")];
     for (const p of order) asked.set(p.alias, [...(asked.get(p.alias) ?? []), p.as]);
-    const wanted = new Set(plans.filter((p) => p.kind === "restore" || p.kind === "loop" || p.kind === "idle" || p.kind === "unsupported" || p.kind === "launch").map((p) => p.alias));
+    const wanted = new Set(
+      plans.filter((p) => p.kind === "restore" || p.kind === "loop" || p.kind === "idle" || p.kind === "unsupported" || p.kind === "tool" || p.kind === "launch").map((p) => p.alias),
+    );
     const found = new Map<string, Roll>();
     for (const [alias, handles] of asked) if (wanted.has(alias)) found.set(alias, yield* readMembers(alias, handles));
     return (alias: string, as: string): Membership => membershipIn(alias, found.get(alias), as);

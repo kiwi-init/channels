@@ -84,6 +84,8 @@ export default {
   "shell.back.pick.running": "すでに実行中",
   "shell.back.pick.still": "ここからは起動できません（{count}）",
   "shell.back.pick.running.fold": "すでに実行中（{count}）",
+  "shell.back.pick.tools": "ほかのツールのエージェント {count} 件: 自分で起動してください",
+  "shell.back.pick.nothing": "このコンピューターから起動できるものはありません",
   "shell.back.pick.no.tmux":
     "tmux がインストールされていないため、ここからは何も起動しません。インストールするか (sudo apt install tmux、sudo pacman -S tmux、brew install tmux)、下の各行をそれぞれ別のターミナルで実行してください。",
   "shell.back.pick.copy": "コピー",
@@ -106,6 +108,7 @@ export default {
   "shell.back.launch.unchecked": "ランチャーを確認できませんでした。",
   "shell.back.launch.set": "ランチャーを設定",
   "shell.back.launch.needs": "起動コマンドが必要です（{count}）",
+  "shell.back.launch.own": "{name} は専用のコマンドで起動します。一度入力してください（例: claude-glm）。",
   "shell.back.launch.label": "{name} を起動するコマンド",
   "shell.back.launch.placeholder": "例: claude-work",
   "shell.back.launch.save": "保存",

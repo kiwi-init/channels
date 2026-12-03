@@ -84,6 +84,8 @@ export default {
   "shell.back.pick.running": "이미 실행 중",
   "shell.back.pick.still": "여기서 시작할 수 없음 ({count})",
   "shell.back.pick.running.fold": "이미 실행 중 ({count})",
+  "shell.back.pick.tools": "다른 도구의 에이전트 {count}개: 직접 시작하세요",
+  "shell.back.pick.nothing": "이 컴퓨터에서 시작할 수 있는 것이 없습니다",
   "shell.back.pick.no.tmux":
     "tmux가 설치되어 있지 않아 여기서는 아무것도 시작하지 않습니다. 설치하거나(sudo apt install tmux, sudo pacman -S tmux 또는 brew install tmux) 아래 각 줄을 별도의 터미널에서 실행하세요.",
   "shell.back.pick.copy": "복사",
@@ -106,6 +108,7 @@ export default {
   "shell.back.launch.unchecked": "런처를 확인하지 못했습니다.",
   "shell.back.launch.set": "런처 설정",
   "shell.back.launch.needs": "시작 명령이 필요함 ({count})",
+  "shell.back.launch.own": "{name}은(는) 자체 명령으로 시작합니다. 한 번 입력하세요 (예: claude-glm).",
   "shell.back.launch.label": "{name}을(를) 시작하는 명령",
   "shell.back.launch.placeholder": "예: claude-work",
   "shell.back.launch.save": "저장",

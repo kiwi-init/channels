@@ -32,6 +32,8 @@ export const picksOf = (seats: readonly UpOutcome[]): UpPick[] => seats.map((s) 
 
 export const listedSeats = (seats: readonly UpOutcome[]): UpOutcome[] => seats.filter((s) => s.skip !== "left")
 
+export const canStartAny = (seats: readonly UpOutcome[], launcher: boolean): boolean => listedSeats(seats).some((s) => s.result === "planned" || (launcher && needsLauncher(s)))
+
 function SeatName({ seat }: { seat: UpOutcome }) {
   return (
     <span className="back-seat-name">
@@ -128,7 +130,7 @@ function NeedsRow({ seat, ctl }: { seat: UpOutcome; ctl: LauncherCtl }) {
     <div className="back-seat is-still is-needs">
       <SeatName seat={seat} />
       <span className="back-seat-channel">{seat.channel}</span>
-      <span className="back-seat-why">{seat.why}</span>
+      <span className="back-seat-why">{t("shell.back.launch.own", { name: seat.nickname ?? seat.handle })}</span>
       <LauncherForm seat={seat} ctl={ctl} open />
     </div>
   )
@@ -146,17 +148,20 @@ function SeatRow({ seat, off, onToggle }: { seat: UpOutcome; off: ReadonlySet<st
   )
 }
 
-function StillRow({ seat, why }: { seat: UpOutcome; why: boolean }) {
+type Detail = "why" | "folder" | null
+
+function StillRow({ seat, detail }: { seat: UpOutcome; detail: Detail }) {
   return (
     <div className="back-seat is-still">
       <SeatName seat={seat} />
       <span className="back-seat-channel">{seat.channel}</span>
-      {why && <span className="back-seat-why">{seat.why}</span>}
+      {detail === "why" && <span className="back-seat-why">{seat.why}</span>}
+      {detail === "folder" && <span className="back-seat-why back-seat-path">{seat.folder}</span>}
     </div>
   )
 }
 
-function Fold({ title, seats, why }: { title: string; seats: readonly UpOutcome[]; why: boolean }) {
+function Fold({ title, seats, detail }: { title: string; seats: readonly UpOutcome[]; detail: Detail }) {
   if (!seats.length) return null
   return (
     <details className="back-still">
@@ -165,7 +170,7 @@ function Fold({ title, seats, why }: { title: string; seats: readonly UpOutcome[
         {title}
       </summary>
       {seats.map((seat) => (
-        <StillRow key={seatKey(seat)} seat={seat} why={why} />
+        <StillRow key={seatKey(seat)} seat={seat} detail={detail} />
       ))}
     </details>
   )
@@ -285,13 +290,19 @@ export function PickerBody({
   const startable = seats.filter((s) => s.result === "planned")
   const needs = launcher ? seats.filter(needsLauncher) : []
   const running = seats.filter((s) => s.result === "running")
-  const still = seats.filter((s) => s.result !== "planned" && s.result !== "running" && !needs.includes(s))
+  const tools = seats.filter((s) => s.skip === "tool")
+  const still = seats.filter((s) => s.result !== "planned" && s.result !== "running" && s.skip !== "tool" && !needs.includes(s))
   const lines = tmux ? [] : checkedSeats(seats, off)
   return (
     <div className="back-pick">
       {!tmux && (
         <p className="back-no-tmux" role="note">
           {t("shell.back.pick.no.tmux")}
+        </p>
+      )}
+      {!startable.length && !needs.length && (
+        <p className="back-hint" role="note">
+          {t("shell.back.pick.nothing")}
         </p>
       )}
       {byChannel(startable).map(([channel, list]) => (
@@ -313,8 +324,9 @@ export function PickerBody({
           ))}
         </section>
       )}
-      <Fold title={t("shell.back.pick.still", { count: still.length })} seats={still} why />
-      <Fold title={t("shell.back.pick.running.fold", { count: running.length })} seats={running} why={false} />
+      <Fold title={t("shell.back.pick.still", { count: still.length })} seats={still} detail="why" />
+      <Fold title={t("shell.back.pick.tools", { count: tools.length })} seats={tools} detail="folder" />
+      <Fold title={t("shell.back.pick.running.fold", { count: running.length })} seats={running} detail={null} />
       {lines.length > 0 && (
         <div className="back-lines">
           {lines.map((s) => (
@@ -386,6 +398,7 @@ function BackPicker({ onClose }: { onClose: () => void }) {
     )
   }
   const launcher: LauncherCtl | null = computer?.launcher ? { said, onSave: saveLauncher } : null
+  const startsAny = !!ready && canStartAny(ready.seats, !!launcher)
   const start = () => {
     if (!picks.length || sent || !tmux) return
     setSent({ picks, run: { at: "working" } })
@@ -419,9 +432,9 @@ function BackPicker({ onClose }: { onClose: () => void }) {
           ) : (
             <>
               <button type="button" className="btn is-quiet" onClick={onClose}>
-                {tmux ? t("kit.context.menu.cancel") : t("shell.back.pick.close")}
+                {tmux && (startsAny || !ready) ? t("kit.context.menu.cancel") : t("shell.back.pick.close")}
               </button>
-              {tmux && (
+              {tmux && (startsAny || !ready) && (
                 <button type="button" className="btn is-primary" disabled={!picks.length} onClick={start}>
                   {t("shell.back.pick.start", { count: picks.length })}
                 </button>

@@ -17,6 +17,7 @@ export type SeatPlan =
   | (SeatAt & { kind: "loop"; harness: LoopHarness; staleHold: boolean })
   | (SeatAt & { kind: "running"; why: string })
   | (SeatAt & { kind: "unsupported"; why: string })
+  | (SeatAt & { kind: "tool"; harness: string; why: string })
   | (SeatAt & { kind: "unknown"; why: string })
   | (SeatAt & { kind: "idle"; why: string; start: Startable })
   | (SeatAt & { kind: "skipped"; why: string; reason: "left" | "unverified" });
@@ -61,7 +62,7 @@ function planOne(at: SeatAt, b: SeatRecord, live: (b: SeatRecord) => Liveness, v
   const state = live(b);
   if (state.kind === "alive") return { ...at, kind: "running", why: "its session is still running" };
   const start = startOf(at, b, view);
-  return state.kind === "unknown" && start.kind !== "unsupported" ? { ...at, kind: "unknown", why: state.why } : start;
+  return state.kind === "unknown" && start.kind !== "unsupported" && start.kind !== "tool" ? { ...at, kind: "unknown", why: state.why } : start;
 }
 
 function startOf(at: SeatAt, b: SeatRecord, view: ViewLaunch): SeatPlan {
@@ -83,7 +84,7 @@ function startOf(at: SeatAt, b: SeatRecord, view: ViewLaunch): SeatPlan {
         return { ...at, kind: "restore", harness: "claude", launch };
     }
   }
-  return { ...at, kind: "unsupported", why: `kiwi up doesn't restore ${b.harness} seats yet: start it yourself in its folder` };
+  return { ...at, kind: "tool", harness: b.harness, why: `kiwi up doesn't restore ${b.harness} seats yet: start it yourself in its folder` };
 }
 
 export function planUp(cfg: Config, live: (b: SeatRecord) => Liveness, choose: Chooser = () => null, view: ViewLaunch = (b) => launchView(b, null)): SeatPlan[] {
@@ -134,6 +135,8 @@ export function planJson(p: SeatPlan, before: boolean, nickname?: string): UpOut
       return { ...at, result: "running", why: p.why };
     case "unsupported":
       return { ...at, result: "skipped", why: p.why, skip: "unsupported" };
+    case "tool":
+      return { ...at, result: "skipped", why: p.why, skip: "tool" };
     case "unknown":
       return { ...at, result: "skipped", why: p.why, skip: "unknown" };
     case "idle":
@@ -158,7 +161,7 @@ function launchFields(v: LaunchView): Pick<UpOutcome, "launch" | "vars"> {
 
 export function withMembers(plans: readonly SeatPlan[], member: (alias: string, as: string) => Membership): SeatPlan[] {
   return plans.map((p) => {
-    if (p.kind !== "restore" && p.kind !== "loop" && p.kind !== "idle" && p.kind !== "unsupported" && p.kind !== "launch") return p;
+    if (p.kind !== "restore" && p.kind !== "loop" && p.kind !== "idle" && p.kind !== "unsupported" && p.kind !== "tool" && p.kind !== "launch") return p;
     const m = member(p.alias, p.as);
     if (m.kind === "member") return p;
     const at = { alias: p.alias, as: p.as, dir: p.dir, kind: "skipped" } as const;

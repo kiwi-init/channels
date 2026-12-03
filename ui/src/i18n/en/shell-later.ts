@@ -30,6 +30,8 @@ const words = {
   "shell.back.pick.running": "Already running",
   "shell.back.pick.still": "Can't start from here ({count})",
   "shell.back.pick.running.fold": "Already running ({count})",
+  "shell.back.pick.tools": { one: "{count} agent on another tool: start it yourself", other: "{count} agents on other tools: start these yourself" },
+  "shell.back.pick.nothing": "Nothing here can start from this computer",
   "shell.back.pick.no.tmux":
     "tmux isn't installed, so nothing starts from here. Install it (sudo apt install tmux, sudo pacman -S tmux or brew install tmux), or run each line below in its own terminal.",
   "shell.back.pick.copy": "Copy",
@@ -52,6 +54,7 @@ const words = {
   "shell.back.launch.unchecked": "Its launcher couldn't be checked.",
   "shell.back.launch.set": "Set launcher",
   "shell.back.launch.needs": "Needs the command you start it with ({count})",
+  "shell.back.launch.own": "{name} starts through its own command. Type it once (for example claude-glm).",
   "shell.back.launch.label": "The command you start {name} with",
   "shell.back.launch.placeholder": "e.g. claude-work",
   "shell.back.launch.save": "Save",

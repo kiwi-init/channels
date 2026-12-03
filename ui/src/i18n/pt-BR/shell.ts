@@ -84,6 +84,8 @@ export default {
   "shell.back.pick.running": "Já está rodando",
   "shell.back.pick.still": "Não iniciam daqui ({count})",
   "shell.back.pick.running.fold": "Já estão rodando ({count})",
+  "shell.back.pick.tools": { one: "{count} agente em outra ferramenta: inicie-o você mesmo", other: "{count} agentes em outras ferramentas: inicie-os você mesmo" },
+  "shell.back.pick.nothing": "Nada aqui pode ser iniciado deste computador",
   "shell.back.pick.no.tmux":
     "O tmux não está instalado, então nada inicia daqui. Instale-o (sudo apt install tmux, sudo pacman -S tmux ou brew install tmux) ou rode cada linha abaixo no próprio terminal.",
   "shell.back.pick.copy": "Copiar",
@@ -106,6 +108,7 @@ export default {
   "shell.back.launch.unchecked": "Não foi possível verificar o lançador dele.",
   "shell.back.launch.set": "Definir lançador",
   "shell.back.launch.needs": "Precisam do comando com que você os inicia ({count})",
+  "shell.back.launch.own": "{name} inicia pelo próprio comando. Digite-o uma vez (por exemplo, claude-glm).",
   "shell.back.launch.label": "O comando com que você inicia {name}",
   "shell.back.launch.placeholder": "ex.: claude-work",
   "shell.back.launch.save": "Salvar",

@@ -115,7 +115,7 @@ const RESTARTED: NonNullable<ThisComputer["back"]> = {
     { channel: "kiwi", handle: "atlas", folder: "~/code/kiwi", result: "planned", why: "kiwi up --seat atlas -c kiwi", before: true },
     { channel: "kiwi", handle: "win", folder: "~/code/kiwi", result: "planned", why: "kiwi up --seat win -c kiwi", before: true },
   ],
-  apart: [{ channel: "kiwi", handle: "sage", folder: "~/code/kiwi", result: "skipped", why: "kiwi up doesn't restore codex seats yet", skip: "unsupported", before: true }],
+  apart: [{ channel: "kiwi", handle: "sage", folder: "~/code/kiwi", result: "skipped", why: "kiwi up doesn't restore codex seats yet", skip: "tool", before: true }],
 }
 
 const CHOICES: UpOutcome[] = [
@@ -140,9 +140,19 @@ const CHOICES: UpOutcome[] = [
     folder: "~/code/kiwi",
     result: "skipped",
     why: "kiwi up doesn't restore codex seats yet: start it yourself in its folder",
-    skip: "unsupported",
+    skip: "tool",
     before: true,
     nickname: "second-look",
+  },
+  {
+    channel: "site",
+    handle: "orbit",
+    folder: "~/code/site",
+    result: "skipped",
+    why: "kiwi up doesn't restore agy seats yet: start it yourself in its folder",
+    skip: "tool",
+    before: true,
+    nickname: "helper",
   },
   { channel: "kiwi", handle: "moss", folder: "~/code/kiwi", result: "skipped", why: "it left the channel or was removed", skip: "left", before: true },
   { channel: "kiwi", handle: "fern", folder: "~/code/kiwi", result: "skipped", why: "it left the channel or was removed", skip: "left", before: false },
