@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, updateConfig } from "../src/config.ts";
 import { processStart } from "../src/pid.ts";
-import { hereAs, rejoinSeat, seatsAt, seatsFor, type Binding, type Listener } from "../src/seats.ts";
+import { hereAs, notePlainPlace, rejoinSeat, seatsAt, seatsFor, upgradeLegacySeat, type Binding, type Listener } from "../src/seats.ts";
 
 const DEAD = 2 ** 22 + 23457;
 const NO_ENV = {};
@@ -129,5 +129,110 @@ describe("the takeover guard of spec #20477", () => {
     seat({ as: "nova", harness: "claude", session: "c1", pid: DEAD });
     expect(rejoinSeat(dir, "ch", "nova", { harness: "agy", session: "agy-new" }, NONE, NO_ENV)).toBeNull();
     expect(seatOf("nova")?.session).toBe("c1");
+  });
+});
+
+describe("legacy seat upgrade on tokenless join (#2805)", () => {
+  const tmuxEnv = () => {
+    const tmux = join(home, "tmux");
+    const sock = join(home, "tmux-sock");
+    writeFileSync(tmux, ["#!/bin/sh", 'case "$7" in', `  %9) echo "${process.pid}\t12345\tmain:0.0" ;;`, "  *) exit 1 ;;", "esac", ""].join("\n"), { mode: 0o755 });
+    return { TMUX: `${sock},1,0`, TMUX_PANE: "%9", KIWI_TMUX: tmux };
+  };
+
+  test("with continuity by pid + process start: records harness and wake pane on that one binding", () => {
+    seat({ as: "coder", pid: process.pid, started });
+    seat({ as: "other", harness: "claude", session: "c1", pid: DEAD });
+    const env = tmuxEnv();
+    const who = { harness: "mcode" as const, session: `mcode-pid-${process.pid}`, pid: process.pid };
+
+    const res = upgradeLegacySeat(dir, "ch", undefined, who, env);
+    expect(res?.kind).toBe("upgraded");
+    expect(seatOf("coder")).toMatchObject({
+      as: "coder",
+      harness: "mcode",
+      pid: process.pid,
+      started,
+      tmux: { socket: join(home, "tmux-sock"), pane: "%9", where: { server: "12345", address: "main:0.0" } },
+    });
+    expect(seatOf("other")).toMatchObject({ as: "other", harness: "claude", session: "c1" });
+    expect(seatOf("other")?.tmux).toBeUndefined();
+  });
+
+  test("with continuity by real session id: records harness and wake pane", () => {
+    seat({ as: "sol", session: "thread-live" });
+    const env = tmuxEnv();
+    const res = upgradeLegacySeat(dir, "ch", undefined, { harness: "codex", session: "thread-live" }, env);
+    expect(res?.kind).toBe("upgraded");
+    expect(seatOf("sol")).toMatchObject({
+      as: "sol",
+      harness: "codex",
+      session: "thread-live",
+      tmux: { socket: join(home, "tmux-sock"), pane: "%9" },
+    });
+  });
+
+  test("without continuity (plain: true, no session/pid/start): leaves intact and returns join code command target", () => {
+    seat({ as: "mcode", plain: true });
+    const env = tmuxEnv();
+    const who = { harness: "deepcode" as const, session: `deepcode-pid-${process.pid}`, pid: process.pid };
+    const before = JSON.stringify(loadConfig().bindings);
+
+    const res = upgradeLegacySeat(dir, "ch", undefined, who, env);
+    expect(res).toMatchObject({ kind: "plain", code: "mc2-x", seat: { as: "mcode", plain: true } });
+    expect(JSON.stringify(loadConfig().bindings)).toBe(before);
+    expect(seatOf("mcode")?.harness).toBeUndefined();
+    expect(seatOf("mcode")?.tmux).toBeUndefined();
+  });
+
+  test("shared seat lookup and notePlainPlace never upgrade a legacy binding without harness", () => {
+    seat({ as: "coder", session: "thread-shared", pid: process.pid, started });
+    const env = tmuxEnv();
+    const who = { harness: "codex" as const, session: "thread-shared", pid: process.pid };
+
+    seatsFor(dir, { who, env });
+    notePlainPlace("ch", "coder", who, env);
+    expect(seatOf("coder")?.harness).toBeUndefined();
+  });
+
+  test("unrelated session with --as and bindings of a different harness upgrade nothing", () => {
+    seat({ as: "coder", pid: DEAD, started: "gone:1" });
+    seat({ as: "alice", harness: "claude", pid: process.pid, started });
+    const env = tmuxEnv();
+
+    expect(upgradeLegacySeat(dir, "ch", "coder", { harness: "mcode", session: `mcode-pid-${process.pid}`, pid: process.pid }, env)).toBeNull();
+    expect(seatOf("coder")?.harness).toBeUndefined();
+    expect(seatOf("coder")?.tmux).toBeUndefined();
+
+    expect(upgradeLegacySeat(dir, "ch", "alice", { harness: "mcode", session: `mcode-pid-${process.pid}`, pid: process.pid }, env)).toBeNull();
+    expect(seatOf("alice")?.harness).toBe("claude");
+    expect(seatOf("alice")?.tmux).toBeUndefined();
+  });
+
+  test("CLI tokenless join prints exact kiwi join <code> --as NAME on a plain legacy binding without continuity", async () => {
+    seat({ as: "mcode", plain: true });
+    const env = {
+      ...process.env,
+      KIWI_HOME: home,
+      KIWI_HARNESS: "mcode",
+      CLAUDECODE: "",
+      CLAUDE_CODE_SESSION_ID: "",
+      CLAUDE_PID: "",
+      CODEX_THREAD_ID: "",
+      ANTIGRAVITY_AGENT: "",
+      ANTIGRAVITY_CONVERSATION_ID: "",
+    };
+    const p = Bun.spawn(["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "-c", "ch", "join"], {
+      cwd: dir,
+      env,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
+    expect(code).not.toBe(0);
+    expect(err).toContain("kiwi join mc2-x --as mcode");
+    expect(seatOf("mcode")).toMatchObject({ as: "mcode", plain: true });
+    expect(seatOf("mcode")?.harness).toBeUndefined();
   });
 });

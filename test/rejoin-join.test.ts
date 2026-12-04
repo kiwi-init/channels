@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { sessionFingerprint } from "@kiwi/core/session-print.ts";
@@ -114,4 +114,43 @@ test("a Codex seat that recorded no process is refused, and told to join once wi
   expect(code).not.toBe(0);
   expect(err).toContain("join once with the channel's code");
   expect(mySeat()?.session).toBe("thread-older");
+});
+
+test("tokenless join upgrades a legacy binding with matching session continuity and records its tmux pane (#2805)", async () => {
+  const tmux = joinPath(shells, "tmux");
+  const sock = joinPath(shells, "tmux-sock");
+  writeFileSync(tmux, ["#!/bin/sh", 'case "$7" in', `  %4) echo "${process.pid}\t999\twork:0.0" ;;`, "  *) exit 1 ;;", "esac", ""].join("\n"), { mode: 0o755 });
+  setSeat({ session: "thread-legacy" }, ["harness", "pid", "started", "plain", "tmux"]);
+  const child = spawn(agent, ["join"], { ...codex("thread-legacy"), TMUX: `${sock},1,0`, TMUX_PANE: "%4", KIWI_TMUX: tmux });
+  try {
+    await until(async () => inAgent(() => mySeat()?.harness === "codex"), "legacy seat upgrade");
+  } finally {
+    child.kill();
+    await child.exited;
+  }
+  expect(mySeat()).toMatchObject({
+    harness: "codex",
+    session: "thread-legacy",
+    tmux: { socket: sock, pane: "%4", where: { server: "999", address: "work:0.0" } },
+  });
+});
+
+test("tokenless join on a plain legacy binding without continuity leaves it intact and prints kiwi join <code> --as NAME (#2805)", async () => {
+  setSeat({ plain: true }, ["harness", "session", "pid", "started", "tmux"]);
+  const chanCode = inAgent(() => Object.values(loadConfig().channels)[0]?.code ?? "");
+  expect(chanCode).toBeTruthy();
+
+  const child = spawn(agent, ["join"], { ...NOT_CLAUDE, CODEX_THREAD_ID: "", KIWI_HARNESS: "mcode" });
+  const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  expect(code).not.toBe(0);
+  expect(err).toContain(`kiwi join ${chanCode} --as ${me}`);
+  expect(mySeat()).toMatchObject({ as: me, plain: true });
+  expect(mySeat()?.harness).toBeUndefined();
+  expect(mySeat()?.tmux).toBeUndefined();
+
+  const named = await join({ ...NOT_CLAUDE, CODEX_THREAD_ID: "", KIWI_HARNESS: "deepcode" });
+  expect(named.code).not.toBe(0);
+  expect(named.err).toContain(`kiwi join ${chanCode} --as ${me}`);
+  expect(mySeat()).toMatchObject({ as: me, plain: true });
+  expect(mySeat()?.harness).toBeUndefined();
 });

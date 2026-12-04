@@ -13,7 +13,7 @@ import { heldText, seatHeldAway } from "../../hold.ts";
 import { decodeJoinCode, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { freeAgentName, handleFor, inlineText, type Member } from "@kiwi/core/membership.ts";
 import { freeHandle } from "@kiwi/core/handles.ts";
-import { baseName, provenSeat, rejoinSeat, seatsNear, shellKey, tooBroad } from "../../seats.ts";
+import { baseName, provenSeat, rejoinSeat, seatsNear, shellKey, tooBroad, upgradeLegacySeat } from "../../seats.ts";
 import { liveListeners, refreshListeners } from "../../hooks/listeners.ts";
 import { asOption, channelOption } from "@kiwi/core/wake.ts";
 import { cardLine, charterLines, holdLine, leadLine, parseDuration } from "@kiwi/core/format.ts";
@@ -125,7 +125,13 @@ export const joinCommands: Record<string, Command> = {
         const alias = yield* channelAlias();
         const who = declaredHere();
         yield* Effect.promise(() => refreshListeners());
-        const rejoin = rejoinSeat(process.cwd(), alias, opt.as ?? process.env.KIWI_AS, who, liveListeners());
+        const as = opt.as ?? process.env.KIWI_AS;
+        const legacy = upgradeLegacySeat(process.cwd(), alias, as, who);
+        if (legacy?.kind === "plain") {
+          const cmd = legacy.code ? `kiwi join ${legacy.code} ${asOption(legacy.seat.as)}` : `kiwi join <code-for-${alias}> ${asOption(legacy.seat.as)}`;
+          return yield* die(`nothing shows ${legacy.seat.as} in ${alias} belongs to this session (joined from a plain terminal with no session or process): run ${cmd}`);
+        }
+        const rejoin = rejoinSeat(process.cwd(), alias, as, who, liveListeners());
         if (rejoin?.kind === "refused") return yield* die(`not rejoined: ${rejoin.why}`);
         const held = yield* session();
         if (rejoin?.kind === "rebound") {

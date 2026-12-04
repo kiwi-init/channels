@@ -416,6 +416,71 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
   return moved ? { kind: "rebound", seat: moved, from: b.session ?? "" } : { kind: "refused", why: `${name} changed while this join ran: run it again` };
 }
 
+export type LegacyUpgrade = { kind: "upgraded"; seat: Binding } | { kind: "plain"; seat: Binding; code?: string };
+
+function matchesContinuity(b: Pick<Binding, "session" | "pid" | "started">, who: Here): boolean {
+  if (!!b.session && !/-pid-\d+$/.test(b.session) && !!who.session && b.session === who.session) return true;
+  return sameProcess(b, who);
+}
+
+function isLegacyPlain(b: Pick<Binding, "harness" | "plain" | "session" | "pid" | "started">): boolean {
+  return !b.harness && b.plain === true && !b.session && !b.pid && !b.started;
+}
+
+export function upgradeLegacySeat(from: string, alias: string, as: string | undefined, who: Here, env: Record<string, string | undefined> = process.env): LegacyUpgrade | null {
+  const harness = who.harness;
+  if (!harness) return null;
+  const cfg = loadConfig();
+  if (!cfg.channels[alias]) return null;
+  const home = seatHome(cfg, from);
+  let dir = "";
+  let found: Binding[] = [];
+  for (let d = resolve(home); !tooBroad(d) && !found.length; d = dirname(d)) {
+    const here = seatsAt(cfg, d).filter((b) => b.alias === alias && (!as || b.as === as));
+    if (here.length) {
+      dir = d;
+      found = here;
+    }
+  }
+  if (!found.length) return null;
+
+  const candidates = found.filter((b) => !b.harness && !seatHeldAway(cfg, alias, b.as, env) && matchesContinuity(b, who));
+  if (candidates.length === 1) {
+    const target = candidates[0]!;
+    const place = truePlace(env);
+    let upgraded: Binding | null = null;
+    updateConfig((c) => {
+      const current = seatsAt(c, dir).filter((b) => b.alias === alias && (!as || b.as === as) && !b.harness && !seatHeldAway(c, alias, b.as, env) && matchesContinuity(b, who));
+      if (current.length !== 1 || !sameSeat(current[0]!, target)) return;
+      const cur = current[0]!;
+      const next: Binding = {
+        ...omit(cur, "tmux", "plain"),
+        harness,
+        ...place,
+        ...(who.session && !cur.session ? { session: who.session } : {}),
+      };
+      upgraded = next;
+      store(
+        c,
+        dir,
+        seatsAt(c, dir).map((x) => (sameSeat(x, target) ? next : x)),
+      );
+    });
+    return upgraded ? { kind: "upgraded", seat: upgraded } : null;
+  }
+
+  const ownsKnown = found.some((b) => (b.session && b.session === who.session) || sameProcess(b, who) || (b.harness === harness && (!as || b.as === as)));
+  if (!ownsKnown) {
+    const plain = found.filter(isLegacyPlain);
+    if (plain.length === 1) {
+      const seat = plain[0]!;
+      const code = cfg.channels[alias]?.code;
+      return { kind: "plain", seat, ...(code ? { code } : {}) };
+    }
+  }
+  return null;
+}
+
 const asFlag = (as: string): string => `--as ${as}`;
 
 export interface Unserved {
