@@ -9,6 +9,7 @@ import type { ProcessTree } from "../src/ancestry.ts";
 import { loadConfig, updateConfig, wipeChannel } from "../src/config.ts";
 import { freeAgentName } from "@kiwi/core/membership.ts";
 import { keyOf, newSeatToken, SEAT_TOKEN, UP_LAUNCH } from "../src/hold.ts";
+import { processStart } from "../src/pid.ts";
 import { unservedText } from "../src/hooks/taken.ts";
 import {
   baseName,
@@ -19,6 +20,7 @@ import {
   forgetDeparted,
   here,
   hereAs,
+  legacyRejoins,
   offerOnce,
   ownSeatsUnserved,
   provenSeat,
@@ -28,6 +30,8 @@ import {
   seatsFor,
   seatsHeldAnywhere,
   sessionNeighbours,
+  upgradeLegacySeat,
+  type Binding,
 } from "../src/seats.ts";
 
 let home = "";
@@ -990,5 +994,129 @@ describe("a pending join is keyed by who asks (#20527)", () => {
     expect(shellKey({ harness: "claude", pid: 4242 }, unknown)).toBeNull();
     expect(shellKey({}, unknown)).toBeNull();
     expect(shellKey({ harness: "codex", session: "t1" }, unknown)).toBe("t1");
+  });
+});
+
+describe("a plain join upgrades a seat made before its harness was known (T23507)", () => {
+  const SOCKET = "/tmp/tmux-0/default";
+  const DEAD = 2 ** 22 + 23457;
+  const started = processStart(process.pid)!;
+  const mcode = { harness: "mcode" as const, session: `mcode-pid-${process.pid}`, pid: process.pid };
+  const pane = (): Record<string, string> => {
+    const shim = join(home, "tmux");
+    writeFileSync(shim, ["#!/bin/sh", 'case "$7" in', `  %7) printf '%s\\t%s\\t%s\\n' ${process.pid} 4242 ch:0.0 ;;`, "  *) exit 1 ;;", "esac", ""].join("\n"), { mode: 0o755 });
+    return { TMUX: `${SOCKET},1,0`, TMUX_PANE: "%7", KIWI_TMUX: shim };
+  };
+  const seat = (fields: Partial<Binding>): Binding => {
+    const b = { alias: "ch", as: "me", at: 1, ...fields } as Binding;
+    updateConfig((c) => {
+      c.bindings = { [dir]: b };
+    });
+    return b;
+  };
+
+  test("the binding whose process this session is gets the detected harness and this session's pane", () => {
+    const b = seat({ pid: process.pid, started, model: "model-id", tmux: { socket: "/old", pane: "%1" } });
+    expect(upgradeLegacySeat(dir, "ch", undefined, mcode, pane())).toMatchObject({ kind: "upgraded", seat: { harness: "mcode" } });
+    expect(seatsAt(loadConfig(), dir)).toEqual([{ ...b, harness: "mcode", tmux: { socket: SOCKET, pane: "%7", where: { server: "4242", address: "ch:0.0" } } }]);
+  });
+
+  test("a real session id that matches this session's upgrades it the same way", () => {
+    seat({ session: "claude-session", plain: true });
+    expect(upgradeLegacySeat(dir, "ch", undefined, { harness: "claude", session: "claude-session" }, {})).toMatchObject({ kind: "upgraded" });
+    expect(seatsAt(loadConfig(), dir)).toEqual([{ alias: "ch", as: "me", at: 1, session: "claude-session", harness: "claude" }]);
+  });
+
+  test("outside tmux the pane it recorded before is dropped, since it isn't this session's", () => {
+    seat({ pid: process.pid, started, tmux: { socket: "/old", pane: "%1" } });
+    expect(upgradeLegacySeat(dir, "ch", undefined, mcode, {})).toMatchObject({ kind: "upgraded" });
+    expect(seatsAt(loadConfig(), dir)).toEqual([{ alias: "ch", as: "me", at: 1, pid: process.pid, started, harness: "mcode" }]);
+  });
+
+  test("a binding that records no session or process stays as it is, and the join is told which code rejoin takes it back", () => {
+    const b = seat({ plain: true, model: "model-id", tmux: { socket: SOCKET, pane: "%0" } });
+    expect(upgradeLegacySeat(dir, "ch", undefined, mcode, {})).toEqual({ kind: "left", alias: "ch", seats: [{ as: "me", code: "mc2-x" }] });
+    expect(seatsAt(loadConfig(), dir)).toEqual([b]);
+  });
+
+  test("a named seat whose process is gone is left as it is, and the join is told which code rejoin takes it back", () => {
+    const b = seat({ pid: DEAD, started: "gone:1" });
+    expect(upgradeLegacySeat(dir, "ch", "me", mcode, {})).toEqual({ kind: "left", alias: "ch", seats: [{ as: "me", code: "mc2-x" }] });
+    expect(upgradeLegacySeat(dir, "ch", undefined, mcode, {})).toBeNull();
+    expect(seatsAt(loadConfig(), dir)).toEqual([b]);
+  });
+
+  test("another session's process, even naming the handle with --as, upgrades nothing", () => {
+    const b = seat({ pid: process.ppid, started: processStart(process.ppid)! });
+    expect(upgradeLegacySeat(dir, "ch", "me", mcode, {})).toBeNull();
+    expect(seatsAt(loadConfig(), dir)).toEqual([b]);
+  });
+
+  test("another session's session id upgrades nothing", () => {
+    const b = seat({ session: "other-session" });
+    expect(upgradeLegacySeat(dir, "ch", "me", { harness: "claude", session: "claude-session" }, {})).toBeNull();
+    expect(seatsAt(loadConfig(), dir)).toEqual([b]);
+  });
+
+  test("a binding that names another harness is left alone", () => {
+    const b = seat({ harness: "claude", session: "claude-session", pid: process.pid, started });
+    expect(upgradeLegacySeat(dir, "ch", "me", mcode, {})).toBeNull();
+    expect(seatsAt(loadConfig(), dir)).toEqual([b]);
+  });
+
+  test("the one seat this session can prove is upgraded beside a neighbor with nothing to prove", () => {
+    const mine: Binding = { alias: "ch", as: "me", pid: process.pid, started, at: 1 };
+    const theirs: Binding = { alias: "ch", as: "other", plain: true, at: 1 };
+    updateConfig((c) => {
+      c.bindings = { [dir]: [mine, theirs] };
+    });
+    expect(upgradeLegacySeat(dir, "ch", undefined, mcode, {})).toMatchObject({ kind: "upgraded", seat: { as: "me", harness: "mcode" } });
+    expect(seatsAt(loadConfig(), dir)).toEqual([{ ...mine, harness: "mcode" }, theirs]);
+  });
+
+  test("when two seats both pass proof the join upgrades neither and asks for a handle", () => {
+    const bySession: Binding = { alias: "ch", as: "me", session: "claude-session", at: 1 };
+    const byProcess: Binding = { alias: "ch", as: "other", pid: process.pid, started, at: 1 };
+    const claude = { harness: "claude" as const, session: "claude-session", pid: process.pid };
+    updateConfig((c) => {
+      c.bindings = { [dir]: [bySession, byProcess] };
+    });
+    expect(upgradeLegacySeat(dir, "ch", undefined, claude, {})).toEqual({ kind: "ambiguous", alias: "ch", names: ["me", "other"] });
+    expect(seatsAt(loadConfig(), dir)).toEqual([bySession, byProcess]);
+    expect(upgradeLegacySeat(dir, "ch", "other", claude, {})).toMatchObject({ kind: "upgraded" });
+    expect(seatsAt(loadConfig(), dir)).toEqual([bySession, { ...byProcess, harness: "claude" }]);
+  });
+
+  test("a seat its loop holds is not written to", () => {
+    const b = seat({ pid: process.pid, started, hold: { key: keyOf("a-loop"), at: 1, holder: { pid: process.pid, started } } });
+    expect(upgradeLegacySeat(dir, "ch", undefined, mcode, {})).toBeNull();
+    expect(seatsAt(loadConfig(), dir)).toEqual([b]);
+  });
+
+  test("a plain terminal has no harness to record and is told nothing", () => {
+    const b = seat({ plain: true });
+    expect(upgradeLegacySeat(dir, "ch", undefined, {}, {})).toBeNull();
+    expect(legacyRejoins(dir, {})).toEqual([]);
+    expect(seatsAt(loadConfig(), dir)).toEqual([b]);
+  });
+
+  test("legacyRejoins names the harness-less seats with nothing to prove them, in the nearest folder that has any", () => {
+    updateConfig((c) => {
+      c.bindings = {
+        [dir]: [
+          { alias: "ch", as: "me", plain: true, at: 1 },
+          { alias: "other", as: "me-too", at: 1 },
+          { alias: "ch", as: "proven", pid: process.pid, started },
+          { alias: "ch", as: "dead", pid: DEAD, started: "gone:1" },
+          { alias: "gone", as: "no-channel", plain: true },
+        ],
+      };
+    });
+    expect(legacyRejoins(dir, mcode)).toEqual([
+      { alias: "ch", as: "me", code: "mc2-x" },
+      { alias: "other", as: "me-too", code: "mc2-y" },
+    ]);
+    expect(legacyRejoins(dir, mcode, "me-too")).toEqual([{ alias: "other", as: "me-too", code: "mc2-y" }]);
+    expect(legacyRejoins(dir, mcode, "dead")).toEqual([{ alias: "ch", as: "dead", code: "mc2-x" }]);
   });
 });
