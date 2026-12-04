@@ -89,10 +89,10 @@ jobs:
             *) pick="$all" ;;
           esac
           for j in $pick; do case " $all $phones " in *" $j "*) ;; *) echo "no job named $j; the jobs are: $all $phones"; exit 1 ;; esac; done
-          json=$(for j in $all $phones; do case " $pick " in *" $j "*) v=true ;; *) v=false ;; esac; printf '"%s":%s,' "$j" "$v"; done)
+          json=$(for j in $all $phones shots-webkit-1 shots-webkit-2; do case " $pick " in *" ${j%-webkit-[12]} "*) v=true ;; *) v=false ;; esac; printf '"%s":%s,' "$j" "$v"; done)
           echo "run={${json%,}}" >> "$GITHUB_OUTPUT"
       - run: |
-          legs='["repo / static","test / unit","test / flows","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / doc, view","build / fuzz","build / shots, chromium","build / shots, webkit","desktop / mac","desktop / linux, ubuntu-24.04","desktop / linux, ubuntu-26.04","desktop / distros, arch","cli / macos","ci-ok"]'
+          legs='["repo / static","test / unit","test / flows","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / doc, view","build / fuzz","build / shots, chromium","build / shots, webkit 1","build / shots, webkit 2","desktop / mac","desktop / linux, ubuntu-24.04","desktop / linux, ubuntu-26.04","desktop / distros, arch","cli / macos","ci-ok"]'
           printf '%s' "$legs" > ci-legs.json
         if: github.event_name == 'push'
       - name: upload the expected legs manifest
@@ -472,6 +472,7 @@ jobs:
           wait "$webkit" || status=1
           exit "$status"
 
+  # The ui shots and checks: Chromium in one job, WebKit in two parts balanced on the 2026-12-03 step times (#2801), about 8 minutes each. The plan selects all three as shots, and ci-ok requires each WebKit part on its own.
   shots:
     name: build / shots, ${{ matrix.engine }}
     needs: plan
@@ -479,10 +480,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
-      fail-fast: false
       matrix:
-        engine: [chromium, webkit]
-    steps:
+        engine: [chromium]
+        part: [all]
+    steps: &shots-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/browser
@@ -492,7 +493,12 @@ jobs:
       - name: ui shots in Chromium and WebKit, ${{ matrix.engine }}
         run: |
           pids=""
-          for shard in 1/2 2/2; do
+          case "${{ matrix.part }}" in
+            1) shards="1/4 2/4" ;;
+            2) shards="3/4 4/4" ;;
+            *) shards="1/2 2/2" ;;
+          esac
+          for shard in $shards; do
             if [ "${{ matrix.engine }}" = chromium ]; then
               bun scripts/shoot-app.ts --dist ui/dist --theme dark --shard "$shard" "$RUNNER_TEMP/shots" &
             else
@@ -510,145 +516,169 @@ jobs:
         if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         run: bun scripts/ui-stash-click.ts --dist ui/dist
       - name: ui the bring-back picker lists, folds and starts what is checked, in ${{ matrix.engine }}
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-back-picker.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: shots wait for reaction requests in ${{ matrix.engine }}
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/shots-settle.ts --browser ${{ matrix.engine }} --dist ui/dist
       - name: ui scrolling up a feed of event runs keeps loading to its first row, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '1' }}
         run: bun scripts/ui-scroll-up.ts --dist ui/dist
       - name: ui the spec page uses a wide window and its comment box grows, in WebKit
         if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         run: bun scripts/ui-spec-layout.ts --dist ui/dist
       - name: ui spec comments take keyboard focus, jump reply to reply, keep each spec's draft, and retry a failed send once, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '1' }}
         run: bun scripts/ui-spec-comments.ts --dist ui/dist
       - name: ui Esc in search keeps the panel, and Settings doesn't offer a name change, in WebKit
         if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         run: bun scripts/ui-esc-and-name.ts --dist ui/dist
       - name: ui the GIF pickers, updates panel, usage card and menus close on Escape, Tab, presses outside, blur and resize exactly as they did before sharing one dismissal hook
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '2' }}
         run: bun scripts/ui-dismiss.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui the composer keeps each room's draft and images to itself, and an image sends without a file name as text, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '1' }}
         run: bun scripts/ui-composer-rooms.ts --dist ui/dist
       - name: ui opening a room, a DM or a channel focuses its composer, with the draft kept and the caret at its end, and never steals focus or opens a touch keyboard, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '1' }}
         run: bun scripts/ui-composer-focus.ts --dist ui/dist
       - name: ui the icons only later screens use come with those screens and still draw where they're first used, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '1' }}
         run: bun scripts/ui-lazy-icons.ts --dist ui/dist
       - name: ui muting a room dims it in the sidebar, in WebKit
         if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         run: bun scripts/ui-mute-room.ts --dist ui/dist
       - name: ui Channel settings and the task pane keep their controls while a markdown parse lands frames late, and a press in that window runs the current action (#2423)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-sheet-parse.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui room membership agrees across summary, editor and saves, including live updates
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-room-members.ts ${{ matrix.engine == 'chromium' && '--chromium' || '' }}
       - name: ui departed human DMs keep their left label and human conversation wording
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-departed-dms.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui departed reviewers are identified in task details and picker context without rewriting history
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-departed-reviewer.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui Back and Forward in the top bar walk a room, a spec, Settings and Home and back, are off exactly when they can't move, and stay clear of the top bar at every size, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '1' }}
         run: bun scripts/ui-history-arrows.ts --dist ui/dist
       - name: ui a refused copy selects the whole command and offers it by hand, and a landed one doesn't, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '1' }}
         run: bun scripts/ui-copy-recovers.ts --dist ui/dist
       - name: ui the Tasks tab changes quiet time and where tasks land, and reads both back, with and without a repo, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '2' }}
         run: bun scripts/ui-task-settings.ts --dist ui/dist --browser webkit
       - name: ui People lists you first, and your row opens your profile, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '2' }}
         run: bun scripts/ui-people-you.ts --dist ui/dist
       - name: ui settings, profiles, Invite and Add an agent open in one modal that Esc, a click outside and Back close, with focus kept inside, in WebKit
         if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         run: bun scripts/ui-modal.ts --dist ui/dist
       - name: ui edit and delete your own message (toolbar, Enter, ↑, Esc, the delete confirm), in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '2' }}
         run: bun scripts/ui-edit-delete.ts --dist ui/dist
       - name: ui Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y undo and redo a word at a time in every text box, a completion or a send never brings back an older draft, and one chat's draft never shows in another (#2685)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '2' }}
         run: bun scripts/ui-undo.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui search reaches older history, Search older history fetches more only on a click, and an older hit opens its stretch (Back to latest, react and copy only), in WebKit
         if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         run: bun scripts/ui-older-search.ts --dist ui/dist
       - name: ui a reload keeps the room, tab and scroll, and ⌘[ / ⌘] step back and forward after search jumps, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '2' }}
         run: bun scripts/ui-restore-place.ts --dist ui/dist
       - name: ui a click on a mention opens the direct conversation with that person, and their name inside it opens the profile
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-person-click.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui your own message is a bubble as wide as its longest line, with its picture, chip, reactions and replies on one right edge, and a run of them reads as one group
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-own-bubble.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: harness a page error names the check it came after, its stack and, for a resize observer loop, the element and the observer
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-page-errors.ts --browser ${{ matrix.engine }}
       - name: ui your own message shows its hover tools only over the bubble, what hangs on it or the tools, never on its words, and keyboard focus still shows them
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-own-tools.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui the line under your message names an agent that can't be woken or isn't listening, and a busy one with its task, the messages ahead and the lead to ask
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-signs.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui the sidebar stays where it is scrolled while its highlight glides to the row just opened, and a press on a row right after opens it
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-side-still.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui the Specs list stays mounted once opened, so going back mounts nothing, shows what changed while it was away and opens on Open as before (#2513)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-kept-specs.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui a cold open never paints a partial row, on a quiet channel and a busy thread doc (#2513)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-cold-whole.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui a face's first eye shows at once, and a shape or mark a later mood brings fades in as before (#2453)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-face-moods.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui Others' direct messages keeps its heading in place while one of its conversations is open, collapsed or expanded (#2386)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-theirs-heading.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui Jump to latest shows when you scroll up a long feed, takes a click and brings the feed to its end, from a little up, from far past the rows it holds and from near their top, at rest or the moment a wheel stops
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-feed-latest.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui a long wheel up a long feed, while older rows load above, and the same wheel back down bring the last line back, so no load skips rows
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-feed-wheel-up.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui a font that arrives late leaves the conversation where it was, at the bottom and scrolled up
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != '1' }}
         run: bun scripts/ui-feed-late-font.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: ui Copy link to message copies only the message's address, and a pasted or opened link jumps to it with ⌘[ back, in WebKit
         if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         run: bun scripts/ui-message-link.ts --dist ui/dist
       - name: ui history archive (newest window on reload, rows kept below it, backfill, leave), on WebKit's IndexedDB
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '2' }}
         run: bun scripts/ui-history-archive.ts
       - name: ui top bar in Chromium moves the window only from its background
         if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         run: bun scripts/ui-drag-regions.ts --dist ui/dist
       - name: ui room replies in Chromium and WebKit, a reply shows inline with its quote and a message opens its thread
-        if: ${{ !cancelled() && matrix.engine == 'webkit' }}
+        if: ${{ !cancelled() && matrix.part == '2' }}
         run: bun scripts/ui-room-replies.ts --dist ui/dist && bun scripts/ui-room-replies.ts --dist ui/dist --webkit
       - name: ui onboarding's meadow holds still with the app's own Reduce motion, in Chromium and WebKit
         if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         run: bun scripts/ui-onboarding-meadow.ts --dist ui/dist && bun scripts/ui-onboarding-meadow.ts --dist ui/dist --webkit
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-shots
           path: ${{ runner.temp }}/shots
           if-no-files-found: ignore
           overwrite: true
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && matrix.engine == 'webkit' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ui-shots-webkit
+          name: ui-shots-webkit-${{ matrix.part }}
           path: ${{ runner.temp }}/shots-webkit
           if-no-files-found: ignore
           overwrite: true
+
+  shots-webkit-1:
+    name: build / shots, webkit ${{ matrix.part }}
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['shots']
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        engine: [webkit]
+        part: ["1"]
+    steps: *shots-steps
+
+  shots-webkit-2:
+    name: build / shots, webkit ${{ matrix.part }}
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['shots']
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        engine: [webkit]
+        part: ["2"]
+    steps: *shots-steps
 
   desktop-mac:
     name: desktop / mac
@@ -1399,7 +1429,7 @@ jobs:
   # The one check to require: passes when every job the plan ran passed and the rest were skipped.
   ci-ok:
     name: ci-ok
-    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, desktop-mac, desktop-linux, desktop-distros, cli-macos, ios, android, desktop-windows]
+    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, shots-webkit-1, shots-webkit-2, desktop-mac, desktop-linux, desktop-distros, cli-macos, ios, android, desktop-windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

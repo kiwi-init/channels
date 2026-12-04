@@ -179,9 +179,10 @@ try {
     { name: "floating Linux", init: () => document.addEventListener("DOMContentLoaded", () => (document.documentElement.dataset["wm"] = "floating")), left: 0 },
   ];
   for (const look of looks) {
+    const p = await open(1440, 900, look.init);
     for (const size of sizes) {
+      await p.setViewportSize(size);
       for (const shot of ["channel", "settings", "welcome"]) {
-        const p = await open(size.width, size.height, look.init);
         await p.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
         await p.locator(".top-history").first().waitFor();
         await settle(p);
@@ -221,9 +222,9 @@ try {
             `${where}: the arrows are clear and clickable at ${Math.round(found.left)},${Math.round(found.top)}${found.overlaps.length ? `, overlapping ${found.overlaps.join(", ")}` : ""}${found.onTop ? "" : ", covered"}${found.regions.includes("drag") ? ", in a drag region" : ""}`,
           );
         }
-        await p.close();
       }
     }
+    await p.close();
   }
 } finally {
   await browser.close();

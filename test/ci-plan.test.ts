@@ -46,6 +46,13 @@ describe("which jobs CI runs (T5174)", () => {
     expect(unnamed).not.toContain("desktop-distros");
   });
 
+  test("shots selects the Chromium job and both WebKit parts, and nothing else selects a part", () => {
+    expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "shots" }))).toEqual(["shots", "shots-webkit-1", "shots-webkit-2"]);
+    expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "doc" }))).toEqual(["doc"]);
+    expect(picked(plan({ EVENT: "push" }))).toContain("shots-webkit-2");
+    expect(() => plan({ EVENT: "workflow_dispatch", JOBS: "shots-webkit-1" })).toThrow("no job named shots-webkit-1");
+  });
+
   test("the retired phone jobs run only when a dispatch names them", () => {
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "ios,android" }))).toEqual(["ios", "android"]);
     expect(() => plan({ EVENT: "workflow_dispatch", JOBS: "iphone" })).toThrow("no job named iphone");

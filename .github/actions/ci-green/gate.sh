@@ -3,7 +3,7 @@ set -uo pipefail
 SHA="${1:?sha}"
 REF="${2:?ref}"
 REPO="${GITHUB_REPOSITORY:?}"
-FULL_LEGS='["repo / static","test / unit","test / flows","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / doc, view","build / fuzz","build / shots, chromium","build / shots, webkit","desktop / mac","desktop / linux, ubuntu-24.04","desktop / linux, ubuntu-26.04","desktop / distros, arch","cli / macos","ci-ok"]'
+FULL_LEGS='["repo / static","test / unit","test / flows","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / doc, view","build / fuzz","build / shots, chromium","build / shots, webkit 1","build / shots, webkit 2","desktop / mac","desktop / linux, ubuntu-24.04","desktop / linux, ubuntu-26.04","desktop / distros, arch","cli / macos","ci-ok"]'
 die() { echo "::error::$*"; echo "Recovery: re-run the push run in full (gh run rerun <run id>, never --failed) so the newest attempt holds every leg, then re-run this ci-green job. A commit with no push run on main stays blocked; the only way to get one is a push to main at that SHA."; exit 1; }
 deadline=$(( $(date +%s) + 45*60 ))
 run_id=""

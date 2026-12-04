@@ -92,7 +92,8 @@ function jobDefs(doc: unknown): Map<string, JobDef> | null {
   return out;
 }
 
-const parsed = jobDefs(Bun.YAML.parse(await Bun.file(".github/workflows/ci.yml").text()));
+const ciDoc: unknown = Bun.YAML.parse(await Bun.file(".github/workflows/ci.yml").text());
+const parsed = jobDefs(ciDoc);
 const failures: string[] = [];
 const check = (what: string, ok: boolean) => {
   if (!ok) failures.push(what);
@@ -123,6 +124,8 @@ const FULLPLAN = JSON.stringify({
   doc: true,
   fuzz: true,
   shots: true,
+  "shots-webkit-1": true,
+  "shots-webkit-2": true,
   "desktop-mac": true,
   "desktop-linux": true,
   "desktop-distros": true,
@@ -157,6 +160,8 @@ let v = verdict(
     doc: "success",
     fuzz: "success",
     shots: "success",
+    "shots-webkit-1": "success",
+    "shots-webkit-2": "success",
     "desktop-mac": "success",
     "desktop-linux": "success",
     "desktop-distros": "success",
@@ -206,6 +211,49 @@ const distrosPlan = JSON.stringify({
 });
 v = verdict(distrosPlan, needs({ plan: "success", "desktop-distros": "skipped", "desktop-linux": "skipped" }));
 check("dispatch naming distros without linux is rejected loudly", v.code !== 0 && v.out.includes("desktop-distros: selected by plan, skipped"));
+
+const SHOTSPLAN = JSON.stringify({ ...JSON.parse(DOCPLAN), doc: false, shots: true, "shots-webkit-1": true, "shots-webkit-2": true });
+const SHOTS_GREEN = { plan: "success", shots: "success", "shots-webkit-1": "success", "shots-webkit-2": "success" };
+v = verdict(SHOTSPLAN, needs(SHOTS_GREEN));
+check(`shots with both WebKit parts green passes (${v.out})`, v.code === 0);
+v = verdict(SHOTSPLAN, needs({ plan: "success", shots: "success" }));
+check("a green shots job does not stand in for its WebKit parts", v.code !== 0 && v.out.includes("shots-webkit-1: selected by plan, absent from needs"));
+for (const webkitPart of ["shots-webkit-1", "shots-webkit-2"]) {
+  v = verdict(SHOTSPLAN, needs(Object.fromEntries(Object.entries(SHOTS_GREEN).filter(([k]) => k !== webkitPart))));
+  check(`${webkitPart} absent from needs is rejected`, v.code !== 0 && v.out.includes(`${webkitPart}: selected by plan, absent from needs`));
+  v = verdict(SHOTSPLAN, needs({ ...SHOTS_GREEN, [webkitPart]: "skipped" }));
+  check(`${webkitPart} skipped is rejected`, v.code !== 0 && v.out.includes(`${webkitPart}: selected by plan, skipped`));
+  v = verdict(SHOTSPLAN, needs({ ...SHOTS_GREEN, [webkitPart]: "cancelled" }));
+  check(`${webkitPart} cancelled is rejected`, v.code !== 0 && v.out.includes(`${webkitPart}: cancelled`));
+}
+
+const SHOTS_JOBS = ["shots", "shots-webkit-1", "shots-webkit-2"];
+const shotsSteps = SHOTS_JOBS.map((name) => JSON.stringify(parsed?.get(name)?.steps ?? []));
+check(
+  "the Chromium job and both WebKit parts run one shared step list",
+  shotsSteps.every((s) => s === shotsSteps[0] && s !== "[]"),
+);
+const ciJobs = record(record(ciDoc)?.jobs);
+const shotsRaw = record(ciJobs?.shots);
+const webkitParts = SHOTS_JOBS.slice(1).map((name) => record(record(record(ciJobs?.[name])?.strategy)?.matrix));
+check("the WebKit parts are webkit 1 and webkit 2", webkitParts.map((m) => `${m?.engine}:${m?.part}`).join(" ") === "webkit:1 webkit:2");
+const webkitChecks = new Map<string, string[]>();
+for (const step of parsed?.get("shots")?.steps ?? []) {
+  if (!step.run?.startsWith("bun scripts/") || step.if?.includes("matrix.engine == 'chromium'")) continue;
+  const only = step.if?.match(/matrix\.part == '([12])'/)?.[1];
+  const not = step.if?.match(/matrix\.part != '([12])'/)?.[1];
+  const onParts = only ? [only] : not ? ["1", "2"].filter((p) => p !== not) : ["1", "2"];
+  webkitChecks.set(step.name ?? step.run, onParts);
+}
+check(
+  `every WebKit shots check runs on exactly one part (${[...webkitChecks]
+    .filter(([, p]) => p.length !== 1)
+    .map(([n]) => n.slice(0, 40))
+    .join("; ")})`,
+  webkitChecks.size > 0 && [...webkitChecks.values()].every((p) => p.length === 1),
+);
+const uploads = (Array.isArray(shotsRaw?.steps) ? shotsRaw.steps : []).map((s) => record(record(s)?.with)?.name).filter((n): n is string => typeof n === "string");
+check(`each shots job uploads under its own artifact name (${uploads.join(", ")})`, uploads.length === 2 && uploads.includes("ui-shots") && uploads.includes("ui-shots-webkit-${{ matrix.part }}"));
 
 const docJob = parsed?.get("doc");
 const parts = docJob?.strategy?.matrix?.part ?? [];

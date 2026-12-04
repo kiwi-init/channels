@@ -16,7 +16,8 @@ const FULL_LEGS = [
   "build / doc, view",
   "build / fuzz",
   "build / shots, chromium",
-  "build / shots, webkit",
+  "build / shots, webkit 1",
+  "build / shots, webkit 2",
   "desktop / mac",
   "desktop / linux, ubuntu-24.04",
   "desktop / linux, ubuntu-26.04",
@@ -154,9 +155,36 @@ describe("the release gate", () => {
   });
 
   test("a skipped matrix leg refuses", () => {
-    const { code, out } = gate({ runs: runAt("abc123"), jobs: red("build / shots, webkit", "skipped"), manifest });
+    const { code, out } = gate({ runs: runAt("abc123"), jobs: red("build / shots, chromium", "skipped"), manifest });
     expect(code).toBe(1);
-    expect(out).toContain("build / shots, webkit: skipped");
+    expect(out).toContain("build / shots, chromium: skipped");
+  });
+
+  for (const part of ["build / shots, webkit 1", "build / shots, webkit 2"]) {
+    test(`${part} missing, skipped or cancelled refuses, with the other WebKit part green`, () => {
+      const missing = gate({ runs: runAt("abc123"), jobs: greenJobs.filter((j) => j.name !== part), manifest });
+      expect(missing.code).toBe(1);
+      expect(missing.out).toContain(`${part} missing from attempt 1`);
+      for (const conclusion of ["skipped", "cancelled"]) {
+        const r = gate({ runs: runAt("abc123"), jobs: red(part, conclusion), manifest });
+        expect(r.code).toBe(1);
+        expect(r.out).toContain(`${part}: ${conclusion}`);
+      }
+    });
+
+    test(`a manifest without ${part} refuses as incomplete`, () => {
+      const { code, out } = gate({ runs: runAt("abc123"), jobs: greenJobs, manifest: JSON.stringify(FULL_LEGS.filter((n) => n !== part)) });
+      expect(code).toBe(1);
+      expect(out).toContain(`incomplete: ${part}`);
+    });
+  }
+
+  test("ci.yml's push manifest and the gate's required legs are both this list, both WebKit parts in each", () => {
+    const listIn = (text: string, at: RegExp): string[] => JSON.parse(text.match(at)?.[1] ?? "[]") as string[];
+    const ci = readFileSync(resolve(import.meta.dir, "../.github/workflows/ci.yml"), "utf8");
+    const gateSh = readFileSync(resolve(import.meta.dir, "../.github/actions/ci-green/gate.sh"), "utf8");
+    expect(listIn(ci, /legs='(\[[^']*\])'/)).toEqual(FULL_LEGS);
+    expect(listIn(gateSh, /FULL_LEGS='(\[[^']*\])'/)).toEqual(FULL_LEGS);
   });
 
   test("a cancelled attempt refuses", () => {
