@@ -13,7 +13,7 @@ import { heldText, seatHeldAway } from "../../hold.ts";
 import { decodeJoinCode, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { freeAgentName, handleFor, inlineText, type Member } from "@kiwi/core/membership.ts";
 import { freeHandle } from "@kiwi/core/handles.ts";
-import { baseName, provenSeat, rejoinSeat, seatsNear, shellKey, tooBroad } from "../../seats.ts";
+import { baseName, legacyRejoins, provenSeat, rejoinSeat, seatsNear, shellKey, tooBroad, upgradeLegacySeat } from "../../seats.ts";
 import { liveListeners, refreshListeners } from "../../hooks/listeners.ts";
 import { asOption, channelOption } from "@kiwi/core/wake.ts";
 import { cardLine, charterLines, holdLine, leadLine, parseDuration } from "@kiwi/core/format.ts";
@@ -112,6 +112,12 @@ const tokenRead = Effect.fn("kiwi.tokenRead")(function* (given: string, max: num
   return given;
 });
 
+function tellRejoin({ alias, as, code }: { alias: string; as: string; code: string }): void {
+  process.stderr.write(
+    `kiwi: ${as} in ${alias} was made before Kiwi knew its harness, and it records no session or process to show this one made it, so this join left it as it is. To make it wakeable: kiwi join ${code} ${asOption(as)}\n`,
+  );
+}
+
 const outForGood = (err: unknown) => err instanceof RelayError && (err.tag === "Removed" || err.tag === "Denied" || (!err.tagged && err.status === 403 && /removed|denied/.test(err.message)));
 
 export const newHandle = (local: readonly string[], waiting: readonly { name: string }[], pick?: (n: number) => number): string => freeHandle([...local.map((name) => ({ name })), ...waiting], pick);
@@ -122,11 +128,18 @@ export const joinCommands: Record<string, Command> = {
       const keys = yield* Keystore;
       const cursor = yield* Cursor;
       if (args[1] === undefined) {
-        const alias = yield* channelAlias();
         const who = declaredHere();
+        const named = opt.as ?? process.env.KIWI_AS;
+        const alias = yield* channelAlias().pipe(Effect.tapError(() => Effect.sync(() => legacyRejoins(process.cwd(), who, named).forEach(tellRejoin))));
         yield* Effect.promise(() => refreshListeners());
-        const rejoin = rejoinSeat(process.cwd(), alias, opt.as ?? process.env.KIWI_AS, who, liveListeners());
+        const rejoin = rejoinSeat(process.cwd(), alias, named, who, liveListeners());
         if (rejoin?.kind === "refused") return yield* die(`not rejoined: ${rejoin.why}`);
+        const legacy = upgradeLegacySeat(process.cwd(), alias, named, who);
+        if (legacy?.kind === "rejoin") tellRejoin(legacy);
+        if (legacy?.kind === "upgraded")
+          process.stderr.write(
+            `kiwi: ${legacy.seat.as} in ${alias} was made before Kiwi knew its harness: this join recorded ${legacy.seat.harness}${legacy.seat.tmux ? " and the tmux pane it runs in, so it can be woken" : " (it runs outside tmux, so it still can't be woken)"}\n`,
+          );
         const held = yield* session();
         if (rejoin?.kind === "rebound") {
           yield* Effect.ignoreCause(held.refreshSession(who));

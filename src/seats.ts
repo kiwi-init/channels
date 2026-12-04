@@ -416,6 +416,54 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
   return moved ? { kind: "rebound", seat: moved, from: b.session ?? "" } : { kind: "refused", why: `${name} changed while this join ran: run it again` };
 }
 
+export type LegacySeat = { kind: "upgraded"; seat: Binding } | { kind: "rejoin"; alias: string; as: string; code: string };
+
+function harnesslessSeats(cfg: Config, from: string, alias: string, as?: string): { dir: string; seats: Binding[] } {
+  for (let d = resolve(seatHome(cfg, from)); !tooBroad(d); d = dirname(d)) {
+    const seats = seatsAt(cfg, d).filter((b) => b.alias === alias && !b.harness && (!as || b.as === as));
+    if (seats.length) return { dir: d, seats };
+  }
+  return { dir: "", seats: [] };
+}
+
+const unproven = (b: Binding): boolean => !b.session && !b.pid && !b.started;
+
+export function upgradeLegacySeat(from: string, alias: string, as: string | undefined, who: Here, env: Record<string, string | undefined> = process.env): LegacySeat | null {
+  const harness = who.harness;
+  const cfg = loadConfig();
+  const code = cfg.channels[alias]?.code;
+  if (!harness || !code) return null;
+  const { dir, seats } = harnesslessSeats(cfg, from, alias, as);
+  if (seats.length !== 1) return null;
+  const b = seats[0]!;
+  if (unproven(b)) return { kind: "rejoin", alias, as: b.as, code };
+  if (!sameAgent(b, who, null)) return null;
+  const place = truePlace(env);
+  let upgraded: Binding | null = null;
+  updateConfig((c) => {
+    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && !x.harness && sameAgent(x, who, null));
+    if (!was || seatHeldAway(c, b.alias, b.as, env)) return;
+    const next: Binding = { ...omit(was, "plain", "tmux"), harness, ...place };
+    upgraded = next;
+    store(
+      c,
+      dir,
+      seatsAt(c, dir).map((x) => (x === was ? next : x)),
+    );
+  });
+  return upgraded ? { kind: "upgraded", seat: upgraded } : null;
+}
+
+export function legacyRejoins(from: string, who: Here, as?: string): { alias: string; as: string; code: string }[] {
+  if (!who.harness) return [];
+  const cfg = loadConfig();
+  for (let d = resolve(seatHome(cfg, from)); !tooBroad(d); d = dirname(d)) {
+    const seats = seatsAt(cfg, d).filter((b) => !b.harness && unproven(b) && cfg.channels[b.alias]?.code && (!as || b.as === as));
+    if (seats.length) return seats.map((b) => ({ alias: b.alias, as: b.as, code: cfg.channels[b.alias]!.code }));
+  }
+  return [];
+}
+
 const asFlag = (as: string): string => `--as ${as}`;
 
 export interface Unserved {
