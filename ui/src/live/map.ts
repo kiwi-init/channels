@@ -112,6 +112,7 @@ const HARNESS_OF: Record<string, Harness> = {
   grok: "grok",
   "kimi-code": "kimi",
   mimocode: "mimo",
+  "minimax-code": "mcode",
   pi: "pi",
   "grok-bot": "grok-bot",
   zcode: "zcode",

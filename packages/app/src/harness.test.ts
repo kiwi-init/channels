@@ -11,6 +11,8 @@ test("a harness's short names read as the product", () => {
   expect(canonicalHarness("")).toBeUndefined();
   expect(harnessName("claude")).toBe("Claude Code");
   expect(harnessName("pi")).toBe("Pi");
+  expect(harnessName("mcode")).toBe("MiniMax Code");
+  expect(knownHarness("mcode")).toBe("minimax-code");
   expect(harnessName("my-own-loop")).toBe("my-own-loop");
 });
 

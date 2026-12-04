@@ -5,6 +5,8 @@ import { printedLine } from "./launch.ts";
 import { launchView, type LaunchView } from "./launch-record.ts";
 import { isLoopHarness, type LoopHarness } from "../loop/recipes.ts";
 import type { StoppedSeat } from "./running.ts";
+import { realpathSync } from "node:fs";
+import { savedMcodeSession, type McodeSession } from "../mcode.ts";
 
 export interface SeatAt {
   alias: string;
@@ -14,6 +16,7 @@ export interface SeatAt {
 
 export type SeatPlan =
   | (SeatAt & { kind: "restore"; harness: "claude"; launch: Extract<LaunchView, { kind: "unrecorded" | "ready" }> })
+  | (SeatAt & { kind: "restore"; harness: "mcode"; launch: Extract<LaunchView, { kind: "unrecorded" }>; session: McodeSession })
   | (SeatAt & { kind: "launch"; why: string; launch: Extract<LaunchView, { kind: "needs-launcher" | "not-replayable" }> })
   | (SeatAt & { kind: "loop"; harness: LoopHarness; staleHold: boolean })
   | (SeatAt & { kind: "running"; why: string })
@@ -78,6 +81,11 @@ function startOf(at: SeatAt, b: SeatRecord, view: ViewLaunch): SeatPlan {
       : { ...at, kind: "unsupported", why: `its loop ran ${b.harness ?? "an unknown harness"}` };
   if (b.plain) return { ...at, kind: "unsupported", why: "it was joined from a plain terminal, not an agent's session" };
   if (!b.harness) return { ...at, kind: "unsupported", why: "it records no harness to start" };
+  if (b.harness === "mcode") {
+    const session = b.mcode;
+    if (process.platform === "linux" && session && mcodeInFolder(session, at.dir)) return { ...at, kind: "restore", harness: "mcode", launch: { kind: "unrecorded", launcher: null }, session };
+    return { ...at, kind: "tool", harness: b.harness, why: "MiniMax Code restore needs a saved session in this folder and a Linux tmux pane" };
+  }
   if (b.harness === "claude") {
     const launch = view(b, at.dir);
     switch (launch.kind) {
@@ -91,6 +99,15 @@ function startOf(at: SeatAt, b: SeatRecord, view: ViewLaunch): SeatPlan {
     }
   }
   return { ...at, kind: "tool", harness: b.harness, why: `kiwi up doesn't restore ${b.harness} seats yet: start it yourself in its folder` };
+}
+
+function mcodeInFolder(session: McodeSession, dir: string): boolean {
+  try {
+    const saved = savedMcodeSession(session);
+    return saved !== null && realpathSync(saved.workspace) === realpathSync(dir);
+  } catch {
+    return false;
+  }
 }
 
 export function planUp(cfg: Config, live: (b: SeatRecord) => Liveness, choose: Chooser = () => START, view: ViewLaunch = (b) => launchView(b, null)): SeatPlan[] {

@@ -28,6 +28,7 @@ describe("the harnesses Settings lists for this computer", () => {
 
 test("Antigravity CLI is listed by its own name, and its seats show as agy (T2464)", () => {
   expect(harnessChoices([row("agy", { version: "1.4.12" })])).toEqual([{ id: "agy", label: "Antigravity CLI", installed: true, version: "1.4.12", path: "/bin/agy" }])
+  expect(harnessChoices([row("mcode", { version: "0.8.2" })])).toEqual([{ id: "mcode", label: "MiniMax Code", installed: true, version: "0.8.2", path: "/bin/mcode" }])
   expect(harnessOf("antigravity")).toBe("agy")
   expect(LISTED.agy).toBe("agy")
 })

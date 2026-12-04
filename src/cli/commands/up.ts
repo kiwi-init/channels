@@ -27,6 +27,7 @@ import { dryRunLine, membershipIn, nicknameOf, planJson, planUp, runningAtShutdo
 import { beforeThisBoot, readRunning, stoppedThisBoot, type StoppedSeat } from "../../up/running.ts";
 import { forgetLaunch, forgetReport, isReportId, launchSeen, NO_ANSWER_YET, pruneReports, readReport, writeReport, type Report } from "../../up/ready.ts";
 import { restoreSeat, type RestoreDeps, type Started } from "../../up/restore.ts";
+import { restoreMcode } from "../../up/mcode.ts";
 import { namedOnly, pickSeats, readersFor, readSelection } from "../../up/select.ts";
 import { abandonReserved, keyOf, newSeatToken, reserveSeat } from "../../hold.ts";
 import { randomBytes } from "node:crypto";
@@ -219,10 +220,45 @@ const oneSeat = (handle: string, bindMs: number, answerMs: number, report: strin
   Effect.gen(function* () {
     const alias = seatChannel(handle);
     if (!alias) return yield* failed(report, `${handle} has a seat in several channels, or none, on this computer: pass -c CHANNEL`);
-    const member = (yield* membership(planUp(loadConfig(), (b) => sessionLiveness(b)).filter((p) => p.alias === alias)))(alias, handle);
+    const plans = planUp(loadConfig(), (b) => sessionLiveness(b)).filter((p) => p.alias === alias);
+    const plan = plans.find((p) => p.as === handle);
+    const member = (yield* membership(plans))(alias, handle);
     if (member.kind === "left") return yield* failed(report, `${handle} left ${alias} or was removed: kiwi up starts only current members`);
     if (member.kind === "closed") return yield* failed(report, `the owner closed ${alias}: kiwi up starts only current members`);
     if (member.kind === "unverified") return yield* failed(report, `${handle}'s membership in ${alias} couldn't be checked, so nothing started: ${member.why}`);
+    if (plan?.kind === "running") {
+      if (report) writeReport(report, { result: "running", why: plan.why });
+      out(`${handle} in ${alias}: ${plan.why}; nothing started`);
+      return 0;
+    }
+    if (plan?.kind === "tool" && plan.harness === "mcode") return yield* failed(report, plan.why);
+    if (plan?.kind === "restore" && plan.harness === "mcode") {
+      const bin = Bun.which("mcode") ?? Bun.which("mcode", { PATH: yield* Effect.promise(() => loginPath()) });
+      if (!bin) return yield* failed(report, "mcode isn't on your login shell's PATH");
+      yield* keepDaemon;
+      let stopped = false;
+      const stop = () => void (stopped = true);
+      process.on("SIGTERM", stop);
+      process.on("SIGHUP", stop);
+      process.on("SIGINT", stop);
+      try {
+        const restored = yield* Effect.promise(() => restoreMcode(plan, bin, bindMs, () => stopped));
+        if (restored.kind === "failed") return yield* failed(report, placedWhy(restored.why, restored.place));
+        if (restored.kind === "running") {
+          if (report) writeReport(report, { result: "running", why: restored.why });
+          out(`${handle} in ${alias}: ${restored.why}`);
+          return 0;
+        }
+        const why = `MiniMax Code resumed session ${restored.session}`;
+        if (report) writeReport(report, { result: "restored", why, ...(restored.place ? { place: restored.place } : {}) });
+        process.stderr.write(`kiwi up: ${handle} in ${alias}: ${placedWhy(why, restored.place ?? undefined)}\n`);
+        return yield* Effect.promise(() => restored.exited);
+      } finally {
+        process.removeListener("SIGTERM", stop);
+        process.removeListener("SIGHUP", stop);
+        process.removeListener("SIGINT", stop);
+      }
+    }
     const recipe = recipeFor("claude");
     const bin = Bun.which(recipe.program, { PATH: process.env.PATH ?? "" }) ?? Bun.which(recipe.program, { PATH: yield* Effect.promise(() => loginPath()) });
     if (!bin) return yield* failed(report, `${recipe.program} isn't on your login shell's PATH`);

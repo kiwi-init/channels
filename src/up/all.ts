@@ -95,7 +95,7 @@ export async function upAll(
           );
           break;
         }
-        const spot = plan.kind === "restore" ? deps.pane(plan) : null;
+        const spot = plan.kind === "restore" && plan.harness === "claude" ? deps.pane(plan) : null;
         const argv = seatArgv(kiwi, plan, { ...run, report: id, ...(spot ? { pane: true } : {}) });
         const opened: Opened = spot ? detached(spot.place, deps.detach(argv)) : launcher.open(plan, argv, token === null ? {} : { [SEAT_TOKEN]: token, [UP_LOOP]: "1" });
         if (opened.kind === "failed") {

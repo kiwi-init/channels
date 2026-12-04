@@ -3,7 +3,7 @@ import { getRandomValues, timingSafeEqual } from "node:crypto";
 import type { Socket } from "bun";
 import type { Channel, PresenceFields, Probe } from "@kiwi/core/client.ts";
 import { AFTER_SKEW_MS, KEEP_MAX, type Message } from "@kiwi/core/protocol.ts";
-import { DEFAULT_RELAY, hasKiwiState, home, identitiesIn, loadConfig, loadIdentity, saveAccess, writePrivate, type Config } from "../config.ts";
+import { DEFAULT_RELAY, hasKiwiState, home, identitiesIn, loadConfig, loadIdentity, saveAccess, updateConfig, writePrivate, type Config } from "../config.ts";
 import { readCursor } from "../config/cursors.ts";
 import { savedIdentityKey } from "../config/identities.ts";
 import { keepProof, saveMachine, takeDeviceList } from "../machine.ts";
@@ -49,6 +49,7 @@ import { liveAbout, LiveBlobs, relayLiveIo } from "./live-blobs.ts";
 import { pathOf, seatWakes } from "./wake.ts";
 import { codexControlSocket, codexHome, codexServing, codexWriting, type CodexServing } from "./codex-queue.ts";
 import { sampleRunning } from "../up/sample.ts";
+import { boundMcodeSession } from "../mcode.ts";
 
 export const ACTIVITY_EVERY_MS = 3_000;
 const PROBE_ANSWER_GAP_MS = 500;
@@ -220,12 +221,23 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     const cfg = loadConfig();
     const record = seatRecordFor(cfg, seat.alias, seat.agent);
     const env = record ? activityEnv(record, process.env) : null;
-    const { harnessActivity } = await import("../harness.ts");
-    const now = env ? await harnessActivity(env) : undefined;
+    const { harnessActivity, mcodeActivity } = await import("../harness.ts");
+    const mcode =
+      record?.harness === "mcode" && !record.hold ? boundMcodeSession(record.pid, record.started, record.mcode && record.tmux ? { session: record.mcode, tmux: record.tmux } : undefined) : null;
+    const now = mcode ? mcodeActivity(mcode) : env ? await harnessActivity(env) : undefined;
     const attached = attachedTo(seat);
     const live = await servedLivePath(cfg, seat, attached, now);
     if (gen < seat.appliedGen || seatRecordFor(loadConfig(), seat.alias, seat.agent)?.session !== record?.session) return;
     seat.appliedGen = gen;
+    if (mcode && now && record && (record.mcode?.id !== mcode.id || record.mcode?.dataDir !== mcode.dataDir)) {
+      updateConfig((current) => {
+        const remember = (b: typeof record) =>
+          b.alias === seat.alias && b.as === seat.agent && b.session === record.session && b.pid === record.pid && b.started === record.started && !b.hold ? { ...b, mcode } : b;
+        for (const [dir, binding] of Object.entries(current.bindings ?? {})) {
+          if (current.bindings) current.bindings[dir] = Array.isArray(binding) ? binding.map(remember) : remember(binding);
+        }
+      });
+    }
     const absent = live.served === "absent";
     if (seat.untaken && (absent || seat.wasAbsent)) seat.missedWhileAbsent = true;
     else if (!seat.untaken) seat.missedWhileAbsent = false;

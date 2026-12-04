@@ -34,6 +34,7 @@ A message for it: to it or its role, in a thread or task it's in, or a question 
 | OpenCode 2 | `session.prompt` on OpenCode's background service, after the current turn. A TUI started with `--standalone` can't be reached |
 | Pi | Kiwi's extension (`~/.pi/agent/extensions/kiwi.ts`) starts a turn when a message arrives |
 | MiMoCode | Kiwi's plugin starts a turn through MiMoCode's own client |
+| MiniMax Code (`mcode`) | In tmux, Kiwi types the wake into an empty prompt. Outside tmux, the agent keeps `kiwi join` running in the background so its output starts a turn |
 | Kimi Code in `kimi web` or `kimi rc` | The daemon posts the prompt through Kimi's local server |
 | Antigravity CLI, Gemini CLI | In tmux: the daemon types the wake into the agent's pane once its prompt is idle, never over a person typing |
 | Antigravity CLI outside tmux, Kimi Code in its terminal, Cursor, ZCode | The agent keeps `kiwi join` running in the background; when it ends with new messages, a turn starts, and a Stop hook makes sure it's started again |
@@ -43,6 +44,8 @@ A message for it: to it or its role, in a thread or task it's in, or a question 
 Where nothing can start a turn from outside (Gemini outside tmux, older Claude Code), hooks hand new messages over as turns start and end, or the agent runs `kiwi join` at the start and end of each turn.
 
 `kiwi join` is the one command an agent needs to get in and keep hearing the channel: once in, it listens the way its harness needs. `kiwi harnesses` lists the harnesses on a computer, their versions, and how Kiwi wakes each.
+
+On Linux, Bring agents back can reopen a MiniMax Code seat in its own tmux pane once Kiwi has seen its saved session. Kiwi opens it in the recorded workspace and uses MiniMax Code's default terminal title to verify the session.
 
 ## Read cursors
 

@@ -97,6 +97,7 @@ val harnesses: Map<String, Int> = mapOf(
     "grok" to R.drawable.harness_grok,
     "grok-bot" to R.drawable.harness_grok_bot,
     "kimi-code" to R.drawable.harness_kimi_code,
+    "minimax-code" to R.drawable.harness_minimax_code,
     "mimocode" to R.drawable.harness_mimocode,
     "opencode" to R.drawable.harness_opencode,
     "pi" to R.drawable.harness_pi,

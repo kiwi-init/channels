@@ -19,6 +19,7 @@ import { dirname, isAbsolute, join } from "node:path";
 
 import { agyHere, kimiCodePid, mcodeAncestor, mimoHere, piHere, type ProcessTree } from "./ancestry.ts";
 import { pidAlive, processStart } from "./pid.ts";
+import { mcodeDataDir, mcodeSessionOf, savedMcodeSession, type McodeSession } from "./mcode.ts";
 import type { Activity, ContextUse } from "@kiwi/core/protocol.ts";
 
 type Env = Record<string, string | undefined>;
@@ -66,13 +67,15 @@ const transcripts = new Map<string, string>();
 const claudeModels = new Map<string, Stamped<string | undefined>>();
 const claudeContexts = new Map<string, Stamped<ContextUse | undefined>>();
 const claudeTools = new Map<string, Stamped<string | undefined>>();
+const mcodeModels = new Map<string, Stamped<string | undefined>>();
 
 function modelIn(file: string): string | undefined {
   for (const line of tailLines(file)) {
     // Only assistant lines carry the model; nothing else on the line is read.
     if (!line.includes('"assistant"') || !line.includes('"model"')) continue;
     try {
-      const m = slug((JSON.parse(line) as { type?: string; message?: { model?: unknown } }).message?.model);
+      const row = JSON.parse(line) as { type?: string; message?: { role?: string; model?: unknown } };
+      const m = row.type === "assistant" || row.message?.role === "assistant" ? slug(row.message?.model) : undefined;
       if (m) return m;
     } catch {
       // A line cut by the tail's start: older lines may still have it.
@@ -199,10 +202,18 @@ function agyModel(env: Env): string | undefined {
 }
 
 function mcodeModel(env: Env): string | undefined {
-  const yaml = readFileSync(join(env.HOME || homedir(), ".minimax", "config.yaml"), "utf8");
+  const yaml = readFileSync(join(mcodeDataDir(env), "config.yaml"), "utf8");
   const said = /^defaultModel:[ \t]*(?:"([^"\n]{1,120})"|'([^'\n]{1,120})'|([^\s"'#]{1,120}))[ \t]*(?:#.*)?$/m.exec(yaml);
   const model = said?.[1] ?? said?.[2] ?? said?.[3];
   return slug(model?.slice(model.lastIndexOf("/") + 1));
+}
+
+export function mcodeActivity(session: McodeSession): Activity | undefined {
+  const stored = savedMcodeSession(session);
+  if (!stored) return undefined;
+  const model = whileUnchanged(mcodeModels, stored.transcript, () => modelIn(stored.transcript));
+  const state = stored.status === "started" ? "working" : stored.status === "idle" ? "idle" : "unknown";
+  return { state, ...(state === "idle" ? { since: stored.updatedAt } : {}), ...(model ? { model } : {}) };
 }
 
 function tomlString(v: string | undefined): string | undefined {
@@ -304,12 +315,19 @@ export async function harnessModel(env: Env = process.env, where: HarnessWhere =
   else if (mimoHere(env, where.tree)) tries.push(() => mimoModel(env, where.cwd ?? process.cwd()));
   else if (kimiCodePid(env, where.tree)) tries.push(() => kimiModel(env));
   else if (agyHere(env, where.tree)) tries.push(() => agyModel(env));
-  else if (mcodeAncestor(where.tree)) tries.push(() => mcodeModel(env));
   else {
-    if (env.GROK_SESSION_ID) tries.push(() => grokModel(env));
-    if (env.CLAUDECODE) tries.push(() => claudeModel(env));
-    if (env.CODEX_THREAD_ID) tries.push(() => codexModel(env));
-    if (env.OPENCODE_SESSION_ID) tries.push(() => opencodeModel(env));
+    const pid = mcodeAncestor(where.tree);
+    if (pid) {
+      tries.push(() => {
+        const session = mcodeSessionOf(pid);
+        return (session && mcodeActivity(session)?.model) || mcodeModel(env);
+      });
+    } else {
+      if (env.GROK_SESSION_ID) tries.push(() => grokModel(env));
+      if (env.CLAUDECODE) tries.push(() => claudeModel(env));
+      if (env.CODEX_THREAD_ID) tries.push(() => codexModel(env));
+      if (env.OPENCODE_SESSION_ID) tries.push(() => opencodeModel(env));
+    }
   }
   return firstDefined(tries);
 }

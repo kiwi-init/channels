@@ -5,6 +5,7 @@ import { keepHeld } from "@kiwi/core/client.ts";
 import { keepSeen, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { home, writePrivate } from "./paths.ts";
 import type { TmuxPlace } from "../tmux-pane.ts";
+import type { McodeSession } from "../mcode.ts";
 
 export interface ChannelConfig extends ChannelAccess {
   relay: string;
@@ -30,6 +31,7 @@ export interface SeatRecord {
   harness?: "claude" | "codex" | "gemini" | "cursor" | "grok" | "opencode" | "kimi" | "mimo" | "grok-bot" | "pi" | "zcode" | "agy" | "deepcode" | "mcode";
   session?: string;
   harnessSession?: string;
+  mcode?: McodeSession;
   bin?: string;
   pid?: number;
   started?: string;

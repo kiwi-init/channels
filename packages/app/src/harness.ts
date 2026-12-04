@@ -1,4 +1,4 @@
-const ALIASES: Record<string, string> = { claude: "claude-code", kimi: "kimi-code", mimo: "mimocode", grokbot: "grok-bot", agy: "antigravity" };
+const ALIASES: Record<string, string> = { claude: "claude-code", kimi: "kimi-code", mimo: "mimocode", grokbot: "grok-bot", agy: "antigravity", mcode: "minimax-code" };
 
 const NAMES: Record<string, string> = {
   "claude-code": "Claude Code",
@@ -9,13 +9,14 @@ const NAMES: Record<string, string> = {
   cursor: "Cursor",
   "kimi-code": "Kimi Code",
   mimocode: "MiMo Code",
+  "minimax-code": "MiniMax Code",
   "grok-bot": "Grok Bot",
   pi: "Pi",
   zcode: "ZCode",
   antigravity: "Antigravity CLI",
 };
 
-const MONO = new Set(["opencode", "grok", "cursor", "mimocode", "grok-bot", "pi", "zcode"]);
+const MONO = new Set(["opencode", "grok", "cursor", "mimocode", "minimax-code", "grok-bot", "pi", "zcode"]);
 
 export function canonicalHarness(harness: string | undefined): string | undefined {
   const h = harness?.trim().toLowerCase();

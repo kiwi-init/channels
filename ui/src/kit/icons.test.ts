@@ -53,6 +53,8 @@ describe("each harness an agent runs shows its own mark", () => {
     expect(harnessOf("kimi")).toBe("kimi")
     expect(harnessOf("kimi-code")).toBe("kimi")
     expect(harnessOf("mimo")).toBe("mimo")
+    expect(harnessOf("minimax-code")).toBe("mcode")
+    expect(harnessOf("mcode")).toBe("mcode")
     expect(harnessOf("grokbot")).toBe("grok-bot")
     expect(harnessOf("zcode")).toBe("zcode")
     expect(harnessOf("agy")).toBe("agy")

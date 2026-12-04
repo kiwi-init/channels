@@ -82,6 +82,7 @@ const HARNESSES: App["harnesses"] = [
   { id: "codex", label: "Codex", installed: true, version: "0.52.0", path: "/opt/homebrew/bin/codex" },
   { id: "opencode", label: "OpenCode", installed: false },
   { id: "gemini", label: "Gemini CLI", installed: false },
+  { id: "mcode", label: "MiniMax Code", installed: true, version: "0.8.2", path: "~/.local/bin/mcode" },
 ]
 
 const PERSONAS: App["personas"] = [

@@ -393,7 +393,7 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
     const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && x.session === b.session);
     if (!was || seatHeldAway(c, alias, b.as, env)) return;
     const next: Binding = {
-      ...omit(was, "pid", "started", "model", "harnessSession", "loop", "upKey"),
+      ...omit(was, "pid", "started", "model", "harnessSession", "mcode", "loop", "upKey"),
       session,
       ...(who.harness ? { harness: who.harness } : {}),
       ...(who.pid ? { pid: who.pid, ...startOf(who.pid) } : {}),
@@ -574,7 +574,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
         continue;
       }
       // The previous holder's process goes with it: this session's, or none.
-      const rest = omit(pick, "pid", "model", "harnessSession", "loop", "started", "upKey", "tmux");
+      const rest = omit(pick, "pid", "model", "harnessSession", "mcode", "loop", "started", "upKey", "tmux");
       const taken: Binding = {
         ...rest,
         session: who.session,

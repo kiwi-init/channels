@@ -221,14 +221,16 @@ export function reserveSeat(alias: string, as: string, token: string, live: (b: 
   return outcome;
 }
 
-export function bindReserved(alias: string, as: string, token: string, to: { harness: SeatHarness; session: string; pid: number }, now = Date.now()): HoldChange {
+export function bindReserved(alias: string, as: string, token: string, to: { harness: SeatHarness; session: string; pid: number } & Pick<SeatRecord, "mcode" | "tmux">, now = Date.now()): HoldChange {
   const started = processStart(to.pid);
   const key = keyOf(token);
   return rewrite(alias, as, token, true, (b) => ({
-    ...omit(b, "hold", "session", "pid", "harnessSession", "loop", "started", "upKey"),
+    ...omit(b, "hold", "session", "pid", "harnessSession", "mcode", "loop", "started", "upKey"),
     harness: to.harness,
     session: to.session,
     pid: to.pid,
+    ...(to.mcode ? { mcode: to.mcode } : {}),
+    ...(to.tmux ? { tmux: to.tmux } : {}),
     ...(started !== null ? { started } : {}),
     upKey: key,
     at: now,
