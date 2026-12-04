@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { loadConfig, updateConfig, type Config } from "../src/config.ts";
@@ -243,41 +243,80 @@ test("a binding that names another harness is left alone", async () => {
   expect(mySeat()).toEqual(record);
 });
 
-test("a seat another session took while the join waited for the config lock is not upgraded", async () => {
+const putSeat = (record: Binding): void =>
+  rewriteConfig((c) => {
+    const at = seatAt(c);
+    c.bindings![at] = seatsAt(c, at).map((b) => (b.as === me ? record : b));
+  });
+
+const staleUnderLock = async (who: string, call: string, before: (pid: number) => Binding, after: (pid: number) => Binding) => {
   const lock = joinPath(agent, "config.lock");
-  const gate = joinPath(shells, "go-recheck");
+  const gate = joinPath(shells, `go-recheck-${++gates}`);
   mkdirSync(lock, { recursive: true });
   writeFileSync(joinPath(lock, "owner"), `${process.pid}:held`);
   const script = [
     "(async () => {",
     '  const { existsSync } = await import("node:fs");',
-    "  const { upgradeLegacySeat } = await import(process.env.KIWI_SEATS);",
+    "  const seats = await import(process.env.KIWI_SEATS);",
     "  while (!existsSync(process.env.KIWI_GATE)) await Bun.sleep(20);",
-    "  const who = { harness: 'mcode', session: `mcode-pid-${process.pid}`, pid: process.pid };",
-    "  console.log(JSON.stringify(upgradeLegacySeat(process.env.KIWI_FROM, process.env.KIWI_ALIAS, process.env.KIWI_AS, who, {})));",
+    `  const who = ${who};`,
+    `  console.log(JSON.stringify(${call}));`,
     "})();",
   ].join("\n");
   const child = spawnOwned([process.execPath, "-e", script], {
     cwd: joinPath(import.meta.dir, ".."),
-    env: { ...process.env, KIWI_HOME: agent, KIWI_SEATS: joinPath(import.meta.dir, "..", "src", "seats.ts"), KIWI_GATE: gate, KIWI_FROM: agent, KIWI_ALIAS: alias, KIWI_AS: me },
+    env: { ...process.env, KIWI_HOME: agent, KIWI_SEATS: joinPath(import.meta.dir, "..", "src", "seats.ts"), KIWI_GATE: gate, KIWI_FROM: realpathSync(agent), KIWI_ALIAS: alias, KIWI_AS: me },
     stdout: "pipe",
     stderr: "pipe",
   });
-  const record: Binding = { ...legacy("with-continuity"), alias, as: me, pid: child.pid, started: processStart(child.pid)!, at: Date.now() };
-  rewriteConfig((c) => {
-    const at = seatAt(c);
-    c.bindings![at] = seatsAt(c, at).map((b) => (b.as === me ? record : b));
-  });
+  putSeat(before(child.pid));
   writeFileSync(gate, "");
   await Bun.sleep(1000);
-  const taken: Binding = { ...record, harness: "claude", session: "someone-else", pid: process.ppid, started: processStart(process.ppid)! };
-  rewriteConfig((c) => {
-    const at = seatAt(c);
-    c.bindings![at] = seatsAt(c, at).map((b) => (b.as === me ? taken : b));
-  });
+  const taken = after(child.pid);
+  putSeat(taken);
   rmSync(lock, { recursive: true, force: true });
   const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
-  expect(await child.exited, err).toBe(0);
-  expect(out.trim()).toBe("null");
+  return { out: out.trim(), err, exit: await child.exited, taken };
+};
+
+const upgradeCall = "seats.upgradeLegacySeat(process.env.KIWI_FROM, process.env.KIWI_ALIAS, process.env.KIWI_AS, who, {})";
+const rejoinCall = "seats.rejoinSeat(process.env.KIWI_FROM, process.env.KIWI_ALIAS, process.env.KIWI_AS, who, [], {})";
+const mcodeWho = "{ harness: 'mcode', session: `mcode-pid-${process.pid}`, pid: process.pid }";
+const claudeWho = "{ harness: 'claude', session: 'claude-new', pid: process.pid }";
+const elsewhere = { pid: process.ppid, started: processStart(process.ppid)! };
+
+test("a seat another session took while the join waited for the config lock is not upgraded", async () => {
+  const { out, err, exit, taken } = await staleUnderLock(
+    mcodeWho,
+    upgradeCall,
+    (pid) => ({ ...legacy("with-continuity"), alias, as: me, pid, started: processStart(pid)!, at: Date.now() }),
+    () => ({ ...legacy("with-continuity"), alias, as: me, harness: "claude", session: "someone-else", ...elsewhere, at: Date.now() }),
+  );
+  expect(exit, err).toBe(0);
+  expect(out).toBe("null");
+  expect(mySeat()).toEqual(taken);
+});
+
+test("a seat another live process took while the rejoin waited for the config lock is not rebound", async () => {
+  const { out, err, exit, taken } = await staleUnderLock(
+    claudeWho,
+    rejoinCall,
+    () => ({ alias, as: me, harness: "claude", session: "claude-old", pid: DEAD, started: "gone:1", at: Date.now() }),
+    () => ({ alias, as: me, harness: "claude", session: "claude-old", ...elsewhere, at: Date.now() }),
+  );
+  expect(exit, err).toBe(0);
+  expect(JSON.parse(out)).toMatchObject({ kind: "refused" });
+  expect(mySeat()).toEqual(taken);
+});
+
+test("a seat another harness took while the rejoin waited for the config lock keeps its harness, with no session on either record", async () => {
+  const { out, err, exit, taken } = await staleUnderLock(
+    claudeWho,
+    rejoinCall,
+    (pid) => ({ alias, as: me, harness: "claude", pid, started: processStart(pid)!, at: Date.now() }),
+    () => ({ alias, as: me, harness: "mcode", ...elsewhere, at: Date.now() }),
+  );
+  expect(exit, err).toBe(0);
+  expect(JSON.parse(out)).toMatchObject({ kind: "refused" });
   expect(mySeat()).toEqual(taken);
 });
