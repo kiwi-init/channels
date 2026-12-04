@@ -14,6 +14,7 @@ const release = path.resolve(process.argv[2] ?? "desktop/release-eb");
 const tag = randomBytes(4).toString("hex");
 const id = `com.kiwiinit.channels.keys-check-${tag}`;
 const asanId = `${id}-asan`;
+const decoyId = `${asanId}-decoy`;
 const legacy = `kiwi-keys-check-${tag}`;
 const legacyValue = randomBytes(16).toString("base64");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "eb-keys-"));
@@ -97,6 +98,10 @@ function refused(name: string, good: string, change: (app: string) => void, why:
 
 function keychain(args: string[]): void {
   spawnSync("security", args, { stdio: "ignore" });
+}
+
+function clearStoreFixtures(service: string): void {
+  for (const account of ["store-key", "store-key-ready"]) keychain(["delete-generic-password", "-s", service, "-a", account]);
 }
 
 const unquote = (line: string): string => line.trim().replace(/^"|"$/g, "");
@@ -346,14 +351,19 @@ try {
   sealApp(sanitized);
   execFileSync("plutil", ["-replace", "KiwiLegacyNames", "-json", JSON.stringify([`${legacy}-asan`]), plist(sanitized)]);
   const sanEnv: NodeJS.ProcessEnv = { ...process.env, ASAN_OPTIONS: "halt_on_error=1:detect_leaks=0", UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1" };
-  const sanRun = (file: string, args: string[]) => spawnSync(file, args, { encoding: "utf8", env: sanEnv, timeout: 300_000 });
+  const sanRun = (file: string, args: string[], timeout = 300_000) => spawnSync(file, args, { encoding: "utf8", env: sanEnv, timeout });
+  const sanFailure = (result: ReturnType<typeof sanRun>): string => {
+    const testCase = result.stderr.split("\n").findLast((line) => line.startsWith("case: ")) ?? "case: unavailable";
+    return `${testCase}, status ${result.status}, signal ${result.signal ?? "none"}, spawn error ${result.error?.message ?? "none"}\n${result.stderr.slice(-1200)}`;
+  };
   const clean = (r: { stderr: string }): boolean => !/AddressSanitizer|UndefinedBehaviorSanitizer|runtime error:/.test(r.stderr);
   const parser = sanRun(harness, ["parser"]);
+  clearStoreFixtures(asanId);
   for (const line of parser.stdout.split("\n").filter(Boolean)) console.log(`        ${line}`);
   expect(
     "the key server's parser under ASan and UBSan: malformed, truncated, oversized, unknown and random requests, and the ready mark's finished, finish and drop",
     parser.status === 0 && clean(parser),
-    `status ${parser.status}: ${parser.stderr.slice(-1200)}`,
+    sanFailure(parser),
   );
   const said = (line: string): boolean => parser.stdout.split("\n").includes(`ok    ${line}`);
   expect(
@@ -363,20 +373,37 @@ try {
   );
   if (ci.first) {
     const second = path.join(runnerTemp, `keys-check-decoy-${tag}.keychain-db`);
-    execFileSync("security", ["create-keychain", "-p", "", second]);
-    execFileSync("security", ["set-keychain-settings", second]);
-    execFileSync("security", ["unlock-keychain", "-p", "", second]);
-    execFileSync("security", ["list-keychains", "-d", "user", "-s", ci.first, second, ...ci.rest]);
-    execFileSync("security", ["add-generic-password", "-s", asanId, "-a", "store-key", "-w", "decoy", "-A", second]);
-    const decoy = sanRun(harness, ["decoy"]);
-    const kept = spawnSync("security", ["find-generic-password", "-s", asanId, "-a", "store-key", "-w", second], { encoding: "utf8" }).stdout.trim();
-    keychain(["list-keychains", "-d", "user", "-s", ci.first, ...ci.rest]);
-    keychain(["delete-keychain", second]);
-    expect(
-      "on the real Security framework, a key taken back by its item reference is the only one removed: a store key of the same name in another keychain of the search list stays",
-      decoy.status === 0 && clean(decoy) && kept === "decoy",
-      `${decoy.stdout} ${decoy.stderr.slice(-600)} kept ${JSON.stringify(kept)}`,
-    );
+    try {
+      const timedOut = sanRun(harness, ["timeout-fixture"], 5000);
+      const diagnostic = sanFailure(timedOut);
+      expect(
+        "the forced parser timeout reports its case, signal and spawn error, and leaves a parser fixture for the decoy isolation check",
+        timedOut.status === null &&
+          diagnostic.includes("case: forced parser timeout with a stored fixture") &&
+          diagnostic.includes("signal SIGTERM") &&
+          diagnostic.includes("ETIMEDOUT") &&
+          hasItem(asanId, "store-key"),
+        diagnostic,
+      );
+      execFileSync("security", ["create-keychain", "-p", "", second]);
+      execFileSync("security", ["set-keychain-settings", second]);
+      execFileSync("security", ["unlock-keychain", "-p", "", second]);
+      execFileSync("security", ["list-keychains", "-d", "user", "-s", ci.first, second, ...ci.rest]);
+      execFileSync("security", ["add-generic-password", "-s", decoyId, "-a", "store-key", "-w", "decoy", "-A", second]);
+      const decoy = sanRun(harness, ["decoy", decoyId]);
+      const kept = spawnSync("security", ["find-generic-password", "-s", decoyId, "-a", "store-key", "-w", second], { encoding: "utf8" }).stdout.trim();
+      expect(
+        "after the parser timeout, the decoy removes only the key it added by reference and keeps the matching item in the second keychain",
+        decoy.status === 0 && clean(decoy) && kept === "decoy",
+        `${decoy.stdout} ${sanFailure(decoy)} kept ${JSON.stringify(kept)}`,
+      );
+    } finally {
+      keychain(["list-keychains", "-d", "user", "-s", ci.first, ...ci.rest]);
+      keychain(["delete-keychain", second]);
+      clearStoreFixtures(decoyId);
+      clearStoreFixtures(asanId);
+    }
+    expect("the parent removes the parser fixture even after killing the child", !hasItem(asanId, "store-key"), "the parser fixture stayed in the keychain");
   } else console.log("skip  the store key of the same name in a second keychain: it changes the keychain search list, so it runs only on CI's temporary keychains");
   const sealedRun = sanRun(harness, ["seal"]);
   expect(
@@ -398,7 +425,7 @@ try {
     `${changed.stdout} ${changed.stderr.slice(-800)}`,
   );
 } finally {
-  for (const service of [id, asanId, storeId, importId]) for (const account of ["store-key", "store-key-ready"]) keychain(["delete-generic-password", "-s", service, "-a", account]);
+  for (const service of [id, asanId, decoyId, storeId, importId]) clearStoreFixtures(service);
   keychain(["delete-generic-password", "-s", `${legacy} Safe Storage`, "-a", `${legacy} Key`]);
   ci.restore();
   fs.rmSync(tmp, { recursive: true, force: true });

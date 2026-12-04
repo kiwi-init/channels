@@ -83,8 +83,13 @@ struct expect_case {
 
 static int failures = 0;
 
+static void report_case(const char *what) {
+  fprintf(stderr, "case: %s\n", what);
+}
+
 static void check(const char *what, const char *in, size_t len, const char *want) {
   static char out[OUT_CAP];
+  report_case(what);
   session(in, len, out, sizeof out);
   bool ok = strcmp(out, want) == 0;
   printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
@@ -96,6 +101,7 @@ static void check(const char *what, const char *in, size_t len, const char *want
 
 static void check_prefix(const char *what, const char *in, size_t len, const char *prefix) {
   static char out[OUT_CAP];
+  report_case(what);
   session(in, len, out, sizeof out);
   bool ok = strncmp(out, prefix, strlen(prefix)) == 0;
   printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
@@ -173,6 +179,7 @@ static void live_close(struct live *l) {
 }
 
 static void replaced(void) {
+  report_case("a replaced key stays in the keychain");
   struct live l;
   char made[256], dropped[256], got[256];
   live_open(&l);
@@ -219,6 +226,7 @@ static void fuzz(int rounds) {
   static char in[12288];
   static char out[OUT_CAP];
   for (int r = 0; r < rounds; r++) {
+    fprintf(stderr, "case: seeded parser session %d/%d\n", r + 1, rounds);
     size_t len = 0;
     size_t want = next() % sizeof in;
     while (len < want) {
@@ -276,12 +284,15 @@ static int parser(void) {
   check("finish for a key the keychain doesn't hold is refused", "finish 38164fbd17603d73f696b8b4d72664d735bb6a7c88577687fd2ae33fd6964153\n", 72, "fail the keychain's store key isn't the one Channels sealed its store under\n");
   check("finish marks the key it names, and finished says so", "finish 559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd\nfinished\n", 81, "ok\nok\n");
   check("a later session can't take that key back, and it stays marked", "drop\nget\nfinished\n", 18, "fail the launcher only takes back a store key it made in this session\nkey QQ==\nok\n");
+  report_case("remove the key before checking a stale ready mark");
   forget("store-key");
   check("a mark left by a key deleted by hand doesn't count for the next key, and a key marked in its own session stays", "set QUI=\nfinished\nfinish 38164fbd17603d73f696b8b4d72664d735bb6a7c88577687fd2ae33fd6964153\nfinished\ndrop\nget\n", 108, "ok\nnone\nok\nok\nfail the store key is marked ready, so the launcher keeps it\nkey QUI=\n");
+  report_case("clear fixtures before checking a replaced key");
   forget("store-key");
   forget("store-key-ready");
   replaced();
   fuzz(1500);
+  report_case("clean the parser fixtures after the seeded sessions");
   forget("store-key");
   forget("store-key-ready");
   return failures ? 1 : 0;
@@ -300,7 +311,24 @@ int main(int argc, char **argv) {
   legacy = names;
   label = CFSTR("kiwi-keys-test store key");
   if (!CFStringGetCString(CFArrayGetValueAtIndex(legacy, 0), legacy_name, sizeof legacy_name, kCFStringEncodingUTF8)) return 2;
-  if (argc > 1 && strcmp(argv[1], "decoy") == 0) return decoy();
+  if (argc > 1 && strcmp(argv[1], "decoy") == 0) {
+    if (argc != 3) return 2;
+    CFStringRef decoy_service = CFStringCreateWithCString(kCFAllocatorDefault, argv[2], kCFStringEncodingUTF8);
+    if (!decoy_service || CFEqual(decoy_service, service)) {
+      if (decoy_service) CFRelease(decoy_service);
+      return 2;
+    }
+    service = decoy_service;
+    int result = decoy();
+    CFRelease(decoy_service);
+    return result;
+  }
+  if (argc == 2 && strcmp(argv[1], "timeout-fixture") == 0) {
+    plant("store-key", "parser fixture");
+    report_case("forced parser timeout with a stored fixture");
+    pause();
+    return 2;
+  }
   if (argc > 1 && strcmp(argv[1], "seal") == 0) {
     char why[1024];
     if (kiwi_seal_check(why, sizeof why) != 0) {
