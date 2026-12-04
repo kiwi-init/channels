@@ -339,7 +339,7 @@ function rebind(dir: string, seats: readonly Binding[], who: Here, env: Record<s
   return moved;
 }
 
-export type Rejoin = { kind: "same"; seat: Binding } | { kind: "rebound"; seat: Binding; from: string } | { kind: "refused"; why: string };
+export type Rejoin = { kind: "same"; seat: Binding } | { kind: "rebound"; seat: Binding; from: string } | { kind: "legacy"; seat: Binding } | { kind: "refused"; why: string };
 
 function processGone(b: Pick<Binding, "pid" | "started">): boolean | null {
   if (!b.pid) return null;
@@ -384,9 +384,12 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
     if (gone === null)
       return {
         kind: "refused",
-        why: `nothing shows ${name}'s old session ended (the seat recorded no process it could check): join once with the channel's code and ${asFlag(b.as)} to take it back`,
+        why: b.harness
+          ? `nothing shows ${name}'s old session ended (the seat recorded no process it could check): join once with the channel's code and ${asFlag(b.as)} to take it back`
+          : `nothing shows ${name}'s old session ended (the seat was made before Kiwi knew its harness, and recorded no process it could check): to take it back, kiwi join ${cfg.channels[alias]!.code} ${asFlag(b.as)}`,
       };
   }
+  if (!b.harness) return { kind: "legacy", seat: b };
   const now = Date.now();
   let moved: Binding | null = null;
   updateConfig((c) => {
@@ -416,7 +419,7 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
   return moved ? { kind: "rebound", seat: moved, from: b.session ?? "" } : { kind: "refused", why: `${name} changed while this join ran: run it again` };
 }
 
-export type LegacySeat = { kind: "upgraded"; seat: Binding } | { kind: "rejoin"; alias: string; as: string; code: string };
+export type LegacySeat = { kind: "upgraded"; seat: Binding } | { kind: "left"; alias: string; seats: { as: string; code: string }[] } | { kind: "ambiguous"; alias: string; names: string[] };
 
 function harnesslessSeats(cfg: Config, from: string, alias: string, as?: string): { dir: string; seats: Binding[] } {
   for (let d = resolve(seatHome(cfg, from)); !tooBroad(d); d = dirname(d)) {
@@ -427,6 +430,7 @@ function harnesslessSeats(cfg: Config, from: string, alias: string, as?: string)
 }
 
 const unproven = (b: Binding): boolean => !b.session && !b.pid && !b.started;
+const leftAlone = (b: Binding, as: string | undefined): boolean => unproven(b) || (!!as && processGone(b) === true);
 
 export function upgradeLegacySeat(from: string, alias: string, as: string | undefined, who: Here, env: Record<string, string | undefined> = process.env): LegacySeat | null {
   const harness = who.harness;
@@ -434,10 +438,13 @@ export function upgradeLegacySeat(from: string, alias: string, as: string | unde
   const code = cfg.channels[alias]?.code;
   if (!harness || !code) return null;
   const { dir, seats } = harnesslessSeats(cfg, from, alias, as);
-  if (seats.length !== 1) return null;
-  const b = seats[0]!;
-  if (unproven(b)) return { kind: "rejoin", alias, as: b.as, code };
-  if (!sameAgent(b, who, null)) return null;
+  const proven = seats.filter((b) => sameAgent(b, who, null));
+  if (proven.length > 1) return { kind: "ambiguous", alias, names: proven.map((b) => b.as) };
+  if (!proven.length) {
+    const left = seats.filter((b) => leftAlone(b, as));
+    return left.length ? { kind: "left", alias, seats: left.map((b) => ({ as: b.as, code })) } : null;
+  }
+  const b = proven[0]!;
   const place = truePlace(env);
   let upgraded: Binding | null = null;
   updateConfig((c) => {
@@ -458,7 +465,7 @@ export function legacyRejoins(from: string, who: Here, as?: string): { alias: st
   if (!who.harness) return [];
   const cfg = loadConfig();
   for (let d = resolve(seatHome(cfg, from)); !tooBroad(d); d = dirname(d)) {
-    const seats = seatsAt(cfg, d).filter((b) => !b.harness && unproven(b) && cfg.channels[b.alias]?.code && (!as || b.as === as));
+    const seats = seatsAt(cfg, d).filter((b) => !b.harness && leftAlone(b, as) && cfg.channels[b.alias]?.code && (!as || b.as === as));
     if (seats.length) return seats.map((b) => ({ alias: b.alias, as: b.as, code: cfg.channels[b.alias]!.code }));
   }
   return [];
