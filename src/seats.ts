@@ -393,7 +393,7 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
   const now = Date.now();
   let moved: Binding | null = null;
   updateConfig((c) => {
-    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && x.session === b.session);
+    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && x.session === b.session && x.harness === b.harness && (sameProcess(x, who) || processGone(x) === true));
     if (!was || seatHeldAway(c, alias, b.as, env)) return;
     const next: Binding = {
       ...omit(was, "pid", "started", "model", "harnessSession", "mcode", "loop", "upKey"),
