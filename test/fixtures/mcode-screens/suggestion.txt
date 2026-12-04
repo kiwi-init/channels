@@ -1,0 +1,47 @@
+  └ • Thought for 4.2s 
+
+  ● Sample transcript line 3 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                            
+    Sample transcript line 4 for the suggestion fixture, written to keep this screen's shape.
+
+  ├ • Ran code · Read a file · 1 call          
+  │   {"out":"line one of the file\nline two of the file\n","code":0}                                                                                                                                                                                    
+  ├ • Thought for 4.2s
+  ├ • Ran code · Read a file · 1 call                 
+  │   {"out":"line one of the file\nline two of the file\n","code":0}                                                                                                                                                                                    
+  │   Sample transcript line 11 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                         
+  │   Sample transcript line 12 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                         
+  │   … 3 more lines 
+  └ • Thought for 4.2s
+
+  ● Sample transcript line 16 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                           
+
+  ├ • Ran code · Read a file · 1 call              
+  │   {"out":"line one of the file\nline two of the file\n","code":0}                                                                                                                                                                                    
+  │   Sample transcript line 20 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                         
+  │   Sample transcript line 21 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                         
+  │   … 3 more lines
+  └ • Thought for 4.2s 
+
+  ● Sample transcript line 25 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                           
+
+  └ • Ran code · Read a file · 1 call                   
+      {"out":"line one of the file\nline two of the file\n","code":0}                                                                                                                                                                                    
+      Sample transcript line 29 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                         
+
+  ● Sample transcript line 31 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                           
+
+    Sample transcript line 33 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                           
+    Sample transcript line 34 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                           
+    Sample transcript line 35 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                           
+      Sample transcript line 36 for the suggestion fixture, written to keep this screen's shape.                             
+
+    Sample transcript line 38 for the suggestion fixture, written to keep this screen's shape.                                                                                                                                                           
+
+    └ Completed in 4min47s · ⚡ 106 tok/s
+
+    Suggested next message · Tab accept
+    ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ›  Leave me idle, then @mention me in #23478 to verify I wake without pane input.                                          
+    ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ~/project │ ◇ Sample session │ ⎇ main │ Full access │ ✦ M4 · Effort default │ Context 400K

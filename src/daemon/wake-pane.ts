@@ -26,6 +26,7 @@ const DEEPCODE_STATUSES: Readonly<Record<string, "ready" | "busy" | "asking">> =
 const MCODE_RULE = /^\s*─{3,}\s*$/;
 const MCODE_PROMPT = /^\s*›(?:\s|$)/;
 const MCODE_EMPTY = /^\s*›(?:\s+Ask Mcode to do anything)?\s*$/;
+const MCODE_SUGGESTED = /^(?:Suggested next message · |Suggestion · )?\S+ accept$/;
 const MCODE_LIVE = /^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s|\b(?:Alt\+Enter queue|Enter steer|Ctrl\+O details|Esc stop)\b/i;
 const MCODE_DIALOG = /^\s*│[^\n]*↑\/↓ choose[^\n]*│\s*$/m;
 
@@ -65,6 +66,7 @@ function mcodeState(screen: string): Exclude<PromptState, "moving" | "gone"> {
   if (chrome.some((l) => MCODE_LIVE.test(l))) return "busy";
   const input = rows.slice(open + 1, close);
   if (input.length === 1 && MCODE_EMPTY.test(input[0] ?? "")) return "ready";
+  if (input.length === 1 && MCODE_PROMPT.test(input[0] ?? "") && MCODE_SUGGESTED.test((rows[open - 1] ?? "").trim())) return "ready";
   return input[0] !== undefined && MCODE_PROMPT.test(input[0]) ? "draft" : "unknown";
 }
 

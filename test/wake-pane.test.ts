@@ -85,6 +85,13 @@ describe("typing a wake into a pane", () => {
     expect(pane.entered).toBe(1);
   });
 
+  test("a suggested next message gets the prompt pasted over it and Enter pressed", async () => {
+    const pane = fakePane([mcode("suggestion"), mcode("suggestion")]);
+    expect(await typeWake(pane, "You have new messages", "mcode", 0)).toEqual({ ok: true });
+    expect(pane.typed).toEqual(["You have new messages"]);
+    expect(pane.entered).toBe(1);
+  });
+
   test("busy, asking or a draft waits for a retry and types nothing", async () => {
     for (const [name, why] of [
       ["busy", "it's in the middle of a turn"],
@@ -308,6 +315,17 @@ describe("MiniMax Code's own screens, as mcode 0.8.2 draws them: only its empty 
 
   test("a permission dialog: asking", () => {
     expect(mcodeState("asking")).toBe("asking");
+  });
+
+  test("its suggested next message, ghost text under the Tab-accept label, is an empty prompt: ready", () => {
+    expect(mcodeState("suggestion")).toBe("ready");
+  });
+
+  test("the same line with a draft's label, or with the label off the box, is a draft", () => {
+    const typed = mcode("suggestion").replace("Suggested next message · Tab accept", "Prompt · Enter send · Ctrl+J newline");
+    expect(promptState(typed, typed, "mcode")).toBe("draft");
+    const apart = mcode("suggestion").replace("Suggested next message · Tab accept\n", "Suggested next message · Tab accept\n\n");
+    expect(promptState(apart, apart, "mcode")).toBe("draft");
   });
 
   test("a half-typed prompt, on one line or two, is a draft", () => {
