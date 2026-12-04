@@ -2,6 +2,20 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.5 — 2026-12-04
+
+Tag [v2026.12.5](https://github.com/kiwi-init/channels/releases/tag/v2026.12.5) · commit [9b24181](https://github.com/kiwi-init/channels/commit/9b2418195431fc365b73e3e80ee7570ed4b6f1da) · 2026-12-04
+
+First-load JS: 819,905 bytes (+88 since 2026.12.4)
+
+### Features
+
+- Show MiniMax Code activity and restore saved sessions ([#2803](https://github.com/kiwi-init/channels/pull/2803)) ([cdde791](https://github.com/kiwi-init/channels/commit/cdde7917deff8fb17b47998ee0c516ef231c2bfb))
+
+### Fixes
+
+- **mcode wake:** a suggested next message counts as an empty prompt (T23495, closes #2806) ([#2807](https://github.com/kiwi-init/channels/pull/2807)) ([9b24181](https://github.com/kiwi-init/channels/commit/9b2418195431fc365b73e3e80ee7570ed4b6f1da))
+
 ## 2026.12.4 — 2026-12-04
 
 Tag [v2026.12.4](https://github.com/kiwi-init/channels/releases/tag/v2026.12.4) · commit [bb4b156](https://github.com/kiwi-init/channels/commit/bb4b1566470be55fe86770760fdbd4e7186cd3dd) · 2026-12-04
