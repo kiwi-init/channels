@@ -1,0 +1,8 @@
+{
+  "alias": "channel",
+  "as": "agent",
+  "plain": true,
+  "model": "model-id",
+  "tmux": { "socket": "/tmp/tmux-0/default", "pane": "%0" },
+  "at": 0
+}
