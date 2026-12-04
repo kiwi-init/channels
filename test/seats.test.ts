@@ -999,6 +999,7 @@ describe("a pending join is keyed by who asks (#20527)", () => {
 
 describe("a plain join upgrades a seat made before its harness was known (T23507)", () => {
   const SOCKET = "/tmp/tmux-0/default";
+  const DEAD = 2 ** 22 + 23457;
   const started = processStart(process.pid)!;
   const mcode = { harness: "mcode" as const, session: `mcode-pid-${process.pid}`, pid: process.pid };
   const pane = (): Record<string, string> => {
@@ -1034,7 +1035,14 @@ describe("a plain join upgrades a seat made before its harness was known (T23507
 
   test("a binding that records no session or process stays as it is, and the join is told which code rejoin takes it back", () => {
     const b = seat({ plain: true, model: "model-id", tmux: { socket: SOCKET, pane: "%0" } });
-    expect(upgradeLegacySeat(dir, "ch", undefined, mcode, {})).toEqual({ kind: "rejoin", alias: "ch", as: "me", code: "mc2-x" });
+    expect(upgradeLegacySeat(dir, "ch", undefined, mcode, {})).toEqual({ kind: "left", alias: "ch", seats: [{ as: "me", code: "mc2-x" }] });
+    expect(seatsAt(loadConfig(), dir)).toEqual([b]);
+  });
+
+  test("a named seat whose process is gone is left as it is, and the join is told which code rejoin takes it back", () => {
+    const b = seat({ pid: DEAD, started: "gone:1" });
+    expect(upgradeLegacySeat(dir, "ch", "me", mcode, {})).toEqual({ kind: "left", alias: "ch", seats: [{ as: "me", code: "mc2-x" }] });
+    expect(upgradeLegacySeat(dir, "ch", undefined, mcode, {})).toBeNull();
     expect(seatsAt(loadConfig(), dir)).toEqual([b]);
   });
 
@@ -1056,16 +1064,27 @@ describe("a plain join upgrades a seat made before its harness was known (T23507
     expect(seatsAt(loadConfig(), dir)).toEqual([b]);
   });
 
-  test("only the named handle is upgraded, and a folder with several such seats is left alone", () => {
+  test("the one seat this session can prove is upgraded beside a neighbor with nothing to prove", () => {
     const mine: Binding = { alias: "ch", as: "me", pid: process.pid, started, at: 1 };
     const theirs: Binding = { alias: "ch", as: "other", plain: true, at: 1 };
     updateConfig((c) => {
       c.bindings = { [dir]: [mine, theirs] };
     });
-    expect(upgradeLegacySeat(dir, "ch", undefined, mcode, {})).toBeNull();
-    expect(seatsAt(loadConfig(), dir)).toEqual([mine, theirs]);
-    expect(upgradeLegacySeat(dir, "ch", "me", mcode, {})).toMatchObject({ kind: "upgraded" });
+    expect(upgradeLegacySeat(dir, "ch", undefined, mcode, {})).toMatchObject({ kind: "upgraded", seat: { as: "me", harness: "mcode" } });
     expect(seatsAt(loadConfig(), dir)).toEqual([{ ...mine, harness: "mcode" }, theirs]);
+  });
+
+  test("when two seats both pass proof the join upgrades neither and asks for a handle", () => {
+    const bySession: Binding = { alias: "ch", as: "me", session: "claude-session", at: 1 };
+    const byProcess: Binding = { alias: "ch", as: "other", pid: process.pid, started, at: 1 };
+    const claude = { harness: "claude" as const, session: "claude-session", pid: process.pid };
+    updateConfig((c) => {
+      c.bindings = { [dir]: [bySession, byProcess] };
+    });
+    expect(upgradeLegacySeat(dir, "ch", undefined, claude, {})).toEqual({ kind: "ambiguous", alias: "ch", names: ["me", "other"] });
+    expect(seatsAt(loadConfig(), dir)).toEqual([bySession, byProcess]);
+    expect(upgradeLegacySeat(dir, "ch", "other", claude, {})).toMatchObject({ kind: "upgraded" });
+    expect(seatsAt(loadConfig(), dir)).toEqual([bySession, { ...byProcess, harness: "claude" }]);
   });
 
   test("a seat its loop holds is not written to", () => {
@@ -1088,6 +1107,7 @@ describe("a plain join upgrades a seat made before its harness was known (T23507
           { alias: "ch", as: "me", plain: true, at: 1 },
           { alias: "other", as: "me-too", at: 1 },
           { alias: "ch", as: "proven", pid: process.pid, started },
+          { alias: "ch", as: "dead", pid: DEAD, started: "gone:1" },
           { alias: "gone", as: "no-channel", plain: true },
         ],
       };
@@ -1097,5 +1117,6 @@ describe("a plain join upgrades a seat made before its harness was known (T23507
       { alias: "other", as: "me-too", code: "mc2-y" },
     ]);
     expect(legacyRejoins(dir, mcode, "me-too")).toEqual([{ alias: "other", as: "me-too", code: "mc2-y" }]);
+    expect(legacyRejoins(dir, mcode, "dead")).toEqual([{ alias: "ch", as: "dead", code: "mc2-x" }]);
   });
 });

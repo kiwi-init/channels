@@ -32,12 +32,14 @@ const seatAt = (c: Config): string => {
   return at;
 };
 
-const mySeat = (): Binding | undefined =>
+const seatOf = (as: string): Binding | undefined =>
   inAgent(() =>
     Object.keys(loadConfig().bindings ?? {})
       .flatMap((d) => seatsAt(loadConfig(), d))
-      .find((b) => b.as === me),
+      .find((b) => b.as === as),
   );
+
+const mySeat = (): Binding | undefined => seatOf(me);
 
 const code = (): string => inAgent(() => loadConfig().channels[alias]!.code);
 
@@ -48,6 +50,13 @@ const setSeat = (record: Binding): void =>
     updateConfig((c) => {
       const at = seatAt(c);
       c.bindings![at] = seatsAt(c, at).map((b) => (b.as === me ? record : b));
+    });
+  });
+
+const setSeats = (records: Binding[]): void =>
+  inAgent(() => {
+    updateConfig((c) => {
+      c.bindings![seatAt(c)] = records;
     });
   });
 
@@ -90,6 +99,14 @@ const inPane = {
   KIWI_TMUX: tmux,
 };
 const terminal = { ...inPane, TMUX: "", TMUX_PANE: "", KIWI_TMUX: "" };
+const claude = { ...inPane, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "claude-session" };
+const DEAD = 2 ** 22 + 23457;
+
+const run = async (args: string[], env: Record<string, string>) => {
+  const child = spawn(agent, args, env);
+  const [err, exit] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  return { exit, err };
+};
 
 let gates = 0;
 const startJoin = (args: string[]) => {
@@ -144,7 +161,7 @@ test("a seat made before its harness was known, whose process this session is, b
   started.release();
   const { exit, err } = await started.done();
   expect(exit, err).toBe(0);
-  expect(err).toContain("recorded mcode");
+  expect(err).toContain("recorded mcode and the tmux pane it runs in (%9)");
   expect(mySeat()).toMatchObject({ harness: "mcode", pid: started.pid, tmux: { socket, pane: "%9", where: { server: "4242", address: "legacy:0.0" } } });
   expect(mySeat()?.plain).toBeUndefined();
   await withListener(async () => {
@@ -192,6 +209,29 @@ test("another session that names the handle with --as upgrades nothing", async (
   setSeat(record);
   const { err } = await join(["--as", me, "join"]);
   expect(err).not.toContain("was made before Kiwi knew its harness");
+  expect(mySeat()).toEqual(record);
+});
+
+test("a bare join upgrades the one seat it can prove beside a neighbor with nothing to prove", async () => {
+  const started = startJoin(["join"]);
+  const mine: Binding = { ...legacy("with-continuity"), alias, as: me, pid: started.pid, started: processStart(started.pid)!, at: Date.now() };
+  const theirs: Binding = { ...legacy("without-continuity"), alias, as: "neighbor", at: Date.now() };
+  setSeats([mine, theirs]);
+  started.release();
+  const { exit, err } = await started.done();
+  expect(exit, err).toBe(0);
+  expect(err).toContain("recorded mcode");
+  expect(err).not.toContain("--as neighbor");
+  expect(seatOf(me)).toMatchObject({ harness: "mcode", pid: started.pid, tmux: { socket, pane: "%9" } });
+  expect(seatOf("neighbor")).toEqual(theirs);
+});
+
+test("a session that names a harness-less seat whose process is gone gets no harness written for it, only the code rejoin", async () => {
+  const record: Binding = { ...legacy("with-continuity"), alias, as: me, pid: DEAD, started: "gone:1", at: Date.now() };
+  setSeat(record);
+  const { exit, err } = await run(["--as", me, "join"], claude);
+  expect(exit, err).toBe(0);
+  expect(err).toContain(`kiwi join ${code()} --as ${me}`);
   expect(mySeat()).toEqual(record);
 });
 

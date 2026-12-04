@@ -131,3 +131,26 @@ describe("the takeover guard of spec #20477", () => {
     expect(seatOf("nova")?.session).toBe("c1");
   });
 });
+
+describe("a seat made before its harness was known is left to the upgrade (T23507)", () => {
+  test("named, with its process gone: the join rebinds nothing", () => {
+    seat({ as: "nova", session: "agy-old", pid: DEAD, started: "gone:1", model: "gemini" });
+    const before = JSON.stringify(loadConfig().bindings);
+    expect(rejoinSeat(dir, "ch", "nova", { harness: "agy", session: "agy-new", pid: process.pid }, NONE, NO_ENV)).toMatchObject({ kind: "legacy", seat: { as: "nova", session: "agy-old" } });
+    expect(JSON.stringify(loadConfig().bindings)).toBe(before);
+  });
+
+  test("named, from the very process that made it: no harness is written here either", () => {
+    seat({ as: "nova", session: "agy-old", pid: process.pid, started, tmux: { socket: "/old", pane: "%1" } });
+    const before = JSON.stringify(loadConfig().bindings);
+    expect(rejoinSeat(dir, "ch", "nova", { harness: "agy", session: "agy-new", pid: process.pid }, NONE, NO_ENV)?.kind).toBe("legacy");
+    expect(JSON.stringify(loadConfig().bindings)).toBe(before);
+  });
+
+  test("named, with no process to show its old session ended: the refusal gives the exact code rejoin", () => {
+    seat({ as: "sol", session: "thread-old" });
+    const r = rejoinSeat(dir, "ch", "sol", { harness: "codex", session: "thread-new" }, NONE, NO_ENV);
+    expect(r?.kind === "refused" ? r.why : "").toContain("kiwi join mc2-x --as sol");
+    expect(seatOf("sol")).toEqual({ alias: "ch", as: "sol", session: "thread-old", at: 1, seen: 1 });
+  });
+});
