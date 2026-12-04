@@ -351,12 +351,22 @@ try {
   sealApp(sanitized);
   execFileSync("plutil", ["-replace", "KiwiLegacyNames", "-json", JSON.stringify([`${legacy}-asan`]), plist(sanitized)]);
   const sanEnv: NodeJS.ProcessEnv = { ...process.env, ASAN_OPTIONS: "halt_on_error=1:detect_leaks=0", UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1" };
-  const sanRun = (file: string, args: string[], timeout = 300_000) => spawnSync(file, args, { encoding: "utf8", env: sanEnv, timeout });
+  const sanRun = (file: string, args: string[], timeout = 300_000) => {
+    const result = spawnSync(file, args, { encoding: "utf8", env: sanEnv, timeout });
+    return { ...result, stdout: result.stdout ?? "", stderr: result.stderr ?? "", mode: args[0] ?? path.basename(file) };
+  };
   const sanFailure = (result: ReturnType<typeof sanRun>): string => {
-    const testCase = result.stderr.split("\n").findLast((line) => line.startsWith("case: ")) ?? "case: unavailable";
+    const testCase = result.stderr.split("\n").findLast((line) => line.startsWith("case: ")) ?? `mode: ${result.mode}`;
     return `${testCase}, status ${result.status}, signal ${result.signal ?? "none"}, spawn error ${result.error?.message ?? "none"}\n${result.stderr.slice(-1200)}`;
   };
   const clean = (r: { stderr: string }): boolean => !/AddressSanitizer|UndefinedBehaviorSanitizer|runtime error:/.test(r.stderr);
+  const missingHarness = sanRun(path.join(sanMacos, "missing-harness"), ["parser"]);
+  const missingDiagnostic = sanFailure(missingHarness);
+  expect(
+    "failure to launch the parser reports its mode and spawn error without child output",
+    missingHarness.status === null && missingDiagnostic.includes("mode: parser") && missingDiagnostic.includes("ENOENT"),
+    missingDiagnostic,
+  );
   const parser = sanRun(harness, ["parser"]);
   clearStoreFixtures(asanId);
   for (const line of parser.stdout.split("\n").filter(Boolean)) console.log(`        ${line}`);
