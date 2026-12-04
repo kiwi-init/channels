@@ -2,6 +2,21 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.4 — 2026-12-04
+
+Tag [v2026.12.4](https://github.com/kiwi-init/channels/releases/tag/v2026.12.4) · commit [bb4b156](https://github.com/kiwi-init/channels/commit/bb4b1566470be55fe86770760fdbd4e7186cd3dd) · 2026-12-04
+
+First-load JS: 819,817 bytes (no change since 2026.12.3)
+
+### Features
+
+- WebKit shots in two parts, each well under its limit (T23311, #2801) ([#2802](https://github.com/kiwi-init/channels/pull/2802)) ([7011f76](https://github.com/kiwi-init/channels/commit/7011f768b5d22201537ee0f651769bff5358bfcc))
+- MiniMax Code (mcode) as a Kiwi harness: its seat, its model and its wake (T23114) ([#2800](https://github.com/kiwi-init/channels/pull/2800)) ([bb4b156](https://github.com/kiwi-init/channels/commit/bb4b1566470be55fe86770760fdbd4e7186cd3dd))
+
+### Fixes
+
+- Recognize live Codex threads started in a fresh terminal ([#2799](https://github.com/kiwi-init/channels/pull/2799)) ([3243526](https://github.com/kiwi-init/channels/commit/324352643a7c3043505724f4b13941baf5d80498))
+
 ## 2026.12.3 — 2026-12-03
 
 Tag [v2026.12.3](https://github.com/kiwi-init/channels/releases/tag/v2026.12.3) · commit [0a5de81](https://github.com/kiwi-init/channels/commit/0a5de8153bb0d527f7408f0ed0529af8bd52e26a) · 2026-12-03
