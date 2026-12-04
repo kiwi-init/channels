@@ -114,7 +114,13 @@ const tokenRead = Effect.fn("kiwi.tokenRead")(function* (given: string, max: num
 
 function tellRejoin({ alias, as, code }: { alias: string; as: string; code: string }): void {
   process.stderr.write(
-    `kiwi: ${as} in ${alias} was made before Kiwi knew its harness, and it records no session or process to show this one made it, so this join left it as it is. To make it wakeable: kiwi join ${code} ${asOption(as)}\n`,
+    `kiwi: ${as} in ${alias} was made before Kiwi knew its harness, and nothing on it shows this session made it, so this join left it as it is. To take it back: kiwi join ${code} ${asOption(as)}\n`,
+  );
+}
+
+function tellAmbiguous(alias: string, names: string[]): void {
+  process.stderr.write(
+    `kiwi: ${names.join(", ")} in ${alias} were made before Kiwi knew its harness and all match this session, so this join upgraded none of them: name the one to upgrade with ${asOption(names[0]!)}\n`,
   );
 }
 
@@ -135,10 +141,11 @@ export const joinCommands: Record<string, Command> = {
         const rejoin = rejoinSeat(process.cwd(), alias, named, who, liveListeners());
         if (rejoin?.kind === "refused") return yield* die(`not rejoined: ${rejoin.why}`);
         const legacy = upgradeLegacySeat(process.cwd(), alias, named, who);
-        if (legacy?.kind === "rejoin") tellRejoin(legacy);
+        if (legacy?.kind === "left") legacy.seats.forEach((seat) => tellRejoin({ alias, ...seat }));
+        if (legacy?.kind === "ambiguous") tellAmbiguous(alias, legacy.names);
         if (legacy?.kind === "upgraded")
           process.stderr.write(
-            `kiwi: ${legacy.seat.as} in ${alias} was made before Kiwi knew its harness: this join recorded ${legacy.seat.harness}${legacy.seat.tmux ? " and the tmux pane it runs in, so it can be woken" : " (it runs outside tmux, so it still can't be woken)"}\n`,
+            `kiwi: ${legacy.seat.as} in ${alias} was made before Kiwi knew its harness: this join recorded ${legacy.seat.harness}${legacy.seat.tmux ? ` and the tmux pane it runs in (${legacy.seat.tmux.pane})` : ", and no tmux pane it could verify as its own"}\n`,
           );
         const held = yield* session();
         if (rejoin?.kind === "rebound") {
