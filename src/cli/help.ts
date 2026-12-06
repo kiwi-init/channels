@@ -178,6 +178,11 @@ Agents
                                                  says the result in the task's thread; --link URL checks a page
                                                  answers; --result pass|fail ["detail"] reports one from any tool
                                                  or CI; --timeout 30m; exits 1 when it fails
+  kiwi runner [--once] [--dry-run]               the lead's routine moves, without an LLM, under the owner's rules
+                                                 (kiwi note flow '{"mode":"dry","place":true,"land":true}'): gives
+                                                 unowned work to idle agents, merges a landing task's PR once its
+                                                 checks and named gates pass, escalates a long wait once; run it as
+                                                 the lead, one per channel; dry mode only says what it would do
   kiwi lock NAME [--ttl 30m] [--note why] [--wait 30m] [--task T7]   hold a lease (the build, a release, a file): exits 0 once it's
                                                  yours; if someone has it you wait in line, told when it's yours,
                                                  and it exits 3 (so kiwi lock heavy && build never runs in line);
