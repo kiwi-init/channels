@@ -59,3 +59,22 @@ describe("Now's done-today line names agents by nickname (#1763)", () => {
     expect(html).not.toContain("gentle-otter")
   })
 })
+
+describe("Now names who holds up the most work (flow step 2)", () => {
+  const render = (c: Channel) =>
+    renderToStaticMarkup(
+      <AppContext.Provider value={{ app: { channel: c }, go: () => {} } as unknown as Ctx}>
+        <NowCard channel={c} />
+      </AppContext.Provider>
+    )
+
+  test("a member holding two or more tasks shows by nickname, with the tasks", () => {
+    const html = render({ ...channel, waitingOn: { who: "gentle-otter", tasks: [3, 4] } } as Channel)
+    expect(html).toContain("Waiting on")
+    expect(html).toContain('opus-coder · <span class="num">T3, T4</span>')
+  })
+
+  test("no line when nobody holds up work", () => {
+    expect(render(channel)).not.toContain("Waiting on")
+  })
+})

@@ -102,3 +102,17 @@ export function sinceLines(s: Since, label: string): string[] {
   if (lines.length === 1) lines.push("  nothing moved");
   return lines;
 }
+
+const OWN_MOVES = new Set(["work", "start"]);
+
+export function waitingOn(state: ChannelState, now: number = Date.now()): { who: string; tasks: number[] } | undefined {
+  const by = new Map<string, number[]>();
+  for (const t of state.tasks.values()) {
+    if (!open(t)) continue;
+    const m = moverOf(state, t, now);
+    if (m?.kind === "member" && !OWN_MOVES.has(m.move)) by.set(m.name, [...(by.get(m.name) ?? []), t.id]);
+  }
+  let best: { who: string; tasks: number[] } | undefined;
+  for (const [who, tasks] of by) if (tasks.length >= 2 && (!best || tasks.length > best.tasks.length)) best = { who, tasks: tasks.sort((a, b) => a - b) };
+  return best;
+}

@@ -20,6 +20,7 @@ import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia,
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useBoard, useStable } from "~/live/board"
+import { waitingOn } from "@kiwi/core/since.ts"
 import { TASK_TICK_MS } from "~/tasks/tick"
 import { iconUrl } from "~/live/icon"
 import { usePinsHere } from "~/live/pins"
@@ -213,6 +214,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
 
   const facts = useMemo(() => [...state.facts.values()].sort((a, b) => a.key.localeCompare(b.key)).map((f) => ({ key: f.key, value: f.value, by: f.by, at: f.ts })), [state.facts])
   const next = nextOf(state)
+  const waiting = useStable(useMemo(() => waitingOn(state), [state]))
   const prs = useMemo(() => prsOf(board), [board])
   const issues = useMemo(() => issuesOf(board), [board])
   const reviewCheck = reviewCheckOf(roomId)
@@ -239,6 +241,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       ...(state.charter ? { goal: state.charter.text } : {}),
       ...(facts.length ? { facts } : {}),
       ...(next ? { next } : {}),
+      ...(waiting ? { waitingOn: waiting } : {}),
       mergedAt,
       ...(hold ? { hold } : {}),
       ...(state.compact ? { compact: state.compact } : {}),
@@ -291,6 +294,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       state.charter,
       facts,
       next,
+      waiting,
       mergedAt,
       hold,
       state.compact,

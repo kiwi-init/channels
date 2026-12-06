@@ -660,6 +660,7 @@ export interface Channel {
   goal?: string
   facts?: Fact[]
   next?: string
+  waitingOn?: { who: string; tasks: number[] }
   mergedAt?: number[]
   hold?: { note?: string; by: string; at: number }
   compact?: Frozen<Compacted>

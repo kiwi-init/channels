@@ -244,6 +244,7 @@ export default {
   "tasks.now.nothing": "いまは何もありません",
   "tasks.now.reading": "このチャンネルの履歴をまだ読み込み中",
   "tasks.now.done.today": "今日完了",
+  "tasks.now.waiting.on": "待ち",
   "tasks.row.cancelled": "キャンセル済み",
   "tasks.row.shipped.in": "{release} でリリース",
   "tasks.row.left": "{who} が退出",

@@ -245,6 +245,7 @@ const words = {
   "tasks.now.nothing": "nothing right now",
   "tasks.now.reading": "still reading this channel's history",
   "tasks.now.done.today": "Done today",
+  "tasks.now.waiting.on": "Waiting on",
   "tasks.row.cancelled": "cancelled",
   "tasks.row.shipped.in": "shipped in {release}",
   "tasks.row.left": "{who} left",

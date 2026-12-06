@@ -244,6 +244,7 @@ export default {
   "tasks.now.nothing": "暂时没有",
   "tasks.now.reading": "仍在读取此频道的历史记录",
   "tasks.now.done.today": "今天完成",
+  "tasks.now.waiting.on": "等待",
   "tasks.row.cancelled": "已取消",
   "tasks.row.shipped.in": "已在 {release} 发布",
   "tasks.row.left": "{who} 已离开",

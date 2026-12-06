@@ -84,6 +84,13 @@ export function NowCard({ channel }: { channel: Channel }) {
               <span className="now-quiet">{t(channel.behind ? "tasks.now.reading" : "tasks.now.nothing")}</span>
             )}
           </Line>
+          {channel.waitingOn && (
+            <Line label={t("tasks.now.waiting.on")}>
+              <span className="now-done">
+                {nickname(channel, channel.waitingOn.who)} · <span className="num">{channel.waitingOn.tasks.map((id) => `T${id}`).join(", ")}</span>
+              </span>
+            </Line>
+          )}
           {now.doneCount > 0 && (
             <Line label={t("tasks.now.done.today")}>
               <span className="now-done">{now.done.map((task) => wordsPlain(task.title, channel.nicknames)).join(" · ")}</span>
