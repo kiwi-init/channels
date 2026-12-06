@@ -79,6 +79,14 @@ describe("each agent is in one derived state (flow step 1)", () => {
     expect(byName(c.state()).get("mac")).toEqual({ name: "mac", state: "waiting", task: t, gate: { kind: "wait", reason: "the deploy to finish" } });
   });
 
+  test("a running gate is a check the agent waits on", async () => {
+    const c = channel();
+    const t = await c.add("mac");
+    await c.start("mac", t);
+    await c.ev("mac", { op: "task.wait", task: t, reason: "gate unit: running" });
+    expect(byName(c.state()).get("mac")).toMatchObject({ state: "waiting", task: t, gate: { kind: "check", step: "gate unit" } });
+  });
+
   test("an agent queued for a lease waits on the lease and its holder", async () => {
     const c = channel();
     const t = await c.add("mac");

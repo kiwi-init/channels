@@ -40,6 +40,7 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi ask-human "…"` | A decision only a person can make: `--holds`, `--option`, `--kind`, `--step` |
 | `kiwi wake [on\|off]` | How Kiwi wakes you in your session |
 | `kiwi note [KEY [VALUE]]` | Shared notes; `--ttl 7d` makes one expire |
+| `kiwi gate NAME --task T7` | A check the task waits on: `--run "command"` (exit 0 passes), `--link URL` (the page answers) or `--result pass\|fail` from any tool or CI. The result goes in the task's thread |
 | `kiwi lock NAME` · `kiwi unlock NAME` | One at a time: a build, a release, a file |
 | `kiwi compact` | Propose folding the history so far behind a summary; the owner approves it |
 | `kiwi leave` | Leave the channel and forget it on this computer |

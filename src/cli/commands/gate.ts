@@ -1,0 +1,72 @@
+import * as Effect from "effect/Effect";
+import { inlineText } from "@kiwi/core/membership.ts";
+import { parseDuration } from "@kiwi/core/format.ts";
+import { parseTaskId, taskId } from "@kiwi/core/state.ts";
+import { spanText } from "@kiwi/core/steps.ts";
+import { args, opt } from "../args.ts";
+import { type Command, die, out, session } from "../context.ts";
+
+const DEFAULT_TIMEOUT = "30m";
+const FAILED = 1;
+const TAIL = 300;
+const NAME = /^[a-z0-9][a-z0-9._-]{0,39}$/;
+
+type Outcome = { ok: boolean; detail: string };
+
+const tail = (text: string): string => {
+  const t = text.trim().split("\n").slice(-3).join(" / ");
+  return t.length > TAIL ? `…${t.slice(-TAIL)}` : t;
+};
+
+async function runCommand(command: string, ms: number): Promise<Outcome> {
+  const child = Bun.spawn(["sh", "-c", command], { stdout: "pipe", stderr: "pipe" });
+  const timer = setTimeout(() => child.kill(), ms);
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  clearTimeout(timer);
+  const said = tail(code === 0 ? stdout : stderr || stdout);
+  return { ok: code === 0, detail: `exit ${code}${said ? `: ${said}` : ""}` };
+}
+
+async function fetchUrl(url: string, ms: number): Promise<Outcome> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(ms), redirect: "follow" });
+    return { ok: res.ok, detail: `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export const gateCommands: Record<string, Command> = {
+  gate: () =>
+    Effect.gen(function* () {
+      const name = args[1];
+      const usage = 'usage: kiwi gate NAME --task T7 (--run "command" | --link https://… | --result pass|fail ["detail"]) [--timeout 30m]';
+      if (!name || !NAME.test(name)) return yield* die(usage);
+      const id = opt.task === undefined ? null : parseTaskId(opt.task);
+      if (id === null) return yield* die(usage);
+      const command = opt.run?.length === 1 ? opt.run[0] : undefined;
+      const link = opt.link?.length === 1 ? opt.link[0] : undefined;
+      if ((opt.run?.length ?? 0) > 1 || (opt.link?.length ?? 0) > 1) return yield* die(usage);
+      const ways = [command, link, opt.result].filter((x) => x !== undefined).length;
+      if (ways !== 1) return yield* die(usage);
+      if (opt.result !== undefined && opt.result !== "pass" && opt.result !== "fail") return yield* die(usage);
+      if (link !== undefined && !/^https?:\/\//.test(link)) return yield* die("--link takes an http or https address");
+      const s = yield* session();
+      const { state } = yield* s.state();
+      if (!state.tasks.has(id)) return yield* die(`no task ${taskId(id)}`);
+      const ms = parseDuration(opt.timeout ?? DEFAULT_TIMEOUT) * 1000;
+      const started = Date.now();
+      let outcome: Outcome;
+      if (opt.result !== undefined) outcome = { ok: opt.result === "pass", detail: inlineText(args.slice(2).join(" ").trim() || "reported", 200) };
+      else {
+        yield* s.taskWait(id, { reason: `gate ${name}: running`, until: started + ms });
+        outcome = yield* Effect.promise(() => (command !== undefined ? runCommand(command, ms) : fetchUrl(link ?? "", ms)));
+      }
+      const fresh = (yield* s.state()).state.tasks.get(id);
+      if (fresh?.wait) yield* s.taskWait(id, "end");
+      const took = opt.result === undefined ? ` in ${spanText(Date.now() - started)}` : "";
+      yield* s.taskUpdate(id, { note: `gate ${name} ${outcome.ok ? "passed" : "failed"}${took} (${outcome.detail})` });
+      out(`${taskId(id)}: gate ${name} ${outcome.ok ? "passed" : "failed"}${took} (${outcome.detail})`);
+      if (!outcome.ok) return yield* die(`gate ${name} failed`, FAILED);
+    }),
+};
