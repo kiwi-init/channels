@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import { PROTOCOL_VERSION, type Event, type Kind, type Message, type Payload } from "@kiwi/core/protocol.ts";
-import { sinceLines, sinceOf, seqAt, waitingOn } from "@kiwi/core/since.ts";
+import { sinceLines, sinceOf, seqAt } from "@kiwi/core/since.ts";
 import { fold, type ChannelState, type Roster } from "@kiwi/core/state.ts";
 
 const NAMES = ["jon", "owl", "win", "mac"] as const;
@@ -69,7 +69,6 @@ describe("since you looked (flow step 2)", () => {
     const ask = await c.say("win", "ask", "Which one?", { to: ["jon"], holds: [a, b] });
     const s = sinceOf(c.state(), c.log, 0, NOW);
     expect(s.bottleneck).toEqual({ gate: `jon to answer #${ask.seq}`, tasks: [a, b] });
-    expect(waitingOn(c.state(), NOW)).toEqual({ who: "jon", tasks: [a, b] });
   });
 
   test("a quiet channel says nothing moved, and a time maps to the last message before it", async () => {

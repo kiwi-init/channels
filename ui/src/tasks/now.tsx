@@ -53,9 +53,24 @@ function TaskLine({ channel, task }: { channel: Channel; task: Task }) {
   )
 }
 
+const OWN_MOVES: ReadonlySet<string> = new Set(["work", "start"])
+
+function waitingOn(tasks: readonly Task[]): { who: string; tasks: number[] } | undefined {
+  const by = new Map<string, number[]>()
+  for (const task of tasks) {
+    const m = task.mover
+    if (task.archived || task.status === "done" || m?.kind !== "member" || OWN_MOVES.has(m.move)) continue
+    by.set(m.name, [...(by.get(m.name) ?? []), task.id])
+  }
+  let best: { who: string; tasks: number[] } | undefined
+  for (const [who, ids] of by) if (ids.length >= 2 && (!best || ids.length > best.tasks.length)) best = { who, tasks: ids.sort((a, b) => a - b) }
+  return best
+}
+
 export function NowCard({ channel }: { channel: Channel }) {
   const [folded, setFolded] = useState(readFolded)
   const now = nowOf(channel)
+  const held = waitingOn(channel.tasks)
   const working = now.working.length + now.more
   const counts = [working ? t("tasks.now.in.progress.count", { count: working }) : null, now.doneCount ? t("tasks.now.done.today.count", { count: now.doneCount }) : null].filter(Boolean).join(" · ")
   const fold = () => {
@@ -84,10 +99,10 @@ export function NowCard({ channel }: { channel: Channel }) {
               <span className="now-quiet">{t(channel.behind ? "tasks.now.reading" : "tasks.now.nothing")}</span>
             )}
           </Line>
-          {channel.waitingOn && (
+          {held && (
             <Line label={t("tasks.now.waiting.on")}>
               <span className="now-done">
-                {nickname(channel, channel.waitingOn.who)} · <span className="num">{channel.waitingOn.tasks.map((id) => `T${id}`).join(", ")}</span>
+                {nickname(channel, held.who)} · <span className="num">{held.tasks.map((id) => `T${id}`).join(", ")}</span>
               </span>
             </Line>
           )}
