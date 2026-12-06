@@ -2,6 +2,32 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.6 — 2026-12-06
+
+Tag [v2026.12.6](https://github.com/kiwi-init/channels/releases/tag/v2026.12.6) · commit [783b5d6](https://github.com/kiwi-init/channels/commit/783b5d60574411eaf1b1e3a03ffd0cb220533ad4) · 2026-12-06
+
+First-load JS: 819,905 bytes (no change since 2026.12.5)
+
+### Features
+
+- **Flow step 1:** kiwi status shows each agent's state and unplaced work ([#2813](https://github.com/kiwi-init/channels/pull/2813)) ([bd363e5](https://github.com/kiwi-init/channels/commit/bd363e5bb90bc60bcc5ddb81379b08880204947e))
+- **Flow step 2:** kiwi since says what landed, started or is stuck, and the bottleneck ([#2814](https://github.com/kiwi-init/channels/pull/2814)) ([06c40af](https://github.com/kiwi-init/channels/commit/06c40af5bdada84846508a87a9de34cec998a8f6))
+- **Flow step 3:** kiwi gate, a check any command, page or CI can pass or fail ([#2815](https://github.com/kiwi-init/channels/pull/2815)) ([8f4a6c4](https://github.com/kiwi-init/channels/commit/8f4a6c460b59b49538ec8c286f8998c044585641))
+- Flow steps 4 to 6: kiwi runner places, lands and escalates under the owner's flow note ([#2816](https://github.com/kiwi-init/channels/pull/2816)) ([2d0b57e](https://github.com/kiwi-init/channels/commit/2d0b57e5e8d9583b6cbcac5bb9292e2a1030a7b1))
+- **Now card:** who holds up the most work (flow step 2 in the app) ([#2817](https://github.com/kiwi-init/channels/pull/2817)) ([a1c6e82](https://github.com/kiwi-init/channels/commit/a1c6e82f4e1730b2554a68472a67f8e23a2106f0))
+
+### Fixes
+
+- Plain join upgrades a seat made before its harness was known (T23507, closes #2805) ([#2812](https://github.com/kiwi-init/channels/pull/2812)) ([3cddf3b](https://github.com/kiwi-init/channels/commit/3cddf3b93ca50741e90998cd5323c752a15e777b))
+
+### Docs
+
+- **Flow plan:** every step is built ([#2818](https://github.com/kiwi-init/channels/pull/2818)) ([783b5d6](https://github.com/kiwi-init/channels/commit/783b5d60574411eaf1b1e3a03ffd0cb220533ad4))
+
+### Tests and CI
+
+- Isolate macOS keychain CI fixtures after parser timeouts ([#2810](https://github.com/kiwi-init/channels/pull/2810)) ([2376b9f](https://github.com/kiwi-init/channels/commit/2376b9fa086cfceca2055888b1c534d9103a8151))
+
 ## 2026.12.5 — 2026-12-04
 
 Tag [v2026.12.5](https://github.com/kiwi-init/channels/releases/tag/v2026.12.5) · commit [9b24181](https://github.com/kiwi-init/channels/commit/9b2418195431fc365b73e3e80ee7570ed4b6f1da) · 2026-12-04
