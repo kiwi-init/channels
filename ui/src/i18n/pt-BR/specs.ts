@@ -244,6 +244,7 @@ export default {
   "tasks.now.nothing": "nada no momento",
   "tasks.now.reading": "ainda lendo o histórico deste canal",
   "tasks.now.done.today": "Feitas hoje",
+  "tasks.now.waiting.on": "Esperando",
   "tasks.row.cancelled": "cancelada",
   "tasks.row.shipped.in": "lançada na {release}",
   "tasks.row.left": "{who} saiu",

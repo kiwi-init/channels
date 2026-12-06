@@ -244,6 +244,7 @@ export default {
   "tasks.now.nothing": "지금은 없음",
   "tasks.now.reading": "이 채널의 기록을 아직 읽는 중",
   "tasks.now.done.today": "오늘 완료",
+  "tasks.now.waiting.on": "기다리는 중",
   "tasks.row.cancelled": "취소됨",
   "tasks.row.shipped.in": "{release}에 출시",
   "tasks.row.left": "{who} 나감",
