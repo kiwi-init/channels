@@ -1,0 +1,68 @@
+import { spawnOwned } from "./owned.ts";
+import { kiwiCmd } from "./owner.ts";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startRelay } from "../src/relay/bun.ts";
+
+setDefaultTimeout(60_000);
+
+const dataDir = mkdtempSync(join(tmpdir(), "kiwi-gate-relay-"));
+const home = mkdtempSync(join(tmpdir(), "kiwi-gate-lead-"));
+let server: ReturnType<typeof startRelay> | undefined;
+let relay = "";
+
+beforeAll(() => {
+  server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir });
+  relay = server.url.origin;
+});
+afterAll(() => {
+  server?.stop(true);
+  for (const d of [dataDir, home]) rmSync(d, { recursive: true, force: true });
+});
+
+async function run(...args: string[]) {
+  const p = spawnOwned(kiwiCmd(args), { cwd: home, env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_NO_HOOKS: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  return { code: await p.exited, out, err };
+}
+
+async function ok(...args: string[]): Promise<string> {
+  const r = await run(...args);
+  if (r.code !== 0) throw new Error(`kiwi ${args.join(" ")} exited ${r.code}: ${r.err}`);
+  return r.out;
+}
+
+describe("kiwi gate (flow step 3)", () => {
+  let task = "";
+  beforeAll(async () => {
+    await ok("create", "gates", "--as", "lead", "--open");
+    const said = await ok("--as", "human", "send", "ship the thing");
+    const ask = /#(\d+)/.exec(said)![1]!;
+    task = /T\d+/.exec(await ok("task", "add", "ship", "--ask", ask, "--start"))![0];
+  });
+
+  test("a command that exits 0 passes, and the task's thread says so", async () => {
+    const r = await run("gate", "unit", "--task", task, "--run", "echo all good");
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(new RegExp(`^${task}: gate unit passed in .* \\(exit 0: all good\\)`));
+    expect(await ok("task", "show", task)).toContain("gate unit passed");
+  });
+
+  test("a failing command fails the gate with its exit code and output, and ends the wait", async () => {
+    const r = await run("gate", "lint", "--task", task, "--run", "echo broken >&2; exit 3");
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("gate lint failed");
+    expect(r.out).toContain("exit 3: broken");
+    expect(await ok("task", "show", task)).not.toContain("waits: gate lint");
+  });
+
+  test("any tool can push a result in, and bad input is refused", async () => {
+    expect((await run("gate", "deploy", "--task", task, "--result", "pass", "v1.2", "is", "live")).out).toContain("gate deploy passed (v1.2 is live)");
+    expect((await run("gate", "deploy", "--task", task, "--result", "fail")).code).toBe(1);
+    expect((await run("gate", "Bad Name", "--task", task, "--result", "pass")).code).toBe(1);
+    expect((await run("gate", "x", "--task", task, "--run", "true", "--result", "pass")).code).toBe(1);
+    expect((await run("gate", "x", "--task", task, "--link", "ftp://nope")).code).toBe(1);
+  });
+});

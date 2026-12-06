@@ -65,6 +65,7 @@ function parse() {
         link: { type: "string", multiple: true },
         why: { type: "string" },
         "needs-person": { type: "string" },
+        result: { type: "string" },
         wait: { type: "string" },
         handoff: { type: "string" },
         vendor: { type: "string" },
