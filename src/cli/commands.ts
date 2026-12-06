@@ -15,6 +15,7 @@ const TABLE: [Load, string[]][] = [
   [() => import("./commands/facts.ts").then((m) => m.factCommands), ["note"]],
   [() => import("./commands/leases.ts").then((m) => m.leaseCommands), ["lock", "unlock"]],
   [() => import("./commands/gate.ts").then((m) => m.gateCommands), ["gate"]],
+  [() => import("./commands/runner.ts").then((m) => m.runnerCommands), ["runner"]],
   [() => import("./commands/lead.ts").then((m) => m.leadCommands), ["lead"]],
   [() => import("./commands/tasks.ts").then((m) => m.taskCommands), ["task", "goal", "claim", "release", "claims"]],
   [() => import("./commands/specs.ts").then((m) => m.specCommands), ["specs", "spec"]],

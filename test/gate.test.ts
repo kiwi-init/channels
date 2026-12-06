@@ -66,3 +66,14 @@ describe("kiwi gate (flow step 3)", () => {
     expect((await run("gate", "x", "--task", task, "--link", "ftp://nope")).code).toBe(1);
   });
 });
+
+describe("kiwi runner (flow steps 4 to 6)", () => {
+  test("off by default, says so on a bad note, and plans once with --once", async () => {
+    expect(await ok("runner", "--once")).toContain("flow is off");
+    await ok("--as", "human", "note", "flow", "mode: on");
+    expect(await ok("runner", "--once")).toContain("the flow note isn't JSON");
+    await ok("--as", "human", "note", "flow", '{"mode":"dry","place":true,"land":true}');
+    expect(await ok("runner", "--once")).toMatch(/nothing to do|would /);
+    expect(await ok("lock")).toContain("flow-runner");
+  });
+});
