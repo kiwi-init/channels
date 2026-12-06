@@ -19,6 +19,8 @@ type Gate =
 
 export type AgentState = { name: string } & ({ state: "working"; task: number } | { state: "waiting"; task: number; gate: Gate } | { state: "idle" } | { state: "away" });
 
+const GATE_RUNNING = /^gate (\S+): running$/;
+
 const ORDER: readonly string[] = ["doing", "landing", "review", "todo"];
 
 const open = (t: Frozen<Task>): boolean => t.state !== "done" && !t.archived;
@@ -26,6 +28,8 @@ const open = (t: Frozen<Task>): boolean => t.state !== "done" && !t.archived;
 function gateOf(m: Mover): Gate {
   if (m.kind === "run") return { kind: "check", step: m.step, left: m.left };
   if (m.kind === "hold") return { kind: "time", step: m.step, reason: m.reason, left: m.left };
+  const gate = m.kind === "wait" ? GATE_RUNNING.exec(m.reason) : null;
+  if (m.kind === "wait" && gate) return { kind: "check", step: `gate ${gate[1]}`, left: m.left ?? 0 };
   if (m.kind === "wait") return { kind: "wait", reason: m.reason, ...(m.left !== undefined ? { left: m.left } : {}) };
   if (m.kind === "waiting") return { kind: "queue", ahead: m.ahead };
   if (m.kind === "nobody") return { kind: "nobody" };
