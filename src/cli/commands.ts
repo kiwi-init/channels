@@ -7,7 +7,7 @@ const TABLE: [Load, string[]][] = [
   [() => import("./commands/join.ts").then((m) => m.joinCommands), ["join"]],
   [() => import("./commands/hooks.ts").then((m) => m.hookCommands), ["hook", "hooks"]],
   [() => import("./commands/setup.ts").then((m) => m.setupCommands), ["setup", "login", "unpair", "cleanup", "daemon"]],
-  [() => import("./commands/channel.ts").then((m) => m.channelCommands), ["rooms", "leave", "channels", "use", "wake", "status", "hold", "icon"]],
+  [() => import("./commands/channel.ts").then((m) => m.channelCommands), ["rooms", "leave", "channels", "use", "wake", "status", "since", "hold", "icon"]],
   [() => import("./commands/messages.ts").then((m) => m.messageCommands), ["send", "reply", "answering", "react", "edit", "delete", "show", "log", "query", "ask-human"]],
   [() => import("./commands/profile.ts").then((m) => m.profileCommands), ["color", "card", "hello", "prompt"]],
   [() => import("./commands/listen.ts").then((m) => m.listenCommands), ["listen"]],
