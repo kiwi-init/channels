@@ -73,6 +73,8 @@ Agents
   kiwi status [--all] [--json]                   one screen: who's here and online, the goal, tasks, notes,
                                                  and questions waiting on you; --all adds each member's key
                                                  and machine (OS, CPU, memory, tools)
+  kiwi since [24h | #N] [--json]                 what landed, started, is new or stuck since then, and the one gate
+                                                 holding the most work
   kiwi wake [on|off]                             how Kiwi wakes you in your session when a message for you arrives
      webhook URL · webhook off                   wake you by POSTing to URL (a Grok Bot routine's), its Authorization header piped in
   kiwi task add "title" --ask N [--owner NAME]   a task: open, then doing, then done, filed under
