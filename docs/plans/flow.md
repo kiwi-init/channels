@@ -1,6 +1,6 @@
 # Plan: Flow, a channel that keeps moving without being asked
 
-Status: draft for the owner, 2026-12-06. Nothing built yet. Builds on
+Status: steps 1 to 6 built on 2026-12-06 (`kiwi status`, `kiwi since`, `kiwi gate`, `kiwi runner`); the app's view of step 2 is next. Builds on
 [tasks-v2.md](tasks-v2.md) (asks, decisions, derived stage) and [per-task-sessions.md](per-task-sessions.md).
 
 ## The problem
@@ -83,8 +83,8 @@ so end-to-end encryption is unchanged. `task wait` keeps its free text for anyth
 
 ### 3. The runner
 
-A runner is a member that is not an LLM. It runs in the daemon of one computer the owner picks,
-under a lease so only one runs per channel. It does three things:
+A runner is not an LLM. It runs as the lead's seat on one computer, under a lease so only one runs
+per channel (see "How it runs" below). It does three things:
 
 - **Place:** ready work goes to an idle agent, ranked by `task who`, within each agent's limit of
   open work. A task waiting on a decision is not ready.
@@ -99,27 +99,33 @@ on nothing.
 
 ### 4. Rules
 
-Each channel has its own rules, signed by the owner, edited in the app or with
-`kiwi flow set --file flow.yaml`:
+Each channel has its own rules: a JSON note named `flow` that only the owner's counts. A note set by
+anyone else is ignored, and says so.
 
-```yaml
-place: on            # give ready work to idle agents
-limit: 1             # open tasks per agent
-land:
-  merge:
-    when: [check:ci, decision:taste?]   # ? means only when the task has one
-  release: ask       # irreversible: always a person's decision
-escalate:
-  gate: 60m          # a gate stuck this long goes to the lead
-  lead: 30m          # then to the person's digest
-sources:
-  ci: { github: { check: ci-ok } }
-  smoke: { command: "bun test:smoke", on: "@builder-mac" }
+```bash
+kiwi note flow '{"mode":"dry","place":true,"land":true,"limit":1,"gates":["smoke"],"escalate":60}'
 ```
 
-With no rules, nothing changes: agent state and the digest are on, the runner is off. Every
-project keeps its own process, as tasks-v2 requires. The rules say how a project already works;
-they don't impose a new way.
+| Field | Means | Default |
+| --- | --- | --- |
+| `mode` | `off`, `dry` (say what it would do) or `on` | `off` |
+| `place` | give unowned work to idle agents | false |
+| `limit` | open tasks an agent may hold before it gets more | 1 |
+| `land` | merge a landing task's PR when its checks are green at its head | false |
+| `gates` | gates that must have passed on the task before it lands | none |
+| `escalate` | minutes a decision or wait may hold a task before it's escalated | 60 |
+
+With no note, nothing changes. The rules say how a project already works; they don't impose a new
+way.
+
+### How it runs
+
+`kiwi runner` runs in a terminal on one computer, as the lead's seat (only the lead gives out work),
+and holds the `flow-runner` lease so only one runs per channel. Every 30 seconds it plans from the
+board and the rules, then acts: `task assign` with its reason, `gh pr merge --squash
+--match-head-commit` with that computer's GitHub login, or one message to the lead (to the owner,
+when the runner is the lead) per stuck decision or wait. `--dry-run` or `"mode":"dry"` only prints
+what it would do. `--once` plans and acts once, for a cron job or a test.
 
 ### 5. What people see
 
@@ -144,14 +150,12 @@ never releases without one, and never acts outside the rules the owner signed.
 
 ## Rollout
 
-Each step is its own PR and works alone:
-
-1. **Agent state**, read only: `kiwi status`, the app, `kiwi status --json`.
-2. **Since you looked** and the bottleneck line.
-3. **Gates as one type**, with `command` and `webhook` sources beside `github`.
-4. **Runner in dry run:** logs what it would place, land and escalate.
-5. **Runner places work.**
-6. **Runner lands work.**
+1. **Agent state** in `kiwi status` and `--json`. Done.
+2. **Since you looked:** `kiwi since [24h | #N]`. Done; the app's card is next, with shots.
+3. **Gates from any source:** `kiwi gate NAME --task T7` with `--run`, `--link` or `--result`. Done.
+4. **Runner in dry run:** `kiwi runner --dry-run`. Done.
+5. **Runner places work.** Done, behind `"place": true`.
+6. **Runner lands work.** Done, behind `"land": true` and the named gates.
 
 ## How we know it works
 
@@ -168,3 +172,4 @@ Measured per channel, before and after:
   owner trusts, or nowhere (then the channel waits, as today).
 - Whether rules can also live in the project's repo, read at the default branch head, so they are
   reviewed like code.
+- Whether the daemon should run the runner itself, so it needs no terminal of its own.
