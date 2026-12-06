@@ -42,7 +42,7 @@ import { artifactWords, runSight } from "./state/landing-steps.ts";
 import { resetLine } from "./state/reset.ts";
 import { sayEvent, type EventKey, type EventSay } from "./event-words.ts";
 import { moverOf, moverTag, moverText } from "./mover.ts";
-import { agentJson, agentLines, agentStates, unplacedTasks } from "./agent-state.ts";
+import { agentJson, agentStates, unplacedLine, unplacedTasks, waitingText } from "./agent-state.ts";
 import { clockOf, quietText } from "./clock.ts";
 
 const NUDGE_KEYS = ["task.nudge.queue", "task.nudge.wake", "task.nudge.lead", "task.nudge.owner"] as const;
@@ -855,6 +855,8 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
   for (const n of present) if (rootIn(n) !== n && present.has(rootIn(n))) alsoAs.set(rootIn(n), [...(alsoAs.get(rootIn(n)) ?? []), n]);
   const names = new Set([...present].filter((n) => rootIn(n) === n || !present.has(rootIn(n))));
   const left = [...state.members.values()].filter((m) => !m.active).map((m) => m.name);
+  const agents = agentStates(state, (n) => online.has(n), now);
+  const agentOf = new Map(agents.map((a) => [a.name, a]));
   out.push("", `members (${names.size}):`);
   for (const name of [...names].sort()) {
     const m = state.members.get(name);
@@ -873,7 +875,9 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     out.push(`  ${name}${name === me ? " (you)" : ""}${role ? ` — ${role}` : ""}${kind}${also ? ` · also as ${also}` : ""}${may}${areas} · ${where}${key}`);
     // How busy they are, so work goes to whoever's free (people only when they hold tasks).
     const load = memberLoad(state, name);
-    if (showsLoad(m, load)) out.push(`      ${loadSummary(load)}`);
+    const waiting = waitingText(agentOf.get(name) ?? { name, state: "idle" });
+    const loadParts = [...(showsLoad(m, load) ? [loadSummary(load)] : []), ...(waiting ? [waiting] : [])];
+    if (loadParts.length) out.push(`      ${loadParts.join(" · ")}`);
     const reset = resetLine(state, name);
     if (reset) out.push(`      ${reset}`);
     const card = m?.card ? cardLine(m.card, m.runs, all) : "";
@@ -881,6 +885,8 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     if (m?.runs) out.push(`      ${runsStatus(m.runs)}`);
   }
   if (left.length) out.push(`  left or removed: ${left.sort().join(", ")}`);
+  const unplaced = unplacedLine(agents, unplacedTasks(state, now));
+  if (unplaced) out.push(`  ${unplaced}`);
 
   const handed = handedTo(state, me);
   if (handed.length) {
@@ -920,12 +926,6 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
       if (seqs) out.push(`    ${commentsLine(sp.ask, seqs)}`);
     }
   }
-
-  const agents = agentLines(
-    agentStates(state, (n) => online.has(n), now),
-    unplacedTasks(state, now),
-  );
-  if (agents.length) out.push("", ...agents);
 
   const tasks = [...state.tasks.values()];
   const active = tasks.filter((t) => t.state !== "done");

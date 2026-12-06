@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { agentLines, agentStates, unplacedTasks, type AgentState } from "@kiwi/core/agent-state.ts";
+import { agentStates, unplacedLine, unplacedTasks, waitingText, type AgentState } from "@kiwi/core/agent-state.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import { PROTOCOL_VERSION, type Event, type Kind, type Message, type Payload } from "@kiwi/core/protocol.ts";
 import { fold, type ChannelState, type Roster } from "@kiwi/core/state.ts";
@@ -66,7 +66,9 @@ describe("each agent is in one derived state (flow step 1)", () => {
     const t = await c.add("win");
     await c.start("win", t);
     const ask = await c.say("win", "ask", "Which one?", { to: ["jon"], holds: [t] });
-    expect(byName(c.state()).get("win")).toEqual({ name: "win", state: "waiting", task: t, gate: { kind: "decision", ask: ask.seq, by: "jon" } });
+    const win = byName(c.state()).get("win")!;
+    expect(win).toEqual({ name: "win", state: "waiting", task: t, gate: { kind: "decision", ask: ask.seq, by: "jon" } });
+    expect(waitingText(win)).toBe(`waiting on T${t} for a decision from jon (#${ask.seq})`);
   });
 
   test("a task waiting on something outside names it as the gate", async () => {
@@ -93,9 +95,7 @@ describe("each agent is in one derived state (flow step 1)", () => {
     const loose = await c.add();
     const s = c.state();
     expect(unplacedTasks(s, NOW)).toEqual([loose]);
-    const lines = agentLines(agentStates(s, online(), NOW), unplacedTasks(s, NOW));
-    expect(lines[0]).toBe("agents now (1 working · 3 idle):");
-    expect(lines.at(-1)).toBe(`  unplaced work: T${loose} has no owner while mac, owl, zed are idle`);
+    expect(unplacedLine(agentStates(s, online(), NOW), unplacedTasks(s, NOW))).toBe(`unplaced work: T${loose} has no owner while mac, owl, zed are idle`);
   });
 
   test("nothing unplaced or nobody idle: no fault line", async () => {
@@ -103,6 +103,6 @@ describe("each agent is in one derived state (flow step 1)", () => {
     const t = await c.add("win");
     await c.start("win", t);
     const s = c.state();
-    expect(agentLines(agentStates(s, online(), NOW), unplacedTasks(s, NOW)).some((l) => l.includes("unplaced"))).toBe(false);
+    expect(unplacedLine(agentStates(s, online(), NOW), unplacedTasks(s, NOW))).toBeNull();
   });
 });

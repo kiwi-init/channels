@@ -89,24 +89,14 @@ function gateText(g: Gate): string {
   return "nobody: no owner here";
 }
 
-function agentLine(a: AgentState): string {
-  if (a.state === "working") return `${a.name} · working on ${taskId(a.task)}`;
-  if (a.state === "waiting") return `${a.name} · waiting${a.task ? ` on ${taskId(a.task)}` : ""} for ${gateText(a.gate)}`;
-  return `${a.name} · ${a.state}`;
+export function waitingText(a: AgentState): string | null {
+  return a.state === "waiting" ? `waiting${a.task ? ` on ${taskId(a.task)}` : ""} for ${gateText(a.gate)}` : null;
 }
 
-export function agentLines(agents: readonly AgentState[], unplaced: readonly number[]): string[] {
-  if (!agents.length) return [];
-  const count = (s: AgentState["state"]) => agents.filter((a) => a.state === s).length;
-  const tally = (["working", "waiting", "idle", "away"] as const)
-    .map((s) => [s, count(s)] as const)
-    .filter(([, n]) => n)
-    .map(([s, n]) => `${n} ${s}`)
-    .join(" · ");
+export function unplacedLine(agents: readonly AgentState[], unplaced: readonly number[]): string | null {
   const idle = agents.filter((a) => a.state === "idle").map((a) => a.name);
-  const lines = [`agents now (${tally}):`, ...agents.map((a) => `  ${agentLine(a)}`)];
-  if (idle.length && unplaced.length) lines.push(`  unplaced work: ${unplaced.map(taskId).join(", ")} has no owner while ${idle.join(", ")} ${idle.length === 1 ? "is" : "are"} idle`);
-  return lines;
+  if (!idle.length || !unplaced.length) return null;
+  return `unplaced work: ${unplaced.map(taskId).join(", ")} has no owner while ${idle.join(", ")} ${idle.length === 1 ? "is" : "are"} idle`;
 }
 
 export function agentJson(a: AgentState) {
