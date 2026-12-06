@@ -42,6 +42,7 @@ import { artifactWords, runSight } from "./state/landing-steps.ts";
 import { resetLine } from "./state/reset.ts";
 import { sayEvent, type EventKey, type EventSay } from "./event-words.ts";
 import { moverOf, moverTag, moverText } from "./mover.ts";
+import { agentJson, agentLines, agentStates, unplacedTasks } from "./agent-state.ts";
 import { clockOf, quietText } from "./clock.ts";
 
 const NUDGE_KEYS = ["task.nudge.queue", "task.nudge.wake", "task.nudge.lead", "task.nudge.owner"] as const;
@@ -741,6 +742,8 @@ export function statusJson({ alias, me, state, online, unread }: Omit<Snapshot, 
     hold: state.hold ? { by: state.hold.by, at: state.hold.at || null, note: state.hold.note ?? null } : null,
     human: humanOf(state, me),
     members: names.sort().map((n) => memberJson(state, n, online)),
+    agents: agentStates(state, (n) => online.has(n)).map(agentJson),
+    unplaced: unplacedTasks(state).map(taskId),
   };
 }
 
@@ -917,6 +920,12 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
       if (seqs) out.push(`    ${commentsLine(sp.ask, seqs)}`);
     }
   }
+
+  const agents = agentLines(
+    agentStates(state, (n) => online.has(n), now),
+    unplacedTasks(state, now),
+  );
+  if (agents.length) out.push("", ...agents);
 
   const tasks = [...state.tasks.values()];
   const active = tasks.filter((t) => t.state !== "done");
