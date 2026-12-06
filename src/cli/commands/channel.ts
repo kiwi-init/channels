@@ -7,7 +7,8 @@ import { sharedLines, sharedSeats } from "../../shared-seats.ts";
 import { forgetDeparted } from "../../seats.ts";
 import { daemonHosting, daemonSeat, type DaemonSeat } from "../../daemon.ts";
 import { isWakeVia, wakeKey, wakeWords } from "@kiwi/core/wake.ts";
-import { ago, holdLine, formatRooms, formatStatus, statusJson } from "@kiwi/core/format.ts";
+import { ago, holdLine, formatRooms, formatStatus, parseDuration, statusJson } from "@kiwi/core/format.ts";
+import { seqAt, sinceLines, sinceOf } from "@kiwi/core/since.ts";
 import { reviewCheckOf } from "@kiwi/core/protocol.ts";
 import { bindDirectory, seatsFor } from "../../hooks.ts";
 import { heldText, seatHeldAway } from "../../hold.ts";
@@ -151,6 +152,20 @@ export const channelCommands: Record<string, Command> = {
         if (shared.length) out(["", "sessions this machine shares with other channels:", ...shared.map((l) => `  ${l}`)].join("\n"));
       }
       yield* noteRead(s);
+    }),
+
+  since: () =>
+    Effect.gen(function* () {
+      const s = yield* readSession();
+      const { messages, state } = yield* s.state();
+      const said = opt.since ?? args[1] ?? "24h";
+      const named = /^#?(\d+)$/.exec(said);
+      const now = Date.now();
+      const seconds = named ? 0 : parseDuration(said);
+      if (!named && !(seconds > 0)) return yield* die("usage: kiwi since [24h | #N] [--json]");
+      const from = named ? Number(named[1]) : seqAt(messages, now - seconds * 1000);
+      const got = sinceOf(state, messages, from, now);
+      out(opt.json ? JSON.stringify(got) : sinceLines(got, named ? `#${from}` : said).join("\n"));
     }),
 
   hold: () =>
