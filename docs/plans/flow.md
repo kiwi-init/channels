@@ -1,6 +1,6 @@
 # Plan: Flow, a channel that keeps moving without being asked
 
-Status: steps 1 to 6 built on 2026-12-06 (`kiwi status`, `kiwi since`, `kiwi gate`, `kiwi runner`); the app's view of step 2 is next. Builds on
+Status: built on 2026-12-06 (`kiwi status`, `kiwi since`, `kiwi gate`, `kiwi runner`, the Now card's "Waiting on" line). Builds on
 [tasks-v2.md](tasks-v2.md) (asks, decisions, derived stage) and [per-task-sessions.md](per-task-sessions.md).
 
 ## The problem
@@ -151,7 +151,7 @@ never releases without one, and never acts outside the rules the owner signed.
 ## Rollout
 
 1. **Agent state** in `kiwi status` and `--json`. Done.
-2. **Since you looked:** `kiwi since [24h | #N]`. Done; the app's card is next, with shots.
+2. **Since you looked:** `kiwi since [24h | #N]`, and the Now card names who holds up the most work. Done.
 3. **Gates from any source:** `kiwi gate NAME --task T7` with `--run`, `--link` or `--result`. Done.
 4. **Runner in dry run:** `kiwi runner --dry-run`. Done.
 5. **Runner places work.** Done, behind `"place": true`.
