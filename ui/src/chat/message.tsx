@@ -243,6 +243,17 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
     showMenu(e, t("chat.message.menu"), (x) => x.messageGroups({ channel, go }, m, target, { openImage, reply, thread: threaded ? openThread : null, at }))
   }
 
+  const chip = m.task !== undefined && <TaskChip channel={channel} id={m.task} />
+  const replies = m.thread && threaded && (
+    <button type="button" className="msg-thread" onClick={openThread}>
+      <span className="msg-thread-n">{t("chat.message.thread.replies", { count: m.thread.replies })}</span>
+      <span className="dim">
+        {m.thread.people.map((p) => nickname(channel, p)).join(", ")} · {ago(m.thread.last)}
+      </span>
+    </button>
+  )
+  const foot = chip && replies && !(spec && !inThread) && !m.prs?.length && ask?.kind !== "permission" && ask?.kind !== "question" && !m.reactions?.length
+
   return (
     <article
       onContextMenu={onMenu}
@@ -331,7 +342,14 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
             {t("chat.message.on.spec")}
           </button>
         )}
-        {m.task !== undefined && <TaskChip channel={channel} id={m.task} />}
+        {foot ? (
+          <div className="msg-foot">
+            {chip}
+            {replies}
+          </div>
+        ) : (
+          chip
+        )}
         {spec && !inThread && (
           <Suspense fallback={<Wait />}>
             <SpecView channel={channel} spec={spec} />
@@ -351,14 +369,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
           </Suspense>
         )}
         <Reacts channel={channel} m={m} />
-        {m.thread && threaded && (
-          <button type="button" className="msg-thread" onClick={openThread}>
-            <span className="msg-thread-n">{t("chat.message.thread.replies", { count: m.thread.replies })}</span>
-            <span className="dim">
-              {m.thread.people.map((p) => nickname(channel, p)).join(", ")} · {ago(m.thread.last)}
-            </span>
-          </button>
-        )}
+        {!foot && replies}
         {(m.receipt || m.sign) && (
           <p className="msg-receipt" aria-live="polite">
             {m.sign?.gone && <span className="tone-decide">{m.sign.gone}</span>}

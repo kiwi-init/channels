@@ -284,7 +284,7 @@ html .day.is-members {
   display: flex;
   align-items: center;
   gap: 6px;
-  max-width: calc(100% + 8px);
+  max-width: min(calc(100% + 8px), 36rem);
   margin: 0 0 2px -8px;
   padding: 2px 8px;
   border: 0;
@@ -665,7 +665,12 @@ html .day.is-members {
 .msg-clamp.is-clamped {
   max-height: calc(12 * 22px);
   overflow: hidden;
-  mask-image: linear-gradient(to bottom, var(--ink) 70%, transparent);
+  mask-image: linear-gradient(to bottom, var(--ink) calc(100% - 4 * var(--slot)), transparent calc(100% - var(--slot)));
+}
+
+.msg-clamp.is-clamped + .msg-more {
+  position: relative;
+  margin-top: calc(-1 * var(--slot));
 }
 
 .msg-more {
@@ -1249,6 +1254,18 @@ button.msg-image-spot:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.msg-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+
+.msg-foot > :is(.chip, .msg-thread) {
+  margin-top: 0;
 }
 
 .msg-thread {
@@ -2304,6 +2321,29 @@ button.msg-image-spot:hover {
 .msg.is-mine:has(.msg-edit) > .msg-body {
   align-items: stretch;
   width: 100%;
+}
+
+.msg.is-mine:not(:has(.msg-edit)) > .msg-body:has(> .msg-head) {
+  display: grid;
+  grid-template-columns: auto minmax(0, auto);
+  justify-items: end;
+  column-gap: 8px;
+}
+
+.msg.is-mine > .msg-body:has(> .msg-head) > * {
+  grid-column: 2;
+}
+
+.msg.is-mine:not(:has(.msg-edit)) > .msg-body > .msg-head {
+  grid-row: 1;
+  grid-column: 1;
+  align-self: end;
+  align-self: last baseline;
+  margin-bottom: 0;
+}
+
+.msg.is-mine:not(:has(.msg-edit)) > .msg-body:has(> .msg-quote) > .msg-head {
+  grid-row: 2;
 }
 
 .msg.is-mine .msg-name {
