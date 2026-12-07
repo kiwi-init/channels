@@ -3,6 +3,7 @@ import { extraInstalled, hooksInstalled, installExtra, installHooks, writeHooks,
 import type { HeldSession } from "../hold.ts";
 import { claudeArgv, claudeSession } from "./claude.ts";
 import { codexArgv, codexIdle, codexThread } from "./codex.ts";
+import { geminiArgv, geminiIdle, geminiSession } from "./gemini.ts";
 import { grokArgv, grokIdle, grokSession } from "./grok.ts";
 import { mimoArgv, mimoIdle, mimoSession } from "./mimo.ts";
 import { kimiArgv, kimiIdle, kimiScreen, kimiSession, type KimiScreen } from "./kimi.ts";
@@ -10,7 +11,7 @@ import { zcodeArgv, zcodeIdle, zcodeProcess, zcodeScreen, zcodeSession } from ".
 import { installMimo, mimoInstalled } from "../hooks/install/mimo.ts";
 import { startListener } from "../hooks/reach.ts";
 
-export const LOOP_HARNESSES = ["claude", "codex", "grok", "mimo", "kimi", "zcode"] as const;
+export const LOOP_HARNESSES = ["claude", "codex", "gemini", "grok", "mimo", "kimi", "zcode"] as const;
 
 export type LoopHarness = (typeof LOOP_HARNESSES)[number];
 
@@ -82,6 +83,23 @@ export function recipeFor(harness: LoopHarness): Omit<Recipe, "bin"> {
         started: (pid, since, nonce) => {
           const found = codexThread(nonce, since);
           return found ? { id: found.thread, bound: { harness, session: found.thread, pid }, idle: () => codexIdle(found.rollout) } : null;
+        },
+      };
+    case "gemini":
+      return {
+        harness,
+        label: "Gemini CLI",
+        program: harness,
+        argv: geminiArgv,
+        firstLine: null,
+        stopSignal: "SIGTERM",
+        takesEffort: false,
+        takesModel: true,
+        screen: null,
+        hooks: () => (process.env.KIWI_NO_HOOKS || loadConfig().harnessHooks?.gemini === "off" || extraInstalled("gemini") ? null : writeHooks(() => installExtra("gemini"))),
+        started: (pid, since, nonce) => {
+          const found = geminiSession(nonce, since);
+          return found ? { id: found.session, bound: { harness, session: found.session, pid }, idle: () => geminiIdle(found.file) } : null;
         },
       };
     case "grok":

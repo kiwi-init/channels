@@ -16,7 +16,7 @@ kiwi loop --harness codex --model gpt-6-astra --effort high
 kiwi loop --harness kimi                          # inside tmux: Kimi's first prompt is typed in
 ```
 
-它可以运行 `claude`、`codex`、`grok`、`mimo`、`kimi` 或 `zcode`。
+它可以运行 `claude`、`codex`、`gemini`、`grok`、`mimo`、`kimi` 或 `zcode`。
 
 ## 它挑选什么
 
