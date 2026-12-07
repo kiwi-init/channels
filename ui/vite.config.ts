@@ -1,6 +1,7 @@
 import { resolve } from "node:path"
 import react from "@vitejs/plugin-react"
 import { defineConfig, type CSSOptions, type Plugin } from "vite"
+import { devSpawn } from "./dev-spawn.ts"
 import { slimIcon } from "./src/kit/slim-icons.ts"
 
 type AcceptedPlugin = NonNullable<Exclude<CSSOptions["postcss"], string | undefined>["plugins"]>[number]
@@ -117,7 +118,7 @@ function shortPreloadMap(): Plugin {
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), compactIcons(), lazyLinksAfterThePage(), firstLoadChunks(), shortPreloadMap()],
+  plugins: [react(), devSpawn(), compactIcons(), lazyLinksAfterThePage(), firstLoadChunks(), shortPreloadMap()],
   css: { postcss: { plugins: [hoverWithAMouse] } },
   build: {
     modulePreload: { polyfill: false, resolveDependencies: (_file, deps, { hostType }) => (hostType === "js" ? deps.filter((dep) => !firstLoad.has(dep)) : deps) },

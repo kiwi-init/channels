@@ -1327,6 +1327,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setState((s) => ({ ...s, tiles: s.tiles.map((t) => (t.code === code ? { ...t, icon } : t)) }))
       },
       exportHistory: async (code, kind) => announce(`Saved ${code} ${kind === "log" ? "log.jsonl" : "transcript.md"} to Downloads`),
+      startCoordinator: async () => {},
       setFact: (code, key, value) => edit(code, (c) => ({ ...c, facts: [...(c.facts ?? []).filter((f) => f.key !== key), { key, value, by: "you", at: Date.now() }] })),
       clearFact: (code, key) => edit(code, (c) => ({ ...c, facts: c.facts?.filter((f) => f.key !== key) })),
       renameChannel: (code, title) => {

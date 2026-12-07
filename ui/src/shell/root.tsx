@@ -159,7 +159,7 @@ function Shown({ app, nav, go, broken }: RootProps) {
             </Boundary>
           </div>
         )}
-        {nav.dialog === "new-channel" && (
+        {nav.dialog === "new-channel" && !v2 && (
           <Suspense fallback={null}>
             <NewChannelDialog />
           </Suspense>

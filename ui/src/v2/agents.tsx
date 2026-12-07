@@ -25,7 +25,9 @@ export function agentsOf(channel: Pick<Channel, "people" | "lead">): Person[] {
 }
 
 function AgentRow({ person, lead }: { person: Person; lead: boolean }) {
-  const runs = [lead ? t("v2.agents.coordinator") : person.role, person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · ")
+  const runs = [lead ? (shown(person) === t("v2.agents.coordinator") ? undefined : t("v2.agents.coordinator")) : person.role, person.harness ? harnessName(person.harness) : undefined, person.model]
+    .filter(Boolean)
+    .join(" · ")
   return (
     <div className="v2-menu-row is-static">
       <span className={cx("v2-indicator", person.presence === "online" ? (person.activity ? "is-working" : "is-done") : "is-todo")} />

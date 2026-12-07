@@ -1,0 +1,208 @@
+import { useEffect, useState, useSyncExternalStore } from "react"
+
+import { harnessName } from "@kiwi/app/harness.ts"
+import type { StartHarness } from "@kiwi/core/agent-start.ts"
+
+import { t } from "~/i18n/i18n"
+import { autofocus, cx } from "~/kit/bits"
+import { Icon } from "~/kit/icons"
+import { store } from "~/live/value"
+import type { Actions, Channel } from "~/model"
+import { useActions, useGo } from "~/nav"
+
+const HARNESSES: readonly StartHarness[] = ["claude", "codex", "gemini"]
+const FOLDER_KEY = "kiwi:v2:folder"
+const JOIN_WAIT_MS = 3 * 60_000
+
+type Starting = { kind: "starting" } | { kind: "failed"; why: string }
+
+const starts = store<ReadonlyMap<string, Starting>>(new Map())
+
+function mark(code: string, s: Starting | null): void {
+  const next = new Map(starts.get())
+  if (s) next.set(code, s)
+  else next.delete(code)
+  starts.set(next)
+}
+
+function lastFolder(): string {
+  try {
+    return localStorage.getItem(FOLDER_KEY) ?? ""
+  } catch {
+    // Storage can be off: the field starts empty.
+    return ""
+  }
+}
+
+function keepFolder(folder: string): void {
+  try {
+    localStorage.setItem(FOLDER_KEY, folder)
+  } catch {
+    // Storage can be off: next time the field starts empty, nothing else changes.
+  }
+}
+
+interface Pick {
+  folder: string
+  harness: StartHarness
+  model: string
+}
+
+function usePick(): [Pick, (p: Partial<Pick>) => void] {
+  const [pick, setPick] = useState<Pick>(() => ({ folder: lastFolder(), harness: "claude", model: "" }))
+  return [pick, (p) => setPick((was) => ({ ...was, ...p }))]
+}
+
+async function startOn(actions: Actions, code: string, pick: Pick): Promise<void> {
+  keepFolder(pick.folder.trim())
+  mark(code, { kind: "starting" })
+  try {
+    await actions.startCoordinator(code, { folder: pick.folder.trim(), harness: pick.harness, ...(pick.model.trim() ? { model: pick.model.trim() } : {}) })
+  } catch (err) {
+    mark(code, { kind: "failed", why: err instanceof Error ? err.message : String(err) })
+  }
+}
+
+function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) => void }) {
+  return (
+    <>
+      <label className="v2-new-field">
+        <span>{t("v2.new.folder")}</span>
+        <input autoComplete="off" spellCheck={false} placeholder="~/code/my-app" value={pick.folder} onChange={(e) => set({ folder: e.target.value })} />
+        <small>{t("v2.new.folder.note")}</small>
+      </label>
+      <div className="v2-new-field">
+        <span>{t("v2.new.coordinator")}</span>
+        <div className="v2-segments" role="radiogroup" aria-label={t("v2.new.coordinator")}>
+          {HARNESSES.map((h) => (
+            <button key={h} type="button" role="radio" aria-checked={pick.harness === h} className={cx("v2-segment", pick.harness === h && "is-on")} onClick={() => set({ harness: h })}>
+              {harnessName(h)}
+            </button>
+          ))}
+        </div>
+        <input
+          aria-label={t("v2.agents.model", { role: t("v2.agents.coordinator") })}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={t("v2.agents.model.default")}
+          value={pick.model}
+          onChange={(e) => set({ model: e.target.value })}
+        />
+        <small>{t("v2.new.coordinator.note")}</small>
+      </div>
+    </>
+  )
+}
+
+export function NewProjectSheet() {
+  const go = useGo()
+  const actions = useActions()
+  const [name, setName] = useState("")
+  const [pick, set] = usePick()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  const close = () => !busy && go({ to: "dialog", dialog: null })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) go({ to: "dialog", dialog: null })
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [busy, go])
+  const title = name.trim()
+  const ready = !!title && !!pick.folder.trim() && !busy
+  const create = async () => {
+    if (!ready) return
+    setFailed(null)
+    setBusy(true)
+    try {
+      const code = await actions.newChannel(title)
+      void startOn(actions, code, pick)
+      go({ to: "channel", code })
+    } catch (err) {
+      setBusy(false)
+      setFailed(err instanceof Error ? err.message : String(err))
+    }
+  }
+  return (
+    <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+      <form
+        className="v2-new"
+        role="dialog"
+        aria-label={t("v2.new.project")}
+        onSubmit={(e) => {
+          e.preventDefault()
+          void create()
+        }}
+      >
+        <header className="v2-new-head">
+          <h1>{t("v2.new.project")}</h1>
+          <button type="button" className="v2-glyph-btn" aria-label={t("v2.new.close")} title={t("v2.new.close")} onClick={close}>
+            <Icon name="close" size={15} />
+          </button>
+        </header>
+        <label className="v2-new-field">
+          <span>{t("v2.new.name")}</span>
+          <input ref={autofocus} autoComplete="off" spellCheck={false} maxLength={40} placeholder={t("v2.new.name.placeholder")} value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <CoordinatorFields pick={pick} set={set} />
+        {failed && <p className="v2-new-failed">{failed}</p>}
+        <footer className="v2-new-foot">
+          <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => go({ to: "dialog", dialog: "join" })}>
+            {t("v2.new.join.instead")}
+          </button>
+          <button type="submit" className="v2-new-go" disabled={!ready}>
+            {busy ? t("v2.new.making") : t("v2.new.create")}
+          </button>
+        </footer>
+      </form>
+    </div>
+  )
+}
+
+export function NoCoordinator({ channel }: { channel: Channel }) {
+  const actions = useActions()
+  const [pick, set] = usePick()
+  const now = useSyncExternalStore(starts.subscribe, starts.get).get(channel.code)
+  useEffect(() => {
+    if (now?.kind !== "starting") return
+    const late = window.setTimeout(() => mark(channel.code, { kind: "failed", why: t("v2.new.start.late") }), JOIN_WAIT_MS)
+    return () => window.clearTimeout(late)
+  }, [now?.kind, channel.code])
+  if (now?.kind === "starting")
+    return (
+      <div className="v2-new is-inline" role="status">
+        <p className="v2-new-wait">
+          <span className="v2-indicator is-working" />
+          {t("v2.new.starting")}
+        </p>
+        <small className="v2-new-note">{t("v2.new.starting.note")}</small>
+      </div>
+    )
+  if (!channel.youOwn)
+    return (
+      <div className="v2-new is-inline">
+        <p className="v2-new-note">{t("v2.new.none.yet")}</p>
+      </div>
+    )
+  return (
+    <form
+      className="v2-new is-inline"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (pick.folder.trim()) void startOn(actions, channel.code, pick)
+      }}
+    >
+      <header className="v2-new-head">
+        <h1>{t("v2.new.start.title")}</h1>
+      </header>
+      {now?.kind === "failed" && <p className="v2-new-failed">{t("v2.new.start.failed", { why: now.why })}</p>}
+      <CoordinatorFields pick={pick} set={set} />
+      <footer className="v2-new-foot is-end">
+        <button type="submit" className="v2-new-go" disabled={!pick.folder.trim()}>
+          {t("v2.new.start")}
+        </button>
+      </footer>
+    </form>
+  )
+}

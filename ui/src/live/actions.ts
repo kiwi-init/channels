@@ -214,6 +214,9 @@ export function makeActions(): Actions {
         await run.ch.setIcon(file ? await (await import("~/live/icon-file")).iconFromFile(file) : null)
       }),
     exportHistory: async (code, kind) => (await manage()).exportHistory(code, kind),
+    startCoordinator: async (code, pick) => {
+      await (await import("~/live/coordinator")).startCoordinator(code, pick)
+    },
     setFact: (code, key, value) =>
       attempt(t("live.actions.not.changed"), async () => {
         await event(need(code), `noted ${key}`, { op: "fact.set", key, value })

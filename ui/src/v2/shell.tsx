@@ -15,9 +15,11 @@ import { Shown, shown } from "~/names"
 import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
 import { AgentsMenu, agentsOf } from "~/v2/agents"
+import { NoCoordinator } from "~/v2/new-project"
 import { coordinatorOf, mainChatKeeps, projectCards, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
 
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
+const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
 
 const GENERAL = { kind: "room", room: "general" } as const
 const CLOSE_AFTER_MS = 160
@@ -48,6 +50,11 @@ export function V2Shell() {
       {nav.page === "settings" && (
         <Suspense fallback={null}>
           <SettingsSheet />
+        </Suspense>
+      )}
+      {nav.dialog === "new-channel" && (
+        <Suspense fallback={null}>
+          <NewProjectSheet />
         </Suspense>
       )}
     </div>
@@ -357,9 +364,18 @@ function Canvas({ children }: { children: ReactNode }) {
 function ProjectView({ channel }: { channel: Channel }) {
   const coordinator = coordinatorOf(channel)
   const keep = useMemo(() => mainChatKeeps({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
+  if (!coordinator)
+    return (
+      <Canvas>
+        <div className="v2-empty">
+          <NoCoordinator channel={channel} />
+        </div>
+      </Canvas>
+    )
+  const name = shown(coordinator)
   return (
     <Canvas>
-      <Conversation channel={channel} jump={null} keep={keep} placeholder={coordinator ? t("v2.message.coordinator", { name: shown(coordinator) }) : undefined} />
+      <Conversation channel={channel} jump={null} keep={keep} placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })} />
     </Canvas>
   )
 }

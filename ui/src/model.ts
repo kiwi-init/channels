@@ -907,6 +907,7 @@ export interface Actions {
   joinCommand(code: string, as: { nick?: string; persona?: string }): Promise<string>
   leaveChannel(code: string): void
   newChannel(title: string): Promise<string>
+  startCoordinator(code: string, pick: { folder: string; harness: "claude" | "codex" | "gemini"; model?: string }): Promise<void>
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
   setName(name: string): void
