@@ -15,7 +15,6 @@ import { useStick } from "~/chat/stick"
 import { linked } from "~/chat/linked"
 import { flash, jumpTo, ReplyContext, replyTo, useReplying, type Quoting, type Replying } from "~/chat/reply"
 import type { Jump } from "~/chat/search-box"
-import { paintHits } from "~/chat/search-paint"
 import { t } from "~/i18n/i18n"
 import { Loading } from "~/kit/bits"
 import { land } from "~/kit/glide"
@@ -660,22 +659,31 @@ function Feed({ channel, where, spot, jump, doc }: { channel: Channel; where: Wh
     if (!content.current?.querySelector(`[data-seq="${seq}"]`)) setSpan(around(pool, at))
     let frame = 0
     let left = 30
+    let live = true
+    const painting = import("~/chat/search-paint").then(
+      (m) => m.paintHits,
+      () => null
+    )
     const land = () => {
       const row = content.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)
       if (!row) {
         if (left-- > 0) frame = requestAnimationFrame(land)
         return
       }
-      const first = paintHits(row.querySelector<HTMLElement>(".msg-text") ?? row, jump.terms)
-      const target = first?.startContainer.parentElement ?? row
-      target.scrollIntoView({ block: "center", behavior: "auto" })
-      remember()
-      flash(row)
+      void painting.then((paint) => {
+        if (!live) return
+        const first = paint?.(row.querySelector<HTMLElement>(".msg-text") ?? row, jump.terms)
+        const target = first?.startContainer.parentElement ?? row
+        target.scrollIntoView({ block: "center", behavior: "auto" })
+        remember()
+        flash(row)
+      })
     }
     frame = requestAnimationFrame(land)
     return () => {
+      live = false
       cancelAnimationFrame(frame)
-      paintHits(null, [])
+      void painting.then((paint) => paint?.(null, []))
     }
   }, [jump, onQuote, content, unstick, remember])
 

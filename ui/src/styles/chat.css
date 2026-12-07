@@ -1351,6 +1351,15 @@ button.msg-image-spot:hover {
   color: var(--ink);
 }
 
+.msg-tool {
+  transition: transform var(--pop);
+}
+
+.msg-tool:active {
+  transform: scale(0.96);
+  transition-duration: 0.08s;
+}
+
 .sys {
   display: flex;
   align-items: center;
