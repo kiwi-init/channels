@@ -39,7 +39,44 @@
 html .set-body {
   max-width: calc(720px + 2 * var(--gutter));
   margin: 0 auto;
-  padding: 16px var(--gutter-end) 64px var(--gutter);
+  padding: 24px var(--gutter-end) 64px var(--gutter);
+}
+
+.set-body .ctl-page .pg-title {
+  margin: 0 0 24px;
+  font: 600 var(--t-display) / 1.2 var(--ui);
+  letter-spacing: -0.02em;
+}
+
+.set-body .ctl-page .pg-title:has(+ .pg-note) {
+  margin-bottom: 4px;
+}
+
+.set-body .ctl-page .pg-note {
+  margin: 0 0 24px;
+  color: var(--ink-3);
+  font: var(--t-ui) / 1.5 var(--ui);
+}
+
+.set-body .ctl-page .pg-label {
+  margin: 32px 0 8px;
+  color: var(--ink-3);
+  font: 400 var(--t-stamp) var(--mono);
+  letter-spacing: -0.01em;
+}
+
+.set-body .ctl-ctl {
+  gap: 12px;
+}
+
+.set-body .ctl-ctl .ctl-quiet,
+.set-body .ctl-ctl .ctl-loud {
+  font: var(--t-stamp) var(--mono);
+  letter-spacing: -0.01em;
+}
+
+.set-body .ctl-page .pg-acts {
+  margin-top: 24px;
 }
 
 .set-head {
@@ -712,9 +749,9 @@ html .set-body {
 }
 
 .modal .set-group > .heading h3 {
-  color: var(--ink);
-  font: 600 var(--t-ui) var(--ui);
-  letter-spacing: normal;
+  color: var(--ink-3);
+  font: 400 var(--t-stamp) var(--mono);
+  letter-spacing: -0.01em;
 }
 
 .modal .set-group + .set-group {

@@ -43,21 +43,28 @@
   align-items: center;
   gap: 8px;
   width: calc(100% + 16px);
-  min-height: 2.75rem;
+  min-height: var(--row);
   margin: 0 -8px;
-  padding: 0 8px;
+  padding: 4px 8px;
   border: 0;
   border-radius: var(--r-row);
   background: none;
   color: var(--ink);
   font: var(--t-ui) var(--ui);
   text-align: left;
-  transition: background-color var(--fast);
+  transition:
+    background-color var(--fast),
+    transform var(--pop);
 }
 
 .person-task:hover {
   background: var(--wash);
   transition: none;
+}
+
+.person-task:active {
+  transform: scale(0.99);
+  transition-duration: 0.08s;
 }
 
 .person-task-id {
@@ -73,10 +80,38 @@
   text-overflow: ellipsis;
 }
 
+.person-facts {
+  margin-top: 24px;
+}
+
+.person-facts .set-row {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 16px;
+  min-height: var(--tile);
+  padding: 10px 0;
+}
+
+.person-facts .set-row-text {
+  flex: none;
+}
+
+.person-facts .set-row-label {
+  color: var(--ink-3);
+  font: var(--t-meta) / 1.45 var(--ui);
+}
+
+.person-facts .set-row-ctl {
+  justify-content: flex-start;
+  min-width: 0;
+}
+
 .person-value {
-  color: var(--ink-2);
+  min-width: 0;
+  color: var(--ink);
   font: var(--t-ui) / 1.45 var(--ui);
-  text-align: right;
+  text-align: left;
   overflow-wrap: anywhere;
 }
 
@@ -86,7 +121,7 @@
 
 .person-stack {
   display: grid;
-  justify-items: end;
+  justify-items: start;
   gap: 2px;
 }
 
@@ -97,7 +132,7 @@
 .person-handle {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 6px;
 }
 

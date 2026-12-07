@@ -36,25 +36,28 @@ const vars = (colors: Colors): CSSProperties => Object.fromEntries(TOKENS.map((t
 function Mini({ colors }: { colors: Colors }) {
   return (
     <span className="theme-mini" style={vars(colors)} aria-hidden="true">
-      <span className="theme-mini-rail">
-        <i />
-        <i />
-      </span>
-      <span className="theme-mini-side">
+      <span className="theme-mini-top">
         <i className="is-on" />
         <i />
         <i />
       </span>
-      <span className="theme-mini-main">
-        <span className="theme-mini-text">
-          <b />
-          <i className="is-ink" />
+      <span className="theme-mini-body">
+        <span className="theme-mini-side">
+          <i className="is-on" />
+          <i />
+          <i />
         </span>
-        <i className="theme-mini-line" />
-        <span className="theme-mini-dots">
-          {DOTS.map((d) => (
-            <i key={d} style={{ background: `var(--${d})` }} />
-          ))}
+        <span className="theme-mini-main">
+          <span className="theme-mini-text">
+            <b />
+            <i className="is-ink" />
+          </span>
+          <i className="theme-mini-line" />
+          <span className="theme-mini-dots">
+            {DOTS.map((d) => (
+              <i key={d} style={{ background: `var(--${d})` }} />
+            ))}
+          </span>
         </span>
       </span>
     </span>

@@ -28,7 +28,7 @@
   align-items: center;
   gap: 12px;
   flex: none;
-  height: 3.375rem;
+  height: 3rem;
   padding: 0 16px;
   border-bottom: 1px solid var(--line);
   color: var(--ink-3);
@@ -53,7 +53,7 @@
 .palette-list {
   flex: 1;
   min-height: 0;
-  max-height: 440px;
+  max-height: 23rem;
   padding: 8px;
   overflow: hidden auto;
   overscroll-behavior: contain;
@@ -61,11 +61,11 @@
 }
 
 .palette-group + .palette-group {
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .palette-heading {
-  padding: 10px 10px 6px;
+  padding: 8px 10px 4px;
   color: var(--ink-3);
   font: 400 var(--t-stamp) var(--mono);
   letter-spacing: -0.01em;
@@ -75,17 +75,19 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 2.375rem;
+  min-height: var(--tile);
   padding: 0 10px;
   border-radius: var(--r-ctl);
   color: var(--ink-2);
   cursor: pointer;
   user-select: none;
+  transition: background var(--fast);
 }
 
 .palette-item.is-on {
   background: var(--wash-2);
   color: var(--ink);
+  transition: none;
 }
 
 .palette-lead {
@@ -129,7 +131,9 @@
   max-width: 45%;
   overflow: hidden;
   color: var(--ink-3);
-  font-size: var(--t-meta);
+  font: var(--t-stamp) var(--mono);
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -139,14 +143,22 @@
   place-items: center;
   width: 1.375rem;
   height: 1.375rem;
-  border: 1px solid var(--line-3);
   border-radius: var(--r-tag);
-  font: 600 0.6875rem var(--ui);
+  background: var(--wash-2);
+  color: var(--ink-2);
+  font: 600 var(--t-stamp) var(--ui);
   overflow: hidden;
 }
 
+.palette-tile.is-here {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
 .palette-tile.is-waiting {
-  border-style: dashed;
+  background: none;
+  border: 1px dashed var(--line-3);
+  color: var(--ink-3);
 }
 
 .palette-tile img {
@@ -169,11 +181,12 @@
 .palette-kbd {
   display: inline-grid;
   place-items: center;
-  min-width: 1.125rem;
-  height: 1.125rem;
+  min-width: 1.25rem;
+  height: 1.25rem;
   padding: 0 4px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-tag);
   color: var(--ink-2);
-  font: 0.625rem var(--ui);
+  font: var(--t-stamp) var(--mono);
+  letter-spacing: -0.01em;
 }

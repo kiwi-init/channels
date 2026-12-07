@@ -1,10 +1,15 @@
 .invite-box {
-  padding: 0 0 0 8px;
+  padding: 4px 4px 4px 12px;
   min-height: var(--ctl);
+  border: 1px solid var(--line);
 }
 
 .invite-box code {
   scrollbar-width: none;
+}
+
+.invite-box .icon-btn {
+  flex: none;
 }
 
 .invite-box .icon-btn:disabled {
@@ -15,10 +20,13 @@
 
 .invite-box.is-wrap {
   align-items: flex-start;
+  gap: 12px;
+  padding: 10px 8px 10px 12px;
 }
 
 .invite-box.is-wrap code {
-  padding-top: 6px;
+  padding: 2px 0;
+  font-size: var(--t-meta);
   line-height: 1.55;
   white-space: normal;
 }

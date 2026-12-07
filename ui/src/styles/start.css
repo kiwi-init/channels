@@ -32,8 +32,8 @@
 
 .start-mark {
   display: block;
-  width: 42px;
-  height: 42px;
+  width: var(--tile);
+  height: var(--tile);
   margin-bottom: 24px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-ctl);
@@ -68,11 +68,11 @@
 
 .start-row .input {
   flex: 1;
-  height: 2.375rem;
+  height: var(--tile);
 }
 
 .start-row .btn {
-  height: 2.375rem;
+  height: var(--tile);
   padding: 0 16px;
 }
 
@@ -214,20 +214,20 @@
 
 .start-name .input {
   flex: 1;
-  height: 2.375rem;
+  height: var(--tile);
 }
 
 .start-tile {
   display: grid;
   place-items: center;
   flex: none;
-  width: 2.375rem;
-  height: 2.375rem;
+  width: var(--tile);
+  height: var(--tile);
   border: 1px solid var(--ink);
-  border-radius: var(--r-card);
+  border-radius: var(--r-ctl);
   background: var(--ink);
   color: var(--on-ink);
-  font: 600 0.9375rem var(--ui);
+  font: 600 var(--t-body) var(--ui);
   transition:
     background var(--fast),
     border-color var(--fast);
@@ -277,6 +277,10 @@
   align-items: center;
 }
 
+.start-foot > .btn.is-quiet:first-child {
+  margin-left: -8px;
+}
+
 .start-foot:has(> :only-child) {
   justify-content: flex-end;
 }
@@ -295,7 +299,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 2.375rem;
+  height: var(--tile);
   margin-top: 48px;
   padding: 0 16px;
 }

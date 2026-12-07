@@ -1,5 +1,22 @@
+.csheet .pg-label {
+  margin: 24px 0 6px;
+  color: var(--ink-3);
+  font: 400 var(--t-stamp) var(--mono);
+  letter-spacing: -0.01em;
+}
+
 .csheet .pg-label:first-child {
   margin-top: 0;
+}
+
+.csheet .ctl-ctl {
+  gap: 12px;
+}
+
+.csheet-form .textarea {
+  min-height: 4rem;
+  resize: none;
+  field-sizing: content;
 }
 
 .csheet .pg-acts:last-child {

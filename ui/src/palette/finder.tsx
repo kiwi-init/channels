@@ -218,7 +218,7 @@ function collect(app: App, nav: Nav, go: (go: Go) => void, debug: boolean): Item
       group: "channels",
       label: tile.title,
       keys: [tile.code],
-      lead: <span className={cx("palette-tile", tile.state !== "member" && "is-waiting")}>{tile.icon ? <img src={tile.icon} alt="" /> : tile.title.slice(0, 1).toUpperCase()}</span>,
+      lead: <span className={cx("palette-tile", here && "is-here", tile.state !== "member" && "is-waiting")}>{tile.icon ? <img src={tile.icon} alt="" /> : tile.title.slice(0, 1).toUpperCase()}</span>,
       meta:
         tile.state === "waiting" ? (
           t("palette.finder.channel.waiting")
@@ -240,7 +240,7 @@ function collect(app: App, nav: Nav, go: (go: Go) => void, debug: boolean): Item
         id: `room:${room.id}`,
         group: "rooms",
         label: room.name,
-        lead: <span className="palette-hash">#</span>,
+        lead: <span className="palette-hash">{room.members ? <Icon name="people" size={12} /> : "#"}</span>,
         meta:
           room.mentions > 0 ? (
             <span className="tone-decide">{t("palette.finder.room.for.you", { count: room.mentions })}</span>

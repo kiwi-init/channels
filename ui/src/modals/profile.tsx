@@ -254,13 +254,15 @@ function Facts({ channel, person }: { channel: Channel; person: Person }) {
           [t("modals.profile.joined"), joined],
         ]
   return (
-    <Group title={t("modals.profile.details")}>
-      {rows.map(([k, v]) => (
-        <Row key={k} label={k}>
-          <span className="person-value">{v}</span>
-        </Row>
-      ))}
-    </Group>
+    <div className="person-facts">
+      <Group title={t("modals.profile.details")}>
+        {rows.map(([k, v]) => (
+          <Row key={k} label={k}>
+            <span className="person-value">{v}</span>
+          </Row>
+        ))}
+      </Group>
+    </div>
   )
 }
 
