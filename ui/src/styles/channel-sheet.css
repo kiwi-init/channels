@@ -1,8 +1,8 @@
 .csheet .pg-label {
   margin: 24px 0 6px;
   color: var(--ink-3);
-  font: 400 var(--t-stamp) var(--mono);
-  letter-spacing: -0.01em;
+  font: 600 var(--t-meta) var(--ui);
+  letter-spacing: normal;
 }
 
 .csheet .pg-label:first-child {
@@ -14,9 +14,7 @@
 }
 
 .csheet-form .textarea {
-  min-height: 4rem;
-  resize: none;
-  field-sizing: content;
+  min-height: 4.5rem;
 }
 
 .csheet .pg-acts:last-child {

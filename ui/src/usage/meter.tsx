@@ -11,8 +11,6 @@ import { useActions, useGo } from "~/nav"
 import { showLimit, useUsage } from "~/usage/store"
 import { canUpgrade, levelOf, planName, resetsIn, seemsUnlimited, shareOf, upgradeLabel, usageHint, usedOf, utcDay } from "~/usage/words"
 
-const R = 7
-const ROUND = 2 * Math.PI * R
 const SHOWN_KEY = "kiwi.limit-shown"
 
 export function UsageBar({ usage }: { usage: Usage }) {
@@ -23,12 +21,13 @@ export function UsageBar({ usage }: { usage: Usage }) {
   )
 }
 
-function Ring({ usage }: { usage: Usage }) {
+function Gauge({ usage }: { usage: Usage }) {
+  const pct = Math.round(shareOf(usage) * 100)
   return (
-    <svg className={cx("usage-ring", `is-${levelOf(usage)}`)} viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">
-      <circle cx="9" cy="9" r={R} />
-      <circle cx="9" cy="9" r={R} strokeDasharray={ROUND} strokeDashoffset={ROUND * (1 - shareOf(usage))} transform="rotate(-90 9 9)" />
-    </svg>
+    <span className={cx("usage-gauge", `is-${levelOf(usage)}`)} aria-hidden="true">
+      <UsageBar usage={usage} />
+      <span className="usage-pct num">{pct}%</span>
+    </span>
   )
 }
 
@@ -70,7 +69,7 @@ export function UsageMeter() {
   return (
     <>
       <button ref={button} type="button" className={cx("rail-usage", open && "is-on")} aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Ring usage={usage} />
+        <Gauge usage={usage} />
       </button>
       {at && (
         <div ref={card} className="usage-card" role="dialog" aria-label={t("usage.today")} style={{ left: at.right + 8, bottom: window.innerHeight - at.bottom }}>

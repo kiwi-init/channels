@@ -67,8 +67,7 @@
 .palette-heading {
   padding: 8px 10px 4px;
   color: var(--ink-3);
-  font: 400 var(--t-stamp) var(--mono);
-  letter-spacing: -0.01em;
+  font: 600 var(--t-meta) var(--ui);
 }
 
 .palette-item {
@@ -150,9 +149,8 @@
   overflow: hidden;
 }
 
-.palette-tile.is-here {
-  background: var(--ink);
-  color: var(--on-ink);
+.palette-item.is-on .palette-tile {
+  color: var(--ink);
 }
 
 .palette-tile.is-waiting {

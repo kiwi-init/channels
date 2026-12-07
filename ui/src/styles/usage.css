@@ -1,13 +1,15 @@
 .rail-usage {
-  display: grid;
-  place-items: center;
-  width: var(--ctl);
+  display: inline-flex;
+  align-items: center;
   height: var(--ctl);
-  padding: 0;
+  padding: 0 8px;
   border: 0;
   border-radius: var(--r-row);
   background: none;
   box-shadow: none;
+  transition:
+    background var(--fast),
+    transform var(--pop);
 }
 
 .rail-usage:hover,
@@ -15,24 +17,30 @@
   background: var(--wash);
 }
 
-.usage-ring circle {
-  fill: none;
-  stroke-width: 2.5;
-  stroke: var(--line-2);
+.rail-usage:active {
+  transform: scale(0.96);
+  transition-duration: 0.08s;
 }
 
-.usage-ring circle + circle {
-  stroke: var(--ink-2);
-  stroke-linecap: round;
-  transition: stroke-dashoffset var(--slow) var(--ease);
+.usage-gauge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font: var(--t-stamp) var(--mono);
+  letter-spacing: -0.01em;
 }
 
-.usage-ring.is-near circle + circle {
-  stroke: var(--decide);
+.usage-gauge .usage-bar {
+  width: 24px;
 }
 
-.usage-ring.is-full circle + circle {
-  stroke: var(--alert);
+.usage-gauge.is-near {
+  color: var(--decide);
+}
+
+.usage-gauge.is-full {
+  color: var(--alert);
 }
 
 .usage-bar {

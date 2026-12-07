@@ -58,21 +58,19 @@ html .set-body {
   font: var(--t-ui) / 1.5 var(--ui);
 }
 
-.set-body .ctl-page .pg-label {
-  margin: 32px 0 8px;
+.set-body .ctl-page .pg-label,
+.set-body .set-group > .heading h3 {
   color: var(--ink-3);
-  font: 400 var(--t-stamp) var(--mono);
-  letter-spacing: -0.01em;
+  font: 600 var(--t-meta) var(--ui);
+  letter-spacing: normal;
+}
+
+.set-body .ctl-page .pg-label {
+  margin: 24px 0 6px;
 }
 
 .set-body .ctl-ctl {
   gap: 12px;
-}
-
-.set-body .ctl-ctl .ctl-quiet,
-.set-body .ctl-ctl .ctl-loud {
-  font: var(--t-stamp) var(--mono);
-  letter-spacing: -0.01em;
 }
 
 .set-body .ctl-page .pg-acts {
@@ -750,8 +748,8 @@ html .set-body {
 
 .modal .set-group > .heading h3 {
   color: var(--ink-3);
-  font: 400 var(--t-stamp) var(--mono);
-  letter-spacing: -0.01em;
+  font: 600 var(--t-meta) var(--ui);
+  letter-spacing: normal;
 }
 
 .modal .set-group + .set-group {
