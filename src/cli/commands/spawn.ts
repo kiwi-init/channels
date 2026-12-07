@@ -1,23 +1,31 @@
 import * as Effect from "effect/Effect";
 import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { isRoleHarness, isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
 import { isPerson } from "@kiwi/core/state.ts";
 import { home, loadConfig } from "../../config.ts";
+import { loginPath } from "../../login-shell.ts";
+import { loadMachine } from "../../machine.ts";
+import { mintInvite } from "@kiwi/core/invite.ts";
+import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { selfArgv } from "../../hooks/self.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
 import { recipeFor } from "../../loop/recipes.ts";
 import { tmuxLauncher, word } from "../../up/launch.ts";
 import { args, opt } from "../args.ts";
-import { type Command, die, out, session } from "../context.ts";
+import { type Command, die, NAME_RE, out, session } from "../context.ts";
 import { newHandle } from "./join.ts";
 
-const USAGE = "usage: kiwi spawn [--role ROLE] [--harness claude|codex|gemini] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s]";
+const USAGE =
+  "usage: kiwi spawn [--role ROLE] [--harness claude|codex|gemini] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s] [--json] · from the app: kiwi spawn --code CODE --as HANDLE --folder DIR [--invite TOKEN] [--harness H] [--model ID] [--nick NAME] [--json]";
 const WAIT_MS = 90_000;
 const POLL_MS = 1_500;
 
 export interface SpawnPlan {
-  alias: string;
+  alias?: string;
+  invite?: string;
+  relay?: string;
   code: string;
   handle: string;
   nick?: string;
@@ -36,16 +44,18 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
     p.pref.harness,
     "--timeout",
     "10m",
+    ...(p.invite ? ["--invite", word(p.invite)] : []),
+    ...(p.relay ? ["--relay", word(p.relay)] : []),
     ...(p.nick ? ["--nick", word(p.nick)] : []),
-    ...(p.pref.model ? ["--model", word(p.pref.model)] : []),
+    "--model",
+    word(p.pref.model ?? "default"),
   ];
   const loop = [
     self,
     "loop",
     "--harness",
     p.pref.harness,
-    "-c",
-    word(p.alias),
+    ...(p.alias ? ["-c", word(p.alias)] : []),
     "--as",
     word(p.handle),
     ...(p.pref.model ? ["--model", word(p.pref.model)] : []),
@@ -82,37 +92,102 @@ export const carried = (env: Record<string, string | undefined>): Record<string,
 
 const sleep = (ms: number) => Effect.promise(() => new Promise<void>((r) => setTimeout(r, ms)));
 
+const found = (program: string) => Effect.promise(async () => Bun.which(program, { PATH: process.env.PATH ?? "" }) ?? Bun.which(program, { PATH: await loginPath() }));
+
+const machineInvite = (roomId: string, handle: string) =>
+  Effect.promise(async () => {
+    const m = loadMachine();
+    return m ? await mintInvite(m.identity, roomId, { handle }) : undefined;
+  });
+
+interface Launch {
+  code: string;
+  relay?: string;
+  alias?: string;
+  handle: string;
+  dir: string;
+  nick?: string;
+  invite?: string;
+  pref: RolePref;
+}
+
+const launch = (l: Launch) =>
+  Effect.gen(function* () {
+    if (!(yield* found(recipeFor(l.pref.harness).program))) return yield* die(`${recipeFor(l.pref.harness).program} isn't installed on this computer`);
+    const tmux = yield* found(process.env.KIWI_TMUX || "tmux");
+    if (!tmux) return yield* die("kiwi spawn runs each agent in its own tmux window: install tmux first");
+    mkdirSync(l.dir, { recursive: true });
+    const script = spawnScript(selfArgv(), {
+      ...(l.alias ? { alias: l.alias } : {}),
+      code: l.code,
+      handle: l.handle,
+      pref: l.pref,
+      ...(l.nick ? { nick: l.nick } : {}),
+      ...(l.invite ? { invite: l.invite } : {}),
+      ...(l.relay ? { relay: l.relay } : {}),
+    });
+    const opened = tmuxLauncher(tmux).open({ alias: l.alias ?? "", dir: l.dir, as: l.handle }, ["sh", "-c", script], {
+      ...carried(process.env),
+      KIWI_AS: l.handle,
+      ...(l.alias ? { KIWI_CHANNEL: l.alias } : {}),
+      KIWI_HARNESS: "",
+    });
+    if (opened.kind === "failed") return yield* die(`couldn't open its tmux window: ${opened.why}`);
+    return opened.place;
+  });
+
+const said = (l: Launch, place: string | null): string =>
+  `starting ${l.handle}${l.nick ? ` (${l.nick})` : ""}: ${recipeFor(l.pref.harness).label}${l.pref.model ? ` ${l.pref.model}` : ""}${l.pref.effort ? `, ${l.pref.effort} effort` : ""}, in ${l.dir}${place ? ` in tmux ${place}` : ""}`;
+
+const given = () => ({ ...(opt.harness ? { harness: opt.harness } : {}), ...(opt.model ? { model: opt.model } : {}), ...(opt.effort ? { effort: opt.effort } : {}) });
+
+const fromApp = Effect.gen(function* () {
+  const code = opt.code!.trim();
+  try {
+    decodeJoinCode(code);
+  } catch {
+    return yield* die("--code takes the project's join code (mc2-…)");
+  }
+  if (!opt.as || !NAME_RE.test(opt.as)) return yield* die(`--as takes the agent's handle; ${USAGE}`);
+  if (!opt.folder) return yield* die(`--folder takes where the agent works; ${USAGE}`);
+  const pref = chosenPref(new Map(), undefined, given());
+  if (typeof pref === "string") return yield* die(pref);
+  const l: Launch = {
+    code,
+    handle: opt.as,
+    dir: resolve(opt.folder.replace(/^~(?=$|\/)/, homedir())),
+    pref,
+    ...(opt.nick?.trim() ? { nick: opt.nick.trim() } : {}),
+    ...(opt.invite ? { invite: opt.invite } : {}),
+    ...(opt.relay ? { relay: opt.relay } : {}),
+  };
+  const place = yield* launch(l);
+  out(opt.json ? JSON.stringify({ handle: l.handle, dir: l.dir, place }) : said(l, place));
+});
+
 export const spawnCommands: Record<string, Command> = {
   spawn: () =>
     Effect.gen(function* () {
       if (args[1] !== undefined) return yield* die(USAGE);
+      if (opt.code !== undefined) return yield* fromApp;
       if (opt.role !== undefined && !isRoleName(opt.role)) return yield* die(`--role takes a short name like coder or reviewer; ${USAGE}`);
       const s = yield* session();
       const { state } = yield* s.state();
       const me = state.members.get(s.me);
       if (!me || (!isPerson(me) && state.lead !== s.me)) return yield* die(`only the coordinator (${state.lead ?? "no lead yet"}) or a person starts agents in ${s.alias}`);
-      const code = loadConfig().channels[s.alias]?.code;
-      if (!code) return yield* die(`${s.alias} has no join code on this computer`);
-      const pref = chosenPref(rolesOf(state.facts), opt.role, {
-        ...(opt.harness ? { harness: opt.harness } : {}),
-        ...(opt.model ? { model: opt.model } : {}),
-        ...(opt.effort ? { effort: opt.effort } : {}),
-      });
+      const ch = loadConfig().channels[s.alias];
+      if (!ch?.code) return yield* die(`${s.alias} has no join code on this computer`);
+      const pref = chosenPref(rolesOf(state.facts), opt.role, given());
       if (typeof pref === "string") return yield* die(pref);
-      const program = recipeFor(pref.harness).program;
-      if (!Bun.which(program)) return yield* die(`${program} isn't installed on this computer`);
-      const tmux = Bun.which(process.env.KIWI_TMUX || "tmux");
-      if (!tmux) return yield* die("kiwi spawn runs each agent in its own tmux window: install tmux first");
       const handle = newHandle([...state.members.keys()], []);
       const place = join(home(), "agents", s.alias, handle);
       const dir = opt.folder ? resolve(opt.folder) : (worktree(process.cwd(), place, `kiwi/${handle}`) ?? place);
-      mkdirSync(dir, { recursive: true });
       const nick = opt.nick?.trim() || (opt.role ? `${opt.role[0]!.toUpperCase()}${opt.role.slice(1)}` : undefined);
-      const script = spawnScript(selfArgv(), { alias: s.alias, code, handle, pref, ...(nick ? { nick } : {}) });
-      const opened = tmuxLauncher(tmux).open({ alias: s.alias, dir, as: handle }, ["sh", "-c", script], { ...carried(process.env), KIWI_AS: handle, KIWI_CHANNEL: s.alias, KIWI_HARNESS: "" });
-      if (opened.kind === "failed") return yield* die(`couldn't open its tmux window: ${opened.why}`);
-      const where = opened.place ? ` in tmux ${opened.place}` : "";
-      out(`starting ${handle}${nick ? ` (${nick})` : ""}: ${recipeFor(pref.harness).label}${pref.model ? ` ${pref.model}` : ""}${pref.effort ? `, ${pref.effort} effort` : ""}, in ${dir}${where}`);
+      const invite = yield* machineInvite(ch.roomId, handle);
+      const l: Launch = { code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir, pref, ...(nick ? { nick } : {}), ...(invite ? { invite } : {}) };
+      const where = yield* launch(l);
+      if (opt.json) return out(JSON.stringify({ handle, dir, place: where }));
+      out(said(l, where));
       const until = Date.now() + (opt.timeout ? Number.parseInt(opt.timeout, 10) * 1000 || WAIT_MS : WAIT_MS);
       while (Date.now() < until) {
         yield* sleep(POLL_MS);

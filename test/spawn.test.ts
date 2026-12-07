@@ -35,6 +35,13 @@ describe("the window joins, then runs the loop", () => {
     expect(line).toContain("/usr/bin/kiwi loop --harness codex -c app --as ivy --model gpt-6 --effort high");
     expect(line).toContain("-u CLAUDECODE");
   });
+
+  test("from the app: no channel yet, so the loop finds its seat by its folder, and the invite rides on the join", () => {
+    const line = spawnScript(["kiwi"], { code: "mc2-abc-def", handle: "lead", invite: "tok_1", pref: { harness: "claude" } });
+    expect(line).toContain("kiwi join mc2-abc-def --as lead --harness claude --timeout 10m --invite tok_1 --model default &&");
+    expect(line).toContain("kiwi loop --harness claude --as lead");
+    expect(line).not.toContain(" -c ");
+  });
 });
 
 describe("the window keeps this kiwi's home and relay", () => {

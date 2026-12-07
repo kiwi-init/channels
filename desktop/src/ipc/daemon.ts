@@ -6,15 +6,17 @@ import type { DeviceHost } from "../devices.ts";
 import { readDoctorFindings } from "../doctor-view.ts";
 import { osName } from "./devices.ts";
 import { runKiwi } from "./kiwi.ts";
+import { readStarted, spawnArgs } from "@kiwi/core/agent-start.ts";
 import { launcherArgs, onlyArgs, readLauncherSet, readUpChoices, readUpOutcomes, readUpPicks, readUpReports, reportIds } from "@kiwi/core/up-outcome.ts";
 
 const BRING_BACK_MS = 10 * 60_000;
 const PLAN_MS = 60_000;
 const REPORTS_MS = 15_000;
+const START_MS = 60_000;
 
 export function daemonCalls(
   devices: DeviceHost,
-): Serves<"daemonStatus" | "daemonAdopt" | "installCli" | "doctor" | "bringBack" | "upPlan" | "upChoices" | "bringBackOnly" | "upReports" | "setLauncher"> {
+): Serves<"daemonStatus" | "daemonAdopt" | "installCli" | "doctor" | "bringBack" | "upPlan" | "upChoices" | "bringBackOnly" | "upReports" | "setLauncher" | "startAgent"> {
   return {
     daemonStatus: async (): Promise<DaemonStatus> => {
       const hello = await daemonHello();
@@ -43,6 +45,14 @@ export function daemonCalls(
       if (!argv) throw new Error("name one seat and the launcher's words");
       const ran = await runKiwi(argv, REPORTS_MS);
       return readLauncherSet(ran.stdout, ran.stderr);
+    },
+    startAgent: async (given) => {
+      const argv = spawnArgs(given);
+      if (!argv) throw new Error("starting an agent needs its project, handle, folder, invite and harness");
+      const ran = await runKiwi(argv, START_MS);
+      const started = readStarted(ran.stdout);
+      if (!started) throw new Error(ran.stderr.trim().replace(/^kiwi: /, "") || "the agent didn't start");
+      return started;
     },
   };
 }

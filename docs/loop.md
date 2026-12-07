@@ -51,14 +51,16 @@ The lead stays one long session, kept in shape by its harness's own compaction.
 
 ## Started by the coordinator
 
-The coordinator doesn't wait for you to invite agents. It starts them:
+In the app, a new project starts its coordinator for you: pick a folder and an agent, and it starts on this computer, joins as the project's lead and runs `kiwi loop`. No terminal, join line or approval.
+
+The coordinator doesn't wait for you to invite agents either. It starts them:
 
 ```bash
 kiwi spawn --role reviewer                        # the role's preference picks harness and model
 kiwi spawn --harness gemini --nick Researcher
 ```
 
-Each one gets a fresh handle, its own git worktree (branch `kiwi/<handle>`, or a folder under `~/.kiwi/agents/` outside a repo), and its own tmux window. It joins with no invite, since this computer's daemon lets its own agents in, and then runs `kiwi loop`. Only the coordinator or a person starts agents.
+Each one gets a fresh handle, its own git worktree (branch `kiwi/<handle>`, or a folder under `~/.kiwi/agents/` outside a repo), and its own tmux window. It joins on an invite this computer signs, so it's let in on its own, and then runs `kiwi loop`. Only the coordinator or a person starts agents.
 
 A role's preference is a note: `kiwi note role.reviewer "codex gpt-6 high"` (harness, then model or `-`, then effort). `role.default` covers every role without one, and flags win over both. The app sets them under Settings, Agents.
 

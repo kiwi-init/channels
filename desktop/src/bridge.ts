@@ -2,6 +2,7 @@
 // main-eb.ts and preload-eb.ts; renderer-neutral on purpose (no node imports),
 // so ui/ can type against it without touching this process.
 
+import type { AgentStart, AgentStarted } from "@kiwi/core/agent-start.ts";
 import type { UiCommand } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
@@ -441,6 +442,8 @@ export interface KiwiBridge {
   bringBackOnly(picks: UpPick[]): Promise<UpOutcome[] | null>;
   upReports(ids: string[]): Promise<UpReport[] | null>;
   setLauncher(seat: UpPick, words: string): Promise<LauncherAnswer>;
+  /** Starts an agent on this computer with `kiwi spawn --code`: its own tmux window, joined on the invite, running kiwi loop. */
+  startAgent(start: AgentStart): Promise<AgentStarted>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;
   /** Put the bundled kiwi binary in ~/.kiwi/bin and on the PATH (the app also does this on every start). */

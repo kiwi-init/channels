@@ -1,0 +1,77 @@
+export type StartHarness = "claude" | "codex" | "gemini";
+
+export interface AgentStart {
+  code: string;
+  handle: string;
+  folder: string;
+  invite: string;
+  harness: StartHarness;
+  model?: string;
+  nick?: string;
+  relay?: string;
+}
+
+export interface AgentStarted {
+  handle: string;
+  dir: string;
+  place: string | null;
+}
+
+const HANDLE_RE = /^[A-Za-z0-9_.-]{1,32}$/;
+const WORD_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,79}$/;
+const HARNESSES: readonly string[] = ["claude", "codex", "gemini"];
+
+const text = (v: unknown, max: number): v is string => typeof v === "string" && !!v.trim() && v.length <= max && !/[\0\n\r]/.test(v);
+
+export function readAgentStart(given: unknown): AgentStart | null {
+  if (!given || typeof given !== "object" || Array.isArray(given)) return null;
+  const g = given as Record<string, unknown>;
+  if (!text(g.code, 400) || !text(g.handle, 32) || !HANDLE_RE.test(g.handle) || !text(g.folder, 1024) || !text(g.invite, 1500)) return null;
+  if (typeof g.harness !== "string" || !HARNESSES.includes(g.harness)) return null;
+  if (g.model !== undefined && (typeof g.model !== "string" || !WORD_RE.test(g.model))) return null;
+  if (g.nick !== undefined && !text(g.nick, 40)) return null;
+  if (g.relay !== undefined && (typeof g.relay !== "string" || !/^https?:\/\/[^\s]{1,300}$/.test(g.relay))) return null;
+  return {
+    code: g.code.trim(),
+    handle: g.handle,
+    folder: g.folder,
+    invite: g.invite.trim(),
+    harness: g.harness as StartHarness,
+    ...(g.model ? { model: g.model } : {}),
+    ...(typeof g.nick === "string" ? { nick: g.nick.trim() } : {}),
+    ...(typeof g.relay === "string" ? { relay: g.relay } : {}),
+  };
+}
+
+export function spawnArgs(given: unknown): string[] | null {
+  const s = readAgentStart(given);
+  if (!s) return null;
+  return [
+    "spawn",
+    "--code",
+    s.code,
+    "--as",
+    s.handle,
+    "--folder",
+    s.folder,
+    "--invite",
+    s.invite,
+    "--harness",
+    s.harness,
+    ...(s.model ? ["--model", s.model] : []),
+    ...(s.nick ? ["--nick", s.nick] : []),
+    ...(s.relay ? ["--relay", s.relay] : []),
+    "--json",
+  ];
+}
+
+export function readStarted(stdout: string): AgentStarted | null {
+  try {
+    const o = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as Record<string, unknown>;
+    if (typeof o.handle !== "string" || typeof o.dir !== "string" || (o.place !== null && typeof o.place !== "string")) return null;
+    return { handle: o.handle, dir: o.dir, place: o.place };
+  } catch {
+    // Not the JSON line kiwi spawn prints: the start failed, and stderr says why.
+    return null;
+  }
+}
