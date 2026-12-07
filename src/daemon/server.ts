@@ -52,6 +52,7 @@ import { sampleRunning } from "../up/sample.ts";
 import { boundMcodeSession } from "../mcode.ts";
 
 export const ACTIVITY_EVERY_MS = 3_000;
+const REVIVE_EVERY_MS = 10_000;
 const PROBE_ANSWER_GAP_MS = 500;
 const PEEK_PROBE_MS = 250;
 const MAX_QUEUED_BYTES = 64 * 1024 * 1024;
@@ -1123,9 +1124,22 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     sampleRunning(dir);
   };
   sampleNow();
+  let revivedAt = 0;
+  const reviveNow = (): void => {
+    if (Date.now() - revivedAt < REVIVE_EVERY_MS) return;
+    revivedAt = Date.now();
+    void import("../headless/registry.ts")
+      .then(({ revive }) => {
+        const r = revive();
+        for (const one of r.started) process.stderr.write(`kiwi daemon: started ${one}'s headless agent again\n`);
+      })
+      .catch(() => {});
+  };
+  reviveNow();
   const tick = setInterval(() => {
     pruneNow();
     sampleNow();
+    reviveNow();
     if (!existsSync(dir) || !beatLock(lock)) return void stop();
     void seatSync.now();
     void orphaned().then((dead) => {

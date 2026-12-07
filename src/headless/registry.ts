@@ -1,0 +1,166 @@
+import { spawn as spawnChild } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { isRoleHarness } from "@kiwi/core/roles.ts";
+import { loadConfig } from "../config.ts";
+import { home, writePrivate } from "../config/paths.ts";
+import { holderGone } from "../hold.ts";
+import { selfArgv } from "../hooks/self.ts";
+import { seatRecordFor } from "../daemon/reach.ts";
+import type { AgentProvider } from "./session.ts";
+
+export interface RunnerEntry {
+  alias: string;
+  as: string;
+  dir: string;
+  harness: AgentProvider;
+  model?: string;
+  effort?: string;
+  session?: string;
+  at: number;
+}
+
+const file = () => join(home(), "agents", "runners.json");
+
+export const agentLog = (handle: string): string => join(home(), "agents", "logs", `${handle}.log`);
+
+const keyOf = (e: Pick<RunnerEntry, "alias" | "as">) => `${e.alias}/${e.as}`;
+
+function clean(x: unknown): RunnerEntry | null {
+  if (!x || typeof x !== "object") return null;
+  const e = x as Record<string, unknown>;
+  if (typeof e.alias !== "string" || typeof e.as !== "string" || typeof e.dir !== "string" || typeof e.harness !== "string" || !isRoleHarness(e.harness)) return null;
+  return {
+    alias: e.alias,
+    as: e.as,
+    dir: e.dir,
+    harness: e.harness,
+    ...(typeof e.model === "string" ? { model: e.model } : {}),
+    ...(typeof e.effort === "string" ? { effort: e.effort } : {}),
+    ...(typeof e.session === "string" ? { session: e.session } : {}),
+    at: typeof e.at === "number" ? e.at : 0,
+  };
+}
+
+export function readRunners(): RunnerEntry[] {
+  try {
+    const raw = JSON.parse(readFileSync(file(), "utf8")) as unknown;
+    return Array.isArray(raw) ? raw.flatMap((x) => clean(x) ?? []) : [];
+  } catch {
+    // No list yet, or one that can't be read: no runners to bring back.
+    return [];
+  }
+}
+
+function writeRunners(all: RunnerEntry[]): void {
+  const path = file();
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writePrivate(tmp, JSON.stringify(all, null, 2) + "\n");
+  renameSync(tmp, path);
+}
+
+function change(edit: (all: RunnerEntry[]) => RunnerEntry[]): void {
+  writeRunners(edit(readRunners()));
+}
+
+export function keepRunner(entry: Omit<RunnerEntry, "at" | "session">): void {
+  change((all) => {
+    const was = all.find((e) => keyOf(e) === keyOf(entry));
+    const kept = { ...entry, ...(was?.session && was.harness === entry.harness && was.dir === entry.dir ? { session: was.session } : {}), at: Date.now() };
+    return [...all.filter((e) => keyOf(e) !== keyOf(entry)), kept];
+  });
+}
+
+export function noteSession(alias: string, as: string, session: string): void {
+  change((all) => all.map((e) => (keyOf(e) === keyOf({ alias, as }) ? { ...e, session } : e)));
+}
+
+export function forgetRunner(alias: string, as: string): void {
+  change((all) => all.filter((e) => keyOf(e) !== keyOf({ alias, as })));
+}
+
+export function sessionOf(alias: string, as: string): string | undefined {
+  return readRunners().find((e) => keyOf(e) === keyOf({ alias, as }))?.session;
+}
+
+export type Liveness = "running" | "down" | "gone";
+
+export function runnerState(e: RunnerEntry): Liveness {
+  let cfg;
+  try {
+    cfg = loadConfig();
+  } catch {
+    // A config that can't be read right now: leave the runner be.
+    return "running";
+  }
+  if (!cfg.channels[e.alias] || !existsSync(e.dir)) return "gone";
+  const record = seatRecordFor(cfg, e.alias, e.as);
+  if (!record) return "gone";
+  return record.runner && record.hold && !holderGone(record.hold) ? "running" : "down";
+}
+
+export function runArgs(e: Pick<RunnerEntry, "alias" | "as" | "harness" | "model" | "effort">): string[] {
+  return ["run", "--harness", e.harness, "-c", e.alias, "--as", e.as, ...(e.model ? ["--model", e.model] : []), ...(e.effort ? ["--effort", e.effort] : [])];
+}
+
+export function detach(argv: readonly string[], dir: string, log: string, env: Record<string, string | undefined>): number | null {
+  mkdirSync(dirname(log), { recursive: true });
+  const fd = openSync(log, "a");
+  try {
+    const child = spawnChild(argv[0]!, argv.slice(1), { cwd: dir, detached: true, stdio: ["ignore", fd, fd], env });
+    child.unref();
+    return child.pid ?? null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const SESSION_ENV = ["KIWI_SEAT_TOKEN", "KIWI_CHANNEL", "KIWI_AS"];
+
+const RETRY_MS = 60_000;
+
+const claimFile = (e: Pick<RunnerEntry, "alias" | "as">) => join(home(), "agents", "starting", `${e.alias}--${e.as}`);
+
+export function claimStart(e: Pick<RunnerEntry, "alias" | "as">, now = Date.now()): boolean {
+  const path = claimFile(e);
+  mkdirSync(dirname(path), { recursive: true });
+  try {
+    if (now - statSync(path).mtimeMs < RETRY_MS) return false;
+    rmSync(path, { force: true });
+  } catch {
+    // No claim yet: take it below.
+  }
+  try {
+    closeSync(openSync(path, "wx"));
+    return true;
+  } catch {
+    // Another process took it first: that one starts the runner.
+    return false;
+  }
+}
+
+export interface Revived {
+  started: string[];
+  forgot: string[];
+}
+
+export function revive(now = Date.now(), start: (e: RunnerEntry) => number | null = startRunner): Revived {
+  const out: Revived = { started: [], forgot: [] };
+  for (const e of readRunners()) {
+    const state = runnerState(e);
+    if (state === "gone") {
+      forgetRunner(e.alias, e.as);
+      out.forgot.push(keyOf(e));
+      continue;
+    }
+    if (state === "running" || !claimStart(e, now)) continue;
+    if (start(e) !== null) out.started.push(keyOf(e));
+  }
+  return out;
+}
+
+export function startRunner(e: RunnerEntry): number | null {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SESSION_ENV.includes(k)));
+  return detach([...selfArgv(), ...runArgs(e)], e.dir, agentLog(e.as), { ...env, KIWI_HARNESS: "" });
+}

@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
-import { spawn as spawnChild } from "node:child_process";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { isRoleHarness, isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
@@ -11,6 +10,7 @@ import { loadMachine } from "../../machine.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import { mintInvite } from "@kiwi/core/invite.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { agentLog, detach } from "../../headless/registry.ts";
 import { SEAT_TOKEN } from "../../hold.ts";
 import { selfArgv } from "../../hooks/self.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
@@ -114,20 +114,6 @@ interface Launch {
   pref: RolePref;
 }
 
-export const agentLog = (handle: string): string => join(home(), "agents", "logs", `${handle}.log`);
-
-function detach(script: string, dir: string, log: string, env: Record<string, string | undefined>): number | null {
-  mkdirSync(join(log, ".."), { recursive: true });
-  const fd = openSync(log, "a");
-  try {
-    const child = spawnChild("/bin/sh", ["-c", script], { cwd: dir, detached: true, stdio: ["ignore", fd, fd], env });
-    child.unref();
-    return child.pid ?? null;
-  } finally {
-    closeSync(fd);
-  }
-}
-
 const launch = (l: Launch) =>
   Effect.gen(function* () {
     if (!(yield* found(recipeFor(l.pref.harness).program))) return yield* die(`${recipeFor(l.pref.harness).program} isn't installed on this computer`);
@@ -143,7 +129,7 @@ const launch = (l: Launch) =>
     });
     const log = agentLog(l.handle);
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== SEAT_TOKEN && k !== "KIWI_CHANNEL" && k !== "KIWI_AS"));
-    const pid = detach(script, l.dir, log, {
+    const pid = detach(["/bin/sh", "-c", script], l.dir, log, {
       ...inherited,
       ...carried(process.env),
       PATH: [process.env.PATH, yield* Effect.promise(() => loginPath())].filter(Boolean).join(":"),

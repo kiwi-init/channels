@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process"
-import { existsSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { resolve } from "node:path"
 import type { Plugin } from "vite"
@@ -12,8 +11,17 @@ const MAX_BODY = 8_192
 
 function kiwi(): { argv: string[]; source: boolean } {
   if (process.env.KIWI_BIN) return { argv: [process.env.KIWI_BIN], source: false }
-  const built = resolve(ROOT, "dist/kiwi")
-  return existsSync(built) ? { argv: [built], source: false } : { argv: ["bun", resolve(ROOT, "src/cli/main.ts")], source: true }
+  return { argv: ["bun", resolve(ROOT, "src/cli/main.ts")], source: true }
+}
+
+function revive(): void {
+  const { argv, source } = kiwi()
+  const env = { ...process.env, ...(source ? { KIWI_SOURCE_HOOKS: "1" } : {}) }
+  execFile(argv[0]!, [...argv.slice(1), "run", "--revive"], { timeout: START_MS, env }, (err, stdout, stderr) => {
+    const said = String(stdout).trim() || String(stderr).trim()
+    if (said) console.log(`kiwi: ${said}`)
+    if (err && !said) console.log(`kiwi: couldn't bring agents back: ${err.message}`)
+  })
 }
 
 function body(req: IncomingMessage): Promise<string> {
@@ -39,6 +47,7 @@ export function devSpawn(): Plugin {
     name: "kiwi-dev-spawn",
     apply: "serve",
     configureServer(server) {
+      revive()
       server.middlewares.use(ROUTE, (req, res) => {
         const sameSite = req.headers.origin === `http://${req.headers.host}`
         if (req.method !== "POST" || !sameSite || !req.headers["content-type"]?.startsWith("application/json")) return reply(res, 403, { error: "only this dev page starts agents" })

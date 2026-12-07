@@ -11,6 +11,7 @@ import { SESSION_MARKERS } from "../loop/login-argv.ts";
 import { word } from "../up/launch.ts";
 import { briefText, nudge, RESTARTED, type Seen } from "./brief.ts";
 import type { AgentEvent, AgentProvider, AgentSession } from "./session.ts";
+import { noteSession, sessionOf } from "./registry.ts";
 import { startAgent } from "./start.ts";
 
 const POLL_MS = 2_000;
@@ -96,11 +97,18 @@ interface Live {
   session?: string;
 }
 
-function watch(agent: AgentSession, live: Live): void {
+function watch(agent: AgentSession, live: Live, seat: HeadlessSeat): void {
   void (async () => {
     for await (const e of agent.events) {
       process.stderr.write(`${new Date().toISOString()} ${agent.provider}: ${logEvent(e)}\n`);
-      if (e.type === "started") live.session = e.sessionId;
+      if (e.type === "started") {
+        live.session = e.sessionId;
+        try {
+          noteSession(seat.alias, seat.me, e.sessionId);
+        } catch {
+          // The list of runners can't be written now: a restart then starts a fresh session.
+        }
+      }
       if (e.type === "turn-end") live.busy = false;
       if (e.type === "exit") live.exited = true;
     }
@@ -126,8 +134,9 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
   Effect.gen(function* () {
     const shim = kiwiShim(join(home(), "bin"), selfArgv());
     const env = agentEnv(process.env, seat, shim);
-    let resume: string | undefined;
+    let resume: string | undefined = sessionOf(seat.alias, seat.me);
     let quickEnds = 0;
+    if (resume) yield* say(`resuming session ${resume}`);
     while (!stop.asked) {
       const s = yield* openSession(seat.alias, seat.cfg, seat.me);
       let seen = yield* look(s);
@@ -147,7 +156,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
         ...(resume ? { resume } : {}),
       });
       const live: Live = { busy: true, exited: false };
-      watch(agent, live);
+      watch(agent, live, seat);
       const began = Date.now();
       while (!stop.asked && !live.exited) {
         yield* Effect.sleep(POLL_MS);

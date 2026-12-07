@@ -106,6 +106,7 @@ function parse() {
         stale: { type: "boolean" },
         first: { type: "boolean" },
         json: { type: "boolean" },
+        revive: { type: "boolean" },
         schema: { type: "boolean" },
         listen: { type: "boolean" },
         timeout: { type: "string" },

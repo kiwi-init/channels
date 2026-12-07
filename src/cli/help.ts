@@ -230,6 +230,8 @@ This computer
                                                  run a seat headless from its folder: one long-lived session (Claude Code over
                                                  stream-json, codex app-server, gemini --acp), sent each new message or task as
                                                  its next turn; no terminal or tmux
+  kiwi run --revive                              start again every headless agent on this computer that isn't running,
+                                                 resuming its session (the daemon does this every ten seconds)
   kiwi up [--dry-run]                            after a restart, bring this computer's seats back: a Claude seat in the pane it ran
                                                  in when that pane is idle at its shell, else one tmux window each (no tmux: prints a
                                                  line per seat to run); Claude seats resume their session, loops restart
