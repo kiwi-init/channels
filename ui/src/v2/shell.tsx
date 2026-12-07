@@ -1,7 +1,7 @@
 import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
-import { type CSSProperties, type ReactNode, type RefObject, Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, Suspense, useEffect, useMemo, useRef, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"
 import { cx } from "~/kit/bits"
@@ -11,11 +11,14 @@ import { ago } from "~/kit/time"
 import type { Channel, Task } from "~/model"
 import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { Shown, shown } from "~/names"
+import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
 import { coordinatorOf, mainChatKeeps, projectCards, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
 
 const GENERAL = { kind: "room", room: "general" } as const
 const CLOSE_AFTER_MS = 160
+const PALETTE_EVENT = "kiwi:v2:palette"
+const PALETTE_ROWS = 7
 
 const STATE_WORDS: Record<ThreadState, () => string> = {
   needs: () => t("v2.state.needs"),
@@ -36,6 +39,7 @@ export function V2Shell() {
       </Boundary>
       <TopLeft channel={channel} task={thread} />
       {channel && <TopRight channel={channel} task={thread} />}
+      <Palette channel={channel ?? null} />
     </div>
   )
 }
@@ -176,6 +180,7 @@ function TopRight({ channel, task }: { channel: Channel; task: Task | undefined 
           {needs > 0 && <span className="v2-indicator is-needs" title={t("v2.project.needs", { count: needs })} />}
         </button>
         <span className="v2-bar-divider" />
+        <ChromeButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} />
         <ChromeButton icon="gear" label={t("v2.settings")} onClick={() => go({ to: "settings" })} />
       </div>
       {open && <ThreadMenu channel={channel} here={task?.id} onPick={() => setOpen(false)} />}
@@ -329,5 +334,206 @@ function ThreadView({ channel, task }: { channel: Channel; task: Task }) {
     <Canvas>
       <Conversation key={`${nav.visit}`} channel={channel} jump={null} placeholder={owner ? t("v2.message.agent", { name: shown(owner) }) : undefined} />
     </Canvas>
+  )
+}
+
+interface PaletteItem {
+  key: string
+  group: "threads" | "projects" | "actions"
+  title: ReactNode
+  text: string
+  note?: string
+  dot?: string
+  icon?: Parameters<typeof Icon>[0]["name"]
+  run: () => void
+}
+
+function fuzzy(text: string, query: string): number | null {
+  const hay = text.toLowerCase()
+  const q = query.toLowerCase()
+  const at = hay.indexOf(q)
+  if (at >= 0) return 1000 - at
+  let from = 0
+  for (const ch of q) {
+    const i = hay.indexOf(ch, from)
+    if (i < 0) return null
+    from = i + 1
+  }
+  return 100 - from
+}
+
+function usePaletteItems(channel: Channel | null, close: () => void): PaletteItem[] {
+  const { app } = useApp()
+  const go = useGo()
+  const open = useOpenToType()
+  const items: PaletteItem[] = []
+  if (channel) {
+    for (const task of threadsOf(channel).open) {
+      const state = stateOf(task)
+      items.push({
+        key: `t${task.id}`,
+        group: "threads",
+        title: <Shown value={task.title} />,
+        text: wordsPlain(task.title, channel.nicknames),
+        note: STATE_WORDS[state](),
+        dot: state,
+        run: () => {
+          close()
+          open(channel.code, { kind: "task", task: task.id })
+        },
+      })
+    }
+  }
+  for (const card of projectCards(app.channels, app.home)) {
+    items.push({
+      key: `p${card.code}`,
+      group: "projects",
+      title: card.title,
+      text: card.title,
+      note: ago(card.last),
+      dot: card.code === channel?.code ? "current" : card.needsYou > 0 ? "needs" : undefined,
+      run: () => {
+        close()
+        go({ to: "channel", code: card.code })
+      },
+    })
+  }
+  items.push(
+    {
+      key: "new",
+      group: "actions",
+      title: t("v2.new.project"),
+      text: t("v2.new.project"),
+      icon: "plus",
+      run: () => {
+        close()
+        go({ to: "dialog", dialog: "new-channel" })
+      },
+    },
+    {
+      key: "home",
+      group: "actions",
+      title: t("v2.projects"),
+      text: t("v2.projects"),
+      icon: "folder",
+      run: () => {
+        close()
+        go({ to: "home" })
+      },
+    },
+    {
+      key: "settings",
+      group: "actions",
+      title: t("v2.settings"),
+      text: t("v2.settings"),
+      icon: "gear",
+      run: () => {
+        close()
+        go({ to: "settings" })
+      },
+    }
+  )
+  return items
+}
+
+const GROUP_WORDS: Record<PaletteItem["group"], () => string> = {
+  threads: () => t("v2.threads"),
+  projects: () => t("v2.projects"),
+  actions: () => t("v2.palette.actions"),
+}
+
+function Palette({ channel }: { channel: Channel | null }) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setOpen((was) => !was)
+      }
+    }
+    const show = () => setOpen(true)
+    window.addEventListener("keydown", key, true)
+    window.addEventListener(PALETTE_EVENT, show)
+    return () => {
+      window.removeEventListener("keydown", key, true)
+      window.removeEventListener(PALETTE_EVENT, show)
+    }
+  }, [])
+  if (!open) return null
+  return <PaletteSheet channel={channel} close={() => setOpen(false)} />
+}
+
+function PaletteSheet({ channel, close }: { channel: Channel | null; close: () => void }) {
+  const [query, setQuery] = useState("")
+  const [pick, setPick] = useState(0)
+  const list = useRef<HTMLDivElement>(null)
+  const all = usePaletteItems(channel, close)
+  const q = query.trim()
+  const shown = q
+    ? all
+        .map((item, i) => ({ item, i, score: fuzzy(`${item.text} ${item.note ?? ""}`, q) }))
+        .filter((x): x is { item: PaletteItem; i: number; score: number } => x.score !== null)
+        .sort((a, b) => (a.item.group === b.item.group ? b.score - a.score || a.i - b.i : a.i - b.i))
+        .map((x) => x.item)
+    : all
+  const at = shown.length ? Math.min(Math.max(pick, 0), shown.length - 1) : 0
+  useEffect(() => {
+    list.current?.querySelector(`[data-row="${at}"]`)?.scrollIntoView({ block: "nearest" })
+  }, [at])
+  const keys = (e: ReactKeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault()
+      setPick(at + 1 >= shown.length ? 0 : at + 1)
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault()
+      setPick(at - 1 < 0 ? shown.length - 1 : at - 1)
+    } else if (e.key === "Enter") {
+      e.preventDefault()
+      shown[at]?.run()
+    } else if (e.key === "Escape") {
+      e.preventDefault()
+      close()
+    }
+  }
+  return (
+    <div className="v2-scrim" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="v2-palette" role="dialog" aria-label={t("v2.palette.open")}>
+        <label className="v2-palette-search">
+          <Icon name="search" size={15} />
+          <input
+            autoFocus
+            value={query}
+            placeholder={t("v2.palette.search")}
+            aria-label={t("v2.palette.search")}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setPick(0)
+            }}
+            onKeyDown={keys}
+          />
+        </label>
+        <div className="v2-palette-line" />
+        {shown.length === 0 ? (
+          <p className="v2-palette-none">{t("v2.palette.none")}</p>
+        ) : (
+          <div className="v2-palette-list" ref={list} role="listbox" style={{ "--rows": Math.min(shown.length, PALETTE_ROWS) } as CSSProperties}>
+            {shown.map((item, i) => {
+              const head = i === 0 || shown[i - 1]?.group !== item.group ? GROUP_WORDS[item.group]() : null
+              return (
+                <div key={item.key} className="v2-palette-block">
+                  {head && <p className="v2-palette-head">{head}</p>}
+                  <button type="button" role="option" aria-selected={i === at} data-row={i} className={cx("v2-palette-row", i === at && "is-on")} onMouseMove={() => setPick(i)} onClick={item.run}>
+                    <span className="v2-palette-slot">{item.icon ? <Icon name={item.icon} size={14} /> : <span className={cx("v2-indicator", item.dot && `is-${item.dot}`)} />}</span>
+                    <span className="v2-grow">{item.title}</span>
+                    {item.note && <span className="v2-palette-note">{item.note}</span>}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
