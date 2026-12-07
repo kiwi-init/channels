@@ -932,7 +932,7 @@ a.pg-head-who:hover .pg-head-name {
 }
 
 .pane:has(> .panel.is-pane) > .pane-tools {
-  top: 12px;
+  top: calc((var(--top-h) - 28px) / 2);
   right: 56px;
 }
 

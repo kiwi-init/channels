@@ -444,6 +444,10 @@
   height: var(--ctl);
 }
 
+.pane:has(> .pane-tools) > .panel.is-pane .panel-head > .icon-btn:last-child {
+  margin-left: 36px;
+}
+
 .panel-title {
   flex: 1;
   min-width: 0;
