@@ -589,10 +589,3 @@ button.needs-name:hover {
 .page.is-needs .pg-card.is-said .pg-row > .av {
   display: none;
 }
-
-.page.is-needs .pg-tone.tone-decide {
-  padding: 10px 16px;
-  border-radius: var(--r-ctl);
-  background: var(--decide-wash);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--decide) 32%, transparent);
-}

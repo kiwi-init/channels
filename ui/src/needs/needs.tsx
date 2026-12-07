@@ -1,5 +1,4 @@
 import "~/i18n/en/needs"
-import "~/i18n/en/shell-later"
 import "~/styles/needs.css"
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react"
@@ -25,7 +24,7 @@ import { SendBack } from "~/tasks/send-back"
 import { isOpen, openAsks } from "~/needs/open"
 import { SpecNeedCard } from "~/specs/card"
 import { authored, esc, face, type Stranger } from "~/panes/engine"
-import { card, join, link, main, maker, newTag, PageFrame, PageText, prTail, steps, taskRow, type Maker } from "~/panes/page"
+import { card, join, link, maker, newTag, PageFrame, PageText, prTail, steps, taskRow, type Maker } from "~/panes/page"
 
 export function NeedsYou({ channel }: { channel: Channel }) {
   const go = useGo()
@@ -64,7 +63,6 @@ export function needsText(channel: Channel, go: (to: Go) => void, tag?: string, 
     .filter(Boolean)
   const md = join([
     `# ${esc(t("shell.channel.needs.you"))}`,
-    pending.length ? esc(t("panes.page.checkpoints.waiting.count", { count: pending.length })) : "",
     unchecked ? tone(t("needs.list.unusual.joins"), "decide") : "",
     ...open.filter((a) => !joins.joined.has(a.id)).map((a) => askText(channel, a, m, go, now, joins.more.get(a.id))),
     pending.length ? "" : m.field("clear", () => <Clear loading={!!channel.loading} />),
@@ -248,7 +246,7 @@ function askText(channel: Channel, a: Ask, m: Maker, go: (to: Go) => void, now: 
         headOf(channel, { from: a.from, verb: t("needs.quiet.verb", { time: lasting(now - a.since) }), at: a.at }, now),
         task ? taskRow(channel, task, steps(task)) : `T${a.task}`,
         quote(esc(wakeLine(a.wake, now))),
-        main(m.act(t("needs.quiet.open"), () => go({ to: "task", task: a.task }))),
+        m.act(t("needs.quiet.open"), () => go({ to: "task", task: a.task })),
       ])
     }
   }

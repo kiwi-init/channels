@@ -14,7 +14,7 @@ import { useAct, useApp } from "~/nav"
 import { clock, useNow } from "~/kit/time"
 import { useSightMemo } from "~/live/sight"
 import { lanesOf, nowOf } from "~/now"
-import { inert, pieces, seal, toned, useLookup, type DoMore, type Lookup, type Seal } from "~/panes/engine"
+import { inert, pieces, seal, useLookup, type DoMore, type Lookup, type Seal } from "~/panes/engine"
 import { usePane } from "~/panes/place"
 import type { DetailView, View } from "~/panes/place"
 import { statusOf } from "~/shell/sidebar"
@@ -90,8 +90,6 @@ const specRow = (channel: Channel, spec: Spec, more: string): string => `- ${lin
 export const prTail = (pr: PullRequest): string => `${pr.state === "draft" || pr.state === "closed" ? ` · ${pr.state}` : ""}${pr.checks === "none" || pr.state === "merged" ? "" : ` · ${pr.checks}`}`
 export const prRow = (pr: PullRequest): string => `- ${link(`#${pr.number} ${pr.title}`, `kiwi-pr:${pr.repo}/${pr.number}`)}${prTail(pr)}`
 
-const NOW_TONE: Partial<Record<TaskStatus, string>> = { waiting: "decide", doing: "doing" }
-
 function nowPage(channel: Channel): string {
   const now = nowOf(channel)
   const open = live(channel).filter((x) => x.status !== "done")
@@ -99,13 +97,15 @@ function nowPage(channel: Channel): string {
   const counts = [working ? t("tasks.now.in.progress.count", { count: working }) : "", now.doneCount ? t("tasks.now.done.today.count", { count: now.doneCount }) : ""].filter(Boolean).join(" · ")
   const count = (status: TaskStatus): number => (status === "done" ? now.doneCount : open.filter((x) => x.status === status).length)
   const bar = open.length + now.doneCount ? ["```kiwi-bar", ...BAR.filter((status) => count(status)).map((status) => `${status} ${count(status)}`), "```"].join("\n") : ""
-  const groups = ORDER.map((status) => {
-    const items = open
-      .filter((x) => x.status === status)
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((x) => taskRow(channel, x, steps(x)))
-    return section(`${toned(cap(STATUS_WORDS[status]), NOW_TONE[status])} · ${items.length}`, items)
-  })
+  const groups = ORDER.map((status) =>
+    section(
+      cap(STATUS_WORDS[status]),
+      open
+        .filter((x) => x.status === status)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .map((x) => taskRow(channel, x, steps(x)))
+    )
+  )
   return join([`# ${t("panes.now")}`, counts, bar, now.next ?? "", ...groups, open.length ? "" : t("panes.page.empty")])
 }
 

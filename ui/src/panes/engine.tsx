@@ -682,9 +682,8 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
       const own = names.find((name) => name !== undefined)
       const first = kids[0]
       const said = first?.type === "Heading" && first.attributes?.level === "3" && faceOf(urlOf(solid(first)[0])) !== null
-      const decide = first?.type === "Heading" && first.attributes?.level === "3" && solid(first).some((k) => doOf(urlOf(k)).tone === "tone-decide")
       return (
-        <section key={own === undefined ? undefined : `card:${own}`} className={cx("pg-card", said && "is-said", decide && "is-decide")}>
+        <section key={own === undefined ? undefined : `card:${own}`} className={cx("pg-card", said && "is-said")}>
           {kids.map((k, i) => (
             <Fragment key={names[i] === undefined ? i : `f:${names[i]}`}>{piece(k, i, kids, tools, true) ?? tools.block(k, i)}</Fragment>
           ))}

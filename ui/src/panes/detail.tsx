@@ -117,7 +117,7 @@ function review(channel: Channel, task: Task, m: Maker, x: Ctx): string {
     x.toast(t("panels.task.approved", { task: String(task.id) }))
   }
   return card([
-    yours ? `### ${toned(t("panels.task.review.label"), "decide")}` : `### ${t("panels.task.review.label")}`,
+    `### ${t("panels.task.review.label")}`,
     yours ? ask : "",
     brief && last ? `**${t("panels.task.round.short", { n: last.n })}** ${inert(wordsPlain(brief, channel.nicknames))}` : "",
     yours ? [m.act(t("panels.task.send.back"), () => x.open("send-back")), task.youReview === "verdict" ? main(m.act(t("panels.task.approve"), approve)) : ""].filter(Boolean).join(" ") : "",
@@ -217,7 +217,8 @@ export function taskPage(channel: Channel, id: number, m: Maker, x: Ctx): TaskTe
     const end = s.yours ? ` · ${m.act(t("panels.task.step.end"), () => actions.endStep(code, id, s.id))}` : ""
     return `- [${s.state === "done" ? "x" : " "}] ${inert(wordsRaw(s.words))}${meta ? ` · ${meta}${wait}` : ""}${end}`
   })
-  const notes = task.notes.map((n) => `**@${n.by}** ${inert(wordsRaw(n.text))}`)
+  const logged = new Set(task.history.map((e) => (e.note ? wordsRaw(e.note).trim() : "")).filter(Boolean))
+  const notes = task.notes.filter((n) => !logged.has(wordsRaw(n.text).trim())).map((n) => `**${nickname(channel, n.by)}** ${inert(wordsRaw(n.text))}`)
   const head = join([crumb, `# ${parts.title}`, facts.filter(Boolean).join(" · "), acts.filter(Boolean).join(" ")])
   const rest = join([
     ...channel.asks.filter((a) => holds(a, id)).map((a) => askCard(channel, a, actions, m)),
