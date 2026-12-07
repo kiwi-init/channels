@@ -676,6 +676,7 @@ export interface Channel {
   quietMinutes?: number
   reviewReset?: true
   tapToAnswer?: true
+  mainLeadOnly?: true
   checkpointDaily?: Frozen<CheckpointDaily>
   checkpoints?: CheckpointRound
   landing?: string
@@ -883,6 +884,8 @@ export interface Actions {
   setIcon(code: string, file: File | null): void
   renameChannel(code: string, title: string): void
   clearFact(code: string, key: string): void
+  setFact(code: string, key: string, value: string): void
+  setMainLeadOnly(code: string, on: boolean): void
   setGithubWrite(code: string, on: boolean): void
   setBranchPrefix(code: string, prefix: string | null): void
   setQuiet(code: string, minutes: string): void

@@ -1311,6 +1311,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       setQuiet: (code, minutes) => edit(code, (c) => ({ ...c, quietMinutes: Number(minutes) })),
       setReviewReset: (code, on) => edit(code, (c) => ({ ...c, reviewReset: on || undefined })),
       setTapToAnswer: (code, on) => edit(code, (c) => ({ ...c, tapToAnswer: on || undefined })),
+      setMainLeadOnly: (code, on) => edit(code, (c) => ({ ...c, mainLeadOnly: on || undefined })),
       askCheckpoints: (code, running) => edit(code, (c, seq) => ({ ...c, checkpoints: demoRound(c, running, seq, Date.now()) })),
       setCheckpointDaily: (code, daily) => edit(code, (c) => ({ ...c, checkpointDaily: daily ?? undefined })),
       setResetWaived: (code, name, waived) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, reset: waived ? { kind: "waived" as const } : undefined } : p)) })),
@@ -1326,6 +1327,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setState((s) => ({ ...s, tiles: s.tiles.map((t) => (t.code === code ? { ...t, icon } : t)) }))
       },
       exportHistory: async (code, kind) => announce(`Saved ${code} ${kind === "log" ? "log.jsonl" : "transcript.md"} to Downloads`),
+      setFact: (code, key, value) => edit(code, (c) => ({ ...c, facts: [...(c.facts ?? []).filter((f) => f.key !== key), { key, value, by: "you", at: Date.now() }] })),
       clearFact: (code, key) => edit(code, (c) => ({ ...c, facts: c.facts?.filter((f) => f.key !== key) })),
       renameChannel: (code, title) => {
         edit(code, (c) => ({ ...c, title }))

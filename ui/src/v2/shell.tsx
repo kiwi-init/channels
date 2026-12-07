@@ -14,6 +14,7 @@ import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { Shown, shown } from "~/names"
 import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
+import { AgentsMenu, agentsOf } from "~/v2/agents"
 import { coordinatorOf, mainChatKeeps, projectCards, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
 
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
@@ -186,24 +187,40 @@ function BottomLeft() {
 }
 
 function TopRight({ channel, task }: { channel: Channel; task: Task | undefined }) {
-  const [open, setOpen] = useState(false)
+  const [menu, setMenu] = useState<"threads" | "agents" | null>(null)
+  const open = menu === "threads"
   const root = useRef<HTMLDivElement>(null)
-  useDismiss(open, () => setOpen(false), root)
+  useDismiss(menu !== null, () => setMenu(null), root)
+  const agents = agentsOf(channel)
+  const working = agents.filter((p) => p.presence === "online" && p.activity).length
   const { open: list } = threadsOf(channel)
   const needs = list.filter((k) => stateOf(k) === "needs").length
   return (
     <div className="v2-top-right" ref={root}>
       {task && <Steps task={task} />}
       <div className="v2-pill">
-        <button type="button" className={cx("v2-glyph-btn", "is-wide", open && "is-active")} aria-expanded={open} title={t("v2.threads")} onClick={() => setOpen(!open)}>
+        <button type="button" className={cx("v2-glyph-btn", "is-wide", open && "is-active")} aria-expanded={open} title={t("v2.threads")} onClick={() => setMenu(open ? null : "threads")}>
           <Icon name="thread" size={17} />
           <span className="v2-pill-label num">{list.length}</span>
           {needs > 0 && <span className="v2-indicator is-needs" title={t("v2.project.needs", { count: needs })} />}
         </button>
         <span className="v2-bar-divider" />
+        <button
+          type="button"
+          className={cx("v2-glyph-btn", "is-wide", menu === "agents" && "is-active")}
+          aria-expanded={menu === "agents"}
+          title={t("v2.agents.open")}
+          onClick={() => setMenu(menu === "agents" ? null : "agents")}
+        >
+          <Icon name="agent" size={17} />
+          {agents.length > 0 && <span className="v2-pill-label num">{agents.length}</span>}
+          {working > 0 && <span className="v2-indicator is-working" />}
+        </button>
+        <span className="v2-bar-divider" />
         <ChromeButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} />
       </div>
-      {open && <ThreadMenu channel={channel} here={task?.id} onPick={() => setOpen(false)} />}
+      {open && <ThreadMenu channel={channel} here={task?.id} onPick={() => setMenu(null)} />}
+      {menu === "agents" && <AgentsMenu channel={channel} />}
     </div>
   )
 }

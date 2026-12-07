@@ -201,6 +201,7 @@ export function makeActions(): Actions {
     setBranchPrefix: (code, typed) => attempt(t("live.actions.branch.prefix.not.changed"), async () => (await manage()).setBranchPrefix(code, typed)),
     setQuiet: (code, typed) => attempt(t("live.actions.quiet.not.changed"), async () => (await manage()).setQuiet(code, typed)),
     setTapToAnswer: (code, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setTapToAnswer(code, on)),
+    setMainLeadOnly: (code, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setMainLeadOnly(code, on)),
     askCheckpoints: (code, running) => attempt(t("live.actions.checkpoints.not.asked"), async () => (await manage()).askCheckpoints(code, running)),
     setCheckpointDaily: (code, daily) => attempt(t("live.actions.not.changed"), async () => (await manage()).setCheckpointDaily(code, daily)),
     setReviewReset: (code, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setReviewReset(code, on)),
@@ -213,6 +214,10 @@ export function makeActions(): Actions {
         await run.ch.setIcon(file ? await (await import("~/live/icon-file")).iconFromFile(file) : null)
       }),
     exportHistory: async (code, kind) => (await manage()).exportHistory(code, kind),
+    setFact: (code, key, value) =>
+      attempt(t("live.actions.not.changed"), async () => {
+        await event(need(code), `noted ${key}`, { op: "fact.set", key, value })
+      }),
     clearFact: (code, key) =>
       attempt(t("live.actions.note.not.cleared"), async () => {
         await event(need(code), `cleared ${key}`, { op: "fact.del", key })

@@ -228,6 +228,10 @@ export async function setTapToAnswer(code: string, on: boolean): Promise<void> {
   await event(owner(code), on ? "a person's decision closes only from its card" : "a reply in the chat answers a decision again", { op: "asks.tap.set", on })
 }
 
+export async function setMainLeadOnly(code: string, on: boolean): Promise<void> {
+  await event(owner(code), on ? "the main chat is for the coordinator and people" : "every agent posts in the main chat again", { op: "main.lead.set", on })
+}
+
 export async function askCheckpoints(code: string, running: readonly string[]): Promise<void> {
   const run = setup(code)
   const body = checkpointAskFor(run.state, (name) => running.includes(name))
