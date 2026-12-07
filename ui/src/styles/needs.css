@@ -237,9 +237,10 @@ button.needs-name:hover {
   gap: 10px;
   width: fit-content;
   max-width: 100%;
-  padding: 16px 16px;
-  border: 1px dashed var(--line-3);
-  border-radius: var(--r-ctl);
+  padding: 16px;
+  border: 0;
+  border-radius: var(--r-row);
+  background: var(--bg);
 }
 
 .needs-check-q {
@@ -588,4 +589,14 @@ button.needs-name:hover {
 
 .page.is-needs .pg-card.is-said .pg-row > .av {
   display: none;
+}
+
+.page.is-needs .pg-card .needs-foot > .btn.is-quiet:first-child,
+.page.is-needs .pg-card .pg-acts > .btn.is-quiet:first-child {
+  margin-left: -12px;
+}
+
+.page.is-needs .pg-card .needs-foot > .btn.is-quiet.is-danger-text:hover {
+  background: var(--alert-wash);
+  color: var(--alert);
 }

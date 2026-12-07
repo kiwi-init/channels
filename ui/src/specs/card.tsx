@@ -109,7 +109,7 @@ export function SpecNeedCard({ channel, ask }: { channel: Channel; ask: SpecAsk 
       <footer className="needs-foot">
         {ask.why === "approve" ? (
           <>
-            <button type="button" className="btn" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
+            <button type="button" className="btn is-quiet" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
               {t("specs.card.read.and.comment")}
             </button>
             <button type="button" className="btn is-primary" onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
@@ -119,7 +119,7 @@ export function SpecNeedCard({ channel, ask }: { channel: Channel; ask: SpecAsk 
           </>
         ) : ask.why === "changed" ? (
           <>
-            <button type="button" className="btn" onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
+            <button type="button" className="btn is-quiet" onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
               {t("specs.card.approve.change")}
             </button>
             <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
@@ -128,7 +128,7 @@ export function SpecNeedCard({ channel, ask }: { channel: Channel; ask: SpecAsk 
           </>
         ) : (
           <>
-            <button type="button" className="btn" onClick={() => actions.judgeSpec(channel.code, spec.ask, "accepted")}>
+            <button type="button" className="btn is-quiet" onClick={() => actions.judgeSpec(channel.code, spec.ask, "accepted")}>
               {t("specs.card.accept")}
             </button>
             <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "result" })}>

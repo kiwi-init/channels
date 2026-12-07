@@ -24,7 +24,7 @@ import { SendBack } from "~/tasks/send-back"
 import { isOpen, openAsks } from "~/needs/open"
 import { SpecNeedCard } from "~/specs/card"
 import { authored, esc, face, type Stranger } from "~/panes/engine"
-import { card, join, link, maker, newTag, PageFrame, PageText, prTail, steps, taskRow, type Maker } from "~/panes/page"
+import { card, join, link, maker, newTag, PageFrame, PageText, steps, taskRow, type Maker } from "~/panes/page"
 
 export function NeedsYou({ channel }: { channel: Channel }) {
   const go = useGo()
@@ -89,7 +89,7 @@ function Clear({ loading }: { loading: boolean }) {
   )
 }
 
-type Tone = "decide" | "alert" | "quiet" | "live"
+type Tone = "decide" | "alert" | "quiet" | "doing"
 
 const toned = (md: string, kind: Tone): string => `[${md}](kiwi-do:?tone=${kind})`
 const tone = (text: string, kind: Tone): string => toned(esc(text), kind)
@@ -147,8 +147,18 @@ const holds = (channel: Channel, ids: readonly number[], asks: readonly Ask[]): 
   return ids.flatMap((id) => heldRow(channel, id, heads)).join("\n")
 }
 
-const prLine = (pr: PullRequest): string =>
-  `- ${link(`#${pr.number} ${pr.title}`, `kiwi-pr:${pr.repo}/${pr.number}`)}${pr.additions === undefined ? "" : ` · ${tone(`+${pr.additions}`, "live")} ${tone(`−${pr.deletions ?? 0}`, "alert")}`}${prTail(pr)}`
+const prLine = (pr: PullRequest): string => {
+  const ci = pr.state === "open" || pr.state === "draft" ? pr.checks : "none"
+  const stateTone: Tone | undefined = ci === "fail" ? "alert" : ci === "running" ? "doing" : undefined
+  const tail = [
+    pr.additions === undefined ? "" : `+${pr.additions} −${pr.deletions ?? 0}`,
+    pr.state === "draft" || pr.state === "closed" ? pr.state : "",
+    pr.checks === "none" || pr.state === "merged" ? "" : stateTone ? tone(pr.checks, stateTone) : pr.checks,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+  return `- ${link(`#${pr.number} ${pr.title}`, `kiwi-pr:${pr.repo}/${pr.number}`)}${tail ? ` · ${tail}` : ""}`
+}
 
 const QUESTION_TONE = (a: { irreversible?: boolean | undefined; plain?: boolean | undefined }): "alert" | "quiet" | "decide" => (a.irreversible ? "alert" : a.plain ? "quiet" : "decide")
 
@@ -245,8 +255,8 @@ function askText(channel: Channel, a: Ask, m: Maker, go: (to: Go) => void, now: 
       return card([
         headOf(channel, { from: a.from, verb: t("needs.quiet.verb", { time: lasting(now - a.since) }), at: a.at }, now),
         task ? taskRow(channel, task, steps(task)) : `T${a.task}`,
-        quote(esc(wakeLine(a.wake, now))),
-        m.act(t("needs.quiet.open"), () => go({ to: "task", task: a.task })),
+        tone(wakeLine(a.wake, now), "quiet"),
+        m.act(t("needs.quiet.open"), () => go({ to: "task", task: a.task }), { quiet: true }),
       ])
     }
   }
@@ -332,7 +342,7 @@ function PermissionActs({ channel, ask }: { channel: Channel; ask: PermissionAsk
   return (
     <div className="needs-foot">
       {ask.canDeny && (
-        <button type="button" className="btn" onClick={() => app.actions.answerPermission(channel.code, ask.id, false)}>
+        <button type="button" className="btn is-quiet" onClick={() => app.actions.answerPermission(channel.code, ask.id, false)}>
           {t("needs.permission.deny")}
         </button>
       )}
@@ -368,7 +378,7 @@ function ReviewActs({ channel, ask }: { channel: Channel; ask: ReviewAsk }) {
     )
   return (
     <div className="needs-foot">
-      <button type="button" className="btn" onClick={() => setSending(true)}>
+      <button type="button" className="btn is-quiet" onClick={() => setSending(true)}>
         {t("needs.review.send.back")}
       </button>
       <button type="button" className="btn is-primary" onClick={() => decide(true)}>
@@ -500,7 +510,7 @@ function JoinGate({ channel, ask }: { channel: Channel; ask: JoinAsk }) {
         </div>
       )}
       <div className="needs-foot">
-        <button type="button" className="btn is-danger" onClick={() => app.actions.answerJoin(channel.code, ask.id, false)}>
+        <button type="button" className="btn is-quiet is-danger-text" onClick={() => app.actions.answerJoin(channel.code, ask.id, false)}>
           {t("needs.join.turn.away")}
         </button>
         {ask.revoked ? null : unchecked ? (

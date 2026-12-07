@@ -3,14 +3,12 @@ import "~/styles/tasks.css"
 
 import { liveOf } from "~/doing"
 import { t } from "~/i18n/i18n"
-import { statusWord } from "~/kit/bits"
 import { ago, lasting } from "~/kit/time"
 import { memberOf, type Channel, type PullRequest, type Task } from "~/model"
 import { nickname } from "~/names"
 import { toned } from "~/panes/engine"
 import { link } from "~/panes/page"
 import { moverTag, quietFor } from "~/tasks/mover"
-import { TONES } from "~/tasks/tones"
 import { wordsPlain } from "~/words"
 
 function stateOf(channel: Channel, task: Task): { text: string; tone: string } | null {
@@ -20,7 +18,6 @@ function stateOf(channel: Channel, task: Task): { text: string; tone: string } |
   if (task.cancelled) return { text: t("tasks.row.cancelled"), tone: "" }
   if (task.status === "done" && task.release) return { text: t("tasks.row.shipped.in", { release: task.release }), tone: "" }
   if (!task.owner && task.leftBy && task.status !== "done") return { text: t("tasks.row.left", { who: nickname(channel, task.leftBy) }), tone: "" }
-  if (task.status === "waiting") return { text: statusWord(task), tone: TONES.waiting }
   return null
 }
 

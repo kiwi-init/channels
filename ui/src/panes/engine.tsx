@@ -498,6 +498,7 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
       </>
     )
     const meta = more.length > 0 ? say(more, tools) : null
+    const metaToned = more.some((n) => doOf(urlOf(n)).tone !== undefined)
     const task = url.startsWith("kiwi-task:") ? find.task(Number(after(url, "kiwi-task:"))) : undefined
     const owner = task?.owner ? find.person(task.owner) : undefined
     const tip = task ? [`T${task.id}`, statusWord(task), owner?.display || owner?.name || task.owner, label].filter(Boolean).join(" · ") : label
@@ -513,7 +514,7 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
               {inner}
             </span>
           )}
-          {toggle ?? (meta !== null && <span className={cx("pg-meta num", toneOf(url, find))}>{meta}</span>)}
+          {toggle ?? (meta !== null && <span className={cx("pg-meta num", !metaToned && toneOf(url, find))}>{meta}</span>)}
           {line.length > 0 && <span className="pg-line num">{say(line, tools)}</span>}
           {find.trail?.(url) ?? <Trail url={url} find={find} />}
         </div>
