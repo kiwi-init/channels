@@ -21,7 +21,7 @@ import {
 import { inlineText } from "../membership.ts";
 import { canPost, refusal, scopesOf, type Scope } from "../scopes.ts";
 import { applyEvent, type FoldCtx } from "./fold-events.ts";
-import { allowedOnHold, answersAsk, answersLeadAsk, answersLeadOwned, escalationTargets, isLeadRole, isPerson, LEAD, ON_HOLD, sameAuthor } from "./people.ts";
+import { allowedOnHold, answersAsk, answersLeadAsk, answersLeadOwned, escalationTargets, isLeadRole, isPerson, LEAD, MAIN_LEAD_ONLY, ON_HOLD, sameAuthor } from "./people.ts";
 import { answerChecks, checkFrom, closeCheck, openCheck, replaceRefusal, type CheckState } from "./checks.ts";
 import { checkAnswered, checkClosed, checkStep, migrateChecks, questionAnswered, questionWatched, seedSteps } from "./landing-steps.ts";
 import { choiceIn } from "../checks.ts";
@@ -557,6 +557,7 @@ export function cursor(
     quietMs: from?.quietMs ?? QUIET_MS,
     reviewReset: from?.reviewReset ?? false,
     tapToAnswer: from?.tapToAnswer ?? false,
+    mainLeadOnly: from?.mainLeadOnly ?? false,
     checkpointDaily: from?.checkpointDaily ?? null,
     checkpointAsks: from?.checkpointAsks ?? [],
     landing: from?.landing ?? null,
@@ -767,6 +768,18 @@ export function cursor(
           trust.set(m.seq, "refused");
           rejected.set(m.seq, "a person's own room carries no messages");
           return;
+        }
+        if (ctx.mainLeadOnly && room === GENERAL_ROOM && !isPerson(member) && !m.esc && !m.permission && m.from !== leadNow()) {
+          const parentAt = parent !== undefined ? placeOf.get(parent) : undefined;
+          const toOne = m.to?.length === 1 ? m.to[0]! : undefined;
+          const inMain = parentAt
+            ? parentAt.kind === "main"
+            : !(m.task !== undefined && tasks.has(m.task)) && !(m.dm && toOne && members.has(toOne) && rootOf(m.from, members) !== rootOf(toOne, members));
+          if (inMain) {
+            trust.set(m.seq, "refused");
+            rejected.set(m.seq, MAIN_LEAD_ONLY);
+            return;
+          }
         }
         roomOf.set(m.seq, room);
         const superseded = openCheck(checks, m);
@@ -1119,6 +1132,7 @@ export function cursor(
         ...(ctx.quietMs !== QUIET_MS ? { quietMs: ctx.quietMs } : {}),
         ...(ctx.reviewReset ? { reviewReset: true as const } : {}),
         ...(ctx.tapToAnswer ? { tapToAnswer: true as const } : {}),
+        ...(ctx.mainLeadOnly ? { mainLeadOnly: true as const } : {}),
         ...(ctx.checkpointDaily ? { checkpointDaily: ctx.checkpointDaily } : {}),
         ...(ctx.checkpointAsks.length ? { checkpointAsks: ctx.checkpointAsks } : {}),
         landing: ctx.landing,
@@ -1218,6 +1232,7 @@ export function cursor(
       quietMs: ctx.quietMs,
       reviewReset: ctx.reviewReset,
       tapToAnswer: ctx.tapToAnswer,
+      mainLeadOnly: ctx.mainLeadOnly,
       checkpointDaily: ctx.checkpointDaily,
       checkpointAsks: ctx.checkpointAsks,
       landing: ctx.landing,

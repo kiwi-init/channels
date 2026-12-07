@@ -44,6 +44,7 @@ const MALFORMED_EVENT: Record<Event["op"], Record<string, unknown>> = {
   "merges.set": { op: "merges.set" },
   "review.reset.set": { op: "review.reset.set" },
   "asks.tap.set": { op: "asks.tap.set" },
+  "main.lead.set": { op: "main.lead.set" },
   "checkpoint.daily.set": { op: "checkpoint.daily.set" },
   "checkpoint.ask": { op: "checkpoint.ask" },
   "review.reset.waive": { op: "review.reset.waive" },

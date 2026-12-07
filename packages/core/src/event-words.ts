@@ -121,6 +121,8 @@ export const EVENT_WORDS = {
   "review.reset.off": "turned off fresh sessions for reviewers",
   "asks.tap.on": "turned on answers by tap: a reply typed in the chat no longer closes a person's decision",
   "asks.tap.off": "turned off answers by tap: a reply typed in the chat closes a person's decision again",
+  "main.lead.on": "kept the main chat to the coordinator and people: other agents talk in threads, DMs and rooms",
+  "main.lead.off": "opened the main chat to every agent again",
   "checkpoint.daily.set": "set the daily checkpoint request to {at} ({tz}): every running agent with open work is asked then to write its checkpoints",
   "checkpoint.daily.off": "turned off the daily checkpoint request",
   "checkpoint.ask": "asked {names} to write their checkpoints",

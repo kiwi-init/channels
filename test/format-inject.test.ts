@@ -50,6 +50,7 @@ function blank(): ChannelStateDraft {
     quietMs: 20 * 60_000,
     reviewReset: false,
     tapToAnswer: false,
+    mainLeadOnly: false,
     checkpointDaily: null,
     checkpointAsks: [],
     landing: null,

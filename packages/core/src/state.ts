@@ -39,6 +39,7 @@ export {
   humanOf,
   isLeadRole,
   isPerson,
+  MAIN_LEAD_ONLY,
   ON_HOLD,
   ownerOf,
   sameAuthor,

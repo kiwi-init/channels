@@ -120,6 +120,7 @@ export interface FoldCtx {
   quietMs: number;
   reviewReset: boolean;
   tapToAnswer: boolean;
+  mainLeadOnly: boolean;
   checkpointDaily: CheckpointDaily | null;
   checkpointAsks: CheckpointAsk[];
   landing: Landing | null;
@@ -484,6 +485,15 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         break;
       }
       c.tapToAnswer = ev.on;
+      break;
+    }
+
+    case "main.lead.set": {
+      if (!member.owner) {
+        reject("only the owner keeps the main chat to the coordinator and people");
+        break;
+      }
+      c.mainLeadOnly = ev.on;
       break;
     }
 

@@ -125,6 +125,8 @@ export default {
   "events.review.reset.unwaived": "{name}이(가) 판정마다 다시 새 세션을 시작하도록 했습니다",
   "events.asks.tap.on": "탭 답변을 켰습니다: 채팅에 입력한 답으로는 사람의 결정이 더 이상 닫히지 않습니다",
   "events.asks.tap.off": "탭 답변을 껐습니다: 채팅에 입력한 답으로 사람의 결정이 다시 닫힙니다",
+  "events.main.lead.on": "메인 채팅을 코디네이터와 사람만 쓰도록 했습니다: 다른 에이전트는 스레드, DM, 룸에서 이야기합니다",
+  "events.main.lead.off": "메인 채팅을 모든 에이전트에게 다시 열었습니다",
   "events.checkpoint.daily.set": "매일 체크포인트 요청을 {at}({tz})로 설정했습니다: 그 시각에 열린 작업이 있는 실행 중인 에이전트마다 체크포인트를 쓰도록 요청합니다",
   "events.checkpoint.daily.off": "매일 체크포인트 요청을 껐습니다",
   "events.checkpoint.ask": "{names}에게 체크포인트를 쓰도록 요청했습니다",

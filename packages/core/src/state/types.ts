@@ -350,6 +350,7 @@ export interface ChannelStateDraft {
   quietMs: number;
   reviewReset: boolean;
   tapToAnswer: boolean;
+  mainLeadOnly: boolean;
   checkpointDaily: CheckpointDaily | null;
   checkpointAsks: CheckpointAsk[];
   landing: Landing | null;
@@ -489,6 +490,7 @@ export interface FoldBase {
   quietMs?: number;
   reviewReset?: true;
   tapToAnswer?: true;
+  mainLeadOnly?: true;
   checkpointDaily?: CheckpointDaily;
   checkpointAsks?: CheckpointAsk[];
   landing?: Landing | null;

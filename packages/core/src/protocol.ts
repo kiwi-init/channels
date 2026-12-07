@@ -380,6 +380,7 @@ export type Event =
   | { op: "review.reset.set"; on: boolean }
   /** Whether a person's decision closes only from its card (a tap, or words typed into the card) while a reply typed in the chat stays a reply. */
   | { op: "asks.tap.set"; on: boolean }
+  | { op: "main.lead.set"; on: boolean }
   | { op: "checkpoint.daily.set"; daily: CheckpointDaily | null }
   | { op: "checkpoint.ask"; asks: CheckpointOwed[]; unreachable: string[]; occurrence?: string }
   | { op: "review.reset.waive"; member: string; waived: boolean }
@@ -1008,7 +1009,7 @@ export interface NewerEvent {
 
 export type WirePayload = Omit<Payload, "ev"> & { ev?: Event | NewerEvent };
 
-export const EVENT_OPS_VERSION = 34;
+export const EVENT_OPS_VERSION = 35;
 
 export const TASK_WAIT_REASON_MAX = 200;
 
@@ -1409,6 +1410,7 @@ function eventCheck(ev: unknown): boolean | null {
       return (e.then === null || isLanding(e.then)) && (e.steps === undefined || (e.then === null && wellFormedStepSpecs(e.steps)));
     case "review.reset.set":
     case "asks.tap.set":
+    case "main.lead.set":
       return typeof e.on === "boolean";
     case "checkpoint.daily.set":
       return e.daily === null || wellFormedDaily(e.daily);

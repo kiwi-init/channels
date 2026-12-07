@@ -126,6 +126,7 @@ export function folded(messages: Message[], roster: Roster, now: number, roomsFl
       quietMs: ctx.quietMs,
       reviewReset: ctx.reviewReset,
       tapToAnswer: ctx.tapToAnswer,
+      mainLeadOnly: ctx.mainLeadOnly,
       checkpointDaily: kept(ctx.checkpointDaily, was?.checkpointDaily),
       checkpointAsks: kept(ctx.checkpointAsks, was?.checkpointAsks),
       landing: kept(ctx.landing, was?.landing),

@@ -125,6 +125,8 @@ export default {
   "events.review.reset.unwaived": "fez {name} começar uma sessão nova depois de cada veredito de novo",
   "events.asks.tap.on": "ativou respostas por toque: uma resposta digitada no chat não fecha mais a decisão de uma pessoa",
   "events.asks.tap.off": "desativou respostas por toque: uma resposta digitada no chat volta a fechar a decisão de uma pessoa",
+  "events.main.lead.on": "deixou o chat principal só para o coordenador e as pessoas: os outros agentes falam em threads, DMs e salas",
+  "events.main.lead.off": "abriu o chat principal para todos os agentes de novo",
   "events.checkpoint.daily.set": "definiu o pedido diário de checkpoints para {at} ({tz}): cada agente em execução com trabalho aberto é chamado então a escrever seus checkpoints",
   "events.checkpoint.daily.off": "desativou o pedido diário de checkpoints",
   "events.checkpoint.ask": "pediu a {names} que escrevessem seus checkpoints",

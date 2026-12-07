@@ -48,6 +48,7 @@ import {
   landingTouchedByClose,
   leadForAsk,
   nextIn,
+  MAIN_LEAD_ONLY,
   ON_HOLD,
   ownerOf,
   placeIn,
@@ -132,6 +133,10 @@ export class SessionMessaging extends SessionListen {
       if (opts.task !== undefined && !state.tasks.has(opts.task)) return yield* new Rejected(`no task ${taskId(opts.task)}`);
       if (opts.dm && (to?.length !== 1 || to[0] === this.me || !state.members.get(to[0]!)?.active)) return yield* new Rejected("a direct message goes to exactly one other member: --to @name");
       const inThread = !!opts.re?.length;
+      const me = state.members.get(this.me);
+      const parentPlace = inThread ? state.placeOf.get(opts.re![0]!) : undefined;
+      const toMain = !opts.ev && (room ?? GENERAL_ROOM) === GENERAL_ROOM && (inThread ? parentPlace?.kind !== "task" && parentPlace?.kind !== "dm" : opts.task === undefined && !opts.dm);
+      if (state.mainLeadOnly && toMain && me && !isPerson(me) && this.me !== state.lead && !opts.esc && !opts.permission) return yield* new Rejected(MAIN_LEAD_ONLY);
       const sending = { ...opts, to, room, ...(inThread ? { task: undefined, dm: undefined } : {}) };
       const seq = yield* this.ch.fx.send(body, { ...sending, wake: wakeList(state, this.me, sending) });
       return seq;

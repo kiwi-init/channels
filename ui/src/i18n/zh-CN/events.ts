@@ -125,6 +125,8 @@ export default {
   "events.review.reset.unwaived": "让 {name} 每次给出结论后重新开启新会话",
   "events.asks.tap.on": "开启了点按作答：聊天里打的回复不再关闭人的决定",
   "events.asks.tap.off": "关闭了点按作答：聊天里打的回复又会关闭人的决定",
+  "events.main.lead.on": "主聊天只留给协调者和人：其他智能体在话题、私信和房间里交流",
+  "events.main.lead.off": "主聊天重新向所有智能体开放",
   "events.checkpoint.daily.set": "把每日检查点请求设为 {at}（{tz}）：届时每个有未完成工作且正在运行的代理都会被要求写下检查点",
   "events.checkpoint.daily.off": "关闭了每日检查点请求",
   "events.checkpoint.ask": "请 {names} 写下检查点",

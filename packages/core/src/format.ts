@@ -288,6 +288,8 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
       return ev.on ? say("review.reset.on") : say("review.reset.off");
     case "asks.tap.set":
       return ev.on ? say("asks.tap.on") : say("asks.tap.off");
+    case "main.lead.set":
+      return ev.on ? say("main.lead.on") : say("main.lead.off");
     case "checkpoint.daily.set":
       return ev.daily ? say("checkpoint.daily.set", { at: ev.daily.at, tz: inlineText(ev.daily.tz, 64) }) : say("checkpoint.daily.off");
     case "checkpoint.ask": {
