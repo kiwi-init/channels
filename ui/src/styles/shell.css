@@ -576,7 +576,7 @@
 }
 
 .side-foot:not(:has(.side-card)) {
-  display: none;
+  padding: 0;
 }
 
 :root[data-resizing="split"],
@@ -789,7 +789,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding-left: 8px;
+  padding: 8px 0 0 8px;
 }
 
 .top-history {
@@ -846,6 +846,7 @@
   min-width: 0;
   max-width: calc(100% - 2 * var(--side-w));
   margin: 0;
+  padding-top: 8px;
   overflow: hidden;
   color: var(--ink-2);
   font: 500 var(--t-ui) var(--ui);
@@ -861,7 +862,7 @@
   align-items: center;
   gap: 8px;
   width: var(--nav-w);
-  padding: 0 8px 0 calc(8px + var(--ctl) + 8px + var(--history-w));
+  padding: 8px 8px 0 calc(8px + var(--ctl) + 8px + var(--history-w));
   pointer-events: none;
 }
 
@@ -1144,7 +1145,7 @@
 
 .wm-controls {
   position: fixed;
-  top: calc((var(--top-h) - var(--row)) / 2);
+  top: calc((var(--top-h) - var(--row)) / 2 + 4px);
   right: 8px;
   z-index: 11;
   display: flex;
@@ -1231,6 +1232,7 @@
   gap: 8px;
   max-width: 100%;
   height: var(--row);
+  margin-bottom: 8px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--r-row);
@@ -1306,7 +1308,7 @@
   --tile: var(--ctl);
   --lead-pad: 8px;
   --tail-n: 1;
-  --tab-h: calc(var(--top-h) - var(--pane-gap));
+  --tab-h: calc(var(--top-h) - 8px);
 
   grid-row: 1;
   grid-column: 1 / -1;
@@ -1336,7 +1338,7 @@
   justify-self: end;
   gap: 4px;
   width: auto;
-  padding: 0 8px;
+  padding: 8px 8px 0;
 }
 
 :root[data-tabs][data-wm="floating"] .top-tools {
@@ -1385,6 +1387,7 @@
 
 :root[data-tabs] .app > .rail .tile.is-add {
   align-self: center;
+  margin-top: 8px;
 }
 
 :root[data-tabs] .app > .rail .tile.is-add {
@@ -1447,8 +1450,7 @@
 }
 
 :root[data-tabs] .tile[data-code].is-on > :first-child {
-  background: var(--ink);
-  color: var(--on-ink);
+  color: var(--ink);
 }
 
 :root[data-tabs] .tile[data-code] .tile-name {
