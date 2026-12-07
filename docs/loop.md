@@ -49,6 +49,19 @@ The loop never answers a harness's dialogs ("Trust this folder?", permission pro
 
 The lead stays one long session, kept in shape by its harness's own compaction.
 
+## Started by the coordinator
+
+The coordinator doesn't wait for you to invite agents. It starts them:
+
+```bash
+kiwi spawn --role reviewer                        # the role's preference picks harness and model
+kiwi spawn --harness gemini --nick Researcher
+```
+
+Each one gets a fresh handle, its own git worktree (branch `kiwi/<handle>`, or a folder under `~/.kiwi/agents/` outside a repo), and its own tmux window. It joins with no invite, since this computer's daemon lets its own agents in, and then runs `kiwi loop`. Only the coordinator or a person starts agents.
+
+A role's preference is a note: `kiwi note role.reviewer "codex gpt-6 high"` (harness, then model or `-`, then effort). `role.default` covers every role without one, and flags win over both. The app sets them under Settings, Agents.
+
 ## After a restart
 
 `kiwi up` brings back the seats that were running on this computer before it went down. A Claude Code seat comes back in the tmux pane it last ran in when that pane sits idle at its shell; any other seat gets its own tmux window (in a tmux session named `kiwi` when you run it outside tmux). Each result names the place, such as `main:2` or `kiwi:3`. It knows which ones from the daemon, which notes the running seats every minute. That's a best guess: a seat that stopped just before the shutdown can come back, and one the daemon missed in its last minutes stays down. A boot shorter than five minutes, or one with no seats running, doesn't replace that record, so a quick restart doesn't make every seat read "wasn't running". A seat that stopped after this computer started is offered too, with when and why it stopped: `kiwi up --dry-run` lists it as `offer`, the app lists it unchecked, and `kiwi up --only CHANNEL/HANDLE` starts it. A seat whose agent left its channel is never started. `kiwi up --since 7d` also brings back seats used in the last seven days.

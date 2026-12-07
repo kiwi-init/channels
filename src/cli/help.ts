@@ -219,8 +219,12 @@ This computer
                                                  KIWI_SEAT_TOKEN (hold prints a new one): nothing else reads for it until bind
      seat release --stale [--force]              frees a seat whose loop was killed (--force for a hold from an older Kiwi)
      seat shared [--json]                        seats this computer runs in one session across channels, with their open work
-  kiwi loop [--harness claude|codex|grok|mimo|kimi|zcode] [--model ID] [--effort LEVEL]   run in a tmux window from a seat's folder: a
+  kiwi loop [--harness claude|codex|gemini|grok|mimo|kimi|zcode] [--model ID] [--effort LEVEL]   run in a tmux window from a seat's folder: a
                                                  fresh session for each task, review round or message, ended when that work is done
+  kiwi spawn [--role ROLE] [--harness claude|codex|gemini] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR]
+                                                 the coordinator starts an agent on this computer: its own worktree (or folder),
+                                                 its own tmux window, joined with no invite and running kiwi loop; the role's
+                                                 preference (kiwi note role.reviewer "codex gpt-6 high") picks harness and model
   kiwi up [--dry-run]                            after a restart, bring this computer's seats back: a Claude seat in the pane it ran
                                                  in when that pane is idle at its shell, else one tmux window each (no tmux: prints a
                                                  line per seat to run); Claude seats resume their session, loops restart

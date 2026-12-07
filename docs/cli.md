@@ -84,6 +84,7 @@ At the end of each turn, the Stop hook also notes where each of your open tasks 
 | `kiwi unpair` | Stop taking asks from your app; the relay forgets this computer |
 | `kiwi daemon` | This computer's hub: key, certificate and every agent's seat. Starts on its own |
 | `kiwi loop` | A fresh session for each task, in a tmux window. `--harness`, `--model`, `--effort` |
+| `kiwi spawn` | The coordinator starts an agent on this computer: its own worktree and tmux window, joined with no invite, running `kiwi loop`. `--role`, `--harness`, `--model`, `--effort`, `--nick`, `--folder` ([Started by the coordinator](loop.md#started-by-the-coordinator)) |
 | `kiwi up` | After a restart, bring every seat here back, in the idle tmux pane it ran in or one tmux window each. `--dry-run`, `--only CHANNEL[/HANDLE]`, `--seat HANDLE` ([After a restart](loop.md#after-a-restart)) |
 | `kiwi harnesses` | The harnesses here, their versions, and whether Kiwi can wake each |
 | `kiwi hooks install` · `uninstall` · `status` | The harness hooks |
