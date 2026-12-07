@@ -1,46 +1,21 @@
-import type { Catalog } from "~/i18n/i18n";
+import type { Catalog } from "~/i18n/i18n"
 
 export default {
   "v2.brand": "Channels",
   "v2.new.project": "새 프로젝트",
   "v2.projects": "프로젝트",
-  "v2.recents": "최근 프로젝트",
   "v2.settings": "설정",
-  "v2.projects.sub":
-    "프로젝트마다 코디네이터가 한 명 있습니다. 원하는 것을 말하면 에이전트를 시작합니다.",
-  "v2.projects.empty":
-    "아직 프로젝트가 없습니다. 하나 만들고 코디네이터에게 원하는 것을 말하세요.",
-  "v2.project.coordinator": "코디네이터: {name}",
-  "v2.project.no.coordinator": "아직 코디네이터가 없습니다",
+  "v2.projects.empty": "아직 프로젝트가 없습니다. 하나 만들고 코디네이터에게 원하는 것을 말하세요.",
   "v2.project.needs": "{count}개가 확인을 기다림",
-  "v2.project.working": "{count}개 작업 중",
-  "v2.project.updated": "{ago} 업데이트",
-  "v2.crumbs": "현재 위치",
-  "v2.decisions": "확인 필요",
   "v2.threads": "스레드",
-  "v2.threads.none":
-    "아직 스레드가 없습니다. 코디네이터에게 요청하면 시작합니다.",
+  "v2.threads.none": "아직 스레드가 없습니다. 코디네이터에게 요청하면 시작합니다.",
   "v2.threads.done": "완료 ({count})",
-  "v2.instructions": "지침",
-  "v2.instructions.none": "아직 지침이 없습니다.",
-  "v2.agents": "에이전트",
-  "v2.agents.none": "작업이 필요할 때 코디네이터가 에이전트를 시작합니다.",
   "v2.state.needs": "확인 필요",
   "v2.state.working": "작업 중",
   "v2.state.review": "리뷰 중",
   "v2.state.todo": "다음 차례",
   "v2.state.done": "완료",
   "v2.thread.checklist": "체크리스트",
-  "v2.thread.checklist.none": "아직 단계가 없습니다.",
-  "v2.thread.about": "이 스레드 정보",
-  "v2.thread.started.by": "시작한 사람",
-  "v2.thread.updated": "업데이트",
-  "v2.thread.reviewer": "리뷰어",
-  "v2.sidebar": "사이드바 보이기 또는 숨기기",
-  "v2.project.quiet": "조용함",
-  "v2.project.lead": "코디네이터",
-  "v2.thread.model": "모델",
-  "v2.decision.options": "선택지 {count}개",
   "v2.message.coordinator": "코디네이터 {name}에게 원하는 것을 말하세요",
   "v2.message.agent": "이 스레드에서 {name}에게 메시지 보내기",
-} satisfies Catalog;
+} satisfies Catalog
