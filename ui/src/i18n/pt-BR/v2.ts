@@ -16,6 +16,12 @@ export default {
   "v2.state.todo": "A seguir",
   "v2.state.done": "Concluída",
   "v2.thread.checklist": "Checklist",
+  "v2.project.coordinator": "Coordenador: {name}",
+  "v2.project.no.coordinator": "Ainda sem coordenador",
+  "v2.project.working": "{count} trabalhando",
+  "v2.back": "Voltar para {name}",
+  "v2.thread.steps": "{done} de {count} etapas",
+  "v2.switch": "Trocar de projeto",
   "v2.message.coordinator": "Diga a {name}, seu coordenador, o que você quer",
   "v2.message.agent": "Mensagem para {name} nesta thread",
 } satisfies Catalog

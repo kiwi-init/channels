@@ -16,6 +16,12 @@ export default {
   "v2.state.todo": "다음 차례",
   "v2.state.done": "완료",
   "v2.thread.checklist": "체크리스트",
+  "v2.project.coordinator": "코디네이터: {name}",
+  "v2.project.no.coordinator": "아직 코디네이터가 없습니다",
+  "v2.project.working": "{count}개 작업 중",
+  "v2.back": "{name}(으)로 돌아가기",
+  "v2.thread.steps": "{count}단계 중 {done}단계",
+  "v2.switch": "프로젝트 전환",
   "v2.message.coordinator": "코디네이터 {name}에게 원하는 것을 말하세요",
   "v2.message.agent": "이 스레드에서 {name}에게 메시지 보내기",
 } satisfies Catalog

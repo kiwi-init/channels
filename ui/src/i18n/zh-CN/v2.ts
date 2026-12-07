@@ -16,6 +16,12 @@ export default {
   "v2.state.todo": "下一步",
   "v2.state.done": "已完成",
   "v2.thread.checklist": "清单",
+  "v2.project.coordinator": "协调者：{name}",
+  "v2.project.no.coordinator": "还没有协调者",
+  "v2.project.working": "{count} 项进行中",
+  "v2.back": "返回 {name}",
+  "v2.thread.steps": "{count} 步中已完成 {done} 步",
+  "v2.switch": "切换项目",
   "v2.message.coordinator": "告诉协调者 {name} 你想要什么",
   "v2.message.agent": "在此线程给 {name} 发消息",
 } satisfies Catalog

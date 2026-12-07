@@ -17,6 +17,12 @@ const words = {
   "v2.state.todo": "Up next",
   "v2.state.done": "Done",
   "v2.thread.checklist": "Checklist",
+  "v2.project.coordinator": "Coordinator: {name}",
+  "v2.project.no.coordinator": "No coordinator yet",
+  "v2.project.working": "{count} working",
+  "v2.back": "Back to {name}",
+  "v2.thread.steps": "{done} of {count} steps",
+  "v2.switch": "Switch project",
   "v2.message.coordinator": "Tell {name}, your coordinator, what you want",
   "v2.message.agent": "Message {name} in this thread",
 } as const satisfies Record<string, Msg>

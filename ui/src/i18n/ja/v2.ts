@@ -16,6 +16,12 @@ export default {
   "v2.state.todo": "次に着手",
   "v2.state.done": "完了",
   "v2.thread.checklist": "チェックリスト",
+  "v2.project.coordinator": "コーディネーター: {name}",
+  "v2.project.no.coordinator": "コーディネーターはまだいません",
+  "v2.project.working": "{count} 件が作業中",
+  "v2.back": "{name} に戻る",
+  "v2.thread.steps": "{count} ステップ中 {done} 完了",
+  "v2.switch": "プロジェクトを切り替え",
   "v2.message.coordinator": "コーディネーターの {name} にやりたいことを伝える",
   "v2.message.agent": "このスレッドで {name} にメッセージ",
 } satisfies Catalog

@@ -1,7 +1,7 @@
 import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
-import { Suspense, useMemo, useState } from "react"
+import { type CSSProperties, type ReactNode, type RefObject, Suspense, useEffect, useMemo, useRef, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"
 import { cx } from "~/kit/bits"
@@ -12,9 +12,10 @@ import type { Channel, Task } from "~/model"
 import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { Shown, shown } from "~/names"
 import { t } from "~/i18n/i18n"
-import { coordinatorOf, mainChatKeeps, projectCards, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
+import { coordinatorOf, mainChatKeeps, projectCards, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
 
 const GENERAL = { kind: "room", room: "general" } as const
+const CLOSE_AFTER_MS = 160
 
 const STATE_WORDS: Record<ThreadState, () => string> = {
   needs: () => t("v2.state.needs"),
@@ -30,45 +31,230 @@ export function V2Shell() {
   const thread = channel && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   return (
     <div className="v2">
-      <Side />
-      <main className="v2-main">
-        <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}`}>
-          {!channel ? <Home /> : thread ? <ThreadPage channel={channel} task={thread} /> : <ProjectPage channel={channel} />}
-        </Boundary>
-      </main>
+      <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}`}>
+        {!channel ? <Home /> : thread ? <ThreadView channel={channel} task={thread} /> : <ProjectView channel={channel} />}
+      </Boundary>
+      <TopLeft channel={channel} task={thread} />
+      {channel && <TopRight channel={channel} task={thread} />}
     </div>
   )
 }
 
-function Side() {
+function useHoverOpen() {
+  const [open, setOpen] = useState(false)
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const enter = () => {
+    window.clearTimeout(timer.current)
+    setOpen(true)
+  }
+  const leave = () => {
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setOpen(false), CLOSE_AFTER_MS)
+  }
+  return { open, setOpen, enter, leave }
+}
+
+function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!open) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close()
+    }
+    const down = (e: PointerEvent) => {
+      if (root.current && !root.current.contains(e.target as Node)) close()
+    }
+    window.addEventListener("keydown", key)
+    window.addEventListener("pointerdown", down)
+    return () => {
+      window.removeEventListener("keydown", key)
+      window.removeEventListener("pointerdown", down)
+    }
+  }, [open, close, root])
+}
+
+function ChromeButton({ icon, label, active, onClick }: { icon: Parameters<typeof Icon>[0]["name"]; label: string; active?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className={cx("v2-glyph-btn", active && "is-active")} aria-label={label} title={label} aria-pressed={active} onClick={onClick}>
+      <Icon name={icon} size={17} />
+    </button>
+  )
+}
+
+function TopLeft({ channel, task }: { channel: Channel | null | undefined; task: Task | undefined }) {
+  const go = useGo()
+  const open = useOpenToType()
+  return (
+    <div className="v2-top-left">
+      <div className="v2-pill">
+        <ChromeButton icon="plus" label={t("v2.new.project")} onClick={() => go({ to: "dialog", dialog: "new-channel" })} />
+      </div>
+      <ProjectPicker current={channel ?? null} />
+      {channel && task && (
+        <div className="v2-pill">
+          <ChromeButton icon="back" label={t("v2.back", { name: channel.title })} onClick={() => open(channel.code, GENERAL)} />
+          <span className="v2-pill-label v2-pill-title">
+            <Shown value={task.title} />
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ProjectPicker({ current }: { current: Channel | null }) {
   const { app } = useApp()
   const go = useGo()
+  const { open, setOpen, enter, leave } = useHoverOpen()
   const cards = projectCards(app.channels, app.home)
-  const here = app.channel?.code
+  const others = cards.filter((c) => c.code !== current?.code)
+  const name = current?.title ?? t("v2.projects")
+  const pick = (card: ProjectCard) => {
+    setOpen(false)
+    go({ to: "channel", code: card.code })
+  }
   return (
-    <aside className="v2-side">
-      <button type="button" className="v2-brand" onClick={() => go({ to: "home" })}>
-        {t("v2.brand")}
+    <div className={cx("v2-pill", "v2-picker", open && "is-open")} onMouseEnter={enter} onMouseLeave={leave}>
+      <button type="button" className="v2-picker-head" aria-expanded={open} title={t("v2.switch")} onClick={() => setOpen(!open)}>
+        {name}
       </button>
-      <nav className="v2-list" aria-label={t("v2.projects")}>
-        {cards.map((card) => (
-          <button key={card.code} type="button" className={cx("v2-row", here === card.code && "is-on")} onClick={() => go({ to: "channel", code: card.code })}>
-            <span className="v2-grow">{card.title}</span>
-            {card.needsYou > 0 && <span className="v2-dot is-needs" title={t("v2.project.needs", { count: card.needsYou })} />}
+      {open && (
+        <div className="v2-picker-body">
+          <hr className="v2-divider" />
+          {current && (
+            <button
+              type="button"
+              className="v2-menu-row"
+              onClick={() => {
+                setOpen(false)
+                go({ to: "home" })
+              }}
+            >
+              <span className="v2-indicator" />
+              <span className="v2-grow">{t("v2.projects")}</span>
+            </button>
+          )}
+          {others.map((card) => (
+            <button key={card.code} type="button" className="v2-menu-row" onClick={() => pick(card)}>
+              <span className={cx("v2-indicator", card.needsYou > 0 && "is-needs")} />
+              <span className="v2-grow">{card.title}</span>
+              {card.needsYou > 0 && <span className="v2-menu-count num">{card.needsYou}</span>}
+            </button>
+          ))}
+          <hr className="v2-divider" />
+          <button
+            type="button"
+            className="v2-menu-row is-filled"
+            onClick={() => {
+              setOpen(false)
+              go({ to: "dialog", dialog: "new-channel" })
+            }}
+          >
+            <Icon name="plus" size={11} />
+            <span className="v2-grow">{t("v2.new.project")}</span>
           </button>
-        ))}
-      </nav>
-      <div className="v2-side-foot">
-        <button type="button" className="v2-row" onClick={() => go({ to: "dialog", dialog: "new-channel" })}>
-          <Icon name="plus" size={14} />
-          <span>{t("v2.new.project")}</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TopRight({ channel, task }: { channel: Channel; task: Task | undefined }) {
+  const go = useGo()
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  useDismiss(open, () => setOpen(false), root)
+  const { open: list } = threadsOf(channel)
+  const needs = list.filter((k) => stateOf(k) === "needs").length
+  return (
+    <div className="v2-top-right" ref={root}>
+      {task && <Steps task={task} />}
+      <div className="v2-pill">
+        <button type="button" className={cx("v2-glyph-btn", "is-wide", open && "is-active")} aria-expanded={open} title={t("v2.threads")} onClick={() => setOpen(!open)}>
+          <Icon name="thread" size={17} />
+          <span className="v2-pill-label num">{list.length}</span>
+          {needs > 0 && <span className="v2-indicator is-needs" title={t("v2.project.needs", { count: needs })} />}
         </button>
-        <button type="button" className="v2-row" onClick={() => go({ to: "settings" })}>
-          <Icon name="gear" size={14} />
-          <span>{t("v2.settings")}</span>
-        </button>
+        <span className="v2-bar-divider" />
+        <ChromeButton icon="gear" label={t("v2.settings")} onClick={() => go({ to: "settings" })} />
       </div>
-    </aside>
+      {open && <ThreadMenu channel={channel} here={task?.id} onPick={() => setOpen(false)} />}
+    </div>
+  )
+}
+
+function ThreadMenu({ channel, here, onPick }: { channel: Channel; here: number | undefined; onPick: () => void }) {
+  const open = useOpenToType()
+  const [showDone, setShowDone] = useState(false)
+  const { open: live, done } = threadsOf(channel)
+  const rows = showDone ? [...live, ...done] : live
+  return (
+    <div className="v2-popup v2-thread-menu">
+      {rows.length === 0 && <p className="v2-menu-note">{t("v2.threads.none")}</p>}
+      <div className="v2-menu-scroll">
+        {rows.map((task) => {
+          const state = stateOf(task)
+          return (
+            <button
+              key={task.id}
+              type="button"
+              className={cx("v2-menu-row", "is-tall", here === task.id && "is-current")}
+              onClick={() => {
+                onPick()
+                open(channel.code, { kind: "task", task: task.id })
+              }}
+            >
+              <span className={cx("v2-indicator", `is-${state}`)} />
+              <span className="v2-menu-text">
+                <span className="v2-menu-title">
+                  <Shown value={task.title} />
+                </span>
+                <span className="v2-menu-desc">{[STATE_WORDS[state](), task.owner].filter(Boolean).join(" · ")}</span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      {done.length > 0 && (
+        <>
+          <hr className="v2-divider" />
+          <button type="button" className="v2-menu-row is-filled" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
+            <span className="v2-grow">{t("v2.threads.done", { count: done.length })}</span>
+            <Icon name={showDone ? "down" : "chevron"} size={11} />
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
+function Steps({ task }: { task: Task }) {
+  const { open, enter, leave, setOpen } = useHoverOpen()
+  const steps = task.steps ?? []
+  if (!steps.length) return null
+  const finished = steps.filter((s) => s.state === "done").length
+  return (
+    <div className={cx("v2-pill", "v2-picker", "is-right", open && "is-open")} onMouseEnter={enter} onMouseLeave={leave}>
+      <button type="button" className="v2-picker-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="v2-ring" style={{ "--done": `${(finished / steps.length) * 360}deg` } as CSSProperties} />
+        <span>{t("v2.thread.steps", { done: finished, count: steps.length })}</span>
+      </button>
+      {open && (
+        <div className="v2-picker-body">
+          <hr className="v2-divider" />
+          <ol className="v2-steps">
+            {steps.map((s) => (
+              <li key={s.id} className={`is-${s.state}`}>
+                <span className="v2-step-mark">{s.state === "done" && <Icon name="check" size={10} />}</span>
+                <span>
+                  <Shown value={s.words} />
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -77,130 +263,71 @@ function Home() {
   const go = useGo()
   const cards = projectCards(app.channels, app.home)
   return (
-    <div className="v2-page v2-home">
-      <header className="v2-home-head">
-        <h1>{t("v2.projects")}</h1>
-        <button type="button" className="v2-link" onClick={() => go({ to: "dialog", dialog: "new-channel" })}>
-          {t("v2.new.project")}
-        </button>
-      </header>
-      {cards.length === 0 ? (
-        <p className="v2-none">{t("v2.projects.empty")}</p>
-      ) : (
-        <ul className="v2-projects">
-          {cards.map((card) => (
-            <li key={card.code}>
-              <button type="button" className="v2-project-row" onClick={() => go({ to: "channel", code: card.code })}>
-                <span className="v2-project-name">{card.title}</span>
-                <span className="v2-project-note">
-                  {card.needsYou > 0 ? <span className="is-needs">{t("v2.project.needs", { count: card.needsYou })}</span> : <span className="num">{ago(card.last)}</span>}
-                </span>
+    <main className="v2-canvas v2-home">
+      <div className="v2-board">
+        {cards.length === 0 && (
+          <div className="v2-empty">
+            <p>{t("v2.projects.empty")}</p>
+            <div className="v2-pill">
+              <button type="button" className="v2-glyph-btn is-wide" onClick={() => go({ to: "dialog", dialog: "new-channel" })}>
+                <Icon name="plus" size={17} />
+                <span className="v2-pill-label">{t("v2.new.project")}</span>
               </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+            </div>
+          </div>
+        )}
+        {cards.map((card) => (
+          <button key={card.code} type="button" className="v2-card" onClick={() => go({ to: "channel", code: card.code })}>
+            <span className="v2-card-title">{card.title}</span>
+            <span className="v2-card-desc">{card.coordinator ? t("v2.project.coordinator", { name: card.coordinator }) : t("v2.project.no.coordinator")}</span>
+            <span className="v2-card-foot">
+              {card.needsYou > 0 && (
+                <span className="v2-tag is-needs">
+                  <span className="v2-indicator is-needs" />
+                  {t("v2.project.needs", { count: card.needsYou })}
+                </span>
+              )}
+              {card.working > 0 && (
+                <span className="v2-tag">
+                  <span className="v2-indicator is-working" />
+                  {t("v2.project.working", { count: card.working })}
+                </span>
+              )}
+              <span className="v2-card-time num">{ago(card.last)}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </main>
   )
 }
 
-function ProjectPage({ channel }: { channel: Channel }) {
+function Canvas({ children }: { children: ReactNode }) {
+  return (
+    <main className="v2-canvas">
+      <div className="v2-chat">
+        <Suspense fallback={null}>{children}</Suspense>
+      </div>
+    </main>
+  )
+}
+
+function ProjectView({ channel }: { channel: Channel }) {
   const coordinator = coordinatorOf(channel)
   const keep = useMemo(() => mainChatKeeps({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
   return (
-    <div className="v2-page v2-project">
-      <section className="v2-center">
-        <header className="v2-head">
-          <h1>{channel.title}</h1>
-          {channel.goal && <p>{channel.goal}</p>}
-        </header>
-        <div className="v2-chat">
-          <Suspense fallback={null}>
-            <Conversation channel={channel} jump={null} keep={keep} placeholder={coordinator ? t("v2.message.coordinator", { name: shown(coordinator) }) : undefined} />
-          </Suspense>
-        </div>
-      </section>
-      <aside className="v2-rail" aria-label={t("v2.threads")}>
-        <ThreadList channel={channel} />
-      </aside>
-    </div>
+    <Canvas>
+      <Conversation channel={channel} jump={null} keep={keep} placeholder={coordinator ? t("v2.message.coordinator", { name: shown(coordinator) }) : undefined} />
+    </Canvas>
   )
 }
 
-function ThreadList({ channel }: { channel: Channel }) {
-  const [showDone, setShowDone] = useState(false)
-  const { open, done } = threadsOf(channel)
-  return (
-    <section>
-      <h2 className="v2-label">{t("v2.threads")}</h2>
-      {open.length === 0 && <p className="v2-none">{t("v2.threads.none")}</p>}
-      <ul className="v2-list">
-        {open.map((task) => (
-          <ThreadRow key={task.id} channel={channel} task={task} />
-        ))}
-        {showDone && done.map((task) => <ThreadRow key={task.id} channel={channel} task={task} />)}
-      </ul>
-      {done.length > 0 && (
-        <button type="button" className="v2-link v2-more" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
-          {t("v2.threads.done", { count: done.length })}
-        </button>
-      )}
-    </section>
-  )
-}
-
-function ThreadRow({ channel, task }: { channel: Channel; task: Task }) {
-  const open = useOpenToType()
-  const state = stateOf(task)
-  return (
-    <li>
-      <button type="button" className={cx("v2-row", "v2-thread", `is-${state}`)} title={STATE_WORDS[state]()} onClick={() => open(channel.code, { kind: "task", task: task.id })}>
-        <span className="v2-grow">
-          <Shown value={task.title} />
-        </span>
-        {state === "needs" && <span className="v2-dot is-needs" />}
-        {state === "working" && <span className="v2-dot is-working" />}
-      </button>
-    </li>
-  )
-}
-
-function ThreadPage({ channel, task }: { channel: Channel; task: Task }) {
+function ThreadView({ channel, task }: { channel: Channel; task: Task }) {
   const nav = useNav()
-  const open = useOpenToType()
-  const state = stateOf(task)
   const owner = task.owner ? channel.people.find((p) => p.name === task.owner) : undefined
-  const steps = task.steps ?? []
   return (
-    <div className={cx("v2-page", "v2-project", !steps.length && "is-single")}>
-      <section className="v2-center">
-        <header className="v2-head">
-          <button type="button" className="v2-link v2-back" onClick={() => open(channel.code, GENERAL)}>
-            {channel.title}
-          </button>
-          <h1>
-            <Shown value={task.title} />
-          </h1>
-          <p>{[STATE_WORDS[state](), owner && shown(owner)].filter(Boolean).join(" · ")}</p>
-        </header>
-        <div className="v2-chat">
-          <Suspense fallback={null}>
-            <Conversation key={`${nav.visit}`} channel={channel} jump={null} placeholder={owner ? t("v2.message.agent", { name: shown(owner) }) : undefined} />
-          </Suspense>
-        </div>
-      </section>
-      {steps.length > 0 && (
-        <aside className="v2-rail" aria-label={t("v2.thread.checklist")}>
-          <h2 className="v2-label">{t("v2.thread.checklist")}</h2>
-          <ol className="v2-steps">
-            {steps.map((s) => (
-              <li key={s.id} className={`is-${s.state}`}>
-                <Shown value={s.words} />
-              </li>
-            ))}
-          </ol>
-        </aside>
-      )}
-    </div>
+    <Canvas>
+      <Conversation key={`${nav.visit}`} channel={channel} jump={null} placeholder={owner ? t("v2.message.agent", { name: shown(owner) }) : undefined} />
+    </Canvas>
   )
 }
