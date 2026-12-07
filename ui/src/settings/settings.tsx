@@ -18,7 +18,7 @@ import { Frame } from "~/shell/frame"
 import { useTabs } from "~/shell/top-layout"
 import { SideCards } from "~/shell/updates"
 
-const SECTIONS: readonly (readonly [Section, Key, IconName | Glyph])[] = [
+export const SECTIONS: readonly (readonly [Section, Key, IconName | Glyph])[] = [
   ["account", "settings.settings.account", UserCircleIcon],
   ["appearance", "settings.settings.appearance", PaintBoardIcon],
   ["computers", "settings.settings.computers", ComputerPhoneSyncIcon],
@@ -82,7 +82,7 @@ export function Settings() {
   )
 }
 
-function Current({ section }: { section: Section }) {
+export function Current({ section }: { section: Section }) {
   switch (section) {
     case "account":
       return <AccountPage />

@@ -4,6 +4,7 @@ import "~/styles/v2.css"
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, Suspense, useEffect, useMemo, useRef, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"
+import { later } from "~/kit/later"
 import { cx } from "~/kit/bits"
 import { Boundary } from "~/kit/boundary"
 import { Icon } from "~/kit/icons"
@@ -14,6 +15,8 @@ import { Shown, shown } from "~/names"
 import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
 import { coordinatorOf, mainChatKeeps, projectCards, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
+
+const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 
 const GENERAL = { kind: "room", room: "general" } as const
 const CLOSE_AFTER_MS = 160
@@ -39,7 +42,13 @@ export function V2Shell() {
       </Boundary>
       <TopLeft channel={channel} task={thread} />
       {channel && <TopRight channel={channel} task={thread} />}
+      <BottomLeft />
       <Palette channel={channel ?? null} />
+      {nav.page === "settings" && (
+        <Suspense fallback={null}>
+          <SettingsSheet />
+        </Suspense>
+      )}
     </div>
   )
 }
@@ -163,8 +172,20 @@ function ProjectPicker({ current }: { current: Channel | null }) {
   )
 }
 
-function TopRight({ channel, task }: { channel: Channel; task: Task | undefined }) {
+function BottomLeft() {
   const go = useGo()
+  const nav = useNav()
+  const on = nav.page === "settings"
+  return (
+    <div className="v2-bottom-left">
+      <div className="v2-pill">
+        <ChromeButton icon="gear" label={t("v2.settings")} active={on} onClick={() => go(on ? { to: "back" } : { to: "settings" })} />
+      </div>
+    </div>
+  )
+}
+
+function TopRight({ channel, task }: { channel: Channel; task: Task | undefined }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   useDismiss(open, () => setOpen(false), root)
@@ -181,7 +202,6 @@ function TopRight({ channel, task }: { channel: Channel; task: Task | undefined 
         </button>
         <span className="v2-bar-divider" />
         <ChromeButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} />
-        <ChromeButton icon="gear" label={t("v2.settings")} onClick={() => go({ to: "settings" })} />
       </div>
       {open && <ThreadMenu channel={channel} here={task?.id} onPick={() => setOpen(false)} />}
     </div>

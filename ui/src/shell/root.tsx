@@ -116,7 +116,7 @@ function Shown({ app, nav, go, broken }: RootProps) {
   return (
     <Parts ctx={ctx}>
       <ActContext value={act}>
-        {v2 && nav.page !== "settings" ? (
+        {v2 ? (
           <Suspense fallback={null}>
             <V2Shell />
           </Suspense>
