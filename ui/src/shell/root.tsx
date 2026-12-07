@@ -1,4 +1,4 @@
-import { Fragment, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react"
+import { Fragment, memo, Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react"
 
 import { t, useLanguage } from "~/i18n/i18n"
 import { watchScrollbar } from "~/kit/scrollbar"
@@ -23,6 +23,7 @@ import { applyTheme, colorsOf, usePreview, useSystemDark } from "~/theme/apply"
 import { loadRex, useRex } from "~/theme/rex"
 import { activeTheme, wantsRex } from "~/theme/themes"
 import { closeFocused } from "~/panes/store"
+import { v2Wanted } from "~/v2/flag"
 
 const Settings = later(() => import("~/settings/settings").then((m) => m.Settings))
 const FirstRun = later(() => import("~/start/first-run").then((m) => m.FirstRun))
@@ -34,6 +35,7 @@ const NewRoomDialog = later(() => import("~/shell/new-room").then((m) => m.NewRo
 const BringBackDialog = later(() => import("~/shell/back-picker").then((m) => m.BringBackDialog))
 const Welcome = later(() => import("~/start/welcome").then((m) => m.Welcome))
 const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
+const V2Shell = later(() => import("~/v2/shell").then((m) => m.V2Shell))
 const AppSide = later(() => import("~/shell/app-side").then((m) => m.AppSide))
 const Blueprint = later(() => import("~/kit/blueprint").then((m) => m.Blueprint))
 const LimitDialog = later(() => import("~/usage/limit").then((m) => m.LimitDialog))
@@ -61,6 +63,7 @@ export function Root(props: RootProps) {
 }
 
 function Shown({ app, nav, go, broken }: RootProps) {
+  const [v2] = useState(v2Wanted)
   const [toasts, toast, dismissToast] = useToasts()
   const ctx = useMemo(() => ({ app, nav, go, toast }), [app, nav, go, toast])
   const latest = useRef(app)
@@ -113,43 +116,49 @@ function Shown({ app, nav, go, broken }: RootProps) {
   return (
     <Parts ctx={ctx}>
       <ActContext value={act}>
-        <div className="app">
-          <RailOnce />
-          <Boundary frame={inContent} resetKey={nav.page === "settings" ? "settings" : app.channel?.code}>
-            {nav.page === "settings" ? (
-              <Suspense fallback={null}>
-                <Settings />
-              </Suspense>
-            ) : broken ? (
-              <Plain title={app.channel?.title}>
-                <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
-                  <button type="button" className="btn is-primary" onClick={broken.retry}>
-                    {t("kit.boundary.retry")}
-                  </button>
-                  {broken.channel && (
-                    <button type="button" className="btn" onClick={() => go({ to: "home" })}>
-                      {t("kit.boundary.home")}
-                    </button>
-                  )}
-                </Crashed>
-              </Plain>
-            ) : app.channel?.waiting ? (
-              <Plain title={app.channel.title}>
+        {v2 && nav.page !== "settings" ? (
+          <Suspense fallback={null}>
+            <V2Shell />
+          </Suspense>
+        ) : (
+          <div className="app">
+            <RailOnce />
+            <Boundary frame={inContent} resetKey={nav.page === "settings" ? "settings" : app.channel?.code}>
+              {nav.page === "settings" ? (
                 <Suspense fallback={null}>
-                  <Waiting key={app.channel.code} channel={app.channel} />
+                  <Settings />
                 </Suspense>
-              </Plain>
-            ) : app.channel ? (
-              <ScreenOnce key={app.channel.code} channel={app.channel} />
-            ) : opening(app, nav) ? (
-              <Plain bare />
-            ) : (
-              <Plain title={app.gone ? app.gone.title : t("shell.rail.home")}>
-                <Suspense fallback={null}>{app.gone ? <Gone gone={app.gone} /> : <Welcome />}</Suspense>
-              </Plain>
-            )}
-          </Boundary>
-        </div>
+              ) : broken ? (
+                <Plain title={app.channel?.title}>
+                  <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
+                    <button type="button" className="btn is-primary" onClick={broken.retry}>
+                      {t("kit.boundary.retry")}
+                    </button>
+                    {broken.channel && (
+                      <button type="button" className="btn" onClick={() => go({ to: "home" })}>
+                        {t("kit.boundary.home")}
+                      </button>
+                    )}
+                  </Crashed>
+                </Plain>
+              ) : app.channel?.waiting ? (
+                <Plain title={app.channel.title}>
+                  <Suspense fallback={null}>
+                    <Waiting key={app.channel.code} channel={app.channel} />
+                  </Suspense>
+                </Plain>
+              ) : app.channel ? (
+                <ScreenOnce key={app.channel.code} channel={app.channel} />
+              ) : opening(app, nav) ? (
+                <Plain bare />
+              ) : (
+                <Plain title={app.gone ? app.gone.title : t("shell.rail.home")}>
+                  <Suspense fallback={null}>{app.gone ? <Gone gone={app.gone} /> : <Welcome />}</Suspense>
+                </Plain>
+              )}
+            </Boundary>
+          </div>
+        )}
         {nav.dialog === "new-channel" && (
           <Suspense fallback={null}>
             <NewChannelDialog />

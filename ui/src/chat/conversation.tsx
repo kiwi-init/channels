@@ -162,7 +162,7 @@ function reachFor(channel: Channel, where: Where, spot: Spot | null, jumping: bo
   return unread !== undefined && unread < since ? unread : null
 }
 
-export function Conversation({ channel, jump }: { channel: Channel; jump: Jump | null }) {
+export function Conversation({ channel, jump, placeholder }: { channel: Channel; jump: Jump | null; placeholder?: string }) {
   const nav = useNav()
   const actions = useActions()
   const where: Where = nav.where
@@ -221,7 +221,7 @@ export function Conversation({ channel, jump }: { channel: Channel; jump: Jump |
         {where.kind === "theirs" ? (
           <ReadOnly channel={channel} between={where.between} />
         ) : (
-          <Composer channel={channel} where={where} placeholder={t("chat.conversation.message.place", { place: placeName })} doc={doc} />
+          <Composer channel={channel} where={where} placeholder={placeholder ?? t("chat.conversation.message.place", { place: placeName })} doc={doc} />
         )}
       </EditHere.Provider>
     </ReplyContext.Provider>
