@@ -76,6 +76,10 @@ function worktree(from: string, dir: string, branch: string): string | null {
   return add.exitCode === 0 ? dir : null;
 }
 
+const CARRIED = ["KIWI_HOME", "KIWI_RELAY", "KIWI_SOURCE_HOOKS", "KIWI_TMUX"] as const;
+
+export const carried = (env: Record<string, string | undefined>): Record<string, string> => Object.fromEntries(CARRIED.flatMap((k) => (env[k] ? [[k, env[k]]] : [])));
+
 const sleep = (ms: number) => Effect.promise(() => new Promise<void>((r) => setTimeout(r, ms)));
 
 export const spawnCommands: Record<string, Command> = {
@@ -105,7 +109,7 @@ export const spawnCommands: Record<string, Command> = {
       mkdirSync(dir, { recursive: true });
       const nick = opt.nick?.trim() || (opt.role ? `${opt.role[0]!.toUpperCase()}${opt.role.slice(1)}` : undefined);
       const script = spawnScript(selfArgv(), { alias: s.alias, code, handle, pref, ...(nick ? { nick } : {}) });
-      const opened = tmuxLauncher(tmux).open({ alias: s.alias, dir, as: handle }, ["sh", "-c", script], { KIWI_AS: handle, KIWI_CHANNEL: s.alias, KIWI_HARNESS: "" });
+      const opened = tmuxLauncher(tmux).open({ alias: s.alias, dir, as: handle }, ["sh", "-c", script], { ...carried(process.env), KIWI_AS: handle, KIWI_CHANNEL: s.alias, KIWI_HARNESS: "" });
       if (opened.kind === "failed") return yield* die(`couldn't open its tmux window: ${opened.why}`);
       const where = opened.place ? ` in tmux ${opened.place}` : "";
       out(`starting ${handle}${nick ? ` (${nick})` : ""}: ${recipeFor(pref.harness).label}${pref.model ? ` ${pref.model}` : ""}${pref.effort ? `, ${pref.effort} effort` : ""}, in ${dir}${where}`);

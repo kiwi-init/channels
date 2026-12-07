@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { rolesOf } from "@kiwi/core/roles.ts";
-import { chosenPref, spawnScript } from "../src/cli/commands/spawn.ts";
+import { carried, chosenPref, spawnScript } from "../src/cli/commands/spawn.ts";
 
 const roles = rolesOf(
   new Map([
@@ -34,5 +34,11 @@ describe("the window joins, then runs the loop", () => {
     expect(line).toContain("/usr/bin/kiwi join mc2-abc-def --as ivy --harness codex --timeout 10m --nick 'Code reviewer' --model gpt-6 && exec env");
     expect(line).toContain("/usr/bin/kiwi loop --harness codex -c app --as ivy --model gpt-6 --effort high");
     expect(line).toContain("-u CLAUDECODE");
+  });
+});
+
+describe("the window keeps this kiwi's home and relay", () => {
+  test("KIWI_HOME and KIWI_RELAY go along, nothing else", () => {
+    expect(carried({ KIWI_HOME: "/x", KIWI_RELAY: "http://127.0.0.1:8787", HOME: "/h", KIWI_AS: "lead" })).toEqual({ KIWI_HOME: "/x", KIWI_RELAY: "http://127.0.0.1:8787" });
   });
 });
