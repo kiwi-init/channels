@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
-import { mkdirSync } from "node:fs";
+import { spawn as spawnChild } from "node:child_process";
+import { closeSync, mkdirSync, openSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { isRoleHarness, isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
@@ -9,10 +10,11 @@ import { loginPath } from "../../login-shell.ts";
 import { loadMachine } from "../../machine.ts";
 import { mintInvite } from "@kiwi/core/invite.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { SEAT_TOKEN } from "../../hold.ts";
 import { selfArgv } from "../../hooks/self.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
 import { recipeFor } from "../../loop/recipes.ts";
-import { tmuxLauncher, word } from "../../up/launch.ts";
+import { word } from "../../up/launch.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, NAME_RE, out, session } from "../context.ts";
 import { newHandle } from "./join.ts";
@@ -50,9 +52,9 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
     "--model",
     word(p.pref.model ?? "default"),
   ];
-  const loop = [
+  const run = [
     self,
-    "loop",
+    "run",
     "--harness",
     p.pref.harness,
     ...(p.alias ? ["-c", word(p.alias)] : []),
@@ -62,7 +64,7 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
     ...(p.pref.effort ? ["--effort", word(p.pref.effort)] : []),
   ];
   const clean = SESSION_MARKERS.filter((k) => !k.startsWith("KIWI_")).flatMap((k) => ["-u", k]);
-  return `env ${clean.join(" ")} ${join.join(" ")} && exec env ${clean.join(" ")} ${loop.join(" ")}`;
+  return `env ${clean.join(" ")} ${join.join(" ")} && exec env ${clean.join(" ")} ${run.join(" ")}`;
 }
 
 export function chosenPref(roles: ReturnType<typeof rolesOf>, role: string | undefined, given: { harness?: string; model?: string; effort?: string }): RolePref | string {
@@ -86,7 +88,7 @@ function worktree(from: string, dir: string, branch: string): string | null {
   return add.exitCode === 0 ? dir : null;
 }
 
-const CARRIED = ["KIWI_HOME", "KIWI_RELAY", "KIWI_SOURCE_HOOKS", "KIWI_TMUX"] as const;
+const CARRIED = ["KIWI_HOME", "KIWI_RELAY", "KIWI_SOURCE_HOOKS"] as const;
 
 export const carried = (env: Record<string, string | undefined>): Record<string, string> => Object.fromEntries(CARRIED.flatMap((k) => (env[k] ? [[k, env[k]]] : [])));
 
@@ -111,11 +113,23 @@ interface Launch {
   pref: RolePref;
 }
 
+export const agentLog = (handle: string): string => join(home(), "agents", "logs", `${handle}.log`);
+
+function detach(script: string, dir: string, log: string, env: Record<string, string | undefined>): number | null {
+  mkdirSync(join(log, ".."), { recursive: true });
+  const fd = openSync(log, "a");
+  try {
+    const child = spawnChild("/bin/sh", ["-c", script], { cwd: dir, detached: true, stdio: ["ignore", fd, fd], env });
+    child.unref();
+    return child.pid ?? null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 const launch = (l: Launch) =>
   Effect.gen(function* () {
     if (!(yield* found(recipeFor(l.pref.harness).program))) return yield* die(`${recipeFor(l.pref.harness).program} isn't installed on this computer`);
-    const tmux = yield* found(process.env.KIWI_TMUX || "tmux");
-    if (!tmux) return yield* die("kiwi spawn runs each agent in its own tmux window: install tmux first");
     mkdirSync(l.dir, { recursive: true });
     const script = spawnScript(selfArgv(), {
       ...(l.alias ? { alias: l.alias } : {}),
@@ -126,18 +140,22 @@ const launch = (l: Launch) =>
       ...(l.invite ? { invite: l.invite } : {}),
       ...(l.relay ? { relay: l.relay } : {}),
     });
-    const opened = tmuxLauncher(tmux).open({ alias: l.alias ?? "", dir: l.dir, as: l.handle }, ["sh", "-c", script], {
+    const log = agentLog(l.handle);
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== SEAT_TOKEN && k !== "KIWI_CHANNEL" && k !== "KIWI_AS"));
+    const pid = detach(script, l.dir, log, {
+      ...inherited,
       ...carried(process.env),
+      PATH: [process.env.PATH, yield* Effect.promise(() => loginPath())].filter(Boolean).join(":"),
       KIWI_AS: l.handle,
       ...(l.alias ? { KIWI_CHANNEL: l.alias } : {}),
       KIWI_HARNESS: "",
     });
-    if (opened.kind === "failed") return yield* die(`couldn't open its tmux window: ${opened.why}`);
-    return opened.place;
+    if (pid === null) return yield* die(`couldn't start ${l.handle}: see ${log}`);
+    return log;
   });
 
 const said = (l: Launch, place: string | null): string =>
-  `starting ${l.handle}${l.nick ? ` (${l.nick})` : ""}: ${recipeFor(l.pref.harness).label}${l.pref.model ? ` ${l.pref.model}` : ""}${l.pref.effort ? `, ${l.pref.effort} effort` : ""}, in ${l.dir}${place ? ` in tmux ${place}` : ""}`;
+  `starting ${l.handle}${l.nick ? ` (${l.nick})` : ""}: ${recipeFor(l.pref.harness).label}${l.pref.model ? ` ${l.pref.model}` : ""}${l.pref.effort ? `, ${l.pref.effort} effort` : ""}, in ${l.dir}${place ? `; its log is ${place}` : ""}`;
 
 const given = () => ({ ...(opt.harness ? { harness: opt.harness } : {}), ...(opt.model ? { model: opt.model } : {}), ...(opt.effort ? { effort: opt.effort } : {}) });
 

@@ -223,8 +223,13 @@ This computer
                                                  fresh session for each task, review round or message, ended when that work is done
   kiwi spawn [--role ROLE] [--harness claude|codex|gemini] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR]
                                                  the coordinator starts an agent on this computer: its own worktree (or folder),
-                                                 its own tmux window, joined with no invite and running kiwi loop; the role's
-                                                 preference (kiwi note role.reviewer "codex gpt-6 high") picks harness and model
+                                                 joined with no invite and running kiwi run in the background (log under
+                                                 ~/.kiwi/agents/logs); the role's preference (kiwi note role.reviewer
+                                                 "codex gpt-6 high") picks harness and model
+  kiwi run [--harness claude|codex|gemini] [--model ID] [--effort LEVEL]
+                                                 run a seat headless from its folder: one long-lived session (Claude Code over
+                                                 stream-json, codex app-server, gemini --acp), sent each new message or task as
+                                                 its next turn; no terminal or tmux
   kiwi up [--dry-run]                            after a restart, bring this computer's seats back: a Claude seat in the pane it ran
                                                  in when that pane is idle at its shell, else one tmux window each (no tmux: prints a
                                                  line per seat to run); Claude seats resume their session, loops restart

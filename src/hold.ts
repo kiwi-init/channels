@@ -99,13 +99,18 @@ function rewrite(alias: string, as: string, token: string, held: boolean, next: 
   return outcome;
 }
 
-export function holdSeat(alias: string, as: string, token: string, now = Date.now(), pid?: number): HoldChange {
+export function holdSeat(alias: string, as: string, token: string, now = Date.now(), pid?: number, runner = false): HoldChange {
   const key = keyOf(token);
   const started = pid === undefined ? null : processStart(pid);
   const holder = pid !== undefined && started !== null ? { holder: { pid, started } } : {};
   return rewrite(alias, as, token, false, (b) => {
     const kept = b.hold?.key === key ? b.hold : undefined;
-    return { ...omit(b, "session", "pid", "harnessSession", "started", "upKey"), hold: { key, at: kept?.at ?? now, ...holder }, holds: (b.holds ?? 0) + (kept ? 0 : 1) };
+    return {
+      ...omit(b, "session", "pid", "harnessSession", "started", "upKey", "runner"),
+      hold: { key, at: kept?.at ?? now, ...holder },
+      holds: (b.holds ?? 0) + (kept ? 0 : 1),
+      ...(runner ? { runner: true as const } : {}),
+    };
   });
 }
 
@@ -124,7 +129,7 @@ export function bindHeldSeat(alias: string, as: string, token: string, to: HeldS
 }
 
 export function releaseSeat(alias: string, as: string, token: string): HoldChange {
-  return rewrite(alias, as, token, true, (b) => omit(b, "hold", "loop"));
+  return rewrite(alias, as, token, true, (b) => omit(b, "hold", "loop", "runner"));
 }
 
 export function releaseStale(alias: string, as: string, force = false): StaleRelease {

@@ -1,0 +1,78 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
+import type { Event, Message } from "@kiwi/core/protocol.ts";
+import { fold, type Roster } from "@kiwi/core/state.ts";
+import { briefText, nudge } from "../src/headless/brief.ts";
+import { agentEnv, backoff, kiwiShim } from "../src/headless/runner.ts";
+
+const ids: Record<string, Identity> = {};
+let seq = 0;
+async function ev(from: string, e: Event): Promise<Message> {
+  seq++;
+  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "event" as const, body: "", ts: seq, ev: e });
+  return { ...p, seq, rts: seq, sigOk: await verify(p) };
+}
+
+let roster: Roster;
+beforeAll(async () => {
+  for (const n of ["jon", "ana"]) ids[n] = await generateIdentity(n);
+  roster = [
+    { name: "jon", pk: ids.jon!.pk, owner: true, at: 0, active: true, kind: "human" },
+    { name: "ana", pk: ids.ana!.pk, owner: false, at: 1, active: true, kind: "agent" },
+  ];
+});
+
+describe("a headless agent is told what's new as its next message", () => {
+  test("unread messages make one nudge, and the same unread count doesn't repeat it", () => {
+    const state = fold([], roster);
+    const first = nudge({ state, forMe: 2 }, "ana", null);
+    expect(first.text).toContain("2 messages wait for you");
+    expect(first.text).toContain("kiwi listen --now --for-me");
+    expect(nudge({ state, forMe: 2 }, "ana", first.key).text).toBeNull();
+    expect(nudge({ state, forMe: 3 }, "ana", first.key).text).toContain("3 messages wait");
+    expect(nudge({ state, forMe: 0 }, "ana", first.key)).toEqual({ key: null, text: null });
+    const one = nudge({ state, forMe: 1, latest: 6 }, "ana", null);
+    expect(nudge({ state, forMe: 1, latest: 8 }, "ana", one.key).text).toContain("A message waits");
+  });
+
+  test("a task that's theirs names how to start and finish it", async () => {
+    const add = await ev("jon", { op: "task.add", title: "Fix the login", owner: "ana" });
+    const state = fold([add], roster);
+    const n = nudge({ state, forMe: 0 }, "ana", null);
+    expect(n.text).toContain(`T${add.seq} “Fix the login” is yours`);
+    expect(n.text).toContain(`kiwi task done T${add.seq}`);
+    expect(nudge({ state, forMe: 0 }, "ana", n.key).text).toBeNull();
+  });
+
+  test("the brief says the session stays open, and the coordinator learns to spawn agents", () => {
+    const state = fold([], roster);
+    const plain = briefText(state, "ana", "app", null);
+    expect(plain).toContain(`You're ana in the Kiwi Channels project "app"`);
+    expect(plain).toContain("This session stays open");
+    expect(plain).not.toContain("kiwi spawn");
+    const lead = briefText({ ...state, lead: "ana" } as typeof state, "ana", "app", "First thing.");
+    expect(lead).toContain("You're the project's coordinator");
+    expect(lead).toContain("kiwi spawn --role coder");
+    expect(lead.endsWith("First thing.")).toBe(true);
+  });
+});
+
+describe("the runner's process plumbing", () => {
+  test("the agent's env drops other sessions' markers and carries the seat", () => {
+    const env = agentEnv({ CLAUDECODE: "1", CODEX_THREAD_ID: "x", HOME: "/h", KIWI_HOME: "/k" }, { alias: "app", me: "ana", token: "tok", path: "/usr/bin" }, "/k/bin");
+    expect(env).toEqual({ HOME: "/h", KIWI_HOME: "/k", PATH: "/k/bin:/usr/bin", KIWI_CHANNEL: "app", KIWI_AS: "ana", KIWI_SEAT_TOKEN: "tok" });
+  });
+
+  test("restarts back off, capped", () => {
+    expect([0, 1, 2, 3, 20].map(backoff)).toEqual([5_000, 5_000, 10_000, 20_000, 300_000]);
+  });
+
+  test("a kiwi shim puts this kiwi on the agent's PATH", () => {
+    const dir = kiwiShim(join(mkdtempSync(join(tmpdir(), "kiwi-shim-")), "bin"), ["/opt/bun", "/src/main.ts"]);
+    expect(readFileSync(join(dir, "kiwi"), "utf8")).toBe('#!/bin/sh\nexec /opt/bun /src/main.ts "$@"\n');
+    expect(statSync(join(dir, "kiwi")).mode & 0o111).toBeTruthy();
+  });
+});

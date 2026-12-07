@@ -27,9 +27,11 @@ export type ClaudeSession = { sessionId: string; idle: boolean; status: ClaudeSt
 
 const STATUSES: readonly ClaudeStatus[] = ["busy", "idle", "shell", "waiting"];
 
+export const claudeMode = (permission: Permission | undefined): string | null => (permission ? CLAUDE_MODES[permission] : null);
+
 export function claudeArgv({ bin, model, effort, permission, context, tools, resume, prompt }: ClaudeStart): string[] {
   const id = model && context === CLAUDE_1M ? `${model}[1m]` : model;
-  const mode = permission ? CLAUDE_MODES[permission] : null;
+  const mode = claudeMode(permission);
   return [
     bin,
     ...(resume ? ["--resume", resume] : []),

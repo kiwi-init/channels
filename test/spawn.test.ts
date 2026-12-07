@@ -28,18 +28,18 @@ describe("kiwi spawn picks what runs from the role", () => {
   });
 });
 
-describe("the window joins, then runs the loop", () => {
-  test("join with no invite, then exec kiwi loop as the same seat, outside the coordinator's session", () => {
+describe("the agent joins, then runs headless", () => {
+  test("join with no invite, then exec kiwi run as the same seat, outside the coordinator's session", () => {
     const line = spawnScript(["/usr/bin/kiwi"], { alias: "app", code: "mc2-abc-def", handle: "ivy", nick: "Code reviewer", pref: { harness: "codex", model: "gpt-6", effort: "high" } });
     expect(line).toContain("/usr/bin/kiwi join mc2-abc-def --as ivy --harness codex --timeout 10m --nick 'Code reviewer' --model gpt-6 && exec env");
-    expect(line).toContain("/usr/bin/kiwi loop --harness codex -c app --as ivy --model gpt-6 --effort high");
+    expect(line).toContain("/usr/bin/kiwi run --harness codex -c app --as ivy --model gpt-6 --effort high");
     expect(line).toContain("-u CLAUDECODE");
   });
 
-  test("from the app: no channel yet, so the loop finds its seat by its folder, and the invite rides on the join", () => {
+  test("from the app: no channel yet, so kiwi run finds its seat by its folder, and the invite rides on the join", () => {
     const line = spawnScript(["kiwi"], { code: "mc2-abc-def", handle: "lead", invite: "tok_1", pref: { harness: "claude" } });
     expect(line).toContain("kiwi join mc2-abc-def --as lead --harness claude --timeout 10m --invite tok_1 --model default &&");
-    expect(line).toContain("kiwi loop --harness claude --as lead");
+    expect(line).toContain("kiwi run --harness claude --as lead");
     expect(line).not.toContain(" -c ");
   });
 });
