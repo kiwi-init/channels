@@ -375,7 +375,9 @@ export class ChannelStore {
   refreshRequests = async (): Promise<void> => {
     if (!this.ch.isOwner) return;
     try {
-      this.requests.value = await this.ch.requests();
+      const lead = this.state.value.lead;
+      const leadPk = lead ? this.roster.value.find((m) => m.active && m.name === lead)?.pk : undefined;
+      this.requests.value = await this.ch.requests(leadPk ? { inviters: [leadPk] } : {});
     } catch (err) {
       this.onGone(err);
     }

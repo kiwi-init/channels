@@ -132,6 +132,7 @@ export interface InviteAsk {
   room: string;
   ownerPk: string;
   machine: string | null;
+  inviters?: readonly string[];
   handle: string;
   harness: string | undefined;
   now: number;
@@ -142,7 +143,7 @@ export async function checkInvite(token: unknown, clear: string | null | undefin
   const invite = await readInvite(token);
   if (!invite || !clear || invite.nonce !== clear) return { kind: "refuse", reason: "invalid" };
   if (invite.room !== ask.room) return { kind: "refuse", reason: "channel" };
-  if (invite.by !== ask.ownerPk && (!ask.machine || invite.by !== ask.machine)) return { kind: "refuse", reason: "invalid" };
+  if (invite.by !== ask.ownerPk && (!ask.machine || invite.by !== ask.machine) && !ask.inviters?.includes(invite.by)) return { kind: "refuse", reason: "invalid" };
   if (invite.expiresAt <= ask.now) return { kind: "refuse", reason: "expired" };
   if (invite.handle && invite.handle.toLowerCase() !== ask.handle.toLowerCase()) return { kind: "refuse", reason: "handle" };
   if (invite.harness && invite.harness !== ask.harness) return { kind: "refuse", reason: "harness" };

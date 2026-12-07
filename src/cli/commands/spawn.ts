@@ -8,6 +8,7 @@ import { isPerson } from "@kiwi/core/state.ts";
 import { home, loadConfig } from "../../config.ts";
 import { loginPath } from "../../login-shell.ts";
 import { loadMachine } from "../../machine.ts";
+import type { Identity } from "@kiwi/core/identity.ts";
 import { mintInvite } from "@kiwi/core/invite.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { SEAT_TOKEN } from "../../hold.ts";
@@ -96,10 +97,10 @@ const sleep = (ms: number) => Effect.promise(() => new Promise<void>((r) => setT
 
 const found = (program: string) => Effect.promise(async () => Bun.which(program, { PATH: process.env.PATH ?? "" }) ?? Bun.which(program, { PATH: await loginPath() }));
 
-const machineInvite = (roomId: string, handle: string) =>
+const signedInvite = (roomId: string, handle: string, signer: Identity | null) =>
   Effect.promise(async () => {
-    const m = loadMachine();
-    return m ? await mintInvite(m.identity, roomId, { handle }) : undefined;
+    const by = signer ?? loadMachine()?.identity;
+    return by ? await mintInvite(by, roomId, { handle }) : undefined;
   });
 
 interface Launch {
@@ -201,7 +202,7 @@ export const spawnCommands: Record<string, Command> = {
       const place = join(home(), "agents", s.alias, handle);
       const dir = opt.folder ? resolve(opt.folder) : (worktree(process.cwd(), place, `kiwi/${handle}`) ?? place);
       const nick = opt.nick?.trim() || (opt.role ? `${opt.role[0]!.toUpperCase()}${opt.role.slice(1)}` : undefined);
-      const invite = yield* machineInvite(ch.roomId, handle);
+      const invite = yield* signedInvite(ch.roomId, handle, state.lead === s.me || me.owner ? s.identity : null);
       const l: Launch = { code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir, pref, ...(nick ? { nick } : {}), ...(invite ? { invite } : {}) };
       const where = yield* launch(l);
       if (opt.json) return out(JSON.stringify({ handle, dir, place: where }));
@@ -215,6 +216,6 @@ export const spawnCommands: Record<string, Command> = {
           return;
         }
       }
-      out(`${handle} hasn't joined yet: it waits for its request to be let in (the app shows it if this computer isn't paired). Check with kiwi status --all.`);
+      out(`${handle} is still joining: the app lets it in on its own, with nothing for a person to approve. Check with kiwi status --all.`);
     }),
 };

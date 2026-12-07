@@ -105,6 +105,10 @@ const delegateFx = {
       const invite = yield* Effect.promise(() =>
         checkInvite(own.info.invite, r.invite, { room: roomId, ownerPk, machine: machine.pk, handle: asked, harness: readRuns(own.info.runs)?.harness, now: Date.now() }),
       );
+      if (invite.kind === "refuse" && invite.reason === "invalid") {
+        waiting++;
+        continue;
+      }
       if (invite.kind === "refuse") {
         yield* Effect.ignore(callRelay(relay, roomId, `/requests/${r.id}/refuse`, { method: "POST", identity: machine, body: JSON.stringify({ reason: invite.reason, version: r.sig }) }));
         continue;

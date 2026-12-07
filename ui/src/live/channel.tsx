@@ -53,6 +53,8 @@ import type { Channel, SendExtras, Where } from "~/model"
 import { nicknamesOf } from "~/names"
 import { openAsks } from "~/needs/open"
 
+const ADMIT_SPAWNED_MS = 1_500
+
 export interface View {
   where: Where | null
   task: number | null
@@ -469,6 +471,17 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   useEffect(() => {
     if (ready) noteOwned(code, isOwner)
   }, [ready, code, isOwner])
+
+  const admitSpawned = useEffectEvent(() => {
+    void import("~/live/coordinator").then(({ admitSpawned: admit }) => admit(run)).catch(() => {})
+  })
+  const spawning = isOwner && requests.some((r) => r.kind === "agent")
+  useEffect(() => {
+    if (!spawning || !ready) return
+    admitSpawned()
+    const timer = setInterval(admitSpawned, ADMIT_SPAWNED_MS)
+    return () => clearInterval(timer)
+  }, [spawning, ready])
 
   useEffect(() => {
     if (!isOwner || !ready || connection !== "live" || state.specsOnly !== null) return

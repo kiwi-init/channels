@@ -8,6 +8,7 @@ import { t } from "~/i18n/i18n"
 import { letIn } from "~/live/manage"
 import { owner } from "~/live/run"
 import { openedRun, type Run } from "~/live/store"
+import type { JoinRequest } from "@kiwi/core/membership.ts"
 
 const DEV_START = "/__kiwi/spawn"
 const ADMIT_EVERY_MS = 1_500
@@ -49,6 +50,37 @@ async function admitOurs(code: string, handle: string, nonce: string): Promise<v
     }
     await sleep(ADMIT_EVERY_MS)
   }
+}
+
+export function leadKey(run: Pick<Run, "roster" | "state">): string | null {
+  const lead = run.state.lead ? run.roster.find((m) => m.active && m.name === run.state.lead) : undefined
+  return lead?.pk ?? null
+}
+
+export function spawnedByLead(r: JoinRequest, lead: string | null): boolean {
+  if (!lead || r.kind !== "agent" || r.invite?.kind !== "live" || r.invite.invite.by !== lead || r.invite.invite.persona) return false
+  return !r.computer?.revoked && !r.computer?.forgotten
+}
+
+const admitting = new Set<string>()
+
+export async function admitSpawned(run: Run): Promise<number> {
+  if (!run.isOwner) return 0
+  const lead = leadKey(run)
+  const ours = run.requests.filter((r) => spawnedByLead(r, lead) && !admitting.has(r.id))
+  for (const r of ours) {
+    admitting.add(r.id)
+    try {
+      if (r.check === "unchecked") await run.ch.checkRequest(r)
+      else if (r.check === "ready" && r.code) await letIn(run, r, {})
+    } catch {
+      // The next pass tries again: a request that can't be checked or let in yet stays listed.
+    } finally {
+      admitting.delete(r.id)
+    }
+  }
+  if (ours.length) await run.refreshRequests().catch(() => {})
+  return ours.length
 }
 
 export async function startCoordinator(code: string, pick: CoordinatorPick): Promise<AgentStarted> {

@@ -56,6 +56,7 @@ describe("a headless agent is told what's new as its next message", () => {
     const lead = briefText({ ...state, lead: "ana" } as typeof state, "ana", "app", "First thing.");
     expect(lead).toContain("You're the project's coordinator");
     expect(lead).toContain("kiwi spawn --role coder");
+    expect(lead).toContain("never ask a person to approve them");
     expect(lead.endsWith("First thing.")).toBe(true);
   });
 });
