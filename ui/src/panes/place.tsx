@@ -31,7 +31,25 @@ export function roomiest(code: string): { id: string; edge: Edge } | undefined {
   return { id: best.id, edge: best.r.width >= 2 * MIN_W && best.r.width >= best.r.height * 0.9 ? "right" : "bottom" }
 }
 
-export function Scope({ code, id, nav, doc, shown, typing = true, children }: { code: string; id: string | null; nav: Nav; doc: Doc | null; shown: boolean; typing?: boolean; children: ReactNode }) {
+export function Scope({
+  code,
+  id,
+  nav,
+  doc,
+  shown,
+  hasNow = false,
+  typing = true,
+  children,
+}: {
+  code: string
+  id: string | null
+  nav: Nav
+  doc: Doc | null
+  shown: boolean
+  hasNow?: boolean
+  typing?: boolean
+  children: ReactNode
+}) {
   const act = useAct()
   const tabs = useTabs()
   const scoped = useMemo(
@@ -54,13 +72,14 @@ export function Scope({ code, id, nav, doc, shown, typing = true, children }: { 
   const pane = useMemo(
     (): PaneScope => ({
       doc,
+      hasNow,
       show: (next) => {
         const room = roomiest(code)
         void ops().then((m) => m.showDoc(code, id, next, shown, room))
       },
       typing,
     }),
-    [code, id, doc, shown, typing]
+    [code, id, doc, shown, hasNow, typing]
   )
   return (
     <NavContext value={nav}>
@@ -88,6 +107,7 @@ export function FocusScope({ code, now, children }: { code: string; now: boolean
 
 export interface PaneScope {
   doc: Doc | null
+  hasNow: boolean
   show: (doc: Doc) => void
   typing: boolean
 }

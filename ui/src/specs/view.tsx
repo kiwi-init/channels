@@ -16,7 +16,7 @@ import { useNav } from "~/nav"
 import { nickname } from "~/names"
 import { toned, type Lookup } from "~/panes/engine"
 import { join, link, maker, newTag, PageFrame, PageText, type Maker } from "~/panes/page"
-import { dragOut } from "~/panes/place"
+import { dragOut, usePane } from "~/panes/place"
 import { SpecMark } from "~/specs/card"
 import { faceOf, needsYou, tasksOf, workersOf } from "~/specs/read"
 import { useTaskNow } from "~/tasks/mover"
@@ -74,6 +74,7 @@ interface ListState {
   pages: number
   on: number | null
   now: number
+  showNow?: boolean
 }
 
 interface ListActs {
@@ -123,13 +124,15 @@ export function specsText(channel: Channel, state: ListState, acts: ListActs, m:
   const label = specs.length ? t("specs.view.not.in.spec") : t("specs.view.tasks")
   const paging =
     tasks.length > page
-      ? m.act(left > 0 ? t("specs.view.show.more", { count: more ? Math.min(page, left) : left }) : t("specs.view.show.fewer"), () =>
-          acts.page(left > 0 ? (more ? state.pages + 1 : Math.ceil(tasks.length / page)) : 1)
+      ? m.act(
+          left > 0 ? t("specs.view.show.more", { count: more ? Math.min(page, left) : left }) : t("specs.view.show.fewer"),
+          () => acts.page(left > 0 ? (more ? state.pages + 1 : Math.ceil(tasks.length / page)) : 1),
+          { quiet: true }
         )
       : ""
   return join([
     `# ${t("shell.channel.specs")}`,
-    live ? m.field("now", () => <NowCard channel={channel} />) : "",
+    live && state.showNow !== false ? m.field("now", () => <NowCard channel={channel} />) : "",
     top,
     channel.behind ? toned(t("specs.view.reading"), "tone-quiet") : "",
     ...groups.map((g) => join([`## ${toned(g.label, g.tone)} · ${g.rows.length}`, g.rows.map((s) => specLine(channel, s, state)).join("\n")])),
@@ -204,7 +207,9 @@ export const specsLook = (channel: Channel, on: number | null): Partial<Lookup> 
 
 export function SpecList({ channel }: { channel: Channel }) {
   const nav = useNav()
+  const pane = usePane()
   const now = useTaskNow()
+  const showNow = !pane?.hasNow
   const [tag] = useState(newTag)
   const [shown, setShown] = useState<Showing>("open")
   const [pages, setPages] = useState(1)
@@ -228,8 +233,8 @@ export function SpecList({ channel }: { channel: Channel }) {
       page: setPages,
       make: () => setMaking(true),
     }
-    return { md: specsText(channel, { shown, pages, on, now }, acts, m), m }
-  }, [channel, shown, pages, on, now, tag])
+    return { md: specsText(channel, { shown, pages, on, now, showNow }, acts, m), m }
+  }, [channel, shown, pages, on, now, showNow, tag])
   const look = useMemo(() => specsLook(channel, on), [channel, on])
   return (
     <PageFrame kind="specs" more={making && <NewSpec channel={channel} onClose={() => setMaking(false)} />}>

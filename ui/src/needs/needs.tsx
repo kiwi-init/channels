@@ -1,4 +1,5 @@
 import "~/i18n/en/needs"
+import "~/i18n/en/shell-later"
 import "~/styles/needs.css"
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react"
@@ -63,6 +64,7 @@ export function needsText(channel: Channel, go: (to: Go) => void, tag?: string, 
     .filter(Boolean)
   const md = join([
     `# ${esc(t("shell.channel.needs.you"))}`,
+    pending.length ? esc(t("panes.page.checkpoints.waiting.count", { count: pending.length })) : "",
     unchecked ? tone(t("needs.list.unusual.joins"), "decide") : "",
     ...open.filter((a) => !joins.joined.has(a.id)).map((a) => askText(channel, a, m, go, now, joins.more.get(a.id))),
     pending.length ? "" : m.field("clear", () => <Clear loading={!!channel.loading} />),
@@ -89,7 +91,7 @@ function Clear({ loading }: { loading: boolean }) {
   )
 }
 
-type Tone = "decide" | "alert" | "quiet"
+type Tone = "decide" | "alert" | "quiet" | "live"
 
 const toned = (md: string, kind: Tone): string => `[${md}](kiwi-do:?tone=${kind})`
 const tone = (text: string, kind: Tone): string => toned(esc(text), kind)
@@ -148,7 +150,7 @@ const holds = (channel: Channel, ids: readonly number[], asks: readonly Ask[]): 
 }
 
 const prLine = (pr: PullRequest): string =>
-  `- ${link(`#${pr.number} ${pr.title}`, `kiwi-pr:${pr.repo}/${pr.number}`)}${pr.additions === undefined ? "" : ` · +${pr.additions} −${pr.deletions ?? 0}`}${prTail(pr)}`
+  `- ${link(`#${pr.number} ${pr.title}`, `kiwi-pr:${pr.repo}/${pr.number}`)}${pr.additions === undefined ? "" : ` · ${tone(`+${pr.additions}`, "live")} ${tone(`−${pr.deletions ?? 0}`, "alert")}`}${prTail(pr)}`
 
 const QUESTION_TONE = (a: { irreversible?: boolean | undefined; plain?: boolean | undefined }): "alert" | "quiet" | "decide" => (a.irreversible ? "alert" : a.plain ? "quiet" : "decide")
 
@@ -223,10 +225,17 @@ function askText(channel: Channel, a: Ask, m: Maker, go: (to: Go) => void, now: 
     case "review": {
       const task = channel.tasks.find((x) => x.id === a.task)
       const note = task?.notes.at(-1)
+      const sameAuthor = !!note && note.by === a.from && ago(note.at, now) === ago(a.at, now)
       return card([
         headOf(channel, { from: a.from, verb: t("needs.review.verb"), show: show(channel, a), at: a.at }, now),
         task ? taskRow(channel, task, steps(task)) : esc(t("needs.review.gone")),
-        note ? quote(`${esc(wordsPlain(note.text, channel.nicknames))} · ${esc(note.by === channel.you ? t("needs.review.you") : nickname(channel, note.by))} · ${esc(ago(note.at, now))}`) : "",
+        note
+          ? quote(
+              sameAuthor
+                ? esc(wordsPlain(note.text, channel.nicknames))
+                : `${esc(wordsPlain(note.text, channel.nicknames))} · ${esc(note.by === channel.you ? t("needs.review.you") : nickname(channel, note.by))} · ${esc(ago(note.at, now))}`
+            )
+          : "",
         task?.pr ? prLine(task.pr) : "",
         m.field(`review-${a.id}`, () => <ReviewActs channel={channel} ask={a} />),
       ])
@@ -361,11 +370,11 @@ function ReviewActs({ channel, ask }: { channel: Channel; ask: ReviewAsk }) {
     )
   return (
     <div className="needs-foot">
-      <button type="button" className="btn is-primary" onClick={() => decide(true)}>
-        {t("needs.review.approve")}
-      </button>
       <button type="button" className="btn" onClick={() => setSending(true)}>
         {t("needs.review.send.back")}
+      </button>
+      <button type="button" className="btn is-primary" onClick={() => decide(true)}>
+        {t("needs.review.approve")}
       </button>
     </div>
   )

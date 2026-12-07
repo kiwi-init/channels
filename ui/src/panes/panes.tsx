@@ -245,6 +245,7 @@ export function Panes({ channel, label, main, place, now }: { channel: Channel; 
   const shown = !dock || now
   const root = !tabs ? ALONE.root : dock && !now ? without(layout.root, dock.id) : layout.root
   const { leaves, gaps } = boxes(root)
+  const hasNow = leaves.some(({ leaf }) => leaf.doc?.kind === "now")
   const plain = leaves.length === 2 && !!dock && shown
   const split = leaves.length > 1 && !plain
   const heir = leaves.find(({ leaf }) => leaf.nav && !leaf.doc)?.leaf
@@ -423,7 +424,7 @@ export function Panes({ channel, label, main, place, now }: { channel: Channel; 
               if ((e.target as Element).closest?.(LINK)) e.preventDefault()
             }}
           >
-            <Scope code={code} id={leaf.nav ? leaf.id : null} nav={leaf.nav ?? nav} doc={leaf.doc ?? null} shown={shown} typing={leaf.id === typing}>
+            <Scope code={code} id={leaf.nav ? leaf.id : null} nav={leaf.nav ?? nav} doc={leaf.doc ?? null} shown={shown} hasNow={hasNow} typing={leaf.id === typing}>
               {leaf.nav ? (
                 <Boundary resetKey={`${leaf.nav.tab}\n${leaf.doc ? JSON.stringify(leaf.doc) : ""}`}>
                   <Suspense fallback={null}>{leaf.doc ? <DocView channel={channel} id={leaf.id} doc={leaf.doc} /> : place}</Suspense>

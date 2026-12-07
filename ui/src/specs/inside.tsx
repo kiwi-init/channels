@@ -146,7 +146,7 @@ export function Inside({ channel, spec }: { channel: Channel; spec: Spec }) {
 
       <section className="inside-wire" aria-label={t("specs.inside.wire")}>
         <button type="button" className="inside-wire-toggle" aria-expanded={wire} onClick={() => setWire(!wire)}>
-          <span className="sys-line" />
+          <Icon name="chevron" size={12} />
           <span>{wire ? t("specs.inside.hide.messages") : t("specs.inside.messages", { count: messages.length })}</span>
         </button>
         {wire &&

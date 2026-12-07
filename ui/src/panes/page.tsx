@@ -14,7 +14,7 @@ import { useAct, useApp } from "~/nav"
 import { clock, useNow } from "~/kit/time"
 import { useSightMemo } from "~/live/sight"
 import { lanesOf, nowOf } from "~/now"
-import { inert, pieces, seal, useLookup, type Lookup, type Seal } from "~/panes/engine"
+import { inert, pieces, seal, toned, useLookup, type DoMore, type Lookup, type Seal } from "~/panes/engine"
 import { usePane } from "~/panes/place"
 import type { DetailView, View } from "~/panes/place"
 import { statusOf } from "~/shell/sidebar"
@@ -36,7 +36,7 @@ const viewKey = (view: View): string =>
 
 export interface Maker {
   seal: Seal
-  act: (label: string, run: () => void, mark?: typeof OUT) => string
+  act: (label: string, run: () => void, mark?: typeof OUT | DoMore) => string
   field: (id: string, render: () => ReactNode) => string
   fields: ReadonlyMap<string, () => ReactNode>
 }
@@ -52,7 +52,11 @@ export function maker(tag = newTag()): Maker {
   const fields = new Map<string, () => ReactNode>()
   return {
     seal: s,
-    act: (label, run, mark) => `[${mark ? `\`${mark}\` ` : ""}${inert(label).replace(/[[\]\\]/g, "\\$&")}](${s.key(run)})`,
+    act: (label, run, mark) => {
+      const out = typeof mark === "string" ? mark : undefined
+      const more = typeof mark === "object" ? mark : undefined
+      return `[${out ? `\`${out}\` ` : ""}${inert(label).replace(/[[\]\\]/g, "\\$&")}](${s.key(run, more)})`
+    },
     field: (id, render) => {
       const name = `${tag}-${id}`
       fields.set(name, render)
@@ -86,6 +90,8 @@ const specRow = (channel: Channel, spec: Spec, more: string): string => `- ${lin
 export const prTail = (pr: PullRequest): string => `${pr.state === "draft" || pr.state === "closed" ? ` · ${pr.state}` : ""}${pr.checks === "none" || pr.state === "merged" ? "" : ` · ${pr.checks}`}`
 export const prRow = (pr: PullRequest): string => `- ${link(`#${pr.number} ${pr.title}`, `kiwi-pr:${pr.repo}/${pr.number}`)}${prTail(pr)}`
 
+const NOW_TONE: Partial<Record<TaskStatus, string>> = { waiting: "decide", doing: "doing" }
+
 function nowPage(channel: Channel): string {
   const now = nowOf(channel)
   const open = live(channel).filter((x) => x.status !== "done")
@@ -93,15 +99,13 @@ function nowPage(channel: Channel): string {
   const counts = [working ? t("tasks.now.in.progress.count", { count: working }) : "", now.doneCount ? t("tasks.now.done.today.count", { count: now.doneCount }) : ""].filter(Boolean).join(" · ")
   const count = (status: TaskStatus): number => (status === "done" ? now.doneCount : open.filter((x) => x.status === status).length)
   const bar = open.length + now.doneCount ? ["```kiwi-bar", ...BAR.filter((status) => count(status)).map((status) => `${status} ${count(status)}`), "```"].join("\n") : ""
-  const groups = ORDER.map((status) =>
-    section(
-      cap(STATUS_WORDS[status]),
-      open
-        .filter((x) => x.status === status)
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map((x) => taskRow(channel, x, steps(x)))
-    )
-  )
+  const groups = ORDER.map((status) => {
+    const items = open
+      .filter((x) => x.status === status)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((x) => taskRow(channel, x, steps(x)))
+    return section(`${toned(cap(STATUS_WORDS[status]), NOW_TONE[status])} · ${items.length}`, items)
+  })
   return join([`# ${t("panes.now")}`, counts, bar, now.next ?? "", ...groups, open.length ? "" : t("panes.page.empty")])
 }
 

@@ -33,6 +33,7 @@ import { SENT } from "~/sent"
 import { openImage } from "~/specs/comment-item"
 import { moverWords, quietWords, useTaskNow } from "~/tasks/mover"
 import { SendBack } from "~/tasks/send-back"
+import { TONES } from "~/tasks/tones"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
 
 const TaskTalk = later(() => import("~/panes/task-talk").then((m) => m.TaskTalk))
@@ -62,7 +63,10 @@ const FOLD = 8
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 const mention = (channel: Channel, name: string): string => link(nickname(channel, name), `kiwi-mention:${encodeURIComponent(name)}`)
-const prop = (label: string, ...value: string[]): string => `- **${label}** · ${value.filter(Boolean).join(" · ")}`
+const prop = (label: string, ...value: string[]): string => {
+  const joined = value.filter(Boolean).reduce((acc, cur) => (acc ? `${acc}${cur.includes("](kiwi-do:") ? " " : " · "}${cur}` : cur), "")
+  return `- **${label}** · ${joined}`
+}
 const toned = (s: string, tone: string): string => (s && tone ? link(s, doUrl("", { tone: tone.replace(/^tone-/, "") })) : s)
 const CHECK_TONES: Partial<Record<Check["state"], string>> = { fail: "alert", running: "doing" }
 const mono = (s: string): string => `\`${s.replaceAll("`", "'")}\``
@@ -113,10 +117,10 @@ function review(channel: Channel, task: Task, m: Maker, x: Ctx): string {
     x.toast(t("panels.task.approved", { task: String(task.id) }))
   }
   return card([
-    `### ${t("panels.task.review.label")}`,
+    yours ? `### ${toned(t("panels.task.review.label"), "decide")}` : `### ${t("panels.task.review.label")}`,
     yours ? ask : "",
     brief && last ? `**${t("panels.task.round.short", { n: last.n })}** ${inert(wordsPlain(brief, channel.nicknames))}` : "",
-    yours ? [task.youReview === "verdict" ? main(m.act(t("panels.task.approve"), approve)) : "", m.act(t("panels.task.send.back"), () => x.open("send-back"))].filter(Boolean).join(" ") : "",
+    yours ? [m.act(t("panels.task.send.back"), () => x.open("send-back")), task.youReview === "verdict" ? main(m.act(t("panels.task.approve"), approve)) : ""].filter(Boolean).join(" ") : "",
   ])
 }
 
@@ -158,15 +162,15 @@ export function taskPage(channel: Channel, id: number, m: Maker, x: Ctx): TaskTe
   const may = !memberOf(channel, channel.you)?.readOnly
   const open = may && task.status !== "done"
   const parts = detailParts(inert(wordsRaw(task.title)), task.detail ? inert(wordsRaw(task.detail)) : undefined)
-  const facts = [`T${task.id}`, statusWord(task), task.archived ? t("panes.page.archived") : "", taskSince(task.updatedAt)]
+  const facts = [link(`T${task.id}`, doUrl("")), toned(statusWord(task), task.cancelled ? "" : (TONES[task.status] ?? "")), task.archived ? t("panes.page.archived") : "", taskSince(task.updatedAt)]
   const status =
     task.status === "done" ? m.act(t("panels.task.reopen"), () => actions.setTaskStatus(code, id, "todo")) : m.act(t("panels.task.mark.done"), () => actions.setTaskStatus(code, id, "done"))
   const acts = [
-    may ? main(status) : "",
+    may ? (task.youReview === "verdict" ? status : main(status)) : "",
     m.act(t("panels.task.conversation"), () => x.go({ to: "where", where: { kind: "task", task: id } })),
-    may ? m.act(t("panels.task.menu.edit"), () => x.open("edit")) : "",
-    open ? m.act(t("panels.task.menu.cancel"), () => x.open("cancel")) : "",
-    may ? m.act(t("panels.task.menu.delete"), () => x.open("delete")) : "",
+    may ? m.act(t("panels.task.menu.edit"), () => x.open("edit"), { quiet: true }) : "",
+    open ? m.act(t("panels.task.menu.cancel"), () => x.open("cancel"), { quiet: true }) : "",
+    may ? m.act(t("panels.task.menu.delete"), () => x.open("delete"), { quiet: true, tone: "alert" }) : "",
   ]
   const move = moverWords(channel, task, x.now)
   const reviewer = task.reviewer

@@ -109,30 +109,30 @@ export function SpecNeedCard({ channel, ask }: { channel: Channel; ask: SpecAsk 
       <footer className="needs-foot">
         {ask.why === "approve" ? (
           <>
-            <button type="button" className="btn is-primary" onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
-              {t("specs.card.approve")}
-            </button>
             <button type="button" className="btn" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
               {t("specs.card.read.and.comment")}
+            </button>
+            <button type="button" className="btn is-primary" onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
+              {t("specs.card.approve")}
             </button>
             <span className="spec-need-hint">{t("specs.card.starts.when.free")}</span>
           </>
         ) : ask.why === "changed" ? (
           <>
-            <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
-              {t("specs.card.see.changes")}
-            </button>
             <button type="button" className="btn" onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
               {t("specs.card.approve.change")}
+            </button>
+            <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
+              {t("specs.card.see.changes")}
             </button>
           </>
         ) : (
           <>
-            <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "result" })}>
-              {t("specs.card.open.result")}
-            </button>
             <button type="button" className="btn" onClick={() => actions.judgeSpec(channel.code, spec.ask, "accepted")}>
               {t("specs.card.accept")}
+            </button>
+            <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "result" })}>
+              {t("specs.card.open.result")}
             </button>
           </>
         )}

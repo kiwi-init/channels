@@ -102,6 +102,7 @@ export interface DoMore {
   tip?: string | undefined
   label?: string | undefined
   tone?: string | undefined
+  quiet?: boolean | undefined
 }
 
 export interface Did extends DoMore {
@@ -110,12 +111,12 @@ export interface Did extends DoMore {
 }
 
 export function doUrl(key: string, more: DoMore = {}): string {
-  const query = new URLSearchParams(
-    MORE.flatMap((name) => {
-      const value = more[name]
-      return value ? [[name, value]] : []
-    })
-  ).toString()
+  const entries = MORE.flatMap((name) => {
+    const value = more[name]
+    return value ? [[name, value]] : []
+  })
+  if (more.quiet) entries.push(["quiet", "1"])
+  const query = new URLSearchParams(entries).toString()
   return `${DO}${key}${query ? `?${query}` : ""}`
 }
 
@@ -125,7 +126,14 @@ export function doOf(url: string): Did {
   const bare = at < 0 ? url : url.slice(0, at)
   const query = new URLSearchParams(at < 0 ? "" : url.slice(at + 1))
   const tone = query.get("tone") ?? ""
-  return { url: bare, act: bare.length > DO.length, tip: query.get("tip") ?? undefined, label: query.get("label") ?? undefined, tone: TONES.has(tone) ? `tone-${tone}` : undefined }
+  return {
+    url: bare,
+    act: bare.length > DO.length,
+    tip: query.get("tip") ?? undefined,
+    label: query.get("label") ?? undefined,
+    tone: TONES.has(tone) ? `tone-${tone}` : undefined,
+    quiet: query.get("quiet") === "1" || undefined,
+  }
 }
 
 const NAMED: Readonly<Record<string, string>> = { "-": "|&hyphen;|&dash;", ":": "|&colon;" }
@@ -490,15 +498,18 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
       </>
     )
     const meta = more.length > 0 ? say(more, tools) : null
+    const task = url.startsWith("kiwi-task:") ? find.task(Number(after(url, "kiwi-task:"))) : undefined
+    const owner = task?.owner ? find.person(task.owner) : undefined
+    const tip = task ? [`T${task.id}`, statusWord(task), owner?.display || owner?.name || task.owner, label].filter(Boolean).join(" · ") : label
     const draw = (shown: boolean, toggle: ReactNode) => (
       <li key={key} className={cx("pg-item", toggle !== null && shown && "is-open")}>
         <div className={cx("pg-row", line.length > 0 && "is-two", on && "is-on")}>
           {url ? (
-            <a className="pg-main" href={url} title={label} aria-current={on || undefined} onClick={open(tools, url)} onKeyDown={spaced} onAuxClick={held} {...find.drag?.(url)}>
+            <a className="pg-main" href={url} title={tip} aria-current={on || undefined} onClick={open(tools, url)} onKeyDown={spaced} onAuxClick={held} {...find.drag?.(url)}>
               {inner}
             </a>
           ) : (
-            <span className="pg-main" title={label}>
+            <span className="pg-main" title={tip}>
               {inner}
             </span>
           )}
@@ -585,7 +596,7 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
           </h2>
         )
       }
-      if (level === "3") return <h3 className={inCard ? "pg-card-title" : "pg-sub"}>{tools.inline(node)}</h3>
+      if (level === "3") return <h3 className={inCard ? "pg-card-title" : "pg-sub"}>{say(solid(node), tools)}</h3>
       return undefined
     }
     if (node.type === "Paragraph") {
@@ -597,7 +608,14 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
         return (
           <div className="pg-acts">
             {acts.map((a, i) => (
-              <button key={i} type="button" className={cx("btn", a?.main && "is-primary")} title={a?.did.tip} aria-label={a?.did.label} onClick={() => a && tools.press(a.did.url)}>
+              <button
+                key={i}
+                type="button"
+                className={cx("btn", a?.main && "is-primary", a?.did.quiet && "is-quiet", a?.did.tone)}
+                title={a?.did.tip}
+                aria-label={a?.did.label}
+                onClick={() => a && tools.press(a.did.url)}
+              >
                 {a && face(a.nodes)}
               </button>
             ))}
@@ -664,8 +682,9 @@ export function pieces(find: Lookup, mark: Mark = NO_MARK, owns: (url: string) =
       const own = names.find((name) => name !== undefined)
       const first = kids[0]
       const said = first?.type === "Heading" && first.attributes?.level === "3" && faceOf(urlOf(solid(first)[0])) !== null
+      const decide = first?.type === "Heading" && first.attributes?.level === "3" && solid(first).some((k) => doOf(urlOf(k)).tone === "tone-decide")
       return (
-        <section key={own === undefined ? undefined : `card:${own}`} className={cx("pg-card", said && "is-said")}>
+        <section key={own === undefined ? undefined : `card:${own}`} className={cx("pg-card", said && "is-said", decide && "is-decide")}>
           {kids.map((k, i) => (
             <Fragment key={names[i] === undefined ? i : `f:${names[i]}`}>{piece(k, i, kids, tools, true) ?? tools.block(k, i)}</Fragment>
           ))}

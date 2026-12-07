@@ -9,6 +9,7 @@ void mock.module("react-native", () => shim)
 Object.assign(globalThis, { __DEV__: false })
 
 const { parseMarkdown } = await import("react-native-enriched-markdown/lib/module/web/parseMarkdown.js")
+const { doOf } = await import("~/panes/engine")
 const { askCard, maker } = await import("~/panes/page")
 const { taskPage } = await import("~/panes/detail")
 
@@ -80,8 +81,8 @@ describe("authored text can't reach a page's actions (#2397 review)", () => {
     const page = taskPage(channel, 5, m, x)
     const md = [page.head, page.body, page.rest].join("\n\n")
     const found = await links(md)
-    const real = found.filter((l) => l.url.startsWith("kiwi-do:") && m.seal.owns(l.url))
-    expect(found.filter((l) => l.url.startsWith("kiwi-do:")).length).toBe(real.length)
+    const real = found.filter((l) => doOf(l.url).act && m.seal.owns(l.url))
+    expect(found.filter((l) => doOf(l.url).act).length).toBe(real.length)
     expect(real.map((l) => l.label)).toContain("Mark done")
     for (const l of found.filter((l) => !real.includes(l))) m.seal.run(l.url)
     expect(pressed).toEqual([])
