@@ -416,6 +416,7 @@ function Member({ person, channel, direct }: { person: Person; channel: Channel;
           live && "is-live",
           live && !live.busy && "is-waiting",
           unarmed && "is-unarmed",
+          agent && !live && !unarmed && "is-rest",
           on && "is-on",
           unread > 0 && "is-news",
           person.presence === "offline" && "is-off"
@@ -432,12 +433,10 @@ function Member({ person, channel, direct }: { person: Person; channel: Channel;
         <span className="side-name">{shown(person)}</span>
         {unarmed ? (
           <span className="side-state">{t("shell.sidebar.unarmed.short")}</span>
+        ) : live?.busy ? (
+          <span className="side-mark is-doing" role="img" aria-label={live.text} />
         ) : (
-          live && (
-            <span key={live.text} className="side-state">
-              {live.busy ? live.text : t("shell.sidebar.needs.person")}
-            </span>
-          )
+          live && <span className="side-state">{t("shell.sidebar.needs.person")}</span>
         )}
         {!live && !unarmed && person.deaf && <span className="side-state">{t("doing.deaf.short")}</span>}
         {!live && !unarmed && !person.deaf && unsureOf(person) && <span className="side-state">{t("doing.unknown")}</span>}

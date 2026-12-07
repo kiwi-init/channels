@@ -281,7 +281,6 @@
 }
 
 .side-row.is-on {
-  background: var(--wash-2);
   color: var(--ink);
   font-weight: 500;
 }
@@ -393,8 +392,26 @@
 }
 
 .side-member.is-live .side-state {
-  color: var(--ink-2);
   animation: rise var(--fast) var(--ease);
+}
+
+.side-member.is-rest:not(.is-news, .is-on, :hover) {
+  color: var(--ink-3);
+}
+
+.side .count.is-loud {
+  background: none;
+  color: var(--decide);
+}
+
+.side-row.is-news .count:not(.is-loud) {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.side[data-glide]::before,
+.side-row.is-on {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
 }
 
 .side-member.is-waiting .side-state,
@@ -576,7 +593,7 @@
 }
 
 .side-foot:not(:has(.side-card)) {
-  padding: 0;
+  display: none;
 }
 
 :root[data-resizing="split"],
@@ -1274,6 +1291,10 @@
   background: var(--decide);
 }
 
+.side-mark.is-doing {
+  background: var(--doing);
+}
+
 .main {
   grid-row: 1 / -1;
   grid-column: 1;
@@ -1488,7 +1509,9 @@
 }
 
 :root[data-tabs] .tile[data-code] .tile-badge {
-  background: var(--decide-wash);
+  min-width: 0;
+  padding: 0;
+  background: none;
   color: var(--decide);
 }
 
@@ -1573,7 +1596,9 @@
 }
 
 :root[data-tabs] .app > .rail .tile.is-folder .tile-badge {
-  background: var(--decide-wash);
+  min-width: 0;
+  padding: 0;
+  background: none;
   color: var(--decide);
 }
 
