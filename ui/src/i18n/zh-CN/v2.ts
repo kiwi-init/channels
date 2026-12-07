@@ -1,4 +1,4 @@
-import type { Catalog } from "~/i18n/i18n"
+import type { Catalog } from "~/i18n/i18n";
 
 export default {
   "v2.brand": "Channels",
@@ -33,7 +33,11 @@ export default {
   "v2.thread.started.by": "发起人",
   "v2.thread.updated": "更新",
   "v2.thread.reviewer": "审查者",
+  "v2.sidebar": "显示或隐藏侧边栏",
+  "v2.project.quiet": "一切安静",
+  "v2.project.lead": "协调者",
+  "v2.thread.model": "模型",
   "v2.decision.options": "{count} 个选项",
   "v2.message.coordinator": "告诉协调者 {name} 你想要什么",
   "v2.message.agent": "在此线程给 {name} 发消息",
-} satisfies Catalog
+} satisfies Catalog;

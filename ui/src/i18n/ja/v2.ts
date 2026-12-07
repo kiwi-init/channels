@@ -1,4 +1,4 @@
-import type { Catalog } from "~/i18n/i18n"
+import type { Catalog } from "~/i18n/i18n";
 
 export default {
   "v2.brand": "Channels",
@@ -6,8 +6,10 @@ export default {
   "v2.projects": "プロジェクト",
   "v2.recents": "最近のプロジェクト",
   "v2.settings": "設定",
-  "v2.projects.sub": "各プロジェクトにはコーディネーターが一人います。やりたいことを伝えると、エージェントを起動します。",
-  "v2.projects.empty": "プロジェクトはまだありません。作成して、コーディネーターにやりたいことを伝えましょう。",
+  "v2.projects.sub":
+    "各プロジェクトにはコーディネーターが一人います。やりたいことを伝えると、エージェントを起動します。",
+  "v2.projects.empty":
+    "プロジェクトはまだありません。作成して、コーディネーターにやりたいことを伝えましょう。",
   "v2.project.coordinator": "コーディネーター: {name}",
   "v2.project.no.coordinator": "コーディネーターはまだいません",
   "v2.project.needs": "{count} 件が対応待ち",
@@ -16,12 +18,14 @@ export default {
   "v2.crumbs": "現在地",
   "v2.decisions": "対応待ち",
   "v2.threads": "スレッド",
-  "v2.threads.none": "スレッドはまだありません。コーディネーターに頼むと開始します。",
+  "v2.threads.none":
+    "スレッドはまだありません。コーディネーターに頼むと開始します。",
   "v2.threads.done": "完了 ({count})",
   "v2.instructions": "指示",
   "v2.instructions.none": "指示はまだありません。",
   "v2.agents": "エージェント",
-  "v2.agents.none": "作業が必要になると、コーディネーターがエージェントを起動します。",
+  "v2.agents.none":
+    "作業が必要になると、コーディネーターがエージェントを起動します。",
   "v2.state.needs": "対応待ち",
   "v2.state.working": "作業中",
   "v2.state.review": "レビュー中",
@@ -33,7 +37,11 @@ export default {
   "v2.thread.started.by": "開始した人",
   "v2.thread.updated": "更新",
   "v2.thread.reviewer": "レビュアー",
+  "v2.sidebar": "サイドバーを表示または非表示",
+  "v2.project.quiet": "動きなし",
+  "v2.project.lead": "コーディネーター",
+  "v2.thread.model": "モデル",
   "v2.decision.options": "選択肢 {count} 件",
   "v2.message.coordinator": "コーディネーターの {name} にやりたいことを伝える",
   "v2.message.agent": "このスレッドで {name} にメッセージ",
-} satisfies Catalog
+} satisfies Catalog;

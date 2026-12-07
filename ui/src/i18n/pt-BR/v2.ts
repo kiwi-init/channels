@@ -1,4 +1,4 @@
-import type { Catalog } from "~/i18n/i18n"
+import type { Catalog } from "~/i18n/i18n";
 
 export default {
   "v2.brand": "Channels",
@@ -6,8 +6,10 @@ export default {
   "v2.projects": "Projetos",
   "v2.recents": "Projetos recentes",
   "v2.settings": "Configurações",
-  "v2.projects.sub": "Cada projeto tem um coordenador. Diga o que você quer, e ele inicia os agentes.",
-  "v2.projects.empty": "Ainda não há projetos. Crie um e diga ao coordenador o que você quer.",
+  "v2.projects.sub":
+    "Cada projeto tem um coordenador. Diga o que você quer, e ele inicia os agentes.",
+  "v2.projects.empty":
+    "Ainda não há projetos. Crie um e diga ao coordenador o que você quer.",
   "v2.project.coordinator": "Coordenador: {name}",
   "v2.project.no.coordinator": "Ainda sem coordenador",
   "v2.project.needs": "{count} precisam de você",
@@ -16,7 +18,8 @@ export default {
   "v2.crumbs": "Onde você está",
   "v2.decisions": "Precisa de você",
   "v2.threads": "Threads",
-  "v2.threads.none": "Ainda não há threads. Peça algo ao coordenador e ele inicia uma.",
+  "v2.threads.none":
+    "Ainda não há threads. Peça algo ao coordenador e ele inicia uma.",
   "v2.threads.done": "Concluídas ({count})",
   "v2.instructions": "Instruções",
   "v2.instructions.none": "Ainda sem instruções.",
@@ -33,7 +36,11 @@ export default {
   "v2.thread.started.by": "Iniciada por",
   "v2.thread.updated": "Atualizada",
   "v2.thread.reviewer": "Revisor",
+  "v2.sidebar": "Mostrar ou ocultar a barra lateral",
+  "v2.project.quiet": "Tudo tranquilo",
+  "v2.project.lead": "coordenador",
+  "v2.thread.model": "Modelo",
   "v2.decision.options": "{count} opções",
   "v2.message.coordinator": "Diga a {name}, seu coordenador, o que você quer",
   "v2.message.agent": "Mensagem para {name} nesta thread",
-} satisfies Catalog
+} satisfies Catalog;
