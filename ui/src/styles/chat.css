@@ -136,9 +136,13 @@
   align-items: center;
   gap: 12px;
   min-height: var(--slot);
-  margin: 24px 0 8px;
+  margin: 32px 0 0;
   color: var(--ink-3);
   font: var(--t-stamp) var(--ui);
+}
+
+.day + .msg {
+  margin-top: 8px;
 }
 
 html .day.is-members {
@@ -222,8 +226,10 @@ html .day.is-members {
 }
 
 .msg-time-hover {
-  display: block;
+  display: flex;
+  justify-content: flex-end;
   padding-top: 4px;
+  white-space: nowrap;
   color: var(--ink-3);
   font: var(--t-stamp) var(--ui);
   text-align: right;
@@ -663,9 +669,9 @@ html .day.is-members {
 }
 
 .msg-clamp.is-clamped {
-  max-height: calc(12 * 22px);
+  max-height: calc(var(--cut, 240px) + var(--slot));
   overflow: hidden;
-  mask-image: linear-gradient(to bottom, var(--ink) calc(100% - 4 * var(--slot)), transparent calc(100% - var(--slot)));
+  mask-image: linear-gradient(to bottom, var(--ink) calc(var(--cut, 240px) - 2 * var(--slot)), transparent calc(var(--cut, 240px) + 4px));
 }
 
 .msg-clamp.is-clamped + .msg-more {
@@ -2257,7 +2263,7 @@ button.msg-image-spot:hover {
 }
 
 .msg.is-mine {
-  anchor-scope: --own-bubble, --own-body;
+  anchor-scope: --own-bubble, --own-body, --own-time;
 }
 
 .msg.is-mine > .msg-body {
@@ -2284,6 +2290,14 @@ button.msg-image-spot:hover {
 
   .msg.is-mine.is-compact > .msg-tools {
     position-try-fallbacks: --own-tools-above-in-a-run;
+  }
+
+  .msg.is-mine > .msg-body > .msg-head {
+    anchor-name: --own-time;
+  }
+
+  .msg.is-mine:has(> .msg-body > .msg-head) > .msg-tools {
+    right: calc(anchor(--own-time left) + 6px);
   }
 
   .msg.is-mine > .msg-tools::after {
@@ -2325,12 +2339,16 @@ button.msg-image-spot:hover {
 
 .msg.is-mine:not(:has(.msg-edit)) > .msg-body:has(> .msg-head) {
   display: grid;
-  grid-template-columns: auto minmax(0, auto);
+  grid-template-columns: 1fr auto;
   justify-items: end;
   column-gap: 8px;
 }
 
 .msg.is-mine > .msg-body:has(> .msg-head) > * {
+  grid-column: 1 / -1;
+}
+
+.msg.is-mine > .msg-body:has(> .msg-head) > :is(.msg-text, .msg-clamp) {
   grid-column: 2;
 }
 
@@ -2340,6 +2358,7 @@ button.msg-image-spot:hover {
   align-self: end;
   align-self: last baseline;
   margin-bottom: 0;
+  white-space: nowrap;
 }
 
 .msg.is-mine:not(:has(.msg-edit)) > .msg-body:has(> .msg-quote) > .msg-head {

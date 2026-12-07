@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react"
 import { flushSync } from "react-dom"
 
 import { isGifReaction } from "@kiwi/core/protocol.ts"
@@ -15,7 +15,7 @@ import { jumbo } from "~/chat/jumbo"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
-import { ago, clock } from "~/kit/time"
+import { ago, clock, shortClock } from "~/kit/time"
 import { memberOf, type Channel, type Image, type ImageSpot, type Message, type Person } from "~/model"
 import { openMessage as showMessage } from "~/live/open-message"
 import { useAct } from "~/nav"
@@ -42,29 +42,56 @@ const AskLead = later(() => import("~/chat/not-sent").then((m) => m.AskLead))
 export const QUICK = ["👍", "🔥", "👀", "✅"]
 const CLAMP_PX = 12 * 22
 
-const clampDue = new Map<HTMLElement, (over: boolean) => void>()
+const clampDue = new Map<HTMLElement, (over: boolean, cut: number) => void>()
 
-function clampSoon(el: HTMLElement, set: (over: boolean) => void): void {
+const isOver = (box: HTMLElement): boolean => box.isConnected && box.scrollHeight > CLAMP_PX + 44
+
+function lineCut(box: HTMLElement): number {
+  const limit = CLAMP_PX - 24
+  const top = box.getBoundingClientRect().top
+  const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+  const range = document.createRange()
+  let cut = 0
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    range.selectNodeContents(node)
+    for (const line of range.getClientRects()) {
+      if (line.top - top >= limit) return cut || limit
+      if (line.bottom - top <= limit) cut = Math.max(cut, line.bottom - top)
+    }
+  }
+  return cut || limit
+}
+
+function clampSoon(el: HTMLElement, set: (over: boolean, cut: number) => void): void {
   const first = clampDue.size === 0
   clampDue.set(el, set)
   if (!first) return
   queueMicrotask(() => {
     const due = [...clampDue]
     clampDue.clear()
-    const over = due.map(([box]) => box.isConnected && box.scrollHeight > CLAMP_PX + 44)
-    flushSync(() => due.forEach(([, apply], i) => apply(over[i] ?? false)))
+    const over = due.map(([box]) => isOver(box))
+    const cuts = due.map(([box], i) => (over[i] ? lineCut(box) : 0))
+    flushSync(() => due.forEach(([, apply], i) => apply(over[i] ?? false, cuts[i] ?? 0)))
   })
 }
 
 function Clamp({ on, children }: { on: boolean; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   const [over, setOver] = useState(false)
+  const [cut, setCut] = useState(0)
   const [open, setOpen] = useState(false)
   useLayoutEffect(() => {
     const el = box.current
     if (!on || !el) return
-    clampSoon(el, setOver)
-    const watch = new ResizeObserver(() => setOver(el.scrollHeight > CLAMP_PX + 44))
+    const measured = (long: boolean, at: number) => {
+      setOver(long)
+      setCut(at)
+    }
+    clampSoon(el, measured)
+    const watch = new ResizeObserver(() => {
+      const now = isOver(el)
+      measured(now, now ? lineCut(el) : 0)
+    })
     for (const child of el.children) watch.observe(child)
     watch.observe(el)
     return () => watch.disconnect()
@@ -72,7 +99,7 @@ function Clamp({ on, children }: { on: boolean; children: ReactNode }) {
   if (!on) return <>{children}</>
   return (
     <>
-      <div ref={box} className={cx("msg-clamp", over && !open && "is-clamped")}>
+      <div ref={box} className={cx("msg-clamp", over && !open && "is-clamped")} style={over && !open && cut > 0 ? ({ "--cut": `${Math.round(cut)}px` } as CSSProperties) : undefined}>
         {children}
       </div>
       {over && (
@@ -272,8 +299,8 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
     >
       <div className="msg-gutter">
         {compact ? (
-          <time className="msg-time-hover" dateTime={new Date(m.at).toISOString()}>
-            {clock(m.at)}
+          <time className="msg-time-hover" dateTime={new Date(m.at).toISOString()} title={clock(m.at)}>
+            {shortClock(m.at)}
           </time>
         ) : (
           <Avatar person={who} />

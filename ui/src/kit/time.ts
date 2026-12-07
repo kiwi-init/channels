@@ -14,10 +14,24 @@ const locales = (): string[] => {
 
 let clocks: { lang: string; format: Intl.DateTimeFormat } | null = null
 
-export function clock(at: number): string {
+const clockFormat = (): Intl.DateTimeFormat => {
   const lang = locales().join()
   if (clocks?.lang !== lang) clocks = { lang, format: new Intl.DateTimeFormat(locales(), { hour: "numeric", minute: "2-digit" }) }
-  return Number.isFinite(at) ? clocks.format.format(at) : new Date(at).toLocaleTimeString(locales(), { hour: "numeric", minute: "2-digit" })
+  return clocks.format
+}
+
+export function clock(at: number): string {
+  return Number.isFinite(at) ? clockFormat().format(at) : new Date(at).toLocaleTimeString(locales(), { hour: "numeric", minute: "2-digit" })
+}
+
+export function shortClock(at: number): string {
+  if (!Number.isFinite(at)) return clock(at)
+  return clockFormat()
+    .formatToParts(at)
+    .filter((p) => p.type !== "dayPeriod")
+    .map((p) => p.value)
+    .join("")
+    .trim()
 }
 
 export function ageOf(at: number, now = Date.now()): "now" | "recent" | "date" {
