@@ -539,8 +539,9 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
   A thread keeps its own composer.
 - **Conversation.** Everyone else on the left with no bubbles, in the
   `--col` column; your own messages on the right as bubbles (the text on
-  `bg-3`, `r-win`, no face and no name, the time above, at most 36rem
-  wide), the way Messages tells the two sides apart. A bubble is as wide as
+  `bg-3`, `r-win`, no face and no name, at most 36rem wide, the time on
+  its left on its last line, under the quote when there is one), the way
+  Messages tells the two sides apart. A bubble is as wide as
   its longest line and its lines are balanced, so a wrapped one leaves no
   empty corner; `chat/hug.ts` measures it, because CSS cannot shrink a
   wrapped box, and a bubble holding a code block, a table, a picture or a
@@ -550,19 +551,29 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
   chip, reactions, the replies line) ends on the bubble's right edge,
   outside the bubble. Its hover tools show while the pointer is over the
   message itself (the bubble or what it carries) or over the tools, never
-  for the empty part of its line. They sit beside the bubble, 6px to its
-  left and level with its top, when its line has room, and float above
-  its right end when it has not, or where the engine has no anchor
-  positioning; never on its words. Keyboard focus inside the message
-  shows them too.
+  for the empty part of its line. They sit level with the bubble's top,
+  6px left of its time (of the bubble itself in a run, where no time
+  shows), when the line has room, and float above its right end when it
+  has not, or where the engine has no anchor positioning; never on its
+  words or its time. Pressed, a tool dips like any control. Keyboard
+  focus inside the message shows them too.
   A message is a 32px face, 16px of gap, then the name (600), the "to you" or
-  "asks you" word when it's for you, and the mono time, and the text in
+  "asks you" word when it's for you, and the mono time (3:29 PM, no
+  leading zero), and the text in
   `t-body` under it. Role and harness are not repeated on every message: the
   role is the name's hover text, the harness is the badge on the face. A run from one sender keeps one
-  header (`is-compact`). A reply carries one quoted line with a return arrow.
+  header (`is-compact`); pointing at a row of the run shows its time in the
+  face's column, without AM or PM. A reply carries one quoted line with a
+  return arrow, `t-meta` in `ink-3`, hung 8px left of the text. A long
+  message folds under Show more, its fade ending on the last whole line
+  above the fold. One to three emoji and nothing else show large, with no
+  bubble. A day line sits 32px under the message before it and 8px over
+  the next.
   Task cards, PR lines and reactions sit under the text on `bg-2`. Under a
-  message, "N replies" with who and when opens the thread. A pending message
-  is at 55%; a failed one gets an `alert-wash` band. Working agents show as
+  message, "N replies" with who and when opens the thread; a task chip and
+  the replies line share one line when nothing else sits between them. A pending message
+  is at 55%; a failed one gets an `alert-wash` band, and your own failed
+  bubble takes the wash itself. Working agents show as
   a mono line of dots under the last message only when the sidebar, which
   already says it, is hidden.
 - **Tasks** live inside specs: the Specs view carries the Now card on top,
