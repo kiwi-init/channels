@@ -73,6 +73,11 @@ html .set-body {
   gap: 12px;
 }
 
+.set-body .ctl-page .ctl-rows + .ctl-rows {
+  margin-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
 .set-body .ctl-page .pg-acts {
   margin-top: 24px;
 }

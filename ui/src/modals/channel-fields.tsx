@@ -184,7 +184,7 @@ export function RepoAdd({ channel, offer }: { channel: Channel; offer: readonly 
           <option key={r} value={r} />
         ))}
       </datalist>
-      <button type="submit" className="btn is-small" disabled={!valid}>
+      <button type="submit" className="btn" disabled={!valid}>
         {t("modals.channel.settings.repo.add")}
       </button>
     </form>

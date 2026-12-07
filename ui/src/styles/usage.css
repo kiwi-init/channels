@@ -32,7 +32,17 @@
 }
 
 .usage-gauge .usage-bar {
-  width: 24px;
+  width: 28px;
+}
+
+.usage-pct {
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+
+.rail-usage:is(:hover, :focus-visible, .is-on) .usage-pct,
+.usage-gauge:is(.is-near, .is-full) .usage-pct {
+  opacity: 1;
 }
 
 .usage-gauge.is-near {

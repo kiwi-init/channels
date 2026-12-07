@@ -46,8 +46,16 @@
   font: var(--t-meta) / 1.5 var(--ui);
 }
 
+.invite .set-group {
+  margin-top: 16px;
+}
+
 .invite-can {
-  padding: 8px 0 12px;
+  padding: 4px 0 12px;
+}
+
+.invite-can + .set-row {
+  border-top: 0;
 }
 
 .invite-failed {

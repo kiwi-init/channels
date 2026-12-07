@@ -57,7 +57,7 @@
 
 .start-ask {
   display: block;
-  margin: 48px 0 10px;
+  margin: 32px 0 10px;
   font: var(--t-ui) var(--ui);
 }
 
@@ -89,7 +89,7 @@
 
 .start-other {
   margin-top: 24px;
-  margin-left: -10px;
+  margin-left: -12px;
 }
 
 .start-others {
@@ -97,7 +97,7 @@
   flex-wrap: wrap;
   gap: 4px 8px;
   margin-top: 24px;
-  margin-left: -10px;
+  margin-left: -12px;
 }
 
 .start-asking {
@@ -138,7 +138,7 @@
   place-items: center;
   min-width: 0;
   min-height: 0;
-  height: 100vh;
+  height: 100%;
   padding: 64px 32px;
   overflow: hidden auto;
 }

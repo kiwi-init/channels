@@ -112,6 +112,7 @@
 
 .persona-cards > li:has(> .persona-card.is-new) {
   grid-column: 1 / -1;
+  justify-items: start;
 }
 
 .persona-card {
@@ -150,18 +151,20 @@
 }
 
 .persona-card.is-new {
-  justify-content: center;
+  width: auto;
+  justify-content: flex-start;
   gap: 6px;
   min-height: var(--row);
-  padding: 6px 12px;
-  border: 1px dashed var(--line-2);
-  border-radius: var(--r-ctl);
+  margin-left: -8px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: var(--r-row);
   background: none;
   color: var(--ink-3);
 }
 
 .persona-card.is-new:hover {
-  border-color: var(--line-3);
+  border-color: transparent;
   background: var(--wash);
   color: var(--ink);
 }

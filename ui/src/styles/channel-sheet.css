@@ -17,8 +17,24 @@
   min-height: 4.5rem;
 }
 
+.csheet .pg-acts {
+  margin-top: 16px;
+}
+
 .csheet .pg-acts:last-child {
   margin-bottom: 0;
+}
+
+.csheet .ctl-mark.is-inline {
+  vertical-align: -2px;
+}
+
+.csheet .ctl-hint a {
+  color: var(--ink-3);
+}
+
+.csheet .ctl-hint a:hover {
+  color: var(--link);
 }
 
 .csheet-hash {
