@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 
 import { clock } from "~/kit/time"
 
-const asBefore = (at: number): string => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+const asBefore = (at: number): string => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 
 test("the cached formatter says what toLocaleTimeString said, minute by minute over a day", () => {
   const start = Date.UTC(2026, 10, 10, 0, 0)
