@@ -285,13 +285,13 @@ html .day.is-members {
   align-items: center;
   gap: 6px;
   max-width: calc(100% + 8px);
-  margin: 0 0 4px -8px;
+  margin: 0 0 2px -8px;
   padding: 2px 8px;
   border: 0;
   border-radius: var(--r-row);
   background: none;
-  color: var(--ink-2);
-  font: var(--t-ui) var(--ui);
+  color: var(--ink-3);
+  font: var(--t-meta) var(--ui);
   text-align: left;
   padding-block: calc((var(--slot) - 1lh) / 2);
 }
@@ -309,6 +309,7 @@ html .day.is-members {
 
 .msg-quote-who {
   flex: none;
+  color: var(--ink-2);
   font-weight: 600;
 }
 
@@ -1785,7 +1786,7 @@ button.msg-image-spot:hover {
 .composer textarea {
   grid-area: text;
   min-width: 0;
-  min-height: calc(2 * var(--row-text));
+  min-height: var(--row-text);
   max-height: 40vh;
   padding: 0;
   border: 0;
@@ -2205,9 +2206,6 @@ button.msg-image-spot:hover {
 
 .msg.is-mine.is-compact {
   margin-top: 0;
-}
-
-.msg.is-mine.is-compact:not(.is-failed) {
   padding-top: 0;
 }
 
@@ -2215,8 +2213,13 @@ button.msg-image-spot:hover {
   padding-bottom: 2px;
 }
 
-.msg.is-mine:not(.is-failed):hover {
+.msg.is-mine,
+.msg.is-mine:hover {
   background: none;
+}
+
+.msg.is-mine.is-failed .msg-text {
+  background: var(--alert-wash);
 }
 
 .msg.is-mine > .msg-gutter {
@@ -2333,6 +2336,16 @@ button.msg-image-spot:hover {
 
 .msg.is-mine .msg-text :is(p, li, dd, blockquote) {
   text-wrap-style: balance;
+}
+
+.msg.is-jumbo .msg-text {
+  font-size: calc(var(--t-display) * 4 / 3);
+  line-height: 1.25;
+}
+
+.msg.is-mine.is-jumbo .msg-text {
+  padding: 0;
+  background: none;
 }
 
 .msg.is-mine :is(.msg-images, .msg-files, .reacts) {

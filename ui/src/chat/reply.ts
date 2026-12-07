@@ -32,4 +32,4 @@ export function flash(el: HTMLElement): void {
   el.addEventListener("animationend", () => el.classList.remove("is-flash"), { once: true })
 }
 
-export { preview } from "~/chat/preview"
+export { firstLine } from "~/chat/preview"

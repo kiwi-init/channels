@@ -32,7 +32,7 @@ import { tooLong } from "~/chat/drafts"
 import { withNames } from "~/chat/linked"
 import { peopleMatches, specMatches, taskMatches } from "~/chat/matches"
 import { withExcerpt } from "~/chat/quote"
-import { preview } from "~/chat/reply"
+import { firstLine } from "~/chat/reply"
 import { letSay } from "~/chat/doc/sayer"
 import { DOC_LEVEL, onWriterFloor, writerFloor } from "@kiwi/core/doc/level.ts"
 import { useCommands } from "~/chat/use-commands"
@@ -534,7 +534,7 @@ function makeView(mount: HTMLElement, shared: Shared, me: string, heads: Heads, 
 }
 
 function ReplyLine({ channel, to, quote, onClose }: { channel: Channel; to: Message | undefined; quote: string | null; onClose: (() => void) | null }) {
-  const line = quote ? quote.replace(/\s+/g, " ") : to ? withNames(wordsRaw(to.text), channel.nicknames, preview) : ""
+  const line = quote ? quote.replace(/\s+/g, " ") : to ? withNames(wordsRaw(to.text), channel.nicknames, firstLine) : ""
   return (
     <div className={cx("compose-reply", "blk-re", quote && "is-excerpt")}>
       <Icon name="reply" size={13} />

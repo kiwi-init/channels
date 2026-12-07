@@ -9,16 +9,15 @@ import { withoutMediaNames } from "~/chat/doc/finished"
 import { PrChip, TaskChip } from "~/chat/cards"
 import { EditHere, useEditing } from "~/chat/editing"
 import { quotedExcerpt } from "~/chat/quote"
-import { preview, replyTo, useReplying } from "~/chat/reply"
+import { firstLine, replyTo, useReplying } from "~/chat/reply"
 import { Body } from "~/chat/body"
-import type { Key } from "~/i18n/en"
+import { jumbo } from "~/chat/jumbo"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
 import { ago, clock } from "~/kit/time"
-import { memberOf, type Channel, type Image, type ImageSpot, type Message, type Person, type Sign } from "~/model"
+import { memberOf, type Channel, type Image, type ImageSpot, type Message, type Person } from "~/model"
 import { openMessage as showMessage } from "~/live/open-message"
-import { limitWords } from "~/live/refused"
 import { useAct } from "~/nav"
 import { nickname, roleWord } from "~/names"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
@@ -28,7 +27,6 @@ import { later } from "~/kit/later"
 import { loadSpecCard, specCardNow } from "~/specs/card-load"
 import { copyText } from "~/kit/toasts"
 import { personGo } from "~/person-go"
-import { SENT } from "~/sent"
 import { Wait } from "~/kit/wait"
 
 const Annotator = lazy(() => import("~/chat/annotator"))
@@ -38,6 +36,8 @@ const PermissionCard = lazy(() => import("~/chat/permission-card"))
 const QuestionCard = lazy(() => import("~/chat/question-card"))
 const SpecCard = later(loadSpecCard)
 const BlockFilesView = later(() => import("~/chat/block-files").then((m) => m.BlockFilesView))
+const Unsent = later(() => import("~/chat/not-sent").then((m) => m.Unsent))
+const AskLead = later(() => import("~/chat/not-sent").then((m) => m.AskLead))
 
 export const QUICK = ["👍", "🔥", "👀", "✅"]
 const CLAMP_PX = 12 * 22
@@ -143,43 +143,12 @@ export function Reacts({ channel, m }: { channel: Channel; m: Message }) {
   )
 }
 
-const notSent = (channel: Channel, why: string): Key => (limitWords(why) ? "chat.message.not.sent.limit" : channel.connection !== "live" ? "chat.message.not.sent.offline" : "chat.message.not.sent")
-
-export function Unsent({ channel, m }: { channel: Channel; m: Message }) {
-  const { actions } = useAct()
-  if (m.failed === undefined) return null
-  return (
-    <p className="msg-failed" role="status" title={m.failed}>
-      {t(notSent(channel, m.failed))}
-      <button type="button" className="msg-failed-act" onClick={() => actions.retry(channel.code, m.seq)}>
-        {t("chat.message.retry")}
-      </button>
-      <button type="button" className="msg-failed-act" onClick={() => actions.discard(channel.code, m.seq)}>
-        {m.block !== undefined ? t("chat.message.back.to.draft") : t("chat.message.delete")}
-      </button>
-    </p>
-  )
-}
-
-function AskLead({ channel, m, ask }: { channel: Channel; m: Message; ask: NonNullable<Sign["ask"]> }) {
-  const { actions } = useAct()
-  return (
-    <button
-      type="button"
-      className="msg-receipt-act"
-      onClick={() => actions.send(channel.code, m.where, `@${ask.to} ${ask.about} ${SENT.busyAsk}`, { replyTo: m.seq, ...(m.inThread === undefined ? {} : { inThread: m.inThread }) })}
-    >
-      {t("chat.message.ask.lead", { name: ask.name })}
-    </button>
-  )
-}
-
 export function MessageImages({ code, images, open }: { code: string; images: readonly (Image | ImageSpot)[]; open: (url: string, alt: string) => void }) {
   return <div className="msg-images">{images.map((img) => ("spot" in img ? <Spot key={img.spot} code={code} img={img} /> : <ShownImage key={img.url} image={img} open={open} />))}</div>
 }
 
 function Quote({ quoted, who, names, excerpt, onClick }: { quoted: Message; who: string; names: ReadonlyMap<string, string>; excerpt: string | null; onClick?: () => void }) {
-  const line = useMemo(() => withNames(wordsRaw(quoted.text), names, preview), [quoted.text, names])
+  const line = useMemo(() => withNames(wordsRaw(quoted.text), names, firstLine), [quoted.text, names])
   if (excerpt)
     return (
       <button type="button" className="msg-quote is-excerpt" onClick={onClick} aria-label={t("chat.message.quoting", { who, excerpt: excerpt.slice(0, 80) })}>
@@ -252,6 +221,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
   const cited = useMemo(() => (typeof quote === "object" ? quotedExcerpt(m, quote) : null), [m, quote])
   const said = cited ? cited.rest : wordsRaw(m.text)
   const body = m.docMedia ? withoutMediaNames(said, m.docMedia) : said
+  const big = !m.images && !m.docMedia && !m.deleted && jumbo(body)
   const threaded = !inThread && !older && !spec && m.onSpec === undefined && (m.where.kind === "room" || m.where.kind === "dm")
   const openThread = () => go({ to: "panel", panel: { kind: "thread", seq: m.inThread ?? m.seq } })
   const onSpec = inThread || older ? undefined : m.onSpec
@@ -281,6 +251,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
         compact && "is-compact",
         m.from === channel.you && "is-mine",
         m.mentionsYou && "is-for-you",
+        big && "is-jumbo",
         m.pending && "is-pending",
         m.failed !== undefined && "is-failed",
         m.leftOut && "is-left-out"
@@ -331,7 +302,11 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
           </Suspense>
         ) : (
           <Clamp on={who?.kind === "agent" && !inThread}>
-            {body && <Body text={wrote(body)} seq={m.seq} at={m.at} names={names} tasks={tasks} onImage={openImage} onMessage={openMessage} hug={m.from === channel.you} />}
+            {big ? (
+              <p className="msg-text">{body.trim()}</p>
+            ) : (
+              body && <Body text={wrote(body)} seq={m.seq} at={m.at} names={names} tasks={tasks} onImage={openImage} onMessage={openMessage} hug={m.from === channel.you} />
+            )}
           </Clamp>
         )}
         {compact && m.edited !== undefined && !editing && (
@@ -346,7 +321,11 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
           </Suspense>
         )}
         {m.leftOut && <p className="msg-left-out left-out-why">{m.leftOut}</p>}
-        <Unsent channel={channel} m={m} />
+        {m.failed !== undefined && (
+          <Suspense fallback={null}>
+            <Unsent channel={channel} m={m} />
+          </Suspense>
+        )}
         {onSpec !== undefined && (
           <button type="button" className="msg-on-spec" onClick={() => go({ to: "spec", ask: onSpec, part: "spec" })}>
             {t("chat.message.on.spec")}
@@ -385,7 +364,11 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
             {m.sign?.gone && <span className="tone-decide">{m.sign.gone}</span>}
             {m.sign?.gone && m.receipt && " · "}
             {m.receipt}
-            {m.sign?.ask && <AskLead channel={channel} m={m} ask={m.sign.ask} />}
+            {m.sign?.ask && (
+              <Suspense fallback={null}>
+                <AskLead channel={channel} m={m} ask={m.sign.ask} />
+              </Suspense>
+            )}
           </p>
         )}
       </div>

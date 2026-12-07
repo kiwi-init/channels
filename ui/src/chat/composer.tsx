@@ -8,7 +8,7 @@ import { lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerAt } from "~/chat/doc/sayer"
-import { preview, useReplying } from "~/chat/reply"
+import { firstLine, useReplying } from "~/chat/reply"
 import { attached, composerKey, drafts, giveBack, tooLong, useGivenBack, useRestored } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
@@ -222,7 +222,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc }: ComposerProp
     })
   }
 
-  const quoteLine = useMemo(() => (excerpt ? excerpt.replace(/\s+/g, " ") : replyTo ? withNames(wordsRaw(replyTo.text), channel.nicknames, preview) : ""), [excerpt, replyTo, channel.nicknames])
+  const quoteLine = useMemo(() => (excerpt ? excerpt.replace(/\s+/g, " ") : replyTo ? withNames(wordsRaw(replyTo.text), channel.nicknames, firstLine) : ""), [excerpt, replyTo, channel.nicknames])
 
   return (
     <div className="compose" ref={box}>
