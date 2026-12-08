@@ -28,6 +28,7 @@ import {
   type DaemonVerb,
 } from "./protocol.ts";
 import { activityEnv, reachOf, seatRecordFor, wakeOn, type Attached } from "./reach.ts";
+import { processRunning } from "../seats.ts";
 import { pidAlive, processStart } from "../pid.ts";
 import { pruneHookFiles } from "../hooks/delivered.ts";
 import { hooksRows } from "../hooks/install/extra.ts";
@@ -245,7 +246,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     const path = shownPath(seat, live.path, live.served);
     const via = wakeOn(cfg, seat.alias, seat.agent) ? viaOf(path) : null;
     const writing = record?.harness === "codex" && record.session && now?.state === "working" ? await codexWriting(record.session) : false;
-    const reach = reachOf(attached, record, now, pidAlive, path.kind !== "none", writing);
+    const reach = reachOf(attached, record, now, processRunning, path.kind !== "none", writing);
     void seat.live?.tick(now).catch(() => {});
     if (!force && JSON.stringify(now) === JSON.stringify(seat.activity) && via === seat.wakeVia && reach === seat.reach) return;
     seat.activity = now;
