@@ -47,6 +47,7 @@ describe("kiwi gate (flow step 3)", () => {
     const r = await run("gate", "unit", "--task", task, "--run", "echo all good");
     expect(r.code).toBe(0);
     expect(r.out).toMatch(new RegExp(`^${task}: gate unit passed in .* \\(exit 0: all good\\)`));
+    expect(r.out).not.toMatch(/passed at [0-9a-f]{40}/);
     expect(await ok("task", "show", task)).toContain("gate unit passed");
   });
 
