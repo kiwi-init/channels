@@ -30,6 +30,23 @@ const ADDRESS = /^[^\t\n:]{1,256}:\d{1,6}\.\d{1,6}$/;
 
 export const PLACE_FORMAT = "#{pane_pid}\t#{start_time}\t#{session_name}:#{window_index}.#{pane_index}";
 
+export const OLDER_PANE_WHY = "its pane was recorded by an older Kiwi, which can't tell it from a later pane with the same number";
+
+export type SameServer<T> = { ok: true; value: T } | { ok: false; kind: "older" } | { ok: false; kind: "gone"; where: PaneAddress };
+
+export function sameServerPane<T extends { server: string }>(place: TmuxPlace, read: (socket: string, pane: string) => T | null): SameServer<T> {
+  if (!place.where) return { ok: false, kind: "older" };
+  const found = read(place.socket, place.pane);
+  return found !== null && found.server === place.where.server ? { ok: true, value: found } : { ok: false, kind: "gone", where: place.where };
+}
+
+export function paneServer(socket: string, pane: string, bin: string): { server: string } | null {
+  const r = runNow([bin, "-u", "-S", socket, "display-message", "-p", "-t", pane, "#{pane_id}\t#{start_time}"]);
+  if (r.status !== 0) return null;
+  const [id, server] = r.stdout.replace(/\r?\n$/, "").split("\t");
+  return id === pane && server && SERVER_START.test(server) ? { server } : null;
+}
+
 export function placeFacts(line: string): { pid: number; where?: PaneAddress } {
   const [pid, server, address] = line.trim().split("\t");
   const where = server && address && SERVER_START.test(server) && ADDRESS.test(address) ? { where: { server, address } } : {};

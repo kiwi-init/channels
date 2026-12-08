@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isWakeVia, wakePath, wakeWords } from "@kiwi/core/wake.ts";
-import { pasteShown, promptState, typeWake } from "../src/daemon/wake-pane.ts";
+import { OLDER_PANE_WAKE_WHY, pasteShown, promptState, typeSeatPane, typeWake } from "../src/daemon/wake-pane.ts";
 import { howMessagesReachYou } from "../src/hooks/reach.ts";
 import type { Pane } from "../src/tmux-pane.ts";
 
@@ -375,5 +375,199 @@ describe("typing a wake into a MiniMax Code pane", () => {
 
   test("the wake prompt typed into its input is a draft, which is how the paste is seen", () => {
     expect(pasteShown(mcode("idle"), mcode("draft-wake"), "New Kiwi messages", "mcode")).toBe(true);
+  });
+});
+
+describe("refusing a tmux-typed wake when the pane or process isn't the seat's own", () => {
+  const SOCKET = "/tmp/tmux-1000/default";
+  const SERVER_A = "1700000000";
+  const SERVER_B = "1700000999";
+  const where = { server: SERVER_A, address: "work:0.0" };
+
+  test("pane %41 on server B is refused with no retry and nothing typed", async () => {
+    const pane = fakePane([screen("idle"), screen("idle")]);
+    let opened = 0;
+    const res = await typeSeatPane(
+      { harness: "agy", pid: 4242, started: "100", tmux: { socket: SOCKET, pane: "%41", where } },
+      "%41",
+      "You have new messages",
+      {
+        server: () => ({ server: SERVER_B }),
+        processGone: () => false,
+        open: () => (opened++, pane),
+      },
+      0,
+    );
+    expect(res).toEqual({ ok: false, why: "its tmux pane is gone", retry: false });
+    expect(opened).toBe(0);
+    expect(pane.typed).toEqual([]);
+  });
+
+  test("same server with a gone recorded pid is refused with no retry and nothing typed", async () => {
+    const pane = fakePane([screen("idle"), screen("idle")]);
+    let opened = 0;
+    const res = await typeSeatPane(
+      { harness: "agy", pid: 4242, started: "100", tmux: { socket: SOCKET, pane: "%41", where } },
+      "%41",
+      "You have new messages",
+      {
+        server: () => ({ server: SERVER_A }),
+        processGone: () => true,
+        open: () => (opened++, pane),
+      },
+      0,
+    );
+    expect(res).toEqual({ ok: false, why: "its tmux pane is gone", retry: false });
+    expect(opened).toBe(0);
+    expect(pane.typed).toEqual([]);
+  });
+
+  test("same server with the seat's live process (or no recorded pid) still gets the wake", async () => {
+    for (const gone of [false, null] as const) {
+      const pane = fakePane([screen("idle"), screen("idle")]);
+      const res = await typeSeatPane(
+        { harness: "agy", pid: gone === false ? 4242 : undefined, tmux: { socket: SOCKET, pane: "%41", where } },
+        "%41",
+        "You have new messages",
+        {
+          server: () => ({ server: SERVER_A }),
+          processGone: () => gone,
+          open: () => pane,
+        },
+        0,
+      );
+      expect(res).toEqual({ ok: true });
+      expect(pane.typed).toEqual(["You have new messages"]);
+      expect(pane.entered).toBe(1);
+    }
+  });
+
+  test("a record with no where is refused with a rejoin hint and never probes or types", async () => {
+    const pane = fakePane([screen("idle"), screen("idle")]);
+    let probed = 0;
+    let opened = 0;
+    const res = await typeSeatPane(
+      { harness: "agy", tmux: { socket: SOCKET, pane: "%41" } },
+      "%41",
+      "You have new messages",
+      {
+        server: () => (probed++, { server: SERVER_A }),
+        processGone: () => false,
+        open: () => (opened++, pane),
+      },
+      0,
+    );
+    expect(res).toEqual({ ok: false, why: OLDER_PANE_WAKE_WHY, retry: false });
+    expect(probed).toBe(0);
+    expect(opened).toBe(0);
+    expect(pane.typed).toEqual([]);
+  });
+
+  test("a missing pane on tmux is refused with no retry", async () => {
+    const pane = fakePane([screen("idle"), screen("idle")]);
+    let opened = 0;
+    const res = await typeSeatPane(
+      { harness: "agy", tmux: { socket: SOCKET, pane: "%41", where } },
+      "%41",
+      "You have new messages",
+      {
+        server: () => null,
+        processGone: () => false,
+        open: () => (opened++, pane),
+      },
+      0,
+    );
+    expect(res).toEqual({ ok: false, why: "its tmux pane is gone", retry: false });
+    expect(opened).toBe(0);
+    expect(pane.typed).toEqual([]);
+  });
+
+  test("if the server or process changes during the stillness wait, neither paste nor Enter is sent", async () => {
+    for (const [how, secondScreen] of [
+      ["server", screen("idle")],
+      ["server", screen("busy")],
+      ["process", screen("idle")],
+      ["process", screen("busy")],
+    ] as const) {
+      let currentServer = SERVER_A;
+      let gone = false;
+      const idle = screen("idle");
+      let reads = 0;
+      const typed: string[] = [];
+      let entered = 0;
+      const pane: Pane = {
+        screen: () => {
+          reads++;
+          if (reads === 2) {
+            if (how === "server") currentServer = SERVER_B;
+            else gone = true;
+            return secondScreen;
+          }
+          return idle;
+        },
+        type: (text) => {
+          typed.push(text);
+          return true;
+        },
+        enter: () => {
+          entered++;
+          return true;
+        },
+        erase: () => true,
+      };
+      const res = await typeSeatPane(
+        { harness: "agy", pid: 4242, started: "100", tmux: { socket: SOCKET, pane: "%41", where } },
+        "%41",
+        "You have new messages",
+        {
+          server: () => ({ server: currentServer }),
+          processGone: () => gone,
+          open: () => pane,
+        },
+        10,
+      );
+      expect(res).toEqual({ ok: false, why: "its tmux pane is gone", retry: false });
+      expect(typed).toEqual([]);
+      expect(entered).toBe(0);
+    }
+  });
+
+  test("if the server or process changes while waiting for the paste to land, no stray Enter is sent", async () => {
+    for (const how of ["server", "process"] as const) {
+      let currentServer = SERVER_A;
+      let gone = false;
+      const idle = screen("idle");
+      const typed: string[] = [];
+      let entered = 0;
+      const pane: Pane = {
+        screen: () => (typed.length ? `${idle}\n> ${typed.join("")}` : idle),
+        type: (text) => {
+          typed.push(text);
+          if (how === "server") currentServer = SERVER_B;
+          else gone = true;
+          return true;
+        },
+        enter: () => {
+          entered++;
+          return true;
+        },
+        erase: () => true,
+      };
+      const res = await typeSeatPane(
+        { harness: "agy", pid: 4242, started: "100", tmux: { socket: SOCKET, pane: "%41", where } },
+        "%41",
+        "You have new messages",
+        {
+          server: () => ({ server: currentServer }),
+          processGone: () => gone,
+          open: () => pane,
+        },
+        0,
+        { waitMs: 200, pollMs: 10 },
+      );
+      expect(res).toEqual({ ok: false, why: "its tmux pane is gone", retry: false });
+      expect(typed).toEqual(["You have new messages"]);
+      expect(entered).toBe(0);
+    }
   });
 });
