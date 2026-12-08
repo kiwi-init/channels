@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { gateHead, gateNote } from "@kiwi/core/flow.ts";
 import { inlineText } from "@kiwi/core/membership.ts";
 import { parseDuration } from "@kiwi/core/format.ts";
 import { parseTaskId, taskId } from "@kiwi/core/state.ts";
@@ -53,7 +54,9 @@ export const gateCommands: Record<string, Command> = {
       if (link !== undefined && !/^https?:\/\//.test(link)) return yield* die("--link takes an http or https address");
       const s = yield* session();
       const { state } = yield* s.state();
-      if (!state.tasks.has(id)) return yield* die(`no task ${taskId(id)}`);
+      const task = state.tasks.get(id);
+      if (!task) return yield* die(`no task ${taskId(id)}`);
+      const head = gateHead(state, task);
       const ms = parseDuration(opt.timeout ?? DEFAULT_TIMEOUT) * 1000;
       const started = Date.now();
       let outcome: Outcome;
@@ -65,8 +68,9 @@ export const gateCommands: Record<string, Command> = {
       const fresh = (yield* s.state()).state.tasks.get(id);
       if (fresh?.wait) yield* s.taskWait(id, "end");
       const took = opt.result === undefined ? ` in ${spanText(Date.now() - started)}` : "";
-      yield* s.taskUpdate(id, { note: `gate ${name} ${outcome.ok ? "passed" : "failed"}${took} (${outcome.detail})` });
-      out(`${taskId(id)}: gate ${name} ${outcome.ok ? "passed" : "failed"}${took} (${outcome.detail})`);
+      const note = gateNote(name, outcome.ok, head, `${took} (${outcome.detail})`);
+      yield* s.taskUpdate(id, { note });
+      out(`${taskId(id)}: ${note}`);
       if (!outcome.ok) return yield* die(`gate ${name} failed`, FAILED);
     }),
 };
