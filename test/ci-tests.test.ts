@@ -53,6 +53,19 @@ describe("scripts/ci-tests.ts", () => {
     expect((await run(dir, "all", "--shard=1/2")).code).toBe(2);
   }, 30_000);
 
+  test("KIWI_CI_SHARD runs every nth file of the group, and the tests it runs see neither it nor KIWI_CI_ONLY, so a run they start isn't narrowed again", async () => {
+    const sees = `test("sees no narrowing", () => expect([process.env.KIWI_CI_SHARD, process.env.KIWI_CI_ONLY]).toEqual([undefined, undefined]));`;
+    const dir = project({ a: sees, b: sees, c: sees, d: sees, e: sees }, []);
+    const first = await runWith({ KIWI_CI_SHARD: "1/2" }, dir, "all");
+    expect(first.err).toContain("across 3 files.");
+    expect(first.code).toBe(0);
+    const second = await runWith({ KIWI_CI_SHARD: "2/2" }, dir, "all");
+    expect(second.err).toContain("across 2 files.");
+    expect(second.code).toBe(0);
+    expect((await runWith({ KIWI_CI_SHARD: "1/1", KIWI_CI_ONLY: "test/a.test.ts,test/b.test.ts" }, dir, "all")).err).toContain("across 2 files.");
+    expect((await runWith({ KIWI_CI_SHARD: "3/2" }, dir, "all")).code).toBe(2);
+  }, 30_000);
+
   test("a run the watchdog has to kill fails, even when no test failed (T3093, #3189)", async () => {
     const quick = { KIWI_CI_SILENT_MS: "500", KIWI_CI_POLL_MS: "50", GITHUB_ACTIONS: "true" };
     const hangs = `test("waits forever", async () => { await new Promise(() => {}); }, 300_000);`;

@@ -58,9 +58,10 @@ function tmpBehindSymlink(): { dir: string; cleanup: () => void } {
 }
 
 const tmp = tmpBehindSymlink();
+const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "KIWI_CI_SHARD" && name !== "KIWI_CI_ONLY"));
 const proc = Bun.spawn(["bun", "test", "--parallel", ...files.map((f) => `./${f}`)], {
   stdio: ["inherit", "pipe", "pipe"],
-  env: { ...process.env, TMPDIR: tmp.dir },
+  env: { ...inherited, TMPDIR: tmp.dir },
 });
 const stopRun = async (): Promise<void> => {
   for (const ledger of new Glob("kiwi-test-harness-*/spawns.jsonl").scanSync({ cwd: tmp.dir, absolute: true })) await stopOwned(ledger, 0, { sweep: true });
