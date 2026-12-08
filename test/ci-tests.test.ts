@@ -10,7 +10,7 @@ afterAll(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
-function project(tests: Record<string, string>, flows: string[], mac: string[] = []): string {
+function project(tests: Record<string, string>, flows: string[], mac: string[] = [], phone: string[] = []): string {
   const dir = mkdtempSync(join(tmpdir(), "kiwi-ci-tests-"));
   dirs.push(dir);
   mkdirSync(join(dir, "scripts"));
@@ -20,7 +20,10 @@ function project(tests: Record<string, string>, flows: string[], mac: string[] =
   copyFileSync(join(SCRIPTS, "ci-owned.ts"), join(dir, "scripts", "ci-owned.ts"));
   mkdirSync(join(dir, "src", "daemon"), { recursive: true });
   copyFileSync(join(SCRIPTS, "..", "src", "daemon", "procs.ts"), join(dir, "src", "daemon", "procs.ts"));
-  writeFileSync(join(dir, "scripts", "ci-flows.ts"), `export const FLOWS: string[] = ${JSON.stringify(flows)};\nexport const MAC: string[] = ${JSON.stringify(mac)};\n`);
+  writeFileSync(
+    join(dir, "scripts", "ci-flows.ts"),
+    `export const FLOWS: string[] = ${JSON.stringify(flows)};\nexport const MAC: string[] = ${JSON.stringify(mac)};\nexport const PHONE: string[] = ${JSON.stringify(phone)};\n`,
+  );
   for (const [name, body] of Object.entries(tests)) writeFileSync(join(dir, "test", `${name}.test.ts`), `import { expect, test } from "bun:test";\n${body}\n`);
   return dir;
 }
@@ -39,12 +42,13 @@ async function runWith(env: Record<string, string>, dir: string, ...args: string
 const passing = `test("adds", () => expect(1 + 1).toBe(2));`;
 
 describe("scripts/ci-tests.ts", () => {
-  test("all runs every file, unit leaves the flows out, flows runs only them, mac only its own list, and anything else is refused", async () => {
-    const dir = project({ a: passing, b: passing, c: passing }, ["c"], ["a", "c"]);
-    expect((await run(dir, "all")).err).toContain("across 3 files.");
+  test("all runs every file, unit leaves flows and phone out, flows/mac/phone run only their own lists, and anything else is refused", async () => {
+    const dir = project({ a: passing, b: passing, c: passing, d: passing }, ["c"], ["a", "c"], ["d"]);
+    expect((await run(dir, "all")).err).toContain("across 4 files.");
     expect((await run(dir, "unit")).err).toContain("across 2 files.");
     expect((await run(dir, "flows")).err).toContain("across 1 file.");
     expect((await run(dir, "mac")).err).toContain("across 2 files.");
+    expect((await run(dir, "phone")).err).toContain("across 1 file.");
     expect((await run(dir, "flows-a")).code).toBe(2);
     expect((await run(dir, "all", "--shard=1/2")).code).toBe(2);
   }, 30_000);
