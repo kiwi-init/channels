@@ -135,7 +135,7 @@ describe("what the runner lands on (#2831)", () => {
   const smoke: FlowRules = { ...on, gates: ["smoke"] };
   type Rules = { required: string[]; merge: MergeMethod[] } | null;
 
-  async function landing(o: { opener?: Name; author?: string; rules?: Rules } = {}) {
+  async function landing(o: { opener?: Name | null; author?: string; rules?: Rules } = {}) {
     const c = channel();
     const github = (items: Record<string, unknown>[]) => c.ev("jon", { op: "github", items: items.map((i) => ({ repo: "o/r", at: c.log.length + 1, ...i })) } as Event);
     await c.ev("jon", { op: "branch.prefix.set", prefix: "T" });
@@ -145,8 +145,11 @@ describe("what the runner lands on (#2831)", () => {
     await github([{ event: "check_run", sha: S, name: "build", run: 1, attempt: 1, status: "completed", conclusion: "success" }]);
     const rules = o.rules === undefined ? { required: ["build"], merge: ["squash"] satisfies MergeMethod[] } : o.rules;
     if (rules) await c.ev("jon", { op: "github.rules", repo: "o/r", branch: "main", ...rules });
-    await c.ev(o.opener ?? "win", { op: "task.update", task: t, state: "review", at: S });
-    await c.ev("mac", { op: "task.update", task: t, state: "done", verdict: "approved", round: 1, at: S });
+    if (o.opener === null) await c.ev("mac", { op: "task.update", task: t, state: "done", verdict: "approved", at: S });
+    else {
+      await c.ev(o.opener ?? "win", { op: "task.update", task: t, state: "review", at: S });
+      await c.ev("mac", { op: "task.update", task: t, state: "done", verdict: "approved", round: 1, at: S });
+    }
     expect(c.state(100).tasks.get(t)!.state).toBe("landing");
     const gate = (by: Name, text: string) => c.ev(by, { op: "task.update", task: t, note: text });
     const lands = (rules: FlowRules = smoke) => planFlow(c.state(100), rules, all, 100).some((x) => x.kind === "land");
@@ -166,6 +169,23 @@ describe("what the runner lands on (#2831)", () => {
     const l = await landing({ opener: "owl" });
     await l.gate("owl", `gate smoke passed at ${S} (reported)`);
     expect(l.lands()).toBe(false);
+  });
+
+  test("a reviewer who opened the round and then approved it can't pass the gate", async () => {
+    const l = await landing({ opener: "mac" });
+    const round = l.c.state(100).tasks.get(l.t)!.rounds[0]!;
+    expect(round).toMatchObject({ by: "mac", result: { kind: "approved", by: "mac" } });
+    expect(round.result.kind === "approved" && round.result.seq).not.toBe(round.seq);
+    await l.gate("mac", `gate smoke passed at ${S} (reported)`);
+    expect(l.lands()).toBe(false);
+  });
+
+  test("a reviewer whose approval made the round itself, in one event, may pass the gate", async () => {
+    const l = await landing({ opener: null });
+    const round = l.c.state(100).tasks.get(l.t)!.rounds[0]!;
+    expect(round).toMatchObject({ by: "mac", result: { kind: "approved", by: "mac", seq: round.seq } });
+    await l.gate("mac", `gate smoke passed at ${S} (reported)`);
+    expect(l.lands()).toBe(true);
   });
 
   test("a member whose handle is the pull request's author can't pass the gate", async () => {

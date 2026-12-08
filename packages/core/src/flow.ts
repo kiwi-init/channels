@@ -73,7 +73,7 @@ export function gateHead(state: ChannelState, t: Frozen<Task>): string | undefin
 }
 
 function builders(t: Frozen<Task>, pr: Frozen<GithubPr>): (name: string) => boolean {
-  const opened = t.rounds.filter((r) => !(r.result.kind === "approved" && r.result.by === r.by)).map((r) => r.by);
+  const opened = t.rounds.filter((r) => !(r.result.kind === "approved" && r.result.seq === r.seq)).map((r) => r.by);
   const names = new Set([t.owner, ...opened].filter((n) => n !== undefined));
   const author = pr.by?.toLowerCase();
   return (name) => names.has(name) || name.toLowerCase() === author;
