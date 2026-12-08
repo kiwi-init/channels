@@ -339,4 +339,39 @@ describe("an upload while the owner's first lease decision is outstanding", () =
     expect(db.storedBytes()).toBe(0);
     mem.close();
   });
+
+  test("a lookup that throws leaves a cold upload refused with storage intact, and it stores once the directory recovers and grants credit", async () => {
+    const { mem, db } = leaseRoom();
+    let broken = true;
+    let asked = 0;
+    const directory = {
+      list: async () => [],
+      reserve: async () => true,
+      release: async () => {},
+      person: async () => ({ plan: "free" as const, blocked: false }),
+      seen: async () => {},
+      lease: async () => {
+        asked++;
+        if (broken) throw new Error("the owner's store is out of reach");
+        return { grant: LEASE_BATCH, plan: "free" as const, limit: 100, remaining: 100, blocked: false };
+      },
+    };
+    const bytes = crypto.getRandomValues(new Uint8Array(600));
+
+    const cold = await upload(db, directory, bytes).then(
+      () => null,
+      (e: unknown) => e as { _tag?: string; retryAfter?: number },
+    );
+    expect(cold).toMatchObject({ _tag: "TooMany", retryAfter: 2 });
+    expect(asked).toBe(1);
+    expect(db.blob(await blobId(bytes))).toBeNull();
+    expect(db.storedBytes()).toBe(0);
+
+    broken = false;
+    await Bun.sleep(2_100);
+    await upload(db, directory, bytes);
+    expect(asked).toBe(2);
+    expect(db.blob(await blobId(bytes))?.length).toBe(600);
+    mem.close();
+  });
 });
