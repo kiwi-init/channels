@@ -1,6 +1,6 @@
 import { allSeats, type Config, type SeatRecord } from "../config.ts";
 import type { Activity, Reach } from "@kiwi/core/protocol.ts";
-import { pidAlive } from "../pid.ts";
+import { processRunning } from "../seats.ts";
 import { wakeKey } from "@kiwi/core/wake.ts";
 
 type Env = Record<string, string | undefined>;
@@ -57,11 +57,18 @@ export function activityEnv(record: SeatRecord, base: Env): Env | null {
 
 export type Attached = "listener" | "session" | "none";
 
-export function reachOf(attached: Attached, record: SeatRecord | null, activity: Activity | undefined, alive: (pid: number) => boolean = pidAlive, wakes = true, writing = false): Reach {
+export function reachOf(
+  attached: Attached,
+  record: SeatRecord | null,
+  activity: Activity | undefined,
+  running: (record: Pick<SeatRecord, "pid" | "started">) => boolean = processRunning,
+  wakes = true,
+  writing = false,
+): Reach {
   if (attached === "listener") return "listening";
   const heard = wakes || activity?.state === "working";
   if (attached === "session") return heard ? "running" : "unreachable";
-  if (record?.pid) return alive(record.pid) && heard ? "running" : "unreachable";
+  if (record?.pid) return running(record) && heard ? "running" : "unreachable";
   const working = activity?.state === "working";
   return (record?.harness === "grok" && working) || (record?.harness === "codex" && working && writing) ? "running" : "unreachable";
 }

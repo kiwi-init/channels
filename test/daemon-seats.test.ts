@@ -651,7 +651,7 @@ describe("presenceWords", () => {
 
 describe("reachOf", () => {
   const seat = (r: Partial<SeatRecord>): SeatRecord => ({ alias: "test", as: "a", ...r });
-  const alive = (pid: number) => pid === 7;
+  const alive = (r: Pick<SeatRecord, "pid" | "started">) => r.pid === 7;
 
   test("a session hold, as an older CLI's kiwi mcp takes, makes a seat running, not listening", () => {
     expect(reachOf("session", seat({ harness: "codex", session: "c" }), undefined, alive)).toBe("running");
@@ -699,6 +699,13 @@ describe("reachOf", () => {
   test("an idle session nobody listens for is unreachable", () => {
     expect(reachOf("none", seat({ harness: "grok", session: "g" }), { state: "idle", since: 1 }, alive)).toBe("unreachable");
     expect(reachOf("none", null, undefined, alive)).toBe("unreachable");
+  });
+
+  test("a reused pid whose start time differs reads unreachable, while matching start or start-less live pid still reads running (#2836)", () => {
+    const started = processStart(process.pid)!;
+    expect(reachOf("none", seat({ harness: "claude", pid: process.pid, started: "old-boot:1" }), undefined)).toBe("unreachable");
+    expect(reachOf("none", seat({ harness: "claude", pid: process.pid, started }), undefined)).toBe("running");
+    expect(reachOf("none", seat({ harness: "claude", pid: process.pid }), undefined)).toBe("running");
   });
 });
 
