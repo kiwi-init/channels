@@ -341,7 +341,7 @@ function rebind(dir: string, seats: readonly Binding[], who: Here, env: Record<s
 
 export type Rejoin = { kind: "same"; seat: Binding } | { kind: "rebound"; seat: Binding; from: string } | { kind: "legacy"; seat: Binding } | { kind: "refused"; why: string };
 
-function processGone(b: Pick<Binding, "pid" | "started">): boolean | null {
+export function processGone(b: Pick<Binding, "pid" | "started">): boolean | null {
   if (!b.pid) return null;
   if (!pidAlive(b.pid)) return true;
   return b.started ? processStart(b.pid) !== b.started : null;

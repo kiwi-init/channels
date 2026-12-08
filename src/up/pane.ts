@@ -9,7 +9,7 @@ import { claudeSession } from "../loop/claude.ts";
 import { descendantsOf, processes, type Proc } from "../loop/kimi.ts";
 import { runNow } from "../loop/tmux.ts";
 import { pidAlive } from "../pid.ts";
-import type { TmuxPlace } from "../tmux-pane.ts";
+import { OLDER_PANE_WHY, sameServerPane, type TmuxPlace } from "../tmux-pane.ts";
 import { word } from "./launch.ts";
 
 export const UP_TICKET = "KIWI_UP_TICKET";
@@ -72,12 +72,12 @@ const elsewhere = (why: string): PaneCheck => ({ kind: "elsewhere", why });
 const shellOf = (command: string): string => basename(command.replace(/^-/, ""));
 
 function located(rec: TmuxPlace, dir: string, probe: PaneProbe): PaneFacts | string {
-  if (!rec.where) return "its pane was recorded by an older Kiwi, which can't tell it from a later pane with the same number";
-  const byId = probe.facts(rec.socket, rec.pane);
-  if (byId && byId.server === rec.where.server) return byId;
-  const byAddress = probe.facts(rec.socket, `=${rec.where.address}`);
-  if (!byAddress || byAddress.server === rec.where.server) return "its pane is gone";
-  if (byAddress.path !== dir) return `tmux restarted, and the pane at ${rec.where.address} is in another folder`;
+  const same = sameServerPane(rec, (socket, pane) => probe.facts(socket, pane));
+  if (same.ok) return same.value;
+  if (same.kind === "older") return OLDER_PANE_WHY;
+  const byAddress = probe.facts(rec.socket, `=${same.where.address}`);
+  if (!byAddress || byAddress.server === same.where.server) return "its pane is gone";
+  if (byAddress.path !== dir) return `tmux restarted, and the pane at ${same.where.address} is in another folder`;
   return byAddress;
 }
 
