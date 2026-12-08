@@ -223,3 +223,39 @@ describe("one fetch of the log per agent command", () => {
     }
   });
 });
+
+describe("one fold per agent command (T24403)", () => {
+  const inAgent = async <A>(body: Effect.Effect<A, unknown, Agent>): Promise<A> => {
+    const was = process.env.KIWI_HOME;
+    process.env.KIWI_HOME = agent;
+    try {
+      return await runAgent(body);
+    } finally {
+      if (was === undefined) delete process.env.KIWI_HOME;
+      else process.env.KIWI_HOME = was;
+    }
+  };
+  const session = Effect.gen(function* () {
+    const cfg = (yield* (yield* Keystore).config).channels["budget"]!;
+    return yield* openSession("budget", cfg, "dev");
+  });
+
+  test("asking a session for its state again with nothing new reuses the fold, and it equals a fresh session's fold", async () => {
+    const s = await inAgent(session);
+    const first = await inAgent(s.state());
+    const again = await inAgent(s.state());
+    const fresh = await inAgent(Effect.flatMap(session, (other) => other.state()));
+    expect(again.state).toBe(first.state);
+    expect(again.state).toEqual(fresh.state);
+  });
+
+  test("a new message folds again", async () => {
+    const s = await inAgent(session);
+    const before = await inAgent(s.state());
+    const sent = sentSeq(await ok(owner, "--as", "lead", "send", "news after the fold"));
+    await until(async () => (await inAgent(s.state())).messages.at(-1)?.seq === sent, "the new message in the session's log");
+    const after = await inAgent(s.state());
+    expect(after.state).not.toBe(before.state);
+    expect(after.state.head).toBe(sent);
+  });
+});

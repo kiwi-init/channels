@@ -20,6 +20,18 @@ type WholeLog = Effect.Success<ReturnType<Channel["fx"]["history"]>>;
 
 const CACHE_TRIM_AT = 800;
 const CACHE_KEEP = 300;
+const FOLD_REUSE_MS = 1_000;
+
+interface LastFold {
+  messages: readonly Message[];
+  length: number;
+  roster: Roster;
+  rooms: RoomsFloor | null | undefined;
+  guard: GuardFloor | null | undefined;
+  base: FoldBase | null;
+  at: number;
+  state: ChannelState;
+}
 const UNREAD_KEPT = 800;
 
 const NOT_A_MEMBER = " isn't a member";
@@ -53,6 +65,7 @@ export class SessionState {
   protected partial = false;
   private replayed: { page: WholeLog | null } | null = null;
   private folded: ChannelState | null = null;
+  private lastFold: LastFold | null = null;
   private unreadDroppedTo = 0;
   readonly opened: number;
 
@@ -245,19 +258,19 @@ export class SessionState {
       });
       const kept: { base?: FoldBase } = {};
       const keep = this.snapshotDue?.(messages.at(-1)?.seq ?? 0) ? (b: FoldBase) => void (kept.base = b) : undefined;
-      let state = fold(messages, roster, Date.now(), this.roomsFloor, this.guardFloor, this.base, keep);
+      let state = this.foldOnce(messages, roster, keep);
       const unknown = [...state.rejected].some(([seq, why]) => seq > this.roomsCheckedAt && why.startsWith("no room "));
       if (unknown) {
         this.roomsCheckedAt = state.head;
         this.ch.forgetInfo();
         this.roomsFloor = yield* orNone(this.ch.fx.rooms());
-        state = fold(messages, roster, Date.now(), this.roomsFloor, this.guardFloor, this.base, keep);
+        state = this.foldOnce(messages, roster, keep);
       }
       if (strangers(state.rejected, Math.max(since, this.rosterCheckedAt))) {
         this.rosterCheckedAt = state.head;
         if (yield* refresh) {
           kept.base = undefined;
-          state = fold(messages, roster, Date.now(), this.roomsFloor, this.guardFloor, this.base, keep);
+          state = this.foldOnce(messages, roster, keep);
         }
       }
       if (kept.base && this.publish && (!strangers(kept.base.rejected, since) || fresh)) yield* this.publish(kept.base);
@@ -277,6 +290,24 @@ export class SessionState {
       }
       return state;
     });
+  }
+
+  private foldOnce(messages: Message[], roster: Roster, keep: ((base: FoldBase) => void) | undefined): ChannelState {
+    const now = Date.now();
+    const last = this.lastFold;
+    const same =
+      last !== null &&
+      last.messages === messages &&
+      last.length === messages.length &&
+      last.roster === roster &&
+      last.rooms === this.roomsFloor &&
+      last.guard === this.guardFloor &&
+      last.base === this.base &&
+      now - last.at < FOLD_REUSE_MS;
+    if (same && !keep) return last.state;
+    const state = fold(messages, roster, now, this.roomsFloor, this.guardFloor, this.base, keep);
+    this.lastFold = { messages, length: messages.length, roster, rooms: this.roomsFloor, guard: this.guardFloor, base: this.base, at: now, state };
+    return state;
   }
 
   private keepTail(older: FoldBase): Effect.Effect<void, never, Cursor> {
