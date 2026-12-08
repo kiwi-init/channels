@@ -11,10 +11,10 @@ import { blobId } from "@kiwi/core/crypto.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { githubHumanAuth } from "../src/relay/human.ts";
-import { LEASE_BATCH, PeopleBook, type Lease, type Plan } from "../src/relay/people.ts";
+import { LEASE_BATCH, PeopleBook, type Lease, type LeaseAsk, type Plan } from "../src/relay/people.ts";
 import { OPEN_POLICY, Policy, type RelayPolicy } from "../src/relay/policy.ts";
 import { Directory, RoomDb, RoomStore, type SqlParam } from "../src/relay/room.ts";
-import { leaseNow, storeBlob } from "../src/relay/room/messages.ts";
+import { leaseNow, leaseTake, leaseWant, storeBlob } from "../src/relay/room/messages.ts";
 
 setDefaultTimeout(30_000);
 
@@ -189,6 +189,7 @@ describe("an upload while the owner's first lease decision is outstanding", () =
 
   function heldDirectory() {
     let asked = 0;
+    const asks: { user: string; ask: LeaseAsk }[] = [];
     let answer!: (lease: Lease) => void;
     const held = new Promise<Lease>((res) => (answer = res));
     const directory = {
@@ -197,20 +198,26 @@ describe("an upload while the owner's first lease decision is outstanding", () =
       release: async () => {},
       person: async () => ({ plan: "free" as const, blocked: false }),
       seen: async () => {},
-      lease: async () => {
+      lease: async (user: string, ask: LeaseAsk) => {
         asked++;
+        asks.push({ user, ask });
         return held;
       },
     };
-    return { directory, asked: () => asked, answer: (lease: Lease) => answer(lease) };
+    return { directory, asks, asked: () => asked, answer: (lease: Lease) => answer(lease) };
   }
 
-  const upload = (db: RoomDb, directory: ReturnType<typeof heldDirectory>["directory"], bytes: Uint8Array<ArrayBuffer>) =>
+  type People = ReturnType<typeof heldDirectory>["directory"];
+
+  const roomLayer = (db: RoomDb, directory: People) =>
+    Layer.mergeAll(Layer.succeed(RoomStore, db), Layer.succeed(Policy, { ...OPEN_POLICY, personMessagesPerDay: 100 }), Layer.succeed(Directory, directory));
+
+  const upload = (db: RoomDb, directory: People, bytes: Uint8Array<ArrayBuffer>) =>
     Effect.runPromise(
       Effect.gen(function* () {
         yield* leaseNow;
         yield* storeBlob(yield* Effect.promise(() => blobId(bytes)), bytes, "owner");
-      }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(RoomStore, db), Layer.succeed(Policy, { ...OPEN_POLICY, personMessagesPerDay: 100 }), Layer.succeed(Directory, directory)))),
+      }).pipe(Effect.provide(roomLayer(db, directory))),
     );
 
   const until = async (done: () => boolean) => {
@@ -262,6 +269,32 @@ describe("an upload while the owner's first lease decision is outstanding", () =
     expect(people.asked()).toBe(1);
     expect(db.blob(await blobId(one))?.length).toBe(600);
     expect(db.blob(await blobId(two))?.length).toBe(700);
+    mem.close();
+  });
+
+  test("an upload while a socket send's lookup is outstanding stores nothing, whatever that lookup answers", async () => {
+    const { mem, db } = leaseRoom();
+    const people = heldDirectory();
+    const bytes = crypto.getRandomValues(new Uint8Array(600));
+
+    const want = await Effect.runPromise(leaseWant.pipe(Effect.provide(roomLayer(db, people.directory))));
+    const { user, ask } = want.lease!;
+    const socketLookup = people.directory.lease(user, ask);
+    await until(() => people.asked() === 1);
+
+    const refused = await upload(db, people.directory, bytes).then(
+      () => "",
+      (e: unknown) => String(e),
+    );
+    expect(refused).toContain("allowance");
+    expect(db.blob(await blobId(bytes))).toBeNull();
+    expect(db.storedBytes()).toBe(0);
+
+    people.answer({ grant: 0, plan: "free", limit: 100, remaining: 0, blocked: true });
+    await Effect.runPromise(leaseTake(await socketLookup, ask.day).pipe(Effect.provide(roomLayer(db, people.directory))));
+    expect(db.blob(await blobId(bytes))).toBeNull();
+    expect(db.storedBytes()).toBe(0);
+    expect(people.asks.map((a) => a.user)).toEqual(["github_2"]);
     mem.close();
   });
 });
