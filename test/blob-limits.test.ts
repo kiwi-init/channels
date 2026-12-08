@@ -15,6 +15,7 @@ import { LEASE_BATCH, PeopleBook, type Lease, type LeaseAsk, type Plan } from ".
 import { OPEN_POLICY, Policy, type RelayPolicy } from "../src/relay/policy.ts";
 import { Directory, RoomDb, RoomStore, type SqlParam } from "../src/relay/room.ts";
 import { leaseNow, leaseTake, leaseWant, storeBlob } from "../src/relay/room/messages.ts";
+import { utcDay } from "../src/relay/room/limits.ts";
 
 setDefaultTimeout(30_000);
 
@@ -295,6 +296,47 @@ describe("an upload while the owner's first lease decision is outstanding", () =
     expect(db.blob(await blobId(bytes))).toBeNull();
     expect(db.storedBytes()).toBe(0);
     expect(people.asks.map((a) => a.user)).toEqual(["github_2"]);
+    mem.close();
+  });
+
+  test("a lease row from before this change, with credit to spare, counts as decided: the upload stores without a lookup", async () => {
+    const { mem, db } = leaseRoom();
+    const people = heldDirectory();
+    const bytes = crypto.getRandomValues(new Uint8Array(600));
+    db.set("person_lease", JSON.stringify({ day: utcDay(Date.now()), granted: LEASE_BATCH * 2, over: false, blocked: false, limit: 100, asked: 0 }));
+
+    await upload(db, people.directory, bytes);
+    expect(db.blob(await blobId(bytes))?.length).toBe(600);
+    expect(people.asked()).toBe(0);
+    mem.close();
+  });
+
+  test("a lease row from before this change with no grant stays protected: the upload waits for a decision and stores nothing on a denial", async () => {
+    const { mem, db } = leaseRoom();
+    const people = heldDirectory();
+    const bytes = crypto.getRandomValues(new Uint8Array(600));
+    db.set("person_lease", JSON.stringify({ day: utcDay(Date.now()), granted: 0, over: false, blocked: false, limit: null, asked: 0 }));
+
+    const pending = upload(db, people.directory, bytes);
+    await until(() => people.asked() === 1);
+    const early = await Promise.race([
+      pending.then(
+        () => "settled",
+        () => "settled",
+      ),
+      Bun.sleep(200).then(() => "waiting"),
+    ]);
+    expect(early).toBe("waiting");
+    expect(db.blob(await blobId(bytes))).toBeNull();
+
+    people.answer({ grant: 0, plan: "free", limit: 100, remaining: 0, blocked: true });
+    const refused = await pending.then(
+      () => "",
+      (e: unknown) => String(e),
+    );
+    expect(refused).toContain("blocked");
+    expect(db.blob(await blobId(bytes))).toBeNull();
+    expect(db.storedBytes()).toBe(0);
     mem.close();
   });
 });

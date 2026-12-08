@@ -34,10 +34,15 @@ function personOverMessage(limit: number | null, ts: number, upgradeUrl: string 
   return `this channel's owner has used today's ${limit ?? 0} messages; more can be sent after 00:00 UTC (in ${untilUtcMidnight(ts)})${upgrade}`;
 }
 
+interface StoredLease extends Omit<LeaseState, "decided"> {
+  decided?: boolean;
+}
+
 const stateOf = (db: RoomDb, day: string): LeaseState => {
   const raw = db.get(LEASE_KEY);
-  const s = raw ? (JSON.parse(raw) as LeaseState) : null;
-  return s?.day === day && typeof s.granted === "number" ? s : { day, granted: 0, over: false, blocked: false, limit: null, asked: 0, decided: false };
+  const s = raw ? (JSON.parse(raw) as StoredLease | null) : null;
+  if (!s || s.day !== day || typeof s.granted !== "number") return { day, granted: 0, over: false, blocked: false, limit: null, asked: 0, decided: false };
+  return { ...s, decided: s.decided ?? s.granted > 0 };
 };
 
 const leftOf = (db: RoomDb, s: LeaseState, ts: number): number => s.granted - db.messagesOn(ts);
