@@ -527,6 +527,7 @@ const routes: RoomRoute[] = [
         const { req } = yield* Request_;
         const bytes = yield* Effect.tryPromise({ try: () => readCapped(req, MAX_BLOB_BYTES), catch: () => new BadRequest({ message: "send the image's encrypted bytes" }) });
         if (!bytes) return yield* new TooLarge({ message: "image too large" });
+        yield* leaseNow;
         yield* storeBlob(m[1]!, bytes, me);
         return { data: { id: m[1]! }, fx: { expireAt: (yield* touch) ?? undefined } };
       }),

@@ -164,11 +164,14 @@ export const storeBlob = Effect.fn("Room.storeBlob")(function* (id: string, byte
   const cap = policy.bytesPerChannel;
   if (bytes.length > cap) return yield* new TooLarge({ message: `that image is bigger than this channel may hold (${formatBytes(cap)})` });
   const at = yield* Clock.currentTimeMillis;
+  yield* checkLease(db, policy, utcDay(at), at);
   const head = db.head();
   let stored = db.storedBytes();
-  if (stored + bytes.length > cap) stored -= db.dropOldest(stored + bytes.length - cap) + db.pruneBlobs();
-  if (stored + bytes.length > cap) stored -= db.dropOldestBlobs(stored + bytes.length - cap);
-  if (stored + bytes.length > cap) stored -= db.dropSnapshot();
+  if (stored + bytes.length > cap) {
+    if (db.blobBytes() < stored + bytes.length - cap) return yield* new TooLarge({ message: `this channel is full (${formatBytes(cap)})` });
+    stored -= db.pruneBlobs();
+    if (stored + bytes.length > cap) stored -= db.dropOldestBlobs(stored + bytes.length - cap);
+  }
   db.putBlob(id, bytes, at);
   const u = db.counters();
   db.setCounters({ bytes: stored + bytes.length, day: u?.day ?? "", n: u?.n ?? 0, head });
