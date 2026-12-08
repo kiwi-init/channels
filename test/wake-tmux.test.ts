@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tmuxPastesFlag } from "../src/loop/kimi.ts";
 import { processStart } from "../src/pid.ts";
-import { PLACE_FORMAT, placeFacts, type PaneAddress } from "../src/tmux-pane.ts";
+import { paneServer, PLACE_FORMAT, placeFacts, type PaneAddress } from "../src/tmux-pane.ts";
 import { wakeHarness } from "./wake-harness.ts";
 
 setDefaultTimeout(60_000);
@@ -120,7 +120,7 @@ describe.skipIf(!tmuxPastes)("waking an idle agy agent by typing into its own tm
         "#!/bin/sh",
         'for a in "$@"; do',
         '  case "$a" in',
-        "    display-message) echo 1700000999; exit 0 ;;",
+        "    display-message) printf '%s\\t%s\\n' '%41' '1700000999'; exit 0 ;;",
         `    capture-pane) printf '%s\\n' ${JSON.stringify(IDLE)}; exit 0 ;;`,
         `    paste-buffer) echo pasted >> ${JSON.stringify(typedLog)}; exit 0 ;;`,
         "  esac",
@@ -168,6 +168,30 @@ describe.skipIf(!tmuxPastes)("waking an idle agy agent by typing into its own tm
     });
     await w.ownerCh.send("wake for exited process", { to: ["claude"] });
     await until("the wake refusal is logged", () => wakeRows().length > beforeRows, 15_000);
+    expect(typed().length).toBe(beforeTyped);
+    expect(wakeRows().at(-1)).toContain("\tfailed\tits tmux pane is gone\t");
+    expect((await seat())?.wake.last?.ok).toBe(false);
+    const afterFirst = wakeRows().length;
+    await Bun.sleep(2_000);
+    expect(wakeRows().length).toBe(afterFirst);
+  });
+
+  test("same server with a live pid whose start time changed is refused, and a missing pane id probes as null", async () => {
+    expect(paneServer(sock, pane, "tmux")).toEqual({ server: where!.server });
+    expect(paneServer(sock, "%999", "tmux")).toBeNull();
+
+    await quiet();
+    const beforeRows = wakeRows().length;
+    const beforeTyped = typed().length;
+    bindAs({
+      harness: "agy",
+      session: "conv-1",
+      pid: livePid,
+      started: "0",
+      tmux: { socket: sock, pane, ...(where ? { where } : {}) },
+    });
+    await w.ownerCh.send("wake for reused pid", { to: ["claude"] });
+    await until("the reused-pid refusal is logged", () => wakeRows().length > beforeRows, 15_000);
     expect(typed().length).toBe(beforeTyped);
     expect(wakeRows().at(-1)).toContain("\tfailed\tits tmux pane is gone\t");
     expect((await seat())?.wake.last?.ok).toBe(false);

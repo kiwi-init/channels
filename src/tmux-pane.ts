@@ -41,10 +41,10 @@ export function sameServerPane<T extends { server: string }>(place: TmuxPlace, r
 }
 
 export function paneServer(socket: string, pane: string, bin: string): { server: string } | null {
-  const r = runNow([bin, "-u", "-S", socket, "display-message", "-p", "-t", pane, "#{start_time}"]);
+  const r = runNow([bin, "-u", "-S", socket, "display-message", "-p", "-t", pane, "#{pane_id}\t#{start_time}"]);
   if (r.status !== 0) return null;
-  const server = r.stdout.trim();
-  return SERVER_START.test(server) ? { server } : null;
+  const [id, server] = r.stdout.replace(/\r?\n$/, "").split("\t");
+  return id === pane && server && SERVER_START.test(server) ? { server } : null;
 }
 
 export function placeFacts(line: string): { pid: number; where?: PaneAddress } {
