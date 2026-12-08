@@ -600,6 +600,11 @@ export class RoomDb {
     return freed;
   }
 
+  blobBytes(): number {
+    if (!this.hasBlobs()) return 0;
+    return this.sql.all<{ n: number }>("SELECT COALESCE(SUM(size), 0) AS n FROM blobs")[0]?.n ?? 0;
+  }
+
   dropOldestBlobs(need: number): number {
     if (!this.hasBlobs()) return 0;
     let freed = 0;
