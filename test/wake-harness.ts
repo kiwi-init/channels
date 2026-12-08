@@ -32,7 +32,7 @@ export interface WakeHarness {
   stopDaemon(): Promise<void>;
 }
 
-export function wakeHarness(opts: DaemonOptions = {}): WakeHarness {
+export function wakeHarness(opts: DaemonOptions & { now?: () => number } = {}): WakeHarness {
   const home = mkdtempSync(join(tmpdir(), "kiwi-wake-"));
   const dataDir = mkdtempSync(join(tmpdir(), "kiwi-wake-relay-"));
   const bin = mkdtempSync(join(tmpdir(), "kiwi-wake-bin-"));
@@ -121,14 +121,14 @@ export function wakeHarness(opts: DaemonOptions = {}): WakeHarness {
 
   const quiet = async (): Promise<number> => {
     await readAll();
-    await Bun.sleep(1_600);
+    await Bun.sleep(Math.max(450, (opts.wakeGapMs ?? 400) + 100));
     return calls().length;
   };
 
   beforeAll(async () => {
     fake("codex");
     fake("opencode");
-    server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir });
+    server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, ...(opts.now ? { now: opts.now } : {}) });
     relay = server.url.origin;
     port = Number(server.url.port);
     const owner = await generateIdentity("human");
@@ -141,7 +141,7 @@ export function wakeHarness(opts: DaemonOptions = {}): WakeHarness {
     bindAs({ harness: "codex", session: "thread-1" });
     await readAll();
     void ownerCh.stream(await ownerCh.head(), () => {}, { signal: watching.signal, onPresence: (p) => heard.push(p) });
-    daemon = await startDaemon(undefined, { beaconMs: 2_000, wakeDelayMs: 800, wakeGapMs: 1_500, wakeOutstandingMs: 5_000, ...opts });
+    daemon = await startDaemon(undefined, { beaconMs: 400, activityMs: 400, wakeDelayMs: 200, wakeGapMs: 400, wakeOutstandingMs: 1_500, ...opts });
     await until("claude's seat", async () => (await seat()) !== undefined);
   });
 
@@ -186,7 +186,7 @@ export function wakeHarness(opts: DaemonOptions = {}): WakeHarness {
     quiet,
     stopRelay: () => server?.stop(true),
     startRelayAgain: () => {
-      server = startRelay({ port, hostname: "127.0.0.1", dataDir });
+      server = startRelay({ port, hostname: "127.0.0.1", dataDir, ...(opts.now ? { now: opts.now } : {}) });
     },
     stopDaemon: async () => {
       await daemon?.stop();

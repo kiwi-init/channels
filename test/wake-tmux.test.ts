@@ -96,7 +96,7 @@ describe.skipIf(!tmuxPastes)("waking an idle agy agent by typing into its own tm
     await Bun.sleep(300);
     const sent = Date.now();
     await w.ownerCh.send("a message for the agy agent", { to: ["claude"] });
-    await Bun.sleep(3_000);
+    await Bun.sleep(900);
     expect(typed()).toEqual([]);
 
     writeFileSync(state, "idle");
@@ -146,7 +146,7 @@ describe.skipIf(!tmuxPastes)("waking an idle agy agent by typing into its own tm
       expect(row).toContain("\tfailed\tits tmux pane is gone\t");
       expect((await seat())?.wake.last?.ok).toBe(false);
       const afterFirst = wakeRows().length;
-      await Bun.sleep(2_000);
+      await Bun.sleep(800);
       expect(wakeRows().length).toBe(afterFirst);
     } finally {
       if (prevTmux === undefined) delete process.env.KIWI_TMUX;
@@ -172,7 +172,7 @@ describe.skipIf(!tmuxPastes)("waking an idle agy agent by typing into its own tm
     expect(wakeRows().at(-1)).toContain("\tfailed\tits tmux pane is gone\t");
     expect((await seat())?.wake.last?.ok).toBe(false);
     const afterFirst = wakeRows().length;
-    await Bun.sleep(2_000);
+    await Bun.sleep(800);
     expect(wakeRows().length).toBe(afterFirst);
   });
 
@@ -196,7 +196,7 @@ describe.skipIf(!tmuxPastes)("waking an idle agy agent by typing into its own tm
     expect(wakeRows().at(-1)).toContain("\tfailed\tits tmux pane is gone\t");
     expect((await seat())?.wake.last?.ok).toBe(false);
     const afterFirst = wakeRows().length;
-    await Bun.sleep(2_000);
+    await Bun.sleep(800);
     expect(wakeRows().length).toBe(afterFirst);
   });
 
@@ -218,7 +218,7 @@ describe.skipIf(!tmuxPastes)("waking an idle agy agent by typing into its own tm
     expect(row).toContain("rejoin");
     expect((await seat())?.wake.last?.ok).toBe(false);
     const afterFirst = wakeRows().length;
-    await Bun.sleep(2_000);
+    await Bun.sleep(800);
     expect(wakeRows().length).toBe(afterFirst);
   });
 });

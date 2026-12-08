@@ -64,9 +64,10 @@ const READS: string[][] = [
 
 async function readsTakeNothing(h: string, who: Record<string, string>, cwd: string, channel: string[]) {
   const before = ownership(h);
-  for (const read of READS) {
-    const r = await run(h, [...channel, ...read], who, cwd);
-    expect({ read, code: r.code, asked: r.err.includes("pass --as NAME"), now: ownership(h) }).toEqual({ read, code: 1, asked: true, now: before });
+  for (let i = 0; i < READS.length; i += 6) {
+    const batch = READS.slice(i, i + 6);
+    const results = await Promise.all(batch.map(async (read) => ({ read, r: await run(h, [...channel, ...read], who, cwd) })));
+    for (const { read, r } of results) expect({ read, code: r.code, asked: r.err.includes("pass --as NAME"), now: ownership(h) }).toEqual({ read, code: 1, asked: true, now: before });
   }
 }
 
