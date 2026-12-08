@@ -68,8 +68,10 @@ const statusOf = Effect.fn("Channel.statusOf")(function* (
     if (!r.revealed) yield* callRelay(relay, roomId, `/requests/${requestId}/reveal`, { method: "POST", identity: id, body: JSON.stringify({ nonce }) });
     return { status: "pending", code: yield* Effect.promise(() => joinCheckCode(roomId, id.pk, ownerNonce, nonce)) };
   }
+  const epoch = r.epoch ?? 0;
   const keys = yield* Effect.promise(() => unwrapKeys(id, roomId, r.keys ?? {}, info.ownerPk, r.delegation, { live: true }));
-  return { status: "approved", access: { roomId, ownerPk: info.ownerPk, ownerXpk: info.ownerXpk, ...keepHeld({ epoch: 0, keys: {} }, { epoch: r.epoch ?? 0, keys }), signedKeys } };
+  if (!Number.isSafeInteger(epoch) || epoch < 0 || !keys[String(epoch)]) throw new Error("the relay's approval carried no verified key for the channel's current epoch; refusing");
+  return { status: "approved", access: { roomId, ownerPk: info.ownerPk, ownerXpk: info.ownerXpk, ...keepHeld({ epoch: 0, keys: {} }, { epoch, keys }), signedKeys } };
 });
 
 export const joinFx = {

@@ -360,13 +360,18 @@ describe("revoking and expiry stop a delegate at once", () => {
       await expect(Channel.joinStatus(fakeRelay, code, joiner, "req-1")).rejects.toThrow("owner signature that doesn't check out");
 
       reply = { status: "approved", epoch: 0, keys: wrapped, delegation: JSON.stringify(expired) };
-      const approvedExpired = await Channel.joinStatus(fakeRelay, code, joiner, "req-1");
-      expect(approvedExpired.status).toBe("approved");
-      if (approvedExpired.status === "approved") expect(approvedExpired.access.keys).toEqual({});
+      await expect(Channel.joinStatus(fakeRelay, code, joiner, "req-1")).rejects.toThrow("no verified key for the channel's current epoch");
+      await expect(Channel.watchJoin(fakeRelay, code, joiner, "req-1", null, 0)).rejects.toThrow("no verified key for the channel's current epoch");
 
-      const watchedExpired = await Channel.watchJoin(fakeRelay, code, joiner, "req-1", null, 0);
-      expect(watchedExpired.status?.status).toBe("approved");
-      if (watchedExpired.status?.status === "approved") expect(watchedExpired.status.access.keys).toEqual({});
+      const ownerKey0 = newChannelKey();
+      const key1 = newChannelKey();
+      const olderOnly = {
+        "0": await wrapFor(owner, roomId, 0, joiner.pk, joiner.xpk!, ownerKey0),
+        "1": await wrapFor(delegate, roomId, 1, joiner.pk, joiner.xpk!, key1),
+      };
+      reply = { status: "approved", epoch: 1, keys: olderOnly, delegation: JSON.stringify(expired) };
+      await expect(Channel.joinStatus(fakeRelay, code, joiner, "req-1")).rejects.toThrow("no verified key for the channel's current epoch");
+      await expect(Channel.watchJoin(fakeRelay, code, joiner, "req-1", null, 0)).rejects.toThrow("no verified key for the channel's current epoch");
 
       const ownerKey1 = newChannelKey();
       const mixed = { ...wrapped, "1": await wrapFor(owner, roomId, 1, joiner.pk, joiner.xpk!, ownerKey1) };
