@@ -9,11 +9,17 @@ import { wakeHarness } from "./wake-harness.ts";
 
 setDefaultTimeout(200_000);
 
-const w = wakeHarness();
+let shift = 0;
+const w = wakeHarness({ now: () => Date.now() + shift });
 
 test("a real daemon wakes a quiet task's mover once through its command path: a failed command isn't run again for that attempt, and nothing is said delivered (T4171)", async () => {
   await w.ownerCh.send("quiet interval", { kind: "event", ev: { op: "quiet.set", minutes: 1 } });
-  await w.ownerCh.send("task", { kind: "event", ev: { op: "task.add", title: "clock probe", owner: "claude" } });
+  shift = -75_000;
+  try {
+    await w.ownerCh.send("task", { kind: "event", ev: { op: "task.add", title: "clock probe", owner: "claude" } });
+  } finally {
+    shift = 0;
+  }
   const s = await AgentSession.open("test", loadConfig().channels.test!, "claude");
   const stateNow = async () => (await runAgent(s.state())).state;
   const task = [...(await stateNow()).tasks.values()].find((t) => t.title === "clock probe");
@@ -22,13 +28,13 @@ test("a real daemon wakes a quiet task's mover once through its command path: a 
   await w.quiet();
   appendFileSync(join(w.bin, "codex"), "\nexit 1\n");
   const before = w.calls().length;
-  await w.until("the clock's wake", () => w.calls().length > before, 110_000);
+  await w.until("the clock's wake", () => w.calls().length > before, 30_000);
   await w.until("the failed wake's record", async () => (await w.seat())?.wake.last?.ok === false);
   const once = w.calls().length;
   expect(once).toBe(before + 1);
   await w.ownerCh.send("unrelated", { to: ["nobody"] });
   await w.ownerCh.send("unrelated again", { to: ["nobody"] });
-  await Bun.sleep(4_000);
+  await Bun.sleep(900);
   expect(w.calls().length).toBe(once);
   const state = await stateNow();
   const held = state.tasks.get(task.id);

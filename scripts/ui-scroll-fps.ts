@@ -346,25 +346,45 @@ try {
   report.nodes = await page.evaluate(() => document.querySelectorAll(".main .feed *").length);
   if (css) await page.addStyleTag({ path: resolve(css) });
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(check ? 300 : 1500);
   const longOn = await arm(page);
 
-  const trackpad = [
-    { dy: -30, frames: 180 },
-    { dy: 30, frames: 180 },
-  ];
-  const fling = [
-    { dy: -120, frames: 90 },
-    { dy: 120, frames: 90 },
-  ];
-  const far = [
-    { dy: -120, frames: 400 },
-    { dy: 120, frames: 400 },
-  ];
-  const thrown = [
-    { dy: -120, frames: 400 },
-    { dy: 1_000_000, frames: 1200, rest: 120 },
-  ];
+  const trackpad = check
+    ? [
+        { dy: -60, frames: 40 },
+        { dy: 60, frames: 40 },
+      ]
+    : [
+        { dy: -30, frames: 180 },
+        { dy: 30, frames: 180 },
+      ];
+  const fling = check
+    ? [
+        { dy: -180, frames: 30 },
+        { dy: 180, frames: 30 },
+      ]
+    : [
+        { dy: -120, frames: 90 },
+        { dy: 120, frames: 90 },
+      ];
+  const far = check
+    ? [
+        { dy: -300, frames: 80 },
+        { dy: 300, frames: 80 },
+      ]
+    : [
+        { dy: -120, frames: 400 },
+        { dy: 120, frames: 400 },
+      ];
+  const thrown = check
+    ? [
+        { dy: -300, frames: 80 },
+        { dy: 1_000_000, frames: 160, rest: 30 },
+      ]
+    : [
+        { dy: -120, frames: 400 },
+        { dy: 1_000_000, frames: 1200, rest: 120 },
+      ];
   const idles: Frames[] = [];
   const runs: Frames[] = [];
   const flings: Frames[] = [];
@@ -403,21 +423,23 @@ try {
   report.jumps = jumps.flatMap((f) => f.jumps).length;
   report.jumpMax = round(Math.max(0, ...jumps.flatMap((f) => f.jumps)));
 
-  const sends: Frames[] = [];
-  const sendsUp: Frames[] = [];
-  await page.locator(".main .composer textarea").first().click();
-  for (let i = 0; i < Math.max(TIMED, 1); i++) {
-    await page.evaluate(() => document.querySelector(".main .feed")?.scrollTo({ top: 1e9 }));
-    await page.waitForTimeout(200);
-    await page.keyboard.type(`perf send ${i}`);
-    sends.push(await watch(page, 1200, () => page.keyboard.press("ControlOrMeta+Enter")));
-    await page.keyboard.type(`perf send up ${i}`);
-    await page.evaluate(() => document.querySelector(".main .feed")?.scrollBy({ top: -3000 }));
-    await page.waitForTimeout(200);
-    sendsUp.push(await watch(page, 1200, () => page.keyboard.press("ControlOrMeta+Enter")));
+  if (!check) {
+    const sends: Frames[] = [];
+    const sendsUp: Frames[] = [];
+    await page.locator(".main .composer textarea").first().click();
+    for (let i = 0; i < Math.max(TIMED, 1); i++) {
+      await page.evaluate(() => document.querySelector(".main .feed")?.scrollTo({ top: 1e9 }));
+      await page.waitForTimeout(200);
+      await page.keyboard.type(`perf send ${i}`);
+      sends.push(await watch(page, 1200, () => page.keyboard.press("ControlOrMeta+Enter")));
+      await page.keyboard.type(`perf send up ${i}`);
+      await page.evaluate(() => document.querySelector(".main .feed")?.scrollBy({ top: -3000 }));
+      await page.waitForTimeout(200);
+      sendsUp.push(await watch(page, 1200, () => page.keyboard.press("ControlOrMeta+Enter")));
+    }
+    report.sendAtBottom = stats(sends, longOn);
+    report.sendScrolledUp = stats(sendsUp, longOn);
   }
-  report.sendAtBottom = stats(sends, longOn);
-  report.sendScrolledUp = stats(sendsUp, longOn);
   if (errors.length) throw new Error(`the page threw:\n${errors.join("\n")}`);
 } finally {
   await browser.close();

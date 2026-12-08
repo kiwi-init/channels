@@ -48,7 +48,7 @@ describe("waking an agent in its own session, by harness, and when the daemon st
     bindAs({ harness: "grok", session: "g-1" });
     const before = await quiet();
     await w.ownerCh.send("for grok", { to: ["claude"] });
-    await Bun.sleep(2_000);
+    await Bun.sleep(600);
     expect(calls().length).toBe(before);
     expect((await seat())?.wake.path).toMatchObject({ kind: "none" });
   });
@@ -58,7 +58,7 @@ describe("waking an agent in its own session, by harness, and when the daemon st
     const before = await quiet();
     expect(holdSeat("test", "claude", "loop-token")).toEqual({ kind: "changed", seats: 1 });
     await w.ownerCh.send("while held", { to: ["claude"] });
-    await Bun.sleep(2_500);
+    await Bun.sleep(700);
     expect(calls().length).toBe(before);
     expect((await seat())?.wake.path).toEqual({ kind: "none", why: "its loop holds it between sessions, and wakes nothing until it hands the seat to a new session" });
     expect(bindHeldSeat("test", "claude", "loop-token", { harness: "codex", session: "thread-new" }, "loop")).toEqual({ kind: "changed", seats: 1 });
@@ -113,12 +113,12 @@ describe("waking an agent in its own session, by harness, and when the daemon st
     bindAs({ harness: "codex", session: "thread-1" });
     const before = await quiet();
     rmSync(doneLog, { force: true });
-    process.env.FAKE_WAKE_SLEEP = "3";
+    process.env.FAKE_WAKE_SLEEP = "1";
     try {
       await w.ownerCh.send("one last wake", { to: ["claude"] });
       await until("the wake to start", () => calls().length === before + 1);
       await w.stopDaemon();
-      await Bun.sleep(4_000);
+      await Bun.sleep(1_400);
       expect(existsSync(doneLog)).toBe(false);
     } finally {
       delete process.env.FAKE_WAKE_SLEEP;

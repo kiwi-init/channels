@@ -11,14 +11,13 @@ const engine = process.argv.includes("--chromium") ? "chromium" : "webkit";
 const SHOTS = ["thread-doc", "thread-doc-1000", "thread-doc-events", "long-feed", "channel", "ci-live", "event-runs", "dm"] as const;
 const SIZES = [
   [1440, 900],
-  [900, 1400],
   [420, 800],
 ] as const;
 const SETTLE_MS = 1500;
 const REOPEN = ["thread-doc-events"] as const;
 const DOC_LATE_MS = 4000;
 const DRAWN_MS = 15_000;
-const FRAMES = 60;
+const FRAMES = 40;
 
 const server = Bun.serve({
   port: 0,

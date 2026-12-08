@@ -52,7 +52,7 @@ beforeAll(async () => {
   saveConfig({ channels: { test: { ...(await Channel.resume(relay, made.code, agent)), relay, code: made.code, as: "claude" } } });
   saveIdentity(agent, made.access.roomId);
   void ownerCh.stream(await ownerCh.head(), () => {}, { signal: watching.signal, onPresence: (p) => heard.push(p) });
-  daemon = await startDaemon(undefined, { beaconMs: 300, listenerGraceMs: 0 });
+  daemon = await startDaemon(undefined, { beaconMs: 300, activityMs: 300, listenerGraceMs: 0 });
 });
 
 afterAll(async () => {

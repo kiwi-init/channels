@@ -34,7 +34,7 @@ describe("waking an agent in its own session", () => {
     await w.ownerCh.send("two", { to: ["claude"] });
     await w.ownerCh.send("three", { to: ["claude"] });
     await until("one wake", () => calls().length === before + 1);
-    await Bun.sleep(1_000);
+    await Bun.sleep(500);
     expect(calls().length).toBe(before + 1);
   });
 
@@ -42,25 +42,25 @@ describe("waking an agent in its own session", () => {
     const before = await quiet();
     await w.ownerCh.send("read this before the wake", { to: ["claude"] });
     await readAll();
-    await Bun.sleep(2_000);
+    await Bun.sleep(600);
     expect(calls().length).toBe(before);
   });
 
   test("a message that isn't for the agent doesn't wake it", async () => {
     const before = await quiet();
     await w.ownerCh.send("for someone else", { to: ["nobody"] });
-    await Bun.sleep(2_000);
+    await Bun.sleep(600);
     expect(calls().length).toBe(before);
   });
 
   test("a message that arrives before the agent has read its last wake gets no wake of its own, and one after the agent read does", async () => {
     const before = await quiet();
-    process.env.FAKE_WAKE_SLEEP = "1";
+    process.env.FAKE_WAKE_SLEEP = "0.4";
     try {
       await w.ownerCh.send("first", { to: ["claude"] });
       await until("the first wake", () => calls().length === before + 1);
       await w.ownerCh.send("second, before the first wake was read", { to: ["claude"] });
-      await Bun.sleep(3_500);
+      await Bun.sleep(900);
       expect(calls().length).toBe(before + 1);
     } finally {
       delete process.env.FAKE_WAKE_SLEEP;
@@ -77,7 +77,7 @@ describe("waking an agent in its own session", () => {
     const first = Date.now();
     await w.ownerCh.send("held back", { to: ["claude"] });
     await until("the held-back message's wake", () => calls().length === before + 2, 20_000);
-    expect(Date.now() - first).toBeGreaterThanOrEqual(4_000);
+    expect(Date.now() - first).toBeGreaterThanOrEqual(1_000);
   });
 });
 

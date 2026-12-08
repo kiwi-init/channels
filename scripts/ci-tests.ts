@@ -2,7 +2,7 @@ import { Glob } from "bun";
 import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { FLOWS, MAC } from "./ci-flows.ts";
+import { FLOWS, MAC, PHONE } from "./ci-flows.ts";
 import { noteLine, shouldKill, SILENT_MS, verdict, watching } from "./ci-watchdog.ts";
 import { GRACE_MS, stopOwned } from "./ci-owned.ts";
 
@@ -10,12 +10,32 @@ const [group = "", ...extra] = process.argv.slice(2);
 const all = [...new Glob("test/*.test.ts").scanSync(), ...new Glob("ui/src/**/*.test.{ts,tsx}").scanSync(), ...new Glob("packages/*/src/**/*.test.{ts,tsx}").scanSync()].sort();
 const flows = FLOWS.map((name) => `test/${name}.test.ts`);
 const mac = MAC.map((name) => `test/${name}.test.ts`);
+const phone = PHONE.map((name) => `test/${name}.test.ts`);
 const only = (process.env.KIWI_CI_ONLY ?? "").split(",").filter(Boolean);
-const files = only.length ? only : group === "all" ? all : group === "unit" ? all.filter((f) => !flows.includes(f)) : group === "flows" ? flows : group === "mac" ? mac : undefined;
-if (!files || extra.length) {
-  console.error("usage: bun scripts/ci-tests.ts all | unit | flows | mac");
+const selected = only.length
+  ? only
+  : group === "all"
+    ? all
+    : group === "unit"
+      ? all.filter((f) => !flows.includes(f) && !phone.includes(f))
+      : group === "flows"
+        ? flows
+        : group === "mac"
+          ? mac
+          : group === "phone"
+            ? phone
+            : undefined;
+if (!selected || extra.length) {
+  console.error("usage: bun scripts/ci-tests.ts all | unit | flows | mac | phone");
   process.exit(2);
 }
+const shardRaw = process.env.KIWI_CI_SHARD ?? "";
+const shardParts = shardRaw ? shardRaw.split("/").map(Number) : null;
+if (shardParts && (shardParts.length !== 2 || !Number.isInteger(shardParts[0]) || !Number.isInteger(shardParts[1]) || shardParts[0]! < 1 || shardParts[0]! > shardParts[1]!)) {
+  console.error(`invalid KIWI_CI_SHARD: ${shardRaw}`);
+  process.exit(2);
+}
+const files = shardParts ? selected.filter((_, i) => i % shardParts[1]! === shardParts[0]! - 1) : selected;
 const missing = only.length ? only.filter((f) => !existsSync(f)) : files.filter((f) => !all.includes(f));
 if (missing.length) {
   console.error(`missing test files: ${missing.join(", ")}`);
@@ -38,9 +58,10 @@ function tmpBehindSymlink(): { dir: string; cleanup: () => void } {
 }
 
 const tmp = tmpBehindSymlink();
+const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "KIWI_CI_SHARD" && name !== "KIWI_CI_ONLY"));
 const proc = Bun.spawn(["bun", "test", "--parallel", ...files.map((f) => `./${f}`)], {
   stdio: ["inherit", "pipe", "pipe"],
-  env: { ...process.env, TMPDIR: tmp.dir },
+  env: { ...inherited, TMPDIR: tmp.dir },
 });
 const stopRun = async (): Promise<void> => {
   for (const ledger of new Glob("kiwi-test-harness-*/spawns.jsonl").scanSync({ cwd: tmp.dir, absolute: true })) await stopOwned(ledger, 0, { sweep: true });

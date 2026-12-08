@@ -79,6 +79,7 @@ export interface Daemon {
 
 export interface DaemonOptions {
   beaconMs?: number;
+  activityMs?: number;
   wakeDelayMs?: number;
   wakeGapMs?: number;
   tickMs?: number;
@@ -553,7 +554,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     stopBeacon(seat);
     seat.beacon = setInterval(() => seat.announce?.(), beaconMs);
     beacons++;
-    if (!seat.activityTimer) seat.activityTimer = setInterval(() => void refreshActivity(seat).catch(() => {}), ACTIVITY_EVERY_MS);
+    if (!seat.activityTimer) seat.activityTimer = setInterval(() => void refreshActivity(seat).catch(() => {}), opts.activityMs ?? ACTIVITY_EVERY_MS);
     seat.marked = 0;
     flushMark(seat);
     tell(seat, { event: "open" });
