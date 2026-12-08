@@ -142,9 +142,9 @@ export async function typeWake(pane: Pane | null, prompt: string, harness?: Wake
   const before = pane.screen();
   await Bun.sleep(stillMs);
   const ready = pane.screen();
+  if (!stillOwn()) return { ok: false, why: WHY.gone, retry: false };
   const state = promptState(before, ready, harness);
   if (state !== "ready") return { ok: false, why: WHY[state], retry: state !== "gone" };
-  if (!stillOwn()) return { ok: false, why: WHY.gone, retry: false };
   if (!pane.type(prompt)) return { ok: false, why: "tmux didn't type into its pane", retry: true };
   if (ready !== null) await pasteLanded(pane, ready, prompt, harness, paste);
   if (!stillOwn()) return { ok: false, why: WHY.gone, retry: false };

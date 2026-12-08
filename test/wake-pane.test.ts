@@ -483,7 +483,12 @@ describe("refusing a tmux-typed wake when the pane or process isn't the seat's o
   });
 
   test("if the server or process changes during the stillness wait, neither paste nor Enter is sent", async () => {
-    for (const how of ["server", "process"] as const) {
+    for (const [how, secondScreen] of [
+      ["server", screen("idle")],
+      ["server", screen("busy")],
+      ["process", screen("idle")],
+      ["process", screen("busy")],
+    ] as const) {
       let currentServer = SERVER_A;
       let gone = false;
       const idle = screen("idle");
@@ -496,6 +501,7 @@ describe("refusing a tmux-typed wake when the pane or process isn't the seat's o
           if (reads === 2) {
             if (how === "server") currentServer = SERVER_B;
             else gone = true;
+            return secondScreen;
           }
           return idle;
         },
