@@ -1,5 +1,5 @@
 import { spawnOwned } from "./owned.ts";
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -220,6 +220,71 @@ describe("one fetch of the log per agent command", () => {
     } finally {
       if (was === undefined) delete process.env.KIWI_HOME;
       else process.env.KIWI_HOME = was;
+    }
+  });
+});
+
+describe("one fold per agent command (T24403)", () => {
+  const inAgent = async <A>(body: Effect.Effect<A, unknown, Agent>): Promise<A> => {
+    const was = process.env.KIWI_HOME;
+    process.env.KIWI_HOME = agent;
+    try {
+      return await runAgent(body);
+    } finally {
+      if (was === undefined) delete process.env.KIWI_HOME;
+      else process.env.KIWI_HOME = was;
+    }
+  };
+  const session = Effect.gen(function* () {
+    const cfg = (yield* (yield* Keystore).config).channels["budget"]!;
+    return yield* openSession("budget", cfg, "dev");
+  });
+
+  test("asking a session for its state again with nothing new reuses the fold, and it equals a fresh session's fold", async () => {
+    const s = await inAgent(session);
+    const first = await inAgent(s.state());
+    const again = await inAgent(s.state());
+    const fresh = await inAgent(Effect.flatMap(session, (other) => other.state()));
+    expect(again.state).toBe(first.state);
+    expect(again.state).toEqual(fresh.state);
+  });
+
+  test("a new message folds again", async () => {
+    const s = await inAgent(session);
+    const before = await inAgent(s.state());
+    const sent = sentSeq(await ok(owner, "--as", "lead", "send", "news after the fold"));
+    await until(async () => (await inAgent(s.state())).messages.at(-1)?.seq === sent, "the new message in the session's log");
+    const after = await inAgent(s.state());
+    expect(after.state).not.toBe(before.state);
+    expect(after.state.head).toBe(sent);
+  });
+
+  test("a reused fold still drops a note the moment it expires, and has it again if the clock moves back, the same as a fresh fold at each time", async () => {
+    await ok(owner, "--as", "lead", "note", "t24403-expiring", "gone in a minute", "--ttl", "1m");
+    const s = await inAgent(session);
+    let expires = 0;
+    await until(async () => {
+      expires = (await inAgent(s.state())).state.facts.get("t24403-expiring")?.expires ?? 0;
+      return expires > 0;
+    }, "the note in the session's state");
+    try {
+      setSystemTime(new Date(expires - 1));
+      const before = await inAgent(s.state());
+      const freshBefore = await inAgent(Effect.flatMap(session, (other) => other.state()));
+      expect(before.state.facts.has("t24403-expiring")).toBe(true);
+      expect(before.state).toEqual(freshBefore.state);
+      setSystemTime(new Date(expires));
+      const after = await inAgent(s.state());
+      const freshAfter = await inAgent(Effect.flatMap(session, (other) => other.state()));
+      expect(after.state.facts.has("t24403-expiring")).toBe(false);
+      expect(after.state).toEqual(freshAfter.state);
+      setSystemTime(new Date(expires - 1));
+      const back = await inAgent(s.state());
+      const freshBack = await inAgent(Effect.flatMap(session, (other) => other.state()));
+      expect(back.state.facts.has("t24403-expiring")).toBe(true);
+      expect(back.state).toEqual(freshBack.state);
+    } finally {
+      setSystemTime();
     }
   });
 });
