@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AgentSession, runAgent } from "../src/agent.ts";
@@ -16,6 +16,7 @@ Each run reports the listener's user+system CPU and wall time from launch until 
 Exits 1 when the median start is over 2 CPU s.
 PERF_KIWI is the kiwi binary to measure (a compiled build); without it the listener runs from source.
 PERF_HOLD_AT_S=10,30 keeps each listener running and reads its CPU at those ages too.
+PERF_HOOK_TURNS=N then runs N agent turns (the owner posts, then kiwi hook prompt and kiwi hook stop) with PERF_KIWI and with PERF_KIWI_BEFORE, alternating, and reports each build's median CPU per hook.
 PERF_CHILD_PROFILE=dir profiles every kiwi process the bench starts, the daemon included, into dir.
 PERF_PROFILE=dir runs one more start under Bun's CPU profiler and writes the profile there.
 PERF_IDLE_S=N then samples the agent's daemon for N idle seconds after a warm-up.
@@ -33,6 +34,8 @@ const RUNS = Number(process.env.PERF_RUNS ?? 5);
 const IDLE_S = Number(process.env.PERF_IDLE_S ?? 0);
 const PROFILE = process.env.PERF_PROFILE;
 const BIN = process.env.PERF_KIWI;
+const BEFORE = process.env.PERF_KIWI_BEFORE;
+const TURNS = Number(process.env.PERF_HOOK_TURNS ?? 0);
 const jsonAt = process.argv.indexOf("--json");
 const OUT = jsonAt > 0 ? process.argv[jsonAt + 1] : undefined;
 const ROOT = resolve(import.meta.dir, "..");
@@ -56,6 +59,30 @@ function cpuSeconds(pid: number): number | null {
   }
 }
 
+function ownsPort(pid: number, port: number): boolean {
+  const hex = port.toString(16).toUpperCase().padStart(4, "0");
+  const inodes = new Set<string>();
+  for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    for (const line of readFileSync(file, "utf8").split("\n").slice(1)) {
+      const cols = line.trim().split(/\s+/);
+      if (cols[1]?.endsWith(`:${hex}`) && cols[9]) inodes.add(cols[9]);
+    }
+  }
+  try {
+    return readdirSync(`/proc/${pid}/fd`).some((fd) => {
+      try {
+        return inodes.has(/^socket:\[(\d+)\]$/.exec(readlinkSync(`/proc/${pid}/fd/${fd}`))?.[1] ?? "");
+      } catch {
+        // The fd closed between the listing and the read: it isn't the socket.
+        return false;
+      }
+    });
+  } catch {
+    // The process is gone, so it owns no socket.
+    return false;
+  }
+}
+
 function childCpuSeconds(pid: number): number {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -70,22 +97,22 @@ type Frame = string | Uint8Array<ArrayBuffer>;
 const owned = (d: string | Buffer | ArrayBuffer): Frame => (typeof d === "string" ? d : new Uint8Array(d));
 
 function socketCounter(target: string) {
-  const stats = { http: 0, sockets: 0 };
+  const stats = { http: 0, opened: [] as number[] };
   const pipes = new WeakMap<object, { upstream: WebSocket; queued: Frame[] }>();
-  const server = Bun.serve<{ path: string; protocols: string[] }>({
+  const server = Bun.serve<{ path: string; protocols: string[]; port: number }>({
     port: 0,
     hostname: "127.0.0.1",
     idleTimeout: 0,
     async fetch(req, srv) {
       const url = new URL(req.url);
       if (req.headers.get("upgrade") === "websocket") {
-        stats.sockets++;
         const protocols = (req.headers.get("sec-websocket-protocol") ?? "")
           .split(",")
           .map((p) => p.trim())
           .filter(Boolean);
         const headers = protocols.includes(WS_PROTOCOL) ? { "sec-websocket-protocol": WS_PROTOCOL } : undefined;
-        if (srv.upgrade(req, { data: { path: url.pathname + url.search, protocols }, headers })) return undefined;
+        const port = srv.requestIP(req)?.port ?? 0;
+        if (srv.upgrade(req, { data: { path: url.pathname + url.search, protocols, port }, headers })) return undefined;
       }
       stats.http++;
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : new Uint8Array(await req.arrayBuffer());
@@ -105,6 +132,7 @@ function socketCounter(target: string) {
         upstream.onopen = () => {
           for (const m of pipe.queued) upstream.send(m);
           pipe.queued = [];
+          stats.opened.push(ws.data.port);
         };
         upstream.onmessage = (ev: MessageEvent<string | ArrayBuffer>) => void ws.send(owned(ev.data));
         upstream.onclose = (ev) => {
@@ -278,31 +306,68 @@ const HOLD_AT_S = (process.env.PERF_HOLD_AT_S ?? "").split(",").filter(Boolean).
 
 async function oneStart(profileDir?: string): Promise<Start> {
   await until(async () => !(await hookHeld()), "the previous listener's slot to free");
-  const before = proxy.stats.sockets;
+  const before = proxy.stats.opened.length;
   const t0 = performance.now();
   const child = spawnKiwi(agent, ["hook", "listen"], claudeEnv, input, profileDir);
-  let cpu = 0;
+  const sample = (when: string): number => {
+    const cpu = cpuSeconds(child.pid);
+    if (cpu === null) throw new Error(`no CPU sample for the listener ${when} (it exited ${child.exitCode})`);
+    return cpu;
+  };
   let wall = 0;
+  let armedCpu = 0;
   for (;;) {
-    const now = cpuSeconds(child.pid);
-    if (now !== null) cpu = now;
-    if (proxy.stats.sockets > before) {
+    if (child.exitCode !== null) throw new Error(`listener exited ${child.exitCode} before arming: ${await new Response(child.stderr).text()}`);
+    const ours = proxy.stats.opened.slice(before).some((port) => ownsPort(child.pid, port));
+    if (ours) {
+      armedCpu = sample("when its socket reached the relay");
       wall = (performance.now() - t0) / 1000;
       break;
     }
-    if (child.exitCode !== null) throw new Error(`listener exited ${child.exitCode} before arming: ${await new Response(child.stderr).text()}`);
+    sample("while it armed");
     if (performance.now() - t0 > 120_000) throw new Error("listener did not arm within 120 s");
     await Bun.sleep(5);
   }
-  const armedCpu = cpuSeconds(child.pid) ?? cpu;
   const after: Record<string, number> = {};
   for (const at of HOLD_AT_S) {
     await Bun.sleep(Math.max(0, t0 + at * 1000 - performance.now()));
-    after[`${at}s`] = r2(cpuSeconds(child.pid) ?? 0);
+    after[`${at}s`] = r2(sample(`at ${at} s`));
   }
   child.kill("SIGTERM");
   await child.exited;
   return { cpu: armedCpu, wall, after };
+}
+
+async function hookRun(bin: string, event: "prompt" | "stop"): Promise<number> {
+  const child = Bun.spawn([bin, "hook", event], {
+    cwd: agent,
+    env: { ...process.env, KIWI_HOME: agent, KIWI_RELAY: relay, CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_PROJECT_DIR: "", KIWI_MODEL: "test-model", ...claudeEnv },
+    stdin: new TextEncoder().encode(input),
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await child.exited;
+  const used = child.resourceUsage();
+  if (!used) throw new Error(`no resource usage for kiwi hook ${event}`);
+  return Number(used.cpuTime.user + used.cpuTime.system) / 1e6;
+}
+
+async function hookTurns(): Promise<Record<string, { prompt: number; stop: number }>> {
+  if (!BIN || !BEFORE) throw new Error("PERF_HOOK_TURNS compares two compiled builds: set PERF_KIWI and PERF_KIWI_BEFORE");
+  if (!boss) throw new Error("the owner's session isn't open");
+  const builds: [string, string][] = [
+    ["before", BEFORE],
+    ["after", BIN],
+  ];
+  const got = new Map(builds.map(([label]) => [label, { prompt: [] as number[], stop: [] as number[] }]));
+  for (let i = 0; i < TURNS; i++) {
+    for (const [label, bin] of i % 2 ? [...builds].reverse() : builds) {
+      await say(boss, `turn ${i} for the ${label} build`);
+      got.get(label)!.prompt.push(await hookRun(bin, "prompt"));
+      got.get(label)!.stop.push(await hookRun(bin, "stop"));
+    }
+  }
+  return Object.fromEntries([...got].map(([label, t]) => [label, { prompt: r2(median(t.prompt)), stop: r2(median(t.stop)) }]));
 }
 
 function daemonPid(): number {
@@ -351,6 +416,11 @@ try {
   if (PROFILE) {
     const s = await oneStart(PROFILE);
     log(`profiled start: ${r2(s.cpu)} CPU s; profile in ${PROFILE}`);
+  }
+  if (TURNS > 0) {
+    const turns = await hookTurns();
+    report.hookTurns = turns;
+    for (const [label, t] of Object.entries(turns)) log(`hook turn, ${label}: prompt median ${t.prompt} CPU s, stop median ${t.stop} CPU s over ${TURNS} turns`);
   }
   if (IDLE_S > 0) {
     const d = await idle(IDLE_S);

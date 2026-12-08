@@ -12,7 +12,7 @@ import { daemonMark, daemonPeek } from "../daemon/rpc.ts";
 import { decodedWhole, GENERAL_ROOM, knownOp, olderRules, outgrown, PAGE_LIMIT, type Message } from "@kiwi/core/protocol.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
-import { findRoom, fold, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
+import { findRoom, fold, nextExpiry, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
 import { LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
 import { narrows, wants } from "./wants.ts";
 
@@ -20,7 +20,6 @@ type WholeLog = Effect.Success<ReturnType<Channel["fx"]["history"]>>;
 
 const CACHE_TRIM_AT = 800;
 const CACHE_KEEP = 300;
-const FOLD_REUSE_MS = 1_000;
 
 interface LastFold {
   messages: readonly Message[];
@@ -29,7 +28,7 @@ interface LastFold {
   rooms: RoomsFloor | null | undefined;
   guard: GuardFloor | null | undefined;
   base: FoldBase | null;
-  at: number;
+  until: number | null;
   state: ChannelState;
 }
 const UNREAD_KEPT = 800;
@@ -294,19 +293,19 @@ export class SessionState {
 
   private foldOnce(messages: Message[], roster: Roster, keep: ((base: FoldBase) => void) | undefined): ChannelState {
     const now = Date.now();
-    const last = this.lastFold;
+    const was = this.lastFold;
     const same =
-      last !== null &&
-      last.messages === messages &&
-      last.length === messages.length &&
-      last.roster === roster &&
-      last.rooms === this.roomsFloor &&
-      last.guard === this.guardFloor &&
-      last.base === this.base &&
-      now - last.at < FOLD_REUSE_MS;
-    if (same && !keep) return last.state;
+      was !== null &&
+      was.messages === messages &&
+      was.length === messages.length &&
+      was.roster === roster &&
+      was.rooms === this.roomsFloor &&
+      was.guard === this.guardFloor &&
+      was.base === this.base &&
+      (was.until === null || now < was.until);
+    if (same && !keep) return was.state;
     const state = fold(messages, roster, now, this.roomsFloor, this.guardFloor, this.base, keep);
-    this.lastFold = { messages, length: messages.length, roster, rooms: this.roomsFloor, guard: this.guardFloor, base: this.base, at: now, state };
+    this.lastFold = { messages, length: messages.length, roster, rooms: this.roomsFloor, guard: this.guardFloor, base: this.base, until: nextExpiry(state, now), state };
     return state;
   }
 

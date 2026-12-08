@@ -1,5 +1,5 @@
 import { spawnOwned } from "./owned.ts";
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -257,5 +257,29 @@ describe("one fold per agent command (T24403)", () => {
     const after = await inAgent(s.state());
     expect(after.state).not.toBe(before.state);
     expect(after.state.head).toBe(sent);
+  });
+
+  test("a reused fold still drops a note the moment it expires, the same as a fresh fold at that time", async () => {
+    await ok(owner, "--as", "lead", "note", "t24403-expiring", "gone in a minute", "--ttl", "1m");
+    const s = await inAgent(session);
+    let expires = 0;
+    await until(async () => {
+      expires = (await inAgent(s.state())).state.facts.get("t24403-expiring")?.expires ?? 0;
+      return expires > 0;
+    }, "the note in the session's state");
+    try {
+      setSystemTime(new Date(expires - 1));
+      const before = await inAgent(s.state());
+      const freshBefore = await inAgent(Effect.flatMap(session, (other) => other.state()));
+      expect(before.state.facts.has("t24403-expiring")).toBe(true);
+      expect(before.state).toEqual(freshBefore.state);
+      setSystemTime(new Date(expires));
+      const after = await inAgent(s.state());
+      const freshAfter = await inAgent(Effect.flatMap(session, (other) => other.state()));
+      expect(after.state.facts.has("t24403-expiring")).toBe(false);
+      expect(after.state).toEqual(freshAfter.state);
+    } finally {
+      setSystemTime();
+    }
   });
 });
