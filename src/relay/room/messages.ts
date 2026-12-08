@@ -49,7 +49,7 @@ const leftOf = (db: RoomDb, s: LeaseState, ts: number): number => s.granted - db
 
 const quotaOwner = (db: RoomDb, policy: RoomPolicy): string | null => (policy.personMessagesPerDay ? (db.ownerUser() ?? null) : null);
 
-const checkLease = (db: RoomDb, policy: RoomPolicy, day: string, ts: number) =>
+export const checkLease = (db: RoomDb, policy: RoomPolicy, day: string, ts: number) =>
   Effect.gen(function* () {
     const owner = quotaOwner(db, policy);
     if (!owner) return;
