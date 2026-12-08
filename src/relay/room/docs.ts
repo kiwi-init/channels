@@ -21,7 +21,7 @@ import { fits, StoredEnvelope } from "../schema.ts";
 import { readMeta } from "./auth.ts";
 import { RoomStore, type DocLog } from "./db.ts";
 import { formatBytes, utcDay } from "./limits.ts";
-import { checkLease, READ_ONLY } from "./messages.ts";
+import { checkDecided, checkLease, READ_ONLY } from "./messages.ts";
 
 interface DocStored {
   update: DocEnvelope;
@@ -52,7 +52,9 @@ const wantsCompact = (log: DocLog, epoch: number): boolean => log.bytes >= DOC_C
 export const docAppend = Effect.fn("Room.docAppend")(function* (th: unknown, iv: unknown, ct: unknown, e: number, sender: string) {
   const ok = yield* sealed(th, iv, ct, e, sender, MAX_CT_LENGTH);
   const ts = yield* Clock.currentTimeMillis;
-  yield* checkLease(ok.db, yield* Policy, utcDay(ts), ts);
+  const policy = yield* Policy;
+  yield* checkLease(ok.db, policy, utcDay(ts), ts);
+  yield* checkDecided(ok.db, policy, utcDay(ts));
   const log = ok.db.docLog(ok.th);
   if (log.bytes + ok.ct.length > MAX_DOC_LOG_BYTES || log.n >= MAX_DOC_LOG_UPDATES) return yield* new TooLarge({ message: DOC_COMPACT });
   yield* roomFor(ok.ct.length);
@@ -65,7 +67,9 @@ export const docAppend = Effect.fn("Room.docAppend")(function* (th: unknown, iv:
 export const docSnap = Effect.fn("Room.docSnap")(function* (th: unknown, upto: unknown, iv: unknown, ct: unknown, e: number, sender: string) {
   const ok = yield* sealed(th, iv, ct, e, sender, MAX_DOC_SNAP_LENGTH);
   const ts = yield* Clock.currentTimeMillis;
-  yield* checkLease(ok.db, yield* Policy, utcDay(ts), ts);
+  const policy = yield* Policy;
+  yield* checkLease(ok.db, policy, utcDay(ts), ts);
+  yield* checkDecided(ok.db, policy, utcDay(ts));
   const log = ok.db.docLog(ok.th);
   if (!Number.isSafeInteger(upto) || (upto as number) <= log.upto || (upto as number) > log.head) {
     return yield* new Conflict({ message: `a snapshot must cover past ${log.upto} and no further than ${log.head}` });

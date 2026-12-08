@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import { DOC_COMPACT_BYTES, DOC_VERSION_EVERY_MS, type ServerFrame } from "@kiwi/core/protocol.ts";
 import { GithubApp, GithubPush, githubPushFrom } from "../src/relay/github-app.ts";
 import { Human } from "../src/relay/human.ts";
+import { LEASE_BATCH } from "../src/relay/people.ts";
 import { OPEN_POLICY, Policy, type RoomPolicy } from "../src/relay/policy.ts";
 import { append, Directory, leaseTake, onClientFrame, RoomDb, type Effects, type Sql, type SqlParam } from "../src/relay/room.ts";
 import { utcDay } from "../src/relay/room/limits.ts";
@@ -199,17 +200,19 @@ describe("doc writes answer to the owner limits (T24299)", () => {
     expect(r.db.docLog(TH)).toMatchObject({ head: 0, n: 0 });
   });
 
-  test("doc.sub, doc and doc.snap each hand back the owner lease ask, on the frame that lands and on the one refused", () => {
+  test("on a cold day doc.sub hands back the lease ask, and a doc write or a snapshot is refused until the decision lands, ask and all", () => {
     const r = leased(room({ personMessagesPerDay: 100 }));
     const asked = { user: "github_2", ask: { room: r.db.roomId, day: utcDay(Date.now()) } };
 
     coldDay(r);
-    expect(r.sent({ t: "doc.sub", th: TH, since: 0 }, MEMBER).lease).toMatchObject(asked);
+    const sub = r.sent({ t: "doc.sub", th: TH, since: 0 }, MEMBER);
+    expect(replies(sub).at(-1)).toMatchObject({ t: "doc.ready", th: TH, head: 0 });
+    expect(sub.lease).toMatchObject(asked);
 
     coldDay(r);
-    const landed = r.sent(update("u1", TH), MEMBER);
-    expect(only(landed)).toMatchObject({ t: "ack", seq: 1 });
-    expect(landed.lease).toMatchObject(asked);
+    const wrote = r.sent(update("u1", TH), MEMBER);
+    expect(only(wrote)).toMatchObject({ t: "err", id: "u1", th: TH, tag: "TooMany", error: expect.stringContaining("allowance") });
+    expect(wrote.lease).toMatchObject(asked);
 
     coldDay(r);
     const stale = r.sent({ t: "doc", id: "u2", th: TH, iv: IV, ct: "eA", e: 7 }, MEMBER);
@@ -218,12 +221,28 @@ describe("doc writes answer to the owner limits (T24299)", () => {
 
     coldDay(r);
     const snapped = r.sent(snap("s1", TH, 1), MEMBER);
-    expect(only(snapped)).toMatchObject({ t: "ack", seq: 1 });
+    expect(only(snapped)).toMatchObject({ t: "err", id: "s1", th: TH, tag: "TooMany" });
     expect(snapped.lease).toMatchObject(asked);
 
     coldDay(r);
-    const far = r.sent(snap("s2", TH, 99), MEMBER);
+    const far = r.sent({ t: "doc.snap", id: "s2", th: TH, upto: 99, iv: IV, ct: "eA", e: 7 }, MEMBER);
     expect(only(far)).toMatchObject({ t: "err", tag: "Conflict" });
     expect(far.lease).toMatchObject(asked);
+  });
+
+  test("a doc write while the first owner-lease decision is outstanding stores nothing, and a later grant lets it through", () => {
+    const r = leased(room({ personMessagesPerDay: 100 }));
+
+    const pending = only(r.sent(update("u1", TH), MEMBER));
+    expect(pending).toMatchObject({ t: "err", id: "u1", th: TH, tag: "TooMany" });
+    expect(pending).toHaveProperty("retryAfter", 2);
+    expect(only(r.sent(snap("s1", TH, 1), MEMBER))).toMatchObject({ t: "err", id: "s1", th: TH, tag: "TooMany" });
+    expect(r.db.docLog(TH)).toMatchObject({ head: 0, upto: 0, n: 0, bytes: 0 });
+    expect(r.db.docVersions(TH)).toEqual([]);
+
+    runRoomSync(r.relay, r.db, leaseTake({ grant: LEASE_BATCH, plan: "free", limit: 100, remaining: 100, blocked: false }, utcDay(Date.now())));
+    expect(only(r.sent(update("u1", TH), MEMBER))).toMatchObject({ t: "ack", seq: 1 });
+    expect(only(r.sent(snap("s1", TH, 1), MEMBER))).toMatchObject({ t: "ack", seq: 1 });
+    expect(r.db.docLog(TH)).toMatchObject({ head: 1, upto: 1, n: 0 });
   });
 });

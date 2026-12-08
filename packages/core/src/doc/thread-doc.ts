@@ -354,7 +354,7 @@ export class ThreadDoc {
         this.snapping = null;
         this.refusedWith = f.error;
         for (const done of this.snapDone.splice(0)) done(false);
-        const wait = (this.o.retryMs ?? RETRY_MS) * 2 ** Math.min(this.snapFails++, MAX_BACKOFF_STEPS);
+        const wait = Math.max((f.retryAfter ?? 0) * 1000, (this.o.retryMs ?? RETRY_MS) * 2 ** Math.min(this.snapFails++, MAX_BACKOFF_STEPS));
         if (this.big.size) setTimeout(() => void this.queue(() => this.compact()), wait);
         return;
       }

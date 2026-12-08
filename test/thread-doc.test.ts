@@ -364,6 +364,22 @@ describe("a refused snapshot backs off, never loops (T1426)", () => {
     expect(td.refused).toBe("doc snapshot too large");
   });
 
+  test("a snapshot the relay paces waits the retry time it was given, instead of sealing and sending again on its own backoff", async () => {
+    const { td, snaps } = await scripted((f) =>
+      f.t === "doc.snap"
+        ? { t: "err", id: f.id, error: "the doc in this thread is not due for a snapshot yet", tag: "TooMany", retryAfter: 1 }
+        : f.t === "doc"
+          ? { t: "err", id: f.id, error: DOC_COMPACT, tag: "TooLarge" }
+          : null,
+    );
+    await Bun.sleep(300);
+    expect(snaps()).toHaveLength(1);
+    await Bun.sleep(1000);
+    expect(snaps()).toHaveLength(2);
+    expect(snaps()[1]!.at - snaps()[0]!.at).toBeGreaterThanOrEqual(1000);
+    td.destroy();
+  });
+
   test("once a snapshot lands, the update it carries is done, the refusal clears and nothing is left unsent; the hub routes the snapshot's answers to its doc", async () => {
     let refusals = 1;
     let owned = false;
