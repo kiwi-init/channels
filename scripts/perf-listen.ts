@@ -338,36 +338,50 @@ async function oneStart(profileDir?: string): Promise<Start> {
   return { cpu: armedCpu, wall, after };
 }
 
-async function hookRun(bin: string, event: "prompt" | "stop"): Promise<number> {
+async function hookRun(bin: string, event: "prompt" | "stop", expect: string | null): Promise<number> {
   const child = Bun.spawn([bin, "hook", event], {
     cwd: agent,
     env: { ...process.env, KIWI_HOME: agent, KIWI_RELAY: relay, CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_PROJECT_DIR: "", KIWI_MODEL: "test-model", ...claudeEnv },
     stdin: new TextEncoder().encode(input),
-    stdout: "ignore",
-    stderr: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
   });
-  await child.exited;
+  const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  const said = out + err;
+  if (code !== 0 || (expect !== null && !said.includes(expect)))
+    throw new Error(`kiwi hook ${event} (${bin}) exited ${code}${expect !== null ? `, expected it to hand over "${expect}"` : ""}: ${said.trim().slice(0, 500)}`);
   const used = child.resourceUsage();
   if (!used) throw new Error(`no resource usage for kiwi hook ${event}`);
   return Number(used.cpuTime.user + used.cpuTime.system) / 1e6;
 }
 
-async function hookTurns(): Promise<Record<string, { prompt: number; stop: number }>> {
+interface HookCpu {
+  prompt: number;
+  stop: number;
+  turn: number;
+}
+
+async function hookTurns(): Promise<Record<string, HookCpu>> {
   if (!BIN || !BEFORE) throw new Error("PERF_HOOK_TURNS compares two compiled builds: set PERF_KIWI and PERF_KIWI_BEFORE");
   if (!boss) throw new Error("the owner's session isn't open");
   const builds: [string, string][] = [
     ["before", BEFORE],
     ["after", BIN],
   ];
-  const got = new Map(builds.map(([label]) => [label, { prompt: [] as number[], stop: [] as number[] }]));
+  const got = new Map(builds.map(([label]) => [label, { prompt: [] as number[], stop: [] as number[], turn: [] as number[] }]));
   for (let i = 0; i < TURNS; i++) {
     for (const [label, bin] of i % 2 ? [...builds].reverse() : builds) {
-      await say(boss, `turn ${i} for the ${label} build`);
-      got.get(label)!.prompt.push(await hookRun(bin, "prompt"));
-      got.get(label)!.stop.push(await hookRun(bin, "stop"));
+      const text = `turn ${i} for the ${label} build`;
+      await say(boss, text);
+      const prompt = await hookRun(bin, "prompt", text);
+      const stop = await hookRun(bin, "stop", null);
+      const t = got.get(label)!;
+      t.prompt.push(prompt);
+      t.stop.push(stop);
+      t.turn.push(prompt + stop);
     }
   }
-  return Object.fromEntries([...got].map(([label, t]) => [label, { prompt: r2(median(t.prompt)), stop: r2(median(t.stop)) }]));
+  return Object.fromEntries([...got].map(([label, t]) => [label, { prompt: r2(median(t.prompt)), stop: r2(median(t.stop)), turn: r2(median(t.turn)) }]));
 }
 
 function daemonPid(): number {
@@ -420,7 +434,8 @@ try {
   if (TURNS > 0) {
     const turns = await hookTurns();
     report.hookTurns = turns;
-    for (const [label, t] of Object.entries(turns)) log(`hook turn, ${label}: prompt median ${t.prompt} CPU s, stop median ${t.stop} CPU s over ${TURNS} turns`);
+    for (const [label, t] of Object.entries(turns))
+      log(`hook turn, ${label}: prompt median ${t.prompt} CPU s, stop median ${t.stop} CPU s, turn (prompt + stop of the same turn) median ${t.turn} CPU s over ${TURNS} turns`);
   }
   if (IDLE_S > 0) {
     const d = await idle(IDLE_S);

@@ -28,6 +28,7 @@ interface LastFold {
   rooms: RoomsFloor | null | undefined;
   guard: GuardFloor | null | undefined;
   base: FoldBase | null;
+  at: number;
   until: number | null;
   state: ChannelState;
 }
@@ -302,10 +303,11 @@ export class SessionState {
       was.rooms === this.roomsFloor &&
       was.guard === this.guardFloor &&
       was.base === this.base &&
+      now >= was.at &&
       (was.until === null || now < was.until);
     if (same && !keep) return was.state;
     const state = fold(messages, roster, now, this.roomsFloor, this.guardFloor, this.base, keep);
-    this.lastFold = { messages, length: messages.length, roster, rooms: this.roomsFloor, guard: this.guardFloor, base: this.base, until: nextExpiry(state, now), state };
+    this.lastFold = { messages, length: messages.length, roster, rooms: this.roomsFloor, guard: this.guardFloor, base: this.base, at: now, until: nextExpiry(state, now), state };
     return state;
   }
 

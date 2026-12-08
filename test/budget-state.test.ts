@@ -259,7 +259,7 @@ describe("one fold per agent command (T24403)", () => {
     expect(after.state.head).toBe(sent);
   });
 
-  test("a reused fold still drops a note the moment it expires, the same as a fresh fold at that time", async () => {
+  test("a reused fold still drops a note the moment it expires, and has it again if the clock moves back, the same as a fresh fold at each time", async () => {
     await ok(owner, "--as", "lead", "note", "t24403-expiring", "gone in a minute", "--ttl", "1m");
     const s = await inAgent(session);
     let expires = 0;
@@ -278,6 +278,11 @@ describe("one fold per agent command (T24403)", () => {
       const freshAfter = await inAgent(Effect.flatMap(session, (other) => other.state()));
       expect(after.state.facts.has("t24403-expiring")).toBe(false);
       expect(after.state).toEqual(freshAfter.state);
+      setSystemTime(new Date(expires - 1));
+      const back = await inAgent(s.state());
+      const freshBack = await inAgent(Effect.flatMap(session, (other) => other.state()));
+      expect(back.state.facts.has("t24403-expiring")).toBe(true);
+      expect(back.state).toEqual(freshBack.state);
     } finally {
       setSystemTime();
     }
