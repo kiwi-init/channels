@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import { decodeJoinCode, encodeJoinCode, newChannelKey, newRoomId, ownerFingerprint, seal, sealTo, type ChannelAccess } from "../crypto.ts";
-import { delegateStatement, readDelegation } from "../delegation.ts";
+import { delegateStatement, delegationLive, readDelegation } from "../delegation.ts";
 import { readDeviceList } from "../devices.ts";
 import { sign, signText, verifyText, type Identity } from "../identity.ts";
 import { inviteStatement, isInviteRefusal, peekInvite, type InviteRefusal } from "../invite.ts";
@@ -34,7 +34,7 @@ async function computerOf(claims?: JoinClaims): Promise<{ pk: string; xpk: strin
 
 async function delegateNonce(roomId: string, ownerPk: string, delegation: unknown, nonce: string, statement: string): Promise<boolean> {
   const d = delegation ? await readDelegation(delegation, roomId, ownerPk) : null;
-  return !!d && (await verifyText(d.delegate, nonce, statement));
+  return !!d && delegationLive(d) && (await verifyText(d.delegate, nonce, statement));
 }
 
 export type JoinStatus = { status: "pending"; code: string | null } | { status: "denied" } | { status: "refused"; reason: InviteRefusal } | { status: "approved"; access: ChannelAccess };
@@ -68,8 +68,10 @@ const statusOf = Effect.fn("Channel.statusOf")(function* (
     if (!r.revealed) yield* callRelay(relay, roomId, `/requests/${requestId}/reveal`, { method: "POST", identity: id, body: JSON.stringify({ nonce }) });
     return { status: "pending", code: yield* Effect.promise(() => joinCheckCode(roomId, id.pk, ownerNonce, nonce)) };
   }
-  const keys = yield* Effect.promise(() => unwrapKeys(id, roomId, r.keys ?? {}, info.ownerPk, r.delegation));
-  return { status: "approved", access: { roomId, ownerPk: info.ownerPk, ownerXpk: info.ownerXpk, ...keepHeld({ epoch: 0, keys: {} }, { epoch: r.epoch ?? 0, keys }), signedKeys } };
+  const epoch = r.epoch ?? 0;
+  const keys = yield* Effect.promise(() => unwrapKeys(id, roomId, r.keys ?? {}, info.ownerPk, r.delegation, { live: true }));
+  if (!Number.isSafeInteger(epoch) || epoch < 0 || !keys[String(epoch)]) throw new Error("the relay's approval carried no verified key for the channel's current epoch; refusing");
+  return { status: "approved", access: { roomId, ownerPk: info.ownerPk, ownerXpk: info.ownerXpk, ...keepHeld({ epoch: 0, keys: {} }, { epoch, keys }), signedKeys } };
 });
 
 export const joinFx = {

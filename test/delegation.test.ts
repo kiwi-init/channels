@@ -3,15 +3,17 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { encodeJoinCode, newChannelKey, newRoomId, ownerFingerprint } from "@kiwi/core/crypto.ts";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { admitOwn } from "@kiwi/core/client/delegate.ts";
-import { wrapAllFor } from "@kiwi/core/client/keys.ts";
+import { wrapAllFor, wrapFor } from "@kiwi/core/client/keys.ts";
 import { DELEGATION_DAYS, delegatedMember, makeDelegation, readDelegation } from "@kiwi/core/delegation.ts";
-import { generateIdentity, sign, type Identity } from "@kiwi/core/identity.ts";
+import { generateIdentity, sign, signText, type Identity } from "@kiwi/core/identity.ts";
 import { makeRecord, sealRecord, type Member, type MemberInfo } from "@kiwi/core/membership.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import { claimComputer } from "@kiwi/core/person.ts";
+import { commitTo, joinNonce, ownerNonceStatement } from "@kiwi/core/sas.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { pairComputer, setupChannel, type OwnerSetup, type PairedComputer } from "./owner.ts";
 
@@ -321,6 +323,86 @@ describe("revoking and expiry stop a delegate at once", () => {
       ["GET", "/requests"],
     ] as const) {
       expect([path, (await call(s, pc.machine, method, path)).json]).toEqual([path, expect.objectContaining({ tag: "ChannelGone" })]);
+    }
+  });
+
+  test("a live join refuses an expired delegation for both the nonce and wrapped keys, while live join and post-expiry resume/refresh still work", async () => {
+    const owner = await generateIdentity("owner");
+    const delegate = await generateIdentity("machine");
+    const person = await generateIdentity("person");
+    const joiner = await generateIdentity("joiner");
+    const roomId = newRoomId();
+    const code = encodeJoinCode({ roomId, ownerFp: await ownerFingerprint(owner.pk) });
+    const ownerSig = (await sign(owner, { room: roomId, xpk: owner.xpk!, v: 2 })).sig;
+    const key0 = newChannelKey();
+    const expired = await makeDelegation(owner, roomId, { pk: delegate.pk, xpk: delegate.xpk! }, person.pk, Date.now() - (DELEGATION_DAYS + 1) * DAY_MS);
+    const live = await makeDelegation(owner, roomId, { pk: delegate.pk, xpk: delegate.xpk! }, person.pk);
+    const nonce = await joinNonce(joiner, roomId);
+    const ownerNonce = await signText(delegate, ownerNonceStatement(roomId, joiner.pk, await commitTo(roomId, joiner.pk, nonce)));
+    const wrapped = { "0": await wrapFor(delegate, roomId, 0, joiner.pk, joiner.xpk!, key0) };
+
+    let reply: Record<string, unknown> = {};
+    let keysReply: Record<string, unknown> = {};
+    const hostile = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === `/v1/rooms/${roomId}/info`) return Response.json({ ownerPk: owner.pk, ownerXpk: owner.xpk, ownerSig });
+        if (path === `/v1/rooms/${roomId}/requests/req-1`) return Response.json(reply);
+        if (path === `/v1/rooms/${roomId}/keys`) return Response.json(keysReply);
+        return new Response("not found", { status: 404 });
+      },
+    });
+    const fakeRelay = hostile.url.origin;
+    try {
+      reply = { status: "pending", ownerNonce, revealed: true, delegation: JSON.stringify(expired) };
+      await expect(Channel.joinStatus(fakeRelay, code, joiner, "req-1")).rejects.toThrow("owner signature that doesn't check out");
+
+      reply = { status: "approved", epoch: 0, keys: wrapped, delegation: JSON.stringify(expired) };
+      await expect(Channel.joinStatus(fakeRelay, code, joiner, "req-1")).rejects.toThrow("no verified key for the channel's current epoch");
+      await expect(Channel.watchJoin(fakeRelay, code, joiner, "req-1", null, 0)).rejects.toThrow("no verified key for the channel's current epoch");
+
+      const ownerKey0 = newChannelKey();
+      const key1 = newChannelKey();
+      const olderOnly = {
+        "0": await wrapFor(owner, roomId, 0, joiner.pk, joiner.xpk!, ownerKey0),
+        "1": await wrapFor(delegate, roomId, 1, joiner.pk, joiner.xpk!, key1),
+      };
+      reply = { status: "approved", epoch: 1, keys: olderOnly, delegation: JSON.stringify(expired) };
+      await expect(Channel.joinStatus(fakeRelay, code, joiner, "req-1")).rejects.toThrow("no verified key for the channel's current epoch");
+      await expect(Channel.watchJoin(fakeRelay, code, joiner, "req-1", null, 0)).rejects.toThrow("no verified key for the channel's current epoch");
+
+      const ownerKey1 = newChannelKey();
+      const mixed = { ...wrapped, "1": await wrapFor(owner, roomId, 1, joiner.pk, joiner.xpk!, ownerKey1) };
+      reply = { status: "approved", epoch: 1, keys: mixed, delegation: JSON.stringify(expired) };
+      const approvedMixed = await Channel.joinStatus(fakeRelay, code, joiner, "req-1");
+      expect(approvedMixed.status).toBe("approved");
+      if (approvedMixed.status === "approved") expect(approvedMixed.access.keys).toEqual({ "1": ownerKey1 });
+
+      const future = await makeDelegation(owner, roomId, { pk: delegate.pk, xpk: delegate.xpk! }, person.pk, Date.now() + DAY_MS);
+      reply = { status: "pending", ownerNonce, revealed: true, delegation: JSON.stringify(future) };
+      await expect(Channel.joinStatus(fakeRelay, code, joiner, "req-1")).rejects.toThrow("owner signature that doesn't check out");
+
+      reply = { status: "pending", ownerNonce, revealed: true, delegation: JSON.stringify(live) };
+      const pendingLive = await Channel.joinStatus(fakeRelay, code, joiner, "req-1");
+      expect(pendingLive.status).toBe("pending");
+      if (pendingLive.status === "pending") expect(pendingLive.code).toBeTruthy();
+
+      reply = { status: "approved", epoch: 0, keys: wrapped, delegation: JSON.stringify(live) };
+      const approvedLive = await Channel.joinStatus(fakeRelay, code, joiner, "req-1");
+      expect(approvedLive.status).toBe("approved");
+      if (approvedLive.status === "approved") expect(approvedLive.access.keys).toEqual({ "0": key0 });
+
+      keysReply = { epoch: 0, keys: wrapped, delegation: JSON.stringify(expired) };
+      const resumed = await Channel.resume(fakeRelay, code, joiner);
+      expect(resumed.keys).toEqual({ "0": key0 });
+
+      const ch = new Channel({ ...resumed, keys: {} }, fakeRelay, joiner);
+      await ch.refreshKeys();
+      expect(ch.access.keys).toEqual({ "0": key0 });
+    } finally {
+      hostile.stop(true);
     }
   });
 });
