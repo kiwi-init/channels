@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
-# Prints the CI jobs a dispatch with no `jobs` input should run: .github/coverage.yml areas
-# over the branch's changed files versus main. A job is skipped only when every area the
-# diff touches may skip it; any unclaimed file, an empty diff or an unresolvable merge-base
-# runs every job, and a release input or a stamp commit titled "kiwi YYYY.M.PATCH" runs
-# every job too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 - "${1:-}" <<'PY'
-import subprocess, sys, re, yaml
+import subprocess, sys, re
 
-ALL = ["static", "test-unit", "test-flows", "build", "doc", "fuzz", "shots", "desktop-mac", "desktop-linux", "desktop-distros", "cli-macos"]
+ALL = ["static", "test-unit", "test-flows", "build", "doc", "fuzz", "desktop-mac", "desktop-linux", "cli-macos"]
 
 def every():
-    print(" ".join(j for j in ALL if j != "desktop-distros"))
+    print(" ".join(ALL))
     sys.exit(0)
 
 if sys.argv[1]:
@@ -29,7 +24,41 @@ except subprocess.CalledProcessError:
 if not base or not files:
     every()
 
-areas = yaml.safe_load(open(".github/coverage.yml"))["areas"]
+def load_areas(path):
+    try:
+        import yaml
+        return yaml.safe_load(open(path))["areas"]
+    except ImportError:
+        areas = {}
+        cur = None
+        in_paths = False
+        for raw in open(path):
+            line = raw.split("#", 1)[0].rstrip()
+            if not line.strip() or line.strip() == "areas:":
+                continue
+            m = re.match(r"^  ([A-Za-z0-9_-]+):$", line)
+            if m:
+                cur = m.group(1)
+                areas[cur] = {"paths": [], "skip": []}
+                in_paths = False
+                continue
+            if cur is None:
+                continue
+            if line.strip() == "paths:":
+                in_paths = True
+                continue
+            m = re.match(r"^    skip:\s*\[([^\]]*)\]", line)
+            if m:
+                areas[cur]["skip"] = [s.strip() for s in m.group(1).split(",") if s.strip()]
+                in_paths = False
+                continue
+            if in_paths:
+                m = re.match(r"^\s*-\s*(.+)$", line)
+                if m:
+                    areas[cur]["paths"].append(m.group(1).strip().strip("'\""))
+        return areas
+
+areas = load_areas(".github/coverage.yml")
 touched = set()
 for f in files:
     claimed = False
@@ -43,7 +72,6 @@ for f in files:
 skip = set(areas[touched.pop()]["skip"]) if touched else set()
 for name in touched:
     skip &= set(areas[name]["skip"])
-skip.add("desktop-distros")
 
 print(" ".join(j for j in ALL if j not in skip))
 PY

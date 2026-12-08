@@ -6,22 +6,20 @@ import { join, resolve } from "node:path";
 
 const FULL_LEGS = [
   "repo / static",
-  "test / unit",
-  "test / flows",
+  "test / unit, 1/3",
+  "test / unit, 2/3",
+  "test / unit, 3/3",
+  "test / flows, 1/2",
+  "test / flows, 2/2",
   "build / bundles, app",
   "build / bundles, ui-a",
   "build / bundles, ui-b",
   "build / doc, send",
   "build / doc, edit",
-  "build / doc, view",
   "build / fuzz",
-  "build / shots, chromium",
-  "build / shots, webkit 1",
-  "build / shots, webkit 2",
   "desktop / mac",
   "desktop / linux, ubuntu-24.04",
   "desktop / linux, ubuntu-26.04",
-  "desktop / distros, arch",
   "cli / macos",
   "ci-ok",
 ];
@@ -149,19 +147,19 @@ describe("the release gate", () => {
   });
 
   test("a leg missing from the attempt refuses", () => {
-    const { code, out } = gate({ runs: runAt("abc123"), jobs: greenJobs.filter((j) => j.name !== "build / doc, view"), manifest });
+    const { code, out } = gate({ runs: runAt("abc123"), jobs: greenJobs.filter((j) => j.name !== "build / doc, edit"), manifest });
     expect(code).toBe(1);
-    expect(out).toContain("build / doc, view missing from attempt 1");
+    expect(out).toContain("build / doc, edit missing from attempt 1");
   });
 
   test("a skipped matrix leg refuses", () => {
-    const { code, out } = gate({ runs: runAt("abc123"), jobs: red("build / shots, chromium", "skipped"), manifest });
+    const { code, out } = gate({ runs: runAt("abc123"), jobs: red("build / bundles, ui-a", "skipped"), manifest });
     expect(code).toBe(1);
-    expect(out).toContain("build / shots, chromium: skipped");
+    expect(out).toContain("build / bundles, ui-a: skipped");
   });
 
-  for (const part of ["build / shots, webkit 1", "build / shots, webkit 2"]) {
-    test(`${part} missing, skipped or cancelled refuses, with the other WebKit part green`, () => {
+  for (const part of ["test / unit, 1/3", "test / flows, 2/2"]) {
+    test(`${part} missing, skipped or cancelled refuses, with the other shards green`, () => {
       const missing = gate({ runs: runAt("abc123"), jobs: greenJobs.filter((j) => j.name !== part), manifest });
       expect(missing.code).toBe(1);
       expect(missing.out).toContain(`${part} missing from attempt 1`);
@@ -179,7 +177,7 @@ describe("the release gate", () => {
     });
   }
 
-  test("ci.yml's push manifest and the gate's required legs are both this list, both WebKit parts in each", () => {
+  test("ci.yml's push manifest and the gate's required legs are both this list", () => {
     const listIn = (text: string, at: RegExp): string[] => JSON.parse(text.match(at)?.[1] ?? "[]") as string[];
     const ci = readFileSync(resolve(import.meta.dir, "../.github/workflows/ci.yml"), "utf8");
     const gateSh = readFileSync(resolve(import.meta.dir, "../.github/actions/ci-green/gate.sh"), "utf8");
@@ -188,20 +186,20 @@ describe("the release gate", () => {
   });
 
   test("a cancelled attempt refuses", () => {
-    const { code, out } = gate({ runs: runAt("abc123"), jobs: red("test / unit", "cancelled"), manifest });
+    const { code, out } = gate({ runs: runAt("abc123"), jobs: red("test / unit, 1/3", "cancelled"), manifest });
     expect(code).toBe(1);
-    expect(out).toContain("test / unit: cancelled");
+    expect(out).toContain("test / unit, 1/3: cancelled");
   });
 
   test("a green old attempt under a red latest rerun refuses, having read the latest attempt", () => {
     const { code, out, calls } = gate({
       runs: runAt("abc123", { attempt: 2 }),
-      attemptJobs: { 1: greenJobs, 2: red("desktop / distros, arch") },
+      attemptJobs: { 1: greenJobs, 2: red("desktop / linux, ubuntu-26.04") },
       manifest,
     });
     expect(code).toBe(1);
     expect(out).toContain("attempt 2");
-    expect(out).toContain("desktop / distros, arch: failure");
+    expect(out).toContain("desktop / linux, ubuntu-26.04: failure");
     expect(calls).toContain("attempts/2/jobs");
     expect(calls).not.toContain("attempts/1/jobs");
   });

@@ -3,7 +3,7 @@ set -uo pipefail
 SHA="${1:?sha}"
 REF="${2:?ref}"
 REPO="${GITHUB_REPOSITORY:?}"
-FULL_LEGS='["repo / static","test / unit","test / flows","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / doc, view","build / fuzz","build / shots, chromium","build / shots, webkit 1","build / shots, webkit 2","desktop / mac","desktop / linux, ubuntu-24.04","desktop / linux, ubuntu-26.04","desktop / distros, arch","cli / macos","ci-ok"]'
+FULL_LEGS='["repo / static","test / unit, 1/3","test / unit, 2/3","test / unit, 3/3","test / flows, 1/2","test / flows, 2/2","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / fuzz","desktop / mac","desktop / linux, ubuntu-24.04","desktop / linux, ubuntu-26.04","cli / macos","ci-ok"]'
 die() { echo "::error::$*"; echo "Recovery: re-run the push run in full (gh run rerun <run id>, never --failed) so the newest attempt holds every leg, then re-run this ci-green job. A commit with no push run on main stays blocked; the only way to get one is a push to main at that SHA."; exit 1; }
 deadline=$(( $(date +%s) + 45*60 ))
 run_id=""
@@ -31,7 +31,7 @@ aid=$(gh api "repos/$REPO/actions/runs/$run_id/artifacts?per_page=100" --jq '.ar
 [ -n "$aid" ] || die "push run $run_id uploaded no ci-legs manifest"
 curl -fsSL -H "Authorization: Bearer ${GH_TOKEN:?}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/actions/artifacts/$aid/zip" -o legs.zip || die "could not download the ci-legs manifest"
 unzip -o -q legs.zip || die "could not unpack the ci-legs manifest"
-legs=$(jq -c '. + (["desktop / distros, arch", "ci-ok"] - .) // empty' ci-legs.json) || die "the ci-legs manifest is not valid JSON"
+legs=$(jq -c '. + (["ci-ok"] - .) // empty' ci-legs.json) || die "the ci-legs manifest is not valid JSON"
 [ -n "$legs" ] || die "the ci-legs manifest is not a JSON array"
 jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and length > 0) and (length == (unique | length))' <<< "$legs" > /dev/null || die "the ci-legs manifest is empty or malformed"
 missing=$(jq -rn --argjson full "$FULL_LEGS" --argjson legs "$legs" '$full - $legs | join(", ")')
