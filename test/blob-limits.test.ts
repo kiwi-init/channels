@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,8 +11,10 @@ import { blobId } from "@kiwi/core/crypto.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { githubHumanAuth } from "../src/relay/human.ts";
-import { PeopleBook, type Plan } from "../src/relay/people.ts";
-import { OPEN_POLICY, type RelayPolicy } from "../src/relay/policy.ts";
+import { LEASE_BATCH, PeopleBook, type Lease, type Plan } from "../src/relay/people.ts";
+import { OPEN_POLICY, Policy, type RelayPolicy } from "../src/relay/policy.ts";
+import { Directory, RoomDb, RoomStore, type SqlParam } from "../src/relay/room.ts";
+import { leaseNow, storeBlob } from "../src/relay/room/messages.ts";
 
 setDefaultTimeout(30_000);
 
@@ -167,5 +171,97 @@ describe("an image upload and the owner's lease", () => {
       (e: Error) => e.message,
     );
     expect(said).toContain(up.error);
+  });
+});
+
+describe("an upload while the owner's first lease decision is outstanding", () => {
+  function leaseRoom() {
+    const mem = new Database(":memory:");
+    const db = new RoomDb({ run: (q, ...p) => void mem.query(q).run(...p), all: <T>(q: string, ...p: SqlParam[]) => mem.query(q).all(...p) as T[] }, "d".repeat(32));
+    db.init();
+    db.set("owner_pk", "owner");
+    db.set("owner_xpk", "owner-x");
+    db.set("owner_sig", "sig");
+    db.set("epoch", 0);
+    db.set("owner_user", "github_2");
+    return { mem, db };
+  }
+
+  function heldDirectory() {
+    let asked = 0;
+    let answer!: (lease: Lease) => void;
+    const held = new Promise<Lease>((res) => (answer = res));
+    const directory = {
+      list: async () => [],
+      reserve: async () => true,
+      release: async () => {},
+      person: async () => ({ plan: "free" as const, blocked: false }),
+      seen: async () => {},
+      lease: async () => {
+        asked++;
+        return held;
+      },
+    };
+    return { directory, asked: () => asked, answer: (lease: Lease) => answer(lease) };
+  }
+
+  const upload = (db: RoomDb, directory: ReturnType<typeof heldDirectory>["directory"], bytes: Uint8Array<ArrayBuffer>) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        yield* leaseNow;
+        yield* storeBlob(yield* Effect.promise(() => blobId(bytes)), bytes, "owner");
+      }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(RoomStore, db), Layer.succeed(Policy, { ...OPEN_POLICY, personMessagesPerDay: 100 }), Layer.succeed(Directory, directory)))),
+    );
+
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 400 && !done(); i++) await Bun.sleep(5);
+  };
+
+  test("the second upload waits for the first decision, so a denial stores nothing", async () => {
+    const { mem, db } = leaseRoom();
+    const people = heldDirectory();
+    const one = crypto.getRandomValues(new Uint8Array(600));
+    const two = crypto.getRandomValues(new Uint8Array(700));
+
+    const first = upload(db, people.directory, one);
+    await until(() => people.asked() === 1);
+    const second = upload(db, people.directory, two);
+    const early = await Promise.race([
+      second.then(
+        () => "settled",
+        () => "settled",
+      ),
+      Bun.sleep(200).then(() => "waiting"),
+    ]);
+    expect(early).toBe("waiting");
+
+    people.answer({ grant: 0, plan: "free", limit: 100, remaining: 0, blocked: true });
+    const done = await Promise.allSettled([first, second]);
+    expect(done.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    for (const r of done) expect(String((r as PromiseRejectedResult).reason)).toContain("blocked");
+    expect(people.asked()).toBe(1);
+    expect(db.blob(await blobId(one))).toBeNull();
+    expect(db.blob(await blobId(two))).toBeNull();
+    expect(db.storedBytes()).toBe(0);
+    mem.close();
+  });
+
+  test("a grant lets both through, still with one ask", async () => {
+    const { mem, db } = leaseRoom();
+    const people = heldDirectory();
+    const one = crypto.getRandomValues(new Uint8Array(600));
+    const two = crypto.getRandomValues(new Uint8Array(700));
+
+    const first = upload(db, people.directory, one);
+    await until(() => people.asked() === 1);
+    const second = upload(db, people.directory, two);
+    people.answer({ grant: LEASE_BATCH, plan: "free", limit: 100, remaining: 100, blocked: false });
+
+    const done = await Promise.allSettled([first, second]);
+    expect(done.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(people.asked()).toBe(1);
+    expect(db.blob(await blobId(one))?.length).toBe(600);
+    expect(db.blob(await blobId(two))?.length).toBe(700);
+    mem.close();
   });
 });

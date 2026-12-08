@@ -78,18 +78,36 @@ export const leaseTake = (got: Lease | null, day: string) =>
     db.set(LEASE_KEY, JSON.stringify({ ...s, granted, over, blocked: got.blocked, limit: got.limit, asked: over || got.blocked ? s.asked : 0 } satisfies LeaseState));
   });
 
+const deciding = new Map<string, Promise<void>>();
+
 export const leaseNow: Effect.Effect<void, never, RoomServices | Directory> = Effect.gen(function* () {
-  const want = yield* leaseWant;
-  if (!want.lease) return;
-  const { user, ask } = want.lease;
-  const people = yield* Directory;
-  const got = yield* Effect.promise(() =>
-    people.lease(user, ask).catch(() => {
-      // The owner's store is out of reach: keep the channel going on its credit and ask again later.
-      return null;
-    }),
+  const db = yield* RoomStore;
+  const key = `${db.roomId}:${utcDay(yield* Clock.currentTimeMillis)}`;
+  const flying = deciding.get(key);
+  if (flying) return yield* Effect.promise(() => flying);
+  let settle!: () => void;
+  const settled = new Promise<void>((res) => (settle = res));
+  deciding.set(key, settled);
+  yield* Effect.gen(function* () {
+    const want = yield* leaseWant;
+    if (!want.lease) return;
+    const { user, ask } = want.lease;
+    const people = yield* Directory;
+    const got = yield* Effect.promise(() =>
+      people.lease(user, ask).catch(() => {
+        // The owner's store is out of reach: keep the channel going on its credit and ask again later.
+        return null;
+      }),
+    );
+    yield* leaseTake(got, ask.day);
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        deciding.delete(key);
+        settle();
+      }),
+    ),
   );
-  yield* leaseTake(got, ask.day);
 });
 
 const SEND_MEMORY_MS = 3_600_000;
