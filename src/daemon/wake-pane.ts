@@ -137,15 +137,17 @@ export interface WakePaneProbe {
   open: (place: TmuxPlace) => Pane;
 }
 
-export async function typeWake(pane: Pane | null, prompt: string, harness?: WakeHarness, stillMs = STILL_MS, paste: PasteWait = PASTE_WAIT): Promise<Typed> {
+export async function typeWake(pane: Pane | null, prompt: string, harness?: WakeHarness, stillMs = STILL_MS, paste: PasteWait = PASTE_WAIT, stillOwn: () => boolean = () => true): Promise<Typed> {
   if (!pane) return { ok: false, why: WHY.gone, retry: false };
   const before = pane.screen();
   await Bun.sleep(stillMs);
   const ready = pane.screen();
   const state = promptState(before, ready, harness);
   if (state !== "ready") return { ok: false, why: WHY[state], retry: state !== "gone" };
+  if (!stillOwn()) return { ok: false, why: WHY.gone, retry: false };
   if (!pane.type(prompt)) return { ok: false, why: "tmux didn't type into its pane", retry: true };
   if (ready !== null) await pasteLanded(pane, ready, prompt, harness, paste);
+  if (!stillOwn()) return { ok: false, why: WHY.gone, retry: false };
   return pane.enter() ? { ok: true } : { ok: false, why: "tmux didn't press Enter in its pane", retry: true };
 }
 
@@ -155,5 +157,6 @@ export async function typeSeatPane(record: WakePaneRecord | null, pane: string, 
   const same = sameServerPane(place, probe.server);
   if (!same.ok) return { ok: false, why: same.kind === "older" ? OLDER_PANE_WAKE_WHY : WHY.gone, retry: false };
   if (probe.processGone(record) === true) return { ok: false, why: WHY.gone, retry: false };
-  return typeWake(probe.open(place), prompt, record.harness, stillMs, paste);
+  const stillOwn = (): boolean => sameServerPane(place, probe.server).ok && probe.processGone(record) !== true;
+  return typeWake(probe.open(place), prompt, record.harness, stillMs, paste, stillOwn);
 }
