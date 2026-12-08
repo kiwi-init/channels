@@ -135,7 +135,7 @@ const onDocFrame = Effect.fn("Room.onDocFrame")(function* (f: DocFrame, sender: 
     if ("retryAfter" in subs) return refuse("too many doc subscriptions; wait a minute", "TooMany", subs.retryAfter);
     if (!view.docs.has(th) && view.docs.size >= MAX_DOC_THREADS) return refuse(`a socket follows at most ${MAX_DOC_THREADS} threads; unsubscribe one first`, "TooMany");
     const { updates, head } = yield* docBacklog(th, f.since);
-    return { reply: [...updates.map((u) => frame({ t: "doc", ...u })), frame({ t: "doc.ready", th, head })], follow: { th, on: true } } satisfies Effects;
+    return { reply: [...updates.map((u) => frame({ t: "doc", ...u })), frame({ t: "doc.ready", th, head })], follow: { th, on: true }, ...(yield* leaseWant) } satisfies Effects;
   }
   const counted = take(`doc:${db.roomId}:${sender}`, noRateLimits ? Infinity : DOC_UPDATES_PER_MINUTE);
   if ("retryAfter" in counted) return refuse("too many doc updates; wait a minute", "TooMany", counted.retryAfter);
@@ -148,14 +148,14 @@ const onDocFrame = Effect.fn("Room.onDocFrame")(function* (f: DocFrame, sender: 
     const snapped = yield* Effect.exit(docSnap(th, f.upto, f.iv, f.ct, e, sender));
     if (snapped._tag === "Failure") {
       if (!isRefusal(Cause.squash(snapped.cause))) counted.refund();
-      return refuse(socketError(snapped.cause), failureTag(snapped.cause));
+      return { ...refuse(socketError(snapped.cause), failureTag(snapped.cause), failureRetry(snapped.cause)), ...(yield* leaseWant) } satisfies Effects;
     }
-    return { reply: frame({ t: "ack", id, seq: snapped.value.dseq }), doc: { th, frame: frame({ t: "doc", ...snapped.value }) } } satisfies Effects;
+    return { reply: frame({ t: "ack", id, seq: snapped.value.dseq }), doc: { th, frame: frame({ t: "doc", ...snapped.value }) }, ...(yield* leaseWant) } satisfies Effects;
   }
   const stored = yield* Effect.exit(docAppend(th, f.iv, f.ct, e, sender));
   if (stored._tag === "Failure") {
     if (!isRefusal(Cause.squash(stored.cause))) counted.refund();
-    return refuse(socketError(stored.cause), failureTag(stored.cause));
+    return { ...refuse(socketError(stored.cause), failureTag(stored.cause), failureRetry(stored.cause)), ...(yield* leaseWant) } satisfies Effects;
   }
   const { update, compact } = stored.value;
   const expireAt = yield* touch.pipe(
@@ -170,12 +170,18 @@ const onDocFrame = Effect.fn("Room.onDocFrame")(function* (f: DocFrame, sender: 
     reply: frame({ t: "ack", id, seq: update.dseq, ts: update.ts, ...(compact ? { compact: true as const } : {}) }),
     doc: { th, frame: frame({ t: "doc", ...update }) },
     expireAt: expireAt ?? undefined,
+    ...(yield* leaseWant),
   } satisfies Effects;
 });
 
 function failureTag(cause: Cause.Cause<unknown>): string | undefined {
   const err = Cause.squash(cause);
   return isRefusal(err) ? (err._tag === "Refused" ? err.tag : err._tag) : undefined;
+}
+
+function failureRetry(cause: Cause.Cause<unknown>): number | undefined {
+  const err = Cause.squash(cause);
+  return isRefusal(err) && err._tag === "TooMany" ? err.retryAfter : undefined;
 }
 
 export function socketError(cause: Cause.Cause<unknown>): string {

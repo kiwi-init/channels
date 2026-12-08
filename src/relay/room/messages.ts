@@ -49,7 +49,7 @@ const leftOf = (db: RoomDb, s: LeaseState, ts: number): number => s.granted - db
 
 const quotaOwner = (db: RoomDb, policy: RoomPolicy): string | null => (policy.personMessagesPerDay ? (db.ownerUser() ?? null) : null);
 
-const checkLease = (db: RoomDb, policy: RoomPolicy, day: string, ts: number) =>
+export const checkLease = (db: RoomDb, policy: RoomPolicy, day: string, ts: number) =>
   Effect.gen(function* () {
     const owner = quotaOwner(db, policy);
     if (!owner) return;
@@ -57,6 +57,11 @@ const checkLease = (db: RoomDb, policy: RoomPolicy, day: string, ts: number) =>
     if (s.blocked) return yield* new Forbidden({ message: OWNER_BLOCKED });
     const upgrade = upgradeFor(policy.upgradeUrl, owner);
     if (s.over || leftOf(db, s, ts) <= -LEASE_BATCH) return yield* new TooMany({ message: personOverMessage(s.limit ?? policy.personMessagesPerDay, ts, upgrade) });
+  });
+
+export const checkDecided = (db: RoomDb, policy: RoomPolicy, day: string) =>
+  Effect.gen(function* () {
+    if (quotaOwner(db, policy) && !stateOf(db, day).decided) return yield* new TooMany({ message: LEASE_UNSETTLED, retryAfter: ASK_AGAIN_MS / 1000 });
   });
 
 export const leaseWant: Effect.Effect<Effects, never, RoomServices> = Effect.gen(function* () {
@@ -191,7 +196,7 @@ export const storeBlob = Effect.fn("Room.storeBlob")(function* (id: string, byte
   const at = yield* Clock.currentTimeMillis;
   const day = utcDay(at);
   yield* checkLease(db, policy, day, at);
-  if (quotaOwner(db, policy) && !stateOf(db, day).decided) return yield* new TooMany({ message: LEASE_UNSETTLED, retryAfter: ASK_AGAIN_MS / 1000 });
+  yield* checkDecided(db, policy, day);
   const head = db.head();
   let stored = db.storedBytes();
   if (stored + bytes.length > cap) {

@@ -346,7 +346,7 @@ describe("a refused snapshot backs off, never loops (T1426)", () => {
     td.start();
     await Bun.sleep(20);
     newBlock(td.doc, "text", me.pk, "one more line");
-    return { td, out, snaps: () => out.filter((o) => o.f.t === "doc.snap"), updates: () => out.filter((o) => o.f.t === "doc") };
+    return { td, out, me, snaps: () => out.filter((o) => o.f.t === "doc.snap"), updates: () => out.filter((o) => o.f.t === "doc") };
   };
 
   test("a snapshot the relay keeps refusing goes again after twice the wait each time, and the update it was for isn't sent again", async () => {
@@ -362,6 +362,48 @@ describe("a refused snapshot backs off, never loops (T1426)", () => {
     for (const [i, gap] of gaps.entries()) expect(gap).toBeGreaterThanOrEqual(40 * 2 ** i);
     expect(updates()).toHaveLength(1);
     expect(td.refused).toBe("doc snapshot too large");
+  });
+
+  test("a snapshot the relay paces waits the retry time it was given, instead of sealing and sending again on its own backoff", async () => {
+    const { td, snaps } = await scripted((f) =>
+      f.t === "doc.snap"
+        ? { t: "err", id: f.id, error: "the doc in this thread is not due for a snapshot yet", tag: "TooMany", retryAfter: 1 }
+        : f.t === "doc"
+          ? { t: "err", id: f.id, error: DOC_COMPACT, tag: "TooLarge" }
+          : null,
+    );
+    await Bun.sleep(300);
+    expect(snaps()).toHaveLength(1);
+    await Bun.sleep(1000);
+    expect(snaps()).toHaveLength(2);
+    expect(snaps()[1]!.at - snaps()[0]!.at).toBeGreaterThanOrEqual(1000);
+    td.destroy();
+  });
+
+  test("a paced snapshot waits out its retry time even when a large edit or a reconnect asks for one meanwhile, and one retry sends the pending work", async () => {
+    let refused = 0;
+    const { td, snaps, updates, me } = await scripted((f) => {
+      if (f.t === "doc.snap") return refused++ === 0 ? { t: "err", id: f.id, error: "not due yet", tag: "TooMany", retryAfter: 1 } : { t: "ack", id: f.id, seq: 9 };
+      return f.t === "doc" ? { t: "err", id: f.id, error: DOC_COMPACT, tag: "TooLarge" } : null;
+    });
+    await Bun.sleep(100);
+    expect(snaps()).toHaveLength(1);
+
+    const big = newBlock(td.doc, "text", me.pk, "");
+    appendToBlock(td.doc, big.id, "x".repeat(1_000_000));
+    await Bun.sleep(50);
+    await td.receive({ t: "doc.ready", th: td.th, head: 9 });
+    await Bun.sleep(200);
+    expect(snaps()).toHaveLength(1);
+
+    await Bun.sleep(1000);
+    expect(snaps()).toHaveLength(2);
+    expect(snaps()[1]!.at - snaps()[0]!.at).toBeGreaterThanOrEqual(1000);
+    expect(updates()).toHaveLength(1);
+    expect(td.save().unsent).toBeNull();
+    await Bun.sleep(300);
+    expect(snaps()).toHaveLength(2);
+    td.destroy();
   });
 
   test("once a snapshot lands, the update it carries is done, the refusal clears and nothing is left unsent; the hub routes the snapshot's answers to its doc", async () => {
