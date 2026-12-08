@@ -702,7 +702,9 @@ describe("reachOf", () => {
   });
 
   test("a reused pid whose start time differs reads unreachable, while matching start or start-less live pid still reads running (#2836)", () => {
-    const started = processStart(process.pid)!;
+    const started = processStart(process.pid);
+    expect(typeof started).toBe("string");
+    if (typeof started !== "string" || !started) throw new Error("processStart(process.pid) returned no start token");
     expect(reachOf("none", seat({ harness: "claude", pid: process.pid, started: "old-boot:1" }), undefined)).toBe("unreachable");
     expect(reachOf("none", seat({ harness: "claude", pid: process.pid, started }), undefined)).toBe("running");
     expect(reachOf("none", seat({ harness: "claude", pid: process.pid }), undefined)).toBe("running");

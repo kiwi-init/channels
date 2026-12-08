@@ -1136,7 +1136,9 @@ describe("a reused pid is not treated as a live seat (#2836)", () => {
   });
 
   test("a seat with matching pid and start time, or a live pid with no start time, stays held elsewhere", () => {
-    const started = processStart(process.pid)!;
+    const started = processStart(process.pid);
+    expect(typeof started).toBe("string");
+    if (typeof started !== "string" || !started) throw new Error("processStart(process.pid) returned no start token");
     for (const record of [
       { alias: "ch", as: "live", harness: "claude" as const, session: "old-session", pid: process.pid, started, at: 1 },
       { alias: "ch", as: "legacy", harness: "claude" as const, session: "old-session", pid: process.pid, at: 1 },
