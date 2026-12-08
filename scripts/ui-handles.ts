@@ -50,7 +50,7 @@ const SHOTS: Record<string, Screen> = {
   agents: { ready: ".page.is-agents .pg-title" },
 };
 
-const SETTLE_MS = 1200;
+const SETTLE_MS = 250;
 
 const server = Bun.serve({
   port: 0,
@@ -104,14 +104,14 @@ async function scan(page: Page): Promise<{ hits: string[]; renamed: number; agen
   }, handles);
 }
 
-async function check(browser: Browser, shot: string, screen: Screen, sabotage?: Sabotage): Promise<Seen> {
+async function check(browser: Browser, shot: string, screen: Screen, sabotage?: Sabotage, timeoutMs = 15_000): Promise<Seen> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors: string[] = [];
   await pageErrors(page, (e) => errors.push(e));
   try {
     await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&handles=1`);
     const ready = await page
-      .waitForSelector(screen.ready, { state: "visible", timeout: 15_000 })
+      .waitForSelector(screen.ready, { state: "visible", timeout: timeoutMs })
       .then(() => true)
       .catch(() => false);
     await page.waitForTimeout(SETTLE_MS);
@@ -142,11 +142,16 @@ const thrown: Sabotage = (page) =>
     .then(() => page.waitForTimeout(100));
 
 async function selfTest(browser: Browser): Promise<string[]> {
-  const healthy = await check(browser, "channel", { ready: FEED, mentions: true });
+  const [healthy, crashed, errCase, missing] = await Promise.all([
+    check(browser, "channel", { ready: FEED, mentions: true }),
+    check(browser, "needs", { ready: ".page.is-needs .pg-card" }, crash),
+    check(browser, "needs", { ready: ".page.is-needs .pg-card" }, thrown),
+    check(browser, "tasks", { ready: ".page.is-needs .pg-card" }, undefined, 1_500),
+  ]);
   const cases: [string, Seen][] = [
-    ["a crash boundary in place of a screen", await check(browser, "needs", { ready: ".page.is-needs .pg-card" }, crash)],
-    ["a screen that throws", await check(browser, "needs", { ready: ".page.is-needs .pg-card" }, thrown)],
-    ["a screen whose surface never mounts", await check(browser, "tasks", { ready: ".page.is-needs .pg-card" })],
+    ["a crash boundary in place of a screen", crashed],
+    ["a screen that throws", errCase],
+    ["a screen whose surface never mounts", missing],
   ];
   return [
     ...(healthy.problems.length || healthy.hits.length ? [`a healthy screen failed: ${[...healthy.problems, ...healthy.hits].join("; ")}`] : []),
@@ -165,13 +170,22 @@ try {
   } else console.log("✓ self-test: a healthy screen passes; a crash, a thrown error and an unmounted surface each fail");
   const shots = only ? Object.entries(SHOTS).filter(([name]) => name === only) : Object.entries(SHOTS);
   if (!shots.length) throw new Error(`no shot called ${only}`);
-  for (const [shot, screen] of shots) {
-    const { problems, hits } = await check(browser, shot, screen);
-    const bad = problems.length + hits.length;
-    if (bad) failed++;
-    console.log(`${bad ? "✗" : "✓"} ${shot}${hits.length ? `: ${hits.length} handle${hits.length === 1 ? "" : "s"} shown to people` : problems.length ? ": not checked" : " shows nicknames only"}`);
-    for (const why of [...problems, ...hits]) console.log(`    ${why}`);
-  }
+  let next = 0;
+  const concurrency = engine === "chromium" ? 4 : 1;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, shots.length) }, async () => {
+      while (next < shots.length) {
+        const [shot, screen] = shots[next++]!;
+        const { problems, hits } = await check(browser, shot, screen);
+        const bad = problems.length + hits.length;
+        if (bad) failed++;
+        console.log(
+          `${bad ? "✗" : "✓"} ${shot}${hits.length ? `: ${hits.length} handle${hits.length === 1 ? "" : "s"} shown to people` : problems.length ? ": not checked" : " shows nicknames only"}`,
+        );
+        for (const why of [...problems, ...hits]) console.log(`    ${why}`);
+      }
+    }),
+  );
 } finally {
   await browser.close();
   server.stop();
