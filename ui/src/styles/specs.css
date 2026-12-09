@@ -1098,7 +1098,7 @@
   position: absolute;
   inset: calc(50% - 2px) 0 auto;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--r-tick);
   background: var(--bg-3);
 }
 
@@ -1115,7 +1115,7 @@
   width: 2px;
   height: 12px;
   margin-left: -1px;
-  border-radius: 1px;
+  border-radius: calc(var(--r-tick) / 2);
   background: var(--ink-3);
 }
 
@@ -1333,7 +1333,7 @@
   grid-template-columns: 4rem 8px minmax(0, 1fr);
   gap: 10px;
   align-items: center;
-  padding: 3px 0;
+  padding: 2px 0;
 }
 
 .fork-turn-ok {
