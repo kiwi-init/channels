@@ -662,14 +662,14 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$APP/bin/launcher" ${{ matrix.sandbox }} || code=$?
           sudo mv "$hidden"/* /usr/lib/x86_64-linux-gnu/
           exit "$code"
-      - name: X11 and Wayland compositor checks (parallel)
+      - name: X11 and Wayland compositor checks, one at a time
         if: ${{ !cancelled() && matrix.drive && inputs.window_controls_loops == '' }}
-        timeout-minutes: 12
+        timeout-minutes: 20
         env:
           EB_WC_SHOTS: ${{ runner.temp }}/window-controls/shots
           TEST_APP: ${{ steps.test-app.outputs.path }}
         run: |
-          bun scripts/ci-parallel.ts -j 3 <<'EOF'
+          bun scripts/ci-parallel.ts -j 1 <<'EOF'
           bash desktop/scripts/icon-theme-check/check.sh "$RUNNER_TEMP/appimage/squashfs-root" "$RUNNER_TEMP/icon-theme-check"
           xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-native-click.ts "$PWD/$TEST_APP"
           xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-window-controls.ts "$PWD/$TEST_APP"
