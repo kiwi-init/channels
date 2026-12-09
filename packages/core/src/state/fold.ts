@@ -51,6 +51,7 @@ const CLOCK_BLIND_OPS: ReadonlySet<string> = new Set([
   "lease.take",
   "lease.free",
   "doc.open",
+  "turn",
   "spec.set",
   "spec.ready",
   "spec.unready",

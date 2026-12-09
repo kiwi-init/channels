@@ -33,6 +33,8 @@ export default {
   "events.room.members": "ルームのメンバーを変更しました",
   "events.room.leave": "ルームから退出しました",
   "events.doc.open": "{thread} の共有ドキュメントを始めました",
+  "events.turn": "セッション {session} のターンを {commit} で終えました",
+  "events.turn.nocommit": "セッション {session} のターンを終えました",
   "events.room.rename.now": "ルーム名を #{room} に変更しました（現在は #{now}）",
   "events.room.rename": "ルーム名を #{room} に変更しました",
   "events.seat.reclaim": "{name} のシートを新しいキーに移しました（{from} → {to}）。古いキーは使えません",

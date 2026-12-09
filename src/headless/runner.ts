@@ -151,7 +151,56 @@ interface Live {
   model?: string;
   told?: string;
   daemon: HeldListener;
+  turns: TurnEnded[];
 }
+
+interface TurnEnded {
+  session: string;
+  at: number;
+  ok: boolean;
+  commit?: string;
+  branch?: string;
+  harness: string;
+  model?: string;
+}
+
+function gitLine(...args: string[]): string | undefined {
+  try {
+    const out = Bun.spawnSync(["git", ...args], { cwd: process.cwd(), stdout: "pipe", stderr: "ignore" });
+    const line = out.exitCode === 0 ? out.stdout.toString().trim() : "";
+    return line || undefined;
+  } catch {
+    // No git on this computer: the turn is recorded without a commit.
+    return undefined;
+  }
+}
+
+function turnEnded(live: Live, ok: boolean, seat: HeadlessSeat): void {
+  if (!live.session) return;
+  const commit = gitLine("rev-parse", "HEAD");
+  const branch = commit ? gitLine("rev-parse", "--abbrev-ref", "HEAD") : undefined;
+  const model = live.model ?? seat.model;
+  live.turns.push({
+    session: live.session,
+    at: Date.now(),
+    ok,
+    harness: seat.provider,
+    ...(model ? { model } : {}),
+    ...(commit ? { commit } : {}),
+    ...(branch && branch !== "HEAD" ? { branch } : {}),
+  });
+}
+
+const recordTurns = (s: ChannelSession, live: Live) =>
+  Effect.gen(function* () {
+    while (live.turns.length) {
+      const t = live.turns[0]!;
+      const body = t.commit ? `finished a turn in session ${t.session.slice(0, 8)} at ${t.commit.slice(0, 7)}` : `finished a turn in session ${t.session.slice(0, 8)}`;
+      const sent = yield* Effect.exit(s.send(body, { kind: "event", ev: { op: "turn", ...t } }));
+      if (Exit.isFailure(sent)) return;
+      live.turns.shift();
+    }
+  });
 
 function report(live: Live, state: Activity["state"], tool?: string): void {
   live.daemon.report({ state, since: Date.now(), ...(tool ? { tool } : {}), ...(live.model ? { model: live.model } : {}) });
@@ -176,6 +225,7 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
       if (e.type === "turn-end") {
         live.busy = false;
         live.failed = !e.ok;
+        turnEnded(live, e.ok, seat);
         report(live, "idle");
       }
       if (e.type === "exit") {
@@ -272,7 +322,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListene
         ...(seat.effort ? { effort: seat.effort } : {}),
         ...(resume ? { resume } : {}),
       });
-      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false, daemon };
+      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false, daemon, turns: [] };
       report(live, "working");
       watch(agent, live, seat);
       const began = Date.now();
@@ -322,6 +372,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListene
             outage = 0;
           }
           seen = step.value;
+          yield* recordTurns(s, live);
           if (seen.forMe !== heard) yield* say(`${seen.forMe} unread for ${seat.me}`);
           heard = seen.forMe;
           const next = nudge(seen, seat.me, last);

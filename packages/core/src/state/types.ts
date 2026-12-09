@@ -32,6 +32,18 @@ export interface Member {
   messages: number;
   ops?: Record<string, number>;
   reset?: ResetMark;
+  turn?: TurnMark;
+}
+
+export interface TurnMark {
+  session: string;
+  at: number;
+  seq: number;
+  commit?: string;
+  branch?: string;
+  ok?: boolean;
+  harness?: string;
+  model?: string;
 }
 
 type ResetMark = { kind: "waived" } | { kind: "needs"; verdict: number; session: string };

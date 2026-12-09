@@ -75,6 +75,7 @@ const MALFORMED_EVENT: Record<Event["op"], Record<string, unknown>> = {
   "msg.delete": { op: "msg.delete" },
   "room.leave": { op: "room.leave" },
   "doc.open": { op: "doc.open" },
+  turn: { op: "turn", session: "s1", at: 5, commit: "not-a-sha" },
   "member.gone": { op: "member.gone" },
   "member.back": { op: "member.back" },
   "nickname.set": { op: "nickname.set" },

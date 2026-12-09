@@ -353,6 +353,7 @@ export type Event =
   | { op: "room.rename"; id: string; name: string }
   | { op: "room.leave"; id: string }
   | { op: "doc.open"; thread: string; th: string }
+  | { op: "turn"; session: string; at: number; commit?: string; branch?: string; ok?: boolean; harness?: string; model?: string }
   /**
    * Owner only: what this channel is for and where its limits are (null clears it). Every agent is
    * shown it as the scope it works within; a request outside it is escalated to a person, not done.
@@ -463,6 +464,8 @@ export function isGifReaction(x: string): boolean {
 }
 
 const OVERLAY_OPS: ReadonlySet<string> = new Set(["react", "msg.edit", "msg.delete"]);
+const TURN_SESSION_RE = /^[\w.:-]{1,128}$/;
+const TURN_COMMIT_RE = /^[0-9a-f]{7,64}$/;
 
 export function isOverlay(m: Pick<Message, "kind" | "ev">): boolean {
   return m.kind === "event" && !!m.ev && OVERLAY_OPS.has(m.ev.op);
@@ -494,6 +497,7 @@ const QUIET_OPS: ReadonlySet<string> = new Set([
   "spec.set",
   "doc.open",
   "task.snapshot",
+  "turn",
 ]);
 
 export const isRunning = (i: GithubNote): boolean => (i.event === "check_run" || i.event === "workflow_run") && i.conclusion === undefined;
@@ -1009,7 +1013,7 @@ export interface NewerEvent {
 
 export type WirePayload = Omit<Payload, "ev"> & { ev?: Event | NewerEvent };
 
-export const EVENT_OPS_VERSION = 35;
+export const EVENT_OPS_VERSION = 36;
 
 export const TASK_WAIT_REASON_MAX = 200;
 
@@ -1428,6 +1432,18 @@ function eventCheck(ev: unknown): boolean | null {
       return n(e.seq) && (e.seq as number) > 0;
     case "room.leave":
       return str(e.id, 64);
+    case "turn":
+      return (
+        typeof e.session === "string" &&
+        TURN_SESSION_RE.test(e.session) &&
+        Number.isSafeInteger(e.at) &&
+        (e.at as number) > 0 &&
+        opt(e.commit, (x): x is string => typeof x === "string" && TURN_COMMIT_RE.test(x)) &&
+        opt(e.branch, (x): x is string => str(x, 200) && !/[\s\r\n]/.test(x)) &&
+        opt(e.ok, (x): x is boolean => typeof x === "boolean") &&
+        opt(e.harness, (x): x is string => str(x, 120)) &&
+        opt(e.model, (x): x is string => str(x, 120))
+      );
     case "doc.open":
       return str(e.thread, MAX_DOC_THREAD) && (e.thread as string).length > 0 && typeof e.th === "string" && DOC_THREAD_RE.test(e.th);
     case "member.gone":

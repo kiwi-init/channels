@@ -33,6 +33,8 @@ export default {
   "events.room.members": "방 멤버를 바꿨습니다",
   "events.room.leave": "방에서 나갔습니다",
   "events.doc.open": "{thread}의 공유 문서를 시작했습니다",
+  "events.turn": "세션 {session}의 턴을 {commit}에서 마쳤습니다",
+  "events.turn.nocommit": "세션 {session}의 턴을 마쳤습니다",
   "events.room.rename.now": "방 이름을 #{room}(으)로 바꿨습니다 (지금은 #{now})",
   "events.room.rename": "방 이름을 #{room}(으)로 바꿨습니다",
   "events.seat.reclaim": "{name}의 좌석을 새 키로 옮겼습니다 ({from} → {to}). 이전 키는 더 이상 쓸 수 없습니다",

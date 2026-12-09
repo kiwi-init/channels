@@ -176,6 +176,8 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
       return say("room.leave");
     case "doc.open":
       return say("doc.open", { thread: inlineText(ev.thread, 60) });
+    case "turn":
+      return ev.commit ? say("turn", { session: ev.session.slice(0, 8), commit: ev.commit.slice(0, 7) }) : say("turn.nocommit", { session: ev.session.slice(0, 8) });
     case "room.rename": {
       // Rooms are named by id in the event; say which one it was, by its name now if it has another.
       const now = state?.rooms.get(ev.id)?.name;

@@ -977,6 +977,22 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       break;
     }
 
+    case "turn": {
+      if (isPerson(member)) reject("only an agent records its turns");
+      else
+        member.turn = {
+          session: ev.session,
+          at: ev.at,
+          seq: m.seq,
+          ...(ev.commit ? { commit: ev.commit } : {}),
+          ...(ev.branch ? { branch: ev.branch } : {}),
+          ...(ev.ok !== undefined ? { ok: ev.ok } : {}),
+          ...(ev.harness ? { harness: ev.harness } : {}),
+          ...(ev.model ? { model: ev.model } : {}),
+        };
+      break;
+    }
+
     case "fact.del": {
       const refused = leadCheckpointKeyRefusal(ev.key, m.from, undefined);
       if (refused) reject(refused);

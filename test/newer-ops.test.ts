@@ -127,6 +127,7 @@ const OPS: Record<Event["op"], true> = {
   "msg.delete": true,
   "room.leave": true,
   "doc.open": true,
+  turn: true,
   "member.gone": true,
   "member.back": true,
   "nickname.set": true,
@@ -494,6 +495,7 @@ OPS_AT[32] = [...(OPS_AT[31] ?? []), "task.wait", "task.wait.end"];
 OPS_AT[33] = [...(OPS_AT[32] ?? []), "lead.standby", "lead.duty"];
 OPS_AT[34] = [...(OPS_AT[33] ?? [])];
 OPS_AT[35] = [...(OPS_AT[34] ?? []), "main.lead.set"];
+OPS_AT[36] = [...(OPS_AT[35] ?? []), "turn"];
 
 describe("events from a newer client", () => {
   test("every op the Event type has is known, and a new op needs EVENT_OPS_VERSION raised with it", () => {
