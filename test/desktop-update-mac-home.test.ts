@@ -8,7 +8,11 @@ import { join } from "node:path";
 import { useHost } from "../desktop/src/host.ts";
 import { fakeHost, type FakeHost } from "./fake-host.ts";
 
-void mock.module(join(import.meta.dir, "../desktop/src/signer.ts"), () => ({ signedLikeThisApp: async () => true }));
+const realSigner = { ...(await import("../desktop/src/signer.ts")) };
+void mock.module(join(import.meta.dir, "../desktop/src/signer.ts"), () => ({
+  ...realSigner,
+  signedLikeThisApp: async (...args: Parameters<typeof realSigner.signedLikeThisApp>) => (args[2] ? realSigner.signedLikeThisApp(...args) : true),
+}));
 
 type Checked = { state: string; version?: string; url?: string; blocked?: true };
 interface Updater {

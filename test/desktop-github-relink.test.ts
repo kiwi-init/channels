@@ -20,7 +20,7 @@ globalThis.fetch = Object.assign(
     const url = input instanceof Request ? input.url : String(input);
     if (url === `${RELAY}/v1/config`) return Response.json({ githubClientId: "Iv1.test" });
     if (url === "https://github.com/login/device/code")
-      return Response.json({ device_code: "device", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", expires_in: 900, interval: 5 });
+      return Response.json({ device_code: "device", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", expires_in: 900, interval: 0 });
     if (url === "https://github.com/login/oauth/access_token") return new Promise<Response>(() => {});
     return new Response("not faked", { status: 404 });
   },

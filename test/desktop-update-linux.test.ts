@@ -1,4 +1,4 @@
-import { afterAll, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,7 +36,10 @@ const realFetch = globalThis.fetch;
 const root = mkdtempSync(join(tmpdir(), "kiwi-uplinux-"));
 const tmp = join(root, "tmp");
 mkdirSync(tmp);
-Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+const asLinux = (): void => void Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+const asHost = (): void => void Object.defineProperty(process, "platform", { value: platformWas, configurable: true });
+beforeEach(asLinux);
+afterEach(asHost);
 process.env["TMPDIR"] = tmp;
 
 function homeAt(name: string): string {
