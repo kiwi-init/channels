@@ -11,16 +11,16 @@ const pair = (name: string): [number, number] | null => {
 }
 
 describe("v2 takes its colours from #371", () => {
-  test("every grey is a light/dark pair of #371's white levels", () => {
+  test("every grey is a light/dark pair of #371's white levels, and dark's shell is one #141414", () => {
     const levels: Record<string, [number, number]> = {
-      ground: [1, 0.11],
+      ground: [1, 20 / 255],
       ink: [0.09, 0.93],
       muted: [0.55, 0.58],
       faint: [0.83, 0.32],
       hairline: [0.91, 0.2],
       "live-grey": [0.937, 0.175],
       "hover-grey": [0.965, 0.15],
-      frame: [0.955, 0.075],
+      frame: [0.955, 20 / 255],
     }
     for (const [name, [light, dark]] of Object.entries(levels)) {
       const got = pair(name)
@@ -49,9 +49,9 @@ describe("v2 takes its colours from #371", () => {
     }
   })
 
-  test("the page is a card on the frame, and what floats is filled with the ground", () => {
+  test("the page is a card on the frame (edgeless in dark, where both are #141414), and what floats is filled with the ground", () => {
     expect(block).toContain("--shadow-card: 0 0 0 1px var(--card-edge), 0 1px 12px rgb(0 0 0 / 0.07);")
-    expect(block).toContain("--card-edge: color-mix(in srgb, var(--ink) 8%, transparent);")
+    expect(block).toContain("--card-edge: light-dark(color-mix(in srgb, var(--ink) 8%, transparent), transparent);")
     expect(v2).toMatch(/\.v2 \{[^}]*background: var\(--frame\);/)
     expect(v2).toMatch(/\.v2-main,\n\.v2-home \{[^}]*background: var\(--ground\);[^}]*box-shadow: var\(--shadow-card\);/)
     for (const floating of [".v2-popover", ".v2-palette", ".v2-sheet", ".v2-new"]) {

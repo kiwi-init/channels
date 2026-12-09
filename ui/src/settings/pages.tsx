@@ -16,6 +16,7 @@ import { useApp } from "~/nav"
 import { Confirm, InlineEdit } from "~/settings/controls"
 import { acts, choices, code, esc, field, fine, join, link, main, note, row, say, Sheet, toggle, words, type Acts } from "~/settings/sheet"
 import { Themes } from "~/settings/themes"
+import { useLook } from "~/kit/look"
 import { uiVersion } from "~/settings/ui-version"
 import { updateFound } from "~/settings/update-check"
 import { UsageBar } from "~/usage/meter"
@@ -226,6 +227,7 @@ export function AppearancePage() {
   const { prefs, actions } = app
   const set = (p: Partial<Prefs>) => actions.setPrefs(p)
   const a = acts()
+  const themed = useLook() !== "logos"
   const md = join([
     `# ${esc(t("settings.settings.appearance"))}`,
     say("settings.sections.appearance.lede"),
@@ -240,7 +242,7 @@ export function AppearancePage() {
       }),
       row({ label: t("settings.language"), nested: [field("language")] }),
     ].join("\n"),
-    field("themes"),
+    themed ? field("themes") : "",
   ])
   return <Sheet md={md} seal={a.seal} field={appearanceFields} />
 }

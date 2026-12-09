@@ -24,7 +24,7 @@ import { opening } from "~/shell/opening"
 import { WindowControls } from "~/shell/rail"
 import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
-import { AgentList, agentsOf, RoutingPanel } from "~/v2/agents"
+import { AgentList, RoutingPanel, shownAgents } from "~/v2/agents"
 import { V2_PALETTE } from "~/v2/flag"
 import { NoCoordinator } from "~/v2/new-project"
 import { SpecsSection } from "~/v2/specs"
@@ -524,7 +524,7 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
   const [showRouting, setShowRouting] = useState(false)
   const { open: live, done } = threadsOf(channel)
   const rows = showDone ? [...live, ...done] : live
-  const agents = agentsOf(channel)
+  const agents = shownAgents(channel)
   const needs = live.filter((k) => stateOf(k) === "needs").length
   return (
     <aside className="v2-rail" id={RAIL_ID} ref={root} aria-label={t("v2.panel")}>

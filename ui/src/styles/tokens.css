@@ -303,14 +303,14 @@
 }
 
 :root[data-ui="v2"] {
-  --ground: light-dark(rgb(255 255 255), rgb(28.05 28.05 28.05));
+  --ground: light-dark(rgb(255 255 255), rgb(20 20 20));
   --ink: light-dark(rgb(22.95 22.95 22.95), rgb(237.15 237.15 237.15));
   --muted: light-dark(rgb(140.25 140.25 140.25), rgb(147.9 147.9 147.9));
   --faint: light-dark(rgb(211.65 211.65 211.65), rgb(81.6 81.6 81.6));
   --hairline: light-dark(rgb(232.05 232.05 232.05), rgb(51 51 51));
   --live-grey: light-dark(rgb(238.94 238.94 238.94), rgb(44.63 44.63 44.63));
   --hover-grey: light-dark(rgb(246.07 246.07 246.07), rgb(38.25 38.25 38.25));
-  --frame: light-dark(rgb(243.52 243.52 243.52), rgb(19.13 19.13 19.13));
+  --frame: light-dark(rgb(243.52 243.52 243.52), rgb(20 20 20));
   --safe: light-dark(rgb(20.4 127.5 61.2), rgb(73.95 221.85 127.5));
   --unsafe: light-dark(rgb(181.05 84.15 10.2), rgb(249.9 191.25 35.7));
 
@@ -353,7 +353,7 @@
   --decide-wash: color-mix(in srgb, var(--unsafe) 12%, transparent);
   --alert: var(--unsafe);
   --alert-wash: color-mix(in srgb, var(--unsafe) 12%, transparent);
-  --card-edge: color-mix(in srgb, var(--ink) 8%, transparent);
+  --card-edge: light-dark(color-mix(in srgb, var(--ink) 8%, transparent), transparent);
   --shadow-card: 0 0 0 1px var(--card-edge), 0 1px 12px rgb(0 0 0 / 0.07);
   --shadow-pop: var(--shadow-card);
   --shadow-float: var(--shadow-card);

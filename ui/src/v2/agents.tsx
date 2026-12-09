@@ -98,15 +98,18 @@ export function endedWhy(channel: Pick<Channel, "facts" | "turns">, name: string
   return fact && endedNow(fact, last) ? fact.value : null
 }
 
+export function shownAgents(channel: Pick<Channel, "people" | "lead" | "facts" | "turns">): Person[] {
+  return agentsOf(channel).filter((p) => p.name === channel.lead || (p.presence !== "offline" && !endedWhy(channel, p.name)))
+}
+
 export function AgentList({ channel }: { channel: Channel }) {
   const { app } = useApp()
-  const agents = agentsOf(channel)
+  const agents = shownAgents(channel)
   if (agents.length === 0) return <p className="v2-rail-empty">{t("v2.agents.none")}</p>
   const ended = new Map(agents.map((p) => [p.name, endedWhy(channel, p.name)]))
-  const shownAgents = [...agents].sort((a, b) => Number(!!ended.get(a.name)) - Number(!!ended.get(b.name)))
   return (
     <div className="v2-rail-list">
-      {shownAgents.map((p) => (
+      {agents.map((p) => (
         <AgentRow key={p.name} person={p} lead={p.name === channel.lead} ended={ended.get(p.name) ?? null} {...(channel.youOwn ? { onStop: () => app.actions.stopAgent(channel.code, p.name) } : {})} />
       ))}
     </div>
