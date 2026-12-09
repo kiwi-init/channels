@@ -7,12 +7,13 @@ describe("role preferences", () => {
     expect(readRolePref("claude")).toEqual({ harness: "claude" });
     expect(readRolePref("claude - max")).toEqual({ harness: "claude", effort: "max" });
     expect(rolePrefText({ harness: "claude", effort: "max" })).toBe("claude - max");
-    expect(rolePrefText({ harness: "gemini", model: "gemini-3-pro" })).toBe("gemini gemini-3-pro");
+    expect(rolePrefText({ harness: "codex", model: "gpt-6" })).toBe("codex gpt-6");
   });
 
   test("anything else isn't one", () => {
     expect(readRolePref("")).toBeNull();
     expect(readRolePref("cursor")).toBeNull();
+    expect(readRolePref("gemini")).toBeNull();
     expect(readRolePref("codex a b c")).toBeNull();
     expect(readRolePref("codex $(rm)")).toBeNull();
   });

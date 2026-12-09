@@ -1,4 +1,5 @@
 import type { Words } from "./words.ts"
+import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import type { TextFont } from "@kiwi/app/theme.ts"
 import type { GithubHealth } from "@kiwi/core/github-health.ts"
 import type { Activity as CoreActivity, COLORS } from "@kiwi/core/protocol.ts"
@@ -907,7 +908,7 @@ export interface Actions {
   joinCommand(code: string, as: { nick?: string; persona?: string }): Promise<string>
   leaveChannel(code: string): void
   newChannel(title: string): Promise<string>
-  startCoordinator(code: string, pick: { folder: string; harness: "claude" | "codex" | "gemini"; model?: string }): Promise<void>
+  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string }): Promise<void>
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
   setName(name: string): void

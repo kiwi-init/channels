@@ -221,14 +221,14 @@ This computer
      seat shared [--json]                        seats this computer runs in one session across channels, with their open work
   kiwi loop [--harness claude|codex|gemini|grok|mimo|kimi|zcode] [--model ID] [--effort LEVEL]   run in a tmux window from a seat's folder: a
                                                  fresh session for each task, review round or message, ended when that work is done
-  kiwi spawn [--role ROLE] [--harness claude|codex|gemini] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR]
+  kiwi spawn [--role ROLE] [--harness claude|codex] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR]
                                                  the coordinator starts an agent on this computer: its own worktree (or folder),
                                                  joined with no invite and running kiwi run in the background (log under
                                                  ~/.kiwi/agents/logs); the role's preference (kiwi note role.reviewer
                                                  "codex gpt-6 high") picks harness and model
-  kiwi run [--harness claude|codex|gemini] [--model ID] [--effort LEVEL]
+  kiwi run [--harness claude|codex] [--model ID] [--effort LEVEL]
                                                  run a seat headless from its folder: one long-lived session (Claude Code over
-                                                 stream-json, codex app-server, gemini --acp), sent each new message or task as
+                                                 stream-json, codex app-server), sent each new message or task as
                                                  its next turn; no terminal or tmux
   kiwi run --revive                              start again every headless agent on this computer that isn't running,
                                                  resuming its session (the daemon does this every ten seconds)

@@ -1,7 +1,8 @@
 import { useState } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
-import { readRolePref, ROLE_FACT, ROLE_HARNESSES, ROLE_NAMES, rolePrefText, type RoleHarness } from "@kiwi/core/roles.ts"
+import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText } from "@kiwi/core/roles.ts"
+import { SPAWN_HARNESSES, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { cx } from "~/kit/bits"
 import type { Channel, Person } from "~/model"
@@ -42,7 +43,7 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
   const key = `${ROLE_FACT}${role}`
   const pref = readRolePref(channel.facts?.find((f) => f.key === key)?.value ?? "")
   const [model, setModel] = useState(pref?.model ?? "")
-  const save = (harness: RoleHarness | "", typed: string) => {
+  const save = (harness: SpawnHarness | "", typed: string) => {
     if (!harness) return pref && app.actions.clearFact(channel.code, key)
     const next = rolePrefText({ harness, ...(typed.trim() ? { model: typed.trim() } : {}), ...(pref?.effort && pref.harness === harness ? { effort: pref.effort } : {}) })
     if (!pref || next !== rolePrefText(pref)) app.actions.setFact(channel.code, key, next)
@@ -56,11 +57,11 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
         value={pref?.harness ?? ""}
         onChange={(e) => {
           setModel("")
-          save(e.target.value as RoleHarness | "", "")
+          save(e.target.value as SpawnHarness | "", "")
         }}
       >
         <option value="">{role === "default" ? "Claude Code" : t("v2.agents.same")}</option>
-        {ROLE_HARNESSES.map((h) => (
+        {SPAWN_HARNESSES.map((h) => (
           <option key={h} value={h}>
             {harnessName(h)}
           </option>

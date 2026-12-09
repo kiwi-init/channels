@@ -1,19 +1,18 @@
 import { spawn as spawnChild } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isRoleHarness } from "@kiwi/core/roles.ts";
+import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { loadConfig } from "../config.ts";
 import { home, writePrivate } from "../config/paths.ts";
 import { holderGone } from "../hold.ts";
 import { selfArgv } from "../hooks/self.ts";
 import { seatRecordFor } from "../daemon/reach.ts";
-import type { AgentProvider } from "./session.ts";
 
 export interface RunnerEntry {
   alias: string;
   as: string;
   dir: string;
-  harness: AgentProvider;
+  harness: SpawnHarness;
   model?: string;
   effort?: string;
   session?: string;
@@ -29,7 +28,7 @@ const keyOf = (e: Pick<RunnerEntry, "alias" | "as">) => `${e.alias}/${e.as}`;
 function clean(x: unknown): RunnerEntry | null {
   if (!x || typeof x !== "object") return null;
   const e = x as Record<string, unknown>;
-  if (typeof e.alias !== "string" || typeof e.as !== "string" || typeof e.dir !== "string" || typeof e.harness !== "string" || !isRoleHarness(e.harness)) return null;
+  if (typeof e.alias !== "string" || typeof e.as !== "string" || typeof e.dir !== "string" || !isSpawnHarness(e.harness)) return null;
   return {
     alias: e.alias,
     as: e.as,

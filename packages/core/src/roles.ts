@@ -1,11 +1,9 @@
+import { isSpawnHarness, type SpawnHarness } from "./spawn-harnesses.ts";
+
 export const ROLE_FACT = "role.";
 export const ROLE_NAMES = ["default", "coder", "reviewer", "researcher", "designer", "tester"] as const;
-export const ROLE_HARNESSES = ["claude", "codex", "gemini"] as const;
-
-export type RoleHarness = (typeof ROLE_HARNESSES)[number];
-
 export interface RolePref {
-  harness: RoleHarness;
+  harness: SpawnHarness;
   model?: string;
   effort?: string;
 }
@@ -15,11 +13,9 @@ const ROLE = /^[a-z][a-z0-9-]{0,31}$/;
 
 export const isRoleName = (v: string): boolean => ROLE.test(v);
 
-export const isRoleHarness = (v: string): v is RoleHarness => (ROLE_HARNESSES as readonly string[]).includes(v);
-
 export function readRolePref(value: string): RolePref | null {
   const [harness, model, effort, ...rest] = value.trim().split(/\s+/);
-  if (!harness || !isRoleHarness(harness) || rest.length) return null;
+  if (!harness || !isSpawnHarness(harness) || rest.length) return null;
   if ((model !== undefined && model !== "-" && !WORD.test(model)) || (effort !== undefined && !WORD.test(effort))) return null;
   return { harness, ...(model && model !== "-" ? { model } : {}), ...(effort ? { effort } : {}) };
 }

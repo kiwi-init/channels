@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
-import type { StartHarness } from "@kiwi/core/agent-start.ts"
+import { SPAWN_HARNESSES, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { t } from "~/i18n/i18n"
 import { autofocus, cx } from "~/kit/bits"
@@ -10,7 +10,6 @@ import { store } from "~/live/value"
 import type { Actions, Channel } from "~/model"
 import { useActions, useGo } from "~/nav"
 
-const HARNESSES: readonly StartHarness[] = ["claude", "codex", "gemini"]
 const FOLDER_KEY = "kiwi:v2:folder"
 const JOIN_WAIT_MS = 3 * 60_000
 
@@ -44,7 +43,7 @@ function keepFolder(folder: string): void {
 
 interface Pick {
   folder: string
-  harness: StartHarness
+  harness: SpawnHarness
   model: string
 }
 
@@ -74,7 +73,7 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
       <div className="v2-new-field">
         <span>{t("v2.new.coordinator")}</span>
         <div className="v2-segments" role="radiogroup" aria-label={t("v2.new.coordinator")}>
-          {HARNESSES.map((h) => (
+          {SPAWN_HARNESSES.map((h) => (
             <button key={h} type="button" role="radio" aria-checked={pick.harness === h} className={cx("v2-segment", pick.harness === h && "is-on")} onClick={() => set({ harness: h })}>
               {harnessName(h)}
             </button>

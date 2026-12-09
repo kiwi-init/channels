@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { isRoleHarness } from "@kiwi/core/roles.ts";
+import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
 import { newSeatToken, SEAT_TOKEN } from "../../hold.ts";
 import { keepRunner, revive } from "../../headless/registry.ts";
 import { runHeadless } from "../../headless/runner.ts";
@@ -10,7 +10,7 @@ import { args, opt } from "../args.ts";
 import { type Command, config, die, keepDaemon, out } from "../context.ts";
 import { seatNamed } from "./seat.ts";
 
-const USAGE = "usage: kiwi run [--harness claude|codex|gemini] [--model ID] [--effort LEVEL] (from the seat's folder) · kiwi run --revive";
+const USAGE = `usage: kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] (from the seat's folder) · kiwi run --revive`;
 
 const reviveAll = Effect.gen(function* () {
   yield* keepDaemon;
@@ -25,7 +25,7 @@ export const runCommands: Record<string, Command> = {
       if (args[1] !== undefined) return yield* die(USAGE);
       if (opt.revive) return yield* reviveAll;
       const harness = opt.harness ?? "claude";
-      if (!isRoleHarness(harness)) return yield* die(`${USAGE}: kiwi run starts claude, codex or gemini, not ${harness}`);
+      if (!isSpawnHarness(harness)) return yield* die(`${USAGE}: kiwi run starts ${spawnHarnessWords()}, not ${harness}`);
       for (const key of SESSION_MARKERS) if (!key.startsWith("KIWI_")) delete process.env[key];
       const recipe = recipeFor(harness);
       if (opt.effort && !recipe.takesEffort) return yield* die(`${recipe.label} keeps its effort in its own settings: drop --effort`);

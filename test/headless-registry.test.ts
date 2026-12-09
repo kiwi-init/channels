@@ -30,7 +30,7 @@ describe("the computer keeps a list of its headless agents, and brings them back
   });
 
   test("kiwi run gets the seat and its preference back", () => {
-    expect(r.runArgs({ alias: "app", as: "ana", harness: "gemini", model: "gemini-3-pro" })).toEqual(["run", "--harness", "gemini", "-c", "app", "--as", "ana", "--model", "gemini-3-pro"]);
+    expect(r.runArgs({ alias: "app", as: "ana", harness: "codex", model: "gpt-6" })).toEqual(["run", "--harness", "codex", "-c", "app", "--as", "ana", "--model", "gpt-6"]);
   });
 
   test("one process at a time starts an agent, and tries again after a minute", () => {

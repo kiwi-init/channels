@@ -1,15 +1,10 @@
 import type { Permission } from "@kiwi/core/launch-options.ts";
-
-export const AGENT_PROVIDERS = ["claude", "codex", "gemini"] as const;
-
-export type AgentProvider = (typeof AGENT_PROVIDERS)[number];
-
-export const isAgentProvider = (v: unknown): v is AgentProvider => typeof v === "string" && (AGENT_PROVIDERS as readonly string[]).includes(v);
+import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 
 type McpServer = { command: string; args?: string[]; env?: Record<string, string> } | { url: string; headers?: Record<string, string> };
 
 export interface SessionSpec {
-  provider: AgentProvider;
+  provider: SpawnHarness;
   bin: string;
   cwd: string;
   brief: string;
@@ -36,7 +31,7 @@ interface Capabilities {
 }
 
 export interface AgentSession {
-  provider: AgentProvider;
+  provider: SpawnHarness;
   capabilities: Capabilities;
   events: AsyncIterable<AgentEvent>;
   send(text: string): void;

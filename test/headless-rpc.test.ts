@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { codexArgv, codexItemEvent, codexThreadParams, startCodex } from "../src/headless/codex.ts";
-import { geminiAcpArgv, permissionAnswer, startGemini } from "../src/headless/gemini.ts";
 import { Inbox } from "../src/headless/process.ts";
 import type { AgentEvent, AgentProcess, SessionSpec } from "../src/headless/session.ts";
 
@@ -38,7 +37,7 @@ async function until(events: AsyncIterable<AgentEvent>, stop: (e: AgentEvent) =>
   return got;
 }
 
-const spec = (provider: "codex" | "gemini", more: Partial<SessionSpec> = {}): SessionSpec => ({ provider, bin: `/bin/${provider}`, cwd: "/work", brief: "read the channel", ...more });
+const spec = (provider: "codex", more: Partial<SessionSpec> = {}): SessionSpec => ({ provider, bin: `/bin/${provider}`, cwd: "/work", brief: "read the channel", ...more });
 
 describe("kiwi runs Codex through codex app-server", () => {
   test("argv and thread params follow the permission", () => {
@@ -106,58 +105,5 @@ describe("kiwi runs Codex through codex app-server", () => {
     });
     const session = startCodex(spec("codex", { resume: "th-old" }), () => s.proc);
     expect((await until(session.events, (e) => e.type === "started"))[0]).toEqual({ type: "started", sessionId: "th-old" });
-  });
-});
-
-describe("kiwi runs Gemini through gemini --acp", () => {
-  test("argv carries the model", () => {
-    expect(geminiAcpArgv(spec("gemini", { model: "gemini-3-pro" }))).toEqual(["/bin/gemini", "--acp", "-m", "gemini-3-pro"]);
-  });
-
-  test("permission picks the right option", () => {
-    const options = [
-      { kind: "allow_once", optionId: "a1" },
-      { kind: "allow_always", optionId: "a2" },
-      { kind: "reject_once", optionId: "r1" },
-    ];
-    expect(permissionAnswer({ options }, true)).toEqual({ outcome: { outcome: "selected", optionId: "a2" } });
-    expect(permissionAnswer({ options }, false)).toEqual({ outcome: { outcome: "selected", optionId: "r1" } });
-    expect(permissionAnswer({}, true)).toEqual({ outcome: { outcome: "cancelled" } });
-  });
-
-  test("one session: chunks join into one reply per turn, JSON-RPC 2.0 on the wire", async () => {
-    let n = 0;
-    const s = server((row, say) => {
-      if (row.method === "initialize") say({ jsonrpc: "2.0", id: row.id, result: { protocolVersion: 1 } });
-      else if (row.method === "session/new") say({ jsonrpc: "2.0", id: row.id, result: { sessionId: "g-1" } });
-      else if (row.method === "session/prompt") {
-        n++;
-        say({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "g-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hel" } } } });
-        say({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "g-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `lo ${n}` } } } });
-        say({ jsonrpc: "2.0", id: row.id, result: { stopReason: "end_turn" } });
-      }
-    });
-    const session = startGemini(spec("gemini"), () => s.proc);
-    expect(await until(session.events, (e) => e.type === "turn-end")).toEqual([
-      { type: "started", sessionId: "g-1" },
-      { type: "text", text: "Hello 1" },
-      { type: "turn-end", ok: true },
-    ]);
-    session.send("again");
-    expect(await until(session.events, (e) => e.type === "turn-end")).toEqual([
-      { type: "text", text: "Hello 2" },
-      { type: "turn-end", ok: true },
-    ]);
-    expect(s.seen.every((r) => r.jsonrpc === "2.0")).toBe(true);
-    expect(s.seen.filter((r) => r.method === "session/new")).toHaveLength(1);
-  });
-
-  test("a failed handshake ends the turn with the error", async () => {
-    const s = server((row, say) => {
-      if (row.method === "initialize") say({ jsonrpc: "2.0", id: row.id, error: { code: -32000, message: "not signed in" } });
-    });
-    const session = startGemini(spec("gemini"), () => s.proc);
-    const got = await until(session.events, (e) => e.type === "exit");
-    expect(got[0]).toEqual({ type: "turn-end", ok: false, error: "initialize: not signed in" });
   });
 });

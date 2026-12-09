@@ -1,6 +1,5 @@
 import { startClaude } from "./claude.ts";
 import { startCodex } from "./codex.ts";
-import { startGemini } from "./gemini.ts";
 import { bunSpawner } from "./process.ts";
 import type { AgentSession, SessionSpec, Spawner } from "./session.ts";
 
@@ -10,7 +9,5 @@ export function startAgent(spec: SessionSpec, spawn: Spawner = bunSpawner): Agen
       return startClaude(spec, spawn);
     case "codex":
       return startCodex(spec, spawn);
-    case "gemini":
-      return startGemini(spec, spawn);
   }
 }

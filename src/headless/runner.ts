@@ -10,7 +10,8 @@ import { selfArgv } from "../hooks/self.ts";
 import { SESSION_MARKERS } from "../loop/login-argv.ts";
 import { word } from "../up/launch.ts";
 import { briefText, nudge, RESTARTED, type Seen } from "./brief.ts";
-import type { AgentEvent, AgentProvider, AgentSession } from "./session.ts";
+import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
+import type { AgentEvent, AgentSession } from "./session.ts";
 import { noteSession, sessionOf } from "./registry.ts";
 import { startAgent } from "./start.ts";
 
@@ -25,7 +26,7 @@ export interface HeadlessSeat {
   cfg: ChannelConfig;
   me: string;
   token: string;
-  provider: AgentProvider;
+  provider: SpawnHarness;
   bin: string;
   path: string;
   model?: string;

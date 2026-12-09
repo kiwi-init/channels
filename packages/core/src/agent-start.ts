@@ -1,11 +1,11 @@
-export type StartHarness = "claude" | "codex" | "gemini";
+import { isSpawnHarness, type SpawnHarness } from "./spawn-harnesses.ts";
 
 export interface AgentStart {
   code: string;
   handle: string;
   folder: string;
   invite: string;
-  harness: StartHarness;
+  harness: SpawnHarness;
   model?: string;
   nick?: string;
   relay?: string;
@@ -19,7 +19,6 @@ export interface AgentStarted {
 
 const HANDLE_RE = /^[A-Za-z0-9_.-]{1,32}$/;
 const WORD_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,79}$/;
-const HARNESSES: readonly string[] = ["claude", "codex", "gemini"];
 
 const text = (v: unknown, max: number): v is string => typeof v === "string" && !!v.trim() && v.length <= max && !/[\0\n\r]/.test(v);
 
@@ -27,7 +26,7 @@ export function readAgentStart(given: unknown): AgentStart | null {
   if (!given || typeof given !== "object" || Array.isArray(given)) return null;
   const g = given as Record<string, unknown>;
   if (!text(g.code, 400) || !text(g.handle, 32) || !HANDLE_RE.test(g.handle) || !text(g.folder, 1024) || !text(g.invite, 1500)) return null;
-  if (typeof g.harness !== "string" || !HARNESSES.includes(g.harness)) return null;
+  if (!isSpawnHarness(g.harness)) return null;
   if (g.model !== undefined && (typeof g.model !== "string" || !WORD_RE.test(g.model))) return null;
   if (g.nick !== undefined && !text(g.nick, 40)) return null;
   if (g.relay !== undefined && (typeof g.relay !== "string" || !/^https?:\/\/[^\s]{1,300}$/.test(g.relay))) return null;
@@ -36,7 +35,7 @@ export function readAgentStart(given: unknown): AgentStart | null {
     handle: g.handle,
     folder: g.folder,
     invite: g.invite.trim(),
-    harness: g.harness as StartHarness,
+    harness: g.harness,
     ...(g.model ? { model: g.model } : {}),
     ...(typeof g.nick === "string" ? { nick: g.nick.trim() } : {}),
     ...(typeof g.relay === "string" ? { relay: g.relay } : {}),

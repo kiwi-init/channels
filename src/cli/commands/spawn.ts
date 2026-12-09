@@ -2,7 +2,8 @@ import * as Effect from "effect/Effect";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { isRoleHarness, isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
+import { isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
+import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
 import { isPerson } from "@kiwi/core/state.ts";
 import { home, loadConfig } from "../../config.ts";
 import { loginPath } from "../../login-shell.ts";
@@ -20,8 +21,7 @@ import { args, opt } from "../args.ts";
 import { type Command, die, NAME_RE, out, session } from "../context.ts";
 import { newHandle } from "./join.ts";
 
-const USAGE =
-  "usage: kiwi spawn [--role ROLE] [--harness claude|codex|gemini] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s] [--json] · from the app: kiwi spawn --code CODE --as HANDLE --folder DIR [--invite TOKEN] [--harness H] [--model ID] [--nick NAME] [--json]";
+const USAGE = `usage: kiwi spawn [--role ROLE] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s] [--json] · from the app: kiwi spawn --code CODE --as HANDLE --folder DIR [--invite TOKEN] [--harness H] [--model ID] [--nick NAME] [--json]`;
 const WAIT_MS = 90_000;
 const POLL_MS = 1_500;
 
@@ -69,7 +69,7 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
 }
 
 export function chosenPref(roles: ReturnType<typeof rolesOf>, role: string | undefined, given: { harness?: string; model?: string; effort?: string }): RolePref | string {
-  if (given.harness !== undefined && !isRoleHarness(given.harness)) return `--harness takes claude, codex or gemini, not ${given.harness}`;
+  if (given.harness !== undefined && !isSpawnHarness(given.harness)) return `--harness takes ${spawnHarnessWords()}, not ${given.harness}`;
   const base = given.harness ? { harness: given.harness } : (prefFor(roles, role) ?? { harness: "claude" as const });
   const pref: RolePref = {
     harness: base.harness,

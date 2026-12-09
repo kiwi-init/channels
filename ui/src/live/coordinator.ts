@@ -1,4 +1,5 @@
-import type { AgentStart, AgentStarted, StartHarness } from "@kiwi/core/agent-start.ts"
+import type { AgentStart, AgentStarted } from "@kiwi/core/agent-start.ts"
+import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { freeHandle } from "@kiwi/core/handles.ts"
 import { peekInvite } from "@kiwi/core/invite.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
@@ -16,7 +17,7 @@ const ADMIT_FOR_MS = 10 * 60_000
 
 export interface CoordinatorPick {
   folder: string
-  harness: StartHarness
+  harness: SpawnHarness
   model?: string
 }
 
