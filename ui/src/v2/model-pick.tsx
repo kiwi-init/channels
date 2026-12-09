@@ -1,8 +1,10 @@
 import { useState } from "react"
+import { isWord } from "@kiwi/core/agent-start.ts"
 import type { Choice, Kit } from "@kiwi/core/kits.ts"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
+import { Pick } from "~/v2/pick"
 
 export interface Chosen {
   model?: string
@@ -15,9 +17,10 @@ function listed(choices: Choice[], value: string): Choice[] {
 
 function ModelField({ chosen, who, onChange }: { chosen: Chosen; who: string; onChange: (next: Chosen) => void }) {
   const [text, setText] = useState(chosen.model ?? "")
+  const model = text.trim()
+  const bad = !!model && !isWord(model)
   const commit = () => {
-    const model = text.trim()
-    if (model === (chosen.model ?? "")) return
+    if (bad || model === (chosen.model ?? "")) return
     const rest: Chosen = chosen.effort ? { effort: chosen.effort } : {}
     onChange(model ? { ...rest, model } : rest)
   }
@@ -26,6 +29,8 @@ function ModelField({ chosen, who, onChange }: { chosen: Chosen; who: string; on
       className="v2-role-pick v2-model-field"
       aria-label={t("v2.agents.model", { role: who })}
       placeholder={t("v2.agents.model.free")}
+      aria-invalid={bad || undefined}
+      title={bad ? t("v2.agents.model.word") : undefined}
       spellCheck={false}
       autoComplete="off"
       value={text}
@@ -49,23 +54,8 @@ export function ModelPick({ kit, chosen, who, onChange, className }: { kit: Kit 
   const effort = chosen.effort ?? kit.effort ?? ""
   return (
     <div className={cx("v2-model-pick", className)}>
-      <select className="v2-role-pick" aria-label={t("v2.agents.model", { role: who })} value={model} onChange={(e) => onChange({ ...chosen, model: e.target.value })}>
-        {listed(kit.models, model).map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label}
-          </option>
-        ))}
-      </select>
-      {kit.efforts.length > 0 && (
-        <select className="v2-role-pick" aria-label={t("v2.agents.effort", { role: who })} value={effort} onChange={(e) => onChange({ ...chosen, effort: e.target.value })}>
-          {!effort && <option value="" disabled />}
-          {listed(kit.efforts, effort).map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.label}
-            </option>
-          ))}
-        </select>
-      )}
+      <Pick label={t("v2.agents.model", { role: who })} value={model} options={listed(kit.models, model)} onChange={(id) => onChange({ ...chosen, model: id })} />
+      {kit.efforts.length > 0 && <Pick label={t("v2.agents.effort", { role: who })} value={effort} options={listed(kit.efforts, effort)} onChange={(id) => onChange({ ...chosen, effort: id })} />}
     </div>
   )
 }

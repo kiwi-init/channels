@@ -21,6 +21,8 @@ export interface AgentStarted {
 const HANDLE_RE = /^[A-Za-z0-9_.-]{1,32}$/;
 const WORD_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,79}$/;
 
+export const isWord = (text: string): boolean => WORD_RE.test(text);
+
 const text = (v: unknown, max: number): v is string => typeof v === "string" && !!v.trim() && v.length <= max && !/[\0\n\r]/.test(v);
 
 export function readAgentStart(given: unknown): AgentStart | null {

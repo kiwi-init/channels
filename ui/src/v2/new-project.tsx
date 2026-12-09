@@ -4,7 +4,7 @@ import { harnessName } from "@kiwi/app/harness.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { t } from "~/i18n/i18n"
-import { autofocus, cx } from "~/kit/bits"
+import { autofocus } from "~/kit/bits"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { kitOf, spawnChoices } from "~/live/harness-rows"
@@ -12,6 +12,7 @@ import { store } from "~/live/value"
 import type { Actions, Channel } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
 import { ModelPick } from "~/v2/model-pick"
+import { Pick } from "~/v2/pick"
 import { useTrap } from "~/v2/trap"
 
 const FOLDER_KEY = "kiwi:v2:folder"
@@ -20,6 +21,21 @@ const JOIN_WAIT_MS = 3 * 60_000
 type Starting = { kind: "starting" } | { kind: "failed"; why: string }
 
 const starts = store<ReadonlyMap<string, Starting>>(new Map())
+
+const OS_WORDS: Record<string, Parameters<typeof t>[0]> = {
+  ENOENT: "v2.new.why.missing",
+  ENOTDIR: "v2.new.why.missing",
+  EACCES: "v2.new.why.denied",
+  EPERM: "v2.new.why.denied",
+  EROFS: "v2.new.why.denied",
+}
+
+function plainWhy(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err)
+  const code = /\b(E[A-Z]{3,9})\b/.exec(text)?.[1]
+  const words = code ? OS_WORDS[code] : undefined
+  return words ? t(words) : text
+}
 
 function mark(code: string, s: Starting | null): void {
   const next = new Map(starts.get())
@@ -63,7 +79,7 @@ async function startOn(actions: Actions, code: string, pick: Pick): Promise<void
   try {
     await actions.startCoordinator(code, { folder: pick.folder.trim(), harness: pick.harness, ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) })
   } catch (err) {
-    mark(code, { kind: "failed", why: err instanceof Error ? err.message : String(err) })
+    mark(code, { kind: "failed", why: plainWhy(err) })
   }
 }
 
@@ -79,23 +95,19 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
       </label>
       <div className="v2-new-field">
         <span>{t("v2.new.coordinator")}</span>
-        <div className="v2-segments" role="radiogroup" aria-label={t("v2.new.coordinator")}>
-          {spawnChoices(app.harnesses).map(({ id, installed }) => (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={pick.harness === id}
-              className={cx("v2-segment", pick.harness === id && "is-on")}
-              disabled={!installed}
-              title={installed ? undefined : t("v2.agents.missing", { harness: harnessName(id) })}
-              onClick={() => set({ harness: id, model: undefined, effort: undefined })}
-            >
-              <HarnessLogo harness={id} size={14} />
-              {harnessName(id)}
-            </button>
-          ))}
-        </div>
+        <Pick
+          label={t("v2.new.coordinator")}
+          className="is-field"
+          value={pick.harness}
+          options={spawnChoices(app.harnesses).map(({ id, installed }) => ({
+            id,
+            label: harnessName(id),
+            icon: <HarnessLogo harness={id} size={14} />,
+            disabled: !installed,
+            ...(installed ? {} : { note: t("v2.agents.missing", { harness: harnessName(id) }) }),
+          }))}
+          onChange={(id) => set({ harness: id as SpawnHarness, model: undefined, effort: undefined })}
+        />
         <ModelPick
           kit={kit}
           who={t("v2.agents.coordinator")}
@@ -137,7 +149,7 @@ export function NewProjectSheet() {
       void startOn(actions, code, pick)
     } catch (err) {
       setBusy(false)
-      setFailed(err instanceof Error ? err.message : String(err))
+      setFailed(plainWhy(err))
     }
   }
   return (
@@ -206,7 +218,7 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
               onClick={() =>
                 void actions.cancelCoordinator(channel.code).then(
                   () => mark(channel.code, null),
-                  (err: unknown) => mark(channel.code, { kind: "failed", why: err instanceof Error ? err.message : String(err) })
+                  (err: unknown) => mark(channel.code, { kind: "failed", why: plainWhy(err) })
                 )
               }
             >

@@ -5,6 +5,7 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { liveOf } from "~/doing"
 import { cx } from "~/kit/bits"
 import { HarnessLogo } from "~/kit/harness-logo"
+import { Pick } from "~/v2/pick"
 import { kitOf, spawnChoices } from "~/live/harness-rows"
 import { ModelPick } from "~/v2/model-pick"
 import type { Channel, Person } from "~/model"
@@ -74,22 +75,21 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
   return (
     <div className="v2-role-row">
       <span className="v2-role-name">{who}</span>
-      <select
-        className="v2-role-pick"
-        aria-label={t("v2.agents.harness", { role: who })}
+      <Pick
+        label={t("v2.agents.harness", { role: who })}
         value={pref?.harness ?? ""}
-        onChange={(e) => {
-          const harness = e.target.value as SpawnHarness | ""
-          save(harness ? { harness } : null)
-        }}
-      >
-        <option value="">{role === "default" ? "Claude Code" : t("v2.agents.same")}</option>
-        {spawnChoices(app.harnesses).map(({ id, installed }) => (
-          <option key={id} value={id} disabled={!installed && pref?.harness !== id} title={installed ? undefined : t("v2.agents.missing", { harness: harnessName(id) })}>
-            {harnessName(id)}
-          </option>
-        ))}
-      </select>
+        options={[
+          { id: "", label: role === "default" ? "Claude Code" : t("v2.agents.same"), ...(role === "default" ? { icon: <HarnessLogo harness="claude" size={12} /> } : {}) },
+          ...spawnChoices(app.harnesses).map(({ id, installed }) => ({
+            id,
+            label: harnessName(id),
+            icon: <HarnessLogo harness={id} size={12} />,
+            disabled: !installed && pref?.harness !== id,
+            ...(installed ? {} : { note: t("v2.agents.missing", { harness: harnessName(id) }) }),
+          })),
+        ]}
+        onChange={(id) => save(id ? { harness: id as SpawnHarness } : null)}
+      />
       {pref && (
         <ModelPick
           kit={kitOf(app.harnesses, pref.harness)}
