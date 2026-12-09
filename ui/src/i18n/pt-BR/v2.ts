@@ -50,6 +50,7 @@ export default {
   "v2.rewire.why": "{to} passa na primeira revisão {better}% das vezes em {area}; {from}, {worse}%.",
   "v2.rewire.apply": "Usar {to} para {role}",
   "v2.rewire.score.note": "Taxa de aprovação na primeira revisão por pasta, das tarefas concluídas",
+  "v2.rewire.area.other": "outras pastas",
   "v2.agents.needs": "O que a máquina de {role} precisa",
   "v2.agents.needs.free": "Precisa, ex.: xcode gpu",
   "v2.agents.gate.open": "precisa de {needs} · {fit} de {all} agentes servem",

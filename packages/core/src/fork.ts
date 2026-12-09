@@ -36,7 +36,7 @@ export interface Kickoff {
 
 export function forkKickoff(f: Kickoff): string {
   return [
-    `@${f.handle} this room forks #${f.room} as it stood at ${new Date(f.at).toISOString()}.`,
+    `@${f.handle} this room forks #${f.room} as it stood at ${new Date(f.at).toISOString().slice(0, 16).replace("T", " ")} UTC.`,
     `Your worktree is on \`${f.branch}\`, cut at \`${f.commit.slice(0, 12)}\`.`,
     f.ask !== undefined ? `Carry spec #${f.ask} on from that point (\`kiwi show ${f.ask}\`), your own way.` : "Carry the work on from that point, your own way.",
     `What led there is in \`kiwi log --room ${f.room}\`. What #${f.room} did after it is the other path, so post your progress here and people can compare the two.`,

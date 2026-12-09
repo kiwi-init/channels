@@ -35,6 +35,14 @@ export function waitsForKit(rows: readonly HarnessRow[]): boolean {
   return rows.some((r) => !!r.path && !r.kit && (KIT_PROBED as readonly string[]).includes(r.harness))
 }
 
+export const ROWS_AGAIN_MS = 2_000
+export const KIT_AGAIN_MS = 12_000
+
+export function askAgainIn(rows: readonly HarnessRow[]): number | null {
+  if (!rows.length) return ROWS_AGAIN_MS
+  return waitsForKit(rows) ? KIT_AGAIN_MS : null
+}
+
 export function kitOf(harnesses: App["harnesses"], id: SpawnHarness): Kit | undefined {
   return harnesses.find((h) => h.id === id)?.kit
 }

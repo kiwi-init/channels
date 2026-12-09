@@ -50,6 +50,7 @@ export default {
   "v2.rewire.why": "{area} では {to} の初回レビュー通過率が {better}%、{from} は {worse}% です。",
   "v2.rewire.apply": "{role} に {to} を使う",
   "v2.rewire.score.note": "完了したタスクから見た、フォルダーごとの初回レビュー通過率",
+  "v2.rewire.area.other": "その他のフォルダー",
   "v2.agents.needs": "{role} のマシンに必要なもの",
   "v2.agents.needs.free": "必要なもの（例: xcode gpu）",
   "v2.agents.gate.open": "{needs} が必要 · {all} 中 {fit} のエージェントが対応",

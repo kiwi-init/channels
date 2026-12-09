@@ -863,6 +863,11 @@
   white-space: nowrap;
 }
 
+.v2-rail-row.is-switch .v2-rail-name,
+.v2-rail-row.is-switch .v2-rail-meta {
+  white-space: normal;
+}
+
 .v2-rail-meta.is-live {
   color: var(--ink-2);
 }
@@ -933,7 +938,7 @@
   padding: 0 8px;
   border: 0;
   border-radius: var(--r-tag);
-  background: var(--bg-2);
+  background: var(--g-tile);
   color: var(--ink);
   font: 400 var(--t-meta) var(--ui);
 }

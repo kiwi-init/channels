@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
-import { suggest, type Rewire, type Score } from "@kiwi/core/outcomes.ts"
+import { NO_AREA, suggest, type Rewire, type Score } from "@kiwi/core/outcomes.ts"
 import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf, type RolePref } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
@@ -147,12 +147,14 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
 
 const pct = (n: number): number => Math.round(n * 100)
 
+export const SCORE_MIN = 3
+
 export function scoreLine(scores: readonly Score[], harness: string): string {
   return scores
-    .filter((s) => s.harness === harness && s.firstPass !== null)
+    .filter((s) => s.harness === harness && s.firstPass !== null && s.reviewed >= SCORE_MIN)
     .sort((a, b) => b.reviewed - a.reviewed)
     .slice(0, 3)
-    .map((s) => `${s.area} ${pct(s.firstPass ?? 0)}%`)
+    .map((s) => `${s.area === NO_AREA ? t("v2.rewire.area.other") : s.area} ${pct(s.firstPass ?? 0)}%`)
     .join(" · ")
 }
 

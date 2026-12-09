@@ -17,7 +17,7 @@ import type { Channel, Task } from "~/model"
 import { openAsks } from "~/needs/open"
 import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { nickname, Shown, shown } from "~/names"
-import { Title } from "~/kit/title"
+import { EndsShown, Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
 import type { Broken } from "~/shell/root"
 import { opening } from "~/shell/opening"
@@ -535,7 +535,7 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
                   <span className="v2-rail-hash" aria-hidden="true">
                     #
                   </span>
-                  <span className="v2-rail-name">{room.name}</span>
+                  <EndsShown className="v2-rail-name" value={room.name} />
                   {room.mentions + room.unread > 0 && <span className={cx("v2-rail-count num", room.mentions > 0 && "is-needs")}>{room.mentions || room.unread}</span>}
                 </button>
               )

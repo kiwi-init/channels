@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { type HarnessRow } from "@kiwi/core/harnesses.ts"
-import { harnessChoices, LISTED, waitsForKit } from "~/live/harness-rows"
+import { askAgainIn, harnessChoices, KIT_AGAIN_MS, LISTED, ROWS_AGAIN_MS, waitsForKit } from "~/live/harness-rows"
 import { harnessOf } from "~/live/map"
 
 const row = (harness: HarnessRow["harness"], over: Partial<HarnessRow> = {}): HarnessRow => ({
@@ -38,6 +38,9 @@ describe("the app asks for the harnesses once more while a catalog is still bein
     const kit = { models: [{ id: "m", label: "M" }], efforts: [], model: "m", effort: null, complete: true as const }
     expect(waitsForKit([row("agy")])).toBe(true)
     expect(waitsForKit([row("opencode", { kit }), row("agy", { kit })])).toBe(false)
+    expect(askAgainIn([])).toBe(ROWS_AGAIN_MS)
+    expect(askAgainIn([row("agy")])).toBe(KIT_AGAIN_MS)
+    expect(askAgainIn([row("agy", { kit })])).toBeNull()
     expect(waitsForKit([row("agy", { path: null, version: null }), row("codex"), row("claude")])).toBe(false)
   })
 })

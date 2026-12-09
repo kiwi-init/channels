@@ -50,6 +50,7 @@ export default {
   "v2.rewire.why": "在 {area}，{to} 首轮评审通过率 {better}%，{from} 为 {worse}%。",
   "v2.rewire.apply": "{role} 改用 {to}",
   "v2.rewire.score.note": "按文件夹统计的首轮评审通过率，来自已完成的任务",
+  "v2.rewire.area.other": "其他文件夹",
   "v2.agents.needs": "{role} 的机器需要什么",
   "v2.agents.needs.free": "需要，例如 xcode gpu",
   "v2.agents.gate.open": "需要 {needs} · {all} 个代理中有 {fit} 个符合",

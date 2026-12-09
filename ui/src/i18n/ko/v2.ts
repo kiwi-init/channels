@@ -50,6 +50,7 @@ export default {
   "v2.rewire.why": "{area}에서 {to}의 첫 리뷰 통과율은 {better}%, {from}은 {worse}%입니다.",
   "v2.rewire.apply": "{role}에 {to} 사용",
   "v2.rewire.score.note": "완료된 작업 기준, 폴더별 첫 리뷰 통과율",
+  "v2.rewire.area.other": "기타 폴더",
   "v2.agents.needs": "{role} 머신에 필요한 것",
   "v2.agents.needs.free": "필요한 것, 예: xcode gpu",
   "v2.agents.gate.open": "{needs} 필요 · 에이전트 {all}개 중 {fit}개 가능",

@@ -39,7 +39,7 @@ describe("forking a room", () => {
 
   test("the kickoff tells the new agent its branch, commit and what to carry on", () => {
     const text = forkKickoff({ handle: "calm-heron", room: "history", at: Date.UTC(2026, 11, 9, 14, 30), commit: "0123456789abcdef", branch: "kiwi/fork-calm-heron", ask: 83 });
-    expect(text).toStartWith("@calm-heron this room forks #history as it stood at 2026-12-09T14:30:00.000Z.");
+    expect(text).toStartWith("@calm-heron this room forks #history as it stood at 2026-12-09 14:30 UTC.");
     expect(text).toContain("`kiwi/fork-calm-heron`, cut at `0123456789ab`");
     expect(text).toContain("Carry spec #83 on");
   });

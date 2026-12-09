@@ -51,6 +51,7 @@ const words = {
   "v2.rewire.why": "{to} passes first review {better}% in {area}, {from} {worse}%.",
   "v2.rewire.apply": "Use {to} for {role}",
   "v2.rewire.score.note": "First-review pass rate by folder, from finished tasks",
+  "v2.rewire.area.other": "other folders",
   "v2.agents.needs": "What {role}'s machine needs",
   "v2.agents.needs.free": "Needs, e.g. xcode gpu",
   "v2.agents.gate.open": "needs {needs} · {fit} of {all} agents fit",
