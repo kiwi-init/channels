@@ -6,7 +6,7 @@ import { Icon } from "~/kit/icons"
 import { HarnessLogo } from "~/kit/harness-logo"
 import type { Channel, Spec } from "~/model"
 import { useGo, useNav } from "~/nav"
-import { Shown } from "~/names"
+import { Title } from "~/kit/title"
 import { specGroupsOf, specHarnesses } from "~/v2/parts"
 
 const STAGE_WORDS: Record<Spec["stage"], () => string> = {
@@ -35,9 +35,11 @@ function SpecRow({ channel, spec, needs, onPick }: { channel: Channel; spec: Spe
       <span className={cx("v2-dot", needs ? "is-needs" : spec.stage === "working" ? "is-working" : spec.stage === "accepted" || spec.stage === "dropped" ? "is-done" : "is-todo")} />
       <span className="v2-rail-text">
         <span className="v2-rail-name">
-          <Shown value={spec.title} />
+          <Title value={spec.title} />
         </span>
-        <span className={cx("v2-rail-meta", needs && "is-needs")}>{[STAGE_WORDS[spec.stage](), spec.room ? `#${spec.room}` : null].filter(Boolean).join(" · ")}</span>
+        <span className={cx("v2-rail-meta", needs && "is-needs")}>
+          {[spec.stage === "queued" && spec.planner ? t("v2.specs.stage.planning") : STAGE_WORDS[spec.stage](), spec.room ? `#${spec.room}` : null].filter(Boolean).join(" · ")}
+        </span>
       </span>
       {marks.length > 0 && (
         <span className="v2-spec-marks">

@@ -12,6 +12,7 @@ import { ago } from "~/kit/time"
 import type { Channel, Spec } from "~/model"
 import { useAct, type SpecPart, useGo, useNav } from "~/nav"
 import { nickname, Shown } from "~/names"
+import { Title } from "~/kit/title"
 import { wordsPlain } from "~/words"
 import { SpecDoc } from "~/specs/doc"
 import { Inside } from "~/specs/inside"
@@ -43,7 +44,7 @@ export function SpecPage({ channel, spec }: { channel: Channel; spec: Spec }) {
             <Icon name="back" />
           </button>
           <h1 className="spec-title">
-            <Shown value={spec.title} />
+            <Title value={spec.title} />
           </h1>
           <span className={cx("spec-chip", line.tone)}>{line.word}</span>
           <div className="spec-head-end">

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
-import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
+import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { t } from "~/i18n/i18n"
 import { autofocus } from "~/kit/bits"
@@ -17,6 +17,7 @@ import { useTrap } from "~/v2/trap"
 import { plainWhy } from "~/v2/why"
 
 const FOLDER_KEY = "kiwi:v2:folder"
+const PICK_KEY = "kiwi:v2:coordinator"
 const JOIN_WAIT_MS = 3 * 60_000
 
 const waitLeft = (since: number | undefined): number => (since === undefined ? JOIN_WAIT_MS : JOIN_WAIT_MS - (Date.now() - since))
@@ -32,20 +33,37 @@ function mark(code: string, s: Starting | null): void {
   starts.set(next)
 }
 
-function lastFolder(): string {
+const word = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined)
+
+export function readPick(folder: string | null, saved: string | null): Pick {
+  let said: Record<string, unknown> = {}
   try {
-    return localStorage.getItem(FOLDER_KEY) ?? ""
+    const parsed: unknown = JSON.parse(saved ?? "null")
+    if (parsed && typeof parsed === "object") said = parsed as Record<string, unknown>
   } catch {
-    // Storage can be off: the field starts empty.
-    return ""
+    // A pick saved by another version that doesn't parse starts from the defaults.
+  }
+  const harness = isSpawnHarness(said["harness"]) ? said["harness"] : "claude"
+  const model = word(said["model"])
+  const effort = word(said["effort"])
+  return { folder: folder ?? "", harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+}
+
+function lastPick(): Pick {
+  try {
+    return readPick(localStorage.getItem(FOLDER_KEY), localStorage.getItem(PICK_KEY))
+  } catch {
+    // Storage can be off: the fields start empty, on Claude Code.
+    return readPick(null, null)
   }
 }
 
-function keepFolder(folder: string): void {
+function keepPick(pick: Pick): void {
   try {
-    localStorage.setItem(FOLDER_KEY, folder)
+    localStorage.setItem(FOLDER_KEY, pick.folder.trim())
+    localStorage.setItem(PICK_KEY, JSON.stringify({ harness: pick.harness, ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) }))
   } catch {
-    // Storage can be off: next time the field starts empty, nothing else changes.
+    // Storage can be off: next time the fields start empty, nothing else changes.
   }
 }
 
@@ -57,12 +75,12 @@ interface Pick {
 }
 
 function usePick(): [Pick, (p: Partial<Pick>) => void] {
-  const [pick, setPick] = useState<Pick>(() => ({ folder: lastFolder(), harness: "claude" }))
+  const [pick, setPick] = useState<Pick>(lastPick)
   return [pick, (p) => setPick((was) => ({ ...was, ...p }))]
 }
 
 async function startOn(actions: Actions, code: string, pick: Pick): Promise<void> {
-  keepFolder(pick.folder.trim())
+  keepPick(pick)
   mark(code, { kind: "starting" })
   try {
     const log = await actions.startCoordinator(code, {

@@ -17,6 +17,7 @@ import type { Channel, Task } from "~/model"
 import { openAsks } from "~/needs/open"
 import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { nickname, Shown, shown } from "~/names"
+import { Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
 import type { Broken } from "~/shell/root"
 import { opening } from "~/shell/opening"
@@ -69,7 +70,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const place = channel && !view && !thread && !isMainChat(nav.where)
-  const crumb = !channel ? null : thread ? <Shown value={thread.title} /> : view || place ? placeName(channel, nav) : null
+  const crumb = !channel ? null : thread ? <Title value={thread.title} /> : view || place ? placeName(channel, nav) : null
   const live = !!channel && !channel.waiting && !broken
   const panel = live && !!nav.panel
   const rail = live && (railOpen || panel)
@@ -460,7 +461,8 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
   const go = useGo()
   const nav = useNav()
   const asks = openAsks(channel).length
-  const rooms = roomsOf(channel)
+  const specRooms = new Set((channel.specs ?? []).flatMap((s) => (s.room ? [s.room] : [])))
+  const rooms = roomsOf(channel).filter((r) => !specRooms.has(r.id) && !specRooms.has(r.name))
   const leave = (then: () => void) => {
     if (over) close()
     then()
@@ -501,7 +503,7 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
                   <span className={cx("v2-dot", `is-${state}`)} />
                   <span className="v2-rail-text">
                     <span className="v2-rail-name">
-                      <Shown value={task.title} />
+                      <Title value={task.title} />
                     </span>
                     <span className={cx("v2-rail-meta", state === "needs" && "is-needs")}>
                       {[STATE_WORDS[state](), progress && `${progress.done}/${progress.count}`, owner].filter(Boolean).join(" · ")}
@@ -546,8 +548,8 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
         <div className="v2-rail-head">
           <h2>{t("v2.agents")}</h2>
           {agents.length > 0 && <span className="v2-rail-count num">{agents.length}</span>}
-          <button type="button" className={cx("v2-rail-act", showRouting && "is-active")} aria-expanded={showRouting} onClick={() => setShowRouting((was) => !was)}>
-            {t("v2.agents.roles")}
+          <button type="button" className={cx("v2-rail-act", showRouting && "is-active")} title={t("v2.agents.roles")} aria-expanded={showRouting} onClick={() => setShowRouting((was) => !was)}>
+            {t("v2.agents.routing")}
           </button>
         </div>
         <AgentList channel={channel} />
@@ -746,7 +748,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
       items.push({
         key: `t${task.id}`,
         group: "threads",
-        title: <Shown value={task.title} />,
+        title: <Title value={task.title} />,
         text: wordsPlain(task.title, channel.nicknames),
         note: STATE_WORDS[state](),
         dot: state,

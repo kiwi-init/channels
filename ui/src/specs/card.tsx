@@ -11,6 +11,7 @@ import { ago } from "~/kit/time"
 import type { Channel, Spec, SpecAsk } from "~/model"
 import { useAct } from "~/nav"
 import { nickname, Shown } from "~/names"
+import { Title } from "~/kit/title"
 import { Inline } from "~/specs/inline"
 import { boxesOf, commentsOf, faceOf, stageLine, tasksOf, workersOf } from "~/specs/read"
 import { personGo } from "~/person-go"
@@ -33,7 +34,7 @@ export function SpecCard({ channel, spec }: { channel: Channel; spec: Spec }) {
         <SpecMark spec={spec} />
         <span className="spec-card-kind">{t("specs.card.kind")}</span>
         <span className="spec-card-title">
-          <Shown value={spec.title} />
+          <Title value={spec.title} />
         </span>
         <span className="spec-card-faces">
           {who.slice(0, 3).map((n) => (
@@ -88,7 +89,7 @@ export function SpecNeedCard({ channel, ask }: { channel: Channel; ask: SpecAsk 
       </header>
       <div className="needs-body">
         <p className="spec-need-title">
-          <Shown value={spec.title} />
+          <Title value={spec.title} />
         </p>
         <p className="spec-need-words">
           “<Shown value={spec.words} />” <span className="dimmer">· {nickname(channel, spec.by)}</span>
