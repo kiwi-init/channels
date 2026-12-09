@@ -4,6 +4,7 @@ import { useHold } from "~/chat/whole"
 import { Composer } from "~/chat/composer"
 import { docOf } from "~/chat/doc-of"
 import { EditHere } from "~/chat/editing"
+import { FlatFeed } from "~/chat/flat"
 import { showActivity } from "~/chat/activity"
 import { splitUpdates } from "~/chat/split-updates"
 import { foldText, leftOutRun, runFirst, withLeftOut } from "~/chat/left-out"
@@ -148,28 +149,42 @@ function keepFrom(box: HTMLElement, rows: HTMLElement, list: readonly Message[],
   return row && from !== undefined && from > start ? { from, row, tall: row.getBoundingClientRect().top - head } : null
 }
 
-function firstUnreadIn(channel: Channel, where: Where): number | undefined {
+function firstUnreadIn(channel: Channel, where: Where, flat: boolean): number | undefined {
   const seen = where.kind === "room" ? channel.rooms.find((r) => r.id === where.room)?.seen : where.kind === "dm" ? channel.directs.find((d) => d.with === where.with)?.seen : undefined
   if (seen === undefined) return undefined
-  return channel.messages.find((m) => m.seq > seen && sameWhere(m.where, where) && m.from !== channel.you && !m.system && !m.leftOut && m.inThread === undefined)?.seq
+  return channel.messages.find((m) => m.seq > seen && sameWhere(m.where, where) && m.from !== channel.you && !m.system && !m.leftOut && (flat || m.inThread === undefined))?.seq
 }
 
-function reachFor(channel: Channel, where: Where, spot: Spot | null, jumping: boolean): number | null {
+function reachFor(channel: Channel, where: Where, spot: Spot | null, jumping: boolean, flat: boolean): number | null {
   const since = channel.since
   if (since === undefined || jumping || channel.loading) return null
   if (spot) return spot.seq < since ? spot.seq : null
-  const unread = firstUnreadIn(channel, where)
+  const unread = firstUnreadIn(channel, where, flat)
   return unread !== undefined && unread < since ? unread : null
 }
 
-export function Conversation({ channel, jump, placeholder, keep, quiet }: { channel: Channel; jump: Jump | null; placeholder?: string; keep?: (m: Message) => boolean; quiet?: boolean }) {
+export function Conversation({
+  channel,
+  jump,
+  placeholder,
+  keep,
+  quiet,
+  flat = false,
+}: {
+  channel: Channel
+  jump: Jump | null
+  placeholder?: string
+  keep?: (m: Message) => boolean
+  quiet?: boolean
+  flat?: boolean
+}) {
   const nav = useNav()
   const actions = useActions()
   const where: Where = nav.where
   const key = spotKey(channel.code, where)
   const spot = nav.restore !== undefined ? nav.restore : spotAt(key)
   const here = jump && sameWhere(jump.m.where, where) ? jump : null
-  const target = reachFor(channel, where, spot, !!here)
+  const target = reachFor(channel, where, spot, !!here, flat)
   const visit = `${key}\n${nav.visit}`
   const [reached, setReached] = useState<string | null>(null)
   const earlierTo = actions.earlierTo
@@ -204,27 +219,29 @@ export function Conversation({ channel, jump, placeholder, keep, quiet }: { chan
           : `T${where.task}`
 
   return (
-    <ReplyContext.Provider value={replying}>
-      <EditHere.Provider value="main">
-        {channel.hold && (
-          <Suspense fallback={null}>
-            <HoldBanner channel={channel} hold={channel.hold} />
-          </Suspense>
-        )}
-        {waiting ? (
-          <div className="feed-wrap">
-            <div className="feed" />
-          </div>
-        ) : (
-          <Feed key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`} channel={channel} where={where} spot={spot} jump={here} doc={doc} keep={keep} quiet={quiet} />
-        )}
-        {where.kind === "theirs" ? (
-          <ReadOnly channel={channel} between={where.between} />
-        ) : (
-          <Composer channel={channel} where={where} placeholder={placeholder ?? t("chat.conversation.message.place", { place: placeName })} doc={doc} />
-        )}
-      </EditHere.Provider>
-    </ReplyContext.Provider>
+    <FlatFeed.Provider value={flat}>
+      <ReplyContext.Provider value={replying}>
+        <EditHere.Provider value="main">
+          {channel.hold && (
+            <Suspense fallback={null}>
+              <HoldBanner channel={channel} hold={channel.hold} />
+            </Suspense>
+          )}
+          {waiting ? (
+            <div className="feed-wrap">
+              <div className="feed" />
+            </div>
+          ) : (
+            <Feed key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`} channel={channel} where={where} spot={spot} jump={here} doc={doc} keep={keep} quiet={quiet} />
+          )}
+          {where.kind === "theirs" ? (
+            <ReadOnly channel={channel} between={where.between} />
+          ) : (
+            <Composer channel={channel} where={where} placeholder={placeholder ?? t("chat.conversation.message.place", { place: placeName })} doc={doc} />
+          )}
+        </EditHere.Provider>
+      </ReplyContext.Provider>
+    </FlatFeed.Provider>
   )
 }
 
