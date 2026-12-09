@@ -18,7 +18,7 @@ import { SESSION_MARKERS } from "../loop/login-argv.ts";
 import { word } from "../up/launch.ts";
 import { briefText, nudge, RESTARTED, type Seen } from "./brief.ts";
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
-import type { AgentEvent } from "./session.ts";
+import type { AgentEvent, TurnUsage } from "./session.ts";
 import { clearClaim, forgetSession, noteSession, sessionOf } from "./registry.ts";
 import { startAgent, type StartedAgent } from "./start.ts";
 
@@ -162,6 +162,8 @@ interface TurnEnded {
   branch?: string;
   harness: string;
   model?: string;
+  cost?: number;
+  tokens?: number;
 }
 
 function gitLine(...args: string[]): string | undefined {
@@ -175,7 +177,7 @@ function gitLine(...args: string[]): string | undefined {
   }
 }
 
-function turnEnded(live: Live, ok: boolean, seat: HeadlessSeat): void {
+function turnEnded(live: Live, ok: boolean, seat: HeadlessSeat, usage?: TurnUsage): void {
   if (!live.session) return;
   const commit = gitLine("rev-parse", "HEAD");
   const branch = commit ? gitLine("rev-parse", "--abbrev-ref", "HEAD") : undefined;
@@ -188,6 +190,8 @@ function turnEnded(live: Live, ok: boolean, seat: HeadlessSeat): void {
     ...(model ? { model } : {}),
     ...(commit ? { commit } : {}),
     ...(branch && branch !== "HEAD" ? { branch } : {}),
+    ...(usage?.cost !== undefined ? { cost: usage.cost } : {}),
+    ...(usage?.tokens !== undefined ? { tokens: usage.tokens } : {}),
   });
 }
 
@@ -225,7 +229,7 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
       if (e.type === "turn-end") {
         live.busy = false;
         live.failed = !e.ok;
-        turnEnded(live, e.ok, seat);
+        turnEnded(live, e.ok, seat, e.usage);
         report(live, "idle");
       }
       if (e.type === "exit") {

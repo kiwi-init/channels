@@ -11,6 +11,7 @@ import { leadCheckpointRefusal } from "@kiwi/core/reentry.ts";
 import { noReviewerWarning } from "../no-reviewer.ts";
 import { askRefusal, isPerson, taskSpecRefusal, leadCheckpointKey, mayNameGoal, openRound, parseTaskId, similarOpenTasks, taskId, type ChannelState } from "@kiwi/core/state.ts";
 import { pickFor, taskCandidates } from "@kiwi/core/routing.ts";
+import { outcomesOf, scoresOf, scoresText } from "@kiwi/core/outcomes.ts";
 import { formatCandidates, reasonText } from "@kiwi/core/routing-text.ts";
 import { seatsFor } from "../../hooks.ts";
 import { ownsSeat } from "../../seats.ts";
@@ -77,6 +78,12 @@ export const taskCommands: Record<string, Command> = {
       Effect.gen(function* () {
         if (!args[1] || args[1] === "list") return yield* board();
         const sub = args[1];
+        if (sub === "outcomes") {
+          const { state, messages } = yield* (yield* readSession()).state();
+          const outcomes = outcomesOf(state, messages);
+          const scores = scoresOf(outcomes);
+          return out(opt.json ? JSON.stringify({ outcomes, scores }) : scoresText(scores));
+        }
         const s = yield* sub === "show" || sub === "who" || (sub === "steps" && args[3] === undefined) ? readSession() : session();
         const STATE_FOR: Record<string, TaskState> = { start: "doing", review: "review", done: "done" };
         if (sub === "add") {

@@ -128,6 +128,8 @@ Agents
      task who T7                                 who has its context: agents ranked by the task it came from, its follow-ups,
                                                  who worked it, the folders they changed lately and their queue, with the reasons
                                                  (task done and task review keep the folders your branch changed since main)
+     task outcomes [--json]                      finished tasks scored by harness × folder: first-review pass rate, rounds,
+                                                 median time, cost and tokens a task (headless turns record cost and tokens)
      task assign T7 [NAME] ["what's next"] · drop T7 (back to the board)   (kiwi task alone: the board);
                                                  with no NAME, to the top of task who
         --first                                  its owner's loop starts it before their other tasks, even one

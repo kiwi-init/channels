@@ -10,6 +10,8 @@ export interface Turn {
   ok?: boolean;
   harness?: string;
   model?: string;
+  cost?: number;
+  tokens?: number;
 }
 
 export interface TurnsWithin {
@@ -37,6 +39,8 @@ export function turnsOf(messages: readonly Message[], within: TurnsWithin = {}):
       ...(ev.ok !== undefined ? { ok: ev.ok } : {}),
       ...(ev.harness ? { harness: ev.harness } : {}),
       ...(ev.model ? { model: ev.model } : {}),
+      ...(ev.cost !== undefined ? { cost: ev.cost } : {}),
+      ...(ev.tokens !== undefined ? { tokens: ev.tokens } : {}),
     });
   }
   return out.sort((a, b) => a.at - b.at || a.seq - b.seq);

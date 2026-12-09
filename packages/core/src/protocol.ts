@@ -353,7 +353,7 @@ export type Event =
   | { op: "room.rename"; id: string; name: string }
   | { op: "room.leave"; id: string }
   | { op: "doc.open"; thread: string; th: string }
-  | { op: "turn"; session: string; at: number; commit?: string; branch?: string; ok?: boolean; harness?: string; model?: string }
+  | { op: "turn"; session: string; at: number; commit?: string; branch?: string; ok?: boolean; harness?: string; model?: string; cost?: number; tokens?: number }
   /**
    * Owner only: what this channel is for and where its limits are (null clears it). Every agent is
    * shown it as the scope it works within; a request outside it is escalated to a person, not done.
@@ -1442,7 +1442,9 @@ function eventCheck(ev: unknown): boolean | null {
         opt(e.branch, (x): x is string => str(x, 200) && !/[\s\r\n]/.test(x)) &&
         opt(e.ok, (x): x is boolean => typeof x === "boolean") &&
         opt(e.harness, (x): x is string => str(x, 120)) &&
-        opt(e.model, (x): x is string => str(x, 120))
+        opt(e.model, (x): x is string => str(x, 120)) &&
+        opt(e.cost, (x): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1_000_000) &&
+        opt(e.tokens, (x): x is number => Number.isSafeInteger(x) && (x as number) >= 0)
       );
     case "doc.open":
       return str(e.thread, MAX_DOC_THREAD) && (e.thread as string).length > 0 && typeof e.th === "string" && DOC_THREAD_RE.test(e.th);

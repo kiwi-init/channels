@@ -1,6 +1,6 @@
 import { claudeMode } from "../loop/claude.ts";
 import { bunSpawner, Inbox } from "./process.ts";
-import type { AgentEvent, AgentSession, SessionSpec, Spawner } from "./session.ts";
+import type { AgentEvent, AgentSession, SessionSpec, Spawner, TurnUsage } from "./session.ts";
 
 const SUMMARY_MAX = 200;
 const STOP_GRACE_MS = 5_000;
@@ -41,6 +41,24 @@ export function toolSummary(name: string, input: unknown): string {
   return said ? clip(`${name} ${said}`) : name;
 }
 
+const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+
+export function usageOf(row: Record<string, unknown>): TurnUsage | undefined {
+  const since = row.model_usage_since_last_result;
+  if (isRecord(since)) {
+    const models = Object.values(since).filter(isRecord);
+    if (models.length) {
+      const cost = models.reduce((a, m) => a + count(m.costUSD), 0);
+      const tokens = models.reduce((a, m) => a + count(m.inputTokens) + count(m.outputTokens) + count(m.cacheReadInputTokens) + count(m.cacheCreationInputTokens), 0);
+      return { cost, tokens: Math.round(tokens) };
+    }
+  }
+  const u = row.usage;
+  if (!isRecord(u)) return undefined;
+  const tokens = count(u.input_tokens) + count(u.output_tokens) + count(u.cache_read_input_tokens) + count(u.cache_creation_input_tokens);
+  return tokens ? { tokens: Math.round(tokens) } : undefined;
+}
+
 export function claudeEvents(line: string): AgentEvent[] {
   let row: unknown;
   try {
@@ -73,7 +91,8 @@ export function claudeEvents(line: string): AgentEvent[] {
     const errors = Array.isArray(row.errors) ? row.errors.filter((e): e is string => typeof e === "string") : [];
     const subtype = text(row.subtype);
     const error = ok ? undefined : errors.join("; ") || (subtype !== "success" ? subtype : undefined) || result || "the turn failed";
-    return [{ type: "turn-end", ok, ...(result ? { result } : {}), ...(error ? { error } : {}) }];
+    const usage = usageOf(row);
+    return [{ type: "turn-end", ok, ...(result ? { result } : {}), ...(error ? { error } : {}), ...(usage ? { usage } : {}) }];
   }
   return [];
 }

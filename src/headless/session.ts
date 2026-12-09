@@ -17,11 +17,16 @@ export interface SessionSpec {
   env?: Record<string, string | undefined>;
 }
 
+export interface TurnUsage {
+  cost?: number;
+  tokens?: number;
+}
+
 export type AgentEvent =
   | { type: "started"; sessionId: string; model?: string }
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; summary: string }
-  | { type: "turn-end"; ok: boolean; result?: string; error?: string }
+  | { type: "turn-end"; ok: boolean; result?: string; error?: string; usage?: TurnUsage }
   | { type: "exit"; code: number | null; error?: string };
 
 interface Capabilities {
