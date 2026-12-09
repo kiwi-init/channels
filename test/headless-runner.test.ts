@@ -6,7 +6,7 @@ import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identi
 import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { fold, type Roster } from "@kiwi/core/state.ts";
 import { briefText, nudge } from "../src/headless/brief.ts";
-import { agentEnv, backoff, kiwiShim } from "../src/headless/runner.ts";
+import { agentEnv, backoff, kiwiShim, renudgeDelay } from "../src/headless/runner.ts";
 import { howMessagesReachYou, listenMode } from "../src/hooks/reach.ts";
 
 const ids: Record<string, Identity> = {};
@@ -124,5 +124,12 @@ describe("the runner's process plumbing", () => {
     const dir = kiwiShim(join(mkdtempSync(join(tmpdir(), "kiwi-shim-")), "bin"), ["/opt/bun", "/src/main.ts"]);
     expect(readFileSync(join(dir, "kiwi"), "utf8")).toBe('#!/bin/sh\nexec /opt/bun /src/main.ts "$@"\n');
     expect(statSync(join(dir, "kiwi")).mode & 0o111).toBeTruthy();
+  });
+});
+
+describe("a turn that left work unread is nudged again, backing off", () => {
+  test("30s, then doubling up to 10 minutes", () => {
+    expect([0, 1, 2, 3, 4, 5, 6].map((n) => renudgeDelay(n))).toEqual([30_000, 60_000, 120_000, 240_000, 480_000, 600_000, 600_000]);
+    expect(renudgeDelay(2, 1_000)).toBe(4_000);
   });
 });

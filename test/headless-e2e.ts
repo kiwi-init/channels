@@ -195,7 +195,7 @@ function allBindings(cfg: Config): SeatRecord[] {
   return Object.values(cfg.bindings ?? {}).flatMap((v) => (Array.isArray(v) ? v : [v]));
 }
 
-export async function createHeadlessE2e(opts: { delegate?: boolean; stub?: StubControl; claudeConfigDir?: string } = {}): Promise<HeadlessE2e> {
+export async function createHeadlessE2e(opts: { delegate?: boolean; stub?: StubControl; claudeConfigDir?: string; env?: Record<string, string> } = {}): Promise<HeadlessE2e> {
   const root = mkdtempSync(join(tmpdir(), "kiwi-headless-e2e-"));
   const home = join(root, "home");
   const dataDir = join(root, "relay-data");
@@ -245,6 +245,7 @@ export async function createHeadlessE2e(opts: { delegate?: boolean; stub?: StubC
     KIWI_NO_HOOKS: "1",
     CLAUDE_CONFIG_DIR: claudeDir,
     PATH: `${stubDir}:${process.env.PATH ?? ""}`,
+    ...opts.env,
   });
 
   const kiwi = async (args: string[], runOpts: { cwd?: string; env?: Record<string, string> } = {}): Promise<{ code: number; stdout: string; stderr: string }> => {

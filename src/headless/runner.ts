@@ -15,9 +15,9 @@ import { SESSION_MARKERS } from "../loop/login-argv.ts";
 import { word } from "../up/launch.ts";
 import { briefText, nudge, RESTARTED, type Seen } from "./brief.ts";
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
-import type { AgentEvent, AgentSession } from "./session.ts";
+import type { AgentEvent } from "./session.ts";
 import { clearClaim, noteSession, sessionOf } from "./registry.ts";
-import { startAgent } from "./start.ts";
+import { startAgent, type StartedAgent } from "./start.ts";
 
 const POLL_MS = 2_000;
 const SLEEP_STEP_MS = 250;
@@ -27,6 +27,20 @@ const QUICK_END_MS = 30_000;
 const BACKOFF_MS = 5_000;
 const BACKOFF_MAX_MS = 5 * 60_000;
 const FRESH_AFTER = 3;
+const STALL_MS = 20 * 60_000;
+const RENUDGE_MS = 30_000;
+const RENUDGE_MAX_MS = 10 * 60_000;
+const RENUDGE_LIMIT = 5;
+const STALL_LIMIT = 3;
+
+const knob = (name: string, fallback: number): number => {
+  const raw = process.env[name] ?? "";
+  return /^[1-9]\d*$/.test(raw) ? Number(raw) : fallback;
+};
+
+export function renudgeDelay(tries: number, first = RENUDGE_MS): number {
+  return Math.min(RENUDGE_MAX_MS, first * 2 ** Math.max(0, tries));
+}
 
 class SeatHoldError extends Error {}
 
@@ -117,16 +131,26 @@ const logEvent = (e: AgentEvent): string => {
   }
 };
 
+const logOf = (me: string) => join(home(), "agents", "logs", `${me}.log`);
+
+const tell = (s: ChannelSession, seat: HeadlessSeat, lead: string | null, text: string) =>
+  Effect.exit(lead && lead !== seat.me ? s.send(text, { to: [lead] }) : s.send(text)).pipe(
+    Effect.flatMap((sent) => (Exit.isSuccess(sent) ? Effect.void : say(`couldn't post that ${seat.me} is stuck: ${reason(Cause.squash(sent.cause))}`))),
+  );
+
 interface Live {
   busy: boolean;
   exited: boolean;
+  lastAt: number;
+  failed: boolean;
   session?: string;
 }
 
-function watch(agent: AgentSession, live: Live, seat: HeadlessSeat): void {
+function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
   void (async () => {
     for await (const e of agent.events) {
       process.stderr.write(`${new Date().toISOString()} ${agent.provider}: ${logEvent(e)}\n`);
+      live.lastAt = Date.now();
       if (e.type === "started") {
         live.session = e.sessionId;
         try {
@@ -135,7 +159,10 @@ function watch(agent: AgentSession, live: Live, seat: HeadlessSeat): void {
           // The list of runners can't be written now: a restart then starts a fresh session.
         }
       }
-      if (e.type === "turn-end") live.busy = false;
+      if (e.type === "turn-end") {
+        live.busy = false;
+        live.failed = !e.ok;
+      }
       if (e.type === "exit") live.exited = true;
     }
     live.exited = true;
@@ -161,8 +188,11 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
   Effect.gen(function* () {
     const shim = kiwiShim(join(home(), "bin"), selfArgv());
     const env = agentEnv(process.env, seat, shim);
+    const stallMs = knob("KIWI_TURN_STALL_MS", STALL_MS);
+    const renudgeMs = knob("KIWI_RENUDGE_MS", RENUDGE_MS);
     let resume: string | undefined = sessionOf(seat.alias, seat.me);
     let quickEnds = 0;
+    let stalls = { key: null as string | null, count: 0 };
     if (resume) yield* say(`resuming session ${resume}`);
     while (!stop.asked) {
       let opened: { s: ChannelSession; seen: Seen } | null = null;
@@ -205,16 +235,26 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
         ...(seat.effort ? { effort: seat.effort } : {}),
         ...(resume ? { resume } : {}),
       });
-      const live: Live = { busy: true, exited: false };
+      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false };
       watch(agent, live, seat);
       const began = Date.now();
+      let stalled = false;
       const stopAgent = Effect.suspend(() => (live.exited ? Effect.void : Effect.promise(() => agent.stop()).pipe(Effect.flatMap((code) => say(`stopped ${seat.provider} (${code ?? "signal"})`)))));
       const pollLoop = Effect.gen(function* () {
         let outage = 0;
         let nextPollAt = 0;
+        let tries = 0;
+        let renudgeAt: number | null = null;
         while (!stop.asked && !live.exited) {
           yield* sleepWhile(POLL_MS, () => !stop.asked && !live.exited);
-          if (stop.asked || live.exited || live.busy) continue;
+          if (stop.asked || live.exited) continue;
+          if (live.busy) {
+            const quiet = Date.now() - Math.max(live.lastAt, agent.lastActivity());
+            if (quiet < stallMs) continue;
+            yield* say(`${seat.provider} gave no sign of life for ${Math.round(quiet / 1000)}s in a turn; restarting it`);
+            stalled = true;
+            return;
+          }
           if (outage > 0 && Date.now() < nextPollAt) continue;
           const step = yield* Effect.exit(
             Effect.gen(function* () {
@@ -238,15 +278,67 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
           if (seen.forMe !== heard) yield* say(`${seen.forMe} unread for ${seat.me}`);
           heard = seen.forMe;
           const next = nudge(seen, seat.me, last);
+          const stuck = !next.text && next.key !== null && next.key === last && (live.failed || seen.forMe > 0);
           last = next.key;
-          if (!next.text) continue;
+          if (next.text) {
+            tries = 0;
+            renudgeAt = null;
+          } else if (!stuck) {
+            tries = 0;
+            renudgeAt = null;
+            continue;
+          } else if (tries >= RENUDGE_LIMIT) {
+            if (tries > RENUDGE_LIMIT) continue;
+            tries++;
+            yield* say(`nudged ${seat.me} ${RENUDGE_LIMIT} times on the same work; waiting for something new`);
+            yield* tell(
+              s,
+              seat,
+              seen.state.lead,
+              `**${seat.me} is stuck.** It was nudged ${RENUDGE_LIMIT} times and the work didn't move (${live.failed ? "its last turn failed" : `${seen.forMe} still unread`}). Kiwi stops nudging it until something new comes in. Its log: \`${logOf(seat.me)}\``,
+            );
+            continue;
+          } else if (renudgeAt === null) {
+            renudgeAt = Date.now() + renudgeDelay(tries, renudgeMs);
+            continue;
+          } else if (Date.now() < renudgeAt) continue;
+          const text = next.text ?? nudge(seen, seat.me, null).text;
+          if (!text) continue;
+          if (!next.text) {
+            tries++;
+            renudgeAt = null;
+            yield* say(`${live.failed ? "the last turn failed" : `${seen.forMe} still unread`}; nudging ${seat.me} again`);
+          }
           live.busy = true;
-          agent.send(next.text);
+          live.failed = false;
+          live.lastAt = Date.now();
+          agent.send(text);
         }
       });
       yield* Effect.ensuring(pollLoop, stopAgent);
       if (live.session) resume = live.session;
       if (stop.asked) break;
+      if (stalled) {
+        stalls = stalls.key === last ? { key: last, count: stalls.count + 1 } : { key: last, count: 1 };
+        if (stalls.count >= STALL_LIMIT) {
+          yield* say(`${seat.provider} hung ${stalls.count} times on the same work; not restarting it until something new comes in`);
+          yield* tell(
+            s,
+            seat,
+            seen.state.lead,
+            `**${seat.me} is stuck.** Its ${seat.provider} hung ${stalls.count} times on the same work, so Kiwi stopped restarting it. It starts again when something new comes in. Its log: \`${logOf(seat.me)}\``,
+          );
+          while (!stop.asked) {
+            yield* sleepWhile(POLL_MS, () => !stop.asked);
+            const step = yield* Effect.exit(look(s));
+            if (Exit.isSuccess(step) && nudge(step.value, seat.me, null).key !== stalls.key) break;
+          }
+          stalls = { key: null, count: 0 };
+          quickEnds = 0;
+          if (stop.asked) break;
+          continue;
+        }
+      } else stalls = { key: null, count: 0 };
       quickEnds = Date.now() - began < QUICK_END_MS ? quickEnds + 1 : 0;
       if (quickEnds >= FRESH_AFTER) resume = undefined;
       const pause = backoff(quickEnds);
