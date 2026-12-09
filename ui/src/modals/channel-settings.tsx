@@ -137,7 +137,7 @@ function goalCard(goal: string | undefined): string {
   return paras.length ? card(paras) : fine(say("modals.channel.settings.no.goal"))
 }
 
-function General({ channel, onEnd }: { channel: Channel; onEnd: () => void }) {
+export function General({ channel, onEnd }: { channel: Channel; onEnd: () => void }) {
   const { app } = useApp()
   const own = channel.youOwn
   const sets = own || !!channel.youTrusted
@@ -262,7 +262,7 @@ interface Picking {
   edits: ReadonlyMap<string, boolean>
 }
 
-function Rooms({ channel }: { channel: Channel }) {
+export function Rooms({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const go = useGo()
   const canChange = useAppCan("changeRoom")
@@ -351,7 +351,7 @@ function Rooms({ channel }: { channel: Channel }) {
   return <ChannelSheet md={md} p={p} field={fields} mark={mark} calm />
 }
 
-function GitHub({ channel }: { channel: Channel }) {
+export function GitHub({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const own = channel.youOwn
   const sets = own || !!channel.youTrusted
@@ -456,7 +456,7 @@ function repoFailure(err: unknown): Failure | null {
   return failure(t("modals.channel.settings.repos.failed"), err, { other: t(expired ? "modals.channel.settings.repos.expired" : "modals.channel.settings.repos.type") })
 }
 
-function Tasks({ channel }: { channel: Channel }) {
+export function Tasks({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const own = channel.youOwn
   const sets = own || !!channel.youTrusted
@@ -515,7 +515,7 @@ function Tasks({ channel }: { channel: Channel }) {
   return <ChannelSheet md={md} p={p} field={fields} />
 }
 
-function Facts({ channel }: { channel: Channel }) {
+export function Facts({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const [clearing, setClearing] = useState<string | null>(null)
   const p = page()
@@ -547,7 +547,7 @@ function Facts({ channel }: { channel: Channel }) {
   return <ChannelSheet md={md} p={p} calm />
 }
 
-function End({ channel, open, onClose, onDone }: { channel: Channel; open: boolean; onClose: () => void; onDone: () => void }) {
+export function End({ channel, open, onClose, onDone }: { channel: Channel; open: boolean; onClose: () => void; onDone: () => void }) {
   const [typed, setTyped] = useState("")
   const close = () => {
     setTyped("")

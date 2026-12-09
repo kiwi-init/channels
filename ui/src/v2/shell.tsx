@@ -24,13 +24,15 @@ import { opening } from "~/shell/opening"
 import { WindowControls } from "~/shell/rail"
 import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
-import { AgentList, RoutingPanel, shownAgents } from "~/v2/agents"
+import { AgentList, shownAgents } from "~/v2/agents"
 import { V2_PALETTE } from "~/v2/flag"
 import { NoCoordinator } from "~/v2/new-project"
 import { SpecsSection } from "~/v2/specs"
 import { useTrap } from "~/v2/trap"
-import { coordinatorOf, isMainChat, mainChatKeeps, progressOf, projectCards, roomsOf, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
+import { coordinatorOf, isMainChat, mainChatKeeps, progressOf, projectCards, roomsOf, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
+import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
 
+const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
 const JoinSheet = later(() => import("~/v2/join").then((m) => m.JoinSheet))
@@ -77,79 +79,87 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const offline = useLate(!!channel && channel.connection !== "live", 1000)
   const width = panel ? Math.max(column, COLUMN.panel) : column
   const floating = document.documentElement.dataset["wm"] === "floating"
+  const side = useSide(wide)
+  const closeSide = useCallback(() => side.set(false), [side])
+  const channelModal = nav.modal?.kind === "channel" ? nav.modal : null
   return (
     <LookContext value="logos">
-      <div className="v2">
-        <TopBar
-          find={live ? find : null}
-          channel={channel ?? null}
-          crumb={crumb}
-          task={thread}
-          railOpen={rail}
-          toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
-          end={floating ? <WindowControls control={app.actions.windowControl} /> : null}
-        />
-        <div className={cx("v2-workspace", rail && "has-rail")} style={{ "--rail-w": `${width}px` } as CSSProperties}>
-          <Boundary resetKey={`${channel?.code ?? "home"}\n${JSON.stringify([nav.where, nav.tab, nav.spec])}`}>
-            {broken ? (
-              <Plate>
-                <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
-                  <button type="button" className="btn is-primary" onClick={broken.retry}>
-                    {t("kit.boundary.retry")}
-                  </button>
-                  {broken.channel && (
-                    <button type="button" className="btn" onClick={() => go({ to: "home" })}>
-                      {t("kit.boundary.home")}
+      <div className={cx("v2", side.open && wide && "has-side")}>
+        {side.open && <Sidebar over={!wide} close={closeSide} onToggle={closeSide} />}
+        <div className="v2-body">
+          <TopBar
+            sideOpen={side.open}
+            openSide={() => side.set(true)}
+            find={live ? find : null}
+            channel={channel ?? null}
+            crumb={crumb}
+            task={thread}
+            railOpen={rail}
+            toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
+            end={floating ? <WindowControls control={app.actions.windowControl} /> : null}
+          />
+          <div className={cx("v2-workspace", rail && "has-rail")} style={{ "--rail-w": `${width}px` } as CSSProperties}>
+            <Boundary resetKey={`${channel?.code ?? "home"}\n${JSON.stringify([nav.where, nav.tab, nav.spec])}`}>
+              {broken ? (
+                <Plate>
+                  <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
+                    <button type="button" className="btn is-primary" onClick={broken.retry}>
+                      {t("kit.boundary.retry")}
                     </button>
-                  )}
-                </Crashed>
-              </Plate>
-            ) : channel?.waiting ? (
-              <Plate>
-                <Suspense fallback={null}>
-                  <Waiting key={channel.code} channel={channel} />
-                </Suspense>
-              </Plate>
-            ) : !channel ? (
-              opening(app, nav) ? (
-                <main className="v2-home" />
-              ) : app.gone ? (
+                    {broken.channel && (
+                      <button type="button" className="btn" onClick={() => go({ to: "home" })}>
+                        {t("kit.boundary.home")}
+                      </button>
+                    )}
+                  </Crashed>
+                </Plate>
+              ) : channel?.waiting ? (
                 <Plate>
                   <Suspense fallback={null}>
-                    <Gone gone={app.gone} />
+                    <Waiting key={channel.code} channel={channel} />
                   </Suspense>
                 </Plate>
+              ) : !channel ? (
+                opening(app, nav) ? (
+                  <main className="v2-home" />
+                ) : app.gone ? (
+                  <Plate>
+                    <Suspense fallback={null}>
+                      <Gone gone={app.gone} />
+                    </Suspense>
+                  </Plate>
+                ) : (
+                  <Home />
+                )
               ) : (
-                <Home />
-              )
-            ) : (
-              <>
-                <div className="v2-main">
-                  {offline && (
-                    <p className="v2-conn" role="status">
-                      <span className="v2-dot is-working" aria-hidden="true" />
-                      {channel.connection === "connecting" ? t("shell.channel.connecting") : t("shell.channel.reconnecting")}
-                    </p>
-                  )}
-                  {find.older ? (
-                    <Canvas>
-                      <OlderView channel={channel} older={find.older} onBack={() => find.setOlder(null)} />
-                    </Canvas>
-                  ) : view ? (
-                    <PageView channel={channel} view={view} />
-                  ) : thread ? (
-                    <ThreadView channel={channel} task={thread} jump={find.jump} />
-                  ) : place ? (
-                    <PlaceView channel={channel} jump={find.jump} />
-                  ) : (
-                    <ProjectView channel={channel} jump={find.jump} />
-                  )}
-                </div>
-                {rail && wide && <ColumnGrip width={width} onWidth={setColumn} />}
-                {panel ? <PanelColumn channel={channel} over={!wide} /> : rail && <RightPanel channel={channel} here={thread?.id} over={!wide} close={() => setRailOpen(false)} />}
-              </>
-            )}
-          </Boundary>
+                <>
+                  <div className="v2-main">
+                    {offline && (
+                      <p className="v2-conn" role="status">
+                        <span className="v2-dot is-working" aria-hidden="true" />
+                        {channel.connection === "connecting" ? t("shell.channel.connecting") : t("shell.channel.reconnecting")}
+                      </p>
+                    )}
+                    {find.older ? (
+                      <Canvas>
+                        <OlderView channel={channel} older={find.older} onBack={() => find.setOlder(null)} />
+                      </Canvas>
+                    ) : view ? (
+                      <PageView channel={channel} view={view} />
+                    ) : thread ? (
+                      <ThreadView channel={channel} task={thread} jump={find.jump} />
+                    ) : place ? (
+                      <PlaceView channel={channel} jump={find.jump} />
+                    ) : (
+                      <ProjectView channel={channel} jump={find.jump} />
+                    )}
+                  </div>
+                  {rail && wide && <ColumnGrip width={width} onWidth={setColumn} />}
+                  {panel ? <PanelColumn channel={channel} over={!wide} /> : rail && <RightPanel channel={channel} here={thread?.id} over={!wide} close={() => setRailOpen(false)} />}
+                </>
+              )}
+            </Boundary>
+          </div>
         </div>
         {nav.page === "settings" && (
           <Suspense fallback={null}>
@@ -167,7 +177,12 @@ export function V2Shell({ broken }: { broken?: Broken }) {
           </Suspense>
         )}
         <Palette channel={channel ?? null} />
-        {channel && (
+        {channel && channelModal && (
+          <Suspense fallback={null}>
+            <ChannelSheet key={channel.code} channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={() => go({ to: "modal", modal: null })} />
+          </Suspense>
+        )}
+        {channel && !channelModal && (
           <Suspense fallback={null}>
             <ModalView channel={channel} />
           </Suspense>
@@ -360,6 +375,8 @@ function BarButton({
 }
 
 function TopBar({
+  sideOpen,
+  openSide,
   channel,
   find,
   crumb,
@@ -368,6 +385,8 @@ function TopBar({
   toggleRail,
   end,
 }: {
+  sideOpen: boolean
+  openSide: () => void
   channel: Channel | null
   find: Find | null
   crumb: ReactNode
@@ -380,19 +399,22 @@ function TopBar({
   const nav = useNav()
   const { app } = useApp()
   const open = useOpenToType()
-  const onSettings = nav.page === "settings"
   const needsYou = channel ? (app.channels.find((c) => c.code === channel.code)?.needsYou ?? 0) : 0
   return (
     <header className="v2-bar">
       <div className="v2-bar-lead">
-        <ProjectPicker current={channel} />
+        {!sideOpen && <SideToggle open={false} onToggle={openSide} />}
+        {channel && (
+          <button type="button" className="v2-bar-title" title={t("v2.channel.settings")} onClick={() => go({ to: "modal", modal: { kind: "channel" } })}>
+            {channel.title}
+          </button>
+        )}
         {channel && crumb && (
           <div className="v2-crumb">
             <BarButton icon="back" label={t("v2.back", { name: channel.title })} onClick={() => open(channel.code, GENERAL)} />
             <span className="v2-crumb-title">{crumb}</span>
           </div>
         )}
-        {!channel && <BarButton icon="plus" label={t("v2.new.channel")} onClick={() => go({ to: "dialog", dialog: "new-channel" })} />}
       </div>
       <div className="v2-bar-tools">
         {channel && find?.searching && (
@@ -403,10 +425,11 @@ function TopBar({
           </div>
         )}
         {task && <Steps task={task} />}
-        <BarButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(V2_PALETTE))} />
+        {!sideOpen && <BarButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(V2_PALETTE))} />}
+        {channel && <BarButton icon="gear" label={t("v2.channel.settings")} active={nav.modal?.kind === "channel"} onClick={() => go({ to: "modal", modal: { kind: "channel" } })} />}
         {channel && (
           <BarButton
-            icon="sidebar"
+            icon="panel"
             label={t("v2.panel")}
             active={railOpen}
             controls={RAIL_ID}
@@ -414,96 +437,9 @@ function TopBar({
             onClick={toggleRail}
           />
         )}
-        <BarButton icon="gear" label={t("v2.settings")} active={onSettings} onClick={() => go(onSettings ? { to: "back" } : { to: "settings" })} />
       </div>
       {end}
     </header>
-  )
-}
-
-function ProjectPicker({ current }: { current: Channel | null }) {
-  const { app } = useApp()
-  const go = useGo()
-  const [open, setOpen] = useState(false)
-  const root = useRef<HTMLDivElement>(null)
-  useDismiss(open, () => setOpen(false), root)
-  const cards = projectCards(app.channels, app.home)
-  const others = cards.filter((c) => c.code !== current?.code)
-  const name = current?.title ?? t("v2.channels")
-  const pick = (card: ProjectCard) => {
-    setOpen(false)
-    go({ to: "channel", code: card.code })
-  }
-  return (
-    <div className="v2-anchor" ref={root}>
-      <button type="button" className={cx("v2-project-btn", open && "is-active")} aria-expanded={open} title={t("v2.switch")} onClick={() => setOpen((was) => !was)}>
-        <span className="v2-project-name">{name}</span>
-        <Icon name="down" size={12} />
-      </button>
-      {open && (
-        <div className="v2-popover v2-picker-pop">
-          <div className="v2-popover-scroll">
-            {current && (
-              <button
-                type="button"
-                className="v2-menu-row"
-                onClick={() => {
-                  setOpen(false)
-                  go({ to: "home" })
-                }}
-              >
-                <span className="v2-dot" />
-                <span className="v2-grow">{t("v2.channels")}</span>
-              </button>
-            )}
-            {others.map((card) => (
-              <button key={card.code} type="button" className="v2-menu-row" onClick={() => pick(card)}>
-                <span className={cx("v2-dot", card.needsYou > 0 && "is-needs")} />
-                <span className="v2-grow">{card.title}</span>
-                {card.needsYou > 0 && <span className="v2-menu-count num">{card.needsYou}</span>}
-              </button>
-            ))}
-          </div>
-          <div className="v2-popover-foot">
-            {current?.youOwn && (
-              <button
-                type="button"
-                className="v2-menu-row"
-                onClick={() => {
-                  setOpen(false)
-                  go({ to: "modal", modal: { kind: "invite" } })
-                }}
-              >
-                <Icon name="people" size={12} />
-                <span className="v2-grow">{t("v2.invite.people")}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="v2-menu-row"
-              onClick={() => {
-                setOpen(false)
-                go({ to: "dialog", dialog: "new-channel" })
-              }}
-            >
-              <Icon name="plus" size={12} />
-              <span className="v2-grow">{t("v2.new.channel")}</span>
-            </button>
-            <button
-              type="button"
-              className="v2-menu-row"
-              onClick={() => {
-                setOpen(false)
-                go({ to: "dialog", dialog: "join" })
-              }}
-            >
-              <Icon name="forward" size={12} />
-              <span className="v2-grow">{t("v2.join.title")}</span>
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
   )
 }
 
@@ -521,7 +457,6 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
   const root = useRef<HTMLElement>(null)
   useDismiss(over, close, root)
   const [showDone, setShowDone] = useState(false)
-  const [showRouting, setShowRouting] = useState(false)
   const { open: live, done } = threadsOf(channel)
   const rows = showDone ? [...live, ...done] : live
   const agents = shownAgents(channel)
@@ -599,12 +534,12 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
         <div className="v2-rail-head">
           <h2>{t("v2.agents")}</h2>
           {agents.length > 0 && <span className="v2-rail-count num">{agents.length}</span>}
-          <button type="button" className={cx("v2-rail-act", showRouting && "is-active")} title={t("v2.agents.roles")} aria-expanded={showRouting} onClick={() => setShowRouting((was) => !was)}>
-            {t("v2.agents.routing")}
+          <button type="button" className="v2-rail-act" onClick={() => leave(() => go({ to: "modal", modal: { kind: "channel", tab: "routing" } }))}>
+            <Icon name="route" size={12} />
+            {t("v2.route.title")}
           </button>
         </div>
         <AgentList channel={channel} />
-        {showRouting && <RoutingPanel channel={channel} />}
       </section>
     </aside>
   )
@@ -715,7 +650,14 @@ function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null })
   const name = shown(coordinator)
   return (
     <Canvas>
-      <Conversation channel={channel} jump={jump} keep={keep} quiet placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })} />
+      <Conversation
+        channel={channel}
+        jump={jump}
+        keep={keep}
+        quiet
+        flat
+        placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
+      />
     </Canvas>
   )
 }

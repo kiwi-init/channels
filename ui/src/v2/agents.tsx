@@ -3,23 +3,22 @@ import { harnessName } from "@kiwi/app/harness.ts"
 import { endedKey, endedNow } from "@kiwi/core/finished.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
 import { NO_AREA, suggest, type Rewire, type Score } from "@kiwi/core/outcomes.ts"
-import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf, type RolePref } from "@kiwi/core/roles.ts"
+import { ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { liveOf } from "~/doing"
 import { cx } from "~/kit/bits"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Pick } from "~/v2/pick"
-import { kitOf, spawnChoices } from "~/live/harness-rows"
-import { ModelPick } from "~/v2/model-pick"
+import { spawnChoices } from "~/live/harness-rows"
 import type { Channel, Person } from "~/model"
 import { useApp } from "~/nav"
 import { shown } from "~/names"
 import { t } from "~/i18n/i18n"
 
-type RoleName = (typeof ROLE_NAMES)[number]
+export type RoleName = (typeof ROLE_NAMES)[number]
 
-const ROLE_WORDS: Record<RoleName, () => string> = {
+export const ROLE_WORDS: Record<RoleName, () => string> = {
   default: () => t("v2.role.default"),
   coder: () => t("v2.role.coder"),
   reviewer: () => t("v2.role.reviewer"),
@@ -28,7 +27,7 @@ const ROLE_WORDS: Record<RoleName, () => string> = {
   tester: () => t("v2.role.tester"),
 }
 
-function agentsOf(channel: Pick<Channel, "people" | "lead">): Person[] {
+export function agentsOf(channel: Pick<Channel, "people" | "lead">): Person[] {
   return channel.people.filter((p) => p.kind === "agent").sort((a, b) => Number(b.name === channel.lead) - Number(a.name === channel.lead) || a.name.localeCompare(b.name))
 }
 
@@ -150,49 +149,6 @@ export function AgentList({ channel }: { channel: Channel }) {
   )
 }
 
-function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
-  const { app } = useApp()
-  const key = `${ROLE_FACT}${role}`
-  const pref = readRolePref(channel.facts?.find((f) => f.key === key)?.value ?? "")
-  const who = ROLE_WORDS[role]()
-  const save = (next: RolePref | null) => {
-    if (!next) return pref && app.actions.clearFact(channel.code, key)
-    const text = rolePrefText(next)
-    if (!pref || text !== rolePrefText(pref)) app.actions.setFact(channel.code, key, text)
-  }
-  return (
-    <div className="v2-role-row">
-      <span className="v2-role-name">{who}</span>
-      <Pick
-        label={t("v2.agents.harness", { role: who })}
-        value={pref?.harness ?? ""}
-        options={[
-          { id: "", label: role === "default" ? "Claude Code" : t("v2.agents.same"), ...(role === "default" ? { icon: <HarnessLogo harness="claude" size={12} /> } : {}) },
-          ...spawnChoices(app.harnesses).map(({ id, installed }) => ({
-            id,
-            label: harnessName(id),
-            icon: <HarnessLogo harness={id} size={12} />,
-            disabled: !installed && pref?.harness !== id,
-            ...(installed ? {} : { note: t("v2.agents.missing", { harness: harnessName(id) }) }),
-          })),
-        ]}
-        onChange={(id) => save(id ? { harness: id as SpawnHarness } : null)}
-      />
-      {pref && (
-        <ModelPick
-          kit={kitOf(app.harnesses, pref.harness)}
-          who={who}
-          chosen={{ ...(pref.model ? { model: pref.model } : {}), ...(pref.effort ? { effort: pref.effort } : {}) }}
-          onChange={(c) => save({ harness: pref.harness, ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}), ...(pref.needs ? { needs: pref.needs } : {}) })}
-        />
-      )}
-      {pref && <NeedsField key={(pref.needs ?? []).join(",")} who={who} needs={pref.needs ?? []} onChange={(needs) => save({ ...pref, needs })} />}
-      {pref?.needs?.length ? <Gate needs={pref.needs} agents={agentsOf(channel)} /> : null}
-      <ScoreLine scores={channel.scores ?? []} harness={pref?.harness ?? (role === "default" ? "claude" : null)} />
-    </div>
-  )
-}
-
 const pct = (n: number): number => Math.round(n * 100)
 
 const SCORE_MIN = 3
@@ -206,7 +162,7 @@ export function scoreLine(scores: readonly Score[], harness: string): string {
     .join(" · ")
 }
 
-function ScoreLine({ scores, harness }: { scores: readonly Score[]; harness: string | null }) {
+export function ScoreLine({ scores, harness }: { scores: readonly Score[]; harness: string | null }) {
   const line = harness ? scoreLine(scores, harness) : ""
   if (!line) return null
   return (
@@ -216,7 +172,7 @@ function ScoreLine({ scores, harness }: { scores: readonly Score[]; harness: str
   )
 }
 
-function Rewires({ channel }: { channel: Channel }) {
+export function Rewires({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const roles = rolesOf(new Map((channel.facts ?? []).map((f) => [f.key, { value: f.value }])))
   const found = suggest(channel.scores ?? [], roles).filter((r): r is Rewire & { role: RoleName } => (ROLE_NAMES as readonly string[]).includes(r.role))
@@ -254,7 +210,7 @@ function Rewires({ channel }: { channel: Channel }) {
   )
 }
 
-function NeedsField({ who, needs, onChange }: { who: string; needs: readonly string[]; onChange: (needs: string[]) => void }) {
+export function NeedsField({ who, needs, onChange }: { who: string; needs: readonly string[]; onChange: (needs: string[]) => void }) {
   const [text, setText] = useState(needs.join(", "))
   const commit = () => {
     const next = cleanNeeds(text)
@@ -289,42 +245,11 @@ function missingAcross(needs: readonly string[], agents: readonly Pick<Person, "
   }, cleanNeeds(needs))
 }
 
-function Gate({ needs, agents }: { needs: readonly string[]; agents: readonly Person[] }) {
+export function Gate({ needs, agents }: { needs: readonly string[]; agents: readonly Person[] }) {
   const { fit, missing } = gateOf(needs, agents)
   return (
     <p className={cx("v2-role-gate", !fit.length && "is-shut")} title={fit.length ? fit.join(", ") : undefined}>
       {fit.length ? t("v2.agents.gate.open", { needs: needs.join(", "), fit: fit.length, all: agents.length }) : t("v2.agents.gate.shut", { missing: missing.join(", ") })}
     </p>
-  )
-}
-
-export function RoutingPanel({ channel }: { channel: Channel }) {
-  const { app } = useApp()
-  const leadOnly = !!channel.mainLeadOnly
-  return (
-    <div className="v2-routing">
-      <p className="v2-rail-empty">{t("v2.agents.roles.note")}</p>
-      <Rewires channel={channel} />
-      <div className="v2-role-list">
-        {ROLE_NAMES.map((role) => (
-          <RoleRow key={`${channel.code}:${role}`} channel={channel} role={role} />
-        ))}
-      </div>
-      <button
-        type="button"
-        className="v2-rail-row is-switch"
-        role="switch"
-        aria-checked={leadOnly}
-        disabled={!channel.youOwn}
-        title={channel.youOwn ? undefined : t("v2.agents.owner.only")}
-        onClick={() => app.actions.setMainLeadOnly(channel.code, !leadOnly)}
-      >
-        <span className="v2-rail-text">
-          <span className="v2-rail-name">{t("v2.agents.main.lead")}</span>
-          <span className="v2-rail-meta">{t(leadOnly ? "v2.agents.main.lead.on" : "v2.agents.main.lead.off")}</span>
-        </span>
-        <span className={cx("v2-switch", leadOnly && "is-on")} />
-      </button>
-    </div>
   )
 }
