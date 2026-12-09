@@ -16,12 +16,13 @@ const TRAIL = 2
 export function Timeline({ channel, spec, action }: { channel: Channel; spec: Spec; action?: (at: number) => ReactNode }) {
   const moments = useMemo(() => momentsOf(channel, spec), [channel, spec])
   const [pin, setPin] = useState<number | null>(null)
-  const [playing, setPlaying] = useState(false)
+  const [wantsPlay, setPlaying] = useState(false)
   const [dragging, setDragging] = useState(false)
   const track = useRef<HTMLDivElement>(null)
   const last = moments.length - 1
   const at = pin === null ? last : Math.min(pin, last)
   const live = pin === null || at === last
+  const playing = wantsPlay && pin !== null
 
   useEffect(() => {
     if (!playing) return
@@ -33,10 +34,6 @@ export function Timeline({ channel, spec, action }: { channel: Channel; spec: Sp
     }, PLAY_MS)
     return () => clearInterval(id)
   }, [playing, last])
-
-  useEffect(() => {
-    if (playing && pin === null) setPlaying(false)
-  }, [playing, pin])
 
   if (moments.length < 2) return null
   const now = moments[at]!

@@ -10,15 +10,18 @@ export interface AgentStart {
   effort?: string;
   nick?: string;
   relay?: string;
+  commit?: string;
 }
 
 export interface AgentStarted {
   handle: string;
   dir: string;
   place: string | null;
+  branch?: string;
 }
 
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
+export const COMMIT_RE = /^[0-9a-f]{7,40}$/;
 const WORD_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,79}$/;
 
 export const isWord = (text: string): boolean => WORD_RE.test(text);
@@ -34,6 +37,7 @@ export function readAgentStart(given: unknown): AgentStart | null {
   if (g.effort !== undefined && (typeof g.effort !== "string" || !WORD_RE.test(g.effort))) return null;
   if (g.nick !== undefined && !text(g.nick, 40)) return null;
   if (g.relay !== undefined && (typeof g.relay !== "string" || !/^https?:\/\/[^\s]{1,300}$/.test(g.relay))) return null;
+  if (g.commit !== undefined && (typeof g.commit !== "string" || !COMMIT_RE.test(g.commit))) return null;
   return {
     code: g.code.trim(),
     handle: g.handle,
@@ -44,6 +48,7 @@ export function readAgentStart(given: unknown): AgentStart | null {
     ...(g.effort ? { effort: g.effort } : {}),
     ...(typeof g.nick === "string" ? { nick: g.nick.trim() } : {}),
     ...(typeof g.relay === "string" ? { relay: g.relay } : {}),
+    ...(typeof g.commit === "string" ? { commit: g.commit } : {}),
   };
 }
 
@@ -66,6 +71,7 @@ export function spawnArgs(given: unknown): string[] | null {
     ...(s.effort ? ["--effort", s.effort] : []),
     ...(s.nick ? ["--nick", s.nick] : []),
     ...(s.relay ? ["--relay", s.relay] : []),
+    ...(s.commit ? ["--at", s.commit] : []),
     "--json",
   ];
 }
@@ -100,7 +106,7 @@ export function readStarted(stdout: string): AgentStarted | null {
   try {
     const o = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as Record<string, unknown>;
     if (typeof o.handle !== "string" || typeof o.dir !== "string" || (o.place !== null && typeof o.place !== "string")) return null;
-    return { handle: o.handle, dir: o.dir, place: o.place };
+    return { handle: o.handle, dir: o.dir, place: o.place, ...(typeof o.branch === "string" ? { branch: o.branch } : {}) };
   } catch {
     // Not the JSON line kiwi spawn prints: the start failed, and stderr says why.
     return null;

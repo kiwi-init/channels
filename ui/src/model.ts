@@ -324,6 +324,17 @@ export interface Room {
   seen?: number
   members?: string[]
   muted?: true
+  forkedFrom?: { room: string; at: number }
+}
+
+export interface ForkAsk {
+  from: string
+  at: number
+  commit: string
+  folder: string
+  harness: SpawnHarness
+  model?: string
+  effort?: string
 }
 
 export interface OlderHit {
@@ -918,6 +929,7 @@ export interface Actions {
   leaveChannel(code: string): void
   newChannel(title: string): Promise<string>
   startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<string | null>
+  forkRoom(code: string, ask: ForkAsk): Promise<string>
   cancelCoordinator(code: string): Promise<void>
   stopAgent(code: string, handle: string): void
   inviteInfo(typed: string): Promise<InviteInfo>

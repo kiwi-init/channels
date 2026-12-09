@@ -346,7 +346,7 @@ export type Event =
   /** Coordinator-only mode is gone. Older logs still carry these; they fold to nothing. */
   | { op: "mode.set"; coordinatorOnly: boolean; strict: boolean }
   /** Owner only: a room in this channel. Its id never changes; the name is a label (room.rename). */
-  | { op: "room.create"; id: string; name: string; members?: RoomMember[]; dm?: true; self?: true }
+  | { op: "room.create"; id: string; name: string; members?: RoomMember[]; dm?: true; self?: true; forkedFrom?: ForkedFrom }
   | { op: "room.members"; id: string; name: string; members: RoomMember[]; dm?: true; self?: true }
   | { op: "room.seal"; id: string; n: number; keys: string[]; meta: { iv: string; ct: string }; proof?: string }
   | { op: "room.msg"; room: string; n: number; iv: string; ct: string }
@@ -507,6 +507,23 @@ const nothingNew = (items: readonly GithubNote[]): boolean => items.length > 0 &
 
 export function isQuiet(m: Pick<Message, "kind" | "ev" | "newer">): boolean {
   return m.kind === "event" && (m.newer !== undefined || (!!m.ev && (QUIET_OPS.has(m.ev.op) || (m.ev.op === "room.create" && m.ev.self === true) || (m.ev.op === "github" && nothingNew(m.ev.items)))));
+}
+
+/** A room started from another at a point in time: the original room and that time (ms). */
+export interface ForkedFrom {
+  room: string;
+  at: number;
+}
+
+const FORK_ROOM_MAX = 64;
+
+/** A fork mark as an older client may have sent it: kept only when well formed, never a reason to refuse the room. */
+export function cleanForkedFrom(x: unknown): ForkedFrom | undefined {
+  if (!x || typeof x !== "object") return undefined;
+  const f = x as Record<string, unknown>;
+  if (typeof f.room !== "string" || !f.room || f.room.length > FORK_ROOM_MAX || /[\u0000-\u001f\u007f]/.test(f.room)) return undefined;
+  if (typeof f.at !== "number" || !Number.isSafeInteger(f.at) || f.at < 0) return undefined;
+  return { room: f.room, at: f.at };
 }
 
 /** What a member says about itself (see the card event). Every field is optional and short. */

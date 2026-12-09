@@ -1361,6 +1361,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       },
       cancelCoordinator: async () => {},
       stopAgent: (code, handle) => announce(`Stopped ${handle} in ${code}`),
+      forkRoom: async (_code, ask) => ask.from,
       setFact: (code, key, value) => edit(code, (c) => ({ ...c, facts: [...(c.facts ?? []).filter((f) => f.key !== key), { key, value, by: "you", at: Date.now() }] })),
       clearFact: (code, key) => edit(code, (c) => ({ ...c, facts: c.facts?.filter((f) => f.key !== key) })),
       renameChannel: (code, title) => {

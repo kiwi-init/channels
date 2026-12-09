@@ -34,6 +34,7 @@ import {
   type Kind,
   type Message,
   type Step,
+  type ForkedFrom,
 } from "@kiwi/core/protocol.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { canPost, describeScopes, refusal } from "@kiwi/core/scopes.ts";
@@ -584,6 +585,12 @@ export class SessionMessaging extends SessionListen {
     const late = checkChangeRefusal(landingTouchedByClose(state.tasks, state.checks, ask), { person: !!me && isPerson(me), lead }, "closes a check on");
     if (late) return yield* new Rejected(late);
     return yield* this.event({ op: "ask.close", ask, ...(why ? { why } : {}) }, why ? `closed #${ask}: ${why}` : `closed #${ask}`, undefined, ask);
+  });
+
+  readonly forkRoom = Effect.fn("AgentSession.forkRoom")({ self: this }, function* (this: SessionMessaging, room: { id: string; name: string }, forkedFrom: ForkedFrom, source: string) {
+    const seq = yield* this.event({ op: "room.create", ...room, forkedFrom }, `forked #${source}`);
+    yield* this.confirm(seq);
+    return seq;
   });
 
   readonly setFact = Effect.fn("AgentSession.setFact")({ self: this }, function* (this: SessionMessaging, key: string, value: string, ttlSec?: number) {

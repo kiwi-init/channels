@@ -25,6 +25,10 @@ describe("the app starting an agent on this computer", () => {
     ]);
   });
 
+  test("a fork's commit becomes --at", () => {
+    expect(spawnArgs({ ...start, commit: "0123abcd" })?.slice(-3)).toEqual(["--at", "0123abcd", "--json"]);
+  });
+
   test("anything off is refused before a command runs", () => {
     expect(readAgentStart({ ...start, harness: "zcode" })).toBeNull();
     expect(readAgentStart({ ...start, handle: "--all" })).toBeNull();
@@ -32,12 +36,15 @@ describe("the app starting an agent on this computer", () => {
     expect(readAgentStart({ ...start, folder: "x\ny" })).toBeNull();
     expect(readAgentStart({ ...start, model: "$(rm -rf)" })).toBeNull();
     expect(readAgentStart({ ...start, relay: "file:///etc" })).toBeNull();
+    expect(readAgentStart({ ...start, commit: "HEAD~1" })).toBeNull();
+    expect(readAgentStart({ ...start, commit: "--exec=x" })).toBeNull();
     expect(spawnArgs(null)).toBeNull();
   });
 
   test("the JSON line kiwi spawn prints reads back; anything else is a failed start", () => {
     expect(readStarted('starting…\n{"handle":"warm-puma","dir":"/x","place":"kiwi:2"}\n')).toEqual({ handle: "warm-puma", dir: "/x", place: "kiwi:2" });
     expect(readStarted("kiwi: tmux isn't installed")).toBeNull();
+    expect(readStarted('{"handle":"warm-puma","dir":"/x","place":null,"branch":"kiwi/fork-warm-puma"}')).toEqual({ handle: "warm-puma", dir: "/x", place: null, branch: "kiwi/fork-warm-puma" });
   });
 });
 

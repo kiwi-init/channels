@@ -5,8 +5,12 @@ import { join, resolve } from "node:path";
 import { isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
 import { detectCard } from "../../card.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
-import { isPerson, parseTaskId, taskId } from "@kiwi/core/state.ts";
+import { fullyTrusted, isPerson, newRoomId, parseTaskId, specTasks, taskId } from "@kiwi/core/state.ts";
 import { cleanNeeds, fits, missingFor } from "@kiwi/core/needs.ts";
+import { COMMIT_RE } from "@kiwi/core/agent-start.ts";
+import { forkBranch, forkKickoff, forkName, forkPoint, forkSeats, specOfRoom } from "@kiwi/core/fork.ts";
+import { turnsOf } from "@kiwi/core/turns.ts";
+import { findRoom, specRoomId } from "@kiwi/core/state/rooms.ts";
 import { home, loadConfig } from "../../config.ts";
 import { loginPath } from "../../login-shell.ts";
 import { loadMachine } from "../../machine.ts";
@@ -26,7 +30,7 @@ import { type Command, die, NAME_RE, out, session } from "../context.ts";
 import { newHandle } from "./join.ts";
 import { UNPINNED_MODEL } from "../../card.ts";
 
-const USAGE = `usage: kiwi spawn [--role ROLE] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s] [--json] · from the app: kiwi spawn --code CODE --as HANDLE --folder DIR [--invite TOKEN] [--harness H] [--model ID] [--nick NAME] [--json]`;
+const USAGE = `usage: kiwi spawn [--role ROLE] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s] [--json] · from the app: kiwi spawn --code CODE --as HANDLE --folder DIR [--at COMMIT] [--invite TOKEN] [--harness H] [--model ID] [--nick NAME] [--json]`;
 const WAIT_MS = 90_000;
 const POLL_MS = 1_500;
 
@@ -85,10 +89,10 @@ export function chosenPref(roles: ReturnType<typeof rolesOf>, role: string | und
   return needs?.length ? { ...pref, needs } : pref;
 }
 
-export function worktree(from: string, dir: string, branch: string): { dir: string } | { why: string } | null {
+export function worktree(from: string, dir: string, branch: string, base?: string): { dir: string } | { why: string } | null {
   const top = Bun.spawnSync(["git", "-C", from, "rev-parse", "--show-toplevel"], { stdout: "pipe", stderr: "pipe" });
   if (top.exitCode !== 0) return null;
-  const add = Bun.spawnSync(["git", "-C", top.stdout.toString().trim(), "worktree", "add", "-b", branch, dir], { stdout: "pipe", stderr: "pipe" });
+  const add = Bun.spawnSync(["git", "-C", top.stdout.toString().trim(), "worktree", "add", "-b", branch, dir, ...(base ? [base] : [])], { stdout: "pipe", stderr: "pipe" });
   if (add.exitCode === 0) return { dir };
   const said = add.stderr
     .toString()
@@ -192,10 +196,15 @@ const fromApp = Effect.gen(function* () {
   if (!opt.folder) return yield* die(`--folder takes where the agent works; ${USAGE}`);
   const pref = chosenPref(new Map(), undefined, given());
   if (typeof pref === "string") return yield* die(pref);
+  const folder = resolve(opt.folder.replace(/^~(?=$|\/)/, homedir()));
+  if (opt.at !== undefined && !COMMIT_RE.test(opt.at)) return yield* die("--at takes the commit to fork from (7 to 40 hex characters)");
+  const fork = opt.at === undefined ? null : worktree(folder, join(home(), "agents", "forks", opt.as), forkBranch(opt.as), opt.at);
+  if (opt.at !== undefined && !fork) return yield* die(`${folder} isn't in a git repository, so there's no commit to fork from`);
+  if (fork && "why" in fork) return yield* die(fork.why);
   const l: Launch = {
     code,
     handle: opt.as,
-    dir: resolve(opt.folder.replace(/^~(?=$|\/)/, homedir())),
+    dir: fork?.dir ?? folder,
     pref,
     ...(opt.nick?.trim() ? { nick: opt.nick.trim() } : {}),
     ...(opt.invite ? { invite: opt.invite } : {}),
@@ -204,7 +213,7 @@ const fromApp = Effect.gen(function* () {
   const started = yield* launch(l);
   out(
     opt.json
-      ? JSON.stringify({ handle: l.handle, dir: l.dir, place: started.log, ...(started.note ? { note: started.note } : {}) })
+      ? JSON.stringify({ handle: l.handle, dir: l.dir, place: started.log, ...(fork ? { branch: forkBranch(l.handle) } : {}), ...(started.note ? { note: started.note } : {}) })
       : [started.note, said(started.l, started.log)].filter(Boolean).join("\n"),
   );
 });
@@ -259,8 +268,61 @@ const invite = Effect.gen(function* () {
   out(`#${seq} asks ${to.join(" and ")} for a machine with ${listed(wanted)}, holding ${taskId(task)} in Needs you. The agent joins as @${handle}.`);
 });
 
+const FORK_USAGE = "usage: kiwi fork ROOM [--at TIME] [--commit SHA] [--harness H] [--model ID] [--effort LEVEL] [--folder DIR] [--json] (ROOM: spec:12, 12 for spec #12, or a room's name)";
+
+export function forkTime(given: string | undefined, now: number): number | null {
+  if (given === undefined) return now;
+  const n = /^\d+$/.test(given) ? Number(given) : Date.parse(given);
+  return Number.isSafeInteger(n) && n >= 0 && n <= now ? n : null;
+}
+
+const fork = Effect.gen(function* () {
+  const target = args[1];
+  if (!target || args[2] !== undefined) return yield* die(FORK_USAGE);
+  const s = yield* session();
+  const { state, messages } = yield* s.state();
+  const me = state.members.get(s.me);
+  if (!me || (!me.owner && !fullyTrusted(me)))
+    return yield* die(`only the owner or a person they fully trust makes rooms in ${s.alias}, so only they fork one: ask them, or use Fork from here on the spec's timeline in the app`);
+  const room = /^\d+$/.test(target) ? state.rooms.get(specRoomId(Number(target))) : findRoom(state, target);
+  if (!room) return yield* die(`no room ${target} in ${s.alias}`);
+  const at = forkTime(opt.at, Date.now());
+  if (at === null) return yield* die(`--at takes a time that has passed, like 2026-12-09T14:30 or a ms timestamp; ${FORK_USAGE}`);
+  const ask = specOfRoom(room.id);
+  const point =
+    ask === null
+      ? null
+      : forkPoint(
+          turnsOf(messages),
+          forkSeats(
+            specTasks(state, ask).map((t) => t.owner),
+            state.lead,
+          ),
+          at,
+        );
+  const commit = opt.commit ?? point?.commit ?? null;
+  if (!commit) return yield* die(`no commit was recorded in #${room.name} before then: pass --commit SHA`);
+  if (!COMMIT_RE.test(commit)) return yield* die("--commit takes a commit hash (7 to 40 hex characters)");
+  const ch = loadConfig().channels[s.alias];
+  if (!ch?.code) return yield* die(`${s.alias} has no join code on this computer`);
+  const pref = chosenPref(rolesOf(state.facts), undefined, given());
+  if (typeof pref === "string") return yield* die(pref);
+  const handle = newHandle([...state.members.keys()], []);
+  const tree = worktree(resolve(opt.folder ?? process.cwd()), join(home(), "agents", "forks", handle), forkBranch(handle), commit);
+  if (!tree) return yield* die(`${opt.folder ?? process.cwd()} isn't in a git repository: run kiwi fork from the repo, or pass --folder`);
+  if ("why" in tree) return yield* die(tree.why);
+  const made = { id: newRoomId(), name: forkName(state.rooms.values(), room.name) };
+  yield* s.forkRoom(made, { room: room.id, at }, room.name);
+  const invite = yield* signedInvite(ch.roomId, handle, state.lead === s.me || me.owner ? s.identity : null);
+  const started = yield* launch({ code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir: tree.dir, pref, nick: "Fork", ...(invite ? { invite } : {}) });
+  yield* s.send(forkKickoff({ handle, room: room.name, at, commit, branch: forkBranch(handle), ...(ask !== null ? { ask } : {}) }), { room: made.id });
+  if (opt.json) return out(JSON.stringify({ room: made.id, name: made.name, handle, commit, branch: forkBranch(handle), dir: tree.dir, place: started.log }));
+  out([started.note, `#${made.name} forks #${room.name} at ${new Date(at).toISOString()}, from ${commit.slice(0, 12)}.`, said(started.l, started.log)].filter(Boolean).join("\n"));
+});
+
 export const spawnCommands: Record<string, Command> = {
   invite: () => invite,
+  fork: () => fork,
   spawn: () =>
     Effect.gen(function* () {
       if (args[1] !== undefined) return yield* die(USAGE);

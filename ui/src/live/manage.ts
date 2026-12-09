@@ -22,6 +22,7 @@ import { appCan } from "~/live/app-can"
 import type { Actions, JoinChoice, Powers } from "~/model"
 import { BRANCH_PREFIX_RE, isLanding, MAX_QUIET_MINUTES, POWERS, quietMinutes, ROOM_ID_RE } from "@kiwi/core/protocol.ts"
 import { newRoomId, sponsorsAgent } from "@kiwi/core/state.ts"
+import { forkName } from "@kiwi/core/fork.ts"
 import { cleanRoomName, roomProblem, roomsAfter } from "@kiwi/app/rooms.ts"
 import { roomProblemWords } from "~/live/room-problem"
 import { SENT } from "~/sent"
@@ -320,6 +321,17 @@ export async function addRoom(code: string, typed: string, members?: string[]): 
   await roomFolded(() => openedRun(code), room)
   if (run.isOwner) await run.ch.setRooms({ list: roomsAfter(open(openedRun(code)?.state.rooms.values() ?? run.state.rooms.values()), room), since })
   return room.id
+}
+
+export async function addForkRoom(code: string, from: string, at: number): Promise<{ id: string; name: string }> {
+  const run = plainly(() => setup(code))
+  const source = run.state.rooms.get(from)
+  if (!source) throw new Plain(t("live.fork.no.room"))
+  const room = { id: newRoomId(), name: forkName(run.state.rooms.values(), source.name) }
+  const since = await event(run, `forked #${source.name}`, { op: "room.create", ...room, forkedFrom: { room: from, at } })
+  await roomFolded(() => openedRun(code), room)
+  if (run.isOwner) await run.ch.setRooms({ list: roomsAfter(open(openedRun(code)?.state.rooms.values() ?? run.state.rooms.values()), room), since })
+  return room
 }
 
 export async function renameRoom(code: string, id: string, typed: string): Promise<void> {

@@ -90,6 +90,7 @@ function parse() {
         undo: { type: "boolean" },
         file: { type: "string" },
         at: { type: "string" },
+        commit: { type: "string" },
         onto: { type: "string" },
         round: { type: "string" },
         runs: { type: "string" },

@@ -192,6 +192,7 @@ export default {
   "live.manage.checkpoints.none": "체크포인트를 저장할 열린 작업이 있는 에이전트가 없습니다.",
   "live.manage.bad.daily": "매일 시각은 America/Sao_Paulo 같은 시간대의 HH:MM입니다",
   "live.manage.room.not.back": "#{room}을(를) 보냈지만 아직 릴레이에서 돌아오지 않았습니다. 잠시 후 다시 확인하세요",
+  "live.fork.no.room": "그 방은 더 이상 이 프로젝트에 없습니다",
   "live.manage.update.for.rooms": "멤버 전용 방을 만들려면 Channels를 업데이트하세요",
   "live.manage.room.missing": "그 방은 이 채널에 없습니다",
   "live.manage.not.members.room": "내가 속한 멤버 전용 방이 아닙니다",

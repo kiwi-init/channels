@@ -192,6 +192,7 @@ export default {
   "live.manage.checkpoints.none": "没有代理有需要保存检查点的未完成工作。",
   "live.manage.bad.daily": "每日时间是某个时区（例如 America/Sao_Paulo）中的 HH:MM",
   "live.manage.room.not.back": "#{room} 已发送，但还没从中继返回：稍后再看",
+  "live.fork.no.room": "那个房间已不在这个项目里",
   "live.manage.update.for.rooms": "更新 Channels 后才能创建仅限成员的房间",
   "live.manage.room.missing": "此频道中没有该房间",
   "live.manage.not.members.room": "这不是你所在的仅限成员房间",

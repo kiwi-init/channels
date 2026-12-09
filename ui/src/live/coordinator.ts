@@ -7,6 +7,7 @@ import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { cancelStarts, dropStart, forgetStarts, leadPass, liveStart, noteNonce, ownerKey, startingLead, startsOf } from "~/live/lead-start"
+import { forkStarted, noteFork } from "~/live/fork-starts"
 import { letIn } from "~/live/manage"
 import { owner } from "~/live/run"
 import { runWhenOpened, type Run } from "~/live/store"
@@ -71,7 +72,8 @@ export async function admitSpawned(run: Run): Promise<number> {
     }
   }
   if (run.state.lead) forgetStarts(run.code)
-  const ours = [...run.requests.filter((r) => spawnedByLead(r, lead)), ...(pass.admit ? [pass.admit] : [])].filter((r) => !admitting.has(r.id))
+  const owned = ownerKey(run.roster)
+  const ours = [...run.requests.filter((r) => spawnedByLead(r, lead) || forkStarted(r, run.code, owned)), ...(pass.admit ? [pass.admit] : [])].filter((r) => !admitting.has(r.id))
   for (const r of ours) {
     admitting.add(r.id)
     try {
@@ -101,6 +103,29 @@ export async function cancelOn(run: Pick<Run, "roster" | "requests" | "refreshRe
 }
 
 export const cancelStart = (code: string): Promise<void> => cancelOn(owner(code), code)
+
+export async function startFork(code: string, pick: CoordinatorPick, commit: string, nick: string): Promise<AgentStarted> {
+  const run = owner(code)
+  const handle = freeHandle(run.roster)
+  const invite = await run.ch.mintInvite({ handle, nick })
+  const nonce = peekInvite(invite)?.nonce
+  if (!nonce) throw new Error(t("v2.start.failed"))
+  noteFork(code, nonce)
+  const started = await startHere({
+    code,
+    handle,
+    folder: pick.folder,
+    invite,
+    harness: pick.harness,
+    nick,
+    relay: relayUrl(),
+    commit,
+    ...(pick.model ? { model: pick.model } : {}),
+    ...(pick.effort ? { effort: pick.effort } : {}),
+  })
+  if (!started.branch) throw new Error(t("v2.start.needs.update"))
+  return started
+}
 
 export async function startCoordinator(code: string, pick: CoordinatorPick, id: string): Promise<AgentStarted | null> {
   try {

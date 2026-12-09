@@ -233,6 +233,10 @@ This computer
                                                  when no agent's machine has what the work needs: the coordinator mints an
                                                  add-agent invite named after the need; with --task it asks the owner in Needs
                                                  you, holding T7, to share it with someone whose machine has it
+  kiwi fork ROOM [--at TIME] [--commit SHA] [--harness H] [--model ID] [--folder DIR]
+                                                 starts a linked room from ROOM as it stood at TIME (spec:12, or 12, or
+                                                 a room's name; default now): an agent on this computer in its own worktree,
+                                                 on kiwi/fork-<handle> cut at the last commit a turn recorded by then
   kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL]
                                                  run a seat headless from its folder: one long-lived session (Claude Code over
                                                  stream-json, codex app-server, the rest over ACP), sent each new message or task as

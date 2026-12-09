@@ -17,6 +17,7 @@ import { wordsPlain } from "~/words"
 import { SpecDoc } from "~/specs/doc"
 import { Inside } from "~/specs/inside"
 import { Result } from "~/specs/result"
+import { ForkFromHere } from "~/specs/fork"
 import { Timeline } from "~/specs/timeline"
 import { alarmsOf, boxesOf, commentsOf, freeCount, insideOf, stageLine } from "~/specs/read"
 import { cancelConfirm, openTasks, withTasks } from "~/specs/cancel"
@@ -89,7 +90,7 @@ export function SpecPage({ channel, spec }: { channel: Channel; spec: Spec }) {
           “<Shown value={spec.words} />”
         </blockquote>
         {asks && <Gate channel={channel} spec={spec} editing={editing} part={part} />}
-        {spec.stage !== "draft" && <Timeline channel={channel} spec={spec} />}
+        {spec.stage !== "draft" && <Timeline channel={channel} spec={spec} action={(at) => <ForkFromHere channel={channel} spec={spec} at={at} />} />}
       </div>
       {part === "spec" ? (
         <SpecDoc channel={channel} spec={spec} editing={editing} onEditing={setEditing} />

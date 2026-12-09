@@ -192,6 +192,7 @@ export default {
   "live.manage.checkpoints.none": "チェックポイントを保存すべき未完了の作業を持つエージェントがいません。",
   "live.manage.bad.daily": "毎日の時刻は America/Sao_Paulo のようなタイムゾーンでの HH:MM です",
   "live.manage.room.not.back": "#{room} は送信されましたが、まだリレーから戻っていません。少ししてからもう一度確認してください",
+  "live.fork.no.room": "そのルームはもうこのプロジェクトにありません",
   "live.manage.update.for.rooms": "メンバー限定のルームを作るには Channels をアップデートしてください",
   "live.manage.room.missing": "そのルームはこのチャンネルにありません",
   "live.manage.not.members.room": "あなたが参加しているメンバー限定のルームではありません",

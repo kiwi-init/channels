@@ -1277,6 +1277,87 @@
   font-weight: 600;
 }
 
+.inside-forks {
+  margin-top: 24px;
+}
+
+.inside-forks .inside-h > .btn {
+  gap: 6px;
+}
+
+.fork-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fork-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--ctl-sm);
+}
+
+.fork-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 600 var(--t-ui) var(--ui);
+}
+
+.fork-name:hover {
+  text-decoration: underline;
+}
+
+.fork-meta {
+  color: var(--ink-3);
+  font: var(--t-meta) var(--mono);
+}
+
+.fork-row > .btn {
+  margin-left: auto;
+}
+
+.fork-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  margin: 8px 0 4px;
+}
+
+.fork-turn {
+  display: grid;
+  grid-template-columns: 4rem 8px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 3px 0;
+}
+
+.fork-turn-ok {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--live);
+}
+
+.fork-turn-ok.is-bad {
+  background: var(--alert);
+}
+
+.fork-commit,
+.fork-model {
+  margin-left: 8px;
+  color: var(--ink-3);
+  font: var(--t-meta) var(--mono);
+}
+
+.fork-point {
+  margin: 0;
+}
+
 .inside-wire-toggle {
   display: flex;
   align-items: center;

@@ -220,6 +220,7 @@ export function makeActions(): Actions {
       noteStart(code, id)
       return (await (await import("~/live/coordinator")).startCoordinator(code, pick, id))?.place ?? null
     },
+    forkRoom: async (code, ask) => (await import("~/live/fork")).forkRoom(code, ask),
     cancelCoordinator: async (code) => {
       await (await import("~/live/coordinator")).cancelStart(code)
     },

@@ -15,6 +15,7 @@ import type { Channel, Spec } from "~/model"
 import { useAct } from "~/nav"
 import { nickname, Shown } from "~/names"
 import { SENT } from "~/sent"
+import { Forks } from "~/specs/fork"
 import { alarmsOf, boxesOf, faceOf, insideOf, lastMove, storyOf, tasksOf, workersOf, type Alarm } from "~/specs/read"
 
 const STORY_SHOWN = 5
@@ -143,6 +144,8 @@ export function Inside({ channel, spec }: { channel: Channel; spec: Spec }) {
           )}
         </section>
       </div>
+
+      <Forks channel={channel} spec={spec} />
 
       <section className="inside-wire" aria-label={t("specs.inside.wire")}>
         <button type="button" className="inside-wire-toggle" aria-expanded={wire} onClick={() => setWire(!wire)}>

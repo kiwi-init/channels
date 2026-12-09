@@ -70,6 +70,12 @@ import type { Charter, CheckpointAsk, Compact, DutyNote, Fact, FoldMember, Hold,
 import { checkpointAskRefusal, keepAsk } from "./checkpoint-asks.ts";
 import type { CheckpointDaily } from "../checkpoint-schedule.ts";
 import { dmPair, inRoom, leaveSeal, rootOf, selfOnly, type RoomMember } from "../room-rules.ts";
+import { cleanForkedFrom } from "../protocol.ts";
+
+const forkMark = (x: unknown) => {
+  const f = cleanForkedFrom(x);
+  return f ? { forkedFrom: f } : {};
+};
 
 const trustOnly = (what: string): string => `only the owner, or a person they fully trust, ${what}`;
 
@@ -227,6 +233,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
             members: ev.members,
             ...(ev.dm ? { dm: true as const } : {}),
             ...(ev.self ? { self: true as const } : {}),
+            ...forkMark(ev.forkedFrom),
           });
         break;
       }
@@ -237,6 +244,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       const known = rooms.get(ev.id);
       if (known && m.seq <= roomsSince) {
         if (!known.createdBy) Object.assign(known, { createdBy: m.from, at });
+        if (!known.forkedFrom) Object.assign(known, forkMark(ev.forkedFrom));
         break;
       }
       const name = roomName(ev.name);
@@ -244,7 +252,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       else if (!name) reject("a room needs a name");
       else if (nameTaken(name)) reject(`a room is already called ${name}`);
       else if ([...rooms.values()].filter((r) => !r.members && r.spec === undefined).length >= MAX_ROOMS) reject(`a channel holds at most ${MAX_ROOMS} rooms`);
-      else rooms.set(ev.id, { id: ev.id, name, createdBy: m.from, at });
+      else rooms.set(ev.id, { id: ev.id, name, createdBy: m.from, at, ...forkMark(ev.forkedFrom) });
       break;
     }
 

@@ -314,6 +314,7 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
     mentions: mentions.get(r.id) ?? 0,
     seen: seenAt(seen, roomSeenKey(r.id), r.id === GENERAL_ROOM ? 0 : from),
     ...("members" in r && r.members ? { members: r.members.map((m) => m.name) } : {}),
+    ...("forkedFrom" in r && r.forkedFrom ? { forkedFrom: { room: r.forkedFrom.room, at: r.forkedFrom.at } } : {}),
   }))
 }
 
