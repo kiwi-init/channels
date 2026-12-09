@@ -48,8 +48,7 @@ export function mergeCard(detected: Card, was: Frozen<Card | undefined>, given: 
   const model = given.model ?? was?.model;
   const note = given.note ?? was?.note;
   const fresh = given.fresh ?? was?.fresh;
-  const harness = detected.harness ?? was?.harness;
-  return { ...detected, ...(harness ? { harness } : {}), ...(model ? { model } : {}), ...(tools.length ? { tools } : {}), ...(note ? { note } : {}), ...(fresh !== undefined ? { fresh } : {}) };
+  return { ...detected, ...(model ? { model } : {}), ...(tools.length ? { tools } : {}), ...(note ? { note } : {}), ...(fresh !== undefined ? { fresh } : {}) };
 }
 
 /** The harness running this process, from the markers each one sets for its shell commands. */

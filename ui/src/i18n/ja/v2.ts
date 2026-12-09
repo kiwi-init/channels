@@ -82,6 +82,8 @@ export default {
   "v2.new.coordinator": "コーディネーター",
   "v2.new.coordinator.note": "このコンピューターで起動し、プロジェクトのリードとして参加し、必要に応じてほかのエージェントを起動します。",
   "v2.new.join.instead": "プロジェクトに参加する",
+  "v2.invite.people": "メンバーを招待",
+  "v2.join.home": "招待されましたか？ 参加する",
   "v2.new.create": "プロジェクトを作成",
   "v2.new.making": "プロジェクトを作成中…",
   "v2.new.starting": "コーディネーターを起動中…",

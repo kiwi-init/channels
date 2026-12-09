@@ -335,10 +335,26 @@ function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElemen
   }, [open, close, root])
 }
 
-function BarButton({ icon, label, active, controls, onClick }: { icon: Parameters<typeof Icon>[0]["name"]; label: string; active?: boolean; controls?: string; onClick: () => void }) {
+function BarButton({
+  icon,
+  label,
+  active,
+  controls,
+  alert,
+  onClick,
+}: {
+  icon: Parameters<typeof Icon>[0]["name"]
+  label: string
+  active?: boolean
+  controls?: string
+  alert?: string
+  onClick: () => void
+}) {
+  const said = alert ? `${label} · ${alert}` : label
   return (
-    <button type="button" className={cx("v2-bar-btn", active && "is-active")} aria-label={label} title={label} aria-pressed={active} aria-controls={controls} onClick={onClick}>
+    <button type="button" className={cx("v2-bar-btn", active && "is-active")} aria-label={said} title={said} aria-pressed={active} aria-controls={controls} onClick={onClick}>
       <Icon name={icon} size={16} />
+      {alert && <span className="v2-dot is-needs v2-bar-alert" aria-hidden="true" />}
     </button>
   )
 }
@@ -362,8 +378,10 @@ function TopBar({
 }) {
   const go = useGo()
   const nav = useNav()
+  const { app } = useApp()
   const open = useOpenToType()
   const onSettings = nav.page === "settings"
+  const needsYou = channel ? (app.channels.find((c) => c.code === channel.code)?.needsYou ?? 0) : 0
   return (
     <header className="v2-bar">
       <div className="v2-bar-lead">
@@ -386,7 +404,16 @@ function TopBar({
         )}
         {task && <Steps task={task} />}
         <BarButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(V2_PALETTE))} />
-        {channel && <BarButton icon="sidebar" label={t("v2.panel")} active={railOpen} controls={RAIL_ID} onClick={toggleRail} />}
+        {channel && (
+          <BarButton
+            icon="sidebar"
+            label={t("v2.panel")}
+            active={railOpen}
+            controls={RAIL_ID}
+            {...(!railOpen && needsYou > 0 ? { alert: t("v2.project.needs", { count: needsYou }) } : {})}
+            onClick={toggleRail}
+          />
+        )}
         <BarButton icon="gear" label={t("v2.settings")} active={onSettings} onClick={() => go(onSettings ? { to: "back" } : { to: "settings" })} />
       </div>
       {end}
@@ -438,6 +465,19 @@ function ProjectPicker({ current }: { current: Channel | null }) {
             ))}
           </div>
           <div className="v2-popover-foot">
+            {current?.youOwn && (
+              <button
+                type="button"
+                className="v2-menu-row"
+                onClick={() => {
+                  setOpen(false)
+                  go({ to: "modal", modal: { kind: "invite" } })
+                }}
+              >
+                <Icon name="people" size={12} />
+                <span className="v2-grow">{t("v2.invite.people")}</span>
+              </button>
+            )}
             <button
               type="button"
               className="v2-menu-row"
@@ -448,6 +488,17 @@ function ProjectPicker({ current }: { current: Channel | null }) {
             >
               <Icon name="plus" size={12} />
               <span className="v2-grow">{t("v2.new.project")}</span>
+            </button>
+            <button
+              type="button"
+              className="v2-menu-row"
+              onClick={() => {
+                setOpen(false)
+                go({ to: "dialog", dialog: "join" })
+              }}
+            >
+              <Icon name="forward" size={12} />
+              <span className="v2-grow">{t("v2.join.title")}</span>
             </button>
           </div>
         </div>
@@ -603,6 +654,9 @@ function Home() {
             <button type="button" className="btn is-primary" onClick={() => go({ to: "dialog", dialog: "new-channel" })}>
               <Icon name="plus" size={14} />
               <span>{t("v2.new.project")}</span>
+            </button>
+            <button type="button" className="v2-link-other" onClick={() => go({ to: "dialog", dialog: "join" })}>
+              {t("v2.join.home")}
             </button>
             {app.account && !app.account.devices?.length && (
               <button type="button" className="v2-link-other" onClick={() => app.actions.enrollBegin()}>
@@ -773,6 +827,18 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
       },
     })
   }
+  if (channel?.youOwn)
+    items.push({
+      key: "invite",
+      group: "actions",
+      title: t("v2.invite.people"),
+      text: t("v2.invite.people"),
+      icon: "people",
+      run: () => {
+        close()
+        go({ to: "modal", modal: { kind: "invite" } })
+      },
+    })
   items.push(
     {
       key: "new",
@@ -783,6 +849,17 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
       run: () => {
         close()
         go({ to: "dialog", dialog: "new-channel" })
+      },
+    },
+    {
+      key: "join",
+      group: "actions",
+      title: t("v2.join.title"),
+      text: t("v2.join.title"),
+      icon: "forward",
+      run: () => {
+        close()
+        go({ to: "dialog", dialog: "join" })
       },
     },
     {

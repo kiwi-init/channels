@@ -114,6 +114,16 @@
   color: var(--ink);
 }
 
+.v2-bar-btn {
+  position: relative;
+}
+
+.v2-bar-alert {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+}
+
 .v2-bar-btn.is-active,
 .v2-glyph-btn.is-active {
   background: var(--wash-2);

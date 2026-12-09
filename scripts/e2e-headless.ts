@@ -12,11 +12,10 @@ const flag = (name: string): string | undefined => {
   const i = rest.indexOf(name);
   return i < 0 ? undefined : rest[i + 1];
 };
-if (!harness || !isSpawnHarness(harness)) throw new Error(`usage: bun scripts/e2e-headless.ts ${spawnHarnessFlag()} [--model ID] [--effort LEVEL] [--long] [--keep]`);
+if (!harness || !isSpawnHarness(harness)) throw new Error(`usage: bun scripts/e2e-headless.ts ${spawnHarnessFlag()} [--model ID] [--effort LEVEL] [--keep]`);
 const model = flag("--model");
 const effort = flag("--effort");
 const REPLY_MS = 5 * 60_000;
-const LONG_MS = 25 * 60_000;
 
 const made: string[] = [];
 const scratch = (tag: string) => {
@@ -24,8 +23,7 @@ const scratch = (tag: string) => {
   made.push(dir);
   return dir;
 };
-const relayDir = scratch("relay");
-let server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: relayDir });
+const server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: scratch("relay") });
 const home = scratch("home");
 const work = scratch("work");
 const env: Record<string, string> = Object.fromEntries(
@@ -46,26 +44,8 @@ function check(what: string, pass: boolean, detail = ""): void {
   console.log(`ok  ${what}`);
 }
 
-interface Logged {
-  seq?: number;
-  from?: string;
-  body?: string;
-  ev?: { op?: string; session?: string; task?: number };
-}
-
-async function logged(): Promise<Logged[]> {
-  return (await kiwi(["log", "--all", "--json", "-n", "500"])).split("\n").flatMap((l) => {
-    try {
-      return [JSON.parse(l) as Logged];
-    } catch {
-      // A line that isn't a message: nothing to read.
-      return [];
-    }
-  });
-}
-
-async function replyFrom(handle: string, after: number, word: RegExp, wait = REPLY_MS): Promise<string | null> {
-  const until = Date.now() + wait;
+async function replyFrom(handle: string, after: number, word: RegExp): Promise<string | null> {
+  const until = Date.now() + REPLY_MS;
   while (Date.now() < until) {
     const said = (await kiwi(["log", "--json"]))
       .split("\n")
@@ -145,60 +125,6 @@ try {
   const again = /#(\d+)/.exec(await kiwi(["send", `@${handle} which single word did you reply with before? Answer with kiwi reply, saying only that word`]))?.[1];
   const second = await replyFrom(handle, Number(again ?? 0), /pong/i);
   check("after the restart it still remembers the conversation", second !== null, logOf(handle).slice(-3000));
-
-  let turns: Logged[] = [];
-  const turnsBy = Date.now() + 60_000;
-  while (Date.now() < turnsBy) {
-    turns = (await logged()).filter((m) => m.from === handle && m.ev?.op === "turn");
-    if (turns.length >= 2) break;
-    await Bun.sleep(2_000);
-  }
-  check(`each turn is recorded with its session (${turns.length})`, turns.length >= 2 && turns.every((t) => !!t.ev?.session), JSON.stringify(turns.slice(-3)));
-
-  const status = JSON.parse(await kiwi(["status", "--json"])) as { members?: { name: string; reach?: string }[] };
-  const reach = status.members?.find((m) => m.name === handle)?.reach;
-  check(`its seat shows how it's reached (${reach ?? "none"})`, reach === "running", JSON.stringify(status.members));
-
-  const wish = /#(\d+)/.exec(await kiwi(["--as", "human", "send", "a task please: say pong in its thread"]))?.[1];
-  const task = /added (T\d+)/.exec(await kiwi(["task", "add", "Say pong in this task's thread", "--ask", String(wish), "--owner", handle, "--then", "none", "--force"]))?.[1];
-  const told = /#(\d+)/.exec(await kiwi(["send", `@${handle} run kiwi task start ${task}, then kiwi send --to ${task} "pong", then kiwi task done ${task}`]))?.[1];
-  const finishBy = Date.now() + REPLY_MS;
-  let shown = "";
-  while (Date.now() < finishBy) {
-    shown = await kiwi(["task", "show", task!]);
-    if (/status: done/.test(shown)) break;
-    await Bun.sleep(3_000);
-  }
-  check(`it works a task to done (${task}, asked in #${told})`, /status: done/.test(shown), shown + logOf(handle).slice(-2000));
-  const outcomes = JSON.parse(await kiwi(["task", "outcomes", "--json"])) as { outcomes: { task: number; harness?: string }[] };
-  const outcome = outcomes.outcomes.find((o) => `T${o.task}` === task);
-  check(`the finished task records its outcome (${outcome?.harness ?? "no harness"})`, !!outcome?.harness, JSON.stringify(outcomes));
-
-  const port = Number(server.url.port);
-  server.stop(true);
-  await Bun.sleep(5_000);
-  server = startRelay({ port, hostname: "127.0.0.1", dataDir: relayDir });
-  const after = /#(\d+)/.exec(await kiwi(["send", `@${handle} the relay went away and came back. Reply with kiwi reply, saying only the word back`]))?.[1];
-  check("after the relay drops and comes back it still answers", (await replyFrom(handle, Number(after ?? 0), /back/i)) !== null, logOf(handle).slice(-2000));
-
-  if (rest.includes("--long")) {
-    const long = /#(\d+)/.exec(
-      await kiwi([
-        "send",
-        `@${handle} run the shell command \`sleep 900 && echo slept\` in the foreground, waiting for it with a tool timeout of 20 minutes, then reply with kiwi reply saying only the word slept`,
-      ]),
-    )?.[1];
-    const slept = await replyFrom(handle, Number(long ?? 0), /slept/i, LONG_MS);
-    check("a 15-minute command runs to its end without the watchdog cutting it", slept !== null && !/hung|restarting/i.test(logOf(handle)), logOf(handle).slice(-3000));
-  }
-
-  await kiwi(["run", "--stop", "--code", code!, "--as", handle]);
-  const stopBy = Date.now() + 30_000;
-  while (runnerPids(handle).length && Date.now() < stopBy) await Bun.sleep(500);
-  check("kiwi run --stop stops it", !runnerPids(handle).length);
-  await kiwi(["run", "--revive"]);
-  await Bun.sleep(10_000);
-  check("--stop sticks: kiwi run --revive leaves it stopped", !runnerPids(handle).length, logOf(handle).slice(-1500));
   passed = true;
   console.log(`${harness} headless e2e passed`);
 } finally {

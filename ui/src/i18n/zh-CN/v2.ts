@@ -82,6 +82,8 @@ export default {
   "v2.new.coordinator": "协调者",
   "v2.new.coordinator.note": "它在这台电脑上启动，作为项目负责人加入，并在工作需要时启动其他智能体。",
   "v2.new.join.instead": "加入项目",
+  "v2.invite.people": "邀请成员",
+  "v2.join.home": "收到邀请了？加入项目",
   "v2.new.create": "创建项目",
   "v2.new.making": "正在创建项目…",
   "v2.new.starting": "正在启动协调者…",

@@ -14,7 +14,7 @@ import { heldText, seatHeldAway } from "../../hold.ts";
 import { decodeJoinCode, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { freeAgentName, handleFor, inlineText, type Member } from "@kiwi/core/membership.ts";
 import { freeHandle } from "@kiwi/core/handles.ts";
-import { canonicalHarness, baseName, legacyRejoins, provenSeat, rejoinSeat, seatsNear, shellKey, tooBroad, upgradeLegacySeat } from "../../seats.ts";
+import { baseName, legacyRejoins, provenSeat, rejoinSeat, seatsNear, shellKey, tooBroad, upgradeLegacySeat } from "../../seats.ts";
 import { liveListeners, refreshListeners } from "../../hooks/listeners.ts";
 import { asOption, channelOption } from "@kiwi/core/wake.ts";
 import { cardLine, charterLines, holdLine, leadLine, parseDuration } from "@kiwi/core/format.ts";
@@ -270,9 +270,7 @@ export const joinCommands: Record<string, Command> = {
       let created = !(yield* keys.hasIdentity(name, roomId));
       let id = yield* keys.identity(name, roomId);
       const known = model === UNPINNED_MODEL ? {} : { model };
-      const detected = detectCard();
-      const started = canonicalHarness(opt.harness?.trim().toLowerCase() || process.env.KIWI_HARNESS?.trim().toLowerCase());
-      const card = mergeCard(detected.harness || !started ? detected : { ...detected, harness: started }, undefined, known);
+      const card = mergeCard(detectCard(), undefined, known);
       const runs = known.model ? yield* Effect.promise(() => detectRuns(process.env, { ...(opt.harness ? { harness: opt.harness } : {}), model })) : undefined;
       if (runs) Object.assign(info, { runs });
 
@@ -326,7 +324,7 @@ export const joinCommands: Record<string, Command> = {
           const kimiSession = who.harness === "kimi" ? yield* Effect.promise(() => kimiSessionHere(who.pid, process.cwd())) : null;
           if (Exit.isSuccess(yield* Effect.exit(s.unheld))) settleIn(alias, name, model, kimiSession, s.opened);
           else process.stderr.write(`kiwi: not binding ${process.cwd()}: ${name} in ${alias} was held by its loop during this join\n`);
-          if (canPost(scopes)) yield* Effect.ignoreCause(s.refreshCard(card, known));
+          if (canPost(scopes)) yield* Effect.ignoreCause(s.refreshCard(detectCard(), known));
           process.stderr.write(`${how === "resumed" ? "back in" : "joined"} "${alias}" as ${name} (key ${fingerprint(id.pk)})\n`);
           if (how === "resumed") out("this key is already a member: resumed, nothing new was granted.");
           const { state } = yield* s.state();

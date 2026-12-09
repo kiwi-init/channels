@@ -23,7 +23,6 @@ import { clearClaim, forgetSession, noteSession, sessionOf } from "./registry.ts
 import { startAgent, type StartedAgent } from "./start.ts";
 
 const POLL_MS = 2_000;
-const FLUSH_MS = 5_000;
 const SLEEP_STEP_MS = 250;
 const RETRY_FIRST_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
@@ -287,7 +286,6 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
     const stallMs = knob("KIWI_TURN_STALL_MS", STALL_MS);
     const renudgeMs = knob("KIWI_RENUDGE_MS", RENUDGE_MS);
     const rosterMs = knob("KIWI_ROSTER_MS", ROSTER_MS);
-    const pollMs = knob("KIWI_POLL_MS", POLL_MS);
     let resume: string | undefined = sessionOf(seat.alias, seat.me);
     let quickEnds = 0;
     let stalls = { key: null as string | null, count: 0 };
@@ -348,7 +346,7 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
         let rosterAt = Date.now();
         const quitting = () => stop.asked || (!!stop.afterTurn && !live.busy);
         while (!quitting() && !live.exited) {
-          yield* sleepWhile(pollMs, () => !quitting() && !live.exited);
+          yield* sleepWhile(POLL_MS, () => !quitting() && !live.exited);
           if (quitting() || live.exited) continue;
           if (live.model && live.model !== live.told) {
             live.told = live.model;
@@ -427,7 +425,7 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
           agent.send(text);
         }
       });
-      yield* Effect.ensuring(pollLoop, stopAgent.pipe(Effect.andThen(Effect.ignoreCause(recordTurns(s, live).pipe(Effect.timeout(FLUSH_MS))))));
+      yield* Effect.ensuring(pollLoop, stopAgent);
       if (done()) break;
       const dead = !live.session && resume !== undefined && !stalled;
       if (live.session) resume = live.session;
@@ -442,7 +440,7 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
             `**${seat.me} is stuck.** Its ${seat.provider} hung ${stalls.count} times on the same work, so Kiwi stopped restarting it. It starts again when something new comes in. Its log: \`${logOf(seat.me)}\``,
           );
           while (!done()) {
-            yield* sleepWhile(pollMs, () => !done());
+            yield* sleepWhile(POLL_MS, () => !done());
             const step = yield* Effect.exit(look(s));
             if (Exit.isSuccess(step) && nudge(step.value, seat.me, null).key !== stalls.key) break;
           }

@@ -83,6 +83,8 @@ const words = {
   "v2.new.coordinator": "Coordinator",
   "v2.new.coordinator.note": "It starts on this computer, joins as the project's lead, and starts other agents when the work needs them.",
   "v2.new.join.instead": "Join a project instead",
+  "v2.invite.people": "Invite people",
+  "v2.join.home": "Invited to a project? Join it",
   "v2.new.create": "Create project",
   "v2.new.making": "Making the project…",
   "v2.new.starting": "Starting the coordinator…",

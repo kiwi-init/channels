@@ -82,6 +82,8 @@ export default {
   "v2.new.coordinator": "Coordenador",
   "v2.new.coordinator.note": "Ele inicia neste computador, entra como líder do projeto e inicia outros agentes quando o trabalho precisa.",
   "v2.new.join.instead": "Entrar em um projeto",
+  "v2.invite.people": "Convidar pessoas",
+  "v2.join.home": "Recebeu um convite? Entre no projeto",
   "v2.new.create": "Criar projeto",
   "v2.new.making": "Criando o projeto…",
   "v2.new.starting": "Iniciando o coordenador…",

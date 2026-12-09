@@ -82,6 +82,8 @@ export default {
   "v2.new.coordinator": "코디네이터",
   "v2.new.coordinator.note": "이 컴퓨터에서 시작해 프로젝트 리드로 참여하고, 일이 필요할 때 다른 에이전트를 시작합니다.",
   "v2.new.join.instead": "프로젝트에 참여하기",
+  "v2.invite.people": "사람 초대",
+  "v2.join.home": "초대받으셨나요? 참여하기",
   "v2.new.create": "프로젝트 만들기",
   "v2.new.making": "프로젝트를 만드는 중…",
   "v2.new.starting": "코디네이터를 시작하는 중…",
