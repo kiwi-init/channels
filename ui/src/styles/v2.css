@@ -2,16 +2,40 @@
   position: relative;
   container: v2 / inline-size;
   display: grid;
-  grid-template-rows: var(--top-h) minmax(0, 1fr);
+  grid-template-rows: var(--strip) minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--frame);
   color: var(--ink);
   font-family: var(--ui);
 }
 
 .v2 button {
   -webkit-tap-highlight-color: transparent;
+}
+
+.v2,
+.v2 * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--faint) transparent;
+}
+
+.v2 a[href]:not([class*="v2-"], .btn, [href^="kiwi-mention:"]),
+.v2 .md a:is([href^="http"], [href^="mailto:"]) {
+  text-decoration-line: underline !important;
+  text-decoration-color: var(--faint) !important;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+.v2 a[href]:not([class*="v2-"], .btn, [href^="kiwi-mention:"]):hover,
+.v2 .md a:is([href^="http"], [href^="mailto:"]):hover {
+  text-decoration-color: var(--muted) !important;
+}
+
+.v2 button:active:not(:disabled) {
+  scale: var(--press);
+  transition: scale var(--quick);
 }
 
 .v2 :is(button, a, input, select, textarea):focus-visible {
@@ -28,12 +52,12 @@
   gap: 16px;
   min-width: 0;
   padding: 0 16px;
-  background: var(--bg);
+  background: transparent;
   -webkit-app-region: drag;
 }
 
 :root[data-shell="mac"] .v2-bar {
-  padding-left: calc(64px + 16px);
+  padding-left: var(--lights);
 }
 
 :root[data-wm="floating"] .v2-bar {
@@ -80,8 +104,8 @@
   font: inherit;
   cursor: pointer;
   transition:
-    background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    background var(--quick),
+    color var(--quick);
 }
 
 .v2-bar-btn:hover,
@@ -94,6 +118,7 @@
 .v2-glyph-btn.is-active {
   background: var(--wash-2);
   color: var(--ink);
+  box-shadow: var(--live-edge);
 }
 
 .v2-anchor {
@@ -116,7 +141,7 @@
   color: var(--ink);
   font: 600 var(--t-ui) var(--ui);
   cursor: pointer;
-  transition: background var(--fast) var(--ease);
+  transition: background var(--quick);
 }
 
 .v2-project-btn:hover {
@@ -125,6 +150,7 @@
 
 .v2-project-btn.is-active {
   background: var(--wash-2);
+  box-shadow: var(--live-edge);
 }
 
 .v2-project-name {
@@ -159,9 +185,9 @@
   gap: 6px;
   padding: 6px;
   border-radius: var(--r-card);
-  background: var(--bg-2);
+  background: var(--ground);
   box-shadow: var(--shadow-pop);
-  animation: v2-pop var(--fast) var(--ease);
+  animation: v2-pop var(--quick);
 }
 
 .v2-picker-pop {
@@ -203,7 +229,7 @@
   font: 500 var(--t-ui) var(--ui);
   text-align: start;
   cursor: pointer;
-  transition: background var(--fast) var(--ease);
+  transition: background var(--quick);
 }
 
 .v2-menu-row:hover {
@@ -273,8 +299,8 @@
   letter-spacing: -0.01em;
   cursor: pointer;
   transition:
-    background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    background var(--quick),
+    color var(--quick);
 }
 
 .v2-steps-btn:hover {
@@ -285,6 +311,7 @@
 .v2-steps-btn.is-active {
   background: var(--wash-2);
   color: var(--ink);
+  box-shadow: var(--live-edge);
 }
 
 .v2-ring {
@@ -347,12 +374,19 @@
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
+  padding: 0 var(--card-gap) var(--card-gap);
   overflow: hidden;
-  background: var(--bg);
 }
 
 .v2-workspace.has-rail {
-  grid-template-columns: minmax(0, 1fr) var(--side-w);
+  grid-template-columns: minmax(0, 1fr) var(--card-gap) var(--rail-w, var(--column));
+}
+
+.v2-main,
+.v2-home {
+  border-radius: var(--r-card-v2);
+  background: var(--ground);
+  box-shadow: var(--shadow-card);
 }
 
 .v2-main {
@@ -361,6 +395,36 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.v2-grip {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.v2-grip::before {
+  content: "";
+  width: var(--grip);
+  height: var(--grip-rest);
+  border-radius: var(--grip);
+  background: var(--faint);
+  transition:
+    height var(--quick),
+    background var(--quick);
+}
+
+.v2-grip:hover::before,
+.v2-grip:focus-visible::before,
+.v2-grip.is-held::before {
+  height: var(--grip-lit);
+  background: var(--muted);
+}
+
+.v2-grip:focus-visible {
+  outline: none;
 }
 
 .v2-canvas {
@@ -459,8 +523,8 @@
   background: var(--ink);
   color: var(--on-ink);
   transition:
-    background var(--fast) var(--ease),
-    transform var(--pop);
+    background var(--quick),
+    transform var(--settle);
 }
 
 .v2 .send:disabled {
@@ -497,9 +561,9 @@
   gap: 24px;
   min-width: 0;
   min-height: 0;
-  padding: 16px 20px 24px 12px;
+  padding: 8px 12px 16px 4px;
   overflow: hidden auto;
-  background: var(--bg);
+  background: transparent;
 }
 
 .v2-rail-section {
@@ -533,9 +597,13 @@
 }
 
 .v2-rail-act {
+  min-width: 0;
   margin-left: auto;
   height: var(--ctl-sm);
   padding: 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   border: 0;
   border-radius: var(--r-tag);
   background: none;
@@ -543,8 +611,8 @@
   font: 500 var(--t-meta) var(--ui);
   cursor: pointer;
   transition:
-    background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    background var(--quick),
+    color var(--quick);
 }
 
 .v2-rail-act:hover {
@@ -555,6 +623,7 @@
 .v2-rail-act.is-active {
   background: var(--wash-2);
   color: var(--ink);
+  box-shadow: var(--live-edge);
 }
 
 .v2-rail-list {
@@ -577,7 +646,7 @@
   font: 500 var(--t-ui) / 1.35 var(--ui);
   text-align: start;
   cursor: pointer;
-  transition: background var(--fast) var(--ease);
+  transition: background var(--quick);
 }
 
 .v2-rail-row:hover {
@@ -586,6 +655,7 @@
 
 .v2-rail-row.is-current {
   background: var(--wash-2);
+  box-shadow: var(--live-edge);
 }
 
 .v2-rail-row.is-static {
@@ -732,7 +802,7 @@
   height: 18px;
   border-radius: 999px;
   background: var(--bg-3);
-  transition: background var(--fast) var(--ease);
+  transition: background var(--quick);
 }
 
 .v2-switch::after {
@@ -745,8 +815,8 @@
   background: var(--ink-2);
   content: "";
   transition:
-    transform var(--fast) var(--ease),
-    background var(--fast) var(--ease);
+    transform var(--quick),
+    background var(--quick);
 }
 
 .v2-switch.is-on {
@@ -789,8 +859,8 @@
   text-align: start;
   cursor: pointer;
   transition:
-    background var(--fast) var(--ease),
-    transform var(--pop);
+    background var(--quick),
+    transform var(--settle);
 }
 
 .v2-card:hover {
@@ -883,7 +953,7 @@
   align-items: flex-start;
   padding-top: calc(var(--top-h) + 16px);
   background: var(--scrim);
-  animation: v2-in var(--fast) var(--ease);
+  animation: v2-in var(--quick);
 }
 
 .v2-scrim.is-center {
@@ -896,10 +966,10 @@
   flex-direction: column;
   width: min(35rem, calc(100vw - 32px));
   border-radius: var(--r-win);
-  background: var(--bg-2);
+  background: var(--ground);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
-  animation: v2-pop var(--fast) var(--ease);
+  animation: v2-pop var(--quick);
 }
 
 .v2-palette-search {
@@ -964,6 +1034,7 @@
 
 .v2-palette-row.is-on {
   background: var(--wash-2);
+  box-shadow: var(--live-edge);
 }
 
 .v2-palette-slot {
@@ -994,10 +1065,10 @@
   width: min(50rem, calc(100vw - 32px));
   height: min(38rem, calc(100vh - 64px));
   border-radius: var(--r-win);
-  background: var(--bg-2);
+  background: var(--ground);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
-  animation: v2-pop var(--fast) var(--ease);
+  animation: v2-pop var(--quick);
 }
 
 .v2-sheet-side {
@@ -1005,7 +1076,7 @@
   flex-direction: column;
   min-height: 0;
   padding: 16px 8px;
-  background: var(--bg);
+  background: var(--frame);
 }
 
 .v2-sheet-title {
@@ -1043,8 +1114,8 @@
   text-align: start;
   cursor: pointer;
   transition:
-    background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    background var(--quick),
+    color var(--quick);
 }
 
 .v2-sheet-row:hover {
@@ -1055,6 +1126,7 @@
 .v2-sheet-row.is-on {
   background: var(--wash-2);
   color: var(--ink);
+  box-shadow: var(--live-edge);
 }
 
 .v2-sheet-tile {
@@ -1112,10 +1184,10 @@
   width: min(30rem, calc(100vw - 32px));
   padding: 16px 20px 20px;
   border-radius: var(--r-win);
-  background: var(--bg-2);
+  background: var(--ground);
   box-shadow: var(--shadow-pop);
   text-align: start;
-  animation: v2-pop var(--fast) var(--ease);
+  animation: v2-pop var(--quick);
 }
 
 .v2-new.is-inline {
@@ -1184,8 +1256,8 @@
   font: 500 var(--t-meta) var(--ui);
   cursor: pointer;
   transition:
-    background var(--fast) var(--ease),
-    color var(--fast) var(--ease);
+    background var(--quick),
+    color var(--quick);
 }
 
 .v2-segment:hover:not(:disabled) {
@@ -1193,8 +1265,9 @@
 }
 
 .v2-segment.is-on {
-  background: var(--bg-2);
+  background: var(--ground);
   color: var(--ink);
+  box-shadow: var(--shadow-card), var(--live-edge);
 }
 
 .v2-segment:disabled {
@@ -1308,12 +1381,14 @@
   .v2-workspace.has-rail > .v2-rail {
     position: absolute;
     top: 0;
-    right: 0;
-    bottom: 0;
+    right: var(--card-gap);
+    bottom: var(--card-gap);
     z-index: 25;
-    width: min(var(--side-w), calc(100vw - 32px));
-    background: var(--bg-2);
-    box-shadow: var(--shadow-pop);
+    width: min(var(--rail-w, var(--column)), calc(100% - 4 * var(--card-gap)));
+    padding-left: 12px;
+    border-radius: var(--r-card-v2);
+    background: var(--frame);
+    box-shadow: var(--shadow-card);
   }
 }
 

@@ -26,6 +26,8 @@ const GENERAL = { kind: "room", room: "general" } as const
 const PALETTE_EVENT = "kiwi:v2:palette"
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
+const COLUMN_KEY = "kiwi:v2:column"
+const COLUMN = { start: 232, min: 120, max: 440, step: 8 }
 const PALETTE_ROWS = 7
 
 const STATE_WORDS: Record<ThreadState, () => string> = {
@@ -42,19 +44,21 @@ export function V2Shell() {
   const [asked, setAsked] = useState<{ wide: boolean; open: boolean } | null>(null)
   const railOpen = asked?.wide === wide ? asked.open : wide
   const setRailOpen = (open: boolean) => setAsked({ wide, open })
+  const [column, setColumn] = useState(storedColumn)
   const channel = app.channel
   const thread = channel && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const floating = document.documentElement.dataset["wm"] === "floating"
   return (
     <div className="v2">
       <TopBar channel={channel ?? null} task={thread} railOpen={railOpen} toggleRail={() => setRailOpen(!railOpen)} end={floating ? <WindowControls control={app.actions.windowControl} /> : null} />
-      <div className={cx("v2-workspace", channel && railOpen && "has-rail")}>
+      <div className={cx("v2-workspace", channel && railOpen && "has-rail")} style={{ "--rail-w": `${column}px` } as CSSProperties}>
         <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}`}>
           {!channel ? (
             <Home />
           ) : (
             <>
               <div className="v2-main">{thread ? <ThreadView channel={channel} task={thread} /> : <ProjectView channel={channel} />}</div>
+              {railOpen && wide && <ColumnGrip width={column} onWidth={setColumn} />}
               {railOpen && <RightPanel channel={channel} here={thread?.id} over={!wide} close={() => setRailOpen(false)} />}
             </>
           )}
@@ -72,6 +76,54 @@ export function V2Shell() {
       )}
       <Palette channel={channel ?? null} />
     </div>
+  )
+}
+
+const clampColumn = (w: number): number => Math.round(Math.min(COLUMN.max, Math.max(COLUMN.min, w)))
+
+function storedColumn(): number {
+  const kept = Number(localStorage.getItem(COLUMN_KEY))
+  return kept ? clampColumn(kept) : COLUMN.start
+}
+
+function ColumnGrip({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
+  const [held, setHeld] = useState<{ x: number; width: number } | null>(null)
+  const keep = (w: number) => {
+    const next = clampColumn(w)
+    onWidth(next)
+    localStorage.setItem(COLUMN_KEY, String(next))
+  }
+  return (
+    <div
+      className={cx("v2-grip", held && "is-held")}
+      role="separator"
+      aria-orientation="vertical"
+      aria-controls={RAIL_ID}
+      aria-label={t("v2.panel.resize")}
+      aria-valuemin={COLUMN.min}
+      aria-valuemax={COLUMN.max}
+      aria-valuenow={width}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId)
+        setHeld({ x: e.clientX, width })
+      }}
+      onPointerMove={(e) => {
+        if (held) onWidth(clampColumn(held.width + held.x - e.clientX))
+      }}
+      onPointerUp={(e) => {
+        if (held) keep(held.width + held.x - e.clientX)
+        setHeld(null)
+      }}
+      onPointerCancel={() => setHeld(null)}
+      onDoubleClick={() => keep(COLUMN.start)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault()
+          keep(width + (e.key === "ArrowLeft" ? COLUMN.step : -COLUMN.step))
+        }
+      }}
+    />
   )
 }
 

@@ -10,6 +10,7 @@ import { answer, keysRequest } from "./eb-bridge.ts";
 import { answering, BOOT, CALL, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
 import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageUrl, permitted, served } from "./el-page.ts";
 import { externalUrl, normalizeRelay } from "./guard.ts";
+import { followPower } from "./power-el.ts";
 import { attachKeys, attachWindow, elHost, setDropped } from "./host-el.ts";
 import { useHost } from "./host.ts";
 import { handlers } from "./ipc/handlers.ts";
@@ -166,6 +167,7 @@ function createWindow(): BrowserWindow {
     },
     reload: load,
   });
+  followPower(wc);
   win.on("maximize", () => host.push("maximized", true));
   win.on("unmaximize", () => host.push("maximized", false));
   win.once("ready-to-show", () => win.show());

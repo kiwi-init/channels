@@ -833,3 +833,68 @@ reach. Its look is the desktop's: §3's tokens on stock controls.
 5. Click through it in WebKit too: a click that works in Chromium can do
    nothing in WebKit (section 10).
 6. Every member it names reads as a nickname, never a handle (section 13).
+
+## 16. v2: the #371 system
+
+v2 (`ui/src/v2/`, `?v2=1`, or `--v2` on the desktop app) has one look, set by
+`:root[data-ui="v2"]` at the end of `tokens.css`. It comes from Search
+(github.com/driceroland/Search), with the Claude Code desktop app as the
+reference. Where it disagrees with an older section here, this one wins for v2.
+For example, the page's card keeps an 8% ink edge, because that edge is what
+separates the page from the frame. Custom colour themes don't apply in v2.
+
+**Colour.** Every colour is a light/dark pair of white levels, written with
+`light-dark()`, so only `color-scheme` (Settings › Appearance: Light, Dark or
+System) knows which mode is on. A change of appearance lands on the next frame,
+never mid-animation.
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--ground` | 1.0 | 0.11 | the page (the card), popovers, menus, sheets |
+| `--ink` | 0.09 | 0.93 | text, icons, the primary button |
+| `--muted` | 0.55 | 0.58 | quiet text: meta, times, labels |
+| `--faint` | 0.83 | 0.32 | the faintest marks: a resting grip, disabled, link underlines |
+| `--hairline` | 0.91 | 0.20 | the few lines left (table rows) |
+| `--live-grey` | 0.937 | 0.175 | the live item, solid |
+| `--hover-grey` | 0.965 | 0.15 | under the pointer, solid |
+| `--frame` | 0.955 | 0.075 | the window around the card: the strip, the column |
+
+- **Greys on another ground** are black (light) or white (dark) at an alpha that
+  lands on the same grey over the plain ground: `--g-*` on the ground and
+  `--gf-*` on the frame (wash, hover, tile, pin, muted, faint). `.v2-bar` and
+  `.v2-rail` point `--wash`, `--wash-2`, `--ink-2` and `--ink-3` at the frame's.
+- **The only colours that aren't grey:** `--safe` (green-700 / green-400) and
+  `--unsafe` (amber-700 / amber-400). Unsafe is "needs you" (`--decide`) and
+  errors. Links are ink with a faint underline. The old blue, violet and
+  accent tokens point at ink.
+
+**Increase contrast** (`prefers-contrast: more`): the live item gets an ink-8%
+fill and a 1.5px ink edge at 85% (`--live-edge`). With it off, nothing changes.
+A new live state uses `background: var(--wash-2); box-shadow: var(--live-edge);`.
+
+**Layout.**
+- The window is the frame. The **strip** on top is 52px (`--strip`), and the
+  traffic lights sit in it. They run from 19 to 79, so on a Mac the first item
+  starts at 100 (`--lights`).
+- The **page is a card** 8px in from the window's edges (`--card-gap`), with the
+  window's radius less 8 so the corners nest (`--r-card-v2`). It has an ink-8%
+  edge and a 7% shadow, radius 6 and y 1 (`--shadow-card`).
+- The **column** (threads and agents) lies on the frame beside the card: 232px,
+  120 at least and 440 at most, resized on a **grip**. The grip is a 4px pill in
+  the middle of the edge, 28 long at rest and 40 under the pointer, faint then
+  muted, and the whole edge takes the pointer. Arrow keys move it 8px, a double
+  click resets it to 232, and the width is kept.
+- **Popovers and menus** are filled with the ground, arrow included. No glass.
+
+**Motion.**
+- `--quick` and `--turn` ease out in 0.14s; fades take 0.2s (`--fade`).
+- `--glide` is the spring (response 0.34, damping 0.82) as `linear()`, and
+  `--settle` the spring (0.30, 0.86).
+- On a hot Mac (thermal state serious or critical, `data-power="low"`), a
+  0.16s ease-out replaces both springs.
+- Reduce Motion or Settings › Reduce animations makes everything immediate.
+- A pressed button gives to 0.97 (`--press`).
+
+**Checks:** `ui/src/styles/v2-tokens.test.ts` and `ui/src/v2/shell-style.test.ts`.
+Shoot v2 in light, in dark, and with Increase contrast on (`contrast: "more"` in
+Playwright).

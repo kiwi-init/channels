@@ -11,6 +11,7 @@ const words = {
   "v2.project.needs": "{count} need you",
   "v2.threads": "Threads",
   "v2.panel": "Threads and agents",
+  "v2.panel.resize": "Resize the panel",
   "v2.threads.none": "No threads yet. Ask the coordinator for something and it starts one.",
   "v2.threads.done": "Done ({count})",
   "v2.state.needs": "Needs you",

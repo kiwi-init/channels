@@ -10,6 +10,7 @@ export default {
   "v2.project.needs": "{count} 项需要你",
   "v2.threads": "线程",
   "v2.panel": "话题和智能体",
+  "v2.panel.resize": "调整面板大小",
   "v2.threads.none": "还没有线程。向协调者提出需求，它就会开始一个。",
   "v2.threads.done": "已完成 ({count})",
   "v2.state.needs": "需要你",
