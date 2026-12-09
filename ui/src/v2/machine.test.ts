@@ -1,6 +1,6 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
-import { gateOf, machineLine, scoreLine } from "./agents.tsx"
+import { endedWhy, gateOf, machineLine, scoreLine } from "./agents.tsx"
 
 describe("each agent shows its machine, and a role's needs gate who can take it", () => {
   test("the machine line names the platform and the tools worth noticing", () => {
@@ -23,5 +23,17 @@ describe("each agent shows its machine, and a role's needs gate who can take it"
     expect(scoreLine([s("ui", 0.5, 4), s("src/relay", 0.82, 11), s("docs", null, 0), s("other", 1, 6)], "codex")).toBe("src/relay 82% · other folders 100% · ui 50%")
     expect(scoreLine([s("ui", 1, 2)], "codex")).toBe("")
     expect(scoreLine([s("ui", 0.5, 4)], "claude")).toBe("")
+  })
+})
+
+describe("T705: an agent the coordinator ended shows as ended", () => {
+  const turn = (seat: string, at: number) => ({ seq: at, at, seat, session: "s", commit: null })
+  const fact = { key: "ended.fox", value: "T3 is done", by: "lead", at: 100 }
+
+  test("the coordinator's why shows until the agent takes a turn after the end", () => {
+    expect(endedWhy({ facts: [fact], turns: [turn("fox", 90)] }, "fox")).toBe("T3 is done")
+    expect(endedWhy({ facts: [fact] }, "fox")).toBe("T3 is done")
+    expect(endedWhy({ facts: [fact], turns: [turn("fox", 90), turn("fox", 120)] }, "fox")).toBeNull()
+    expect(endedWhy({ facts: [fact] }, "owl")).toBeNull()
   })
 })

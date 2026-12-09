@@ -17,7 +17,9 @@ import { loadMachine } from "../../machine.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import { mintInvite } from "@kiwi/core/invite.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
-import { agentLog, detach } from "../../headless/registry.ts";
+import { agentLog, detach, readRunners, stopRunner } from "../../headless/registry.ts";
+import { forgetSpawned, noteSpawned, spawnedHere } from "../../headless/spawned.ts";
+import { endedKey } from "@kiwi/core/finished.ts";
 import { HEADLESS, SEAT_TOKEN } from "../../hold.ts";
 import { selfArgv } from "../../hooks/self.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
@@ -32,6 +34,7 @@ import { UNPINNED_MODEL } from "../../card.ts";
 
 const USAGE = `usage: kiwi spawn [--role ROLE] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s] [--json] · from the app: kiwi spawn --code CODE --as HANDLE --folder DIR [--at COMMIT] [--invite TOKEN] [--harness H] [--model ID] [--nick NAME] [--json]`;
 const WAIT_MS = 90_000;
+const END_WAIT_MS = 5_000;
 const POLL_MS = 1_500;
 
 export interface SpawnPlan {
@@ -320,8 +323,41 @@ const fork = Effect.gen(function* () {
   out([started.note, `#${made.name} forks #${room.name} at ${new Date(at).toISOString()}, from ${commit.slice(0, 12)}.`, said(started.l, started.log)].filter(Boolean).join("\n"));
 });
 
+const END_USAGE = 'usage: kiwi end NAME "why" (the coordinator, for an agent it spawned once its work is done)';
+
+function unpushed(dir: string): string | null {
+  const git = (...a: string[]) => Bun.spawnSync(["git", "-C", dir, ...a], { stdout: "pipe", stderr: "pipe" });
+  if (git("rev-parse", "--is-inside-work-tree").exitCode !== 0) return null;
+  const dirty = git("status", "--porcelain").stdout.toString().trim();
+  if (dirty) return `uncommitted changes (${dirty.split("\n").length} ${dirty.includes("\n") ? "files" : "file"})`;
+  if (!git("remote").stdout.toString().trim()) return null;
+  const ahead = git("log", "--oneline", "HEAD", "--not", "--remotes").stdout.toString().trim();
+  if (!ahead) return null;
+  const n = ahead.split("\n").length;
+  return `${n} ${n === 1 ? "commit" : "commits"} no remote has`;
+}
+
+const end = Effect.gen(function* () {
+  const name = args[1]?.replace(/^@/, "");
+  const why = args.slice(2).join(" ").trim();
+  if (!name || !why) return yield* die(END_USAGE);
+  const s = yield* session();
+  const { state } = yield* s.state();
+  if (state.lead !== s.me) return yield* die(`only the coordinator (${state.lead ?? "no lead yet"}) ends agents in ${s.alias}`);
+  if (!spawnedHere(s.alias).includes(name)) return yield* die(`@${name} wasn't spawned on demand from this computer, so it isn't yours to end: a person invited or started it`);
+  const entry = readRunners().find((e) => e.alias === s.alias && e.as === name);
+  const left = entry ? unpushed(entry.dir) : null;
+  if (entry && left) return yield* die(`@${name} has ${left} in ${entry.dir}: ask it to push first (kiwi send --to @${name} "push your work and say when it's up"), then end it`);
+  const how = yield* Effect.promise(() => stopRunner(loadConfig(), s.alias, name, END_WAIT_MS, true));
+  forgetSpawned(s.alias, name);
+  yield* s.setFact(endedKey(name), why);
+  yield* s.send(`Ended @${name}: ${why}`);
+  out(how === "stopping" ? `@${name} ends as soon as its turn does: ${why}` : `ended @${name}: ${why}`);
+});
+
 export const spawnCommands: Record<string, Command> = {
   invite: () => invite,
+  end: () => end,
   fork: () => fork,
   spawn: () =>
     Effect.gen(function* () {
@@ -348,6 +384,7 @@ export const spawnCommands: Record<string, Command> = {
       const invite = yield* signedInvite(ch.roomId, handle, state.lead === s.me || me.owner ? s.identity : null);
       const l: Launch = { code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir, pref, ...(nick ? { nick } : {}), ...(invite ? { invite } : {}) };
       const started = yield* launch(l);
+      noteSpawned(s.alias, handle, s.me);
       if (opt.json) return out(JSON.stringify({ handle, dir, place: started.log, ...(started.note ? { note: started.note } : {}) }));
       out([started.note, said(started.l, started.log)].filter(Boolean).join("\n"));
       const until = Date.now() + (opt.timeout ? Number.parseInt(opt.timeout, 10) * 1000 || WAIT_MS : WAIT_MS);

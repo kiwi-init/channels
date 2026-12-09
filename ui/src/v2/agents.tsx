@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
+import { endedKey, endedNow } from "@kiwi/core/finished.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
 import { NO_AREA, suggest, type Rewire, type Score } from "@kiwi/core/outcomes.ts"
 import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf, type RolePref } from "@kiwi/core/roles.ts"
@@ -54,17 +55,19 @@ function StopAgent({ name, onStop }: { name: string; onStop: () => void }) {
   )
 }
 
-function AgentRow({ person, lead, onStop }: { person: Person; lead: boolean; onStop?: () => void }) {
-  const live = liveOf(person)
+function AgentRow({ person, lead, ended, onStop }: { person: Person; lead: boolean; ended?: string | null; onStop?: () => void }) {
+  const live = ended ? undefined : liveOf(person)
   const working = !!live?.busy
-  const off = person.presence === "offline"
-  const meta = live
-    ? live.text
-    : off
-      ? [t("v2.agents.off"), person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · ")
-      : [lead ? (shown(person) === t("v2.agents.coordinator") ? undefined : t("v2.agents.coordinator")) : person.role, person.harness ? harnessName(person.harness) : undefined, person.model]
-          .filter(Boolean)
-          .join(" · ")
+  const off = !!ended || person.presence === "offline"
+  const meta = ended
+    ? t("v2.agents.ended", { why: ended })
+    : live
+      ? live.text
+      : off
+        ? [t("v2.agents.off"), person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · ")
+        : [lead ? (shown(person) === t("v2.agents.coordinator") ? undefined : t("v2.agents.coordinator")) : person.role, person.harness ? harnessName(person.harness) : undefined, person.model]
+            .filter(Boolean)
+            .join(" · ")
   const detail = [
     [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · "),
     person.machine,
@@ -89,14 +92,22 @@ function AgentRow({ person, lead, onStop }: { person: Person; lead: boolean; onS
   )
 }
 
+export function endedWhy(channel: Pick<Channel, "facts" | "turns">, name: string): string | null {
+  const fact = channel.facts?.find((f) => f.key === endedKey(name))
+  const last = channel.turns?.filter((turn) => turn.seat === name).at(-1)?.at
+  return fact && endedNow(fact, last) ? fact.value : null
+}
+
 export function AgentList({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const agents = agentsOf(channel)
   if (agents.length === 0) return <p className="v2-rail-empty">{t("v2.agents.none")}</p>
+  const ended = new Map(agents.map((p) => [p.name, endedWhy(channel, p.name)]))
+  const shownAgents = [...agents].sort((a, b) => Number(!!ended.get(a.name)) - Number(!!ended.get(b.name)))
   return (
     <div className="v2-rail-list">
-      {agents.map((p) => (
-        <AgentRow key={p.name} person={p} lead={p.name === channel.lead} {...(channel.youOwn ? { onStop: () => app.actions.stopAgent(channel.code, p.name) } : {})} />
+      {shownAgents.map((p) => (
+        <AgentRow key={p.name} person={p} lead={p.name === channel.lead} ended={ended.get(p.name) ?? null} {...(channel.youOwn ? { onStop: () => app.actions.stopAgent(channel.code, p.name) } : {})} />
       ))}
     </div>
   )

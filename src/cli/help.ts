@@ -233,6 +233,9 @@ This computer
                                                  when no agent's machine has what the work needs: the coordinator mints an
                                                  add-agent invite named after the need; with --task it asks the owner in Needs
                                                  you, holding T7, to share it with someone whose machine has it
+  kiwi end NAME "why"                            the coordinator ends an agent it spawned once its work is done: waits for
+                                                 its turn to end, refuses while it has unpushed work, keeps it from coming
+                                                 back on revive, and says why in the chat
   kiwi fork ROOM [--at TIME] [--commit SHA] [--harness H] [--model ID] [--folder DIR]
                                                  starts a linked room from ROOM as it stood at TIME (spec:12, or 12, or
                                                  a room's name; default now): an agent on this computer in its own worktree,

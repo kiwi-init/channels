@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
 import { HEADLESS, newSeatToken, SEAT_TOKEN } from "../../hold.ts";
 import { forgetRunner, keepRunner, revive, stopRunner } from "../../headless/registry.ts";
-import { runHeadless } from "../../headless/runner.ts";
+import { runHeadless, type Stop } from "../../headless/runner.ts";
 import { loginPath } from "../../login-shell.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
 import { PROVIDERS, whichProgram } from "../../headless/providers.ts";
@@ -45,7 +45,7 @@ export const runCommands: Record<string, Command> = {
       const cfg = (yield* config).channels[alias];
       if (!cfg) return yield* die(`unknown channel "${alias}" (see: kiwi channels)`);
       yield* keepDaemon;
-      const stop = { asked: false };
+      const stop: Stop = { asked: false };
       const forget = () => {
         try {
           forgetRunner(alias, name);
@@ -54,6 +54,7 @@ export const runCommands: Record<string, Command> = {
         }
       };
       for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => void (stop.asked = true));
+      process.on("SIGUSR2", () => void (stop.afterTurn = true));
       process.on("SIGINT", () => void ((stop.asked = true), forget()));
       const model = opt.model && opt.model !== "default" ? opt.model : undefined;
       const token = process.env[SEAT_TOKEN] || newSeatToken();

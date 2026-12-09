@@ -65,6 +65,7 @@ export default {
   "v2.agents.owner.only": "只有项目所有者可以更改。",
   "v2.agents.stop": "停止",
   "v2.agents.off": "未运行",
+  "v2.agents.ended": "已结束 · {why}",
   "v2.agents.stop.sure": "停止 {name}？",
   "v2.agents.stop.note": "在此电脑上停止它。Kiwi 不会再自动启动它。",
   "v2.role.default": "任意角色",

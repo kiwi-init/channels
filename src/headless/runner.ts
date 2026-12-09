@@ -241,7 +241,12 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
   })();
 }
 
-export const runHeadless = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void, unknown, Agent> =>
+export interface Stop {
+  asked: boolean;
+  afterTurn?: boolean;
+}
+
+export const runHeadless = (seat: HeadlessSeat, stop: Stop): Effect.Effect<void, unknown, Agent> =>
   Effect.gen(function* () {
     process.env[SEAT_TOKEN] = seat.token;
     yield* hold(seat);
@@ -274,7 +279,7 @@ const release = (seat: HeadlessSeat) =>
     return say(change.kind === "changed" ? `released ${seat.me} in ${seat.alias}` : `${seat.me} in ${seat.alias} wasn't held by this runner`);
   });
 
-const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListener): Effect.Effect<void, unknown, Agent> =>
+const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Effect<void, unknown, Agent> =>
   Effect.gen(function* () {
     const shim = kiwiShim(join(home(), "bin"), selfArgv());
     const env = agentEnv(process.env, seat, shim);
@@ -285,10 +290,11 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListene
     let quickEnds = 0;
     let stalls = { key: null as string | null, count: 0 };
     if (resume) yield* say(`resuming session ${resume}`);
-    while (!stop.asked) {
+    const done = () => stop.asked || !!stop.afterTurn;
+    while (!done()) {
       let opened: { s: ChannelSession; seen: Seen } | null = null;
       let bootFails = 0;
-      while (!stop.asked && !opened) {
+      while (!done() && !opened) {
         const step = yield* Effect.exit(
           Effect.gen(function* () {
             yield* hold(seat);
@@ -306,7 +312,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListene
         if (isFatal(err)) return yield* Effect.fail(err);
         bootFails++;
         if (bootFails === 1) yield* say(`can't reach the relay (${reason(err)}); retrying`);
-        yield* sleepWhile(retryDelay(bootFails), () => !stop.asked);
+        yield* sleepWhile(retryDelay(bootFails), () => !done());
       }
       if (!opened) break;
       const { s } = opened;
@@ -338,9 +344,10 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListene
         let tries = 0;
         let renudgeAt: number | null = null;
         let rosterAt = Date.now();
-        while (!stop.asked && !live.exited) {
-          yield* sleepWhile(POLL_MS, () => !stop.asked && !live.exited);
-          if (stop.asked || live.exited) continue;
+        const quitting = () => stop.asked || (!!stop.afterTurn && !live.busy);
+        while (!quitting() && !live.exited) {
+          yield* sleepWhile(POLL_MS, () => !quitting() && !live.exited);
+          if (quitting() || live.exited) continue;
           if (live.model && live.model !== live.told) {
             live.told = live.model;
             yield* Effect.ignoreCause(s.refreshCard(detectCard(), { model: live.model }));
@@ -419,7 +426,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListene
         }
       });
       yield* Effect.ensuring(pollLoop, stopAgent);
-      if (stop.asked) break;
+      if (done()) break;
       const dead = !live.session && resume !== undefined && !stalled;
       if (live.session) resume = live.session;
       if (stalled) {
@@ -432,14 +439,14 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListene
             seen.state.lead,
             `**${seat.me} is stuck.** Its ${seat.provider} hung ${stalls.count} times on the same work, so Kiwi stopped restarting it. It starts again when something new comes in. Its log: \`${logOf(seat.me)}\``,
           );
-          while (!stop.asked) {
-            yield* sleepWhile(POLL_MS, () => !stop.asked);
+          while (!done()) {
+            yield* sleepWhile(POLL_MS, () => !done());
             const step = yield* Effect.exit(look(s));
             if (Exit.isSuccess(step) && nudge(step.value, seat.me, null).key !== stalls.key) break;
           }
           stalls = { key: null, count: 0 };
           quickEnds = 0;
-          if (stop.asked) break;
+          if (done()) break;
           continue;
         }
       } else stalls = { key: null, count: 0 };
@@ -451,6 +458,6 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListene
       }
       const pause = backoff(quickEnds);
       yield* say(`${seat.provider} ended; starting it again in ${Math.round(pause / 1000)}s${resume ? `, resuming ${resume}` : ", in a fresh session"}`);
-      yield* sleepWhile(pause, () => !stop.asked);
+      yield* sleepWhile(pause, () => !done());
     }
   });

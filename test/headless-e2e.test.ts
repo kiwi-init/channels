@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join_ } from "node:path";
 import { createHeadlessE2e, type HeadlessE2e } from "./headless-e2e.ts";
@@ -126,6 +126,81 @@ describe("v2 headless lifecycle e2e harness", () => {
 
     const again = await env.kiwi(["run", "--stop", "-c", alias, "--as", coord.handle]);
     expect([again.code, again.stdout.trim()]).toEqual([0, "clever-fox in " + alias + " isn't running"]);
+  });
+
+  test("T705: the coordinator ends a spawned agent once its task is done, and revive leaves it ended", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true } });
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    const leadToken = env.events(coord.handle).find((e) => e.ev === "spawn")!.token!;
+    const alias = Object.keys(env.readConfig().channels)[0]!;
+    const asLead = { KIWI_CHANNEL: alias, KIWI_AS: coord.handle, KIWI_SEAT_TOKEN: leadToken };
+    const spawned = await env.kiwi(["spawn", "--role", "coder", "--json"], { env: asLead });
+    expect([spawned.code, spawned.stderr]).toEqual([0, ""]);
+    const worker = JSON.parse(spawned.stdout.trim().split("\n").at(-1) ?? "{}") as { handle: string; dir: string };
+    const lead = (await env.owner.ownerCh.members()).find((m) => m.name === coord.handle)!;
+    await env.until(async () => (await env!.admitSpawned(lead.pk)) > 0, "worker admitted on lead invite");
+    await env.until(() => env!.events(worker.handle).some((e) => e.ev === "spawn" && e.token), "worker started");
+    const asWorker = { KIWI_CHANNEL: alias, KIWI_AS: worker.handle, KIWI_SEAT_TOKEN: env.events(worker.handle).find((e) => e.ev === "spawn")!.token! };
+
+    const ask = await env.owner.ownerCh.send("Please fix the readme", { kind: "msg" });
+    const added = await env.kiwi(["task", "add", "Fix the readme", "--ask", String(ask), "--owner", worker.handle], { env: asLead });
+    expect(added.code).toBe(0);
+    const id = /T\d+/.exec(added.stdout)![0];
+    const early = await env.kiwi(["status"], { env: asLead });
+    expect(early.stdout).not.toContain("finished and still running");
+
+    const started = await env.kiwi(["task", "start", id], { env: asWorker, cwd: worker.dir });
+    expect([started.code, started.stderr, started.stdout]).toEqual([0, "", expect.any(String)]);
+    const done = await env.kiwi(["task", "done", id], { env: asWorker, cwd: worker.dir });
+    expect([done.code, done.stderr]).toEqual([0, ""]);
+    await env.until(async () => (await env!.kiwi(["status"], { env: asLead })).stdout.includes(`@${worker.handle}: ${id} done`), "status lists the finished agent");
+
+    writeFileSync(join_(worker.dir, "notes.md"), "draft\n");
+    const dirty = await env.kiwi(["end", worker.handle, "T1 is done"], { env: asLead });
+    expect(dirty.code).not.toBe(0);
+    expect(dirty.stderr).toContain("ask it to push first");
+    expect(env.runnerPid(worker.handle)).not.toBeNull();
+    rmSync(join_(worker.dir, "notes.md"));
+
+    const stranger = await env.kiwi(["end", coord.handle, "nothing left"], { env: asLead });
+    expect(stranger.stderr).toContain("isn't yours to end");
+
+    const ended = await env.kiwi(["end", worker.handle, "T1 is done, nothing left for it in the spec"], { env: asLead });
+    expect([ended.code, ended.stderr]).toEqual([0, ""]);
+    await env.until(() => env!.runnerPid(worker.handle) === null && env!.liveAgents(worker.handle).length === 0, "worker stopped");
+    expect(env.readRunners().some((r) => r.as === worker.handle)).toBe(false);
+    expect((await env.revive()).started).not.toContain(worker.handle);
+    expect(env.runnerPid(worker.handle)).toBeNull();
+
+    const { messages } = await env.owner.ownerCh.history(0);
+    expect(messages.some((m) => m.from === coord.handle && m.body === `Ended @${worker.handle}: T1 is done, nothing left for it in the spec`)).toBe(true);
+    const fact = await env.kiwi(["note", `ended.${worker.handle}`], { env: asLead });
+    expect(fact.stdout).toContain("T1 is done, nothing left for it in the spec");
+    expect((await env.kiwi(["status"], { env: asLead })).stdout).not.toContain("finished and still running");
+  });
+
+  test("T705: kiwi end waits for the agent's turn to end before it stops it", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true } });
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    const alias = Object.keys(env.readConfig().channels)[0]!;
+    const asLead = { KIWI_CHANNEL: alias, KIWI_AS: coord.handle, KIWI_SEAT_TOKEN: env.events(coord.handle).find((e) => e.ev === "spawn")!.token! };
+    env.setStub({ autoListen: true, hangTurn: true });
+    const spawned = await env.kiwi(["spawn", "--role", "coder", "--json"], { env: asLead });
+    const worker = JSON.parse(spawned.stdout.trim().split("\n").at(-1) ?? "{}") as { handle: string };
+    const lead = (await env.owner.ownerCh.members()).find((m) => m.name === coord.handle)!;
+    await env.until(async () => (await env!.admitSpawned(lead.pk)) > 0, "worker admitted on lead invite");
+    await env.until(() => env!.events(worker.handle).some((e) => e.ev === "input"), "worker mid-turn");
+
+    const ended = await env.kiwi(["end", worker.handle, "the coordinator moved the work elsewhere"], { env: asLead });
+    expect([ended.code, ended.stdout.trim()]).toEqual([0, `@${worker.handle} ends as soon as its turn does: the coordinator moved the work elsewhere`]);
+    const runner = env.runnerPid(worker.handle);
+    expect(runner).not.toBeNull();
+    expect(env.liveAgents(worker.handle).length).toBeGreaterThan(0);
+
+    env.killAgent(worker.handle);
+    await env.until(() => env!.runnerPid(worker.handle) === null, "worker stops once its turn ends");
+    expect(env.liveAgents(worker.handle)).toEqual([]);
+    expect((await env.revive()).started).not.toContain(worker.handle);
   });
 
   test("a session that can't be resumed is dropped at once, from runners.json too, and a fresh one starts", async () => {

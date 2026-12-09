@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
 import { allSeats, home, Keystore, loadConfig, updateConfig } from "../../config.ts";
 import { taskId } from "@kiwi/core/state.ts";
+import { finishedAgents } from "@kiwi/core/finished.ts";
+import { spawnedHere } from "../../headless/spawned.ts";
 import { sharedLines, sharedSeats } from "../../shared-seats.ts";
 import { forgetDeparted } from "../../seats.ts";
 import { daemonHosting, daemonSeat, type DaemonSeat } from "../../daemon.ts";
@@ -148,6 +150,8 @@ export const channelCommands: Record<string, Command> = {
         ];
         const localSeatNotes = yield* Effect.promise(() => daemonHosting(s.alias, missing));
         out(formatStatus({ ...snap, all, localSeatNotes }));
+        const finished = state.lead === s.me ? finishedAgents(state, spawnedHere(s.alias)) : [];
+        if (finished.length) out(["", `finished and still running (end each with kiwi end NAME "why"):`, ...finished.map((f) => `  @${f.name}: ${f.tasks.map(taskId).join(", ")} done`)].join("\n"));
         const shared = sharedLines(yield* sharedSeats(cfg, s.alias));
         if (shared.length) out(["", "sessions this machine shares with other channels:", ...shared.map((l) => `  ${l}`)].join("\n"));
       }

@@ -120,13 +120,13 @@ function runnerPid(cfg: Config, alias: string, as: string): number | null {
 
 const STOP_WAIT_MS = 15_000;
 
-export async function stopRunner(cfg: Config, alias: string, as: string, waitMs = STOP_WAIT_MS): Promise<"stopped" | "stopping" | "not-running"> {
+export async function stopRunner(cfg: Config, alias: string, as: string, waitMs = STOP_WAIT_MS, afterTurn = false): Promise<"stopped" | "stopping" | "not-running"> {
   forgetRunner(alias, as);
   clearClaim(alias, as);
   const pid = runnerPid(cfg, alias, as);
   if (pid === null) return "not-running";
   try {
-    process.kill(pid, "SIGTERM");
+    process.kill(pid, afterTurn ? "SIGUSR2" : "SIGTERM");
   } catch {
     // It ended between the look and the signal: it's stopped all the same.
     return "stopped";
