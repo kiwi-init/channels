@@ -1,8 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { Worker } from "node:worker_threads";
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, utilityProcess, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
 
 import { RELEASE_ID } from "../scripts/bundle-ids.ts";
 import { testVault } from "./eb-test-store.ts";
@@ -15,13 +14,14 @@ import { attachKeys, attachWindow, elHost, setDropped } from "./host-el.ts";
 import { useHost } from "./host.ts";
 import { handlers } from "./ipc/handlers.ts";
 import { keysController, type KeysFrame, type KeysWorker } from "./keys-eb.ts";
+import { elKeySources, keyService } from "./keys-el.ts";
 import { answerKeys } from "./keys-host.ts";
 import type { FromWorker } from "./keys-shim.ts";
 import { catchMainErrors, logMainError } from "./main-log.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store } from "./store.ts";
-import { ebDataDir } from "./store-eb.ts";
+import { ebDataDir, openEbStore, plainNote, unmarkedNote, v2Vault } from "./store-eb.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
 import { minWindowWidth } from "./window-size.ts";
 
@@ -43,20 +43,27 @@ const host = elHost(IDENTIFIER, dataDir);
 useHost(host);
 catchMainErrors();
 
-function nodeWorker(file: string): KeysWorker {
-  const w = new Worker(file);
+function utilityWorker(file: string): KeysWorker {
+  const p = utilityProcess.fork(file, [], { serviceName: "Channels Keys", stdio: "inherit" });
   return {
-    post: (m) => w.postMessage(m),
-    onMessage: (fn) => void w.on("message", (m: FromWorker) => fn(m)),
-    onExit: (fn) => void w.on("exit", () => fn()),
-    kill: () => void w.terminate(),
+    post: (m) => p.postMessage(m),
+    onMessage: (fn) => void p.on("message", (m: FromWorker) => fn(m)),
+    onExit: (fn) => void p.on("exit", () => fn()),
+    kill: () => void p.kill(),
   };
+}
+
+async function openTheStore(): Promise<void> {
+  if (process.env["KIWI_EL_TEST_STORE"] === "1") return openStore(testVault(dataDir));
+  const opened = await openEbStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
+  openStore(v2Vault(opened));
+  for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainError(new Error(note));
 }
 
 let toPage: (frame: KeysFrame) => void = () => {};
 
 const keys = keysController({
-  spawn: () => nodeWorker(path.join(app.getAppPath(), "keys.mjs")),
+  spawn: () => utilityWorker(path.join(app.getAppPath(), "keys.mjs")),
   init: () => ({ type: "init", relay: store.relayUrl, dir: dataDir, seats: store.channels, person: personPk(), mine: store.computers.map((c) => c.machinePk) }),
   answer: answerKeys,
   toPage: (frame) => toPage(frame),
@@ -212,9 +219,9 @@ else {
         app.quit();
       });
   });
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     fs.mkdirSync(dataDir, { recursive: true });
-    openStore(testVault(dataDir));
+    await openTheStore();
     const relay = normalizeRelay(process.env["KIWI_EL_RELAY"] ?? "");
     if (relay && !brokenStore()) mutate((s) => void (s.relayUrl = relay));
     lockSession();

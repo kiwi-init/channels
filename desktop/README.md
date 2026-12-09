@@ -110,8 +110,14 @@ KIWI_EL_RELAY=http://127.0.0.1:8787 KIWI_EL_DATA=/tmp/el bun run start:el   # an
   Electron on it, with `KIWI_HOME` under `release-el/` unless set, so it never adopts the
   daemon of the Channels you use.
 
-Until T62 the dev shell keeps its store as plain JSON in its own data folder
-(`com.kiwiinit.channels.dev/electron`), never the installed app's keychain-sealed one.
+The store is sealed like Electrobun's (`src/keys-el.ts`): on a Mac its key is the keychain item named
+for the bundle id, on Linux and Windows `Channels`/`store-key` once packaged. The dev shell uses
+`com.kiwiinit.channels.dev` and its own data folder, so it never opens the installed app's store;
+`KIWI_EL_TEST_STORE=1` keeps a plain JSON store instead. The keys Worker runs in a utilityProcess.
+
+`bun scripts/el-keychain-acl.ts` (macOS, a Developer ID in the keychain) signs a keychain probe as the
+Electrobun side and an Electron app, both with the same Team ID and a test bundle id, and checks that each
+reads the other's item without a prompt, while another bundle id of the same team gets a prompt.
 
 ## Layout
 

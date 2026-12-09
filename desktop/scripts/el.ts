@@ -9,7 +9,7 @@ const out = path.join(desktop, "release-el", "dev");
 const ui = path.resolve(desktop, "..", "ui", "dist");
 
 async function bundle(entry: string, naming: string, format: "cjs" | "esm"): Promise<void> {
-  const built = await Bun.build({ entrypoints: [path.join(desktop, "src", entry)], outdir: out, naming, target: "node", format, external: ["electron"], sourcemap: "linked" });
+  const built = await Bun.build({ entrypoints: [path.join(desktop, "src", entry)], outdir: out, naming, target: "node", format, external: ["electron", "@napi-rs/keyring"], sourcemap: "linked" });
   if (!built.success) throw new AggregateError(built.logs, `el: ${entry} didn't build`);
 }
 

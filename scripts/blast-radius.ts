@@ -73,7 +73,7 @@ export const SENSITIVE: readonly [RegExp, string][] = [
   [/^packages\/core\/src\/(protocol|base-wire|versions)\.ts$/, "the wire protocol"],
   [/^src\/(relay\/|daemon)/, "the relay and daemon"],
   [
-    /^desktop\/src\/(updater|update-asset|minisign|release-key|signer|keyring|keyring-wait|legacy-keys|secret-service|secret-tool|secrets|secrets-node|search-worker-node|ffi-bun|launcher-key|launcher-key-bun|keys-(host|page|server|shim|start-eb|worker))\.ts$/,
+    /^desktop\/src\/(updater|update-asset|minisign|release-key|signer|keyring|keyring-wait|legacy-keys|secret-service|secret-tool|secrets|secrets-node|search-worker-node|ffi-bun|launcher-key|launcher-key-bun|keys-(el|host|page|server|shim|start-eb|worker|worker-el))\.ts$/,
     "desktop updates and keys",
   ],
 ];

@@ -129,8 +129,8 @@ export async function endSession(ch: LineChannel): Promise<void> {
   }
 }
 
-export function keySourcesWith(deps: KeyDeps, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): KeySources {
-  const key = (): StoreKey => keychainKey("Channels", "store-key", deps.secrets);
+export function keySourcesWith(deps: KeyDeps, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, service = "Channels"): KeySources {
+  const key = (): StoreKey => keychainKey(service, "store-key", deps.secrets);
   const legacy = legacyPassword(platform, kwalletKeys, (name) => libsecretKeys(name, deps.libsecret));
   if (platform === "win32") return { key: key(), legacy, done: () => {} };
   if (platform !== "darwin") return { key: { ...key(), locked: storeKeyHeld, running: keyringRunning }, legacy, done: () => {} };
