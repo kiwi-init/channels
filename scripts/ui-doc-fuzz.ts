@@ -203,7 +203,7 @@ async function windowOf(label: string, from?: BrowserContext): Promise<Win> {
     { observers: false },
   );
   await page.goto(BASE);
-  if (!from) await firstRun(page, "jow");
+  if (!from) await firstRun(page);
   return { label, page, lag, want: "", sent: [] };
 }
 

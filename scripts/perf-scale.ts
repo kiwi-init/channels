@@ -282,7 +282,7 @@ try {
   report["cold: first run, empty cache"] = { ...cold, readyMs: Math.round(performance.now() - t0), transferredKB: Math.round(bytes / 1024), ...(await drain(page)), events: undefined };
   log("cold first run", JSON.stringify(report["cold: first run, empty cache"]));
 
-  await firstRun(page, "Jonatas");
+  await firstRun(page);
   const code = await newChannel(page, "scale");
   let joined = 0;
   const joining = Promise.all(agents.map((agent) => kiwi(["join", code, "scale", "--as", agent, "--model", "claude-opus-5-5", "--relay", BASE]).then(() => void joined++)));

@@ -100,7 +100,7 @@ try {
   const cdp = await context.newCDPSession(page);
   await cdp.send("Performance.enable");
   await page.goto(BASE);
-  await firstRun(page, "Jonatas");
+  await firstRun(page);
 
   const titles = Array.from({ length: CHANNELS }, (_, i) => `ch${i + 1}`);
   const [b, ...rest] = titles;

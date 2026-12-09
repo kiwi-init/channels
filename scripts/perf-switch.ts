@@ -142,7 +142,7 @@ try {
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
   await pageErrors(page, (e) => console.log(`page error: ${e}`), { observers: false });
   await page.goto(BASE);
-  await firstRun(page, "Jonatas");
+  await firstRun(page);
 
   const t0 = Date.now();
   await channel(page, "alpha");

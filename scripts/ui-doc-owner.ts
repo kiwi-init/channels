@@ -79,7 +79,7 @@ async function person(name: string, base: string, from?: Person): Promise<Person
   const page = await context.newPage();
   await pageErrors(page, (e) => errors.push(`${name}: ${e}`));
   await page.goto(base);
-  if (!from) await firstRun(page, name);
+  if (!from) await firstRun(page);
   return { name, label: from ? `${name}'s other window` : name, page, slow };
 }
 

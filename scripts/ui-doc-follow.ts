@@ -48,7 +48,7 @@ async function run(engine: string, browser: Browser): Promise<string[]> {
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
     await page.goto(`http://127.0.0.1:${port}/`);
-    await firstRun(page, "jow");
+    await firstRun(page);
     const code = await newChannel(page, "follow");
     let joined = false;
     const joining = kiwi(["join", code, "follow", "--relay", `http://127.0.0.1:${port}/`, "--as", "bot"]).then(() => void (joined = true));

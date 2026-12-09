@@ -65,7 +65,7 @@ try {
   const a = await reader.newPage();
   await pageErrors(a, (e) => errors.push(`reader: ${e}`));
   await a.goto(BASE);
-  await firstRun(a, "jow");
+  await firstRun(a);
   await newChannel(a, "steady");
   const writer = await browser.newContext({ viewport: { width: 1280, height: 700 }, storageState: await reader.storageState({ indexedDB: true }) });
   const b = await writer.newPage();

@@ -75,7 +75,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await page.addInitScript(countRenders);
   await page.goto(BASE);
-  await firstRun(page, "jow");
+  await firstRun(page);
   const busy = await newChannel(page, "busy");
   let botIn = false;
   const joining = kiwi(["join", busy, "busy", "--relay", BASE, "--as", "bot"]).then(() => void (botIn = true));

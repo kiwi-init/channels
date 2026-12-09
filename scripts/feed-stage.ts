@@ -66,7 +66,7 @@ export async function openStage(channel: string, engine: Engine, seeds: number, 
     await pageErrors(page, (e) => threw.push(e));
     await prepare?.(page);
     await page.goto(base);
-    await firstRun(page, "jow");
+    await firstRun(page);
     const code = await newChannel(page, channel);
     let joined = false;
     const joining = kiwi(["join", code, channel, "--relay", base, "--as", "bot"]).then(() => void (joined = true));
