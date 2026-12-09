@@ -23,10 +23,13 @@ interface Shown {
 let shown: Shown | null = null;
 let keysTell: (m: HostToKeys) => void = () => {};
 let dropped: string[] = [];
+let trayUnread: (count: number) => void = () => {};
 
 export const attachWindow = (next: Shown): void => void (shown = next);
 
 export const attachKeys = (tell: (m: HostToKeys) => void): void => void (keysTell = tell);
+
+export const attachTrayUnread = (show: (count: number) => void): void => void (trayUnread = show);
 
 export const setDropped = (paths: string[]): void => void (dropped = paths);
 
@@ -72,7 +75,10 @@ export function elHost(identifier: string, dataDir: string): Host {
       const png = await item.getType("image/png");
       return png.size > MAX_PASTED_BYTES ? null : { type: "image/png", data: Buffer.from(await png.arrayBuffer()).toString("base64") };
     },
-    badge: (count) => void app.setBadgeCount(Math.max(0, count)),
+    badge: (count) => {
+      app.setBadgeCount(Math.max(0, count));
+      trayUnread(count);
+    },
     appearance: (appearance) => void (nativeTheme.themeSource = appearance),
     wallpaper: async () => null,
     wallpaperImage: async () => null,

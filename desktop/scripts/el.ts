@@ -21,6 +21,7 @@ export async function buildEl(): Promise<string> {
     bundle("keys-worker-el.ts", "keys.mjs", "esm"),
     bundle("search-worker-el.ts", "search.mjs", "esm"),
   ]);
+  fs.cpSync(path.join(desktop, "assets"), path.join(out, "assets"), { recursive: true });
   fs.writeFileSync(path.join(out, "package.json"), `${JSON.stringify({ name: "channels", productName: "Channels", version: pkg.version, main: "main.js" }, null, 2)}\n`);
   return out;
 }

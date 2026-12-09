@@ -119,3 +119,33 @@ export const shortcutAction = (n: number): MenuAction | null => LINUX_SHORTCUTS[
 export const uiCommandOf = (action: MenuAction): UiCommand | null => UI_COMMANDS.find((c) => ui(c) === action) ?? null;
 
 export const textStepOf = (action: MenuAction): TextStep | null => (action === "text-bigger" ? "bigger" : action === "text-smaller" ? "smaller" : action === "text-reset" ? "reset" : null);
+
+const MODIFIER = /^(Cmd|Ctrl|Alt|Shift)$/;
+
+export function menuAccelerator(accelerator: string | undefined, platform: NodeJS.Platform): string | undefined {
+  if (!accelerator) return undefined;
+  const parts = accelerator.split("+");
+  const keys = parts.length === 1 ? ["Cmd", accelerator] : parts;
+  return keys.map((k) => (k === "Cmd" ? (platform === "darwin" ? "Command" : "Ctrl") : MODIFIER.test(k) ? k : k.length === 1 ? k.toUpperCase() : k)).join("+");
+}
+
+export interface KeyInput {
+  type: string;
+  key: string;
+  control: boolean;
+  meta: boolean;
+  shift: boolean;
+  alt: boolean;
+}
+
+const CTRL_KEYS: Record<string, number> = { "=": 1, "+": 1, "-": 2, "0": 3, r: 4, q: 5, w: 6, ",": 8, n: 9 };
+
+export function keyShortcut(input: KeyInput): MenuAction | null {
+  if (input.type !== "keyDown" || input.alt || input.meta) return null;
+  if (input.key === "F11") return input.control || input.shift ? null : shortcutAction(7);
+  if (!input.control) return null;
+  const key = input.key.toLowerCase();
+  const n = CTRL_KEYS[key] ?? (/^[1-9]$/.test(key) ? 9 + Number(key) : null);
+  if (n === null || (input.shift && key !== "+")) return null;
+  return shortcutAction(n);
+}
