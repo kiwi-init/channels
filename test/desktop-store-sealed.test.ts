@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 
 import type { KeySources } from "../desktop/src/launcher-key.ts";
 import type { LegacyName } from "../desktop/src/legacy-store.ts";
-import { ebDataDir, openEbStore, plainNote, REFUSAL_ADVICE, unmarkedNote, v2Vault } from "../desktop/src/store-eb.ts";
+import { shellDataDir, openSealedStore, plainNote, REFUSAL_ADVICE, unmarkedNote, v2Vault } from "../desktop/src/store-sealed.ts";
 import { isSealed, STORE_FILE, type StoreKey } from "../desktop/src/store-v2.ts";
 import { brokenStore, openStore as openStoreFile } from "../desktop/src/store.ts";
 
@@ -67,7 +67,7 @@ function electronStore(home: string, json: unknown, password: string): string {
 
 test("a Mac app without its launcher's key channel opens no store: refused with the launcher's reason, nothing written", async () => {
   const { dir, home } = place();
-  const opened = await openEbStore({ dir, keys: new Error("on a Mac, Channels gets its store key only from its signed launcher"), home, platform: "darwin" });
+  const opened = await openSealedStore({ dir, keys: new Error("on a Mac, Channels gets its store key only from its signed launcher"), home, platform: "darwin" });
   expect(opened).toEqual({ kind: "unreadable", why: "on a Mac, Channels gets its store key only from its signed launcher", file: join(dir, STORE_FILE), cause: "launcher" });
   expect(existsSync(dir)).toBe(false);
   const vault = v2Vault(opened);
@@ -78,7 +78,7 @@ test("a Mac app without its launcher's key channel opens no store: refused with 
 test("a first start opens a sealed store, marks its key, ends the launcher's session once, and saves what the app saves through the vault", async () => {
   const { dir, home } = place();
   const s = sources();
-  const opened = await openEbStore({ dir, keys: s.keys, home, platform: "darwin" });
+  const opened = await openSealedStore({ dir, keys: s.keys, home, platform: "darwin" });
   expect(opened).toMatchObject({ kind: "open", json: null, sealed: true, imported: null, unmarked: null });
   expect(s.done()).toBe(1);
   expect(unmarkedNote(opened)).toBeNull();
@@ -86,7 +86,7 @@ test("a first start opens a sealed store, marks its key, ends the launcher's ses
   expect(vault.load()).toEqual({ ok: true, file: null, resave: false });
   vault.save({ relayUrl: "https://r.example", person: null, channels: [], computers: [], pending: [] });
   expect(isSealed(readFileSync(join(dir, STORE_FILE)))).toBe(true);
-  const again = await openEbStore({ dir, keys: s.keys, home, platform: "darwin" });
+  const again = await openSealedStore({ dir, keys: s.keys, home, platform: "darwin" });
   expect(again).toMatchObject({ kind: "open", json: { relayUrl: "https://r.example" }, imported: null });
   expect(s.done()).toBe(2);
 });
@@ -95,9 +95,9 @@ test("Electron's store is imported once, through the launcher's password for kiw
   const { dir, home } = place();
   const file = electronStore(home, { relayUrl: "https://old.example", channels: [] }, "electron-pw");
   const s = sources("electron-pw");
-  expect(await openEbStore({ dir, keys: s.keys, home, platform: "darwin" })).toMatchObject({ kind: "open", json: { relayUrl: "https://old.example" }, imported: file });
+  expect(await openSealedStore({ dir, keys: s.keys, home, platform: "darwin" })).toMatchObject({ kind: "open", json: { relayUrl: "https://old.example" }, imported: file });
   expect(s.asked).toEqual(["kiwi-desktop"]);
-  expect(await openEbStore({ dir, keys: s.keys, home, platform: "darwin" })).toMatchObject({ kind: "open", json: { relayUrl: "https://old.example" }, imported: null });
+  expect(await openSealedStore({ dir, keys: s.keys, home, platform: "darwin" })).toMatchObject({ kind: "open", json: { relayUrl: "https://old.example" }, imported: null });
   expect(s.asked).toEqual(["kiwi-desktop"]);
   expect(readdirSync(join(home, "Library", "Application Support", "kiwi-desktop"))).toEqual(["kiwi-store.bin"]);
 });
@@ -105,7 +105,7 @@ test("Electron's store is imported once, through the launcher's password for kiw
 test("an Electron store whose key can't be found: the dialog names that file, says nothing changed, and puts unlocking before starting without it (T472)", async () => {
   const { dir, home } = place();
   const file = electronStore(home, { relayUrl: "https://old.example", channels: [] }, "electron-pw");
-  const opened = await openEbStore({ dir, keys: sources(null).keys, home, platform: "darwin" });
+  const opened = await openSealedStore({ dir, keys: sources(null).keys, home, platform: "darwin" });
   expect(opened).toMatchObject({ kind: "unreadable", cause: "legacy-keyless", file });
   openStoreFile(v2Vault(opened));
   const message = brokenStore()?.message ?? "";
@@ -119,10 +119,10 @@ test("an Electron store whose key can't be found: the dialog names that file, sa
 test("a deleted store whose key is marked is refused, and Electron's store planted beside it isn't read", async () => {
   const { dir, home } = place();
   const s = sources("electron-pw");
-  expect(await openEbStore({ dir, keys: s.keys, home, platform: "darwin" })).toMatchObject({ kind: "open" });
+  expect(await openSealedStore({ dir, keys: s.keys, home, platform: "darwin" })).toMatchObject({ kind: "open" });
   rmSync(dir, { recursive: true, force: true });
   electronStore(home, { person: { sk: "planted" } }, "electron-pw");
-  const refused = await openEbStore({ dir, keys: s.keys, home, platform: "darwin" });
+  const refused = await openSealedStore({ dir, keys: s.keys, home, platform: "darwin" });
   expect(refused.kind === "unreadable" && refused.why).toContain("the store was deleted");
   expect(s.asked).toEqual([]);
   expect(s.done()).toBe(2);
@@ -130,7 +130,7 @@ test("a deleted store whose key is marked is refused, and Electron's store plant
 
 test("a keychain that won't keep the ready mark: the store opens, and the note for the person says what that costs", async () => {
   const { dir, home } = place();
-  const opened = await openEbStore({ dir, keys: sources(null, "the keychain is read-only").keys, home, platform: "darwin" });
+  const opened = await openSealedStore({ dir, keys: sources(null, "the keychain is read-only").keys, home, platform: "darwin" });
   expect(opened).toMatchObject({ kind: "open", unmarked: "the keychain is read-only" });
   expect(unmarkedNote(opened)).toContain("the keychain is read-only");
   expect(unmarkedNote(opened)).toContain("can't tell a deleted store from a first start");
@@ -145,33 +145,33 @@ test("a launcher that has gone before done still leaves the store open", async (
       throw new Error("the launcher has gone");
     },
   };
-  expect(await openEbStore({ dir, keys, home, platform: "darwin" })).toMatchObject({ kind: "open", sealed: true });
+  expect(await openSealedStore({ dir, keys, home, platform: "darwin" })).toMatchObject({ kind: "open", sealed: true });
 });
 
 test("the app's data folder is pinned to its bundle identifier and build channel, not to wherever Electrobun puts userData for this install, so a dev build never opens the stable app's folder (T1710)", () => {
-  expect(ebDataDir("com.kiwiinit.channels", "stable", "darwin", "/Users/a", {})).toBe("/Users/a/Library/Application Support/com.kiwiinit.channels/stable");
-  expect(ebDataDir("com.kiwiinit.channels", "dev", "darwin", "/Users/a", {})).toBe("/Users/a/Library/Application Support/com.kiwiinit.channels/dev");
-  expect(ebDataDir("com.kiwiinit.channels", "stable", "linux", "/home/a", {})).toBe("/home/a/.local/share/com.kiwiinit.channels/stable");
-  expect(ebDataDir("com.kiwiinit.channels", "stable", "linux", "/home/a", { XDG_DATA_HOME: "/data" })).toBe("/data/com.kiwiinit.channels/stable");
-  expect(ebDataDir("com.kiwiinit.channels", "stable", "linux", "/home/a", { XDG_DATA_HOME: "relative/data" })).toBe("/home/a/.local/share/com.kiwiinit.channels/stable");
-  expect(ebDataDir("com.kiwiinit.channels", "stable", "win32", "C:\\Users\\a", { LOCALAPPDATA: "relative" })).toBe("C:\\Users\\a/AppData/Local/com.kiwiinit.channels/stable");
-  expect(ebDataDir("com.kiwiinit.channels", "stable", "win32", "C:\\Users\\a", { LOCALAPPDATA: "/local" })).toBe("/local/com.kiwiinit.channels/stable");
-  expect(() => ebDataDir("../elsewhere", "stable", "darwin", "/Users/a", {})).toThrow("plain identifier and channel");
-  expect(() => ebDataDir("com.kiwiinit.channels", "../stable", "darwin", "/Users/a", {})).toThrow("plain identifier and channel");
+  expect(shellDataDir("com.kiwiinit.channels", "stable", "darwin", "/Users/a", {})).toBe("/Users/a/Library/Application Support/com.kiwiinit.channels/stable");
+  expect(shellDataDir("com.kiwiinit.channels", "dev", "darwin", "/Users/a", {})).toBe("/Users/a/Library/Application Support/com.kiwiinit.channels/dev");
+  expect(shellDataDir("com.kiwiinit.channels", "stable", "linux", "/home/a", {})).toBe("/home/a/.local/share/com.kiwiinit.channels/stable");
+  expect(shellDataDir("com.kiwiinit.channels", "stable", "linux", "/home/a", { XDG_DATA_HOME: "/data" })).toBe("/data/com.kiwiinit.channels/stable");
+  expect(shellDataDir("com.kiwiinit.channels", "stable", "linux", "/home/a", { XDG_DATA_HOME: "relative/data" })).toBe("/home/a/.local/share/com.kiwiinit.channels/stable");
+  expect(shellDataDir("com.kiwiinit.channels", "stable", "win32", "C:\\Users\\a", { LOCALAPPDATA: "relative" })).toBe("C:\\Users\\a/AppData/Local/com.kiwiinit.channels/stable");
+  expect(shellDataDir("com.kiwiinit.channels", "stable", "win32", "C:\\Users\\a", { LOCALAPPDATA: "/local" })).toBe("/local/com.kiwiinit.channels/stable");
+  expect(() => shellDataDir("../elsewhere", "stable", "darwin", "/Users/a", {})).toThrow("plain identifier and channel");
+  expect(() => shellDataDir("com.kiwiinit.channels", "../stable", "darwin", "/Users/a", {})).toThrow("plain identifier and channel");
 });
 
 test("the broken-store dialog says what to do for its cause, not 'unlock your keychain' for everything (T1710)", async () => {
   const { dir, home } = place();
   const s = sources("electron-pw");
-  expect(await openEbStore({ dir, keys: s.keys, home, platform: "darwin" })).toMatchObject({ kind: "open" });
+  expect(await openSealedStore({ dir, keys: s.keys, home, platform: "darwin" })).toMatchObject({ kind: "open" });
   rmSync(dir, { recursive: true, force: true });
-  const deleted = await openEbStore({ dir, keys: s.keys, home, platform: "darwin" });
+  const deleted = await openSealedStore({ dir, keys: s.keys, home, platform: "darwin" });
   expect(deleted).toMatchObject({ kind: "unreadable", cause: "deleted" });
   openStoreFile(v2Vault(deleted));
   const message = brokenStore()?.message ?? "";
   expect(message).toContain("both copies of the store are gone");
   expect(message).not.toContain("Unlock your keychain");
-  openStoreFile(v2Vault(await openEbStore({ dir, keys: new Error("no launcher"), home, platform: "darwin" })));
+  openStoreFile(v2Vault(await openSealedStore({ dir, keys: new Error("no launcher"), home, platform: "darwin" })));
   expect(brokenStore()?.message).toContain("Open Channels from your Applications folder");
   openStoreFile({ where: () => "/old/kiwi-store.bin", load: () => ({ ok: false, why: "the keyring is locked" }), save: () => {} });
   expect(brokenStore()?.message).toContain("Unlock your keychain, then quit and reopen Channels.");
@@ -201,9 +201,9 @@ test("a Linux store with no Secret Service opens in plain JSON at 0600, and the 
     legacy: async () => [],
     done: () => {},
   };
-  const opened = await openEbStore({ dir, keys: failing, home, platform: "linux" });
+  const opened = await openSealedStore({ dir, keys: failing, home, platform: "linux" });
   expect(opened).toMatchObject({ kind: "open", sealed: false, noKeychain: "Cannot autolaunch D-Bus without X11 $DISPLAY" });
   expect(plainNote(opened)).toContain("without encryption, readable only by you (0600)");
   expect((statSync(join(dir, STORE_FILE)).mode & 0o777).toString(8)).toBe("600");
-  expect(plainNote(await openEbStore({ dir: place().dir, keys: sources().keys, home, platform: "darwin" }))).toBeNull();
+  expect(plainNote(await openSealedStore({ dir: place().dir, keys: sources().keys, home, platform: "darwin" }))).toBeNull();
 });

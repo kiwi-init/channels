@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { KeysReply, KeysRequest } from "../desktop/src/bridge.ts";
-import { bunWorker, FLUSH_MS, keysController, type KeysFrame, type KeysWorker } from "../desktop/src/keys-eb.ts";
+import { FLUSH_MS, keysController, type KeysFrame, type KeysWorker } from "../desktop/src/keys-controller.ts";
+import { bunWorker } from "../desktop/src/keys-worker-bun.ts";
 
 const WORKER = join(import.meta.dir, "..", "desktop", "src", "keys-worker.ts");
 const SESSION = "0123456789abcdef0123456789abcdef";

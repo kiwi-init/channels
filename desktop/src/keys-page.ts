@@ -1,5 +1,5 @@
 import type { KeysPort, KeysPush, KeysReply, KeysRequest } from "./bridge.ts";
-import type { KeysFrame } from "./keys-eb.ts";
+import type { KeysFrame } from "./keys-controller.ts";
 
 export interface KeysRoute {
   readonly session: string;

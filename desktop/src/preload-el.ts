@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { KeysReply, KeysRequest } from "./bridge.ts";
 import { makeBridge, type Call, type CallArgs, type CallValue, type Push, type Pushes } from "./calls.ts";
 import { answered, BOOT, bootOf, CALL, DROPPED, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
-import type { KeysFrame } from "./keys-eb.ts";
+import type { KeysFrame } from "./keys-controller.ts";
 import { keysPort } from "./keys-page.ts";
 
 const boot = bootOf(ipcRenderer.sendSync(BOOT));

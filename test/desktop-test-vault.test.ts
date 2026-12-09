@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TEST_STORE_FILE, testVault } from "../desktop/src/eb-test-store.ts";
+import { TEST_STORE_FILE, testVault } from "../desktop/src/test-store.ts";
 
 const root = mkdtempSync(join(tmpdir(), "kiwi-test-vault-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));

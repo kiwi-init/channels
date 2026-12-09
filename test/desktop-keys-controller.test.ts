@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { KeysReply, KeysRequest } from "../desktop/src/bridge.ts";
-import { FLUSH_MS, keysController, PULSE_MS, RESTARTED, SILENT_MS, type KeysClock, type KeysDeps, type KeysFrame, type KeysWorker } from "../desktop/src/keys-eb.ts";
+import { FLUSH_MS, keysController, PULSE_MS, RESTARTED, SILENT_MS, type KeysClock, type KeysDeps, type KeysFrame, type KeysWorker } from "../desktop/src/keys-controller.ts";
 import type { KeysAnswer, KeysAsk } from "../desktop/src/keys-host.ts";
 import type { FromWorker, ToWorker } from "../desktop/src/keys-shim.ts";
 

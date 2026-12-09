@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import type { KeysPush, KeysReply, KeysRequest } from "../desktop/src/bridge.ts";
-import type { KeysFrame } from "../desktop/src/keys-eb.ts";
+import type { KeysFrame } from "../desktop/src/keys-controller.ts";
 import { keysPort, type KeysRoute } from "../desktop/src/keys-page.ts";
 
 function route(answer: (req: KeysRequest) => Promise<KeysReply>, session: string): { r: KeysRoute; frame(f: KeysFrame): void; sent: { session: string; req: KeysRequest }[] } {

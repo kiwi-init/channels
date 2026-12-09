@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { keySources } from "../src/launcher-key-bun.ts";
-import { ebDataDir, openEbStore, plainNote } from "../src/store-eb.ts";
+import { shellDataDir, openSealedStore, plainNote } from "../src/store-sealed.ts";
 import { readyMark, STORE_FILE } from "../src/store-v2.ts";
 
 const mode = process.argv[2];
@@ -23,10 +23,10 @@ function expect(what: string, ok: boolean, detail: string): void {
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-linux-store-"));
 process.env["XDG_CONFIG_HOME"] = path.join(home, ".config");
 const id = `com.kiwiinit.channels.store-check-${randomBytes(4).toString("hex")}`;
-const dir = ebDataDir(id, "stable", "linux", home, {});
+const dir = shellDataDir(id, "stable", "linux", home, {});
 const store = path.join(dir, STORE_FILE);
 const privateFile = (file: string): boolean => fs.existsSync(file) && (fs.statSync(file).mode & 0o777) === 0o600;
-const open = () => openEbStore({ dir, keys: keySources("linux"), home, platform: "linux" });
+const open = () => openSealedStore({ dir, keys: keySources("linux"), home, platform: "linux" });
 
 try {
   if (mode === "keyring") {

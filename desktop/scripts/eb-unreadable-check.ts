@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { startLocalRelay } from "../../scripts/local-relay.ts";
-import { TEST_STORE_FILE } from "../src/eb-test-store.ts";
+import { TEST_STORE_FILE } from "../src/test-store.ts";
 import { appExecutable, attach, launch, outputOf, showOutputs, stop, testEnv, until, type Driver } from "./eb-drive.ts";
 import { firstChannel } from "./eb-first-run.ts";
 

@@ -16,7 +16,7 @@ import { freePath } from "./save-file.ts";
 import { trayUnread } from "./menus-eb.ts";
 import { relaunchAfter } from "./update-asset.ts";
 import { applyUpdate } from "./updater.ts";
-import { ebDataDir } from "./store-eb.ts";
+import { shellDataDir } from "./store-sealed.ts";
 
 interface Bundle {
   identifier: string;
@@ -35,7 +35,7 @@ const bundle: Bundle = bundleInfo();
 
 const MAX_PASTED_BYTES = 25 * 1024 * 1024;
 
-export const dataDir: string = ebDataDir(bundle.identifier, bundle.channel);
+export const dataDir: string = shellDataDir(bundle.identifier, bundle.channel);
 
 interface Shown {
   win: BrowserWindow;

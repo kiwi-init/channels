@@ -6,7 +6,7 @@ import { readLegacyStore } from "./legacy-store.ts";
 import { openStore, STORE_FILE, type OpenStore, type Refusal } from "./store-v2.ts";
 import type { StoreFile, StoreVault } from "./store.ts";
 
-export function ebDataDir(identifier: string, channel: string, platform: NodeJS.Platform = process.platform, home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): string {
+export function shellDataDir(identifier: string, channel: string, platform: NodeJS.Platform = process.platform, home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(identifier) || !/^[a-z0-9-]+$/.test(channel))
     throw new Error(`the app's data folder needs a plain identifier and channel, not ${JSON.stringify(identifier)} and ${JSON.stringify(channel)}`);
   const absolute = (v: string | undefined): string | undefined => (v && (platform === "win32" ? path.win32.isAbsolute(v) : path.isAbsolute(v)) ? v : undefined);
@@ -19,14 +19,14 @@ export function ebDataDir(identifier: string, channel: string, platform: NodeJS.
   return path.join(root, identifier, channel);
 }
 
-export interface EbStoreOptions {
+export interface SealedStoreOptions {
   dir: string;
   keys: KeySources | Error;
   home?: string;
   platform?: NodeJS.Platform;
 }
 
-export async function openEbStore({ dir, keys, home = os.homedir(), platform = process.platform }: EbStoreOptions): Promise<OpenStore> {
+export async function openSealedStore({ dir, keys, home = os.homedir(), platform = process.platform }: SealedStoreOptions): Promise<OpenStore> {
   if (keys instanceof Error) return { kind: "unreadable", why: keys.message, file: path.join(dir, STORE_FILE), cause: "launcher" };
   try {
     return await openStore({ dir, key: keys.key, legacy: () => readLegacyStore(keys.legacy, platform, home), platform });

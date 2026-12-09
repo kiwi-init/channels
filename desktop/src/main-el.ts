@@ -22,8 +22,8 @@ import { RELEASE_ID } from "../scripts/bundle-ids.ts";
 import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
 import { closeAction } from "./close-action.ts";
 import { handleDeepLink, JOIN_SCHEME } from "./deep-links.ts";
-import { testVault } from "./eb-test-store.ts";
-import { answer, keysRequest } from "./eb-bridge.ts";
+import { testVault } from "./test-store.ts";
+import { answer, keysRequest } from "./bridge-answer.ts";
 import { answering, BOOT, CALL, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
 import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageUrl, permitted, served } from "./el-page.ts";
 import { externalUrl, normalizeRelay } from "./guard.ts";
@@ -31,7 +31,7 @@ import { followPower } from "./power-el.ts";
 import { attachKeys, attachTrayUnread, attachWindow, elHost, setDropped } from "./host-el.ts";
 import { useHost } from "./host.ts";
 import { handlers } from "./ipc/handlers.ts";
-import { keysController, type KeysFrame, type KeysWorker } from "./keys-eb.ts";
+import { keysController, type KeysFrame, type KeysWorker } from "./keys-controller.ts";
 import { elKeySources, keyService } from "./keys-el.ts";
 import { answerKeys } from "./keys-host.ts";
 import type { FromWorker } from "./keys-shim.ts";
@@ -40,7 +40,7 @@ import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store } from "./store.ts";
-import { ebDataDir, openEbStore, plainNote, unmarkedNote, v2Vault } from "./store-eb.ts";
+import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault } from "./store-sealed.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
 import { minWindowWidth } from "./window-size.ts";
 
@@ -48,7 +48,7 @@ const IDENTIFIER = `${RELEASE_ID}.dev`;
 const MAX_DROPPED = 20;
 const mac = process.platform === "darwin";
 
-const dataDir = process.env["KIWI_EL_DATA"] ? path.resolve(process.env["KIWI_EL_DATA"]) : ebDataDir(IDENTIFIER, "electron");
+const dataDir = process.env["KIWI_EL_DATA"] ? path.resolve(process.env["KIWI_EL_DATA"]) : shellDataDir(IDENTIFIER, "electron");
 const uiRoot = path.resolve(process.env["KIWI_EL_UI"] ?? path.join(app.getAppPath(), "ui"));
 const search = process.argv.includes("--v2") ? "v2" : "";
 
@@ -83,7 +83,7 @@ function utilityWorker(file: string): KeysWorker {
 
 async function openTheStore(): Promise<void> {
   if (process.env["KIWI_EL_TEST_STORE"] === "1") return openStore(testVault(dataDir));
-  const opened = await openEbStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
+  const opened = await openSealedStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
   openStore(v2Vault(opened));
   for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainError(new Error(note));
 }

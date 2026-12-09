@@ -1,7 +1,8 @@
 import path from "node:path";
 
 import { attachKeys, dataDir } from "./host-eb.ts";
-import { bunWorker, keysController, type KeysFrame } from "./keys-eb.ts";
+import { keysController, type KeysFrame } from "./keys-controller.ts";
+import { bunWorker } from "./keys-worker-bun.ts";
 import { answerKeys } from "./keys-host.ts";
 import { personPk, store } from "./store.ts";
 

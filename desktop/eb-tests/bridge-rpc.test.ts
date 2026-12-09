@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { fakeHost } from "../../test/fake-host.ts";
 import type { KeysPort, KeysRequest, StoreSnapshot } from "../src/bridge.ts";
 import { makeBridge, type Handlers } from "../src/calls.ts";
-import type { KeysFrame } from "../src/keys-eb.ts";
+import type { KeysFrame } from "../src/keys-controller.ts";
 import { onOurPage } from "../src/eb-bridge.ts";
 import { PAGE_URL } from "../src/eb-page.ts";
 import { useHost } from "../src/host.ts";
