@@ -14,6 +14,8 @@ export const PROVIDERS: Record<SpawnHarness, Provider> = {
   grok: { label: "Grok Build", programs: ["grok"] },
   cursor: { label: "Cursor", programs: ["cursor-agent", "agent"] },
   mimo: { label: "MiMo Code", programs: ["mimo"] },
+  pi: { label: "pi", programs: ["pi"] },
+  mcode: { label: "MiniMax Code", programs: ["mcode"] },
 };
 
 export function whichProgram(harness: SpawnHarness, paths: readonly string[]): string | null {

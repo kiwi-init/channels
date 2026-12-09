@@ -12,7 +12,7 @@ describe("role preferences", () => {
 
   test("anything else isn't one", () => {
     expect(readRolePref("")).toBeNull();
-    expect(readRolePref("pi")).toBeNull();
+    expect(readRolePref("zcode")).toBeNull();
     expect(readRolePref("gemini")).toBeNull();
     expect(readRolePref("codex a b c")).toBeNull();
     expect(readRolePref("codex $(rm)")).toBeNull();

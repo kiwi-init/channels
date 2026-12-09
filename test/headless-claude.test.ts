@@ -133,7 +133,7 @@ describe("kiwi runs Claude Code headless over stream-json, the way the Agent SDK
       const s = startAgent(spec({ provider }), (a) => (argv.push(a), fakeProcess().proc));
       expect(s.provider).toBe(provider);
     }
-    expect(argv.map((a) => a.slice(1, 3).join(" "))).toEqual(["-p --input-format", "app-server", "acp", "acp", "acp", "agent stdio", "acp", "acp"]);
+    expect(argv.map((a) => a.slice(1, 3).join(" "))).toEqual(["-p --input-format", "app-server", "acp", "acp", "acp", "agent stdio", "acp", "acp", "--mode rpc", "acp"]);
   });
 });
 
