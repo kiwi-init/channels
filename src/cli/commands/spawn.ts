@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
-import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
+import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { isPerson } from "@kiwi/core/state.ts";
 import { home, loadConfig } from "../../config.ts";
 import { loginPath } from "../../login-shell.ts";
@@ -17,7 +17,7 @@ import { selfArgv } from "../../hooks/self.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
 import { pickFrom } from "@kiwi/core/kits.ts";
 import { kitFor } from "../../headless/kits.ts";
-import { PROVIDERS } from "../../headless/providers.ts";
+import { PROVIDERS, whichProgram } from "../../headless/providers.ts";
 import { word } from "../../up/launch.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, NAME_RE, out, session } from "../context.ts";
@@ -94,7 +94,7 @@ export const carried = (env: Record<string, string | undefined>): Record<string,
 
 const sleep = (ms: number) => Effect.promise(() => new Promise<void>((r) => setTimeout(r, ms)));
 
-const found = (program: string) => Effect.promise(async () => Bun.which(program, { PATH: process.env.PATH ?? "" }) ?? Bun.which(program, { PATH: await loginPath() }));
+const found = (harness: SpawnHarness) => Effect.promise(async () => whichProgram(harness, [process.env.PATH ?? "", await loginPath()]));
 
 const signedInvite = (roomId: string, handle: string, signer: Identity | null) =>
   Effect.promise(async () => {
@@ -115,9 +115,9 @@ interface Launch {
 
 const launch = (asked: Launch) =>
   Effect.gen(function* () {
-    const { label, program } = PROVIDERS[asked.pref.harness];
-    const bin = yield* found(program);
-    if (!bin) return yield* die(`${program} isn't installed on this computer`);
+    const { label, programs } = PROVIDERS[asked.pref.harness];
+    const bin = yield* found(asked.pref.harness);
+    if (!bin) return yield* die(`${programs.join(" or ")} isn't installed on this computer`);
     const kit = yield* Effect.promise(() => kitFor(asked.pref.harness, bin));
     const { picked, note } = pickFrom(kit, label, asked.pref);
     const l: Launch = { ...asked, pref: { harness: asked.pref.harness, ...picked } };

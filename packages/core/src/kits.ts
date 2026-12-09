@@ -1,6 +1,6 @@
-import type { SpawnHarness } from "./spawn-harnesses.ts";
+import { ACP_ARGS, type SpawnHarness } from "./spawn-harnesses.ts";
 
-export const KIT_PROBED: readonly SpawnHarness[] = ["agy", "opencode"];
+export const KIT_PROBED = Object.keys(ACP_ARGS) as readonly SpawnHarness[];
 
 export interface Choice {
   id: string;

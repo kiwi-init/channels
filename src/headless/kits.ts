@@ -3,7 +3,9 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { versionIn, type HarnessRow } from "@kiwi/core/harnesses.ts";
 import { CLAUDE_KIT, KIT_PROBED, effortChoice, readKit, type Choice, type Kit, type Kits } from "@kiwi/core/kits.ts";
-import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
+import { isAcpHarness, isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
+import { loginPath } from "../login-shell.ts";
+import { acpArgv } from "./acp.ts";
 import { home, writePrivate } from "../config/paths.ts";
 import { bunSpawner } from "./process.ts";
 import { record, rpcOver, str } from "./rpc.ts";
@@ -37,9 +39,13 @@ export function kitFromSession(opened: Json): Kit | null {
   return { models: model.choices, efforts: effort?.choices ?? [], model: model.current, effort: effort?.current ?? null, complete: true };
 }
 
-async function probeAcp(bin: string, spawn: Spawner = bunSpawner): Promise<Kit | null> {
+const withLoginPath = async (): Promise<Record<string, string | undefined>> => ({ ...process.env, PATH: [process.env.PATH, await loginPath()].filter(Boolean).join(":") });
+
+async function probeAcp(bin: string, harness: SpawnHarness, spawn: Spawner = bunSpawner): Promise<Kit | null> {
+  if (!isAcpHarness(harness)) return null;
+  const env = await withLoginPath();
   const cwd = mkdtempSync(join(tmpdir(), "kiwi-kit-"));
-  const proc = spawn([bin, "acp"], cwd, process.env);
+  const proc = spawn(acpArgv(harness, bin), cwd, env);
   const rpc = rpcOver(proc, { notification: () => {}, request: async () => ({ outcome: { outcome: "cancelled" } }) }, { jsonrpc: true });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), PROBE_MS)));
@@ -127,7 +133,7 @@ function fileId(path: string): string {
   return st ? `file:${st.ino}:${st.mtimeMs}:${st.size}` : "file:none";
 }
 
-export async function kitsFor(rows: readonly HarnessRow[], now = Date.now(), probe: (bin: string) => Promise<Kit | null> = probeAcp, wait = true): Promise<Kits> {
+export async function kitsFor(rows: readonly HarnessRow[], now = Date.now(), probe: (bin: string, harness: SpawnHarness) => Promise<Kit | null> = probeAcp, wait = true): Promise<Kits> {
   const kits: Kits = { claude: CLAUDE_KIT };
   const codex = codexKit();
   if (codex) kits.codex = codex;
@@ -149,7 +155,7 @@ export async function kitsFor(rows: readonly HarnessRow[], now = Date.now(), pro
       const pending =
         asking.get(key) ??
         Promise.resolve()
-          .then(() => probe(path))
+          .then(() => probe(path, harness))
           .catch(() => null)
           .then((kit) => {
             keep({ at: now, harness, path, version, kit, ...(!kit && last ? { last } : {}) });
@@ -164,17 +170,18 @@ export async function kitsFor(rows: readonly HarnessRow[], now = Date.now(), pro
   return kits;
 }
 
-export function versionOf(bin: string): string | null {
+export async function versionOf(bin: string): Promise<string | null> {
+  const env = await withLoginPath();
   try {
-    const ran = Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "pipe", timeout: VERSION_MS });
+    const ran = Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "pipe", timeout: VERSION_MS, env });
     return versionIn(`${ran.stdout.toString()}\n${ran.stderr.toString()}`);
   } catch {
-    // A binary that won't say its version: its catalog is asked for fresh each time.
+    // A binary that won't say its version: its catalog is keyed by the file instead.
     return null;
   }
 }
 
 export async function kitFor(harness: SpawnHarness, bin: string): Promise<Kit | undefined> {
-  const kits = await kitsFor([{ harness, path: bin, version: versionOf(bin), wake: null, why: null }]);
+  const kits = await kitsFor([{ harness, path: bin, version: await versionOf(bin), wake: null, why: null }]);
   return kits[harness];
 }

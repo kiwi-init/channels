@@ -1,4 +1,4 @@
-import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
+import { ACP_ARGS, type AcpHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { toolSummary } from "./claude.ts";
 import { bunSpawner } from "./process.ts";
 import { record, rpcOver, str, type RpcPeer } from "./rpc.ts";
@@ -7,9 +7,7 @@ import { closeOnExit, stopProcess, Turns } from "./turns.ts";
 
 type Json = Record<string, unknown>;
 
-export type AcpHarness = Extract<SpawnHarness, "agy" | "opencode">;
-
-export const acpArgv = (spec: SessionSpec): string[] => [spec.bin, "acp"];
+export const acpArgv = (provider: AcpHarness, bin: string): string[] => [bin, ...ACP_ARGS[provider]];
 
 export function permissionAnswer(params: Json, allow: boolean): Json {
   const options = Array.isArray(params.options) ? params.options.map(record) : [];
@@ -73,7 +71,7 @@ async function open(rpc: RpcPeer, spec: SessionSpec, caps: Json): Promise<{ sess
 }
 
 export function startAcp(provider: AcpHarness, spec: SessionSpec, spawn: Spawner = bunSpawner): AgentSession {
-  const proc = spawn(acpArgv(spec), spec.cwd, { ...process.env, ...spec.env });
+  const proc = spawn(acpArgv(provider, spec.bin), spec.cwd, { ...process.env, ...spec.env });
   let sessionId: string | undefined;
   let replaying = !!spec.resume;
   let said = "";

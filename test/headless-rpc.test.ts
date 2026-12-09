@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { acpArgv, permissionAnswer, settingsFor, startAcp } from "../src/headless/acp.ts";
 import { codexArgv, codexItemEvent, codexThreadParams, startCodex } from "../src/headless/codex.ts";
 import { Inbox } from "../src/headless/process.ts";
+import { startAgent } from "../src/headless/start.ts";
+import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import type { AgentEvent, AgentProcess, SessionSpec } from "../src/headless/session.ts";
 
 type Row = { jsonrpc?: string; id?: number; method?: string; params?: { threadId?: string; [k: string]: unknown }; result?: unknown; error?: unknown; [k: string]: unknown };
@@ -38,7 +40,7 @@ async function until(events: AsyncIterable<AgentEvent>, stop: (e: AgentEvent) =>
   return got;
 }
 
-const spec = (provider: "codex" | "agy" | "opencode", more: Partial<SessionSpec> = {}): SessionSpec => ({ provider, bin: `/bin/${provider}`, cwd: "/work", brief: "read the channel", ...more });
+const spec = (provider: SpawnHarness, more: Partial<SessionSpec> = {}): SessionSpec => ({ provider, bin: `/bin/${provider}`, cwd: "/work", brief: "read the channel", ...more });
 
 describe("kiwi runs Codex through codex app-server", () => {
   test("argv and thread params follow the permission", () => {
@@ -133,10 +135,31 @@ function acpServer(more: (row: Row, say: (row: Row) => void) => boolean = () => 
   });
 }
 
-describe("kiwi runs agy and opencode over the Agent Client Protocol", () => {
-  test("both start with acp", () => {
-    expect(acpArgv(spec("agy"))).toEqual(["/bin/agy", "acp"]);
-    expect(acpArgv(spec("opencode"))).toEqual(["/bin/opencode", "acp"]);
+describe("kiwi runs agy, opencode, kimi, grok, cursor and mimo over the Agent Client Protocol", () => {
+  test("each starts its ACP server the way its docs say: grok with agent stdio, the rest with acp", () => {
+    expect(acpArgv("agy", "/bin/agy")).toEqual(["/bin/agy", "acp"]);
+    expect(acpArgv("opencode", "/bin/opencode")).toEqual(["/bin/opencode", "acp"]);
+    expect(acpArgv("kimi", "/bin/kimi")).toEqual(["/bin/kimi", "acp"]);
+    expect(acpArgv("grok", "/bin/grok")).toEqual(["/bin/grok", "agent", "stdio"]);
+    expect(acpArgv("cursor", "/bin/cursor-agent")).toEqual(["/bin/cursor-agent", "acp"]);
+    expect(acpArgv("mimo", "/bin/mimo")).toEqual(["/bin/mimo", "acp"]);
+  });
+
+  test("kimi, grok, cursor and mimo each run a whole ACP session: started, a tool, a reply and the turn's end", async () => {
+    for (const harness of ["kimi", "grok", "cursor", "mimo"] as const) {
+      const argvs: string[][] = [];
+      const s = acpServer();
+      const session = startAgent(spec(harness, { bin: `/bin/${harness}` }), (argv) => (argvs.push(argv), s.proc));
+      expect(session.provider).toBe(harness);
+      expect(await until(session.events, (e) => e.type === "turn-end")).toEqual([
+        { type: "started", sessionId: "a-1" },
+        { type: "tool", id: "t1", name: "execute", summary: "kiwi status" },
+        { type: "text", text: "Hello 1" },
+        { type: "turn-end", ok: true },
+      ]);
+      expect(argvs).toEqual([acpArgv(harness, `/bin/${harness}`)]);
+      await session.stop();
+    }
   });
 
   test("permission picks the right option", () => {

@@ -23,7 +23,7 @@ describe("kiwi spawn picks what runs from the role", () => {
   });
 
   test("a harness kiwi can't start is refused, and a role set to one falls back to the default", () => {
-    expect(chosenPref(roles, undefined, { harness: "cursor" })).toContain("claude, codex, agy, opencode");
+    expect(chosenPref(roles, undefined, { harness: "pi" })).toContain("claude, codex, agy, opencode, kimi, grok, cursor, mimo");
     expect(chosenPref(roles, undefined, { harness: "gemini" })).toContain("not gemini");
     expect(chosenPref(roles, "researcher", {})).toEqual({ harness: "claude" });
   });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { SPAWN_HARNESSES } from "@kiwi/core/spawn-harnesses.ts";
 import { claudeEvents, claudeHeadlessArgv, claudeUserLine, startClaude, toolSummary } from "../src/headless/claude.ts";
 import { Inbox, linesOf } from "../src/headless/process.ts";
 import type { AgentEvent, AgentProcess, SessionSpec } from "../src/headless/session.ts";
@@ -128,11 +129,11 @@ describe("kiwi runs Claude Code headless over stream-json, the way the Agent SDK
 
   test("startAgent picks the adapter by provider", () => {
     const argv: string[][] = [];
-    for (const provider of ["claude", "codex", "agy", "opencode"] as const) {
+    for (const provider of SPAWN_HARNESSES) {
       const s = startAgent(spec({ provider }), (a) => (argv.push(a), fakeProcess().proc));
       expect(s.provider).toBe(provider);
     }
-    expect(argv.map((a) => a[1])).toEqual(["-p", "app-server", "acp", "acp"]);
+    expect(argv.map((a) => a.slice(1, 3).join(" "))).toEqual(["-p --input-format", "app-server", "acp", "acp", "acp", "agent stdio", "acp", "acp"]);
   });
 });
 

@@ -103,7 +103,7 @@ describe("the catalog of models each harness runs on demand", () => {
     try {
       const asked: string[] = [];
       const probe = async (bin: string) => (asked.push(bin), AGY_KIT);
-      const rows = [row("agy", "/bin/agy"), row("opencode", null), row("cursor", "/bin/cursor-agent")];
+      const rows = [row("agy", "/bin/agy"), row("opencode", null), row("codex", "/bin/codex")];
       expect((await kitsFor(rows, 1_000, probe)).agy).toEqual(AGY_KIT);
       await kitsFor(rows, 2_000, probe);
       expect(asked).toEqual(["/bin/agy"]);
@@ -213,13 +213,28 @@ describe("the catalog of models each harness runs on demand", () => {
     }
   });
 
-  test("spawn reads a binary's version the way the harness list does, so they share one cache entry", () => {
+  test("spawn reads a binary's version the way the harness list does, so they share one cache entry", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kiwi-ver-"));
     for (const said of ["agy 1.2.3+build.5", "opencode 0.9.0-dev-20261201", "grok 1.0.62 (1474f9cbdd91) [stable]"]) {
       const bin = join(dir, "tool");
       writeFileSync(bin, `#!/bin/sh\necho "${said}"\n`);
       chmodSync(bin, 0o755);
-      expect(versionOf(bin)).toBe(versionIn(said));
+      expect(await versionOf(bin)).toBe(versionIn(said));
+    }
+  });
+
+  test("every ACP harness is asked for its catalog with its own name, so grok gets agent stdio", async () => {
+    const was = process.env.KIWI_HOME;
+    process.env.KIWI_HOME = mkdtempSync(join(tmpdir(), "kiwi-kits-"));
+    try {
+      const asked: string[] = [];
+      const probe = async (bin: string, harness: string) => (asked.push(`${harness} ${bin}`), AGY_KIT);
+      const kits = await kitsFor([row("kimi", "/bin/kimi"), row("grok", "/bin/grok"), row("cursor", "/bin/cursor-agent"), row("mimo", "/bin/mimo")], 1_000, probe);
+      expect(asked.sort()).toEqual(["cursor /bin/cursor-agent", "grok /bin/grok", "kimi /bin/kimi", "mimo /bin/mimo"]);
+      expect(Object.keys(kits).sort()).toEqual(["claude", "cursor", "grok", "kimi", "mimo"]);
+    } finally {
+      if (was === undefined) delete process.env.KIWI_HOME;
+      else process.env.KIWI_HOME = was;
     }
   });
 });

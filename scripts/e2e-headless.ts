@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
+import { isSpawnHarness, spawnHarnessFlag } from "@kiwi/core/spawn-harnesses.ts";
 import { SESSION_MARKERS } from "../src/loop/login-argv.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { kiwiCmd } from "../test/owner.ts";
@@ -12,7 +12,7 @@ const flag = (name: string): string | undefined => {
   const i = rest.indexOf(name);
   return i < 0 ? undefined : rest[i + 1];
 };
-if (!harness || !isSpawnHarness(harness)) throw new Error("usage: bun scripts/e2e-headless.ts claude|codex|agy|opencode [--model ID] [--effort LEVEL] [--keep]");
+if (!harness || !isSpawnHarness(harness)) throw new Error(`usage: bun scripts/e2e-headless.ts ${spawnHarnessFlag()} [--model ID] [--effort LEVEL] [--keep]`);
 const model = flag("--model");
 const effort = flag("--effort");
 const REPLY_MS = 5 * 60_000;

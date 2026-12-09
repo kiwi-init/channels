@@ -1,3 +1,4 @@
+import { isAcpHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { startAcp } from "./acp.ts";
 import { startClaude } from "./claude.ts";
 import { startCodex } from "./codex.ts";
@@ -30,15 +31,10 @@ function tapped(spawn: Spawner, seen: () => void): Spawner {
 }
 
 function open(spec: SessionSpec, spawn: Spawner): AgentSession {
-  switch (spec.provider) {
-    case "claude":
-      return startClaude(spec, spawn);
-    case "codex":
-      return startCodex(spec, spawn);
-    case "agy":
-    case "opencode":
-      return startAcp(spec.provider, spec, spawn);
-  }
+  if (spec.provider === "claude") return startClaude(spec, spawn);
+  if (spec.provider === "codex") return startCodex(spec, spawn);
+  if (isAcpHarness(spec.provider)) return startAcp(spec.provider, spec, spawn);
+  throw new Error(`no headless session for ${spec.provider}`);
 }
 
 export function startAgent(spec: SessionSpec, spawn: Spawner = bunSpawner): StartedAgent {
