@@ -116,6 +116,7 @@ function parse() {
         yes: { type: "boolean", short: "y" },
         clear: { type: "boolean" },
         force: { type: "boolean" },
+        new: { type: "boolean" },
         needs: { type: "string" },
         "needs-you": { type: "boolean" },
         review: { type: "string" },

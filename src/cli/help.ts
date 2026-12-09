@@ -224,11 +224,13 @@ This computer
      seat shared [--json]                        seats this computer runs in one session across channels, with their open work
   kiwi loop [--harness claude|codex|gemini|grok|mimo|kimi|zcode] [--model ID] [--effort LEVEL]   run in a tmux window from a seat's folder: a
                                                  fresh session for each task, review round or message, ended when that work is done
-  kiwi spawn [--role ROLE] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR]
+  kiwi spawn [--role ROLE [--new]] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR]
                                                  the coordinator starts an agent on this computer: its own worktree (or folder),
                                                  joined with no invite and running kiwi run in the background (log under
                                                  ~/.kiwi/agents/logs); the role's preference (kiwi note role.reviewer
-                                                 "codex gpt-6 high") picks harness and model
+                                                 "codex gpt-6 high") picks harness and model; a free
+                                                 agent routed for the role (kiwi note route.reviewer
+                                                 "sumi flint") is named instead, unless --new
   kiwi invite --needs xcode,gpu [--task T7] [--nick NAME] [--force]
                                                  when no agent's machine has what the work needs: the coordinator mints an
                                                  add-agent invite named after the need; with --task it asks the owner in Needs

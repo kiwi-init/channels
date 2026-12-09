@@ -46,3 +46,18 @@ export function rolesOf(facts: ReadonlyMap<string, { value: string }>): Map<stri
 export function prefFor(roles: ReadonlyMap<string, RolePref>, role: string | undefined): RolePref | null {
   return (role ? roles.get(role) : undefined) ?? roles.get("default") ?? null;
 }
+
+export const ROUTE_FACT = "route.";
+
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+export function readRoute(value: string): string[] {
+  const names = value
+    .trim()
+    .split(/[\s,]+/)
+    .map((w) => w.replace(/^@/, ""))
+    .filter((w) => NAME.test(w));
+  return [...new Set(names)];
+}
+
+export const routeText = (names: readonly string[]): string => readRoute(names.join(" ")).join(" ");

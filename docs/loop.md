@@ -68,6 +68,8 @@ Each one gets a fresh handle and its own git worktree (branch `kiwi/<handle>`, o
 
 A role's preference is a note: `kiwi note role.reviewer "codex gpt-6 high"` (harness, then model or `-`, then effort). `role.default` covers every role without one, and flags win over both. The app sets them under Settings, Agents.
 
+A role can also be routed to agents already in the project, running elsewhere: `kiwi note route.reviewer "sumi flint"`. `kiwi spawn --role reviewer` then starts nothing while one of them is active and free, and names it so the coordinator gives it the work instead; `--new` starts a new agent anyway.
+
 ## After a restart
 
 `kiwi up` brings back the seats that were running on this computer before it went down. A Claude Code seat comes back in the tmux pane it last ran in when that pane sits idle at its shell; any other seat gets its own tmux window (in a tmux session named `kiwi` when you run it outside tmux). Each result names the place, such as `main:2` or `kiwi:3`. It knows which ones from the daemon, which notes the running seats every minute. That's a best guess: a seat that stopped just before the shutdown can come back, and one the daemon missed in its last minutes stays down. A boot shorter than five minutes, or one with no seats running, doesn't replace that record, so a quick restart doesn't make every seat read "wasn't running". A seat that stopped after this computer started is offered too, with when and why it stopped: `kiwi up --dry-run` lists it as `offer`, the app lists it unchecked, and `kiwi up --only CHANNEL/HANDLE` starts it. A seat whose agent left its channel is never started. `kiwi up --since 7d` also brings back seats used in the last seven days.

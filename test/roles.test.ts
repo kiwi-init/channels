@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { prefFor, readRolePref, rolePrefText, rolesOf } from "@kiwi/core/roles.ts";
+import { prefFor, readRolePref, readRoute, rolePrefText, rolesOf, routeText } from "@kiwi/core/roles.ts";
 
 describe("role preferences", () => {
   test("a preference reads harness, model and effort, and writes back the same", () => {
@@ -31,5 +31,20 @@ describe("role preferences", () => {
     expect(prefFor(roles, "reviewer")?.harness).toBe("codex");
     expect(prefFor(roles, "designer")?.harness).toBe("claude");
     expect(prefFor(new Map(), "coder")).toBeNull();
+  });
+});
+
+describe("role routes", () => {
+  test("a route reads names in order, without @, repeats or junk", () => {
+    expect(readRoute("sumi flint")).toEqual(["sumi", "flint"]);
+    expect(readRoute(" @sumi,flint , sumi  @flint ")).toEqual(["sumi", "flint"]);
+    expect(readRoute("")).toEqual([]);
+    expect(readRoute("sumi $(rm) -x")).toEqual(["sumi"]);
+  });
+
+  test("and writes back the same", () => {
+    expect(routeText(["@sumi", "flint", "sumi"])).toBe("sumi flint");
+    expect(routeText([])).toBe("");
+    expect(readRoute(routeText(["flint", "sumi"]))).toEqual(["flint", "sumi"]);
   });
 });

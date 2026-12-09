@@ -2,10 +2,10 @@ import * as Effect from "effect/Effect";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
+import { isRoleName, prefFor, readRoute, rolesOf, ROUTE_FACT, type RolePref } from "@kiwi/core/roles.ts";
 import { detectCard } from "../../card.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
-import { fullyTrusted, isPerson, newRoomId, parseTaskId, specTasks, taskId } from "@kiwi/core/state.ts";
+import { freeAgents, fullyTrusted, isPerson, newRoomId, parseTaskId, specTasks, taskId, type ChannelState } from "@kiwi/core/state.ts";
 import { cleanNeeds, fits, missingFor } from "@kiwi/core/needs.ts";
 import { COMMIT_RE } from "@kiwi/core/agent-start.ts";
 import { forkBranch, forkKickoff, forkName, forkPoint, forkSeats, specOfRoom } from "@kiwi/core/fork.ts";
@@ -32,7 +32,7 @@ import { type Command, die, NAME_RE, out, session } from "../context.ts";
 import { newHandle } from "./join.ts";
 import { UNPINNED_MODEL } from "../../card.ts";
 
-const USAGE = `usage: kiwi spawn [--role ROLE] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s] [--json] · from the app: kiwi spawn --code CODE --as HANDLE --folder DIR [--at COMMIT] [--invite TOKEN] [--harness H] [--model ID] [--nick NAME] [--json]`;
+const USAGE = `usage: kiwi spawn [--role ROLE [--new]] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s] [--json] · from the app: kiwi spawn --code CODE --as HANDLE --folder DIR [--at COMMIT] [--invite TOKEN] [--harness H] [--model ID] [--nick NAME] [--json]`;
 const WAIT_MS = 90_000;
 const END_WAIT_MS = 5_000;
 const POLL_MS = 1_500;
@@ -90,6 +90,18 @@ export function chosenPref(roles: ReturnType<typeof rolesOf>, role: string | und
   };
   const needs = prefFor(roles, role)?.needs;
   return needs?.length ? { ...pref, needs } : pref;
+}
+
+export function routedFor(state: Pick<ChannelState, "facts" | "members" | "tasks" | "lead">, role: string): { free?: string; busy: string[] } {
+  const free = new Set(freeAgents(state));
+  const busy: string[] = [];
+  for (const name of readRoute(state.facts.get(`${ROUTE_FACT}${role}`)?.value ?? "")) {
+    const m = state.members.get(name);
+    if (!m?.active || isPerson(m) || m.kind === "computer" || name === state.lead) continue;
+    if (free.has(name)) return { free: name, busy };
+    busy.push(name);
+  }
+  return { busy };
 }
 
 export function worktree(from: string, dir: string, branch: string, base?: string): { dir: string } | { why: string } | null {
@@ -368,6 +380,12 @@ export const spawnCommands: Record<string, Command> = {
       const { state } = yield* s.state();
       const me = state.members.get(s.me);
       if (!me || (!isPerson(me) && state.lead !== s.me)) return yield* die(`only the coordinator (${state.lead ?? "no lead yet"}) or a person starts agents in ${s.alias}`);
+      const fresh = opt.new === true;
+      const routed = opt.role && !fresh ? routedFor(state, opt.role) : { busy: [] };
+      if (routed.free) {
+        if (opt.json) return out(JSON.stringify({ routed: routed.free }));
+        return out(`@${routed.free} is routed for ${opt.role} and free: give it work with kiwi task add "…" --owner ${routed.free}, or start a new agent with kiwi spawn --role ${opt.role} --new`);
+      }
       const ch = loadConfig().channels[s.alias];
       if (!ch?.code) return yield* die(`${s.alias} has no join code on this computer`);
       const pref = chosenPref(rolesOf(state.facts), opt.role, given());
@@ -385,8 +403,9 @@ export const spawnCommands: Record<string, Command> = {
       const l: Launch = { code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir, pref, ...(nick ? { nick } : {}), ...(invite ? { invite } : {}) };
       const started = yield* launch(l);
       noteSpawned(s.alias, handle, s.me);
-      if (opt.json) return out(JSON.stringify({ handle, dir, place: started.log, ...(started.note ? { note: started.note } : {}) }));
-      out([started.note, said(started.l, started.log)].filter(Boolean).join("\n"));
+      const busyLine = routed.busy.length ? `${listed(routed.busy.map((n) => `@${n}`))} ${routed.busy.length === 1 ? "is" : "are"} routed for ${opt.role} but busy, so a new agent starts` : undefined;
+      if (opt.json) return out(JSON.stringify({ handle, dir, place: started.log, ...(started.note ? { note: started.note } : {}), ...(routed.busy.length ? { busy: routed.busy } : {}) }));
+      out([busyLine, started.note, said(started.l, started.log)].filter(Boolean).join("\n"));
       const until = Date.now() + (opt.timeout ? Number.parseInt(opt.timeout, 10) * 1000 || WAIT_MS : WAIT_MS);
       while (Date.now() < until) {
         yield* sleep(POLL_MS);
