@@ -697,6 +697,7 @@ export function memberJson(state: ChannelState, name: string, online: Snapshot["
     color: colorOf(state, name),
     scopes: m ? m.scopes : null,
     online: !!on && presenceAnswers(on),
+    reach: on?.reach ?? null,
     readAt: on?.readAt ?? null,
     lastSeen: m?.lastSeen ?? null,
     load: loadJson(memberLoad(state, name)),

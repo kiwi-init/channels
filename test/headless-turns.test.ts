@@ -39,4 +39,15 @@ describe("T100: each headless turn records its session and commit in the room's 
     expect(listed.length).toBeGreaterThanOrEqual(2);
     expect(listed[0]).toMatchObject({ seat: coord.handle, session: ev.session, commit: ev.commit ?? null, harness: "claude" });
   });
+
+  test("a turn that ends just before the runner is stopped is still recorded (T686)", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true }, env: { KIWI_POLL_MS: "30000" } });
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    await env.until(() => env!.events(coord.handle).some((e) => e.ev === "listened"), "the first turn listened");
+    await Bun.sleep(1_500);
+    expect(env.killRunner(coord.handle, "SIGTERM")).not.toBeNull();
+    await env.until(() => env!.runnerPid(coord.handle) === null, "the runner stopped");
+    const turns = (await env.owner.ownerCh.history(0)).messages.filter((m) => m.from === coord.handle && m.ev?.op === "turn");
+    expect(turns.length).toBe(1);
+  });
 });
