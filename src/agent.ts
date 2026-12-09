@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import { keepAnswersIn, keepBlobsIn, keepRecordsIn } from "@kiwi/core/client.ts";
 import { Keystore, type ChannelConfig } from "./config.ts";
 import type { Presence } from "@kiwi/core/protocol.ts";
-import { Rejected } from "@kiwi/core/refusals.ts";
+import { MissingKey, Rejected } from "@kiwi/core/refusals.ts";
 import { runAgent } from "./agent/shared.ts";
 import { SessionTasks } from "./agent/tasks.ts";
 
@@ -38,7 +38,7 @@ export const openSession = Effect.fn("AgentSession.open")(function* (alias: stri
   keepBlobsIn(keys.blobs);
   // Join creates the key first (loadIdentity). Everything else must use a name this machine already holds.
   if (!(yield* keys.identitiesIn(cfg.roomId)).includes(name)) {
-    return yield* Effect.fail(new Error(`${name} has no key in "${alias}" on this machine`));
+    return yield* Effect.fail(new MissingKey(`${name} has no key in "${alias}" on this machine`));
   }
   const identity = yield* keys.identity(name, cfg.roomId);
   return new AgentSession(alias, cfg, identity, (a) => Effect.runSync(keys.saveAccess(alias, a)));

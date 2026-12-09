@@ -6,6 +6,7 @@ import { loadConfig } from "../config.ts";
 import { home, writePrivate } from "../config/paths.ts";
 import { holderGone } from "../hold.ts";
 import { selfArgv } from "../hooks/self.ts";
+import { pidAlive, processStart } from "../pid.ts";
 import { seatRecordFor } from "../daemon/reach.ts";
 
 export interface RunnerEntry {
@@ -121,11 +122,46 @@ const RETRY_MS = 60_000;
 
 const claimFile = (e: Pick<RunnerEntry, "alias" | "as">) => join(home(), "agents", "starting", `${e.alias}--${e.as}`);
 
+function claimGone(path: string): boolean {
+  try {
+    const raw = readFileSync(path, "utf8").trim();
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { pid?: unknown; started?: unknown };
+    if (typeof parsed.pid !== "number" || typeof parsed.started !== "string") return false;
+    if (!pidAlive(parsed.pid)) return true;
+    const started = processStart(parsed.pid);
+    return started !== null && started !== parsed.started;
+  } catch {
+    // Empty or unreadable claim file: fall back to age-based expiry.
+    return false;
+  }
+}
+
+export function clearClaim(alias: string, as: string): void {
+  try {
+    rmSync(claimFile({ alias, as }), { force: true });
+  } catch {
+    // Claim already gone or path unreadable.
+  }
+}
+
+function noteClaim(e: Pick<RunnerEntry, "alias" | "as">, pid: number): void {
+  const started = processStart(pid);
+  if (started === null) return;
+  const path = claimFile(e);
+  try {
+    writePrivate(path, JSON.stringify({ pid, started }) + "\n");
+  } catch {
+    // Claim file stays valid with age-based expiry if PID metadata cannot be written.
+  }
+}
+
 export function claimStart(e: Pick<RunnerEntry, "alias" | "as">, now = Date.now()): boolean {
   const path = claimFile(e);
   mkdirSync(dirname(path), { recursive: true });
   try {
-    if (now - statSync(path).mtimeMs < RETRY_MS) return false;
+    const fresh = now - statSync(path).mtimeMs < RETRY_MS;
+    if (fresh && !claimGone(path)) return false;
     rmSync(path, { force: true });
   } catch {
     // No claim yet: take it below.
@@ -150,11 +186,16 @@ export function revive(now = Date.now(), start: (e: RunnerEntry) => number | nul
     const state = runnerState(e);
     if (state === "gone") {
       forgetRunner(e.alias, e.as);
+      clearClaim(e.alias, e.as);
       out.forgot.push(keyOf(e));
       continue;
     }
     if (state === "running" || !claimStart(e, now)) continue;
-    if (start(e) !== null) out.started.push(keyOf(e));
+    const pid = start(e);
+    if (pid !== null) {
+      noteClaim(e, pid);
+      out.started.push(keyOf(e));
+    } else clearClaim(e.alias, e.as);
   }
   return out;
 }
