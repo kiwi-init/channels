@@ -223,6 +223,11 @@ export function makeActions(): Actions {
     cancelCoordinator: async (code) => {
       await (await import("~/live/coordinator")).cancelStart(code)
     },
+    stopAgent: (code, handle) =>
+      attempt(t("live.actions.agent.not.stopped"), async () => {
+        const how = await (await import("~/live/coordinator")).stopAgent(code, handle)
+        announce(t(how === "stopped" ? "live.actions.agent.stopped" : how === "stopping" ? "live.actions.agent.stopping" : "live.actions.agent.not.here", { name: handle }))
+      }),
     setFact: (code, key, value) =>
       attempt(t("live.actions.not.changed"), async () => {
         await event(need(code), `noted ${key}`, { op: "fact.set", key, value })

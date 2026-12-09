@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText, type RolePref } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
@@ -28,7 +29,23 @@ export function agentsOf(channel: Pick<Channel, "people" | "lead">): Person[] {
   return channel.people.filter((p) => p.kind === "agent").sort((a, b) => Number(b.name === channel.lead) - Number(a.name === channel.lead) || a.name.localeCompare(b.name))
 }
 
-function AgentRow({ person, lead }: { person: Person; lead: boolean }) {
+function StopAgent({ name, onStop }: { name: string; onStop: () => void }) {
+  const [sure, setSure] = useState(false)
+  return (
+    <button
+      type="button"
+      className={cx("v2-rail-act v2-agent-stop", sure && "is-sure")}
+      title={t("v2.agents.stop.note")}
+      onClick={() => (sure ? (setSure(false), onStop()) : setSure(true))}
+      onBlur={() => setSure(false)}
+      onMouseLeave={() => setSure(false)}
+    >
+      {sure ? t("v2.agents.stop.sure", { name }) : t("v2.agents.stop")}
+    </button>
+  )
+}
+
+function AgentRow({ person, lead, onStop }: { person: Person; lead: boolean; onStop?: () => void }) {
   const live = liveOf(person)
   const working = !!live?.busy
   const meta = live
@@ -38,7 +55,7 @@ function AgentRow({ person, lead }: { person: Person; lead: boolean }) {
         .join(" · ")
   const detail = [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · ")
   return (
-    <div className="v2-rail-row is-static" title={detail || undefined}>
+    <div className="v2-rail-row is-static v2-agent-row" title={detail || undefined}>
       <span className={cx("v2-rail-logo", working && "is-working", person.presence === "offline" && "is-off")}>
         <HarnessLogo harness={person.harness} size={14} />
       </span>
@@ -46,17 +63,19 @@ function AgentRow({ person, lead }: { person: Person; lead: boolean }) {
         <span className="v2-rail-name">{shown(person)}</span>
         {meta && <span className={cx("v2-rail-meta", working && "is-live")}>{meta}</span>}
       </span>
+      {onStop && <StopAgent name={shown(person)} onStop={onStop} />}
     </div>
   )
 }
 
 export function AgentList({ channel }: { channel: Channel }) {
+  const { app } = useApp()
   const agents = agentsOf(channel)
   if (agents.length === 0) return <p className="v2-rail-empty">{t("v2.agents.none")}</p>
   return (
     <div className="v2-rail-list">
       {agents.map((p) => (
-        <AgentRow key={p.name} person={p} lead={p.name === channel.lead} />
+        <AgentRow key={p.name} person={p} lead={p.name === channel.lead} {...(channel.youOwn ? { onStop: () => app.actions.stopAgent(channel.code, p.name) } : {})} />
       ))}
     </div>
   )

@@ -626,6 +626,35 @@
   box-shadow: var(--live-edge);
 }
 
+.v2-agent-row {
+  position: relative;
+}
+
+.v2-agent-stop {
+  position: absolute;
+  inset-inline-end: 8px;
+  flex: none;
+  max-width: 50%;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--quick),
+    background var(--quick),
+    color var(--quick);
+}
+
+.v2-agent-row:hover > .v2-agent-stop,
+.v2-agent-stop:focus-visible,
+.v2-agent-stop.is-sure {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.v2-agent-stop.is-sure {
+  color: var(--decide);
+}
+
 .v2-rail-list {
   display: flex;
   flex-direction: column;

@@ -85,6 +85,47 @@ describe("v2 headless lifecycle e2e harness", () => {
     expect(env.runnerPid(coord.handle)).not.toBeNull();
   });
 
+  test("a graceful stop of kiwi run forgets the agent, so it isn't started again", async () => {
+    env = await createHeadlessE2e();
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    expect(env.killRunner(coord.handle, "SIGTERM")).not.toBeNull();
+    await env.until(() => env!.liveAgents(coord.handle).length === 0 && env!.runnerPid(coord.handle) === null, "runner and agent stopped");
+
+    expect(env.readRunners().some((r) => r.as === coord.handle)).toBe(false);
+    expect((await env.revive()).started).toEqual([]);
+  });
+
+  test("kiwi run --stop stops the agent and forgets it", async () => {
+    env = await createHeadlessE2e();
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    const alias = Object.keys(env.readConfig().channels)[0]!;
+
+    const stopped = await env.kiwi(["run", "--stop", "-c", alias, "--as", coord.handle]);
+    expect([stopped.code, stopped.stderr]).toEqual([0, ""]);
+    expect(stopped.stdout).toContain("stopped clever-fox");
+    expect(env.runnerPid(coord.handle)).toBeNull();
+    await env.until(() => env!.liveAgents(coord.handle).length === 0, "agent stopped");
+    expect(env.readRunners().some((r) => r.as === coord.handle)).toBe(false);
+    expect((await env.revive()).started).toEqual([]);
+
+    const again = await env.kiwi(["run", "--stop", "-c", alias, "--as", coord.handle]);
+    expect([again.code, again.stdout.trim()]).toEqual([0, "clever-fox in " + alias + " isn't running"]);
+  });
+
+  test("a session that can't be resumed is dropped at once, from runners.json too, and a fresh one starts", async () => {
+    env = await createHeadlessE2e();
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    const first = env.events(coord.handle).find((e) => e.ev === "spawn")!;
+    env.setStub({ failResume: true });
+    env.killAgent(coord.handle, "SIGKILL");
+
+    await env.until(() => env!.events(coord.handle).some((e) => e.ev === "spawn" && e.isResume && e.pid !== first.pid), "resume tried");
+    await env.until(() => env!.readRunners().find((r) => r.as === coord.handle && r.session !== first.sid), "dead session cleared", 10_000);
+    const fresh = await env.until(() => env!.events(coord.handle).find((e) => e.ev === "spawn" && !e.isResume && e.pid !== first.pid), "fresh session started", 20_000);
+    await env.until(() => env!.readRunners().find((r) => r.as === coord.handle && r.session === fresh.sid), "fresh session kept", 10_000);
+    expect(env.events(coord.handle).filter((e) => e.ev === "spawn" && e.isResume)).toHaveLength(1);
+  });
+
   test("restarting the relay on the same port preserves history and accepts new messages", async () => {
     env = await createHeadlessE2e({ delegate: true });
     expect(env.computer).not.toBeNull();

@@ -3,6 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, r
 import { dirname, join } from "node:path";
 import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { loadConfig } from "../config.ts";
+import type { Config } from "../config/file.ts";
 import { home, writePrivate } from "../config/paths.ts";
 import { holderGone } from "../hold.ts";
 import { selfArgv } from "../hooks/self.ts";
@@ -76,6 +77,17 @@ export function noteSession(alias: string, as: string, session: string): void {
   change((all) => all.map((e) => (keyOf(e) === keyOf({ alias, as }) ? { ...e, session } : e)));
 }
 
+export function forgetSession(alias: string, as: string): void {
+  change((all) =>
+    all.map((e) => {
+      if (keyOf(e) !== keyOf({ alias, as })) return e;
+      const kept = { ...e };
+      delete kept.session;
+      return kept;
+    }),
+  );
+}
+
 export function forgetRunner(alias: string, as: string): void {
   change((all) => all.filter((e) => keyOf(e) !== keyOf({ alias, as })));
 }
@@ -98,6 +110,30 @@ export function runnerState(e: RunnerEntry): Liveness {
   const record = seatRecordFor(cfg, e.alias, e.as);
   if (!record) return "gone";
   return record.runner && record.hold && !holderGone(record.hold) ? "running" : "down";
+}
+
+function runnerPid(cfg: Config, alias: string, as: string): number | null {
+  const record = seatRecordFor(cfg, alias, as);
+  const hold = record?.runner ? record.hold : undefined;
+  return hold?.holder && !holderGone(hold) ? hold.holder.pid : null;
+}
+
+const STOP_WAIT_MS = 15_000;
+
+export async function stopRunner(cfg: Config, alias: string, as: string, waitMs = STOP_WAIT_MS): Promise<"stopped" | "stopping" | "not-running"> {
+  forgetRunner(alias, as);
+  clearClaim(alias, as);
+  const pid = runnerPid(cfg, alias, as);
+  if (pid === null) return "not-running";
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    // It ended between the look and the signal: it's stopped all the same.
+    return "stopped";
+  }
+  const until = Date.now() + waitMs;
+  while (pidAlive(pid) && Date.now() < until) await Bun.sleep(100);
+  return pidAlive(pid) ? "stopping" : "stopped";
 }
 
 export function runArgs(e: Pick<RunnerEntry, "alias" | "as" | "harness" | "model" | "effort">): string[] {

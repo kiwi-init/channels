@@ -19,7 +19,7 @@ import { word } from "../up/launch.ts";
 import { briefText, nudge, RESTARTED, type Seen } from "./brief.ts";
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import type { AgentEvent } from "./session.ts";
-import { clearClaim, noteSession, sessionOf } from "./registry.ts";
+import { clearClaim, forgetSession, noteSession, sessionOf } from "./registry.ts";
 import { startAgent, type StartedAgent } from "./start.ts";
 
 const POLL_MS = 2_000;
@@ -205,6 +205,15 @@ export const runHeadless = (seat: HeadlessSeat, stop: { asked: boolean }): Effec
     );
   });
 
+const dropSession = (seat: HeadlessSeat) =>
+  Effect.sync(() => {
+    try {
+      forgetSession(seat.alias, seat.me);
+    } catch {
+      // The list of runners can't be written now: a revive tries the dead session once more, then drops it the same way.
+    }
+  });
+
 const release = (seat: HeadlessSeat) =>
   Effect.suspend(() => {
     const change = releaseSeat(seat.alias, seat.me, seat.token);
@@ -355,8 +364,9 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListene
         }
       });
       yield* Effect.ensuring(pollLoop, stopAgent);
-      if (live.session) resume = live.session;
       if (stop.asked) break;
+      const dead = !live.session && resume !== undefined && !stalled;
+      if (live.session) resume = live.session;
       if (stalled) {
         stalls = stalls.key === last ? { key: last, count: stalls.count + 1 } : { key: last, count: 1 };
         if (stalls.count >= STALL_LIMIT) {
@@ -379,7 +389,11 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListene
         }
       } else stalls = { key: null, count: 0 };
       quickEnds = Date.now() - began < QUICK_END_MS ? quickEnds + 1 : 0;
-      if (quickEnds >= FRESH_AFTER) resume = undefined;
+      if (resume && (dead || quickEnds >= FRESH_AFTER)) {
+        yield* say(dead ? `${seat.provider} couldn't resume ${resume}; dropping it` : `${seat.provider} ended ${quickEnds} times in a row; dropping ${resume}`);
+        resume = undefined;
+        yield* dropSession(seat);
+      }
       const pause = backoff(quickEnds);
       yield* say(`${seat.provider} ended; starting it again in ${Math.round(pause / 1000)}s${resume ? `, resuming ${resume}` : ", in a fresh session"}`);
       yield* sleepWhile(pause, () => !stop.asked);

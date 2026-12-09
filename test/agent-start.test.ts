@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readAgentStart, readStarted, spawnArgs } from "@kiwi/core/agent-start.ts";
+import { readAgentStart, readStarted, spawnArgs, readStopped, stopArgs } from "@kiwi/core/agent-start.ts";
 
 const start = { code: "mc2-abc-def", handle: "warm-puma", folder: "~/code/app", invite: "tok", harness: "claude", nick: "Coordinator", relay: "http://127.0.0.1:8787" };
 
@@ -26,7 +26,8 @@ describe("the app starting an agent on this computer", () => {
   });
 
   test("anything off is refused before a command runs", () => {
-    expect(readAgentStart({ ...start, harness: "cursor" })).toBeNull();
+    expect(readAgentStart({ ...start, harness: "zcode" })).toBeNull();
+    expect(readAgentStart({ ...start, handle: "--all" })).toBeNull();
     expect(readAgentStart({ ...start, handle: "a b" })).toBeNull();
     expect(readAgentStart({ ...start, folder: "x\ny" })).toBeNull();
     expect(readAgentStart({ ...start, model: "$(rm -rf)" })).toBeNull();
@@ -37,5 +38,26 @@ describe("the app starting an agent on this computer", () => {
   test("the JSON line kiwi spawn prints reads back; anything else is a failed start", () => {
     expect(readStarted('starting…\n{"handle":"warm-puma","dir":"/x","place":"kiwi:2"}\n')).toEqual({ handle: "warm-puma", dir: "/x", place: "kiwi:2" });
     expect(readStarted("kiwi: tmux isn't installed")).toBeNull();
+  });
+});
+
+describe("the app stops an agent with kiwi run --stop", () => {
+  test("it names the agent by its project's code and handle, and asks for JSON", () => {
+    expect(stopArgs({ code: " mc2-abc ", handle: "clever-fox" })).toEqual(["run", "--stop", "--code", "mc2-abc", "--as", "clever-fox", "--json"]);
+  });
+
+  test("a stop without a project or a handle, or with a handle that isn't one word, is refused", () => {
+    expect(stopArgs({ handle: "clever-fox" })).toBeNull();
+    expect(stopArgs({ code: "mc2-abc" })).toBeNull();
+    expect(stopArgs({ code: "mc2-abc", handle: "clever fox" })).toBeNull();
+    expect(stopArgs({ code: "mc2-abc", handle: "--all" })).toBeNull();
+    expect(stopArgs([])).toBeNull();
+  });
+
+  test("its last JSON line says how it went; anything else is no answer", () => {
+    expect(readStopped('noise\n{"handle":"clever-fox","alias":"app","stopped":"stopped"}\n')).toBe("stopped");
+    expect(readStopped('{"stopped":"not-running"}')).toBe("not-running");
+    expect(readStopped('{"stopped":"gone"}')).toBeNull();
+    expect(readStopped("kiwi: no such channel")).toBeNull();
   });
 });

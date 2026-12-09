@@ -233,6 +233,9 @@ This computer
                                                  its next turn; no terminal or tmux
   kiwi run --revive                              start again every headless agent on this computer that isn't running,
                                                  resuming its session (the daemon does this every ten seconds)
+  kiwi run --stop [-c CHANNEL] [--as HANDLE]     stop a headless agent and keep it stopped: the daemon won't start it again (so
+                                                 does Ctrl-C or a SIGTERM to its kiwi run); --code CODE --as HANDLE names it by
+                                                 its project's code, --json prints {handle, alias, stopped}
   kiwi up [--dry-run]                            after a restart, bring this computer's seats back: a Claude seat in the pane it ran
                                                  in when that pane is idle at its shell, else one tmux window each (no tmux: prints a
                                                  line per seat to run); Claude seats resume their session, loops restart

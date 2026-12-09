@@ -2,10 +2,11 @@ import { execFile } from "node:child_process"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { resolve } from "node:path"
 import type { Plugin } from "vite"
-import { readStarted, spawnArgs } from "../packages/core/src/agent-start.ts"
+import { readStarted, readStopped, spawnArgs, stopArgs } from "../packages/core/src/agent-start.ts"
 
 const ROUTE = "/__kiwi/spawn"
 const HARNESSES = "/__kiwi/harnesses"
+const STOP = "/__kiwi/stop"
 const ROOT = resolve(import.meta.dirname, "..")
 const START_MS = 60_000
 const MAX_BODY = 8_192
@@ -60,6 +61,34 @@ export function devSpawn(): Plugin {
             reply(res, 200, [])
           }
         })
+      })
+      server.middlewares.use(STOP, (req, res) => {
+        const sameSite = req.headers.origin === `http://${req.headers.host}`
+        if (req.method !== "POST" || !sameSite || !req.headers["content-type"]?.startsWith("application/json")) return reply(res, 403, { error: "only this dev page stops agents" })
+        void body(req)
+          .then((text) => {
+            let given: unknown = null
+            try {
+              given = JSON.parse(text)
+            } catch {
+              // Not JSON: stopArgs refuses it below.
+            }
+            const args = stopArgs(given)
+            if (!args) return reply(res, 400, { error: "that stop is missing its project or handle" })
+            const { argv } = kiwi()
+            execFile(argv[0]!, [...argv.slice(1), ...args], { timeout: START_MS, env: process.env }, (_err, stdout, stderr) => {
+              const stopped = readStopped(String(stdout))
+              if (stopped) reply(res, 200, { stopped })
+              else
+                reply(res, 500, {
+                  error:
+                    String(stderr)
+                      .trim()
+                      .replace(/^kiwi: /, "") || "the agent didn't stop",
+                })
+            })
+          })
+          .catch(() => reply(res, 400, { error: "couldn't read the request" }))
       })
       server.middlewares.use(ROUTE, (req, res) => {
         const sameSite = req.headers.origin === `http://${req.headers.host}`

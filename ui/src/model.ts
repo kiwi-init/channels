@@ -913,6 +913,7 @@ export interface Actions {
   newChannel(title: string): Promise<string>
   startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<string | null>
   cancelCoordinator(code: string): Promise<void>
+  stopAgent(code: string, handle: string): void
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
   setName(name: string): Promise<boolean>

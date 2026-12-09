@@ -18,7 +18,7 @@ export interface AgentStarted {
   place: string | null;
 }
 
-const HANDLE_RE = /^[A-Za-z0-9_.-]{1,32}$/;
+const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
 const WORD_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,79}$/;
 
 export const isWord = (text: string): boolean => WORD_RE.test(text);
@@ -68,6 +68,32 @@ export function spawnArgs(given: unknown): string[] | null {
     ...(s.relay ? ["--relay", s.relay] : []),
     "--json",
   ];
+}
+
+export interface AgentStop {
+  code: string;
+  handle: string;
+}
+
+export type AgentStopped = "stopped" | "stopping" | "not-running";
+
+const STOPPED: readonly AgentStopped[] = ["stopped", "stopping", "not-running"];
+
+export function stopArgs(given: unknown): string[] | null {
+  if (!given || typeof given !== "object" || Array.isArray(given)) return null;
+  const g = given as Record<string, unknown>;
+  if (!text(g.code, 400) || !text(g.handle, 32) || !HANDLE_RE.test(g.handle)) return null;
+  return ["run", "--stop", "--code", g.code.trim(), "--as", g.handle, "--json"];
+}
+
+export function readStopped(stdout: string): AgentStopped | null {
+  try {
+    const o = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as Record<string, unknown>;
+    return STOPPED.find((s) => s === o.stopped) ?? null;
+  } catch {
+    // Not the JSON line kiwi run --stop prints: the stop failed, and stderr says why.
+    return null;
+  }
 }
 
 export function readStarted(stdout: string): AgentStarted | null {
