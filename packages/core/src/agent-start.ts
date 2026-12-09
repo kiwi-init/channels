@@ -7,6 +7,7 @@ export interface AgentStart {
   invite: string;
   harness: SpawnHarness;
   model?: string;
+  effort?: string;
   nick?: string;
   relay?: string;
 }
@@ -28,6 +29,7 @@ export function readAgentStart(given: unknown): AgentStart | null {
   if (!text(g.code, 400) || !text(g.handle, 32) || !HANDLE_RE.test(g.handle) || !text(g.folder, 1024) || !text(g.invite, 1500)) return null;
   if (!isSpawnHarness(g.harness)) return null;
   if (g.model !== undefined && (typeof g.model !== "string" || !WORD_RE.test(g.model))) return null;
+  if (g.effort !== undefined && (typeof g.effort !== "string" || !WORD_RE.test(g.effort))) return null;
   if (g.nick !== undefined && !text(g.nick, 40)) return null;
   if (g.relay !== undefined && (typeof g.relay !== "string" || !/^https?:\/\/[^\s]{1,300}$/.test(g.relay))) return null;
   return {
@@ -37,6 +39,7 @@ export function readAgentStart(given: unknown): AgentStart | null {
     invite: g.invite.trim(),
     harness: g.harness,
     ...(g.model ? { model: g.model } : {}),
+    ...(g.effort ? { effort: g.effort } : {}),
     ...(typeof g.nick === "string" ? { nick: g.nick.trim() } : {}),
     ...(typeof g.relay === "string" ? { relay: g.relay } : {}),
   };
@@ -58,6 +61,7 @@ export function spawnArgs(given: unknown): string[] | null {
     "--harness",
     s.harness,
     ...(s.model ? ["--model", s.model] : []),
+    ...(s.effort ? ["--effort", s.effort] : []),
     ...(s.nick ? ["--nick", s.nick] : []),
     ...(s.relay ? ["--relay", s.relay] : []),
     "--json",

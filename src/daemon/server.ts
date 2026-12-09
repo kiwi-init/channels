@@ -32,7 +32,7 @@ import { pidAlive, processStart } from "../pid.ts";
 import { pruneHookFiles } from "../hooks/delivered.ts";
 import { hooksRows } from "../hooks/install/extra.ts";
 import { computerSettings } from "./settings.ts";
-import { harnessInventory } from "../harness-inventory.ts";
+import { harnessInventory, withKits } from "../harness-inventory.ts";
 import { forgetAtRelay, startMachineInbox } from "./inbox.ts";
 import { remoteRunner } from "./remote.ts";
 import { beatLock, dropLock, lockPath, ownsLock, takeLock } from "./lock.ts";
@@ -1000,7 +1000,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           sendLine(conn, JSON.stringify({ id, ok: true, listeners: [...conns].filter((c) => !c.dead).flatMap((c) => [...c.held]) }));
           break;
         case "harnesses":
-          sendLine(conn, JSON.stringify({ id, ok: true, harnesses: await harnessInventory() }));
+          sendLine(conn, JSON.stringify({ id, ok: true, harnesses: await withKits(await harnessInventory(), false) }));
           break;
         case "admit": {
           const room = readAdmitRoom(params);

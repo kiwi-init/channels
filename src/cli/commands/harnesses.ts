@@ -6,9 +6,10 @@ export const harnessCommands: Record<string, Command> = {
   harnesses: () =>
     Effect.gen(function* () {
       const { daemonHarnesses, ensureDaemon } = yield* Effect.promise(() => import("../../daemon.ts"));
-      const { inventoryText } = yield* Effect.promise(() => import("../../harness-inventory.ts"));
+      const { inventoryText, withKits } = yield* Effect.promise(() => import("../../harness-inventory.ts"));
       yield* Effect.promise(() => ensureDaemon());
-      const rows = yield* Effect.promise(() => daemonHarnesses());
+      const told = yield* Effect.promise(() => daemonHarnesses());
+      const rows = told.some((r) => r.kit) ? told : yield* Effect.promise(() => withKits(told));
       out(opt.json ? JSON.stringify(rows) : inventoryText(rows));
     }),
 };

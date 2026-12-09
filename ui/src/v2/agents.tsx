@@ -1,13 +1,12 @@
-import { useState } from "react"
-
 import { harnessName } from "@kiwi/app/harness.ts"
-import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText } from "@kiwi/core/roles.ts"
+import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText, type RolePref } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { liveOf } from "~/doing"
 import { cx } from "~/kit/bits"
 import { HarnessLogo } from "~/kit/harness-logo"
-import { spawnChoices } from "~/live/harness-rows"
+import { kitOf, spawnChoices } from "~/live/harness-rows"
+import { ModelPick } from "~/v2/model-pick"
 import type { Channel, Person } from "~/model"
 import { useApp } from "~/nav"
 import { shown } from "~/names"
@@ -66,22 +65,22 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
   const { app } = useApp()
   const key = `${ROLE_FACT}${role}`
   const pref = readRolePref(channel.facts?.find((f) => f.key === key)?.value ?? "")
-  const [model, setModel] = useState(pref?.model ?? "")
-  const save = (harness: SpawnHarness | "", typed: string) => {
-    if (!harness) return pref && app.actions.clearFact(channel.code, key)
-    const next = rolePrefText({ harness, ...(typed.trim() ? { model: typed.trim() } : {}), ...(pref?.effort && pref.harness === harness ? { effort: pref.effort } : {}) })
-    if (!pref || next !== rolePrefText(pref)) app.actions.setFact(channel.code, key, next)
+  const who = ROLE_WORDS[role]()
+  const save = (next: RolePref | null) => {
+    if (!next) return pref && app.actions.clearFact(channel.code, key)
+    const text = rolePrefText(next)
+    if (!pref || text !== rolePrefText(pref)) app.actions.setFact(channel.code, key, text)
   }
   return (
     <div className="v2-role-row">
-      <span className="v2-role-name">{ROLE_WORDS[role]()}</span>
+      <span className="v2-role-name">{who}</span>
       <select
         className="v2-role-pick"
-        aria-label={t("v2.agents.harness", { role: ROLE_WORDS[role]() })}
+        aria-label={t("v2.agents.harness", { role: who })}
         value={pref?.harness ?? ""}
         onChange={(e) => {
-          setModel("")
-          save(e.target.value as SpawnHarness | "", "")
+          const harness = e.target.value as SpawnHarness | ""
+          save(harness ? { harness } : null)
         }}
       >
         <option value="">{role === "default" ? "Claude Code" : t("v2.agents.same")}</option>
@@ -91,19 +90,14 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
           </option>
         ))}
       </select>
-      <input
-        className="v2-role-model"
-        aria-label={t("v2.agents.model", { role: ROLE_WORDS[role]() })}
-        placeholder={t("v2.agents.model.default")}
-        value={model}
-        disabled={!pref}
-        spellCheck={false}
-        onChange={(e) => setModel(e.target.value)}
-        onBlur={() => pref && save(pref.harness, model)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur()
-        }}
-      />
+      {pref && (
+        <ModelPick
+          kit={kitOf(app.harnesses, pref.harness)}
+          who={who}
+          chosen={{ ...(pref.model ? { model: pref.model } : {}), ...(pref.effort ? { effort: pref.effort } : {}) }}
+          onChange={(c) => save({ harness: pref.harness, ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}) })}
+        />
+      )}
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import type { Words } from "./words.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
+import type { Kit } from "@kiwi/core/kits.ts"
 import type { TextFont } from "@kiwi/app/theme.ts"
 import type { GithubHealth } from "@kiwi/core/github-health.ts"
 import type { Activity as CoreActivity, COLORS } from "@kiwi/core/protocol.ts"
@@ -910,7 +911,7 @@ export interface Actions {
   joinCommand(code: string, as: { nick?: string; persona?: string }): Promise<string>
   leaveChannel(code: string): void
   newChannel(title: string): Promise<string>
-  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string }): Promise<void>
+  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<void>
   cancelCoordinator(code: string): Promise<void>
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
@@ -1002,7 +1003,7 @@ export interface App {
   channel: Channel | null
   gone?: GoneChannel
   prefs: Prefs
-  harnesses: { id: Harness; label: string; installed: boolean; version?: string; path?: string }[]
+  harnesses: { id: Harness; label: string; installed: boolean; version?: string; path?: string; kit?: Kit }[]
   personas: { id: string; label: string; about: string }[]
   ownPersonalities: Personality[]
   computer: ThisComputer | null

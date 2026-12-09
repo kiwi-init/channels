@@ -1,3 +1,4 @@
+import { readKit, type Kit } from "./kits.ts";
 import { isWakeVia, type WakeHarness, type WakeVia } from "./wake.ts";
 
 export const KNOWN_HARNESSES = ["claude", "codex", "gemini", "cursor", "grok", "opencode", "kimi", "mimo", "pi", "agy", "mcode"] as const satisfies readonly WakeHarness[];
@@ -10,6 +11,7 @@ export interface HarnessRow {
   version: string | null;
   wake: WakeVia | null;
   why: string | null;
+  kit?: Kit;
 }
 
 const isKnownHarness = (v: unknown): v is KnownHarness => typeof v === "string" && (KNOWN_HARNESSES as readonly string[]).includes(v);
@@ -41,6 +43,11 @@ export function readHookRow(x: unknown): HookRow | null {
   return { harness: r.harness, state: r.state, text: text(r.text) ?? r.state };
 }
 
+function kitOf(x: unknown): { kit?: Kit } {
+  const kit = readKit(x);
+  return kit ? { kit } : {};
+}
+
 export function readHarnessRow(x: unknown): HarnessRow | null {
   if (!x || typeof x !== "object") return null;
   const r = x as Record<string, unknown>;
@@ -51,5 +58,10 @@ export function readHarnessRow(x: unknown): HarnessRow | null {
     version: text(r.version),
     wake: isWakeVia(r.wake) ? r.wake : null,
     why: text(r.why),
+    ...kitOf(r.kit),
   };
+}
+
+export function versionIn(text: string): string | null {
+  return /\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?/.exec(text)?.[0] ?? null;
 }

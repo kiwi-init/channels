@@ -1559,3 +1559,30 @@
   padding-top: 0.125rem;
   color: var(--ink-3);
 }
+
+.v2-model-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 6.5rem);
+  gap: 6px;
+}
+
+.v2-model-pick > :only-child {
+  grid-column: 1 / -1;
+}
+
+.v2-new-field .v2-role-pick {
+  height: var(--ctl);
+  padding: 0 10px;
+  border-radius: var(--r-ctl);
+  background: var(--bg-3);
+  font: 400 var(--t-ui) var(--ui);
+}
+
+.v2-model-field {
+  font-family: var(--mono);
+  letter-spacing: -0.01em;
+}
+
+.v2-model-field::placeholder {
+  color: var(--ink-3);
+}

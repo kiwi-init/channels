@@ -110,6 +110,8 @@ try {
   check(`${harness} is woken by a message and answers in the channel`, first !== null, logOf(handle).slice(-3000));
   const session = new RegExp(`${harness}: session (\\S+)`).exec(logOf(handle))?.[1];
   check("its session is recorded", !!session);
+  const runsOn = new RegExp(`${harness}: session \\S+ \\((\\S+)\\)`).exec(logOf(handle))?.[1];
+  check(`it runs a model picked from the catalog (${runsOn ?? "none"})`, !!runsOn && (!model || runsOn === model));
 
   for (const pid of runnerPids(handle)) process.kill(pid, "SIGTERM");
   const down = Date.now() + 30_000;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
+import { CLAUDE_KIT } from "@kiwi/core/kits.ts"
 
 import { demoFile, demoImage, putDemoFile, putDemoImage } from "~/demo/doc-media"
 import { setAccessibilityOption } from "@kiwi/app/accessibility.ts"
@@ -78,8 +79,34 @@ interface State {
 }
 
 const HARNESSES: App["harnesses"] = [
-  { id: "claude", label: "Claude Code", installed: true, version: "2.1.4", path: "~/.local/bin/claude" },
-  { id: "codex", label: "Codex", installed: true, version: "0.52.0", path: "/opt/homebrew/bin/codex" },
+  { id: "claude", label: "Claude Code", installed: true, version: "2.1.4", path: "~/.local/bin/claude", kit: CLAUDE_KIT },
+  {
+    id: "codex",
+    label: "Codex",
+    installed: true,
+    version: "0.52.0",
+    path: "/opt/homebrew/bin/codex",
+    kit: { models: [{ id: "gpt-6", label: "gpt-6" }], efforts: [{ id: "high", label: "High" }], model: "gpt-6", effort: "high" },
+  },
+  {
+    id: "agy",
+    label: "Antigravity CLI",
+    installed: true,
+    version: "1.5.27",
+    path: "~/.local/bin/agy",
+    kit: {
+      models: [
+        { id: "gemini-4-neon", label: "Gemini 4 Neon" },
+        { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+      ],
+      efforts: [
+        { id: "low", label: "Low" },
+        { id: "high", label: "High" },
+      ],
+      model: "gemini-4-neon",
+      effort: "high",
+    },
+  },
   { id: "opencode", label: "OpenCode", installed: false },
   { id: "gemini", label: "Gemini CLI", installed: false },
   { id: "mcode", label: "MiniMax Code", installed: true, version: "0.8.2", path: "~/.local/bin/mcode" },

@@ -15,6 +15,8 @@ import { agentLog, detach } from "../../headless/registry.ts";
 import { HEADLESS, SEAT_TOKEN } from "../../hold.ts";
 import { selfArgv } from "../../hooks/self.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
+import { pickFrom } from "@kiwi/core/kits.ts";
+import { kitFor } from "../../headless/kits.ts";
 import { PROVIDERS } from "../../headless/providers.ts";
 import { word } from "../../up/launch.ts";
 import { args, opt } from "../args.ts";
@@ -111,9 +113,14 @@ interface Launch {
   pref: RolePref;
 }
 
-const launch = (l: Launch) =>
+const launch = (asked: Launch) =>
   Effect.gen(function* () {
-    if (!(yield* found(PROVIDERS[l.pref.harness].program))) return yield* die(`${PROVIDERS[l.pref.harness].program} isn't installed on this computer`);
+    const { label, program } = PROVIDERS[asked.pref.harness];
+    const bin = yield* found(program);
+    if (!bin) return yield* die(`${program} isn't installed on this computer`);
+    const kit = yield* Effect.promise(() => kitFor(asked.pref.harness, bin));
+    const { picked, note } = pickFrom(kit, label, asked.pref);
+    const l: Launch = { ...asked, pref: { harness: asked.pref.harness, ...picked } };
     mkdirSync(l.dir, { recursive: true });
     const script = spawnScript(selfArgv(), {
       ...(l.alias ? { alias: l.alias } : {}),
@@ -135,7 +142,7 @@ const launch = (l: Launch) =>
       KIWI_HARNESS: "",
     });
     if (pid === null) return yield* die(`couldn't start ${l.handle}: see ${log}`);
-    return log;
+    return { log, l, ...(note ? { note } : {}) };
   });
 
 const said = (l: Launch, place: string | null): string =>
@@ -163,8 +170,12 @@ const fromApp = Effect.gen(function* () {
     ...(opt.invite ? { invite: opt.invite } : {}),
     ...(opt.relay ? { relay: opt.relay } : {}),
   };
-  const place = yield* launch(l);
-  out(opt.json ? JSON.stringify({ handle: l.handle, dir: l.dir, place }) : said(l, place));
+  const started = yield* launch(l);
+  out(
+    opt.json
+      ? JSON.stringify({ handle: l.handle, dir: l.dir, place: started.log, ...(started.note ? { note: started.note } : {}) })
+      : [started.note, said(started.l, started.log)].filter(Boolean).join("\n"),
+  );
 });
 
 export const spawnCommands: Record<string, Command> = {
@@ -187,9 +198,9 @@ export const spawnCommands: Record<string, Command> = {
       const nick = opt.nick?.trim() || (opt.role ? `${opt.role[0]!.toUpperCase()}${opt.role.slice(1)}` : undefined);
       const invite = yield* signedInvite(ch.roomId, handle, state.lead === s.me || me.owner ? s.identity : null);
       const l: Launch = { code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir, pref, ...(nick ? { nick } : {}), ...(invite ? { invite } : {}) };
-      const where = yield* launch(l);
-      if (opt.json) return out(JSON.stringify({ handle, dir, place: where }));
-      out(said(l, where));
+      const started = yield* launch(l);
+      if (opt.json) return out(JSON.stringify({ handle, dir, place: started.log, ...(started.note ? { note: started.note } : {}) }));
+      out([started.note, said(started.l, started.log)].filter(Boolean).join("\n"));
       const until = Date.now() + (opt.timeout ? Number.parseInt(opt.timeout, 10) * 1000 || WAIT_MS : WAIT_MS);
       while (Date.now() < until) {
         yield* sleep(POLL_MS);

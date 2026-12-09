@@ -19,6 +19,7 @@ export interface CoordinatorPick {
   folder: string
   harness: SpawnHarness
   model?: string
+  effort?: string
 }
 
 async function startHere(start: AgentStart): Promise<AgentStarted> {
@@ -95,7 +96,17 @@ export async function startCoordinator(code: string, pick: CoordinatorPick, id: 
     if (!nonce) throw new Error(t("v2.start.failed"))
     noteNonce(code, id, nonce)
     if (!liveStart(code, id)) return null
-    return await startHere({ code, handle, folder: pick.folder, invite, harness: pick.harness, nick, relay: relayUrl(), ...(pick.model ? { model: pick.model } : {}) })
+    return await startHere({
+      code,
+      handle,
+      folder: pick.folder,
+      invite,
+      harness: pick.harness,
+      nick,
+      relay: relayUrl(),
+      ...(pick.model ? { model: pick.model } : {}),
+      ...(pick.effort ? { effort: pick.effort } : {}),
+    })
   } catch (err) {
     dropStart(code, id)
     throw err

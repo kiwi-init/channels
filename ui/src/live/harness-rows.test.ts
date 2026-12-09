@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { type HarnessRow } from "@kiwi/core/harnesses.ts"
-import { harnessChoices, LISTED } from "~/live/harness-rows"
+import { harnessChoices, LISTED, waitsForKit } from "~/live/harness-rows"
 import { harnessOf } from "~/live/map"
 
 const row = (harness: HarnessRow["harness"], over: Partial<HarnessRow> = {}): HarnessRow => ({
@@ -31,4 +31,13 @@ test("Antigravity CLI is listed by its own name, and its seats show as agy (T246
   expect(harnessChoices([row("mcode", { version: "0.8.2" })])).toEqual([{ id: "mcode", label: "MiniMax Code", installed: true, version: "0.8.2", path: "/bin/mcode" }])
   expect(harnessOf("antigravity")).toBe("agy")
   expect(LISTED.agy).toBe("agy")
+})
+
+describe("the app asks for the harnesses once more while a catalog is still being read", () => {
+  test("an installed ACP harness without a catalog is worth asking again; one with a catalog, or a missing or non-ACP one, isn't", () => {
+    const kit = { models: [{ id: "m", label: "M" }], efforts: [], model: "m", effort: null, complete: true as const }
+    expect(waitsForKit([row("agy")])).toBe(true)
+    expect(waitsForKit([row("opencode", { kit }), row("agy", { kit })])).toBe(false)
+    expect(waitsForKit([row("agy", { path: null, version: null }), row("codex"), row("claude")])).toBe(false)
+  })
 })

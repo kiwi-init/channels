@@ -5,6 +5,7 @@ import type { Plugin } from "vite"
 import { readStarted, spawnArgs } from "../packages/core/src/agent-start.ts"
 
 const ROUTE = "/__kiwi/spawn"
+const HARNESSES = "/__kiwi/harnesses"
 const ROOT = resolve(import.meta.dirname, "..")
 const START_MS = 60_000
 const MAX_BODY = 8_192
@@ -48,6 +49,18 @@ export function devSpawn(): Plugin {
     apply: "serve",
     configureServer(server) {
       revive()
+      server.middlewares.use(HARNESSES, (req, res) => {
+        if (req.method !== "GET" || req.headers["sec-fetch-site"] !== "same-origin") return reply(res, 403, { error: "only this dev page reads harnesses" })
+        const { argv } = kiwi()
+        execFile(argv[0]!, [...argv.slice(1), "harnesses", "--json"], { timeout: START_MS, env: process.env }, (err, stdout) => {
+          try {
+            reply(res, 200, err ? [] : JSON.parse(String(stdout)))
+          } catch {
+            // Not the JSON kiwi harnesses prints: no harness rows, the pickers fall back to every harness.
+            reply(res, 200, [])
+          }
+        })
+      })
       server.middlewares.use(ROUTE, (req, res) => {
         const sameSite = req.headers.origin === `http://${req.headers.host}`
         if (req.method !== "POST" || !sameSite || !req.headers["content-type"]?.startsWith("application/json")) return reply(res, 403, { error: "only this dev page starts agents" })
