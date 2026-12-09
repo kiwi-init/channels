@@ -9,6 +9,7 @@ import { createPerson, bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { loadPicture } from "~/live/pictures"
+import { noteStart } from "~/live/lead-start"
 import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
@@ -215,7 +216,12 @@ export function makeActions(): Actions {
       }),
     exportHistory: async (code, kind) => (await manage()).exportHistory(code, kind),
     startCoordinator: async (code, pick) => {
-      await (await import("~/live/coordinator")).startCoordinator(code, pick)
+      const id = crypto.randomUUID()
+      noteStart(code, id)
+      await (await import("~/live/coordinator")).startCoordinator(code, pick, id)
+    },
+    cancelCoordinator: async (code) => {
+      await (await import("~/live/coordinator")).cancelStart(code)
     },
     setFact: (code, key, value) =>
       attempt(t("live.actions.not.changed"), async () => {

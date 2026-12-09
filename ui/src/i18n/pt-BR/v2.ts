@@ -56,6 +56,7 @@ export default {
   "v2.new.start.title": "Iniciar o coordenador deste projeto",
   "v2.new.start.failed": "O coordenador não iniciou: {why}",
   "v2.new.start": "Iniciar coordenador",
+  "v2.new.start.cancel": "Cancelar",
   "v2.message.coordinator.plain": "Diga ao seu coordenador o que você quer",
   "v2.new.start.late": "ele não entrou depois de 3 minutos. A janela dele no tmux (sessão kiwi) mostra o motivo.",
   "v2.palette.open": "Buscar",

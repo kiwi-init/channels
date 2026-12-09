@@ -174,12 +174,15 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
   const actions = useActions()
   const [pick, set] = usePick()
   const now = useSyncExternalStore(starts.subscribe, starts.get).get(channel.code)
+  const since = channel.starting
+  const waiting = now?.kind === "starting" || (since !== undefined && now?.kind !== "failed")
   useEffect(() => {
-    if (now?.kind !== "starting") return
-    const late = window.setTimeout(() => mark(channel.code, { kind: "failed", why: t("v2.new.start.late") }), JOIN_WAIT_MS)
+    if (!waiting) return
+    const left = since === undefined ? JOIN_WAIT_MS : JOIN_WAIT_MS - (Date.now() - since)
+    const late = window.setTimeout(() => mark(channel.code, { kind: "failed", why: t("v2.new.start.late") }), Math.max(0, left))
     return () => window.clearTimeout(late)
-  }, [now?.kind, channel.code])
-  if (now?.kind === "starting")
+  }, [waiting, since, channel.code])
+  if (waiting)
     return (
       <div className="v2-new is-inline" role="status">
         <p className="v2-new-wait">
@@ -187,6 +190,22 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
           {t("v2.new.starting")}
         </p>
         <small className="v2-new-note">{t("v2.new.starting.note")}</small>
+        {channel.youOwn && (
+          <footer className="v2-new-foot is-end">
+            <button
+              type="button"
+              className="v2-new-quiet"
+              onClick={() =>
+                void actions.cancelCoordinator(channel.code).then(
+                  () => mark(channel.code, null),
+                  (err: unknown) => mark(channel.code, { kind: "failed", why: err instanceof Error ? err.message : String(err) })
+                )
+              }
+            >
+              {t("v2.new.start.cancel")}
+            </button>
+          </footer>
+        )}
       </div>
     )
   if (!channel.youOwn)

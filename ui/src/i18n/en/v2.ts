@@ -57,6 +57,7 @@ const words = {
   "v2.new.start.title": "Start this project's coordinator",
   "v2.new.start.failed": "The coordinator didn't start: {why}",
   "v2.new.start": "Start coordinator",
+  "v2.new.start.cancel": "Cancel",
   "v2.message.coordinator.plain": "Tell your coordinator what you want",
   "v2.new.start.late": "it hasn't joined after 3 minutes. Its tmux window (session kiwi) says why.",
   "v2.palette.open": "Search",

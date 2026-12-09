@@ -56,6 +56,7 @@ export default {
   "v2.new.start.title": "このプロジェクトのコーディネーターを起動",
   "v2.new.start.failed": "コーディネーターを起動できませんでした: {why}",
   "v2.new.start": "コーディネーターを起動",
+  "v2.new.start.cancel": "キャンセル",
   "v2.message.coordinator.plain": "コーディネーターにやりたいことを伝える",
   "v2.new.start.late": "3 分たっても参加していません。tmux のウィンドウ（セッション kiwi）に理由が出ています。",
   "v2.palette.open": "検索",

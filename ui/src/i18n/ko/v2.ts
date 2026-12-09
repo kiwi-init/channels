@@ -56,6 +56,7 @@ export default {
   "v2.new.start.title": "이 프로젝트의 코디네이터 시작",
   "v2.new.start.failed": "코디네이터가 시작되지 않았습니다: {why}",
   "v2.new.start": "코디네이터 시작",
+  "v2.new.start.cancel": "취소",
   "v2.message.coordinator.plain": "코디네이터에게 원하는 것을 말하세요",
   "v2.new.start.late": "3분이 지나도 참여하지 않았습니다. tmux 창(세션 kiwi)에 이유가 나옵니다.",
   "v2.palette.open": "검색",

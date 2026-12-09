@@ -658,6 +658,7 @@ export interface Channel {
   youTrusted?: boolean
   you: string
   lead?: string
+  starting?: number
   goal?: string
   facts?: Fact[]
   next?: string
@@ -909,6 +910,7 @@ export interface Actions {
   leaveChannel(code: string): void
   newChannel(title: string): Promise<string>
   startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string }): Promise<void>
+  cancelCoordinator(code: string): Promise<void>
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
   setName(name: string): void
