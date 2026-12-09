@@ -9,6 +9,7 @@ export default {
   "v2.link.other": "다른 컴퓨터에서 Channels를 쓰고 있나요? 이 컴퓨터를 연결하세요",
   "v2.project.needs": "{count}개가 확인을 기다림",
   "v2.threads": "스레드",
+  "v2.panel": "스레드와 에이전트",
   "v2.threads.none": "아직 스레드가 없습니다. 코디네이터에게 요청하면 시작합니다.",
   "v2.threads.done": "완료 ({count})",
   "v2.state.needs": "확인 필요",

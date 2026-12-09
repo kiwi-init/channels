@@ -162,7 +162,7 @@ function reachFor(channel: Channel, where: Where, spot: Spot | null, jumping: bo
   return unread !== undefined && unread < since ? unread : null
 }
 
-export function Conversation({ channel, jump, placeholder, keep }: { channel: Channel; jump: Jump | null; placeholder?: string; keep?: (m: Message) => boolean }) {
+export function Conversation({ channel, jump, placeholder, keep, quiet }: { channel: Channel; jump: Jump | null; placeholder?: string; keep?: (m: Message) => boolean; quiet?: boolean }) {
   const nav = useNav()
   const actions = useActions()
   const where: Where = nav.where
@@ -216,7 +216,7 @@ export function Conversation({ channel, jump, placeholder, keep }: { channel: Ch
             <div className="feed" />
           </div>
         ) : (
-          <Feed key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`} channel={channel} where={where} spot={spot} jump={here} doc={doc} keep={keep} />
+          <Feed key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`} channel={channel} where={where} spot={spot} jump={here} doc={doc} keep={keep} quiet={quiet} />
         )}
         {where.kind === "theirs" ? (
           <ReadOnly channel={channel} between={where.between} />
@@ -228,7 +228,23 @@ export function Conversation({ channel, jump, placeholder, keep }: { channel: Ch
   )
 }
 
-function Feed({ channel, where, spot, jump, doc, keep }: { channel: Channel; where: Where; spot: Spot | null; jump: Jump | null; doc: string | null; keep?: ((m: Message) => boolean) | undefined }) {
+function Feed({
+  channel,
+  where,
+  spot,
+  jump,
+  doc,
+  keep,
+  quiet,
+}: {
+  channel: Channel
+  where: Where
+  spot: Spot | null
+  jump: Jump | null
+  doc: string | null
+  keep?: ((m: Message) => boolean) | undefined
+  quiet?: boolean | undefined
+}) {
   const actions = useActions()
   const since = channel.since
   const specAsks = useMemo(() => new Set((channel.specs ?? []).map((s) => s.ask)), [channel.specs])
@@ -779,7 +795,7 @@ function Feed({ channel, where, spot, jump, doc, keep }: { channel: Channel; whe
                 <DocNow channel={channel} where={where} thread={doc} hold={hold} />
               </Suspense>
             )}
-            {working.length > 0 && !channel.loading && <Working people={working} />}
+            {!quiet && working.length > 0 && !channel.loading && <Working people={working} />}
           </div>
           <div className="feed-room" ref={spacer} aria-hidden="true" />
         </div>

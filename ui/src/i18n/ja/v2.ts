@@ -9,6 +9,7 @@ export default {
   "v2.link.other": "別のコンピューターで Channels を使っていますか？このコンピューターをリンク",
   "v2.project.needs": "{count} 件が対応待ち",
   "v2.threads": "スレッド",
+  "v2.panel": "スレッドとエージェント",
   "v2.threads.none": "スレッドはまだありません。コーディネーターに頼むと開始します。",
   "v2.threads.done": "完了 ({count})",
   "v2.state.needs": "対応待ち",

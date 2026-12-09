@@ -4,6 +4,7 @@ import { harnessName } from "@kiwi/app/harness.ts"
 import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
+import { liveOf } from "~/doing"
 import { cx } from "~/kit/bits"
 import { spawnChoices } from "~/live/harness-rows"
 import type { Channel, Person } from "~/model"
@@ -27,14 +28,33 @@ export function agentsOf(channel: Pick<Channel, "people" | "lead">): Person[] {
 }
 
 function AgentRow({ person, lead }: { person: Person; lead: boolean }) {
-  const runs = [lead ? (shown(person) === t("v2.agents.coordinator") ? undefined : t("v2.agents.coordinator")) : person.role, person.harness ? harnessName(person.harness) : undefined, person.model]
-    .filter(Boolean)
-    .join(" · ")
+  const live = liveOf(person)
+  const working = !!live?.busy
+  const meta = live
+    ? live.text
+    : [lead ? (shown(person) === t("v2.agents.coordinator") ? undefined : t("v2.agents.coordinator")) : person.role, person.harness ? harnessName(person.harness) : undefined, person.model]
+        .filter(Boolean)
+        .join(" · ")
+  const detail = [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · ")
   return (
-    <div className="v2-menu-row is-static">
-      <span className={cx("v2-indicator", person.presence === "online" ? (person.activity ? "is-working" : "is-done") : "is-todo")} />
-      <span className="v2-agent-name">{shown(person)}</span>
-      {runs && <span className="v2-agent-runs">{runs}</span>}
+    <div className="v2-rail-row is-static" title={detail || undefined}>
+      <span className={cx("v2-dot", working ? "is-working" : person.presence === "online" ? "is-online" : "is-idle")} />
+      <span className="v2-rail-text">
+        <span className="v2-rail-name">{shown(person)}</span>
+        {meta && <span className={cx("v2-rail-meta", working && "is-live")}>{meta}</span>}
+      </span>
+    </div>
+  )
+}
+
+export function AgentList({ channel }: { channel: Channel }) {
+  const agents = agentsOf(channel)
+  if (agents.length === 0) return <p className="v2-rail-empty">{t("v2.agents.none")}</p>
+  return (
+    <div className="v2-rail-list">
+      {agents.map((p) => (
+        <AgentRow key={p.name} person={p} lead={p.name === channel.lead} />
+      ))}
     </div>
   )
 }
@@ -85,38 +105,32 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
   )
 }
 
-export function AgentsMenu({ channel }: { channel: Channel }) {
+export function RoutingPanel({ channel }: { channel: Channel }) {
   const { app } = useApp()
-  const agents = agentsOf(channel)
   const leadOnly = !!channel.mainLeadOnly
   return (
-    <div className="v2-popup v2-agents-menu">
-      <div className="v2-menu-scroll">
-        <p className="v2-menu-head">{t("v2.agents")}</p>
-        {agents.length === 0 ? <p className="v2-menu-note">{t("v2.agents.none")}</p> : agents.map((p) => <AgentRow key={p.name} person={p} lead={p.name === channel.lead} />)}
-        <hr className="v2-divider" />
-        <p className="v2-menu-head">{t("v2.agents.roles")}</p>
-        <p className="v2-menu-note">{t("v2.agents.roles.note")}</p>
+    <div className="v2-routing">
+      <p className="v2-rail-empty">{t("v2.agents.roles.note")}</p>
+      <div className="v2-role-list">
         {ROLE_NAMES.map((role) => (
-          <RoleRow key={role} channel={channel} role={role} />
+          <RoleRow key={`${channel.code}:${role}`} channel={channel} role={role} />
         ))}
-        <hr className="v2-divider" />
-        <button
-          type="button"
-          className="v2-menu-row is-tall"
-          role="switch"
-          aria-checked={leadOnly}
-          disabled={!channel.youOwn}
-          title={channel.youOwn ? undefined : t("v2.agents.owner.only")}
-          onClick={() => app.actions.setMainLeadOnly(channel.code, !leadOnly)}
-        >
-          <span className="v2-menu-text">
-            <span className="v2-menu-title">{t("v2.agents.main.lead")}</span>
-            <span className="v2-menu-desc">{t(leadOnly ? "v2.agents.main.lead.on" : "v2.agents.main.lead.off")}</span>
-          </span>
-          <span className={cx("v2-switch", leadOnly && "is-on")} />
-        </button>
       </div>
+      <button
+        type="button"
+        className="v2-rail-row is-switch"
+        role="switch"
+        aria-checked={leadOnly}
+        disabled={!channel.youOwn}
+        title={channel.youOwn ? undefined : t("v2.agents.owner.only")}
+        onClick={() => app.actions.setMainLeadOnly(channel.code, !leadOnly)}
+      >
+        <span className="v2-rail-text">
+          <span className="v2-rail-name">{t("v2.agents.main.lead")}</span>
+          <span className="v2-rail-meta">{t(leadOnly ? "v2.agents.main.lead.on" : "v2.agents.main.lead.off")}</span>
+        </span>
+        <span className={cx("v2-switch", leadOnly && "is-on")} />
+      </button>
     </div>
   )
 }

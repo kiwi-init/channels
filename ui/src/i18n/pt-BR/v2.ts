@@ -9,6 +9,7 @@ export default {
   "v2.link.other": "Já usa o Channels em outro computador? Vincule este",
   "v2.project.needs": "{count} precisam de você",
   "v2.threads": "Threads",
+  "v2.panel": "Tópicos e agentes",
   "v2.threads.none": "Ainda não há threads. Peça algo ao coordenador e ele inicia uma.",
   "v2.threads.done": "Concluídas ({count})",
   "v2.state.needs": "Precisa de você",
