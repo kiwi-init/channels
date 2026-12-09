@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { versionProblems } from "../desktop/scripts/el-release-check.ts";
 import { icoOf } from "../desktop/scripts/ico.ts";
 import { appBun } from "../desktop/src/cli.ts";
 import { unpacked } from "../desktop/src/search-spawn.ts";
@@ -39,5 +40,19 @@ describe("the Windows icon", () => {
     expect([ico[22], ico[23], view.getUint32(22 + 8, true), view.getUint32(22 + 12, true)]).toEqual([0, 0, 6, 43]);
     expect([...ico.subarray(38, 43)]).toEqual([...small]);
     expect([...ico.subarray(43)]).toEqual([...big]);
+  });
+});
+
+describe("a release's version.json", () => {
+  test("names the release bundle id, the stable channel and this version", () => {
+    expect(versionProblems(JSON.stringify({ identifier: "com.kiwiinit.channels", version: "2026.12.7", channel: "stable" }), "2026.12.7")).toEqual([]);
+  });
+
+  test("is refused for a test or dev build, another channel or another version", () => {
+    expect(versionProblems(JSON.stringify({ identifier: "com.kiwiinit.channels.test", version: "2026.12.6", channel: "electron" }), "2026.12.7")).toEqual([
+      "version.json names com.kiwiinit.channels.test, not com.kiwiinit.channels",
+      "version.json's channel is electron, not stable",
+      "version.json says 2026.12.6, not 2026.12.7",
+    ]);
   });
 });

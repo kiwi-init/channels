@@ -6,6 +6,9 @@ on:
       rehearsal:
         type: boolean
         default: false
+      shell:
+        type: string
+        default: ""
     secrets:
       MAC_CERT_P12_BASE64:
         required: false
@@ -22,12 +25,15 @@ permissions:
   contents: read
 
 env:
+  STABLE_SHELL: eb
   ELECTRON_LAST_MAC_ARM64: v0.26.0
   UPSTREAM_ELECTROBUN_LAST_MAC_ARM64: v2026.10.6
 
 jobs:
   version:
     runs-on: ubuntu-latest
+    outputs:
+      shell: ${{ steps.shell.outputs.shell }}
     permissions:
       contents: read
       pull-requests: read
@@ -67,6 +73,17 @@ jobs:
 
       - name: Check the changelog has this version
         run: bun scripts/changelog.ts --notes "$TAG" > /dev/null
+
+      - id: shell
+        name: Pick the desktop shell (the shell input, else STABLE_SHELL)
+        env:
+          SHELL_INPUT: ${{ inputs.shell }}
+        run: |
+          shell="$SHELL_INPUT"
+          [ -n "$shell" ] || shell="$STABLE_SHELL"
+          case "$shell" in eb|el) ;; *) echo "::error::shell is $shell: eb or el"; exit 1 ;; esac
+          echo "$TAG builds the desktop app with $shell"
+          echo "shell=$shell" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -121,6 +138,7 @@ jobs:
 
   desktop-mac-eb:
     needs: version
+    if: needs.version.outputs.shell == 'eb'
     runs-on: macos-latest
     timeout-minutes: 60
     environment: ${{ (!inputs.rehearsal || github.ref == 'refs/heads/main') && 'release' || '' }}
@@ -238,6 +256,7 @@ jobs:
 
   desktop-linux-eb:
     needs: version
+    if: needs.version.outputs.shell == 'eb'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -324,6 +343,7 @@ jobs:
 
   desktop-linux-eb-arm64:
     needs: version
+    if: needs.version.outputs.shell == 'eb'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -410,6 +430,7 @@ jobs:
 
   desktop-windows-eb:
     needs: version
+    if: needs.version.outputs.shell == 'eb'
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -475,5 +496,85 @@ jobs:
           name: ${{ inputs.rehearsal && 'rehearsal' || 'release' }}-desktop-windows-eb
           retention-days: ${{ inputs.rehearsal && 3 || 0 }}
           path: out/Channels-*-windows-x64-Setup.zip
+          if-no-files-found: error
+          overwrite: true
+
+  desktop-el:
+    name: desktop-el (${{ matrix.platform }} ${{ matrix.arch }})
+    needs: version
+    if: needs.version.outputs.shell == 'el'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    environment: ${{ (!inputs.rehearsal || github.ref == 'refs/heads/main') && 'release' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, platform: mac, arch: arm64 }
+          - { os: ubuntu-24.04, platform: linux, arch: x64 }
+          - { os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
+          - { os: windows-latest, platform: win, arch: x64 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/stamp
+
+      - uses: ./.github/actions/setup
+
+      - if: runner.os == 'Linux'
+        name: secret-tool, which the AppImage bundles
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libsecret-tools
+
+      - name: Build the renderer
+        run: bun run ui:build
+
+      - if: runner.os != 'Windows'
+        name: The tmux and libkiwi-vt the app bundles, built from their pinned sources
+        uses: ./.github/actions/own-tools
+        with:
+          arch: ${{ matrix.arch }}
+          cache: "false"
+
+      - if: runner.os == 'macOS'
+        uses: ./.github/actions/mac-keychain
+        with:
+          cert-p12-base64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          cert-password: ${{ secrets.MAC_CERT_PASSWORD }}
+          api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
+
+      - name: Pack, sign and notarize, then check its fuses, signature and size budgets
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          REHEARSAL: ${{ inputs.rehearsal }}
+        run: bun desktop/scripts/el-pack.ts --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --kind release --out out
+
+      - name: The app is a stable release whose kiwi, tmux and libkiwi-vt run
+        run: |
+          case "${{ matrix.platform }}" in
+            mac) resources="out/${{ matrix.arch == 'arm64' && 'mac-arm64' || 'mac' }}/Channels.app/Contents/Resources" ;;
+            win) resources="out/win-unpacked/resources" ;;
+            linux)
+              image="$PWD/$(ls out/Channels-*-linux-*.AppImage)"
+              (cd "$RUNNER_TEMP" && "$image" --appimage-extract > /dev/null)
+              resources="$RUNNER_TEMP/squashfs-root/resources"
+              ls "$resources/app.asar" "$resources/secret-tool" "$RUNNER_TEMP/squashfs-root/channels" ;;
+          esac
+          bun desktop/scripts/el-release-check.ts "$resources"
+          rm -rf "$RUNNER_TEMP/squashfs-root"
+
+      - name: Upload
+        if: ${{ !inputs.rehearsal || github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.rehearsal && 'rehearsal' || 'release' }}-desktop-el-${{ matrix.platform }}-${{ matrix.arch }}
+          retention-days: ${{ inputs.rehearsal && 3 || 0 }}
+          path: |
+            out/Channels-*.zip
+            out/Channels-*.dmg
+            out/Channels-*.AppImage
           if-no-files-found: error
           overwrite: true
