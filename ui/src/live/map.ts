@@ -128,7 +128,9 @@ type StateMember = ChannelState["members"] extends ReadonlyMap<string, infer M> 
 
 const OS: Record<string, string> = { macos: "macOS", linux: "Linux", windows: "Windows" }
 
-const specsOf = (card: Card): string => [[card.os && (OS[card.os] ?? card.os), card.arch].filter(Boolean).join(" "), card.cpu, card.memory].filter(Boolean).join(" · ")
+const platformOf = (card: Card): string => [card.os && (OS[card.os] ?? card.os), card.arch].filter(Boolean).join(" ")
+
+const specsOf = (card: Card): string => [platformOf(card), card.cpu, card.memory].filter(Boolean).join(" · ")
 
 function activityOf(here: Online | undefined): Activity | undefined {
   const a = here?.activity
@@ -210,6 +212,8 @@ function personOf(state: ChannelState, m: StateMember, record: RosterMember | un
     ...(!human && modelOf(m.runs?.model, here?.activity?.model, m.card?.model) ? { model: modelOf(m.runs?.model, here?.activity?.model, m.card?.model) } : {}),
     ...(record?.from?.label ? { machine: record.from.label } : {}),
     ...(!human && specs ? { specs } : {}),
+    ...(!human && m.card && platformOf(m.card) ? { platform: platformOf(m.card) } : {}),
+    ...(!human && m.card ? { has: [...(m.card.tools ?? []), m.card.os ?? "", m.card.arch ?? ""].map((x) => x.trim().toLowerCase()).filter(Boolean) } : {}),
     ...(!human && m.card?.tools?.length ? { tools: m.card.tools } : {}),
     ...(m.card?.repo ? { repo: m.card.repo, outside: outsideRepos(state, m.card) } : {}),
     ...(m.card?.repo && m.card.branch ? { branch: m.card.branch } : {}),

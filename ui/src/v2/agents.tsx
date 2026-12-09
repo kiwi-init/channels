@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
+import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
 import { suggest, type Rewire, type Score } from "@kiwi/core/outcomes.ts"
 import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf, type RolePref } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
@@ -30,6 +31,13 @@ export function agentsOf(channel: Pick<Channel, "people" | "lead">): Person[] {
   return channel.people.filter((p) => p.kind === "agent").sort((a, b) => Number(b.name === channel.lead) - Number(a.name === channel.lead) || a.name.localeCompare(b.name))
 }
 
+const PLAIN_TOOLS = new Set(["git", "bun", "node", "npm", "pnpm", "yarn", "gh"])
+
+export function machineLine(person: Pick<Person, "platform" | "tools">): string {
+  const notable = (person.tools ?? []).filter((x) => !PLAIN_TOOLS.has(x.toLowerCase()))
+  return [person.platform, notable.join(" ")].filter(Boolean).join(" · ")
+}
+
 function StopAgent({ name, onStop }: { name: string; onStop: () => void }) {
   const [sure, setSure] = useState(false)
   return (
@@ -54,7 +62,15 @@ function AgentRow({ person, lead, onStop }: { person: Person; lead: boolean; onS
     : [lead ? (shown(person) === t("v2.agents.coordinator") ? undefined : t("v2.agents.coordinator")) : person.role, person.harness ? harnessName(person.harness) : undefined, person.model]
         .filter(Boolean)
         .join(" · ")
-  const detail = [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · ")
+  const detail = [
+    [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · "),
+    person.machine,
+    person.specs,
+    person.tools?.length ? person.tools.join(", ") : undefined,
+  ]
+    .filter(Boolean)
+    .join("\n")
+  const kit = machineLine(person)
   return (
     <div className="v2-rail-row is-static v2-agent-row" title={detail || undefined}>
       <span className={cx("v2-rail-logo", working && "is-working", person.presence === "offline" && "is-off")}>
@@ -63,6 +79,7 @@ function AgentRow({ person, lead, onStop }: { person: Person; lead: boolean; onS
       <span className="v2-rail-text">
         <span className="v2-rail-name">{shown(person)}</span>
         {meta && <span className={cx("v2-rail-meta", working && "is-live")}>{meta}</span>}
+        {kit && <span className="v2-rail-kit">{kit}</span>}
       </span>
       {onStop && <StopAgent name={shown(person)} onStop={onStop} />}
     </div>
@@ -115,9 +132,11 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
           kit={kitOf(app.harnesses, pref.harness)}
           who={who}
           chosen={{ ...(pref.model ? { model: pref.model } : {}), ...(pref.effort ? { effort: pref.effort } : {}) }}
-          onChange={(c) => save({ harness: pref.harness, ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}) })}
+          onChange={(c) => save({ harness: pref.harness, ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}), ...(pref.needs ? { needs: pref.needs } : {}) })}
         />
       )}
+      {pref && <NeedsField key={(pref.needs ?? []).join(",")} who={who} needs={pref.needs ?? []} onChange={(needs) => save({ ...pref, needs })} />}
+      {pref?.needs?.length ? <Gate needs={pref.needs} agents={agentsOf(channel)} /> : null}
       <ScoreLine scores={channel.scores ?? []} harness={pref?.harness ?? (role === "default" ? "claude" : null)} />
     </div>
   )
@@ -167,7 +186,11 @@ function Rewires({ channel }: { channel: Channel }) {
             className="v2-new-go"
             onClick={() => {
               const was = roles.get(r.role)
-              app.actions.setFact(channel.code, `${ROLE_FACT}${r.role}`, rolePrefText({ harness: r.to as SpawnHarness, ...(was && was.harness === r.to ? was : {}) }))
+              app.actions.setFact(
+                channel.code,
+                `${ROLE_FACT}${r.role}`,
+                rolePrefText({ ...(was && was.harness === r.to ? was : {}), harness: r.to as SpawnHarness, ...(was?.needs ? { needs: was.needs } : {}) })
+              )
             }}
           >
             {t("v2.rewire.apply", { role: ROLE_WORDS[r.role](), to: harnessName(r.to as SpawnHarness) })}
@@ -175,6 +198,50 @@ function Rewires({ channel }: { channel: Channel }) {
         </div>
       ))}
     </div>
+  )
+}
+
+function NeedsField({ who, needs, onChange }: { who: string; needs: readonly string[]; onChange: (needs: string[]) => void }) {
+  const [text, setText] = useState(needs.join(", "))
+  const commit = () => {
+    const next = cleanNeeds(text)
+    if (next.join(",") !== needs.join(",")) onChange(next)
+  }
+  return (
+    <input
+      className="v2-role-pick v2-model-field"
+      aria-label={t("v2.agents.needs", { role: who })}
+      placeholder={t("v2.agents.needs.free")}
+      spellCheck={false}
+      autoComplete="off"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit()
+      }}
+    />
+  )
+}
+
+export function gateOf(needs: readonly string[], agents: readonly Pick<Person, "name" | "has">[]): { fit: string[]; missing: string[] } {
+  const fit = agents.filter((a) => fits({ tools: a.has ?? [] }, needs).ok).map((a) => a.name)
+  return { fit, missing: fit.length ? [] : missingAcross(needs, agents) }
+}
+
+function missingAcross(needs: readonly string[], agents: readonly Pick<Person, "has">[]): string[] {
+  return agents.reduce<string[]>((best, a) => {
+    const { missing } = fits({ tools: a.has ?? [] }, needs)
+    return missing.length < best.length ? missing : best
+  }, cleanNeeds(needs))
+}
+
+function Gate({ needs, agents }: { needs: readonly string[]; agents: readonly Person[] }) {
+  const { fit, missing } = gateOf(needs, agents)
+  return (
+    <p className={cx("v2-role-gate", !fit.length && "is-shut")} title={fit.length ? fit.join(", ") : undefined}>
+      {fit.length ? t("v2.agents.gate.open", { needs: needs.join(", "), fit: fit.length, all: agents.length }) : t("v2.agents.gate.shut", { missing: missing.join(", ") })}
+    </p>
   )
 }
 

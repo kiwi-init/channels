@@ -77,7 +77,9 @@ export interface Person {
   model?: string
   machine?: string
   specs?: string
+  platform?: string
   tools?: readonly string[]
+  has?: readonly string[]
   repo?: string
   branch?: string
   outside?: boolean
