@@ -24,6 +24,7 @@ import { loadRex, useRex } from "~/theme/rex"
 import { activeTheme, wantsRex } from "~/theme/themes"
 import { closeFocused } from "~/panes/store"
 import { v2Wanted } from "~/v2/flag"
+import { useNoMatch } from "~/start/no-match"
 
 const Settings = later(() => import("~/settings/settings").then((m) => m.Settings))
 const FirstRun = later(() => import("~/start/first-run").then((m) => m.FirstRun))
@@ -64,6 +65,7 @@ export function Root(props: RootProps) {
 
 function Shown({ app, nav, go, broken }: RootProps) {
   const [v2] = useState(v2Wanted)
+  const missed = useNoMatch()
   const [toasts, toast, dismissToast] = useToasts()
   const ctx = useMemo(() => ({ app, nav, go, toast }), [app, nav, go, toast])
   const latest = useRef(app)
@@ -99,7 +101,7 @@ function Shown({ app, nav, go, broken }: RootProps) {
   useHistoryKeys(go, !!nav.modal)
   useTheme(app)
 
-  if (!app.account || app.signIn?.stage === "sign-in")
+  if (!app.account || app.signIn?.stage === "sign-in" || (v2 && (app.enrolling || missed)))
     return (
       <Parts ctx={ctx}>
         <ActContext value={act}>

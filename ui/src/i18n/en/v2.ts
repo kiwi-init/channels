@@ -7,6 +7,7 @@ const words = {
   "v2.projects": "Projects",
   "v2.settings": "Settings",
   "v2.projects.empty": "No projects yet. Start one and tell its coordinator what you want.",
+  "v2.link.other": "Already use Channels on another computer? Link this one",
   "v2.project.needs": "{count} need you",
   "v2.threads": "Threads",
   "v2.threads.none": "No threads yet. Ask the coordinator for something and it starts one.",

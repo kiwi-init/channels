@@ -323,6 +323,11 @@ function Home() {
                 <span className="v2-pill-label">{t("v2.new.project")}</span>
               </button>
             </div>
+            {app.account && !app.account.devices?.length && (
+              <button type="button" className="v2-link-other" onClick={() => app.actions.enrollBegin()}>
+                {t("v2.link.other")}
+              </button>
+            )}
           </div>
         )}
         {cards.map((card) => (

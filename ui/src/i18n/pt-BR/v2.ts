@@ -6,6 +6,7 @@ export default {
   "v2.projects": "Projetos",
   "v2.settings": "Configurações",
   "v2.projects.empty": "Ainda não há projetos. Crie um e diga ao coordenador o que você quer.",
+  "v2.link.other": "Já usa o Channels em outro computador? Vincule este",
   "v2.project.needs": "{count} precisam de você",
   "v2.threads": "Threads",
   "v2.threads.none": "Ainda não há threads. Peça algo ao coordenador e ele inicia uma.",

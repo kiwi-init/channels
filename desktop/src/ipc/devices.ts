@@ -5,6 +5,7 @@ import type { Serves } from "../calls.ts";
 import { publicPerson } from "../guard.ts";
 import { publicAccess } from "../public-channel.ts";
 import { createDeviceHost, createEnrollee, type DeviceHost } from "../devices.ts";
+import { freshPerson, takeLinked } from "../fresh-person.ts";
 import { signInToken } from "../signin.ts";
 import { mutate, store, upsertComputer } from "../store.ts";
 
@@ -19,8 +20,8 @@ export function storeDeviceHost(): DeviceHost {
   return createDeviceHost({
     relayUrl: () => store.relayUrl,
     token: () => signInToken(),
-    person,
-    who,
+    person: () => (freshPerson(store) ? null : person()),
+    who: () => (freshPerson(store) ? null : who()),
     device: () => store.device ?? null,
     saveDevice: (d) => mutate((s) => (s.device = d)),
     links: () => store.deviceLinks ?? [],
@@ -60,13 +61,8 @@ export function devicesCalls(
   const enrollee = createEnrollee({
     relayUrl: () => store.relayUrl,
     token: () => signInToken(),
-    who,
-    enrolled: (grant, device) =>
-      mutate((s) => {
-        s.device = device;
-        s.enrolled = grant.person;
-        s.deviceLinks = grant.links;
-      }),
+    who: () => (freshPerson(store) ? null : who()),
+    enrolled: (grant, device) => mutate((s) => takeLinked(s, grant, device)),
     label,
     os: osName,
   });

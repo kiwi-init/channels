@@ -277,11 +277,16 @@ export function makeActions(): Actions {
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),
     joinChannel: async (typed, name) => (await joining()).joinChannel(typed, name),
-    setName: (name) =>
-      attempt(t("live.actions.name.not.saved"), async () => {
+    setName: async (name) => {
+      try {
         if (secrets().person) throw new Error(t("live.actions.name.stays"))
         await createPerson(name.trim())
-      }),
+        return true
+      } catch (err) {
+        announce(t("live.run.failed", { what: t("live.actions.name.not.saved"), why: say(err) }), "error")
+        return false
+      }
+    },
     setPrefs,
     setMute: (code, room, on) => void rare().then((r) => r.setMute(code, room, on)),
     searchOlder: (code, query, before) => import("~/live/older").then((o) => o.searchOlder(code, query, before)),

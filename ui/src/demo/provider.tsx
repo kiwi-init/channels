@@ -1375,7 +1375,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         })
         return code
       },
-      setName: (name) => setState((s) => (s.account ? { ...s, account: { ...s.account, name } } : { ...s, account: { ...DEMO_ACCOUNT, name } })),
+      setName: (name) => {
+        setState((s) => (s.account ? { ...s, account: { ...s.account, name } } : { ...s, account: { ...DEMO_ACCOUNT, name } }))
+        return Promise.resolve(true)
+      },
       setPrefs: (p) => {
         if (p.reduceTransparency !== undefined) setAccessibilityOption("reduce-transparency", p.reduceTransparency)
         if (tabsDemo(scenario) && (p.folders || p.tabOrder)) setOwnPrefs({ ...(p.folders ? { folders: p.folders } : {}), ...(p.tabOrder ? { tabOrder: p.tabOrder } : {}) })

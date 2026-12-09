@@ -34,10 +34,10 @@ const newPerson = (): string => render(<FirstRun />, { account: null, channels: 
 const noChannels = (): string => render(<Welcome />, { account: { name: "maya" }, channels: [] })
 const withChannels = (): string => render(<Welcome />, { account: { name: "maya" }, channels: [tile("c1")] })
 
-const before = { window: globalThis.window, localStorage: globalThis.localStorage }
+const before = { window: globalThis.window, localStorage: globalThis.localStorage, location: globalThis.location }
 
 beforeAll(() => {
-  Object.assign(globalThis, { window: still, localStorage: storage })
+  Object.assign(globalThis, { window: still, localStorage: storage, location: { search: "" } })
 })
 
 afterAll(() => {
@@ -77,5 +77,18 @@ describe("the onboarding shows only on a computer that hasn't finished it, while
     expect(onboarded(true)).toBe(true)
     expect(kept.get("ui.onboarded")).toBe("1")
     expect(noChannels()).not.toContain(ONBOARDING)
+  })
+})
+
+describe("v2 has no onboarding: a first run lands in the app", () => {
+  test("a new person sees neither the intro nor a name step", () => {
+    kept.set("kiwi:v2", "1")
+    try {
+      const page = newPerson()
+      expect(page).not.toContain(ONBOARDING)
+      expect(page).not.toContain('aria-label="Your name"')
+    } finally {
+      kept.delete("kiwi:v2")
+    }
   })
 })

@@ -89,7 +89,7 @@ function SignedIn({ login }: { login: string }) {
       <h1 className="start-word">{t("start.github.signed.in", { login })}</h1>
       {name !== login && <p className="start-lede">{t("start.github.seen.as", { name })}</p>}
       <div className="start-row start-go">
-        <button type="button" className="btn is-primary" autoFocus onClick={() => app.actions.setName(name)}>
+        <button type="button" className="btn is-primary" autoFocus onClick={() => void app.actions.setName(name)}>
           {t("start.github.continue")}
         </button>
       </div>

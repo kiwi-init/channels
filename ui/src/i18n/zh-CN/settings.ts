@@ -240,6 +240,7 @@ export default {
   "settings.computers.its.settings": "它的设置",
   "settings.computers.add.computer": "添加电脑",
   "settings.computers.link.phone": "关联手机",
+  "settings.computers.link.this": "将这台电脑关联到另一台",
   "settings.computers.how.phone": "在手机上打开 Channels 并点按“登录”。此应用随后会要求输入手机上显示的 6 位数字。",
   "settings.computers.how.computer": "在另一台电脑上运行此命令。此应用随后会要求输入那台电脑显示的 6 位数字。",
   "settings.computers.copy.command": "复制命令",

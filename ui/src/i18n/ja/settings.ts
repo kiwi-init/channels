@@ -242,6 +242,7 @@ export default {
   "settings.computers.its.settings": "このデバイスの設定",
   "settings.computers.add.computer": "コンピューターを追加",
   "settings.computers.link.phone": "スマートフォンをリンク",
+  "settings.computers.link.this": "このコンピューターを他のコンピューターにリンク",
   "settings.computers.how.phone": "スマートフォンで Channels を開き、サインインをタップしてください。表示された6桁の数字を、このアプリが尋ねます。",
   "settings.computers.how.computer": "もう一方のコンピューターでこれを実行してください。表示された6桁の数字を、このアプリが尋ねます。",
   "settings.computers.copy.command": "コマンドをコピー",

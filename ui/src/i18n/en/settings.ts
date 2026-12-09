@@ -243,6 +243,7 @@ const words = {
   "settings.computers.its.settings": "Its settings",
   "settings.computers.add.computer": "Add a computer",
   "settings.computers.link.phone": "Link a phone",
+  "settings.computers.link.this": "Link this computer to your other one",
   "settings.computers.how.phone": "Open Channels on the phone and tap Sign In. This app then asks for the 6 digits it shows.",
   "settings.computers.how.computer": "Run this on the other computer. This app then asks for the 6 digits it shows.",
   "settings.computers.copy.command": "Copy the command",

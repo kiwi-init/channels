@@ -792,6 +792,20 @@
   margin: 0;
 }
 
+.v2-link-other {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--c-r9);
+  background: none;
+  color: var(--p-desc);
+  font: inherit;
+  cursor: default;
+}
+
+.v2-link-other:hover {
+  color: var(--p-body);
+}
+
 .v2 .chip {
   align-items: center;
   height: 30px;

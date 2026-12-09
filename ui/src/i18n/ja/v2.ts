@@ -6,6 +6,7 @@ export default {
   "v2.projects": "プロジェクト",
   "v2.settings": "設定",
   "v2.projects.empty": "プロジェクトはまだありません。作成して、コーディネーターにやりたいことを伝えましょう。",
+  "v2.link.other": "別のコンピューターで Channels を使っていますか？このコンピューターをリンク",
   "v2.project.needs": "{count} 件が対応待ち",
   "v2.threads": "スレッド",
   "v2.threads.none": "スレッドはまだありません。コーディネーターに頼むと開始します。",

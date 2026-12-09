@@ -242,6 +242,7 @@ export default {
   "settings.computers.its.settings": "Configurações dele",
   "settings.computers.add.computer": "Adicionar um computador",
   "settings.computers.link.phone": "Vincular um celular",
+  "settings.computers.link.this": "Vincular este computador ao outro",
   "settings.computers.how.phone": "Abra o Channels no celular e toque em Entrar. Este app então pede os 6 dígitos que ele mostra.",
   "settings.computers.how.computer": "Rode isto no outro computador. Este app então pede os 6 dígitos que ele mostra.",
   "settings.computers.copy.command": "Copiar o comando",

@@ -242,6 +242,7 @@ export default {
   "settings.computers.its.settings": "이 기기의 설정",
   "settings.computers.add.computer": "컴퓨터 추가",
   "settings.computers.link.phone": "휴대폰 연결",
+  "settings.computers.link.this": "이 컴퓨터를 다른 컴퓨터에 연결",
   "settings.computers.how.phone": "휴대폰에서 Channels를 열고 로그인을 탭하세요. 그러면 이 앱이 휴대폰에 표시된 6자리 숫자를 묻습니다.",
   "settings.computers.how.computer": "다른 컴퓨터에서 이 명령을 실행하세요. 그러면 이 앱이 그 컴퓨터에 표시된 6자리 숫자를 묻습니다.",
   "settings.computers.copy.command": "명령 복사",

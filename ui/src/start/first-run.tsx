@@ -1,5 +1,5 @@
 import "~/i18n/en/shell-later"
-import { lazy, Suspense, useId, useState } from "react"
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react"
 
 import "~/styles/start.css"
 import { cx } from "~/kit/bits"
@@ -8,6 +8,8 @@ import { onboarded } from "~/start/onboarded"
 import { Onboarding } from "~/start/onboarding"
 import { t } from "~/i18n/i18n"
 import { useNoMatch } from "~/start/no-match"
+import { computerName } from "~/start/own-name"
+import { v2Wanted } from "~/v2/flag"
 
 const Enroll = lazy(() => import("~/start/enroll"))
 const NoMatch = lazy(() => import("~/start/enroll").then((m) => ({ default: m.NoMatch })))
@@ -26,7 +28,7 @@ function problemWith(name: string): string | null {
 export function FirstRun() {
   const { app } = useApp()
   const [intro, setIntro] = useState(() => {
-    const show = !app.account && !onboarded(false)
+    const show = !app.account && !v2Wanted() && !onboarded(false)
     if (show)
       void import("~/meadow/meadow").catch(() => {
         // The intro loads it again itself and shows without the scene if it can't.
@@ -72,7 +74,29 @@ function FirstStep() {
         </Suspense>
       </main>
     )
-  return <NameForm />
+  return v2Wanted() ? <OwnName /> : <NameForm />
+}
+
+function OwnName() {
+  const { app } = useApp()
+  const setName = app.actions.setName
+  const [failed, setFailed] = useState(false)
+  const asked = useRef(false)
+  useEffect(() => {
+    if (asked.current) return
+    asked.current = true
+    void computerName()
+      .then(setName)
+      .then((made) => {
+        if (!made) setFailed(true)
+      })
+  }, [setName])
+  if (failed) return <NameForm />
+  return (
+    <main className="start-first">
+      <div className="start-drag" />
+    </main>
+  )
 }
 
 function NameForm() {
@@ -90,7 +114,7 @@ function NameForm() {
         noValidate
         onSubmit={(e) => {
           e.preventDefault()
-          if (clean && !problem) app.actions.setName(clean)
+          if (clean && !problem) void app.actions.setName(clean)
         }}
       >
         <span className="start-mark">

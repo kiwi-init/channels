@@ -6,6 +6,7 @@ export default {
   "v2.projects": "项目",
   "v2.settings": "设置",
   "v2.projects.empty": "还没有项目。新建一个，并告诉协调者你想要什么。",
+  "v2.link.other": "已在另一台电脑上使用 Channels？关联这台",
   "v2.project.needs": "{count} 项需要你",
   "v2.threads": "线程",
   "v2.threads.none": "还没有线程。向协调者提出需求，它就会开始一个。",

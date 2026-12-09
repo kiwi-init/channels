@@ -913,7 +913,7 @@ export interface Actions {
   cancelCoordinator(code: string): Promise<void>
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
-  setName(name: string): void
+  setName(name: string): Promise<boolean>
   setPrefs(prefs: Partial<Prefs>): void
   setMute(code: string, room: string | null, on: boolean): void
   searchOlder(code: string, query: string, before: number): Promise<OlderSearch>
