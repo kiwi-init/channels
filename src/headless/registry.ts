@@ -96,9 +96,9 @@ export function sessionOf(alias: string, as: string): string | undefined {
   return readRunners().find((e) => keyOf(e) === keyOf({ alias, as }))?.session;
 }
 
-export type Liveness = "running" | "down" | "gone";
+type Liveness = "running" | "down" | "gone";
 
-export function runnerState(e: RunnerEntry): Liveness {
+function runnerState(e: RunnerEntry): Liveness {
   let cfg;
   try {
     cfg = loadConfig();
@@ -237,7 +237,7 @@ export function revive(now = Date.now(), start: (e: RunnerEntry) => number | nul
   return out;
 }
 
-export function startRunner(e: RunnerEntry): number | null {
+function startRunner(e: RunnerEntry): number | null {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SESSION_ENV.includes(k)));
   return detach([...selfArgv(), ...runArgs(e)], e.dir, agentLog(e.as), { ...env, KIWI_HARNESS: "" });
 }

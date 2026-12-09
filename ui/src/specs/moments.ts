@@ -6,7 +6,7 @@ import type { Channel, Message, Spec, Task } from "~/model"
 import { storyOf, tasksOf, type Tone } from "~/specs/read"
 import { wordsPlain } from "~/words"
 
-export type MomentKind = "spec" | "move" | "said" | "turn" | "commit"
+type MomentKind = "spec" | "move" | "said" | "turn" | "commit"
 
 export interface Moment {
   key: string

@@ -14,7 +14,7 @@ export interface RpcHandlers {
 
 const isRecord = (v: unknown): v is Json => !!v && typeof v === "object" && !Array.isArray(v);
 
-export class RpcError extends Error {
+class RpcError extends Error {
   constructor(
     readonly method: string,
     message: string,

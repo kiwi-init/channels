@@ -4,7 +4,7 @@ import { Icon } from "~/kit/icons"
 import { LOGOS } from "~/kit/logos"
 import type { Harness } from "~/model"
 
-export const BRAND: Partial<Record<Harness, string | readonly string[]>> = {
+const BRAND: Partial<Record<Harness, string | readonly string[]>> = {
   claude: "#d97757",
   agy: ["#4285f4", "#34a853", "#fbbc05", "#ea4335"],
   gemini: ["#4796e3", "#9177c7", "#ca6673"],

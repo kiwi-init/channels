@@ -225,11 +225,11 @@ const INVITE_USAGE = "usage: kiwi invite --needs xcode,gpu [--task T7] [--nick N
 
 const listed = (words: readonly string[]): string => (words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 
-export function joinLine(kiwi: string, p: { code: string; invite: string; nick: string; relay?: string }): string {
+function joinLine(kiwi: string, p: { code: string; invite: string; nick: string; relay?: string }): string {
   return [kiwi, "join", p.code, "--invite", p.invite, ...(p.relay ? ["--relay", p.relay] : []), "--nick", p.nick].map(word).join(" ");
 }
 
-export function needStep(task: number, missing: readonly string[], join: string) {
+function needStep(task: number, missing: readonly string[], join: string) {
   const need = `a machine with ${listed(missing)}`;
   return {
     body: `${taskId(task)} needs ${need}, and no agent here has it`,

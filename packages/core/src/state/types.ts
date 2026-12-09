@@ -35,7 +35,7 @@ export interface Member {
   turn?: TurnMark;
 }
 
-export interface TurnMark {
+interface TurnMark {
   session: string;
   at: number;
   seq: number;

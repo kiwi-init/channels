@@ -1110,7 +1110,7 @@ export interface ContextUse {
 
 const CONTEXT_TOKENS_MAX = 100_000_000;
 export const CONTEXT_LINE = 250_000;
-export const LIMIT_LINE = 300;
+const LIMIT_LINE = 300;
 
 function contextUse(x: unknown): ContextUse | undefined {
   if (!x || typeof x !== "object") return undefined;

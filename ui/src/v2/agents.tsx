@@ -28,7 +28,7 @@ const ROLE_WORDS: Record<RoleName, () => string> = {
   tester: () => t("v2.role.tester"),
 }
 
-export function agentsOf(channel: Pick<Channel, "people" | "lead">): Person[] {
+function agentsOf(channel: Pick<Channel, "people" | "lead">): Person[] {
   return channel.people.filter((p) => p.kind === "agent").sort((a, b) => Number(b.name === channel.lead) - Number(a.name === channel.lead) || a.name.localeCompare(b.name))
 }
 
@@ -195,7 +195,7 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
 
 const pct = (n: number): number => Math.round(n * 100)
 
-export const SCORE_MIN = 3
+const SCORE_MIN = 3
 
 export function scoreLine(scores: readonly Score[], harness: string): string {
   return scores

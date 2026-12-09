@@ -6,7 +6,7 @@ export const NO_AREA = "other";
 
 const CARD_HARNESS: Readonly<Record<string, string>> = { "claude-code": "claude", "kimi-code": "kimi", mimocode: "mimo", "grok-bot": "grokbot", antigravity: "agy", "minimax-code": "mcode" };
 
-export const harnessId = (name: string): string => CARD_HARNESS[name] ?? name;
+const harnessId = (name: string): string => CARD_HARNESS[name] ?? name;
 
 export interface Outcome {
   task: number;
@@ -145,8 +145,8 @@ export function scoresOf(outcomes: readonly Outcome[]): Score[] {
     .sort((a, b) => a.area.localeCompare(b.area) || b.tasks - a.tasks || a.harness.localeCompare(b.harness));
 }
 
-export const REWIRE_MIN = 5;
-export const REWIRE_GAP = 0.15;
+const REWIRE_MIN = 5;
+const REWIRE_GAP = 0.15;
 
 export interface Rewire {
   role: string;

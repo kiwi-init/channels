@@ -110,7 +110,7 @@ export function kiwiShim(dir: string, self: readonly string[]): string {
 
 const HOST_SESSION = ["REX_", "CLAUDE_CODE_BRIDGE_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_STARTER_"];
 
-export const hostSessionVar = (key: string): boolean => HOST_SESSION.some((p) => key.startsWith(p));
+const hostSessionVar = (key: string): boolean => HOST_SESSION.some((p) => key.startsWith(p));
 
 export function agentEnv(env: Record<string, string | undefined>, seat: Pick<HeadlessSeat, "alias" | "me" | "token" | "path">, shim: string): Record<string, string> {
   const dropped = new Set<string>(SESSION_MARKERS.filter((k) => !k.startsWith("KIWI_")));
@@ -163,7 +163,7 @@ interface Live {
 const LIMIT_RE = /\b(quota|usage limit|rate limit|limit reached|out of credits|insufficient credits|credit balance|upgrade your (plan|subscription))\b/i;
 const LIMIT_MAX = 300;
 
-export function limitOf(said: string | undefined): string | undefined {
+function limitOf(said: string | undefined): string | undefined {
   const text = said?.replace(/\s+/g, " ").trim();
   return text && text.length <= LIMIT_MAX && LIMIT_RE.test(text) ? text : undefined;
 }
