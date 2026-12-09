@@ -3,10 +3,19 @@ import fs from "node:fs";
 import path from "node:path";
 
 import pkg from "../package.json" with { type: "json" };
+import { stale } from "./stale.ts";
 
 const desktop = path.resolve(import.meta.dir, "..");
 const out = path.join(desktop, "release-el", "dev");
-const ui = path.resolve(desktop, "..", "ui", "dist");
+const repo = path.resolve(desktop, "..");
+const ui = path.join(repo, "ui", "dist");
+
+function buildIfStale(what: string, out: string, from: readonly string[], script: string): void {
+  if (!stale(out, from)) return;
+  console.log(`el: ${what} is missing or older than its source; running bun run ${script}`);
+  const ran = Bun.spawnSync(["bun", "run", script], { cwd: repo, stdio: ["ignore", "inherit", "inherit"] });
+  if (ran.exitCode !== 0) throw new Error(`el: bun run ${script} failed`);
+}
 
 async function bundle(entry: string, naming: string, format: "cjs" | "esm"): Promise<void> {
   const built = await Bun.build({ entrypoints: [path.join(desktop, "src", entry)], outdir: out, naming, target: "node", format, external: ["electron", "@napi-rs/keyring"], sourcemap: "linked" });
@@ -30,7 +39,9 @@ const [command = "dev", ...rest] = process.argv.slice(2);
 
 if (command === "build") console.log(`el: built ${await buildEl()}`);
 else if (command === "dev") {
-  if (!fs.existsSync(path.join(ui, "index.html"))) throw new Error(`el: ${ui} isn't built; run bun run ui:build in the repo root`);
+  const packages = path.join(repo, "packages");
+  buildIfStale("the UI", path.join(ui, "index.html"), [path.join(repo, "ui", "src"), path.join(repo, "ui", "index.html"), packages], "ui:build");
+  buildIfStale("the kiwi CLI", path.join(repo, "dist", "kiwi"), [path.join(repo, "src"), packages], "build");
   await buildEl();
   const electron = (await import("electron")).default as unknown as string;
   const env = { ...process.env, KIWI_EL_UI: ui, KIWI_HOME: process.env["KIWI_HOME"] ?? path.join(desktop, "release-el", "kiwi-home") };
