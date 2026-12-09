@@ -723,7 +723,46 @@
   overflow: auto;
 }
 
-.v2 .compose textarea:focus-visible {
+.v2-main {
+  position: relative;
+}
+
+.v2-conn {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--ground);
+  box-shadow: var(--shadow-card);
+  color: var(--muted);
+  font: 500 var(--t-meta) / 1.4 var(--ui);
+  translate: -50% 0;
+}
+
+.v2-plate {
+  display: grid;
+  place-items: center;
+  overflow: auto;
+}
+
+.v2-plate-body {
+  width: min(100%, 36rem);
+  padding: 32px 24px;
+}
+
+.v2-find {
+  width: min(22rem, 40vw);
+}
+
+.v2 .compose textarea:focus-visible,
+.v2-palette-search input:focus-visible,
+.v2-find input:focus-visible {
   outline: none;
 }
 

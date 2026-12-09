@@ -11,3 +11,5 @@ export function v2Wanted(search = location.search): boolean {
     return asked !== null && asked !== "0"
   }
 }
+
+export const V2_PALETTE = "kiwi:v2:palette"

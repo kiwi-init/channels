@@ -394,6 +394,10 @@ kbd {
   color: var(--ink-3);
 }
 
+.first-step-wrap {
+  display: contents;
+}
+
 .harness-logo {
   flex: none;
   fill: currentColor;

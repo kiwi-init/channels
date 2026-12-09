@@ -23,7 +23,7 @@ import { applyTheme, colorsOf, usePreview, useSystemDark } from "~/theme/apply"
 import { loadRex, useRex } from "~/theme/rex"
 import { activeTheme, wantsRex } from "~/theme/themes"
 import { closeFocused } from "~/panes/store"
-import { v2Wanted } from "~/v2/flag"
+import { V2_PALETTE, v2Wanted } from "~/v2/flag"
 import { useNoMatch } from "~/start/no-match"
 
 const Settings = later(() => import("~/settings/settings").then((m) => m.Settings))
@@ -48,7 +48,7 @@ const MenusOnce = memo(ContextMenus)
 const ImageViewsOnce = memo(ImageViews)
 const ScreenOnce = memo(ChannelScreen)
 
-type Broken = { channel: boolean; retry: () => void }
+export type Broken = { channel: boolean; retry: () => void }
 
 type RootProps = { app: App; nav: Nav; go: (go: Go) => void; broken?: Broken }
 
@@ -74,7 +74,7 @@ function Shown({ app, nav, go, broken }: RootProps) {
   }, [app])
   const now = useCallback(() => latest.current, [])
   const act = useMemo(() => ({ actions: app.actions, go, toast, now }), [app.actions, go, toast, now])
-  const togglePalette = useCallback(() => go({ to: "dialog", dialog: nav.dialog === "palette" ? null : "palette" }), [go, nav.dialog])
+  const togglePalette = useCallback(() => (v2 ? window.dispatchEvent(new Event(V2_PALETTE)) : go({ to: "dialog", dialog: nav.dialog === "palette" ? null : "palette" })), [v2, go, nav.dialog])
   usePaletteKey(togglePalette)
   const blueprint = useBlueprint()
   useLayoutEffect(watchScrollbar, [])
@@ -120,7 +120,7 @@ function Shown({ app, nav, go, broken }: RootProps) {
       <ActContext value={act}>
         {v2 ? (
           <Suspense fallback={null}>
-            <V2Shell />
+            <V2Shell broken={broken} />
           </Suspense>
         ) : (
           <div className="app">
@@ -186,7 +186,7 @@ function Shown({ app, nav, go, broken }: RootProps) {
             <EnrollDialog />
           </Suspense>
         )}
-        <PaletteOnce />
+        {!v2 && <PaletteOnce />}
         <MenusOnce />
         <ImageViewsOnce />
         <Toasts toasts={toasts} onDismiss={dismissToast} />

@@ -1,0 +1,33 @@
+import { type RefObject, useEffect } from "react"
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const traps: RefObject<HTMLElement | null>[] = []
+
+function onTab(e: KeyboardEvent) {
+  const box = traps.at(-1)?.current
+  if (e.key !== "Tab" || !box || document.querySelector("dialog[open]")) return
+  const all = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((n) => n.getClientRects().length > 0)
+  const first = all[0]
+  const last = all.at(-1)
+  const at = document.activeElement
+  if (!first || !last) return e.preventDefault()
+  if (!box.contains(at) || (e.shiftKey ? at === first : at === last)) {
+    e.preventDefault()
+    ;(e.shiftKey ? last : first).focus()
+  }
+}
+
+export function useTrap(root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const from = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const box = root.current
+    if (box && !box.contains(document.activeElement)) (box.querySelector<HTMLElement>("[autofocus]") ?? box.querySelector<HTMLElement>(FOCUSABLE))?.focus()
+    traps.push(root)
+    if (traps.length === 1) document.addEventListener("keydown", onTab, true)
+    return () => {
+      traps.splice(traps.indexOf(root), 1)
+      if (!traps.length) document.removeEventListener("keydown", onTab, true)
+      if (from?.isConnected) from.focus()
+    }
+  }, [root])
+}

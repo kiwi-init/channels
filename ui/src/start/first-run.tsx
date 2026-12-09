@@ -37,7 +37,9 @@ export function FirstRun() {
   })
   return (
     <>
-      <FirstStep />
+      <div className="first-step-wrap" inert={intro}>
+        <FirstStep />
+      </div>
       {intro && <Onboarding onDone={() => setIntro(false)} />}
     </>
   )

@@ -5,8 +5,11 @@ import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type Reac
 
 import { Conversation } from "~/chat/conversation"
 import { later } from "~/kit/later"
-import { cx } from "~/kit/bits"
-import { Boundary } from "~/kit/boundary"
+import type { Jump, Older } from "~/chat/search-box"
+import { keyRan, onCommand } from "~/kit/commands"
+import { dialogOpen, mod } from "~/kit/keys"
+import { cx, useLate } from "~/kit/bits"
+import { Boundary, Crashed } from "~/kit/boundary"
 import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
 import { ago } from "~/kit/time"
@@ -15,12 +18,16 @@ import { openAsks } from "~/needs/open"
 import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { nickname, Shown, shown } from "~/names"
 import { placeName, viewOf, type View } from "~/panes/place"
+import type { Broken } from "~/shell/root"
+import { opening } from "~/shell/opening"
 import { WindowControls } from "~/shell/rail"
 import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
 import { AgentList, agentsOf, RoutingPanel } from "~/v2/agents"
+import { V2_PALETTE } from "~/v2/flag"
 import { NoCoordinator } from "~/v2/new-project"
 import { SpecsSection } from "~/v2/specs"
+import { useTrap } from "~/v2/trap"
 import { coordinatorOf, isMainChat, mainChatKeeps, progressOf, projectCards, roomsOf, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
 
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
@@ -28,9 +35,12 @@ const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.New
 const Page = later(() => import("~/panes/page").then((m) => m.Page))
 const PanelView = later(() => import("~/shell/panel-view").then((m) => m.PanelView))
 const ModalView = later(() => import("~/shell/modal-view").then((m) => m.ModalView))
+const SearchBox = later(() => import("~/chat/search-box").then((m) => m.SearchBox))
+const OlderView = later(() => import("~/chat/older-view").then((m) => m.OlderView))
+const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
+const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
-const PALETTE_EVENT = "kiwi:v2:palette"
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
 const COLUMN_KEY = "kiwi:v2:column"
@@ -45,9 +55,10 @@ const STATE_WORDS: Record<ThreadState, () => string> = {
   done: () => t("v2.state.done"),
 }
 
-export function V2Shell() {
+export function V2Shell({ broken }: { broken?: Broken }) {
   const { app, nav } = useApp()
   const go = useGo()
+  const find = useFind(app.channel?.code ?? null, nav.visit)
   const wide = useWide()
   const [asked, setAsked] = useState<{ wide: boolean; open: boolean } | null>(null)
   const railOpen = asked?.wide === wide ? asked.open : wide
@@ -58,14 +69,17 @@ export function V2Shell() {
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const place = channel && !view && !thread && !isMainChat(nav.where)
   const crumb = !channel ? null : thread ? <Shown value={thread.title} /> : view || place ? placeName(channel, nav) : null
-  const panel = !!channel && !!nav.panel
-  const rail = railOpen || panel
+  const live = !!channel && !channel.waiting && !broken
+  const panel = live && !!nav.panel
+  const rail = live && (railOpen || panel)
+  const offline = useLate(!!channel && channel.connection !== "live", 1000)
   const width = panel ? Math.max(column, COLUMN.panel) : column
   const floating = document.documentElement.dataset["wm"] === "floating"
   return (
     <LookContext value="logos">
       <div className="v2">
         <TopBar
+          find={live ? find : null}
           channel={channel ?? null}
           crumb={crumb}
           task={thread}
@@ -73,25 +87,64 @@ export function V2Shell() {
           toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
           end={floating ? <WindowControls control={app.actions.windowControl} /> : null}
         />
-        <div className={cx("v2-workspace", channel && rail && "has-rail")} style={{ "--rail-w": `${width}px` } as CSSProperties}>
+        <div className={cx("v2-workspace", rail && "has-rail")} style={{ "--rail-w": `${width}px` } as CSSProperties}>
           <Boundary resetKey={`${channel?.code ?? "home"}\n${JSON.stringify([nav.where, nav.tab, nav.spec])}`}>
-            {!channel ? (
-              <Home />
+            {broken ? (
+              <Plate>
+                <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
+                  <button type="button" className="btn is-primary" onClick={broken.retry}>
+                    {t("kit.boundary.retry")}
+                  </button>
+                  {broken.channel && (
+                    <button type="button" className="btn" onClick={() => go({ to: "home" })}>
+                      {t("kit.boundary.home")}
+                    </button>
+                  )}
+                </Crashed>
+              </Plate>
+            ) : channel?.waiting ? (
+              <Plate>
+                <Suspense fallback={null}>
+                  <Waiting key={channel.code} channel={channel} />
+                </Suspense>
+              </Plate>
+            ) : !channel ? (
+              opening(app, nav) ? (
+                <main className="v2-home" />
+              ) : app.gone ? (
+                <Plate>
+                  <Suspense fallback={null}>
+                    <Gone gone={app.gone} />
+                  </Suspense>
+                </Plate>
+              ) : (
+                <Home />
+              )
             ) : (
               <>
                 <div className="v2-main">
-                  {view ? (
+                  {offline && (
+                    <p className="v2-conn" role="status">
+                      <span className="v2-dot is-working" aria-hidden="true" />
+                      {channel.connection === "connecting" ? t("shell.channel.connecting") : t("shell.channel.reconnecting")}
+                    </p>
+                  )}
+                  {find.older ? (
+                    <Canvas>
+                      <OlderView channel={channel} older={find.older} onBack={() => find.setOlder(null)} />
+                    </Canvas>
+                  ) : view ? (
                     <PageView channel={channel} view={view} />
                   ) : thread ? (
-                    <ThreadView channel={channel} task={thread} />
+                    <ThreadView channel={channel} task={thread} jump={find.jump} />
                   ) : place ? (
-                    <PlaceView channel={channel} />
+                    <PlaceView channel={channel} jump={find.jump} />
                   ) : (
-                    <ProjectView channel={channel} />
+                    <ProjectView channel={channel} jump={find.jump} />
                   )}
                 </div>
                 {rail && wide && <ColumnGrip width={width} onWidth={setColumn} />}
-                {panel ? <PanelColumn channel={channel} over={!wide} /> : railOpen && <RightPanel channel={channel} here={thread?.id} over={!wide} close={() => setRailOpen(false)} />}
+                {panel ? <PanelColumn channel={channel} over={!wide} /> : rail && <RightPanel channel={channel} here={thread?.id} over={!wide} close={() => setRailOpen(false)} />}
               </>
             )}
           </Boundary>
@@ -114,6 +167,64 @@ export function V2Shell() {
         )}
       </div>
     </LookContext>
+  )
+}
+
+interface Find {
+  searching: boolean
+  focusAsk: number
+  jump: Jump | null
+  older: Older | null
+  open: () => void
+  close: () => void
+  setJump: (jump: Jump | null) => void
+  setOlder: (older: Older | null) => void
+}
+
+function useFind(code: string | null, visit: number): Find {
+  const here = `${code ?? ""}:${visit}`
+  const [searching, setSearching] = useState(false)
+  const [focusAsk, setFocusAsk] = useState(0)
+  const [found, setFound] = useState<{ here: string; jump: Jump | null; older: Older | null }>({ here, jump: null, older: null })
+  const open = useCallback(() => {
+    setSearching(true)
+    setFocusAsk((n) => n + 1)
+  }, [])
+  useEffect(() => {
+    if (!code) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!mod(e) || e.altKey || e.key.toLowerCase() !== "f" || dialogOpen()) return
+      e.preventDefault()
+      keyRan("find")
+      open()
+    }
+    const stop = onCommand((c) => {
+      if (c === "find" && !dialogOpen()) open()
+    })
+    window.addEventListener("keydown", onKey)
+    return () => {
+      stop()
+      window.removeEventListener("keydown", onKey)
+    }
+  }, [code, open])
+  const mine = found.here === here ? found : { here, jump: null, older: null }
+  return {
+    searching: searching && !!code,
+    focusAsk,
+    jump: mine.jump,
+    older: mine.older,
+    open,
+    close: () => setSearching(false),
+    setJump: (jump) => setFound({ here, jump, older: jump ? null : mine.older }),
+    setOlder: (older) => setFound({ here, jump: mine.jump, older }),
+  }
+}
+
+function Plate({ children }: { children: ReactNode }) {
+  return (
+    <main className="v2-home v2-plate">
+      <div className="v2-plate-body">{children}</div>
+    </main>
   )
 }
 
@@ -225,7 +336,23 @@ function BarButton({ icon, label, active, controls, onClick }: { icon: Parameter
   )
 }
 
-function TopBar({ channel, crumb, task, railOpen, toggleRail, end }: { channel: Channel | null; crumb: ReactNode; task: Task | undefined; railOpen: boolean; toggleRail: () => void; end: ReactNode }) {
+function TopBar({
+  channel,
+  find,
+  crumb,
+  task,
+  railOpen,
+  toggleRail,
+  end,
+}: {
+  channel: Channel | null
+  find: Find | null
+  crumb: ReactNode
+  task: Task | undefined
+  railOpen: boolean
+  toggleRail: () => void
+  end: ReactNode
+}) {
   const go = useGo()
   const nav = useNav()
   const open = useOpenToType()
@@ -243,8 +370,15 @@ function TopBar({ channel, crumb, task, railOpen, toggleRail, end }: { channel: 
         {!channel && <BarButton icon="plus" label={t("v2.new.project")} onClick={() => go({ to: "dialog", dialog: "new-channel" })} />}
       </div>
       <div className="v2-bar-tools">
+        {channel && find?.searching && (
+          <div className="v2-find">
+            <Suspense fallback={null}>
+              <SearchBox channel={channel} focusAsk={find.focusAsk} onJump={find.setJump} onOlder={find.setOlder} onClose={find.close} />
+            </Suspense>
+          </div>
+        )}
         {task && <Steps task={task} />}
-        <BarButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} />
+        <BarButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(V2_PALETTE))} />
         {channel && <BarButton icon="sidebar" label={t("v2.panel")} active={railOpen} controls={RAIL_ID} onClick={toggleRail} />}
         <BarButton icon="gear" label={t("v2.settings")} active={onSettings} onClick={() => go(onSettings ? { to: "back" } : { to: "settings" })} />
       </div>
@@ -505,7 +639,7 @@ function Canvas({ children }: { children: ReactNode }) {
   )
 }
 
-function ProjectView({ channel }: { channel: Channel }) {
+function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const coordinator = coordinatorOf(channel)
   const keep = useMemo(() => mainChatKeeps({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
   if (!coordinator)
@@ -519,7 +653,7 @@ function ProjectView({ channel }: { channel: Channel }) {
   const name = shown(coordinator)
   return (
     <Canvas>
-      <Conversation channel={channel} jump={null} keep={keep} quiet placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })} />
+      <Conversation channel={channel} jump={jump} keep={keep} quiet placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })} />
     </Canvas>
   )
 }
@@ -534,11 +668,11 @@ function PageView({ channel, view }: { channel: Channel; view: View }) {
   )
 }
 
-function PlaceView({ channel }: { channel: Channel }) {
+function PlaceView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const nav = useNav()
   return (
     <Canvas>
-      <Conversation key={`${nav.visit}`} channel={channel} jump={null} quiet />
+      <Conversation key={`${nav.visit}`} channel={channel} jump={jump} quiet />
     </Canvas>
   )
 }
@@ -560,12 +694,12 @@ function PanelColumn({ channel, over }: { channel: Channel; over: boolean }) {
   )
 }
 
-function ThreadView({ channel, task }: { channel: Channel; task: Task }) {
+function ThreadView({ channel, task, jump }: { channel: Channel; task: Task; jump: Jump | null }) {
   const nav = useNav()
   const owner = task.owner ? channel.people.find((p) => p.name === task.owner) : undefined
   return (
     <Canvas>
-      <Conversation key={`${nav.visit}`} channel={channel} jump={null} quiet placeholder={owner ? t("v2.message.agent", { name: shown(owner) }) : undefined} />
+      <Conversation key={`${nav.visit}`} channel={channel} jump={jump} quiet placeholder={owner ? t("v2.message.agent", { name: shown(owner) }) : undefined} />
     </Canvas>
   )
 }
@@ -687,10 +821,10 @@ function Palette({ channel }: { channel: Channel | null }) {
     }
     const show = () => setOpen(true)
     window.addEventListener("keydown", key, true)
-    window.addEventListener(PALETTE_EVENT, show)
+    window.addEventListener(V2_PALETTE, show)
     return () => {
       window.removeEventListener("keydown", key, true)
-      window.removeEventListener(PALETTE_EVENT, show)
+      window.removeEventListener(V2_PALETTE, show)
     }
   }, [])
   if (!open) return null
@@ -698,6 +832,8 @@ function Palette({ channel }: { channel: Channel | null }) {
 }
 
 function PaletteSheet({ channel, close }: { channel: Channel | null; close: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  useTrap(box)
   const [query, setQuery] = useState("")
   const [pick, setPick] = useState(0)
   const list = useRef<HTMLDivElement>(null)
@@ -731,7 +867,7 @@ function PaletteSheet({ channel, close }: { channel: Channel | null; close: () =
   }
   return (
     <div className="v2-scrim" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="v2-palette" role="dialog" aria-label={t("v2.palette.open")}>
+      <div className="v2-palette" ref={box} role="dialog" aria-modal="true" aria-label={t("v2.palette.open")}>
         <label className="v2-palette-search">
           <Icon name="search" size={15} />
           <input

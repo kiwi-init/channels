@@ -1,18 +1,21 @@
 import "~/i18n/en/settings"
 import "~/styles/settings.css"
 
-import { useEffect } from "react"
+import { useEffect, useRef } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { GlyphIcon, Icon } from "~/kit/icons"
 import { useGo, useNav } from "~/nav"
 import { Current, SECTIONS } from "~/settings/settings"
+import { useTrap } from "~/v2/trap"
 
 export function SettingsSheet() {
   const nav = useNav()
   const go = useGo()
   const close = () => go({ to: "back" })
+  const box = useRef<HTMLDivElement>(null)
+  useTrap(box)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return
@@ -23,7 +26,7 @@ export function SettingsSheet() {
   }, [go])
   return (
     <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="v2-sheet" role="dialog" aria-label={t("settings.settings.title")}>
+      <div className="v2-sheet" ref={box} role="dialog" aria-modal="true" aria-label={t("settings.settings.title")}>
         <nav className="v2-sheet-side" aria-label={t("settings.settings.sections")}>
           <h1 className="v2-sheet-title">{t("settings.settings.title")}</h1>
           <ul>
