@@ -20,6 +20,7 @@ interface StubControl {
   hangTurn?: boolean;
   ignoreEof?: boolean;
   model?: string;
+  say?: string;
 }
 
 interface StubEvent {
@@ -170,7 +171,7 @@ for await (const chunk of Bun.stdin.stream()) {
         note({ ev: "replied", pid: process.pid, as: process.env.KIWI_AS, sid, code: sent.exitCode, out: sent.stdout.toString(), err: sent.stderr.toString() });
       }
     }
-    process.stdout.write(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] } }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: ctl.say ?? "ok" }] } }) + "\\n");
     process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok" }) + "\\n");
   }
 }

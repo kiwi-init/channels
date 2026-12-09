@@ -87,4 +87,19 @@ describe("T119: a headless coordinator never goes silent", () => {
     await Bun.sleep(3_000);
     expect(inputs(env, coord.handle)).toBe(sent);
   });
+
+  test("a harness out of quota is reported once, with what it said, and not nudged again (T686)", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true }, env: { KIWI_RENUDGE_MS: "1000" } });
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    await env.until(() => env!.events(coord.handle).some((e) => e.ev === "listened"), "first turn listened");
+    await Bun.sleep(500);
+    env.setStub({ autoListen: false, say: "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 72h55m58s." });
+    const before = inputs(env, coord.handle);
+    await env.owner.ownerCh.send("are you there?", { kind: "msg" });
+    const said = await env.until(async () => (await env!.owner.ownerCh.history(0)).messages.find((m) => m.from === coord.handle && m.body.includes("can't work")), "the quota notice", 60_000);
+    expect(said.body).toContain("Individual quota reached");
+    await Bun.sleep(5_000);
+    expect(inputs(env, coord.handle) - before).toBe(1);
+    expect((await env.owner.ownerCh.history(0)).messages.filter((m) => m.from === coord.handle && m.body.includes("can't work")).length).toBe(1);
+  });
 });

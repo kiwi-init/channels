@@ -153,6 +153,17 @@ interface Live {
   told?: string;
   daemon: HeldListener;
   turns: TurnEnded[];
+  said?: string;
+  tools: number;
+  limit?: string;
+}
+
+const LIMIT_RE = /\b(quota|usage limit|rate limit|limit reached|out of credits|insufficient credits|credit balance|upgrade your (plan|subscription))\b/i;
+const LIMIT_MAX = 300;
+
+export function limitOf(said: string | undefined): string | undefined {
+  const text = said?.replace(/\s+/g, " ").trim();
+  return text && text.length <= LIMIT_MAX && LIMIT_RE.test(text) ? text : undefined;
 }
 
 interface TurnEnded {
@@ -216,7 +227,11 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
     for await (const e of agent.events) {
       process.stderr.write(`${new Date().toISOString()} ${agent.provider}: ${logEvent(e)}\n`);
       live.lastAt = Date.now();
-      if (e.type === "tool") report(live, "working", e.name);
+      if (e.type === "tool") {
+        live.tools++;
+        report(live, "working", e.name);
+      }
+      if (e.type === "text") live.said = e.text;
       if (e.type === "started") {
         live.session = e.sessionId;
         if (e.model) live.model = e.model;
@@ -230,6 +245,7 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
       if (e.type === "turn-end") {
         live.busy = false;
         live.failed = !e.ok;
+        live.limit = live.tools ? undefined : limitOf(live.said);
         turnEnded(live, e.ok, seat, e.usage);
         report(live, "idle");
       }
@@ -291,6 +307,7 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
     let resume: string | undefined = sessionOf(seat.alias, seat.me);
     let quickEnds = 0;
     let stalls = { key: null as string | null, count: 0 };
+    let limitTold: string | null = null;
     if (resume) yield* say(`resuming session ${resume}`);
     const done = () => stop.asked || !!stop.afterTurn;
     while (!done()) {
@@ -334,7 +351,7 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
         ...(seat.effort ? { effort: seat.effort } : {}),
         ...(resume ? { resume } : {}),
       });
-      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false, daemon, turns: [] };
+      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false, daemon, turns: [], tools: 0 };
       report(live, "working");
       watch(agent, live, seat);
       const began = Date.now();
@@ -398,6 +415,15 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
             tries = 0;
             renudgeAt = null;
             continue;
+          } else if (live.limit) {
+            const key = live.limit.replace(/\d+/g, "#");
+            if (limitTold !== key) {
+              limitTold = key;
+              yield* say(`${seat.provider} is out of quota or rate limited; not nudging ${seat.me} until something new comes in`);
+              yield* tell(s, seat, seen.state.lead, `**${seat.me} can't work right now.** Its ${seat.provider} says: “${live.limit}” Kiwi stops nudging it until something new comes in.`);
+            }
+            tries = RENUDGE_LIMIT + 1;
+            continue;
           } else if (tries >= RENUDGE_LIMIT) {
             if (tries > RENUDGE_LIMIT) continue;
             tries++;
@@ -420,8 +446,12 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
             renudgeAt = null;
             yield* say(`${live.failed ? "the last turn failed" : `${seen.forMe} still unread`}; nudging ${seat.me} again`);
           }
+          if (!live.limit) limitTold = null;
           live.busy = true;
           live.failed = false;
+          live.said = undefined;
+          live.tools = 0;
+          live.limit = undefined;
           live.lastAt = Date.now();
           report(live, "working");
           agent.send(text);
