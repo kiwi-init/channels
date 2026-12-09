@@ -1,4 +1,5 @@
 import type { Frozen } from "@kiwi/core/state.ts";
+import type { Message } from "@kiwi/core/protocol.ts";
 import { MAX_PIN, pinFits, type PinCheck } from "@kiwi/core/pin.ts";
 import { INVITE_REFUSED, inviteFits, MAX_INVITE, peekInvite } from "@kiwi/core/invite.ts";
 import { inviteCheck } from "@kiwi/core/invite-check.ts";
@@ -33,6 +34,19 @@ import { agentName, channelAlias, type Command, config, declaredHere, die, keepD
 import { listenAs, modeFor } from "./listen.ts";
 
 const JOIN_POLL_MS = /^[1-9]\d*$/.test(process.env.KIWI_JOIN_POLL_MS ?? "") ? Number(process.env.KIWI_JOIN_POLL_MS) : 1500;
+const JOIN_SLACK_MS = /^[1-9]\d*$/.test(process.env.KIWI_JOIN_SLACK_MS ?? "") ? Number(process.env.KIWI_JOIN_SLACK_MS) : 60_000;
+
+export function seenBefore(messages: readonly Pick<Message, "seq" | "ts" | "rts" | "kind" | "from">[], head: number, since: number, me: string): number {
+  const ordered = [...messages].sort((a, b) => a.seq - b.seq);
+  let at = Math.max(0, (ordered[0]?.seq ?? head + 1) - 1);
+  for (const m of ordered) if ((m.rts ?? m.ts) < since) at = m.seq;
+  for (const m of ordered) {
+    if (m.seq <= at) continue;
+    if (m.kind !== "event" && m.from !== me) break;
+    at = m.seq;
+  }
+  return Math.min(head, at);
+}
 
 const JOIN_WAIT_S = 20;
 
@@ -302,7 +316,8 @@ export const joinCommands: Record<string, Command> = {
           if (how === "resumed") {
             if ((yield* cursor.read(alias, name)) === null) yield* s.whileOurs(cursor.write(alias, name, yield* s.ch.fx.head()));
           } else {
-            yield* s.whileOurs(cursor.write(alias, name, yield* s.ch.fx.head()));
+            const { messages } = yield* s.state();
+            yield* s.whileOurs(cursor.write(alias, name, seenBefore(messages, yield* s.ch.fx.head(), startedAt - JOIN_SLACK_MS, name)));
             if (canPost(scopes)) yield* s.hello();
           }
           const kimiSession = who.harness === "kimi" ? yield* Effect.promise(() => kimiSessionHere(who.pid, process.cwd())) : null;
