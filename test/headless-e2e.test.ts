@@ -85,10 +85,24 @@ describe("v2 headless lifecycle e2e harness", () => {
     expect(env.runnerPid(coord.handle)).not.toBeNull();
   });
 
-  test("a graceful stop of kiwi run forgets the agent, so it isn't started again", async () => {
+  test("a SIGTERM, as at shutdown, keeps the agent, and revive brings it back on its session", async () => {
     env = await createHeadlessE2e();
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    const first = env.events(coord.handle).find((e) => e.ev === "spawn")!;
+    await env.stopDaemon();
     expect(env.killRunner(coord.handle, "SIGTERM")).not.toBeNull();
+    await env.until(() => env!.liveAgents(coord.handle).length === 0 && env!.runnerPid(coord.handle) === null, "runner and agent stopped");
+    expect(env.readRunners().some((r) => r.as === coord.handle)).toBe(true);
+
+    await env.revive();
+    const back = await env.until(() => env!.events(coord.handle).find((e) => e.ev === "spawn" && e.pid !== first.pid), "revived agent spawned");
+    expect([back.isResume, back.sid]).toEqual([true, first.sid]);
+  });
+
+  test("Ctrl-C on kiwi run forgets the agent, so it isn't started again", async () => {
+    env = await createHeadlessE2e();
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    expect(env.killRunner(coord.handle, "SIGINT")).not.toBeNull();
     await env.until(() => env!.liveAgents(coord.handle).length === 0 && env!.runnerPid(coord.handle) === null, "runner and agent stopped");
 
     expect(env.readRunners().some((r) => r.as === coord.handle)).toBe(false);

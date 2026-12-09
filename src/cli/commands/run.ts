@@ -53,8 +53,8 @@ export const runCommands: Record<string, Command> = {
           // The list of runners can't be written now: the daemon may start this agent again.
         }
       };
-      process.on("SIGHUP", () => void (stop.asked = true));
-      for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void ((stop.asked = true), forget()));
+      for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => void (stop.asked = true));
+      process.on("SIGINT", () => void ((stop.asked = true), forget()));
       const model = opt.model && opt.model !== "default" ? opt.model : undefined;
       const token = process.env[SEAT_TOKEN] || newSeatToken();
       keepRunner({ alias, as: name, dir: process.cwd(), harness, ...(model ? { model } : {}), ...(opt.effort ? { effort: opt.effort } : {}) });
