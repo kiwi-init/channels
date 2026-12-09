@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "
 import { getRandomValues, timingSafeEqual } from "node:crypto";
 import type { Socket } from "bun";
 import type { Channel, PresenceFields, Probe } from "@kiwi/core/client.ts";
-import { AFTER_SKEW_MS, KEEP_MAX, type Message } from "@kiwi/core/protocol.ts";
+import { AFTER_SKEW_MS, cleanActivity, KEEP_MAX, type Activity, type Message } from "@kiwi/core/protocol.ts";
 import { DEFAULT_RELAY, hasKiwiState, home, identitiesIn, loadConfig, loadIdentity, saveAccess, updateConfig, writePrivate, type Config } from "../config.ts";
 import { readCursor } from "../config/cursors.ts";
 import { savedIdentityKey } from "../config/identities.ts";
@@ -184,6 +184,13 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
 
   const seatsOf = (alias: string, agent: string): Seat[] => [...seats.values()].filter((s) => s.alias === alias && s.agent === agent);
 
+  const reported = new WeakMap<DaemonListener, Activity>();
+  const runnerOf = (alias: string, agent: string): DaemonListener | undefined =>
+    [...conns]
+      .filter((c) => !c.dead)
+      .flatMap((c) => [...c.held])
+      .find((l) => l.kind === "runner" && l.channel === alias && l.agent === agent);
+
   const attachedTo = (seat: Seat): Attached => {
     const held = [...conns].filter((c) => !c.dead).flatMap((c) => [...c.held].filter((l) => l.channel === seat.alias && l.agent === seat.agent));
     if (seat.subs.size > 0 || held.some((l) => l.kind !== "session")) return "listener";
@@ -225,7 +232,8 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     const { harnessActivity, mcodeActivity } = await import("../harness.ts");
     const mcode =
       record?.harness === "mcode" && !record.hold ? boundMcodeSession(record.pid, record.started, record.mcode && record.tmux ? { session: record.mcode, tmux: record.tmux } : undefined) : null;
-    const now = mcode ? mcodeActivity(mcode) : env ? await harnessActivity(env) : undefined;
+    const runner = runnerOf(seat.alias, seat.agent);
+    const now = runner ? (reported.get(runner) ?? { state: "unknown" as const }) : mcode ? mcodeActivity(mcode) : env ? await harnessActivity(env) : undefined;
     const attached = attachedTo(seat);
     const live = await servedLivePath(cfg, seat, attached, now);
     if (gen < seat.appliedGen || seatRecordFor(loadConfig(), seat.alias, seat.agent)?.session !== record?.session) return;
@@ -246,7 +254,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     const path = shownPath(seat, live.path, live.served);
     const via = wakeOn(cfg, seat.alias, seat.agent) ? viaOf(path) : null;
     const writing = record?.harness === "codex" && record.session && now?.state === "working" ? await codexWriting(record.session) : false;
-    const reach = reachOf(attached, record, now, pidAlive, path.kind !== "none", writing);
+    const reach = runner ? "running" : reachOf(attached, record, now, pidAlive, path.kind !== "none", writing);
     void seat.live?.tick(now).catch(() => {});
     if (!force && JSON.stringify(now) === JSON.stringify(seat.activity) && via === seat.wakeVia && reach === seat.reach) return;
     seat.activity = now;
@@ -370,6 +378,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
       read: reads.get(readKey(s.alias, s.agent)) ?? null,
       wake: { on: wakeOn(cfg, s.alias, s.agent), path: await livePath(cfg, s, attachedTo(s)), last: s.lastWake },
       reach: s.reach,
+      ...(s.activity ? { activity: s.activity } : {}),
       unarmed: s.unarmed,
       untaken: s.untaken,
     };
@@ -981,6 +990,15 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
           }
           const named = holder ? { holder: { session: holder.session, pid: holder.pid, harness: holder.harness, proc: holder.proc } } : {};
           sendLine(conn, JSON.stringify({ id, ok: true, held: !holder, ...named }));
+          break;
+        }
+        case "activity": {
+          const activity = cleanActivity(params.activity);
+          const held = [...conn.held].find((l) => l.kind === "runner" && l.channel === params.channel && l.agent === params.as);
+          if (!activity || !held) throw new Error('activity needs {"channel", "as", "activity"} on the connection holding that runner');
+          reported.set(held, activity);
+          reachMoved(held.channel, held.agent);
+          sendLine(conn, JSON.stringify({ id, ok: true }));
           break;
         }
         case "unarmed": {

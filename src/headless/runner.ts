@@ -4,7 +4,9 @@ import * as Exit from "effect/Exit";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reason } from "@kiwi/core/client.ts";
+import type { Activity } from "@kiwi/core/protocol.ts";
 import { detectCard } from "../card.ts";
+import { holdListener, type HeldListener } from "../daemon/rpc.ts";
 import { openSession, type Agent, type AgentSession as ChannelSession } from "../agent.ts";
 import { isAnswer } from "../agent/shared.ts";
 import type { ChannelConfig } from "../config.ts";
@@ -29,6 +31,7 @@ const BACKOFF_MS = 5_000;
 const BACKOFF_MAX_MS = 5 * 60_000;
 const FRESH_AFTER = 3;
 const STALL_MS = 20 * 60_000;
+const ROSTER_MS = 30_000;
 const RENUDGE_MS = 30_000;
 const RENUDGE_MAX_MS = 10 * 60_000;
 const RENUDGE_LIMIT = 5;
@@ -147,6 +150,11 @@ interface Live {
   session?: string;
   model?: string;
   told?: string;
+  daemon: HeldListener;
+}
+
+function report(live: Live, state: Activity["state"], tool?: string): void {
+  live.daemon.report({ state, since: Date.now(), ...(tool ? { tool } : {}), ...(live.model ? { model: live.model } : {}) });
 }
 
 function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
@@ -154,9 +162,11 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
     for await (const e of agent.events) {
       process.stderr.write(`${new Date().toISOString()} ${agent.provider}: ${logEvent(e)}\n`);
       live.lastAt = Date.now();
+      if (e.type === "tool") report(live, "working", e.name);
       if (e.type === "started") {
         live.session = e.sessionId;
         if (e.model) live.model = e.model;
+        report(live, live.busy ? "working" : "idle");
         try {
           noteSession(seat.alias, seat.me, e.sessionId);
         } catch {
@@ -166,8 +176,12 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
       if (e.type === "turn-end") {
         live.busy = false;
         live.failed = !e.ok;
+        report(live, "idle");
       }
-      if (e.type === "exit") live.exited = true;
+      if (e.type === "exit") {
+        live.exited = true;
+        report(live, "unknown");
+      }
     }
     live.exited = true;
   })();
@@ -179,7 +193,16 @@ export const runHeadless = (seat: HeadlessSeat, stop: { asked: boolean }): Effec
     yield* hold(seat);
     clearClaim(seat.alias, seat.me);
     yield* say(`holding ${seat.me} in ${seat.alias}; starting ${seat.provider}`);
-    yield* Effect.ensuring(serve(seat, stop), release(seat));
+    const daemon = yield* Effect.promise(() =>
+      holdListener({ channel: seat.alias, agent: seat.me, kind: "runner", cwd: process.cwd(), harness: seat.provider, session: null, pid: process.pid, proc: null, marks: null }),
+    );
+    yield* Effect.ensuring(
+      serve(seat, stop, daemon),
+      Effect.andThen(
+        Effect.sync(() => daemon.close()),
+        release(seat),
+      ),
+    );
   });
 
 const release = (seat: HeadlessSeat) =>
@@ -188,12 +211,13 @@ const release = (seat: HeadlessSeat) =>
     return say(change.kind === "changed" ? `released ${seat.me} in ${seat.alias}` : `${seat.me} in ${seat.alias} wasn't held by this runner`);
   });
 
-const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void, unknown, Agent> =>
+const serve = (seat: HeadlessSeat, stop: { asked: boolean }, daemon: HeldListener): Effect.Effect<void, unknown, Agent> =>
   Effect.gen(function* () {
     const shim = kiwiShim(join(home(), "bin"), selfArgv());
     const env = agentEnv(process.env, seat, shim);
     const stallMs = knob("KIWI_TURN_STALL_MS", STALL_MS);
     const renudgeMs = knob("KIWI_RENUDGE_MS", RENUDGE_MS);
+    const rosterMs = knob("KIWI_ROSTER_MS", ROSTER_MS);
     let resume: string | undefined = sessionOf(seat.alias, seat.me);
     let quickEnds = 0;
     let stalls = { key: null as string | null, count: 0 };
@@ -239,7 +263,8 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
         ...(seat.effort ? { effort: seat.effort } : {}),
         ...(resume ? { resume } : {}),
       });
-      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false };
+      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false, daemon };
+      report(live, "working");
       watch(agent, live, seat);
       const began = Date.now();
       let stalled = false;
@@ -249,6 +274,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
         let nextPollAt = 0;
         let tries = 0;
         let renudgeAt: number | null = null;
+        let rosterAt = Date.now();
         while (!stop.asked && !live.exited) {
           yield* sleepWhile(POLL_MS, () => !stop.asked && !live.exited);
           if (stop.asked || live.exited) continue;
@@ -267,6 +293,10 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
           const step = yield* Effect.exit(
             Effect.gen(function* () {
               yield* hold(seat);
+              if (Date.now() - rosterAt >= rosterMs) {
+                yield* s.members(true);
+                rosterAt = Date.now();
+              }
               return yield* look(s);
             }),
           );
@@ -320,6 +350,7 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
           live.busy = true;
           live.failed = false;
           live.lastAt = Date.now();
+          report(live, "working");
           agent.send(text);
         }
       });
