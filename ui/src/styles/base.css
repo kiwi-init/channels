@@ -384,6 +384,21 @@ kbd {
   height: 100%;
 }
 
+.av-logo {
+  border-radius: var(--r-ctl);
+  background: var(--bg-3);
+  color: var(--ink);
+}
+
+.av-logo.is-off {
+  color: var(--ink-3);
+}
+
+.harness-logo {
+  flex: none;
+  fill: currentColor;
+}
+
 .face-body,
 .face-badge {
   fill: currentColor;

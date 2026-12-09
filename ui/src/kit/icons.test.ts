@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { GlyphIcon, type Glyph } from "~/kit/icons"
-import { ART, LOGOS } from "~/kit/logos"
+import { LOGOS } from "~/kit/logos"
 import { harnessOf } from "~/live/map"
 import { slimIcon } from "~/kit/slim-icons"
 
@@ -12,14 +12,17 @@ const ASSETS = join(import.meta.dir, "../../../assets/harness")
 
 const ruleOf = (tag: string, inherited: string) => / fill-rule="(\w+)"/.exec(tag)?.[1] ?? inherited
 
+const OUTLINED = new Set(["antigravity.svg"])
+
 const assetPaths = (file: string) => {
   const svg = readFileSync(join(ASSETS, file), "utf8")
   const inherited = ruleOf(/<svg[^>]*>/.exec(svg)?.[0] ?? "", "nonzero")
-  return [...svg.matchAll(/<path[^>]*>/g)].map(([tag]) => {
+  const paths = [...svg.matchAll(/<path[^>]*>/g)].map(([tag]) => {
     const transform = / transform="([^"]*)"/.exec(tag)?.[1]
     const opacity = / opacity="([^"]*)"/.exec(tag)?.[1]
     return { d: / d="([^"]*)"/.exec(tag)?.[1], rule: ruleOf(tag, inherited), ...(transform ? { transform } : {}), ...(opacity ? { opacity: Number(opacity) } : {}) }
   })
+  return paths.filter((p, i) => paths.findIndex((q) => JSON.stringify(q) === JSON.stringify(p)) === i)
 }
 
 describe("each harness an agent runs shows its own mark", () => {
@@ -33,19 +36,17 @@ describe("each harness an agent runs shows its own mark", () => {
     }
   })
 
-  test("the marks are the shapes in assets/harness, drawn in one color", () => {
-    for (const file of files.filter((f) => f !== "codex.svg" && !ART[harnessOf(f.replace(/\.svg$/, "")) ?? "other"])) {
+  test("the marks are the shapes in assets/harness, drawn in one color, a shape painted in several layers once", () => {
+    for (const file of files.filter((f) => f !== "codex.svg" && !OUTLINED.has(f))) {
       const harness = harnessOf(file.replace(/\.svg$/, ""))
       expect([file, harness ? LOGOS[harness] : undefined]).toEqual([file, assetPaths(file)])
     }
   })
 
-  test("a logo drawn in its own colours is the asset file, cut out by its outline", () => {
-    for (const [harness, art] of Object.entries(ART)) {
-      const file = files.find((f) => harnessOf(f.replace(/\.svg$/, "")) === harness)
-      expect([harness, !!file]).toEqual([harness, true])
-      expect(readFileSync(join(import.meta.dir, "../../public", art.href), "utf8")).toBe(readFileSync(join(ASSETS, file!), "utf8"))
-      expect(LOGOS[harness as keyof typeof ART]?.[0]?.d).toBe(assetPaths(file!)[0]?.d)
+  test("a logo painted in its own colours is drawn as its outline, in one colour", () => {
+    for (const file of OUTLINED) {
+      const harness = harnessOf(file.replace(/\.svg$/, ""))
+      expect([file, harness ? LOGOS[harness]?.map((p) => p.d) : undefined]).toEqual([file, [assetPaths(file)[0]?.d]])
     }
   })
 

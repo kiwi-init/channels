@@ -11,6 +11,7 @@ import { t } from "~/i18n/i18n"
 import { useAppSince } from "~/settings/app-since"
 import { Toggle } from "~/kit/form"
 import { Icon } from "~/kit/icons"
+import { useLook } from "~/kit/look"
 import { RoleFace } from "~/kit/role-face"
 import { useApp } from "~/nav"
 import { Confirm, Row, Seg } from "~/settings/controls"
@@ -100,12 +101,15 @@ export function Personalities() {
 }
 
 function Card({ p, preset, onOpen }: { p: Personality; preset: boolean; onOpen: () => void }) {
+  const look = useLook()
   return (
     <li>
       <button type="button" className="persona-card" aria-label={t(preset ? "settings.personalities.copy.named" : "settings.personalities.edit.named", { name: p.name })} onClick={onOpen}>
-        <span className="persona-card-face" aria-hidden="true">
-          <RoleFace role={p.role} />
-        </span>
+        {look === "faces" && (
+          <span className="persona-card-face" aria-hidden="true">
+            <RoleFace role={p.role} />
+          </span>
+        )}
         <span className="persona-card-text">
           <span className="persona-card-name">
             {!preset && (

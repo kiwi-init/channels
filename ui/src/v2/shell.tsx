@@ -8,6 +8,7 @@ import { later } from "~/kit/later"
 import { cx } from "~/kit/bits"
 import { Boundary } from "~/kit/boundary"
 import { Icon } from "~/kit/icons"
+import { LookContext } from "~/kit/look"
 import { ago } from "~/kit/time"
 import type { Channel, Task } from "~/model"
 import { useApp, useGo, useNav, useOpenToType } from "~/nav"
@@ -49,33 +50,35 @@ export function V2Shell() {
   const thread = channel && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const floating = document.documentElement.dataset["wm"] === "floating"
   return (
-    <div className="v2">
-      <TopBar channel={channel ?? null} task={thread} railOpen={railOpen} toggleRail={() => setRailOpen(!railOpen)} end={floating ? <WindowControls control={app.actions.windowControl} /> : null} />
-      <div className={cx("v2-workspace", channel && railOpen && "has-rail")} style={{ "--rail-w": `${column}px` } as CSSProperties}>
-        <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}`}>
-          {!channel ? (
-            <Home />
-          ) : (
-            <>
-              <div className="v2-main">{thread ? <ThreadView channel={channel} task={thread} /> : <ProjectView channel={channel} />}</div>
-              {railOpen && wide && <ColumnGrip width={column} onWidth={setColumn} />}
-              {railOpen && <RightPanel channel={channel} here={thread?.id} over={!wide} close={() => setRailOpen(false)} />}
-            </>
-          )}
-        </Boundary>
+    <LookContext value="logos">
+      <div className="v2">
+        <TopBar channel={channel ?? null} task={thread} railOpen={railOpen} toggleRail={() => setRailOpen(!railOpen)} end={floating ? <WindowControls control={app.actions.windowControl} /> : null} />
+        <div className={cx("v2-workspace", channel && railOpen && "has-rail")} style={{ "--rail-w": `${column}px` } as CSSProperties}>
+          <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}`}>
+            {!channel ? (
+              <Home />
+            ) : (
+              <>
+                <div className="v2-main">{thread ? <ThreadView channel={channel} task={thread} /> : <ProjectView channel={channel} />}</div>
+                {railOpen && wide && <ColumnGrip width={column} onWidth={setColumn} />}
+                {railOpen && <RightPanel channel={channel} here={thread?.id} over={!wide} close={() => setRailOpen(false)} />}
+              </>
+            )}
+          </Boundary>
+        </div>
+        {nav.page === "settings" && (
+          <Suspense fallback={null}>
+            <SettingsSheet />
+          </Suspense>
+        )}
+        {nav.dialog === "new-channel" && (
+          <Suspense fallback={null}>
+            <NewProjectSheet />
+          </Suspense>
+        )}
+        <Palette channel={channel ?? null} />
       </div>
-      {nav.page === "settings" && (
-        <Suspense fallback={null}>
-          <SettingsSheet />
-        </Suspense>
-      )}
-      {nav.dialog === "new-channel" && (
-        <Suspense fallback={null}>
-          <NewProjectSheet />
-        </Suspense>
-      )}
-      <Palette channel={channel ?? null} />
-    </div>
+    </LookContext>
   )
 }
 

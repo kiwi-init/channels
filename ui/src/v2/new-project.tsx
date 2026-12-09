@@ -5,6 +5,7 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { t } from "~/i18n/i18n"
 import { autofocus, cx } from "~/kit/bits"
+import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { spawnChoices } from "~/live/harness-rows"
 import { store } from "~/live/value"
@@ -86,6 +87,7 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
               title={installed ? undefined : t("v2.agents.missing", { harness: harnessName(id) })}
               onClick={() => set({ harness: id })}
             >
+              <HarnessLogo harness={id} size={14} />
               {harnessName(id)}
             </button>
           ))}

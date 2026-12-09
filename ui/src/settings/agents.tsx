@@ -5,7 +5,9 @@ import { useState, type ReactNode } from "react"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { failedToast } from "~/kit/failed"
-import { ART, LOGOS } from "~/kit/logos"
+import { HarnessLogo } from "~/kit/harness-logo"
+import { useLook } from "~/kit/look"
+import { LOGOS } from "~/kit/logos"
 import { RoleFace } from "~/kit/role-face"
 import type { Finding, Harness, ThisComputer } from "~/model"
 import { useApp, useGo } from "~/nav"
@@ -29,7 +31,8 @@ const HOOK_SAYS: Record<Hook["state"], { state: Key; action: Key; label: Key; lo
 
 function HarnessMark({ harness }: { harness: Harness }) {
   const logo = LOGOS[harness]
-  const art = ART[harness]
+  const look = useLook()
+  if (!logo && look === "logos") return <HarnessLogo harness={undefined} size={24} />
   if (!logo)
     return (
       <span className="set-harness-mark is-face" aria-hidden="true">
@@ -38,7 +41,9 @@ function HarnessMark({ harness }: { harness: Harness }) {
     )
   return (
     <svg className="set-harness-mark" viewBox="0 0 24 24" data-harness={harness} aria-hidden="true">
-      {art ? <image {...art} /> : logo.map((p, i) => <path key={i} d={p.d} transform={p.transform} fillRule={p.rule} opacity={p.opacity} />)}
+      {logo.map((p, i) => (
+        <path key={i} d={p.d} transform={p.transform} fillRule={p.rule} opacity={p.opacity} />
+      ))}
     </svg>
   )
 }

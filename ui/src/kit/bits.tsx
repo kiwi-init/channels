@@ -5,7 +5,9 @@ import { agentColor } from "@kiwi/app/avatar-pick.ts"
 import { t } from "~/i18n/i18n"
 import { useMoved } from "~/kit/glide"
 import { Icon } from "~/kit/icons"
+import { HarnessLogo } from "~/kit/harness-logo"
 import { later } from "~/kit/later"
+import { useLook } from "~/kit/look"
 import { useMood, type MoodOf } from "~/kit/mood"
 import type { Person, TaskStatus } from "~/model"
 
@@ -25,17 +27,21 @@ export const Avatar = memo(function Avatar({
   pip?: boolean
 }) {
   const mood = useMood(person?.kind === "agent" ? person : undefined)
+  const look = useLook()
   if (!person) return <span className={cx("av", `av-${size}`, "av-gone")} aria-hidden="true" />
-  const color = person.color ?? person.autoColor ?? (person.kind === "agent" ? agentColor(person.name) : undefined)
+  const logo = person.kind === "agent" && look === "logos"
+  const color = logo ? undefined : (person.color ?? person.autoColor ?? (person.kind === "agent" ? agentColor(person.name) : undefined))
   const face = (
     <span
-      className={cx("av", `av-${size}`, person.kind === "agent" ? "av-face" : "av-human", person.presence === "offline" && "is-off")}
+      className={cx("av", `av-${size}`, logo ? "av-logo" : person.kind === "agent" ? "av-face" : "av-human", person.presence === "offline" && "is-off")}
       data-color={color}
       data-harness={person.kind === "agent" ? person.harness : undefined}
       style={color ? ({ "--member": `var(--c-${color})`, ...(person.kind === "agent" ? { color: `var(--c-${color})` } : {}) } as CSSProperties) : undefined}
       aria-hidden="true"
     >
-      {person.kind === "agent" ? (
+      {logo ? (
+        <HarnessLogo harness={person.harness} />
+      ) : person.kind === "agent" ? (
         <Suspense fallback={null}>
           <RoleFace role={person.face} harness={person.harness} mood={mood} />
         </Suspense>

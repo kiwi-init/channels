@@ -680,6 +680,39 @@
   margin-top: 6px;
 }
 
+.v2-rail-logo {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  margin-top: -2px;
+  border-radius: var(--r-tag);
+  background: var(--gf-tile);
+  color: var(--muted);
+}
+
+.v2-rail-logo.is-working {
+  color: var(--ink);
+}
+
+.v2 .set-harness-mark {
+  color: var(--ink);
+}
+
+.v2-rail-logo.is-off {
+  color: var(--faint);
+}
+
+.v2 .av-logo {
+  background: var(--g-tile);
+  color: var(--ink);
+}
+
+.v2 .av-logo.is-off {
+  color: var(--muted);
+}
+
 .v2-rail-text {
   display: flex;
   flex: 1;
@@ -1246,7 +1279,11 @@
 }
 
 .v2-segment {
+  display: inline-flex;
   flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: var(--ctl-sm);
   padding: 4px 10px;
   border: 0;

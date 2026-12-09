@@ -6,6 +6,7 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { liveOf } from "~/doing"
 import { cx } from "~/kit/bits"
+import { HarnessLogo } from "~/kit/harness-logo"
 import { spawnChoices } from "~/live/harness-rows"
 import type { Channel, Person } from "~/model"
 import { useApp } from "~/nav"
@@ -38,7 +39,9 @@ function AgentRow({ person, lead }: { person: Person; lead: boolean }) {
   const detail = [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · ")
   return (
     <div className="v2-rail-row is-static" title={detail || undefined}>
-      <span className={cx("v2-dot", working ? "is-working" : person.presence === "online" ? "is-online" : "is-idle")} />
+      <span className={cx("v2-rail-logo", working && "is-working", person.presence === "offline" && "is-off")}>
+        <HarnessLogo harness={person.harness} size={14} />
+      </span>
       <span className="v2-rail-text">
         <span className="v2-rail-name">{shown(person)}</span>
         {meta && <span className={cx("v2-rail-meta", working && "is-live")}>{meta}</span>}
