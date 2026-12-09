@@ -35,6 +35,7 @@ describe("the agent joins, then runs headless", () => {
     expect(line).toContain("/usr/bin/kiwi join mc2-abc-def --as ivy --harness codex --timeout 10m --nick 'Code reviewer' --model gpt-6 && exec env");
     expect(line).toContain("/usr/bin/kiwi run --harness codex -c app --as ivy --model gpt-6 --effort high");
     expect(line).toContain("-u CLAUDECODE");
+    expect(line).toContain("-u KIWI_HEADLESS");
   });
 
   test("from the app: no channel yet, so kiwi run finds its seat by its folder, and the invite rides on the join", () => {

@@ -65,24 +65,55 @@ describe("a headless agent is told what's new as its next message", () => {
 describe("the runner's process plumbing", () => {
   test("the agent's env drops other sessions' markers and carries the seat", () => {
     const env = agentEnv({ CLAUDECODE: "1", CODEX_THREAD_ID: "x", HOME: "/h", KIWI_HOME: "/k" }, { alias: "app", me: "ana", token: "tok", path: "/usr/bin" }, "/k/bin");
-    expect(env).toEqual({ HOME: "/h", KIWI_HOME: "/k", PATH: "/k/bin:/usr/bin", KIWI_CHANNEL: "app", KIWI_AS: "ana", KIWI_SEAT_TOKEN: "tok", KIWI_RUNNER: "1" });
+    expect(env).toEqual({ HOME: "/h", KIWI_HOME: "/k", PATH: "/k/bin:/usr/bin", KIWI_CHANNEL: "app", KIWI_AS: "ana", KIWI_SEAT_TOKEN: "tok", KIWI_HEADLESS: "1" });
   });
 
   test("an agent under kiwi run is told its messages come as its next turn, not to keep a listener", () => {
-    const was = { runner: process.env.KIWI_RUNNER, token: process.env.KIWI_SEAT_TOKEN };
+    const was = { headless: process.env.KIWI_HEADLESS, token: process.env.KIWI_SEAT_TOKEN };
     try {
       Object.assign(process.env, agentEnv({}, { alias: "app", me: "ana", token: "tok", path: "/usr/bin" }, "/k/bin"));
       expect(howMessagesReachYou("kiwi", true, { harness: "agy" })).toContain("headless under kiwi run");
       expect(listenMode(true, { harness: "agy" })).toBe("read");
     } finally {
       for (const [k, v] of [
-        ["KIWI_RUNNER", was.runner],
+        ["KIWI_HEADLESS", was.headless],
         ["KIWI_SEAT_TOKEN", was.token],
       ] as const) {
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;
       }
     }
+  });
+
+  test("an agent started from inside another tool's session leaves that session's variables behind", () => {
+    const host = {
+      REX_SERVER: "unix:///rex.sock",
+      REX_BLOCK: "block:1",
+      CLAUDE_CODE_BRIDGE_CHILD_HELD_TO_AUTO: "1",
+      CLAUDE_CODE_CHILD_SESSION: "1",
+      CLAUDE_CODE_CHILD_NOTES_DIR: "/notes",
+      CLAUDE_CODE_MESSAGING_SOCKET: "/sock",
+      CLAUDE_CODE_SESSION_ATTENDED: "1",
+      CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS: "1",
+      CLAUDE_CODE_USE_BEDROCK: "1",
+      CLAUDE_CODE_OAUTH_TOKEN: "oat",
+      CLAUDE_CODE_SESSION_ACCESS_TOKEN: "sat",
+      ANTHROPIC_API_KEY: "sk",
+      HOME: "/h",
+    };
+    const env = agentEnv(host, { alias: "app", me: "ana", token: "tok", path: "/usr/bin" }, "/k/bin");
+    expect(Object.keys(env).sort()).toEqual([
+      "ANTHROPIC_API_KEY",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "HOME",
+      "KIWI_AS",
+      "KIWI_CHANNEL",
+      "KIWI_HEADLESS",
+      "KIWI_SEAT_TOKEN",
+      "PATH",
+    ]);
   });
 
   test("restarts back off, capped", () => {

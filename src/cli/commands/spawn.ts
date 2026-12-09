@@ -12,7 +12,7 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import { mintInvite } from "@kiwi/core/invite.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { agentLog, detach } from "../../headless/registry.ts";
-import { SEAT_TOKEN } from "../../hold.ts";
+import { HEADLESS, SEAT_TOKEN } from "../../hold.ts";
 import { selfArgv } from "../../hooks/self.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
 import { PROVIDERS } from "../../headless/providers.ts";
@@ -64,7 +64,7 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
     ...(p.pref.model ? ["--model", word(p.pref.model)] : []),
     ...(p.pref.effort ? ["--effort", word(p.pref.effort)] : []),
   ];
-  const clean = SESSION_MARKERS.filter((k) => !k.startsWith("KIWI_")).flatMap((k) => ["-u", k]);
+  const clean = SESSION_MARKERS.filter((k) => !k.startsWith("KIWI_") || k === HEADLESS).flatMap((k) => ["-u", k]);
   return `env ${clean.join(" ")} ${join.join(" ")} && exec env ${clean.join(" ")} ${run.join(" ")}`;
 }
 
@@ -125,7 +125,7 @@ const launch = (l: Launch) =>
       ...(l.relay ? { relay: l.relay } : {}),
     });
     const log = agentLog(l.handle);
-    const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== SEAT_TOKEN && k !== "KIWI_CHANNEL" && k !== "KIWI_AS"));
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== SEAT_TOKEN && k !== HEADLESS && k !== "KIWI_CHANNEL" && k !== "KIWI_AS"));
     const pid = detach(["/bin/sh", "-c", script], l.dir, log, {
       ...inherited,
       ...carried(process.env),

@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
-import { newSeatToken, SEAT_TOKEN } from "../../hold.ts";
+import { HEADLESS, newSeatToken, SEAT_TOKEN } from "../../hold.ts";
 import { keepRunner, revive } from "../../headless/registry.ts";
 import { runHeadless } from "../../headless/runner.ts";
 import { loginPath } from "../../login-shell.ts";
@@ -26,7 +26,7 @@ export const runCommands: Record<string, Command> = {
       if (opt.revive) return yield* reviveAll;
       const harness = opt.harness ?? "claude";
       if (!isSpawnHarness(harness)) return yield* die(`${USAGE}: kiwi run starts ${spawnHarnessWords()}, not ${harness}`);
-      for (const key of SESSION_MARKERS) if (!key.startsWith("KIWI_")) delete process.env[key];
+      for (const key of SESSION_MARKERS) if (!key.startsWith("KIWI_") || key === HEADLESS) delete process.env[key];
       const { program } = PROVIDERS[harness];
       const path = yield* Effect.promise(() => loginPath());
       const bin = Bun.which(program, { PATH: process.env.PATH ?? "" }) ?? Bun.which(program, { PATH: path });
