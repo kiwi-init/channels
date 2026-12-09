@@ -10,9 +10,9 @@ import { compareHeads, gitIn, repoOf, targetOf } from "../../approval-kept.ts";
 import { leadCheckpointRefusal } from "@kiwi/core/reentry.ts";
 import { noReviewerWarning } from "../no-reviewer.ts";
 import { askRefusal, isPerson, taskSpecRefusal, leadCheckpointKey, mayNameGoal, openRound, parseTaskId, similarOpenTasks, taskId, type ChannelState } from "@kiwi/core/state.ts";
-import { pickFor, taskCandidates } from "@kiwi/core/routing.ts";
+import { pickFor, taskAreas, taskCandidates } from "@kiwi/core/routing.ts";
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts";
-import { outcomesOf, scoresOf, scoresText } from "@kiwi/core/outcomes.ts";
+import { outcomesLine, outcomesOf, scoresOf, scoresText } from "@kiwi/core/outcomes.ts";
 import { formatCandidates, reasonText } from "@kiwi/core/routing-text.ts";
 import { seatsFor } from "../../hooks.ts";
 import { ownsSeat } from "../../seats.ts";
@@ -216,9 +216,10 @@ export const taskCommands: Record<string, Command> = {
         }
         if (sub === "match" || sub === "after") return yield* die(`kiwi task ${sub} is gone: tasks don't wait on or match anything now. Pick what you can do from the board (kiwi task)`);
         if (sub === "who") {
-          const { state } = yield* s.state();
+          const { state, messages } = yield* s.state();
           const t = state.tasks.get(id) ?? (yield* die(`no task ${taskId(id)}`));
-          return out(formatCandidates(t, taskCandidates(state, id), state));
+          const learned = outcomesLine(scoresOf(outcomesOf(state, messages)), taskAreas(state, t));
+          return out([formatCandidates(t, taskCandidates(state, id), state), learned].filter(Boolean).join("\n"));
         }
         if (sub === "kept") {
           const { state: now } = yield* s.state();

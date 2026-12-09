@@ -1183,6 +1183,13 @@ const demoIssues: Issue[] = [
 export const DEMO_CHANNEL: Channel = {
   code: "kiwi",
   title: "kiwi",
+  scores: [
+    { harness: "codex", area: "src/relay", tasks: 12, reviewed: 11, firstPass: 0.82, rounds: 1.2, ms: 2_400_000, cost: 0.61, tokens: 84_000 },
+    { harness: "claude", area: "src/relay", tasks: 19, reviewed: 18, firstPass: 0.61, rounds: 1.6, ms: 3_100_000, cost: 0.94, tokens: 120_000 },
+    { harness: "claude", area: "ui", tasks: 24, reviewed: 22, firstPass: 0.86, rounds: 1.1, ms: 1_900_000, cost: 0.72, tokens: 96_000 },
+    { harness: "codex", area: "ui", tasks: 6, reviewed: 6, firstPass: 0.83, rounds: 1.5, ms: 2_200_000, cost: 0.55, tokens: 70_000 },
+    { harness: "agy", area: "desktop", tasks: 7, reviewed: 7, firstPass: 0.71, rounds: 1.3, ms: 2_800_000, cost: null, tokens: null },
+  ],
   youOwn: true,
   you: "jow",
   lead: "atlas",

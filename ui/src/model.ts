@@ -1,4 +1,5 @@
 import type { Words } from "./words.ts"
+import type { Score } from "@kiwi/core/outcomes.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import type { Kit } from "@kiwi/core/kits.ts"
 import type { TextFont } from "@kiwi/app/theme.ts"
@@ -681,6 +682,7 @@ export interface Channel {
   reviewReset?: true
   tapToAnswer?: true
   mainLeadOnly?: true
+  scores?: readonly Score[]
   checkpointDaily?: Frozen<CheckpointDaily>
   checkpoints?: CheckpointRound
   landing?: string

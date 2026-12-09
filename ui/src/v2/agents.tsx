@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
-import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText, type RolePref } from "@kiwi/core/roles.ts"
+import { suggest, type Rewire, type Score } from "@kiwi/core/outcomes.ts"
+import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf, type RolePref } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { liveOf } from "~/doing"
@@ -117,6 +118,62 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
           onChange={(c) => save({ harness: pref.harness, ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}) })}
         />
       )}
+      <ScoreLine scores={channel.scores ?? []} harness={pref?.harness ?? (role === "default" ? "claude" : null)} />
+    </div>
+  )
+}
+
+const pct = (n: number): number => Math.round(n * 100)
+
+export function scoreLine(scores: readonly Score[], harness: string): string {
+  return scores
+    .filter((s) => s.harness === harness && s.firstPass !== null)
+    .sort((a, b) => b.reviewed - a.reviewed)
+    .slice(0, 3)
+    .map((s) => `${s.area} ${pct(s.firstPass ?? 0)}%`)
+    .join(" · ")
+}
+
+function ScoreLine({ scores, harness }: { scores: readonly Score[]; harness: string | null }) {
+  const line = harness ? scoreLine(scores, harness) : ""
+  if (!line) return null
+  return (
+    <p className="v2-role-score" title={t("v2.rewire.score.note")}>
+      {line}
+    </p>
+  )
+}
+
+function Rewires({ channel }: { channel: Channel }) {
+  const { app } = useApp()
+  const roles = rolesOf(new Map((channel.facts ?? []).map((f) => [f.key, { value: f.value }])))
+  const found = suggest(channel.scores ?? [], roles).filter((r): r is Rewire & { role: RoleName } => (ROLE_NAMES as readonly string[]).includes(r.role))
+  if (!found.length || !channel.youOwn) return null
+  return (
+    <div className="v2-rewires">
+      {found.map((r) => (
+        <div key={r.role} className="v2-rewire">
+          <p>
+            {t("v2.rewire.why", {
+              to: harnessName(r.to as SpawnHarness),
+              better: pct(r.better),
+              area: r.area,
+              from: harnessName(r.from as SpawnHarness),
+              worse: pct(r.worse),
+            })}
+          </p>
+          <button
+            type="button"
+            className="v2-new-go"
+            onClick={() => {
+              const was = roles.get(r.role)
+              app.actions.setFact(channel.code, `${ROLE_FACT}${r.role}`, rolePrefText({ harness: r.to as SpawnHarness, ...(was && was.harness === r.to ? was : {}) }))
+            }}
+          >
+            {t("v2.rewire.apply", { role: ROLE_WORDS[r.role](), to: harnessName(r.to as SpawnHarness) })}
+          </button>
+        </div>
+      ))}
     </div>
   )
 }
@@ -127,6 +184,7 @@ export function RoutingPanel({ channel }: { channel: Channel }) {
   return (
     <div className="v2-routing">
       <p className="v2-rail-empty">{t("v2.agents.roles.note")}</p>
+      <Rewires channel={channel} />
       <div className="v2-role-list">
         {ROLE_NAMES.map((role) => (
           <RoleRow key={`${channel.code}:${role}`} channel={channel} role={role} />
