@@ -49,6 +49,7 @@ export function fakeHost(app: FakeApp = {}): FakeHost {
       return false;
     },
     saveDownload: async (name) => (did.push(`save ${name}`), name),
+    chooseFolder: async (start) => (did.push(`folder ${start}`), "/picked/folder"),
     tellKeys: (m) => void told.push(m),
   };
   return { host, did, told, quits };

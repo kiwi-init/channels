@@ -475,6 +475,8 @@ export interface KiwiBridge {
   openExternal(url: string): Promise<void>;
   copyText(text: string): Promise<void>;
   saveFile(name: string, text: string): Promise<string>;
+  /** The system folder picker, opened at start (the home folder when empty); null when the person cancels. */
+  chooseFolder(start: string): Promise<string | null>;
   takeDroppedFiles(): Promise<DroppedFile[]>;
   takePastedImage(): Promise<PastedImage | null>;
   compressImage(data: string, limit: number): Promise<PastedImage>;

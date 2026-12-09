@@ -36,6 +36,7 @@ export interface Host {
   reload(): void;
   restartToUpdate(): boolean;
   saveDownload(name: string, text: string): Promise<string>;
+  chooseFolder(start: string): Promise<string | null>;
   tellKeys(m: HostToKeys): void;
 }
 

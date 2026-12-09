@@ -1,7 +1,6 @@
 import type { Catalog } from "~/i18n/i18n"
 
 export default {
-  "v2.brand": "Channels",
   "v2.new.project": "Novo projeto",
   "v2.projects": "Projetos",
   "v2.settings": "Configurações",
@@ -20,9 +19,7 @@ export default {
   "v2.state.review": "Em revisão",
   "v2.state.todo": "A seguir",
   "v2.state.done": "Concluída",
-  "v2.thread.checklist": "Checklist",
   "v2.agents": "Agentes",
-  "v2.agents.open": "Agentes",
   "v2.specs": "Especificações",
   "v2.specs.needs": "Esperando você",
   "v2.specs.working": "Em andamento",
@@ -82,6 +79,9 @@ export default {
   "v2.new.name.placeholder": "O que você está construindo",
   "v2.new.folder": "Pasta",
   "v2.new.folder.note": "Seu repositório ou qualquer pasta deste computador. O coordenador trabalha aqui, e cada agente que ele inicia ganha seu próprio worktree.",
+  "v2.new.folder.choose": "Escolher uma pasta…",
+  "v2.new.folder.change": "Trocar",
+  "v2.new.folder.placeholder": "~/code/my-app",
   "v2.new.coordinator": "Coordenador",
   "v2.new.coordinator.note": "Ele inicia neste computador, entra como líder do projeto e inicia outros agentes quando o trabalho precisa.",
   "v2.new.join.instead": "Entrar em um projeto",

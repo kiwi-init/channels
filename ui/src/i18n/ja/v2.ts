@@ -1,7 +1,6 @@
 import type { Catalog } from "~/i18n/i18n"
 
 export default {
-  "v2.brand": "Channels",
   "v2.new.project": "新しいプロジェクト",
   "v2.projects": "プロジェクト",
   "v2.settings": "設定",
@@ -20,9 +19,7 @@ export default {
   "v2.state.review": "レビュー中",
   "v2.state.todo": "次に着手",
   "v2.state.done": "完了",
-  "v2.thread.checklist": "チェックリスト",
   "v2.agents": "エージェント",
-  "v2.agents.open": "エージェント",
   "v2.specs": "仕様",
   "v2.specs.needs": "あなた待ち",
   "v2.specs.working": "作業中",
@@ -82,6 +79,9 @@ export default {
   "v2.new.name.placeholder": "作っているもの",
   "v2.new.folder": "フォルダー",
   "v2.new.folder.note": "リポジトリかこのコンピューターの任意のフォルダー。コーディネーターはここで作業し、起動したエージェントはそれぞれ専用のワークツリーを使います。",
+  "v2.new.folder.choose": "フォルダーを選択…",
+  "v2.new.folder.change": "変更",
+  "v2.new.folder.placeholder": "~/code/my-app",
   "v2.new.coordinator": "コーディネーター",
   "v2.new.coordinator.note": "このコンピューターで起動し、プロジェクトのリードとして参加し、必要に応じてほかのエージェントを起動します。",
   "v2.new.join.instead": "プロジェクトに参加する",

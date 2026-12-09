@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { app, clipboard, nativeTheme, shell, systemPreferences, type BrowserWindow } from "electron";
+import { app, clipboard, dialog, nativeTheme, shell, systemPreferences, type BrowserWindow } from "electron";
 
 import type { Push, Pushes } from "./calls.ts";
 import { childEnv } from "./child-env.ts";
@@ -107,6 +107,12 @@ export function elHost(identifier: string, dataDir: string): Host {
       fs.writeFileSync(file, text, { flag: "wx" });
       shell.showItemInFolder(file);
       return path.basename(file);
+    },
+    chooseFolder: async (start) => {
+      const options = { defaultPath: start, properties: ["openDirectory", "createDirectory"] as ("openDirectory" | "createDirectory")[] };
+      const win = shown?.win;
+      const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+      return picked.canceled ? null : (picked.filePaths[0] ?? null);
     },
     restartToUpdate: () => {
       const applied = applyUpdate(true);

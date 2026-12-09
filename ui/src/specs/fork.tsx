@@ -15,6 +15,7 @@ import { kitOf, spawnChoices } from "~/live/harness-rows"
 import type { Channel, Room, Spec } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
 import { nickname } from "~/names"
+import { FolderPick } from "~/v2/folder-pick"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { useTrap } from "~/v2/trap"
@@ -138,11 +139,7 @@ function ForkSheet({ channel, spec, at, point, onClose }: { channel: Channel; sp
           </button>
         </header>
         <p className="v2-new-note fork-point">{t("v2.fork.point", { when: `${day(at)} ${clock(at)}`, commit: short(point.commit!), who: nickname(channel, point.seat), ago: ago(point.at) })}</p>
-        <label className="v2-new-field">
-          <span>{t("v2.new.folder")}</span>
-          <input ref={autofocus} autoComplete="off" spellCheck={false} placeholder="~/code/my-app" value={pick.folder} onChange={(e) => set({ folder: e.target.value })} />
-          <small>{t("v2.fork.folder.note")}</small>
-        </label>
+        <FolderPick label={t("v2.new.folder")} note={t("v2.fork.folder.note")} value={pick.folder} onChange={(folder) => set({ folder })} focus={autofocus} />
         <div className="v2-new-field">
           <span>{t("v2.fork.agent")}</span>
           <Pick

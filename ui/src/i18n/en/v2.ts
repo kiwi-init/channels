@@ -2,7 +2,6 @@ import type { Msg } from "~/i18n/en"
 import { addWords } from "~/i18n/i18n"
 
 const words = {
-  "v2.brand": "Channels",
   "v2.new.project": "New project",
   "v2.projects": "Projects",
   "v2.settings": "Settings",
@@ -21,9 +20,7 @@ const words = {
   "v2.state.review": "In review",
   "v2.state.todo": "Up next",
   "v2.state.done": "Done",
-  "v2.thread.checklist": "Checklist",
   "v2.agents": "Agents",
-  "v2.agents.open": "Agents",
   "v2.specs": "Specs",
   "v2.specs.needs": "Waiting on you",
   "v2.specs.working": "Working",
@@ -83,6 +80,9 @@ const words = {
   "v2.new.name.placeholder": "What you're building",
   "v2.new.folder": "Folder",
   "v2.new.folder.note": "Your repo or any folder on this computer. The coordinator works here, and each agent it starts gets its own worktree.",
+  "v2.new.folder.choose": "Choose a folder…",
+  "v2.new.folder.change": "Change",
+  "v2.new.folder.placeholder": "~/code/my-app",
   "v2.new.coordinator": "Coordinator",
   "v2.new.coordinator.note": "It starts on this computer, joins as the project's lead, and starts other agents when the work needs them.",
   "v2.new.join.instead": "Join a project instead",

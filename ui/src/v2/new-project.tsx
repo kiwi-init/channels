@@ -11,6 +11,7 @@ import { kitOf, spawnChoices } from "~/live/harness-rows"
 import { store } from "~/live/value"
 import type { Actions, Channel } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
+import { FolderPick } from "~/v2/folder-pick"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { useTrap } from "~/v2/trap"
@@ -100,11 +101,7 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
   const kit = kitOf(app.harnesses, pick.harness)
   return (
     <>
-      <label className="v2-new-field">
-        <span>{t("v2.new.folder")}</span>
-        <input autoComplete="off" spellCheck={false} placeholder="~/code/my-app" value={pick.folder} onChange={(e) => set({ folder: e.target.value })} />
-        <small>{t("v2.new.folder.note")}</small>
-      </label>
+      <FolderPick label={t("v2.new.folder")} note={t("v2.new.folder.note")} value={pick.folder} onChange={(folder) => set({ folder })} />
       <div className="v2-new-field">
         <span>{t("v2.new.coordinator")}</span>
         <Pick

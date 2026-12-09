@@ -1,7 +1,6 @@
 import type { Catalog } from "~/i18n/i18n"
 
 export default {
-  "v2.brand": "Channels",
   "v2.new.project": "新建项目",
   "v2.projects": "项目",
   "v2.settings": "设置",
@@ -20,9 +19,7 @@ export default {
   "v2.state.review": "审查中",
   "v2.state.todo": "下一步",
   "v2.state.done": "已完成",
-  "v2.thread.checklist": "清单",
   "v2.agents": "智能体",
-  "v2.agents.open": "智能体",
   "v2.specs": "规格",
   "v2.specs.needs": "等你处理",
   "v2.specs.working": "进行中",
@@ -82,6 +79,9 @@ export default {
   "v2.new.name.placeholder": "你在做的东西",
   "v2.new.folder": "文件夹",
   "v2.new.folder.note": "你的仓库或这台电脑上的任意文件夹。协调者在这里工作，它启动的每个智能体都有自己的工作树。",
+  "v2.new.folder.choose": "选择文件夹…",
+  "v2.new.folder.change": "更改",
+  "v2.new.folder.placeholder": "~/code/my-app",
   "v2.new.coordinator": "协调者",
   "v2.new.coordinator.note": "它在这台电脑上启动，作为项目负责人加入，并在工作需要时启动其他智能体。",
   "v2.new.join.instead": "加入项目",

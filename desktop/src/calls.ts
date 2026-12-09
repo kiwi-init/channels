@@ -108,6 +108,7 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     openExternal: (url) => t.call("openExternal", url),
     copyText: (text) => t.call("copyText", text),
     saveFile: (name, text) => t.call("saveFile", name, text),
+    chooseFolder: (start) => t.call("chooseFolder", start),
     getDeepLink: () => t.call("getDeepLink"),
     takeDroppedFiles: () => t.call("takeDroppedFiles"),
     takePastedImage: () => t.call("takePastedImage"),

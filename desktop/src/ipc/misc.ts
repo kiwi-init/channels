@@ -1,3 +1,6 @@
+import os from "node:os";
+import path from "node:path";
+
 import { MAX_IMAGE_BYTES } from "@kiwi/core/protocol.ts";
 
 import type { Serves } from "../calls.ts";
@@ -38,6 +41,7 @@ export function miscCalls(
   | "windowControl"
   | "windowMaximized"
   | "saveFile"
+  | "chooseFolder"
   | "getAccentColor"
   | "capabilities"
 > {
@@ -89,6 +93,12 @@ export function miscCalls(
     saveFile: (name: string, text: string) => {
       if (typeof text !== "string" || Buffer.byteLength(text) > MAX_SAVE_BYTES) throw new Error("that file is too big to save");
       return host.saveDownload(savedName(String(name)), text);
+    },
+    chooseFolder: (start: string) => {
+      if (typeof start !== "string" || start.length > 4096) throw new Error("a starting folder is a path");
+      const home = os.homedir();
+      const from = start.trim() === "" ? home : start.trim().replace(/^~(?=$|\/)/, home);
+      return host.chooseFolder(path.isAbsolute(from) ? from : home);
     },
     windowControl: (action: string) => {
       if (action !== "minimize" && action !== "maximize" && action !== "close") throw new Error("a window control is minimize, maximize or close");

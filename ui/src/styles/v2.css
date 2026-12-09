@@ -1427,6 +1427,57 @@
   color: var(--ink-3);
 }
 
+.v2-folder-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: var(--ctl);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: var(--bg-3);
+  color: var(--ink-2);
+  font: 400 var(--t-ui) var(--ui);
+  text-align: start;
+  cursor: pointer;
+  transition: background var(--quick);
+}
+
+.v2-folder-pick:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bg-3) 85%, var(--ink));
+}
+
+.v2-folder-pick:disabled {
+  cursor: progress;
+}
+
+.v2-folder-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font: 400 var(--t-ui) var(--mono);
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  unicode-bidi: plaintext;
+}
+
+.v2-folder-pick.is-empty .v2-folder-path {
+  color: var(--ink-3);
+  font-family: var(--ui);
+  letter-spacing: normal;
+  direction: ltr;
+}
+
+.v2-folder-change {
+  flex: none;
+  color: var(--ink-3);
+  font: 500 var(--t-meta) var(--ui);
+}
+
 .v2-new-field small {
   color: var(--ink-3);
   font: 400 var(--t-meta) / 1.45 var(--ui);

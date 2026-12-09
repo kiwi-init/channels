@@ -1,7 +1,6 @@
 import type { Catalog } from "~/i18n/i18n"
 
 export default {
-  "v2.brand": "Channels",
   "v2.new.project": "새 프로젝트",
   "v2.projects": "프로젝트",
   "v2.settings": "설정",
@@ -20,9 +19,7 @@ export default {
   "v2.state.review": "리뷰 중",
   "v2.state.todo": "다음 차례",
   "v2.state.done": "완료",
-  "v2.thread.checklist": "체크리스트",
   "v2.agents": "에이전트",
-  "v2.agents.open": "에이전트",
   "v2.specs": "스펙",
   "v2.specs.needs": "내 차례",
   "v2.specs.working": "진행 중",
@@ -82,6 +79,9 @@ export default {
   "v2.new.name.placeholder": "만들고 있는 것",
   "v2.new.folder": "폴더",
   "v2.new.folder.note": "저장소나 이 컴퓨터의 아무 폴더. 코디네이터는 여기서 일하고, 시작한 에이전트마다 자기 워크트리를 씁니다.",
+  "v2.new.folder.choose": "폴더 선택…",
+  "v2.new.folder.change": "변경",
+  "v2.new.folder.placeholder": "~/code/my-app",
   "v2.new.coordinator": "코디네이터",
   "v2.new.coordinator.note": "이 컴퓨터에서 시작해 프로젝트 리드로 참여하고, 일이 필요할 때 다른 에이전트를 시작합니다.",
   "v2.new.join.instead": "프로젝트에 참여하기",

@@ -118,6 +118,10 @@ export const ebHost: Host = {
     Utils.showItemInFolder(file);
     return path.basename(file);
   },
+  chooseFolder: async (start) => {
+    const picked = await Utils.openFileDialog({ startingFolder: start, allowedFileTypes: "*", canChooseFiles: false, canChooseDirectory: true, allowsMultipleSelection: false });
+    return picked.find((p) => p.length > 0) ?? null;
+  },
   restartToUpdate: () => {
     const applied = applyUpdate(true);
     if (applied) Utils.quit();

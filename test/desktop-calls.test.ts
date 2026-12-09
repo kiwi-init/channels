@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
 import { DEFAULT_RELAY } from "@kiwi/core/relay-url.ts";
 import type { KeysPort, KiwiBridge, StoreSnapshot } from "../desktop/src/bridge.ts";
 import { makeBridge, type BridgeTransport, type Call, type CallArgs, type CallValue, type Handlers, type Push, type Pushes } from "../desktop/src/calls.ts";
@@ -147,6 +148,17 @@ describe("main's handlers reach the shell only through the host", () => {
     await expect(bridge.copyText("x".repeat(MAX_SAVE_BYTES + 1))).rejects.toThrow("that text is too big to copy");
     await expect(bridge.copyText(42 as unknown as string)).rejects.toThrow("that text is too big to copy");
     expect(did).toEqual(["copy"]);
+  });
+
+  test("the folder picker opens at the typed folder, ~ is home, and anything else opens at home", async () => {
+    did.length = 0;
+    const home = homedir();
+    expect(await bridge.chooseFolder("")).toBe("/picked/folder");
+    await bridge.chooseFolder("~/code/app");
+    await bridge.chooseFolder("/srv/repo");
+    await bridge.chooseFolder("relative/path");
+    await expect(bridge.chooseFolder(42 as unknown as string)).rejects.toThrow("a starting folder is a path");
+    expect(did).toEqual([`folder ${home}`, `folder ${home}/code/app`, "folder /srv/repo", `folder ${home}`]);
   });
 
   test("a new relay is saved, told to the keys and reloads the page; a bad one changes nothing", async () => {
