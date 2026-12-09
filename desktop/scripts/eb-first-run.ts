@@ -47,12 +47,7 @@ export async function firstChannel(d: Driver, messages: number): Promise<void> {
       ),
     );
   const probe = 2_000;
-  await step("the onboarding", 60_000, () => d.evaluate(clickButton, { name: "continue", within: ".onb" }, probe));
-  await step("the onboarding's second screen", 10_000, () => d.evaluate(clickButton, { name: "continue", within: ".onb:has(.onb-wire)" }, probe));
-  await step("the onboarding closes", 10_000, () => d.evaluate(gone, { selector: "dialog.onb" }, probe));
-  await step("the name field", 60_000, () => d.evaluate(fillIn, { selector: 'input[aria-label="Your name"]', value: "Jonatas" }, probe));
-  await step("Continue", 10_000, () => d.evaluate(clickButton, { name: "Continue", within: "body" }, probe));
-  await step("New channel", 60_000, () => d.evaluate(clickButton, { name: "New channel", within: "body" }, probe));
+  await step("New channel", 120_000, () => d.evaluate(clickButton, { name: "New channel", within: "body" }, probe));
   await step("the new channel's name", 10_000, () => d.evaluate(fillIn, { selector: '[role="dialog"] input', value: "cold" }, probe));
   await step("Create channel", 10_000, () => d.evaluate(clickButton, { name: "Create channel", within: '[role="dialog"]' }, probe));
   for (let i = 0; i < messages; i++) {

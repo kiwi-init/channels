@@ -179,7 +179,7 @@ try {
   const page = await context.newPage();
   await pageErrors(page, (e) => errors.push(`page: ${e}`));
   await page.goto(BASE);
-  await firstRun(page, "jow");
+  await firstRun(page);
   const code = await newChannel(page, "replay");
   let joined = false;
   const joining = kiwi(["join", code, "replay", "--relay", BASE, "--as", "bot"]).then((out) => {

@@ -46,28 +46,9 @@ export async function eraseLine(page: Page): Promise<void> {
   await page.keyboard.press("Backspace");
 }
 
-export async function passOnboarding(page: Page): Promise<void> {
-  const next = page.getByRole("button", { name: "continue", exact: true });
-  const intro = page.locator("dialog.onb");
-  await intro
-    .or(page.getByRole("textbox", { name: "Your name" }))
-    .or(page.locator(".v2"))
-    .first()
-    .waitFor();
-  if (!(await intro.count())) return;
-  await next.waitFor();
-  await next.click();
-  await page.locator(".onb-wire").waitFor();
-  await next.click();
-  await page.locator("dialog.onb").waitFor({ state: "detached" });
-}
-
-export async function firstRun(page: Page, name: string): Promise<void> {
-  await passOnboarding(page);
-  if (await page.locator(".v2").count()) throw new Error(`v2 names the person after this computer's account, so it can't be "${name}": drive v1 here`);
-  await page.getByRole("textbox", { name: "Your name" }).fill(name);
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.locator(".rail .tile.is-add").waitFor({ timeout: 15000 });
+export async function firstRun(page: Page): Promise<void> {
+  await page.locator(".rail .tile.is-add").or(page.locator(".v2")).first().waitFor({ timeout: 15000 });
+  if (await page.locator(".v2").count()) throw new Error("v2 has no rail to make channels from: drive v1 here");
 }
 
 export async function newChannel(page: Page, title: string): Promise<string> {

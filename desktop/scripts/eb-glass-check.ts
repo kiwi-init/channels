@@ -67,7 +67,7 @@ async function run<T>(what: (d: Driver) => Promise<T>): Promise<T> {
 }
 
 const pickTheme = (): boolean => {
-  if (!document.querySelector("dialog.onb")) return false;
+  if (!document.querySelector(".start-first, .rail, .v2")) return false;
   localStorage.setItem("mc.appearance", "dark");
   localStorage.setItem("ui.prefs", JSON.stringify({ darkTheme: "channels-oled" }));
   for (const moved of ["ui.prefs.oled", "ui.prefs.cinder", "ui.prefs.channels-dark"]) localStorage.setItem(moved, "1");
@@ -279,7 +279,7 @@ spawnSync("defaults", ["delete", TEST_ID, "NSWindow Frame Channels"], { stdio: "
 let before = "";
 try {
   await run(async (d) => {
-    await until("the onboarding, to pick OLED Black before anything is drawn in it", 60_000, async () => ((await d.evaluate(pickTheme, null, 2_000)) ? true : null));
+    await until("the first screen, to pick OLED Black before anything is drawn in it", 60_000, async () => ((await d.evaluate(pickTheme, null, 2_000)) ? true : null));
     await later(2_000);
   });
   await run(async (d) => {

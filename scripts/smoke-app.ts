@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { approveSpec, docOpen, passOnboarding, unfold, writeBlock } from "./perf-ui.ts";
+import { approveSpec, docOpen, unfold, writeBlock } from "./perf-ui.ts";
 import { CallExited, poll, runCall } from "./smoke-calls.ts";
 import { pageErrors } from "./page-errors.ts";
 import { changedFiles, fileStates, isolatedHarnessEnv, sentinelPaths } from "./harness-env.ts";
@@ -78,9 +78,6 @@ const row = (text: string) => page.locator("article.msg, .thread-doc section.blk
 try {
   at = "first run";
   await page.goto(BASE);
-  await passOnboarding(page);
-  await page.getByRole("textbox", { name: "Your name" }).fill("smoke");
-  await page.getByRole("button", { name: "Continue" }).click();
   const addChannel = page.locator(".rail .tile.is-add");
   await addChannel.waitFor({ timeout: 15000 });
   step(at);

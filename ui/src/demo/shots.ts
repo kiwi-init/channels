@@ -12,7 +12,6 @@ export interface Shot {
   prefs?: Partial<Prefs>
   docs?: number
   streams?: boolean
-  onboarding?: true
   track?: TrackTab
   usage?: Partial<Usage>
   broken?: true
@@ -198,8 +197,6 @@ export const SHOTS: Record<string, Shot> = {
   "agent-yours": { scenario: "member", channel: "studio", nav: { modal: { kind: "person", name: "pip" } } },
   "agent-theirs": { scenario: "member", channel: "studio", nav: { modal: { kind: "person", name: "quill" } } },
   updates: { scenario: "updates", channel: "kiwi" },
-  onboarding: { scenario: "signed-out", channel: null, onboarding: true },
-  "onboarding-still": { scenario: "signed-out", channel: null, onboarding: true, prefs: { reduceMotion: true } },
   "first-run": { scenario: "signed-out", channel: null },
   "github-sign-in": { scenario: "github-sign-in", channel: null },
   "github-code": { scenario: "github-code", channel: null },

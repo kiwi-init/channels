@@ -4,12 +4,9 @@ import { lazy, Suspense, useEffect, useId, useRef, useState } from "react"
 import "~/styles/start.css"
 import { cx } from "~/kit/bits"
 import { useApp } from "~/nav"
-import { onboarded } from "~/start/onboarded"
-import { Onboarding } from "~/start/onboarding"
 import { t } from "~/i18n/i18n"
 import { useNoMatch } from "~/start/no-match"
 import { computerName } from "~/start/own-name"
-import { v2Wanted } from "~/v2/flag"
 
 const Enroll = lazy(() => import("~/start/enroll"))
 const NoMatch = lazy(() => import("~/start/enroll").then((m) => ({ default: m.NoMatch })))
@@ -26,26 +23,6 @@ function problemWith(name: string): string | null {
 }
 
 export function FirstRun() {
-  const { app } = useApp()
-  const [intro, setIntro] = useState(() => {
-    const show = !app.account && !v2Wanted() && !onboarded(false)
-    if (show)
-      void import("~/meadow/meadow").catch(() => {
-        // The intro loads it again itself and shows without the scene if it can't.
-      })
-    return show
-  })
-  return (
-    <>
-      <div className="first-step-wrap" inert={intro}>
-        <FirstStep />
-      </div>
-      {intro && <Onboarding onDone={() => setIntro(false)} />}
-    </>
-  )
-}
-
-function FirstStep() {
   const { app } = useApp()
   const signIn = app.signIn
   const missed = useNoMatch()
@@ -76,7 +53,7 @@ function FirstStep() {
         </Suspense>
       </main>
     )
-  return v2Wanted() ? <OwnName /> : <NameForm />
+  return <OwnName />
 }
 
 function OwnName() {
