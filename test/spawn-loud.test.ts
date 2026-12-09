@@ -1,3 +1,4 @@
+import { spawnOwnedSync } from "./owned.ts";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,7 @@ import type { Member } from "@kiwi/core/membership.ts";
 import { earlyEnd, worktree } from "../src/cli/commands/spawn.ts";
 import { detach } from "../src/headless/registry.ts";
 
-const git = (dir: string, ...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "pipe" });
+const git = (dir: string, ...args: string[]) => spawnOwnedSync(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "pipe" });
 
 describe("kiwi spawn fails out loud", () => {
   test("a worktree git refuses is an error that says why, not a quiet folder elsewhere", () => {
