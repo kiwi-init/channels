@@ -1500,3 +1500,23 @@
     width: auto;
   }
 }
+
+.v2-spec-group {
+  margin: 4px 0 0;
+  padding: 0 8px;
+  color: var(--ink-3);
+  font: 500 var(--t-stamp) var(--ui);
+}
+
+.v2-spec-group.is-needs {
+  color: var(--decide);
+}
+
+.v2-spec-marks {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  margin-left: auto;
+  padding-top: 0.125rem;
+  color: var(--ink-3);
+}

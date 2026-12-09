@@ -242,7 +242,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       if (ev.id === GENERAL_ROOM || known) reject(`there's already a room ${ev.id}`);
       else if (!name) reject("a room needs a name");
       else if (nameTaken(name)) reject(`a room is already called ${name}`);
-      else if ([...rooms.values()].filter((r) => !r.members).length >= MAX_ROOMS) reject(`a channel holds at most ${MAX_ROOMS} rooms`);
+      else if ([...rooms.values()].filter((r) => !r.members && r.spec === undefined).length >= MAX_ROOMS) reject(`a channel holds at most ${MAX_ROOMS} rooms`);
       else rooms.set(ev.id, { id: ev.id, name, createdBy: m.from, at });
       break;
     }

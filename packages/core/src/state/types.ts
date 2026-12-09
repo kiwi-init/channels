@@ -238,6 +238,7 @@ export interface Spec {
   backs: (SpecMark & { note: string })[];
   comments?: { seq: number; by: string }[];
   changes?: number[];
+  room?: string;
 }
 
 export interface Edit {
@@ -399,6 +400,7 @@ export interface Room {
   members?: RoomMember[];
   dm?: true;
   self?: true;
+  spec?: number;
 }
 
 export interface SecretRoom {

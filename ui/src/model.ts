@@ -279,6 +279,7 @@ export interface Spec {
   planner?: string
   queue?: number
   canJudge?: true
+  room?: string
 }
 
 export interface SpecAsk {

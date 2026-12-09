@@ -80,6 +80,11 @@ export function wants(me: string, m: Message, state: ChannelState | null, d: Del
   const here = state?.rooms.get(room);
   const sender = state?.members.get(m.from);
   const leadHears = !!here && !here.members && state?.lead === me && !!sender && isPerson(sender);
-  const mine = room === GENERAL_ROOM || !!here?.posters?.includes(me) || (!!here?.members && !!state && sentTo(here, me, state.members)) || leadHears;
+  const mine =
+    room === GENERAL_ROOM ||
+    !!here?.posters?.includes(me) ||
+    (here?.spec !== undefined && !!state && onSpec(state, here.spec).has(me)) ||
+    (!!here?.members && !!state && sentTo(here, me, state.members)) ||
+    leadHears;
   return addressed || asking || inMyThread || (mine && !m.to?.length);
 }

@@ -1,4 +1,4 @@
-import type { Channel, ChannelTile, HomeChannel, Message, Person, Room, Task, TaskStatus, Where } from "~/model"
+import type { Channel, ChannelTile, Harness, HomeChannel, Message, Person, Room, Spec, Task, TaskStatus, Where } from "~/model"
 
 const ORDER: Record<TaskStatus, number> = { waiting: 0, doing: 1, review: 2, landing: 3, todo: 4, done: 5 }
 
@@ -64,4 +64,31 @@ export const isMainChat = (where: Where): boolean => where.kind === "room" && wh
 export function progressOf(task: Pick<Task, "steps">): { done: number; count: number } | null {
   const steps = task.steps ?? []
   return steps.length ? { done: steps.filter((s) => s.state === "done").length, count: steps.length } : null
+}
+
+export interface SpecGroups {
+  needs: Spec[]
+  working: Spec[]
+  next: Spec[]
+  resolved: Spec[]
+}
+
+const waitsOnYou = (s: Spec): boolean => !!s.canJudge && !s.result && ((s.stage === "draft" && s.ready?.v === s.v) || (!!s.changed && s.ready?.v === s.v) || s.stage === "delivered")
+
+export function specGroupsOf(channel: Pick<Channel, "specs">): SpecGroups {
+  const all = [...(channel.specs ?? [])].sort((a, b) => b.at - a.at)
+  const needs = all.filter(waitsOnYou)
+  const rest = all.filter((s) => !waitsOnYou(s))
+  return {
+    needs,
+    working: rest.filter((s) => s.stage === "working" || s.stage === "draft" || s.stage === "delivered" || (s.stage === "queued" && !!s.planner)),
+    next: rest.filter((s) => s.stage === "queued" && !s.planner).sort((a, b) => (a.queue ?? 0) - (b.queue ?? 0)),
+    resolved: rest.filter((s) => s.stage === "accepted" || s.stage === "dropped"),
+  }
+}
+
+export function specHarnesses(channel: Pick<Channel, "people" | "tasks">, spec: Pick<Spec, "tasks" | "planner">): Harness[] {
+  const owners = new Set([...channel.tasks.filter((k) => spec.tasks.includes(k.id) && !k.cancelled).flatMap((k) => (k.owner ? [k.owner] : [])), ...(spec.planner ? [spec.planner] : [])])
+  const seen = channel.people.filter((p) => owners.has(p.name) && p.harness).map((p) => p.harness!)
+  return [...new Set(seen)]
 }

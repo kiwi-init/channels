@@ -37,4 +37,9 @@ describe("the owner's app copies a trusted person's setup to the relay (T632)", 
     expect(settingsSync({ ...state, rooms }, null, null).rooms?.list).toEqual([{ id: "design", name: "design" }]);
     expect(settingsSync({ ...state, rooms }, null, { list: [{ id: "design", name: "design" }], since: 3 }).rooms).toBeUndefined();
   });
+
+  test("a spec's room stays out of the copy: every app opens it from the spec, and an older one would take it for a plain room", () => {
+    const rooms = new Map([...state.rooms, ["spec:4", { id: "spec:4", name: "export-csv", createdBy: "tia", at: 0, spec: 4 }]]);
+    expect(settingsSync({ ...state, rooms }, null, null).rooms).toEqual({ list: [{ id: "design", name: "design" }], since: 12 });
+  });
 });

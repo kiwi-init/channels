@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo,
 import type { SendOptions } from "@kiwi/core/client.ts"
 import { GENERAL_ROOM, QUIET_MINUTES, reviewCheckOf, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { reviewStillRequired } from "@kiwi/core/prs.ts"
-import { dmPlace, fullyTrusted, placeKey, type ChannelState } from "@kiwi/core/state.ts"
+import { dmPlace, fullyTrusted, placeKey, wireRoom, type ChannelState } from "@kiwi/core/state.ts"
 import { channelTitle, loadRecent, saveRecent } from "@kiwi/channel/recent.ts"
 import { useChannel } from "@kiwi/channel/use-channel.ts"
 import { useKnownChannels } from "@kiwi/channel/list.ts"
@@ -89,7 +89,9 @@ export function sendOptions(state: ChannelState, messages: readonly Wire[], me: 
   }
   if (where.kind === "dm") return { ...base, ...sendFrom(state, dmPlace(me, where.with), me) }
   if (where.kind === "task") return { ...base, ...sendFrom(state, { kind: "task", task: where.task }, me) }
-  return where.room === GENERAL_ROOM ? base : { ...base, room: where.room }
+  if (where.room === GENERAL_ROOM) return base
+  const wire = wireRoom(state, where.room)
+  return wire.spec !== undefined ? { ...base, ...(re === undefined ? { re: [wire.spec] } : {}) } : { ...base, room: where.room }
 }
 
 function useShown(): boolean {

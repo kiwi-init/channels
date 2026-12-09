@@ -20,6 +20,7 @@ import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
 import { AgentList, agentsOf, RoutingPanel } from "~/v2/agents"
 import { NoCoordinator } from "~/v2/new-project"
+import { SpecsSection } from "~/v2/specs"
 import { coordinatorOf, isMainChat, mainChatKeeps, progressOf, projectCards, roomsOf, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
 
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
@@ -341,6 +342,7 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
           <span className="v2-rail-count num is-needs">{asks}</span>
         </button>
       )}
+      <SpecsSection channel={channel} onPick={() => leave(() => {})} />
       <section className="v2-rail-section">
         <div className="v2-rail-head">
           <h2>{t("v2.threads")}</h2>

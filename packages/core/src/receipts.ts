@@ -7,7 +7,7 @@ import type { Frozen } from "./state/types.ts";
 import { mentionsOf } from "./changes.ts";
 import { GENERAL_ROOM, type Message, type ReadMark } from "./protocol.ts";
 import { sentTo } from "./room-rules.ts";
-import { isPerson, taskId, threadMembers, type ChannelState } from "./state.ts";
+import { isPerson, onSpec, taskId, threadMembers, type ChannelState } from "./state.ts";
 import type { Room } from "./state/types.ts";
 
 /**
@@ -41,7 +41,7 @@ export function readAt(marks: Marks, pk: string | undefined, seq: number): { at:
   return null;
 }
 
-export type Reach = Pick<ChannelState, "members" | "tasks" | "lead" | "rooms" | "roomOf">;
+export type Reach = Pick<ChannelState, "members" | "tasks" | "lead" | "rooms" | "roomOf" | "specs" | "askHeads">;
 
 function roomReach(m: Message, here: Frozen<Room>, state: Reach): string[] {
   const sender = state.members.get(m.from);
@@ -50,7 +50,8 @@ function roomReach(m: Message, here: Frozen<Room>, state: Reach): string[] {
   if (m.to?.length) return [...m.to, ...mentioned];
   if (here.members) return [...state.members.keys()];
   const lead = state.lead && sender && isPerson(sender) ? [state.lead] : [];
-  return [...(here.posters ?? []), ...lead, ...mentioned];
+  const onIt = here.spec !== undefined ? [...onSpec(state, here.spec)] : [];
+  return [...(here.posters ?? []), ...lead, ...onIt, ...mentioned];
 }
 
 /**

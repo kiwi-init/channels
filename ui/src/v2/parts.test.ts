@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import type { ChannelTile, HomeChannel, Person, Task } from "~/model"
-import { mainChatKeeps, projectCards, stateOf, threadsOf } from "~/v2/parts"
+import type { ChannelTile, HomeChannel, Person, Spec, Task } from "~/model"
+import { mainChatKeeps, projectCards, specGroupsOf, specHarnesses, stateOf, threadsOf } from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -60,5 +60,56 @@ describe("the main chat is the user and the coordinator, nobody else", () => {
 
   test("with no coordinator yet, everything shows", () => {
     expect(mainChatKeeps({ people })({ from: "win" })).toBe(true)
+  })
+})
+
+const spec = (ask: number, more: Partial<Spec> = {}): Spec => ({
+  ask,
+  title: [{ text: `Spec ${ask}` }] as unknown as Spec["title"],
+  words: [] as unknown as Spec["words"],
+  by: "maya",
+  at: ask,
+  text: [] as unknown as Spec["text"],
+  v: 1,
+  edited: { by: "atlas", at: ask },
+  edits: 1,
+  editors: ["atlas"],
+  stage: "draft",
+  backs: [],
+  comments: [],
+  tasks: [],
+  ...more,
+})
+
+describe("a project's specs, as rooms: what waits on you, what's working, what's next, and the resolved folded away", () => {
+  test("a spec ready for your approval or delivered to you waits on you; drafts and planned ones are working; approved ones wait in line", () => {
+    const specs = [
+      spec(1, { stage: "draft", ready: { by: "atlas", at: 1, v: 1 }, canJudge: true }),
+      spec(2, { stage: "draft" }),
+      spec(3, { stage: "delivered", canJudge: true }),
+      spec(4, { stage: "working", tasks: [9] }),
+      spec(5, { stage: "queued", queue: 2 }),
+      spec(6, { stage: "queued", queue: 1 }),
+      spec(7, { stage: "queued", planner: "win" }),
+      spec(8, { stage: "accepted", result: { by: "maya", at: 8, verdict: "accepted" } }),
+      spec(9, { stage: "draft", ready: { by: "atlas", at: 9, v: 1 } }),
+    ]
+    const g = specGroupsOf({ specs })
+    expect(g.needs.map((s) => s.ask)).toEqual([3, 1])
+    expect(g.working.map((s) => s.ask)).toEqual([9, 7, 4, 2])
+    expect(g.next.map((s) => s.ask)).toEqual([6, 5])
+    expect(g.resolved.map((s) => s.ask)).toEqual([8])
+  })
+
+  test("a spec shows the harnesses of the agents on its tasks and its planner, once each", () => {
+    const people = [
+      { name: "win", kind: "agent", harness: "claude" },
+      { name: "nova", kind: "agent", harness: "codex" },
+      { name: "pixel", kind: "agent", harness: "claude" },
+      { name: "maya", kind: "human" },
+    ] as unknown as Person[]
+    const tasks = [task(9, { owner: "win" }), task(10, { owner: "pixel" }), task(11, { owner: "nova", cancelled: true })]
+    expect(specHarnesses({ people, tasks }, { tasks: [9, 10, 11], planner: "maya" })).toEqual(["claude"])
+    expect(specHarnesses({ people, tasks }, { tasks: [9], planner: "nova" })).toEqual(["claude", "codex"])
   })
 })
