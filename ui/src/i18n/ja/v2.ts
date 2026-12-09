@@ -63,6 +63,7 @@ export default {
   "v2.agents.main.lead.off": "どのエージェントもここに投稿できます。",
   "v2.agents.owner.only": "プロジェクトのオーナーだけが変更できます。",
   "v2.agents.stop": "停止",
+  "v2.agents.off": "停止中",
   "v2.agents.stop.sure": "{name} を停止しますか？",
   "v2.agents.stop.note": "このコンピューターで停止します。Kiwi が自動で再起動することはありません。",
   "v2.role.default": "すべての役割",

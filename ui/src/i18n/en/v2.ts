@@ -64,6 +64,7 @@ const words = {
   "v2.agents.main.lead.off": "Every agent can post here.",
   "v2.agents.owner.only": "Only the project's owner changes this.",
   "v2.agents.stop": "Stop",
+  "v2.agents.off": "Not running",
   "v2.agents.stop.sure": "Stop {name}?",
   "v2.agents.stop.note": "Stops it on this computer. Kiwi won't start it again on its own.",
   "v2.role.default": "Any role",

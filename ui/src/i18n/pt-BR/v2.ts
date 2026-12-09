@@ -63,6 +63,7 @@ export default {
   "v2.agents.main.lead.off": "Todo agente pode postar aqui.",
   "v2.agents.owner.only": "Só o dono do projeto muda isto.",
   "v2.agents.stop": "Parar",
+  "v2.agents.off": "Parado",
   "v2.agents.stop.sure": "Parar {name}?",
   "v2.agents.stop.note": "Para o agente neste computador. O Kiwi não o inicia de novo sozinho.",
   "v2.role.default": "Qualquer papel",

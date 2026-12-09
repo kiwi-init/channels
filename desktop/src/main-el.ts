@@ -19,6 +19,8 @@ import {
 } from "electron";
 
 import { RELEASE_ID } from "../scripts/bundle-ids.ts";
+import { keepDaemon } from "./bundled-daemon.ts";
+import { stopCliWork } from "./cli.ts";
 import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
 import { closeAction } from "./close-action.ts";
 import { handleDeepLink, JOIN_SCHEME } from "./deep-links.ts";
@@ -299,6 +301,7 @@ else {
     if (!mac) app.quit();
   });
   app.on("before-quit", (e) => {
+    if (!quitting) stopCliWork();
     quitting = true;
     if (flushed) return;
     e.preventDefault();
@@ -319,6 +322,7 @@ else {
     attachKeys((m) => keys.tell(m));
     keys.start();
     listen();
+    void keepDaemon(() => quitting).catch(logMainError);
     setMenu(appMenu(process.platform, app.isPackaged), act);
     if (app.isPackaged) app.setAsDefaultProtocolClient(JOIN_SCHEME);
     powerMonitor.on("resume", () => keys.tell({ type: "nudge" }));

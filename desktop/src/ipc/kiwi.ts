@@ -1,4 +1,4 @@
-import { execFile, type ExecFileException } from "node:child_process";
+import { execFile } from "node:child_process";
 
 import { kiwiCli } from "../bundled-daemon.ts";
 import { childEnv } from "../child-env.ts";

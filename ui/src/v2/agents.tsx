@@ -57,11 +57,14 @@ function StopAgent({ name, onStop }: { name: string; onStop: () => void }) {
 function AgentRow({ person, lead, onStop }: { person: Person; lead: boolean; onStop?: () => void }) {
   const live = liveOf(person)
   const working = !!live?.busy
+  const off = person.presence === "offline"
   const meta = live
     ? live.text
-    : [lead ? (shown(person) === t("v2.agents.coordinator") ? undefined : t("v2.agents.coordinator")) : person.role, person.harness ? harnessName(person.harness) : undefined, person.model]
-        .filter(Boolean)
-        .join(" · ")
+    : off
+      ? [t("v2.agents.off"), person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · ")
+      : [lead ? (shown(person) === t("v2.agents.coordinator") ? undefined : t("v2.agents.coordinator")) : person.role, person.harness ? harnessName(person.harness) : undefined, person.model]
+          .filter(Boolean)
+          .join(" · ")
   const detail = [
     [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · "),
     person.machine,
@@ -73,7 +76,7 @@ function AgentRow({ person, lead, onStop }: { person: Person; lead: boolean; onS
   const kit = machineLine(person)
   return (
     <div className="v2-rail-row is-static v2-agent-row" title={detail || undefined}>
-      <span className={cx("v2-rail-logo", working && "is-working", person.presence === "offline" && "is-off")}>
+      <span className={cx("v2-rail-logo", working && "is-working", off && "is-off")}>
         <HarnessLogo harness={person.harness} size={14} />
       </span>
       <span className="v2-rail-text">
@@ -81,7 +84,7 @@ function AgentRow({ person, lead, onStop }: { person: Person; lead: boolean; onS
         {meta && <span className={cx("v2-rail-meta", working && "is-live")}>{meta}</span>}
         {kit && <span className="v2-rail-kit">{kit}</span>}
       </span>
-      {onStop && <StopAgent name={shown(person)} onStop={onStop} />}
+      {onStop && !off && <StopAgent name={shown(person)} onStop={onStop} />}
     </div>
   )
 }
