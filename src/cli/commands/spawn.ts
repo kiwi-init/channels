@@ -22,6 +22,7 @@ import { word } from "../../up/launch.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, NAME_RE, out, session } from "../context.ts";
 import { newHandle } from "./join.ts";
+import { UNPINNED_MODEL } from "../../card.ts";
 
 const USAGE = `usage: kiwi spawn [--role ROLE] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s] [--json] · from the app: kiwi spawn --code CODE --as HANDLE --folder DIR [--invite TOKEN] [--harness H] [--model ID] [--nick NAME] [--json]`;
 const WAIT_MS = 90_000;
@@ -53,7 +54,7 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
     ...(p.relay ? ["--relay", word(p.relay)] : []),
     ...(p.nick ? ["--nick", word(p.nick)] : []),
     "--model",
-    word(p.pref.model ?? "default"),
+    word(p.pref.model ?? UNPINNED_MODEL),
   ];
   const run = [
     self,

@@ -53,6 +53,7 @@ import { clock, useNow } from "~/kit/time"
 import type { Channel, SendExtras, Where } from "~/model"
 import { nicknamesOf } from "~/names"
 import { openAsks } from "~/needs/open"
+import { v2Wanted } from "~/v2/flag"
 
 const ADMIT_SPAWNED_MS = 1_500
 
@@ -493,7 +494,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   useEffect(() => {
     if (!isOwner || !ready || connection !== "live" || state.specsOnly !== null) return
     void import("~/live/manage")
-      .then((m) => (m.takeFresh(code) ? Promise.all([m.setSpecsOnly(code, true), m.setTapToAnswer(code, true)]) : undefined))
+      .then((m) => (m.takeFresh(code) ? Promise.all([m.setSpecsOnly(code, true), m.setTapToAnswer(code, true), ...(v2Wanted() ? [m.setMainLeadOnly(code, true)] : [])]) : undefined))
       .catch(() => {
         // The switch stays off; the owner turns it on in the channel's settings.
       })

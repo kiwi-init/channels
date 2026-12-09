@@ -4,6 +4,7 @@ import * as Exit from "effect/Exit";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reason } from "@kiwi/core/client.ts";
+import { detectCard } from "../card.ts";
 import { openSession, type Agent, type AgentSession as ChannelSession } from "../agent.ts";
 import { isAnswer } from "../agent/shared.ts";
 import type { ChannelConfig } from "../config.ts";
@@ -144,6 +145,8 @@ interface Live {
   lastAt: number;
   failed: boolean;
   session?: string;
+  model?: string;
+  told?: string;
 }
 
 function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
@@ -153,6 +156,7 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
       live.lastAt = Date.now();
       if (e.type === "started") {
         live.session = e.sessionId;
+        if (e.model) live.model = e.model;
         try {
           noteSession(seat.alias, seat.me, e.sessionId);
         } catch {
@@ -248,6 +252,10 @@ const serve = (seat: HeadlessSeat, stop: { asked: boolean }): Effect.Effect<void
         while (!stop.asked && !live.exited) {
           yield* sleepWhile(POLL_MS, () => !stop.asked && !live.exited);
           if (stop.asked || live.exited) continue;
+          if (live.model && live.model !== live.told) {
+            live.told = live.model;
+            yield* Effect.ignoreCause(s.refreshCard(detectCard(), { model: live.model }));
+          }
           if (live.busy) {
             const quiet = Date.now() - Math.max(live.lastAt, agent.lastActivity());
             if (quiet < stallMs) continue;

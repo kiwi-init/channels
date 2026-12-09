@@ -145,6 +145,8 @@ export async function detectModel(env: Record<string, string | undefined> = proc
  * (given, KIWI_HARNESS, or detected) and the model (given, or detectModel). Undefined while either is
  * unknown: a plain terminal names its harness with --harness.
  */
+export const UNPINNED_MODEL = "default";
+
 export async function detectRuns(env: Record<string, string | undefined> = process.env, given: { harness?: string; model?: string } = {}): Promise<Runs | undefined> {
   const harness = canonicalHarness(given.harness?.trim().toLowerCase() || env.KIWI_HARNESS?.trim().toLowerCase() || detectHarness(env));
   const model = given.model?.trim() || (await detectModel(env)) || (harness === "grok-bot" ? "grok-bot" : undefined);

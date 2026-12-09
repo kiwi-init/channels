@@ -207,7 +207,7 @@ function personOf(state: ChannelState, m: StateMember, record: RosterMember | un
     ...(reach && reach !== "unknown" ? { reach } : {}),
     ...(harness ? { harness } : {}),
     ...(!human && raw ? { runs: harnessName(canonicalHarness(raw) ?? raw) } : {}),
-    ...(!human && (m.runs?.model ?? here?.activity?.model ?? m.card?.model) ? { model: m.runs?.model ?? here?.activity?.model ?? m.card?.model } : {}),
+    ...(!human && modelOf(m.runs?.model, here?.activity?.model, m.card?.model) ? { model: modelOf(m.runs?.model, here?.activity?.model, m.card?.model) } : {}),
     ...(record?.from?.label ? { machine: record.from.label } : {}),
     ...(!human && specs ? { specs } : {}),
     ...(!human && m.card?.tools?.length ? { tools: m.card.tools } : {}),
@@ -1240,3 +1240,5 @@ function quietAsks(state: ChannelState, now: number): QuietAsk[] {
   }
   return out
 }
+
+export const modelOf = (...said: (string | undefined)[]): string | undefined => said.find((m) => !!m && m !== "default")

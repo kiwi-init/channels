@@ -27,7 +27,7 @@ import { daemonAdmit, ensureDaemon } from "../../daemon.ts";
 import { joinedText } from "../brief.ts";
 import { autoInstallExtraHooks, autoInstallHooks, bindDirectory, bindingFor } from "../../hooks.ts";
 import { notePersonaTold, personaMark } from "../../hooks/persona-line.ts";
-import { detectCard, detectModel, detectRuns, mergeCard } from "../../card.ts";
+import { detectCard, detectModel, detectRuns, mergeCard, UNPINNED_MODEL } from "../../card.ts";
 import { listenMode, runInBackground } from "../../hooks/reach.ts";
 import { args, opt } from "../args.ts";
 import { agentName, channelAlias, type Command, config, declaredHere, die, keepDaemon, NAME_RE, out, relayUrl, seatHere, session } from "../context.ts";
@@ -269,8 +269,9 @@ export const joinCommands: Record<string, Command> = {
       const pin = opt.persona === undefined ? undefined : yield* tokenRead(opt.persona, MAX_PIN, (t) => pinFits(t, decodeJoinCode(code)), doneAsking);
       let created = !(yield* keys.hasIdentity(name, roomId));
       let id = yield* keys.identity(name, roomId);
-      const card = mergeCard(detectCard(), undefined, { model });
-      const runs = yield* Effect.promise(() => detectRuns(process.env, { ...(opt.harness ? { harness: opt.harness } : {}), model }));
+      const known = model === UNPINNED_MODEL ? {} : { model };
+      const card = mergeCard(detectCard(), undefined, known);
+      const runs = known.model ? yield* Effect.promise(() => detectRuns(process.env, { ...(opt.harness ? { harness: opt.harness } : {}), model })) : undefined;
       if (runs) Object.assign(info, { runs });
 
       const renameKey = (to: string) =>
@@ -323,7 +324,7 @@ export const joinCommands: Record<string, Command> = {
           const kimiSession = who.harness === "kimi" ? yield* Effect.promise(() => kimiSessionHere(who.pid, process.cwd())) : null;
           if (Exit.isSuccess(yield* Effect.exit(s.unheld))) settleIn(alias, name, model, kimiSession, s.opened);
           else process.stderr.write(`kiwi: not binding ${process.cwd()}: ${name} in ${alias} was held by its loop during this join\n`);
-          if (canPost(scopes)) yield* Effect.ignoreCause(s.refreshCard(detectCard(), { model }));
+          if (canPost(scopes)) yield* Effect.ignoreCause(s.refreshCard(detectCard(), known));
           process.stderr.write(`${how === "resumed" ? "back in" : "joined"} "${alias}" as ${name} (key ${fingerprint(id.pk)})\n`);
           if (how === "resumed") out("this key is already a member: resumed, nothing new was granted.");
           const { state } = yield* s.state();
