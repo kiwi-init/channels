@@ -246,6 +246,10 @@
   background: var(--wash);
 }
 
+.v2-menu-row > .v2-dot {
+  margin-inline: 3px;
+}
+
 .v2-menu-count {
   color: var(--decide);
   font: 500 var(--t-stamp) var(--mono);

@@ -52,6 +52,7 @@ describe("v2 takes its colours from #371", () => {
   test("the page is a card on the frame (edgeless in dark, where both are #141414), and what floats is filled with the ground", () => {
     expect(block).toContain("--shadow-card: 0 0 0 1px var(--card-edge), 0 1px 12px rgb(0 0 0 / 0.07);")
     expect(block).toContain("--card-edge: light-dark(color-mix(in srgb, var(--ink) 8%, transparent), transparent);")
+    expect(block).toMatch(/--shadow-pop: var\(--shadow-card\)(, [^;]*light-dark\(transparent, rgb\(0 0 0 \/ 0\.\d+\)\))+;/)
     expect(v2).toMatch(/\.v2 \{[^}]*background: var\(--frame\);/)
     expect(v2).toMatch(/\.v2-main,\n\.v2-home \{[^}]*background: var\(--ground\);[^}]*box-shadow: var\(--shadow-card\);/)
     for (const floating of [".v2-popover", ".v2-palette", ".v2-sheet", ".v2-new"]) {
