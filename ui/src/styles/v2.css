@@ -676,6 +676,57 @@
   color: var(--ink-3);
 }
 
+.v2-rail-needs {
+  flex: none;
+  align-items: center;
+}
+
+.v2-rail-row > .v2-rail-name {
+  flex: 1;
+}
+
+.v2-rail-row > .v2-rail-count {
+  margin-left: auto;
+}
+
+.v2-rail-hash {
+  flex: none;
+  width: 0.375rem;
+  color: var(--muted);
+  font: 500 var(--t-meta) / 1.35 var(--mono);
+  text-align: center;
+}
+
+.v2-rail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--r-card-v2);
+  background: var(--ground);
+  box-shadow: var(--shadow-card);
+}
+
+.v2-rail-panel > .panel {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  flex: 1;
+  width: auto;
+  min-height: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.v2-page {
+  overflow: auto;
+}
+
+.v2 .compose textarea:focus-visible {
+  outline: none;
+}
+
 .v2-rail-row .v2-dot {
   margin-top: 6px;
 }

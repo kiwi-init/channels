@@ -1,4 +1,4 @@
-import type { Channel, ChannelTile, HomeChannel, Message, Person, Task, TaskStatus } from "~/model"
+import type { Channel, ChannelTile, HomeChannel, Message, Person, Room, Task, TaskStatus, Where } from "~/model"
 
 const ORDER: Record<TaskStatus, number> = { waiting: 0, doing: 1, review: 2, landing: 3, todo: 4, done: 5 }
 
@@ -46,7 +46,7 @@ export function projectCards(tiles: readonly ChannelTile[], home: readonly HomeC
       return {
         code: tile.code,
         title: tile.title,
-        coordinator: h?.leadName ?? h?.lead ?? null,
+        coordinator: h?.leadName ?? null,
         needsYou: tile.needsYou,
         unread: tile.unread,
         working: h?.agents.filter((a) => a.state === "working").length ?? 0,
@@ -54,4 +54,14 @@ export function projectCards(tiles: readonly ChannelTile[], home: readonly HomeC
       }
     })
     .sort((a, b) => b.needsYou - a.needsYou || b.last - a.last)
+}
+
+export const roomsOf = (channel: Pick<Channel, "rooms">): Room[] =>
+  channel.rooms.filter((r) => r.id !== "general").sort((a, b) => b.mentions - a.mentions || b.unread - a.unread || a.name.localeCompare(b.name))
+
+export const isMainChat = (where: Where): boolean => where.kind === "room" && where.room === "general"
+
+export function progressOf(task: Pick<Task, "steps">): { done: number; count: number } | null {
+  const steps = task.steps ?? []
+  return steps.length ? { done: steps.filter((s) => s.state === "done").length, count: steps.length } : null
 }

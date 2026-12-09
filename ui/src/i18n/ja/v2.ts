@@ -11,6 +11,8 @@ export default {
   "v2.threads": "スレッド",
   "v2.panel": "スレッドとエージェント",
   "v2.panel.resize": "パネルのサイズを変更",
+  "v2.rooms": "ルーム",
+  "v2.panel.details": "詳細",
   "v2.threads.none": "スレッドはまだありません。コーディネーターに頼むと開始します。",
   "v2.threads.done": "完了 ({count})",
   "v2.state.needs": "対応待ち",

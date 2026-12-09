@@ -11,6 +11,8 @@ export default {
   "v2.threads": "스레드",
   "v2.panel": "스레드와 에이전트",
   "v2.panel.resize": "패널 크기 조절",
+  "v2.rooms": "룸",
+  "v2.panel.details": "세부 정보",
   "v2.threads.none": "아직 스레드가 없습니다. 코디네이터에게 요청하면 시작합니다.",
   "v2.threads.done": "완료 ({count})",
   "v2.state.needs": "확인 필요",

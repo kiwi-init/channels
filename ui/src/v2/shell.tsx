@@ -1,7 +1,7 @@
 import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"
 import { later } from "~/kit/later"
@@ -11,24 +11,29 @@ import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
 import { ago } from "~/kit/time"
 import type { Channel, Task } from "~/model"
+import { openAsks } from "~/needs/open"
 import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { nickname, Shown, shown } from "~/names"
+import { placeName, viewOf, type View } from "~/panes/place"
 import { WindowControls } from "~/shell/rail"
 import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
 import { AgentList, agentsOf, RoutingPanel } from "~/v2/agents"
 import { NoCoordinator } from "~/v2/new-project"
-import { coordinatorOf, mainChatKeeps, projectCards, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
+import { coordinatorOf, isMainChat, mainChatKeeps, progressOf, projectCards, roomsOf, stateOf, threadsOf, type ProjectCard, type ThreadState } from "~/v2/parts"
 
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
+const Page = later(() => import("~/panes/page").then((m) => m.Page))
+const PanelView = later(() => import("~/shell/panel-view").then((m) => m.PanelView))
+const ModalView = later(() => import("~/shell/modal-view").then((m) => m.ModalView))
 
 const GENERAL = { kind: "room", room: "general" } as const
 const PALETTE_EVENT = "kiwi:v2:palette"
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
 const COLUMN_KEY = "kiwi:v2:column"
-const COLUMN = { start: 232, min: 120, max: 440, step: 8 }
+const COLUMN = { start: 232, min: 120, max: 440, step: 8, panel: 360 }
 const PALETTE_ROWS = 7
 
 const STATE_WORDS: Record<ThreadState, () => string> = {
@@ -41,27 +46,51 @@ const STATE_WORDS: Record<ThreadState, () => string> = {
 
 export function V2Shell() {
   const { app, nav } = useApp()
+  const go = useGo()
   const wide = useWide()
   const [asked, setAsked] = useState<{ wide: boolean; open: boolean } | null>(null)
   const railOpen = asked?.wide === wide ? asked.open : wide
   const setRailOpen = (open: boolean) => setAsked({ wide, open })
   const [column, setColumn] = useState(storedColumn)
   const channel = app.channel
-  const thread = channel && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
+  const view = channel ? viewOf(nav) : null
+  const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
+  const place = channel && !view && !thread && !isMainChat(nav.where)
+  const crumb = !channel ? null : thread ? <Shown value={thread.title} /> : view || place ? placeName(channel, nav) : null
+  const panel = !!channel && !!nav.panel
+  const rail = railOpen || panel
+  const width = panel ? Math.max(column, COLUMN.panel) : column
   const floating = document.documentElement.dataset["wm"] === "floating"
   return (
     <LookContext value="logos">
       <div className="v2">
-        <TopBar channel={channel ?? null} task={thread} railOpen={railOpen} toggleRail={() => setRailOpen(!railOpen)} end={floating ? <WindowControls control={app.actions.windowControl} /> : null} />
-        <div className={cx("v2-workspace", channel && railOpen && "has-rail")} style={{ "--rail-w": `${column}px` } as CSSProperties}>
-          <Boundary resetKey={`${channel?.code ?? "home"}\n${thread?.id ?? ""}`}>
+        <TopBar
+          channel={channel ?? null}
+          crumb={crumb}
+          task={thread}
+          railOpen={rail}
+          toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
+          end={floating ? <WindowControls control={app.actions.windowControl} /> : null}
+        />
+        <div className={cx("v2-workspace", channel && rail && "has-rail")} style={{ "--rail-w": `${width}px` } as CSSProperties}>
+          <Boundary resetKey={`${channel?.code ?? "home"}\n${JSON.stringify([nav.where, nav.tab, nav.spec])}`}>
             {!channel ? (
               <Home />
             ) : (
               <>
-                <div className="v2-main">{thread ? <ThreadView channel={channel} task={thread} /> : <ProjectView channel={channel} />}</div>
-                {railOpen && wide && <ColumnGrip width={column} onWidth={setColumn} />}
-                {railOpen && <RightPanel channel={channel} here={thread?.id} over={!wide} close={() => setRailOpen(false)} />}
+                <div className="v2-main">
+                  {view ? (
+                    <PageView channel={channel} view={view} />
+                  ) : thread ? (
+                    <ThreadView channel={channel} task={thread} />
+                  ) : place ? (
+                    <PlaceView channel={channel} />
+                  ) : (
+                    <ProjectView channel={channel} />
+                  )}
+                </div>
+                {rail && wide && <ColumnGrip width={width} onWidth={setColumn} />}
+                {panel ? <PanelColumn channel={channel} over={!wide} /> : railOpen && <RightPanel channel={channel} here={thread?.id} over={!wide} close={() => setRailOpen(false)} />}
               </>
             )}
           </Boundary>
@@ -77,6 +106,11 @@ export function V2Shell() {
           </Suspense>
         )}
         <Palette channel={channel ?? null} />
+        {channel && (
+          <Suspense fallback={null}>
+            <ModalView channel={channel} />
+          </Suspense>
+        )}
       </div>
     </LookContext>
   )
@@ -156,22 +190,29 @@ function escapeTop(e: KeyboardEvent) {
   top()
 }
 
-function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>) {
+function useEscape(open: boolean, close: () => void) {
   useEffect(() => {
     if (!open) return
     const mine = () => close()
     dismissing.push(mine)
     if (dismissing.length === 1) window.addEventListener("keydown", escapeTop)
+    return () => {
+      dismissing.splice(dismissing.indexOf(mine), 1)
+      if (!dismissing.length) window.removeEventListener("keydown", escapeTop)
+    }
+  }, [open, close])
+}
+
+function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>) {
+  useEscape(open, close)
+  useEffect(() => {
+    if (!open) return
     const down = (e: PointerEvent) => {
       const target = e.target as Element
       if (root.current && !root.current.contains(target) && !target.closest?.(`[aria-controls="${root.current.id}"]`)) close()
     }
     window.addEventListener("pointerdown", down)
-    return () => {
-      dismissing.splice(dismissing.indexOf(mine), 1)
-      if (!dismissing.length) window.removeEventListener("keydown", escapeTop)
-      window.removeEventListener("pointerdown", down)
-    }
+    return () => window.removeEventListener("pointerdown", down)
   }, [open, close, root])
 }
 
@@ -183,7 +224,7 @@ function BarButton({ icon, label, active, controls, onClick }: { icon: Parameter
   )
 }
 
-function TopBar({ channel, task, railOpen, toggleRail, end }: { channel: Channel | null; task: Task | undefined; railOpen: boolean; toggleRail: () => void; end: ReactNode }) {
+function TopBar({ channel, crumb, task, railOpen, toggleRail, end }: { channel: Channel | null; crumb: ReactNode; task: Task | undefined; railOpen: boolean; toggleRail: () => void; end: ReactNode }) {
   const go = useGo()
   const nav = useNav()
   const open = useOpenToType()
@@ -192,12 +233,10 @@ function TopBar({ channel, task, railOpen, toggleRail, end }: { channel: Channel
     <header className="v2-bar">
       <div className="v2-bar-lead">
         <ProjectPicker current={channel} />
-        {channel && task && (
+        {channel && crumb && (
           <div className="v2-crumb">
             <BarButton icon="back" label={t("v2.back", { name: channel.title })} onClick={() => open(channel.code, GENERAL)} />
-            <span className="v2-crumb-title">
-              <Shown value={task.title} />
-            </span>
+            <span className="v2-crumb-title">{crumb}</span>
           </div>
         )}
         {!channel && <BarButton icon="plus" label={t("v2.new.project")} onClick={() => go({ to: "dialog", dialog: "new-channel" })} />}
@@ -277,6 +316,14 @@ function ProjectPicker({ current }: { current: Channel | null }) {
 
 function RightPanel({ channel, here, over, close }: { channel: Channel; here: number | undefined; over: boolean; close: () => void }) {
   const open = useOpenToType()
+  const go = useGo()
+  const nav = useNav()
+  const asks = openAsks(channel).length
+  const rooms = roomsOf(channel)
+  const leave = (then: () => void) => {
+    if (over) close()
+    then()
+  }
   const root = useRef<HTMLElement>(null)
   useDismiss(over, close, root)
   const [showDone, setShowDone] = useState(false)
@@ -287,6 +334,13 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
   const needs = live.filter((k) => stateOf(k) === "needs").length
   return (
     <aside className="v2-rail" id={RAIL_ID} ref={root} aria-label={t("v2.panel")}>
+      {asks > 0 && (
+        <button type="button" className={cx("v2-rail-row v2-rail-needs", nav.tab === "needs" && "is-current")} onClick={() => leave(() => go({ to: "tab", tab: "needs" }))}>
+          <span className="v2-dot is-needs" />
+          <span className="v2-rail-name">{t("v2.state.needs")}</span>
+          <span className="v2-rail-count num is-needs">{asks}</span>
+        </button>
+      )}
       <section className="v2-rail-section">
         <div className="v2-rail-head">
           <h2>{t("v2.threads")}</h2>
@@ -299,22 +353,17 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
             {rows.map((task) => {
               const state = stateOf(task)
               const owner = task.owner ? nickname(channel, task.owner) : undefined
+              const progress = state === "working" || state === "needs" ? progressOf(task) : null
               return (
-                <button
-                  key={task.id}
-                  type="button"
-                  className={cx("v2-rail-row", here === task.id && "is-current")}
-                  onClick={() => {
-                    if (over) close()
-                    open(channel.code, { kind: "task", task: task.id })
-                  }}
-                >
+                <button key={task.id} type="button" className={cx("v2-rail-row", here === task.id && "is-current")} onClick={() => leave(() => open(channel.code, { kind: "task", task: task.id }))}>
                   <span className={cx("v2-dot", `is-${state}`)} />
                   <span className="v2-rail-text">
                     <span className="v2-rail-name">
                       <Shown value={task.title} />
                     </span>
-                    <span className={cx("v2-rail-meta", state === "needs" && "is-needs")}>{[STATE_WORDS[state](), owner].filter(Boolean).join(" · ")}</span>
+                    <span className={cx("v2-rail-meta", state === "needs" && "is-needs")}>
+                      {[STATE_WORDS[state](), progress && `${progress.done}/${progress.count}`, owner].filter(Boolean).join(" · ")}
+                    </span>
                   </span>
                 </button>
               )
@@ -328,6 +377,28 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
           </button>
         )}
       </section>
+
+      {rooms.length > 0 && (
+        <section className="v2-rail-section">
+          <div className="v2-rail-head">
+            <h2>{t("v2.rooms")}</h2>
+          </div>
+          <div className="v2-rail-list">
+            {rooms.map((room) => {
+              const on = nav.tab === "chat" && nav.where.kind === "room" && nav.where.room === room.id
+              return (
+                <button key={room.id} type="button" className={cx("v2-rail-row", on && "is-current")} onClick={() => leave(() => open(channel.code, { kind: "room", room: room.id }))}>
+                  <span className="v2-rail-hash" aria-hidden="true">
+                    #
+                  </span>
+                  <span className="v2-rail-name">{room.name}</span>
+                  {room.mentions + room.unread > 0 && <span className={cx("v2-rail-count num", room.mentions > 0 && "is-needs")}>{room.mentions || room.unread}</span>}
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      )}
 
       <section className="v2-rail-section">
         <div className="v2-rail-head">
@@ -448,6 +519,42 @@ function ProjectView({ channel }: { channel: Channel }) {
     <Canvas>
       <Conversation channel={channel} jump={null} keep={keep} quiet placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })} />
     </Canvas>
+  )
+}
+
+function PageView({ channel, view }: { channel: Channel; view: View }) {
+  return (
+    <main className="v2-canvas v2-page">
+      <Suspense fallback={null}>
+        <Page channel={channel} view={view} />
+      </Suspense>
+    </main>
+  )
+}
+
+function PlaceView({ channel }: { channel: Channel }) {
+  const nav = useNav()
+  return (
+    <Canvas>
+      <Conversation key={`${nav.visit}`} channel={channel} jump={null} quiet />
+    </Canvas>
+  )
+}
+
+function PanelColumn({ channel, over }: { channel: Channel; over: boolean }) {
+  const go = useGo()
+  const root = useRef<HTMLElement>(null)
+  const shut = useCallback(() => go({ to: "panel", panel: null }), [go])
+  useDismiss(over, shut, root)
+  useEscape(!over, shut)
+  return (
+    <aside className="v2-rail v2-rail-panel" id={RAIL_ID} ref={root} aria-label={t("v2.panel.details")}>
+      <div className="panel">
+        <Suspense fallback={null}>
+          <PanelView channel={channel} />
+        </Suspense>
+      </div>
+    </aside>
   )
 }
 
