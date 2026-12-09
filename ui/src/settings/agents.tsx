@@ -32,7 +32,7 @@ const HOOK_SAYS: Record<Hook["state"], { state: Key; action: Key; label: Key; lo
 function HarnessMark({ harness }: { harness: Harness }) {
   const logo = LOGOS[harness]
   const look = useLook()
-  if (!logo && look === "logos") return <HarnessLogo harness={undefined} size={24} />
+  if (look === "logos") return <HarnessLogo harness={harness} size={20} />
   if (!logo)
     return (
       <span className="set-harness-mark is-face" aria-hidden="true">

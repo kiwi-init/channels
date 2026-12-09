@@ -1352,6 +1352,9 @@
 }
 
 .v2 .v2-sheet-body {
+  --line: transparent;
+  --line-2: transparent;
+  --line-3: transparent;
   max-width: none;
   margin: 0;
   padding: 20px 32px 32px;
