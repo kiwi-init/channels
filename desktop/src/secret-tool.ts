@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 
 import { childEnv } from "./child-env.ts";
 import type { SecretItem, Secrets } from "./secrets.ts";
@@ -12,9 +14,14 @@ interface Ran {
   err: string;
 }
 
+export function secretToolPath(resources: string | undefined = process.resourcesPath, exists: (file: string) => boolean = fs.existsSync): string {
+  const bundled = resources ? path.join(resources, "secret-tool") : null;
+  return bundled && exists(bundled) ? bundled : "secret-tool";
+}
+
 const secretTool = (args: readonly string[], input?: string): Promise<Ran> =>
   new Promise((resolve, reject) => {
-    const child = execFile("secret-tool", args, { timeout: TOOL_MS, env: childEnv(), encoding: "utf8", maxBuffer: 1 << 20 }, (err, out, stderr) => {
+    const child = execFile(secretToolPath(), args, { timeout: TOOL_MS, env: childEnv(), encoding: "utf8", maxBuffer: 1 << 20 }, (err, out, stderr) => {
       const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
       if (err && code === null) reject(new Error(`secret-tool didn't run: ${err.message}`));
       else resolve({ code, out, err: stderr });

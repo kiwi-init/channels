@@ -120,7 +120,7 @@ async function compile(bundle: string, out: string): Promise<void> {
 }
 
 export function appBun(execPath: string = process.execPath, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string | null {
-  if (platform === "win32" || env["APPIMAGE"]) return null;
+  if (platform === "win32" || env["APPIMAGE"] || !process.versions.bun) return null;
   const at = path.resolve(execPath);
   if (platform === "darwin" && (at.includes("/AppTranslocation/") || at.startsWith("/Volumes/"))) return null;
   return at;

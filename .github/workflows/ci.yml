@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, shots, desktop-mac, desktop-linux, desktop-distros, cli-macos, and the jobs only a dispatch or a release runs: ios, android, desktop-windows); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
+        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, shots, desktop-mac, desktop-linux, desktop-distros, cli-macos, and the jobs only a dispatch or a release runs: ios, android, desktop-windows, desktop-el-pack); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
         required: false
         default: ""
       update_from:
@@ -76,7 +76,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: |
           all="static test-unit test-flows build doc fuzz shots desktop-mac desktop-linux desktop-distros cli-macos"
-          phones="ios android desktop-windows"
+          phones="ios android desktop-windows desktop-el-pack"
           case "$EVENT" in
             pull_request) pick="static test-unit"; if echo "$TITLE" | grep -qE '^kiwi [0-9]{4}\.[0-9]{1,2}\.[0-9]+(-rc\.[0-9]+)?$'; then pick="$pick cli-macos"; fi ;;
             workflow_dispatch)
@@ -102,6 +102,35 @@ jobs:
           name: ci-legs
           path: ci-legs.json
           retention-days: 90
+
+  desktop-el-pack:
+    name: desktop / electron pack, ${{ matrix.platform }} ${{ matrix.arch }}
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['desktop-el-pack']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, platform: mac, arch: arm64 }
+          - { os: ubuntu-24.04, platform: linux, arch: x64 }
+          - { os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
+          - { os: windows-latest, platform: win, arch: x64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libsecret-tools
+      - run: bun run ui:build
+      - name: Pack a test build and check its fuses and size budgets
+        run: bun desktop/scripts/el-pack.ts --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --kind test
+      - if: runner.os == 'Linux'
+        name: The AppImage holds the app, its CLI and secret-tool
+        run: |
+          image=$(ls desktop/release-el/out/Channels-*-linux-*.AppImage)
+          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$image" --appimage-extract > /dev/null
+          ls squashfs-root/resources/app.asar squashfs-root/resources/kiwi.zst squashfs-root/resources/secret-tool squashfs-root/channels
 
   # Types, lint, format, unused code and action pins.
   static:

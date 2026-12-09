@@ -26,6 +26,7 @@
     "@types/node": "^26.6.11",
     "electrobun": "2.0.6",
     "electron": "45.7.0",
+    "electron-builder": "26.18.0",
     "tsrs": "7.1.0-beta.tsrs5"
   }
 }

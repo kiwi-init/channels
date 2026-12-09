@@ -18,10 +18,9 @@ import {
   type WebContents,
 } from "electron";
 
-import { RELEASE_ID } from "../scripts/bundle-ids.ts";
+import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
 import { keepDaemon } from "./bundled-daemon.ts";
 import { stopCliWork } from "./cli.ts";
-import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
 import { closeAction } from "./close-action.ts";
 import { handleDeepLink, JOIN_SCHEME } from "./deep-links.ts";
 import { testVault } from "./test-store.ts";
@@ -46,12 +45,18 @@ import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault } from 
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
 import { minWindowWidth } from "./window-size.ts";
 
-const IDENTIFIER = `${RELEASE_ID}.dev`;
+declare const KIWI_EL_IDENTIFIER: string;
+declare const KIWI_EL_CHANNEL: string;
+declare const KIWI_EL_TEST: boolean;
+
+const IDENTIFIER = KIWI_EL_IDENTIFIER;
 const MAX_DROPPED = 20;
 const mac = process.platform === "darwin";
 
-const dataDir = process.env["KIWI_EL_DATA"] ? path.resolve(process.env["KIWI_EL_DATA"]) : shellDataDir(IDENTIFIER, "electron");
-const uiRoot = path.resolve(process.env["KIWI_EL_UI"] ?? path.join(app.getAppPath(), "ui"));
+const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.env[name] || undefined : undefined);
+
+const dataDir = path.resolve(fromEnv("KIWI_EL_DATA") ?? shellDataDir(IDENTIFIER, KIWI_EL_CHANNEL));
+const uiRoot = path.resolve(fromEnv("KIWI_EL_UI") ?? path.join(app.getAppPath(), "ui"));
 const search = process.argv.includes("--v2") ? "v2" : "";
 
 app.setName("Channels");
@@ -84,7 +89,7 @@ function utilityWorker(file: string): KeysWorker {
 }
 
 async function openTheStore(): Promise<void> {
-  if (process.env["KIWI_EL_TEST_STORE"] === "1") return openStore(testVault(dataDir));
+  if (fromEnv("KIWI_EL_TEST_STORE") === "1") return openStore(testVault(dataDir));
   const opened = await openSealedStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
   openStore(v2Vault(opened));
   for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainError(new Error(note));
@@ -316,7 +321,7 @@ else {
   void app.whenReady().then(async () => {
     fs.mkdirSync(dataDir, { recursive: true });
     await openTheStore();
-    const relay = normalizeRelay(process.env["KIWI_EL_RELAY"] ?? "");
+    const relay = normalizeRelay(fromEnv("KIWI_EL_RELAY") ?? "");
     if (relay && !brokenStore()) mutate((s) => void (s.relayUrl = relay));
     lockSession();
     attachKeys((m) => keys.tell(m));

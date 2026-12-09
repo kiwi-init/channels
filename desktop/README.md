@@ -119,6 +119,25 @@ for the bundle id, on Linux and Windows `Channels`/`store-key` once packaged. Th
 Electrobun side and an Electron app, both with the same Team ID and a test bundle id, and checks that each
 reads the other's item without a prompt, while another bundle id of the same team gets a prompt.
 
+### Packing the Electron app
+
+`bun scripts/el-pack.ts --platform mac|linux|win --arch x64|arm64 --kind release|test|dev` (after
+`bun run ui:build`) packs with electron-builder into `release-el/out`, under the names the updater
+already asks for:
+
+| Platform | Assets |
+|---|---|
+| Mac | `Channels-<v>-mac-<arch>.zip` (ditto, `Channels.app` at its root) and `.dmg` |
+| Linux | `Channels-<v>-linux-x86_64.AppImage`, `Channels-<v>-linux-aarch64.AppImage` |
+| Windows | `Channels-<v>-windows-x64-Setup.zip` (holds `Channels-Setup.exe`, NSIS, per user) |
+
+- **In the app**: the kiwi CLI ships as `kiwi.zst`. On Linux, `secret-tool` is bundled too.
+- **Fuses**: RunAsNode, NODE_OPTIONS and inspect arguments are off; asar integrity and only-from-asar are on.
+- **Environment**: test and dev builds read `KIWI_EL_*`; a release build ignores all of it.
+- **Signing**: `EL_SIGN=1` signs with the keychain's Developer ID. Notarizing happens when `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set.
+- **Size budgets**: as installed, 300 MB (Mac `.app`, Linux AppImage) and 400 MB (Windows); each download, 160 MB.
+- **CI**: `gh workflow run ci.yml -f jobs=desktop-el-pack` packs test builds on all four.
+
 ## Layout
 
 - Identity (`generateIdentity`) and pairing (`newSecret`/`pairCode`/`openMailbox`/`answerPair`)
