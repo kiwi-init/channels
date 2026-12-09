@@ -127,8 +127,8 @@ export function NewProjectSheet() {
     setBusy(true)
     try {
       const code = await actions.newChannel(title)
-      void startOn(actions, code, pick)
       go({ to: "channel", code })
+      void startOn(actions, code, pick)
     } catch (err) {
       setBusy(false)
       setFailed(err instanceof Error ? err.message : String(err))

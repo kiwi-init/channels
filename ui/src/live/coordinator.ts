@@ -8,12 +8,13 @@ import { bridge } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { letIn } from "~/live/manage"
 import { owner } from "~/live/run"
-import { openedRun, type Run } from "~/live/store"
+import { openedRun, runWhenOpened, type Run } from "~/live/store"
 import type { JoinRequest } from "@kiwi/core/membership.ts"
 
 const DEV_START = "/__kiwi/spawn"
 const ADMIT_EVERY_MS = 1_500
 const ADMIT_FOR_MS = 10 * 60_000
+const OPEN_WAIT_MS = 15_000
 
 export interface CoordinatorPick {
   folder: string
@@ -85,6 +86,7 @@ export async function admitSpawned(run: Run): Promise<number> {
 }
 
 export async function startCoordinator(code: string, pick: CoordinatorPick): Promise<AgentStarted> {
+  await runWhenOpened(code, OPEN_WAIT_MS)
   const run = owner(code)
   const lead = PRESETS.find((p) => p.id === "lead")
   const handle = freeHandle(run.roster)
