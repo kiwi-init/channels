@@ -41,6 +41,8 @@ describe("v2 takes its colours from #371", () => {
     const more = tokens.slice(tokens.indexOf("@media (prefers-contrast: more)"))
     expect(more).toContain("--live-edge: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 85%, transparent);")
     expect(more).toContain("--wash-2: color-mix(in srgb, var(--ink) 8%, transparent);")
+    expect(more).toContain("--ink-3: color-mix(in srgb, var(--ink) 70%, transparent);")
+    expect(more).toContain("--faint: color-mix(in srgb, var(--ink) 45%, var(--ground));")
     for (const live of [".v2-rail-row.is-current", ".v2-palette-row.is-on", ".v2-sheet-row.is-on", ".v2-glyph-btn.is-active"]) {
       const rule = v2.slice(v2.indexOf(live + " {"), v2.indexOf("}", v2.indexOf(live + " {")))
       expect([live, rule.includes("var(--live-edge)")]).toEqual([live, true])

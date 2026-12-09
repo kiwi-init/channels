@@ -848,7 +848,7 @@
 
 .v2-rail-kit {
   overflow: hidden;
-  color: var(--faint);
+  color: var(--ink-3);
   font: 400 var(--t-meta) / 1.35 var(--mono);
   text-overflow: ellipsis;
   white-space: nowrap;

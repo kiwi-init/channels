@@ -470,5 +470,8 @@
   :root[data-ui="v2"] .v2-rail,
   :root[data-ui="v2"] .v2-bar {
     --wash-2: color-mix(in srgb, var(--ink) 8%, transparent);
+    --ink-2: color-mix(in srgb, var(--ink) 78%, transparent);
+    --ink-3: color-mix(in srgb, var(--ink) 70%, transparent);
+    --faint: color-mix(in srgb, var(--ink) 45%, var(--ground));
   }
 }
