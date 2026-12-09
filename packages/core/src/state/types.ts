@@ -197,6 +197,7 @@ export interface Task {
   issue?: IssueRef;
   from?: number;
   areas?: string[];
+  needs?: string[];
   touched?: Record<string, number>;
   clock?: TaskClock;
   workedBy: string[];

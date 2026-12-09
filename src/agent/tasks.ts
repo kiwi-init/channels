@@ -95,7 +95,7 @@ export class SessionTasks extends SessionMessaging {
     function* (
       this: SessionTasks,
       title: string,
-      opts: { detail?: string; owner?: string; review?: string; re?: number; issue?: IssueRef; from?: number; steps?: StepSpec[]; noSteps?: true; lander?: string } = {},
+      opts: { detail?: string; owner?: string; review?: string; re?: number; issue?: IssueRef; from?: number; steps?: StepSpec[]; noSteps?: true; lander?: string; needs?: string[] } = {},
     ) {
       const long = titleRefusal(title);
       if (long) return yield* new Rejected(long);
@@ -121,6 +121,7 @@ export class SessionTasks extends SessionMessaging {
           ...(opts.from !== undefined ? { from: opts.from } : {}),
           ...(steps ? { steps } : opts.noSteps ? { then: "none" as const } : opts.issue && state.landing === null && state.landingSteps === null ? { then: "merge" as const } : {}),
           ...(lander ? { lander } : {}),
+          ...(opts.needs?.length ? { needs: opts.needs } : {}),
         },
         `task: ${title}`,
         [...(owner ? [owner] : []), ...(review && review !== "*" ? [review] : [])],
@@ -249,6 +250,7 @@ export class SessionTasks extends SessionMessaging {
         lander?: string | null;
         close?: string;
         kept?: KeptEvidence;
+        needs?: string[];
       },
       reviewText?: string,
     ) {

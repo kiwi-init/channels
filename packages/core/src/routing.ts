@@ -1,4 +1,5 @@
 import type { Frozen } from "./state/types.ts";
+import { fits } from "./needs.ts";
 import { MAX_AREAS, type TaskState } from "./protocol.ts";
 import { isPerson, type ChannelState, type Task } from "./state.ts";
 
@@ -78,8 +79,9 @@ export function taskCandidates(state: ChannelState, id: number): Frozen<Candidat
   if (!t) return [];
   const family = kin(state, t);
   const want = taskAreas(state, t);
+  const needs = t.needs ?? [];
   return [...state.members.values()]
-    .filter((m) => m.active && !isPerson(m))
+    .filter((m) => m.active && !isPerson(m) && (!needs.length || fits(m.card, needs).ok))
     .map((m) => {
       const hits: { task: Frozen<Task>; why: Frozen<Why>; weight: number }[] = [];
       if (touched(t, m.name)) hits.push({ task: t, why: { kind: "worked", task: t.id }, weight: 4 });

@@ -280,7 +280,7 @@ export type Event =
    * A task. `review`: who must approve it before it's done (a member's name, or "*" for anyone who hasn't
    * worked on it). Logs from older clients may also carry `after`, `needs` and `handoff`: they're ignored.
    */
-  | { op: "task.add"; title: string; detail?: string; owner?: string; review?: string; issue?: IssueRef; from?: number; then?: Landing; steps?: StepSpec[]; lander?: string }
+  | { op: "task.add"; title: string; detail?: string; owner?: string; review?: string; issue?: IssueRef; from?: number; then?: Landing; steps?: StepSpec[]; lander?: string; needs?: string[] }
   | { op: "task.claim"; task: number }
   | {
       op: "task.update";
@@ -300,6 +300,7 @@ export type Event =
       proof?: { url: string; label?: string };
       run?: { id: string; started?: number };
       areas?: string[];
+      needs?: string[];
       checkpoint?: true;
       then?: Landing;
       lander?: string | null;
@@ -664,6 +665,8 @@ export interface IssueRef {
 export const MAX_AREAS = 20;
 const AREA_RE = /^(?!(?:.*\/)?\.\.?(?:\/|$))[\w.@+-]+(?:\/[\w.@+-]+)*$/;
 
+const NEED_RE = /^[a-z0-9][a-z0-9._+-]{0,39}$/;
+const isNeeds = (x: unknown): x is string[] => Array.isArray(x) && x.length <= 20 && x.every((t) => typeof t === "string" && NEED_RE.test(t));
 const isAreas = (x: unknown): x is string[] => Array.isArray(x) && x.length <= MAX_AREAS && x.every((a) => typeof a === "string" && a.length <= 120 && AREA_RE.test(a));
 
 function isIssueRef(x: unknown): x is IssueRef {
@@ -1215,7 +1218,8 @@ function eventCheck(ev: unknown): boolean | null {
         opt(e.then, isLanding) &&
         opt(e.steps, wellFormedStepSpecs) &&
         (e.then === undefined || e.steps === undefined) &&
-        opt(e.lander, (x): x is string => str(x, 64))
+        opt(e.lander, (x): x is string => str(x, 64)) &&
+        opt(e.needs, isNeeds)
       );
     case "task.claim":
     case "task.first":
@@ -1270,6 +1274,7 @@ function eventCheck(ev: unknown): boolean | null {
         (e.summary === undefined || (e.state === "review" && str(e.summary, REVIEW_SUMMARY_MAX_LENGTH) && e.summary.trim().length > 0)) &&
         (e.body === undefined || (e.body === "review" && e.verdict !== undefined)) &&
         opt(e.areas, isAreas) &&
+        opt(e.needs, isNeeds) &&
         (e.checkpoint === undefined || (e.checkpoint === true && str(e.note, CHECKPOINT_MAX_LENGTH) && e.note.trim().length > 0)) &&
         opt(e.then, isLanding) &&
         (e.lander === undefined || e.lander === null || str(e.lander, 64)) &&

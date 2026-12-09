@@ -15,6 +15,7 @@ import {
   powerChange,
 } from "../protocol.ts";
 import { free, take, type LeftLine } from "./leases.ts";
+import { cleanNeeds } from "../needs.ts";
 import { unnamedTasks } from "./compact.ts";
 import { leadCheckpointKey, leadCheckpointKeyRefusal } from "./lead.ts";
 import { addRelease, applyGithub, dropRelease, prKey, repoKey, type GithubPr, type GithubState } from "./github.ts";
@@ -654,6 +655,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         rounds: [],
         ...(m.re?.length ? { source: m.re[0] } : {}),
         ...(ev.lander?.trim() ? { lander: ev.lander.trim() } : {}),
+        ...(ev.needs && cleanNeeds(ev.needs).length ? { needs: cleanNeeds(ev.needs) } : {}),
       };
       if (ev.steps) seedSteps(added, ev.steps);
       else if (then && hasLanding(then)) seedSteps(added, stepsOfThen(then), "then");
@@ -949,6 +951,11 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       if (ev.kept) keepApproval(c, task, ev.kept, { seq: m.seq, by: m.from, at, closed: c.closed, ...rts });
       if (ev.run && task.run?.id !== ev.run.id) task.run = { id: ev.run.id, seq: m.seq, by: m.from };
       if (ev.areas?.length) task.areas = [...new Set(ev.areas)];
+      if (ev.needs !== undefined) {
+        const needs = cleanNeeds(ev.needs);
+        if (needs.length) task.needs = needs;
+        else delete task.needs;
+      }
       if (ev.owner === null && task.state === "doing") task.state = "todo";
       task.updatedAt = at;
       if (task.state === "landing") advance(task, { seq: m.seq, by: m.from, at, closed: c.closed });

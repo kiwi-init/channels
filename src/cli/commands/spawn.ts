@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
+import { detectCard } from "../../card.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { isPerson, parseTaskId, taskId } from "@kiwi/core/state.ts";
 import { cleanNeeds, fits, missingFor } from "@kiwi/core/needs.ts";
@@ -80,7 +81,8 @@ export function chosenPref(roles: ReturnType<typeof rolesOf>, role: string | und
     ...((given.model ?? (given.harness ? undefined : base.model)) ? { model: given.model ?? base.model } : {}),
     ...((given.effort ?? (given.harness ? undefined : base.effort)) ? { effort: given.effort ?? base.effort } : {}),
   };
-  return pref;
+  const needs = prefFor(roles, role)?.needs;
+  return needs?.length ? { ...pref, needs } : pref;
 }
 
 export function worktree(from: string, dir: string, branch: string): { dir: string } | { why: string } | null {
@@ -272,6 +274,9 @@ export const spawnCommands: Record<string, Command> = {
       if (!ch?.code) return yield* die(`${s.alias} has no join code on this computer`);
       const pref = chosenPref(rolesOf(state.facts), opt.role, given());
       if (typeof pref === "string") return yield* die(pref);
+      const lacking = pref.needs?.length ? fits(detectCard(), pref.needs).missing : [];
+      if (lacking.length)
+        return yield* die(`the ${opt.role ?? "default"} role needs ${pref.needs!.join(", ")}, and this computer doesn't have ${lacking.join(", ")}: start it on a machine that does, or invite one`);
       const handle = newHandle([...state.members.keys()], []);
       const place = join(home(), "agents", s.alias, handle);
       const tree = opt.folder ? null : worktree(process.cwd(), place, `kiwi/${handle}`);
