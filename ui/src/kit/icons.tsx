@@ -20,6 +20,8 @@ import {
   InformationCircleIcon,
   MinusSignIcon,
   MoreHorizontalIcon,
+  PauseIcon,
+  PlayIcon,
   Search01Icon,
   Settings02Icon,
   SidebarLeftIcon,
@@ -69,6 +71,8 @@ const GLYPHS = {
   agent: BotIcon,
   needs: UserQuestion01Icon,
   info: InformationCircleIcon,
+  play: PlayIcon,
+  pause: PauseIcon,
 } satisfies Record<string, Glyph>
 
 export type IconName = keyof typeof GLYPHS

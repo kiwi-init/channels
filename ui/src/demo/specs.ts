@@ -1,3 +1,5 @@
+import type { Turn } from "@kiwi/core/turns.ts"
+
 import type { Channel, Message, PullRequest, Spec, SpecAsk, Task } from "~/model"
 import { wrote } from "~/words"
 
@@ -351,6 +353,29 @@ const MESSAGES: Message[] = [
   { seq: 195, from: "jow", at: m(20), text: wrote("Keep one draft per place, threads included."), where: { kind: "task", task: 21 }, canChange: true },
 ]
 
+const turn = (seq: number, seat: string, at: number, commit: string | null, more: Partial<Turn> = {}): Turn => ({
+  seq,
+  at,
+  seat,
+  session: `${seat}-s1`,
+  commit,
+  harness: seat === "pixel" ? "codex" : "claude-code",
+  model: seat === "pixel" ? "gpt-5" : "opus",
+  ...more,
+})
+
+const TURNS: Turn[] = [
+  turn(3001, "win", m(160), "4be1f0a2c9d1", { branch: "kiwi/t20" }),
+  turn(3002, "win", m(142), "7c2d913e0b44", { branch: "kiwi/t20" }),
+  turn(3003, "pixel", m(120), "a81e5c2f7d30", { branch: "kiwi/t21" }),
+  turn(3004, "pixel", m(84), "c3f9d0718a2e", { branch: "kiwi/t21" }),
+  turn(3005, "win", m(70), null),
+  turn(3006, "pixel", m(45), "e5a7b21c4f90", { branch: "kiwi/t21" }),
+  turn(3007, "pixel", m(30), null, { ok: false }),
+  turn(3008, "win", m(12), "d41f8e65b2a7", { branch: "kiwi/t22" }),
+  turn(3009, "pixel", m(2.6), "9f3c2ab1d2e3", { branch: "kiwi/t21" }),
+]
+
 function merged(base: readonly Message[], add: readonly Message[]): Message[] {
   const out = base.filter((x) => !add.some((y) => y.seq === x.seq))
   for (const x of [...add].sort((a, b) => a.at - b.at)) {
@@ -380,6 +405,7 @@ export function withSpecs(c: Channel, changed = false, ready = true): Channel {
     messages: merged(c.messages, MESSAGES),
     tasks: [...c.tasks, ...TASKS],
     specs: ready ? specs : notReady(specs),
+    turns: TURNS,
     specsOnly: true,
     free: [],
     asks: [...c.asks, ...approve, { kind: "spec", id: "spec:170:result", at: m(38), ask: 170, why: "result" }],

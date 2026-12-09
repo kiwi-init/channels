@@ -10,6 +10,7 @@ import type { LauncherAnswer, UpChoices, UpOutcome, UpPick } from "@kiwi/core/up
 import type { Personality } from "@kiwi/core/personality.ts"
 import type { SharedWith } from "@kiwi/core/shared-seats.ts"
 import type { Reason } from "@kiwi/core/routing.ts"
+import type { Turn } from "@kiwi/core/turns.ts"
 import type { Frozen } from "@kiwi/core/state.ts"
 import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
 import type { DocLine, DocLines } from "@kiwi/channel/kept.ts"
@@ -702,6 +703,7 @@ export interface Channel {
   tasks: Task[]
   taskGroups: TaskGroup[]
   specs?: Spec[]
+  turns?: Turn[]
   specsOnly?: true
   free?: string[]
   asks: Ask[]
