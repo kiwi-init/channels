@@ -168,14 +168,14 @@ export function NewProjectSheet() {
         className="v2-new"
         role="dialog"
         aria-modal="true"
-        aria-label={t("v2.new.project")}
+        aria-label={t("v2.new.channel")}
         onSubmit={(e) => {
           e.preventDefault()
           void create()
         }}
       >
         <header className="v2-new-head">
-          <h1>{t("v2.new.project")}</h1>
+          <h1>{t("v2.new.channel")}</h1>
           <button type="button" className="v2-glyph-btn" aria-label={t("v2.new.close")} title={t("v2.new.close")} onClick={close}>
             <Icon name="close" size={15} />
           </button>

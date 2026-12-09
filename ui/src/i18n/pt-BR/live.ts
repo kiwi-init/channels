@@ -195,7 +195,7 @@ export default {
   "live.manage.checkpoints.none": "Nenhum agente tem trabalho aberto para salvar um checkpoint.",
   "live.manage.bad.daily": "um horário diário é HH:MM num fuso horário como America/Sao_Paulo",
   "live.manage.room.not.back": "#{room} foi enviada, mas ainda não voltou do relay: olhe de novo daqui a pouco",
-  "live.fork.no.room": "Essa sala não está mais neste projeto",
+  "live.fork.no.room": "Essa sala não está mais neste canal",
   "live.manage.update.for.rooms": "atualize o Channels para criar salas só para membros",
   "live.manage.room.missing": "essa sala não está neste canal",
   "live.manage.not.members.room": "essa não é uma sala só para membros em que você está",

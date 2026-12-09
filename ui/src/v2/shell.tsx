@@ -392,7 +392,7 @@ function TopBar({
             <span className="v2-crumb-title">{crumb}</span>
           </div>
         )}
-        {!channel && <BarButton icon="plus" label={t("v2.new.project")} onClick={() => go({ to: "dialog", dialog: "new-channel" })} />}
+        {!channel && <BarButton icon="plus" label={t("v2.new.channel")} onClick={() => go({ to: "dialog", dialog: "new-channel" })} />}
       </div>
       <div className="v2-bar-tools">
         {channel && find?.searching && (
@@ -410,7 +410,7 @@ function TopBar({
             label={t("v2.panel")}
             active={railOpen}
             controls={RAIL_ID}
-            {...(!railOpen && needsYou > 0 ? { alert: t("v2.project.needs", { count: needsYou }) } : {})}
+            {...(!railOpen && needsYou > 0 ? { alert: t("v2.channel.needs", { count: needsYou }) } : {})}
             onClick={toggleRail}
           />
         )}
@@ -429,7 +429,7 @@ function ProjectPicker({ current }: { current: Channel | null }) {
   useDismiss(open, () => setOpen(false), root)
   const cards = projectCards(app.channels, app.home)
   const others = cards.filter((c) => c.code !== current?.code)
-  const name = current?.title ?? t("v2.projects")
+  const name = current?.title ?? t("v2.channels")
   const pick = (card: ProjectCard) => {
     setOpen(false)
     go({ to: "channel", code: card.code })
@@ -453,7 +453,7 @@ function ProjectPicker({ current }: { current: Channel | null }) {
                 }}
               >
                 <span className="v2-dot" />
-                <span className="v2-grow">{t("v2.projects")}</span>
+                <span className="v2-grow">{t("v2.channels")}</span>
               </button>
             )}
             {others.map((card) => (
@@ -487,7 +487,7 @@ function ProjectPicker({ current }: { current: Channel | null }) {
               }}
             >
               <Icon name="plus" size={12} />
-              <span className="v2-grow">{t("v2.new.project")}</span>
+              <span className="v2-grow">{t("v2.new.channel")}</span>
             </button>
             <button
               type="button"
@@ -650,10 +650,10 @@ function Home() {
       <div className="v2-board">
         {cards.length === 0 && (
           <div className="v2-empty">
-            <p>{t("v2.projects.empty")}</p>
+            <p>{t("v2.channels.empty")}</p>
             <button type="button" className="btn is-primary" onClick={() => go({ to: "dialog", dialog: "new-channel" })}>
               <Icon name="plus" size={14} />
-              <span>{t("v2.new.project")}</span>
+              <span>{t("v2.new.channel")}</span>
             </button>
             <button type="button" className="v2-link-other" onClick={() => go({ to: "dialog", dialog: "join" })}>
               {t("v2.join.home")}
@@ -668,18 +668,18 @@ function Home() {
         {cards.map((card) => (
           <button key={card.code} type="button" className="v2-card" onClick={() => go({ to: "channel", code: card.code })}>
             <span className="v2-card-title">{card.title}</span>
-            <span className="v2-card-desc">{card.coordinator ? t("v2.project.coordinator", { name: card.coordinator }) : t("v2.project.no.coordinator")}</span>
+            <span className="v2-card-desc">{card.coordinator ? t("v2.channel.coordinator", { name: card.coordinator }) : t("v2.channel.no.coordinator")}</span>
             <span className="v2-card-foot">
               {card.needsYou > 0 && (
                 <span className="v2-card-stat is-needs num">
                   <span className="v2-dot is-needs" />
-                  {t("v2.project.needs", { count: card.needsYou })}
+                  {t("v2.channel.needs", { count: card.needsYou })}
                 </span>
               )}
               {card.working > 0 && (
                 <span className="v2-card-stat num">
                   <span className="v2-dot is-working" />
-                  {t("v2.project.working", { count: card.working })}
+                  {t("v2.channel.working", { count: card.working })}
                 </span>
               )}
               <span className="v2-card-time num">{ago(card.last)}</span>
@@ -843,8 +843,8 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
     {
       key: "new",
       group: "actions",
-      title: t("v2.new.project"),
-      text: t("v2.new.project"),
+      title: t("v2.new.channel"),
+      text: t("v2.new.channel"),
       icon: "plus",
       run: () => {
         close()
@@ -865,8 +865,8 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
     {
       key: "home",
       group: "actions",
-      title: t("v2.projects"),
-      text: t("v2.projects"),
+      title: t("v2.channels"),
+      text: t("v2.channels"),
       icon: "folder",
       run: () => {
         close()
@@ -890,7 +890,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
 
 const GROUP_WORDS: Record<PaletteItem["group"], () => string> = {
   threads: () => t("v2.threads"),
-  projects: () => t("v2.projects"),
+  projects: () => t("v2.channels"),
   actions: () => t("v2.palette.actions"),
 }
 
