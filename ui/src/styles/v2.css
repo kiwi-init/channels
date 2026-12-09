@@ -247,7 +247,7 @@
 }
 
 .v2-menu-row > .v2-dot {
-  margin-inline: 3px;
+  margin-inline: 4px;
 }
 
 .v2-menu-count {
@@ -281,7 +281,7 @@
 .v2-dot.is-working,
 .v2-indicator.is-working {
   background: var(--ink);
-  animation: v2-breathe 2.4s ease-in-out infinite;
+  animation: v2-breathe 2.4s ease-in-out 5;
 }
 
 .v2-dot.is-online,
