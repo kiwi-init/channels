@@ -171,7 +171,7 @@ function Shown({ app, nav, go, broken }: RootProps) {
             <NewRoomDialog channel={app.channel} />
           </Suspense>
         )}
-        {nav.dialog === "join" && (
+        {nav.dialog === "join" && !v2 && (
           <Suspense fallback={null}>
             <JoinDialog />
           </Suspense>

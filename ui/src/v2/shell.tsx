@@ -32,6 +32,7 @@ import { coordinatorOf, isMainChat, mainChatKeeps, progressOf, projectCards, roo
 
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
+const JoinSheet = later(() => import("~/v2/join").then((m) => m.JoinSheet))
 const Page = later(() => import("~/panes/page").then((m) => m.Page))
 const PanelView = later(() => import("~/shell/panel-view").then((m) => m.PanelView))
 const ModalView = later(() => import("~/shell/modal-view").then((m) => m.ModalView))
@@ -157,6 +158,11 @@ export function V2Shell({ broken }: { broken?: Broken }) {
         {nav.dialog === "new-channel" && (
           <Suspense fallback={null}>
             <NewProjectSheet />
+          </Suspense>
+        )}
+        {nav.dialog === "join" && (
+          <Suspense fallback={null}>
+            <JoinSheet />
           </Suspense>
         )}
         <Palette channel={channel ?? null} />

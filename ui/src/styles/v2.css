@@ -1359,6 +1359,19 @@
   font: 400 var(--t-meta) / 1.45 var(--ui);
 }
 
+.v2-new-field small.is-alert {
+  color: var(--alert);
+}
+
+.v2-new-field input.v2-new-mono {
+  font: 400 var(--t-ui) var(--mono);
+  letter-spacing: -0.01em;
+}
+
+.v2-new-field input[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1px var(--alert);
+}
+
 .v2-new-failed {
   margin: 0;
   color: var(--alert);

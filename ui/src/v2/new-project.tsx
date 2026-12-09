@@ -14,6 +14,7 @@ import { useActions, useApp, useGo } from "~/nav"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { useTrap } from "~/v2/trap"
+import { plainWhy } from "~/v2/why"
 
 const FOLDER_KEY = "kiwi:v2:folder"
 const JOIN_WAIT_MS = 3 * 60_000
@@ -23,21 +24,6 @@ const waitLeft = (since: number | undefined): number => (since === undefined ? J
 type Starting = { kind: "starting"; log?: string } | { kind: "failed"; why: string }
 
 const starts = store<ReadonlyMap<string, Starting>>(new Map())
-
-const OS_WORDS: Record<string, Parameters<typeof t>[0]> = {
-  ENOENT: "v2.new.why.missing",
-  ENOTDIR: "v2.new.why.missing",
-  EACCES: "v2.new.why.denied",
-  EPERM: "v2.new.why.denied",
-  EROFS: "v2.new.why.denied",
-}
-
-function plainWhy(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err)
-  const code = /\b(E[A-Z]{3,9})\b/.exec(text)?.[1]
-  const words = code ? OS_WORDS[code] : undefined
-  return words ? t(words) : text
-}
 
 function mark(code: string, s: Starting | null): void {
   const next = new Map(starts.get())
