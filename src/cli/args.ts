@@ -109,6 +109,7 @@ function parse() {
         json: { type: "boolean" },
         revive: { type: "boolean" },
         stop: { type: "boolean" },
+        switch: { type: "string" },
         schema: { type: "boolean" },
         listen: { type: "boolean" },
         timeout: { type: "string" },

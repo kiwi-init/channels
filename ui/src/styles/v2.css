@@ -665,6 +665,20 @@
   color: var(--decide);
 }
 
+.v2-agent-limit {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-2);
+  font: 400 var(--t-meta) / 1.35 var(--ui);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.v2-agent-switch {
+  align-self: flex-start;
+  margin-block: 4px 2px;
+}
+
 .v2-rail-list {
   display: flex;
   flex-direction: column;

@@ -2,11 +2,12 @@ import { execFile } from "node:child_process"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { resolve } from "node:path"
 import type { Plugin } from "vite"
-import { readStarted, readStopped, spawnArgs, stopArgs } from "../packages/core/src/agent-start.ts"
+import { readStarted, readStopped, readSwitched, spawnArgs, stopArgs, switchArgs } from "../packages/core/src/agent-start.ts"
 
 const ROUTE = "/__kiwi/spawn"
 const HARNESSES = "/__kiwi/harnesses"
 const STOP = "/__kiwi/stop"
+const SWITCH = "/__kiwi/switch"
 const ROOT = resolve(import.meta.dirname, "..")
 const START_MS = 60_000
 const MAX_BODY = 8_192
@@ -85,6 +86,35 @@ export function devSpawn(): Plugin {
                     String(stderr)
                       .trim()
                       .replace(/^kiwi: /, "") || "the agent didn't stop",
+                })
+            })
+          })
+          .catch(() => reply(res, 400, { error: "couldn't read the request" }))
+      })
+      server.middlewares.use(SWITCH, (req, res) => {
+        const sameSite = req.headers.origin === `http://${req.headers.host}`
+        if (req.method !== "POST" || !sameSite || !req.headers["content-type"]?.startsWith("application/json")) return reply(res, 403, { error: "only this dev page switches agents" })
+        void body(req)
+          .then((text) => {
+            let given: unknown = null
+            try {
+              given = JSON.parse(text)
+            } catch {
+              // Not JSON: switchArgs refuses it below.
+            }
+            const args = switchArgs(given)
+            if (!args) return reply(res, 400, { error: "that switch is missing its project, handle or harness" })
+            const { argv, source } = kiwi()
+            const env = { ...process.env, ...(source ? { KIWI_SOURCE_HOOKS: "1" } : {}) }
+            execFile(argv[0]!, [...argv.slice(1), ...args], { timeout: START_MS, env }, (_err, stdout, stderr) => {
+              const switched = readSwitched(String(stdout))
+              if (switched) reply(res, 200, { switched })
+              else
+                reply(res, 500, {
+                  error:
+                    String(stderr)
+                      .trim()
+                      .replace(/^kiwi: /, "") || "the agent didn't switch",
                 })
             })
           })

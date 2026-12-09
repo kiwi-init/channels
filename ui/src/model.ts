@@ -35,6 +35,8 @@ export interface Activity {
   tool?: string
   since?: number
   context?: { used: number; window?: number }
+  harness?: string
+  limit?: string
 }
 
 export interface Load {
@@ -932,6 +934,7 @@ export interface Actions {
   forkRoom(code: string, ask: ForkAsk): Promise<string>
   cancelCoordinator(code: string): Promise<void>
   stopAgent(code: string, handle: string): void
+  switchAgent(code: string, handle: string, harness: SpawnHarness): void
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
   setName(name: string): Promise<boolean>

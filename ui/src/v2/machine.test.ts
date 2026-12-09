@@ -1,6 +1,6 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
-import { endedWhy, gateOf, machineLine, scoreLine } from "./agents.tsx"
+import { endedWhy, gateOf, limitOf, machineLine, scoreLine } from "./agents.tsx"
 
 describe("each agent shows its machine, and a role's needs gate who can take it", () => {
   test("the machine line names the platform and the tools worth noticing", () => {
@@ -35,5 +35,15 @@ describe("T705: an agent the coordinator ended shows as ended", () => {
     expect(endedWhy({ facts: [fact] }, "fox")).toBe("T3 is done")
     expect(endedWhy({ facts: [fact], turns: [turn("fox", 90), turn("fox", 120)] }, "fox")).toBeNull()
     expect(endedWhy({ facts: [fact] }, "owl")).toBeNull()
+  })
+})
+
+describe("an agent whose harness can't work (T686)", () => {
+  const limit = "⚠ Individual quota reached. Resets in 72h."
+  test("shows what its harness said while it's here and not ended", () => {
+    expect(limitOf({ presence: "online", activity: { state: "idle", limit } })).toBe(limit)
+    expect(limitOf({ presence: "offline", activity: { state: "idle", limit } })).toBeNull()
+    expect(limitOf({ presence: "online", activity: { state: "idle", limit } }, "T3 is done")).toBeNull()
+    expect(limitOf({ presence: "online", activity: { state: "working" } })).toBeNull()
   })
 })

@@ -140,6 +140,8 @@ function activityOf(here: Online | undefined): Activity | undefined {
     ...(a.tool ? { tool: a.tool } : {}),
     ...(a.since ? { since: a.since } : {}),
     ...(a.context ? { context: a.context.window ? { used: a.context.used, window: a.context.window } : { used: a.context.used } } : {}),
+    ...(a.harness ? { harness: a.harness } : {}),
+    ...(a.limit ? { limit: a.limit } : {}),
   }
 }
 
@@ -182,7 +184,7 @@ function pictureUrl(picture: Frozen<{ mime: string; data: string }>): string {
 
 function personOf(state: ChannelState, m: StateMember, record: RosterMember | undefined, here: Online | undefined, me: string, wakes: ReadonlyMap<string, boolean>): Person {
   const human = isPerson(m)
-  const raw = m.runs?.harness ?? m.card?.harness
+  const raw = here?.activity?.harness ?? m.runs?.harness ?? m.card?.harness
   const harness = human ? undefined : harnessOf(raw)
   const sponsor = human ? undefined : (humanOf(state, m.name) ?? m.sponsor?.handle ?? m.sponsor?.name)
   const color: Color | null = human ? colorOf(state, m.name) : (m.color ?? null)

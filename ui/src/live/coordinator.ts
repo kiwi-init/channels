@@ -1,4 +1,4 @@
-import type { AgentStart, AgentStarted, AgentStopped } from "@kiwi/core/agent-start.ts"
+import type { AgentStart, AgentStarted, AgentStopped, AgentSwitched } from "@kiwi/core/agent-start.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { freeHandle } from "@kiwi/core/handles.ts"
 import { peekInvite } from "@kiwi/core/invite.ts"
@@ -15,6 +15,7 @@ import type { JoinRequest } from "@kiwi/core/membership.ts"
 
 const DEV_START = "/__kiwi/spawn"
 const DEV_STOP = "/__kiwi/stop"
+const DEV_SWITCH = "/__kiwi/switch"
 const OPEN_WAIT_MS = 15_000
 
 export interface CoordinatorPick {
@@ -44,6 +45,18 @@ export async function stopAgent(code: string, handle: string): Promise<AgentStop
     const body = (await r.json().catch(() => null)) as { stopped?: AgentStopped; error?: string } | null
     if (!r.ok || !body?.stopped) throw new Error(body?.error || t("v2.stop.failed"))
     return body.stopped
+  }
+  throw new Error(t(b ? "v2.start.needs.update" : "v2.start.desktop.only"))
+}
+
+export async function switchAgent(code: string, handle: string, harness: SpawnHarness): Promise<AgentSwitched> {
+  const b = bridge()
+  if (b && typeof b.switchAgent === "function") return b.switchAgent({ code, handle, harness })
+  if (!b && import.meta.env.DEV) {
+    const r = await fetch(DEV_SWITCH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, handle, harness }) })
+    const body = (await r.json().catch(() => null)) as { switched?: AgentSwitched; error?: string } | null
+    if (!r.ok || !body?.switched) throw new Error(body?.error || t("v2.switch.failed"))
+    return body.switched
   }
   throw new Error(t(b ? "v2.start.needs.update" : "v2.start.desktop.only"))
 }

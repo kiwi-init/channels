@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { reason } from "@kiwi/core/client.ts";
 import type { Activity } from "@kiwi/core/protocol.ts";
 import { detectCard } from "../card.ts";
+import { canonicalHarness } from "../seats.ts";
 import { holdListener, type HeldListener } from "../daemon/rpc.ts";
 import { openSession, type Agent, type AgentSession as ChannelSession } from "../agent.ts";
 import { isAnswer } from "../agent/shared.ts";
@@ -156,6 +157,7 @@ interface Live {
   said?: string;
   tools: number;
   limit?: string;
+  harness: string;
 }
 
 const LIMIT_RE = /\b(quota|usage limit|rate limit|limit reached|out of credits|insufficient credits|credit balance|upgrade your (plan|subscription))\b/i;
@@ -219,7 +221,7 @@ const recordTurns = (s: ChannelSession, live: Live) =>
   });
 
 function report(live: Live, state: Activity["state"], tool?: string): void {
-  live.daemon.report({ state, since: Date.now(), ...(tool ? { tool } : {}), ...(live.model ? { model: live.model } : {}) });
+  live.daemon.report({ state, since: Date.now(), harness: live.harness, ...(tool ? { tool } : {}), ...(live.model ? { model: live.model } : {}), ...(live.limit ? { limit: live.limit } : {}) });
 }
 
 function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
@@ -351,7 +353,7 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
         ...(seat.effort ? { effort: seat.effort } : {}),
         ...(resume ? { resume } : {}),
       });
-      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false, daemon, turns: [], tools: 0 };
+      const live: Live = { busy: true, exited: false, lastAt: Date.now(), failed: false, daemon, turns: [], tools: 0, harness: canonicalHarness(seat.provider) ?? seat.provider };
       report(live, "working");
       watch(agent, live, seat);
       const began = Date.now();
@@ -369,7 +371,7 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
           if (quitting() || live.exited) continue;
           if (live.model && live.model !== live.told) {
             live.told = live.model;
-            yield* Effect.ignoreCause(s.refreshCard(detectCard(), { model: live.model }));
+            yield* Effect.ignoreCause(s.refreshCard({ ...detectCard(), harness: live.harness }, { model: live.model }));
           }
           if (live.busy) {
             const quiet = Date.now() - Math.max(live.lastAt, agent.lastActivity());

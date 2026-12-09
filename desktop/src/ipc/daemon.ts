@@ -6,7 +6,7 @@ import type { DeviceHost } from "../devices.ts";
 import { readDoctorFindings } from "../doctor-view.ts";
 import { osName } from "./devices.ts";
 import { runKiwi } from "./kiwi.ts";
-import { readStarted, readStopped, spawnArgs, stopArgs } from "@kiwi/core/agent-start.ts";
+import { readStarted, readStopped, readSwitched, spawnArgs, stopArgs, switchArgs } from "@kiwi/core/agent-start.ts";
 import { launcherArgs, onlyArgs, readLauncherSet, readUpChoices, readUpOutcomes, readUpPicks, readUpReports, reportIds } from "@kiwi/core/up-outcome.ts";
 
 const BRING_BACK_MS = 10 * 60_000;
@@ -17,7 +17,9 @@ const STOP_MS = 30_000;
 
 export function daemonCalls(
   devices: DeviceHost,
-): Serves<"daemonStatus" | "daemonAdopt" | "installCli" | "doctor" | "bringBack" | "upPlan" | "upChoices" | "bringBackOnly" | "upReports" | "setLauncher" | "startAgent" | "stopAgent"> {
+): Serves<
+  "daemonStatus" | "daemonAdopt" | "installCli" | "doctor" | "bringBack" | "upPlan" | "upChoices" | "bringBackOnly" | "upReports" | "setLauncher" | "startAgent" | "stopAgent" | "switchAgent"
+> {
   return {
     daemonStatus: async (): Promise<DaemonStatus> => {
       const hello = await daemonHello();
@@ -62,6 +64,14 @@ export function daemonCalls(
       const stopped = readStopped(ran.stdout);
       if (!stopped) throw new Error(ran.stderr.trim().replace(/^kiwi: /, "") || "the agent didn't stop");
       return stopped;
+    },
+    switchAgent: async (given) => {
+      const argv = switchArgs(given);
+      if (!argv) throw new Error("switching an agent needs its project, handle and harness");
+      const ran = await runKiwi(argv, START_MS);
+      const switched = readSwitched(ran.stdout);
+      if (!switched) throw new Error(ran.stderr.trim().replace(/^kiwi: /, "") || "the agent didn't switch");
+      return switched;
     },
   };
 }

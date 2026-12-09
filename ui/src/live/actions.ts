@@ -5,6 +5,7 @@ import { forgetChannel, forgetPending, loadMember, loadPending, renameChannel } 
 import { linkOf, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { savePersonalities } from "@kiwi/app/personalities.ts"
+import { harnessName } from "@kiwi/app/harness.ts"
 import { createPerson, bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
@@ -228,6 +229,11 @@ export function makeActions(): Actions {
       attempt(t("live.actions.agent.not.stopped"), async () => {
         const how = await (await import("~/live/coordinator")).stopAgent(code, handle)
         announce(t(how === "stopped" ? "live.actions.agent.stopped" : how === "stopping" ? "live.actions.agent.stopping" : "live.actions.agent.not.here", { name: handle }))
+      }),
+    switchAgent: (code, handle, harness) =>
+      attempt(t("live.actions.agent.not.switched"), async () => {
+        const done = await (await import("~/live/coordinator")).switchAgent(code, handle, harness)
+        announce(t(done.started ? "live.actions.agent.switched" : "live.actions.agent.switching", { name: handle, harness: harnessName(done.harness) }))
       }),
     setFact: (code, key, value) =>
       attempt(t("live.actions.not.changed"), async () => {

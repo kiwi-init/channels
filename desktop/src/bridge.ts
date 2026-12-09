@@ -2,7 +2,7 @@
 // main-eb.ts and preload-eb.ts; renderer-neutral on purpose (no node imports),
 // so ui/ can type against it without touching this process.
 
-import type { AgentStart, AgentStarted, AgentStop, AgentStopped } from "@kiwi/core/agent-start.ts";
+import type { AgentStart, AgentStarted, AgentStop, AgentStopped, AgentSwitch, AgentSwitched } from "@kiwi/core/agent-start.ts";
 import type { UiCommand } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
@@ -446,6 +446,8 @@ export interface KiwiBridge {
   startAgent(start: AgentStart): Promise<AgentStarted>;
   /** Stops an agent running headless on this computer with `kiwi run --stop`, and keeps the daemon from starting it again. */
   stopAgent(stop: AgentStop): Promise<AgentStopped>;
+  /** Restarts an agent running headless on this computer on another harness with `kiwi run --switch`, in the same seat and folder. */
+  switchAgent(to: AgentSwitch): Promise<AgentSwitched>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;
   /** Put the bundled kiwi binary in ~/.kiwi/bin and on the PATH (the app also does this on every start). */

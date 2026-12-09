@@ -1099,6 +1099,8 @@ export interface Activity {
   /** Since when, as the harness says (ms). */
   since?: number;
   context?: ContextUse;
+  harness?: string;
+  limit?: string;
 }
 
 export interface ContextUse {
@@ -1108,6 +1110,7 @@ export interface ContextUse {
 
 const CONTEXT_TOKENS_MAX = 100_000_000;
 export const CONTEXT_LINE = 250_000;
+export const LIMIT_LINE = 300;
 
 function contextUse(x: unknown): ContextUse | undefined {
   if (!x || typeof x !== "object") return undefined;
@@ -1127,7 +1130,17 @@ export function cleanActivity(x: unknown): Activity | null {
   const model = cleanLine(r.model, 120);
   const since = typeof r.since === "number" && Number.isFinite(r.since) ? r.since : undefined;
   const context = contextUse(r.context);
-  return { state: r.state, ...(tool ? { tool } : {}), ...(model ? { model } : {}), ...(since ? { since } : {}), ...(context ? { context } : {}) };
+  const harness = cleanLine(r.harness, 40);
+  const limit = cleanLine(r.limit, LIMIT_LINE);
+  return {
+    state: r.state,
+    ...(tool ? { tool } : {}),
+    ...(model ? { model } : {}),
+    ...(since ? { since } : {}),
+    ...(context ? { context } : {}),
+    ...(harness ? { harness } : {}),
+    ...(limit ? { limit } : {}),
+  };
 }
 
 export type Reach = "listening" | "running" | "unreachable";

@@ -128,6 +128,31 @@ describe("v2 headless lifecycle e2e harness", () => {
     expect([again.code, again.stdout.trim()]).toEqual([0, "clever-fox in " + alias + " isn't running"]);
   });
 
+  test("T686: kiwi run --switch restarts the agent in its seat on the harness and model asked for", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true } });
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    const alias = Object.keys(env.readConfig().channels)[0]!;
+    await env.until(() => env!.events(coord.handle).some((e) => e.ev === "listened"), "first turn listened");
+
+    const wrong = await env.kiwi(["run", "--switch", "nope", "-c", alias, "--as", coord.handle]);
+    expect(wrong.code).not.toBe(0);
+    expect(wrong.stderr).toContain("kiwi run --switch takes");
+
+    const switched = await env.kiwi(["run", "--switch", "claude", "-c", alias, "--as", coord.handle, "--model", "claude-sonnet-4-6", "--json"]);
+    expect([switched.code, switched.stderr]).toEqual([0, ""]);
+    expect(JSON.parse(switched.stdout.trim().split("\n").at(-1) ?? "{}")).toEqual({ handle: coord.handle, alias, harness: "claude", started: true });
+    expect(env.readRunners().find((r) => r.as === coord.handle)).toMatchObject({ harness: "claude", model: "claude-sonnet-4-6" });
+    await env.until(
+      () =>
+        env!
+          .events(coord.handle)
+          .filter((e) => e.ev === "spawn")
+          .some((e) => e.argv?.includes("claude-sonnet-4-6")),
+      "restarted on the new model",
+    );
+    expect(env.liveAgents(coord.handle)).toHaveLength(1);
+  });
+
   test("T705: the coordinator ends a spawned agent once its task is done, and revive leaves it ended", async () => {
     env = await createHeadlessE2e({ stub: { autoListen: true } });
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });

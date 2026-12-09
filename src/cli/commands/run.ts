@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
 import { HEADLESS, newSeatToken, SEAT_TOKEN } from "../../hold.ts";
-import { forgetRunner, keepRunner, revive, stopRunner } from "../../headless/registry.ts";
+import { forgetRunner, keepRunner, readRunners, revive, stopRunner } from "../../headless/registry.ts";
 import { runHeadless, type Stop } from "../../headless/runner.ts";
 import { loginPath } from "../../login-shell.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
@@ -10,7 +10,7 @@ import { args, opt } from "../args.ts";
 import { channelAlias, type Command, config, die, keepDaemon, out } from "../context.ts";
 import { seatNamed } from "./seat.ts";
 
-const USAGE = `usage: kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] (from the seat's folder) · kiwi run --revive · kiwi run --stop`;
+const USAGE = `usage: kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] (from the seat's folder) · kiwi run --revive · kiwi run --stop · kiwi run --switch HARNESS [--model ID]`;
 
 const stopOne = Effect.gen(function* () {
   if (opt.code && !opt.as) return yield* die(`${USAGE}: kiwi run --stop --code CODE needs --as HANDLE`);
@@ -20,6 +20,25 @@ const stopOne = Effect.gen(function* () {
   if (opt.json) return out(JSON.stringify({ handle: name, alias, stopped: how }));
   if (how === "not-running") return out(`${name} in ${alias} isn't running`);
   out(how === "stopped" ? `stopped ${name} in ${alias}` : `asked ${name} in ${alias} to stop; it's still finishing`);
+});
+
+const switchOne = Effect.gen(function* () {
+  const harness = opt.switch ?? "";
+  if (!isSpawnHarness(harness)) return yield* die(`${USAGE}: kiwi run --switch takes ${spawnHarnessWords()}, not ${harness || "nothing"}`);
+  if (opt.code && !opt.as) return yield* die(`${USAGE}: kiwi run --switch --code CODE needs --as HANDLE`);
+  const { alias, name } = opt.code && opt.as ? { alias: yield* channelAlias(opt.code), name: opt.as } : yield* seatNamed;
+  const was = readRunners().find((e) => e.alias === alias && e.as === name);
+  if (!was) return yield* die(`${name} in ${alias} isn't started by kiwi run on this computer, so it can't switch harness here`);
+  const path = yield* Effect.promise(() => loginPath());
+  if (!whichProgram(harness, [process.env.PATH ?? "", path])) return yield* die(`${PROVIDERS[harness].programs.join(" or ")} isn't on your login shell's PATH`);
+  yield* keepDaemon;
+  const cfg = yield* config;
+  const how = yield* Effect.promise(() => stopRunner(cfg, alias, name));
+  const model = opt.model && opt.model !== "default" ? opt.model : undefined;
+  keepRunner({ alias, as: name, dir: was.dir, harness, ...(model ? { model } : {}), ...(opt.effort ? { effort: opt.effort } : {}) });
+  const started = how === "stopping" ? false : revive().started.includes(`${alias}/${name}`);
+  if (opt.json) return out(JSON.stringify({ handle: name, alias, harness, started }));
+  out(started ? `${name} in ${alias} now runs on ${harness}` : `${name} in ${alias} switches to ${harness} once its turn ends`);
 });
 
 const reviveAll = Effect.gen(function* () {
@@ -35,6 +54,7 @@ export const runCommands: Record<string, Command> = {
       if (args[1] !== undefined) return yield* die(USAGE);
       if (opt.revive) return yield* reviveAll;
       if (opt.stop) return yield* stopOne;
+      if (opt.switch !== undefined) return yield* switchOne;
       const harness = opt.harness ?? "claude";
       if (!isSpawnHarness(harness)) return yield* die(`${USAGE}: kiwi run starts ${spawnHarnessWords()}, not ${harness}`);
       for (const key of SESSION_MARKERS) if (!key.startsWith("KIWI_") || key === HEADLESS) delete process.env[key];

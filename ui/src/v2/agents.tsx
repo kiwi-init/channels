@@ -55,19 +55,41 @@ function StopAgent({ name, onStop }: { name: string; onStop: () => void }) {
   )
 }
 
-function AgentRow({ person, lead, ended, onStop }: { person: Person; lead: boolean; ended?: string | null; onStop?: () => void }) {
-  const live = ended ? undefined : liveOf(person)
+export function limitOf(person: Pick<Person, "activity" | "presence">, ended?: string | null): string | null {
+  return ended || person.presence === "offline" ? null : (person.activity?.limit ?? null)
+}
+
+function SwitchHarness({ person, onSwitch }: { person: Person; onSwitch: (harness: SpawnHarness) => void }) {
+  const { app } = useApp()
+  const others = spawnChoices(app.harnesses).filter(({ id, installed }) => installed && id !== person.harness)
+  if (!others.length) return null
+  return (
+    <Pick
+      label={t("v2.agents.switch", { name: shown(person) })}
+      className="v2-agent-switch"
+      value=""
+      options={[{ id: "", label: t("v2.agents.switch.to"), disabled: true }, ...others.map(({ id }) => ({ id, label: harnessName(id), icon: <HarnessLogo harness={id} size={12} /> }))]}
+      onChange={(id) => id && onSwitch(id as SpawnHarness)}
+    />
+  )
+}
+
+function AgentRow({ person, lead, ended, onStop, onSwitch }: { person: Person; lead: boolean; ended?: string | null; onStop?: () => void; onSwitch?: (harness: SpawnHarness) => void }) {
+  const limit = limitOf(person, ended)
+  const live = ended || limit ? undefined : liveOf(person)
   const working = !!live?.busy
   const off = !!ended || person.presence === "offline"
   const meta = ended
     ? t("v2.agents.ended", { why: ended })
-    : live
-      ? live.text
-      : off
-        ? [t("v2.agents.off"), person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · ")
-        : [lead ? (shown(person) === t("v2.agents.coordinator") ? undefined : t("v2.agents.coordinator")) : person.role, person.harness ? harnessName(person.harness) : undefined, person.model]
-            .filter(Boolean)
-            .join(" · ")
+    : limit
+      ? t("v2.agents.limit")
+      : live
+        ? live.text
+        : off
+          ? [t("v2.agents.off"), person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · ")
+          : [lead ? (shown(person) === t("v2.agents.coordinator") ? undefined : t("v2.agents.coordinator")) : person.role, person.harness ? harnessName(person.harness) : undefined, person.model]
+              .filter(Boolean)
+              .join(" · ")
   const detail = [
     [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · "),
     person.machine,
@@ -84,7 +106,13 @@ function AgentRow({ person, lead, ended, onStop }: { person: Person; lead: boole
       </span>
       <span className="v2-rail-text">
         <span className="v2-rail-name">{shown(person)}</span>
-        {meta && <span className={cx("v2-rail-meta", working && "is-live")}>{meta}</span>}
+        {meta && <span className={cx("v2-rail-meta", working && "is-live", limit && "is-needs")}>{meta}</span>}
+        {limit && (
+          <span className="v2-agent-limit" title={limit}>
+            {limit}
+          </span>
+        )}
+        {limit && onSwitch && <SwitchHarness person={person} onSwitch={onSwitch} />}
         {kit && <span className="v2-rail-kit">{kit}</span>}
       </span>
       {onStop && !off && <StopAgent name={shown(person)} onStop={onStop} />}
@@ -110,7 +138,13 @@ export function AgentList({ channel }: { channel: Channel }) {
   return (
     <div className="v2-rail-list">
       {agents.map((p) => (
-        <AgentRow key={p.name} person={p} lead={p.name === channel.lead} ended={ended.get(p.name) ?? null} {...(channel.youOwn ? { onStop: () => app.actions.stopAgent(channel.code, p.name) } : {})} />
+        <AgentRow
+          key={p.name}
+          person={p}
+          lead={p.name === channel.lead}
+          ended={ended.get(p.name) ?? null}
+          {...(channel.youOwn ? { onStop: () => app.actions.stopAgent(channel.code, p.name), onSwitch: (h: SpawnHarness) => app.actions.switchAgent(channel.code, p.name, h) } : {})}
+        />
       ))}
     </div>
   )

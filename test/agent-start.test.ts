@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readAgentStart, readStarted, spawnArgs, readStopped, stopArgs } from "@kiwi/core/agent-start.ts";
+import { readAgentStart, readStarted, spawnArgs, readStopped, readSwitched, stopArgs, switchArgs } from "@kiwi/core/agent-start.ts";
 
 const start = { code: "mc2-abc-def", handle: "warm-puma", folder: "~/code/app", invite: "tok", harness: "claude", nick: "Coordinator", relay: "http://127.0.0.1:8787" };
 
@@ -66,5 +66,35 @@ describe("the app stops an agent with kiwi run --stop", () => {
     expect(readStopped('{"stopped":"not-running"}')).toBe("not-running");
     expect(readStopped('{"stopped":"gone"}')).toBeNull();
     expect(readStopped("kiwi: no such channel")).toBeNull();
+  });
+});
+
+describe("the app moves a stuck agent to another harness with kiwi run --switch (T686)", () => {
+  test("it names the agent, the harness and the model, and asks for JSON", () => {
+    expect(switchArgs({ code: " mc2-abc ", handle: "clever-fox", harness: "opencode", model: "claude-agent/opus" })).toEqual([
+      "run",
+      "--switch",
+      "opencode",
+      "--code",
+      "mc2-abc",
+      "--as",
+      "clever-fox",
+      "--model",
+      "claude-agent/opus",
+      "--json",
+    ]);
+  });
+
+  test("a switch to a harness kiwi can't start, or without a project or handle, is refused", () => {
+    expect(switchArgs({ code: "mc2-abc", handle: "clever-fox", harness: "notepad" })).toBeNull();
+    expect(switchArgs({ code: "mc2-abc", handle: "clever-fox" })).toBeNull();
+    expect(switchArgs({ handle: "clever-fox", harness: "claude" })).toBeNull();
+    expect(switchArgs({ code: "mc2-abc", handle: "--all", harness: "claude" })).toBeNull();
+    expect(switchArgs({ code: "mc2-abc", handle: "clever-fox", harness: "claude", model: "a b" })).toBeNull();
+  });
+
+  test("it reads the last JSON line kiwi run --switch prints", () => {
+    expect(readSwitched('noise\n{"handle":"clever-fox","alias":"p","harness":"opencode","started":true}\n')).toEqual({ harness: "opencode", started: true });
+    expect(readSwitched("kiwi: nope")).toBeNull();
   });
 });

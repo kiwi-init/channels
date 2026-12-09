@@ -38,6 +38,26 @@ describe("T123: headless agents report reach and live activity", () => {
     expect(busy.reach).toBe("running");
   });
 
+  test("a harness out of quota says so in its activity, with the harness it runs, so the app can show why (T686)", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true }, env: { KIWI_RENUDGE_MS: "1000" } });
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    await env.until(() => env!.events(coord.handle).some((e) => e.ev === "listened"), "first turn listened");
+    const said = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 72h55m58s.";
+    env.setStub({ autoListen: false, say: said });
+    await env.owner.ownerCh.send("are you there?", { kind: "msg" });
+    const limited = await env.until(async () => {
+      const s = await seatOf(env!, coord.handle);
+      return s?.activity?.limit ? s : null;
+    }, "the limit in its activity");
+    expect(limited.activity).toMatchObject({ state: "idle", harness: "claude-code", limit: said });
+    env.setStub({ autoListen: true, say: "ok" });
+    await env.owner.ownerCh.send("try again", { kind: "msg" });
+    await env.until(async () => {
+      const s = await seatOf(env!, coord.handle);
+      return s?.activity && !s.activity.limit ? s : null;
+    }, "the limit cleared once it works again");
+  });
+
   test("a lead handoff reaches a runner that is already going", async () => {
     env = await createHeadlessE2e({ stub: { autoListen: true }, env: { KIWI_ROSTER_MS: "500" } });
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });

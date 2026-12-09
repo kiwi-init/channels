@@ -92,6 +92,36 @@ export function stopArgs(given: unknown): string[] | null {
   return ["run", "--stop", "--code", g.code.trim(), "--as", g.handle, "--json"];
 }
 
+export interface AgentSwitch {
+  code: string;
+  handle: string;
+  harness: SpawnHarness;
+  model?: string;
+}
+
+export interface AgentSwitched {
+  harness: SpawnHarness;
+  started: boolean;
+}
+
+export function switchArgs(given: unknown): string[] | null {
+  if (!given || typeof given !== "object" || Array.isArray(given)) return null;
+  const g = given as Record<string, unknown>;
+  if (!text(g.code, 400) || !text(g.handle, 32) || !HANDLE_RE.test(g.handle) || !isSpawnHarness(g.harness)) return null;
+  if (g.model !== undefined && (typeof g.model !== "string" || !WORD_RE.test(g.model))) return null;
+  return ["run", "--switch", g.harness, "--code", g.code.trim(), "--as", g.handle, ...(g.model ? ["--model", g.model] : []), "--json"];
+}
+
+export function readSwitched(stdout: string): AgentSwitched | null {
+  try {
+    const o = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as Record<string, unknown>;
+    return isSpawnHarness(o.harness) && typeof o.started === "boolean" ? { harness: o.harness, started: o.started } : null;
+  } catch {
+    // Not the JSON line kiwi run --switch prints: the switch failed, and stderr says why.
+    return null;
+  }
+}
+
 export function readStopped(stdout: string): AgentStopped | null {
   try {
     const o = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as Record<string, unknown>;
