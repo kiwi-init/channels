@@ -20,7 +20,11 @@ afterAll(() => {
 });
 
 useHost(fakeHost({ packaged: true, version: "0.19.0", paths: { exe: join(bundle, "Contents", "MacOS", "Channels"), data: join(root, "userData"), logs: join(root, "logs") } }).host);
-mock.module(join(import.meta.dir, "../desktop/src/signer.ts"), () => ({ signedLikeThisApp: async () => true }));
+const realSigner = { ...(await import("../desktop/src/signer.ts")) };
+mock.module(join(import.meta.dir, "../desktop/src/signer.ts"), () => ({
+  ...realSigner,
+  signedLikeThisApp: async (...args: Parameters<typeof realSigner.signedLikeThisApp>) => (args[2] ? realSigner.signedLikeThisApp(...args) : true),
+}));
 
 type Checked = { state: string; version?: string };
 const updater = "../desktop/src/updater.ts?stall";
