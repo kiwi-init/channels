@@ -85,6 +85,34 @@ bun run typecheck:eb                                  # fetches the devkit into 
   There is no pacman package either: it would lose the AppImage's self-update and gain
   nothing, since the app already uses Arch's own WebKitGTK.
 
+## Electron shell (moving over, spec #17)
+
+The app is moving to Electron, beside Electrobun until the release switch (T66). Today it is
+a dev shell only:
+
+```sh
+bun run ui:build && cd desktop && bun run start:el          # opens the app
+bun run start:el -- --v2                                    # opens the v2 shell
+KIWI_EL_RELAY=http://127.0.0.1:8787 KIWI_EL_DATA=/tmp/el bun run start:el   # an isolated relay and data folder
+```
+
+- `src/main-el.ts` — one instance, the page on `app://channels/index.html` served from
+  `ui/dist` by `protocol.handle` with `csp(relay)` as a real header (`src/el-page.ts`), the
+  keys Worker, and the window. Navigation stays on that page (its query and hash too, so
+  `?v2` works); links, `window.open` and any other navigation go to the browser; every
+  permission but a sanitized clipboard write is denied; only the page's own `blob:` and
+  `data:` downloads go through; no `<webview>`. The renderer is sandboxed with context
+  isolation and no Node.
+- `src/preload-el.ts` — `window.kiwi` from `calls.ts`' `makeBridge` over IPC
+  (`src/el-bridge.ts`); main answers only the page's top frame.
+- `src/host-el.ts` — the `Host` (`host.ts`) on Electron's APIs.
+- `scripts/el.ts` — builds main, preload and the keys Worker into `release-el/dev` and runs
+  Electron on it, with `KIWI_HOME` under `release-el/` unless set, so it never adopts the
+  daemon of the Channels you use.
+
+Until T62 the dev shell keeps its store as plain JSON in its own data folder
+(`com.kiwiinit.channels.dev/electron`), never the installed app's keychain-sealed one.
+
 ## Layout
 
 - Identity (`generateIdentity`) and pairing (`newSecret`/`pairCode`/`openMailbox`/`answerPair`)

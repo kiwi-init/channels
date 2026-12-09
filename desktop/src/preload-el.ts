@@ -1,0 +1,53 @@
+import { contextBridge, ipcRenderer, webUtils } from "electron";
+
+import type { KeysReply, KeysRequest } from "./bridge.ts";
+import { makeBridge, type Call, type CallArgs, type CallValue, type Push, type Pushes } from "./calls.ts";
+import { answered, BOOT, bootOf, CALL, DROPPED, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
+import type { KeysFrame } from "./keys-eb.ts";
+import { keysPort } from "./keys-page.ts";
+
+const boot = bootOf(ipcRenderer.sendSync(BOOT));
+
+const pushes = new Map<Push, Set<(value: never) => void>>();
+const frames = new Set<(frame: KeysFrame) => void>();
+
+ipcRenderer.on(PUSH, (_e, name: Push, value: unknown) => {
+  for (const cb of pushes.get(name) ?? []) cb(value as never);
+});
+ipcRenderer.on(KEYS_PUSH, (_e, frame: KeysFrame) => {
+  for (const cb of frames) cb(frame);
+});
+
+async function call<K extends Call>(name: K, ...args: CallArgs<K>): Promise<CallValue<K>> {
+  return answered<CallValue<K>>(await ipcRenderer.invoke(CALL, name, args));
+}
+
+function listen<P extends Push>(name: P, cb: (value: Pushes[P]) => void): () => void {
+  const set = pushes.get(name) ?? new Set();
+  pushes.set(name, set);
+  set.add(cb);
+  return () => void set.delete(cb);
+}
+
+const MAX_DROPPED = 20;
+
+window.addEventListener(
+  "drop",
+  (e) => {
+    const files = [...(e.dataTransfer?.files ?? [])].slice(0, MAX_DROPPED);
+    ipcRenderer.send(DROPPED, files.map((f) => webUtils.getPathForFile(f)).filter(Boolean));
+  },
+  true,
+);
+
+if (boot && window.self === window.top) {
+  const channels = keysPort({
+    session: boot.session,
+    keys: async (req: KeysRequest) => answered<KeysReply>(await ipcRenderer.invoke(KEYS, req)),
+    onKeys: (cb) => {
+      frames.add(cb);
+      return () => void frames.delete(cb);
+    },
+  });
+  contextBridge.exposeInMainWorld("kiwi", makeBridge({ snapshot: boot.snapshot, channels, call, listen }));
+}

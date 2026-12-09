@@ -1,0 +1,111 @@
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { app, clipboard, nativeTheme, shell, systemPreferences, type BrowserWindow } from "electron";
+
+import type { Push, Pushes } from "./calls.ts";
+import { childEnv } from "./child-env.ts";
+import { readDropped } from "./dropped.ts";
+import type { Host } from "./host.ts";
+import type { HostToKeys } from "./keys-server.ts";
+import { freePath } from "./save-file.ts";
+import { relaunchAfter } from "./update-asset.ts";
+import { applyUpdate } from "./updater.ts";
+
+const MAX_PASTED_BYTES = 25 * 1024 * 1024;
+
+interface Shown {
+  win: BrowserWindow;
+  push: <P extends Push>(name: P, value: Pushes[P]) => void;
+  reload: () => void;
+}
+
+let shown: Shown | null = null;
+let keysTell: (m: HostToKeys) => void = () => {};
+let dropped: string[] = [];
+
+export const attachWindow = (next: Shown): void => void (shown = next);
+
+export const attachKeys = (tell: (m: HostToKeys) => void): void => void (keysTell = tell);
+
+export const setDropped = (paths: string[]): void => void (dropped = paths);
+
+const accent = (): string | null => {
+  try {
+    const rgba = systemPreferences.getAccentColor();
+    return /^[0-9a-f]{6}/i.test(rgba) ? `#${rgba.slice(0, 6).toLowerCase()}` : null;
+  } catch {
+    // Linux has no system accent colour for Electron to read.
+    return null;
+  }
+};
+
+export function elHost(identifier: string, dataDir: string): Host {
+  return {
+    app: {
+      packaged: () => app.isPackaged,
+      identifier: () => identifier,
+      version: () => app.getVersion(),
+      path: (name) => (name === "applications" ? "/Applications" : name === "data" ? dataDir : name === "logs" ? app.getPath("logs") : name === "exe" ? process.execPath : process.resourcesPath),
+      ready: () => app.isReady(),
+      relaunch: (execPath) => {
+        const after = relaunchAfter(process.pid, execPath, process.env);
+        spawn("/bin/sh", after.args, { detached: true, stdio: "ignore", env: childEnv(after.env) }).unref();
+      },
+      onQuit: (fn) => void app.on("will-quit", fn),
+    },
+    push: (name, value) => shown?.push(name, value),
+    openExternal: (url) => shell.openExternal(url),
+    copyText: async (text) => {
+      await clipboard.writeText(text);
+      if ((await clipboard.readText()) !== text) throw new Error("the system clipboard didn't take the text");
+    },
+    droppedFiles: () => {
+      const paths = dropped;
+      dropped = [];
+      return readDropped(paths);
+    },
+    pastedImage: async () => {
+      const item = (await clipboard.read()).find((i) => i.types.includes("image/png"));
+      if (!item) return null;
+      const png = await item.getType("image/png");
+      return png.size > MAX_PASTED_BYTES ? null : { type: "image/png", data: Buffer.from(await png.arrayBuffer()).toString("base64") };
+    },
+    badge: (count) => void app.setBadgeCount(Math.max(0, count)),
+    appearance: (appearance) => void (nativeTheme.themeSource = appearance),
+    wallpaper: async () => null,
+    wallpaperImage: async () => null,
+    windowControl: (action) => {
+      const win = shown?.win;
+      if (!win) return;
+      if (action === "minimize") win.minimize();
+      else if (action === "close") win.close();
+      else if (win.isMaximized()) win.unmaximize();
+      else win.maximize();
+    },
+    windowMaximized: () => !!shown?.win.isMaximized(),
+    accentColor: accent,
+    showWindow: () => {
+      const win = shown?.win;
+      if (!win) return;
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    },
+    reload: () => shown?.reload(),
+    saveDownload: async (name, text) => {
+      const dir = app.getPath("downloads");
+      fs.mkdirSync(dir, { recursive: true });
+      const file = freePath(dir, name, (f) => fs.existsSync(f));
+      fs.writeFileSync(file, text, { flag: "wx" });
+      shell.showItemInFolder(file);
+      return path.basename(file);
+    },
+    restartToUpdate: () => {
+      const applied = applyUpdate(true);
+      if (applied) app.quit();
+      return applied;
+    },
+    tellKeys: (m) => keysTell(m),
+  };
+}
