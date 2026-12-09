@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as join_ } from "node:path";
 import { createHeadlessE2e, type HeadlessE2e } from "./headless-e2e.ts";
 
 setDefaultTimeout(90_000);
@@ -138,6 +140,53 @@ describe("v2 headless lifecycle e2e harness", () => {
     const fresh = await env.until(() => env!.events(coord.handle).find((e) => e.ev === "spawn" && !e.isResume && e.pid !== first.pid), "fresh session started", 20_000);
     await env.until(() => env!.readRunners().find((r) => r.as === coord.handle && r.session === fresh.sid), "fresh session kept", 10_000);
     expect(env.events(coord.handle).filter((e) => e.ev === "spawn" && e.isResume)).toHaveLength(1);
+  });
+
+  test("when no agent's machine has what a task needs, the coordinator's invite asks the owner in Needs you, and an agent elsewhere joins on it", async () => {
+    env = await createHeadlessE2e();
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    const token = env.events(coord.handle).find((e) => e.ev === "spawn")!.token!;
+    const alias = Object.keys(env.readConfig().channels)[0]!;
+    const asLead = { env: { KIWI_CHANNEL: alias, KIWI_AS: coord.handle, KIWI_SEAT_TOKEN: token } };
+    const os = ({ darwin: "macos", win32: "windows" } as Record<string, string>)[process.platform] ?? "linux";
+
+    const askSeq = await env.owner.ownerCh.send("Ship the build for the other OS", { kind: "msg" });
+    const added = await env.kiwi(["task", "add", "Ship the build for the other OS", "--ask", String(askSeq)], asLead);
+    expect([added.code, added.stderr]).toEqual([0, ""]);
+    const id = /\bT(\d+)\b/.exec(added.stdout)![1]!;
+    const here = await env.until(async () => {
+      const r = await env!.kiwi(["invite", "--needs", os, "--task", `T${id}`], asLead);
+      return r.stdout.includes("already has") && r;
+    }, "the coordinator's card");
+    expect([here.code, here.stdout.trim()]).toEqual([0, `@clever-fox already has ${os}: kiwi task assign T${id} clever-fox (--force invites one more anyway)`]);
+
+    const asked = await env.kiwi(["invite", "--needs", `Quantum-Rig,${os}`, "--task", `T${id}`], asLead);
+    expect([asked.code, asked.stderr]).toEqual([0, ""]);
+    expect(asked.stdout).toMatch(new RegExp(`^#\\d+ asks owner for a machine with quantum-rig, holding T${id} in Needs you\\. The agent joins as @[a-z]+-[a-z]+\\.$`, "m"));
+
+    const { messages } = await env.owner.ownerCh.history(0);
+    const ask = messages.find((m) => m.step && m.holds?.includes(Number(id)));
+    expect(ask?.body).toBe(`T${id} needs a machine with quantum-rig, and no agent here has it`);
+    const join = ask!.step!.run![0]!;
+    expect(join).toContain("--nick 'Quantum-rig agent'");
+    const invite = /--invite (\S+)/.exec(join)![1]!;
+
+    const elsewhere = mkdtempSync(join_(tmpdir(), "kiwi-elsewhere-"));
+    try {
+      const joining = env.kiwi(["join", env.owner.code, "--invite", invite, "--nick", "Quantum-rig agent", "--harness", "claude", "--model", "claude-opus-4-6", "--timeout", "60s"], {
+        cwd: elsewhere,
+        env: { KIWI_HOME: join_(elsewhere, "home") },
+      });
+      const lead = (await env.owner.ownerCh.members()).find((m) => m.name === coord.handle)!;
+      await env.until(async () => (await env!.admitSpawned(lead.pk)) > 0, "the invited agent admitted on the lead's invite");
+      const joined = await joining;
+      expect(joined.code).toBe(0);
+      const handle = /joins as @(\S+)\.$/m.exec(asked.stdout)![1]!;
+      const member = (await env.owner.ownerCh.members()).find((m) => m.name === handle);
+      expect(member?.active).toBe(true);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   test("restarting the relay on the same port preserves history and accepts new messages", async () => {

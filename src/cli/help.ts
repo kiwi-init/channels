@@ -229,6 +229,10 @@ This computer
                                                  joined with no invite and running kiwi run in the background (log under
                                                  ~/.kiwi/agents/logs); the role's preference (kiwi note role.reviewer
                                                  "codex gpt-6 high") picks harness and model
+  kiwi invite --needs xcode,gpu [--task T7] [--nick NAME] [--force]
+                                                 when no agent's machine has what the work needs: the coordinator mints an
+                                                 add-agent invite named after the need; with --task it asks the owner in Needs
+                                                 you, holding T7, to share it with someone whose machine has it
   kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL]
                                                  run a seat headless from its folder: one long-lived session (Claude Code over
                                                  stream-json, codex app-server, the rest over ACP), sent each new message or task as

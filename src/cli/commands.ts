@@ -25,7 +25,7 @@ const TABLE: [Load, string[]][] = [
   [() => import("./commands/harnesses.ts").then((m) => m.harnessCommands), ["harnesses"]],
   [() => import("./commands/loop.ts").then((m) => m.loopCommands), ["loop"]],
   [() => import("./commands/up.ts").then((m) => m.upCommands), ["up"]],
-  [() => import("./commands/spawn.ts").then((m) => m.spawnCommands), ["spawn"]],
+  [() => import("./commands/spawn.ts").then((m) => m.spawnCommands), ["spawn", "invite"]],
   [() => import("./commands/run.ts").then((m) => m.runCommands), ["run"]],
 ];
 

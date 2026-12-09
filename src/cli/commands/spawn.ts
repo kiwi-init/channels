@@ -4,7 +4,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
-import { isPerson } from "@kiwi/core/state.ts";
+import { isPerson, parseTaskId, taskId } from "@kiwi/core/state.ts";
+import { cleanNeeds, fits, missingFor } from "@kiwi/core/needs.ts";
 import { home, loadConfig } from "../../config.ts";
 import { loginPath } from "../../login-shell.ts";
 import { loadMachine } from "../../machine.ts";
@@ -206,7 +207,58 @@ const fromApp = Effect.gen(function* () {
   );
 });
 
+const INVITE_USAGE = "usage: kiwi invite --needs xcode,gpu [--task T7] [--nick NAME] [--force]";
+
+const listed = (words: readonly string[]): string => (words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+
+export function joinLine(kiwi: string, p: { code: string; invite: string; nick: string; relay?: string }): string {
+  return [kiwi, "join", p.code, "--invite", p.invite, ...(p.relay ? ["--relay", p.relay] : []), "--nick", p.nick].map(word).join(" ");
+}
+
+export function needStep(task: number, missing: readonly string[], join: string) {
+  const need = `a machine with ${listed(missing)}`;
+  return {
+    body: `${taskId(task)} needs ${need}, and no agent here has it`,
+    step: {
+      why: `${taskId(task)} can only be done on ${need}`,
+      needsPerson: "only a person can reach a machine Kiwi isn't on yet",
+      do: [`Share this command with someone whose machine has ${listed(missing)}, or run it on one of yours. It joins an agent to this project there.`],
+      run: [join],
+    },
+  };
+}
+
+const invite = Effect.gen(function* () {
+  if (args[1] !== undefined) return yield* die(INVITE_USAGE);
+  const needs = cleanNeeds(opt.needs ?? "");
+  if (!needs.length) return yield* die(`${INVITE_USAGE}: say what the agent's machine needs, like --needs xcode`);
+  const s = yield* session();
+  const { state } = yield* s.state();
+  const me = state.members.get(s.me);
+  if (!me || (!isPerson(me) && state.lead !== s.me)) return yield* die(`only the coordinator (${state.lead ?? "no lead yet"}) or a person invites agents to ${s.alias}`);
+  const task = opt.task === undefined ? undefined : (parseTaskId(opt.task) ?? (yield* die(`"${opt.task}" isn't a task id (like T12)`)));
+  if (task !== undefined && !state.tasks.has(task)) return yield* die(`no task ${taskId(task)} in ${s.alias}`);
+  const missing = missingFor(state, needs);
+  if (!missing.length && !opt.force) {
+    const who = [...state.members.values()].find((m) => m.active && !isPerson(m) && m.kind !== "computer" && fits(m.card, needs).ok)?.name;
+    return out(`@${who} already has ${listed(needs)}${task !== undefined ? `: kiwi task assign ${taskId(task)} ${who}` : ""} (--force invites one more anyway)`);
+  }
+  const wanted = missing.length ? missing : needs;
+  const ch = loadConfig().channels[s.alias];
+  if (!ch?.code) return yield* die(`${s.alias} has no join code on this computer`);
+  const handle = newHandle([...state.members.keys()], []);
+  const nick = opt.nick?.trim() || `${wanted[0]!.charAt(0).toUpperCase()}${wanted[0]!.slice(1)} agent`;
+  const token = yield* signedInvite(ch.roomId, handle, state.lead === s.me || me.owner ? s.identity : null);
+  if (!token) return yield* die("this computer can't sign an invite: it isn't paired, and you aren't the coordinator or the owner");
+  const join = joinLine("kiwi", { code: ch.code, invite: token, nick, ...(ch.relay ? { relay: ch.relay } : {}) });
+  if (task === undefined || isPerson(me)) return out(`Share this with someone whose machine has ${listed(wanted)}; they run it there and join as @${handle}:\n${join}`);
+  const { body, step } = needStep(task, wanted, join);
+  const { seq, to } = yield* s.escalate(body, undefined, undefined, { task, holds: [task], step });
+  out(`#${seq} asks ${to.join(" and ")} for a machine with ${listed(wanted)}, holding ${taskId(task)} in Needs you. The agent joins as @${handle}.`);
+});
+
 export const spawnCommands: Record<string, Command> = {
+  invite: () => invite,
   spawn: () =>
     Effect.gen(function* () {
       if (args[1] !== undefined) return yield* die(USAGE);
