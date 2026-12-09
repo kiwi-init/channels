@@ -5,7 +5,7 @@ import { openSession, type Agent, type AgentSession as ChannelSession } from "..
 import type { ChannelConfig } from "../config.ts";
 import { home } from "../config.ts";
 import { pendingDocWakes } from "../config/doc-wakes.ts";
-import { holdSeat, releaseSeat, SEAT_TOKEN, type HoldChange } from "../hold.ts";
+import { holdSeat, releaseSeat, RUNNER_ENV, SEAT_TOKEN, type HoldChange } from "../hold.ts";
 import { selfArgv } from "../hooks/self.ts";
 import { SESSION_MARKERS } from "../loop/login-argv.ts";
 import { word } from "../up/launch.ts";
@@ -70,7 +70,7 @@ export function kiwiShim(dir: string, self: readonly string[]): string {
 export function agentEnv(env: Record<string, string | undefined>, seat: Pick<HeadlessSeat, "alias" | "me" | "token" | "path">, shim: string): Record<string, string> {
   const dropped = new Set<string>(SESSION_MARKERS.filter((k) => !k.startsWith("KIWI_")));
   const kept = Object.entries(env).flatMap(([k, v]) => (v === undefined || dropped.has(k) ? [] : [[k, v] as const]));
-  return { ...Object.fromEntries(kept), PATH: [shim, seat.path].filter(Boolean).join(":"), KIWI_CHANNEL: seat.alias, KIWI_AS: seat.me, [SEAT_TOKEN]: seat.token };
+  return { ...Object.fromEntries(kept), PATH: [shim, seat.path].filter(Boolean).join(":"), KIWI_CHANNEL: seat.alias, KIWI_AS: seat.me, [SEAT_TOKEN]: seat.token, [RUNNER_ENV]: "1" };
 }
 
 export function backoff(quickEnds: number): number {

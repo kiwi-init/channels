@@ -1,14 +1,15 @@
 import { useEffect, useState, useSyncExternalStore } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
-import { SPAWN_HARNESSES, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
+import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { t } from "~/i18n/i18n"
 import { autofocus, cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
+import { spawnChoices } from "~/live/harness-rows"
 import { store } from "~/live/value"
 import type { Actions, Channel } from "~/model"
-import { useActions, useGo } from "~/nav"
+import { useActions, useApp, useGo } from "~/nav"
 
 const FOLDER_KEY = "kiwi:v2:folder"
 const JOIN_WAIT_MS = 3 * 60_000
@@ -63,6 +64,7 @@ async function startOn(actions: Actions, code: string, pick: Pick): Promise<void
 }
 
 function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) => void }) {
+  const { app } = useApp()
   return (
     <>
       <label className="v2-new-field">
@@ -73,9 +75,18 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
       <div className="v2-new-field">
         <span>{t("v2.new.coordinator")}</span>
         <div className="v2-segments" role="radiogroup" aria-label={t("v2.new.coordinator")}>
-          {SPAWN_HARNESSES.map((h) => (
-            <button key={h} type="button" role="radio" aria-checked={pick.harness === h} className={cx("v2-segment", pick.harness === h && "is-on")} onClick={() => set({ harness: h })}>
-              {harnessName(h)}
+          {spawnChoices(app.harnesses).map(({ id, installed }) => (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={pick.harness === id}
+              className={cx("v2-segment", pick.harness === id && "is-on")}
+              disabled={!installed}
+              title={installed ? undefined : t("v2.agents.missing", { harness: harnessName(id) })}
+              onClick={() => set({ harness: id })}
+            >
+              {harnessName(id)}
             </button>
           ))}
         </div>

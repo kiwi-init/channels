@@ -128,11 +128,11 @@ describe("kiwi runs Claude Code headless over stream-json, the way the Agent SDK
 
   test("startAgent picks the adapter by provider", () => {
     const argv: string[][] = [];
-    for (const provider of ["claude", "codex"] as const) {
+    for (const provider of ["claude", "codex", "agy", "opencode"] as const) {
       const s = startAgent(spec({ provider }), (a) => (argv.push(a), fakeProcess().proc));
       expect(s.provider).toBe(provider);
     }
-    expect(argv.map((a) => a[1])).toEqual(["-p", "app-server"]);
+    expect(argv.map((a) => a[1])).toEqual(["-p", "app-server", "acp", "acp"]);
   });
 });
 

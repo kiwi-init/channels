@@ -1339,7 +1339,8 @@
 
 .v2-segments {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
   gap: 2px;
   padding: 2px;
   border-radius: var(--c-r9);
@@ -1356,6 +1357,11 @@
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+}
+
+.v2-segment:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .v2-segment.is-on {

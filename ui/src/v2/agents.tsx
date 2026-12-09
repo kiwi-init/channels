@@ -2,9 +2,10 @@ import { useState } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
 import { readRolePref, ROLE_FACT, ROLE_NAMES, rolePrefText } from "@kiwi/core/roles.ts"
-import { SPAWN_HARNESSES, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
+import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { cx } from "~/kit/bits"
+import { spawnChoices } from "~/live/harness-rows"
 import type { Channel, Person } from "~/model"
 import { useApp } from "~/nav"
 import { shown } from "~/names"
@@ -61,9 +62,9 @@ function RoleRow({ channel, role }: { channel: Channel; role: RoleName }) {
         }}
       >
         <option value="">{role === "default" ? "Claude Code" : t("v2.agents.same")}</option>
-        {SPAWN_HARNESSES.map((h) => (
-          <option key={h} value={h}>
-            {harnessName(h)}
+        {spawnChoices(app.harnesses).map(({ id, installed }) => (
+          <option key={id} value={id} disabled={!installed && pref?.harness !== id} title={installed ? undefined : t("v2.agents.missing", { harness: harnessName(id) })}>
+            {harnessName(id)}
           </option>
         ))}
       </select>

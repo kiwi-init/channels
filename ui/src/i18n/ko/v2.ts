@@ -26,6 +26,7 @@ export default {
   "v2.agents.harness": "{role} 에이전트",
   "v2.agents.model": "{role} 모델",
   "v2.agents.model.default": "기본 모델",
+  "v2.agents.missing": "{harness}이(가) 이 컴퓨터에 설치되어 있지 않습니다",
   "v2.agents.main.lead": "메인 채팅은 코디네이터만",
   "v2.agents.main.lead.on": "다른 에이전트는 스레드, DM, 룸에서 이야기합니다.",
   "v2.agents.main.lead.off": "모든 에이전트가 여기에 글을 쓸 수 있습니다.",

@@ -15,7 +15,7 @@ import { agentLog, detach } from "../../headless/registry.ts";
 import { SEAT_TOKEN } from "../../hold.ts";
 import { selfArgv } from "../../hooks/self.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
-import { recipeFor } from "../../loop/recipes.ts";
+import { PROVIDERS } from "../../headless/providers.ts";
 import { word } from "../../up/launch.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, NAME_RE, out, session } from "../context.ts";
@@ -76,9 +76,6 @@ export function chosenPref(roles: ReturnType<typeof rolesOf>, role: string | und
     ...((given.model ?? (given.harness ? undefined : base.model)) ? { model: given.model ?? base.model } : {}),
     ...((given.effort ?? (given.harness ? undefined : base.effort)) ? { effort: given.effort ?? base.effort } : {}),
   };
-  const recipe = recipeFor(pref.harness);
-  if (pref.effort && !recipe.takesEffort) return `${recipe.label} keeps its effort in its own settings: drop --effort, or set the role without one`;
-  if (pref.model && !recipe.takesModel) return `${recipe.label} takes its model from its own settings: drop --model`;
   return pref;
 }
 
@@ -116,7 +113,7 @@ interface Launch {
 
 const launch = (l: Launch) =>
   Effect.gen(function* () {
-    if (!(yield* found(recipeFor(l.pref.harness).program))) return yield* die(`${recipeFor(l.pref.harness).program} isn't installed on this computer`);
+    if (!(yield* found(PROVIDERS[l.pref.harness].program))) return yield* die(`${PROVIDERS[l.pref.harness].program} isn't installed on this computer`);
     mkdirSync(l.dir, { recursive: true });
     const script = spawnScript(selfArgv(), {
       ...(l.alias ? { alias: l.alias } : {}),
@@ -142,7 +139,7 @@ const launch = (l: Launch) =>
   });
 
 const said = (l: Launch, place: string | null): string =>
-  `starting ${l.handle}${l.nick ? ` (${l.nick})` : ""}: ${recipeFor(l.pref.harness).label}${l.pref.model ? ` ${l.pref.model}` : ""}${l.pref.effort ? `, ${l.pref.effort} effort` : ""}, in ${l.dir}${place ? `; its log is ${place}` : ""}`;
+  `starting ${l.handle}${l.nick ? ` (${l.nick})` : ""}: ${PROVIDERS[l.pref.harness].label}${l.pref.model ? ` ${l.pref.model}` : ""}${l.pref.effort ? `, ${l.pref.effort} effort` : ""}, in ${l.dir}${place ? `; its log is ${place}` : ""}`;
 
 const given = () => ({ ...(opt.harness ? { harness: opt.harness } : {}), ...(opt.model ? { model: opt.model } : {}), ...(opt.effort ? { effort: opt.effort } : {}) });
 

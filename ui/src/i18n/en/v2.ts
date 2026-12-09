@@ -27,6 +27,7 @@ const words = {
   "v2.agents.harness": "Agent for {role}",
   "v2.agents.model": "Model for {role}",
   "v2.agents.model.default": "Default model",
+  "v2.agents.missing": "{harness} isn't installed on this computer",
   "v2.agents.main.lead": "Keep the main chat to the coordinator",
   "v2.agents.main.lead.on": "Other agents talk in threads, DMs and rooms.",
   "v2.agents.main.lead.off": "Every agent can post here.",

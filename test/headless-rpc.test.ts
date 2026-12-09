@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { acpArgv, permissionAnswer, settingsFor, startAcp } from "../src/headless/acp.ts";
 import { codexArgv, codexItemEvent, codexThreadParams, startCodex } from "../src/headless/codex.ts";
 import { Inbox } from "../src/headless/process.ts";
 import type { AgentEvent, AgentProcess, SessionSpec } from "../src/headless/session.ts";
@@ -37,7 +38,7 @@ async function until(events: AsyncIterable<AgentEvent>, stop: (e: AgentEvent) =>
   return got;
 }
 
-const spec = (provider: "codex", more: Partial<SessionSpec> = {}): SessionSpec => ({ provider, bin: `/bin/${provider}`, cwd: "/work", brief: "read the channel", ...more });
+const spec = (provider: "codex" | "agy" | "opencode", more: Partial<SessionSpec> = {}): SessionSpec => ({ provider, bin: `/bin/${provider}`, cwd: "/work", brief: "read the channel", ...more });
 
 describe("kiwi runs Codex through codex app-server", () => {
   test("argv and thread params follow the permission", () => {
@@ -105,5 +106,127 @@ describe("kiwi runs Codex through codex app-server", () => {
     });
     const session = startCodex(spec("codex", { resume: "th-old" }), () => s.proc);
     expect((await until(session.events, (e) => e.type === "started"))[0]).toEqual({ type: "started", sessionId: "th-old" });
+  });
+});
+
+const CONFIG = [
+  { id: "model", category: "model", type: "select", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon" }, { value: "claude-opus-5-5" }] },
+  { id: "thought_level", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "low" }, { value: "high" }] },
+];
+
+function acpServer(more: (row: Row, say: (row: Row) => void) => boolean = () => false) {
+  let n = 0;
+  return server((row, say) => {
+    if (more(row, say)) return;
+    if (row.method === "initialize") say({ jsonrpc: "2.0", id: row.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } });
+    else if (row.method === "session/new") say({ jsonrpc: "2.0", id: row.id, result: { sessionId: "a-1", configOptions: CONFIG } });
+    else if (row.method === "session/set_config_option") say({ jsonrpc: "2.0", id: row.id, result: { configOptions: CONFIG } });
+    else if (row.method === "session/prompt") {
+      n++;
+      const sessionId = row.params?.sessionId;
+      say({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "kiwi status", kind: "execute" } } });
+      say({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hel" } } } });
+      say({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "child", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "noise" } } } });
+      say({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `lo ${n}` } } } });
+      say({ jsonrpc: "2.0", id: row.id, result: { stopReason: "end_turn" } });
+    }
+  });
+}
+
+describe("kiwi runs agy and opencode over the Agent Client Protocol", () => {
+  test("both start with acp", () => {
+    expect(acpArgv(spec("agy"))).toEqual(["/bin/agy", "acp"]);
+    expect(acpArgv(spec("opencode"))).toEqual(["/bin/opencode", "acp"]);
+  });
+
+  test("permission picks the right option", () => {
+    const options = [
+      { kind: "allow_once", optionId: "a1" },
+      { kind: "allow_always", optionId: "a2" },
+      { kind: "reject_once", optionId: "r1" },
+    ];
+    expect(permissionAnswer({ options }, true)).toEqual({ outcome: { outcome: "selected", optionId: "a2" } });
+    expect(permissionAnswer({ options }, false)).toEqual({ outcome: { outcome: "selected", optionId: "r1" } });
+    expect(permissionAnswer({}, true)).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  test("model and effort go on the session as the config options it offers", () => {
+    expect(settingsFor({ configOptions: CONFIG }, "a-1", { model: "claude-opus-5-5", effort: "low" })).toEqual({
+      set: [
+        { method: "session/set_config_option", params: { sessionId: "a-1", configId: "model", value: "claude-opus-5-5" } },
+        { method: "session/set_config_option", params: { sessionId: "a-1", configId: "thought_level", value: "low" } },
+      ],
+      skipped: [],
+    });
+    expect(settingsFor({ configOptions: CONFIG }, "a-1", { model: "gpt-9" }).skipped).toEqual(["model gpt-9 isn't one it offers (gemini-4-neon, claude-opus-5-5)"]);
+    expect(settingsFor({}, "a-1", { effort: "high" }).skipped).toEqual(["it takes no effort"]);
+    expect(settingsFor({ configOptions: CONFIG }, "a-1", {})).toEqual({ set: [], skipped: [] });
+  });
+
+  test("one session: the model is set before the brief, chunks join into one reply per turn, other sessions' updates are ignored", async () => {
+    const s = acpServer();
+    const session = startAcp("agy", spec("agy", { model: "claude-opus-5-5", permission: "bypass" }), () => s.proc);
+    expect(session.provider).toBe("agy");
+    expect(await until(session.events, (e) => e.type === "turn-end")).toEqual([
+      { type: "started", sessionId: "a-1", model: "claude-opus-5-5" },
+      { type: "tool", id: "t1", name: "execute", summary: "kiwi status" },
+      { type: "text", text: "Hello 1" },
+      { type: "turn-end", ok: true },
+    ]);
+    session.send("again");
+    expect(await until(session.events, (e) => e.type === "turn-end")).toEqual([
+      { type: "tool", id: "t1", name: "execute", summary: "kiwi status" },
+      { type: "text", text: "Hello 2" },
+      { type: "turn-end", ok: true },
+    ]);
+    const methods = s.seen.map((r) => r.method).filter(Boolean);
+    expect(methods.indexOf("session/set_config_option")).toBeLessThan(methods.indexOf("session/prompt"));
+    expect(s.seen.filter((r) => r.method === "session/new")).toHaveLength(1);
+    expect(s.seen.every((r) => r.jsonrpc === "2.0")).toBe(true);
+    expect(session.sessionId()).toBe("a-1");
+  });
+
+  test("a model it doesn't offer is said in the log, and the session goes on with its own", async () => {
+    const s = acpServer();
+    const session = startAcp("opencode", spec("opencode", { model: "gpt-9" }), () => s.proc);
+    const got = await until(session.events, (e) => e.type === "turn-end");
+    expect(got[0]).toEqual({ type: "started", sessionId: "a-1" });
+    expect(got[1]).toEqual({ type: "text", text: "opencode: model gpt-9 isn't one it offers (gemini-4-neon, claude-opus-5-5), so it keeps its own" });
+    expect(s.seen.find((r) => r.method === "session/set_config_option")).toBeUndefined();
+  });
+
+  test("resume reopens the session without replaying it", async () => {
+    const s = acpServer((row, say) => {
+      if (row.method !== "session/resume") return false;
+      say({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "a-old", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "old history" } } } });
+      say({ jsonrpc: "2.0", id: row.id, result: {} });
+      return true;
+    });
+    const session = startAcp("agy", spec("agy", { resume: "a-old" }), () => s.proc);
+    const got = await until(session.events, (e) => e.type === "turn-end");
+    expect(got[0]).toEqual({ type: "started", sessionId: "a-old" });
+    expect(got.filter((e) => e.type === "text")).toEqual([{ type: "text", text: "Hello 1" }]);
+    expect(s.seen.find((r) => r.method === "session/new")).toBeUndefined();
+  });
+
+  test("a session that can't be resumed starts fresh, and says so", async () => {
+    const s = acpServer((row, say) => {
+      if (row.method !== "session/resume") return false;
+      say({ jsonrpc: "2.0", id: row.id, error: { code: -32002, message: "session not found" } });
+      return true;
+    });
+    const session = startAcp("opencode", spec("opencode", { resume: "a-gone" }), () => s.proc);
+    const got = await until(session.events, (e) => e.type === "turn-end");
+    expect(got[0]).toEqual({ type: "started", sessionId: "a-1" });
+    expect(got[1]).toEqual({ type: "text", text: "couldn't resume a-gone (session/resume: session not found): started a fresh session" });
+  });
+
+  test("a failed handshake ends the turn with the error", async () => {
+    const s = server((row, say) => {
+      if (row.method === "initialize") say({ jsonrpc: "2.0", id: row.id, error: { code: -32000, message: "not signed in" } });
+    });
+    const session = startAcp("agy", spec("agy"), () => s.proc);
+    const got = await until(session.events, (e) => e.type === "exit");
+    expect(got[0]).toEqual({ type: "turn-end", ok: false, error: "initialize: not signed in" });
   });
 });

@@ -1,4 +1,5 @@
 import type { HarnessRow, KnownHarness } from "@kiwi/core/harnesses.ts"
+import { SPAWN_HARNESSES, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { harnessOf } from "~/live/map"
 import type { App, Harness } from "~/model"
@@ -19,4 +20,9 @@ export function harnessChoices(rows: readonly HarnessRow[]): App["harnesses"] {
     })
   }
   return [...out.values()]
+}
+
+export function spawnChoices(harnesses: App["harnesses"]): { id: SpawnHarness; installed: boolean }[] {
+  const known = new Map(harnesses.map((h) => [h.id, h.installed]))
+  return SPAWN_HARNESSES.map((id) => ({ id, installed: known.get(id) ?? !harnesses.length }))
 }

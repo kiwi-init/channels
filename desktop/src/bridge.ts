@@ -442,7 +442,7 @@ export interface KiwiBridge {
   bringBackOnly(picks: UpPick[]): Promise<UpOutcome[] | null>;
   upReports(ids: string[]): Promise<UpReport[] | null>;
   setLauncher(seat: UpPick, words: string): Promise<LauncherAnswer>;
-  /** Starts an agent on this computer with `kiwi spawn --code`: its own tmux window, joined on the invite, running kiwi loop. */
+  /** Starts an agent on this computer with `kiwi spawn --code`: joined on the invite, then running headless under kiwi run, with a log. */
   startAgent(start: AgentStart): Promise<AgentStarted>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;

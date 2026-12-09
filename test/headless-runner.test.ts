@@ -7,6 +7,7 @@ import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { fold, type Roster } from "@kiwi/core/state.ts";
 import { briefText, nudge } from "../src/headless/brief.ts";
 import { agentEnv, backoff, kiwiShim } from "../src/headless/runner.ts";
+import { howMessagesReachYou, listenMode } from "../src/hooks/reach.ts";
 
 const ids: Record<string, Identity> = {};
 let seq = 0;
@@ -64,7 +65,24 @@ describe("a headless agent is told what's new as its next message", () => {
 describe("the runner's process plumbing", () => {
   test("the agent's env drops other sessions' markers and carries the seat", () => {
     const env = agentEnv({ CLAUDECODE: "1", CODEX_THREAD_ID: "x", HOME: "/h", KIWI_HOME: "/k" }, { alias: "app", me: "ana", token: "tok", path: "/usr/bin" }, "/k/bin");
-    expect(env).toEqual({ HOME: "/h", KIWI_HOME: "/k", PATH: "/k/bin:/usr/bin", KIWI_CHANNEL: "app", KIWI_AS: "ana", KIWI_SEAT_TOKEN: "tok" });
+    expect(env).toEqual({ HOME: "/h", KIWI_HOME: "/k", PATH: "/k/bin:/usr/bin", KIWI_CHANNEL: "app", KIWI_AS: "ana", KIWI_SEAT_TOKEN: "tok", KIWI_RUNNER: "1" });
+  });
+
+  test("an agent under kiwi run is told its messages come as its next turn, not to keep a listener", () => {
+    const was = { runner: process.env.KIWI_RUNNER, token: process.env.KIWI_SEAT_TOKEN };
+    try {
+      Object.assign(process.env, agentEnv({}, { alias: "app", me: "ana", token: "tok", path: "/usr/bin" }, "/k/bin"));
+      expect(howMessagesReachYou("kiwi", true, { harness: "agy" })).toContain("headless under kiwi run");
+      expect(listenMode(true, { harness: "agy" })).toBe("read");
+    } finally {
+      for (const [k, v] of [
+        ["KIWI_RUNNER", was.runner],
+        ["KIWI_SEAT_TOKEN", was.token],
+      ] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 
   test("restarts back off, capped", () => {

@@ -1,4 +1,4 @@
-export const SPAWN_HARNESSES = ["claude", "codex"] as const;
+export const SPAWN_HARNESSES = ["claude", "codex", "agy", "opencode"] as const;
 
 export type SpawnHarness = (typeof SPAWN_HARNESSES)[number];
 
