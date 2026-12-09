@@ -871,6 +871,15 @@ jobs:
         run: |
           dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && bun desktop/scripts/linux-store-check.ts keyring'
           DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/kiwi-no-session-bus bun desktop/scripts/linux-store-check.ts none
+      - name: the store and its keyring item Bun wrote open under Node, and Node's open under Bun
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          KIWI_EXPECT_KEYRING: "1"
+          KIWI_EXPECT_NODE: "1"
+        run: |
+          (cd desktop/node_modules/electron && node install.js)
+          dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && bun test test/desktop-store-node.test.ts test/search-sqlite.test.ts'
       - name: the AppImage, at most 60 MB
         if: ${{ !cancelled() }}
         run: bun desktop/scripts/package-linux.ts desktop/release-eb desktop/release-eb/linux

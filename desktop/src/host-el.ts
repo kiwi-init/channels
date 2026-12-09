@@ -65,6 +65,7 @@ export function elHost(identifier: string, dataDir: string): Host {
       dropped = [];
       return readDropped(paths);
     },
+    shrinkImage: () => Promise.reject(new Error("Chromium encodes images in the page")),
     pastedImage: async () => {
       const item = (await clipboard.read()).find((i) => i.types.includes("image/png"));
       if (!item) return null;

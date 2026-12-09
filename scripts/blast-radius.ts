@@ -72,7 +72,10 @@ export const SENSITIVE: readonly [RegExp, string][] = [
   [/^packages\/core\/src\/(crypto|identity|person|devices|enroll|auth|sas|fingerprint|membership|delegation|permission|scopes|account)\.ts$/, "keys, identity and permissions"],
   [/^packages\/core\/src\/(protocol|base-wire|versions)\.ts$/, "the wire protocol"],
   [/^src\/(relay\/|daemon)/, "the relay and daemon"],
-  [/^desktop\/src\/(updater|update-asset|minisign|release-key|signer|keyring|keyring-wait|legacy-keys|secret-service|keys-(host|page|server|shim|start-eb|worker))\.ts$/, "desktop updates and keys"],
+  [
+    /^desktop\/src\/(updater|update-asset|minisign|release-key|signer|keyring|keyring-wait|legacy-keys|secret-service|secret-tool|secrets|secrets-node|search-worker-node|ffi-bun|launcher-key|launcher-key-bun|keys-(host|page|server|shim|start-eb|worker))\.ts$/,
+    "desktop updates and keys",
+  ],
 ];
 const MILD = new Set(["CI", "dependencies"]);
 

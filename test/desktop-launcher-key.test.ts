@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 import { randomBytes } from "node:crypto";
 
-import { endSession, KEY_FD_ENV, keyFd, keySources, launcherChannel, launcherKey, launcherLegacyPassword, parseAnswer, type LineChannel } from "../desktop/src/launcher-key.ts";
+import { keySources } from "../desktop/src/launcher-key-bun.ts";
+import { endSession, KEY_FD_ENV, keyFd, launcherChannel, launcherKey, launcherLegacyPassword, parseAnswer, type LineChannel } from "../desktop/src/launcher-key.ts";
 import type { LegacyRead } from "../desktop/src/legacy-store.ts";
 import { openStore, readyMark, type OpenStore } from "../desktop/src/store-v2.ts";
 
@@ -283,9 +284,9 @@ describe("where the key comes from", () => {
 
   test("taking the channel removes KIWI_KEY_FD, so nothing the app starts sees it", () => {
     const env: NodeJS.ProcessEnv = { [KEY_FD_ENV]: "bad", HOME: "/Users/ana" };
-    expect(() => launcherChannel(env)).toThrow("isn't a file descriptor");
+    expect(() => launcherChannel(() => {}, env)).toThrow("isn't a file descriptor");
     const none: NodeJS.ProcessEnv = { HOME: "/Users/ana" };
-    expect(launcherChannel(none)).toBeNull();
+    expect(launcherChannel(() => {}, none)).toBeNull();
     expect(none).toEqual({ HOME: "/Users/ana" });
   });
 

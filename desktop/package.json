@@ -18,7 +18,8 @@
     "start:el": "bun scripts/el.ts dev"
   },
   "dependencies": {
-    "@kiwi/core": "workspace:*"
+    "@kiwi/core": "workspace:*",
+    "@napi-rs/keyring": "2.1.2"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

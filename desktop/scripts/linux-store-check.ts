@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { keySources } from "../src/launcher-key.ts";
+import { keySources } from "../src/launcher-key-bun.ts";
 import { ebDataDir, openEbStore, plainNote } from "../src/store-eb.ts";
 import { readyMark, STORE_FILE } from "../src/store-v2.ts";
 

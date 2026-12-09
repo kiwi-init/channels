@@ -1,5 +1,4 @@
 import { MAX_IMAGE_BYTES } from "@kiwi/core/protocol.ts";
-import { shrinkImage } from "@kiwi/core/node/shrink-image.ts";
 
 import type { Serves } from "../calls.ts";
 import { MAX_DROPPED_BYTES } from "../dropped.ts";
@@ -71,7 +70,7 @@ export function miscCalls(
     compressImage: async (data: string, limit: number) => {
       if (typeof data !== "string" || data.length > Math.ceil(MAX_DROPPED_BYTES / 3) * 4) throw new Error("that image is too big to open");
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_IMAGE_BYTES) throw new Error(`a limit is 1 to ${MAX_IMAGE_BYTES} bytes`);
-      const out = await shrinkImage(Buffer.from(data, "base64"), limit);
+      const out = await host.shrinkImage(Buffer.from(data, "base64"), limit);
       return { type: out.mime, data: Buffer.from(out.bytes).toString("base64") };
     },
     setBadge: (count: number) => {

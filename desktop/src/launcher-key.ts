@@ -1,10 +1,9 @@
 import fs from "node:fs";
 
-import { dlopen, FFIType } from "bun:ffi";
-
-import { legacyPassword } from "./legacy-keys.ts";
+import { kwalletKeys, legacyPassword, libsecretKeys } from "./legacy-keys.ts";
 import type { LegacyPassword } from "./legacy-store.ts";
 import { keyringRunning, storeKeyHeld } from "./secret-service.ts";
+import type { KeyDeps } from "./secrets.ts";
 import { keychainKey, readyMark, type StoreKey } from "./store-v2.ts";
 
 export const KEY_FD_ENV = "KIWI_KEY_FD";
@@ -12,17 +11,6 @@ export const KEY_FD_ENV = "KIWI_KEY_FD";
 const MAX_LINE = 4096;
 
 const O_CLOEXEC = process.platform === "darwin" ? 0x01000000 : 0o2000000;
-
-const LIBC = process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6";
-
-function unsetenv(name: string): void {
-  const libc = dlopen(LIBC, { unsetenv: { args: [FFIType.ptr], returns: FFIType.i32 } });
-  try {
-    libc.symbols.unsetenv(new TextEncoder().encode(`${name}\0`));
-  } finally {
-    libc.close();
-  }
-}
 
 export interface LineChannel {
   request(line: string): Promise<string>;
@@ -126,7 +114,7 @@ export function keyFd(env: NodeJS.ProcessEnv): number | null {
   return Number(raw);
 }
 
-export function launcherChannel(env: NodeJS.ProcessEnv = process.env): LineChannel | null {
+export function launcherChannel(unsetenv: (name: string) => void, env: NodeJS.ProcessEnv = process.env): LineChannel | null {
   const fd = keyFd(env);
   Reflect.deleteProperty(env, KEY_FD_ENV);
   if (env === process.env) unsetenv(KEY_FD_ENV);
@@ -141,10 +129,12 @@ export async function endSession(ch: LineChannel): Promise<void> {
   }
 }
 
-export function keySources(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): KeySources {
-  if (platform === "win32") return { key: keychainKey(), legacy: legacyPassword(platform), done: () => {} };
-  if (platform !== "darwin") return { key: { ...keychainKey(), locked: storeKeyHeld, running: keyringRunning }, legacy: legacyPassword(platform), done: () => {} };
-  const ch = launcherChannel(env);
+export function keySourcesWith(deps: KeyDeps, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): KeySources {
+  const key = (): StoreKey => keychainKey("Channels", "store-key", deps.secrets);
+  const legacy = legacyPassword(platform, kwalletKeys, (name) => libsecretKeys(name, deps.libsecret));
+  if (platform === "win32") return { key: key(), legacy, done: () => {} };
+  if (platform !== "darwin") return { key: { ...key(), locked: storeKeyHeld, running: keyringRunning }, legacy, done: () => {} };
+  const ch = launcherChannel(deps.unsetenv, env);
   if (!ch) throw new Error("on a Mac, Channels gets its store key only from its signed launcher, and it wasn't started by it");
   return { key: launcherKey(ch), legacy: launcherLegacyPassword(ch), done: () => endSession(ch) };
 }

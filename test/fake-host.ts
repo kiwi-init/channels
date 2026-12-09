@@ -34,6 +34,7 @@ export function fakeHost(app: FakeApp = {}): FakeHost {
     copyText: async () => void did.push("copy"),
     droppedFiles: async () => [],
     pastedImage: async () => null,
+    shrinkImage: async (input) => (did.push("shrink"), { mime: "image/webp", bytes: input }),
     badge: (count) => void did.push(`badge ${count}`),
     appearance: (appearance) => void did.push(`appearance ${appearance}`),
     wallpaper: async () => null,

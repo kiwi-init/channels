@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
+import { bunUnsetenv } from "../src/ffi-bun.ts";
 import { endSession, KEY_FD_ENV, launcherChannel, launcherKey, parseAnswer, type LineChannel } from "../src/launcher-key.ts";
 
 export type ProbeStep = { ok: string | null } | { error: string };
@@ -125,7 +126,7 @@ async function probe(): Promise<ProbeReport> {
   const passedOn = inherited(5);
   const other = fs.openSync("/dev/fd/3", fs.constants.O_RDWR | O_CLOEXEC);
   const channel = fileId(other);
-  const ch = launcherChannel();
+  const ch = launcherChannel(bunUnsetenv);
   if (!ch || !channel) return { channel: { error: "no key channel" } };
   const taker = fs.openSync("/dev/null", "r");
   const key = launcherKey(ch);

@@ -1,17 +1,23 @@
-import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loginArgv } from "../src/loop/login-argv.ts";
+import { spawnOwnedSync } from "./owned.ts";
 
 const main = join(import.meta.dir, "..", "src", "cli", "main.ts");
+const homes: string[] = [];
+afterAll(() => {
+  for (const h of homes) rmSync(h, { recursive: true, force: true });
+});
 
 function hook(event: string, env: Record<string, string>) {
   const home = mkdtempSync(join(tmpdir(), "kiwi-headless-hook-"));
+  homes.push(home);
   const kiwi = join(home, ".kiwi");
   mkdirSync(kiwi);
   writeFileSync(join(kiwi, "config.json"), "{not json");
-  const r = Bun.spawnSync([process.execPath, main, "hook", event], {
+  const r = spawnOwnedSync([process.execPath, main, "hook", event], {
     cwd: home,
     env: { PATH: process.env.PATH ?? "", HOME: home, KIWI_HOME: kiwi, ...env },
     stdin: new TextEncoder().encode(JSON.stringify({ session_id: "s-1", cwd: home })),

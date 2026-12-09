@@ -15,7 +15,12 @@ async function bundle(entry: string, naming: string, format: "cjs" | "esm"): Pro
 
 export async function buildEl(): Promise<string> {
   fs.rmSync(out, { recursive: true, force: true });
-  await Promise.all([bundle("main-el.ts", "main.js", "cjs"), bundle("preload-el.ts", "preload.cjs", "cjs"), bundle("keys-worker.ts", "keys.mjs", "esm")]);
+  await Promise.all([
+    bundle("main-el.ts", "main.js", "cjs"),
+    bundle("preload-el.ts", "preload.cjs", "cjs"),
+    bundle("keys-worker-el.ts", "keys.mjs", "esm"),
+    bundle("search-worker-el.ts", "search.mjs", "esm"),
+  ]);
   fs.writeFileSync(path.join(out, "package.json"), `${JSON.stringify({ name: "channels", productName: "Channels", version: pkg.version, main: "main.js" }, null, 2)}\n`);
   return out;
 }

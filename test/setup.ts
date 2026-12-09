@@ -11,8 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LEDGER_ENV, OWNER_ENV, ownerFor, stopOwned } from "../scripts/ci-owned.ts";
 import { HARNESS_SESSION, harnessHomesIn } from "../scripts/harness-env.ts";
+import { bunSql } from "../desktop/src/sqlite-bun.ts";
+import { chooseSql } from "../desktop/src/sqlite.ts";
 import { SOURCE_HOOKS_ENV } from "../src/hooks/source-hooks.ts";
 import { ledgerSize } from "./owned.ts";
+
+chooseSql(bunSql);
 
 const root = mkdtempSync(join(tmpdir(), "kiwi-test-harness-"));
 mkdirSync(join(root, "kiwi"));
