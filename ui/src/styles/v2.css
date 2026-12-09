@@ -1363,6 +1363,14 @@
   margin: 0;
   color: var(--alert);
   font: 400 var(--t-meta) / 1.45 var(--ui);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.v2-new-log {
+  font: 400 var(--t-meta) var(--mono);
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 
 .v2-new-foot {

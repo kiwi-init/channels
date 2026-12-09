@@ -218,7 +218,7 @@ export function makeActions(): Actions {
     startCoordinator: async (code, pick) => {
       const id = crypto.randomUUID()
       noteStart(code, id)
-      await (await import("~/live/coordinator")).startCoordinator(code, pick, id)
+      return (await (await import("~/live/coordinator")).startCoordinator(code, pick, id))?.place ?? null
     },
     cancelCoordinator: async (code) => {
       await (await import("~/live/coordinator")).cancelStart(code)

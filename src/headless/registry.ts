@@ -104,11 +104,12 @@ export function runArgs(e: Pick<RunnerEntry, "alias" | "as" | "harness" | "model
   return ["run", "--harness", e.harness, "-c", e.alias, "--as", e.as, ...(e.model ? ["--model", e.model] : []), ...(e.effort ? ["--effort", e.effort] : [])];
 }
 
-export function detach(argv: readonly string[], dir: string, log: string, env: Record<string, string | undefined>): number | null {
+export function detach(argv: readonly string[], dir: string, log: string, env: Record<string, string | undefined>, ended?: (code: number | null) => void): number | null {
   mkdirSync(dirname(log), { recursive: true });
   const fd = openSync(log, "a");
   try {
     const child = spawnChild(argv[0]!, argv.slice(1), { cwd: dir, detached: true, stdio: ["ignore", fd, fd], env });
+    if (ended) child.once("exit", (code) => ended(code));
     child.unref();
     return child.pid ?? null;
   } finally {

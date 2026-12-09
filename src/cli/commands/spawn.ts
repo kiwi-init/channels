@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { isRoleName, prefFor, rolesOf, type RolePref } from "@kiwi/core/roles.ts";
@@ -82,11 +82,29 @@ export function chosenPref(roles: ReturnType<typeof rolesOf>, role: string | und
   return pref;
 }
 
-function worktree(from: string, dir: string, branch: string): string | null {
+export function worktree(from: string, dir: string, branch: string): { dir: string } | { why: string } | null {
   const top = Bun.spawnSync(["git", "-C", from, "rev-parse", "--show-toplevel"], { stdout: "pipe", stderr: "pipe" });
   if (top.exitCode !== 0) return null;
   const add = Bun.spawnSync(["git", "-C", top.stdout.toString().trim(), "worktree", "add", "-b", branch, dir], { stdout: "pipe", stderr: "pipe" });
-  return add.exitCode === 0 ? dir : null;
+  if (add.exitCode === 0) return { dir };
+  const said = add.stderr
+    .toString()
+    .trim()
+    .replace(/^fatal: /gm, "");
+  return { why: `git couldn't make ${branch}'s worktree in ${dir}${said ? `: ${said}` : ""}` };
+}
+
+const EARLY_MS = 2_500;
+const TAIL_LINES = 6;
+
+export function earlyEnd(handle: string, log: string): string {
+  let tail = "";
+  try {
+    tail = readFileSync(log, "utf8").trim().split("\n").slice(-TAIL_LINES).join("\n");
+  } catch {
+    // No log to read: the message still says where it would be.
+  }
+  return `${handle} stopped as soon as it started${tail ? `:\n${tail}\n` : ". "}Its log is ${log}`;
 }
 
 const CARRIED = ["KIWI_HOME", "KIWI_RELAY", "KIWI_SOURCE_HOOKS"] as const;
@@ -134,15 +152,24 @@ const launch = (asked: Launch) =>
     });
     const log = agentLog(l.handle);
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== SEAT_TOKEN && k !== HEADLESS && k !== "KIWI_CHANNEL" && k !== "KIWI_AS"));
-    const pid = detach(["/bin/sh", "-c", script], l.dir, log, {
-      ...inherited,
-      ...carried(process.env),
-      PATH: [process.env.PATH, yield* Effect.promise(() => loginPath())].filter(Boolean).join(":"),
-      KIWI_AS: l.handle,
-      ...(l.alias ? { KIWI_CHANNEL: l.alias } : {}),
-      KIWI_HARNESS: "",
-    });
+    let ended: number | null | undefined;
+    const pid = detach(
+      ["/bin/sh", "-c", script],
+      l.dir,
+      log,
+      {
+        ...inherited,
+        ...carried(process.env),
+        PATH: [process.env.PATH, yield* Effect.promise(() => loginPath())].filter(Boolean).join(":"),
+        KIWI_AS: l.handle,
+        ...(l.alias ? { KIWI_CHANNEL: l.alias } : {}),
+        KIWI_HARNESS: "",
+      },
+      (code) => (ended = code),
+    );
     if (pid === null) return yield* die(`couldn't start ${l.handle}: see ${log}`);
+    yield* sleep(EARLY_MS);
+    if (ended !== undefined) return yield* die(earlyEnd(l.handle, log));
     return { log, l, ...(note ? { note } : {}) };
   });
 
@@ -195,7 +222,9 @@ export const spawnCommands: Record<string, Command> = {
       if (typeof pref === "string") return yield* die(pref);
       const handle = newHandle([...state.members.keys()], []);
       const place = join(home(), "agents", s.alias, handle);
-      const dir = opt.folder ? resolve(opt.folder) : (worktree(process.cwd(), place, `kiwi/${handle}`) ?? place);
+      const tree = opt.folder ? null : worktree(process.cwd(), place, `kiwi/${handle}`);
+      if (tree && "why" in tree) return yield* die(tree.why);
+      const dir = opt.folder ? resolve(opt.folder) : (tree?.dir ?? place);
       const nick = opt.nick?.trim() || (opt.role ? `${opt.role[0]!.toUpperCase()}${opt.role.slice(1)}` : undefined);
       const invite = yield* signedInvite(ch.roomId, handle, state.lead === s.me || me.owner ? s.identity : null);
       const l: Launch = { code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir, pref, ...(nick ? { nick } : {}), ...(invite ? { invite } : {}) };

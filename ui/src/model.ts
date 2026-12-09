@@ -911,7 +911,7 @@ export interface Actions {
   joinCommand(code: string, as: { nick?: string; persona?: string }): Promise<string>
   leaveChannel(code: string): void
   newChannel(title: string): Promise<string>
-  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<void>
+  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<string | null>
   cancelCoordinator(code: string): Promise<void>
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>

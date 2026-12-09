@@ -80,6 +80,8 @@ export default {
   "v2.new.start.cancel": "Cancelar",
   "v2.message.coordinator.plain": "Diga ao seu coordenador o que você quer",
   "v2.new.start.late": "ele não entrou depois de 3 minutos. O log em ~/.kiwi/agents/logs mostra o motivo.",
+  "v2.new.start.late.log": "ele não entrou depois de 3 minutos. O log mostra o motivo: {log}",
+  "v2.new.starting.log": "O log:",
   "v2.palette.open": "Buscar",
   "v2.palette.search": "Buscar projetos, threads e ações",
   "v2.palette.none": "Nada encontrado",

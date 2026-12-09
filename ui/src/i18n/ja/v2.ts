@@ -80,6 +80,8 @@ export default {
   "v2.new.start.cancel": "キャンセル",
   "v2.message.coordinator.plain": "コーディネーターにやりたいことを伝える",
   "v2.new.start.late": "3 分たっても参加していません。~/.kiwi/agents/logs のログに理由があります。",
+  "v2.new.start.late.log": "3 分たっても参加していません。ログに理由があります: {log}",
+  "v2.new.starting.log": "ログ:",
   "v2.palette.open": "検索",
   "v2.palette.search": "プロジェクト、スレッド、アクションを検索",
   "v2.palette.none": "一致するものはありません",

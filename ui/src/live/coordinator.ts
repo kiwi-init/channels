@@ -74,14 +74,20 @@ export async function admitSpawned(run: Run): Promise<number> {
   return ours.length + pass.deny.length
 }
 
-export async function cancelStart(code: string): Promise<void> {
-  const run = owner(code)
+export async function cancelOn(run: Pick<Run, "roster" | "requests" | "refreshRequests"> & { ch: Pick<Run["ch"], "deny"> }, code: string): Promise<void> {
   const starts = startsOf(code)
   const owned = ownerKey(run.roster)
   cancelStarts(code)
-  for (const r of run.requests.filter((x) => startingLead(x, owned, starts))) await run.ch.deny(r.id)
-  await run.refreshRequests().catch(() => {})
+  for (const r of run.requests.filter((x) => startingLead(x, owned, starts)))
+    await run.ch.deny(r.id).catch(() => {
+      // The start is already cancelled here, so its request is never let in; a deny that fails only leaves it waiting to expire.
+    })
+  await run.refreshRequests().catch(() => {
+    // The list catches up on the next refresh.
+  })
 }
+
+export const cancelStart = (code: string): Promise<void> => cancelOn(owner(code), code)
 
 export async function startCoordinator(code: string, pick: CoordinatorPick, id: string): Promise<AgentStarted | null> {
   try {

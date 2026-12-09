@@ -81,6 +81,8 @@ const words = {
   "v2.new.start.cancel": "Cancel",
   "v2.message.coordinator.plain": "Tell your coordinator what you want",
   "v2.new.start.late": "it hasn't joined after 3 minutes. Its log in ~/.kiwi/agents/logs says why.",
+  "v2.new.start.late.log": "it hasn't joined after 3 minutes. Its log says why: {log}",
+  "v2.new.starting.log": "Its log:",
   "v2.palette.open": "Search",
   "v2.palette.search": "Search projects, threads and actions",
   "v2.palette.none": "No matches",

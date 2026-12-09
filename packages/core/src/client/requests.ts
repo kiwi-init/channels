@@ -74,9 +74,7 @@ export interface RequestsOptions {
   inviters?: readonly string[];
 }
 
-export const LEAD_PERSONA = "Lead";
-
-export const leadInviters = (seats: readonly Member[]): string[] => seats.flatMap((m) => (m.kind === "agent" && m.persona?.name === LEAD_PERSONA ? [m.pk] : []));
+export const leadInviters = (seats: readonly Member[]): string[] => seats.flatMap((m) => (m.kind === "agent" && m.persona?.role === "lead" ? [m.pk] : []));
 
 type RequestRow = {
   id: string;

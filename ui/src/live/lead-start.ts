@@ -20,7 +20,10 @@ const one = (s: unknown): LeadStart | null => {
   return { id: x.id, at: x.at, ...(typeof x.nonce === "string" ? { nonce: x.nonce } : {}), ...(x.cancelled === true ? { cancelled: true as const } : {}) }
 }
 
+let held: Starts | null = null
+
 function load(): Starts {
+  if (held) return held
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, unknown>
     return new Map(
@@ -48,8 +51,10 @@ function change(code: string, edit: (list: readonly LeadStart[]) => readonly Lea
   leadStarts.set(next)
   try {
     localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(next)))
+    held = null
   } catch {
-    // Storage off: the start is still known until this window reloads.
+    // Storage off or full: this window keeps its own copy, so the next change doesn't read the stale one back.
+    held = next
   }
 }
 

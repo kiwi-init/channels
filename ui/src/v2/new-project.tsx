@@ -18,7 +18,9 @@ import { useTrap } from "~/v2/trap"
 const FOLDER_KEY = "kiwi:v2:folder"
 const JOIN_WAIT_MS = 3 * 60_000
 
-type Starting = { kind: "starting" } | { kind: "failed"; why: string }
+const waitLeft = (since: number | undefined): number => (since === undefined ? JOIN_WAIT_MS : JOIN_WAIT_MS - (Date.now() - since))
+
+type Starting = { kind: "starting"; log?: string } | { kind: "failed"; why: string }
 
 const starts = store<ReadonlyMap<string, Starting>>(new Map())
 
@@ -77,7 +79,13 @@ async function startOn(actions: Actions, code: string, pick: Pick): Promise<void
   keepFolder(pick.folder.trim())
   mark(code, { kind: "starting" })
   try {
-    await actions.startCoordinator(code, { folder: pick.folder.trim(), harness: pick.harness, ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) })
+    const log = await actions.startCoordinator(code, {
+      folder: pick.folder.trim(),
+      harness: pick.harness,
+      ...(pick.model ? { model: pick.model } : {}),
+      ...(pick.effort ? { effort: pick.effort } : {}),
+    })
+    if (log && starts.get().get(code)?.kind === "starting") mark(code, { kind: "starting", log })
   } catch (err) {
     mark(code, { kind: "failed", why: plainWhy(err) })
   }
@@ -196,12 +204,13 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
   const now = useSyncExternalStore(starts.subscribe, starts.get).get(channel.code)
   const since = channel.starting
   const waiting = now?.kind === "starting" || (since !== undefined && now?.kind !== "failed")
+  const log = now?.kind === "starting" ? now.log : undefined
   useEffect(() => {
     if (!waiting) return
-    const left = since === undefined ? JOIN_WAIT_MS : JOIN_WAIT_MS - (Date.now() - since)
-    const late = window.setTimeout(() => mark(channel.code, { kind: "failed", why: t("v2.new.start.late") }), Math.max(0, left))
+    const left = waitLeft(since)
+    const late = window.setTimeout(() => mark(channel.code, { kind: "failed", why: log ? t("v2.new.start.late.log", { log }) : t("v2.new.start.late") }), Math.max(0, left))
     return () => window.clearTimeout(late)
-  }, [waiting, since, channel.code])
+  }, [waiting, since, channel.code, log])
   if (waiting)
     return (
       <div className="v2-new is-inline" role="status">
@@ -210,6 +219,11 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
           {t("v2.new.starting")}
         </p>
         <small className="v2-new-note">{t("v2.new.starting.note")}</small>
+        {log && (
+          <small className="v2-new-note">
+            {t("v2.new.starting.log")} <code className="v2-new-log">{log}</code>
+          </small>
+        )}
         {channel.youOwn && (
           <footer className="v2-new-foot is-end">
             <button

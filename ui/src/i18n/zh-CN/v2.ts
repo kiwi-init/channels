@@ -80,6 +80,8 @@ export default {
   "v2.new.start.cancel": "取消",
   "v2.message.coordinator.plain": "告诉你的协调者你想要什么",
   "v2.new.start.late": "3 分钟后仍未加入。~/.kiwi/agents/logs 中的日志会显示原因。",
+  "v2.new.start.late.log": "3 分钟后仍未加入。日志会显示原因：{log}",
+  "v2.new.starting.log": "日志：",
   "v2.palette.open": "搜索",
   "v2.palette.search": "搜索项目、线程和操作",
   "v2.palette.none": "没有匹配项",
