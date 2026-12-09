@@ -51,6 +51,7 @@ export async function buildEl(b: ElBuild = DEV_BUILD): Promise<string> {
     bundle(b, "search-worker-el.ts", "search.mjs", "esm"),
   ]);
   fs.cpSync(path.join(desktop, "assets"), path.join(b.out, "assets"), { recursive: true });
+  if (!b.release) fs.copyFileSync(path.join(desktop, "build", "icons", "512x512.png"), path.join(b.out, "icon.png"));
   fs.writeFileSync(path.join(b.out, "package.json"), `${JSON.stringify({ name: "channels", productName: "Channels", version: pkg.version, main: "main.js" }, null, 2)}\n`);
   return b.out;
 }

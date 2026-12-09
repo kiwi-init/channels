@@ -333,6 +333,7 @@ else {
     powerMonitor.on("resume", () => keys.tell({ type: "nudge" }));
     nativeTheme.on("updated", () => page?.win.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors)));
     followAccent();
+    if (mac && !app.isPackaged) app.dock?.setIcon(path.join(app.getAppPath(), "icon.png"));
     createWindow();
     const link = linkIn(process.argv);
     if (link) handleDeepLink(link);
