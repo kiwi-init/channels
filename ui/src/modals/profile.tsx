@@ -22,6 +22,7 @@ import { devicesOf, nickname, roleWord, seatRoot, shown, Shown } from "~/names"
 import { contextOf, liveOf, restOf } from "~/doing"
 import { Confirm, Group, InlineEdit, Row } from "~/settings/controls"
 import { personGo } from "~/person-go"
+import { useLook } from "~/kit/look"
 
 const since = (at: number): string => {
   const age = ageOf(at)
@@ -249,7 +250,12 @@ function Facts({ channel, person }: { channel: Channel; person: Person }) {
         ]
       : [
           ...(devices.length
-            ? [[t("modals.profile.devices"), devices.map((d) => t("modals.profile.device", { name: d.name, presence: t(PRESENCE[d.presence]) })).join(", ")] satisfies [string, ReactNode]]
+            ? [
+                [
+                  t("modals.profile.devices"),
+                  devices.map((d) => (d.presence === "online" ? d.name : t("modals.profile.device", { name: d.name, presence: t(PRESENCE[d.presence]) }))).join(", "),
+                ] satisfies [string, ReactNode],
+              ]
             : []),
           [t("modals.profile.joined"), joined],
         ]
@@ -267,6 +273,7 @@ function Facts({ channel, person }: { channel: Channel; person: Person }) {
 function Manage({ channel, person }: { channel: Channel; person: Person }) {
   const { app, go, toast } = useApp()
   const [confirm, setConfirm] = useState(false)
+  const look = useLook()
   const agent = person.kind === "agent"
   const roles = [...new Set(["lead", ...(person.role ? [person.role] : [])])]
   const persona = personaOf(app.personas, person.persona)
@@ -338,7 +345,7 @@ function Manage({ channel, person }: { channel: Channel; person: Person }) {
               </span>
             </Row>
           )}
-          {agent && (
+          {agent && look !== "logos" && (
             <Row label={t("modals.profile.colour")} hint={t("modals.profile.colour.hint")} wide>
               <Swatches color={person.color} onPick={(c) => app.actions.setAgentColor(channel.code, person.name, c)} />
             </Row>

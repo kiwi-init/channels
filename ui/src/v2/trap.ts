@@ -21,7 +21,11 @@ export function useTrap(root: RefObject<HTMLElement | null>) {
   useEffect(() => {
     const from = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const box = root.current
-    if (box && !box.contains(document.activeElement)) (box.querySelector<HTMLElement>("[autofocus]") ?? box.querySelector<HTMLElement>(FOCUSABLE))?.focus()
+    if (box && !box.contains(document.activeElement)) {
+      const wanted = box.querySelector<HTMLElement>("[autofocus]")
+      if (!wanted && !box.hasAttribute("tabindex")) box.setAttribute("tabindex", "-1")
+      ;(wanted ?? box).focus({ preventScroll: true })
+    }
     traps.push(root)
     if (traps.length === 1) document.addEventListener("keydown", onTab, true)
     return () => {

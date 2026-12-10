@@ -360,12 +360,6 @@
   resize: vertical;
 }
 
-.page-edit-acts {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
-}
-
 .pg-title {
   margin: 0 0 12px;
   color: var(--ink);
@@ -480,6 +474,14 @@
   font: var(--t-meta) var(--ui);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pg-meta.tone-alert {
+  color: var(--alert);
+}
+
+.pg-meta.tone-doing {
+  color: var(--ink-2);
 }
 
 .pg-meta a {

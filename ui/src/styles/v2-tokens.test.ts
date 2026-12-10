@@ -5,33 +5,26 @@ import { join } from "node:path"
 const tokens = readFileSync(join(import.meta.dir, "tokens.css"), "utf8")
 const v2 = readFileSync(join(import.meta.dir, "v2.css"), "utf8")
 const block = tokens.slice(tokens.indexOf(':root[data-ui="v2"] {'), tokens.indexOf("}", tokens.indexOf(':root[data-ui="v2"] {')))
-const pair = (name: string): [number, number] | null => {
-  const m = new RegExp(`--${name}: light-dark\\(rgb\\(([\\d.]+) \\1 \\1\\), rgb\\(([\\d.]+) \\2 \\2\\)\\);`).exec(block)
-  return m ? [Number(m[1]) / 255, Number(m[2]) / 255] : null
-}
 
-describe("v2 takes its colours from #371", () => {
-  test("every grey is a light/dark pair of #371's white levels, and dark's shell is one #141414", () => {
-    const levels: Record<string, [number, number]> = {
-      ground: [1, 20 / 255],
-      ink: [0.09, 0.93],
-      muted: [0.55, 0.58],
-      faint: [0.83, 0.32],
-      hairline: [0.91, 0.2],
-      "live-grey": [0.937, 0.175],
-      "hover-grey": [0.965, 0.15],
-      frame: [0.955, 20 / 255],
+describe("v2 takes its colours from the warm ivory and slate palette", () => {
+  test("every ground and ink is a light/dark pair: #fff by day, #131313 by night", () => {
+    const pairs: Record<string, string> = {
+      ground: "rgb(255 255 255), rgb(19 19 19)",
+      ink: "rgb(20 20 19), rgb(250 249 245)",
+      muted: "rgb(115 114 108), rgb(194 192 182)",
+      faint: "rgb(176 174 165), rgb(107 106 101)",
+      hairline: "rgb(232 230 220), rgb(50 50 48)",
+      "live-grey": "rgb(237 235 227), rgb(40 40 39)",
+      "hover-grey": "rgb(243 241 234), rgb(31 31 30)",
     }
-    for (const [name, [light, dark]] of Object.entries(levels)) {
-      const got = pair(name)
-      expect([name, got?.[0].toFixed(3), got?.[1].toFixed(3)]).toEqual([name, light.toFixed(3), dark.toFixed(3)])
-    }
+    for (const [name, value] of Object.entries(pairs)) expect(block).toContain(`--${name}: light-dark(${value});`)
+    expect(block).toContain("--frame: var(--ground);")
   })
 
-  test("the only colours that aren't grey are safe and unsafe, and needs-you is unsafe", () => {
+  test("the only accents are safe, unsafe and clay, and needs-you is unsafe", () => {
     for (const [, name, value] of block.matchAll(/--([\w-]+): ([^;]+);/g)) {
-      const coloured = [...value!.matchAll(/rgb\(([\d.]+) ([\d.]+) ([\d.]+)/g)].some(([, r, g, b]) => r !== g || g !== b)
-      if (coloured) expect(["safe", "unsafe"]).toContain(name)
+      const accent = [...value!.matchAll(/rgb\(([\d.]+) ([\d.]+) ([\d.]+)/g)].some(([, r, , b]) => Number(r) - Number(b) > 12)
+      if (accent) expect(["safe", "unsafe", "clay"]).toContain(name)
     }
     expect(block).toContain("--decide: var(--unsafe);")
   })
@@ -49,12 +42,12 @@ describe("v2 takes its colours from #371", () => {
     }
   })
 
-  test("the page is a card on the frame (edgeless in dark, where both are #141414), and what floats is filled with the ground", () => {
+  test("the shell is one ground with no card edge, and what floats is filled with the ground", () => {
     expect(block).toContain("--shadow-card: 0 0 0 1px var(--card-edge), 0 1px 12px rgb(0 0 0 / 0.07);")
     expect(block).toContain("--card-edge: light-dark(color-mix(in srgb, var(--ink) 8%, transparent), transparent);")
     expect(block).toMatch(/--shadow-pop: var\(--shadow-card\)(, [^;]*light-dark\(transparent, rgb\(0 0 0 \/ 0\.\d+\)\))+;/)
-    expect(v2).toMatch(/\.v2 \{[^}]*background: var\(--frame\);/)
-    expect(v2).toMatch(/\.v2-main,\n\.v2-home \{[^}]*background: var\(--ground\);[^}]*box-shadow: var\(--shadow-card\);/)
+    expect(v2).toMatch(/\.v2 \{[^}]*background: var\(--ground\);/)
+    expect(v2).toMatch(/\.v2-main,\n\.v2-home \{[^}]*background: var\(--ground\);[^}]*box-shadow: none;/)
     for (const floating of [".v2-popover", ".v2-palette", ".v2-sheet", ".v2-new"]) {
       const rule = v2.slice(v2.indexOf("\n" + floating + " {"), v2.indexOf("}", v2.indexOf("\n" + floating + " {")))
       expect([floating, rule.includes("background: var(--ground);")]).toEqual([floating, true])

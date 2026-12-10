@@ -1,11 +1,16 @@
-import { useEffect, useRef, useState } from "react"
+import { Suspense, useEffect, useRef, useState } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
+import { keysHint } from "~/kit/keys"
+import { later } from "~/kit/later"
+import { openMenu } from "~/kit/menu-open"
 import { useApp, useGo, useNav } from "~/nav"
 import { V2_PALETTE } from "~/v2/flag"
 import { projectCards, type ProjectCard } from "~/v2/parts"
+
+const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards))
 
 const SIDE_KEY = "kiwi:v2:side"
 
@@ -46,6 +51,29 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
     if (over) close()
     then()
   }
+  const channelMenu = (code: string, at: { x: number; y: number }) => {
+    const tile = app.channels.find((c) => c.code === code)
+    if (!tile) return
+    const there = (modal: Parameters<typeof go>[0]) => after(() => (go({ to: "channel", code }), go(modal)))
+    void import("~/shell/rail-menu").then((m) =>
+      openMenu.set(
+        m.railMenu({ kind: "channel", code }, at, {
+          noFolders: true,
+          folders: [],
+          channels: [],
+          save: () => {},
+          title: () => tile.title,
+          muted: (c) => app.prefs.muted.includes(c),
+          setMute: (c, on) => app.actions.setMute(c, null, on),
+          read: tile.unread > 0 ? (c) => app.actions.markChannelRead(c, tile.head) : null,
+          settings: () => there({ to: "modal", modal: { kind: "channel" } }),
+          own: tile.own,
+          invite: () => there({ to: "modal", modal: { kind: "invite" } }),
+          end: () => there({ to: "modal", modal: { kind: "channel", end: true } }),
+        })
+      )
+    )
+  }
   useEffect(() => {
     if (!over) return
     const down = (e: PointerEvent) => {
@@ -60,14 +88,23 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
       <div className="v2-side-strip">
         <SideToggle open onToggle={onToggle} />
       </div>
+      <button type="button" className="v2-brand" onClick={() => after(() => go({ to: "home" }))}>
+        <span className="v2-brand-mark" aria-hidden="true" />
+        <span className="v2-brand-name">{t("v2.brand")}</span>
+      </button>
       <div className="v2-side-acts">
         <button type="button" className="v2-side-row" onClick={() => after(() => go({ to: "dialog", dialog: "new-channel" }))}>
           <Icon name="plus" size={14} />
           <span className="v2-side-name">{t("v2.new.channel")}</span>
         </button>
+        <button type="button" className="v2-side-row" onClick={() => after(() => go({ to: "dialog", dialog: "join" }))}>
+          <Icon name="join" size={14} />
+          <span className="v2-side-name">{t("v2.join.title")}</span>
+        </button>
         <button type="button" className="v2-side-row" onClick={() => after(() => window.dispatchEvent(new Event(V2_PALETTE)))}>
           <Icon name="search" size={14} />
           <span className="v2-side-name">{t("v2.palette.open")}</span>
+          <kbd className="v2-side-key">{keysHint("K")}</kbd>
         </button>
       </div>
       <div className="v2-side-list">
@@ -77,29 +114,39 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
         {cards.length === 0 ? (
           <p className="v2-side-empty">{t("v2.side.none")}</p>
         ) : (
-          cards.map((card) => <ChannelRow key={card.code} card={card} on={card.code === current} pick={() => after(() => go({ to: "channel", code: card.code }))} />)
+          cards.map((card) => (
+            <ChannelRow key={card.code} card={card} on={card.code === current} pick={() => after(() => go({ to: "channel", code: card.code }))} onMenu={(at) => channelMenu(card.code, at)} />
+          ))
         )}
       </div>
+      <Suspense fallback={null}>
+        <SideCards />
+      </Suspense>
       <div className="v2-side-foot">
-        <button type="button" className="v2-side-row" onClick={() => after(() => go({ to: "dialog", dialog: "join" }))}>
-          <Icon name="forward" size={14} />
-          <span className="v2-side-name">{t("v2.join.title")}</span>
-        </button>
         <button type="button" className={cx("v2-side-row", nav.page === "settings" && "is-current")} onClick={() => after(() => go(nav.page === "settings" ? { to: "back" } : { to: "settings" }))}>
           <Icon name="gear" size={14} />
           <span className="v2-side-name">{t("v2.settings")}</span>
-          {app.account?.name && <span className="v2-side-meta">{app.account.name}</span>}
         </button>
       </div>
     </nav>
   )
 }
 
-function ChannelRow({ card, on, pick }: { card: ProjectCard; on: boolean; pick: () => void }) {
+function ChannelRow({ card, on, pick, onMenu }: { card: ProjectCard; on: boolean; pick: () => void; onMenu: (at: { x: number; y: number }) => void }) {
   const state = card.needsYou > 0 ? "needs" : card.working > 0 ? "working" : null
   const count = card.needsYou || card.unread
   return (
-    <button type="button" className={cx("v2-side-row", on && "is-current")} aria-current={on ? "page" : undefined} onClick={pick}>
+    <button
+      type="button"
+      className={cx("v2-side-row", on && "is-current")}
+      aria-current={on ? "page" : undefined}
+      onClick={pick}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        const box = e.currentTarget.getBoundingClientRect()
+        onMenu({ x: box.left, y: box.bottom + 4 })
+      }}
+    >
       <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" />
       <span className="v2-side-name">{card.title}</span>
       {count > 0 && <span className={cx("v2-side-count num", card.needsYou > 0 && "is-needs")}>{count}</span>}

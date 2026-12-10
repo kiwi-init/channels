@@ -52,7 +52,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
                 <li key={id}>
                   <button type="button" className={cx("v2-sheet-row", on && "is-on")} aria-current={on ? "page" : undefined} onClick={() => setPicked(id)}>
                     <span className="v2-sheet-tile">
-                      <Icon name={icon} size={12} />
+                      <Icon name={icon} size={14} />
                     </span>
                     <span>{t(label)}</span>
                   </button>
@@ -63,7 +63,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
           {own && (
             <button type="button" className="v2-sheet-row v2-sheet-foot" onClick={() => go({ to: "modal", modal: { kind: "invite" } })}>
               <span className="v2-sheet-tile">
-                <Icon name="people" size={12} />
+                <Icon name="people" size={14} />
               </span>
               <span>{t("v2.invite.people")}</span>
             </button>

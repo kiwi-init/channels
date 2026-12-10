@@ -1205,8 +1205,6 @@ html .set-device-meta,
 html .palette-meta,
 html .theme-when,
 html .now-counts,
-html .lane-sub,
-html .calm-agent-doing,
 html .calm-meta time,
 html .needs-until {
   font-family: var(--mono);
@@ -1460,8 +1458,6 @@ html .feed-jump:active {
 
 .side-row,
 .board-row,
-.lane-row,
-.lane-task,
 .now-task,
 .task-pick-row,
 .stash-row,
@@ -1471,8 +1467,6 @@ html .feed-jump:active {
 
 .side-row:hover,
 .board-row:hover,
-.lane-row:hover,
-.lane-task:hover,
 .now-task:hover,
 .task-pick-row:hover,
 .stash-row:hover,

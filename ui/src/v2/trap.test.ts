@@ -7,7 +7,7 @@ const read = (name: string) => readFileSync(join(import.meta.dir, name), "utf8")
 describe("v2's sheets keep the keyboard inside", () => {
   test("the palette, Settings and a new project each trap focus and say they're modal", () => {
     for (const [file, mark] of [
-      ["shell.tsx", "v2-palette"],
+      ["palette.tsx", "v2-palette"],
       ["settings.tsx", "v2-sheet"],
       ["new-project.tsx", "v2-new"],
     ] as const) {

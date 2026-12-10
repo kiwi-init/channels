@@ -11,7 +11,7 @@ import { kitOf, spawnChoices } from "~/live/harness-rows"
 import { store } from "~/live/value"
 import type { Actions, Channel } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
-import { FolderPick } from "~/v2/folder-pick"
+import { FolderPick, usableFolder } from "~/v2/folder-pick"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { useTrap } from "~/v2/trap"
@@ -147,7 +147,7 @@ export function NewProjectSheet() {
     return () => window.removeEventListener("keydown", onKey)
   }, [busy, go])
   const title = name.trim()
-  const ready = !!title && !!pick.folder.trim() && !busy
+  const ready = !!title && usableFolder(pick.folder) && !busy
   const create = async () => {
     if (!ready) return
     setFailed(null)
@@ -254,7 +254,7 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
       className="v2-new is-inline"
       onSubmit={(e) => {
         e.preventDefault()
-        if (pick.folder.trim()) void startOn(actions, channel.code, pick)
+        if (usableFolder(pick.folder)) void startOn(actions, channel.code, pick)
       }}
     >
       <header className="v2-new-head">
@@ -263,7 +263,7 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
       {now?.kind === "failed" && <p className="v2-new-failed">{t("v2.new.start.failed", { why: now.why })}</p>}
       <CoordinatorFields pick={pick} set={set} />
       <footer className="v2-new-foot is-end">
-        <button type="submit" className="v2-new-go" disabled={!pick.folder.trim()}>
+        <button type="submit" className="v2-new-go" disabled={!usableFolder(pick.folder)}>
           {t("v2.new.start")}
         </button>
       </footer>

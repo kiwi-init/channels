@@ -3,10 +3,15 @@ import { useNicknames } from "~/nav"
 import { inlineRuns } from "~/specs/read"
 import { wordsPlain, type Words } from "~/words"
 
-export function Title({ value }: { value: Words }) {
+const SPEC_PREFIX = /^\s*spec\s*#?\d+\s*[:·—–-]\s*/i
+
+export const bareTitle = (text: string): string => text.replace(SPEC_PREFIX, "") || text
+
+export function Title({ value, bare }: { value: Words; bare?: boolean }) {
+  const plain = wordsPlain(value, useNicknames())
   return (
     <>
-      {inlineRuns(wordsPlain(value, useNicknames())).map((r, i) =>
+      {inlineRuns(bare ? bareTitle(plain) : plain).map((r, i) =>
         r.kind === "code" ? (
           <code key={i} className="title-code">
             {r.text}

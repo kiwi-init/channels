@@ -262,23 +262,6 @@ html .set-body {
   gap: 8px;
 }
 
-.set-state-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-
-.set-state-dot.is-new {
-  background: var(--accent);
-}
-
-.set-state-dot.is-doing {
-  border: 1.5px solid var(--doing);
-  border-right-color: transparent;
-  width: 9px;
-  height: 9px;
-}
-
 .set-fine {
   margin-top: 16px;
   color: var(--ink-3);
@@ -316,11 +299,6 @@ html .set-body {
   min-width: 0;
   color: var(--ink);
   font: var(--t-ui) var(--ui);
-}
-
-.set-device-actions-inline {
-  display: flex;
-  gap: 4px;
 }
 
 .set-device-settings {
@@ -376,11 +354,6 @@ html .set-body {
 @media (max-width: 760px) {
   .set-device {
     grid-template-columns: 1rem minmax(0, 1fr);
-  }
-
-  .set-device-actions-inline {
-    grid-column: 2;
-    margin-left: -8px;
   }
 }
 
@@ -535,10 +508,6 @@ html .set-body {
   padding: 4px 0 12px;
 }
 
-.set-findings-none {
-  padding: 0 0 12px;
-}
-
 .set-finding {
   display: flex;
   gap: 10px;
@@ -550,32 +519,6 @@ html .set-body {
   flex: none;
   margin-top: 2px;
   color: var(--live);
-}
-
-.set-finding-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  margin: 6px 4px 0;
-  border-radius: 50%;
-  background: var(--alert);
-}
-
-.set-finding-label {
-  flex: none;
-  width: 56px;
-  color: var(--ink-3);
-}
-
-.set-finding-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.set-finding.is-bad .set-finding-text > :first-child {
-  color: var(--ink);
 }
 
 .set-harness-state {
@@ -636,8 +579,7 @@ html .set-body {
 
 .set-row > .btn.is-quiet:last-child,
 .set-row-ctl > .btn.is-quiet:last-child,
-.set-row-ctl > .set-inline > .btn.is-quiet:last-child,
-.set-device-actions-inline > .btn.is-quiet:last-child {
+.set-row-ctl > .set-inline > .btn.is-quiet:last-child {
   margin-right: -8px;
 }
 
@@ -701,8 +643,7 @@ html .set-body {
   font: var(--t-ui) var(--mono);
 }
 
-.set-rows > .set-findings,
-.set-rows > .set-findings-none {
+.set-rows > .set-findings {
   border-top: 0;
 }
 

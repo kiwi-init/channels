@@ -1,7 +1,7 @@
 import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type CSSProperties, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"
 import { later } from "~/kit/later"
@@ -16,23 +16,23 @@ import { ago } from "~/kit/time"
 import type { Channel, Task } from "~/model"
 import { openAsks } from "~/needs/open"
 import { useApp, useGo, useNav, useOpenToType } from "~/nav"
-import { nickname, Shown, shown } from "~/names"
+import { nickname, seatRoot, Shown, shown } from "~/names"
 import { EndsShown, Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
 import type { Broken } from "~/shell/root"
 import { opening } from "~/shell/opening"
 import { WindowControls } from "~/shell/rail"
-import { wordsPlain } from "~/words"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
+import { GithubRow, PeopleSection } from "~/v2/people"
 import { V2_PALETTE } from "~/v2/flag"
 import { NoCoordinator } from "~/v2/new-project"
 import { SpecsSection } from "~/v2/specs"
-import { useTrap } from "~/v2/trap"
-import { coordinatorOf, isMainChat, mainChatKeeps, progressOf, projectCards, roomsOf, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
+import { coordinatorOf, isMainChat, mainChatKeeps, projectCards, roomsOf } from "~/v2/parts"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
 
 const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
+const SpecsPage = later(() => import("~/v2/specs-page").then((m) => m.SpecsPage))
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
 const JoinSheet = later(() => import("~/v2/join").then((m) => m.JoinSheet))
@@ -42,6 +42,7 @@ const ModalView = later(() => import("~/shell/modal-view").then((m) => m.ModalVi
 const SearchBox = later(() => import("~/chat/search-box").then((m) => m.SearchBox))
 const OlderView = later(() => import("~/chat/older-view").then((m) => m.OlderView))
 const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
+const PaletteSheet = later(() => import("~/v2/palette").then((m) => m.PaletteSheet))
 const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
@@ -49,15 +50,6 @@ const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
 const COLUMN_KEY = "kiwi:v2:column"
 const COLUMN = { start: 232, min: 120, max: 440, step: 8, panel: 360 }
-const PALETTE_ROWS = 7
-
-const STATE_WORDS: Record<ThreadState, () => string> = {
-  needs: () => t("v2.state.needs"),
-  working: () => t("v2.state.working"),
-  review: () => t("v2.state.review"),
-  todo: () => t("v2.state.todo"),
-  done: () => t("v2.state.done"),
-}
 
 export function V2Shell({ broken }: { broken?: Broken }) {
   const { app, nav } = useApp()
@@ -72,7 +64,13 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const place = channel && !view && !thread && !isMainChat(nav.where)
-  const crumb = !channel ? null : thread ? <Title value={thread.title} /> : view || place ? placeName(channel, nav) : null
+  const crumb = !channel ? null : thread ? (
+    <Title value={thread.title} />
+  ) : nav.tab === "chat" && nav.where.kind === "dm" ? (
+    nickname(channel, nav.where.with)
+  ) : view || place ? (
+    placeName(channel, nav)
+  ) : null
   const live = !!channel && !channel.waiting && !broken
   const panel = live && !!nav.panel
   const rail = live && (railOpen || panel)
@@ -86,7 +84,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
         {side.open && <Sidebar over={!wide} close={closeSide} onToggle={closeSide} />}
-        <div className="v2-body">
+        <div className="v2-body" style={{ "--rail-w": `${width}px` } as CSSProperties}>
           <TopBar
             sideOpen={side.open}
             openSide={() => side.set(true)}
@@ -98,7 +96,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
             toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
             end={floating ? <WindowControls control={app.actions.windowControl} /> : null}
           />
-          <div className={cx("v2-workspace", rail && "has-rail")} style={{ "--rail-w": `${width}px` } as CSSProperties}>
+          <div className={cx("v2-workspace", rail && "has-rail")}>
             <Boundary resetKey={`${channel?.code ?? "home"}\n${JSON.stringify([nav.where, nav.tab, nav.spec])}`}>
               {broken ? (
                 <Plate>
@@ -155,7 +153,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     )}
                   </div>
                   {rail && wide && <ColumnGrip width={width} onWidth={setColumn} />}
-                  {panel ? <PanelColumn channel={channel} over={!wide} /> : rail && <RightPanel channel={channel} here={thread?.id} over={!wide} close={() => setRailOpen(false)} />}
+                  {panel ? <PanelColumn channel={channel} over={!wide} /> : rail && <RightPanel channel={channel} over={!wide} close={() => setRailOpen(false)} />}
                 </>
               )}
             </Boundary>
@@ -176,7 +174,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
             <JoinSheet />
           </Suspense>
         )}
-        <Palette channel={channel ?? null} />
+        <Palette channel={channel ?? null} onSearch={live ? find.open : null} />
         {channel && channelModal && (
           <Suspense fallback={null}>
             <ChannelSheet key={channel.code} channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={() => go({ to: "modal", modal: null })} />
@@ -195,9 +193,10 @@ export function V2Shell({ broken }: { broken?: Broken }) {
 interface Find {
   searching: boolean
   focusAsk: number
+  seed: string
   jump: Jump | null
   older: Older | null
-  open: () => void
+  open: (query?: string) => void
   close: () => void
   setJump: (jump: Jump | null) => void
   setOlder: (older: Older | null) => void
@@ -207,8 +206,10 @@ function useFind(code: string | null, visit: number): Find {
   const here = `${code ?? ""}:${visit}`
   const [searching, setSearching] = useState(false)
   const [focusAsk, setFocusAsk] = useState(0)
+  const [seed, setSeed] = useState("")
   const [found, setFound] = useState<{ here: string; jump: Jump | null; older: Older | null }>({ here, jump: null, older: null })
-  const open = useCallback(() => {
+  const open = useCallback((query = "") => {
+    setSeed(query)
     setSearching(true)
     setFocusAsk((n) => n + 1)
   }, [])
@@ -233,6 +234,7 @@ function useFind(code: string | null, visit: number): Find {
   return {
     searching: searching && !!code,
     focusAsk,
+    seed,
     jump: mine.jump,
     older: mine.older,
     open,
@@ -405,13 +407,20 @@ function TopBar({
       <div className="v2-bar-lead">
         {!sideOpen && <SideToggle open={false} onToggle={openSide} />}
         {channel && (
-          <button type="button" className="v2-bar-title" title={t("v2.channel.settings")} onClick={() => go({ to: "modal", modal: { kind: "channel" } })}>
+          <button
+            type="button"
+            className={cx("v2-bar-title", crumb ? "is-parent" : null)}
+            title={crumb ? t("v2.back", { name: channel.title }) : t("v2.channel.settings")}
+            onClick={() => (crumb ? open(channel.code, GENERAL) : go({ to: "modal", modal: { kind: "channel" } }))}
+          >
             {channel.title}
           </button>
         )}
         {channel && crumb && (
           <div className="v2-crumb">
-            <BarButton icon="back" label={t("v2.back", { name: channel.title })} onClick={() => open(channel.code, GENERAL)} />
+            <span className="v2-crumb-sep" aria-hidden="true">
+              /
+            </span>
             <span className="v2-crumb-title">{crumb}</span>
           </div>
         )}
@@ -420,7 +429,7 @@ function TopBar({
         {channel && find?.searching && (
           <div className="v2-find">
             <Suspense fallback={null}>
-              <SearchBox channel={channel} focusAsk={find.focusAsk} onJump={find.setJump} onOlder={find.setOlder} onClose={find.close} />
+              <SearchBox key={find.seed} channel={channel} seed={find.seed} focusAsk={find.focusAsk} onJump={find.setJump} onOlder={find.setOlder} onClose={find.close} />
             </Suspense>
           </div>
         )}
@@ -443,7 +452,7 @@ function TopBar({
   )
 }
 
-function RightPanel({ channel, here, over, close }: { channel: Channel; here: number | undefined; over: boolean; close: () => void }) {
+function RightPanel({ channel, over, close }: { channel: Channel; over: boolean; close: () => void }) {
   const open = useOpenToType()
   const go = useGo()
   const nav = useNav()
@@ -456,58 +465,20 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
   }
   const root = useRef<HTMLElement>(null)
   useDismiss(over, close, root)
-  const [showDone, setShowDone] = useState(false)
-  const { open: live, done } = threadsOf(channel)
-  const rows = showDone ? [...live, ...done] : live
   const agents = shownAgents(channel)
-  const needs = live.filter((k) => stateOf(k) === "needs").length
   return (
     <aside className="v2-rail" id={RAIL_ID} ref={root} aria-label={t("v2.panel")}>
-      {asks > 0 && (
-        <button type="button" className={cx("v2-rail-row v2-rail-needs", nav.tab === "needs" && "is-current")} onClick={() => leave(() => go({ to: "tab", tab: "needs" }))}>
-          <span className="v2-dot is-needs" />
-          <span className="v2-rail-name">{t("v2.state.needs")}</span>
-          <span className="v2-rail-count num is-needs">{asks}</span>
-        </button>
-      )}
-      <SpecsSection channel={channel} onPick={() => leave(() => {})} />
-      <section className="v2-rail-section">
-        <div className="v2-rail-head">
-          <h2>{t("v2.threads")}</h2>
-          {live.length > 0 && <span className={cx("v2-rail-count", "num", needs > 0 && "is-needs")}>{live.length}</span>}
-        </div>
-        {rows.length === 0 ? (
-          <p className="v2-rail-empty">{t("v2.threads.none")}</p>
-        ) : (
-          <div className="v2-rail-list">
-            {rows.map((task) => {
-              const state = stateOf(task)
-              const owner = task.owner ? nickname(channel, task.owner) : undefined
-              const progress = state === "working" || state === "needs" ? progressOf(task) : null
-              return (
-                <button key={task.id} type="button" className={cx("v2-rail-row", here === task.id && "is-current")} onClick={() => leave(() => open(channel.code, { kind: "task", task: task.id }))}>
-                  <span className={cx("v2-dot", `is-${state}`)} />
-                  <span className="v2-rail-text">
-                    <span className="v2-rail-name">
-                      <Title value={task.title} />
-                    </span>
-                    <span className={cx("v2-rail-meta", state === "needs" && "is-needs")}>
-                      {[STATE_WORDS[state](), progress && `${progress.done}/${progress.count}`, owner].filter(Boolean).join(" · ")}
-                    </span>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        )}
-        {done.length > 0 && (
-          <button type="button" className="v2-rail-more" aria-expanded={showDone} onClick={() => setShowDone((was) => !was)}>
-            <span>{t("v2.threads.done", { count: done.length })}</span>
-            <Icon name={showDone ? "down" : "chevron"} size={11} />
+      <div className="v2-rail-list v2-rail-top">
+        {asks > 0 && (
+          <button type="button" className={cx("v2-rail-row v2-rail-needs", nav.tab === "needs" && "is-current")} onClick={() => leave(() => go({ to: "tab", tab: "needs" }))}>
+            <span className="v2-dot is-needs" />
+            <span className="v2-rail-name">{t("v2.state.needs")}</span>
+            <span className="v2-rail-count num is-needs">{asks}</span>
           </button>
         )}
-      </section>
-
+        <GithubRow channel={channel} onPick={leave} />
+      </div>
+      <SpecsSection channel={channel} onPick={() => leave(() => {})} />
       {rooms.length > 0 && (
         <section className="v2-rail-section">
           <div className="v2-rail-head">
@@ -538,9 +509,21 @@ function RightPanel({ channel, here, over, close }: { channel: Channel; here: nu
             <Icon name="route" size={12} />
             {t("v2.route.title")}
           </button>
+          {(channel.youOwn || channel.youTrusted) && (
+            <button
+              type="button"
+              className="v2-rail-act is-icon"
+              aria-label={t("shell.sidebar.add.agent")}
+              title={t("shell.sidebar.add.agent")}
+              onClick={() => leave(() => go({ to: "modal", modal: { kind: "add-agent" } }))}
+            >
+              <Icon name="plus" size={12} />
+            </button>
+          )}
         </div>
         <AgentList channel={channel} />
       </section>
+      <PeopleSection channel={channel} listed={new Set(agents.map((p) => seatRoot(channel, p.name)))} onPick={leave} />
     </aside>
   )
 }
@@ -582,9 +565,10 @@ function Home() {
   const cards = projectCards(app.channels, app.home)
   return (
     <main className="v2-home">
-      <div className="v2-board">
+      <div className="v2-index">
         {cards.length === 0 && (
           <div className="v2-empty">
+            <h1 className="v2-empty-title">{t("v2.channels.empty.title")}</h1>
             <p>{t("v2.channels.empty")}</p>
             <button type="button" className="btn is-primary" onClick={() => go({ to: "dialog", dialog: "new-channel" })}>
               <Icon name="plus" size={14} />
@@ -600,27 +584,38 @@ function Home() {
             )}
           </div>
         )}
-        {cards.map((card) => (
-          <button key={card.code} type="button" className="v2-card" onClick={() => go({ to: "channel", code: card.code })}>
-            <span className="v2-card-title">{card.title}</span>
-            <span className="v2-card-desc">{card.coordinator ? t("v2.channel.coordinator", { name: card.coordinator }) : t("v2.channel.no.coordinator")}</span>
-            <span className="v2-card-foot">
-              {card.needsYou > 0 && (
-                <span className="v2-card-stat is-needs num">
-                  <span className="v2-dot is-needs" />
-                  {t("v2.channel.needs", { count: card.needsYou })}
-                </span>
-              )}
-              {card.working > 0 && (
-                <span className="v2-card-stat num">
-                  <span className="v2-dot is-working" />
-                  {t("v2.channel.working", { count: card.working })}
-                </span>
-              )}
-              <span className="v2-card-time num">{ago(card.last)}</span>
-            </span>
-          </button>
-        ))}
+        {cards.length > 0 && (
+          <>
+            <h1 className="v2-index-title">
+              {t("v2.channels")}
+              <span className="num">{cards.length}</span>
+            </h1>
+            <ol className="v2-index-list">
+              {cards.map((card) => (
+                <li key={card.code}>
+                  <button type="button" className="v2-index-row" onClick={() => go({ to: "channel", code: card.code })}>
+                    <span className="v2-index-name">{card.title}</span>
+                    <span className="v2-index-who">{card.coordinator ? t("v2.channel.coordinator", { name: card.coordinator }) : t("v2.channel.no.coordinator")}</span>
+                    <span className="v2-index-state num">
+                      {card.needsYou > 0 && <span className="is-needs">{t("v2.channel.needs", { count: card.needsYou })}</span>}
+                      {card.working > 0 && <span>{t("v2.channel.working", { count: card.working })}</span>}
+                    </span>
+                    <span className="v2-index-time num">{ago(card.last)}</span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+            <div className="v2-index-acts">
+              <button type="button" className="v2-link-other" onClick={() => go({ to: "dialog", dialog: "new-channel" })}>
+                <Icon name="plus" size={13} />
+                {t("v2.new.channel")}
+              </button>
+              <button type="button" className="v2-link-other" onClick={() => go({ to: "dialog", dialog: "join" })}>
+                {t("v2.join.home")}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </main>
   )
@@ -665,9 +660,7 @@ function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null })
 function PageView({ channel, view }: { channel: Channel; view: View }) {
   return (
     <main className="v2-canvas v2-page">
-      <Suspense fallback={null}>
-        <Page channel={channel} view={view} />
-      </Suspense>
+      <Suspense fallback={null}>{view.kind === "specs" ? <SpecsPage channel={channel} /> : <Page channel={channel} view={view} />}</Suspense>
     </main>
   )
 }
@@ -708,135 +701,7 @@ function ThreadView({ channel, task, jump }: { channel: Channel; task: Task; jum
   )
 }
 
-interface PaletteItem {
-  key: string
-  group: "threads" | "projects" | "actions"
-  title: ReactNode
-  text: string
-  note?: string
-  dot?: string
-  icon?: Parameters<typeof Icon>[0]["name"]
-  run: () => void
-}
-
-function fuzzy(text: string, query: string): number | null {
-  const hay = text.toLowerCase()
-  const q = query.toLowerCase()
-  const at = hay.indexOf(q)
-  if (at >= 0) return 1000 - at
-  let from = 0
-  for (const ch of q) {
-    const i = hay.indexOf(ch, from)
-    if (i < 0) return null
-    from = i + 1
-  }
-  return 100 - from
-}
-
-function usePaletteItems(channel: Channel | null, close: () => void): PaletteItem[] {
-  const { app } = useApp()
-  const go = useGo()
-  const open = useOpenToType()
-  const items: PaletteItem[] = []
-  if (channel) {
-    for (const task of threadsOf(channel).open) {
-      const state = stateOf(task)
-      items.push({
-        key: `t${task.id}`,
-        group: "threads",
-        title: <Title value={task.title} />,
-        text: wordsPlain(task.title, channel.nicknames),
-        note: STATE_WORDS[state](),
-        dot: state,
-        run: () => {
-          close()
-          open(channel.code, { kind: "task", task: task.id })
-        },
-      })
-    }
-  }
-  for (const card of projectCards(app.channels, app.home)) {
-    items.push({
-      key: `p${card.code}`,
-      group: "projects",
-      title: card.title,
-      text: card.title,
-      note: ago(card.last),
-      dot: card.code === channel?.code ? "current" : card.needsYou > 0 ? "needs" : undefined,
-      run: () => {
-        close()
-        go({ to: "channel", code: card.code })
-      },
-    })
-  }
-  if (channel?.youOwn)
-    items.push({
-      key: "invite",
-      group: "actions",
-      title: t("v2.invite.people"),
-      text: t("v2.invite.people"),
-      icon: "people",
-      run: () => {
-        close()
-        go({ to: "modal", modal: { kind: "invite" } })
-      },
-    })
-  items.push(
-    {
-      key: "new",
-      group: "actions",
-      title: t("v2.new.channel"),
-      text: t("v2.new.channel"),
-      icon: "plus",
-      run: () => {
-        close()
-        go({ to: "dialog", dialog: "new-channel" })
-      },
-    },
-    {
-      key: "join",
-      group: "actions",
-      title: t("v2.join.title"),
-      text: t("v2.join.title"),
-      icon: "forward",
-      run: () => {
-        close()
-        go({ to: "dialog", dialog: "join" })
-      },
-    },
-    {
-      key: "home",
-      group: "actions",
-      title: t("v2.channels"),
-      text: t("v2.channels"),
-      icon: "folder",
-      run: () => {
-        close()
-        go({ to: "home" })
-      },
-    },
-    {
-      key: "settings",
-      group: "actions",
-      title: t("v2.settings"),
-      text: t("v2.settings"),
-      icon: "gear",
-      run: () => {
-        close()
-        go({ to: "settings" })
-      },
-    }
-  )
-  return items
-}
-
-const GROUP_WORDS: Record<PaletteItem["group"], () => string> = {
-  threads: () => t("v2.threads"),
-  projects: () => t("v2.channels"),
-  actions: () => t("v2.palette.actions"),
-}
-
-function Palette({ channel }: { channel: Channel | null }) {
+function Palette({ channel, onSearch }: { channel: Channel | null; onSearch: ((query: string) => void) | null }) {
   const [open, setOpen] = useState(false)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -855,80 +720,9 @@ function Palette({ channel }: { channel: Channel | null }) {
     }
   }, [])
   if (!open) return null
-  return <PaletteSheet channel={channel} close={() => setOpen(false)} />
-}
-
-function PaletteSheet({ channel, close }: { channel: Channel | null; close: () => void }) {
-  const box = useRef<HTMLDivElement>(null)
-  useTrap(box)
-  const [query, setQuery] = useState("")
-  const [pick, setPick] = useState(0)
-  const list = useRef<HTMLDivElement>(null)
-  const all = usePaletteItems(channel, close)
-  const q = query.trim()
-  const shownItems = q
-    ? all
-        .map((item, i) => ({ item, i, score: fuzzy(`${item.text} ${item.note ?? ""}`, q) }))
-        .filter((x): x is { item: PaletteItem; i: number; score: number } => x.score !== null)
-        .sort((a, b) => (a.item.group === b.item.group ? b.score - a.score || a.i - b.i : a.i - b.i))
-        .map((x) => x.item)
-    : all
-  const at = shownItems.length ? Math.min(Math.max(pick, 0), shownItems.length - 1) : 0
-  useEffect(() => {
-    list.current?.querySelector(`[data-row="${at}"]`)?.scrollIntoView({ block: "nearest" })
-  }, [at])
-  const keys = (e: ReactKeyboardEvent) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault()
-      setPick(at + 1 >= shownItems.length ? 0 : at + 1)
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault()
-      setPick(at - 1 < 0 ? shownItems.length - 1 : at - 1)
-    } else if (e.key === "Enter") {
-      e.preventDefault()
-      shownItems[at]?.run()
-    } else if (e.key === "Escape") {
-      e.preventDefault()
-      close()
-    }
-  }
   return (
-    <div className="v2-scrim" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="v2-palette" ref={box} role="dialog" aria-modal="true" aria-label={t("v2.palette.open")}>
-        <label className="v2-palette-search">
-          <Icon name="search" size={15} />
-          <input
-            autoFocus
-            value={query}
-            placeholder={t("v2.palette.search")}
-            aria-label={t("v2.palette.search")}
-            onChange={(e) => {
-              setQuery(e.target.value)
-              setPick(0)
-            }}
-            onKeyDown={keys}
-          />
-        </label>
-        {shownItems.length === 0 ? (
-          <p className="v2-palette-none">{t("v2.palette.none")}</p>
-        ) : (
-          <div className="v2-palette-list" ref={list} role="listbox" style={{ "--rows": Math.min(shownItems.length, PALETTE_ROWS) } as CSSProperties}>
-            {shownItems.map((item, i) => {
-              const head = i === 0 || shownItems[i - 1]?.group !== item.group ? GROUP_WORDS[item.group]() : null
-              return (
-                <div key={item.key} className="v2-palette-block">
-                  {head && <p className="v2-palette-head">{head}</p>}
-                  <button type="button" role="option" aria-selected={i === at} data-row={i} className={cx("v2-palette-row", i === at && "is-on")} onMouseMove={() => setPick(i)} onClick={item.run}>
-                    <span className="v2-palette-slot">{item.icon ? <Icon name={item.icon} size={14} /> : <span className={cx("v2-dot", item.dot && `is-${item.dot}`)} />}</span>
-                    <span className="v2-grow">{item.title}</span>
-                    {item.note && <span className="v2-palette-note num">{item.note}</span>}
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </div>
-    </div>
+    <Suspense fallback={null}>
+      <PaletteSheet channel={channel} close={() => setOpen(false)} onSearch={onSearch} />
+    </Suspense>
   )
 }

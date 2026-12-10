@@ -225,12 +225,6 @@ button.needs-name:hover {
   font: var(--t-ui) / 1.5 var(--sans);
 }
 
-.needs-note-by {
-  color: var(--ink-3);
-  font: var(--t-meta) var(--ui);
-  white-space: nowrap;
-}
-
 .needs-check {
   display: grid;
   justify-items: start;

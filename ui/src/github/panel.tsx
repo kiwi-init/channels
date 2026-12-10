@@ -2,7 +2,7 @@ import "~/i18n/en/github-later"
 import "~/styles/tasks.css"
 import "~/styles/github.css"
 
-import { LinkSquare02Icon } from "@hugeicons/core-free-icons"
+import ArrowSquareOutGlyph from "@phosphor-icons/core/light/arrow-square-out-light.svg"
 import type { ReactNode } from "react"
 
 import { checksSummary } from "~/github/groups"
@@ -28,7 +28,7 @@ function Out({ href, children, primary }: { href: string; children: ReactNode; p
   return (
     <OutsideLink className={cx("btn is-small", primary && "is-primary")} href={href}>
       {children}
-      {primary && <GlyphIcon glyph={LinkSquare02Icon} size={12} />}
+      {primary && <GlyphIcon glyph={ArrowSquareOutGlyph} size={12} />}
     </OutsideLink>
   )
 }
@@ -117,12 +117,15 @@ export function PrPanel({ channel, repo, number }: { channel: Channel; repo: str
           <section className="panel-section">
             <Heading
               action={
-                pr.list.length > 8 ? (
-                  <span className="gh-heading-side">
-                    <Ticks list={pr.list} />
-                    <span className="num">{checksSummary(pr.list)}</span>
-                  </span>
-                ) : undefined
+                <span className="gh-heading-side">
+                  {pr.list.length > 8 && <Ticks list={pr.list} />}
+                  {pr.list.length > 8 && <span className="num">{checksSummary(pr.list)}</span>}
+                  {!closed && (
+                    <OutsideLink className="gh-heading-out" href={`${pr.url}/checks`} title={t("github.panel.open.on.github")} aria-label={t("github.panel.open.on.github")}>
+                      <GlyphIcon glyph={ArrowSquareOutGlyph} size={12} />
+                    </OutsideLink>
+                  )}
+                </span>
               }
             >
               {t("github.panel.checks")}
@@ -136,7 +139,7 @@ export function PrPanel({ channel, repo, number }: { channel: Channel; repo: str
             {t("github.panel.open.on.github")}
           </Out>
           <Out href={`${pr.url}/files`}>{t("github.panel.files.changed")}</Out>
-          {!closed && <Out href={`${pr.url}/checks`}>{t("github.panel.checks")}</Out>}
+          {!closed && !pr.list?.length && <Out href={`${pr.url}/checks`}>{t("github.panel.checks")}</Out>}
         </section>
       </div>
     </>

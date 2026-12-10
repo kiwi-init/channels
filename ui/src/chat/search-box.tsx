@@ -1,5 +1,6 @@
 import "~/i18n/en/chat-later"
-import { AiSearch02Icon, Download01Icon } from "@hugeicons/core-free-icons"
+import DownloadSimpleGlyph from "@phosphor-icons/core/light/download-simple-light.svg"
+import SparkleGlyph from "@phosphor-icons/core/light/sparkle-light.svg"
 import { marks } from "@kiwi/core/search-marks.ts"
 import { terms } from "@kiwi/core/search-rank.ts"
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react"
@@ -68,12 +69,14 @@ function Marked({ text, wanted }: { text: string; wanted: string[] }) {
 
 export function SearchBox({
   channel,
+  seed = "",
   focusAsk,
   onJump,
   onOlder,
   onClose,
 }: {
   channel: Channel
+  seed?: string
   focusAsk: number
   onJump: (jump: Jump | null) => void
   onOlder: (older: Older) => void
@@ -81,7 +84,7 @@ export function SearchBox({
 }) {
   const go = useGo()
   const actions = useActions()
-  const [query, setQuery] = useState("")
+  const [query, setQuery] = useState(seed)
   const [focused, setFocused] = useState(true)
   const [active, setActive] = useState(0)
   const input = useRef<HTMLInputElement>(null)
@@ -390,7 +393,7 @@ function MeaningRow({ meant, count, off, keyless }: { meant: Meant | null; count
   return (
     <span className="search-msg search-fetch" aria-busy={asking}>
       <span className="search-line">
-        <GlyphIcon glyph={AiSearch02Icon} size={14} />
+        <GlyphIcon glyph={SparkleGlyph} size={14} />
         <span className="search-who">{asking ? t("chat.search.box.meaning.asking") : t("chat.search.box.meaning")}</span>
         <span className="search-when">{keysHint("↩")}</span>
       </span>
@@ -416,7 +419,7 @@ function FetchRow({ pull, since, upTo }: { pull: Pull | null; since: number | nu
   return (
     <span className="search-msg search-fetch" aria-busy={asked !== null}>
       <span className="search-line">
-        <GlyphIcon glyph={Download01Icon} size={14} />
+        <GlyphIcon glyph={DownloadSimpleGlyph} size={14} />
         <span className="search-who">{asked === null ? t("chat.search.box.search.older") : t("chat.search.box.fetching")}</span>
       </span>
       <span className="search-text">

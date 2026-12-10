@@ -35,7 +35,7 @@ export function SettingsSheet() {
               return (
                 <li key={id}>
                   <button type="button" className={cx("v2-sheet-row", on && "is-on")} aria-current={on ? "page" : undefined} onClick={() => go({ to: "settings", section: id })}>
-                    <span className="v2-sheet-tile">{typeof icon === "string" ? <Icon name={icon} size={12} /> : <GlyphIcon glyph={icon} size={12} />}</span>
+                    <span className="v2-sheet-tile">{typeof icon === "string" ? <Icon name={icon} size={14} /> : <GlyphIcon glyph={icon} size={14} />}</span>
                     <span>{t(label)}</span>
                   </button>
                 </li>

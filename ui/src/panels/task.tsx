@@ -1,7 +1,7 @@
 import "~/i18n/en/needs"
 import "~/styles/task-panel.css"
 
-import { AtIcon } from "@hugeicons/core-free-icons"
+import AtGlyph from "@phosphor-icons/core/light/at-light.svg"
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { EditHere } from "~/chat/editing"
@@ -237,7 +237,7 @@ function Props({ channel, task, may }: { channel: Channel; task: Task; may: bool
             </dd>
           </>
         )}
-        {move && (
+        {move && (task.youReview === undefined || quiet) && (
           <>
             <dt>{t("panels.task.move")}</dt>
             <dd className="tp-move">
@@ -396,7 +396,7 @@ export function PickReviewer({ channel, task, open, onClose }: { channel: Channe
       <div className="task-pick-list">
         <button type="button" className="task-pick-row" aria-pressed={task.reviewer === ANYONE} disabled={task.reviewer === ANYONE} onClick={() => pick(ANYONE)}>
           <span className="task-pick-glyph">
-            <GlyphIcon glyph={AtIcon} size={14} />
+            <GlyphIcon glyph={AtGlyph} size={14} />
           </span>
           <span className="task-pick-text">
             <span className="task-pick-name">{t("panels.task.anyone")}</span>

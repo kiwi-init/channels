@@ -303,29 +303,30 @@
 }
 
 :root[data-ui="v2"] {
-  --ground: light-dark(rgb(255 255 255), rgb(20 20 20));
-  --ink: light-dark(rgb(22.95 22.95 22.95), rgb(237.15 237.15 237.15));
-  --muted: light-dark(rgb(140.25 140.25 140.25), rgb(147.9 147.9 147.9));
-  --faint: light-dark(rgb(211.65 211.65 211.65), rgb(81.6 81.6 81.6));
-  --hairline: light-dark(rgb(232.05 232.05 232.05), rgb(51 51 51));
-  --live-grey: light-dark(rgb(238.94 238.94 238.94), rgb(44.63 44.63 44.63));
-  --hover-grey: light-dark(rgb(246.07 246.07 246.07), rgb(38.25 38.25 38.25));
-  --frame: light-dark(rgb(243.52 243.52 243.52), rgb(20 20 20));
-  --safe: light-dark(rgb(20.4 127.5 61.2), rgb(73.95 221.85 127.5));
-  --unsafe: light-dark(rgb(181.05 84.15 10.2), rgb(249.9 191.25 35.7));
+  --ground: light-dark(rgb(255 255 255), rgb(19 19 19));
+  --ink: light-dark(rgb(20 20 19), rgb(250 249 245));
+  --muted: light-dark(rgb(115 114 108), rgb(194 192 182));
+  --faint: light-dark(rgb(176 174 165), rgb(107 106 101));
+  --hairline: light-dark(rgb(232 230 220), rgb(50 50 48));
+  --live-grey: light-dark(rgb(237 235 227), rgb(40 40 39));
+  --hover-grey: light-dark(rgb(243 241 234), rgb(31 31 30));
+  --frame: var(--ground);
+  --safe: light-dark(rgb(92 110 60), rgb(150 172 115));
+  --unsafe: light-dark(rgb(174 86 48), rgb(217 119 87));
+  --clay: light-dark(rgb(193 95 60), rgb(217 119 87));
 
-  --g-wash: light-dark(rgb(0 0 0 / 0.063), rgb(255 255 255 / 0.073));
-  --g-hover: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.045));
-  --g-tile: light-dark(rgb(0 0 0 / 0.0347), rgb(255 255 255 / 0.0402));
-  --g-pin: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.112));
-  --g-muted: light-dark(rgb(0 0 0 / 0.45), rgb(255 255 255 / 0.5281));
-  --g-faint: light-dark(rgb(0 0 0 / 0.17), rgb(255 255 255 / 0.236));
-  --gf-wash: light-dark(rgb(0 0 0 / 0.0628), rgb(255 255 255 / 0.0865));
-  --gf-hover: light-dark(rgb(0 0 0 / 0.0419), rgb(255 255 255 / 0.0595));
-  --gf-tile: light-dark(rgb(0 0 0 / 0.0314), rgb(255 255 255 / 0.0432));
-  --gf-pin: light-dark(rgb(0 0 0 / 0.0995), rgb(255 255 255 / 0.1243));
-  --gf-muted: light-dark(rgb(0 0 0 / 0.4241), rgb(255 255 255 / 0.5459));
-  --gf-faint: light-dark(rgb(0 0 0 / 0.1309), rgb(255 255 255 / 0.2649));
+  --g-wash: light-dark(rgb(20 20 19 / 0.063), rgb(250 249 245 / 0.073));
+  --g-hover: light-dark(rgb(20 20 19 / 0.035), rgb(250 249 245 / 0.045));
+  --g-tile: light-dark(rgb(20 20 19 / 0.0347), rgb(250 249 245 / 0.0402));
+  --g-pin: light-dark(rgb(20 20 19 / 0.1), rgb(250 249 245 / 0.112));
+  --g-muted: light-dark(rgb(20 20 19 / 0.62), rgb(250 249 245 / 0.66));
+  --g-faint: light-dark(rgb(20 20 19 / 0.2), rgb(250 249 245 / 0.25));
+  --gf-wash: light-dark(rgb(20 20 19 / 0.0628), rgb(250 249 245 / 0.0865));
+  --gf-hover: light-dark(rgb(20 20 19 / 0.0419), rgb(250 249 245 / 0.0595));
+  --gf-tile: light-dark(rgb(20 20 19 / 0.0314), rgb(250 249 245 / 0.0432));
+  --gf-pin: light-dark(rgb(20 20 19 / 0.0995), rgb(250 249 245 / 0.1243));
+  --gf-muted: light-dark(rgb(20 20 19 / 0.6), rgb(250 249 245 / 0.66));
+  --gf-faint: light-dark(rgb(20 20 19 / 0.15), rgb(250 249 245 / 0.27));
 
   --bg: var(--ground);
   --bg-2: var(--frame);

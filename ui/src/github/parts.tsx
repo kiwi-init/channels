@@ -1,20 +1,16 @@
 import "~/i18n/en/github-later"
 import "~/styles/github.css"
 
-import {
-  CancelCircleIcon,
-  CheckmarkCircle02Icon,
-  CircleDashedIcon,
-  GitBranchIcon,
-  GitMergeIcon,
-  GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon,
-  GitPullRequestIcon,
-  LinkSquare02Icon,
-  Loading03Icon,
-  MinusSignCircleIcon,
-  UnavailableIcon,
-} from "@hugeicons/core-free-icons"
+import ArrowSquareOutGlyph from "@phosphor-icons/core/light/arrow-square-out-light.svg"
+import CheckCircleGlyph from "@phosphor-icons/core/light/check-circle-light.svg"
+import CircleDashedGlyph from "@phosphor-icons/core/light/circle-dashed-light.svg"
+import GitBranchGlyph from "@phosphor-icons/core/light/git-branch-light.svg"
+import GitMergeGlyph from "@phosphor-icons/core/light/git-merge-light.svg"
+import GitPullRequestGlyph from "@phosphor-icons/core/light/git-pull-request-light.svg"
+import MinusCircleGlyph from "@phosphor-icons/core/light/minus-circle-light.svg"
+import ProhibitGlyph from "@phosphor-icons/core/light/prohibit-light.svg"
+import SpinnerGapGlyph from "@phosphor-icons/core/light/spinner-gap-light.svg"
+import XCircleGlyph from "@phosphor-icons/core/light/x-circle-light.svg"
 
 import { useState } from "react"
 
@@ -29,7 +25,7 @@ import { useGo } from "~/nav"
 import { nickname, Shown } from "~/names"
 import { OutsideLink } from "~/kit/outside"
 
-const PR_GLYPHS: Record<PullRequest["state"], Glyph> = { open: GitPullRequestIcon, draft: GitPullRequestDraftIcon, merged: GitMergeIcon, closed: GitPullRequestClosedIcon }
+const PR_GLYPHS: Record<PullRequest["state"], Glyph> = { open: GitPullRequestGlyph, draft: GitPullRequestGlyph, merged: GitMergeGlyph, closed: GitPullRequestGlyph }
 export const PR_TONES: Record<PullRequest["state"], string> = { open: "tone-live", draft: "tone-quiet", merged: "tone-review", closed: "tone-quiet" }
 export const PR_WORDS: Record<PullRequest["state"], Key> = { open: "github.parts.pr.open", draft: "github.parts.pr.draft", merged: "github.parts.pr.merged", closed: "github.parts.pr.closed" }
 
@@ -48,7 +44,7 @@ export const issueWord = (i: Issue): string => t(i.state === "open" ? "github.pa
 export const issueTone = (i: Issue): string => (i.state === "open" ? "tone-live" : issueDone(i) ? "tone-review" : "tone-quiet")
 
 export function IssueMark({ issue, size = 16 }: { issue: Issue; size?: number }) {
-  const glyph = issue.state === "open" ? ISSUE : issueDone(issue) ? CheckmarkCircle02Icon : UnavailableIcon
+  const glyph = issue.state === "open" ? ISSUE : issueDone(issue) ? CheckCircleGlyph : ProhibitGlyph
   return (
     <span className={cx("gh-mark", issueTone(issue))}>
       <GlyphIcon glyph={glyph} size={size} label={issueWord(issue)} />
@@ -56,7 +52,7 @@ export function IssueMark({ issue, size = 16 }: { issue: Issue; size?: number })
   )
 }
 
-const CHECK_GLYPHS: Record<Check["state"], Glyph> = { pass: CheckmarkCircle02Icon, fail: CancelCircleIcon, running: Loading03Icon, waiting: CircleDashedIcon, skipped: MinusSignCircleIcon }
+const CHECK_GLYPHS: Record<Check["state"], Glyph> = { pass: CheckCircleGlyph, fail: XCircleGlyph, running: SpinnerGapGlyph, waiting: CircleDashedGlyph, skipped: MinusCircleGlyph }
 const CHECK_TONES: Record<Check["state"], string> = { pass: "tone-live", fail: "tone-alert", running: "tone-doing", waiting: "tone-quiet", skipped: "tone-quiet" }
 
 export function checksLine(pr: PullRequest): { text: string; tone: string } | null {
@@ -132,7 +128,7 @@ export function Checks({ list, fold = true }: { list: readonly Check[]; fold?: b
         <li>
           <button type="button" className="gh-check is-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
             <span className={cx("gh-check-mark", passed ? "tone-live" : "tone-quiet")}>
-              <GlyphIcon glyph={passed ? CheckmarkCircle02Icon : MinusSignCircleIcon} size={14} />
+              <GlyphIcon glyph={passed ? CheckCircleGlyph : MinusCircleGlyph} size={14} />
             </span>
             <span className="gh-check-name">{summary}</span>
             <span className="gh-check-word">{t(open ? "github.parts.hide" : "github.parts.show")}</span>
@@ -172,7 +168,7 @@ export function Size({ pr }: { pr: PullRequest }) {
 export function Branch({ name, copy }: { name: string; copy?: boolean }) {
   return (
     <span className="gh-branch" title={name}>
-      <GlyphIcon glyph={GitBranchIcon} size={13} />
+      <GlyphIcon glyph={GitBranchGlyph} size={13} />
       <span className="gh-branch-name">{name}</span>
       {copy && (
         <button
@@ -241,7 +237,7 @@ export function PrCard({ pr }: { pr: PullRequest }) {
           <OutsideLink href={`${pr.url}/files`}>{t("github.parts.files.link")}</OutsideLink>
           <OutsideLink href={pr.url}>
             {t("github.parts.open.on.github")}
-            <GlyphIcon glyph={LinkSquare02Icon} size={12} />
+            <GlyphIcon glyph={ArrowSquareOutGlyph} size={12} />
           </OutsideLink>
         </span>
       </p>
