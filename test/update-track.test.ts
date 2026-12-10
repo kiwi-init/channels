@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { feedTags, newestTag, trackOf } from "../desktop/src/update-track.ts";
+import { feedTags, newestTag, trackOf, v2Mark, v2Offered } from "../desktop/src/update-track.ts";
 
 const REPO = "kiwi-init/channels";
 const entry = (tag: string, repo = REPO) =>
@@ -15,6 +15,14 @@ describe("update tracks", () => {
     expect(trackOf("stable", "2026.12.0-rc.2")).toBe("stable");
     expect(trackOf("rc", "2026.12.0")).toBe("rc");
     expect(trackOf("beta", "2026.12.0")).toBe("stable");
+  });
+
+  test("release candidates offer the v2 look in both desktop shells, and --v2 offers it on any track", () => {
+    expect(v2Offered("rc", [])).toBe(true);
+    expect(v2Offered("stable", [])).toBe(false);
+    expect(v2Offered("stable", ["--v2"])).toBe(true);
+    expect(v2Mark("rc", [])).toBe('document.documentElement.dataset.v2 = "1";\n');
+    expect(v2Mark("stable", [])).toBe('document.documentElement.dataset.v2 = "0";\n');
   });
 
   test("the releases feed gives this repo's release tags and nothing else", () => {

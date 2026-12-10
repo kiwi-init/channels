@@ -114,6 +114,8 @@ export default {
   "settings.sections.candidates.off.sub": "Channels が従来のデザインで再読み込みされます。新しい安定版が出るまで、このバージョンのままです。",
   "settings.sections.candidates.off.yes": "安定版に戻す",
   "settings.sections.candidates.failed": "リリース候補の設定を変更できませんでした。",
+  "settings.sections.look": "新しいデザイン",
+  "settings.sections.look.hint": "リリース候補版に付属するデザインです。オフにするとクラシックなデザインに戻り、Channels が再読み込みされます。",
   "settings.sections.licenses": "オープンソースソフトウェアで作られています。各プロジェクトのライセンスはアプリに同梱されています。",
   "settings.sections.checking": "確認中…",
   "settings.sections.check.now": "今すぐ確認",

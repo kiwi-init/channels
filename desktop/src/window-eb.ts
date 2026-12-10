@@ -24,8 +24,11 @@ import { channelUi, uiFromChannel, uiViewsRoot } from "./ui-engine-eb.ts";
 import { showWithin } from "./show-guard.ts";
 import { unreadablePage, type Unreadable } from "./unreadable-store.ts";
 import { minWindowWidth } from "./window-size.ts";
+import { trackOf, v2Mark } from "./update-track.ts";
 
 const SHOW_WITHIN_MS = 8_000;
+
+const marks = (): string => lookMarks() + v2Mark(trackOf(store.track, ebHost.app.version()), process.argv);
 
 const rgb = (hex: string): number => Number.parseInt(hex.slice(1), 16);
 
@@ -98,7 +101,7 @@ export async function createWindow(keyring: KeyringState | null = null, unreadab
   );
   keysToPage((frame) => bridge.pushKeys(frame));
   mark("window");
-  const preload = preloadSource({ snapshot: snapshot(), session: bridge.nextSession() }, lookMarks() + bundled);
+  const preload = preloadSource({ snapshot: snapshot(), session: bridge.nextSession() }, marks() + bundled);
   Bun.gc(true);
   const win = new BrowserWindow({
     title: "Channels",
@@ -142,7 +145,7 @@ export async function createWindow(keyring: KeyringState | null = null, unreadab
     bridge.retire();
     webview.loadURL(PAGE_URL);
   };
-  const refreshPreload = (): void => setPreload(webview.id, preloadSource({ snapshot: snapshot(), session: bridge.nextSession() }, lookMarks() + bundled));
+  const refreshPreload = (): void => setPreload(webview.id, preloadSource({ snapshot: snapshot(), session: bridge.nextSession() }, marks() + bundled));
   let shown = false;
   let quiet = false;
   const ui = uiFromChannel

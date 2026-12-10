@@ -115,6 +115,8 @@ const words = {
   "settings.sections.candidates.off.sub": "Channels reloads in the classic look. This version stays until a newer stable one comes out.",
   "settings.sections.candidates.off.yes": "Go back to stable",
   "settings.sections.candidates.failed": "Couldn't change release candidates.",
+  "settings.sections.look": "New look",
+  "settings.sections.look.hint": "The look that comes with release candidates. Turn it off to go back to the classic look; Channels reloads.",
   "settings.sections.licenses": "Built on open source software. Each project's license ships inside the app.",
   "settings.sections.checking": "Checking…",
   "settings.sections.check.now": "Check now",

@@ -42,7 +42,7 @@ import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store } from "./store.ts";
 import { startUpdates, updateState } from "./updater.ts";
-import { trackOf } from "./update-track.ts";
+import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault } from "./store-sealed.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
 import { minWindowWidth } from "./window-size.ts";
@@ -59,7 +59,7 @@ const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.en
 
 const dataDir = path.resolve(fromEnv("KIWI_EL_DATA") ?? shellDataDir(IDENTIFIER, KIWI_EL_CHANNEL));
 const uiRoot = path.resolve(fromEnv("KIWI_EL_UI") ?? path.join(app.getAppPath(), "ui"));
-const search = (): string => (process.argv.includes("--v2") || trackOf(store.track, app.getVersion()) === "rc" ? "v2" : "");
+const search = (): string => (v2Offered(trackOf(store.track, app.getVersion()), process.argv) ? "v2=1" : "v2=0");
 
 app.setName("Channels");
 app.setPath("userData", path.join(dataDir, "web"));

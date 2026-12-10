@@ -114,6 +114,8 @@ export default {
   "settings.sections.candidates.off.sub": "O Channels recarrega com o visual clássico. Esta versão fica até sair uma estável mais nova.",
   "settings.sections.candidates.off.yes": "Voltar para a estável",
   "settings.sections.candidates.failed": "Não foi possível mudar as versões candidatas.",
+  "settings.sections.look": "Novo visual",
+  "settings.sections.look.hint": "O visual que vem com as versões candidatas. Desligue para voltar ao visual clássico; o Channels recarrega.",
   "settings.sections.licenses": "Feito com software de código aberto. A licença de cada projeto vem dentro do app.",
   "settings.sections.checking": "Verificando…",
   "settings.sections.check.now": "Verificar agora",

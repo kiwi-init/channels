@@ -20,3 +20,7 @@ export function newestTag(tags: readonly string[]): string | null {
   for (const tag of tags) if (RELEASE_TAG.test(tag) && (!best || compareVersions(tag.slice(1), best.slice(1)) > 0)) best = tag;
   return best;
 }
+
+export const v2Offered = (track: Track, argv: readonly string[]): boolean => argv.includes("--v2") || track === "rc";
+
+export const v2Mark = (track: Track, argv: readonly string[]): string => `document.documentElement.dataset.v2 = "${v2Offered(track, argv) ? "1" : "0"}";\n`;
