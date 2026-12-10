@@ -114,6 +114,8 @@ export default {
   "settings.sections.candidates.off.sub": "Channels 会以经典外观重新加载。在更新的稳定版发布之前，会一直使用这个版本。",
   "settings.sections.candidates.off.yes": "回到稳定版",
   "settings.sections.candidates.failed": "无法更改候选版本设置。",
+  "settings.sections.look": "新外观",
+  "settings.sections.look.hint": "随候选版本提供的外观。关闭后会回到经典外观，Channels 将重新加载。",
   "settings.sections.licenses": "基于开源软件构建。各项目的许可证随应用一起提供。",
   "settings.sections.checking": "正在检查…",
   "settings.sections.check.now": "立即检查",

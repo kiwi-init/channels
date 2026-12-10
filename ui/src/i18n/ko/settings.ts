@@ -114,6 +114,8 @@ export default {
   "settings.sections.candidates.off.sub": "Channels가 기존 디자인으로 다시 열립니다. 더 새로운 안정 버전이 나올 때까지 이 버전을 씁니다.",
   "settings.sections.candidates.off.yes": "안정 버전으로 돌아가기",
   "settings.sections.candidates.failed": "릴리스 후보 설정을 바꾸지 못했습니다.",
+  "settings.sections.look": "새 디자인",
+  "settings.sections.look.hint": "릴리스 후보와 함께 오는 디자인입니다. 끄면 클래식 디자인으로 돌아가며 Channels가 다시 로드됩니다.",
   "settings.sections.licenses": "오픈 소스 소프트웨어로 만들었습니다. 각 프로젝트의 라이선스는 앱 안에 들어 있습니다.",
   "settings.sections.checking": "확인 중…",
   "settings.sections.check.now": "지금 확인",
