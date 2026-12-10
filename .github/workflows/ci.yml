@@ -253,8 +253,6 @@ jobs:
           bun scripts/ui-utc-times.ts --dist ui/dist
           bun scripts/ui-task-quote.ts --dist ui/dist
           bun scripts/ui-stash-click.ts --dist ui/dist
-          bun scripts/ui-spec-layout.ts --dist ui/dist
-          bun scripts/ui-spec-comments.ts --dist ui/dist
           bun scripts/ui-esc-and-name.ts --dist ui/dist
           bun scripts/ui-composer-rooms.ts --dist ui/dist
           bun scripts/ui-composer-focus.ts --dist ui/dist

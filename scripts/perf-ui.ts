@@ -51,6 +51,16 @@ export async function firstRun(page: Page): Promise<void> {
   if (await page.locator(".v2").count()) throw new Error("v2 has no rail to make channels from: drive v1 here");
 }
 
+export async function ownName(page: Page): Promise<string> {
+  const read = () => page.evaluate(() => (JSON.parse(localStorage.getItem("kiwi.secrets") ?? "null") as { person?: { name?: string } } | null)?.person?.name ?? null);
+  for (let tries = 0; tries < 50; tries++) {
+    const name = await read();
+    if (name) return name;
+    await page.waitForTimeout(200);
+  }
+  throw new Error("the first run left no person in this browser's store");
+}
+
 export async function newChannel(page: Page, title: string): Promise<string> {
   await page.locator(".rail .tile.is-add").click();
   const dialog = page.getByRole("dialog", { name: "New channel" });
