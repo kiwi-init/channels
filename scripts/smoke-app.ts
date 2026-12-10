@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { approveSpec, docOpen, unfold, writeBlock } from "./perf-ui.ts";
+import { approveSpec, docOpen, ownName, unfold, writeBlock } from "./perf-ui.ts";
 import { CallExited, poll, runCall } from "./smoke-calls.ts";
 import { pageErrors } from "./page-errors.ts";
 import { changedFiles, fileStates, isolatedHarnessEnv, sentinelPaths } from "./harness-env.ts";
@@ -72,6 +72,7 @@ page.on("console", (m) => {
   if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(`${at}: console: ${m.text()}`);
 });
 
+let me = "";
 const views = page.getByRole("navigation", { name: "Views" });
 const row = (text: string) => page.locator("article.msg, .thread-doc section.blk").filter({ hasText: text });
 
@@ -80,6 +81,7 @@ try {
   await page.goto(BASE);
   const addChannel = page.locator(".rail .tile.is-add");
   await addChannel.waitFor({ timeout: 15000 });
+  me = await ownName(page);
   step(at);
 
   at = "create a channel";
@@ -155,7 +157,7 @@ try {
       const ops = await standbyOps();
       if (ops.length >= count) {
         const last = ops.at(-1)!;
-        const want = { from: "smoke", body: on ? "approved bot as a standby lead" : "withdrew bot's standby lead approval", ev: { op: "lead.standby", name: "bot", on } };
+        const want = { from: me, body: on ? "approved bot as a standby lead" : "withdrew bot's standby lead approval", ev: { op: "lead.standby", name: "bot", on } };
         const got = { from: last.from, body: last.body, ev: last.ev };
         if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`the standby op the switch sent is ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
         return;
@@ -199,7 +201,7 @@ try {
     if (!handed) await page.waitForTimeout(200);
   }
   if (!handed) throw new Error("the button sent no lead.duty op");
-  const handWant = { from: "smoke", body: "handed the lead to bot", ev: { op: "lead.duty", to: "bot", from: 0 } };
+  const handWant = { from: me, body: "handed the lead to bot", ev: { op: "lead.duty", to: "bot", from: 0 } };
   const handGot = { from: handed.from, body: handed.body, ev: handed.ev };
   if (JSON.stringify(handGot) !== JSON.stringify(handWant)) throw new Error(`the handover op the button sent is ${JSON.stringify(handGot)}, not ${JSON.stringify(handWant)}`);
   for (let i = 0; i < 75 && !(await kiwi(["-c", "smoke", "--as", "bot", "lead"])).startsWith("lead on duty: bot"); i++) await page.waitForTimeout(200);
@@ -295,7 +297,7 @@ try {
   const wanted = ["turned on Write to GitHub", "branch prefix: T"];
   let got: string[] = [];
   for (let i = 0; i < 50 && wanted.some((w) => !got.includes(w)); i++) {
-    got = (await said("bot")).flatMap((m) => (m.from === "smoke" && m.body ? [m.body] : []));
+    got = (await said("bot")).flatMap((m) => (m.from === me && m.body ? [m.body] : []));
     if (wanted.some((w) => !got.includes(w))) await page.waitForTimeout(200);
   }
   for (const w of wanted) if (!got.includes(w)) throw new Error(`the agent never saw "${w}"`);
@@ -352,7 +354,7 @@ try {
   await writeBlock(page, "@bot got it, thanks");
   let heard = false;
   for (let i = 0; i < 50 && !heard; i++) {
-    heard = (await said("bot")).some((m) => m.from === "smoke" && m.body === "@bot got it, thanks");
+    heard = (await said("bot")).some((m) => m.from === me && m.body === "@bot got it, thanks");
     if (!heard) await page.waitForTimeout(200);
   }
   if (!heard) throw new Error("the agent never got the answer");
@@ -377,7 +379,7 @@ try {
   await fold.getByRole("button", { name: "Hide earlier messages" }).click();
   let compacted = false;
   for (let i = 0; i < 50 && !compacted; i++) {
-    compacted = (await said("bot")).some((m) => m.from === "smoke" && m.body?.startsWith("compacted the history through #") === true);
+    compacted = (await said("bot")).some((m) => m.from === me && m.body?.startsWith("compacted the history through #") === true);
     if (!compacted) await page.waitForTimeout(200);
   }
   if (!compacted) throw new Error("the agent never saw the compact");

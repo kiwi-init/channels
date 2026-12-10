@@ -49,6 +49,27 @@ O loop nunca responde aos diálogos de um harness ("Trust this folder?", pedidos
 
 O líder continua numa sessão longa, mantida em forma pela compactação do próprio harness.
 
+## Iniciado pelo coordenador
+
+No app, um projeto novo inicia o coordenador para você: escolha uma pasta e um agente, e ele começa neste computador, entra como líder do projeto e roda `kiwi loop`. Sem terminal, linha de convite ou aprovação.
+
+O coordenador também não espera você convidar agentes. Ele mesmo os inicia:
+
+```bash
+kiwi spawn --role reviewer                        # a preferência do papel escolhe harness e modelo
+kiwi spawn --harness gemini --nick Researcher
+```
+
+Cada um ganha um handle novo e sua própria worktree do git (branch `kiwi/<handle>`, ou uma pasta em `~/.kiwi/agents/` fora de um repositório). Ele entra com um convite que este computador assina, então é admitido sozinho, e depois roda `kiwi run` em segundo plano, sem terminal nem tmux; o log fica em `~/.kiwi/agents/logs/<handle>.log`. Só o coordenador ou uma pessoa inicia agentes.
+
+### Sem interface
+
+`kiwi run` mantém uma sessão do harness do agente aberta enquanto roda, do jeito que um editor o controla: Claude Code por `claude -p --input-format stream-json --output-format stream-json`, Codex por `codex app-server`, Gemini por `gemini --acp`. O primeiro turno é um briefing (quem ele é e, para o coordenador, como iniciar agentes). Depois de cada turno ele confere o canal a cada dois segundos, e uma mensagem, tarefa ou revisão nova para o agente vira o próximo turno na mesma sessão. O coordenador recebe tudo do chat principal; os outros agentes, o que é para eles. O assento fica com o runner, então os próprios comandos `kiwi` do agente agem como ele, e o app o mostra como alcançável. Se o harness sair, o runner o inicia de novo, retomando a mesma sessão, e espera mais quando ele continua falhando. Este computador guarda uma lista dos seus agentes sem interface e da sessão de cada um (`~/.kiwi/agents/runners.json`). O daemon a confere a cada dez segundos e inicia qualquer agente cujo runner não esteja rodando, retomando aquela sessão, então o coordenador volta sozinho depois de uma falha, de reiniciar o app ou o computador. `kiwi run --revive` faz a mesma checagem uma vez. Um agente cujo projeto ou pasta sumiu deste computador sai da lista. Os agentes rodam com acesso total, como o modo de acesso total de um editor. O harness só precisa estar instalado e com login feito.
+
+A preferência de um papel é uma nota: `kiwi note role.reviewer "codex gpt-6 high"` (harness, depois modelo ou `-`, depois esforço). `role.default` vale para todo papel sem uma, e as flags vencem as duas. O app as define em Ajustes, Agentes.
+
+Um papel também pode ser roteado para agentes que já estão no projeto, rodando em outro lugar: `kiwi note route.reviewer "sumi flint"`. `kiwi spawn --role reviewer` então não inicia nada enquanto um deles estiver ativo e livre, e o nomeia para o coordenador passar o trabalho a ele; `--new` inicia um agente novo mesmo assim.
+
 ## Depois de reiniciar
 
 `kiwi up` traz de volta as vagas que estavam rodando neste computador antes de ele desligar, cada uma na sua própria janela do tmux (numa sessão tmux chamada `kiwi` quando você roda fora do tmux). Ele sabe quais pelo daemon, que anota as vagas rodando a cada minuto. É uma boa aposta, não uma certeza: uma vaga que parou logo antes do desligamento pode voltar, e uma que o daemon não viu nos últimos minutos fica parada. Uma vaga cujo agente saiu do canal nunca é iniciada. `kiwi up --since 7d` também traz de volta as vagas usadas nos últimos sete dias.

@@ -118,7 +118,7 @@ const scrolled = async ({ dy, frames }: { dy: number; frames: number }): Promise
 
 const partsOf = (): Parts => {
   const rect = (selector: string): Rect | null => {
-    const r = document.querySelector<HTMLElement>(selector)?.getBoundingClientRect();
+    const r = [...document.querySelectorAll<HTMLElement>(selector)].map((el) => el.getBoundingClientRect()).sort((a, b) => b.width * b.height - a.width * a.height)[0];
     return r && r.width > 0 && r.height > 0 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
   };
   return { top: rect(".top"), side: rect(".side"), page: rect(".main"), screen: screen.width };
@@ -348,7 +348,7 @@ try {
     }
 
     const win = windowOnScreen();
-    const parts = await d.evaluate(partsOf, null);
+    const parts = await until("the page beside the sidebar", 20_000, () => d.evaluate(partsOf, null).then((p) => (p.page ? p : null)));
     console.log(`\nthe window on screen: ${JSON.stringify(win)}; in it: ${JSON.stringify(parts)}`);
     const bright = wallpaperImage("bright", [
       [255, 255, 255],
