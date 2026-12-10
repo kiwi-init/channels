@@ -20,8 +20,8 @@ describe("the packed Electron app", () => {
     expect(secretToolPath(undefined, () => true)).toBe("secret-tool");
   });
 
-  test("names Bun as the CLI's runtime only when the app itself runs on Bun", () => {
-    expect(appBun("/Applications/Channels.app/Contents/MacOS/bun", "darwin", {})).toBe(process.versions.bun ? "/Applications/Channels.app/Contents/MacOS/bun" : null);
+  test("names no Bun as the CLI's runtime inside Electron, whose own binary is no Bun", () => {
+    expect(appBun("/Applications/Channels.app/Contents/MacOS/bun", "darwin", {})).toBe(process.versions.electron ? null : "/Applications/Channels.app/Contents/MacOS/bun");
     expect(appBun("/x/bun", "linux", { APPIMAGE: "/x/Channels.AppImage" })).toBeNull();
   });
 });
