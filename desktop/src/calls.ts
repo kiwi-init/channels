@@ -103,6 +103,8 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     onUpdate: (cb) => t.listen("update", cb),
     installUpdate: () => t.call("installUpdate"),
     checkUpdate: () => t.call("checkUpdate"),
+    updateTrack: () => t.call("updateTrack"),
+    setUpdateTrack: (to) => t.call("setUpdateTrack", to),
     movedApp: () => t.call("movedApp"),
     dismissMovedApp: () => t.call("dismissMovedApp"),
     openExternal: (url) => t.call("openExternal", url),

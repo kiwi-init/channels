@@ -41,6 +41,8 @@ import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store } from "./store.ts";
+import { startUpdates, updateState } from "./updater.ts";
+import { trackOf } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault } from "./store-sealed.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
 import { minWindowWidth } from "./window-size.ts";
@@ -57,7 +59,7 @@ const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.en
 
 const dataDir = path.resolve(fromEnv("KIWI_EL_DATA") ?? shellDataDir(IDENTIFIER, KIWI_EL_CHANNEL));
 const uiRoot = path.resolve(fromEnv("KIWI_EL_UI") ?? path.join(app.getAppPath(), "ui"));
-const search = process.argv.includes("--v2") ? "v2" : "";
+const search = (): string => (process.argv.includes("--v2") || trackOf(store.track, app.getVersion()) === "rc" ? "v2" : "");
 
 app.setName("Channels");
 app.setPath("userData", path.join(dataDir, "web"));
@@ -239,7 +241,7 @@ function createWindow(): BrowserWindow {
   page = me;
   const load = (): void => {
     me.current = null;
-    void win.loadURL(pageUrl(search));
+    void win.loadURL(pageUrl(search()));
   };
   attachWindow({
     win,
@@ -337,7 +339,11 @@ else {
     createWindow();
     const link = linkIn(process.argv);
     if (link) handleDeepLink(link);
-    const tray = makeTray(path.join(app.getAppPath(), "assets"), act, null);
+    const tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());
+    startUpdates((u) => {
+      host.push("update", u);
+      tray.refresh(u);
+    });
     attachTrayUnread((count) => tray.unread(count));
     if (process.platform === "linux") hideOnClose = closeAction(await linuxTrayHost(), process.env) === "hide";
     else hideOnClose = true;

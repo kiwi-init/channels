@@ -3,6 +3,7 @@ import "~/i18n/en/settings"
 import type { TextFont } from "@kiwi/app/theme.ts"
 import { personFingerprint } from "@kiwi/core/fingerprint.ts"
 import { KEYS_UNSEALED } from "@kiwi/secrets/keys-at-rest.ts"
+import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
 import { Suspense, useEffect, useState, type ReactNode } from "react"
 
 import { LANG_NAMES, LANGS, setLanguage, t, useLanguage, type LangPref } from "~/i18n/i18n"
@@ -305,7 +306,23 @@ function featureRows(a: Acts, on: readonly string[]): string[] {
   ]
 }
 
-function aboutPage(account: Account, a: Acts, debug: boolean, relayFailed: Failure | null, check: Parameters<typeof versionRow>[2], on: readonly string[]): string {
+type Track = "stable" | "rc"
+
+type Tracks = Pick<KiwiBridge, "updateTrack" | "setUpdateTrack">
+
+function tracks(b: Partial<KiwiBridge> | null = bridge()): Tracks | null {
+  return b && typeof b.updateTrack === "function" && typeof b.setUpdateTrack === "function" ? (b as Tracks) : null
+}
+
+function aboutPage(
+  account: Account,
+  a: Acts,
+  debug: boolean,
+  relayFailed: Failure | null,
+  check: Parameters<typeof versionRow>[2],
+  on: readonly string[],
+  track: { now: Track | null; ask: (to: Track) => void }
+): string {
   const version = uiVersion()
   const relay = account.desktop
     ? row({
@@ -326,6 +343,14 @@ function aboutPage(account: Account, a: Acts, debug: boolean, relayFailed: Failu
       ),
       relay,
     ].join("\n"),
+    track.now
+      ? toggle(
+          track.now === "rc",
+          a.act(t("settings.sections.candidates"), () => track.ask(track.now === "rc" ? "stable" : "rc")),
+          say("settings.sections.candidates.hint"),
+          "*"
+        )
+      : "",
     toggle(
       debug,
       a.act(t("settings.sections.debug"), () => setDebugOptions(!debug)),
@@ -345,6 +370,22 @@ export function AboutPage() {
   const [busy, setBusy] = useState(false)
   const [relayFailed, setRelayFailed] = useState<Failure | null>(null)
   const [moving, setMoving] = useState<string | null>(null)
+  const [switcher] = useState(tracks)
+  const [track, setTrack] = useState<Track | null>(null)
+  const [switching, setSwitching] = useState<Track | null>(null)
+  useEffect(() => {
+    if (!switcher) return
+    let live = true
+    switcher.updateTrack().then(
+      (now) => live && setTrack(now),
+      () => {
+        // An app without update tracks (older, or a browser) shows no switch.
+      }
+    )
+    return () => {
+      live = false
+    }
+  }, [switcher])
   const account = app.account
   if (!account) return null
   const { actions } = app
@@ -357,7 +398,7 @@ export function AboutPage() {
       .finally(() => setBusy(false))
   }
   const a = acts()
-  const md = aboutPage(account, a, debug, relayFailed, { busy, result, run, install: actions.installUpdate }, on)
+  const md = aboutPage(account, a, debug, relayFailed, { busy, result, run, install: actions.installUpdate }, on, { now: track, ask: setSwitching })
   return (
     <>
       <Sheet
@@ -372,6 +413,18 @@ export function AboutPage() {
             <Details raw={relayFailed.raw} />
           ) : undefined
         }
+      />
+      <Confirm
+        open={switching !== null}
+        title={t(switching === "rc" ? "settings.sections.candidates.on.ask" : "settings.sections.candidates.off.ask")}
+        sub={t(switching === "rc" ? "settings.sections.candidates.on.sub" : "settings.sections.candidates.off.sub")}
+        action={t(switching === "rc" ? "settings.sections.candidates.on.yes" : "settings.sections.candidates.off.yes")}
+        onClose={() => setSwitching(null)}
+        onConfirm={() => {
+          const to = switching
+          setSwitching(null)
+          if (to && switcher) void switcher.setUpdateTrack(to).then(setTrack, (err: unknown) => failedToast(t("settings.sections.candidates.failed"), err))
+        }}
       />
       <Confirm
         open={moving !== null}

@@ -5,6 +5,7 @@ import { DEFAULT_RELAY } from "@kiwi/core/relay-url.ts";
 import type { ChannelIdentityView, ComputerView, KeysAtRest, PendingItem, PersonView, PhoneView, PublicPerson, StoreSnapshot } from "./bridge.ts";
 import { errorText, normalizeRelay, snapshotOf } from "./guard.ts";
 import { host } from "./host.ts";
+import type { Track } from "./update-track.ts";
 import { logMainError } from "./main-log.ts";
 
 export interface StoreFile {
@@ -24,6 +25,7 @@ export interface StoreFile {
   enrolled?: PublicPerson;
   /** The person's own TypeSafe key, for search by meaning. Never in the snapshot the UI gets. */
   typesafe?: { key: string };
+  track?: Track;
 }
 
 export type VaultRead = { ok: true; file: Partial<StoreFile> | null; resave: boolean } | { ok: false; why: string; advice?: string };

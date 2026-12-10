@@ -161,6 +161,19 @@ describe("main's handlers reach the shell only through the host", () => {
     expect(did).toEqual([`folder ${home}`, `folder ${home}/code/app`, "folder /srv/repo", `folder ${home}`]);
   });
 
+  test("release candidates are off on a stable build; turning them on saves, reloads the page into the new look, and asking again changes nothing", async () => {
+    did.length = 0;
+    expect(await bridge.updateTrack()).toBe("stable");
+    await expect(bridge.setUpdateTrack("beta" as "rc")).rejects.toThrow("an update track is stable or rc");
+    expect(await bridge.setUpdateTrack("rc")).toBe("rc");
+    expect(store.track).toBe("rc");
+    expect(await bridge.setUpdateTrack("rc")).toBe("rc");
+    expect(await bridge.updateTrack()).toBe("rc");
+    expect(await bridge.setUpdateTrack("stable")).toBe("stable");
+    expect(did).toEqual(["push store", "reload", "push store", "reload"]);
+    told.length = 0;
+  });
+
   test("a new relay is saved, told to the keys and reloads the page; a bad one changes nothing", async () => {
     did.length = 0;
     await expect(bridge.setRelayUrl("ftp://relay.example")).rejects.toThrow("that isn't a relay URL");

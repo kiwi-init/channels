@@ -470,6 +470,8 @@ export interface KiwiBridge {
   /** Restart into the downloaded update. */
   installUpdate(): Promise<boolean>;
   checkUpdate(): Promise<UpdateCheckView>;
+  updateTrack(): Promise<"stable" | "rc">;
+  setUpdateTrack(to: "stable" | "rc"): Promise<"stable" | "rc">;
   movedApp(): Promise<MovedView | null>;
   dismissMovedApp(): Promise<void>;
   openExternal(url: string): Promise<void>;
