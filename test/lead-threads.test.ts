@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { chooseThread, leadsTaskOf, wentTo } from "../packages/core/src/state/places.ts";
+import { chooseThread, leadsTaskOf, wentTo } from "@kiwi/core/state/places.ts";
 import type { ChannelState } from "../packages/core/src/state/types.ts";
 
 type Board = Pick<ChannelState, "tasks" | "lead" | "members">;
