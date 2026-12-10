@@ -7,7 +7,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import type { ChannelState } from "@kiwi/core/state.ts";
 import { commandOf, findOnPath, runnable } from "../harness-bin.ts";
 import { holderGone, seatHeldAway } from "../hold.ts";
-import { pinSeatBin } from "../seats.ts";
+import { pinSeatBin, processGone } from "../seats.ts";
 import { listenHooksInstalled } from "../hooks/install/claude.ts";
 import { mimoInstalled } from "../hooks/install/mimo.ts";
 import { piInstalled } from "../hooks/install/pi.ts";
@@ -15,8 +15,8 @@ import { kimiServer, promptKimi } from "../kimi-server.ts";
 import { wakeArgv, wakeKey, wakePath, wakePrompt, type WakePath, type WakeVia } from "@kiwi/core/wake.ts";
 import { withDeadline, type DaemonWake } from "./protocol.ts";
 import { seatRecordFor, wakeOn } from "./reach.ts";
-import { tmuxPane } from "../tmux-pane.ts";
-import { typeWake } from "./wake-pane.ts";
+import { paneServer, tmuxPane } from "../tmux-pane.ts";
+import { typeSeatPane } from "./wake-pane.ts";
 import type { Seat } from "./seat.ts";
 import { CODEX_QUIET_MS, codexControlSocket, codexHome, codexLastTurn, codexRollout, codexWindowRestart, startCodexQueue } from "./codex-queue.ts";
 
@@ -358,8 +358,12 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
 
   const typeInto = async (seat: Seat, pane: string, prompt: string): Promise<{ why: string | null; retry: boolean }> => {
     const record = seatRecordFor(loadConfig(), seat.alias, seat.agent);
-    const place = record?.tmux?.pane === pane ? record.tmux : null;
-    const typed = await typeWake(place ? tmuxPane(place, process.env.KIWI_TMUX || "tmux") : null, prompt, record?.harness);
+    const bin = process.env.KIWI_TMUX || "tmux";
+    const typed = await typeSeatPane(record, pane, prompt, {
+      server: (socket, target) => paneServer(socket, target, bin),
+      processGone,
+      open: (place) => tmuxPane(place, bin),
+    });
     return typed.ok ? { why: null, retry: false } : { why: typed.why, retry: typed.retry };
   };
 

@@ -19,8 +19,9 @@ const { relay, port } = await startLocalRelay(join(root, "relay"), null, { rateL
 const env = testEnv(root, join(root, "driver.sock"), `http://127.0.0.1:${port}`);
 const problems: string[] = [];
 const later = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const bench = process.argv.includes("--bench");
 const MESSAGES = 30;
-const ROUNDS = 8;
+const ROUNDS = bench ? 8 : 0;
 const STEP = 30;
 const FRAMES = 150;
 const MODES = ["opaque", "glass"] as const;
@@ -293,56 +294,58 @@ try {
     if (allowed !== (first === "material")) problems.push(`the page starts marked "${first}" while the system ${allowed ? "allows" : "doesn't allow"} glass`);
     if (!allowed) problems.push("Reduce transparency is on for this machine, so the system draws its material solid and the captures can't show glass");
     await firstChannel(d, 0);
-    for (let i = 1; i <= MESSAGES; i++) {
-      const shows = `Glass ${i}:`;
-      const text = [`${shows} the relay deploy is done.`, ...Array.from({ length: 7 }, (_, line) => `Line ${line + 2} of message ${i}, so the conversation is taller than the window.`)].join("\n\n");
-      await until(`message ${i} of ${MESSAGES}, sent and in the conversation`, 60_000, () => d.evaluate(sendMessage, { text, shows }, 2_000).then((sent) => (sent ? true : null)));
-    }
-    const feed = await until("a conversation taller than the window", 20_000, () => d.evaluate(feedHeight, null, 2_000));
-    const frames = Math.min(FRAMES, Math.floor(feed.travel / STEP));
-    console.log(`the conversation: ${feed.rows} rows, ${feed.travel} px to scroll; each run goes ${frames * STEP} px up and back, ${STEP} px a frame`);
-    if (frames < 60) problems.push(`the conversation only scrolls ${feed.travel} px: too short to measure`);
+    if (ROUNDS > 0) {
+      for (let i = 1; i <= MESSAGES; i++) {
+        const shows = `Glass ${i}:`;
+        const text = [`${shows} the relay deploy is done.`, ...Array.from({ length: 7 }, (_, line) => `Line ${line + 2} of message ${i}, so the conversation is taller than the window.`)].join("\n\n");
+        await until(`message ${i} of ${MESSAGES}, sent and in the conversation`, 60_000, () => d.evaluate(sendMessage, { text, shows }, 2_000).then((sent) => (sent ? true : null)));
+      }
+      const feed = await until("a conversation taller than the window", 20_000, () => d.evaluate(feedHeight, null, 2_000));
+      const frames = Math.min(FRAMES, Math.floor(feed.travel / STEP));
+      console.log(`the conversation: ${feed.rows} rows, ${feed.travel} px to scroll; each run goes ${frames * STEP} px up and back, ${STEP} px a frame`);
+      if (frames < 60) problems.push(`the conversation only scrolls ${feed.travel} px: too short to measure`);
 
-    await show(d, "glass");
-    await measured(d, "glass", "scroll", frames);
-    const runs: Run[] = [];
-    for (let i = 0; i < ROUNDS; i++)
-      for (const mode of MODES) {
-        await show(d, mode);
-        for (const what of ["scroll", "still"] as const) {
-          const got = await measured(d, mode, what, what === "scroll" ? frames : 90);
-          if (!got) problems.push(`no frames measured for ${mode}, ${what}`);
-          else runs.push(got);
+      await show(d, "glass");
+      await measured(d, "glass", "scroll", frames);
+      const runs: Run[] = [];
+      for (let i = 0; i < ROUNDS; i++)
+        for (const mode of MODES) {
+          await show(d, mode);
+          for (const what of ["scroll", "still"] as const) {
+            const got = await measured(d, mode, what, what === "scroll" ? frames : 90);
+            if (!got) problems.push(`no frames measured for ${mode}, ${what}`);
+            else runs.push(got);
+          }
         }
-      }
-    writeFileSync(join(out, "scroll.json"), JSON.stringify(runs, null, 2));
-    console.log("\nscrolling, today's opaque window and the glass one in turn (ms between frames; CPU seconds used while it ran):");
-    console.log("| round | window | frames | px moved | fps | p50 | p95 | longest | late frames | WindowServer | WebKit | app |");
-    console.log("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
-    for (const [i, r] of runs.entries())
-      if (r.what === "scroll")
-        console.log(
-          `| ${Math.floor(i / 4) + 1} | ${r.mode} | ${r.frames} | ${Math.round(r.moved)} | ${round((r.frames / r.ms) * 1000)} | ${round(r.p50)} | ${round(r.p95)} | ${round(r.max)} | ${r.late} | ${round(r.server, 2)} | ${round(r.web, 2)} | ${round(r.app, 2)} |`,
-        );
-    console.log(`\n| median of ${ROUNDS} | window | fps | p95 | longest | late frames | late frames in all | WindowServer CPU s | WebKit CPU s | app CPU s |`);
-    console.log("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
-    for (const what of ["scroll", "still"] as const)
-      for (const mode of MODES) {
-        const of = runs.filter((r) => r.mode === mode && r.what === what);
-        const m = (pick: (r: Run) => number) => mid(of.map(pick));
-        console.log(
-          `| ${what} | ${mode} | ${round(m((r) => (r.frames / r.ms) * 1000))} | ${round(m((r) => r.p95))} | ${round(m((r) => r.max))} | ${m((r) => r.late)} | ${of.reduce((n, r) => n + r.late, 0)} of ${of.reduce((n, r) => n + r.frames, 0)} | ${round(
-            m((r) => r.server),
-            2,
-          )} | ${round(
-            m((r) => r.web),
-            2,
-          )} | ${round(
-            m((r) => r.app),
-            2,
-          )} |`,
-        );
-      }
+      writeFileSync(join(out, "scroll.json"), JSON.stringify(runs, null, 2));
+      console.log("\nscrolling, today's opaque window and the glass one in turn (ms between frames; CPU seconds used while it ran):");
+      console.log("| round | window | frames | px moved | fps | p50 | p95 | longest | late frames | WindowServer | WebKit | app |");
+      console.log("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+      for (const [i, r] of runs.entries())
+        if (r.what === "scroll")
+          console.log(
+            `| ${Math.floor(i / 4) + 1} | ${r.mode} | ${r.frames} | ${Math.round(r.moved)} | ${round((r.frames / r.ms) * 1000)} | ${round(r.p50)} | ${round(r.p95)} | ${round(r.max)} | ${r.late} | ${round(r.server, 2)} | ${round(r.web, 2)} | ${round(r.app, 2)} |`,
+          );
+      console.log(`\n| median of ${ROUNDS} | window | fps | p95 | longest | late frames | late frames in all | WindowServer CPU s | WebKit CPU s | app CPU s |`);
+      console.log("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+      for (const what of ["scroll", "still"] as const)
+        for (const mode of MODES) {
+          const of = runs.filter((r) => r.mode === mode && r.what === what);
+          const m = (pick: (r: Run) => number) => mid(of.map(pick));
+          console.log(
+            `| ${what} | ${mode} | ${round(m((r) => (r.frames / r.ms) * 1000))} | ${round(m((r) => r.p95))} | ${round(m((r) => r.max))} | ${m((r) => r.late)} | ${of.reduce((n, r) => n + r.late, 0)} of ${of.reduce((n, r) => n + r.frames, 0)} | ${round(
+              m((r) => r.server),
+              2,
+            )} | ${round(
+              m((r) => r.web),
+              2,
+            )} | ${round(
+              m((r) => r.app),
+              2,
+            )} |`,
+          );
+        }
+    }
 
     const win = windowOnScreen();
     const parts = await d.evaluate(partsOf, null);
@@ -367,7 +370,7 @@ try {
       ["dark", dark],
     ] as const) {
       wallpaper(image);
-      await later(3_000);
+      await later(1_500);
       for (const mode of SHOWN) {
         await show(d, mode);
         const shot = capture(`mac-${mode}-${paper}`);

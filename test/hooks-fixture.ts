@@ -11,7 +11,7 @@ import { trafficProxy } from "./traffic.ts";
 type Env = Record<string, string>;
 type Transport = { kind: "direct" } | { kind: "proxy"; start: typeof trafficProxy };
 
-export function hooksFixture(options: { prefix: string; sessionId: string; channel: string; transport: Transport; pollMs?: number }) {
+export function hooksFixture(options: { prefix: string; sessionId: string; channel: string; transport: Transport; pollMs?: number; now?: () => number }) {
   const cleanup: (() => void | Promise<unknown>)[] = [];
   const children = new Set<ReturnType<typeof spawn>>();
   let relay = "";
@@ -83,7 +83,7 @@ export function hooksFixture(options: { prefix: string; sessionId: string; chann
 
   async function start() {
     try {
-      const server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir });
+      const server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, ...(options.now ? { now: options.now } : {}) });
       cleanup.push(() => server.stop(true));
       relay = server.url.origin;
       if (options.transport.kind === "proxy") {

@@ -14,6 +14,7 @@ import { formatBytes, untilUtcMidnight, utcDay } from "./limits.ts";
 export const READ_ONLY = "the owner lets you only read in this channel";
 const OWNER_BLOCKED = "this channel's owner is blocked on this relay, so nothing new can be posted here";
 const LEASE_KEY = "person_lease";
+const LEASE_UNSETTLED = "this channel's owner allowance for today isn't settled yet; try again in a moment";
 const ASK_AGAIN_MS = 2_000;
 const ASK_OVER_MS = 60_000;
 const LOW = LEASE_BATCH / 4;
@@ -25,6 +26,7 @@ interface LeaseState {
   blocked: boolean;
   limit: number | null;
   asked: number;
+  decided: boolean;
 }
 
 function personOverMessage(limit: number | null, ts: number, upgradeUrl: string | null): string {
@@ -32,17 +34,22 @@ function personOverMessage(limit: number | null, ts: number, upgradeUrl: string 
   return `this channel's owner has used today's ${limit ?? 0} messages; more can be sent after 00:00 UTC (in ${untilUtcMidnight(ts)})${upgrade}`;
 }
 
+interface StoredLease extends Omit<LeaseState, "decided"> {
+  decided?: boolean;
+}
+
 const stateOf = (db: RoomDb, day: string): LeaseState => {
   const raw = db.get(LEASE_KEY);
-  const s = raw ? (JSON.parse(raw) as LeaseState) : null;
-  return s?.day === day && typeof s.granted === "number" ? s : { day, granted: 0, over: false, blocked: false, limit: null, asked: 0 };
+  const s = raw ? (JSON.parse(raw) as StoredLease | null) : null;
+  if (!s || s.day !== day || typeof s.granted !== "number") return { day, granted: 0, over: false, blocked: false, limit: null, asked: 0, decided: false };
+  return { ...s, decided: s.decided ?? s.granted > 0 };
 };
 
 const leftOf = (db: RoomDb, s: LeaseState, ts: number): number => s.granted - db.messagesOn(ts);
 
 const quotaOwner = (db: RoomDb, policy: RoomPolicy): string | null => (policy.personMessagesPerDay ? (db.ownerUser() ?? null) : null);
 
-const checkLease = (db: RoomDb, policy: RoomPolicy, day: string, ts: number) =>
+export const checkLease = (db: RoomDb, policy: RoomPolicy, day: string, ts: number) =>
   Effect.gen(function* () {
     const owner = quotaOwner(db, policy);
     if (!owner) return;
@@ -50,6 +57,11 @@ const checkLease = (db: RoomDb, policy: RoomPolicy, day: string, ts: number) =>
     if (s.blocked) return yield* new Forbidden({ message: OWNER_BLOCKED });
     const upgrade = upgradeFor(policy.upgradeUrl, owner);
     if (s.over || leftOf(db, s, ts) <= -LEASE_BATCH) return yield* new TooMany({ message: personOverMessage(s.limit ?? policy.personMessagesPerDay, ts, upgrade) });
+  });
+
+export const checkDecided = (db: RoomDb, policy: RoomPolicy, day: string) =>
+  Effect.gen(function* () {
+    if (quotaOwner(db, policy) && !stateOf(db, day).decided) return yield* new TooMany({ message: LEASE_UNSETTLED, retryAfter: ASK_AGAIN_MS / 1000 });
   });
 
 export const leaseWant: Effect.Effect<Effects, never, RoomServices> = Effect.gen(function* () {
@@ -75,21 +87,39 @@ export const leaseTake = (got: Lease | null, day: string) =>
     const s = stateOf(db, day);
     const granted = s.granted + got.grant;
     const over = granted - db.messagesOn(yield* Clock.currentTimeMillis) <= 0 && (got.grant === 0 || got.remaining === 0);
-    db.set(LEASE_KEY, JSON.stringify({ ...s, granted, over, blocked: got.blocked, limit: got.limit, asked: over || got.blocked ? s.asked : 0 } satisfies LeaseState));
+    db.set(LEASE_KEY, JSON.stringify({ ...s, granted, over, blocked: got.blocked, limit: got.limit, asked: over || got.blocked ? s.asked : 0, decided: true } satisfies LeaseState));
   });
 
+const deciding = new Map<string, Promise<void>>();
+
 export const leaseNow: Effect.Effect<void, never, RoomServices | Directory> = Effect.gen(function* () {
-  const want = yield* leaseWant;
-  if (!want.lease) return;
-  const { user, ask } = want.lease;
-  const people = yield* Directory;
-  const got = yield* Effect.promise(() =>
-    people.lease(user, ask).catch(() => {
-      // The owner's store is out of reach: keep the channel going on its credit and ask again later.
-      return null;
-    }),
+  const db = yield* RoomStore;
+  const key = `${db.roomId}:${utcDay(yield* Clock.currentTimeMillis)}`;
+  const flying = deciding.get(key);
+  if (flying) return yield* Effect.promise(() => flying);
+  let settle!: () => void;
+  const settled = new Promise<void>((res) => (settle = res));
+  deciding.set(key, settled);
+  yield* Effect.gen(function* () {
+    const want = yield* leaseWant;
+    if (!want.lease) return;
+    const { user, ask } = want.lease;
+    const people = yield* Directory;
+    const got = yield* Effect.promise(() =>
+      people.lease(user, ask).catch(() => {
+        // The owner's store is out of reach: keep the channel going on its credit and ask again later.
+        return null;
+      }),
+    );
+    yield* leaseTake(got, ask.day);
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        deciding.delete(key);
+        settle();
+      }),
+    ),
   );
-  yield* leaseTake(got, ask.day);
 });
 
 const SEND_MEMORY_MS = 3_600_000;
@@ -164,11 +194,16 @@ export const storeBlob = Effect.fn("Room.storeBlob")(function* (id: string, byte
   const cap = policy.bytesPerChannel;
   if (bytes.length > cap) return yield* new TooLarge({ message: `that image is bigger than this channel may hold (${formatBytes(cap)})` });
   const at = yield* Clock.currentTimeMillis;
+  const day = utcDay(at);
+  yield* checkLease(db, policy, day, at);
+  yield* checkDecided(db, policy, day);
   const head = db.head();
   let stored = db.storedBytes();
-  if (stored + bytes.length > cap) stored -= db.dropOldest(stored + bytes.length - cap) + db.pruneBlobs();
-  if (stored + bytes.length > cap) stored -= db.dropOldestBlobs(stored + bytes.length - cap);
-  if (stored + bytes.length > cap) stored -= db.dropSnapshot();
+  if (stored + bytes.length > cap) {
+    if (db.blobBytes() < stored + bytes.length - cap) return yield* new TooLarge({ message: `this channel is full (${formatBytes(cap)})` });
+    stored -= db.pruneBlobs();
+    if (stored + bytes.length > cap) stored -= db.dropOldestBlobs(stored + bytes.length - cap);
+  }
   db.putBlob(id, bytes, at);
   const u = db.counters();
   db.setCounters({ bytes: stored + bytes.length, day: u?.day ?? "", n: u?.n ?? 0, head });

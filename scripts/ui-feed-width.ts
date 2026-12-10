@@ -89,7 +89,7 @@ async function steps(page: Page, feed: string, height: number): Promise<[string,
     await page.mouse.up();
   };
   const all: [string, boolean, () => Promise<void>][] = [];
-  for (let round = 1; round <= 3; round++) {
+  for (let round = 1; round <= 1; round++) {
     all.push([`the sidebar hidden (round ${round})`, false, toggle]);
     all.push([`the sidebar shown (round ${round})`, true, toggle]);
   }

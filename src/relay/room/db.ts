@@ -49,6 +49,8 @@ const INVITES_TABLE = "CREATE TABLE invites (nonce TEXT PRIMARY KEY, pk TEXT NOT
 
 const DOC_VERSIONS_TABLE = "CREATE TABLE doc_versions (th TEXT NOT NULL, upto INTEGER NOT NULL, ts INTEGER NOT NULL, iv TEXT NOT NULL, ct TEXT NOT NULL, e INTEGER NOT NULL, PRIMARY KEY (th, upto))";
 
+const DOC_EARLY_TABLE = "CREATE TABLE doc_early (th TEXT NOT NULL, pk TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (th, pk))";
+
 export interface DocVersion {
   upto: number;
   ts: number;
@@ -190,6 +192,7 @@ export class RoomDb {
     this.sql.run(DOCS_TABLE);
     this.sql.run(DOC_SNAPS_TABLE);
     this.sql.run(DOC_VERSIONS_TABLE);
+    this.sql.run(DOC_EARLY_TABLE);
     this.sql.run(INVITES_TABLE);
   }
 
@@ -219,6 +222,7 @@ export class RoomDb {
     this.sql.run(DOCS_TABLE.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"));
     this.sql.run(DOC_SNAPS_TABLE.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"));
     this.sql.run(DOC_VERSIONS_TABLE.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"));
+    this.sql.run(DOC_EARLY_TABLE.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"));
     this.sql.run(INVITES_TABLE.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"));
     this.sql.run("DROP TABLE IF EXISTS secrets");
     migrated.add(this.sql);
@@ -600,6 +604,11 @@ export class RoomDb {
     return freed;
   }
 
+  blobBytes(): number {
+    if (!this.hasBlobs()) return 0;
+    return this.sql.all<{ n: number }>("SELECT COALESCE(SUM(size), 0) AS n FROM blobs")[0]?.n ?? 0;
+  }
+
   dropOldestBlobs(need: number): number {
     if (!this.hasBlobs()) return 0;
     let freed = 0;
@@ -665,20 +674,20 @@ export class RoomDb {
     this.setDocBytes(this.docBytes() + ct.length);
   }
 
-  docSnap(th: string, upto: number, ts: number, iv: string, ct: string, e: number, keep: { versions: number; everyMs: number }): void {
+  docSnap(th: string, upto: number, ts: number, iv: string, ct: string, e: number, versions: number): void {
     const covered = this.sql.all<{ n: number }>(`SELECT COALESCE(SUM(${CT_CHARS}), 0) AS n FROM docs WHERE th = ? AND dseq <= ?`, th, upto)[0]?.n ?? 0;
-    const was = this.sql.all<{ ts: number; n: number }>(`SELECT ts, ${CT_CHARS} AS n FROM doc_snaps WHERE th = ?`, th)[0];
-    const newest = this.sql.all<{ ts: number }>("SELECT MAX(ts) AS ts FROM doc_versions WHERE th = ?", th)[0]?.ts ?? null;
-    const kept = was && keep.versions > 1 && (newest === null || was.ts - newest >= keep.everyMs);
+    const was = this.sql.all<{ n: number }>(`SELECT ${CT_CHARS} AS n FROM doc_snaps WHERE th = ?`, th)[0];
+    const kept = was && versions > 1;
     if (kept) this.sql.run("INSERT OR REPLACE INTO doc_versions (th, upto, ts, iv, ct, e) SELECT th, upto, ts, iv, ct, e FROM doc_snaps WHERE th = ?", th);
+    const most = Math.max(versions - 1, 0);
     const trimmed =
       this.sql.all<{ n: number }>(
         `SELECT COALESCE(SUM(${CT_CHARS}), 0) AS n FROM doc_versions WHERE th = ? AND upto NOT IN (SELECT upto FROM doc_versions WHERE th = ? ORDER BY upto DESC LIMIT ?)`,
         th,
         th,
-        Math.max(keep.versions - 1, 0),
+        most,
       )[0]?.n ?? 0;
-    this.sql.run("DELETE FROM doc_versions WHERE th = ? AND upto NOT IN (SELECT upto FROM doc_versions WHERE th = ? ORDER BY upto DESC LIMIT ?)", th, th, Math.max(keep.versions - 1, 0));
+    this.sql.run("DELETE FROM doc_versions WHERE th = ? AND upto NOT IN (SELECT upto FROM doc_versions WHERE th = ? ORDER BY upto DESC LIMIT ?)", th, th, most);
     const old = kept ? trimmed : (was?.n ?? 0) + trimmed;
     this.sql.run("DELETE FROM docs WHERE th = ? AND dseq <= ?", th, upto);
     this.sql.run(
@@ -691,6 +700,14 @@ export class RoomDb {
       e,
     );
     this.setDocBytes(Math.max(0, this.docBytes() - covered - old + ct.length));
+  }
+
+  docEarlyAt(th: string, pk: string): number | null {
+    return this.sql.all<{ ts: number }>("SELECT ts FROM doc_early WHERE th = ? AND pk = ?", th, pk)[0]?.ts ?? null;
+  }
+
+  docEarlyMark(th: string, pk: string, ts: number): void {
+    this.sql.run("INSERT INTO doc_early (th, pk, ts) VALUES (?, ?, ?) ON CONFLICT (th, pk) DO UPDATE SET ts = excluded.ts", th, pk, ts);
   }
 
   docSince(th: string, since: number): DocEnvelope[] {
@@ -732,6 +749,7 @@ export class RoomDb {
     this.sql.run("DELETE FROM docs WHERE th = ?", th);
     this.sql.run("DELETE FROM doc_snaps WHERE th = ?", th);
     this.sql.run("DELETE FROM doc_versions WHERE th = ?", th);
+    this.sql.run("DELETE FROM doc_early WHERE th = ?", th);
     this.setDocBytes(Math.max(0, this.docBytes() - freed));
     return freed;
   }

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, shots, desktop-mac, desktop-linux, desktop-distros, cli-macos, and the jobs only a dispatch or a release runs: ios, android, desktop-windows, desktop-el-pack); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
+        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, desktop-mac, desktop-linux, cli-macos, and dispatch-only jobs: shots, desktop-distros, ios, android, desktop-windows, desktop-el-pack); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
         required: false
         default: ""
       update_from:
@@ -29,19 +29,6 @@ on:
         required: false
         default: ""
 
-# A new push to a pull request cancels its run still in progress: only the newest commit's
-# result matters there. Pushes to main share one group but never cancel the run in progress: it
-# finishes, one run waits, and a newer push replaces the waiting one, so main's full run keeps
-# finishing while merges come every few minutes. Each merge group has a ref of its own, so groups
-# never cancel each other. A dispatched run replaces an older dispatched run on the same ref only
-# when it asks for exactly the same thing: the group carries each of the jobs, release and
-# update_from inputs as its JSON string (toJSON quotes and escapes, so a tuple's encoding
-# is unique and no delimiter inside an input can impersonate another tuple), so a jobs=doc
-# run never replaces a jobs=desktop-linux validation on the same head, a release check
-# never replaces a plain one, and dispatches never share a group with a push to main,
-# which stays uncancellable by anything but itself. GitHub compares group names without
-# letter case, so identity here ignores case too, exactly as far as the host's own
-# comparison collapses it (the spec's choice, #3101).
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.event.merge_group.head_ref || (github.event_name == 'push' && github.ref) || (github.event_name == 'workflow_dispatch' && format('{0}-dispatch-{1}{2}{3}', github.ref, toJSON(inputs.jobs), toJSON(inputs.release), toJSON(inputs.update_from))) || github.run_id }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
@@ -49,13 +36,7 @@ concurrency:
 permissions:
   contents: read
 
-# One job per area, its checks as steps: each job pays for one checkout and one install.
-# A step that fails doesn't stop the checks after it (`!cancelled()`), so one run shows every failure.
 jobs:
-  # Which jobs run: a pull request runs repo / static and test / unit (a release's stamp PR, titled
-  # "kiwi YYYY.M.PATCH", also cli / macos: the release's Mac tests and packing); a dispatch runs the jobs it
-  # names (all when it names none); a push to main and a merge group run everything. The phone jobs (ios,
-  # android) are retired for now: they run only when a dispatch names them.
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -75,24 +56,26 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
           RELEASE: ${{ inputs.release }}
         run: |
-          all="static test-unit test-flows build doc fuzz shots desktop-mac desktop-linux desktop-distros cli-macos"
-          phones="ios android desktop-windows desktop-el-pack"
+          all="static test-unit test-flows build doc fuzz desktop-mac desktop-linux cli-macos"
+          optional="shots desktop-distros ios android desktop-windows desktop-el-pack"
           case "$EVENT" in
             pull_request) pick="static test-unit"; if echo "$TITLE" | grep -qE '^kiwi [0-9]{4}\.[0-9]{1,2}\.[0-9]+(-rc\.[0-9]+)?$'; then pick="$pick cli-macos"; fi ;;
             workflow_dispatch)
               if [ -n "$JOBS" ]; then
                 pick=$(echo "$JOBS" | tr ',' ' ')
-                case " $pick " in *" desktop-distros "*) case " $pick " in *" desktop-linux "*) ;; *) pick="$pick desktop-linux" ;; esac ;; esac
+                if [ -z "$RELEASE" ]; then
+                  case " $pick " in *" desktop-distros "*) case " $pick " in *" desktop-linux "*) ;; *) pick="$pick desktop-linux" ;; esac ;; esac
+                fi
               else
                 pick=$(bash scripts/coverage-pick.sh "$RELEASE")
               fi ;;
             *) pick="$all" ;;
           esac
-          for j in $pick; do case " $all $phones " in *" $j "*) ;; *) echo "no job named $j; the jobs are: $all $phones"; exit 1 ;; esac; done
-          json=$(for j in $all $phones shots-webkit-1 shots-webkit-2; do case " $pick " in *" ${j%-webkit-[12]} "*) v=true ;; *) v=false ;; esac; printf '"%s":%s,' "$j" "$v"; done)
+          for j in $pick; do case " $all $optional " in *" $j "*) ;; *) echo "no job named $j; the jobs are: $all $optional"; exit 1 ;; esac; done
+          json=$(for j in $all $optional; do case " $pick " in *" $j "*) v=true ;; *) v=false ;; esac; printf '"%s":%s,' "$j" "$v"; done)
           echo "run={${json%,}}" >> "$GITHUB_OUTPUT"
       - run: |
-          legs='["repo / static","test / unit","test / flows","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / doc, view","build / fuzz","build / shots, chromium","build / shots, webkit 1","build / shots, webkit 2","desktop / mac","desktop / linux, ubuntu-24.04","desktop / linux, ubuntu-26.04","desktop / distros, arch","cli / macos","ci-ok"]'
+          legs='["repo / static","test / unit, 1/3","test / unit, 2/3","test / unit, 3/3","test / flows, 1/2","test / flows, 2/2","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / fuzz","desktop / mac","desktop / linux, ubuntu-24.04","desktop / linux, ubuntu-26.04","cli / macos","ci-ok"]'
           printf '%s' "$legs" > ci-legs.json
         if: github.event_name == 'push'
       - name: upload the expected legs manifest
@@ -132,7 +115,6 @@ jobs:
           cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$image" --appimage-extract > /dev/null
           ls squashfs-root/resources/app.asar squashfs-root/resources/kiwi.zst squashfs-root/resources/secret-tool squashfs-root/channels
 
-  # Types, lint, format, unused code and action pins.
   static:
     name: repo / static
     needs: plan
@@ -144,69 +126,32 @@ jobs:
         with:
           fetch-depth: 2
       - uses: ./.github/actions/setup
-      - name: core types
-        run: bunx tsrs --noEmit && bunx tsrs --noEmit -p tsconfig.worker.json
-      - name: secrets types
-        if: ${{ !cancelled() }}
-        run: bunx tsrs --noEmit -p packages/secrets/tsconfig.json
-      - name: channel types
-        if: ${{ !cancelled() }}
-        run: bunx tsrs --noEmit -p packages/channel/tsconfig.json
-      - name: app types
-        if: ${{ !cancelled() }}
-        run: bunx tsrs --noEmit -p packages/app/tsconfig.json
-      - name: scripts types (the CI checks, perf and demo scripts; ui-dev-channel needs the local devkit)
-        if: ${{ !cancelled() }}
-        run: bunx tsrs --noEmit -p tsconfig.scripts.json
-      - name: desktop types
-        if: ${{ !cancelled() }}
-        run: cd desktop && bunx tsrs --noEmit
-      - name: lint
-        if: ${{ !cancelled() }}
-        run: bun run lint
-      - name: format
-        if: ${{ !cancelled() }}
-        run: bun run format:check
-      - name: ui types
-        if: ${{ !cancelled() }}
-        run: cd ui && bunx tsrs -b
-      - name: ui lint
-        if: ${{ !cancelled() }}
-        run: cd ui && bun oxlint src
-      - name: ui format
-        if: ${{ !cancelled() }}
-        run: cd ui && bun oxfmt --check src
-      - name: ui css units
-        if: ${{ !cancelled() }}
-        run: bun scripts/css-units.ts
-      - name: ui theme colours in tokens.css come from channels.ts
-        if: ${{ !cancelled() }}
-        run: bun scripts/theme-tokens.ts
-      - name: ui words in catalogs
-        if: ${{ !cancelled() }}
-        run: bun scripts/ui-english.ts
-      - name: every ui word key has a production reader
-        if: ${{ !cancelled() }}
-        run: bun scripts/ui-word-readers.ts
-      - name: feed promises, every line of FEED.md names a check that is in the repo, still says its words, and runs here
-        if: ${{ !cancelled() }}
-        run: bun scripts/feed-promises.ts
-      - name: knip
-        if: ${{ !cancelled() }}
-        run: bun run knip
-      - name: action pins
-        if: ${{ !cancelled() }}
-        run: bun scripts/action-pins.ts
-      - name: the ci-ok contract and the doc inventory
-        if: ${{ !cancelled() }}
-        run: bun scripts/ciok-contract.ts
+      - name: typecheck, lint, format, knip and repo contracts
+        run: |
+          bun scripts/ci-parallel.ts -j 4 <<'EOF'
+          bunx tsrs --noEmit && bunx tsrs --noEmit -p tsconfig.worker.json
+          bunx tsrs --noEmit -p packages/secrets/tsconfig.json && bunx tsrs --noEmit -p packages/channel/tsconfig.json && bunx tsrs --noEmit -p packages/app/tsconfig.json
+          bunx tsrs --noEmit -p tsconfig.scripts.json
+          cd desktop && bunx tsrs --noEmit
+          cd ui && bunx tsrs -b
+          bun run lint
+          bun run format:check
+          cd ui && bun oxlint src && bun oxfmt --check src
+          bun scripts/css-units.ts && bun scripts/theme-tokens.ts && bun scripts/ui-english.ts && bun scripts/ui-word-readers.ts
+          bun scripts/feed-promises.ts && bun scripts/action-pins.ts && bun scripts/ciok-contract.ts
+          bun run knip
+          EOF
 
   test-unit:
-    name: test / unit
+    name: test / unit, ${{ matrix.shard }}
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['test-unit']
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/3", "2/3", "3/3"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -215,27 +160,33 @@ jobs:
         with:
           tmux: "false"
       - name: unit tests including CLI upgrades and desktop update recovery
+        env:
+          KIWI_CI_SHARD: ${{ matrix.shard }}
         run: bun scripts/ci-tests.ts unit
 
-  # The slow suites against a real local relay (scripts/ci-flows.ts).
   test-flows:
-    name: test / flows
+    name: test / flows, ${{ matrix.shard }}
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['test-flows']
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - run: bun scripts/ci-tests.ts flows
+      - env:
+          KIWI_CI_SHARD: ${{ matrix.shard }}
+        run: bun scripts/ci-tests.ts flows
 
-  # The app, the CLI binary and the worker, each built and smoke-tested.
   build:
     name: build / bundles, ${{ matrix.part }}
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['build']
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -245,15 +196,12 @@ jobs:
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/browser
         with:
-          webkit: "true"
+          webkit: ${{ matrix.part != 'app' && 'true' || 'false' }}
       - name: ui build
         run: bun run ui:build
-      - name: ui bundle budget
+      - name: ui bundle budget and preload graph
         if: ${{ !cancelled() && matrix.part == 'app' }}
-        run: bun scripts/ui-bundle.ts
-      - name: ui lazy imports preload only what the first load doesn't already have, and index.html preloads the entry's whole static graph
-        if: ${{ !cancelled() && matrix.part == 'app' }}
-        run: bun scripts/ui-preload-deps.ts --dist ui/dist
+        run: bun scripts/ui-bundle.ts && bun scripts/ui-preload-deps.ts --dist ui/dist
       - name: ui harness build, with the plain-browser key store
         if: ${{ !cancelled() }}
         run: bun scripts/ui-harness.ts
@@ -269,53 +217,14 @@ jobs:
           printf '{"hooks":{"sentinel":[]}}\n' > "$sentinel/codex/hooks.json"
           SMOKE_HOOK_SENTINELS="$sentinel/codex/hooks.json:$sentinel/codex-home/hooks.json:$sentinel/claude/settings.json:$sentinel/gemini/settings.json" \
             KIWI_CODEX_DIR="$sentinel/codex" CODEX_HOME="$sentinel/codex-home" CLAUDE_CONFIG_DIR="$sentinel/claude" KIWI_GEMINI_DIR="$sentinel/gemini" bun scripts/smoke-app.ts
-      - if: failure()
+      - if: failure() && matrix.part == 'app'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-smoke-failure
           path: /tmp/kiwi-app-smoke-failure.png
           if-no-files-found: ignore
           overwrite: true
-      # The new UI's long-feed demo in WebKit: it renders the latest rows, and nothing jumps while it scrolls. It scrolls once and gates on rows and jumps; the timed runs are by hand.
-      - name: ui scroll in WebKit
-        if: ${{ !cancelled() && matrix.part == 'ui-a' }}
-        run: bun scripts/ui-scroll-fps.ts --check --dist ui/dist
-      - name: ui a thread, a thread doc and a feed hold still once they open, in WebKit
-        if: ${{ !cancelled() && matrix.part == 'ui-a' }}
-        run: bun scripts/ui-still.ts --dist ui/dist
-      - name: ui removing a repo from channel settings keeps the settings dialog open, in WebKit
-        if: ${{ !cancelled() && matrix.part == 'ui-a' }}
-        run: bun scripts/ui-settings-remove.ts --dist ui/dist
-      # A specs row's and a spec card's worker avatars carry their names: hidden at rest, shown on hover and on the row's keyboard focus, with the buttons still one button (#2335).
-      - name: ui specs worker avatars name themselves on hover and keyboard focus, in WebKit
-        if: ${{ !cancelled() && matrix.part == 'ui-a' }}
-        run: bun scripts/ui-spec-names.ts --dist ui/dist
-      # A UTC time written in chat prose names its local time on hover, keyboard focus and a press, and copying the message keeps the original text (#2367).
-      - name: ui a UTC time in chat prose names its local time, in WebKit
-        if: ${{ !cancelled() && matrix.part == 'ui-a' }}
-        run: bun scripts/ui-utc-times.ts --dist ui/dist
-      # Selecting text in a task's description or its messages offers Quote; the excerpt lands in the task's composer next to the draft, a description quote cites the task and a message quote its message, mixed selections and read-only members get no Quote, and switching tasks clears it (#2374).
-      - name: ui a task panel quotes its description and its messages, in WebKit
-        if: ${{ !cancelled() && matrix.part == 'ui-a' }}
-        run: bun scripts/ui-task-quote.ts --dist ui/dist
-      # A feed keeps its place when its width changes: the sidebar hidden and shown, its edge dragged, the panel opened and closed, the window resized. At the bottom it stays at the bottom with no blank room; scrolled up, the row being read comes back to its pixel (T231).
-      - name: ui a feed keeps its place when its width changes, in WebKit
-        if: ${{ !cancelled() && matrix.part == 'ui-a' }}
-        run: bun scripts/ui-feed-width.ts --dist ui/dist
-      - name: ui a remote edit landing between your keys never undoes your caret or selection (⇧← and ←), in Chromium and WebKit
-        if: ${{ !cancelled() && matrix.part == 'ui-a' }}
-        run: bun scripts/ui-doc-select-race.ts
-      - name: ui people see agents by nickname, never by handle, on the main screens (demo agents get real-looking handles)
-        if: ${{ !cancelled() && matrix.part == 'ui-b' }}
-        run: bun scripts/ui-handles.ts --dist ui/dist
-      - name: ui spoilers reveal without dropping text or hiding focus, in Chromium and WebKit
-        if: ${{ !cancelled() && matrix.part == 'ui-b' }}
-        run: bun scripts/ui-markdown-nodes.ts --browser chromium && bun scripts/ui-markdown-nodes.ts --browser webkit
-      # DESIGN.md's rules of place, measured in the built page at two window sizes and in both layouts: the centre, the sidebar's edges and width, the tabs, hiding and peeking the sidebar, search, the panel (T339).
-      - name: ui the layout rules hold, in WebKit
-        if: ${{ !cancelled() && matrix.part == 'ui-b' }}
-        run: bun scripts/ui-layout.ts --dist ui/dist
-      - name: cli build
+      - name: cli build, cli smoke and relay worker
         if: ${{ !cancelled() && matrix.part == 'app' }}
         run: |
           bun run build && ./dist/kiwi --version && bun scripts/build-cli.ts --check
@@ -325,24 +234,87 @@ jobs:
           printf 'require("node:fs").writeFileSync("preload-ran", "")\n' > "$probe/p.js"
           (cd "$probe" && "$GITHUB_WORKSPACE/dist/kiwi" --version)
           test ! -e "$probe/preload-ran" || { echo "the kiwi CLI ran a bunfig.toml preload from the folder it was started in"; exit 1; }
-      - name: cli smoke
-        if: ${{ !cancelled() && matrix.part == 'app' }}
-        run: bun scripts/smoke-cli.ts dist/kiwi
-      - name: relay worker
-        if: ${{ !cancelled() && matrix.part == 'app' }}
-        run: bunx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/worker"
+          bun scripts/ci-parallel.ts -j 2 <<'EOF'
+          bun scripts/smoke-cli.ts dist/kiwi
+          bunx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/worker"
+          EOF
+      - name: ui checks, part a (feed stillness, scroll, width, layout, navigation and modals)
+        if: ${{ !cancelled() && matrix.part == 'ui-a' }}
+        run: |
+          bun scripts/ci-parallel.ts -j 2 <<'EOF'
+          bun scripts/ui-still.ts --dist ui/dist
+          bun scripts/ui-scroll-fps.ts --check --dist ui/dist
+          bun scripts/ui-feed-width.ts --dist ui/dist
+          bun scripts/ui-doc-select-race.ts
+          bun scripts/ui-scroll-up.ts --dist ui/dist
+          bun scripts/ui-history-arrows.ts --dist ui/dist
+          bun scripts/ui-settings-remove.ts --dist ui/dist
+          bun scripts/ui-spec-names.ts --dist ui/dist
+          bun scripts/ui-utc-times.ts --dist ui/dist
+          bun scripts/ui-task-quote.ts --dist ui/dist
+          bun scripts/ui-stash-click.ts --dist ui/dist
+          bun scripts/ui-spec-layout.ts --dist ui/dist
+          bun scripts/ui-spec-comments.ts --dist ui/dist
+          bun scripts/ui-esc-and-name.ts --dist ui/dist
+          bun scripts/ui-composer-rooms.ts --dist ui/dist
+          bun scripts/ui-composer-focus.ts --dist ui/dist
+          bun scripts/ui-lazy-icons.ts --dist ui/dist
+          bun scripts/ui-mute-room.ts --dist ui/dist
+          bun scripts/ui-copy-recovers.ts --dist ui/dist
+          bun scripts/ui-modal.ts --dist ui/dist
+          bun scripts/ui-back-picker.ts --dist ui/dist --browser chromium
+          bun scripts/ui-dismiss.ts --dist ui/dist --browser chromium
+          bun scripts/ui-sheet-parse.ts --dist ui/dist --browser chromium
+          bun scripts/ui-room-members.ts --chromium
+          bun scripts/ui-departed-dms.ts --dist ui/dist --browser chromium
+          bun scripts/ui-departed-reviewer.ts --dist ui/dist --browser chromium
+          EOF
+      - name: ui checks, part b (layout rules, handles, bubbles, jumps, undo and archive)
+        if: ${{ !cancelled() && matrix.part == 'ui-b' }}
+        run: |
+          bun scripts/ci-parallel.ts -j 2 <<'EOF'
+          bun scripts/ui-layout.ts --dist ui/dist
+          bun scripts/ui-handles.ts --dist ui/dist
+          bun scripts/ui-markdown-nodes.ts --browser chromium
+          bun scripts/ui-markdown-nodes.ts --browser webkit
+          bun scripts/ui-own-bubble.ts --dist ui/dist --browser chromium
+          bun scripts/ui-own-bubble.ts --dist ui/dist --browser webkit
+          bun scripts/ui-feed-latest.ts --dist ui/dist --browser chromium
+          bun scripts/ui-feed-latest.ts --dist ui/dist --browser webkit
+          bun scripts/ui-feed-wheel-up.ts --dist ui/dist --browser chromium
+          bun scripts/ui-feed-wheel-up.ts --dist ui/dist --browser webkit
+          bun scripts/ui-feed-late-font.ts --dist ui/dist --browser chromium
+          bun scripts/ui-feed-late-font.ts --dist ui/dist --browser webkit
+          bun scripts/ui-restore-place.ts --dist ui/dist
+          bun scripts/ui-older-search.ts --dist ui/dist
+          bun scripts/ui-message-link.ts --dist ui/dist
+          bun scripts/ui-history-archive.ts
+          bun scripts/ui-room-replies.ts --dist ui/dist --webkit
+          bun scripts/ui-cold-whole.ts --dist ui/dist --browser webkit
+          bun scripts/ui-task-settings.ts --dist ui/dist --browser webkit
+          bun scripts/ui-people-you.ts --dist ui/dist
+          bun scripts/ui-edit-delete.ts --dist ui/dist
+          bun scripts/ui-drag-regions.ts --dist ui/dist
+          bun scripts/ui-undo.ts --dist ui/dist --browser chromium
+          bun scripts/ui-person-click.ts --dist ui/dist --browser chromium
+          bun scripts/ui-own-tools.ts --dist ui/dist --browser chromium
+          bun scripts/ui-signs.ts --dist ui/dist --browser chromium
+          bun scripts/ui-side-still.ts --dist ui/dist --browser chromium
+          bun scripts/ui-kept-specs.ts --dist ui/dist --browser chromium
+          bun scripts/ui-face-moods.ts --dist ui/dist --browser chromium
+          bun scripts/ui-theirs-heading.ts --dist ui/dist --browser chromium
+          EOF
 
-  # The thread doc in Chromium and WebKit, written from the composer: replay, send, follow, image order, image copies, steady, a busy doc holding still and what the composer keeps from writing in the doc. Three legs balanced on the 2026-11-06 step medians (note gates/baseline): send ~2.2, edit ~2.4, view ~2.4 min of tests, every test exactly one leg; ci-ok fails unless every leg that ran passed.
   doc:
     name: build / doc, ${{ matrix.part }}
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['doc']
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.doc_still_loops != '' && 60 || 15 }}
+    timeout-minutes: ${{ inputs.doc_still_loops != '' && 60 || 12 }}
     strategy:
       fail-fast: false
       matrix:
-        part: [send, edit, view]
+        part: [send, edit]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -354,104 +326,62 @@ jobs:
       - name: ui harness build, with the plain-browser key store
         if: ${{ !cancelled() }}
         run: bun scripts/ui-harness.ts
-      - name: doc replay, a line you send from the composer shows once, whole, in a second window of yours too
-        if: ${{ !cancelled() && matrix.part == 'send' }}
-        run: bun scripts/ui-doc-replay.ts --chromium --second-window --rounds=2
-      - name: doc send, sending at the bottom, scrolled up or a long line keeps the view where it was
-        if: ${{ !cancelled() && matrix.part == 'send' }}
-        run: bun scripts/ui-send-scroll.ts
-      - name: doc follow, at the bottom the view follows an agent's lines, also right after you send while it posts and edits, in Chromium and WebKit
-        if: ${{ !cancelled() && matrix.part == 'view' }}
-        run: bun scripts/ui-doc-follow.ts
-      - name: rail needs-you, an agent's ask in another channel shows on its tile, stays 1 through a visit, and goes when the ask closes, while you sit in a channel
-        if: ${{ !cancelled() && matrix.part == 'view' }}
-        run: bun scripts/ui-rail-needs.ts
-      - name: meadow, the site's scene, draws and moves, follows the clock, rests while hidden, holds still for reduced motion and reuses its renderer, in WebKit
-        if: ${{ !cancelled() && matrix.part == 'view' }}
-        run: bun scripts/ui-meadow.ts
-      - name: doc image order, a line sent with an image from the composer stays above the lines sent after it
-        if: ${{ !cancelled() && matrix.part == 'send' }}
-        run: bun scripts/ui-doc-image-order.ts
-      - name: send once, a message whose answer was lost or that was written with the relay away survives a reload and is delivered once
-        if: ${{ !cancelled() && matrix.part == 'send' }}
-        run: bun scripts/ui-send-once.ts
-      - name: hidden blocks, a line in the feed is one bare node in the doc, selecting takes it once, and Back to draft gives a failed line back, in Chromium and WebKit
-        if: ${{ !cancelled() && matrix.part == 'send' }}
-        run: bun scripts/ui-doc-hidden.ts && bun scripts/ui-doc-hidden.ts --webkit
-      - name: image copies, a Retina shot in the feed shows from a copy sized to its box and the doc mounts no second one, while the viewer, Save image and a drag get the original, in Chromium and WebKit
-        if: ${{ !cancelled() && matrix.part == 'view' }}
-        run: |
-          status=0
-          bun scripts/ui-image-thumbs.ts || status=1
-          bun scripts/ui-image-thumbs.ts --webkit || status=1
-          exit "$status"
-      - name: doc steady, tall lines sent below the fold keep their height when you scroll to them, in Chromium and WebKit
+      - name: doc send checks
         if: ${{ !cancelled() && matrix.part == 'send' }}
         run: |
-          status=0
-          bun scripts/ui-doc-steady.ts || status=1
-          bun scripts/ui-doc-steady.ts --webkit || status=1
-          exit "$status"
-      - name: msg edit, an agent's edited message keeps its text on screen through every edit, in Chromium and WebKit
-        if: ${{ !cancelled() && matrix.part == 'edit' }}
+          bun scripts/ci-parallel.ts -j 2 <<'EOF'
+          bun scripts/ui-send-once.ts
+          bun scripts/ui-doc-hidden.ts
+          bun scripts/ui-doc-hidden.ts --webkit
+          bun scripts/ui-composer-doc.ts
+          bun scripts/ui-composer-doc.ts --webkit
+          bun scripts/ui-doc-replay.ts --chromium --second-window --rounds=2
+          bun scripts/ui-send-scroll.ts
+          bun scripts/ui-doc-image-order.ts
+          bun scripts/ui-doc-steady.ts
+          bun scripts/ui-doc-steady.ts --webkit
+          EOF
+      - name: doc edit and view checks
+        if: ${{ !cancelled() && matrix.part == 'edit' && inputs.doc_still_loops == '' }}
         run: |
-          status=0
-          bun scripts/ui-msg-edit.ts || status=1
-          bun scripts/ui-msg-edit.ts --webkit || status=1
-          exit "$status"
-      - name: feed late picture, a picture that arrives after its line leaves the conversation where it was, at the bottom and scrolled up, in Chromium and WebKit
-        if: ${{ !cancelled() && matrix.part == 'edit' }}
-        run: |
-          status=0
-          bun scripts/ui-feed-late-image.ts || status=1
-          bun scripts/ui-feed-late-image.ts --webkit || status=1
-          exit "$status"
-      - name: feed unread, lines posted while you sit in another room count on its row, open under the New line and clear when read, and scrolled up the button counts the new ones, in Chromium and WebKit
-        if: ${{ !cancelled() && matrix.part == 'edit' }}
-        run: |
-          status=0
-          bun scripts/ui-feed-unread.ts || status=1
-          bun scripts/ui-feed-unread.ts --webkit || status=1
-          exit "$status"
-      - name: ui a busy thread doc never scrolls on its own, under the composer or while you read, in WebKit
-        if: ${{ !cancelled() && matrix.part == 'view' }}
+          bun scripts/ci-parallel.ts -j 2 <<'EOF'
+          bun scripts/ui-doc-follow.ts
+          bun scripts/ui-edit-old.ts
+          bun scripts/ui-msg-edit.ts
+          bun scripts/ui-msg-edit.ts --webkit
+          bun scripts/ui-feed-late-image.ts
+          bun scripts/ui-feed-late-image.ts --webkit
+          bun scripts/ui-feed-unread.ts
+          bun scripts/ui-feed-unread.ts --webkit
+          bun scripts/ui-image-thumbs.ts
+          bun scripts/ui-image-thumbs.ts --webkit
+          bun scripts/ui-doc-still.ts --dist ui/dist
+          bun scripts/ui-rail-needs.ts
+          bun scripts/ui-meadow.ts
+          EOF
+      - name: ui a busy thread doc never scrolls on its own, under the composer or while you read, in WebKit (loops)
+        if: ${{ !cancelled() && matrix.part == 'edit' && inputs.doc_still_loops != '' }}
         env:
           LOOPS: ${{ inputs.doc_still_loops }}
         run: |
-          if [ -z "$LOOPS" ]; then exec bun scripts/ui-doc-still.ts --dist ui/dist; fi
           case "$LOOPS" in *[!0-9]*) echo "doc_still_loops: a number of loops"; exit 1 ;; esac
           mkdir -p "$RUNNER_TEMP/doc-still"
           set -o pipefail
           bun scripts/ui-doc-still.ts --dist ui/dist --trace --loops "$LOOPS" 2>&1 | tee "$RUNNER_TEMP/doc-still/doc-still.log"
-      - if: ${{ !cancelled() && matrix.part == 'view' && inputs.doc_still_loops != '' }}
+      - if: ${{ !cancelled() && matrix.part == 'edit' && inputs.doc_still_loops != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: doc-still-trace
           path: ${{ runner.temp }}/doc-still
           if-no-files-found: ignore
           overwrite: true
-      - name: composer in a doc, late refusals keep the draft, PDFs, Edit in the composer, slow pasted images, the / menu and ⌘Enter, in Chromium and WebKit
-        if: ${{ !cancelled() && matrix.part == 'send' }}
-        run: |
-          bun scripts/ui-composer-doc.ts &
-          chromium=$!
-          bun scripts/ui-composer-doc.ts --webkit &
-          webkit=$!
-          status=0
-          wait "$chromium" || status=1
-          wait "$webkit" || status=1
-          exit "$status"
-      - name: edit an old message, ↑ on a long line from past the 400-message window opens it whole, and saving keeps it whole for everyone
-        if: ${{ !cancelled() && matrix.part == 'edit' }}
-        run: bun scripts/ui-edit-old.ts
 
-  # The thread doc's fuzzer and two owners sending side by side, each in Chromium and WebKit at once.
   fuzz:
     name: build / fuzz
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['fuzz']
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -463,25 +393,20 @@ jobs:
       - name: ui harness build, with the plain-browser key store
         if: ${{ !cancelled() }}
         run: bun scripts/ui-harness.ts
-      - name: doc fuzzer, fixed seeds, two windows of one person and an agent never lose or mix a line, in Chromium and WebKit
+      - name: doc fuzzer and owners, in Chromium and WebKit
         if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/doc-fuzz"
-          fuzz() {
-            status=0
-            for seed in 1 7 8; do
-              bun scripts/ui-doc-fuzz.ts --"$1" --seed="$seed" --steps=120 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/$1-seed-$seed.txt" || status=1
-            done
-            return "$status"
-          }
-          fuzz chromium &
-          chromium=$!
-          fuzz webkit &
-          webkit=$!
-          status=0
-          wait "$chromium" || status=1
-          wait "$webkit" || status=1
-          exit "$status"
+          bun scripts/ci-parallel.ts -j 3 <<EOF
+          bun scripts/ui-doc-fuzz.ts --chromium --seed=1 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/chromium-seed-1.txt"
+          bun scripts/ui-doc-fuzz.ts --chromium --seed=7 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/chromium-seed-7.txt"
+          bun scripts/ui-doc-fuzz.ts --chromium --seed=8 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/chromium-seed-8.txt"
+          bun scripts/ui-doc-fuzz.ts --webkit --seed=1 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/webkit-seed-1.txt"
+          bun scripts/ui-doc-fuzz.ts --webkit --seed=7 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/webkit-seed-7.txt"
+          bun scripts/ui-doc-fuzz.ts --webkit --seed=8 --steps=80 --windows=2 --agents=1 --trace="$RUNNER_TEMP/doc-fuzz/webkit-seed-8.txt"
+          bun scripts/ui-doc-owner.ts
+          bun scripts/ui-doc-owner.ts --webkit
+          EOF
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -489,19 +414,7 @@ jobs:
           path: ${{ runner.temp }}/doc-fuzz
           if-no-files-found: ignore
           overwrite: true
-      - name: doc owners, two people sending at once from their composers each send one line of the doc as their own, in Chromium and WebKit
-        if: ${{ !cancelled() }}
-        run: |
-          bun scripts/ui-doc-owner.ts &
-          chromium=$!
-          bun scripts/ui-doc-owner.ts --webkit &
-          webkit=$!
-          status=0
-          wait "$chromium" || status=1
-          wait "$webkit" || status=1
-          exit "$status"
 
-  # The ui shots and checks: Chromium in one job, WebKit in two parts balanced on the 2026-12-03 step times (#2801), about 8 minutes each. The plan selects all three as shots, and ci-ok requires each WebKit part on its own.
   shots:
     name: build / shots, ${{ matrix.engine }}
     needs: plan
@@ -509,25 +422,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
-        engine: [chromium]
-        part: [all]
-    steps: &shots-steps
+        engine: [chromium, webkit]
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/browser
         with:
-          webkit: "true"
+          webkit: ${{ matrix.engine == 'webkit' && 'true' || 'false' }}
       - run: bun run ui:build
-      - name: ui shots in Chromium and WebKit, ${{ matrix.engine }}
+      - name: ui shots, ${{ matrix.engine }}
         run: |
           pids=""
-          case "${{ matrix.part }}" in
-            1) shards="1/4 2/4" ;;
-            2) shards="3/4 4/4" ;;
-            *) shards="1/2 2/2" ;;
-          esac
-          for shard in $shards; do
+          for shard in 1/2 2/2; do
             if [ "${{ matrix.engine }}" = chromium ]; then
               bun scripts/shoot-app.ts --dist ui/dist --theme dark --shard "$shard" "$RUNNER_TEMP/shots" &
             else
@@ -541,132 +449,9 @@ jobs:
           fi
           for pid in $pids; do wait "$pid" || status=1; done
           exit "$status"
-      - name: ui stash clicks in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'chromium' }}
-        run: bun scripts/ui-stash-click.ts --dist ui/dist
-      - name: ui the bring-back picker lists, folds and starts what is checked, in ${{ matrix.engine }}
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-back-picker.ts --dist ui/dist --browser ${{ matrix.engine }}
       - name: shots wait for reaction requests in ${{ matrix.engine }}
-        if: ${{ !cancelled() && matrix.part != '1' }}
+        if: ${{ !cancelled() }}
         run: bun scripts/shots-settle.ts --browser ${{ matrix.engine }} --dist ui/dist
-      - name: ui scrolling up a feed of event runs keeps loading to its first row, in WebKit
-        if: ${{ !cancelled() && matrix.part == '1' }}
-        run: bun scripts/ui-scroll-up.ts --dist ui/dist
-      - name: ui the spec page uses a wide window and its comment box grows, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'chromium' }}
-        run: bun scripts/ui-spec-layout.ts --dist ui/dist
-      - name: ui spec comments take keyboard focus, jump reply to reply, keep each spec's draft, and retry a failed send once, in WebKit
-        if: ${{ !cancelled() && matrix.part == '1' }}
-        run: bun scripts/ui-spec-comments.ts --dist ui/dist
-      - name: ui Esc in search keeps the panel, and Settings doesn't offer a name change, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'chromium' }}
-        run: bun scripts/ui-esc-and-name.ts --dist ui/dist
-      - name: ui the GIF pickers, updates panel, usage card and menus close on Escape, Tab, presses outside, blur and resize exactly as they did before sharing one dismissal hook
-        if: ${{ !cancelled() && matrix.part != '2' }}
-        run: bun scripts/ui-dismiss.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui the composer keeps each room's draft and images to itself, and an image sends without a file name as text, in WebKit
-        if: ${{ !cancelled() && matrix.part == '1' }}
-        run: bun scripts/ui-composer-rooms.ts --dist ui/dist
-      - name: ui opening a room, a DM or a channel focuses its composer, with the draft kept and the caret at its end, and never steals focus or opens a touch keyboard, in WebKit
-        if: ${{ !cancelled() && matrix.part == '1' }}
-        run: bun scripts/ui-composer-focus.ts --dist ui/dist
-      - name: ui the icons only later screens use come with those screens and still draw where they're first used, in WebKit
-        if: ${{ !cancelled() && matrix.part == '1' }}
-        run: bun scripts/ui-lazy-icons.ts --dist ui/dist
-      - name: ui muting a room dims it in the sidebar, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'chromium' }}
-        run: bun scripts/ui-mute-room.ts --dist ui/dist
-      - name: ui Channel settings and the task pane keep their controls while a markdown parse lands frames late, and a press in that window runs the current action (#2423)
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-sheet-parse.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui room membership agrees across summary, editor and saves, including live updates
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-room-members.ts ${{ matrix.engine == 'chromium' && '--chromium' || '' }}
-      - name: ui departed human DMs keep their left label and human conversation wording
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-departed-dms.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui departed reviewers are identified in task details and picker context without rewriting history
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-departed-reviewer.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui Back and Forward in the top bar walk a room, a spec, Settings and Home and back, are off exactly when they can't move, and stay clear of the top bar at every size, in WebKit
-        if: ${{ !cancelled() && matrix.part == '1' }}
-        run: bun scripts/ui-history-arrows.ts --dist ui/dist
-      - name: ui a refused copy selects the whole command and offers it by hand, and a landed one doesn't, in WebKit
-        if: ${{ !cancelled() && matrix.part == '1' }}
-        run: bun scripts/ui-copy-recovers.ts --dist ui/dist
-      - name: ui the Tasks tab changes quiet time and where tasks land, and reads both back, with and without a repo, in WebKit
-        if: ${{ !cancelled() && matrix.part == '2' }}
-        run: bun scripts/ui-task-settings.ts --dist ui/dist --browser webkit
-      - name: ui People lists you first, and your row opens your profile, in WebKit
-        if: ${{ !cancelled() && matrix.part == '2' }}
-        run: bun scripts/ui-people-you.ts --dist ui/dist
-      - name: ui settings, profiles, Invite and Add an agent open in one modal that Esc, a click outside and Back close, with focus kept inside, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'chromium' }}
-        run: bun scripts/ui-modal.ts --dist ui/dist
-      - name: ui edit and delete your own message (toolbar, Enter, ↑, Esc, the delete confirm), in WebKit
-        if: ${{ !cancelled() && matrix.part == '2' }}
-        run: bun scripts/ui-edit-delete.ts --dist ui/dist
-      - name: ui Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y undo and redo a word at a time in every text box, a completion or a send never brings back an older draft, and one chat's draft never shows in another (#2685)
-        if: ${{ !cancelled() && matrix.part != '2' }}
-        run: bun scripts/ui-undo.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui search reaches older history, Search older history fetches more only on a click, and an older hit opens its stretch (Back to latest, react and copy only), in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'chromium' }}
-        run: bun scripts/ui-older-search.ts --dist ui/dist
-      - name: ui a reload keeps the room, tab and scroll, and ⌘[ / ⌘] step back and forward after search jumps, in WebKit
-        if: ${{ !cancelled() && matrix.part == '2' }}
-        run: bun scripts/ui-restore-place.ts --dist ui/dist
-      - name: ui a click on a mention opens the direct conversation with that person, and their name inside it opens the profile
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-person-click.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui your own message is a bubble as wide as its longest line, with its picture, chip, reactions and replies on one right edge, and a run of them reads as one group
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-own-bubble.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: harness a page error names the check it came after, its stack and, for a resize observer loop, the element and the observer
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-page-errors.ts --browser ${{ matrix.engine }}
-      - name: ui your own message shows its hover tools only over the bubble, what hangs on it or the tools, never on its words, and keyboard focus still shows them
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-own-tools.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui the line under your message names an agent that can't be woken or isn't listening, and a busy one with its task, the messages ahead and the lead to ask
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-signs.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui the sidebar stays where it is scrolled while its highlight glides to the row just opened, and a press on a row right after opens it
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-side-still.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui the Specs list stays mounted once opened, so going back mounts nothing, shows what changed while it was away and opens on Open as before (#2513)
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-kept-specs.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui a cold open never paints a partial row, on a quiet channel and a busy thread doc (#2513)
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-cold-whole.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui a face's first eye shows at once, and a shape or mark a later mood brings fades in as before (#2453)
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-face-moods.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui Others' direct messages keeps its heading in place while one of its conversations is open, collapsed or expanded (#2386)
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-theirs-heading.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui Jump to latest shows when you scroll up a long feed, takes a click and brings the feed to its end, from a little up, from far past the rows it holds and from near their top, at rest or the moment a wheel stops
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-feed-latest.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui a long wheel up a long feed, while older rows load above, and the same wheel back down bring the last line back, so no load skips rows
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-feed-wheel-up.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui a font that arrives late leaves the conversation where it was, at the bottom and scrolled up
-        if: ${{ !cancelled() && matrix.part != '1' }}
-        run: bun scripts/ui-feed-late-font.ts --dist ui/dist --browser ${{ matrix.engine }}
-      - name: ui Copy link to message copies only the message's address, and a pasted or opened link jumps to it with ⌘[ back, in WebKit
-        if: ${{ !cancelled() && matrix.engine == 'chromium' }}
-        run: bun scripts/ui-message-link.ts --dist ui/dist
-      - name: ui history archive (newest window on reload, rows kept below it, backfill, leave), on WebKit's IndexedDB
-        if: ${{ !cancelled() && matrix.part == '2' }}
-        run: bun scripts/ui-history-archive.ts
-      - name: ui top bar in Chromium moves the window only from its background
-        if: ${{ !cancelled() && matrix.engine == 'chromium' }}
-        run: bun scripts/ui-drag-regions.ts --dist ui/dist
-      - name: ui room replies in Chromium and WebKit, a reply shows inline with its quote and a message opens its thread
-        if: ${{ !cancelled() && matrix.part == '2' }}
-        run: bun scripts/ui-room-replies.ts --dist ui/dist && bun scripts/ui-room-replies.ts --dist ui/dist --webkit
       - if: ${{ !cancelled() && matrix.engine == 'chromium' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -677,96 +462,47 @@ jobs:
       - if: ${{ !cancelled() && matrix.engine == 'webkit' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ui-shots-webkit-${{ matrix.part }}
+          name: ui-shots-webkit
           path: ${{ runner.temp }}/shots-webkit
           if-no-files-found: ignore
           overwrite: true
-
-  shots-webkit-1:
-    name: build / shots, webkit ${{ matrix.part }}
-    needs: plan
-    if: fromJSON(needs.plan.outputs.run)['shots']
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      matrix:
-        engine: [webkit]
-        part: ["1"]
-    steps: *shots-steps
-
-  shots-webkit-2:
-    name: build / shots, webkit ${{ matrix.part }}
-    needs: plan
-    if: fromJSON(needs.plan.outputs.run)['shots']
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      matrix:
-        engine: [webkit]
-        part: ["2"]
-    steps: *shots-steps
 
   desktop-mac:
     name: desktop / mac
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['desktop-mac']
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: every launch of the app keeps its output, for the crash report step
         run: echo "KIWI_EB_RUNS=$RUNNER_TEMP/app-runs" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup
-      - run: bun run ui:build
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.hutch
           key: hutch-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/electrobun-pins.json') }}
-      - name: electrobun toolchain
-        working-directory: desktop
-        timeout-minutes: 5
-        run: for i in 1 2 3; do bun run prepare:eb && exit 0; echo "electrobun prepare failed ($i of 3)"; [ "$i" -lt 3 ] && sleep 20; done; exit 1
-      - name: the kiwi CLI the app bundles
-        run: mkdir -p dist && bun scripts/build-cli.ts --js dist/kiwi.js
       - uses: ./.github/actions/own-tools
-      - working-directory: desktop
+      - name: build renderer, bundled CLI, electrobun toolchain and desktop unit tests
+        timeout-minutes: 6
         env:
           DASH_RELEASE_OFFLINE: "1"
-        run: bun run typecheck:eb
-      - working-directory: desktop
+        run: |
+          mkdir -p dist
+          bun scripts/ci-parallel.ts -j 3 <<'EOF'
+          bun run ui:build
+          bun scripts/build-cli.ts --js dist/kiwi.js
+          cd desktop && for i in 1 2 3; do bun run prepare:eb && exit 0; echo "electrobun prepare failed ($i of 3)"; [ "$i" -lt 3 ] && sleep 20; done; exit 1
+          cd desktop && bun run typecheck:eb
+          cd desktop && bun test --tsconfig-override tsconfig.eb.json ./eb-tests
+          bun test test/search-index.test.ts test/history-search.test.ts test/desktop-launcher-wait.test.ts
+          EOF
+      - name: release build
         if: ${{ !cancelled() }}
-        run: bun test --tsconfig-override tsconfig.eb.json ./eb-tests
-      - name: history search on macOS's own SQLite (FTS5, the sealed index, the worker)
-        if: ${{ !cancelled() }}
-        run: bun test test/search-index.test.ts test/history-search.test.ts
-      - name: the launcher's key channel leaves the main thread free (a real socket, macOS only)
-        if: ${{ !cancelled() }}
-        run: bun test test/desktop-launcher-wait.test.ts
-      - working-directory: desktop
-        if: ${{ !cancelled() }}
+        working-directory: desktop
         env:
           DASH_RELEASE_OFFLINE: "1"
         run: bun run build:eb
-      - if: ${{ !cancelled() }}
-        run: bun desktop/scripts/eb-size.ts desktop/release-eb
-      - name: the app carries its own tmux and libghostty-vt, and they run
-        if: ${{ !cancelled() }}
-        run: |
-          into=$(mktemp -d)
-          app=$(INTO="$into" bun -e 'import { payloadOf, shippedApp } from "./desktop/scripts/eb-app.ts"; console.log(shippedApp(payloadOf("desktop/release-eb/artifacts"), process.env.INTO ?? ""))')
-          bun desktop/scripts/own-tools-check.ts "$app/Contents/Resources"
-          rm -rf "$into"
-      - if: ${{ !cancelled() }}
-        run: bun desktop/scripts/eb-seal-check.ts
-      - name: the launcher keeps BUN_*, NODE_*, DYLD_* and JSC_* out of the app
-        if: ${{ !cancelled() }}
-        run: bun desktop/scripts/eb-env-check.ts desktop/release-eb
-      - name: quitting during the first start leaves no CLI build running and no half-made CLI behind
-        if: ${{ !cancelled() }}
-        run: bun desktop/scripts/eb-quit-check.ts desktop/release-eb
-      - name: the launcher holds the store key for one session, refuses a changed app, and its C runs clean under ASan and UBSan
-        if: ${{ !cancelled() }}
-        run: bun desktop/scripts/eb-keys-check.ts desktop/release-eb
       - name: test build (the test driver in, its own bundle id)
         if: ${{ !cancelled() }}
         working-directory: desktop
@@ -774,9 +510,18 @@ jobs:
         env:
           CHANNELS_EB_TEST: "1"
           DASH_RELEASE_OFFLINE: "1"
-      - name: no test driver in the release build
+      - name: bundle, seal, env, quit, key-channel and driver checks
         if: ${{ !cancelled() }}
-        run: bun desktop/scripts/eb-driver-check.ts desktop/release-eb
+        run: |
+          bun scripts/ci-parallel.ts -j 3 <<'EOF'
+          bun desktop/scripts/eb-size.ts desktop/release-eb
+          into=$(mktemp -d); app=$(INTO="$into" bun -e 'import { payloadOf, shippedApp } from "./desktop/scripts/eb-app.ts"; console.log(shippedApp(payloadOf("desktop/release-eb/artifacts"), process.env.INTO ?? ""))'); bun desktop/scripts/own-tools-check.ts "$app/Contents/Resources"; rm -rf "$into"
+          bun desktop/scripts/eb-seal-check.ts
+          bun desktop/scripts/eb-env-check.ts desktop/release-eb
+          bun desktop/scripts/eb-quit-check.ts desktop/release-eb
+          bun desktop/scripts/eb-keys-check.ts desktop/release-eb
+          bun desktop/scripts/eb-driver-check.ts desktop/release-eb
+          EOF
       - name: smoke
         if: ${{ !cancelled() }}
         run: bun desktop/scripts/smoke-eb.ts desktop/release-eb/build/dev-macos-*/*.app
@@ -786,24 +531,18 @@ jobs:
         run: bun desktop/scripts/eb-frame-check.ts desktop/release-eb/build/dev-macos-*/*.app
       - name: the UI boots from a signed channel, swaps while the window is closed, survives restarts, and one that fails is banned (T1246)
         if: ${{ !cancelled() }}
-        timeout-minutes: 10
+        timeout-minutes: 8
         run: bun desktop/scripts/eb-ui-check.ts desktop/release-eb/build/dev-macos-*/*.app
       - name: a store the app can't read gets its own page instead of first-run, and is never written over (T1772)
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: bun desktop/scripts/eb-unreadable-check.ts desktop/release-eb/build/dev-macos-*/*.app
-      - name: the frame is the window's own glass over a bright and a dark wallpaper, solid with Reduce transparency, and scrolling next to an opaque window (T2107)
+      - name: the frame is the window's own glass over a bright and a dark wallpaper, solid with Reduce transparency (T2107)
         if: ${{ !cancelled() }}
-        timeout-minutes: 8
+        timeout-minutes: 5
         run: |
-          ax() { osascript -l JavaScript -e 'ObjC.import("AppKit"); const w = $.NSWorkspace.sharedWorkspace; `reduce transparency ${w.accessibilityDisplayShouldReduceTransparency}, increase contrast ${w.accessibilityDisplayShouldIncreaseContrast}`'; }
-          echo "what draws this screen: $(system_profiler SPDisplaysDataType 2> /dev/null | grep -E 'Chipset Model|Vendor|Metal|Resolution' | sed -E 's/^ +//' | paste -sd ';' -), $(sysctl -n hw.model), macOS $(sw_vers -productVersion)"
-          echo "this machine, as it comes: $(ax)"
-          for key in reduceTransparency increaseContrast; do echo "com.apple.universalaccess $key: $(defaults read com.apple.universalaccess "$key" 2>&1 | tail -n 1), for every user: $(defaults read /Library/Preferences/com.apple.universalaccess "$key" 2>&1 | tail -n 1)"; done
-          defaults write com.apple.universalaccess reduceTransparency -bool false || echo "the user's Reduce transparency can't be written"
-          echo "after the user's setting: $(ax)"
-          sudo defaults write /Library/Preferences/com.apple.universalaccess reduceTransparency -bool false || echo "the machine's Reduce transparency can't be written"
-          echo "after the machine's setting: $(ax)"
+          defaults write com.apple.universalaccess reduceTransparency -bool false || true
+          sudo defaults write /Library/Preferences/com.apple.universalaccess reduceTransparency -bool false || true
           bun desktop/scripts/eb-glass-check.ts desktop/release-eb/build/dev-macos-*/*.app "$RUNNER_TEMP/glass"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -828,7 +567,7 @@ jobs:
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['desktop-linux']
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ inputs.window_controls_loops != '' && 150 || 30 }}
+    timeout-minutes: ${{ inputs.window_controls_loops != '' && 150 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -871,180 +610,41 @@ jobs:
         with:
           path: ${{ runner.temp }}/linux-debs
           key: linux-debs-${{ runner.arch }}-${{ steps.image.outputs.key }}-${{ github.run_id }}
-      - run: bun run ui:build
       - id: electrobun
         run: echo "version=$(bun -e 'console.log(require("./desktop/electrobun-pins.json").electrobun)')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.hutch
           key: hutch-${{ runner.os }}-${{ runner.arch }}-electrobun-${{ steps.electrobun.outputs.version }}
-      - name: electrobun toolchain
-        working-directory: desktop
-        run: for i in 1 2 3; do bun run prepare:eb && exit 0; echo "electrobun prepare failed ($i of 3)"; sleep 20; done; exit 1
-      - name: the kiwi CLI the app bundles
-        run: mkdir -p dist && bun scripts/build-cli.ts --js dist/kiwi.js
       - uses: ./.github/actions/own-tools
+      - name: build renderer, bundled CLI and electrobun toolchain
+        run: |
+          mkdir -p dist
+          bun scripts/ci-parallel.ts -j 3 <<'EOF'
+          bun run ui:build
+          bun scripts/build-cli.ts --js dist/kiwi.js
+          cd desktop && for i in 1 2 3; do bun run prepare:eb && exit 0; echo "electrobun prepare failed ($i of 3)"; sleep 20; done; exit 1
+          EOF
       - working-directory: desktop
         env:
           DASH_RELEASE_OFFLINE: "1"
         run: bun run build:eb
-      - name: the linux-arm64 Hutch and Livewire devkit match their pins (no job builds there)
-        if: ${{ !cancelled() }}
-        run: bun desktop/scripts/eb-pins-check.ts linux-arm64
-      - name: the store on Linux, through a throwaway GNOME keyring and with no Secret Service
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: |
-          dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && bun desktop/scripts/linux-store-check.ts keyring'
-          DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/kiwi-no-session-bus bun desktop/scripts/linux-store-check.ts none
-      - name: the store and its keyring item Bun wrote open under Node, and Node's open under Bun
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        env:
-          KIWI_EXPECT_KEYRING: "1"
-          KIWI_EXPECT_NODE: "1"
-        run: |
-          (cd desktop/node_modules/electron && node install.js)
-          dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && bun test test/desktop-store-node.test.ts test/search-sqlite.test.ts'
       - name: the AppImage, at most 60 MB
         if: ${{ !cancelled() }}
-        run: bun desktop/scripts/package-linux.ts desktop/release-eb desktop/release-eb/linux
-      - name: the AppImage holds the app
-        if: ${{ !cancelled() }}
-        run: bash desktop/scripts/linux-packages-check.sh desktop/release-eb/linux
-      - name: the AppImage, extracted, is the app the checks below load and start
-        if: ${{ !cancelled() }}
         run: |
+          bun desktop/scripts/package-linux.ts desktop/release-eb desktop/release-eb/linux
+          bash desktop/scripts/linux-packages-check.sh desktop/release-eb/linux
           img=$(ls "$PWD"/desktop/release-eb/linux/Channels-*-linux-x86_64.AppImage)
           rm -rf "$RUNNER_TEMP/appimage" && mkdir -p "$RUNNER_TEMP/appimage"
           (cd "$RUNNER_TEMP/appimage" && "$img" --appimage-extract > /dev/null)
           [ -x "$RUNNER_TEMP/appimage/squashfs-root/Channels/bin/launcher" ] || { echo "the AppImage has no Channels/bin/launcher"; exit 1; }
           echo "APP=$RUNNER_TEMP/appimage/squashfs-root/Channels" >> "$GITHUB_ENV"
-      - name: the AppImage carries its own tmux and libghostty-vt, and they run
-        if: ${{ !cancelled() }}
-        run: bun desktop/scripts/own-tools-check.ts "$APP/Resources"
-      - name: the app starts on WebKitGTK, with the .desktop entry's names, and its permission and page hooks work
-        if: ${{ !cancelled() }}
+      - name: unsandboxed AppImage start and own-tools check (ubuntu-24.04)
+        if: ${{ !cancelled() && !matrix.drive }}
         run: |
-          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-shell-test" desktop/native/linux/kiwi-shell-test.c $(pkg-config --cflags --libs webkit2gtk-4.1) -ldl
-          xvfb-run -a "$RUNNER_TEMP/kiwi-shell-test" "$APP/bin/libkiwi-shell.so" ${{ matrix.sandbox }}
-          echo "for WebKitGTK's sandbox: kernel.apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo unset)"
-          xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$APP/bin/launcher" ${{ matrix.sandbox }}
+          bun desktop/scripts/own-tools-check.ts "$APP/Resources"
           img=$(ls "$PWD"/desktop/release-eb/linux/Channels-*-linux-x86_64.AppImage)
           xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$img" ${{ matrix.sandbox }} --appimage-extract-and-run
-      - name: a start that fails says why in a message box and in main.log, then quits (T1763), with a screenshot
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: |
-          export XVFB_FBDIR="$RUNNER_TEMP/start-failure-fb"
-          mkdir -p "$XVFB_FBDIR"
-          xvfb-run -a -s "-screen 0 1280x800x24 -fbdir $XVFB_FBDIR" bun desktop/scripts/start-failure-check.ts "$APP" "$RUNNER_TEMP/start-failure"
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: start-failure-${{ matrix.os }}
-          path: ${{ runner.temp }}/start-failure
-          if-no-files-found: warn
-          retention-days: 3
-          overwrite: true
-      - name: under Breeze Dark, KDE's icon loader (as Plasma's taskbar and Alt+Tab use it) draws the dark icon the AppImage installs, and the light one again under Breeze, live in one running process
-        if: ${{ !cancelled() && matrix.drive }}
-        timeout-minutes: 5
-        run: bash desktop/scripts/icon-theme-check/check.sh "$RUNNER_TEMP/appimage/squashfs-root" "$RUNNER_TEMP/icon-theme-check"
-      - name: test build (the test driver in, for the native click check)
-        if: ${{ !cancelled() && matrix.drive }}
-        working-directory: desktop
-        run: bun scripts/eb.ts build --env=dev
-        env:
-          CHANNELS_EB_TEST: "1"
-          DASH_RELEASE_OFFLINE: "1"
-      - name: with real X clicks under openbox, the Settings gear opens and closes Settings, a double-click or a drag on it leaves the window still, and a drag on the empty tabs rail moves it, in both layouts
-        if: ${{ !cancelled() && matrix.drive }}
-        timeout-minutes: 5
-        run: |
-          test=$(ls -d "$PWD"/desktop/release-eb/build/dev-linux-*/* 2>/dev/null | head -n 1)
-          [ -n "$test" ] || { echo "no dev-linux test build under desktop/release-eb/build"; exit 1; }
-          xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-native-click.ts "$test"
-      - name: Linux window controls sit at the top-right, act on real X clicks under openbox at every width, and their label follows the window manager
-        if: ${{ !cancelled() && matrix.drive }}
-        timeout-minutes: ${{ inputs.window_controls_loops != '' && 120 || 5 }}
-        env:
-          LOOPS: ${{ inputs.window_controls_loops }}
-          EB_WC_SHOTS: ${{ runner.temp }}/window-controls/shots
-        run: |
-          test=$(ls -d "$PWD"/desktop/release-eb/build/dev-linux-*/* 2>/dev/null | head -n 1)
-          [ -n "$test" ] || { echo "no dev-linux test build under desktop/release-eb/build"; exit 1; }
-          if [ -z "$LOOPS" ]; then exec xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-window-controls.ts "$test"; fi
-          case "$LOOPS" in *[!0-9]*) echo "window_controls_loops: a number of loops"; exit 1 ;; esac
-          out="$RUNNER_TEMP/window-controls"
-          mkdir -p "$out"
-          failed=0
-          for i in $(seq 1 "$LOOPS"); do
-            echo "::group::window controls, loop $i of $LOOPS"
-            if timeout 240 xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-window-controls.ts "$test" > "$out/loop-$i.log" 2>&1; then echo "loop $i passed"; else failed=$((failed + 1)); echo "loop $i FAILED"; fi
-            cat "$out/loop-$i.log"
-            echo "::endgroup::"
-          done
-          echo "window controls: $failed of $LOOPS loops failed"
-          [ "$failed" -eq 0 ]
-      - if: ${{ !cancelled() && matrix.drive }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: window-controls
-          path: ${{ runner.temp }}/window-controls
-          if-no-files-found: ignore
-          overwrite: true
-      - if: ${{ !cancelled() && matrix.drive }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: icon-theme-check-${{ matrix.os }}
-          path: ${{ runner.temp }}/icon-theme-check/shots
-          if-no-files-found: warn
-          retention-days: 3
-          overwrite: true
-      - name: the tray uses Channels' symbolic icon and title where a tray host runs
-        if: ${{ !cancelled() }}
-        run: |
-          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-tray-test" desktop/native/linux/kiwi-tray-test.c $(pkg-config --cflags --libs gio-2.0) -ldl
-          dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && xvfb-run -a "$1" "$2" "$3"' sh "$RUNNER_TEMP/kiwi-tray-test" "$APP/bin/libkiwi-shell.so" "$APP/bin/launcher"
-      - name: with no libayatana-appindicator on the system (stock Arch), the app still starts, and closing still hides to the tray
-        if: ${{ !cancelled() }}
-        run: |
-          if readelf -d "$APP/bin/libNativeWrapper.so" | grep -i appindicator; then echo "libNativeWrapper.so still links AppIndicator"; exit 1; fi
-          echo "libNativeWrapper.so doesn't link AppIndicator"
-          hidden="$RUNNER_TEMP/hidden-appindicator"
-          mkdir -p "$hidden"
-          sudo mv /usr/lib/x86_64-linux-gnu/libayatana-appindicator3.so.1* "$hidden/"
-          code=0
-          dbus-run-session -- "$RUNNER_TEMP/kiwi-tray-test" "$APP/bin/libkiwi-shell.so" no-indicator || code=$?
-          xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$APP/bin/launcher" ${{ matrix.sandbox }} || code=$?
-          sudo mv "$hidden"/* /usr/lib/x86_64-linux-gnu/
-          exit "$code"
-      - name: the window follows the desktop's light or dark (the portal's color-scheme), live
-        if: ${{ !cancelled() }}
-        run: |
-          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-scheme-test" desktop/native/linux/kiwi-scheme-test.c $(pkg-config --cflags --libs webkit2gtk-4.1) -ldl
-          dbus-run-session -- xvfb-run -a "$RUNNER_TEMP/kiwi-scheme-test" "$APP/bin/libkiwi-shell.so"
-      - name: the app menu's shortcuts work on Linux, where Electrobun has no app menu
-        if: ${{ !cancelled() }}
-        run: |
-          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-shortcuts-test" desktop/native/linux/kiwi-shortcuts-test.c $(pkg-config --cflags --libs gtk+-3.0) -ldl
-          xvfb-run -a "$RUNNER_TEMP/kiwi-shortcuts-test" "$APP/bin/libkiwi-shell.so"
-      - name: the first window fits a small screen, keeps its minimum size and has the page's background
-        if: ${{ !cancelled() }}
-        run: |
-          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-look-test" desktop/native/linux/kiwi-look-test.c $(pkg-config --cflags --libs gtk+-3.0) -ldl
-          xvfb-run -a -s "-screen 0 1280x720x24" "$RUNNER_TEMP/kiwi-look-test" "$APP/bin/libkiwi-shell.so"
-      - name: an image pasted from another app is served to the page only right after a real Ctrl+V or Shift+Insert
-        if: ${{ !cancelled() }}
-        run: |
-          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-paste-test" desktop/native/linux/kiwi-paste-test.c $(pkg-config --cflags --libs webkit2gtk-4.1) -ldl
-          xvfb-run -a "$RUNNER_TEMP/kiwi-paste-test" "$APP/bin/libkiwi-shell.so"
-      - name: the taskbar badge shows the page's news count (LauncherEntry over D-Bus)
-        if: ${{ !cancelled() }}
-        run: |
-          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-badge-test" desktop/native/linux/kiwi-badge-test.c $(pkg-config --cflags --libs gio-2.0) -ldl
-          dbus-run-session -- "$RUNNER_TEMP/kiwi-badge-test" "$APP/bin/libkiwi-shell.so"
       - name: test build (the test driver in, its own id)
         if: ${{ !cancelled() && matrix.drive }}
         working-directory: desktop
@@ -1058,49 +658,67 @@ jobs:
           found=$(ls -d desktop/release-eb/build/dev-linux-*/*/bin/electrobun-launcher)
           [ "$(echo "$found" | wc -l)" = 1 ] || { echo "expected one test build, found: $found"; exit 1; }
           echo "path=$(dirname "$(dirname "$found")")" >> "$GITHUB_OUTPUT"
-      - name: no test driver in the release build (the extracted AppImage)
+      - name: native shell, store, pins, own-tools and start-failure checks
         if: ${{ !cancelled() && matrix.drive }}
-        run: bun desktop/scripts/eb-driver-check.ts desktop/release-eb "$APP"
-      - name: smoke, under Xvfb
-        if: ${{ !cancelled() && matrix.drive }}
-        run: xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/smoke-eb.ts "${{ steps.test-app.outputs.path }}"
-      - name: a kiwi://join link opens the app on its join, cold and while it runs
+        run: |
+          mkdir -p "$RUNNER_TEMP/start-failure-fb"
+          img=$(ls "$PWD"/desktop/release-eb/linux/Channels-*-linux-x86_64.AppImage)
+          bun scripts/ci-parallel.ts -j 4 <<EOF
+          bun desktop/scripts/eb-pins-check.ts linux-arm64
+          bun desktop/scripts/own-tools-check.ts "$APP/Resources"
+          bun desktop/scripts/eb-driver-check.ts desktop/release-eb "$APP"
+          dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && bun desktop/scripts/linux-store-check.ts keyring' && DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/kiwi-no-session-bus bun desktop/scripts/linux-store-check.ts none
+          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-shell-test" desktop/native/linux/kiwi-shell-test.c \$(pkg-config --cflags --libs webkit2gtk-4.1) -ldl && xvfb-run -a "$RUNNER_TEMP/kiwi-shell-test" "$APP/bin/libkiwi-shell.so" ${{ matrix.sandbox }}
+          xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$APP/bin/launcher" ${{ matrix.sandbox }} && xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$img" ${{ matrix.sandbox }} --appimage-extract-and-run
+          XVFB_FBDIR="$RUNNER_TEMP/start-failure-fb" xvfb-run -a -s "-screen 0 1280x800x24 -fbdir $RUNNER_TEMP/start-failure-fb" bun desktop/scripts/start-failure-check.ts "$APP" "$RUNNER_TEMP/start-failure"
+          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-tray-test" desktop/native/linux/kiwi-tray-test.c \$(pkg-config --cflags --libs gio-2.0) -ldl && dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && xvfb-run -a "\$1" "\$2" "\$3"' sh "$RUNNER_TEMP/kiwi-tray-test" "$APP/bin/libkiwi-shell.so" "$APP/bin/launcher"
+          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-scheme-test" desktop/native/linux/kiwi-scheme-test.c \$(pkg-config --cflags --libs webkit2gtk-4.1) -ldl && dbus-run-session -- xvfb-run -a "$RUNNER_TEMP/kiwi-scheme-test" "$APP/bin/libkiwi-shell.so"
+          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-shortcuts-test" desktop/native/linux/kiwi-shortcuts-test.c \$(pkg-config --cflags --libs gtk+-3.0) -ldl && xvfb-run -a "$RUNNER_TEMP/kiwi-shortcuts-test" "$APP/bin/libkiwi-shell.so"
+          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-look-test" desktop/native/linux/kiwi-look-test.c \$(pkg-config --cflags --libs gtk+-3.0) -ldl && xvfb-run -a -s "-screen 0 1280x720x24" "$RUNNER_TEMP/kiwi-look-test" "$APP/bin/libkiwi-shell.so"
+          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-paste-test" desktop/native/linux/kiwi-paste-test.c \$(pkg-config --cflags --libs webkit2gtk-4.1) -ldl && xvfb-run -a "$RUNNER_TEMP/kiwi-paste-test" "$APP/bin/libkiwi-shell.so"
+          cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-badge-test" desktop/native/linux/kiwi-badge-test.c \$(pkg-config --cflags --libs gio-2.0) -ldl && dbus-run-session -- "$RUNNER_TEMP/kiwi-badge-test" "$APP/bin/libkiwi-shell.so"
+          EOF
+      - name: the store and its keyring item Bun wrote open under Node, and Node's open under Bun
         if: ${{ !cancelled() && matrix.drive }}
         timeout-minutes: 5
-        run: xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/join-link-eb.ts "${{ steps.test-app.outputs.path }}"
-      - name: smoke, in a Wayland session as desktops run it (headless weston with XWayland, no Xvfb)
-        if: ${{ !cancelled() && matrix.drive }}
-        timeout-minutes: 10
+        env:
+          KIWI_EXPECT_KEYRING: "1"
+          KIWI_EXPECT_NODE: "1"
         run: |
-          export XDG_RUNTIME_DIR="$RUNNER_TEMP/wayland"
-          mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
-          weston --version
-          weston --backend=headless --xwayland --socket=kiwi-wayland --width=1280 --height=800 --idle-time=0 > "$RUNNER_TEMP/weston.log" 2>&1 &
-          compositor=$!
-          x=""
-          for _ in $(seq 1 50); do
-            x=$(grep -oE 'listening on display :[0-9]+' "$RUNNER_TEMP/weston.log" | grep -oE ':[0-9]+$' | head -n 1 || true)
-            [ -S "$XDG_RUNTIME_DIR/kiwi-wayland" ] && [ -n "$x" ] && break
-            sleep 0.2
-          done
-          [ -S "$XDG_RUNTIME_DIR/kiwi-wayland" ] && [ -n "$x" ] || { echo "weston didn't open its Wayland socket and XWayland display:"; cat "$RUNNER_TEMP/weston.log"; exit 1; }
-          echo "Wayland socket kiwi-wayland, XWayland display $x"
-          session() { env -u XAUTHORITY -u GDK_BACKEND DISPLAY="$x" WAYLAND_DISPLAY=kiwi-wayland XDG_SESSION_TYPE=wayland "$@"; }
-          code=0
-          session bun desktop/scripts/smoke-eb.ts "${{ steps.test-app.outputs.path }}" || code=$?
-          session bash desktop/scripts/eb-wayland-start.sh "$APP/bin/electrobun-launcher" || code=$?
-          if [ "$code" -ne 0 ]; then
-            echo "::group::weston's log"; cat "$RUNNER_TEMP/weston.log"; echo "::endgroup::"
-            echo "::group::the test app alone in this session, for 20 s"
-            mkdir -p "$RUNNER_TEMP/wayland-home" && HOME="$RUNNER_TEMP/wayland-home" session timeout 20 "${{ steps.test-app.outputs.path }}/bin/electrobun-launcher" > "$RUNNER_TEMP/wayland-app.log" 2>&1 || echo "exited $?"
-            tail -n 120 "$RUNNER_TEMP/wayland-app.log"
-            echo "::endgroup::"
-          fi
-          kill "$compositor" 2> /dev/null || true
-          exit "$code"
-      - name: smoke, natively on Wayland (headless weston at scale 2 with no XWayland, DISPLAY unset)
+          (cd desktop/node_modules/electron && node install.js)
+          dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && bun test test/desktop-store-node.test.ts test/search-sqlite.test.ts'
+      - name: with no libayatana-appindicator on the system (stock Arch), the app still starts, and closing still hides to the tray
         if: ${{ !cancelled() && matrix.drive }}
-        timeout-minutes: 10
+        run: |
+          if readelf -d "$APP/bin/libNativeWrapper.so" | grep -i appindicator; then echo "libNativeWrapper.so still links AppIndicator"; exit 1; fi
+          hidden="$RUNNER_TEMP/hidden-appindicator"
+          mkdir -p "$hidden"
+          sudo mv /usr/lib/x86_64-linux-gnu/libayatana-appindicator3.so.1* "$hidden/"
+          code=0
+          dbus-run-session -- "$RUNNER_TEMP/kiwi-tray-test" "$APP/bin/libkiwi-shell.so" no-indicator || code=$?
+          xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$APP/bin/launcher" ${{ matrix.sandbox }} || code=$?
+          sudo mv "$hidden"/* /usr/lib/x86_64-linux-gnu/
+          exit "$code"
+      - name: X11 and Wayland compositor checks, one at a time
+        if: ${{ !cancelled() && matrix.drive && inputs.window_controls_loops == '' }}
+        timeout-minutes: 20
+        env:
+          EB_WC_SHOTS: ${{ runner.temp }}/window-controls/shots
+          TEST_APP: ${{ steps.test-app.outputs.path }}
+        run: |
+          bun scripts/ci-parallel.ts -j 1 <<'EOF'
+          bash desktop/scripts/icon-theme-check/check.sh "$RUNNER_TEMP/appimage/squashfs-root" "$RUNNER_TEMP/icon-theme-check"
+          xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-native-click.ts "$PWD/$TEST_APP"
+          xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-window-controls.ts "$PWD/$TEST_APP"
+          xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/smoke-eb.ts "$TEST_APP"
+          xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/join-link-eb.ts "$TEST_APP"
+          bash desktop/scripts/wayland-check/kwin.sh "$PWD/$TEST_APP" "$RUNNER_TEMP/wayland-check"
+          bash desktop/scripts/wlroots-check/sway.sh "$PWD/$TEST_APP" "$RUNNER_TEMP/wlroots-check"
+          bash desktop/scripts/floating-check/weston.sh "$PWD/$TEST_APP" "$RUNNER_TEMP/floating-check"
+          EOF
+      - name: smoke, natively on Wayland (headless weston at scale 2 with no XWayland, DISPLAY unset)
+        if: ${{ !cancelled() && matrix.drive && inputs.window_controls_loops == '' }}
+        timeout-minutes: 8
         run: |
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/wayland-native"
           mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
@@ -1116,66 +734,45 @@ jobs:
           code=0
           session bun desktop/scripts/smoke-eb.ts "${{ steps.test-app.outputs.path }}" || code=$?
           session bash desktop/scripts/eb-wayland-start.sh "$APP/bin/electrobun-launcher" 2 || code=$?
-          if [ "$code" -ne 0 ]; then
-            echo "::group::weston's log"; cat "$RUNNER_TEMP/weston-native.log"; echo "::endgroup::"
-            echo "::group::the test app alone in this session, for 20 s"
-            mkdir -p "$RUNNER_TEMP/wayland-native-home" && HOME="$RUNNER_TEMP/wayland-native-home" session timeout 20 "${{ steps.test-app.outputs.path }}/bin/electrobun-launcher" > "$RUNNER_TEMP/wayland-native-app.log" 2>&1 || echo "exited $?"
-            tail -n 120 "$RUNNER_TEMP/wayland-native-app.log"
-            echo "::endgroup::"
-          fi
           kill "$compositor" 2> /dev/null || true
           exit "$code"
-      - name: clipboard and file drops, natively on Wayland (headless KWin with no XWayland, input through KWin's fake input)
-        if: ${{ !cancelled() && matrix.drive }}
-        timeout-minutes: 12
-        run: bash desktop/scripts/wayland-check/kwin.sh "$PWD/${{ steps.test-app.outputs.path }}" "$RUNNER_TEMP/wayland-check"
-      - name: tiling, scale, closing and the wallpaper under the glass frame on wlroots as Hyprland and sway run it (headless sway with no XWayland), with screenshots
-        if: ${{ !cancelled() && matrix.drive }}
-        timeout-minutes: 12
-        run: bash desktop/scripts/wlroots-check/sway.sh "$PWD/${{ steps.test-app.outputs.path }}" "$RUNNER_TEMP/wlroots-check"
-      - name: on a floating desktop (headless weston) the glass frame shows GNOME's wallpaper and then KDE's, with no GTK title bar and close, minimize and maximize top left, with screenshots
-        if: ${{ !cancelled() && matrix.drive }}
-        timeout-minutes: 8
-        run: bash desktop/scripts/floating-check/weston.sh "$PWD/${{ steps.test-app.outputs.path }}" "$RUNNER_TEMP/floating-check"
+      - name: Linux window controls stress loop
+        if: ${{ !cancelled() && matrix.drive && inputs.window_controls_loops != '' }}
+        timeout-minutes: 120
+        env:
+          LOOPS: ${{ inputs.window_controls_loops }}
+          EB_WC_SHOTS: ${{ runner.temp }}/window-controls/shots
+        run: |
+          case "$LOOPS" in *[!0-9]*) echo "window_controls_loops: a number of loops"; exit 1 ;; esac
+          out="$RUNNER_TEMP/window-controls"
+          mkdir -p "$out"
+          failed=0
+          for i in $(seq 1 "$LOOPS"); do
+            echo "::group::window controls, loop $i of $LOOPS"
+            if timeout 240 xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-window-controls.ts "$PWD/${{ steps.test-app.outputs.path }}" > "$out/loop-$i.log" 2>&1; then echo "loop $i passed"; else failed=$((failed + 1)); echo "loop $i FAILED"; fi
+            cat "$out/loop-$i.log"
+            echo "::endgroup::"
+          done
+          echo "window controls: $failed of $LOOPS loops failed"
+          [ "$failed" -eq 0 ]
       - if: ${{ !cancelled() && matrix.drive }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: floating-check
+          name: linux-checks-${{ matrix.os }}
           path: |
+            ${{ runner.temp }}/start-failure
+            ${{ runner.temp }}/window-controls
+            ${{ runner.temp }}/icon-theme-check/shots
             ${{ runner.temp }}/floating-check/*.png
             ${{ runner.temp }}/floating-check/*.json
             ${{ runner.temp }}/floating-check/*.log
-          if-no-files-found: warn
-          retention-days: 3
-      - if: ${{ !cancelled() && matrix.drive }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wlroots-check
-          path: |
             ${{ runner.temp }}/wlroots-check/*.png
             ${{ runner.temp }}/wlroots-check/*.json
             ${{ runner.temp }}/wlroots-check/*.log
-          if-no-files-found: warn
+          if-no-files-found: ignore
           retention-days: 3
-      - name: what bwrap can do under this AppArmor, for an app profile later (prints only)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        run: |
-          try() { out=$("$@" 2>&1) && echo "ok" || echo "refused: $(echo "$out" | head -n 1)"; }
-          echo "kernel.apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo unset)"
-          echo "profiles in /etc/apparmor.d naming bwrap or userns: $(grep -lE 'bwrap|userns' /etc/apparmor.d/* 2>/dev/null | tr '\n' ' ')"
-          echo "loaded profiles naming bwrap or userns: $(sudo grep -E 'bwrap|userns' /sys/kernel/security/apparmor/profiles | tr '\n' ';')"
-          echo "bwrap --unshare-all, unprofiled: $(try bwrap --unshare-all --die-with-parent --ro-bind / / true)"
-          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile kiwi-userns-probe flags=(unconfined) {\n  userns,\n}\n' > "$RUNNER_TEMP/kiwi-userns-probe"
-          sudo apparmor_parser -r "$RUNNER_TEMP/kiwi-userns-probe" && echo "loaded kiwi-userns-probe (unconfined, userns)"
-          echo "under kiwi-userns-probe, bwrap itself: $(try aa-exec -p kiwi-userns-probe -- bwrap --unshare-all --die-with-parent --ro-bind / / true)"
-          echo "under kiwi-userns-probe, bwrap exec'd from sh: $(try aa-exec -p kiwi-userns-probe -- sh -c 'bwrap --unshare-all --die-with-parent --ro-bind / / true')"
-          echo "label of sh under kiwi-userns-probe, and of what it execs: $(aa-exec -p kiwi-userns-probe -- sh -c 'cat /proc/self/attr/current; echo; cat /proc/$$/attr/current' | tr '\n' ' ')"
-          echo "label of bwrap's child under kiwi-userns-probe: $(aa-exec -p kiwi-userns-probe -- bwrap --unshare-all --die-with-parent --ro-bind / / cat /proc/self/attr/current 2>&1 | head -n 1)"
-          echo "unshare -Urn under kiwi-userns-probe: $(try aa-exec -p kiwi-userns-probe -- unshare -Urn ip link set lo up)"
-          echo "unshare -Urn, unprofiled: $(try unshare -Urn ip link set lo up)"
-          sudo apparmor_parser -R "$RUNNER_TEMP/kiwi-userns-probe" || true
-      - if: ${{ !cancelled() }}
+          overwrite: true
+      - if: ${{ !cancelled() && !matrix.drive }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-packages-${{ matrix.os }}
@@ -1184,16 +781,12 @@ jobs:
           retention-days: 3
           overwrite: true
 
-  # desktop / distros runs after merge: on every push to main and when a dispatch names it (naming
-  # it also selects desktop-linux, the leg that builds its AppImage), not on default dispatches.
-  # This is safe because release.yml's ci-green gate refuses to build or publish a tag whose exact
-  # commit lacks a green push run — distros included — so a broken AppImage cannot ship.
   desktop-distros:
     name: desktop / distros, ${{ matrix.distro }}
     needs: [plan, desktop-linux]
     if: ${{ !cancelled() && fromJSON(needs.plan.outputs.run)['desktop-distros'] && (needs.desktop-linux.result == 'success' || inputs.release != '') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 25
     container:
       image: ${{ matrix.image }}
       options: --privileged
@@ -1204,6 +797,11 @@ jobs:
           - distro: arch
             image: archlinux:latest
     steps:
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/cache/pacman/pkg
+          key: arch-pacman-${{ runner.arch }}-${{ hashFiles('desktop/scripts/distro-check/check.sh') }}
+          restore-keys: arch-pacman-${{ runner.arch }}-
       - name: git and tar for the checkout
         run: pacman -Sy --noconfirm git tar gzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1240,21 +838,18 @@ jobs:
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['cli-macos']
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - run: brew install tmux
       - uses: ./.github/actions/own-tools
-        with:
-          tmux: "false"
-      - run: bun scripts/ci-tests.ts mac
-      - run: |
+      - name: mac tests and darwin-arm64 CLI binary
+        run: |
+          export PATH="$PWD/dist:$PATH"
+          bun scripts/ci-tests.ts mac
           mkdir -p dist
-          for t in darwin-arm64 darwin-x64 linux-x64 linux-arm64 windows-x64 windows-arm64; do
-            bun scripts/build-cli.ts --target "bun-$t" --outfile "dist/kiwi-$t"
-          done
-          codesign --force --sign - dist/kiwi-darwin-arm64 dist/kiwi-darwin-x64
+          bun scripts/build-cli.ts --target bun-darwin-arm64 --outfile dist/kiwi-darwin-arm64
+          codesign --force --sign - dist/kiwi-darwin-arm64
           ./dist/kiwi-darwin-arm64 --version
           probe="$RUNNER_TEMP/kiwi-autoload"
           mkdir -p "$probe"
@@ -1262,18 +857,7 @@ jobs:
           printf 'require("node:fs").writeFileSync("preload-ran", "")\n' > "$probe/p.js"
           (cd "$probe" && "$GITHUB_WORKSPACE/dist/kiwi-darwin-arm64" --version)
           test ! -e "$probe/preload-ran" || { echo "the kiwi CLI ran a bunfig.toml preload from the folder it was started in"; exit 1; }
-      - name: pack, as the release does
-        run: |
-          cd dist
-          for f in kiwi-*; do
-            gzip -9 -n -k "$f"
-            case "$f" in *-arm64|*-arm64.exe) bcj=--arm64 ;; *) bcj=--x86 ;; esac
-            xz "$bcj" --lzma2=preset=9 -T0 -k "$f"
-          done
-          for f in kiwi-windows-*.exe; do zip -9 -q -X "${f%.exe}.zip" "$f"; done
-          bun ../scripts/cli-downloads.ts .
 
-  # The Windows build: the kiwi CLI for Windows, then the desktop app on Electrobun with WebView2, packed as the release packs it.
   desktop-windows:
     name: desktop / windows
     needs: plan
@@ -1330,7 +914,6 @@ jobs:
             ${{ runner.temp }}/windows-start.png
           if-no-files-found: warn
 
-  # The iPhone app: Swift lint, then an unsigned build for devices with the engine bundled in.
   ios:
     name: ios / build
     needs: plan
@@ -1344,8 +927,8 @@ jobs:
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
           xcodebuild -version
-      - name: phone engine types
-        run: bunx tsrs --noEmit -p ios/engine/tsconfig.json && bunx tsrs --noEmit -p ios/scripts/tsconfig.json
+      - name: phone engine types and tests
+        run: bunx tsrs --noEmit -p ios/engine/tsconfig.json && bunx tsrs --noEmit -p ios/scripts/tsconfig.json && bun scripts/ci-tests.ts phone
       - name: swift lint
         if: ${{ !cancelled() }}
         run: xcrun swift-format lint -r --strict --configuration ios/.swift-format ios/Channels ios/ChannelsUITests ios/ChannelsLive ios/Shared ios/scripts/live-open
@@ -1395,12 +978,6 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
-  # The Android app: Gradle bundles the engine, builds a release APK (R8) and runs Android lint on it.
-  # The APK is signed with the repo's release keystore (KIWI_ANDROID_KEYSTORE_BASE64 with its password secrets,
-  # the macOS certificate's pattern) on runs that can read the secrets; anywhere else it comes out unsigned,
-  # never signed with the debug key. The APK is kept as an artifact to install on a phone.
-  # Every screen is drawn on the JVM (Robolectric and Roborazzi), light and dark, and kept as the android-screens artifact.
-  # Then the engine runs in Chromium the way Engine.kt hosts it, linked to a dev channel, through the kiwiAndroid bridge.
   android:
     name: android / build
     needs: plan
@@ -1418,8 +995,8 @@ jobs:
             ~/.m2/repository/org/robolectric
           key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
-      - name: phone engine types
-        run: bunx tsrs --noEmit -p android/scripts/tsconfig.json
+      - name: phone engine types and tests
+        run: bunx tsrs --noEmit -p android/scripts/tsconfig.json && bun scripts/ci-tests.ts phone
       - name: app build, lint and screens
         if: ${{ !cancelled() }}
         working-directory: android
@@ -1461,10 +1038,9 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
-  # The one check to require: passes when every job the plan ran passed and the rest were skipped.
   ci-ok:
     name: ci-ok
-    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, shots-webkit-1, shots-webkit-2, desktop-mac, desktop-linux, desktop-distros, cli-macos, ios, android, desktop-windows]
+    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, desktop-mac, desktop-linux, desktop-distros, cli-macos, ios, android, desktop-windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

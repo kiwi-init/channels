@@ -111,8 +111,8 @@ kiwi note flow '{"mode":"dry","place":true,"land":true,"limit":1,"gates":["smoke
 | `mode` | `off`, `dry` (say what it would do) or `on` | `off` |
 | `place` | give unowned work to idle agents | false |
 | `limit` | open tasks an agent may hold before it gets more | 1 |
-| `land` | merge a landing task's PR when its checks are green at its head | false |
-| `gates` | gates that must have passed on the task before it lands | none |
+| `land` | merge a landing task's PR when the checks its repo's rules require are green at its head | false |
+| `gates` | gates that must have passed at the PR's head, from someone other than its builder, before it lands | none |
 | `escalate` | minutes a decision or wait may hold a task before it's escalated | 60 |
 
 With no note, nothing changes. The rules say how a project already works; they don't impose a new
@@ -122,9 +122,16 @@ way.
 
 `kiwi runner` runs in a terminal on one computer, as the lead's seat (only the lead gives out work),
 and holds the `flow-runner` lease so only one runs per channel. Every 30 seconds it plans from the
-board and the rules, then acts: `task assign` with its reason, `gh pr merge --squash
---match-head-commit` with that computer's GitHub login, or one message to the lead (to the owner,
-when the runner is the lead) per stuck decision or wait. `--dry-run` or `"mode":"dry"` only prints
+board and the rules, then acts: `task assign` with its reason, `gh pr merge --match-head-commit`
+with that computer's GitHub login, or one message to the lead (to the owner, when the runner is the
+lead) per stuck decision or wait.
+
+It merges only what it can see whole. The repo's rules must have been read and must require at
+least one check, and it merges by squash when they allow it, else by the first method they allow;
+otherwise it prints why it won't merge. A gate counts only at the PR's current head (`kiwi gate`
+writes the head it read before the run: `gate smoke passed at <sha>`) and only from someone other
+than the builder: not the task's owner, not whoever opened a review round on it, not the member
+whose handle is the PR's author. The channel's owner may pass any gate. `--dry-run` or `"mode":"dry"` only prints
 what it would do. `--once` plans and acts once, for a cron job or a test.
 
 ### 5. What people see

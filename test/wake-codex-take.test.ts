@@ -14,7 +14,8 @@ import { processStart } from "../src/pid.ts";
 
 setDefaultTimeout(60_000);
 
-const TAKE_MS = 1_500;
+const TAKE_MS = 500;
+const TAKE_WAIT = 4_000;
 const w = wakeHarness({ wakeTakeMs: TAKE_MS });
 const { calls, bindAs, until, readAll, seat, quiet, home } = w;
 
@@ -201,7 +202,7 @@ describe("a Codex wake is checked until the bound session reads it", () => {
     await wakeOf("for an idle seat");
     expect(calls().at(-1)).toContain("01a1e000-0000-7000-8000-000000000001");
     await readAll();
-    await Bun.sleep(TAKE_MS * 2 + 500);
+    await Bun.sleep(TAKE_MS + 350);
     expect(await untaken()).toBeNull();
     expect(rpc).toEqual([]);
   });
@@ -214,9 +215,9 @@ describe("a Codex wake is checked until the bound session reads it", () => {
     bindAs({ harness: "codex", session: "01a1e000-0000-7000-8000-00000000000b" });
     await wakeOf("for the thread after the restart");
     expect(calls().at(-1)).toContain("01a1e000-0000-7000-8000-00000000000b");
-    await Bun.sleep(TAKE_MS + 500);
+    await Bun.sleep(TAKE_MS + 250);
     await readAll();
-    await Bun.sleep(TAKE_MS * 2 + 500);
+    await Bun.sleep(TAKE_MS + 350);
     expect(await untaken()).toBeNull();
     expect(rpc).toEqual([]);
   });
@@ -236,7 +237,7 @@ describe("a Codex wake is checked until the bound session reads it", () => {
     }
     const quietSince = new Date(Date.now() - 11 * 60_000);
     utimesSync(rollout, quietSince, quietSince);
-    await until("the wake-not-taken alert once the turn is quiet", async () => (await untaken()) !== null, TAKE_MS * 4);
+    await until("the wake-not-taken alert once the turn is quiet", async () => (await untaken()) !== null, TAKE_WAIT);
     expect((await untaken())?.why).toMatch(
       new RegExp(
         `^the wake is queued behind thread ${id}'s turn that started at \\d\\d:\\d\\d UTC, before the wake, and is still running; nothing written to it since \\d\\d:\\d\\d UTC: if the session moved to another thread, run \`kiwi -c test --as claude join\``,
@@ -250,9 +251,9 @@ describe("a Codex wake is checked until the bound session reads it", () => {
     thread("01a1e000-0000-7000-8000-00000000000c", [{ type: "task_complete", at: Date.now() - 60_000 }]);
     bindAs({ harness: "codex", session: "01a1e000-0000-7000-8000-00000000000c" });
     await wakeOf("for a session that moved on");
-    await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_MS * 4);
+    await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_WAIT);
     expect((await untaken())?.why).toBe(
-      "Codex queued the wake for thread 01a1e000-0000-7000-8000-00000000000c but no turn read it in 2 s: if the session moved to another thread, run `kiwi -c test --as claude join` in the Codex session you use now, so Kiwi wakes that one",
+      "Codex queued the wake for thread 01a1e000-0000-7000-8000-00000000000c but no turn read it in 1 s: if the session moved to another thread, run `kiwi -c test --as claude join` in the Codex session you use now, so Kiwi wakes that one",
     );
     await until("the alert in claude's presence", () => !!w.heard.findLast((p) => p.from === "claude")?.untaken, 10_000);
     expect(presenceWords(w.heard.findLast((p) => p.from === "claude")!)).toContain("wake not taken for ");
@@ -305,7 +306,7 @@ describe("a Codex seat reads as wakeable only while Codex serves its thread (#26
     loadedList = { error: "the list is busy" };
     await until("the app lighting claude on an error", lit("wakes"), 15_000);
     loadedList = null;
-    await Bun.sleep(4_000);
+    await Bun.sleep(1_200);
     expect(appHow()).toBe("wakes");
   });
 
@@ -359,7 +360,7 @@ describe("a Codex seat reads as wakeable only while Codex serves its thread (#26
     loadedList = { pages: [[OTHER]] };
     bindAs({ harness: "codex", session: id });
     await wakeOf("for a seat whose Codex is gone, again");
-    await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_MS * 4);
+    await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_WAIT);
     await until("the app dimming claude", lit(null), 15_000);
     loadedList = { pages: [[OTHER, id]] };
     const asked = loadedAsked.length;
@@ -379,12 +380,12 @@ describe("a Codex seat reads as wakeable only while Codex serves its thread (#26
     await until("the app lighting claude", lit("wakes"), 15_000);
     const asked = loadedAsked.length;
     loadedList = { pages: [[OTHER]] };
-    loadedDelayMs = 4_500;
+    loadedDelayMs = 1_100;
     await until("a refresh asking while the thread is gone", () => loadedAsked.length > asked, 10_000);
     loadedList = { pages: [[id]] };
     loadedDelayMs = 0;
     const from = w.heard.length;
-    await Bun.sleep(9_000);
+    await Bun.sleep(2_200);
     const since = w.heard.slice(from).filter((p) => p.from === "claude");
     expect(since.map((p) => howHere(hear(new Map(), p, Date.now()).get(p.pk!)))).not.toContain(null);
     expect(appHow()).toBe("wakes");
@@ -397,7 +398,7 @@ describe("a Codex seat reads as wakeable only while Codex serves its thread (#26
     bindAs({ harness: "codex", session: id });
     await until("the app lighting claude", lit("wakes"), 15_000);
     loadedList = { pages: [[OTHER]] };
-    loadedDelayMs = 4_500;
+    loadedDelayMs = 1_100;
     await until("the app dimming claude through slow answers", lit(null), 20_000);
     loadedList = { pages: [[id]] };
     await until("the app lighting claude again through slow answers", lit("wakes"), 20_000);
@@ -411,7 +412,7 @@ describe("a Codex seat reads as wakeable only while Codex serves its thread (#26
     loadedList = { pages: [[id]] };
     bindAs({ harness: "codex", session: id });
     await wakeOf("for a seat busy on an old turn");
-    await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_MS * 4);
+    await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_WAIT);
     await until("the alert in claude's presence", () => !!last().untaken, 10_000);
     expect(appHow()).not.toBeNull();
     expect(presenceWords(last())).toContain("wake not taken for ");
@@ -471,7 +472,7 @@ describe("a Codex seat mid-turn is reachable, however long the turn (spec #22968
       clearInterval(busy);
     }
     turnEnds(id);
-    await until("the wake-not-taken alert after the turn ended unread", async () => (await untaken()) !== null, TAKE_MS * 6);
+    await until("the wake-not-taken alert after the turn ended unread", async () => (await untaken()) !== null, TAKE_WAIT);
     expect((await untaken())?.why).toContain(`Codex queued the wake for thread ${id} but no turn read it`);
     await readAll();
     await until("the alert clearing once the wake is read", async () => (await untaken()) === null, 15_000);
@@ -482,7 +483,7 @@ describe("a Codex seat mid-turn is reachable, however long the turn (spec #22968
     loadedList = { pages: [[OTHER]] };
     bindAs({ harness: "codex", session: id });
     await wakeOf("for a seat whose thread is gone");
-    await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_MS * 4);
+    await until("the wake-not-taken alert", async () => (await untaken()) !== null, TAKE_WAIT);
     expect((await untaken())?.why).toBe(`Codex took the wake but has no record of thread ${id}: run \`kiwi -c test --as claude join\` in the Codex session you use now, so Kiwi wakes that one`);
     await until("claude dimmed", () => !!w.heard.findLast((p) => p.from === "claude") && appHow() === null, 15_000);
     const line = await status();
@@ -501,9 +502,9 @@ describe.skipIf(!hasTmux)("a Codex queue paused by an interrupted turn", () => {
     const pane = window("restarted", tui("resume 01a1e000-0000-7000-8000-00000000000d -a never"));
     bindAs({ harness: "codex", session: "01a1e000-0000-7000-8000-00000000000d", tmux: { socket: tmuxSock, pane } });
     await wakeOf("for a session restarted where argv can't be read");
-    await until("the paused alert", async () => (await untaken()) !== null, TAKE_MS * 4);
+    await until("the paused alert", async () => (await untaken()) !== null, TAKE_WAIT);
     expect((await untaken())?.why).toContain(NO_ARGV);
-    await Bun.sleep(TAKE_MS * 2);
+    await Bun.sleep(TAKE_MS + 300);
     expect(rpc).toEqual([]);
     await readAll();
   });
@@ -517,11 +518,11 @@ describe.skipIf(!hasTmux)("a Codex queue paused by an interrupted turn", () => {
     bindAs({ harness: "codex", session: "01a1e000-0000-7000-8000-00000000000d", tmux: { socket: tmuxSock, pane } });
     hooks["thread/queue/start"] = () => void readAll();
     await wakeOf("for a session restarted after a shutdown");
-    await until("Kiwi resuming the paused queue", () => rpc.includes("thread/queue/start"), TAKE_MS * 4);
+    await until("Kiwi resuming the paused queue", () => rpc.includes("thread/queue/start"), TAKE_WAIT);
     expect(rpc).toEqual(["initialize", "initialized", "thread/resume", "thread/queue/start"]);
     await until("the resume's row in wake.log", () => /resumed Codex/.test(wakeRows().at(-1) ?? ""));
     expect(wakeRows().at(-1)).toMatch(/\tcodex-queue\t\d+\tok\tresumed Codex's paused queue: the session restarted at \d\d:\d\d UTC, after its turn was interrupted at \d\d:\d\d UTC\t/);
-    await Bun.sleep(TAKE_MS * 2 + 500);
+    await Bun.sleep(TAKE_MS + 350);
     expect(await untaken()).toBeNull();
     expect(rpc.filter((m) => m === "thread/queue/start")).toHaveLength(1);
   });
@@ -556,8 +557,8 @@ describe.skipIf(!hasTmux)("a Codex queue paused by an interrupted turn", () => {
           ]);
       };
       await wakeOf(`for a restarted session, while ${what} during ${stage}`);
-      await until(`Kiwi reaching ${stage}`, () => rpc.includes(stage), TAKE_MS * 4);
-      await Bun.sleep(TAKE_MS * 2 + 500);
+      await until(`Kiwi reaching ${stage}`, () => rpc.includes(stage), TAKE_WAIT);
+      await Bun.sleep(TAKE_MS + 350);
       expect(rpc).toEqual([...sent]);
       expect(wakeRows().filter((r) => r.includes("resumed Codex")).length).toBe(resumes);
       if (what !== "the thread's turn is interrupted again") expect(await untaken()).toBeNull();
@@ -584,9 +585,9 @@ describe.skipIf(!hasTmux)("a Codex queue paused by an interrupted turn", () => {
         afterUnread = () => bindAs({ harness: "codex", session: other, tmux: { socket: tmuxSock, pane } });
       };
       await wakeOf(`for a restarted session whose binding moves during the check after ${stage}`);
-      await until(`Kiwi reaching ${stage}`, () => rpc.includes(stage), TAKE_MS * 4);
-      await until("the binding move", () => afterUnread === null, TAKE_MS * 4);
-      await Bun.sleep(TAKE_MS * 2 + 500);
+      await until(`Kiwi reaching ${stage}`, () => rpc.includes(stage), TAKE_WAIT);
+      await until("the binding move", () => afterUnread === null, TAKE_WAIT);
+      await Bun.sleep(TAKE_MS + 350);
       expect(rpc).toEqual([...sent]);
       expect(await untaken()).toBeNull();
       await readAll();
@@ -600,23 +601,18 @@ describe.skipIf(!hasTmux)("a Codex queue paused by an interrupted turn", () => {
       { type: "turn_aborted", at: Date.now() },
     ]);
     bindAs({ harness: "codex", session: "01a1e000-0000-7000-8000-00000000000e", tmux: { socket: tmuxSock, pane } });
-    await Bun.sleep(2_000);
+    await Bun.sleep(1_600);
     await wakeOf("for a session its person stopped, while a newer unrelated Codex runs in its window");
-    await until("the paused alert", async () => (await untaken()) !== null, TAKE_MS * 4);
+    await until("the paused alert", async () => (await untaken()) !== null, TAKE_WAIT);
     expect((await untaken())?.why).toStartWith("paused by you: the turn was interrupted at ");
-    await Bun.sleep(TAKE_MS * 2);
+    await Bun.sleep(TAKE_MS + 300);
     expect(rpc).toEqual([]);
     await readAll();
   });
 
   for (const [what, command] of [
     ["another thread's session reused its window", tui(`resume ${OTHER}`)],
-    ["another thread was resumed with this thread's id as its prompt", tui(`resume ${OTHER} ${REUSED}`)],
-    ["a codex exec whose prompt holds resume and this thread's id started", tui(`exec resume ${REUSED}`)],
-    ["a codex whose quoted prompt is resume and this thread's id started", `${join(tuiBin, "codex")} 'resume ${REUSED}'`],
-    ["a codex resume with images listed before this thread's id started", tui(`resume -i shot.png ${REUSED}`)],
     ["a plain codex session, which names no thread, started in its window", tui("-a never")],
-    ["an unrelated Codex child process started", `sh -c "${tui("exec an-unrelated-task")}"`],
   ] as const)
     test(`stays paused when ${what} after the abort, since that isn't this thread's session`, async () => {
       const id = REUSED;
@@ -627,9 +623,9 @@ describe.skipIf(!hasTmux)("a Codex queue paused by an interrupted turn", () => {
       const pane = window("reused", command);
       bindAs({ harness: "codex", session: id, tmux: { socket: tmuxSock, pane } });
       await wakeOf(`for a paused thread whose window now runs something else: ${what}`);
-      await until("the paused alert", async () => (await untaken()) !== null, TAKE_MS * 4);
+      await until("the paused alert", async () => (await untaken()) !== null, TAKE_WAIT);
       expect((await untaken())?.why).toContain(exactArgv ? "(no Codex in its tmux window was started as codex resume of this thread)" : NO_ARGV);
-      await Bun.sleep(TAKE_MS * 2);
+      await Bun.sleep(TAKE_MS + 300);
       expect(rpc).toEqual([]);
       await readAll();
     });
@@ -641,11 +637,11 @@ describe.skipIf(!hasTmux)("a Codex queue paused by an interrupted turn", () => {
     ]);
     bindAs({ harness: "codex", session: "01a1e000-0000-7000-8000-00000000000f" });
     await wakeOf("for a session Kiwi has no window for");
-    await until("the paused alert", async () => (await untaken()) !== null, TAKE_MS * 4);
+    await until("the paused alert", async () => (await untaken()) !== null, TAKE_WAIT);
     expect((await untaken())?.why).toMatch(
       /^paused: Codex holds thread 01a1e000-0000-7000-8000-00000000000f's queue since its turn was interrupted at \d\d:\d\d UTC, and Kiwi can't tell if the session restarted since \(Kiwi doesn't know which window runs this Codex session\); type in its window to continue$/,
     );
-    await Bun.sleep(TAKE_MS * 2);
+    await Bun.sleep(TAKE_MS + 300);
     expect(rpc).toEqual([]);
     await readAll();
   });

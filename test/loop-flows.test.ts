@@ -101,7 +101,7 @@ process.on("SIGTERM", () => { say({ kind: "term", pid: process.pid }); process.e
 const argv = process.argv.slice(2);
 reg("busy");
 say({ kind: "start", harness: "claude", pid: process.pid, argv, token: !!process.env.KIWI_SEAT_TOKEN, as: process.env.KIWI_AS, channel: process.env.KIWI_CHANNEL, loop: process.env.KIWI_LOOP, loopTask: process.env.KIWI_LOOP_TASK, marker: !!process.env.CLAUDE_CODE_SESSION_ID });
-await Bun.sleep(1_500);
+await Bun.sleep(400);
 const task = /This session is for (T\\d+)/.exec(argv.at(-1) ?? "")?.[1];
 if (task && !(argv.at(-1) ?? "").includes("“loop hold”")) {
   const p = Bun.spawn(${JSON.stringify(kiwiCmd([]))}.concat(["task", "done", task]), { env: { ...process.env, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: sessionId, CLAUDE_PID: String(process.pid) }, stdout: "pipe", stderr: "pipe" });
@@ -138,7 +138,7 @@ line({ type: "session_meta", payload: { id: thread, cwd: process.cwd(), originat
 line({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: argv.at(-1) }] } });
 line({ type: "event_msg", payload: { type: "task_started" } });
 say({ kind: "start", harness: "codex", pid: process.pid, argv, token: !!process.env.KIWI_SEAT_TOKEN, as: process.env.KIWI_AS, channel: process.env.KIWI_CHANNEL, marker: !!process.env.CODEX_THREAD_ID, thread });
-await Bun.sleep(1_500);
+await Bun.sleep(400);
 const task = /This session is for (T\\d+)/.exec(argv.at(-1) ?? "")?.[1];
 if (task) {
   const p = Bun.spawn(${JSON.stringify(kiwiCmd([]))}.concat(["task", "done", task]), { env: { ...process.env, CODEX_THREAD_ID: thread }, stdout: "pipe", stderr: "pipe" });
@@ -165,7 +165,7 @@ const argv = process.argv.slice(2);
 writeFileSync(join(dir, "chat_history.jsonl"), JSON.stringify({ type: "user", content: [{ type: "text", text: argv.at(-1) }] }) + "\\n");
 update({ sessionUpdate: "user_message_chunk" });
 say({ kind: "start", harness: "grok", pid: process.pid, argv, token: !!process.env.KIWI_SEAT_TOKEN, as: process.env.KIWI_AS, channel: process.env.KIWI_CHANNEL, marker: !!process.env.GROK_SESSION_ID, thread: session });
-await Bun.sleep(1_500);
+await Bun.sleep(400);
 const task = /This session is for (T\\d+)/.exec(argv.at(-1) ?? "")?.[1];
 if (task) {
   update({ sessionUpdate: "tool_call" });
@@ -197,7 +197,7 @@ db.prepare("INSERT INTO session (id, parent_id, directory, time_created) VALUES 
 db.prepare("INSERT INTO part (id, message_id, session_id, time_created, data) VALUES (?1, 'm0', ?2, ?3, ?4)").run("p0", session, now, JSON.stringify({ type: "text", text: argv.at(-1) }));
 db.prepare("INSERT INTO message (id, session_id, time_created, data) VALUES ('m0', ?1, ?2, ?3)").run(session, now, JSON.stringify({ role: "user", time: { created: now } }));
 say({ kind: "start", harness: "mimo", pid: process.pid, argv, token: !!process.env.KIWI_SEAT_TOKEN, as: process.env.KIWI_AS, channel: process.env.KIWI_CHANNEL, marker: !!process.env.MIMOCODE_SESSION_ID, thread: session });
-await Bun.sleep(1_500);
+await Bun.sleep(400);
 const task = /This session is for (T\\d+)/.exec(argv.at(-1) ?? "")?.[1];
 if (task) {
   const p = Bun.spawn(${JSON.stringify(kiwiCmd([]))}.concat(["task", "done", task]), { env: { ...process.env, MIMOCODE: "1", MIMOCODE_PID: String(process.pid), MIMOCODE_SESSION_ID: session }, stdout: "pipe", stderr: "pipe" });
@@ -252,7 +252,7 @@ db.run("insert into part values (?, ?, ?, ?)", ["prt_p_" + session, "msg_p_" + s
 db.run("insert into message values (?, ?, ?, ?)", ["msg_s_" + session, session, asked + 5, JSON.stringify({ role: "user" })]);
 const stray = Bun.spawn(["bash", "-c", "exec -a 'kiwi listen --once' sleep 120"], { stdout: "ignore", stderr: "ignore" });
 say({ kind: "typed", pid: process.pid, prompt, stray: stray.pid });
-await Bun.sleep(1_500);
+await Bun.sleep(400);
 const task = /This session is for (T\\d+)/.exec(prompt)?.[1];
 if (task) {
   const p = Bun.spawn(${JSON.stringify(kiwiCmd([]))}.concat(["task", "done", task]), { env: { ...process.env, ZCODE_RUNTIME_ENV: "1" }, stdout: "pipe", stderr: "pipe" });
@@ -295,7 +295,7 @@ const wire = (o) => appendFileSync(join(dir, "agents", "main", "wire.jsonl"), JS
 wire({ type: "turn.prompt", text: prompt });
 const stray = Bun.spawn(["bash", "-c", "exec -a 'kiwi listen --once' sleep 120"], { stdout: "ignore", stderr: "ignore" });
 say({ kind: "typed", pid: process.pid, prompt, stray: stray.pid });
-await Bun.sleep(1_500);
+await Bun.sleep(400);
 const task = /This session is for (T\\d+)/.exec(prompt)?.[1];
 if (task) {
   wire({ type: "tool.call" });

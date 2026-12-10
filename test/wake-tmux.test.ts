@@ -4,6 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tmuxPastesFlag } from "../src/loop/kimi.ts";
+import { processStart } from "../src/pid.ts";
+import { paneServer, PLACE_FORMAT, placeFacts, type PaneAddress } from "../src/tmux-pane.ts";
 import { wakeHarness } from "./wake-harness.ts";
 
 setDefaultTimeout(60_000);
@@ -51,6 +53,8 @@ describe.skipIf(!tmuxPastes)("waking an idle agy agent by typing into its own tm
   const got = join(dir, "got.jsonl");
   const tmux = (...args: string[]) => spawnOwnedSync(["tmux", "-S", sock, ...args], { stdout: "pipe", stderr: "pipe" });
   let pane = "";
+  let where: PaneAddress | undefined;
+  let livePid = 0;
 
   const typed = (): { at: number; screen: string; prompt: string }[] =>
     (existsSync(got) ? readFileSync(got, "utf8") : "")
@@ -58,13 +62,26 @@ describe.skipIf(!tmuxPastes)("waking an idle agy agent by typing into its own tm
       .filter(Boolean)
       .map((l) => JSON.parse(l) as { at: number; screen: string; prompt: string });
 
+  const wakeRows = (): string[] => (existsSync(join(w.home, "wake.log")) ? readFileSync(join(w.home, "wake.log"), "utf8") : "").split("\n").filter(Boolean);
+
   beforeAll(() => {
     writeFileSync(state, "idle");
     const script = join(dir, "agy.ts");
     writeFileSync(script, FAKE_AGY(state, got));
     expect(tmux("new-session", "-d", "-s", "agy", "-x", "120", "-y", "30", `${process.execPath} ${script}`).exitCode).toBe(0);
     pane = new TextDecoder().decode(tmux("display", "-p", "-t", "agy", "#{pane_id}").stdout).trim();
-    bindAs({ harness: "agy", session: "conv-1", tmux: { socket: sock, pane } });
+    const facts = placeFacts(new TextDecoder().decode(tmux("display", "-p", "-t", "agy", PLACE_FORMAT).stdout));
+    livePid = facts.pid;
+    where = facts.where;
+    expect(where).toBeDefined();
+    const started = processStart(livePid) ?? undefined;
+    bindAs({
+      harness: "agy",
+      session: "conv-1",
+      pid: livePid,
+      ...(started ? { started } : {}),
+      tmux: { socket: sock, pane, ...(where ? { where } : {}) },
+    });
   });
 
   afterAll(() => {
@@ -79,7 +96,7 @@ describe.skipIf(!tmuxPastes)("waking an idle agy agent by typing into its own tm
     await Bun.sleep(300);
     const sent = Date.now();
     await w.ownerCh.send("a message for the agy agent", { to: ["claude"] });
-    await Bun.sleep(3_000);
+    await Bun.sleep(900);
     expect(typed()).toEqual([]);
 
     writeFileSync(state, "idle");
@@ -90,5 +107,118 @@ describe.skipIf(!tmuxPastes)("waking an idle agy agent by typing into its own tm
     expect(wake!.at).toBeGreaterThan(sent);
     await until("the wake's record", async () => (await seat())?.wake.last?.via === "tmux-typing");
     expect((await seat())?.wake.last?.ok).toBe(true);
+  });
+
+  test("a reused pane id on a new tmux server is refused, types nothing, and doesn't retry", async () => {
+    const fakeDir = mkdtempSync(join(tmpdir(), "kiwi-wake-reused-"));
+    const typedLog = join(fakeDir, "typed.log");
+    const fakeTmux = join(fakeDir, "tmux");
+    const prevTmux = process.env.KIWI_TMUX;
+    writeFileSync(
+      fakeTmux,
+      [
+        "#!/bin/sh",
+        'for a in "$@"; do',
+        '  case "$a" in',
+        "    display-message) printf '%s\\t%s\\n' '%41' '1700000999'; exit 0 ;;",
+        `    capture-pane) printf '%s\\n' ${JSON.stringify(IDLE)}; exit 0 ;;`,
+        `    paste-buffer) echo pasted >> ${JSON.stringify(typedLog)}; exit 0 ;;`,
+        "  esac",
+        "done",
+        "exit 0",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    try {
+      await quiet();
+      const before = wakeRows().length;
+      process.env.KIWI_TMUX = fakeTmux;
+      bindAs({
+        harness: "agy",
+        session: "conv-1",
+        tmux: { socket: "/tmp/fake-reused.sock", pane: "%41", where: { server: "1700000000", address: "agy:0.0" } },
+      });
+      await w.ownerCh.send("wake for server A", { to: ["claude"] });
+      await until("the wake attempt is logged", () => wakeRows().length > before, 15_000);
+      const row = wakeRows().at(-1) ?? "";
+      expect(existsSync(typedLog) ? readFileSync(typedLog, "utf8") : "").toBe("");
+      expect(row).toContain("\tfailed\tits tmux pane is gone\t");
+      expect((await seat())?.wake.last?.ok).toBe(false);
+      const afterFirst = wakeRows().length;
+      await Bun.sleep(800);
+      expect(wakeRows().length).toBe(afterFirst);
+    } finally {
+      if (prevTmux === undefined) delete process.env.KIWI_TMUX;
+      else process.env.KIWI_TMUX = prevTmux;
+      rmSync(fakeDir, { recursive: true, force: true });
+    }
+  });
+
+  test("same server with a gone recorded pid is refused, types nothing, and doesn't retry", async () => {
+    const gone = spawnOwnedSync(["true"]);
+    await quiet();
+    const beforeRows = wakeRows().length;
+    const beforeTyped = typed().length;
+    bindAs({
+      harness: "agy",
+      session: "conv-1",
+      pid: gone.pid,
+      tmux: { socket: sock, pane, ...(where ? { where } : {}) },
+    });
+    await w.ownerCh.send("wake for exited process", { to: ["claude"] });
+    await until("the wake refusal is logged", () => wakeRows().length > beforeRows, 15_000);
+    expect(typed().length).toBe(beforeTyped);
+    expect(wakeRows().at(-1)).toContain("\tfailed\tits tmux pane is gone\t");
+    expect((await seat())?.wake.last?.ok).toBe(false);
+    const afterFirst = wakeRows().length;
+    await Bun.sleep(800);
+    expect(wakeRows().length).toBe(afterFirst);
+  });
+
+  test("same server with a live pid whose start time changed is refused, and a missing pane id probes as null", async () => {
+    expect(paneServer(sock, pane, "tmux")).toEqual({ server: where!.server });
+    expect(paneServer(sock, "%999", "tmux")).toBeNull();
+
+    await quiet();
+    const beforeRows = wakeRows().length;
+    const beforeTyped = typed().length;
+    bindAs({
+      harness: "agy",
+      session: "conv-1",
+      pid: livePid,
+      started: "0",
+      tmux: { socket: sock, pane, ...(where ? { where } : {}) },
+    });
+    await w.ownerCh.send("wake for reused pid", { to: ["claude"] });
+    await until("the reused-pid refusal is logged", () => wakeRows().length > beforeRows, 15_000);
+    expect(typed().length).toBe(beforeTyped);
+    expect(wakeRows().at(-1)).toContain("\tfailed\tits tmux pane is gone\t");
+    expect((await seat())?.wake.last?.ok).toBe(false);
+    const afterFirst = wakeRows().length;
+    await Bun.sleep(800);
+    expect(wakeRows().length).toBe(afterFirst);
+  });
+
+  test("an older record with no where is refused with a rejoin hint and types nothing", async () => {
+    await quiet();
+    const beforeRows = wakeRows().length;
+    const beforeTyped = typed().length;
+    bindAs({
+      harness: "agy",
+      session: "conv-1",
+      tmux: { socket: sock, pane },
+    });
+    await w.ownerCh.send("wake for older record", { to: ["claude"] });
+    await until("the older-record refusal is logged", () => wakeRows().length > beforeRows, 15_000);
+    expect(typed().length).toBe(beforeTyped);
+    const row = wakeRows().at(-1) ?? "";
+    expect(row).toContain("\tfailed\t");
+    expect(row).toContain("recorded by an older Kiwi");
+    expect(row).toContain("rejoin");
+    expect((await seat())?.wake.last?.ok).toBe(false);
+    const afterFirst = wakeRows().length;
+    await Bun.sleep(800);
+    expect(wakeRows().length).toBe(afterFirst);
   });
 });

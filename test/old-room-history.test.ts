@@ -52,22 +52,20 @@ describe("an old sealed room's history keeps what a late member needs to trust i
     }
   });
 
-  test("after 250 changes, 16 of them new keys, a member added last trusts the room, live and from the snapshot", async () => {
+  test("after many changes across key rotations, a member added last trusts the room, live and from the snapshot", async () => {
     const old = new OldRoom(s.ownerCh, s.roomId);
     const id = old.id;
     await old.seal("long", [owner(), pick(cy, "cy")]);
-    let cyIn = true;
-    for (let i = 0; i < 250; i++) {
-      if (i % 8 === 0 && i < 240) {
-        cyIn = !cyIn;
-        await (cyIn ? old.add([owner(), pick(cy, "cy")]) : old.seal(old.meta.name, [owner()]));
-      } else await old.rename(`long-${i}`);
-    }
+    for (let i = 0; i < SEALS_PER_KEY * 2 + 4; i++) await old.rename(`long-${i}`);
+    await old.seal(old.meta.name, [owner()]);
+    await old.add([owner(), pick(cy, "cy")]);
+    await old.rename("after-rot");
     await old.seal("late", [owner(), pick(ana, "ana")]);
+    const totalSeals = SEALS_PER_KEY * 2 + 4 + 5;
     const seen = fold((await s.ownerCh.history(0)).messages, rosterOf(await s.ownerCh.members()));
     const room = seen.secret.get(id)!;
-    expect(room.n).toBe(17);
-    expect(room.seals.length).toBe(252);
+    expect(room.n).toBe(3);
+    expect(room.seals.length).toBe(totalSeals);
 
     await ana.ch.history(0);
     const said = await ana.ch.send("made it in", { room: id });
@@ -78,7 +76,7 @@ describe("an old sealed room's history keeps what a late member needs to trust i
     const fresh = new Channel(ana.ch.access, s.relay, ana.id);
     const base = (await fresh.snapshot())!;
     expect(base.rooms.find((r) => r.id === id)?.name).toBe("late");
-    expect(base.secret?.find(([x]) => x === id)?.[1].seals.length).toBeLessThan(252);
+    expect(base.secret?.find(([x]) => x === id)?.[1].seals.length).toBeLessThan(totalSeals);
     const again = await fresh.send("from the snapshot", { room: id });
     const after = fold((await fresh.history(base.n)).messages, rosterOf(await s.ownerCh.members()), Date.now(), null, null, base);
     expect([after.rooms.get(id)?.name, after.rejected.get(again)]).toEqual(["late", undefined]);

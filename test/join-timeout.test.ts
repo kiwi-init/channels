@@ -11,8 +11,8 @@ import { spawnOwned } from "./owned.ts";
 
 setDefaultTimeout(60_000);
 
-const TIMEOUT_S = 3;
-const ALLOWANCE_MS = 2_000;
+const TIMEOUT_S = 1;
+const ALLOWANCE_MS = 2_500;
 const scratch = mkdtempSync(join(tmpdir(), "kiwi-join-timeout-"));
 const dataDir = join(scratch, "relay");
 mkdirSync(dataDir);

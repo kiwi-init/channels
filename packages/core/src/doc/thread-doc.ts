@@ -94,6 +94,7 @@ export class ThreadDoc {
   private readonly big = new Set<string>();
   private snapping: { id: string; covers: string[] } | null = null;
   private snapFails = 0;
+  private snapRetry: ReturnType<typeof setTimeout> | null = null;
   private readonly snapDone: ((ok: boolean) => void)[] = [];
   private subFails = 0;
   private resub: ReturnType<typeof setTimeout> | null = null;
@@ -177,7 +178,7 @@ export class ThreadDoc {
     await this.whenSynced();
     return new Promise<boolean>((done) => {
       void this.queue(async () => {
-        await this.compact();
+        await this.compact(true);
         if (this.snapping && !this.closed) this.snapDone.push(done);
         else done(false);
       });
@@ -192,6 +193,7 @@ export class ThreadDoc {
     if (this.timer) clearTimeout(this.timer);
     if (this.resub) clearTimeout(this.resub);
     if (this.refetch) clearTimeout(this.refetch);
+    this.clearSnapRetry();
     this.doc.off("update", this.onUpdate);
     this.awareness.off("update", this.onAwareness);
     this.awareness.destroy();
@@ -284,8 +286,23 @@ export class ThreadDoc {
     if (this.stale && this.ready) await this.compact();
   }
 
-  private async compact(): Promise<void> {
+  private retrySnap(retryAfter: number | undefined): void {
+    if (this.snapRetry || this.closed) return;
+    const wait = Math.max((retryAfter ?? 0) * 1000, (this.o.retryMs ?? RETRY_MS) * 2 ** Math.min(this.snapFails++, MAX_BACKOFF_STEPS));
+    this.snapRetry = setTimeout(() => {
+      this.snapRetry = null;
+      if (!this.closed && this.big.size) void this.queue(() => this.compact());
+    }, wait);
+  }
+
+  private clearSnapRetry(): void {
+    if (this.snapRetry) clearTimeout(this.snapRetry);
+    this.snapRetry = null;
+  }
+
+  private async compact(due = false): Promise<void> {
     if (this.closed || !this.ready || this.hole || this.snapping) return;
+    if (!due && this.snapRetry) return;
     const upto = Math.min(this.head, this.covered());
     if (upto <= 0) return;
     const id = b64url(crypto.getRandomValues(new Uint8Array(12)));
@@ -354,8 +371,7 @@ export class ThreadDoc {
         this.snapping = null;
         this.refusedWith = f.error;
         for (const done of this.snapDone.splice(0)) done(false);
-        const wait = (this.o.retryMs ?? RETRY_MS) * 2 ** Math.min(this.snapFails++, MAX_BACKOFF_STEPS);
-        if (this.big.size) setTimeout(() => void this.queue(() => this.compact()), wait);
+        if (this.big.size) this.retrySnap(f.retryAfter);
         return;
       }
       if (!f.id || !this.inFlight.has(f.id)) return;
@@ -364,7 +380,7 @@ export class ThreadDoc {
       this.refusedWith = f.error;
       if (f.error === DOC_COMPACT) {
         this.big.add(id);
-        return this.compact();
+        return this.compact(true);
       }
       return this.retry(update, id);
     }
@@ -377,13 +393,14 @@ export class ThreadDoc {
         this.snapping = null;
         this.snapFails = 0;
         this.refusedWith = null;
+        this.clearSnapRetry();
         for (const done of this.snapDone.splice(0)) done(true);
         if (this.big.size) await this.compact();
         return;
       }
       if (!this.inFlight.has(f.id)) return;
       this.landed(f.id, f.seq);
-      if (f.compact) await this.compact();
+      if (f.compact) await this.compact(true);
       return;
     }
     if (f.th !== this.th) return;

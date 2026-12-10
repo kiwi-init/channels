@@ -52,7 +52,7 @@ beforeAll(async () => {
   saveConfig({ channels: { test: { ...(await Channel.resume(relay, made.code, agent)), relay, code: made.code, as: "claude" } } });
   saveIdentity(agent, made.access.roomId);
   void ownerCh.stream(await ownerCh.head(), () => {}, { signal: watching.signal, onPresence: (p) => heard.push(p) });
-  daemon = await startDaemon(undefined, { beaconMs: 300, listenerGraceMs: 0 });
+  daemon = await startDaemon(undefined, { beaconMs: 300, activityMs: 300, listenerGraceMs: 0 });
 });
 
 afterAll(async () => {
@@ -651,7 +651,7 @@ describe("presenceWords", () => {
 
 describe("reachOf", () => {
   const seat = (r: Partial<SeatRecord>): SeatRecord => ({ alias: "test", as: "a", ...r });
-  const alive = (pid: number) => pid === 7;
+  const alive = (r: Pick<SeatRecord, "pid" | "started">) => r.pid === 7;
 
   test("a session hold, as an older CLI's kiwi mcp takes, makes a seat running, not listening", () => {
     expect(reachOf("session", seat({ harness: "codex", session: "c" }), undefined, alive)).toBe("running");
@@ -699,6 +699,15 @@ describe("reachOf", () => {
   test("an idle session nobody listens for is unreachable", () => {
     expect(reachOf("none", seat({ harness: "grok", session: "g" }), { state: "idle", since: 1 }, alive)).toBe("unreachable");
     expect(reachOf("none", null, undefined, alive)).toBe("unreachable");
+  });
+
+  test("a reused pid whose start time differs reads unreachable, while matching start or start-less live pid still reads running (#2836)", () => {
+    const started = processStart(process.pid);
+    expect(typeof started).toBe("string");
+    if (typeof started !== "string" || !started) throw new Error("processStart(process.pid) returned no start token");
+    expect(reachOf("none", seat({ harness: "claude", pid: process.pid, started: "old-boot:1" }), undefined)).toBe("unreachable");
+    expect(reachOf("none", seat({ harness: "claude", pid: process.pid, started }), undefined)).toBe("running");
+    expect(reachOf("none", seat({ harness: "claude", pid: process.pid }), undefined)).toBe("running");
   });
 });
 

@@ -32,28 +32,24 @@ describe("which jobs CI runs (T5174)", () => {
     expect(picked(plan({ EVENT: "pull_request", TITLE: "Linux: a kiwi:// link raises the running window" }))).toEqual(["static", "test-unit"]);
   });
 
-  test("a release's stamp PR also runs cli / macos, the release's Mac tests and packing, before the tag", () => {
+  test("a release's stamp PR also runs cli / macos, the release's Mac tests and binary check, before the tag", () => {
     for (const title of ["kiwi 2026.11.10", "kiwi 2026.12.0-rc.2"]) expect(picked(plan({ EVENT: "pull_request", TITLE: title }))).toEqual(["static", "test-unit", "cli-macos"]);
     for (const title of ["kiwi 2026.11", "Docs: kiwi 2026.11.1", "kiwi 2026.11.10 and more"]) expect(picked(plan({ EVENT: "pull_request", TITLE: title }))).toEqual(["static", "test-unit"]);
   });
 
-  test("a dispatch runs the jobs it names, a named distros takes its linux producer, an unnamed dispatch never takes distros, and a push runs all but the phones and Windows", () => {
+  test("a dispatch runs the jobs it names, a named distros takes its linux producer unless release is set, an unnamed dispatch skips optional jobs, and a push runs the core legs", () => {
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "cli-macos,build" }))).toEqual(["build", "cli-macos"]);
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-distros" }))).toEqual(["desktop-linux", "desktop-distros"]);
+    expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-distros", RELEASE: "2026.12.7" }))).toEqual(["desktop-distros"]);
     const push = plan({ EVENT: "push" });
-    expect(Object.keys(push).filter((k) => !push[k])).toEqual(["ios", "android", "desktop-windows", "desktop-el-pack"]);
+    expect(Object.keys(push).filter((k) => !push[k])).toEqual(["shots", "desktop-distros", "ios", "android", "desktop-windows", "desktop-el-pack"]);
     const unnamed = picked(plan({ EVENT: "workflow_dispatch", JOBS: "" }));
     expect(unnamed).not.toContain("desktop-distros");
+    expect(unnamed).not.toContain("shots");
   });
 
-  test("shots selects the Chromium job and both WebKit parts, and nothing else selects a part", () => {
-    expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "shots" }))).toEqual(["shots", "shots-webkit-1", "shots-webkit-2"]);
-    expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "doc" }))).toEqual(["doc"]);
-    expect(picked(plan({ EVENT: "push" }))).toContain("shots-webkit-2");
-    expect(() => plan({ EVENT: "workflow_dispatch", JOBS: "shots-webkit-1" })).toThrow("no job named shots-webkit-1");
-  });
-
-  test("the retired phone jobs run only when a dispatch names them", () => {
+  test("dispatch-only jobs run when named and unknown job names fail", () => {
+    expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "shots" }))).toEqual(["shots"]);
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "ios,android" }))).toEqual(["ios", "android"]);
     expect(() => plan({ EVENT: "workflow_dispatch", JOBS: "iphone" })).toThrow("no job named iphone");
   });

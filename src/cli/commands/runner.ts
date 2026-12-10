@@ -13,9 +13,26 @@ const HELD = 3;
 const stamp = (): string => new Date().toISOString().slice(11, 19);
 
 async function merge(a: Extract<FlowAction, { kind: "land" }>): Promise<{ ok: boolean; said: string }> {
-  const child = Bun.spawn(["gh", "pr", "merge", String(a.number), "--repo", a.repo, "--squash", "--match-head-commit", a.head], { stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(["gh", "pr", "merge", String(a.number), "--repo", a.repo, `--${a.method}`, "--match-head-commit", a.head], { stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { ok: code === 0, said: (code === 0 ? stdout : stderr).trim().split("\n").slice(-1)[0] ?? "" };
+}
+
+function actionKey(a: FlowAction): string {
+  switch (a.kind) {
+    case "land":
+      return `land:${a.task}:${a.head}`;
+    case "held":
+      return `held:${a.task}:${a.why}`;
+    case "escalate":
+      return `esc:${a.task}:${a.key}`;
+    case "place":
+      return `place:${a.task}:${a.to}`;
+    default: {
+      const never: never = a;
+      throw new Error(`unknown flow action ${JSON.stringify(never)}`);
+    }
+  }
 }
 
 export const runnerCommands: Record<string, Command> = {
@@ -35,9 +52,13 @@ export const runnerCommands: Record<string, Command> = {
           const dry = said.rules.mode === "dry" || opt["dry-run"] === true;
           const actions = planFlow(state, said.rules, (n) => online.has(n));
           for (const a of actions) {
-            const key = a.kind === "land" ? `land:${a.task}:${a.head}` : a.kind === "escalate" ? `esc:${a.task}:${a.key}` : `place:${a.task}:${a.to}`;
+            const key = actionKey(a);
             if (done.has(key)) continue;
             done.add(key);
+            if (a.kind === "held") {
+              out(`${stamp()} ${actionText(a)}`);
+              continue;
+            }
             if (dry) {
               out(`${stamp()} would ${actionText(a)}`);
               continue;

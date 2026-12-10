@@ -46,7 +46,23 @@ export const MAC: string[] = [
   "desktop-update-stall",
   "install",
   "wake-tmux",
-  "wake-codex-take",
   "loop-flows",
   "vt",
+];
+
+export const PHONE: string[] = [
+  "android-release-key",
+  "engine-channel-book",
+  "engine-enroll",
+  "engine-live",
+  "engine-push",
+  "ios-engine-own-agents",
+  "ios-room-connect",
+  "ios-view",
+  "mobile-harness-logos",
+  "phone-ask-labels",
+  "phone-marks",
+  "phone-stand",
+  "phone-turn-away",
+  "phone-wake",
 ];

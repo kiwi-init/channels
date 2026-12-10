@@ -23,6 +23,8 @@ import {
   legacyRejoins,
   offerOnce,
   ownSeatsUnserved,
+  processGone,
+  processRunning,
   provenSeat,
   shellKey,
   sameHarness,
@@ -1118,5 +1120,50 @@ describe("a plain join upgrades a seat made before its harness was known (T23507
     ]);
     expect(legacyRejoins(dir, mcode, "me-too")).toEqual([{ alias: "other", as: "me-too", code: "mc2-y" }]);
     expect(legacyRejoins(dir, mcode, "dead")).toEqual([{ alias: "ch", as: "dead", code: "mc2-x" }]);
+  });
+});
+
+describe("a reused pid is not treated as a live seat (#2836)", () => {
+  test("a seat whose pid is alive with a different start time is not held elsewhere and is offered to a new session", () => {
+    updateConfig((c) => {
+      c.bindings = {
+        [dir]: { alias: "ch", as: "old", harness: "claude", session: "old-session", pid: process.pid, started: "old-boot:1", at: 1 },
+      };
+    });
+    const offered: string[] = [];
+    expect(seatsFor(dir, { who: { harness: "claude", session: "new-session", pid: process.ppid }, passed: (b) => void offered.push(b.as) })).toEqual([]);
+    expect(offered).toEqual(["old"]);
+  });
+
+  test("a seat with matching pid and start time, or a live pid with no start time, stays held elsewhere", () => {
+    const started = processStart(process.pid);
+    expect(typeof started).toBe("string");
+    if (typeof started !== "string" || !started) throw new Error("processStart(process.pid) returned no start token");
+    for (const record of [
+      { alias: "ch", as: "live", harness: "claude" as const, session: "old-session", pid: process.pid, started, at: 1 },
+      { alias: "ch", as: "legacy", harness: "claude" as const, session: "old-session", pid: process.pid, at: 1 },
+    ]) {
+      updateConfig((c) => {
+        c.bindings = { [dir]: record };
+      });
+      const offered: string[] = [];
+      expect(seatsFor(dir, { who: { harness: "claude", session: "new-session", pid: process.ppid }, passed: (b) => void offered.push(b.as) })).toEqual([]);
+      expect(offered).toEqual([]);
+    }
+  });
+
+  test("processGone and processRunning agree across matching, replaced, dead, start-less live, and pid-less records", () => {
+    const alive = (pid: number) => pid === 42;
+    const start = (pid: number) => (pid === 42 ? "boot:100" : null);
+    const cases: readonly [string, Pick<Binding, "pid" | "started">, boolean | null, boolean][] = [
+      ["matching", { pid: 42, started: "boot:100" }, false, true],
+      ["replaced", { pid: 42, started: "boot:50" }, true, false],
+      ["dead", { pid: 99, started: "boot:100" }, true, false],
+      ["start-less live", { pid: 42 }, null, true],
+      ["pid-less", {}, null, false],
+    ];
+    for (const [label, record, gone, running] of cases) {
+      expect([label, processGone(record, alive, start), processRunning(record, alive, start)]).toEqual([label, gone, running]);
+    }
   });
 });

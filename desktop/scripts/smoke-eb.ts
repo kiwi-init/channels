@@ -323,7 +323,9 @@ try {
     const room = () => page(() => (document.querySelector(".side-row.is-on")?.textContent ?? "").replace(/\s+/g, " ").trim());
     const goTo = async (name: string) => {
       await d.evaluate((n: string) => [...document.querySelectorAll<HTMLElement>(".side-row")].find((r) => (r.textContent ?? "").includes(n))?.click(), name);
-      await until(`the ${name} room`, 5_000, () => room().then((r) => (r.includes(name) ? true : null))).catch(() => null);
+      await until(`the ${name} room`, 5_000, () => room().then((r) => (r.includes(name) ? true : null))).catch(async () => {
+        once.push(`a click on the ${name} room didn't open it within 5 s (on ${JSON.stringify(await room())})`);
+      });
     };
     await page(() =>
       [...document.querySelectorAll<HTMLElement>("button")].find((b) => [b.getAttribute("aria-label"), b.getAttribute("title"), b.textContent].some((t) => (t ?? "").trim() === "New room"))?.click(),
@@ -337,9 +339,11 @@ try {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await page(() => [...document.querySelectorAll<HTMLElement>("dialog[open] button")].find((b) => (b.textContent ?? "").trim() === "Create room")?.click());
-    await until("the plans room in the sidebar", 10_000, () =>
-      page(() => [...document.querySelectorAll(".side-row")].some((r) => (r.textContent ?? "").includes("plans"))).then((on) => (on ? true : null)),
-    ).catch(() => null);
+    await until("Create room opening plans", 10_000, () =>
+      page(() => !document.querySelector("dialog[open]") && (document.querySelector(".side-row.is-on")?.textContent ?? "").includes("plans")).then((on) => (on ? true : null)),
+    ).catch(async () => {
+      once.push(`Create room didn't close its dialog and open plans within 10 s (on ${JSON.stringify(await room())})`);
+    });
     await goTo("general");
     await goTo("plans");
     await goTo("general");

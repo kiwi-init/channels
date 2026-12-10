@@ -56,7 +56,7 @@ const held = Effect.fn("Delegate.held")(function* (relay: string, roomId: string
   const r = yield* callRelay<{ d: string; keys: Record<string, string>; epoch: number }>(relay, roomId, "/delegation", { identity: machine });
   const d = yield* Effect.promise(() => readDelegation(r.d, roomId, ownerPk));
   if (!d || d.delegate !== machine.pk || !delegationLive(d)) return null;
-  const keys = yield* Effect.promise(() => unwrapKeys(machine, roomId, r.keys, ownerPk, true));
+  const keys = yield* Effect.promise(() => unwrapKeys(machine, roomId, r.keys, ownerPk));
   return keys[String(r.epoch)] ? ({ d, keys, epoch: r.epoch } satisfies Held) : null;
 });
 

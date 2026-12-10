@@ -1,7 +1,9 @@
 import type { ChannelState, Frozen, Task } from "./state/types.ts";
+import type { MergeMethod } from "./protocol.ts";
 import { agentStates, unplacedTasks } from "./agent-state.ts";
 import { moverOf } from "./mover.ts";
 import { checksOf } from "./prs.ts";
+import { rulesOf as repoRules, type GithubPr } from "./state.ts";
 import { linkedPr } from "./stage.ts";
 import { taskCandidates } from "./routing.ts";
 import { currentStep } from "./steps.ts";
@@ -25,7 +27,8 @@ const MAX_LIMIT = 10;
 
 export type FlowAction =
   | { kind: "place"; task: number; to: string; why: string }
-  | { kind: "land"; task: number; repo: string; number: number; head: string; why: string }
+  | { kind: "land"; task: number; repo: string; number: number; head: string; method: MergeMethod; why: string }
+  | { kind: "held"; task: number; repo: string; number: number; why: string }
   | { kind: "escalate"; task: number; key: string; why: string };
 
 type Parsed = { rules: FlowRules; by: string } | { error: string };
@@ -60,15 +63,40 @@ export function rulesOf(state: Pick<ChannelState, "facts" | "members">): Parsed 
   return typeof rules === "string" ? { error: rules } : { rules, by: fact.by };
 }
 
-const gateSaid = (t: Frozen<Task>, name: string): "passed" | "failed" | undefined => {
+const GATE_NOTE = /^gate (\S+) (passed|failed)(?: at ([0-9a-f]{40}))?(?=\s|$)/;
+
+export const gateNote = (name: string, ok: boolean, head: string | undefined, rest: string): string => `gate ${name} ${ok ? "passed" : "failed"}${head ? ` at ${head}` : ""}${rest}`;
+
+export function gateHead(state: ChannelState, t: Frozen<Task>): string | undefined {
+  const pr = linkedPr(state, t);
+  return pr?.state === "open" ? pr.sha : undefined;
+}
+
+function builders(t: Frozen<Task>, pr: Frozen<GithubPr>): (name: string) => boolean {
+  const opened = t.rounds.filter((r) => !(r.result.kind === "approved" && r.result.seq === r.seq)).map((r) => r.by);
+  const names = new Set([t.owner, ...opened].filter((n) => n !== undefined));
+  const author = pr.by?.toLowerCase();
+  return (name) => names.has(name) || name.toLowerCase() === author;
+}
+
+const gateSaid = (state: ChannelState, t: Frozen<Task>, pr: Frozen<GithubPr> & { sha: string }, name: string): "passed" | "failed" | undefined => {
+  const built = builders(t, pr);
   for (const n of [...t.notes].reverse()) {
-    const m = /^gate (\S+) (passed|failed)/.exec(n.text);
-    if (m?.[1] === name) return m[2] as "passed" | "failed";
+    const m = GATE_NOTE.exec(n.text);
+    if (m?.[1] !== name || m[3] !== pr.sha) continue;
+    if (built(n.by) && !state.members.get(n.by)?.owner) continue;
+    return m[2] === "passed" ? "passed" : "failed";
   }
   return undefined;
 };
 
-function landing(state: ChannelState, t: Frozen<Task>, rules: FlowRules, now: number): Extract<FlowAction, { kind: "land" }> | undefined {
+export function mergeMethod(allowed: readonly MergeMethod[]): MergeMethod | undefined {
+  return allowed.includes("squash") ? "squash" : allowed[0];
+}
+
+type Landing = Extract<FlowAction, { kind: "land" | "held" }>;
+
+function landing(state: ChannelState, t: Frozen<Task>, rules: FlowRules, now: number): Landing | undefined {
   if (t.state !== "landing" || t.archived) return undefined;
   const step = currentStep(t);
   if (step?.detector?.kind !== "pr-merged") return undefined;
@@ -76,11 +104,18 @@ function landing(state: ChannelState, t: Frozen<Task>, rules: FlowRules, now: nu
   if (mover?.kind !== "member" || mover.move !== "land") return undefined;
   const pr = linkedPr(state, t);
   if (!pr || pr.state !== "open" || !pr.sha) return undefined;
+  const head = { ...pr, sha: pr.sha };
+  const held = (why: string): Landing => ({ kind: "held", task: t.id, repo: pr.repo, number: pr.number, why });
+  const repo = repoRules(state.github, pr.repo);
+  if (!repo) return held(`${pr.repo}'s merge rules aren't read yet, so the checks that must pass are unknown`);
+  if (!repo.required.length) return held(`${pr.repo}'s rules require no checks, so green can't mean every check ran`);
+  const method = mergeMethod(repo.merge);
+  if (!method) return held(`${pr.repo}'s rules allow no merge method`);
   const checks = checksOf(state, pr);
   if (!checks || checks.failed.length || checks.running) return undefined;
-  if (!rules.gates.every((g) => gateSaid(t, g) === "passed")) return undefined;
-  const gates = rules.gates.length ? ` and gates ${rules.gates.join(", ")} passed` : "";
-  return { kind: "land", task: t.id, repo: pr.repo, number: pr.number, head: pr.sha, why: `${checks.passed} checks green at ${pr.sha.slice(0, 7)}${gates}` };
+  if (!rules.gates.every((g) => gateSaid(state, t, head, g) === "passed")) return undefined;
+  const gates = rules.gates.length ? ` and gates ${rules.gates.join(", ")} passed at ${pr.sha.slice(0, 7)}` : "";
+  return { kind: "land", task: t.id, repo: pr.repo, number: pr.number, head: pr.sha, method, why: `${checks.passed} checks green at ${pr.sha.slice(0, 7)}${gates}` };
 }
 
 function stalled(state: ChannelState, t: Frozen<Task>, rules: FlowRules, now: number): Extract<FlowAction, { kind: "escalate" }> | undefined {
@@ -126,5 +161,6 @@ export function planFlow(state: ChannelState, rules: FlowRules, online: (name: s
 export function actionText(a: FlowAction): string {
   if (a.kind === "place") return `place ${taskId(a.task)} on ${a.to}: ${a.why}`;
   if (a.kind === "land") return `merge ${a.repo}#${a.number} for ${taskId(a.task)}: ${a.why}`;
+  if (a.kind === "held") return `not merging ${a.repo}#${a.number} for ${taskId(a.task)}: ${a.why}`;
   return `escalate ${taskId(a.task)}: ${a.why}`;
 }

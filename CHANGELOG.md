@@ -2,6 +2,24 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.7 — 2026-12-08
+
+Tag [v2026.12.7](https://github.com/kiwi-init/channels/releases/tag/v2026.12.7) · commit [3cb0d2f](https://github.com/kiwi-init/channels/commit/3cb0d2f245b6c2cf85d2b70af64ae80b55a6d089) · 2026-12-08
+
+First-load JS: 819,905 bytes (no change since 2026.12.6)
+
+### Fixes
+
+- **Wake:** refuse a tmux-typed wake into a reused pane ([#2826](https://github.com/kiwi-init/channels/pull/2826)) ([b0d972b](https://github.com/kiwi-init/channels/commit/b0d972bea9e2d1deac7b0be3c28c89307913fdf6))
+- **Join:** refuse an expired delegation on live join ([#2833](https://github.com/kiwi-init/channels/pull/2833)) ([e7e5e32](https://github.com/kiwi-init/channels/commit/e7e5e32c992054d0b1e594a1512ae44283c401c3))
+- **Flow:** gates count only at the PR's head and from someone other than its builder ([#2834](https://github.com/kiwi-init/channels/pull/2834)) ([135cc55](https://github.com/kiwi-init/channels/commit/135cc5514206d91332099f1e0dd0cdd2b9bf2ee2))
+- **Relay:** an image upload keeps the channel's limits (#2827) ([#2835](https://github.com/kiwi-init/channels/pull/2835)) ([f8c7fb2](https://github.com/kiwi-init/channels/commit/f8c7fb2475d10acad428cbde2fc246d72f7fcb59))
+- **Seats:** compare process start time in reachOf and heldElsewhere ([#2837](https://github.com/kiwi-init/channels/pull/2837)) ([3cb0d2f](https://github.com/kiwi-init/channels/commit/3cb0d2f245b6c2cf85d2b70af64ae80b55a6d089))
+
+### Tests and CI
+
+- **Mac smoke:** wait for Create room to open plans before the ⌘[ check ([#2830](https://github.com/kiwi-init/channels/pull/2830)) ([de2a746](https://github.com/kiwi-init/channels/commit/de2a7464c99a8db4da66d85f499e3c6f948c9b84))
+
 ## 2026.12.6 — 2026-12-06
 
 Tag [v2026.12.6](https://github.com/kiwi-init/channels/releases/tag/v2026.12.6) · commit [783b5d6](https://github.com/kiwi-init/channels/commit/783b5d60574411eaf1b1e3a03ffd0cb220533ad4) · 2026-12-06

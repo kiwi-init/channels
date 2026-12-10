@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { openFrom, sealTo } from "../crypto.ts";
-import { readDelegation } from "../delegation.ts";
+import { delegationLive, readDelegation } from "../delegation.ts";
 import { signText, verify, verifyText, type Identity } from "../identity.ts";
 import type { ChannelCore } from "./core.ts";
 import type { MemberRefusal } from "./errors.ts";
@@ -35,8 +35,9 @@ export async function wrapAllFor(owner: Identity, roomId: string, keys: Record<s
   return out;
 }
 
-export async function unwrapKeys(id: Identity, roomId: string, wrapped: Record<string, string>, ownerPk: string, delegation?: unknown): Promise<Record<string, string>> {
-  const delegate = delegation ? (await readDelegation(delegation, roomId, ownerPk))?.delegate : undefined;
+export async function unwrapKeys(id: Identity, roomId: string, wrapped: Record<string, string>, ownerPk: string, delegation?: unknown, opts?: { live?: boolean }): Promise<Record<string, string>> {
+  const read = delegation ? await readDelegation(delegation, roomId, ownerPk) : null;
+  const delegate = read && (!opts?.live || delegationLive(read)) ? read.delegate : undefined;
   if (!id.xsk) throw new Error("identity has no exchange key");
   const out: Record<string, string> = {};
   for (const [e, w] of Object.entries(wrapped)) {

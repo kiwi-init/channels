@@ -252,7 +252,7 @@ const SEEN_EVERY_MS = 10 * 60_000;
  */
 function heldElsewhere(b: Binding, who: Here, listening: (alias: string, as: string) => boolean, now = Date.now()): boolean {
   if (!b.session || b.session === who.session) return false;
-  if (b.pid) return b.pid !== who.pid && pidAlive(b.pid);
+  if (b.pid) return b.pid !== who.pid && processRunning(b);
   return listening(b.alias, b.as) || now - (b.seen ?? b.at ?? 0) < STALE_MS;
 }
 
@@ -341,10 +341,14 @@ function rebind(dir: string, seats: readonly Binding[], who: Here, env: Record<s
 
 export type Rejoin = { kind: "same"; seat: Binding } | { kind: "rebound"; seat: Binding; from: string } | { kind: "legacy"; seat: Binding } | { kind: "refused"; why: string };
 
-function processGone(b: Pick<Binding, "pid" | "started">): boolean | null {
+export function processGone(b: Pick<Binding, "pid" | "started">, alive: (pid: number) => boolean = pidAlive, start: (pid: number) => string | null = processStart): boolean | null {
   if (!b.pid) return null;
-  if (!pidAlive(b.pid)) return true;
-  return b.started ? processStart(b.pid) !== b.started : null;
+  if (!alive(b.pid)) return true;
+  return b.started ? start(b.pid) !== b.started : null;
+}
+
+export function processRunning(b: Pick<Binding, "pid" | "started">, alive: (pid: number) => boolean = pidAlive, start: (pid: number) => string | null = processStart): boolean {
+  return !!b.pid && processGone(b, alive, start) !== true;
 }
 
 export function rejoinSeat(from: string, alias: string, as: string | undefined, who: Here, live: readonly Listener[], env: Record<string, string | undefined> = process.env): Rejoin | null {

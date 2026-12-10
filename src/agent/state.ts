@@ -12,7 +12,7 @@ import { daemonMark, daemonPeek } from "../daemon/rpc.ts";
 import { decodedWhole, GENERAL_ROOM, knownOp, olderRules, outgrown, PAGE_LIMIT, type Message } from "@kiwi/core/protocol.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
-import { findRoom, fold, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
+import { findRoom, fold, nextExpiry, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
 import { LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
 import { narrows, wants } from "./wants.ts";
 
@@ -20,6 +20,18 @@ type WholeLog = Effect.Success<ReturnType<Channel["fx"]["history"]>>;
 
 const CACHE_TRIM_AT = 800;
 const CACHE_KEEP = 300;
+
+interface LastFold {
+  messages: readonly Message[];
+  length: number;
+  roster: Roster;
+  rooms: RoomsFloor | null | undefined;
+  guard: GuardFloor | null | undefined;
+  base: FoldBase | null;
+  at: number;
+  until: number | null;
+  state: ChannelState;
+}
 const UNREAD_KEPT = 800;
 
 const NOT_A_MEMBER = " isn't a member";
@@ -53,6 +65,7 @@ export class SessionState {
   protected partial = false;
   private replayed: { page: WholeLog | null } | null = null;
   private folded: ChannelState | null = null;
+  private lastFold: LastFold | null = null;
   private unreadDroppedTo = 0;
   readonly opened: number;
 
@@ -245,19 +258,19 @@ export class SessionState {
       });
       const kept: { base?: FoldBase } = {};
       const keep = this.snapshotDue?.(messages.at(-1)?.seq ?? 0) ? (b: FoldBase) => void (kept.base = b) : undefined;
-      let state = fold(messages, roster, Date.now(), this.roomsFloor, this.guardFloor, this.base, keep);
+      let state = this.foldOnce(messages, roster, keep);
       const unknown = [...state.rejected].some(([seq, why]) => seq > this.roomsCheckedAt && why.startsWith("no room "));
       if (unknown) {
         this.roomsCheckedAt = state.head;
         this.ch.forgetInfo();
         this.roomsFloor = yield* orNone(this.ch.fx.rooms());
-        state = fold(messages, roster, Date.now(), this.roomsFloor, this.guardFloor, this.base, keep);
+        state = this.foldOnce(messages, roster, keep);
       }
       if (strangers(state.rejected, Math.max(since, this.rosterCheckedAt))) {
         this.rosterCheckedAt = state.head;
         if (yield* refresh) {
           kept.base = undefined;
-          state = fold(messages, roster, Date.now(), this.roomsFloor, this.guardFloor, this.base, keep);
+          state = this.foldOnce(messages, roster, keep);
         }
       }
       if (kept.base && this.publish && (!strangers(kept.base.rejected, since) || fresh)) yield* this.publish(kept.base);
@@ -277,6 +290,25 @@ export class SessionState {
       }
       return state;
     });
+  }
+
+  private foldOnce(messages: Message[], roster: Roster, keep: ((base: FoldBase) => void) | undefined): ChannelState {
+    const now = Date.now();
+    const was = this.lastFold;
+    const same =
+      was !== null &&
+      was.messages === messages &&
+      was.length === messages.length &&
+      was.roster === roster &&
+      was.rooms === this.roomsFloor &&
+      was.guard === this.guardFloor &&
+      was.base === this.base &&
+      now >= was.at &&
+      (was.until === null || now < was.until);
+    if (same && !keep) return was.state;
+    const state = fold(messages, roster, now, this.roomsFloor, this.guardFloor, this.base, keep);
+    this.lastFold = { messages, length: messages.length, roster, rooms: this.roomsFloor, guard: this.guardFloor, base: this.base, at: now, until: nextExpiry(state, now), state };
+    return state;
   }
 
   private keepTail(older: FoldBase): Effect.Effect<void, never, Cursor> {
