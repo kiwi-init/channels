@@ -2,16 +2,18 @@ import { resolve } from "node:path"
 import react from "@vitejs/plugin-react"
 import { defineConfig, type CSSOptions, type Plugin } from "vite"
 import { devSpawn } from "./dev-spawn.ts"
-import { slimIcon } from "./src/kit/slim-icons.ts"
+import { readFileSync } from "node:fs"
+import { glyphModule, PHOSPHOR_LIGHT } from "./phosphor-glyphs.ts"
 
 type AcceptedPlugin = NonNullable<Exclude<CSSOptions["postcss"], string | undefined>["plugins"]>[number]
 
-function compactIcons(): Plugin {
+function phosphorGlyphs(): Plugin {
   return {
-    name: "compact-icons",
-    transform(code, id) {
-      if (!id.includes("/@hugeicons/core-free-icons/dist/esm/")) return null
-      return { code: slimIcon(code), map: null }
+    name: "phosphor-glyphs",
+    enforce: "pre",
+    load(id) {
+      const file = id.split("?")[0]!
+      return PHOSPHOR_LIGHT.test(file) ? { code: glyphModule(readFileSync(file, "utf8")), map: null } : null
     },
   }
 }
@@ -118,7 +120,7 @@ function shortPreloadMap(): Plugin {
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), devSpawn(), compactIcons(), lazyLinksAfterThePage(), firstLoadChunks(), shortPreloadMap()],
+  plugins: [react(), devSpawn(), phosphorGlyphs(), lazyLinksAfterThePage(), firstLoadChunks(), shortPreloadMap()],
   css: { postcss: { plugins: [hoverWithAMouse] } },
   build: {
     modulePreload: { polyfill: false, resolveDependencies: (_file, deps, { hostType }) => (hostType === "js" ? deps.filter((dep) => !firstLoad.has(dep)) : deps) },

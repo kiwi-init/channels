@@ -1,7 +1,7 @@
 import "~/i18n/en/shell-later"
 import "~/styles/start.css"
 
-import { GithubIcon } from "@hugeicons/core-free-icons"
+import GithubLogoGlyph from "@phosphor-icons/core/light/github-logo-light.svg"
 import { useEffect, useState } from "react"
 
 import { GlyphIcon } from "~/kit/icons"
@@ -59,7 +59,7 @@ function Ask({ code, problem, onOther, onCancel }: { code: { code: string; url: 
       <h1 className="start-word">channels</h1>
       <p className="start-lede">{known ? t("start.github.lede.known") : t("start.github.lede")}</p>
       <button type="button" className="btn is-primary start-gh" autoFocus onClick={() => app.actions.signInWithGithub()}>
-        <GlyphIcon glyph={GithubIcon} size={16} />
+        <GlyphIcon glyph={GithubLogoGlyph} size={16} />
         {t("start.github.sign.in")}
       </button>
       <p className={problem ? "start-hint is-error" : "start-hint"} aria-live="polite">

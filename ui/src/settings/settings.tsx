@@ -1,6 +1,8 @@
 import "~/i18n/en/settings"
 
-import { ComputerPhoneSyncIcon, PaintBoardIcon, UserCircleIcon } from "@hugeicons/core-free-icons"
+import DevicesGlyph from "@phosphor-icons/core/light/devices-light.svg"
+import PaletteGlyph from "@phosphor-icons/core/light/palette-light.svg"
+import UserCircleGlyph from "@phosphor-icons/core/light/user-circle-light.svg"
 import { useEffect } from "react"
 
 import type { Key } from "~/i18n/en"
@@ -19,9 +21,9 @@ import { useTabs } from "~/shell/top-layout"
 import { SideCards } from "~/shell/updates"
 
 export const SECTIONS: readonly (readonly [Section, Key, IconName | Glyph])[] = [
-  ["account", "settings.settings.account", UserCircleIcon],
-  ["appearance", "settings.settings.appearance", PaintBoardIcon],
-  ["computers", "settings.settings.computers", ComputerPhoneSyncIcon],
+  ["account", "settings.settings.account", UserCircleGlyph],
+  ["appearance", "settings.settings.appearance", PaletteGlyph],
+  ["computers", "settings.settings.computers", DevicesGlyph],
   ["agents", "settings.settings.agents", "agent"],
   ["about", "settings.settings.about", "info"],
 ]

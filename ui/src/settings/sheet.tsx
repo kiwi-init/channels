@@ -2,7 +2,8 @@ import "~/i18n/en/settings"
 import "~/styles/panes.css"
 import "~/styles/settings.css"
 
-import { ComputerIcon, SmartPhone01Icon } from "@hugeicons/core-free-icons"
+import DesktopGlyph from "@phosphor-icons/core/light/desktop-light.svg"
+import DeviceMobileGlyph from "@phosphor-icons/core/light/device-mobile-light.svg"
 import { lazy, Suspense, useMemo, type ReactNode } from "react"
 
 import type { Key } from "~/i18n/en"
@@ -98,9 +99,9 @@ export function choices<T>(a: Acts, options: readonly (readonly [T, string])[], 
 function common(name: string): ReactNode | undefined {
   switch (name) {
     case "computer":
-      return <GlyphIcon glyph={ComputerIcon} />
+      return <GlyphIcon glyph={DesktopGlyph} />
     case "phone":
-      return <GlyphIcon glyph={SmartPhone01Icon} />
+      return <GlyphIcon glyph={DeviceMobileGlyph} />
     case "fine":
       return (
         <span className="tone-live">

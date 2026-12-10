@@ -1,5 +1,5 @@
 import "~/i18n/en/chat-later"
-import { LinkSquare02Icon } from "@hugeicons/core-free-icons"
+import ArrowSquareOutGlyph from "@phosphor-icons/core/light/arrow-square-out-light.svg"
 import { useEffect, useMemo, useState } from "react"
 
 import { HANDOFF_DONE, HANDOFF_FAILED } from "@kiwi/core/protocol.ts"
@@ -45,7 +45,7 @@ function HandoffLink({ handoff, now }: { handoff: Handoff; now: number }) {
   return (
     <div className="ask-handoff">
       <button type="button" className="btn is-primary is-small" onClick={() => openBrowser(handoff)}>
-        <GlyphIcon glyph={LinkSquare02Icon} size={14} />
+        <GlyphIcon glyph={ArrowSquareOutGlyph} size={14} />
         {t("chat.question.card.open.browser")}
       </button>
       <span className="ask-state">{t("chat.question.card.expires.in", { label: handoff.label, minutes })}</span>

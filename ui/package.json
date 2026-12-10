@@ -12,7 +12,6 @@
     "typecheck": "tsrs -b"
   },
   "dependencies": {
-    "@hugeicons/core-free-icons": "^4.4.0",
     "@kiwi/app": "workspace:*",
     "@kiwi/channel": "workspace:*",
     "@kiwi/core": "workspace:*",
@@ -35,6 +34,7 @@
     "yjs": "13.6.33"
   },
   "devDependencies": {
+    "@phosphor-icons/core": "^2.1.1",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

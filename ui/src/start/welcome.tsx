@@ -1,6 +1,6 @@
 import "~/i18n/en/shell-later"
 import "~/styles/start.css"
-import { Link01Icon } from "@hugeicons/core-free-icons"
+import LinkGlyph from "@phosphor-icons/core/light/link-light.svg"
 import { useEffect } from "react"
 
 import { GlyphIcon, Icon } from "~/kit/icons"
@@ -41,7 +41,7 @@ function Starts({ quiet }: { quiet?: true }) {
       </button>
       {quiet && <span aria-hidden="true">·</span>}
       <button type="button" className={quiet ? undefined : "btn"} onClick={() => go({ to: "dialog", dialog: "join" })}>
-        {!quiet && <GlyphIcon glyph={Link01Icon} size={14} />}
+        {!quiet && <GlyphIcon glyph={LinkGlyph} size={14} />}
         {t("start.welcome.join")}
       </button>
     </>

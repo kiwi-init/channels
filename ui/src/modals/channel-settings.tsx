@@ -1,7 +1,7 @@
 import "~/i18n/en/modals"
 import "~/i18n/en/shell-later"
 import { QUIET_MINUTES } from "@kiwi/core/protocol.ts"
-import { NotificationOff01Icon } from "@hugeicons/core-free-icons"
+import BellSlashGlyph from "@phosphor-icons/core/light/bell-slash-light.svg"
 import "~/styles/channel-settings.css"
 import "~/styles/channel-sheet.css"
 
@@ -338,7 +338,7 @@ export function Rooms({ channel }: { channel: Channel }) {
     ) : undefined
   }
   const mark = (name: string): ReactNode | undefined => {
-    if (name === "cs:muted") return <GlyphIcon glyph={NotificationOff01Icon} size={14} />
+    if (name === "cs:muted") return <GlyphIcon glyph={BellSlashGlyph} size={14} />
     if (name.startsWith("cs:face:")) {
       const person = people[Number(name.slice("cs:face:".length))]
       return person ? <Avatar person={person} size="sm" /> : undefined

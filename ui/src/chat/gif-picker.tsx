@@ -1,5 +1,5 @@
 import "~/i18n/en/chat-later"
-import { Gif01Icon } from "@hugeicons/core-free-icons"
+import GifGlyph from "@phosphor-icons/core/light/gif-light.svg"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { gifFile, gifHost, useCatalog, useGifSrc, type Catalog, type Gif } from "~/chat/gifs"
@@ -42,7 +42,7 @@ function GifTool({ channel, m, catalog }: { channel: Channel; m: Message; catalo
   return (
     <>
       <button type="button" className="msg-tool" aria-label={t("chat.gif.picker.react")} title={t("chat.gif.picker.react")} aria-expanded={open} data-gif-toggle onClick={() => setOpen((v) => !v)}>
-        <GlyphIcon glyph={Gif01Icon} size={15} />
+        <GlyphIcon glyph={GifGlyph} size={15} />
       </button>
       {open && <GifPicker catalog={catalog} className="gifs-on-msg" onClose={close} onPick={(g) => actions.react(channel.code, m.seq, g.key)} />}
     </>
