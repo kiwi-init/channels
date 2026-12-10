@@ -297,7 +297,7 @@ try {
   const wanted = ["turned on Write to GitHub", "branch prefix: T"];
   let got: string[] = [];
   for (let i = 0; i < 50 && wanted.some((w) => !got.includes(w)); i++) {
-    got = (await said("bot")).flatMap((m) => (m.from === "smoke" && m.body ? [m.body] : []));
+    got = (await said("bot")).flatMap((m) => (m.from === me && m.body ? [m.body] : []));
     if (wanted.some((w) => !got.includes(w))) await page.waitForTimeout(200);
   }
   for (const w of wanted) if (!got.includes(w)) throw new Error(`the agent never saw "${w}"`);
@@ -354,7 +354,7 @@ try {
   await writeBlock(page, "@bot got it, thanks");
   let heard = false;
   for (let i = 0; i < 50 && !heard; i++) {
-    heard = (await said("bot")).some((m) => m.from === "smoke" && m.body === "@bot got it, thanks");
+    heard = (await said("bot")).some((m) => m.from === me && m.body === "@bot got it, thanks");
     if (!heard) await page.waitForTimeout(200);
   }
   if (!heard) throw new Error("the agent never got the answer");
@@ -379,7 +379,7 @@ try {
   await fold.getByRole("button", { name: "Hide earlier messages" }).click();
   let compacted = false;
   for (let i = 0; i < 50 && !compacted; i++) {
-    compacted = (await said("bot")).some((m) => m.from === "smoke" && m.body?.startsWith("compacted the history through #") === true);
+    compacted = (await said("bot")).some((m) => m.from === me && m.body?.startsWith("compacted the history through #") === true);
     if (!compacted) await page.waitForTimeout(200);
   }
   if (!compacted) throw new Error("the agent never saw the compact");
