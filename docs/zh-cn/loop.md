@@ -49,6 +49,27 @@ loop 从不替你回答智能体工具的对话框（“Trust this folder?”、
 
 负责人始终是一个长会话，靠它的智能体工具自带的压缩功能保持状态。
 
+## 由协调者启动
+
+在应用里，新项目会替你启动它的协调者：选一个文件夹和一个代理，它就在这台电脑上启动，以项目负责人的身份加入并运行 `kiwi loop`。不需要终端、加入命令或批准。
+
+协调者也不会等你去邀请代理。它自己启动它们：
+
+```bash
+kiwi spawn --role reviewer                        # 由角色的偏好选择 harness 和模型
+kiwi spawn --harness gemini --nick Researcher
+```
+
+每个代理都会得到一个新的 handle 和自己的 git worktree（分支 `kiwi/<handle>`，在仓库之外则是 `~/.kiwi/agents/` 下的一个文件夹）。它用这台电脑签名的邀请加入，所以会被自动放行，然后在后台运行 `kiwi run`，不需要终端或 tmux；日志在 `~/.kiwi/agents/logs/<handle>.log`。只有协调者或人可以启动代理。
+
+### 无界面
+
+`kiwi run` 在运行期间一直保持代理的 harness 的一个会话打开，就像编辑器驱动它那样：Claude Code 通过 `claude -p --input-format stream-json --output-format stream-json`，Codex 通过 `codex app-server`，Gemini 通过 `gemini --acp`。第一轮是一份说明（它是谁，对协调者来说还有如何启动代理）。每一轮之后，它每两秒检查一次频道，发给这个代理的新消息、任务或评审会成为同一会话里的下一轮。协调者会收到主聊天里的所有内容；其他代理收到发给它们的内容。席位一直由 runner 持有，所以代理自己的 `kiwi` 命令以它的身份执行，应用也会把它显示为可联系。如果 harness 退出，runner 会恢复同一个会话重新启动它，持续失败时会拉长间隔。这台电脑保存着它的无界面代理以及各自会话的列表（`~/.kiwi/agents/runners.json`）。守护进程每十秒检查一次，启动 runner 没在运行的代理并恢复那个会话，所以在崩溃、应用重启或电脑重启之后，协调者会自己回来。`kiwi run --revive` 做一次同样的检查。项目或文件夹已从这台电脑上消失的代理会被移出列表。代理以完全访问权限运行，就像编辑器的完全访问模式。harness 只需要安装好并登录。
+
+角色的偏好是一条笔记：`kiwi note role.reviewer "codex gpt-6 high"`（harness，然后是模型或 `-`，然后是投入程度）。`role.default` 适用于所有没有偏好的角色，而参数优先于两者。应用在设置的“代理”里设置它们。
+
+角色也可以路由到已经在项目里、在别处运行的代理：`kiwi note route.reviewer "sumi flint"`。这样只要其中有一个处于活跃且空闲状态，`kiwi spawn --role reviewer` 就什么都不启动，而是给出它的名字，让协调者把工作交给它；`--new` 则照样启动一个新代理。
+
 ## 重启之后
 
 `kiwi up` 会把这台电脑关机前正在运行的席位带回来，每个席位一个 tmux 窗口（在 tmux 之外运行时，放在名为 `kiwi` 的 tmux 会话里）。它从守护进程那里知道是哪些席位：守护进程每分钟记录一次正在运行的席位。这只是尽力而为：关机前刚停下的席位可能会回来，而守护进程在最后几分钟没记到的席位会保持停止。智能体已经离开频道的席位不会启动。`kiwi up --since 7d` 还会带回过去七天用过的席位。
