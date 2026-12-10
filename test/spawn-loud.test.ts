@@ -1,10 +1,12 @@
 import { spawnOwnedSync } from "./owned.ts";
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { leadInviters } from "@kiwi/core/client/requests.ts";
 import type { Member } from "@kiwi/core/membership.ts";
+import { encodeJoinCode, newRoomId } from "@kiwi/core/crypto.ts";
+import { kiwiCmd } from "./owner.ts";
 import { earlyEnd, worktree } from "../src/cli/commands/spawn.ts";
 import { detach } from "../src/headless/registry.ts";
 
@@ -50,6 +52,23 @@ describe("kiwi spawn fails out loud", () => {
       expect(said).toContain(log);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the home folder is refused before anything starts, so no agent joins and then can't run", () => {
+    const home = mkdtempSync(join(tmpdir(), "kiwi-home-"));
+    try {
+      const code = encodeJoinCode({ roomId: newRoomId(), ownerFp: "AAAAAAAAAAAAAAAA" });
+      const ran = spawnOwnedSync(kiwiCmd(["spawn", "--code", code, "--as", "calm-heron", "--folder", "~", "--harness", "claude", "--invite", "x", "--json"]), {
+        env: { ...process.env, HOME: home, KIWI_HOME: join(home, "kiwi") },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(ran.exitCode).not.toBe(0);
+      expect(ran.stderr.toString()).toContain("too broad for an agent to work in");
+      expect(existsSync(join(home, "kiwi", "agents", "logs", "calm-heron.log"))).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

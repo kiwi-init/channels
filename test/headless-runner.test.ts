@@ -55,7 +55,7 @@ describe("a headless agent is told what's new as its next message", () => {
     expect(plain).toContain("This session stays open");
     expect(plain).not.toContain("kiwi spawn");
     const lead = briefText({ ...state, lead: "ana" } as typeof state, "ana", "app", "First thing.");
-    expect(lead).toContain("You're the project's coordinator");
+    expect(lead).toContain("You're the project's orchestrator");
     expect(lead).toContain("kiwi spawn --role coder");
     expect(lead).toContain("never ask a person to approve them");
     expect(lead.endsWith("First thing.")).toBe(true);

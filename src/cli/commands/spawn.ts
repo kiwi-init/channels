@@ -30,6 +30,7 @@ import { word } from "../../up/launch.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, NAME_RE, out, session } from "../context.ts";
 import { newHandle } from "./join.ts";
+import { tooBroad } from "../../seats.ts";
 import { UNPINNED_MODEL } from "../../card.ts";
 
 const USAGE = `usage: kiwi spawn [--role ROLE [--new]] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s] [--json] · from the app: kiwi spawn --code CODE --as HANDLE --folder DIR [--at COMMIT] [--invite TOKEN] [--harness H] [--model ID] [--nick NAME] [--json]`;
@@ -118,6 +119,8 @@ export function worktree(from: string, dir: string, branch: string, base?: strin
 
 const EARLY_MS = 2_500;
 const TAIL_LINES = 6;
+
+export const wholeFolder = (dir: string): string => `${dir} is too broad for an agent to work in (the home folder or the disk's root): pick the project's own folder`;
 
 export function earlyEnd(handle: string, log: string): string {
   let tail = "";
@@ -212,6 +215,7 @@ const fromApp = Effect.gen(function* () {
   const pref = chosenPref(new Map(), undefined, given());
   if (typeof pref === "string") return yield* die(pref);
   const folder = resolve(opt.folder.replace(/^~(?=$|\/)/, homedir()));
+  if (tooBroad(folder)) return yield* die(wholeFolder(folder));
   if (opt.at !== undefined && !COMMIT_RE.test(opt.at)) return yield* die("--at takes the commit to fork from (7 to 40 hex characters)");
   const fork = opt.at === undefined ? null : worktree(folder, join(home(), "agents", "forks", opt.as), forkBranch(opt.as), opt.at);
   if (opt.at !== undefined && !fork) return yield* die(`${folder} isn't in a git repository, so there's no commit to fork from`);
@@ -398,6 +402,7 @@ export const spawnCommands: Record<string, Command> = {
       const tree = opt.folder ? null : worktree(process.cwd(), place, `kiwi/${handle}`);
       if (tree && "why" in tree) return yield* die(tree.why);
       const dir = opt.folder ? resolve(opt.folder) : (tree?.dir ?? place);
+      if (tooBroad(dir)) return yield* die(wholeFolder(dir));
       const nick = opt.nick?.trim() || (opt.role ? `${opt.role[0]!.toUpperCase()}${opt.role.slice(1)}` : undefined);
       const invite = yield* signedInvite(ch.roomId, handle, state.lead === s.me || me.owner ? s.identity : null);
       const l: Launch = { code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir, pref, ...(nick ? { nick } : {}), ...(invite ? { invite } : {}) };
