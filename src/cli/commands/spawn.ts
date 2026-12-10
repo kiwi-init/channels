@@ -120,7 +120,7 @@ export function worktree(from: string, dir: string, branch: string, base?: strin
 const EARLY_MS = 2_500;
 const TAIL_LINES = 6;
 
-export const wholeFolder = (dir: string): string => `${dir} is too broad for an agent to work in (the home folder or the disk's root): pick the project's own folder`;
+const wholeFolder = (dir: string): string => `${dir} is too broad for an agent to work in (the home folder or the disk's root): pick the project's own folder`;
 
 export function earlyEnd(handle: string, log: string): string {
   let tail = "";

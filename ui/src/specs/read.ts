@@ -8,7 +8,7 @@ import { nickname } from "~/names"
 import { splitQuote } from "~/specs/quote"
 import { wordsPlain, wordsRaw } from "~/words"
 
-export type Tone = "tone-quiet" | "tone-doing" | "tone-review" | "tone-decide" | "tone-live" | "tone-alert"
+type Tone = "tone-quiet" | "tone-doing" | "tone-review" | "tone-decide" | "tone-live" | "tone-alert"
 
 const ordinal = (n: number): string =>
   n === 1

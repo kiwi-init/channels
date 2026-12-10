@@ -21,7 +21,7 @@ import { openMessage } from "~/live/open-message"
 const DIFF_CONTEXT = 1
 const BLOCKS = "p, li, h1, h2, h3, h4, h5, h6, td, th, pre"
 
-export function shownText(spec: Spec): Words {
+function shownText(spec: Spec): Words {
   const lines = wordsRaw(spec.text).split("\n")
   const first = lines.findIndex((l) => l.trim() !== "")
   const body =

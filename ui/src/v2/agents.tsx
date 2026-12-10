@@ -80,7 +80,7 @@ function SwitchHarness({ person, onSwitch }: { person: Person; onSwitch: (harnes
   )
 }
 
-export function healthOf(person: Person, now = Date.now()): { short: string; long: string; loud: boolean } | null {
+function healthOf(person: Person, now = Date.now()): { short: string; long: string; loud: boolean } | null {
   if (person.kind !== "agent" || person.presence === "offline") return null
   const unarmed = unarmedAlert(person.unarmed, now)
   if (unarmed) return { short: t("shell.sidebar.unarmed.short"), long: t("shell.sidebar.unarmed", { why: unarmed }), loud: true }

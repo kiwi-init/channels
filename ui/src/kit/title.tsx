@@ -5,7 +5,7 @@ import { wordsPlain, type Words } from "~/words"
 
 const SPEC_PREFIX = /^\s*spec\s*#?\d+\s*[:·—–-]\s*/i
 
-export const bareTitle = (text: string): string => text.replace(SPEC_PREFIX, "") || text
+const bareTitle = (text: string): string => text.replace(SPEC_PREFIX, "") || text
 
 export function Title({ value, bare }: { value: Words; bare?: boolean }) {
   const plain = wordsPlain(value, useNicknames())

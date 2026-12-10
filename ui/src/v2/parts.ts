@@ -61,11 +61,6 @@ export const roomsOf = (channel: Pick<Channel, "rooms">): Room[] =>
 
 export const isMainChat = (where: Where): boolean => where.kind === "room" && where.room === "general"
 
-export function progressOf(task: Pick<Task, "steps">): { done: number; count: number } | null {
-  const steps = task.steps ?? []
-  return steps.length ? { done: steps.filter((s) => s.state === "done").length, count: steps.length } : null
-}
-
 export interface SpecGroups {
   needs: Spec[]
   working: Spec[]
