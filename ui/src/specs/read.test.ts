@@ -3,7 +3,7 @@ import { wrote } from "~/words"
 
 import type { Channel, Message, Person, Spec, Task } from "~/model"
 import { quoteIn, splitQuote } from "~/specs/quote"
-import { alarmsOf, commentsOf, insideOf, lineDiff, needsYou, stageLine, storyOf } from "~/specs/read"
+import { alarmsOf, commentsOf, insideOf, lineDiff, mirrorOf, namesOnce, needsYou, stageLine } from "~/specs/read"
 
 const NOW = 1_800_000_000_000
 const person = (name: string, kind: Person["kind"] = "human"): Person => ({ name, kind, owner: false, you: false, presence: "online", lastSeen: NOW, joined: NOW, messages: 0 })
@@ -169,41 +169,6 @@ describe("what changed since approval, and what happened inside", () => {
     ])
   })
 
-  test("the story is told from what happened, in order", () => {
-    const c = channel({
-      tasks: [
-        task({
-          id: 1,
-          title: wrote("writer"),
-          history: [
-            { seq: 1, by: "atlas", at: NOW - 20_000, what: "created" },
-            { seq: 2, by: "win", at: NOW - 10_000, what: "took" },
-            { seq: 3, by: "win", at: NOW - 5_000, what: "note", note: wrote("x") },
-          ],
-        }),
-      ],
-    })
-    const story = storyOf(c, spec({ stage: "working", tasks: [1], approved: { by: "maya", at: NOW - 25_000, v: 11, text: wrote("") } })).map((s) => `${s.who} ${s.text}`)
-    expect(story).toEqual(["maya asked: “board as a spreadsheet please”", "atlas wrote the spec", "maya approved the spec", "atlas filed T1 “writer”", "win took T1"])
-  })
-
-  test("a filed task's title in the story names agents by nickname (#1763)", () => {
-    const c = channel({
-      nicknames: new Map([["gentle-otter", "opus-coder"]]),
-      tasks: [task({ id: 1, title: wrote("Pair with @gentle-otter"), history: [{ seq: 1, by: "atlas", at: NOW - 20_000, what: "created" }] })],
-    })
-    const story = storyOf(c, spec({ stage: "working", tasks: [1] })).map((s) => s.text)
-    expect(story).toContain("filed T1 “Pair with @opus-coder”")
-  })
-
-  test("the ask and a send-back note in the story name agents by nickname (#1763)", () => {
-    const c = channel({ nicknames: new Map([["gentle-otter", "opus-coder"]]) })
-    const s = spec({ words: wrote("@gentle-otter, export the board"), backs: [{ by: "maya", at: NOW - 10_000, note: wrote("ask @gentle-otter first") }] })
-    const story = storyOf(c, s).map((l) => l.text)
-    expect(story).toContain("asked: “@opus-coder, export the board”")
-    expect(story).toContain("sent it back: “ask @opus-coder first”")
-  })
-
   test("a dropped spec's note names agents by nickname (#1763)", () => {
     const c = channel({ nicknames: new Map([["gentle-otter", "opus-coder"]]) })
     const line = stageLine(c, spec({ stage: "dropped", result: { verdict: "dropped", by: "maya", at: NOW, note: wrote("@gentle-otter shipped it elsewhere") } }))
@@ -218,5 +183,24 @@ describe("a spec's comments have one home, the Spec tab (T1877)", () => {
     const inside = insideOf({ messages }, { ask: 10, tasks: [7], comments: [] })
     expect(inside.map((m) => m.seq)).toEqual([13])
     expect(commentsOf({ messages }, { ask: 10, comments: [] }).map((c) => c.m.seq)).toEqual([12])
+  })
+})
+
+describe("who works a spec, said once", () => {
+  test("agents sharing a name are counted, not repeated", () => {
+    expect(namesOnce(["Coder", "Coder", "Coordinator", "Coder"])).toBe("Coder ×3, Coordinator")
+    expect(namesOnce(["win", "pixel"])).toBe("win, pixel")
+    expect(namesOnce([])).toBe("")
+  })
+})
+
+describe("a spec's mirror reads its why, what's out and what's open", () => {
+  test("sections by heading, empty bullets and checkboxes left out", () => {
+    const m = mirrorOf("# T\n\n## Why\nMaya copies it by hand.\nIt's stale by Friday.\n\n## Done when\n- [ ] a button\n\n## Out\n- Formulas\n- \n\n## Open questions\n- A `cost` column?")
+    expect(m).toEqual({ why: "Maya copies it by hand. It's stale by Friday.", out: ["Formulas"], open: ["A `cost` column?"] })
+  })
+
+  test("a spec without those sections mirrors nothing", () => {
+    expect(mirrorOf("just words")).toEqual({ why: "", out: [], open: [] })
   })
 })

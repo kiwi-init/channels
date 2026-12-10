@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 
 import type { Channel, Person, Spec, Task } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
-import { Result } from "~/specs/result"
+import { Progress } from "~/specs/progress"
 import { wrote } from "~/words"
 
 const NOW = 1_800_000_000_000
@@ -61,7 +61,7 @@ const render = (shown: Spec = spec): string =>
   renderToStaticMarkup(
     <AppContext.Provider value={{ app: { channel }, go: () => {} } as unknown as Ctx}>
       <ActContext.Provider value={{ actions: {}, go: () => {}, toast: () => {} } as unknown as Act}>
-        <Result channel={channel} spec={shown} />
+        <Progress channel={channel} spec={shown} />
       </ActContext.Provider>
     </AppContext.Provider>
   )

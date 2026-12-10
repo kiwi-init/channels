@@ -37,9 +37,9 @@ function SpecRow({ channel, spec, needs, onPick }: { channel: Channel; spec: Spe
         <span className="v2-rail-name">
           <Title value={spec.title} />
         </span>
-        <span className={cx("v2-rail-meta", needs && "is-needs")}>
-          {[spec.stage === "queued" && spec.planner ? t("v2.specs.stage.planning") : STAGE_WORDS[spec.stage](), spec.room ? `#${spec.room}` : null].filter(Boolean).join(" · ")}
-        </span>
+        {spec.stage !== "working" && (
+          <span className={cx("v2-rail-meta", needs && "is-needs")}>{spec.stage === "queued" && spec.planner ? t("v2.specs.stage.planning") : STAGE_WORDS[spec.stage]()}</span>
+        )}
       </span>
       {marks.length > 0 && (
         <span className="v2-spec-marks">

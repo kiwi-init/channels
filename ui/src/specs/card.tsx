@@ -16,10 +16,11 @@ import { Inline } from "~/specs/inline"
 import { boxesOf, commentsOf, faceOf, stageLine, tasksOf, workersOf } from "~/specs/read"
 import { personGo } from "~/person-go"
 
-export function SpecMark({ spec }: { spec: Spec }) {
+export function SpecMark({ spec, channel }: { spec: Spec; channel?: Pick<Channel, "tasks"> }) {
+  const tasks = channel ? tasksOf(channel, spec).filter((task) => !task.cancelled) : []
   const boxes = boxesOf(spec)
-  const done = boxes.filter((b) => b.done).length
-  return <span className={cx("spec-mark", `is-${spec.changed ? "changed" : spec.stage}`)} aria-hidden="true" style={{ "--done": boxes.length ? done / boxes.length : 0 } as CSSProperties} />
+  const share = tasks.length ? tasks.filter((task) => task.status === "done").length / tasks.length : boxes.length ? boxes.filter((b) => b.done).length / boxes.length : 0
+  return <span className={cx("spec-mark", `is-${spec.changed ? "changed" : spec.stage}`)} aria-hidden="true" style={{ "--done": share } as CSSProperties} />
 }
 
 export function SpecCard({ channel, spec }: { channel: Channel; spec: Spec }) {
@@ -31,7 +32,7 @@ export function SpecCard({ channel, spec }: { channel: Channel; spec: Spec }) {
   return (
     <div className={cx("spec-card", `is-${spec.stage}`, spec.changed && "is-changed")}>
       <button type="button" className="spec-card-main" onClick={() => open(spec.stage === "delivered" ? "result" : spec.stage === "working" ? "inside" : "spec")}>
-        <SpecMark spec={spec} />
+        <SpecMark spec={spec} channel={channel} />
         <span className="spec-card-kind">{t("specs.card.kind")}</span>
         <span className="spec-card-title">
           <Title value={spec.title} />

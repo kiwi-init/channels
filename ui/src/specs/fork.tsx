@@ -236,34 +236,29 @@ export function Forks({ channel, spec }: { channel: Channel; spec: Spec }) {
   if (spec.room === undefined) return null
   const from = specRoomId(spec.ask)
   const forks = channel.rooms.filter((r): r is Room & { forkedFrom: { room: string; at: number } } => r.forkedFrom?.room === from).sort((a, b) => a.forkedFrom.at - b.forkedFrom.at)
-  if (!forks.length && !channel.youOwn) return null
+  if (!forks.length) return null
   return (
     <section className="inside-forks" aria-label={t("v2.fork.forks")}>
       <h2 className="inside-h">
         <span className="inside-h-name">{t("v2.fork.forks")}</span>
-        {forks.length > 0 && <span className="num">{forks.length}</span>}
-        {!spec.result && <ForkFromHere channel={channel} spec={spec} />}
+        <span className="num">{forks.length}</span>
       </h2>
-      {forks.length ? (
-        <ul className="fork-list">
-          {forks.map((f) => (
-            <li key={f.id}>
-              <div className="fork-row">
-                <button type="button" className="fork-name" onClick={() => go({ to: "where", where: { kind: "room", room: f.id } })}>
-                  #{f.name}
-                </button>
-                <span className="fork-meta num">{t("v2.fork.forked.at", { when: `${day(f.forkedFrom.at)} ${clock(f.forkedFrom.at)}` })}</span>
-                <button type="button" className="btn is-quiet is-small" aria-expanded={shown === f.id} onClick={() => setShown(shown === f.id ? null : f.id)}>
-                  {shown === f.id ? t("v2.fork.hide") : t("v2.fork.compare")}
-                </button>
-              </div>
-              {shown === f.id && <Compare channel={channel} spec={spec} fork={f} />}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="inside-none">{t("v2.fork.none")}</p>
-      )}
+      <ul className="fork-list">
+        {forks.map((f) => (
+          <li key={f.id}>
+            <div className="fork-row">
+              <button type="button" className="fork-name" onClick={() => go({ to: "where", where: { kind: "room", room: f.id } })}>
+                #{f.name}
+              </button>
+              <span className="fork-meta num">{t("v2.fork.forked.at", { when: `${day(f.forkedFrom.at)} ${clock(f.forkedFrom.at)}` })}</span>
+              <button type="button" className="btn is-quiet is-small" aria-expanded={shown === f.id} onClick={() => setShown(shown === f.id ? null : f.id)}>
+                {shown === f.id ? t("v2.fork.hide") : t("v2.fork.compare")}
+              </button>
+            </div>
+            {shown === f.id && <Compare channel={channel} spec={spec} fork={f} />}
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }

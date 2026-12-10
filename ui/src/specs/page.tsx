@@ -1,104 +1,154 @@
 import "~/i18n/en/specs"
 import "~/styles/specs.css"
 
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
-import { Track } from "~/kit/glide"
 import { Icon } from "~/kit/icons"
 import { MoreButton } from "~/kit/more-button"
 import { ago } from "~/kit/time"
-import type { Channel, Spec } from "~/model"
-import { useAct, type SpecPart, useGo, useNav } from "~/nav"
-import { nickname, Shown } from "~/names"
 import { Title } from "~/kit/title"
-import { wordsPlain } from "~/words"
-import { SpecDoc } from "~/specs/doc"
-import { Inside } from "~/specs/inside"
-import { Result } from "~/specs/result"
-import { ForkFromHere } from "~/specs/fork"
-import { Timeline } from "~/specs/timeline"
-import { alarmsOf, boxesOf, commentsOf, freeCount, insideOf, stageLine } from "~/specs/read"
+import type { Channel, Spec } from "~/model"
+import { type SpecPart, useAct, useNav } from "~/nav"
+import { nickname, Shown } from "~/names"
+import { SpecMark } from "~/specs/card"
 import { cancelConfirm, openTasks, withTasks } from "~/specs/cancel"
+import { CommentBox } from "~/specs/comment-box"
+import { SpecDoc } from "~/specs/doc"
+import { ForkFromHere } from "~/specs/fork"
+import { Inline } from "~/specs/inline"
+import { Boxes, Progress } from "~/specs/progress"
+import { chatOf, freeCount, mirrorOf, stageLine, tasksOf } from "~/specs/read"
+import { Talk } from "~/specs/talk"
+import { wordsPlain, wordsRaw } from "~/words"
+
+type More = "chat" | "work" | "text"
+
+const MORE_OF: Record<SpecPart, More | null> = { spec: null, inside: "chat", result: "work" }
+
+const writerOf = (spec: Spec): string => (spec.changed ? spec.edited.by : (spec.editors[0] ?? spec.edited.by))
 
 export function SpecPage({ channel, spec }: { channel: Channel; spec: Spec }) {
   const nav = useNav()
-  const go = useGo()
-  const part: SpecPart = nav.part ?? "spec"
+  const [more, setMore] = useState<More | null>(MORE_OF[nav.part ?? "spec"])
   const [editing, setEditing] = useState(false)
+  const opened = `${spec.ask}:${nav.part ?? "spec"}`
+  const [seen, setSeen] = useState(opened)
+  if (seen !== opened) {
+    setSeen(opened)
+    setMore(MORE_OF[nav.part ?? "spec"])
+  }
   const line = stageLine(channel, spec)
-  const comments = commentsOf(channel, spec)
-  const inside = insideOf(channel, spec).length
-  const alarms = alarmsOf(channel, spec)
-  const boxes = boxesOf(spec)
-  const asks = spec.stage === "draft" || !!spec.changed || (spec.stage === "delivered" && part !== "result")
+  const mirror = mirrorOf(wordsRaw(spec.text))
+  const talk = chatOf(channel, spec).length
+  const work = tasksOf(channel, spec).filter((task) => !task.cancelled)
+  const done = work.filter((task) => task.status === "done").length
+  const toggle = (to: More) => {
+    setEditing(false)
+    setMore(more === to ? null : to)
+  }
   const edit = () => {
+    setMore("text")
     setEditing(true)
-    if (part !== "spec") go({ to: "spec", ask: spec.ask, part: "spec" })
   }
   return (
     <div className="spec-page">
-      <div className="spec-top">
-        <div className="spec-head">
-          <button type="button" className="icon-btn spec-back" aria-label={t("specs.page.all.specs")} title={t("specs.page.all.specs")} onClick={() => go({ to: "spec", ask: null })}>
-            <Icon name="back" />
-          </button>
-          <h1 className="spec-title">
-            <Title value={spec.title} />
-          </h1>
-          <span className={cx("spec-chip", line.tone)}>{line.word}</span>
-          <div className="spec-head-end">
-            <Track className="seg spec-parts" role="group" aria-label={t("specs.page.parts")}>
-              <button type="button" aria-pressed={part === "spec"} onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
-                {t("specs.page.spec")}
-                {comments.length > 0 && <span className="gh-n num">{comments.length}</span>}
-              </button>
-              <button type="button" aria-pressed={part === "inside"} onClick={() => go({ to: "spec", ask: spec.ask, part: "inside" })}>
-                {t("specs.page.inside")}
-                {alarms.length > 0 ? <span className="spec-part-dot" aria-label={t("specs.page.to.look.at", { count: alarms.length })} /> : inside > 1 && <span className="gh-n num">{inside}</span>}
-              </button>
-              <button type="button" aria-pressed={part === "result"} onClick={() => go({ to: "spec", ask: spec.ask, part: "result" })}>
-                {t("specs.page.result")}
-                {boxes.length > 0 && (
-                  <span className="gh-n num">
-                    {boxes.filter((b) => b.done).length}/{boxes.length}
-                  </span>
-                )}
-              </button>
-            </Track>
-            {!editing && <SpecMenu channel={channel} spec={spec} onEdit={edit} />}
-          </div>
-        </div>
-        <p className="spec-sub">
-          <span className="num">#{spec.ask}</span>
-          <span>{t("specs.page.asked.by", { who: nickname(channel, spec.by), when: ago(spec.at) })}</span>
-          {spec.approved && !spec.changed && <span>{t("specs.page.approved.by", { who: nickname(channel, spec.approved.by), when: ago(spec.approved.at) })}</span>}
-          {(spec.stage === "queued" || spec.stage === "working") && !spec.changed && <span>{line.line}</span>}
-          {spec.result && (
-            <span className={line.tone}>
-              {spec.result.auto
-                ? t("specs.page.closed.by.itself")
-                : t(spec.result.verdict === "accepted" ? "specs.page.accepted.by" : "specs.page.dropped.by", { who: nickname(channel, spec.result.by) })}{" "}
-              {ago(spec.result.at)}
-              {spec.result.note ? t("specs.page.result.note", { note: wordsPlain(spec.result.note, channel.nicknames) }) : ""}
+      <header className="spec-head">
+        <h1 className="spec-title">
+          <Title value={spec.title} />
+        </h1>
+        <span className="spec-head-end">
+          <ForkFromHere channel={channel} spec={spec} />
+          <SpecMenu channel={channel} spec={spec} onEdit={edit} />
+        </span>
+      </header>
+      <p className="spec-sub">
+        <span className={cx("spec-stage", line.tone)}>
+          <SpecMark spec={spec} channel={channel} />
+          {line.word}
+        </span>
+        {(spec.stage === "queued" || spec.stage === "working") && !spec.changed && line.line && <span>{line.line}</span>}
+        {spec.backs.length > 0 && <span>{spec.backs.length === 1 ? t("specs.page.sent.back.once") : t("specs.page.sent.back.times", { count: spec.backs.length })}</span>}
+      </p>
+
+      <blockquote className="mirror-words">
+        <Shown value={spec.words} />
+        <cite>
+          {t("specs.page.asked.by", { who: nickname(channel, spec.by), when: ago(spec.at) })}
+          {spec.approved && !spec.changed && ` · ${t("specs.page.approved.by", { who: nickname(channel, spec.approved.by), when: ago(spec.approved.at) })}`}
+        </cite>
+      </blockquote>
+
+      <section className="mirror-got" aria-label={t("specs.mirror.understood", { who: nickname(channel, writerOf(spec)) })}>
+        {mirror.why && (
+          <>
+            <h2 className="mirror-h">{t("specs.mirror.understood", { who: nickname(channel, writerOf(spec)) })}</h2>
+            <p className="mirror-why">
+              <Inline text={mirror.why} />
+            </p>
+          </>
+        )}
+        <Boxes channel={channel} spec={spec} label={t("specs.mirror.done.when")} />
+        {mirror.out.length > 0 && <MirrorRow label={t("specs.mirror.out")} items={mirror.out} />}
+        {mirror.open.length > 0 && <MirrorRow label={t("specs.mirror.open")} items={mirror.open} tone="tone-decide" />}
+      </section>
+
+      <Decide channel={channel} spec={spec} onChanges={() => setMore("text")} />
+
+      <nav className="spec-links" aria-label={t("specs.mirror.more")}>
+        <button type="button" aria-expanded={more === "chat"} onClick={() => toggle("chat")}>
+          {t("specs.page.inside")}
+          {talk > 0 && <span className="num">{talk}</span>}
+        </button>
+        {work.length > 0 && (
+          <button type="button" aria-expanded={more === "work"} onClick={() => toggle("work")}>
+            {t("specs.inside.work")}
+            <span className="num">
+              {done}/{work.length}
             </span>
+          </button>
+        )}
+        <button type="button" aria-expanded={more === "text"} onClick={() => toggle("text")}>
+          {t("specs.mirror.full")}
+        </button>
+        {more === "text" && !spec.result && !editing && (
+          <button type="button" className="spec-parts-act" onClick={() => setEditing(true)}>
+            <Icon name="edit" size={13} />
+            {t("specs.page.edit")}
+          </button>
+        )}
+      </nav>
+
+      {more && (
+        <div className={cx("spec-more", `is-${more}`)}>
+          {more === "chat" ? (
+            <>
+              <Talk channel={channel} spec={spec} />
+              {!spec.result && <CommentBox channel={channel} spec={spec} placeholder={t("specs.chat.placeholder")} />}
+            </>
+          ) : more === "work" ? (
+            <Progress channel={channel} spec={spec} bare />
+          ) : (
+            <SpecDoc channel={channel} spec={spec} editing={editing} onEditing={setEditing} />
           )}
-          {spec.backs.length > 0 && <span>{spec.backs.length === 1 ? t("specs.page.sent.back.once") : t("specs.page.sent.back.times", { count: spec.backs.length })}</span>}
-        </p>
-        <blockquote className="spec-words">
-          “<Shown value={spec.words} />”
-        </blockquote>
-        {asks && <Gate channel={channel} spec={spec} editing={editing} part={part} />}
-        {spec.stage !== "draft" && <Timeline channel={channel} spec={spec} action={(at) => <ForkFromHere channel={channel} spec={spec} at={at} />} />}
-      </div>
-      {part === "spec" ? (
-        <SpecDoc channel={channel} spec={spec} editing={editing} onEditing={setEditing} />
-      ) : part === "inside" ? (
-        <Inside channel={channel} spec={spec} />
-      ) : (
-        <Result channel={channel} spec={spec} />
+        </div>
       )}
+    </div>
+  )
+}
+
+function MirrorRow({ label, items, tone }: { label: string; items: string[]; tone?: string }) {
+  return (
+    <div className="mirror-row">
+      <span className={cx("mirror-k", tone)}>{label}</span>
+      <ul className="mirror-items">
+        {items.map((item) => (
+          <li key={item}>
+            <Inline text={item} />
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
@@ -114,6 +164,15 @@ function SpecMenu({ channel, spec, onEdit }: { channel: Channel; spec: Spec; onE
       groups={() => [
         [
           ...(spec.result ? [] : [{ label: t("specs.page.edit"), run: onEdit }]),
+          ...(spec.canJudge && spec.approved && !spec.result && spec.stage !== "delivered"
+            ? [
+                {
+                  label: t("specs.page.accept.now"),
+                  run: () => actions.judgeSpec(channel.code, spec.ask, "accepted"),
+                  confirm: { title: t("specs.result.early.ask", { title: wordsPlain(spec.title, channel.nicknames) }), sub: t("specs.result.early.sub"), yes: t("specs.result.early.yes") },
+                },
+              ]
+            : []),
           ...(spec.result || !spec.canJudge
             ? []
             : [
@@ -138,64 +197,132 @@ function SpecMenu({ channel, spec, onEdit }: { channel: Channel; spec: Spec; onE
   )
 }
 
-function Gate({ channel, spec, editing, part }: { channel: Channel; spec: Spec; editing: boolean; part: SpecPart }) {
-  const { actions, go } = useAct()
+function Decide({ channel, spec, onChanges }: { channel: Channel; spec: Spec; onChanges: () => void }) {
+  const { actions } = useAct()
+  const [say, setSay] = useState<"off" | "back" | null>(null)
+  const [note, setNote] = useState("")
   const free = freeCount(channel)
-  if (spec.stage === "draft" && !spec.ready)
-    return (
-      <div className="spec-gate is-draft is-not-ready">
-        <div className="spec-gate-text">
-          <p className="spec-gate-head">{t("specs.page.gate.not.ready")}</p>
-          <p className="spec-gate-sub">{t("specs.page.gate.not.ready.sub")}</p>
-        </div>
-        {spec.canJudge && !editing && (
-          <button type="button" className="btn is-quiet" onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
-            {t("specs.page.approve.anyway")}
-          </button>
-        )}
-      </div>
-    )
-  if (spec.stage === "draft" && spec.ready)
-    return (
-      <div className="spec-gate is-draft">
-        <div className="spec-gate-text">
-          <p className="spec-gate-head">{spec.canJudge ? t("specs.page.gate.approve") : t("specs.page.gate.waiting", { who: nickname(channel, spec.by) })}</p>
-          <p className="spec-gate-sub num">
-            {t("specs.page.gate.ready.by", { who: nickname(channel, spec.ready.by), v: String(spec.ready.v) })}
-            {free > 0 && ` · ${t("specs.page.gate.free", { count: free })}`}
-          </p>
-        </div>
-        {spec.canJudge && !editing && (
-          <button type="button" className="btn is-primary" onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
-            {t("specs.page.approve")}
-          </button>
-        )}
-      </div>
-    )
-  if (spec.changed)
-    return (
-      <div className="spec-gate is-changed">
-        <div className="spec-gate-text">
-          <p className="spec-gate-head tone-decide">{t("specs.page.gate.changed", { who: nickname(channel, spec.edited.by), approver: nickname(channel, spec.approved?.by ?? spec.by) })}</p>
-          <p className="spec-gate-sub">{t("specs.page.gate.changed.sub")}</p>
-        </div>
-        {spec.canJudge && !editing && (
-          <button type="button" className="btn is-primary" onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
-            {t("specs.page.approve.change")}
-          </button>
-        )}
-      </div>
-    )
+  const judge = !!spec.canJudge
+  const writer = nickname(channel, writerOf(spec))
+  const approve = (primary: boolean) => (
+    <button type="button" className={cx("btn", primary && "is-primary")} onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
+      {t("specs.mirror.approve")}
+    </button>
+  )
+  const off = (
+    <button type="button" className="btn is-quiet" aria-expanded={say === "off"} onClick={() => setSay(say === "off" ? null : "off")}>
+      {t("specs.mirror.off")}
+    </button>
+  )
+  const outcome = spec.result
+    ? spec.result.auto
+      ? t("specs.result.closed.by.itself", { when: ago(spec.result.at) })
+      : t(spec.result.verdict === "accepted" ? "specs.result.accepted.by" : "specs.result.dropped.by", { who: nickname(channel, spec.result.by), when: ago(spec.result.at) })
+    : null
+  const [tone, head, sub, acts]: [string, string, ReactNode, ReactNode] = outcome
+    ? ["is-done", outcome, spec.result?.note ? t("specs.result.note", { note: wordsPlain(spec.result.note, channel.nicknames) }) : null, null]
+    : spec.stage === "draft" && !spec.ready
+      ? [
+          "is-draft is-not-ready",
+          t("specs.page.gate.not.ready"),
+          t("specs.page.gate.not.ready.sub"),
+          judge && (
+            <>
+              {off}
+              {approve(false)}
+            </>
+          ),
+        ]
+      : spec.stage === "draft"
+        ? [
+            "is-draft",
+            judge ? t("specs.page.gate.approve") : t("specs.page.gate.waiting", { who: nickname(channel, spec.by) }),
+            `${t("specs.page.gate.ready.by", { who: nickname(channel, spec.ready!.by), v: String(spec.ready!.v) })}${free > 0 ? ` · ${t("specs.page.gate.free", { count: free })}` : ""}`,
+            judge && (
+              <>
+                {off}
+                {approve(true)}
+              </>
+            ),
+          ]
+        : spec.changed
+          ? [
+              "is-changed",
+              t("specs.page.gate.changed", { who: nickname(channel, spec.edited.by), approver: nickname(channel, spec.approved?.by ?? spec.by) }),
+              <>
+                {t("specs.page.gate.changed.sub")}{" "}
+                <button type="button" className="spec-gate-link" onClick={onChanges}>
+                  {t("specs.mirror.see.changes")}
+                </button>
+              </>,
+              judge && (
+                <>
+                  {off}
+                  {approve(true)}
+                </>
+              ),
+            ]
+          : spec.stage === "delivered"
+            ? [
+                "is-delivered",
+                t("specs.page.gate.delivered"),
+                judge ? null : t("specs.page.gate.verdict", { who: nickname(channel, spec.by) }),
+                judge && (
+                  <>
+                    <button type="button" className="btn is-quiet" aria-expanded={say === "back"} onClick={() => setSay(say === "back" ? null : "back")}>
+                      {t("specs.result.send.back")}
+                    </button>
+                    <button type="button" className="btn is-primary" onClick={() => actions.judgeSpec(channel.code, spec.ask, "accepted")}>
+                      {t("specs.result.accept")}
+                    </button>
+                  </>
+                ),
+              ]
+            : ["", "", null, null]
+  if (!head) return null
   return (
-    <div className="spec-gate is-delivered">
-      <div className="spec-gate-text">
-        <p className="spec-gate-head tone-decide">{t("specs.page.gate.delivered")}</p>
-        {!spec.canJudge && <p className="spec-gate-sub">{t("specs.page.gate.verdict", { who: nickname(channel, spec.by) })}</p>}
+    <div className={cx("spec-gate", tone)}>
+      <div className="spec-gate-row">
+        <div className="spec-gate-text">
+          <p className="spec-gate-head">{head}</p>
+          {sub && <p className="spec-gate-sub num">{sub}</p>}
+        </div>
+        {acts && <div className="spec-gate-acts">{acts}</div>}
       </div>
-      {spec.canJudge && part !== "result" && (
-        <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "result" })}>
-          {t("specs.page.open.result")}
-        </button>
+      {say === "off" && (
+        <div className="spec-gate-say">
+          <CommentBox channel={channel} spec={spec} autoFocus placeholder={t("specs.mirror.off.placeholder", { who: writer })} onSent={() => setSay(null)} />
+        </div>
+      )}
+      {say === "back" && (
+        <div className="result-back">
+          <textarea
+            className="textarea"
+            rows={3}
+            value={note}
+            autoFocus
+            placeholder={t("specs.result.back.placeholder")}
+            aria-label={t("specs.result.back.label")}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <div className="result-actions">
+            <button type="button" className="btn is-quiet" onClick={() => setSay(null)}>
+              {t("specs.result.cancel")}
+            </button>
+            <button
+              type="button"
+              className="btn is-primary"
+              disabled={!note.trim()}
+              onClick={() => {
+                actions.judgeSpec(channel.code, spec.ask, "back", note)
+                setSay(null)
+                setNote("")
+              }}
+            >
+              {t("specs.result.send.it.back")}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   )
