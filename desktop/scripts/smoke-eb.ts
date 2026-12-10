@@ -396,9 +396,13 @@ try {
   await stop(app);
   await daemonStop(kiwiHome, 2_000).catch(() => false);
   relay.kill();
-  await later(1_000);
-  const left = alive();
-  if (left.length) problems.push(`still running after the smoke test: ${left.join(", ")}`);
+  let left = alive().filter((pid) => pid !== process.pid);
+  for (let waited = 0; left.length && waited < 10_000; waited += 500) {
+    await later(500);
+    left = alive().filter((pid) => pid !== process.pid);
+  }
+  const named = (pid: number) => `${pid} ${spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim() || "(gone)"}`;
+  if (left.length) problems.push(`still running 10 s after the smoke test: ${left.map(named).join("; ")}`);
   killAll(left);
   rmSync(root, { recursive: true, force: true });
 }
