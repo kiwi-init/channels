@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { cpus, release, totalmem, tmpdir } from "node:os";
 import { join } from "node:path";
 import { appExecutable, attach, launch, stop, testEnv, until, type Driver } from "../desktop/scripts/eb-drive.ts";
-import { clickButton, fillIn, gone, sendMessage } from "../desktop/scripts/eb-first-run.ts";
+import { clickButton, fillIn, sendMessage } from "../desktop/scripts/eb-first-run.ts";
 import { daemonStop } from "../desktop/src/daemon-client.ts";
 import { AgentSession } from "../src/agent.ts";
 import { loadConfig } from "../src/config.ts";
@@ -185,11 +185,6 @@ const general = (): boolean => {
 };
 
 async function makeChannel(d: Driver): Promise<string> {
-  await run("the onboarding", 60_000, () => d.evaluate(clickButton, { name: "continue", within: ".onb" }, probe));
-  await run("the onboarding's second screen", 10_000, () => d.evaluate(clickButton, { name: "continue", within: ".onb:has(.onb-wire)" }, probe));
-  await run("the onboarding closes", 10_000, () => d.evaluate(gone, { selector: "dialog.onb" }, probe));
-  await run("the name field", 60_000, () => d.evaluate(fillIn, { selector: 'input[aria-label="Your name"]', value: "Jonatas" }, probe));
-  await run("Continue", 10_000, () => d.evaluate(clickButton, { name: "Continue", within: "body" }, probe));
   await run("New channel", 60_000, () => d.evaluate(clickButton, { name: "New channel", within: "body" }, probe));
   await run("the new channel's name", 10_000, () => d.evaluate(fillIn, { selector: '[role="dialog"] input', value: "scale" }, probe));
   await run("Create channel", 10_000, () => d.evaluate(clickButton, { name: "Create channel", within: '[role="dialog"]' }, probe));

@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { adoptReserved, newSeatToken, SEAT_TOKEN, UP_LOOP } from "../../hold.ts";
+import { adoptReserved, HEADLESS, newSeatToken, SEAT_TOKEN, UP_LOOP } from "../../hold.ts";
 import { loginPath } from "../../login-shell.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
 import { isLoopHarness, LOOP_HARNESSES, recipeFor } from "../../loop/recipes.ts";
@@ -29,7 +29,7 @@ export const loopCommands: Record<string, Command> = {
     Effect.gen(function* () {
       const harness = opt.harness ?? "claude";
       if (!isLoopHarness(harness)) return yield* die(`${USAGE}: the loop doesn't start ${harness} yet`);
-      for (const key of SESSION_MARKERS) if (!key.startsWith("KIWI_")) delete process.env[key];
+      for (const key of SESSION_MARKERS) if (!key.startsWith("KIWI_") || key === HEADLESS) delete process.env[key];
       const recipe = recipeFor(harness);
       const unsupported = (): string | null =>
         opt.effort && !recipe.takesEffort

@@ -121,7 +121,7 @@ const check = (what: string, why: string | null): void => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await page.goto(BASE);
-  await firstRun(page, "jow");
+  await firstRun(page);
   const code = await newChannel(page, "order");
   await composer(page).click();
   await paste(page, "shot.png");

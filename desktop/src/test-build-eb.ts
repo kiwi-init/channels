@@ -4,7 +4,7 @@ import { linksOpened } from "./deep-links.ts";
 import { drive } from "./eb-driver.ts";
 import { startupMarks } from "./eb-startup.ts";
 import { testHomeProblem } from "./eb-test-home.ts";
-import { testVault } from "./eb-test-store.ts";
+import { testVault } from "./test-store.ts";
 import { normalizeRelay } from "./guard.ts";
 import { launchArgs } from "./single-instance.ts";
 import { dataDir } from "./host-eb.ts";

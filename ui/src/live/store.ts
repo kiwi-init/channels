@@ -73,6 +73,26 @@ export function publishHome(code: string, next: { channel: HomeChannel; run: Run
   for (const l of homeListeners) l()
 }
 
+export function runWhenOpened(code: string, ms: number): Promise<Run | null> {
+  const now = openedRun(code)
+  if (now) return Promise.resolve(now)
+  return new Promise((resolve) => {
+    const done = (run: Run | null) => {
+      clearTimeout(timer)
+      listeners.delete(check)
+      homeListeners.delete(check)
+      resolve(run)
+    }
+    const check = () => {
+      const run = openedRun(code)
+      if (run) done(run)
+    }
+    const timer = setTimeout(() => done(null), ms)
+    listeners.add(check)
+    homeListeners.add(check)
+  })
+}
+
 export function useHome(): HomeChannel[] {
   return useSyncExternalStore(
     (l) => {

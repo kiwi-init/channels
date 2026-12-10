@@ -45,8 +45,11 @@ function doneLine(spec: Frozen<Spec>): string {
   return boxes.length ? ` · ${boxes.filter((b) => b.done).length}/${boxes.length} done when` : "";
 }
 
+const roomName = (state: ChannelState, spec: Frozen<Spec>): string | null => (spec.room ? (state.rooms.get(spec.room)?.name ?? null) : null);
+
 export function specLine(state: ChannelState, spec: Frozen<Spec>): string {
-  return `#${spec.ask} ${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 80)} · ${specStageText(state, spec)}${doneLine(spec)}`;
+  const room = roomName(state, spec);
+  return `#${spec.ask} ${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 80)}${room ? ` (#${room})` : ""} · ${specStageText(state, spec)}${doneLine(spec)}`;
 }
 
 export function commentsWaiting(state: ChannelState, me: string): Frozen<{ spec: Spec; seqs: number[] }[]> {
@@ -80,6 +83,7 @@ export function formatSpec(state: ChannelState, spec: Frozen<Spec>): string {
       ? `approved by ${spec.approved.by} at version ${spec.approved.v}${changedSinceApproval(spec) ? ", changed since: a person approves the changes before new work starts on them" : ""}`
       : null,
     ...spec.backs.map((b) => `sent back by ${b.by}: ${inlineText(b.note, 300)}`),
+    roomName(state, spec) ? `its room: #${roomName(state, spec)}, where its talk and its tasks' threads land` : null,
     tasks.length ? `tasks: ${tasks.map((t) => `${taskId(t.id)} ${t.state}${t.owner ? ` (${t.owner})` : ""}`).join(", ")}` : null,
     "",
     spec.text,
@@ -98,6 +102,7 @@ export function planningText(state: ChannelState, spec: Frozen<Spec>, mc = "kiwi
   return [
     `Spec #${spec.ask} “${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 120)}” is approved and you're free, so it's yours to start. ${why}`,
     `Read it with \`${mc} spec show ${spec.ask}\`. Split what's left into tasks filed under it (\`${mc} task add "…" --ask ${spec.ask}\`), each small enough for one session, take the first with \`${mc} task start T…\`, and leave the rest open: free agents take them by themselves.`,
+    ...(spec.room && roomName(state, spec) ? [`Talk about it in its room, #${roomName(state, spec)}: \`${mc} send --to '#${spec.room}' "…"\`. Its tasks' threads land there too.`] : []),
     `Work to the approved spec. When a box under Done when is proven, tick it with \`${mc} spec tick ${spec.ask} "words of its line"\`. Anything outside the spec is a change to it: edit it with \`${mc} spec write ${spec.ask} --file spec.md\` and a person approves the change, or comment with \`${mc} spec comment ${spec.ask} "…" --on "the line"\`.`,
   ].join("\n\n");
 }

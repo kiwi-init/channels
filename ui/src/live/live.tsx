@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react"
 
-import type { HarnessRow } from "@kiwi/core/harnesses.ts"
+import { readHarnessRow, type HarnessRow } from "@kiwi/core/harnesses.ts"
 import type { Personality } from "@kiwi/core/personality.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import { useAutoApproval } from "@kiwi/app/auto-approval.ts"
@@ -21,7 +21,7 @@ import { OpenMember, type View } from "~/live/channel"
 import { iconUrl } from "~/live/icon"
 import { hashTarget, messageOfLink } from "~/live/links"
 import { openFromNote } from "~/live/open-message"
-import { harnessChoices } from "~/live/harness-rows"
+import { harnessChoices, askAgainIn } from "~/live/harness-rows"
 import { OpenPending, pendingTitle } from "~/live/pending"
 import { usePrefs } from "~/live/prefs"
 import { useComputer } from "~/live/computer"
@@ -82,22 +82,40 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
   )
 }
 
+const ASK_TRIES = 8
+
+async function devHarnesses(): Promise<HarnessRow[]> {
+  const r = await fetch("/__kiwi/harnesses")
+  const rows: unknown = r.ok ? await r.json() : []
+  return Array.isArray(rows) ? rows.flatMap((x) => readHarnessRow(x) ?? []) : []
+}
+
 function useHarnesses(): App["harnesses"] {
   const [rows, setRows] = useState<HarnessRow[]>([])
   useEffect(() => {
     const b = bridge()
-    if (!b) return
+    if (!b && !import.meta.env.DEV) return
     let live = true
-    const load = () =>
-      void b.harnesses().then(
-        (r) => live && setRows(r),
+    let again: ReturnType<typeof setTimeout> | undefined
+    const ask = b ? () => b.harnesses() : devHarnesses
+    const load = (tries: number) =>
+      void ask().then(
+        (r) => {
+          if (!live) return
+          setRows(r)
+          clearTimeout(again)
+          const wait = askAgainIn(r)
+          if (tries > 0 && wait !== null) again = setTimeout(() => load(tries - 1), wait)
+        },
         () => {}
       )
-    load()
-    window.addEventListener("focus", load)
+    const onFocus = () => load(ASK_TRIES)
+    load(ASK_TRIES)
+    window.addEventListener("focus", onFocus)
     return () => {
       live = false
-      window.removeEventListener("focus", load)
+      clearTimeout(again)
+      window.removeEventListener("focus", onFocus)
     }
   }, [])
   return useMemo(() => harnessChoices(rows), [rows])

@@ -71,7 +71,10 @@ export interface RequestsOptions {
   person?: string;
   mine?: readonly string[] | null;
   lists?: ReadonlyMap<string, DeviceList>;
+  inviters?: readonly string[];
 }
+
+export const leadInviters = (seats: readonly Member[]): string[] => seats.flatMap((m) => (m.kind === "agent" && m.persona?.role === "lead" ? [m.pk] : []));
 
 type RequestRow = {
   id: string;
@@ -108,6 +111,7 @@ export class ChannelRequests {
       const everyone = requests.length ? yield* this.ch.fx.members(undefined, true) : [];
       const seats = everyone.filter((m) => m.active && !m.unverified);
       const agentsOf = new Set(seats.flatMap((m) => (addsAgents(m) ? [m.person!] : [])));
+      const inviters = opts.inviters ?? leadInviters(seats);
       const offered: Pick<Member, "name">[] = [...everyone];
       for (const r of requests) {
         if (!(yield* Effect.promise(() => verify({ room: this.ch.roomId, pk: r.pk, xpk: r.xpk, box: r.box, ts: r.ts, commit: r.commit, sig: r.sig })))) continue;
@@ -145,6 +149,7 @@ export class ChannelRequests {
                   room: this.ch.roomId,
                   ownerPk: this.ch.access.ownerPk,
                   machine: computer && !forgotten && !revoked ? computer.pk : null,
+                  inviters,
                   handle: asked,
                   harness: readRuns(info.runs)?.harness,
                   now: Date.now(),

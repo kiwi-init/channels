@@ -36,6 +36,7 @@ export function specsOf(state: ChannelState, me: string): Spec[] {
         ...(planner ? { planner } : {}),
         ...(place > 0 ? { queue: place } : {}),
         ...(head && judgesSpec(state.members, head, me) ? { canJudge: true as const } : {}),
+        ...(s.room ? { room: state.rooms.get(s.room)?.name ?? s.room } : {}),
       }
     })
 }

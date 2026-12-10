@@ -8,6 +8,7 @@ import { ShownImage } from "~/chat/feed-image"
 import { withoutMediaNames } from "~/chat/doc/finished"
 import { PrChip, TaskChip } from "~/chat/cards"
 import { EditHere, useEditing } from "~/chat/editing"
+import { FlatFeed, opensThread } from "~/chat/flat"
 import { quotedExcerpt } from "~/chat/quote"
 import { preview, replyTo, useReplying } from "~/chat/reply"
 import { Body } from "~/chat/body"
@@ -252,7 +253,8 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
   const cited = useMemo(() => (typeof quote === "object" ? quotedExcerpt(m, quote) : null), [m, quote])
   const said = cited ? cited.rest : wordsRaw(m.text)
   const body = m.docMedia ? withoutMediaNames(said, m.docMedia) : said
-  const threaded = !inThread && !older && !spec && m.onSpec === undefined && (m.where.kind === "room" || m.where.kind === "dm")
+  const flat = useContext(FlatFeed)
+  const threaded = opensThread(m, { flat, inThread: !!inThread, older: !!older, spec: !!spec })
   const openThread = () => go({ to: "panel", panel: { kind: "thread", seq: m.inThread ?? m.seq } })
   const onSpec = inThread || older ? undefined : m.onSpec
 

@@ -59,22 +59,10 @@
   font: var(--t-body) / 1.5 var(--sans);
 }
 
-.cset-goal-form {
-  display: grid;
-  gap: 8px;
-  padding: 8px 0 12px;
-}
-
 .cset-save {
   display: flex;
   justify-content: flex-end;
   gap: 4px;
-}
-
-.cset-hold-note {
-  display: grid;
-  gap: 8px;
-  padding: 0 0 12px;
 }
 
 .cset-note {
@@ -96,46 +84,6 @@
   letter-spacing: -0.01em;
 }
 
-.cset-room-line {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 3.5rem;
-  padding: 8px 0;
-}
-
-.cset-room-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border-radius: var(--r-row);
-  background: var(--bg-3);
-  color: var(--ink-2);
-  font: var(--t-ui) var(--mono);
-}
-
-.cset-room-text {
-  display: grid;
-  flex: 1;
-  gap: 2px;
-  min-width: 0;
-}
-
-.cset-room-text .set-inline .btn {
-  opacity: 0;
-  transition: opacity var(--fast);
-}
-
-.cset-room-who {
-  overflow: hidden;
-  color: var(--ink-3);
-  font: var(--t-meta) var(--ui);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .cset-room.is-muted .set-inline-value {
   color: var(--ink-2);
 }
@@ -149,43 +97,26 @@
   background: none;
 }
 
-.cset-room:not(.is-muted) .cset-bell,
-.cset-on-hover {
+.cset-room:not(.is-muted) .cset-bell {
   opacity: 0;
   transition: opacity var(--fast);
 }
 
 .cset-room:hover .cset-bell,
 .cset-room:focus-within .cset-bell,
-.cset-room:hover .cset-on-hover,
-.cset-room:focus-within .cset-on-hover,
 .cset-room:hover .set-inline .btn,
-.cset-room:focus-within .set-inline .btn,
-.cset-fact:hover .cset-on-hover,
-.cset-fact:focus-within .cset-on-hover {
+.cset-room:focus-within .set-inline .btn {
   opacity: 1;
 }
 
 @media (hover: none) {
-  .cset-room .cset-bell,
-  .cset-on-hover,
-  .cset-room-text .set-inline .btn {
+  .cset-room .cset-bell {
     opacity: 1;
   }
 }
 
 .cset-pick {
   margin: 0 0 12px 40px;
-}
-
-.cset-add-row {
-  display: flex;
-  padding: 8px 0;
-}
-
-.cset-add-row > .btn {
-  margin-left: -8px;
-  gap: 6px;
 }
 
 .cset-repo {
@@ -197,28 +128,8 @@
   color: var(--ink-2);
 }
 
-.cset-repo-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink);
-  font: var(--t-ui) var(--mono);
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.cset-repo-name:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
 .cset-repo > .icon-btn:last-child {
   margin-right: -6px;
-}
-
-.cset-repo-add .input {
-  flex: 1;
 }
 
 .cset-trouble {
@@ -279,48 +190,4 @@
   align-items: center;
   gap: 4px;
   min-height: 3.5rem;
-}
-
-.cset-fact-body {
-  display: grid;
-  flex: 1;
-  gap: 2px;
-  min-width: 0;
-  margin: 0 -8px;
-  padding: 8px;
-  border: 0;
-  border-radius: var(--r-row);
-  background: none;
-  color: var(--ink);
-  font: var(--t-ui) var(--ui);
-  text-align: left;
-  transition: background-color var(--fast);
-}
-
-.cset-fact-body:hover {
-  background: var(--wash);
-  transition: none;
-}
-
-.cset-fact-key {
-  font-weight: 600;
-}
-
-.cset-fact-value {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink-2);
-  font: var(--t-meta) var(--mono);
-  letter-spacing: -0.01em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cset-fact-confirm {
-  display: inline-flex;
-  gap: 4px;
-}
-
-.cset-fact .cset-on-hover {
-  margin-right: -6px;
 }

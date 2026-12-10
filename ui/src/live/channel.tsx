@@ -1,9 +1,11 @@
 import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { outcomesOf, scoresOf } from "@kiwi/core/outcomes.ts"
 
 import type { SendOptions } from "@kiwi/core/client.ts"
 import { GENERAL_ROOM, QUIET_MINUTES, reviewCheckOf, type Message as Wire } from "@kiwi/core/protocol.ts"
+import { turnsOf } from "@kiwi/core/turns.ts"
 import { reviewStillRequired } from "@kiwi/core/prs.ts"
-import { dmPlace, fullyTrusted, placeKey, type ChannelState } from "@kiwi/core/state.ts"
+import { dmPlace, fullyTrusted, placeKey, wireRoom, type ChannelState } from "@kiwi/core/state.ts"
 import { channelTitle, loadRecent, saveRecent } from "@kiwi/channel/recent.ts"
 import { useChannel } from "@kiwi/channel/use-channel.ts"
 import { useKnownChannels } from "@kiwi/channel/list.ts"
@@ -15,6 +17,7 @@ import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/threads.ts"
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
+import { leadStarts, pendingSince } from "~/live/lead-start"
 import { withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, resendDue, retryUnsent, unsentBlock, unsentIn } from "~/live/unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
@@ -52,6 +55,9 @@ import { clock, useNow } from "~/kit/time"
 import type { Channel, SendExtras, Where } from "~/model"
 import { nicknamesOf } from "~/names"
 import { openAsks } from "~/needs/open"
+import { v2Wanted } from "~/v2/flag"
+
+const ADMIT_SPAWNED_MS = 1_500
 
 export interface View {
   where: Where | null
@@ -86,7 +92,9 @@ export function sendOptions(state: ChannelState, messages: readonly Wire[], me: 
   }
   if (where.kind === "dm") return { ...base, ...sendFrom(state, dmPlace(me, where.with), me) }
   if (where.kind === "task") return { ...base, ...sendFrom(state, { kind: "task", task: where.task }, me) }
-  return where.room === GENERAL_ROOM ? base : { ...base, room: where.room }
+  if (where.room === GENERAL_ROOM) return base
+  const wire = wireRoom(state, where.room)
+  return wire.spec !== undefined ? { ...base, ...(re === undefined ? { re: [wire.spec] } : {}) } : { ...base, room: where.room }
 }
 
 function useShown(): boolean {
@@ -180,6 +188,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const tick = useNow(TASK_TICK_MS)
   const taskGroups = useMemo(() => groupsOf(board, me, tick), [board, me, tick])
   const specs = useMemo(() => specsOf(board, me), [board, me])
+  const turns = useMemo(() => turnsOf(messages), [messages])
   const free = useMemo(() => freeOf(board), [board])
   const everyAsk = useKept(
     useMemo(() => [...asks.asks, ...specAsksOf(specs)], [asks.asks, specs]),
@@ -224,7 +233,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const mergedAt = useMemo(() => [...state.github.prs.values()].flatMap((p) => (p.state === "merged" ? [p.at] : [])), [state.github.prs])
 
   const checkpoints = useStable(useMemo(() => checkpointRoundOf(state), [state]))
+  const scores = useStable(useMemo(() => scoresOf(outcomesOf(state, shownWire)), [state, shownWire]))
   const trusted = !isOwner && fullyTrusted(state.members.get(me))
+  const lastStart = pendingSince(useSyncExternalStore(leadStarts.subscribe, leadStarts.get).get(code))
+  const startingSince = isOwner && !state.lead ? lastStart : undefined
   const channel = useMemo(
     (): Channel => ({
       code,
@@ -236,6 +248,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       ...(trusted ? { youTrusted: true } : {}),
       you: me,
       ...(state.lead ? { lead: state.lead } : {}),
+      ...(startingSince !== undefined ? { starting: startingSince } : {}),
       ...(state.charter ? { goal: state.charter.text } : {}),
       ...(facts.length ? { facts } : {}),
       ...(next ? { next } : {}),
@@ -254,6 +267,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       ...(state.quietMs !== QUIET_MINUTES * 60_000 ? { quietMinutes: state.quietMs / 60_000 } : {}),
       ...(state.reviewReset ? { reviewReset: true as const } : {}),
       ...(state.tapToAnswer ? { tapToAnswer: true as const } : {}),
+      ...(state.mainLeadOnly ? { mainLeadOnly: true as const } : {}),
+      ...(scores.length ? { scores } : {}),
       ...(state.checkpointDaily ? { checkpointDaily: state.checkpointDaily } : {}),
       ...(checkpoints ? { checkpoints } : {}),
       ...(state.landing && state.landing !== "none" ? { landing: state.landing } : {}),
@@ -272,6 +287,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       tasks,
       taskGroups,
       ...(specs.length ? { specs } : {}),
+      ...(turns.length ? { turns } : {}),
       ...(state.specsOnly !== null ? { specsOnly: true as const } : {}),
       free,
       asks: everyAsk,
@@ -288,6 +304,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       isOwner,
       me,
       state.lead,
+      startingSince,
       state.charter,
       facts,
       next,
@@ -306,6 +323,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       state.quietMs,
       state.reviewReset,
       state.tapToAnswer,
+      state.mainLeadOnly,
+      scores,
       state.checkpointDaily,
       checkpoints,
       state.landing,
@@ -326,6 +345,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       tasks,
       taskGroups,
       specs,
+      turns,
       state.specsOnly,
       free,
       everyAsk,
@@ -468,10 +488,21 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     if (ready) noteOwned(code, isOwner)
   }, [ready, code, isOwner])
 
+  const admitSpawned = useEffectEvent(() => {
+    void import("~/live/coordinator").then(({ admitSpawned: admit }) => admit(run)).catch(() => {})
+  })
+  const spawning = isOwner && requests.some((r) => r.kind === "agent")
+  useEffect(() => {
+    if (!spawning || !ready) return
+    admitSpawned()
+    const timer = setInterval(admitSpawned, ADMIT_SPAWNED_MS)
+    return () => clearInterval(timer)
+  }, [spawning, ready])
+
   useEffect(() => {
     if (!isOwner || !ready || connection !== "live" || state.specsOnly !== null) return
     void import("~/live/manage")
-      .then((m) => (m.takeFresh(code) ? Promise.all([m.setSpecsOnly(code, true), m.setTapToAnswer(code, true)]) : undefined))
+      .then((m) => (m.takeFresh(code) ? Promise.all([m.setSpecsOnly(code, true), m.setTapToAnswer(code, true), ...(v2Wanted() ? [m.setMainLeadOnly(code, true)] : [])]) : undefined))
       .catch(() => {
         // The switch stays off; the owner turns it on in the channel's settings.
       })

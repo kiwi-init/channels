@@ -1,4 +1,5 @@
 import type { Frozen } from "./types.ts";
+import { mentionsOf } from "../changes.ts";
 import { GENERAL_ROOM, ignored, type Trust } from "../protocol.ts";
 import { taskId } from "./tasks.ts";
 import type { ChannelState, Place, PlaceSummary, Task } from "./types.ts";
@@ -56,6 +57,7 @@ export interface ThreadAsk {
   room?: string;
   dm?: string;
   reply?: boolean;
+  body?: string;
 }
 
 export interface ThreadChoice {
@@ -65,15 +67,51 @@ export interface ThreadChoice {
   to?: string[];
   doing?: number;
   several?: number[];
+  briefs?: number;
+  undm?: true;
 }
 
-export function chooseThread(state: Pick<ChannelState, "tasks" | "lead">, me: string, a: ThreadAsk): ThreadChoice | string {
+function workOf(state: Pick<ChannelState, "tasks" | "lead" | "members">, me: string, to: string, body: string): number | undefined {
+  const kind = (name: string) => [...state.members].find(([n]) => n.toLowerCase() === name.toLowerCase())?.[1].kind;
+  if (kind(me) === "human" || kind(to) === undefined || kind(to) === "human") return undefined;
+  if (state.lead === me) return leadsTaskOf(state, `@${to} ${body}`);
+  const doing = [...state.tasks.values()].filter((t) => t.owner === me && t.state === "doing");
+  return doing.length === 1 ? doing[0]!.id : undefined;
+}
+
+const TASK_NAMED = /(?<![\w#])T(\d+)\b/g;
+
+export function leadsTaskOf(state: Pick<ChannelState, "tasks" | "members">, body: string): number | undefined {
+  const to = mentionsOf(body);
+  const kinds = [...state.members].filter(([name]) => to.has(name.toLowerCase())).map(([, m]) => m.kind);
+  if (!kinds.length || kinds.includes("human")) return undefined;
+  const open = (id: number) => {
+    const t = state.tasks.get(id);
+    return !!t && t.state !== "done";
+  };
+  const named = [...body.matchAll(TASK_NAMED)].map((m) => Number(m[1])).find(open);
+  if (named !== undefined) return named;
+  if (to.size !== 1) return undefined;
+  const [who] = to;
+  const theirs = [...state.tasks.values()].filter((t) => t.state !== "done" && t.owner?.toLowerCase() === who);
+  const doing = theirs.filter((t) => t.state === "doing");
+  return doing.length === 1 ? doing[0]!.id : theirs.length === 1 ? theirs[0]!.id : undefined;
+}
+
+export function chooseThread(state: Pick<ChannelState, "tasks" | "lead" | "members">, me: string, a: ThreadAsk): ThreadChoice | string {
   if ([a.task !== undefined, !!a.main, !!a.room, !!a.dm].filter(Boolean).length > 1)
     return "say one place: a task (--to T7), #general (--to '#general'), a room (--to '#room') or a direct thread (--to @name)";
-  if (a.dm) return { to: [a.dm], dm: true };
+  if (a.dm) {
+    const work = workOf(state, me, a.dm, a.body ?? "");
+    return work === undefined ? { to: [a.dm], dm: true } : { task: work, to: [a.dm], undm: true };
+  }
   if (a.task !== undefined) return { task: a.task };
   if (a.room) return { room: a.room };
-  if (a.main || a.reply || state.lead === me) return {};
+  if (a.main || a.reply) return {};
+  if (state.lead === me) {
+    const briefs = a.body ? leadsTaskOf(state, a.body) : undefined;
+    return briefs === undefined ? {} : { task: briefs, briefs };
+  }
   const doing = [...state.tasks.values()].filter((t) => t.owner === me && t.state === "doing").map((t) => t.id);
   if (doing.length === 1) return { task: doing[0]!, doing: doing[0]! };
   return doing.length > 1 ? { several: doing } : {};
@@ -81,6 +119,8 @@ export function chooseThread(state: Pick<ChannelState, "tasks" | "lead">, me: st
 
 export function wentTo(c: ThreadChoice): string {
   if (c.dm && c.to) return ` to ${c.to[0]} (direct)`;
+  if (c.task !== undefined && c.undm) return ` in ${taskId(c.task)}'s thread, for ${c.to?.[0] ?? "them"} (agents talk about the work inside its spec, not by DM)`;
+  if (c.task !== undefined && c.briefs !== undefined) return ` in ${taskId(c.task)}'s thread (it's about ${taskId(c.task)}; --to '#general' for the main conversation)`;
   if (c.task !== undefined) return ` in ${taskId(c.task)}'s thread${c.doing !== undefined ? " (the task you're doing; --to '#general' for the main conversation)" : ""}`;
   if (c.room) return ` in #${c.room}`;
   if (c.several) return ` in the main conversation: you're doing ${c.several.map(taskId).join(" and ")}, so say which with --to T7`;

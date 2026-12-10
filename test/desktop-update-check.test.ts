@@ -78,3 +78,23 @@ test("a check already under way is shared, not started twice", async () => {
   expect(a).toEqual(b);
   expect(seen).toHaveLength(1);
 });
+
+test("an app that asked for release candidates reads github.com's releases feed, never api.github.com, and takes the newest candidate", async () => {
+  const { store } = await import("../desktop/src/store.ts");
+  const seen: string[] = [];
+  const feed = ["v0.20.0-rc.2", "livewire-ui", "v0.19.0"].map((tag) => `<entry><link rel="alternate" href="https://github.com/kiwi-init/channels/releases/tag/${tag}"/></entry>`).join("");
+  globalThis.fetch = Object.assign(
+    async (input: string | URL | Request) => {
+      seen.push(String(input));
+      return new Response(`<feed>${feed}</feed>`, { status: 200 });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  store.track = "rc";
+  try {
+    expect(await checkForUpdate()).toEqual({ version: "0.20.0-rc.2", state: "available", url: page("v0.20.0-rc.2") });
+    expect(seen).toEqual(["https://github.com/kiwi-init/channels/releases.atom"]);
+  } finally {
+    store.track = undefined;
+  }
+});

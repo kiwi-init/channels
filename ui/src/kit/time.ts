@@ -16,8 +16,8 @@ let clocks: { lang: string; format: Intl.DateTimeFormat } | null = null
 
 export function clock(at: number): string {
   const lang = locales().join()
-  if (clocks?.lang !== lang) clocks = { lang, format: new Intl.DateTimeFormat(locales(), { hour: "2-digit", minute: "2-digit" }) }
-  return Number.isFinite(at) ? clocks.format.format(at) : new Date(at).toLocaleTimeString(locales(), { hour: "2-digit", minute: "2-digit" })
+  if (clocks?.lang !== lang) clocks = { lang, format: new Intl.DateTimeFormat(locales(), { hour: "numeric", minute: "2-digit" }) }
+  return (Number.isFinite(at) ? clocks.format.format(at) : new Date(at).toLocaleTimeString(locales(), { hour: "numeric", minute: "2-digit" })).replace("\u202f", "\u00a0")
 }
 
 export function ageOf(at: number, now = Date.now()): "now" | "recent" | "date" {

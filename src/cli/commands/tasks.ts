@@ -10,7 +10,9 @@ import { compareHeads, gitIn, repoOf, targetOf } from "../../approval-kept.ts";
 import { leadCheckpointRefusal } from "@kiwi/core/reentry.ts";
 import { noReviewerWarning } from "../no-reviewer.ts";
 import { askRefusal, isPerson, taskSpecRefusal, leadCheckpointKey, mayNameGoal, openRound, parseTaskId, similarOpenTasks, taskId, type ChannelState } from "@kiwi/core/state.ts";
-import { pickFor, taskCandidates } from "@kiwi/core/routing.ts";
+import { pickFor, taskAreas, taskCandidates } from "@kiwi/core/routing.ts";
+import { cleanNeeds, fits } from "@kiwi/core/needs.ts";
+import { outcomesLine, outcomesOf, scoresOf, scoresText } from "@kiwi/core/outcomes.ts";
 import { formatCandidates, reasonText } from "@kiwi/core/routing-text.ts";
 import { seatsFor } from "../../hooks.ts";
 import { ownsSeat } from "../../seats.ts";
@@ -77,6 +79,12 @@ export const taskCommands: Record<string, Command> = {
       Effect.gen(function* () {
         if (!args[1] || args[1] === "list") return yield* board();
         const sub = args[1];
+        if (sub === "outcomes") {
+          const { state, messages } = yield* (yield* readSession()).state();
+          const outcomes = outcomesOf(state, messages);
+          const scores = scoresOf(outcomes);
+          return out(opt.json ? JSON.stringify({ outcomes, scores }) : scoresText(scores));
+        }
         const s = yield* sub === "show" || sub === "who" || (sub === "steps" && args[3] === undefined) ? readSession() : session();
         const STATE_FOR: Record<string, TaskState> = { start: "doing", review: "review", done: "done" };
         if (sub === "add") {
@@ -117,14 +125,15 @@ export const taskCommands: Record<string, Command> = {
             return yield* die(
               'usage: kiwi task add "title" --ask N|--from T…|--issue N [--body "the spec" | --file spec.md] [--owner NAME | --start] [--review NAME|any] [--then merge|release:tag|release:npm:PKG@RANGE|run|none|"a step" …] [--lander NAME] [--force]',
             );
-          for (const gone of ["after", "needs"] as const)
-            if (opt[gone] !== undefined) process.stderr.write(`kiwi: --${gone} is gone (tasks don't wait on or match anything now); put it in the body (--body)\n`);
+          if (opt.after !== undefined) process.stderr.write("kiwi: --after is gone (tasks don't wait on anything now); put it in the body (--body)\n");
+          const needs = opt.needs === undefined ? [] : cleanNeeds(opt.needs);
           const { state: before } = yield* s.state();
           const like = similarOpenTasks(before, title).map((t) => t.id);
           if (like.length && !opt.force) return yield* die(`not added: "${title}" ${looksLikeLine(like)}, still open. If it's a different task, run the same command again with --force`);
           const id = yield* s.taskAdd(title, {
             owner: opt.owner,
             detail: body,
+            ...(needs.length ? { needs } : {}),
             ...(opt.review !== undefined ? { review: opt.review } : {}),
             ...(re !== undefined ? { re } : {}),
             ...(from !== undefined ? { from } : {}),
@@ -173,9 +182,10 @@ export const taskCommands: Record<string, Command> = {
             ...(opt.owner !== undefined ? { owner: opt.owner.trim() || null } : {}),
             ...(opt.lander !== undefined ? { lander: opt.lander.trim() || null } : {}),
             ...(opt.review !== undefined ? { review: opt.review, ...(staysNote ? { note: staysNote } : {}) } : {}),
+            ...(opt.needs !== undefined ? { needs: cleanNeeds(opt.needs) } : {}),
           };
           if (!Object.keys(change).length && opt.goal === undefined)
-            return yield* die('usage: kiwi task edit T7 [--title "…"] [--body "…" | --file spec.md] [--owner NAME] [--lander NAME] [--review NAME|any] [--goal "…"]');
+            return yield* die('usage: kiwi task edit T7 [--title "…"] [--body "…" | --file spec.md] [--owner NAME] [--lander NAME] [--review NAME|any] [--needs xcode,gpu] [--goal "…"]');
           const lines: string[] = [];
           if (Object.keys(change).length) {
             const after = (yield* s.taskUpdate(id, change)).tasks.get(id)!;
@@ -184,6 +194,7 @@ export const taskCommands: Record<string, Command> = {
               detail !== undefined ? "body" : null,
               opt.owner !== undefined ? `owner (${after.owner ?? "nobody"})` : null,
               opt.lander !== undefined ? `lander (${after.lander ?? after.owner ?? "its owner"})` : null,
+              opt.needs !== undefined ? `needs (${after.needs?.join(", ") ?? "none"})` : null,
               opt.review !== undefined ? `reviewer (${after.review === "*" ? "anyone who hasn't worked on it" : (after.review ?? "nobody")}${staysNote ? `; ${staysNote}` : ""})` : null,
             ]
               .filter(Boolean)
@@ -205,9 +216,10 @@ export const taskCommands: Record<string, Command> = {
         }
         if (sub === "match" || sub === "after") return yield* die(`kiwi task ${sub} is gone: tasks don't wait on or match anything now. Pick what you can do from the board (kiwi task)`);
         if (sub === "who") {
-          const { state } = yield* s.state();
+          const { state, messages } = yield* s.state();
           const t = state.tasks.get(id) ?? (yield* die(`no task ${taskId(id)}`));
-          return out(formatCandidates(t, taskCandidates(state, id)));
+          const learned = outcomesLine(scoresOf(outcomesOf(state, messages)), taskAreas(state, t));
+          return out([formatCandidates(t, taskCandidates(state, id), state), learned].filter(Boolean).join("\n"));
         }
         if (sub === "kept") {
           const { state: now } = yield* s.state();
@@ -227,7 +239,12 @@ export const taskCommands: Record<string, Command> = {
         if (sub === "assign" || sub === "handoff") {
           const { state: now } = yield* s.state();
           const top = args[3] ? null : pickFor(taskCandidates(now, id));
+          const needed = now.tasks.get(id)?.needs ?? [];
+          if (!args[3] && needed.length && !taskCandidates(now, id).length)
+            return yield* die(`no agent here has what ${taskId(id)} needs (${needed.join(", ")}): kiwi invite --needs ${needed.join(",")} --task ${taskId(id)} offers one`);
           const to = args[3] ?? top?.name ?? (yield* die(`nobody free has ${taskId(id)}'s context (kiwi task who ${taskId(id)}): name someone, kiwi task assign ${taskId(id)} NAME`));
+          const lacks = now.tasks.get(id)?.needs?.length ? fits(now.members.get(to)?.card, now.tasks.get(id)!.needs!).missing : [];
+          if (lacks.length) process.stderr.write(`kiwi: ${to}'s machine doesn't say it has ${lacks.join(", ")}, which ${taskId(id)} needs\n`);
           const next = args.slice(4).join(" ") || opt.note || undefined;
           const state = yield* s.taskHandoff(id, to, next, opt.first === true);
           const t = state.tasks.get(id)!;

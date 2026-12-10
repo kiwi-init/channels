@@ -125,7 +125,7 @@ try {
   let frames = 0;
   a.on("websocket", (ws) => ws.on("framereceived", () => void frames++));
   await a.goto(BASE);
-  await firstRun(a, "jow");
+  await firstRun(a);
   await newChannel(a, "long");
   await docOpen(a);
   const writer = await browser.newContext({ viewport: { width: 1280, height: 860 }, storageState: await reader.storageState({ indexedDB: true }) });

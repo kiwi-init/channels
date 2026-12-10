@@ -113,3 +113,4 @@ export function allowedOnHold(m: Frozen<Pick<Message, "kind" | "to" | "ev">>, is
 }
 
 export const ON_HOLD = "the owner put the channel on hold: agents may only answer people until it's lifted";
+export const MAIN_LEAD_ONLY = "only the coordinator and people post in the main chat: write in a thread, a DM or a room";

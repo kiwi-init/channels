@@ -1,5 +1,9 @@
 import "~/styles/github.css"
-import { CancelCircleIcon, CheckmarkCircle02Icon, CircleDashedIcon, Loading03Icon, MinusSignCircleIcon } from "@hugeicons/core-free-icons"
+import CheckCircleGlyph from "@phosphor-icons/core/light/check-circle-light.svg"
+import CircleDashedGlyph from "@phosphor-icons/core/light/circle-dashed-light.svg"
+import MinusCircleGlyph from "@phosphor-icons/core/light/minus-circle-light.svg"
+import SpinnerGapGlyph from "@phosphor-icons/core/light/spinner-gap-light.svg"
+import XCircleGlyph from "@phosphor-icons/core/light/x-circle-light.svg"
 import { Fragment, useMemo, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react"
 import type { ASTNode } from "react-native-enriched-markdown/lib/typescript/src/web/types"
 
@@ -192,11 +196,11 @@ export function seal(): Seal {
 type Mark = (name: string) => ReactNode | undefined
 
 const CHECKS = new Map<string, readonly [Glyph, string]>([
-  ["check:pass", [CheckmarkCircle02Icon, "tone-live"]],
-  ["check:fail", [CancelCircleIcon, "tone-alert"]],
-  ["check:running", [Loading03Icon, "tone-doing"]],
-  ["check:waiting", [CircleDashedIcon, "tone-quiet"]],
-  ["check:skipped", [MinusSignCircleIcon, "tone-quiet"]],
+  ["check:pass", [CheckCircleGlyph, "tone-live"]],
+  ["check:fail", [XCircleGlyph, "tone-alert"]],
+  ["check:running", [SpinnerGapGlyph, "tone-doing"]],
+  ["check:waiting", [CircleDashedGlyph, "tone-quiet"]],
+  ["check:skipped", [MinusCircleGlyph, "tone-quiet"]],
 ])
 
 function checkMark(name: string): ReactNode | undefined {

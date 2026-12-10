@@ -1,6 +1,6 @@
 import "~/i18n/en/shell-later"
 import "~/i18n/en/specs"
-import { LinkSquare02Icon } from "@hugeicons/core-free-icons"
+import ArrowSquareOutGlyph from "@phosphor-icons/core/light/arrow-square-out-light.svg"
 import { Suspense, useCallback, useMemo, type ReactNode } from "react"
 
 import { Body } from "~/chat/body"
@@ -45,7 +45,7 @@ export const newTag = (): string => Array.from(crypto.getRandomValues(new Uint8A
 
 export const OUT = "kiwi:out"
 
-const pageMark = (name: string): ReactNode | undefined => (name === OUT ? <GlyphIcon glyph={LinkSquare02Icon} size={12} /> : undefined)
+const pageMark = (name: string): ReactNode | undefined => (name === OUT ? <GlyphIcon glyph={ArrowSquareOutGlyph} size={12} /> : undefined)
 
 export function maker(tag = newTag()): Maker {
   const s = seal()

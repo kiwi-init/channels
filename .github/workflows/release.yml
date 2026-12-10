@@ -29,8 +29,8 @@ jobs:
 
       - name: Check the tagged commit is on main
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || {
-            echo "::error::$GITHUB_REF_NAME isn't vYYYY.M.PATCH: a release is tagged like v2026.10.7, so nothing is built, signed or published"
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-rc\.[0-9]{1,6})?$ ]] || {
+            echo "::error::$GITHUB_REF_NAME isn't vYYYY.M.PATCH or vYYYY.M.PATCH-rc.N: a release is tagged like v2026.10.7, a release candidate like v2026.10.7-rc.1, so nothing is built, signed or published"
             exit 1
           }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
@@ -148,7 +148,9 @@ jobs:
           mapfile -t files < <(find artifacts -maxdepth 1 -type f | sort)
           bun repo/scripts/changelog.ts --notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
           printf '\n---\n\n%s\n' "Channels desktop app (macOS dmg/zip, Linux AppImage, Windows installer) and the kiwi CLI. Download the app at https://channels.kiwiinit.com/; install the CLI with: curl -fsSL https://channels.kiwiinit.com/install | sh (macOS, Linux), or on Windows unzip kiwi-windows-x64.zip (or kiwi-windows-arm64.zip) and run kiwi-windows-x64.exe setup. Every file is checksummed in SHA256SUMS, signed in SHA256SUMS.minisig (minisign -Vm SHA256SUMS -P <the key in desktop/src/release-key.ts>), and has a build-provenance attestation: gh attestation verify <file> --repo $GITHUB_REPOSITORY" >> "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" --latest \
+          track=(--latest)
+          case "$GITHUB_REF_NAME" in *-*) track=(--prerelease --latest=false) ;; esac
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" "${track[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --title "Channels ${GITHUB_REF_NAME#v}" \
             --notes-file "$RUNNER_TEMP/notes.md"

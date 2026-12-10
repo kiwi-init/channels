@@ -5,10 +5,12 @@ import { forgetChannel, forgetPending, loadMember, loadPending, renameChannel } 
 import { linkOf, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { savePersonalities } from "@kiwi/app/personalities.ts"
+import { harnessName } from "@kiwi/app/harness.ts"
 import { createPerson, bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { loadPicture } from "~/live/pictures"
+import { noteStart } from "~/live/lead-start"
 import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
@@ -201,6 +203,7 @@ export function makeActions(): Actions {
     setBranchPrefix: (code, typed) => attempt(t("live.actions.branch.prefix.not.changed"), async () => (await manage()).setBranchPrefix(code, typed)),
     setQuiet: (code, typed) => attempt(t("live.actions.quiet.not.changed"), async () => (await manage()).setQuiet(code, typed)),
     setTapToAnswer: (code, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setTapToAnswer(code, on)),
+    setMainLeadOnly: (code, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setMainLeadOnly(code, on)),
     askCheckpoints: (code, running) => attempt(t("live.actions.checkpoints.not.asked"), async () => (await manage()).askCheckpoints(code, running)),
     setCheckpointDaily: (code, daily) => attempt(t("live.actions.not.changed"), async () => (await manage()).setCheckpointDaily(code, daily)),
     setReviewReset: (code, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setReviewReset(code, on)),
@@ -213,6 +216,29 @@ export function makeActions(): Actions {
         await run.ch.setIcon(file ? await (await import("~/live/icon-file")).iconFromFile(file) : null)
       }),
     exportHistory: async (code, kind) => (await manage()).exportHistory(code, kind),
+    startCoordinator: async (code, pick) => {
+      const id = crypto.randomUUID()
+      noteStart(code, id)
+      return (await (await import("~/live/coordinator")).startCoordinator(code, pick, id))?.place ?? null
+    },
+    forkRoom: async (code, ask) => (await import("~/live/fork")).forkRoom(code, ask),
+    cancelCoordinator: async (code) => {
+      await (await import("~/live/coordinator")).cancelStart(code)
+    },
+    stopAgent: (code, handle) =>
+      attempt(t("live.actions.agent.not.stopped"), async () => {
+        const how = await (await import("~/live/coordinator")).stopAgent(code, handle)
+        announce(t(how === "stopped" ? "live.actions.agent.stopped" : how === "stopping" ? "live.actions.agent.stopping" : "live.actions.agent.not.here", { name: handle }))
+      }),
+    switchAgent: (code, handle, harness) =>
+      attempt(t("live.actions.agent.not.switched"), async () => {
+        const done = await (await import("~/live/coordinator")).switchAgent(code, handle, harness)
+        announce(t(done.started ? "live.actions.agent.switched" : "live.actions.agent.switching", { name: handle, harness: harnessName(done.harness) }))
+      }),
+    setFact: (code, key, value) =>
+      attempt(t("live.actions.not.changed"), async () => {
+        await event(need(code), `noted ${key}`, { op: "fact.set", key, value })
+      }),
     clearFact: (code, key) =>
       attempt(t("live.actions.note.not.cleared"), async () => {
         await event(need(code), `cleared ${key}`, { op: "fact.del", key })
@@ -263,11 +289,16 @@ export function makeActions(): Actions {
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),
     joinChannel: async (typed, name) => (await joining()).joinChannel(typed, name),
-    setName: (name) =>
-      attempt(t("live.actions.name.not.saved"), async () => {
+    setName: async (name) => {
+      try {
         if (secrets().person) throw new Error(t("live.actions.name.stays"))
         await createPerson(name.trim())
-      }),
+        return true
+      } catch (err) {
+        announce(t("live.run.failed", { what: t("live.actions.name.not.saved"), why: say(err) }), "error")
+        return false
+      }
+    },
     setPrefs,
     setMute: (code, room, on) => void rare().then((r) => r.setMute(code, room, on)),
     searchOlder: (code, query, before) => import("~/live/older").then((o) => o.searchOlder(code, query, before)),

@@ -1,4 +1,5 @@
 import type { Frozen } from "@kiwi/core/state.ts";
+import type { Message } from "@kiwi/core/protocol.ts";
 import { MAX_PIN, pinFits, type PinCheck } from "@kiwi/core/pin.ts";
 import { INVITE_REFUSED, inviteFits, MAX_INVITE, peekInvite } from "@kiwi/core/invite.ts";
 import { inviteCheck } from "@kiwi/core/invite-check.ts";
@@ -13,7 +14,7 @@ import { heldText, seatHeldAway } from "../../hold.ts";
 import { decodeJoinCode, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { freeAgentName, handleFor, inlineText, type Member } from "@kiwi/core/membership.ts";
 import { freeHandle } from "@kiwi/core/handles.ts";
-import { baseName, legacyRejoins, provenSeat, rejoinSeat, seatsNear, shellKey, tooBroad, upgradeLegacySeat } from "../../seats.ts";
+import { canonicalHarness, baseName, legacyRejoins, provenSeat, rejoinSeat, seatsNear, shellKey, tooBroad, upgradeLegacySeat } from "../../seats.ts";
 import { liveListeners, refreshListeners } from "../../hooks/listeners.ts";
 import { asOption, channelOption } from "@kiwi/core/wake.ts";
 import { cardLine, charterLines, holdLine, leadLine, parseDuration } from "@kiwi/core/format.ts";
@@ -26,13 +27,26 @@ import { daemonAdmit, ensureDaemon } from "../../daemon.ts";
 import { joinedText } from "../brief.ts";
 import { autoInstallExtraHooks, autoInstallHooks, bindDirectory, bindingFor } from "../../hooks.ts";
 import { notePersonaTold, personaMark } from "../../hooks/persona-line.ts";
-import { detectCard, detectModel, detectRuns, mergeCard } from "../../card.ts";
+import { detectCard, detectModel, detectRuns, mergeCard, UNPINNED_MODEL } from "../../card.ts";
 import { listenMode, runInBackground } from "../../hooks/reach.ts";
 import { args, opt } from "../args.ts";
 import { agentName, channelAlias, type Command, config, declaredHere, die, keepDaemon, NAME_RE, out, relayUrl, seatHere, session } from "../context.ts";
 import { listenAs, modeFor } from "./listen.ts";
 
 const JOIN_POLL_MS = /^[1-9]\d*$/.test(process.env.KIWI_JOIN_POLL_MS ?? "") ? Number(process.env.KIWI_JOIN_POLL_MS) : 1500;
+const JOIN_SLACK_MS = /^[1-9]\d*$/.test(process.env.KIWI_JOIN_SLACK_MS ?? "") ? Number(process.env.KIWI_JOIN_SLACK_MS) : 60_000;
+
+function seenBefore(messages: readonly Pick<Message, "seq" | "ts" | "rts" | "kind" | "from">[], head: number, since: number, me: string): number {
+  const ordered = [...messages].sort((a, b) => a.seq - b.seq);
+  let at = Math.max(0, (ordered[0]?.seq ?? head + 1) - 1);
+  for (const m of ordered) if ((m.rts ?? m.ts) < since) at = m.seq;
+  for (const m of ordered) {
+    if (m.seq <= at) continue;
+    if (m.kind !== "event" && m.from !== me) break;
+    at = m.seq;
+  }
+  return Math.min(head, at);
+}
 
 const JOIN_WAIT_S = 20;
 
@@ -255,8 +269,11 @@ export const joinCommands: Record<string, Command> = {
       const pin = opt.persona === undefined ? undefined : yield* tokenRead(opt.persona, MAX_PIN, (t) => pinFits(t, decodeJoinCode(code)), doneAsking);
       let created = !(yield* keys.hasIdentity(name, roomId));
       let id = yield* keys.identity(name, roomId);
-      const card = mergeCard(detectCard(), undefined, { model });
-      const runs = yield* Effect.promise(() => detectRuns(process.env, { ...(opt.harness ? { harness: opt.harness } : {}), model }));
+      const known = model === UNPINNED_MODEL ? {} : { model };
+      const detected = detectCard();
+      const started = canonicalHarness(opt.harness?.trim().toLowerCase() || process.env.KIWI_HARNESS?.trim().toLowerCase());
+      const card = mergeCard(detected.harness || !started ? detected : { ...detected, harness: started }, undefined, known);
+      const runs = known.model ? yield* Effect.promise(() => detectRuns(process.env, { ...(opt.harness ? { harness: opt.harness } : {}), model })) : undefined;
       if (runs) Object.assign(info, { runs });
 
       const renameKey = (to: string) =>
@@ -302,13 +319,14 @@ export const joinCommands: Record<string, Command> = {
           if (how === "resumed") {
             if ((yield* cursor.read(alias, name)) === null) yield* s.whileOurs(cursor.write(alias, name, yield* s.ch.fx.head()));
           } else {
-            yield* s.whileOurs(cursor.write(alias, name, yield* s.ch.fx.head()));
+            const { messages } = yield* s.state();
+            yield* s.whileOurs(cursor.write(alias, name, seenBefore(messages, yield* s.ch.fx.head(), startedAt - JOIN_SLACK_MS, name)));
             if (canPost(scopes)) yield* s.hello();
           }
           const kimiSession = who.harness === "kimi" ? yield* Effect.promise(() => kimiSessionHere(who.pid, process.cwd())) : null;
           if (Exit.isSuccess(yield* Effect.exit(s.unheld))) settleIn(alias, name, model, kimiSession, s.opened);
           else process.stderr.write(`kiwi: not binding ${process.cwd()}: ${name} in ${alias} was held by its loop during this join\n`);
-          if (canPost(scopes)) yield* Effect.ignoreCause(s.refreshCard(detectCard(), { model }));
+          if (canPost(scopes)) yield* Effect.ignoreCause(s.refreshCard(card, known));
           process.stderr.write(`${how === "resumed" ? "back in" : "joined"} "${alias}" as ${name} (key ${fingerprint(id.pk)})\n`);
           if (how === "resumed") out("this key is already a member: resumed, nothing new was granted.");
           const { state } = yield* s.state();

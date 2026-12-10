@@ -141,7 +141,7 @@ describe("fold", () => {
       expect(s.rejected.has(m.seq)).toBe(false);
     }
     expect(s.tasks.get(t1.seq)).toMatchObject({ state: "todo", owner: "b" });
-    expect(s.tasks.get(t1.seq)).not.toHaveProperty("needs");
+    expect(s.tasks.get(t1.seq)?.needs).toEqual(["rust"]);
     expect(s.tasks.get(t1.seq)).not.toHaveProperty("after");
     expect(s.tasks.get(t2.seq)?.state).toBe("doing");
     expect(s.tasks.get(t2.seq)?.cancelled).toBeUndefined();

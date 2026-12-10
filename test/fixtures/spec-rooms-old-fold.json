@@ -1,0 +1,313 @@
+{
+  "talk, task threads, a re-approval, a delete and a new spec on the same ask": {
+    "refused": [],
+    "rooms": [
+      {
+        "id": "general",
+        "name": "general"
+      }
+    ],
+    "roomOf": {
+      "1": "general",
+      "3": "general",
+      "5": "general",
+      "6": "general",
+      "9": "general",
+      "15": "general",
+      "16": "general"
+    },
+    "lead": "lead"
+  },
+  "rooms people make with a spec room's id or name": {
+    "refused": [8],
+    "rooms": [
+      {
+        "id": "csv2",
+        "name": "export-annotations-as-csv-2"
+      },
+      {
+        "id": "general",
+        "name": "general"
+      },
+      {
+        "id": "spec-1",
+        "name": "one"
+      },
+      {
+        "id": "spec-2",
+        "name": "export-annotations-as-csv"
+      }
+    ],
+    "roomOf": {
+      "2": "general",
+      "5": "spec-2",
+      "10": "general",
+      "11": "csv2"
+    },
+    "lead": "lead"
+  },
+  "the main chat kept to the coordinator": {
+    "refused": [5, 7],
+    "rooms": [
+      {
+        "id": "general",
+        "name": "general"
+      }
+    ],
+    "roomOf": {
+      "2": "general",
+      "6": "general",
+      "10": "general",
+      "11": "general",
+      "12": "general"
+    },
+    "lead": "lead"
+  },
+  "a spec asked in another room": {
+    "refused": [],
+    "rooms": [
+      {
+        "id": "design",
+        "name": "design"
+      },
+      {
+        "id": "general",
+        "name": "general"
+      }
+    ],
+    "roomOf": {
+      "2": "design",
+      "5": "design",
+      "8": "general",
+      "9": "general"
+    },
+    "lead": "lead"
+  },
+  "the room cap": {
+    "refused": [53, 54, 55],
+    "rooms": [
+      {
+        "id": "general",
+        "name": "general"
+      },
+      {
+        "id": "r0",
+        "name": "room-0"
+      },
+      {
+        "id": "r1",
+        "name": "room-1"
+      },
+      {
+        "id": "r10",
+        "name": "room-10"
+      },
+      {
+        "id": "r11",
+        "name": "room-11"
+      },
+      {
+        "id": "r12",
+        "name": "room-12"
+      },
+      {
+        "id": "r13",
+        "name": "room-13"
+      },
+      {
+        "id": "r14",
+        "name": "room-14"
+      },
+      {
+        "id": "r15",
+        "name": "room-15"
+      },
+      {
+        "id": "r16",
+        "name": "room-16"
+      },
+      {
+        "id": "r17",
+        "name": "room-17"
+      },
+      {
+        "id": "r18",
+        "name": "room-18"
+      },
+      {
+        "id": "r19",
+        "name": "room-19"
+      },
+      {
+        "id": "r2",
+        "name": "room-2"
+      },
+      {
+        "id": "r20",
+        "name": "room-20"
+      },
+      {
+        "id": "r21",
+        "name": "room-21"
+      },
+      {
+        "id": "r22",
+        "name": "room-22"
+      },
+      {
+        "id": "r23",
+        "name": "room-23"
+      },
+      {
+        "id": "r24",
+        "name": "room-24"
+      },
+      {
+        "id": "r25",
+        "name": "room-25"
+      },
+      {
+        "id": "r26",
+        "name": "room-26"
+      },
+      {
+        "id": "r27",
+        "name": "room-27"
+      },
+      {
+        "id": "r28",
+        "name": "room-28"
+      },
+      {
+        "id": "r29",
+        "name": "room-29"
+      },
+      {
+        "id": "r3",
+        "name": "room-3"
+      },
+      {
+        "id": "r30",
+        "name": "room-30"
+      },
+      {
+        "id": "r31",
+        "name": "room-31"
+      },
+      {
+        "id": "r32",
+        "name": "room-32"
+      },
+      {
+        "id": "r33",
+        "name": "room-33"
+      },
+      {
+        "id": "r34",
+        "name": "room-34"
+      },
+      {
+        "id": "r35",
+        "name": "room-35"
+      },
+      {
+        "id": "r36",
+        "name": "room-36"
+      },
+      {
+        "id": "r37",
+        "name": "room-37"
+      },
+      {
+        "id": "r38",
+        "name": "room-38"
+      },
+      {
+        "id": "r39",
+        "name": "room-39"
+      },
+      {
+        "id": "r4",
+        "name": "room-4"
+      },
+      {
+        "id": "r40",
+        "name": "room-40"
+      },
+      {
+        "id": "r41",
+        "name": "room-41"
+      },
+      {
+        "id": "r42",
+        "name": "room-42"
+      },
+      {
+        "id": "r43",
+        "name": "room-43"
+      },
+      {
+        "id": "r44",
+        "name": "room-44"
+      },
+      {
+        "id": "r45",
+        "name": "room-45"
+      },
+      {
+        "id": "r46",
+        "name": "room-46"
+      },
+      {
+        "id": "r47",
+        "name": "room-47"
+      },
+      {
+        "id": "r48",
+        "name": "room-48"
+      },
+      {
+        "id": "r5",
+        "name": "room-5"
+      },
+      {
+        "id": "r6",
+        "name": "room-6"
+      },
+      {
+        "id": "r7",
+        "name": "room-7"
+      },
+      {
+        "id": "r8",
+        "name": "room-8"
+      },
+      {
+        "id": "r9",
+        "name": "room-9"
+      }
+    ],
+    "roomOf": {
+      "1": "general"
+    },
+    "lead": "lead"
+  },
+  "a settings floor written after the spec's room opened": {
+    "refused": [],
+    "rooms": [
+      {
+        "id": "design",
+        "name": "design"
+      },
+      {
+        "id": "general",
+        "name": "general"
+      }
+    ],
+    "roomOf": {
+      "2": "general",
+      "5": "general"
+    },
+    "lead": "lead"
+  }
+}

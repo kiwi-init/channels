@@ -122,7 +122,7 @@ try {
   const page = await context.newPage();
   await pageErrors(page, (e) => console.log(`page error: ${e}`), { observers: false });
   await page.goto(BASE);
-  await firstRun(page, "Jonatas");
+  await firstRun(page);
   const code = await newChannel(page, "motion");
   const views = page.getByRole("navigation", { name: "Views" });
   const toConversation = () => page.locator('section[aria-label="Rooms"] button').filter({ hasText: "general" }).click();

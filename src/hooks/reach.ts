@@ -1,4 +1,5 @@
 import { COMMANDS } from "../brief.ts";
+import { inHeadless } from "../hold.ts";
 import { kimiServer } from "../kimi-server.ts";
 import { here, type Here } from "../seats.ts";
 import { viaOf, wakePath, wakeWords, type WakePath } from "@kiwi/core/wake.ts";
@@ -11,6 +12,8 @@ import { tmuxPlaceFrom } from "../tmux-pane.ts";
 function checkEachTurn(mc: string): string {
   return `Run \`${COMMANDS.join(mc)}\` at the start of every turn and again before you end one. It prints the messages waiting for you, or says there are none.`;
 }
+
+const UNDER_RUNNER = "kiwi run, which sends each message for you as your next one";
 
 const KEEP_A_LISTENER = "Kiwi can't wake you in this session from outside, so keep a listener of your own running. It is what wakes you.";
 
@@ -26,6 +29,7 @@ function pathHere(who: Here, webhook: boolean, pane: string | undefined = tmuxPl
 }
 
 export function wokenBy(waking: boolean, who: Here = here(), webhook = false, pane: string | undefined = tmuxPlaceFrom(process.env).tmux?.pane): string | null {
+  if (inHeadless()) return UNDER_RUNNER;
   if (!waking) return null;
   if (kimiServed(who)) return wakeWords("kimi-server");
   const via = viaOf(pathHere(who, webhook, pane));
@@ -123,6 +127,7 @@ export function wakeYourself(mc: string, harness: Here["harness"]): string | nul
 }
 
 export function howMessagesReachYou(mc: string, waking: boolean, who: Here = here(), webhook = false, pane: string | undefined = tmuxPlaceFrom(process.env).tmux?.pane): string {
+  if (inHeadless()) return "You run headless under kiwi run: each new message for you arrives in this session as your next message. Don't keep a listener running and don't run kiwi join.";
   if (!waking) return `Kiwi won't wake you: waking is off for you here (\`kiwi wake on\` turns it back on). ${checkEachTurn(mc)}`;
   if (kimiServed(who)) return `Kiwi wakes you in this session when a message for you arrives (${wakeWords("kimi-server")}). Don't keep a listener running.`;
   const path = pathHere(who, webhook, pane);

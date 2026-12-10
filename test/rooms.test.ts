@@ -66,6 +66,19 @@ describe("fold", () => {
     expect(findRoom(s, "design01")?.name).toBe("design");
   });
 
+  test("a fork keeps where it came from; a malformed mark is dropped and the room still made, so old and new clients agree", async () => {
+    const fork = await msg(owner, { ev: { op: "room.create", id: "fork0001", name: "design-fork", forkedFrom: { room: "spec:12", at: 1_700_000_000_000 } } });
+    const odd = await msg(owner, { ev: { op: "room.create", id: "fork0002", name: "odd-fork", forkedFrom: { room: "", at: -1 } } as unknown as Event });
+    expect(wellFormed(fork)).toBe(true);
+    expect(wellFormed(odd)).toBe(true);
+    const s = fold([fork, odd], roster);
+    expect(s.rooms.get("fork0001")).toMatchObject({ name: "design-fork", forkedFrom: { room: "spec:12", at: 1_700_000_000_000 } });
+    expect(s.rooms.get("fork0002")?.name).toBe("odd-fork");
+    expect(s.rooms.get("fork0002")?.forkedFrom).toBeUndefined();
+    const floored = fold([fork], roster, Date.now(), { list: [{ id: "fork0001", name: "design-fork" }], since: fork.seq });
+    expect(floored.rooms.get("fork0001")?.forkedFrom).toEqual({ room: "spec:12", at: 1_700_000_000_000 });
+  });
+
   test("only the owner makes or renames rooms; ids and names don't repeat; general can't be made again", async () => {
     const byMember = await msg(ann, { ev: { op: "room.create", id: "mine0001", name: "mine" } });
     const ok = await msg(owner, { ev: { op: "room.create", id: "ops00001", name: "ops" } });

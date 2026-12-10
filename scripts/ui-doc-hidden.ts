@@ -67,7 +67,7 @@ try {
   const threw: string[] = [];
   await pageErrors(page, (e) => threw.push(e));
   await page.goto(`http://127.0.0.1:${port}/`);
-  await firstRun(page, "owner");
+  await firstRun(page);
   await newChannel(page, "hidden blocks");
 
   for (const line of LINES) {

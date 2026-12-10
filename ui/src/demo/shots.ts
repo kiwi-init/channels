@@ -1,7 +1,6 @@
 import type { Scenario } from "~/demo/provider"
 import type { Prefs, Usage } from "~/model"
 import type { Nav } from "~/nav"
-import type { TrackTab } from "~/tasks/track-tab"
 
 export const DEMO_FROZEN = new URLSearchParams(location.search).has("frozen")
 
@@ -12,8 +11,6 @@ export interface Shot {
   prefs?: Partial<Prefs>
   docs?: number
   streams?: boolean
-  onboarding?: true
-  track?: TrackTab
   usage?: Partial<Usage>
   broken?: true
   wm?: "floating"
@@ -97,7 +94,7 @@ export const SHOTS: Record<string, Shot> = {
   compact: { scenario: "compact", channel: "kiwi" },
   compacted: { scenario: "compacted", channel: "kiwi" },
   events: { scenario: "events", channel: "kiwi" },
-  activity: { scenario: "events", channel: "kiwi", track: "activity" },
+  activity: { scenario: "events", channel: "kiwi" },
   "ci-live": { scenario: "ci-live", channel: "kiwi" },
   "event-runs": { scenario: "event-runs", channel: "kiwi" },
   stash: kiwi(),
@@ -198,8 +195,6 @@ export const SHOTS: Record<string, Shot> = {
   "agent-yours": { scenario: "member", channel: "studio", nav: { modal: { kind: "person", name: "pip" } } },
   "agent-theirs": { scenario: "member", channel: "studio", nav: { modal: { kind: "person", name: "quill" } } },
   updates: { scenario: "updates", channel: "kiwi" },
-  onboarding: { scenario: "signed-out", channel: null, onboarding: true },
-  "onboarding-still": { scenario: "signed-out", channel: null, onboarding: true, prefs: { reduceMotion: true } },
   "first-run": { scenario: "signed-out", channel: null },
   "github-sign-in": { scenario: "github-sign-in", channel: null },
   "github-code": { scenario: "github-code", channel: null },

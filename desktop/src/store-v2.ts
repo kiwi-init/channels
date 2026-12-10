@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { writePrivate } from "./guard.ts";
 import type { LegacyRead } from "./legacy-store.ts";
+import type { Secrets } from "./secrets.ts";
 
 export const STORE_FILE = "kiwi-store-v2.bin";
 
@@ -24,30 +25,30 @@ export interface StoreKey {
 
 export const readyMark = (key: string): string => createHash("sha256").update(key, "utf8").digest("hex");
 
-export const keychainKey = (service: string = "Channels", name: string = "store-key"): StoreKey => {
+export const keychainKey = (service: string = "Channels", name: string = "store-key", secrets: Secrets = Bun.secrets): StoreKey => {
   const ready = `${name}-ready`;
   let made: string | null = null;
   return {
-    get: () => Bun.secrets.get({ service, name }),
+    get: () => secrets.get({ service, name }),
     set: async (value) => {
-      await Bun.secrets.set({ service, name, value });
+      await secrets.set({ service, name, value });
       made = value;
     },
     drop: async () => {
-      if (made === null || (await Bun.secrets.get({ service, name })) !== made) throw new Error("Channels takes back only a store key it made in this run, while the keychain still holds it");
-      if ((await Bun.secrets.get({ service, name: ready })) === readyMark(made)) throw new Error("the store key is marked ready, so Channels keeps it");
-      await Bun.secrets.delete({ service, name });
+      if (made === null || (await secrets.get({ service, name })) !== made) throw new Error("Channels takes back only a store key it made in this run, while the keychain still holds it");
+      if ((await secrets.get({ service, name: ready })) === readyMark(made)) throw new Error("the store key is marked ready, so Channels keeps it");
+      await secrets.delete({ service, name });
       made = null;
     },
     finished: async () => {
-      const key = await Bun.secrets.get({ service, name });
-      return key !== null && (await Bun.secrets.get({ service, name: ready })) === readyMark(key);
+      const key = await secrets.get({ service, name });
+      return key !== null && (await secrets.get({ service, name: ready })) === readyMark(key);
     },
     finish: async (key) => {
-      const held = await Bun.secrets.get({ service, name });
+      const held = await secrets.get({ service, name });
       if (held === null) throw new Error("there's no store key to mark ready");
       if (held !== key) throw new Error("the keychain's store key isn't the one Channels sealed its store under");
-      await Bun.secrets.set({ service, name: ready, value: readyMark(key) });
+      await secrets.set({ service, name: ready, value: readyMark(key) });
     },
   };
 };

@@ -367,7 +367,7 @@ try {
   const errors: string[] = [];
   await pageErrors(page, (e) => errors.push(e));
   await page.goto(BASE);
-  await firstRun(page, "jow");
+  await firstRun(page);
   await newChannel(page, "away");
   await newChannel(page, "composer");
   await refusals(page);

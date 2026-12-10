@@ -116,9 +116,9 @@ intents:
       - App restart unlocks the keys
     code:
       - desktop/native/macos/kiwi-keys.c
-      - desktop/src/keys-eb.ts
+      - desktop/src/keys-controller.ts
       - desktop/src/keys-server.ts
-      - desktop/src/store-eb.ts
+      - desktop/src/store-sealed.ts
       - desktop/src/store-v2.ts
       - packages/secrets/
       - src/config/identities.ts
@@ -237,7 +237,7 @@ intents:
     triggers:
       - Open Channels for the first time
     code:
-      - desktop/src/store-eb.ts
+      - desktop/src/store-sealed.ts
       - packages/secrets/
       - ui/src/start/first-run.tsx
     confidence: medium

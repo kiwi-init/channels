@@ -170,7 +170,7 @@ try {
     };
   });
   await page.goto(BASE);
-  await firstRun(page, "jow");
+  await firstRun(page);
   const code = await newChannel(page, "thumbs");
   let botIn = false;
   const joining = kiwi(["join", code, "thumbs", "--relay", BASE, "--as", "bot"]).then(() => void (botIn = true));

@@ -11,14 +11,16 @@ import { ago } from "~/kit/time"
 import type { Channel, Spec, SpecAsk } from "~/model"
 import { useAct } from "~/nav"
 import { nickname, Shown } from "~/names"
+import { Title } from "~/kit/title"
 import { Inline } from "~/specs/inline"
 import { boxesOf, commentsOf, faceOf, stageLine, tasksOf, workersOf } from "~/specs/read"
 import { personGo } from "~/person-go"
 
-export function SpecMark({ spec }: { spec: Spec }) {
+export function SpecMark({ spec, channel }: { spec: Spec; channel?: Pick<Channel, "tasks"> }) {
+  const tasks = channel ? tasksOf(channel, spec).filter((task) => !task.cancelled) : []
   const boxes = boxesOf(spec)
-  const done = boxes.filter((b) => b.done).length
-  return <span className={cx("spec-mark", `is-${spec.changed ? "changed" : spec.stage}`)} aria-hidden="true" style={{ "--done": boxes.length ? done / boxes.length : 0 } as CSSProperties} />
+  const share = tasks.length ? tasks.filter((task) => task.status === "done").length / tasks.length : boxes.length ? boxes.filter((b) => b.done).length / boxes.length : 0
+  return <span className={cx("spec-mark", `is-${spec.changed ? "changed" : spec.stage}`)} aria-hidden="true" style={{ "--done": share } as CSSProperties} />
 }
 
 export function SpecCard({ channel, spec }: { channel: Channel; spec: Spec }) {
@@ -30,10 +32,10 @@ export function SpecCard({ channel, spec }: { channel: Channel; spec: Spec }) {
   return (
     <div className={cx("spec-card", `is-${spec.stage}`, spec.changed && "is-changed")}>
       <button type="button" className="spec-card-main" onClick={() => open(spec.stage === "delivered" ? "result" : spec.stage === "working" ? "inside" : "spec")}>
-        <SpecMark spec={spec} />
+        <SpecMark spec={spec} channel={channel} />
         <span className="spec-card-kind">{t("specs.card.kind")}</span>
         <span className="spec-card-title">
-          <Shown value={spec.title} />
+          <Title value={spec.title} />
         </span>
         <span className="spec-card-faces">
           {who.slice(0, 3).map((n) => (
@@ -88,7 +90,7 @@ export function SpecNeedCard({ channel, ask }: { channel: Channel; ask: SpecAsk 
       </header>
       <div className="needs-body">
         <p className="spec-need-title">
-          <Shown value={spec.title} />
+          <Title value={spec.title} />
         </p>
         <p className="spec-need-words">
           “<Shown value={spec.words} />” <span className="dimmer">· {nickname(channel, spec.by)}</span>

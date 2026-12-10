@@ -301,3 +301,178 @@
   --float-2: color-mix(in srgb, var(--float) 90%, var(--ink));
   --float-3: color-mix(in srgb, var(--float) 80%, var(--ink));
 }
+
+:root[data-ui="v2"] {
+  --ground: light-dark(rgb(255 255 255), rgb(19 19 19));
+  --ink: light-dark(rgb(20 20 19), rgb(250 249 245));
+  --muted: light-dark(rgb(115 114 108), rgb(194 192 182));
+  --faint: light-dark(rgb(176 174 165), rgb(107 106 101));
+  --hairline: light-dark(rgb(232 230 220), rgb(50 50 48));
+  --live-grey: light-dark(rgb(237 235 227), rgb(40 40 39));
+  --hover-grey: light-dark(rgb(243 241 234), rgb(31 31 30));
+  --frame: var(--ground);
+  --safe: light-dark(rgb(92 110 60), rgb(150 172 115));
+  --unsafe: light-dark(rgb(174 86 48), rgb(217 119 87));
+  --clay: light-dark(rgb(193 95 60), rgb(217 119 87));
+
+  --g-wash: light-dark(rgb(20 20 19 / 0.063), rgb(250 249 245 / 0.073));
+  --g-hover: light-dark(rgb(20 20 19 / 0.035), rgb(250 249 245 / 0.045));
+  --g-tile: light-dark(rgb(20 20 19 / 0.0347), rgb(250 249 245 / 0.0402));
+  --g-pin: light-dark(rgb(20 20 19 / 0.1), rgb(250 249 245 / 0.112));
+  --g-muted: light-dark(rgb(20 20 19 / 0.62), rgb(250 249 245 / 0.66));
+  --g-faint: light-dark(rgb(20 20 19 / 0.2), rgb(250 249 245 / 0.25));
+  --gf-wash: light-dark(rgb(20 20 19 / 0.0628), rgb(250 249 245 / 0.0865));
+  --gf-hover: light-dark(rgb(20 20 19 / 0.0419), rgb(250 249 245 / 0.0595));
+  --gf-tile: light-dark(rgb(20 20 19 / 0.0314), rgb(250 249 245 / 0.0432));
+  --gf-pin: light-dark(rgb(20 20 19 / 0.0995), rgb(250 249 245 / 0.1243));
+  --gf-muted: light-dark(rgb(20 20 19 / 0.6), rgb(250 249 245 / 0.66));
+  --gf-faint: light-dark(rgb(20 20 19 / 0.15), rgb(250 249 245 / 0.27));
+
+  --bg: var(--ground);
+  --bg-2: var(--frame);
+  --bg-3: var(--live-grey);
+  --page: var(--ground);
+  --plate: var(--frame);
+  --float: var(--ground);
+  --ink-2: var(--g-muted);
+  --ink-3: var(--g-muted);
+  --on-ink: var(--ground);
+  --line: var(--hairline);
+  --line-2: var(--hairline);
+  --line-3: var(--faint);
+  --wash: var(--g-hover);
+  --wash-2: var(--g-wash);
+  --live-edge: none;
+  --selection: color-mix(in srgb, var(--ink) 18%, transparent);
+  --link: var(--ink);
+  --accent: var(--ink);
+  --accent-wash: var(--g-wash);
+  --doing: var(--ink);
+  --review: var(--ink);
+  --live: var(--safe);
+  --decide: var(--unsafe);
+  --decide-wash: color-mix(in srgb, var(--unsafe) 12%, transparent);
+  --alert: var(--unsafe);
+  --alert-wash: color-mix(in srgb, var(--unsafe) 12%, transparent);
+  --card-edge: light-dark(color-mix(in srgb, var(--ink) 8%, transparent), transparent);
+  --shadow-card: 0 0 0 1px var(--card-edge), 0 1px 12px rgb(0 0 0 / 0.07);
+  --shadow-pop: var(--shadow-card), 0 2px 10px light-dark(transparent, rgb(0 0 0 / 0.5)), 0 18px 56px light-dark(transparent, rgb(0 0 0 / 0.75));
+  --shadow-float: var(--shadow-card);
+
+  --strip: 52px;
+  --top-h: var(--strip);
+  --lights: 100px;
+  --card-gap: 8px;
+  --r-card-v2: max(0px, calc(var(--r-win) - var(--card-gap)));
+  --column: 232px;
+  --column-min: 120px;
+  --column-max: 440px;
+  --grip: 4px;
+  --grip-rest: 28px;
+  --grip-lit: 40px;
+
+  --quick: 0.14s ease-out;
+  --turn: 0.14s ease-out;
+  --fade: 0.2s;
+  --glide: 0.47s
+    linear(
+      0,
+      0.032,
+      0.109,
+      0.212,
+      0.324,
+      0.436,
+      0.541,
+      0.635,
+      0.717,
+      0.786,
+      0.843,
+      0.889,
+      0.925,
+      0.953,
+      0.973,
+      0.988,
+      0.998,
+      1.004,
+      1.008,
+      1.01,
+      1.011,
+      1.011,
+      1.01,
+      1.009,
+      1.008,
+      1.007,
+      1.005,
+      1.004,
+      1.003,
+      1.003,
+      1.002,
+      1.001,
+      1
+    );
+  --settle: 0.42s
+    linear(
+      0,
+      0.032,
+      0.11,
+      0.212,
+      0.323,
+      0.432,
+      0.534,
+      0.626,
+      0.705,
+      0.773,
+      0.828,
+      0.873,
+      0.908,
+      0.936,
+      0.957,
+      0.973,
+      0.984,
+      0.992,
+      0.998,
+      1.001,
+      1.003,
+      1.005,
+      1.005,
+      1.005,
+      1.005,
+      1.004,
+      1.004,
+      1.003,
+      1.003,
+      1.002,
+      1.002,
+      1.001,
+      1
+    );
+  --press: 0.97;
+}
+
+:root[data-ui="v2"] .v2-rail,
+:root[data-ui="v2"] .v2-bar {
+  --wash: var(--gf-hover);
+  --wash-2: var(--gf-wash);
+  --ink-2: var(--gf-muted);
+  --ink-3: var(--gf-muted);
+}
+
+:root[data-ui="v2"][data-power="low"] {
+  --glide: 0.16s ease-out;
+  --settle: 0.16s ease-out;
+}
+
+@media (prefers-contrast: more) {
+  :root[data-ui="v2"] {
+    --live-edge: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 85%, transparent);
+  }
+
+  :root[data-ui="v2"],
+  :root[data-ui="v2"] .v2-rail,
+  :root[data-ui="v2"] .v2-bar {
+    --wash-2: color-mix(in srgb, var(--ink) 8%, transparent);
+    --ink-2: color-mix(in srgb, var(--ink) 78%, transparent);
+    --ink-3: color-mix(in srgb, var(--ink) 70%, transparent);
+    --faint: color-mix(in srgb, var(--ink) 45%, var(--ground));
+  }
+}

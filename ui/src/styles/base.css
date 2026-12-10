@@ -101,6 +101,26 @@ kbd {
   font-family: var(--ui);
 }
 
+.ends-shown {
+  display: flex;
+  min-width: 0;
+}
+
+.ends-shown > span:first-child {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.ends-shown > span:last-child {
+  flex: none;
+}
+
+.title-code {
+  font-size: 0.92em;
+  letter-spacing: -0.01em;
+}
+
 :focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
@@ -382,6 +402,21 @@ kbd {
 .av.av-face > svg {
   width: 100%;
   height: 100%;
+}
+
+.av-logo {
+  border-radius: var(--r-ctl);
+  background: var(--bg-3);
+  color: var(--ink);
+}
+
+.av-logo.is-off {
+  color: var(--ink-3);
+}
+
+.harness-logo {
+  flex: none;
+  fill: currentColor;
 }
 
 .face-body,
@@ -1170,8 +1205,6 @@ html .set-device-meta,
 html .palette-meta,
 html .theme-when,
 html .now-counts,
-html .lane-sub,
-html .calm-agent-doing,
 html .calm-meta time,
 html .needs-until {
   font-family: var(--mono);
@@ -1425,8 +1458,6 @@ html .feed-jump:active {
 
 .side-row,
 .board-row,
-.lane-row,
-.lane-task,
 .now-task,
 .task-pick-row,
 .stash-row,
@@ -1436,8 +1467,6 @@ html .feed-jump:active {
 
 .side-row:hover,
 .board-row:hover,
-.lane-row:hover,
-.lane-task:hover,
 .now-task:hover,
 .task-pick-row:hover,
 .stash-row:hover,

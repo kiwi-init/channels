@@ -84,6 +84,14 @@
   font-size: var(--t-meta);
 }
 
+.set-row:has(> .set-row-ctl > .person-value) > .set-row-text {
+  flex-basis: 6rem;
+}
+
+.set-row-ctl:has(> .person-value) {
+  margin-left: auto;
+}
+
 .person-stack {
   display: grid;
   justify-items: end;

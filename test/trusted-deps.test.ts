@@ -5,7 +5,7 @@ import { join } from "node:path";
 const ROOT = join(import.meta.dir, "..");
 const STORE = join(ROOT, "node_modules/.bun");
 const HOOKS = ["preinstall", "install", "postinstall"] as const;
-const BLOCKED = ["react-native-enriched-markdown"];
+const BLOCKED = ["electron-winstaller", "react-native-enriched-markdown"];
 
 interface Manifest {
   name?: unknown;

@@ -10,8 +10,10 @@ import shell from "~/i18n/zh-CN/shell"
 import status from "~/i18n/zh-CN/status"
 import events from "~/i18n/zh-CN/events"
 import github from "~/i18n/zh-CN/github"
+import v2 from "~/i18n/zh-CN/v2"
 
 export default {
+  ...v2,
   ...events,
   ...status,
   ...chatCompose,

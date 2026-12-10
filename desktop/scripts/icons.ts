@@ -7,12 +7,15 @@ import { chromium } from "playwright-core";
 const DESKTOP = resolve(import.meta.dir, "..");
 const BUILD = join(DESKTOP, "build");
 const ICON = join(BUILD, "channels.icon");
-const ICTOOL = process.env.ICTOOL ?? "/Applications/Icon Composer.app/Contents/Executables/ictool";
+const ICTOOL =
+  process.env.ICTOOL ??
+  ["/Applications/Icon Composer.app", "/Applications/Xcode.app/Contents/Applications/Icon Composer.app"].map((app) => join(app, "Contents/Executables/ictool")).find((tool) => existsSync(tool)) ??
+  "/Applications/Icon Composer.app/Contents/Executables/ictool";
 const MAC_BODY = 824 / 1024;
 const BREEZE_DARK_SIZES = [16, 22, 32, 256];
 
 if (process.platform !== "darwin") throw new Error("icons.ts runs on a Mac: Icon Composer's ictool renders build/channels.icon, iconutil and actool pack it");
-if (!existsSync(ICTOOL)) throw new Error(`no ictool at ${ICTOOL}: install Icon Composer, or point ICTOOL at its Contents/Executables/ictool`);
+if (!existsSync(ICTOOL)) throw new Error(`no ictool at ${ICTOOL}: install Xcode or Icon Composer, or point ICTOOL at its Contents/Executables/ictool`);
 
 const work = mkdtempSync(join(tmpdir(), "kiwi-icon-"));
 const rendition = (name: "Default" | "Dark"): string => {
@@ -20,8 +23,7 @@ const rendition = (name: "Default" | "Dark"): string => {
   execFileSync(ICTOOL, [ICON, "--export-image", "--output-file", file, "--platform", "macOS", "--rendition", name, "--width", "1024", "--height", "1024", "--scale", "1"], { stdio: "inherit" });
   return `data:image/png;base64,${readFileSync(file).toString("base64")}`;
 };
-const composed = rendition("Default");
-const composedDark = rendition("Dark");
+const composed = rendition("Dark");
 
 const browser = await chromium.launch();
 const page = await browser.newPage();
@@ -31,9 +33,9 @@ async function shot(size: number, html: string): Promise<Buffer> {
   await page.waitForFunction(() => [...document.images].every((i) => i.complete));
   return page.screenshot({ omitBackground: true, type: "png" });
 }
-const app = (size: number, source = composed) => {
+const app = (size: number) => {
   const body = Math.round(size * MAC_BODY);
-  return shot(size, `<img src="${source}" width="${body}" height="${body}">`);
+  return shot(size, `<img src="${composed}" width="${body}" height="${body}">`);
 };
 async function mark(size: number, file: string): Promise<Buffer> {
   await page.setViewportSize({ width: size, height: size });
@@ -44,7 +46,7 @@ async function mark(size: number, file: string): Promise<Buffer> {
 mkdirSync(join(BUILD, "icons"), { recursive: true });
 for (const n of [16, 24, 32, 48, 64, 128, 256, 512, 1024]) writeFileSync(join(BUILD, "icons", `${n}x${n}.png`), await app(n));
 mkdirSync(join(BUILD, "icons-dark"), { recursive: true });
-for (const n of BREEZE_DARK_SIZES) writeFileSync(join(BUILD, "icons-dark", `${n}x${n}.png`), await app(n, composedDark));
+for (const n of BREEZE_DARK_SIZES) writeFileSync(join(BUILD, "icons-dark", `${n}x${n}.png`), await app(n));
 copyFileSync(join(BUILD, "tray.svg"), join(DESKTOP, "assets", "channels-tray-symbolic.svg"));
 writeFileSync(join(DESKTOP, "assets", "trayTemplate@2x.png"), await mark(32, "tray.svg"));
 writeFileSync(join(DESKTOP, "assets", "trayUnreadTemplate@2x.png"), await mark(32, "tray-unread.svg"));

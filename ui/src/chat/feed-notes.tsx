@@ -2,6 +2,8 @@ import "~/i18n/en/chat-later"
 import { lazy, Suspense } from "react"
 
 import { t } from "~/i18n/i18n"
+import { GENERAL_ROOM } from "@kiwi/core/protocol.ts"
+import { useLook } from "~/kit/look"
 import { memberOf, type Channel, type Where } from "~/model"
 import { between, nickname, shown } from "~/names"
 import { useActions } from "~/nav"
@@ -29,6 +31,13 @@ export function HoldBanner({ channel, hold }: { channel: Channel; hold: NonNulla
 }
 
 export function Start({ channel, where }: { channel: Channel; where: Where }) {
+  const look = useLook()
+  if (look === "logos" && where.kind === "room" && where.room === GENERAL_ROOM)
+    return (
+      <div className="feed-start">
+        <p className="feed-start-title">{t("v2.feed.start")}</p>
+      </div>
+    )
   if (where.kind === "room" && !channel.people.some((p) => p.kind === "agent"))
     return (
       <div className="feed-start">

@@ -20,6 +20,7 @@ import { Content } from "~/shell/content"
 import { viewOf } from "~/panes/place"
 import { FocusScope, placeName } from "~/panes/place"
 import { Sidebar } from "~/shell/sidebar"
+import { ModalView } from "~/shell/modal-view"
 import { useTabs } from "~/shell/top-layout"
 import { ActivityButton } from "~/chat/events"
 import { t } from "~/i18n/i18n"
@@ -30,11 +31,6 @@ const SpecList = memo(later(() => import("~/specs/view").then((m) => m.SpecList)
 const SearchBox = later(() => import("~/chat/search-box").then((m) => m.SearchBox))
 const OlderView = later(() => import("~/chat/older-view").then((m) => m.OlderView))
 const NarrowPanel = later(() => import("~/shell/narrow-panel").then((m) => m.NarrowPanel))
-const Profile = later(() => import("~/modals/profile").then((m) => m.Profile))
-const ChannelSettings = later(() => import("~/modals/channel-settings").then((m) => m.ChannelSettings))
-const Invite = later(() => import("~/modals/invite").then((m) => m.Invite))
-const AddAgent = later(() => import("~/modals/add-agent").then((m) => m.AddAgent))
-const DocVersions = later(() => import("~/modals/doc-versions").then((m) => m.DocVersions))
 
 type KeptTab = "specs"
 
@@ -217,29 +213,4 @@ export function ChannelScreen({ channel }: { channel: Channel }) {
 function PlaceView({ channel }: { channel: Channel }) {
   const view = viewOf(useNav())
   return view ? <Page channel={channel} view={view} /> : <Conversation channel={channel} jump={null} />
-}
-
-function ModalView({ channel }: { channel: Channel }) {
-  const nav = useNav()
-  const go = useGo()
-  const modal = nav.modal
-  if (!modal) return null
-  const close = () => go({ to: "modal", modal: null })
-  return (
-    <Boundary resetKey={JSON.stringify(modal)}>
-      <Suspense fallback={null}>
-        {modal.kind === "person" ? (
-          <Profile key={modal.name} channel={channel} name={modal.name} onClose={close} />
-        ) : modal.kind === "channel" ? (
-          <ChannelSettings channel={channel} tab={modal.tab} end={modal.end} onClose={close} />
-        ) : modal.kind === "invite" ? (
-          <Invite channel={channel} onClose={close} />
-        ) : modal.kind === "versions" ? (
-          <DocVersions channel={channel} thread={modal.thread} name={modal.name} onClose={close} />
-        ) : (
-          <AddAgent channel={channel} onClose={close} />
-        )}
-      </Suspense>
-    </Boundary>
-  )
 }

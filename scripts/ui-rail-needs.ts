@@ -97,7 +97,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await pageErrors(page, (e) => console.log(`page error: ${e}`));
   await page.goto(BASE);
-  await firstRun(page, "Jonatas");
+  await firstRun(page);
   const code = await newChannel(page, "alpha");
   let joined = 0;
   const joining = kiwi(["join", code, "bee", "--as", "asker", "--model", "claude-opus-5-5", "--relay", BASE]).then(() => void joined++);

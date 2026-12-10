@@ -91,20 +91,31 @@ test("only a vYYYY.M.PATCH tag releases: a Livewire RC, a release candidate or t
   const check = step("on-main", "Check the tagged commit is on main").run;
   const run = (tag: string) => bash(check, join(root, "formats"), { GITHUB_SHA: tip, GITHUB_REF_NAME: tag });
   expect(run("v2026.10.7").code).toBe(0);
-  for (const tag of ["v2026.10.7-livewire.1", "v2026.10.7-rc.1", "livewire-ui", "v2026.10", "2026.10.7", "V2026.10.7", "v2026.10.7;true", "v2026.10.7x"]) {
+  expect(run("v2026.10.7-rc.1").code).toBe(0);
+  for (const tag of ["v2026.10.7-livewire.1", "v2026.10.7-rc", "v2026.10.7-beta.1", "livewire-ui", "v2026.10", "2026.10.7", "V2026.10.7", "v2026.10.7;true", "v2026.10.7x"]) {
     const r = run(tag);
     expect({ tag, code: r.code }).toEqual({ tag, code: 1 });
     expect(r.out).toContain("isn't vYYYY.M.PATCH");
   }
 });
 
-test("a release is published as GitHub's latest, which is what releases/latest, the install script and every installed app read", async () => {
+test("a release is published as GitHub's latest, which is what releases/latest, the install script and every installed app read; a release candidate is a pre-release, which only apps that asked for candidates read", async () => {
   const on = (Bun.YAML.parse(await Bun.file(".github/workflows/release.yml").text()) as { on: { push: { tags: string[] } } }).on;
   expect(on.push.tags).toEqual(["v*"]);
   const publish = step("publish", "Publish").run;
-  expect(publish).toContain("--latest");
-  expect(publish).not.toContain("--prerelease");
   expect(publish).not.toContain("Livewire");
+  const flags = (tag: string) =>
+    bash(
+      `${publish
+        .split("\n")
+        .filter((l) => /^\s*(track=|case )/.test(l))
+        .join("\n")}\necho "\${track[@]}"`,
+      root,
+      { GITHUB_REF_NAME: tag },
+    ).out.trim();
+  expect(flags("v2026.12.0")).toBe("--latest");
+  expect(flags("v2026.12.0-rc.1")).toBe("--prerelease --latest=false");
+  expect(publish).toContain('"${track[@]}"');
 });
 
 test("nothing in the release starts before the on-main check passes", () => {

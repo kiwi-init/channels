@@ -2,6 +2,11 @@ name: rehearsal
 
 on:
   workflow_dispatch:
+    inputs:
+      shell:
+        description: "The desktop shell to build: eb (Electrobun) or el (Electron); empty follows release-build's STABLE_SHELL"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -16,3 +21,4 @@ jobs:
     uses: ./.github/workflows/release-build.yml
     with:
       rehearsal: true
+      shell: ${{ inputs.shell }}

@@ -5,7 +5,11 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts"
 import { feed, type Fed } from "../../../desktop/src/search-feed.ts"
 import { SearchIndex } from "../../../desktop/src/search-index.ts"
+import { bunSql } from "../../../desktop/src/sqlite-bun.ts"
+import { chooseSql } from "../../../desktop/src/sqlite.ts"
 import { messagesOf } from "~/live/map"
+
+chooseSql(bunSql)
 
 const roster: Roster = [
   { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human" },

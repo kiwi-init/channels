@@ -9,7 +9,7 @@ import type { Signed, SigningBudget } from "@kiwi/core/sas.ts";
 import type { ChannelIdentityView } from "./bridge.ts";
 import { writePrivate } from "./guard.ts";
 import { Keyring } from "./keyring.ts";
-import { bunSearchWorker } from "./search-host.ts";
+import { searchWorker } from "./search-spawn.ts";
 import { serveKeys, type HostToKeys, type KeysToHost } from "./keys-server.ts";
 import { keysParent, type PagePort } from "./keys-shim.ts";
 
@@ -110,8 +110,8 @@ const keyring = new Keyring({
   budget,
   docStore: (seat) => (dir ? fileDocStore(docsDir(seat.roomId, seat.pk), seat) : null),
   search: () => {
-    const worker = ["search.js", "search-worker.ts"].map((f) => path.join(import.meta.dir, f)).find((f) => fs.existsSync(f));
-    return dir && worker ? { file: (name) => path.join(dir, "search", name), spawn: () => bunSearchWorker(worker) } : null;
+    const worker = searchWorker();
+    return dir && worker ? { file: (name) => path.join(dir, "search", name), spawn: worker.spawn } : null;
   },
 });
 

@@ -1,4 +1,4 @@
-import { Fragment, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react"
+import { Fragment, memo, Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react"
 
 import { t, useLanguage } from "~/i18n/i18n"
 import { watchScrollbar } from "~/kit/scrollbar"
@@ -23,6 +23,8 @@ import { applyTheme, colorsOf, usePreview, useSystemDark } from "~/theme/apply"
 import { loadRex, useRex } from "~/theme/rex"
 import { activeTheme, wantsRex } from "~/theme/themes"
 import { closeFocused } from "~/panes/store"
+import { V2_PALETTE, v2Wanted } from "~/v2/flag"
+import { useNoMatch } from "~/start/no-match"
 
 const Settings = later(() => import("~/settings/settings").then((m) => m.Settings))
 const FirstRun = later(() => import("~/start/first-run").then((m) => m.FirstRun))
@@ -34,6 +36,7 @@ const NewRoomDialog = later(() => import("~/shell/new-room").then((m) => m.NewRo
 const BringBackDialog = later(() => import("~/shell/back-picker").then((m) => m.BringBackDialog))
 const Welcome = later(() => import("~/start/welcome").then((m) => m.Welcome))
 const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
+const V2Shell = later(() => import("~/v2/shell").then((m) => m.V2Shell))
 const AppSide = later(() => import("~/shell/app-side").then((m) => m.AppSide))
 const Blueprint = later(() => import("~/kit/blueprint").then((m) => m.Blueprint))
 const LimitDialog = later(() => import("~/usage/limit").then((m) => m.LimitDialog))
@@ -45,7 +48,7 @@ const MenusOnce = memo(ContextMenus)
 const ImageViewsOnce = memo(ImageViews)
 const ScreenOnce = memo(ChannelScreen)
 
-type Broken = { channel: boolean; retry: () => void }
+export type Broken = { channel: boolean; retry: () => void }
 
 type RootProps = { app: App; nav: Nav; go: (go: Go) => void; broken?: Broken }
 
@@ -61,6 +64,8 @@ export function Root(props: RootProps) {
 }
 
 function Shown({ app, nav, go, broken }: RootProps) {
+  const [v2] = useState(v2Wanted)
+  const missed = useNoMatch()
   const [toasts, toast, dismissToast] = useToasts()
   const ctx = useMemo(() => ({ app, nav, go, toast }), [app, nav, go, toast])
   const latest = useRef(app)
@@ -69,7 +74,7 @@ function Shown({ app, nav, go, broken }: RootProps) {
   }, [app])
   const now = useCallback(() => latest.current, [])
   const act = useMemo(() => ({ actions: app.actions, go, toast, now }), [app.actions, go, toast, now])
-  const togglePalette = useCallback(() => go({ to: "dialog", dialog: nav.dialog === "palette" ? null : "palette" }), [go, nav.dialog])
+  const togglePalette = useCallback(() => (v2 ? window.dispatchEvent(new Event(V2_PALETTE)) : go({ to: "dialog", dialog: nav.dialog === "palette" ? null : "palette" })), [v2, go, nav.dialog])
   usePaletteKey(togglePalette)
   const blueprint = useBlueprint()
   useLayoutEffect(watchScrollbar, [])
@@ -94,9 +99,9 @@ function Shown({ app, nav, go, broken }: RootProps) {
     [go, togglePalette, app.actions]
   )
   useHistoryKeys(go, !!nav.modal)
-  useTheme(app)
+  useTheme(app, v2)
 
-  if (!app.account || app.signIn?.stage === "sign-in")
+  if (!app.account || app.signIn?.stage === "sign-in" || (v2 && (app.enrolling || missed)))
     return (
       <Parts ctx={ctx}>
         <ActContext value={act}>
@@ -113,44 +118,50 @@ function Shown({ app, nav, go, broken }: RootProps) {
   return (
     <Parts ctx={ctx}>
       <ActContext value={act}>
-        <div className="app">
-          <RailOnce />
-          <Boundary frame={inContent} resetKey={nav.page === "settings" ? "settings" : app.channel?.code}>
-            {nav.page === "settings" ? (
-              <Suspense fallback={null}>
-                <Settings />
-              </Suspense>
-            ) : broken ? (
-              <Plain title={app.channel?.title}>
-                <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
-                  <button type="button" className="btn is-primary" onClick={broken.retry}>
-                    {t("kit.boundary.retry")}
-                  </button>
-                  {broken.channel && (
-                    <button type="button" className="btn" onClick={() => go({ to: "home" })}>
-                      {t("kit.boundary.home")}
-                    </button>
-                  )}
-                </Crashed>
-              </Plain>
-            ) : app.channel?.waiting ? (
-              <Plain title={app.channel.title}>
+        {v2 ? (
+          <Suspense fallback={null}>
+            <V2Shell broken={broken} />
+          </Suspense>
+        ) : (
+          <div className="app">
+            <RailOnce />
+            <Boundary frame={inContent} resetKey={nav.page === "settings" ? "settings" : app.channel?.code}>
+              {nav.page === "settings" ? (
                 <Suspense fallback={null}>
-                  <Waiting key={app.channel.code} channel={app.channel} />
+                  <Settings />
                 </Suspense>
-              </Plain>
-            ) : app.channel ? (
-              <ScreenOnce key={app.channel.code} channel={app.channel} />
-            ) : opening(app, nav) ? (
-              <Plain bare />
-            ) : (
-              <Plain title={app.gone ? app.gone.title : t("shell.rail.home")}>
-                <Suspense fallback={null}>{app.gone ? <Gone gone={app.gone} /> : <Welcome />}</Suspense>
-              </Plain>
-            )}
-          </Boundary>
-        </div>
-        {nav.dialog === "new-channel" && (
+              ) : broken ? (
+                <Plain title={app.channel?.title}>
+                  <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
+                    <button type="button" className="btn is-primary" onClick={broken.retry}>
+                      {t("kit.boundary.retry")}
+                    </button>
+                    {broken.channel && (
+                      <button type="button" className="btn" onClick={() => go({ to: "home" })}>
+                        {t("kit.boundary.home")}
+                      </button>
+                    )}
+                  </Crashed>
+                </Plain>
+              ) : app.channel?.waiting ? (
+                <Plain title={app.channel.title}>
+                  <Suspense fallback={null}>
+                    <Waiting key={app.channel.code} channel={app.channel} />
+                  </Suspense>
+                </Plain>
+              ) : app.channel ? (
+                <ScreenOnce key={app.channel.code} channel={app.channel} />
+              ) : opening(app, nav) ? (
+                <Plain bare />
+              ) : (
+                <Plain title={app.gone ? app.gone.title : t("shell.rail.home")}>
+                  <Suspense fallback={null}>{app.gone ? <Gone gone={app.gone} /> : <Welcome />}</Suspense>
+                </Plain>
+              )}
+            </Boundary>
+          </div>
+        )}
+        {nav.dialog === "new-channel" && !v2 && (
           <Suspense fallback={null}>
             <NewChannelDialog />
           </Suspense>
@@ -160,7 +171,7 @@ function Shown({ app, nav, go, broken }: RootProps) {
             <NewRoomDialog channel={app.channel} />
           </Suspense>
         )}
-        {nav.dialog === "join" && (
+        {nav.dialog === "join" && !v2 && (
           <Suspense fallback={null}>
             <JoinDialog />
           </Suspense>
@@ -175,7 +186,7 @@ function Shown({ app, nav, go, broken }: RootProps) {
             <EnrollDialog />
           </Suspense>
         )}
-        <PaletteOnce />
+        {!v2 && <PaletteOnce />}
         <MenusOnce />
         <ImageViewsOnce />
         <Toasts toasts={toasts} onDismiss={dismissToast} />
@@ -268,7 +279,7 @@ function usePaletteKey(toggle: () => void) {
   }, [toggle])
 }
 
-function useTheme(app: App) {
+function useTheme(app: App, v2: boolean) {
   const { theme, reduceMotion, darkTheme, lightTheme, customThemes } = app.prefs
   const systemDark = useSystemDark()
   const preview = usePreview()
@@ -280,11 +291,17 @@ function useTheme(app: App) {
   const active = useMemo(() => activeTheme({ theme, darkTheme, lightTheme, customThemes }, systemDark, rex), [theme, darkTheme, lightTheme, customThemes, systemDark, rex])
   useLayoutEffect(() => {
     const root = document.documentElement
-    const mode = preview?.appearance ?? theme
-    if (mode === "system") delete root.dataset.theme
-    else root.dataset.theme = mode
-    applyTheme(colorsOf(preview ?? active))
-    if (reduceMotion) root.dataset.motion = "reduced"
-    else delete root.dataset.motion
-  }, [theme, reduceMotion, active, preview])
+    if (v2) root.dataset.ui = "v2"
+    const apply = () => {
+      const mode = preview?.appearance ?? theme
+      if (mode === "system") delete root.dataset.theme
+      else root.dataset.theme = mode
+      applyTheme(v2 ? null : colorsOf(preview ?? active))
+      if (reduceMotion) root.dataset.motion = "reduced"
+      else delete root.dataset.motion
+    }
+    if (!v2) return apply()
+    const frame = requestAnimationFrame(apply)
+    return () => cancelAnimationFrame(frame)
+  }, [theme, reduceMotion, active, preview, v2])
 }

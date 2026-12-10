@@ -1,8 +1,10 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { delimiter } from "node:path";
-import { KNOWN_HARNESSES, type HarnessRow, type KnownHarness } from "@kiwi/core/harnesses.ts";
+import { KNOWN_HARNESSES, versionIn, type HarnessRow, type KnownHarness } from "@kiwi/core/harnesses.ts";
 import { compareVersions } from "@kiwi/core/versions.ts";
 import { viaOf, wakePath, wakeWords } from "@kiwi/core/wake.ts";
+import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
+import { kitsFor } from "./headless/kits.ts";
 import { REWAKE_SINCE } from "./hooks/install/claude.ts";
 import { kimiHome } from "./kimi-server.ts";
 import { loginPath } from "./login-shell.ts";
@@ -33,10 +35,6 @@ const VERSION_MS = 5_000;
 const BARE_VERSION = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/;
 
 const said = new Map<string, Promise<string | null>>();
-
-export function versionIn(text: string): string | null {
-  return /\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?/.exec(text)?.[0] ?? null;
-}
 
 async function runVersion(path: string, PATH: string): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -120,12 +118,21 @@ export async function harnessInventory(PATH?: string): Promise<HarnessRow[]> {
   );
 }
 
+export async function withKits(rows: HarnessRow[], wait = true): Promise<HarnessRow[]> {
+  const kits = await kitsFor(rows, Date.now(), undefined, wait);
+  return rows.map((r) => {
+    const kit = r.path && isSpawnHarness(r.harness) ? kits[r.harness] : undefined;
+    return kit ? { ...r, kit } : r;
+  });
+}
+
 export function inventoryText(rows: HarnessRow[]): string {
   return rows
     .map((r) => {
       if (!r.path) return `${r.harness}: not installed`;
       const wake = r.wake ? `Kiwi wakes it via ${wakeWords(r.wake)}` : `Kiwi can't wake it: ${r.why ?? "no way known"}`;
-      return `${r.harness}: ${r.version ?? "version unknown"} at ${r.path}; ${wake}`;
+      const kit = r.kit ? `; on demand it runs ${[r.kit.model, r.kit.effort].filter(Boolean).join(" at ") || "its own model"} (models: ${r.kit.models.map((m) => m.id).join(", ")})` : "";
+      return `${r.harness}: ${r.version ?? "version unknown"} at ${r.path}; ${wake}${kit}`;
     })
     .join("\n");
 }

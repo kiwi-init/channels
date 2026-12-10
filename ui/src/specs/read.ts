@@ -1,7 +1,6 @@
 import "~/i18n/en/specs"
 import { doneWhen, type DoneWhen } from "@kiwi/core/state.ts"
 
-import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import type { Channel, Message, Person, Spec, Task } from "~/model"
 import { memberOf } from "~/model"
@@ -28,6 +27,12 @@ const live = (t: Task): boolean => t.status !== "done" && !t.archived && !t.canc
 
 export function workersOf(channel: Pick<Channel, "tasks">, spec: Pick<Spec, "tasks">): string[] {
   return [...new Set(tasksOf(channel, spec).flatMap((t) => (live(t) && t.owner ? [t.owner] : [])))]
+}
+
+export function namesOnce(names: readonly string[]): string {
+  const counts = new Map<string, number>()
+  for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1)
+  return [...counts].map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join(", ")
 }
 
 export function freeCount(channel: Pick<Channel, "free">): number {
@@ -64,7 +69,7 @@ export function stageLine(channel: Channel, spec: Spec): StageLine {
       return {
         word: t("specs.read.word.working"),
         tone: "tone-doing",
-        line: [who.length ? who.join(", ") : null, t("specs.read.tasks.done", { done, total: tasks.filter((task) => !task.cancelled).length })].filter(Boolean).join(" · "),
+        line: [who.length ? namesOnce(who) : null, t("specs.read.tasks.done", { done, total: tasks.filter((task) => !task.cancelled).length })].filter(Boolean).join(" · "),
       }
     }
     case "delivered":
@@ -164,80 +169,63 @@ export function alarmsOf(channel: Channel, spec: Spec, now = Date.now()): Alarm[
   return out
 }
 
-export interface StoryLine {
-  at: number
-  who: string
-  text: string
-  tone?: Tone
-  task?: number
-}
-
-const MOVE_WORDS: Partial<Record<Task["history"][number]["what"], Key>> = {
-  created: "specs.read.move.created",
-  took: "specs.read.move.took",
-  started: "specs.read.move.started",
-  review: "specs.read.move.review",
-  approved: "specs.read.move.approved",
-  rejected: "specs.read.move.rejected",
-  done: "specs.read.move.done",
-  cancelled: "specs.read.move.cancelled",
-  assigned: "specs.read.move.assigned",
-  proof: "specs.read.move.proof",
-  checkpoint: "specs.read.move.checkpoint",
-}
-
-const MOVE_TONES: Partial<Record<Task["history"][number]["what"], Tone>> = { approved: "tone-live", done: "tone-live", rejected: "tone-alert", review: "tone-review", cancelled: "tone-quiet" }
-
-export function storyOf(channel: Channel, spec: Spec): StoryLine[] {
-  const out: StoryLine[] = [{ at: spec.at, who: spec.by, text: t("specs.read.story.asked", { words: wordsPlain(spec.words, channel.nicknames) }) }]
-  if (spec.edits > 0)
-    out.push({
-      at: spec.edited.at,
-      who: spec.edited.by,
-      text: spec.edits > 1 ? t("specs.read.story.edited", { count: spec.edits, who: spec.editors.map((n) => nickname(channel, n)).join(", ") }) : t("specs.read.story.wrote"),
-    })
-  if (spec.approved) out.push({ at: spec.approved.at, who: spec.approved.by, text: t("specs.read.story.approved"), tone: "tone-live" })
-  for (const b of spec.backs) out.push({ at: b.at, who: b.by, text: t("specs.read.story.sent.back", { note: wordsPlain(b.note, channel.nicknames) }), tone: "tone-alert" })
-  for (const task of tasksOf(channel, spec)) {
-    const id = String(task.id)
-    for (const h of task.history) {
-      const verb = MOVE_WORDS[h.what]
-      if (!verb) continue
-      out.push({
-        at: h.at,
-        who: h.by,
-        text:
-          h.what === "created"
-            ? t(verb, { task: id, title: wordsPlain(task.title, channel.nicknames) })
-            : h.what === "assigned" && h.to
-              ? t("specs.read.move.assigned.to", { task: id, who: nickname(channel, h.to) })
-              : t(verb, { task: id }),
-        task: task.id,
-        ...(MOVE_TONES[h.what] ? { tone: MOVE_TONES[h.what] } : {}),
-      })
-    }
-    const pr = task.pr
-    if (pr?.at !== undefined) out.push({ at: pr.at, who: pr.by ?? task.owner ?? task.createdBy, text: t("specs.read.story.opened.pr", { pr: String(pr.number) }), task: task.id })
-    if (pr?.mergedAt !== undefined)
-      out.push({ at: pr.mergedAt, who: pr.by ?? task.owner ?? task.createdBy, text: t("specs.read.story.merged.pr", { pr: String(pr.number) }), task: task.id, tone: "tone-live" })
-  }
-  if (spec.result)
-    out.push({
-      at: spec.result.at,
-      who: spec.result.by,
-      text: spec.result.verdict === "accepted" ? t("specs.read.story.accepted") : t("specs.read.story.dropped"),
-      tone: spec.result.verdict === "accepted" ? "tone-live" : "tone-quiet",
-    })
-  return out.sort((a, b) => a.at - b.at)
-}
-
-export function lastMove(channel: Channel, spec: Spec): number {
-  return Math.max(spec.edited.at, spec.approved?.at ?? 0, ...tasksOf(channel, spec).map((t) => t.updatedAt))
-}
-
 export function insideOf(channel: Pick<Channel, "messages" | "specs">, spec: Pick<Spec, "ask" | "tasks" | "comments">): Message[] {
   const tasks = new Set(spec.tasks)
   return channel.messages.filter((m) => m.where.kind === "task" && tasks.has(m.where.task)).sort((a, b) => a.at - b.at)
+}
+
+export function chatOf(channel: Pick<Channel, "messages" | "specs">, spec: Pick<Spec, "ask" | "tasks" | "comments">): Message[] {
+  return [...commentsOf(channel, spec).map((c) => c.m), ...insideOf(channel, spec)].sort((a, b) => a.seq - b.seq)
+}
+
+const DONE_HEAD = /^#{1,6}\s+done\b/i
+const HEAD = /^#{1,6}\s/
+const BOX = /^\s*[-*+]\s+\[([ xX])\]\s+/
+
+export interface Mirror {
+  why: string
+  out: string[]
+  open: string[]
+}
+
+const SECTION = /^#{2,6}\s+(.*)$/
+const ITEM = /^\s*[-*+]\s+(?!\[[ xX]\])(.*)$/
+
+export function mirrorOf(text: string): Mirror {
+  const parts = new Map<string, string[]>()
+  let at = ""
+  for (const line of text.split("\n")) {
+    const head = SECTION.exec(line)
+    if (head) {
+      at = head[1]!.trim().toLowerCase()
+      continue
+    }
+    if (at) parts.set(at, [...(parts.get(at) ?? []), line])
+  }
+  const find = (re: RegExp): string[] => [...parts].find(([k]) => re.test(k))?.[1] ?? []
+  const items = (lines: string[]): string[] => lines.flatMap((l) => (ITEM.exec(l)?.[1]?.trim() ? [ITEM.exec(l)![1]!.trim()] : []))
+  return {
+    why: find(/^why\b/)
+      .filter((l) => l.trim() && !ITEM.test(l))
+      .join(" ")
+      .trim(),
+    out: items(find(/^(out|not)\b/)),
+    open: items(find(/^open\b|question/)),
+  }
+}
+
+export function withoutBoxes(text: string): string {
+  const lines = text.split("\n")
+  const headed = lines.some((l) => DONE_HEAD.test(l))
+  let under = false
+  return lines
+    .filter((l) => {
+      if (HEAD.test(l)) under = DONE_HEAD.test(l)
+      return headed ? !under : !BOX.test(l)
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
 }
 
 export function faceOf(channel: Channel, name: string): Person | undefined {

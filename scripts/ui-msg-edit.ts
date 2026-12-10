@@ -134,7 +134,7 @@ try {
   );
   await probe.close();
   await page.goto(BASE);
-  await firstRun(page, "jow");
+  await firstRun(page);
   const code = await newChannel(page, "edits");
   let joined = false;
   const joining = kiwi(["join", code, "edits", "--relay", BASE, "--as", "bot"]).then(() => void (joined = true));

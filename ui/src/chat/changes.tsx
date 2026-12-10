@@ -1,5 +1,6 @@
 import "~/i18n/en/chat-later"
-import { Delete02Icon, PencilEdit02Icon } from "@hugeicons/core-free-icons"
+import PencilSimpleGlyph from "@phosphor-icons/core/light/pencil-simple-light.svg"
+import TrashGlyph from "@phosphor-icons/core/light/trash-light.svg"
 import { useContext, useEffect, useId, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 
@@ -25,10 +26,10 @@ function Tools({ channel, m }: { channel: Channel; m: Message }) {
   return (
     <>
       <button type="button" className="msg-tool" aria-label={t("chat.changes.edit")} title={t("chat.changes.edit")} onClick={() => startEditing(channel.code, m.seq, at)}>
-        <GlyphIcon glyph={PencilEdit02Icon} size={14} />
+        <GlyphIcon glyph={PencilSimpleGlyph} size={14} />
       </button>
       <button type="button" className="msg-tool" aria-label={t("chat.changes.delete")} title={t("chat.changes.delete")} onClick={() => askDelete(channel.code, m.seq)}>
-        <GlyphIcon glyph={Delete02Icon} size={14} />
+        <GlyphIcon glyph={TrashGlyph} size={14} />
       </button>
       {createPortal(
         <Confirm

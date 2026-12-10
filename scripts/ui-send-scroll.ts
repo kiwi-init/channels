@@ -27,7 +27,7 @@ const failures: string[] = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await page.goto(`http://127.0.0.1:${port}/`);
-  await firstRun(page, "jow");
+  await firstRun(page);
   await newChannel(page, "scroll");
   for (let i = 0; i < 25; i++) {
     await say(page, `seed message ${i}`);

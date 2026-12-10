@@ -1,7 +1,7 @@
 import type { Authors } from "./authors.ts";
 import type { Member as MemberRecord, Runs } from "../membership.ts";
 import type { LandingStep, StepSpec } from "../steps.ts";
-import type { Card, CheckpointOwed, Color, IssueRef, KeptHow, Landing, MemberPicture, Message, SpecVerdict, TaskState, Trust, Verdict } from "../protocol.ts";
+import type { ForkedFrom, Card, CheckpointOwed, Color, IssueRef, KeptHow, Landing, MemberPicture, Message, SpecVerdict, TaskState, Trust, Verdict } from "../protocol.ts";
 import type { CheckpointDaily } from "../checkpoint-schedule.ts";
 import type { GithubCheck, GithubIssue, GithubPr, GithubRelease, GithubRules, GithubRun, GithubState } from "./github.ts";
 import type { TaskSnapshot } from "../task-snapshot.ts";
@@ -32,6 +32,18 @@ export interface Member {
   messages: number;
   ops?: Record<string, number>;
   reset?: ResetMark;
+  turn?: TurnMark;
+}
+
+interface TurnMark {
+  session: string;
+  at: number;
+  seq: number;
+  commit?: string;
+  branch?: string;
+  ok?: boolean;
+  harness?: string;
+  model?: string;
 }
 
 type ResetMark = { kind: "waived" } | { kind: "needs"; verdict: number; session: string };
@@ -185,6 +197,7 @@ export interface Task {
   issue?: IssueRef;
   from?: number;
   areas?: string[];
+  needs?: string[];
   touched?: Record<string, number>;
   clock?: TaskClock;
   workedBy: string[];
@@ -238,6 +251,7 @@ export interface Spec {
   backs: (SpecMark & { note: string })[];
   comments?: { seq: number; by: string }[];
   changes?: number[];
+  room?: string;
 }
 
 export interface Edit {
@@ -350,6 +364,7 @@ export interface ChannelStateDraft {
   quietMs: number;
   reviewReset: boolean;
   tapToAnswer: boolean;
+  mainLeadOnly: boolean;
   checkpointDaily: CheckpointDaily | null;
   checkpointAsks: CheckpointAsk[];
   landing: Landing | null;
@@ -398,6 +413,8 @@ export interface Room {
   members?: RoomMember[];
   dm?: true;
   self?: true;
+  spec?: number;
+  forkedFrom?: ForkedFrom;
 }
 
 export interface SecretRoom {
@@ -489,6 +506,7 @@ export interface FoldBase {
   quietMs?: number;
   reviewReset?: true;
   tapToAnswer?: true;
+  mainLeadOnly?: true;
   checkpointDaily?: CheckpointDaily;
   checkpointAsks?: CheckpointAsk[];
   landing?: Landing | null;

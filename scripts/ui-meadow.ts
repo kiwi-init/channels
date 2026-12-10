@@ -6,7 +6,7 @@ import { chromium, webkit, type Browser, type Page } from "playwright-core";
 import { pageErrors } from "./page-errors.ts";
 
 if (process.argv.includes("--help")) {
-  console.log(`The meadow (#5411), the scene behind onboarding and the site's landing, in a bare page. It checks that the meadow draws and moves, that its
+  console.log(`The meadow (#5411), the scene behind the site's landing, in a bare page. It checks that the meadow draws and moves, that its
 light follows the clock (noon is bright, 2 am is dark), that it stops drawing while the window is hidden and draws again
 when shown, that reduced motion gets one still frame and no animation, and that closing and opening it again reuses the
 same renderer instead of a new one per open. A machine that can't hold 24 fps gets one still frame instead of the

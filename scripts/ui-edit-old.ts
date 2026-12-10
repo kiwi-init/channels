@@ -36,7 +36,7 @@ const open = async (name: string): Promise<Page> => {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();
   await pageErrors(page, (e) => errors.push(`${name}: ${e}`));
   await page.goto(BASE);
-  await firstRun(page, name);
+  await firstRun(page);
   return page;
 };
 const send = async (p: Page, text: string): Promise<void> => {

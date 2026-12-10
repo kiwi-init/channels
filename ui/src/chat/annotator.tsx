@@ -1,7 +1,7 @@
 import "~/i18n/en/chat-later"
 import "~/styles/annotator.css"
 
-import { Download01Icon } from "@hugeicons/core-free-icons"
+import DownloadSimpleGlyph from "@phosphor-icons/core/light/download-simple-light.svg"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react"
 
 import { MAX_IMAGE_SIDE } from "@kiwi/core/fit-image.ts"
@@ -435,7 +435,7 @@ export default function Annotator({ image, sender, face, at, onSend, onClose }: 
             <Icon name={copied ? "check" : "copy"} />
           </button>
           <button type="button" className="icon-btn" aria-label={t("chat.annotator.download")} title={t("chat.annotator.download")} onClick={() => void download()}>
-            <GlyphIcon glyph={Download01Icon} />
+            <GlyphIcon glyph={DownloadSimpleGlyph} />
           </button>
           <button type="button" className="icon-btn annot-close" aria-label={t("chat.annotator.close")} title={t("chat.annotator.close")} autoFocus onClick={leave}>
             <Icon name="close" />

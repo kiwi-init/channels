@@ -417,4 +417,10 @@ describe("cleanActivity", () => {
     expect(cleanActivity({ state: "unknown", tool: "Bash", since: 7 })).toEqual({ state: "unknown", since: 7 });
     expect(cleanActivity(null)).toBeNull();
   });
+
+  test("keeps the harness a runner says it runs and what its harness said when it can't work, each one short line (T686)", () => {
+    const limit = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 72h55m58s.";
+    expect(cleanActivity({ state: "idle", harness: "antigravity", limit })).toEqual({ state: "idle", harness: "antigravity", limit });
+    expect(cleanActivity({ state: "idle", limit: "x".repeat(400) })?.limit?.length).toBeLessThanOrEqual(300);
+  });
 });

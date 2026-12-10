@@ -80,12 +80,11 @@ const card = (spec: Spec): string => {
 const list = (spec: Spec): string => specsText(channelOf(spec), { shown: "open", pages: 1, on: null, now: NOW }, { show: () => {}, page: () => {}, make: () => {} }, maker("t")).replace(/\\(.)/g, "$1")
 
 describe("a draft asks for approval only once it's marked ready (#2489)", () => {
-  test("a draft nobody marked ready says so, with a quiet Approve anyway and no primary Approve", () => {
+  test("a draft nobody marked ready says so, with a plain Approve and no primary one", () => {
     const html = gate(page(draft()))
     expect(html).toContain("Draft, not marked ready yet.")
     expect(html).toContain("Its writers and reviewers are still on it.")
-    expect(html).toContain('class="btn is-quiet"')
-    expect(html).toContain("Approve anyway")
+    expect(html).toContain('<button type="button" class="btn">Approve</button>')
     expect(html).not.toContain("is-primary")
     expect(html).not.toContain("Approve it and it starts when an agent is free.")
     expect(list(draft())).toContain("## [Drafts]")
@@ -101,7 +100,7 @@ describe("a draft asks for approval only once it's marked ready (#2489)", () => 
     expect(html).toContain("Marked ready by coder-one at version 14")
     expect(html).toContain("1 free now")
     expect(html).toContain('class="btn is-primary"')
-    expect(html).not.toContain("Approve anyway")
+    expect(html).toContain("Something&#x27;s off")
     expect(list(ready)).toContain("## [Needs you]")
     expect(card(ready)).toContain("waits for your approval")
   })

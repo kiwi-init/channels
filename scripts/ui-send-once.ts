@@ -94,7 +94,7 @@ try {
   page.on("console", (m) => void said.push(`${new Date().toISOString().slice(11, 19)} [${m.type()}] ${m.text().slice(0, 220)}`));
   page.on("requestfailed", (r) => void said.push(`${new Date().toISOString().slice(11, 19)} [request failed] ${r.method()} ${new URL(r.url()).pathname} ${r.failure()?.errorText ?? ""}`));
   await page.goto(BASE);
-  await firstRun(page, "owner");
+  await firstRun(page);
   await newChannel(page, "send once");
   await say(page, "sent while all was well");
   await rows(page, "sent while all was well").first().waitFor({ timeout: 30000 });

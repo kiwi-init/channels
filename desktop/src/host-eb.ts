@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { shrinkImage } from "@kiwi/core/node/shrink-image.ts";
 import Electrobun, { BuildConfig, PATHS, Utils, type BrowserView, type BrowserWindow } from "electrobun/main";
 
 import type { Push, Pushes } from "./calls.ts";
@@ -15,7 +16,7 @@ import { freePath } from "./save-file.ts";
 import { trayUnread } from "./menus-eb.ts";
 import { relaunchAfter } from "./update-asset.ts";
 import { applyUpdate } from "./updater.ts";
-import { ebDataDir } from "./store-eb.ts";
+import { shellDataDir } from "./store-sealed.ts";
 
 interface Bundle {
   identifier: string;
@@ -34,7 +35,7 @@ const bundle: Bundle = bundleInfo();
 
 const MAX_PASTED_BYTES = 25 * 1024 * 1024;
 
-export const dataDir: string = ebDataDir(bundle.identifier, bundle.channel);
+export const dataDir: string = shellDataDir(bundle.identifier, bundle.channel);
 
 interface Shown {
   win: BrowserWindow;
@@ -77,6 +78,7 @@ export const ebHost: Host = {
     if (Utils.clipboardReadText() !== text) throw new Error("the system clipboard didn't take the text");
   },
   droppedFiles: () => readDropped(droppedPaths()),
+  shrinkImage,
   pastedImage: async () => {
     const png = pastedPng(MAX_PASTED_BYTES);
     return png ? { type: "image/png", data: Buffer.from(png).toString("base64") } : null;
@@ -115,6 +117,10 @@ export const ebHost: Host = {
     fs.writeFileSync(file, text, { flag: "wx" });
     Utils.showItemInFolder(file);
     return path.basename(file);
+  },
+  chooseFolder: async (start) => {
+    const picked = await Utils.openFileDialog({ startingFolder: start, allowedFileTypes: "*", canChooseFiles: false, canChooseDirectory: true, allowsMultipleSelection: false });
+    return picked.find((p) => p.length > 0) ?? null;
   },
   restartToUpdate: () => {
     const applied = applyUpdate(true);

@@ -2,7 +2,7 @@ import { dataDir } from "./host-eb.ts";
 import { launcherKeys } from "./launcher-channel-eb.ts";
 import { logFile, logMainError } from "./main-log.ts";
 import { messageBox } from "./message-box-eb.ts";
-import { openEbStore, plainNote, unmarkedNote, v2Vault } from "./store-eb.ts";
+import { openSealedStore, plainNote, unmarkedNote, v2Vault } from "./store-sealed.ts";
 import type { OpenStore } from "./store-v2.ts";
 import { openStore, unreadableStore } from "./store.ts";
 import { openTestStore } from "./test-build-eb.ts";
@@ -24,7 +24,7 @@ function endKeySession(): void {
 
 export async function openStoreForThisBuild(): Promise<void> {
   if (openTestStore(endKeySession)) return;
-  opened = await openEbStore({ dir: dataDir, keys: launcherKeys });
+  opened = await openSealedStore({ dir: dataDir, keys: launcherKeys });
   openStore(v2Vault(opened));
 }
 

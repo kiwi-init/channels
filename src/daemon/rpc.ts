@@ -8,7 +8,7 @@ import { readHarnessRow, type HarnessRow } from "@kiwi/core/harnesses.ts";
 import { home } from "../config.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import type { MachineCert } from "@kiwi/core/person.ts";
-import type { Message, Presence } from "@kiwi/core/protocol.ts";
+import type { Activity, Message, Presence } from "@kiwi/core/protocol.ts";
 import { VERSION } from "../version.ts";
 import { compareVersions } from "@kiwi/core/versions.ts";
 import type { PairedPerson } from "./pair.ts";
@@ -327,6 +327,7 @@ export async function daemonUnpair(sock = daemonSock()): Promise<void> {
 export interface HeldListener {
   readonly held: boolean | null;
   readonly holder: ListenerHolder | null;
+  report(activity: Activity): void;
   close(): void;
 }
 
@@ -335,6 +336,14 @@ export async function holdListener(entry: Omit<DaemonListener, "at">, sock = dae
   let ended = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let holder: ListenerHolder | null = null;
+  let latest: Activity | null = null;
+  const send = (): void => {
+    const c = conn;
+    if (!latest || !c || c.closed()) return;
+    c.call("activity", { channel: entry.channel, as: entry.agent, activity: latest }).catch(() => {
+      // A daemon too old for activity reports, or one that just went away: the next hold sends it again.
+    });
+  };
   const attempt = async (): Promise<boolean | null> => {
     let c: DaemonConn | null = null;
     try {
@@ -346,6 +355,7 @@ export async function holdListener(entry: Omit<DaemonListener, "at">, sock = dae
         return ended ? null : false;
       }
       conn = c;
+      send();
       return true;
     } catch {
       // A hold the daemon didn't answer stays queued on this connection: left open, a stalled daemon would later
@@ -369,6 +379,10 @@ export async function holdListener(entry: Omit<DaemonListener, "at">, sock = dae
   return {
     held,
     holder,
+    report: (activity) => {
+      latest = activity;
+      send();
+    },
     close: () => {
       ended = true;
       if (timer) clearTimeout(timer);

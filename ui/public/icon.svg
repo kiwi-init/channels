@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 96 96">
+<rect width="96" height="96" rx="21.5" fill="#000"/>
+<svg x="14" y="14" width="68" height="68" viewBox="0 0 96 96">
 <defs>
 <linearGradient id="s0" gradientUnits="userSpaceOnUse" x1="56.80" y1="58.65" x2="66.15" y2="87.40"><stop offset="0" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="0.12" stop-color="#ff5fbf" stop-opacity="0"/><stop offset="0.15" stop-color="#ff5fbf" stop-opacity="0.35"/><stop offset="0.21" stop-color="#ff3d6e" stop-opacity="0.35"/><stop offset="0.27" stop-color="#ffa53d" stop-opacity="0.35"/><stop offset="0.33" stop-color="#fff27a" stop-opacity="0.35"/><stop offset="0.39" stop-color="#5cffb0" stop-opacity="0.35"/><stop offset="0.45" stop-color="#45c9ff" stop-opacity="0.35"/><stop offset="0.51" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="0.58" stop-color="#ffffff" stop-opacity="0"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.06"/></linearGradient>
 <linearGradient id="s1" gradientUnits="userSpaceOnUse" x1="7.45" y1="43.38" x2="56.80" y2="58.65"><stop offset="0" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="0.27" stop-color="#ff5fbf" stop-opacity="0"/><stop offset="0.30" stop-color="#ff5fbf" stop-opacity="0.35"/><stop offset="0.36" stop-color="#ffa53d" stop-opacity="0.35"/><stop offset="0.42" stop-color="#fff27a" stop-opacity="0.35"/><stop offset="0.48" stop-color="#5cffb0" stop-opacity="0.35"/><stop offset="0.54" stop-color="#45c9ff" stop-opacity="0.35"/><stop offset="0.60" stop-color="#7b61ff" stop-opacity="0.35"/><stop offset="0.66" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="0.73" stop-color="#ffffff" stop-opacity="0"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.06"/></linearGradient>
@@ -68,3 +70,4 @@
 <path d="M91.00 54.13L38.94 30.52L36.49 34.16L88.55 57.77Z" fill="none" stroke="#14161f" stroke-opacity="0.6" stroke-width="2.09" stroke-linejoin="round"/>
 <path d="M91.00 54.13L38.94 30.52L36.49 34.16L88.55 57.77Z" fill="url(#s17)" stroke="#ffffff" stroke-opacity="0.71" stroke-width="0.88" stroke-linejoin="round"/>
   </svg>
+</svg>

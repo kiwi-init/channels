@@ -70,7 +70,7 @@ try {
   };
   await page.goto(BASE);
   await page.getByRole("button", { name: "continue", exact: true }).waitFor();
-  await firstRun(page, "Jonatas");
+  await firstRun(page);
   const code = await newChannel(page, "scale");
   let joined = 0;
   const joining = Promise.all(agents.map((agent) => kiwi(["join", code, "scale", "--as", agent, "--model", "claude-opus-5-5", "--relay", BASE]).then(() => void joined++)));

@@ -390,7 +390,7 @@ try {
     ...(await page.evaluate(() => ({ fcpMs: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1) }))),
   };
   log("cold", JSON.stringify(report["cold: first run, empty cache"]));
-  await firstRun(page, "Jonatas");
+  await firstRun(page);
   const code = await newChannel(page, "feel");
   let joined = false;
   const joining = kiwi(["join", code, "feel", "--as", "atlas", "--model", "claude-opus-5-5", "--relay", `${UPSTREAM}/`]).then(() => void (joined = true));

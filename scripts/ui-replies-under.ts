@@ -61,7 +61,7 @@ try {
   const errors: string[] = [];
   await pageErrors(page, (e) => errors.push(e));
   await page.goto(BASE);
-  await firstRun(page, "jow");
+  await firstRun(page);
   const code = await newChannel(page, "team");
   let joined = 0;
   const joining = Promise.all(AGENTS.map((agent) => kiwi(["join", code, "team", "--relay", BASE, "--as", agent]).then(() => void joined++)));

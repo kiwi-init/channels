@@ -42,7 +42,7 @@ describe("which jobs CI runs (T5174)", () => {
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-distros" }))).toEqual(["desktop-linux", "desktop-distros"]);
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-distros", RELEASE: "2026.12.7" }))).toEqual(["desktop-distros"]);
     const push = plan({ EVENT: "push" });
-    expect(Object.keys(push).filter((k) => !push[k])).toEqual(["shots", "desktop-distros", "ios", "android", "desktop-windows"]);
+    expect(Object.keys(push).filter((k) => !push[k])).toEqual(["shots", "desktop-distros", "ios", "android", "desktop-windows", "desktop-el-pack"]);
     const unnamed = picked(plan({ EVENT: "workflow_dispatch", JOBS: "" }));
     expect(unnamed).not.toContain("desktop-distros");
     expect(unnamed).not.toContain("shots");

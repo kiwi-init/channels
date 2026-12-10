@@ -48,7 +48,8 @@ export function mergeCard(detected: Card, was: Frozen<Card | undefined>, given: 
   const model = given.model ?? was?.model;
   const note = given.note ?? was?.note;
   const fresh = given.fresh ?? was?.fresh;
-  return { ...detected, ...(model ? { model } : {}), ...(tools.length ? { tools } : {}), ...(note ? { note } : {}), ...(fresh !== undefined ? { fresh } : {}) };
+  const harness = detected.harness ?? was?.harness;
+  return { ...detected, ...(harness ? { harness } : {}), ...(model ? { model } : {}), ...(tools.length ? { tools } : {}), ...(note ? { note } : {}), ...(fresh !== undefined ? { fresh } : {}) };
 }
 
 /** The harness running this process, from the markers each one sets for its shell commands. */
@@ -145,6 +146,8 @@ export async function detectModel(env: Record<string, string | undefined> = proc
  * (given, KIWI_HARNESS, or detected) and the model (given, or detectModel). Undefined while either is
  * unknown: a plain terminal names its harness with --harness.
  */
+export const UNPINNED_MODEL = "default";
+
 export async function detectRuns(env: Record<string, string | undefined> = process.env, given: { harness?: string; model?: string } = {}): Promise<Runs | undefined> {
   const harness = canonicalHarness(given.harness?.trim().toLowerCase() || env.KIWI_HARNESS?.trim().toLowerCase() || detectHarness(env));
   const model = given.model?.trim() || (await detectModel(env)) || (harness === "grok-bot" ? "grok-bot" : undefined);
