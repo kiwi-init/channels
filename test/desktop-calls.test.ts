@@ -108,6 +108,21 @@ describe("main's handlers reach the shell only through the host", () => {
   const bus = pushes();
   const bridge = makeBridge({ snapshot, channels, listen: bus.listen, call: inProcess(handlers(host)) });
 
+  test("release candidates are off on a stable build; turning them on saves the choice, and asking again changes nothing", async () => {
+    did.length = 0;
+    expect(await bridge.updateTrack()).toBe("stable");
+    await expect(bridge.setUpdateTrack("beta" as "rc")).rejects.toThrow("an update track is stable or rc");
+    expect(await bridge.setUpdateTrack("rc")).toBe("rc");
+    expect(store.track).toBe("rc");
+    expect(await bridge.setUpdateTrack("rc")).toBe("rc");
+    expect(await bridge.updateTrack()).toBe("rc");
+    expect(await bridge.setUpdateTrack("stable")).toBe("stable");
+    expect(store.track).toBe("stable");
+    expect(did).toEqual(["push store", "push store"]);
+    did.length = 0;
+    told.length = 0;
+  });
+
   test("the update restart is the host's", async () => {
     expect(await bridge.installUpdate()).toBe(false);
     expect(did).toEqual(["restart"]);

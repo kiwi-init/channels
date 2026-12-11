@@ -6,6 +6,7 @@ import type { ChannelIdentityView, ComputerView, KeysAtRest, PendingItem, Person
 import { errorText, normalizeRelay, snapshotOf } from "./guard.ts";
 import { host } from "./host.ts";
 import { logMainError } from "./main-log.ts";
+import type { Track } from "./update-track.ts";
 
 export interface StoreFile {
   relayUrl: string;
@@ -24,6 +25,7 @@ export interface StoreFile {
   enrolled?: PublicPerson;
   /** The person's own TypeSafe key, for search by meaning. Never in the snapshot the UI gets. */
   typesafe?: { key: string };
+  track?: Track;
 }
 
 export type VaultRead = { ok: true; file: Partial<StoreFile> | null; resave: boolean } | { ok: false; why: string; advice?: string };
