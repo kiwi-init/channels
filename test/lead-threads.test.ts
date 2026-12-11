@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { chooseThread, leadsTaskOf, wentTo } from "@kiwi/core/state/places.ts";
 import type { ChannelState } from "../packages/core/src/state/types.ts";
 
-type Board = Pick<ChannelState, "tasks" | "lead" | "members">;
+type Board = Pick<ChannelState, "tasks" | "lead" | "members" | "mainLeadOnly">;
 
 function board(tasks: [number, string, string][]): Board {
   const members = new Map(
@@ -15,6 +15,8 @@ function board(tasks: [number, string, string][]): Board {
     ].map(([name, kind]) => [name, { name, kind }]),
   );
   return {
+    // Filing sends into tasks' threads is the v2 layout, which the v2 app turns on with the main-chat switch.
+    mainLeadOnly: true,
     lead: "coordinator",
     members: members as unknown as Board["members"],
     tasks: new Map(tasks.map(([id, owner, state]) => [id, { id, owner, state }])) as unknown as Board["tasks"],
@@ -74,5 +76,19 @@ describe("agents talk about the work inside its spec, not by DM", () => {
     expect(chooseThread(b, "coder", { dm: "jow", body: "a question" })).toEqual({ to: ["jow"], dm: true });
     expect(chooseThread(b, "jow", { dm: "coder", body: "hi" })).toEqual({ to: ["coder"], dm: true });
     expect(chooseThread(board([]), "coder", { dm: "coder-2", body: "hi" })).toEqual({ to: ["coder-2"], dm: true });
+  });
+});
+
+describe("a v1 channel routes the way it always did", () => {
+  const v1 = { ...b, mainLeadOnly: false };
+
+  test("the lead's word to an agent stays in the main conversation, and DMs between agents stay DMs", () => {
+    expect(chooseThread(v1, "coordinator", { body: "@coder keep T37" })).toEqual({});
+    expect(chooseThread(v1, "coordinator", { dm: "coder-2", body: "rebase first" })).toEqual({ to: ["coder-2"], dm: true });
+    expect(chooseThread(v1, "coder", { dm: "coordinator", body: "done with the slice" })).toEqual({ to: ["coordinator"], dm: true });
+  });
+
+  test("an agent doing one task still talks in its thread, as before", () => {
+    expect(chooseThread(v1, "coder-2", { body: "@coder look at T37" })).toEqual({ task: 62, doing: 62 });
   });
 });

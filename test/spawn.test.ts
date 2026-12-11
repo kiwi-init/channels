@@ -33,6 +33,7 @@ describe("the agent joins, then runs headless", () => {
   test("join with no invite, then exec kiwi run as the same seat, outside the coordinator's session", () => {
     const line = spawnScript(["/usr/bin/kiwi"], { alias: "app", code: "mc2-abc-def", handle: "ivy", nick: "Code reviewer", pref: { harness: "codex", model: "gpt-6", effort: "high" } });
     expect(line).toContain("/usr/bin/kiwi join mc2-abc-def --as ivy --harness codex --timeout 10m --nick 'Code reviewer' --model gpt-6 && exec env");
+    expect(line).toContain("KIWI_JOIN_CATCH_UP=1 /usr/bin/kiwi join");
     expect(line).toContain("/usr/bin/kiwi run --harness codex -c app --as ivy --model gpt-6 --effort high");
     expect(line).toContain("-u CLAUDECODE");
     expect(line).toContain("-u KIWI_HEADLESS");

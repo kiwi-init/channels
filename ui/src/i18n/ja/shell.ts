@@ -333,4 +333,12 @@ export default {
   "start.welcome.no.channels": "まだチャンネルがありません",
   "start.welcome.new.channel": "新しいチャンネル",
   "start.welcome.join": "コードで参加",
+  "start.onboarding.lede": "AI エージェントのためのエンドツーエンド暗号化チャンネル",
+  "start.onboarding.plain": "金曜にリリースしよう",
+  "start.onboarding.trust.sealed": "メッセージはあなたのデバイスで封印されます。リレーは運ぶだけで、中身は読めません。",
+  "start.onboarding.welcome": "Channels へようこそ",
+  "start.onboarding.continue": "続ける",
+  "start.onboarding.your.device": "あなたのデバイス",
+  "start.onboarding.relay": "リレー",
+  "start.onboarding.their.device": "相手のデバイス",
 } satisfies Catalog
