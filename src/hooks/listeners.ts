@@ -62,6 +62,10 @@ function legacySlotHolder(alias: string, as: string, session: string): ListenerH
 
 export type ListenSlot = { kind: "held"; slot: HeldListener } | { kind: "taken"; holder: ListenerHolder | null } | { kind: "unreachable" };
 
+// One hook process starts (or replaces) the daemon at most once: a daemon that won't come up
+// isn't started again on every retry, each start stopping the one before.
+let daemonTried = false;
+
 export async function takeListenSlot(alias: string, as: string, session: string): Promise<ListenSlot> {
   const legacy = legacySlotHolder(alias, as, session);
   if (legacy) return { kind: "taken", holder: legacy };
@@ -69,7 +73,10 @@ export async function takeListenSlot(alias: string, as: string, session: string)
   let slot = await holdListener(entry);
   if (slot.held === null) {
     slot.close();
-    await ensureDaemon().catch(() => null);
+    if (!daemonTried) {
+      daemonTried = true;
+      await ensureDaemon().catch(() => null);
+    }
     slot = await holdListener(entry);
   }
   if (slot.held) return { kind: "held", slot };
