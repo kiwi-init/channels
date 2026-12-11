@@ -108,8 +108,8 @@ describe("a spec's comments and approvals reach everyone on it", () => {
   test("a comment says it's on the spec, and an edit after approval says the spec changed", async () => {
     const log = await signedLog(steps.slice(0, 9));
     const s = fold(log, roster, T0);
-    expect(formatMessage(log[2]!, undefined, s, "lead")).toStartWith("#3 ops → ana comment on #1's spec: > PR merged with ci-ok");
-    expect(formatMessage(log[6]!, undefined, s, "dev")).toStartWith("#7 ana (human, owner) → ops comment on #1's spec: and gzip it too?");
+    expect(formatMessage(log[2]!, undefined, s, "lead")).toStartWith("#3 ops → ana [#general] comment on #1's spec: > PR merged with ci-ok");
+    expect(formatMessage(log[6]!, undefined, s, "dev")).toStartWith("#7 ana (human, owner) → ops [#export-annotations-as-csv] comment on #1's spec: and gzip it too?");
     expect(describeEvent(log[7]!, s)).toBe("wrote the spec of #1: Export annotations as CSV");
     expect(describeEvent(log[8]!, s)).toBe("changed #1's spec after it was approved: Export annotations as CSV");
   });

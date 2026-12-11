@@ -24,17 +24,16 @@ describe("an app that knows spec rooms folds every history the way an older one 
 
 describe("spec rooms keep to their own ids", () => {
   test("a spec's room is spec:N, which no room event or message can name, and a deleted spec approved again gets the same one back", async () => {
-    const log = await signedLog(ids, HISTORIES["talk, task threads, a re-approval, a delete and a new spec on the same ask"]!.drafts, true);
+    const log = await signedLog(ids, HISTORIES["talk, task threads, a re-approval, a delete and a new spec on the same ask"]!.drafts);
     const s = fold(log, roster, NOW);
     expect([...s.rooms.values()].filter((r) => r.spec !== undefined).map((r) => r.id)).toEqual(["spec:1"]);
     expect(s.specs.get(1)?.room).toBe("spec:1");
-    // seq 6 (an agent's reply in the spec's room) is left out: with the v2 switch on, the main-chat rule refuses it.
-    expect([5, 9, 15, 16].map((seq) => s.roomOf.get(seq))).toEqual(["spec:1", "spec:1", "spec:1", "spec:1"]);
-    expect(s.roomOf.get(1)).toBe("general");
+    expect([5, 6, 9, 15, 16].map((seq) => s.roomOf.get(seq))).toEqual(["spec:1", "spec:1", "spec:1", "spec:1", "spec:1"]);
+    expect(s.roomOf.get(3)).toBe("general");
   });
 
   test("rooms people make called spec-N, or named like a spec's room, stay plain rooms beside it", async () => {
-    const log = await signedLog(ids, HISTORIES["rooms people make with a spec room's id or name"]!.drafts, true);
+    const log = await signedLog(ids, HISTORIES["rooms people make with a spec room's id or name"]!.drafts);
     const s = fold(log, roster, NOW);
     expect(s.rooms.get("spec:2")).toMatchObject({ name: "export-annotations-as-csv", spec: 2 });
     expect(s.rooms.get("spec-2")?.spec).toBeUndefined();

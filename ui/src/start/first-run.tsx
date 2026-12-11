@@ -7,9 +7,6 @@ import { useApp } from "~/nav"
 import { t } from "~/i18n/i18n"
 import { useNoMatch } from "~/start/no-match"
 import { computerName } from "~/start/own-name"
-import { onboarded } from "~/start/onboarded"
-import { Onboarding } from "~/start/onboarding"
-import { inV2 } from "~/v2/flag"
 
 const Enroll = lazy(() => import("~/start/enroll"))
 const NoMatch = lazy(() => import("~/start/enroll").then((m) => ({ default: m.NoMatch })))
@@ -26,26 +23,6 @@ function problemWith(name: string): string | null {
 }
 
 export function FirstRun() {
-  const { app } = useApp()
-  const [v2] = useState(inV2)
-  // v1 keeps the intro it had before v2; v2 opens without one.
-  const [intro, setIntro] = useState(() => {
-    const show = !v2 && !app.account && !onboarded(false)
-    if (show)
-      void import("~/meadow/meadow").catch(() => {
-        // The intro loads it again itself and shows without the scene if it can't.
-      })
-    return show
-  })
-  return (
-    <>
-      <FirstStep v2={v2} />
-      {intro && <Onboarding onDone={() => setIntro(false)} />}
-    </>
-  )
-}
-
-function FirstStep({ v2 }: { v2: boolean }) {
   const { app } = useApp()
   const signIn = app.signIn
   const missed = useNoMatch()
@@ -76,7 +53,7 @@ function FirstStep({ v2 }: { v2: boolean }) {
         </Suspense>
       </main>
     )
-  return v2 ? <OwnName /> : <NameForm />
+  return <OwnName />
 }
 
 function OwnName() {

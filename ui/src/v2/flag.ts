@@ -44,6 +44,3 @@ export function setV2Look(on: boolean): void {
 }
 
 export const V2_PALETTE = "kiwi:v2:palette"
-
-/** Whether this window shows v2, for the screens v1 keeps as they were before v2. Off where there is no page address (tests, workers). */
-export const inV2 = (): boolean => typeof location !== "undefined" && v2Wanted()

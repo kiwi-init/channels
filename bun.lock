@@ -30,7 +30,7 @@
     },
     "desktop": {
       "name": "kiwi-desktop",
-      "version": "2026.12.7",
+      "version": "2026.12.6",
       "dependencies": {
         "@kiwi/core": "workspace:*",
         "@napi-rs/keyring": "2.1.2",
@@ -113,7 +113,6 @@
         "yjs": "13.6.33",
       },
       "devDependencies": {
-        "@hugeicons/core-free-icons": "^4.4.0",
         "@phosphor-icons/core": "^2.1.1",
         "@types/node": "^26.6.11",
         "@types/react": "^19.3.3",
@@ -252,8 +251,6 @@
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.28.2", "", { "os": "win32", "cpu": "x64" }, "sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g=="],
 
     "@firecrawl/anydoc-wasm": ["@firecrawl/anydoc-wasm@0.2.4", "", {}, "sha512-ZqrTXBrwi1Ct4kB5R72KQC9fOxwq4W08bZh6T+o84Mork3xCKLpH8TRe+KM3vJ+XqRVlV1dxHvQp0cnkO2r5TQ=="],
-
-    "@hugeicons/core-free-icons": ["@hugeicons/core-free-icons@4.5.0", "", {}, "sha512-rtYzoqplxsB+pY9FRMkSb3CC8wCQkI8yNcBv4b1323SyYbQHpghK4hn4Mg7RxvA8hPtDka0aPXnyz/iZRzCn9w=="],
 
     "@iconify/types": ["@iconify/types@2.0.0", "", {}, "sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg=="],
 

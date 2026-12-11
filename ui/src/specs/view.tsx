@@ -23,13 +23,11 @@ import { useTaskNow } from "~/tasks/mover"
 import { NowCard } from "~/tasks/now"
 import { taskLine } from "~/tasks/row"
 import { wordsPlain } from "~/words"
-import { inV2 } from "~/v2/flag"
 
 const LOOSE_SHOWN = 3
 const DONE_PAGE = 20
 
 const SpecPage = later(() => import("~/specs/page").then((m) => m.SpecPage))
-const V1SpecPage = later(() => import("~/specs/v1/page").then((m) => m.SpecPage))
 const NewSpec = later(() => import("~/specs/new").then((m) => m.NewSpec))
 
 type Showing = "open" | "done"
@@ -67,9 +65,7 @@ function groupsOf(channel: Channel, shown: Showing): Group[] {
 export function SpecsView({ channel }: { channel: Channel }) {
   const nav = useNav()
   const spec = nav.spec !== undefined ? channel.specs?.find((s) => s.ask === nav.spec) : undefined
-  const [v2] = useState(inV2)
-  // v1 keeps the spec page it had before v2: the spec, Inside and Result.
-  if (spec) return v2 ? <SpecPage key={`${channel.code}:${spec.ask}`} channel={channel} spec={spec} /> : <V1SpecPage key={`${channel.code}:${spec.ask}`} channel={channel} spec={spec} />
+  if (spec) return <SpecPage key={`${channel.code}:${spec.ask}`} channel={channel} spec={spec} />
   return <SpecList channel={channel} />
 }
 
