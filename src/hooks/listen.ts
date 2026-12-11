@@ -139,6 +139,17 @@ const arm = Effect.fn("Hooks.arm")(function* (seat: Served, who: Here, woke: Eff
   );
 });
 
+/**
+ * Whether the session this listener serves still runs: its harness process when the harness named
+ * it, else the process that started this hook. A listener whose parent has gone (it was handed to
+ * init) serves nobody and ends, instead of waiting out its days.
+ */
+export function sessionUp(pid: number | undefined, parent: number, ppid: () => number = () => process.ppid, isAlive: (pid: number) => boolean = alive): boolean {
+  if (pid) return isAlive(pid);
+  const now = ppid();
+  return now === parent && now > 1;
+}
+
 export type Handoff = { kind: "at-once" } | { kind: "acked"; landed: string | null };
 
 const TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -217,12 +228,11 @@ export const listen = Effect.fn("Hooks.listen")(function* (served: readonly Serv
   const [first, ...rest] = armed.map(hear);
   if (!first) return 0;
   const hearing = rest.reduce((all, h) => Effect.raceFirst(all, h), first);
-  const sessionGone = who.pid
-    ? Effect.repeat(
-        Effect.sync(() => alive(who.pid!)),
-        { while: (up) => up, schedule: Schedule.spaced("2 seconds") },
-      )
-    : Effect.never;
+  const parent = process.ppid;
+  const sessionGone = Effect.repeat(
+    Effect.sync(() => sessionUp(who.pid, parent)),
+    { while: (up) => up, schedule: Schedule.spaced("2 seconds") },
+  );
   const answered = Effect.repeat(
     Effect.sync(() => answeringNow(who.session)),
     { while: (busy) => busy, schedule: Schedule.spaced("50 millis") },
@@ -237,7 +247,7 @@ export const listen = Effect.fn("Hooks.listen")(function* (served: readonly Serv
         Effect.raceFirst(Effect.as(Effect.sleep(Math.max(0, dayEnds - Date.now())), "day" as const), Effect.as(sessionGone, "gone" as const)),
       ),
     ).pipe(Effect.scoped);
-    if (ended === "gone" || ended === "failed" || (who.pid && !alive(who.pid))) return 0;
+    if (ended === "gone" || ended === "failed" || !sessionUp(who.pid, parent)) return 0;
     yield* answered;
     for (const a of armed) yield* a.dropShown;
     if (ended !== "settled" || armed.some((a) => a.got.length)) break;
