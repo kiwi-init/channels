@@ -51,6 +51,9 @@ const ANSWERED_WAIT_MS = 20_000;
 const DOC_POLL_MS = 1_000;
 const SLOT_RETRY_FIRST_MS = 2_000;
 const SLOT_RETRY_MAX_MS = 60_000;
+// A daemon that stays out of reach ends the hook after these tries (about two minutes), so a hook
+// on a computer whose daemon can't start doesn't wait, and start daemons, for the session's life.
+export const SLOT_RETRIES = 6;
 
 const tune = Effect.fn("Hooks.tune")(function* ({ b, cfg }: Served, who: Here, woke: Effect.Effect<void, never, Scope.Scope>) {
   const s = yield* openSession(b.alias, cfg, b.as);
@@ -122,6 +125,7 @@ const arm = Effect.fn("Hooks.arm")(function* (seat: Served, who: Here, woke: Eff
   const slot = yield* Effect.promise(() => takeListenSlot(b.alias, b.as, who.session ?? "")).pipe(
     Effect.repeat({
       while: (got) => got.kind === "unreachable" && (!who.pid || alive(who.pid)),
+      times: SLOT_RETRIES,
       schedule: Schedule.min([Schedule.exponential(SLOT_RETRY_FIRST_MS), Schedule.spaced(SLOT_RETRY_MAX_MS)]),
     }),
   );

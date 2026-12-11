@@ -28,7 +28,30 @@ function heldOrNamed(who: Here, session: string | undefined, model: string | und
   return { ...who, ...named, ...(model ? { model } : {}) };
 }
 
-export const runHook = Effect.fn("Hooks.run")(function* (event: string, harness?: string) {
+// A hook's own children inherit this, so a kiwi hook started from inside another one (a shim or
+// launcher that resolves back to a hook, a harness a hook started) does nothing and ends at once,
+// and can't fork itself without end. The daemon a hook starts doesn't inherit it (spawnDaemon).
+export const IN_HOOK_ENV = "KIWI_IN_HOOK";
+
+const nested = !!process.env[IN_HOOK_ENV];
+
+export const runHook = (event: string, harness?: string) =>
+  nested
+    ? Effect.succeed(0)
+    : Effect.suspend(() => {
+        const was = process.env[IN_HOOK_ENV];
+        process.env[IN_HOOK_ENV] = "1";
+        return hook(event, harness).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (was === undefined) delete process.env[IN_HOOK_ENV];
+              else process.env[IN_HOOK_ENV] = was;
+            }),
+          ),
+        );
+      });
+
+const hook = Effect.fn("Hooks.run")(function* (event: string, harness?: string) {
   const raw = yield* Effect.promise(() => new Response(Bun.stdin.stream()).text().catch(() => ""));
   let input: HookInput = {};
   try {
