@@ -78,3 +78,29 @@ test("a check already under way is shared, not started twice", async () => {
   expect(a).toEqual(b);
   expect(seen).toHaveLength(1);
 });
+
+test("an app that asked for release candidates reads github.com's releases feed, never api.github.com, and takes the newest candidate that is published", async () => {
+  const { store } = await import("../desktop/src/store.ts");
+  const seen: string[] = [];
+  const feed = ["v0.21.0-rc.1", "v0.20.0-rc.2", "livewire-ui", "v0.19.0"]
+    .map((tag) => `<entry><link rel="alternate" href="https://github.com/kiwi-init/channels/releases/tag/${tag}"/></entry>`)
+    .join("");
+  const sums = (tag: string) => `https://github.com/kiwi-init/channels/releases/download/${tag}/SHA256SUMS`;
+  globalThis.fetch = Object.assign(
+    async (input: string | URL | Request) => {
+      const url = String(input);
+      seen.push(url);
+      if (url === sums("v0.20.0-rc.2")) return new Response(null, { status: 302, headers: { location: "https://release-assets.githubusercontent.com/x" } });
+      if (url.endsWith("/SHA256SUMS")) return new Response("Not Found", { status: 404 });
+      return new Response(`<feed>${feed}</feed>`, { status: 200 });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  store.track = "rc";
+  try {
+    expect(await checkForUpdate()).toEqual({ version: "0.20.0-rc.2", state: "available", url: page("v0.20.0-rc.2") });
+    expect(seen).toEqual(["https://github.com/kiwi-init/channels/releases.atom", sums("v0.21.0-rc.1"), sums("v0.20.0-rc.2")]);
+  } finally {
+    store.track = undefined;
+  }
+});
