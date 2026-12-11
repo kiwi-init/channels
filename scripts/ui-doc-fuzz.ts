@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { chromium, webkit, type BrowserContext, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, firstRun, letIn, newChannel, ownName } from "./perf-ui.ts";
+import { composer, firstRun, letIn, newChannel } from "./perf-ui.ts";
 import { inOrder } from "./doc-oracle.ts";
 import { pageErrors } from "./page-errors.ts";
 
@@ -148,8 +148,6 @@ async function laggy(context: BrowserContext, label: string): Promise<Lag> {
   return lag;
 }
 
-let me = "";
-
 async function windowOf(label: string, from?: BrowserContext): Promise<Win> {
   const storageState = from ? await from.storageState({ indexedDB: true }) : undefined;
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, storageState });
@@ -205,10 +203,7 @@ async function windowOf(label: string, from?: BrowserContext): Promise<Win> {
     { observers: false },
   );
   await page.goto(BASE);
-  if (!from) {
-    await firstRun(page);
-    me = await ownName(page);
-  }
+  if (!from) await firstRun(page, "jow");
   return { label, page, lag, want: "", sent: [] };
 }
 
@@ -444,7 +439,7 @@ async function shown(w: Win): Promise<string[]> {
   );
 }
 
-console.log(`seed ${SEED}: ${WINDOWS} windows of one person + ${AGENTS} agents, ${STEPS} steps, keys every ${KEY_MIN}-${KEY_MAX} ms, relay lag up to ${MAX_LAG} ms, in ${ENGINE}`);
+console.log(`seed ${SEED}: ${WINDOWS} windows of jow + ${AGENTS} agents, ${STEPS} steps, keys every ${KEY_MIN}-${KEY_MAX} ms, relay lag up to ${MAX_LAG} ms, in ${ENGINE}`);
 const wins: Win[] = [];
 try {
   const first = await windowOf("w1");
@@ -484,7 +479,7 @@ try {
     const until = Date.now() + 30_000;
     let docs = await Promise.all(wins.map(shown));
     let out = await docText();
-    while (Date.now() < until && (docs.some((d) => JSON.stringify(d) !== JSON.stringify(docs[0])) || wins.some((w) => inOrder(out, w.sent, me)))) {
+    while (Date.now() < until && (docs.some((d) => JSON.stringify(d) !== JSON.stringify(docs[0])) || wins.some((w) => inOrder(out, w.sent)))) {
       await Bun.sleep(1000);
       docs = await Promise.all(wins.map(shown));
       out = await docText();
@@ -496,8 +491,8 @@ try {
         .map((l) => `      ${l}`)
         .join("\n")}`,
     );
-    const said = (await kiwi(["-c", "fuzz", "--as", "bot1", "log", "--json", "-n", "300"]).catch((e: unknown) => String(e))).split("\n").filter((l) => l.includes(`"from":"${me}"`));
-    log(`drained: ${me}'s messages in the log\n${said.map((l) => `      ${l.slice(0, 240)}`).join("\n")}`);
+    const said = (await kiwi(["-c", "fuzz", "--as", "bot1", "log", "--json", "-n", "300"]).catch((e: unknown) => String(e))).split("\n").filter((l) => l.includes('"from":"jow"'));
+    log(`drained: jow's messages in the log\n${said.map((l) => `      ${l.slice(0, 240)}`).join("\n")}`);
     for (const w of wins) log(`drained: ${w.label} doc lines\n${await dump(w)}`);
     for (const w of wins)
       log(
@@ -513,8 +508,8 @@ try {
     }
     for (const [i, d] of docs.entries()) log(`drained: ${wins[i]!.label} shows\n${d.map((l) => `      ${JSON.stringify(l)}`).join("\n")}`);
     for (const w of wins) {
-      const lost = inOrder(out, w.sent, me);
-      if (lost) fail(`${w.label} sent ${JSON.stringify(lost)}, but the doc doesn't have that whole line as ${me}'s, in order`);
+      const lost = inOrder(out, w.sent);
+      if (lost) fail(`${w.label} sent ${JSON.stringify(lost)}, but the doc doesn't have that whole line as jow's, in order`);
     }
     for (const [i, d] of docs.entries()) if (JSON.stringify(d) !== JSON.stringify(docs[0])) fail(`${wins[i]!.label} shows a different doc than w1 after the relay drained`);
   }

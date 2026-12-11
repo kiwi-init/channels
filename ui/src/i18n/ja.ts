@@ -10,10 +10,8 @@ import shell from "~/i18n/ja/shell"
 import status from "~/i18n/ja/status"
 import events from "~/i18n/ja/events"
 import github from "~/i18n/ja/github"
-import v2 from "~/i18n/ja/v2"
 
 export default {
-  ...v2,
   ...events,
   ...status,
   ...chatCompose,

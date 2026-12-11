@@ -75,7 +75,7 @@ try {
   const threw: string[] = [];
   await pageErrors(page, (e) => threw.push(e));
   await page.goto(BASE);
-  await firstRun(page);
+  await firstRun(page, "jow");
 
   const busy = await newChannel(page, "busy");
   let inBusy = false;

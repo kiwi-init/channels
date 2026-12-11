@@ -122,7 +122,6 @@ export const messageCommands: Record<string, Command> = {
           ...(room ? { room } : {}),
           ...(dm ? { dm } : {}),
           reply: reArgs.length > 0,
-          body,
         });
         if (typeof chosen === "string") return yield* die(chosen);
         const to = chosen.to ?? where.to;

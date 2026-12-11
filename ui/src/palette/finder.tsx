@@ -1,13 +1,12 @@
 import "~/i18n/en/shell-later"
-import DesktopGlyph from "@phosphor-icons/core/light/desktop-light.svg"
-import LinkGlyph from "@phosphor-icons/core/light/link-light.svg"
+import { ComputerIcon, Link01Icon } from "@hugeicons/core-free-icons"
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 
 import { Avatar, cx, Dot, STATUS_WORDS } from "~/kit/bits"
 import { useDebugOptions } from "~/kit/debug"
 import { GlyphIcon, Icon } from "~/kit/icons"
-import { versionsHere } from "~/palette/versions-here"
-import type { App, Task } from "~/model"
+import { docOf } from "~/chat/doc-of"
+import type { App, Channel, Task, Where } from "~/model"
 import { useApp, type Go, type Nav, type Panel } from "~/nav"
 import { nickname, onePerPerson, roleWord, shown } from "~/names"
 import { statusOf } from "~/shell/sidebar"
@@ -43,6 +42,14 @@ interface Item {
   lead: ReactNode
   meta?: ReactNode
   run: () => void
+}
+
+function versionsHere(channel: Channel, nav: Nav): { thread: string; name: string; here: boolean } | null {
+  const where: Where = nav.panel?.kind === "task" ? { kind: "task", task: nav.panel.task } : nav.where
+  const thread = docOf(channel, where)
+  if (!thread || !channel.docs?.[thread]) return null
+  const name = where.kind === "task" ? `T${where.task}` : where.kind === "room" ? `#${channel.rooms.find((r) => r.id === where.room)?.name ?? where.room}` : t("palette.finder.this.conversation")
+  return { thread, name, here: where.kind !== "task" && where.kind !== "room" }
 }
 
 interface Ranked {
@@ -297,7 +304,7 @@ function collect(app: App, nav: Nav, go: (go: Go) => void, debug: boolean): Item
       group: "actions",
       label: t("palette.finder.join"),
       keys: ["invite", "link"],
-      lead: <GlyphIcon glyph={LinkGlyph} size={14} />,
+      lead: <GlyphIcon glyph={Link01Icon} size={14} />,
       run: () => go({ to: "dialog", dialog: "join" }),
     },
     {
@@ -305,7 +312,7 @@ function collect(app: App, nav: Nav, go: (go: Go) => void, debug: boolean): Item
       group: "actions",
       label: t("palette.finder.computers"),
       keys: ["phones", "devices", "machines"],
-      lead: <GlyphIcon glyph={DesktopGlyph} size={14} />,
+      lead: <GlyphIcon glyph={ComputerIcon} size={14} />,
       run: () => go({ to: "settings", section: "computers" }),
     },
     {

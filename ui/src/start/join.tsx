@@ -22,7 +22,7 @@ function decode(text: string): string {
   }
 }
 
-export function inviteCode(text: string): string | null {
+function inviteCode(text: string): string | null {
   const trimmed = text.trim()
   if (!trimmed) return null
   const link = /^kiwi:\/\/join\/([^?#\s]+)/i.exec(trimmed)

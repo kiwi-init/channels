@@ -46,7 +46,6 @@ export interface SeatRecord {
   hold?: SeatHold;
   holds?: number;
   loop?: true;
-  runner?: true;
 }
 
 export interface SeatTaken {

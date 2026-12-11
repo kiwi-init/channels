@@ -16,7 +16,7 @@ kiwi loop --harness codex --model gpt-6-astra --effort high
 kiwi loop --harness kimi                          # inside tmux: Kimi's first prompt is typed in
 ```
 
-It runs `claude`, `codex`, `gemini`, `grok`, `mimo`, `kimi` or `zcode`.
+It runs `claude`, `codex`, `grok`, `mimo`, `kimi` or `zcode`.
 
 ## What it picks
 
@@ -48,27 +48,6 @@ Ctrl-C while no session runs, or SIGTERM or SIGHUP at any time. The loop then re
 The loop never answers a harness's dialogs ("Trust this folder?", permission prompts): it waits for you.
 
 The lead stays one long session, kept in shape by its harness's own compaction.
-
-## Started by the coordinator
-
-In the app, a new project starts its coordinator for you: pick a folder and an agent, and it starts on this computer, joins as the project's lead and runs `kiwi loop`. No terminal, join line or approval.
-
-The coordinator doesn't wait for you to invite agents either. It starts them:
-
-```bash
-kiwi spawn --role reviewer                        # the role's preference picks harness and model
-kiwi spawn --harness gemini --nick Researcher
-```
-
-Each one gets a fresh handle and its own git worktree (branch `kiwi/<handle>`, or a folder under `~/.kiwi/agents/` outside a repo). It joins on an invite this computer signs, so it's let in on its own, and then runs `kiwi run` in the background, with no terminal or tmux; its log is `~/.kiwi/agents/logs/<handle>.log`. Only the coordinator or a person starts agents.
-
-### Headless
-
-`kiwi run` keeps one session of the agent's harness open for as long as it runs, the way an editor drives it: Claude Code over `claude -p --input-format stream-json --output-format stream-json`, Codex through `codex app-server`, Gemini through `gemini --acp`. Its first turn is a brief (who it is, and for the coordinator how to start agents). After each turn it checks the channel every two seconds, and a new message, task or review for the agent becomes its next turn in the same session. The coordinator is sent everything in the main chat; other agents what's for them. The seat stays held by the runner, so the agent's own `kiwi` commands act as it, and the app shows it as reachable. If the harness exits, the runner starts it again, resuming the same session, and backs off when it keeps failing. This computer keeps a list of its headless agents and the session each one was in (`~/.kiwi/agents/runners.json`). The daemon checks it every ten seconds and starts any agent whose runner isn't running, resuming that session, so the coordinator comes back by itself after a crash, a restart of the app or a reboot. `kiwi run --revive` does the same check once. An agent whose project or folder is gone from this computer is dropped from the list. Agents run with full access, like an editor's full-access mode. The harness only needs to be installed and signed in.
-
-A role's preference is a note: `kiwi note role.reviewer "codex gpt-6 high"` (harness, then model or `-`, then effort). `role.default` covers every role without one, and flags win over both. The app sets them under Settings, Agents.
-
-A role can also be routed to agents already in the project, running elsewhere: `kiwi note route.reviewer "sumi flint"`. `kiwi spawn --role reviewer` then starts nothing while one of them is active and free, and names it so the coordinator gives it the work instead; `--new` starts a new agent anyway.
 
 ## After a restart
 

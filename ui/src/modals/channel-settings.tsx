@@ -1,7 +1,7 @@
 import "~/i18n/en/modals"
 import "~/i18n/en/shell-later"
 import { QUIET_MINUTES } from "@kiwi/core/protocol.ts"
-import BellSlashGlyph from "@phosphor-icons/core/light/bell-slash-light.svg"
+import { NotificationOff01Icon } from "@hugeicons/core-free-icons"
 import "~/styles/channel-settings.css"
 import "~/styles/channel-sheet.css"
 
@@ -137,7 +137,7 @@ function goalCard(goal: string | undefined): string {
   return paras.length ? card(paras) : fine(say("modals.channel.settings.no.goal"))
 }
 
-export function General({ channel, onEnd }: { channel: Channel; onEnd: () => void }) {
+function General({ channel, onEnd }: { channel: Channel; onEnd: () => void }) {
   const { app } = useApp()
   const own = channel.youOwn
   const sets = own || !!channel.youTrusted
@@ -262,7 +262,7 @@ interface Picking {
   edits: ReadonlyMap<string, boolean>
 }
 
-export function Rooms({ channel }: { channel: Channel }) {
+function Rooms({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const go = useGo()
   const canChange = useAppCan("changeRoom")
@@ -338,7 +338,7 @@ export function Rooms({ channel }: { channel: Channel }) {
     ) : undefined
   }
   const mark = (name: string): ReactNode | undefined => {
-    if (name === "cs:muted") return <GlyphIcon glyph={BellSlashGlyph} size={14} />
+    if (name === "cs:muted") return <GlyphIcon glyph={NotificationOff01Icon} size={14} />
     if (name.startsWith("cs:face:")) {
       const person = people[Number(name.slice("cs:face:".length))]
       return person ? <Avatar person={person} size="sm" /> : undefined
@@ -351,7 +351,7 @@ export function Rooms({ channel }: { channel: Channel }) {
   return <ChannelSheet md={md} p={p} field={fields} mark={mark} calm />
 }
 
-export function GitHub({ channel }: { channel: Channel }) {
+function GitHub({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const own = channel.youOwn
   const sets = own || !!channel.youTrusted
@@ -456,7 +456,7 @@ function repoFailure(err: unknown): Failure | null {
   return failure(t("modals.channel.settings.repos.failed"), err, { other: t(expired ? "modals.channel.settings.repos.expired" : "modals.channel.settings.repos.type") })
 }
 
-export function Tasks({ channel }: { channel: Channel }) {
+function Tasks({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const own = channel.youOwn
   const sets = own || !!channel.youTrusted
@@ -515,7 +515,7 @@ export function Tasks({ channel }: { channel: Channel }) {
   return <ChannelSheet md={md} p={p} field={fields} />
 }
 
-export function Facts({ channel }: { channel: Channel }) {
+function Facts({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const [clearing, setClearing] = useState<string | null>(null)
   const p = page()
@@ -547,7 +547,7 @@ export function Facts({ channel }: { channel: Channel }) {
   return <ChannelSheet md={md} p={p} calm />
 }
 
-export function End({ channel, open, onClose, onDone }: { channel: Channel; open: boolean; onClose: () => void; onDone: () => void }) {
+function End({ channel, open, onClose, onDone }: { channel: Channel; open: boolean; onClose: () => void; onDone: () => void }) {
   const [typed, setTyped] = useState("")
   const close = () => {
     setTyped("")

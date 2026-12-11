@@ -34,7 +34,6 @@ export function fakeHost(app: FakeApp = {}): FakeHost {
     copyText: async () => void did.push("copy"),
     droppedFiles: async () => [],
     pastedImage: async () => null,
-    shrinkImage: async (input) => (did.push("shrink"), { mime: "image/webp", bytes: input }),
     badge: (count) => void did.push(`badge ${count}`),
     appearance: (appearance) => void did.push(`appearance ${appearance}`),
     wallpaper: async () => null,
@@ -49,7 +48,6 @@ export function fakeHost(app: FakeApp = {}): FakeHost {
       return false;
     },
     saveDownload: async (name) => (did.push(`save ${name}`), name),
-    chooseFolder: async (start) => (did.push(`folder ${start}`), "/picked/folder"),
     tellKeys: (m) => void told.push(m),
   };
   return { host, did, told, quits };

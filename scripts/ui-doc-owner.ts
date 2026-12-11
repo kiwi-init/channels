@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { chromium, webkit, type BrowserContext, type Page, type WebSocketRoute } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, firstRun, letIn, newChannel, ownName, SEND } from "./perf-ui.ts";
+import { composer, firstRun, letIn, newChannel, SEND } from "./perf-ui.ts";
 import { pageErrors } from "./page-errors.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -64,8 +64,6 @@ function inOrder(slow: { ms: number }): (send: () => void) => void {
   };
 }
 
-const handles = new Map<string, string>();
-
 async function person(name: string, base: string, from?: Person): Promise<Person> {
   const storageState = from ? await from.page.context().storageState({ indexedDB: true }) : undefined;
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1280, height: 860 }, storageState });
@@ -81,10 +79,7 @@ async function person(name: string, base: string, from?: Person): Promise<Person
   const page = await context.newPage();
   await pageErrors(page, (e) => errors.push(`${name}: ${e}`));
   await page.goto(base);
-  if (!from) {
-    await firstRun(page);
-    handles.set(name, await ownName(page));
-  }
+  if (!from) await firstRun(page, name);
   return { name, label: from ? `${name}'s other window` : name, page, slow };
 }
 
@@ -144,7 +139,7 @@ async function posted(): Promise<Posted[]> {
 async function sentAs(from: string, text: string, waitMs: number): Promise<Posted[]> {
   const end = Date.now() + waitMs;
   for (;;) {
-    const got = (await posted()).filter((m) => m.from === (handles.get(from) ?? from) && m.body.trim() === text);
+    const got = (await posted()).filter((m) => m.from === from && m.body.trim() === text);
     if (got.length || Date.now() > end) return got;
     await Bun.sleep(300);
   }

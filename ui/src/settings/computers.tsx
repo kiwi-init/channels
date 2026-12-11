@@ -201,7 +201,6 @@ interface Hooks {
   forget: (c: Computer) => void
   toggle: (id: string) => void
   link: (kind: Kind | null) => void
-  linkThis: () => void
 }
 
 function deviceRows(devices: readonly Device[], now: number, a: Acts, hooks: Hooks): string {
@@ -244,12 +243,11 @@ function computerRow(c: Computer, shown: string | null, a: Acts, hooks: Hooks): 
   })
 }
 
-function pairing(linking: Kind | null, a: Acts, hooks: Hooks, fresh: boolean): string {
+function pairing(linking: Kind | null, a: Acts, hooks: Hooks): string {
   if (!linking)
     return [
       a.act(t("settings.computers.add.computer"), () => hooks.link("computer"), { mark: "computer" }),
       a.act(t("settings.computers.link.phone"), () => hooks.link("phone"), { mark: "phone" }),
-      fresh ? a.act(t("settings.computers.link.this"), hooks.linkThis) : "",
     ].join(" ")
   const phone = linking === "phone"
   return card([
@@ -301,14 +299,13 @@ export function ComputersPage() {
     forget: setForget,
     toggle: (id) => setShown((was) => (was === id ? null : id)),
     link: setLinking,
-    linkThis: () => actions.enrollBegin(),
   }
   const md = join([
     `# ${esc(t("settings.settings.computers"))}`,
     !devices.length && account.forgotHere ? notices(account) : "",
     devices.length ? join([`## ${esc(t("settings.computers.signed.in"))}`, notices(account), deviceRows(devices, now, a, hooks), `## ${esc(t("settings.computers.paired"))}`]) : "",
     computers.map((c) => computerRow(c, shown, a, hooks)).join("\n"),
-    pairing(linking, a, hooks, !app.channels.length && !devices.length),
+    pairing(linking, a, hooks),
   ])
   const fields = (name: string): ReactNode | undefined => {
     if (name === "pair-status") return linking ? <PairStatus kind={linking} error={account.enrollError} /> : undefined

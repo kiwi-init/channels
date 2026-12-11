@@ -57,7 +57,6 @@ const board = (tasks: Task[]): ChannelState =>
     quietMs: 20 * 60_000,
     reviewReset: false,
     tapToAnswer: false,
-    mainLeadOnly: false,
     checkpointDaily: null,
     checkpointAsks: [],
     landing: null,

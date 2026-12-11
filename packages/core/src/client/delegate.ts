@@ -24,7 +24,6 @@ import { commitTo, ownerNonceStatement } from "../sas.ts";
 import { delegatedRecord, type MemberRow } from "./info.ts";
 import { requestInfo, unwrapKeys, wrapAllFor } from "./keys.ts";
 import { callRelay, listIn, run } from "./relay.ts";
-import { leadInviters } from "./requests.ts";
 
 type Row = {
   id: string;
@@ -103,15 +102,9 @@ const delegateFx = {
       const own = yield* Effect.promise(() => ownAgent(roomId, r, machine, h.d));
       if (!own) continue;
       const asked = inlineText(own.info.name, 40);
-      members ??= yield* roster(relay, roomId, ownerPk, machine, h);
-      const inviters = leadInviters(members.filter((m) => m.active && !m.unverified));
       const invite = yield* Effect.promise(() =>
-        checkInvite(own.info.invite, r.invite, { room: roomId, ownerPk, machine: machine.pk, inviters, handle: asked, harness: readRuns(own.info.runs)?.harness, now: Date.now() }),
+        checkInvite(own.info.invite, r.invite, { room: roomId, ownerPk, machine: machine.pk, handle: asked, harness: readRuns(own.info.runs)?.harness, now: Date.now() }),
       );
-      if (invite.kind === "refuse" && invite.reason === "invalid") {
-        waiting++;
-        continue;
-      }
       if (invite.kind === "refuse") {
         yield* Effect.ignore(callRelay(relay, roomId, `/requests/${r.id}/refuse`, { method: "POST", identity: machine, body: JSON.stringify({ reason: invite.reason, version: r.sig }) }));
         continue;
@@ -133,6 +126,7 @@ const delegateFx = {
         continue;
       }
       if ((yield* Effect.promise(() => commitTo(roomId, r.pk, reveal))) !== r.commit) continue;
+      members ??= yield* roster(relay, roomId, ownerPk, machine, h);
       const owner = members.find((m) => m.owner);
       if (!owner || !NAME_RE.test(asked) || RESERVED_NAMES.has(nameKey(asked))) continue;
       const name = members.some((m) => nameKey(m.name) === nameKey(asked)) ? freeHandle(members, seededPick(r.pk)) : asked;

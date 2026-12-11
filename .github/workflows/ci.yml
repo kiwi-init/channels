@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, desktop-mac, desktop-linux, cli-macos, and dispatch-only jobs: shots, desktop-distros, ios, android, desktop-windows, desktop-el-pack); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
+        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, desktop-mac, desktop-linux, cli-macos, and dispatch-only jobs: shots, desktop-distros, ios, android, desktop-windows); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
         required: false
         default: ""
       update_from:
@@ -57,7 +57,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: |
           all="static test-unit test-flows build doc fuzz desktop-mac desktop-linux cli-macos"
-          optional="shots desktop-distros ios android desktop-windows desktop-el-pack"
+          optional="shots desktop-distros ios android desktop-windows"
           case "$EVENT" in
             pull_request) pick="static test-unit"; if echo "$TITLE" | grep -qE '^kiwi [0-9]{4}\.[0-9]{1,2}\.[0-9]+(-rc\.[0-9]+)?$'; then pick="$pick cli-macos"; fi ;;
             workflow_dispatch)
@@ -85,35 +85,6 @@ jobs:
           name: ci-legs
           path: ci-legs.json
           retention-days: 90
-
-  desktop-el-pack:
-    name: desktop / electron pack, ${{ matrix.platform }} ${{ matrix.arch }}
-    needs: plan
-    if: fromJSON(needs.plan.outputs.run)['desktop-el-pack']
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-latest, platform: mac, arch: arm64 }
-          - { os: ubuntu-24.04, platform: linux, arch: x64 }
-          - { os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
-          - { os: windows-latest, platform: win, arch: x64 }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libsecret-tools
-      - run: bun run ui:build
-      - name: Pack a test build and check its fuses and size budgets
-        run: bun desktop/scripts/el-pack.ts --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --kind test
-      - if: runner.os == 'Linux'
-        name: The AppImage holds the app, its CLI and secret-tool
-        run: |
-          image=$(ls desktop/release-el/out/Channels-*-linux-*.AppImage)
-          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$image" --appimage-extract > /dev/null
-          ls squashfs-root/resources/app.asar squashfs-root/resources/kiwi.zst squashfs-root/resources/secret-tool squashfs-root/channels
 
   static:
     name: repo / static
@@ -253,6 +224,8 @@ jobs:
           bun scripts/ui-utc-times.ts --dist ui/dist
           bun scripts/ui-task-quote.ts --dist ui/dist
           bun scripts/ui-stash-click.ts --dist ui/dist
+          bun scripts/ui-spec-layout.ts --dist ui/dist
+          bun scripts/ui-spec-comments.ts --dist ui/dist
           bun scripts/ui-esc-and-name.ts --dist ui/dist
           bun scripts/ui-composer-rooms.ts --dist ui/dist
           bun scripts/ui-composer-focus.ts --dist ui/dist
@@ -289,6 +262,7 @@ jobs:
           bun scripts/ui-history-archive.ts
           bun scripts/ui-room-replies.ts --dist ui/dist --webkit
           bun scripts/ui-cold-whole.ts --dist ui/dist --browser webkit
+          bun scripts/ui-onboarding-meadow.ts --dist ui/dist --webkit
           bun scripts/ui-task-settings.ts --dist ui/dist --browser webkit
           bun scripts/ui-people-you.ts --dist ui/dist
           bun scripts/ui-edit-delete.ts --dist ui/dist
@@ -676,15 +650,6 @@ jobs:
           cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-paste-test" desktop/native/linux/kiwi-paste-test.c \$(pkg-config --cflags --libs webkit2gtk-4.1) -ldl && xvfb-run -a "$RUNNER_TEMP/kiwi-paste-test" "$APP/bin/libkiwi-shell.so"
           cc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/kiwi-badge-test" desktop/native/linux/kiwi-badge-test.c \$(pkg-config --cflags --libs gio-2.0) -ldl && dbus-run-session -- "$RUNNER_TEMP/kiwi-badge-test" "$APP/bin/libkiwi-shell.so"
           EOF
-      - name: the store and its keyring item Bun wrote open under Node, and Node's open under Bun
-        if: ${{ !cancelled() && matrix.drive }}
-        timeout-minutes: 5
-        env:
-          KIWI_EXPECT_KEYRING: "1"
-          KIWI_EXPECT_NODE: "1"
-        run: |
-          (cd desktop/node_modules/electron && node install.js)
-          dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && bun test test/desktop-store-node.test.ts test/search-sqlite.test.ts'
       - name: with no libayatana-appindicator on the system (stock Arch), the app still starts, and closing still hides to the tray
         if: ${{ !cancelled() && matrix.drive }}
         run: |

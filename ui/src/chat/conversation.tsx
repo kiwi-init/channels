@@ -4,7 +4,6 @@ import { useHold } from "~/chat/whole"
 import { Composer } from "~/chat/composer"
 import { docOf } from "~/chat/doc-of"
 import { EditHere } from "~/chat/editing"
-import { FlatFeed } from "~/chat/flat"
 import { showActivity } from "~/chat/activity"
 import { splitUpdates } from "~/chat/split-updates"
 import { foldText, leftOutRun, runFirst, withLeftOut } from "~/chat/left-out"
@@ -149,42 +148,28 @@ function keepFrom(box: HTMLElement, rows: HTMLElement, list: readonly Message[],
   return row && from !== undefined && from > start ? { from, row, tall: row.getBoundingClientRect().top - head } : null
 }
 
-function firstUnreadIn(channel: Channel, where: Where, flat: boolean): number | undefined {
+function firstUnreadIn(channel: Channel, where: Where): number | undefined {
   const seen = where.kind === "room" ? channel.rooms.find((r) => r.id === where.room)?.seen : where.kind === "dm" ? channel.directs.find((d) => d.with === where.with)?.seen : undefined
   if (seen === undefined) return undefined
-  return channel.messages.find((m) => m.seq > seen && sameWhere(m.where, where) && m.from !== channel.you && !m.system && !m.leftOut && (flat || m.inThread === undefined))?.seq
+  return channel.messages.find((m) => m.seq > seen && sameWhere(m.where, where) && m.from !== channel.you && !m.system && !m.leftOut && m.inThread === undefined)?.seq
 }
 
-function reachFor(channel: Channel, where: Where, spot: Spot | null, jumping: boolean, flat: boolean): number | null {
+function reachFor(channel: Channel, where: Where, spot: Spot | null, jumping: boolean): number | null {
   const since = channel.since
   if (since === undefined || jumping || channel.loading) return null
   if (spot) return spot.seq < since ? spot.seq : null
-  const unread = firstUnreadIn(channel, where, flat)
+  const unread = firstUnreadIn(channel, where)
   return unread !== undefined && unread < since ? unread : null
 }
 
-export function Conversation({
-  channel,
-  jump,
-  placeholder,
-  keep,
-  quiet,
-  flat = false,
-}: {
-  channel: Channel
-  jump: Jump | null
-  placeholder?: string
-  keep?: (m: Message) => boolean
-  quiet?: boolean
-  flat?: boolean
-}) {
+export function Conversation({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const nav = useNav()
   const actions = useActions()
   const where: Where = nav.where
   const key = spotKey(channel.code, where)
   const spot = nav.restore !== undefined ? nav.restore : spotAt(key)
   const here = jump && sameWhere(jump.m.where, where) ? jump : null
-  const target = reachFor(channel, where, spot, !!here, flat)
+  const target = reachFor(channel, where, spot, !!here)
   const visit = `${key}\n${nav.visit}`
   const [reached, setReached] = useState<string | null>(null)
   const earlierTo = actions.earlierTo
@@ -219,49 +204,31 @@ export function Conversation({
           : `T${where.task}`
 
   return (
-    <FlatFeed.Provider value={flat}>
-      <ReplyContext.Provider value={replying}>
-        <EditHere.Provider value="main">
-          {channel.hold && (
-            <Suspense fallback={null}>
-              <HoldBanner channel={channel} hold={channel.hold} />
-            </Suspense>
-          )}
-          {waiting ? (
-            <div className="feed-wrap">
-              <div className="feed" />
-            </div>
-          ) : (
-            <Feed key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`} channel={channel} where={where} spot={spot} jump={here} doc={doc} keep={keep} quiet={quiet} />
-          )}
-          {where.kind === "theirs" ? (
-            <ReadOnly channel={channel} between={where.between} />
-          ) : (
-            <Composer channel={channel} where={where} placeholder={placeholder ?? t("chat.conversation.message.place", { place: placeName })} doc={doc} />
-          )}
-        </EditHere.Provider>
-      </ReplyContext.Provider>
-    </FlatFeed.Provider>
+    <ReplyContext.Provider value={replying}>
+      <EditHere.Provider value="main">
+        {channel.hold && (
+          <Suspense fallback={null}>
+            <HoldBanner channel={channel} hold={channel.hold} />
+          </Suspense>
+        )}
+        {waiting ? (
+          <div className="feed-wrap">
+            <div className="feed" />
+          </div>
+        ) : (
+          <Feed key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`} channel={channel} where={where} spot={spot} jump={here} doc={doc} />
+        )}
+        {where.kind === "theirs" ? (
+          <ReadOnly channel={channel} between={where.between} />
+        ) : (
+          <Composer channel={channel} where={where} placeholder={t("chat.conversation.message.place", { place: placeName })} doc={doc} />
+        )}
+      </EditHere.Provider>
+    </ReplyContext.Provider>
   )
 }
 
-function Feed({
-  channel,
-  where,
-  spot,
-  jump,
-  doc,
-  keep,
-  quiet,
-}: {
-  channel: Channel
-  where: Where
-  spot: Spot | null
-  jump: Jump | null
-  doc: string | null
-  keep?: ((m: Message) => boolean) | undefined
-  quiet?: boolean | undefined
-}) {
+function Feed({ channel, where, spot, jump, doc }: { channel: Channel; where: Where; spot: Spot | null; jump: Jump | null; doc: string | null }) {
   const actions = useActions()
   const since = channel.since
   const specAsks = useMemo(() => new Set((channel.specs ?? []).map((s) => s.ask)), [channel.specs])
@@ -272,7 +239,7 @@ function Feed({
     const fromDoc = doc ? (feeds.get(`${channel.code}\n${doc}`) ?? kept) : EMPTY_FEED
     const feed = withLeftOut(
       channel.messages
-        .filter((m) => (since === undefined || m.seq < 0 || m.seq >= since) && sameWhere(m.where, where) && inFeed(m, !!doc) && (where.kind !== "room" || !m.specLine) && (!keep || keep(m)))
+        .filter((m) => (since === undefined || m.seq < 0 || m.seq >= since) && sameWhere(m.where, where) && inFeed(m, !!doc) && (where.kind !== "room" || !m.specLine))
         .map((m) => (m.block === undefined ? withDocMedia(m, undefined) : withDocMedia(m, fromDoc.media.get(m.block), fromDoc.typed.has(m.block)))),
       (channel.leftOut ?? []).filter((m) => sameWhere(m.where, where))
     )
@@ -283,7 +250,7 @@ function Feed({
       fromDoc.lines.filter((l) => !posted.has(l.id)),
       where
     )
-  }, [channel.messages, channel.leftOut, channel.code, where, doc, feeds, kept, since, keep])
+  }, [channel.messages, channel.leftOut, channel.code, where, doc, feeds, kept, since])
   const olderHere = useMemo(
     () => since !== undefined && channel.messages.some((m) => m.seq > 0 && m.seq < since && sameWhere(m.where, where) && inFeed(m, !!doc)),
     [channel.messages, since, where, doc]
@@ -812,7 +779,7 @@ function Feed({
                 <DocNow channel={channel} where={where} thread={doc} hold={hold} />
               </Suspense>
             )}
-            {!quiet && working.length > 0 && !channel.loading && <Working people={working} />}
+            {working.length > 0 && !channel.loading && <Working people={working} />}
           </div>
           <div className="feed-room" ref={spacer} aria-hidden="true" />
         </div>

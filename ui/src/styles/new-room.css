@@ -108,3 +108,9 @@
 .room-in .btn {
   margin-left: auto;
 }
+
+.room-edit-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

@@ -1,6 +1,5 @@
 import { errorText } from "./guard.ts";
-import type { KeySources } from "./launcher-key.ts";
-import { keySources } from "./launcher-key-bun.ts";
+import { keySources, type KeySources } from "./launcher-key.ts";
 
 export const launcherKeys: KeySources | Error = (() => {
   try {

@@ -10,10 +10,8 @@ import shell from "~/i18n/ko/shell"
 import status from "~/i18n/ko/status"
 import events from "~/i18n/ko/events"
 import github from "~/i18n/ko/github"
-import v2 from "~/i18n/ko/v2"
 
 export default {
-  ...v2,
   ...events,
   ...status,
   ...chatCompose,

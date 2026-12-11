@@ -1,7 +1,5 @@
-import os from "node:os";
-import path from "node:path";
-
 import { MAX_IMAGE_BYTES } from "@kiwi/core/protocol.ts";
+import { shrinkImage } from "@kiwi/core/node/shrink-image.ts";
 
 import type { Serves } from "../calls.ts";
 import { MAX_DROPPED_BYTES } from "../dropped.ts";
@@ -12,7 +10,6 @@ import { logMainError } from "../main-log.ts";
 import { openInBrowser } from "../open.ts";
 import { MAX_SAVE_BYTES, savedName } from "../save-file.ts";
 import { CHANNEL_CALLS } from "../bridge.ts";
-import { computerUser } from "../computer-user.ts";
 import { keysAtRest } from "../store.ts";
 import { UI_CONTRACT } from "../ui-contract.ts";
 import { checkForUpdate, dismissMovedApp, movedApp, updateState } from "../updater.ts";
@@ -41,7 +38,6 @@ export function miscCalls(
   | "windowControl"
   | "windowMaximized"
   | "saveFile"
-  | "chooseFolder"
   | "getAccentColor"
   | "capabilities"
 > {
@@ -75,7 +71,7 @@ export function miscCalls(
     compressImage: async (data: string, limit: number) => {
       if (typeof data !== "string" || data.length > Math.ceil(MAX_DROPPED_BYTES / 3) * 4) throw new Error("that image is too big to open");
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_IMAGE_BYTES) throw new Error(`a limit is 1 to ${MAX_IMAGE_BYTES} bytes`);
-      const out = await host.shrinkImage(Buffer.from(data, "base64"), limit);
+      const out = await shrinkImage(Buffer.from(data, "base64"), limit);
       return { type: out.mime, data: Buffer.from(out.bytes).toString("base64") };
     },
     setBadge: (count: number) => {
@@ -94,12 +90,6 @@ export function miscCalls(
       if (typeof text !== "string" || Buffer.byteLength(text) > MAX_SAVE_BYTES) throw new Error("that file is too big to save");
       return host.saveDownload(savedName(String(name)), text);
     },
-    chooseFolder: (start: string) => {
-      if (typeof start !== "string" || start.length > 4096) throw new Error("a starting folder is a path");
-      const home = os.homedir();
-      const from = start.trim() === "" ? home : start.trim().replace(/^~(?=$|\/)/, home);
-      return host.chooseFolder(path.isAbsolute(from) ? from : home);
-    },
     windowControl: (action: string) => {
       if (action !== "minimize" && action !== "maximize" && action !== "close") throw new Error("a window control is minimize, maximize or close");
       host.windowControl(action);
@@ -110,9 +100,6 @@ export function miscCalls(
       return pixels ? backdropOf(pixels, BACKDROP_WIDTH, BACKDROP_HEIGHT) : null;
     },
     getAccentColor: () => host.accentColor(),
-    capabilities: () => {
-      const user = computerUser();
-      return { contract: UI_CONTRACT, channelCalls: [...CHANNEL_CALLS], ...(user ? { user } : {}) };
-    },
+    capabilities: () => ({ contract: UI_CONTRACT, channelCalls: [...CHANNEL_CALLS] }),
   };
 }
