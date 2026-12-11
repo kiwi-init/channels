@@ -29,19 +29,31 @@ function heldOrNamed(who: Here, session: string | undefined, model: string | und
   return { ...who, ...named, ...(model ? { model } : {}) };
 }
 
-// Set while a kiwi hook runs, and seen by any kiwi hook started inside it. A hook never runs one of its
-// own: when one starts there, something resolves kiwi back to itself, and it ends at once rather than
-// stack up another process per message.
-export const IN_HOOK_ENV = "KIWI_IN_HOOK";
+// A hook's own children inherit this, so a kiwi hook started from inside another one (a shim or
+// launcher that resolves back to a hook, a harness a hook started) does nothing and ends at once,
+// and can't fork itself without end. The daemon a hook starts doesn't inherit it (spawnDaemon).
+const IN_HOOK_ENV = "KIWI_IN_HOOK";
 
-export function nestedHook(env: Record<string, string | undefined> = process.env): boolean {
-  if (env[IN_HOOK_ENV] === "1") return true;
-  env[IN_HOOK_ENV] = "1";
-  return false;
-}
+const nested = !!process.env[IN_HOOK_ENV];
 
-export const runHook = Effect.fn("Hooks.run")(function* (event: string, harness?: string) {
-  if (inHeadless() || nestedHook()) return 0;
+export const runHook = (event: string, harness?: string) =>
+  nested
+    ? Effect.succeed(0)
+    : Effect.suspend(() => {
+        const was = process.env[IN_HOOK_ENV];
+        process.env[IN_HOOK_ENV] = "1";
+        return hook(event, harness).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (was === undefined) delete process.env[IN_HOOK_ENV];
+              else process.env[IN_HOOK_ENV] = was;
+            }),
+          ),
+        );
+      });
+
+const hook = Effect.fn("Hooks.run")(function* (event: string, harness?: string) {
+  if (inHeadless()) return 0;
   const raw = yield* Effect.promise(() => new Response(Bun.stdin.stream()).text().catch(() => ""));
   let input: HookInput = {};
   try {
