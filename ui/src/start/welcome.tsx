@@ -1,14 +1,11 @@
 import "~/i18n/en/shell-later"
 import "~/styles/start.css"
 import LinkGlyph from "@phosphor-icons/core/light/link-light.svg"
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
 
 import { GlyphIcon, Icon } from "~/kit/icons"
 import { useApp, useGo } from "~/nav"
 import { t } from "~/i18n/i18n"
-import { onboarded } from "~/start/onboarded"
-import { Onboarding } from "~/start/onboarding"
-import { inV2 } from "~/v2/flag"
 
 export function Welcome() {
   const { app } = useApp()
@@ -21,10 +18,8 @@ export function Welcome() {
 }
 
 function Empty() {
-  const [intro, setIntro] = useState(() => !inV2() && !onboarded(false))
   return (
     <main className="start-area">
-      {intro && <Onboarding onDone={() => setIntro(false)} />}
       <div className="start-drag" />
       <div className="start-welcome start-home">
         <h1 className="start-title">{t("start.welcome.no.channels")}</h1>

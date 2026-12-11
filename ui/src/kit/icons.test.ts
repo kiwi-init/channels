@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { Icon, lookAgain } from "~/kit/icons"
+import { Icon } from "~/kit/icons"
 import { LOGOS } from "~/kit/logos"
 import { glyphOfSvg } from "~/kit/phosphor"
 import { harnessOf } from "~/live/map"
@@ -65,32 +65,10 @@ describe("each harness an agent runs shows its own mark", () => {
   })
 })
 
-const looking = (search: string, run: () => void): void => {
-  const was = (globalThis as { location?: unknown }).location
-  Object.assign(globalThis, { location: { search } })
-  lookAgain()
-  try {
-    run()
-  } finally {
-    Object.assign(globalThis, { location: was })
-    ;(globalThis as { localStorage?: Storage }).localStorage?.removeItem("kiwi:v2")
-    lookAgain()
-  }
-}
-
-test("v1 draws the Hugeicons it had before v2", () => {
-  looking("?v2=0", () => {
-    const drawn = renderToStaticMarkup(createElement(Icon, { name: "search" }))
-    expect(drawn).toContain('viewBox="0 0 24 24"')
-    expect(drawn).toContain('stroke-width="1.8"')
-  })
+test("the app's icons are Phosphor's light weight, drawn as Phosphor draws them", () => {
+  const light = join(import.meta.dir, "../../node_modules/@phosphor-icons/core/assets/light")
+  const drawn = renderToStaticMarkup(createElement(Icon, { name: "search" }))
+  expect(drawn).toContain('viewBox="0 0 256 256"')
+  expect(drawn).toContain(`d="${glyphOfSvg(readFileSync(join(light, "magnifying-glass-light.svg"), "utf8")).d}"`)
+  expect(renderToStaticMarkup(createElement(Icon, { name: "panel" }))).toContain('transform="matrix(-1 0 0 1 256 0)"')
 })
-
-test("v2's icons are Phosphor's light weight, drawn as Phosphor draws them", () =>
-  looking("?v2=1", () => {
-    const light = join(import.meta.dir, "../../node_modules/@phosphor-icons/core/assets/light")
-    const drawn = renderToStaticMarkup(createElement(Icon, { name: "search" }))
-    expect(drawn).toContain('viewBox="0 0 256 256"')
-    expect(drawn).toContain(`d="${glyphOfSvg(readFileSync(join(light, "magnifying-glass-light.svg"), "utf8")).d}"`)
-    expect(renderToStaticMarkup(createElement(Icon, { name: "panel" }))).toContain('transform="matrix(-1 0 0 1 256 0)"')
-  }))

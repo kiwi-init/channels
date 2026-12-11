@@ -9,8 +9,6 @@ const HARNESSES: readonly SeatHarness[] = ["claude", "codex", "gemini", "cursor"
 
 export const SEAT_TOKEN = "KIWI_SEAT_TOKEN";
 export const HEADLESS = "KIWI_HEADLESS";
-/** Set on the join a spawned agent runs: only then does it start reading from just before it asked in. */
-export const JOIN_CATCH_UP = "KIWI_JOIN_CATCH_UP";
 
 export const inHeadless = (env: Record<string, string | undefined> = process.env): boolean => env[HEADLESS] === "1" && !!env[SEAT_TOKEN];
 

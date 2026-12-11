@@ -18,7 +18,6 @@ import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx, Dot } from "~/kit/bits"
 import { type Glyph, GlyphIcon, Icon, ISSUE } from "~/kit/icons"
-import { V1_PR } from "~/kit/icons-v1"
 import { copyText } from "~/kit/toasts"
 import { ago } from "~/kit/time"
 import { memberOf, type Channel, type Check, type Issue, type PullRequest } from "~/model"
@@ -33,7 +32,7 @@ export const PR_WORDS: Record<PullRequest["state"], Key> = { open: "github.parts
 export function PrMark({ pr, size = 16 }: { pr: PullRequest; size?: number }) {
   return (
     <span className={cx("gh-mark", PR_TONES[pr.state])}>
-      <GlyphIcon glyph={PR_GLYPHS[pr.state]} v1={V1_PR[pr.state]} size={size} label={t(PR_WORDS[pr.state])} />
+      <GlyphIcon glyph={PR_GLYPHS[pr.state]} size={size} label={t(PR_WORDS[pr.state])} />
     </span>
   )
 }

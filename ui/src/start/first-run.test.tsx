@@ -30,30 +30,19 @@ const render = (page: ReactNode): string =>
     </AppContext.Provider>
   )
 
-const inV2 = (run: () => string): string => {
-  const was = (globalThis as { location?: unknown }).location
-  Object.assign(globalThis, { location: { search: "?v2=1" } })
-  try {
-    return run()
-  } finally {
-    Object.assign(globalThis, { location: was })
-    kept.delete("kiwi:v2")
-  }
-}
-
-describe("v2 opens without an onboarding; v1 keeps the one it had", () => {
-  test("a first run in v2 shows no intro and no name screen", () => {
-    const html = inV2(() => render(<FirstRun />))
+describe("Channels opens without an onboarding, in v1 and v2", () => {
+  test("a first run shows no intro and no name screen, whatever the look", () => {
+    const html = render(<FirstRun />)
     expect(html).not.toContain("Welcome to Channels")
     expect(html).not.toContain("<input")
     expect(html).toContain("start-first")
   })
 
-  test("an account with no channels in v2 lands on the empty home, not an intro", () => {
-    expect(inV2(() => render(<Welcome />))).not.toContain("Welcome to Channels")
+  test("an account with no channels lands on the empty home, not an intro", () => {
+    expect(render(<Welcome />)).not.toContain("Welcome to Channels")
   })
 
-  test("v1 still has its onboarding", () => {
-    expect(readdirSync(join(import.meta.dir)).filter((f) => /onboard/i.test(f)).length).toBeGreaterThan(0)
+  test("the onboarding is gone from the source", () => {
+    expect(readdirSync(join(import.meta.dir)).filter((f) => /onboard/i.test(f))).toEqual([])
   })
 })

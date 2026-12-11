@@ -33,8 +33,6 @@ import TrayGlyph from "@phosphor-icons/core/light/tray-light.svg"
 import UsersGlyph from "@phosphor-icons/core/light/users-light.svg"
 import XGlyph from "@phosphor-icons/core/light/x-light.svg"
 import type { Glyph } from "~/kit/phosphor"
-import { V1_GLYPHS, V1_ISSUE, V1_OF, V1GlyphIcon, type V1Glyph } from "~/kit/icons-v1"
-import { inV2 } from "~/v2/flag"
 
 export type { Glyph }
 
@@ -85,25 +83,12 @@ const GLYPHS = {
 
 export type IconName = keyof typeof GLYPHS
 
-/** v1 draws the icons it had before v2 (Hugeicons); v2 draws Phosphor's. Read on first use: switching the look reloads the window. */
-let v1Look: boolean | undefined
-const inV1 = (): boolean => (v1Look ??= !inV2())
-
-/** Tests only: read the look again on the next icon. */
-export const lookAgain = (): void => {
-  v1Look = undefined
-}
-
 export function Icon({ name, size = 16, label }: { name: IconName; size?: number; label?: string }) {
-  const old = inV1() ? V1_GLYPHS[name] : undefined
-  if (old) return <V1GlyphIcon glyph={old} size={size} label={label} />
   return <GlyphIcon glyph={GLYPHS[name]} size={size} label={label} />
 }
 
-/** An icon from its glyph, for a screen that loads later and brings its own (the GitHub mark on sign-in). v1 draws its own for it, or `v1` when given. */
-export function GlyphIcon({ glyph, size = 16, label, v1 }: { glyph: Glyph & { readonly mirrored?: boolean }; size?: number; label?: string | undefined; v1?: V1Glyph }) {
-  const old = inV1() ? (v1 ?? (glyph === ISSUE ? V1_ISSUE : V1_OF.get(glyph))) : undefined
-  if (old) return <V1GlyphIcon glyph={old} size={size} label={label} />
+/** An icon from its glyph, for a screen that loads later and brings its own (the GitHub mark on sign-in). */
+export function GlyphIcon({ glyph, size = 16, label }: { glyph: Glyph & { readonly mirrored?: boolean }; size?: number; label?: string | undefined }) {
   return (
     <svg
       className="icon"
