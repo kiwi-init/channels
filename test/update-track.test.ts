@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { feedTags, newestTag, trackOf } from "../desktop/src/update-track.ts";
+import { feedTags, newestFirst, newestTag, trackOf } from "../desktop/src/update-track.ts";
 
 const REPO = "kiwi-init/channels";
 const entry = (tag: string, repo = REPO) =>
@@ -26,6 +26,10 @@ describe("update tracks", () => {
     expect(newestTag(["v2026.11.4", "v2026.12.0-rc.1", "v2026.11.3"])).toBe("v2026.12.0-rc.1");
     expect(newestTag(["v2026.12.0-rc.2", "v2026.12.0", "v2026.12.0-rc.10"])).toBe("v2026.12.0");
     expect(newestTag(["v2026.12.0-rc.2", "v2026.12.0-rc.10"])).toBe("v2026.12.0-rc.10");
+  });
+
+  test("tags are tried newest first, each once, so a tag whose release isn't published yet falls back to the one before", () => {
+    expect(newestFirst(["v2026.12.8", "livewire-ui", "v2026.12.9-rc.1", "v2026.12.8-rc.3", "v2026.12.8"])).toEqual(["v2026.12.9-rc.1", "v2026.12.8", "v2026.12.8-rc.3"]);
   });
 
   test("the UI channel's release, other kinds of tag and anything unsafe are skipped", () => {

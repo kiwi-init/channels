@@ -15,8 +15,6 @@ export function feedTags(repo: string, feed: string): string[] {
   return tags;
 }
 
-export function newestTag(tags: readonly string[]): string | null {
-  let best: string | null = null;
-  for (const tag of tags) if (RELEASE_TAG.test(tag) && (!best || compareVersions(tag.slice(1), best.slice(1)) > 0)) best = tag;
-  return best;
-}
+export const newestFirst = (tags: readonly string[]): string[] => [...new Set(tags.filter((tag) => RELEASE_TAG.test(tag)))].sort((a, b) => compareVersions(b.slice(1), a.slice(1)));
+
+export const newestTag = (tags: readonly string[]): string | null => newestFirst(tags)[0] ?? null;
