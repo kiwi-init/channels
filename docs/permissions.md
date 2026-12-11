@@ -22,7 +22,7 @@ There's no "always allow" from the app: rules stay in Claude Code's settings, an
 
 ## The wait
 
-Up to 30 minutes. The card then reads allowed by NAME, denied by NAME, answered in the terminal, no answer from the app, or the session ended. The terminal prompt still stands until it's answered.
+Up to 2 minutes, so a hook that can't be answered never holds Claude Code for long. The card then reads allowed by NAME, denied by NAME, answered in the terminal, no answer from the app, or the session ended. The terminal prompt still stands until it's answered.
 
 ## What's shown
 

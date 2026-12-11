@@ -964,7 +964,7 @@ test("a hook through a wrapper in kiwi's install folder counts only when the wra
           SessionStart: [{ hooks: [{ type: "command", command: cmd("session-start") }] }, listen],
           UserPromptSubmit: [{ hooks: [{ type: "command", command: cmd("prompt") }] }, listen],
           Stop: [{ hooks: [{ type: "command", command: cmd("stop") }] }, listen],
-          PermissionRequest: [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit|WebFetch|mcp__.*", hooks: [{ type: "command", command: cmd("permission"), timeout: 1800 }] }],
+          PermissionRequest: [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit|WebFetch|mcp__.*", hooks: [{ type: "command", command: cmd("permission"), timeout: 180 }] }],
         },
       }),
     );
@@ -1093,7 +1093,7 @@ test("a config.json that isn't JSON leaves every hook exiting 0, with one line n
   }
 });
 
-test("kiwi hooks install adds a PermissionRequest hook that waits up to 30 minutes, and never a listen hook on it", () => {
+test("kiwi hooks install adds a PermissionRequest hook that waits up to 3 minutes, and never a listen hook on it", () => {
   hideEnv(["AI_AGENT", "CLAUDE_CODE_EXECPATH", "CLAUDECODE"]);
   const dir = scratch("kiwi-permission-install-");
   setEnv({ KIWI_HOME: scratch("kiwi-permission-install-home-"), CLAUDE_CONFIG_DIR: dir });
@@ -1105,7 +1105,7 @@ test("kiwi hooks install adds a PermissionRequest hook that waits up to 30 minut
   const permission = s.hooks.PermissionRequest!.flatMap((e) => e.hooks);
   expect(permission).toHaveLength(1);
   expect(permission[0]!.command.endsWith(" hook permission # kiwi")).toBe(true);
-  expect(permission[0]!.timeout).toBe(1800);
+  expect(permission[0]!.timeout).toBe(180);
   expect(hooksStatus()).toContain("claude: installed");
   uninstallHooks();
   expect((JSON.parse(readFileSync(file, "utf8")) as Partial<HookFile>).hooks?.PermissionRequest).toBeUndefined();
@@ -1139,11 +1139,11 @@ test("a PermissionRequest entry with another matcher or timeout is stale: status
   setEnv({ CLAUDECODE: "1", AI_AGENT: "claude-code_2-1-296_agent" });
   const s = JSON.parse(readFileSync(file, "utf8")) as HookFile;
   expect(listenTimeouts(file)).toEqual({ SessionStart: [], UserPromptSubmit: [], Stop: [], PermissionRequest: [] });
-  (s.hooks.PermissionRequest as { matcher?: string; hooks: { timeout?: number }[] }[])[0]!.hooks[0]!.timeout = 600;
+  (s.hooks.PermissionRequest as { matcher?: string; hooks: { timeout?: number }[] }[])[0]!.hooks[0]!.timeout = 1800;
   writeFileSync(file, JSON.stringify(s, null, 2) + "\n");
   expect(hooksStatus()).toContain("claude: not installed (the permission prompt hook is missing or from an older kiwi");
   expect(migrateClaudeHooks()).toBe(file);
   const after = JSON.parse(readFileSync(file, "utf8")) as HookFile;
-  expect(after.hooks.PermissionRequest!.flatMap((e) => e.hooks.map((h) => h.timeout))).toEqual([1800]);
+  expect(after.hooks.PermissionRequest!.flatMap((e) => e.hooks.map((h) => h.timeout))).toEqual([180]);
   expect(listenTimeouts(file)).toEqual({ SessionStart: [], UserPromptSubmit: [], Stop: [], PermissionRequest: [] });
 });

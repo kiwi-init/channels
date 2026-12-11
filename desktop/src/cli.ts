@@ -146,7 +146,20 @@ export function launcherScript(bun: string, cli: string, self: string): string {
   ].join("\n");
 }
 
+/** Whether a launcher at dest would run itself: its CLI is the launcher's own file. */
+export function launchesItself(cli: string, dest: string): boolean {
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  return real(cli) === real(dest);
+}
+
 async function launch(bun: string, bundled: string, out: string, dest: string): Promise<void> {
+  if (launchesItself(bundled, dest)) throw new Error(`the kiwi launcher at ${dest} would run itself: the app's CLI is that same file`);
   await fs.promises.writeFile(out, launcherScript(bun, path.resolve(bundled), dest), { mode: 0o755 });
   await run(out, ["--version"], "the kiwi CLI on the app's Bun doesn't run");
 }
