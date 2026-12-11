@@ -51,6 +51,7 @@ const ANSWERED_WAIT_MS = 20_000;
 const DOC_POLL_MS = 1_000;
 const SLOT_RETRY_FIRST_MS = 2_000;
 const SLOT_RETRY_MAX_MS = 60_000;
+export const SLOT_GIVE_UP_MS = 2 * 60_000;
 
 const tune = Effect.fn("Hooks.tune")(function* ({ b, cfg }: Served, who: Here, woke: Effect.Effect<void, never, Scope.Scope>) {
   const s = yield* openSession(b.alias, cfg, b.as);
@@ -119,13 +120,14 @@ type Arming = { kind: "armed"; tuned: Tuned } | { kind: "not-needed" } | { kind:
 const arm = Effect.fn("Hooks.arm")(function* (seat: Served, who: Here, woke: Effect.Effect<void, never, Scope.Scope>) {
   const { b } = seat;
   if (!wakeOn(loadConfig(), b.alias, b.as) || isListening(b.alias, b.as)) return { kind: "not-needed" } satisfies Arming;
+  const giveUpAt = Date.now() + SLOT_GIVE_UP_MS;
   const slot = yield* Effect.promise(() => takeListenSlot(b.alias, b.as, who.session ?? "")).pipe(
     Effect.repeat({
-      while: (got) => got.kind === "unreachable" && (!who.pid || alive(who.pid)),
+      while: (got) => got.kind === "unreachable" && Date.now() < giveUpAt && (!who.pid || alive(who.pid)),
       schedule: Schedule.min([Schedule.exponential(SLOT_RETRY_FIRST_MS), Schedule.spaced(SLOT_RETRY_MAX_MS)]),
     }),
   );
-  if (slot.kind === "unreachable") return { kind: "not-needed" } satisfies Arming;
+  if (slot.kind === "unreachable") return { kind: "failed", b, why: `no kiwi daemon answered within ${SLOT_GIVE_UP_MS / 60_000} minutes` } satisfies Arming;
   if (slot.kind === "taken") return { kind: "failed", b, why: `the listen slot for ${b.as} in ${b.alias} is held by ${holderWords(slot.holder)}` } satisfies Arming;
   const release = () => slot.slot.close();
   yield* Effect.addFinalizer(() => Effect.sync(release));
@@ -134,6 +136,17 @@ const arm = Effect.fn("Hooks.arm")(function* (seat: Served, who: Here, woke: Eff
     Effect.catchCause(() => Effect.sync((): Arming => (release(), { kind: "failed", b, why: `it couldn't open ${b.alias} to listen` }))),
   );
 });
+
+/**
+ * Whether the session this listener serves still runs: its harness process when the harness named
+ * it, else the process that started this hook. A listener whose parent has gone (it was handed to
+ * init) serves nobody and ends, instead of waiting out its days.
+ */
+export function sessionUp(pid: number | undefined, parent: number, ppid: () => number = () => process.ppid, isAlive: (pid: number) => boolean = alive): boolean {
+  if (pid) return isAlive(pid);
+  const now = ppid();
+  return now === parent && now > 1;
+}
 
 export type Handoff = { kind: "at-once" } | { kind: "acked"; landed: string | null };
 
@@ -213,12 +226,11 @@ export const listen = Effect.fn("Hooks.listen")(function* (served: readonly Serv
   const [first, ...rest] = armed.map(hear);
   if (!first) return 0;
   const hearing = rest.reduce((all, h) => Effect.raceFirst(all, h), first);
-  const sessionGone = who.pid
-    ? Effect.repeat(
-        Effect.sync(() => alive(who.pid!)),
-        { while: (up) => up, schedule: Schedule.spaced("2 seconds") },
-      )
-    : Effect.never;
+  const parent = process.ppid;
+  const sessionGone = Effect.repeat(
+    Effect.sync(() => sessionUp(who.pid, parent)),
+    { while: (up) => up, schedule: Schedule.spaced("2 seconds") },
+  );
   const answered = Effect.repeat(
     Effect.sync(() => answeringNow(who.session)),
     { while: (busy) => busy, schedule: Schedule.spaced("50 millis") },
@@ -233,7 +245,7 @@ export const listen = Effect.fn("Hooks.listen")(function* (served: readonly Serv
         Effect.raceFirst(Effect.as(Effect.sleep(Math.max(0, dayEnds - Date.now())), "day" as const), Effect.as(sessionGone, "gone" as const)),
       ),
     ).pipe(Effect.scoped);
-    if (ended === "gone" || ended === "failed" || (who.pid && !alive(who.pid))) return 0;
+    if (ended === "gone" || ended === "failed" || !sessionUp(who.pid, parent)) return 0;
     yield* answered;
     for (const a of armed) yield* a.dropShown;
     if (ended !== "settled" || armed.some((a) => a.got.length)) break;

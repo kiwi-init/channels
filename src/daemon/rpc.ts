@@ -241,7 +241,9 @@ export async function ensureDaemon(dir = home(), argv?: string[]): Promise<Daemo
 export function spawnDaemon(dir = home(), argv?: string[]): void {
   const cmd = argv ?? cliDaemonArgv();
   const abs = resolve(dir);
-  const child = spawn(cmd[0]!, cmd.slice(1), { cwd: abs, env: { ...process.env, KIWI_HOME: abs }, stdio: "ignore", detached: true });
+  const env = { ...process.env };
+  delete env["KIWI_IN_HOOK"];
+  const child = spawn(cmd[0]!, cmd.slice(1), { cwd: abs, env: { ...env, KIWI_HOME: abs }, stdio: "ignore", detached: true });
   child.unref();
   const ledger = process.env.KIWI_TEST_SPAWNS;
   if (ledger && child.pid)

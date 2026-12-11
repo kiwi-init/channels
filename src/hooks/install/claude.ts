@@ -10,7 +10,7 @@ import { replaceOurs, stripOurs, type HookEntry, type Settings } from "./claude-
 export { withoutOurs, type Settings } from "./claude-shaped.ts";
 
 const PERMISSION_EVENT = "PermissionRequest";
-export const PERMISSION_SECONDS = 1_800;
+export const PERMISSION_SECONDS = 180;
 const PERMISSION_TOOLS = "Bash|Edit|Write|MultiEdit|NotebookEdit|WebFetch|mcp__.*";
 
 function settingsPath(): string {

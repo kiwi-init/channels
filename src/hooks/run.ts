@@ -29,8 +29,19 @@ function heldOrNamed(who: Here, session: string | undefined, model: string | und
   return { ...who, ...named, ...(model ? { model } : {}) };
 }
 
+// Set while a kiwi hook runs, and seen by any kiwi hook started inside it. A hook never runs one of its
+// own: when one starts there, something resolves kiwi back to itself, and it ends at once rather than
+// stack up another process per message.
+export const IN_HOOK_ENV = "KIWI_IN_HOOK";
+
+export function nestedHook(env: Record<string, string | undefined> = process.env): boolean {
+  if (env[IN_HOOK_ENV] === "1") return true;
+  env[IN_HOOK_ENV] = "1";
+  return false;
+}
+
 export const runHook = Effect.fn("Hooks.run")(function* (event: string, harness?: string) {
-  if (inHeadless()) return 0;
+  if (inHeadless() || nestedHook()) return 0;
   const raw = yield* Effect.promise(() => new Response(Bun.stdin.stream()).text().catch(() => ""));
   let input: HookInput = {};
   try {
