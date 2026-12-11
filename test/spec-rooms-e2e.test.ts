@@ -20,6 +20,8 @@ describe("an approved spec becomes a room, end to end", () => {
     env = await createHeadlessE2e({ stub: { autoListen: true, replyPrefix: "ack" } });
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });
     const ch = env.owner.ownerCh;
+    // Spec rooms are the v2 layout: the v2 app turns this on for the channels it starts.
+    await ch.send("", { ev: { op: "main.lead.set", on: true } });
     const ask = await ch.send("can we get the board out as a spreadsheet?", { kind: "msg" });
     await env.until(() => env!.events(coord.handle).some((e) => e.ev === "replied" && e.code === 0), "coordinator answers the ask");
     const set = await ch.send("", { ev: { op: "spec.set", ask, text: SPEC } });

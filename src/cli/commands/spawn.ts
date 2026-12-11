@@ -20,7 +20,7 @@ import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { agentLog, detach, readRunners, stopRunner } from "../../headless/registry.ts";
 import { forgetSpawned, noteSpawned, spawnedHere } from "../../headless/spawned.ts";
 import { endedKey } from "@kiwi/core/finished.ts";
-import { HEADLESS, SEAT_TOKEN } from "../../hold.ts";
+import { HEADLESS, JOIN_CATCH_UP, SEAT_TOKEN } from "../../hold.ts";
 import { selfArgv } from "../../hooks/self.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
 import { pickFrom } from "@kiwi/core/kits.ts";
@@ -78,7 +78,7 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
     ...(p.pref.effort ? ["--effort", word(p.pref.effort)] : []),
   ];
   const clean = SESSION_MARKERS.filter((k) => !k.startsWith("KIWI_") || k === HEADLESS).flatMap((k) => ["-u", k]);
-  return `env ${clean.join(" ")} ${join.join(" ")} && exec env ${clean.join(" ")} ${run.join(" ")}`;
+  return `env ${clean.join(" ")} ${JOIN_CATCH_UP}=1 ${join.join(" ")} && exec env ${clean.join(" ")} ${run.join(" ")}`;
 }
 
 export function chosenPref(roles: ReturnType<typeof rolesOf>, role: string | undefined, given: { harness?: string; model?: string; effort?: string }): RolePref | string {

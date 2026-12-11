@@ -118,8 +118,13 @@ export async function people(): Promise<{ ids: Record<string, Identity>; roster:
   };
 }
 
-export async function signedLog(ids: Record<string, Identity>, drafts: Draft[]): Promise<Message[]> {
+/** v2: start the log with the switch the v2 app turns on for its channels (at seq 0, so every other seq stays put): only there do approved specs get rooms. */
+export async function signedLog(ids: Record<string, Identity>, drafts: Draft[], v2 = false): Promise<Message[]> {
   const out: Message[] = [];
+  if (v2) {
+    const p = await sign(ids.jow!, { v: 1 as const, id: crypto.randomUUID(), ts: T0 - 1_000, from: "jow", kind: "event", body: "", ev: { op: "main.lead.set", on: true } });
+    out.push({ ...p, seq: 0, rts: T0 - 1_000, sigOk: await verify(p) } as Message);
+  }
   for (const [i, d] of drafts.entries()) {
     const ts = T0 + i * 1_000;
     const p = await sign(ids[d.from]!, { v: 1 as const, id: crypto.randomUUID(), ts, ...d });

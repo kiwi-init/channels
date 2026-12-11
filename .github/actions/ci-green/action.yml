@@ -1,10 +1,13 @@
 name: ci-green
-description: Refuses unless the ci push run on main at the given SHA is green in every expected leg, latest attempt only.
+description: Refuses unless the ci push run on the branch (main, or v2 for a release candidate) at the given SHA is green in every expected leg, latest attempt only.
 inputs:
   sha:
     required: true
   ref-name:
     required: true
+  branch:
+    required: false
+    default: main
 runs:
   using: composite
   steps:
@@ -13,4 +16,4 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        bash "${{ github.action_path }}/gate.sh" "${{ inputs.sha }}" "${{ inputs.ref-name }}"
+        bash "${{ github.action_path }}/gate.sh" "${{ inputs.sha }}" "${{ inputs.ref-name }}" "${{ inputs.branch }}"

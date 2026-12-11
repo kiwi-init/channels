@@ -2,15 +2,16 @@
 set -uo pipefail
 SHA="${1:?sha}"
 REF="${2:?ref}"
+BRANCH="${3:-main}"
 REPO="${GITHUB_REPOSITORY:?}"
 FULL_LEGS='["repo / static","test / unit, 1/3","test / unit, 2/3","test / unit, 3/3","test / flows, 1/2","test / flows, 2/2","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / fuzz","desktop / mac","desktop / linux, ubuntu-24.04","desktop / linux, ubuntu-26.04","cli / macos","ci-ok"]'
-die() { echo "::error::$*"; echo "Recovery: re-run the push run in full (gh run rerun <run id>, never --failed) so the newest attempt holds every leg, then re-run this ci-green job. A commit with no push run on main stays blocked; the only way to get one is a push to main at that SHA."; exit 1; }
+die() { echo "::error::$*"; echo "Recovery: re-run the push run in full (gh run rerun <run id>, never --failed) so the newest attempt holds every leg, then re-run this ci-green job. A commit with no push run on its branch stays blocked; the only way to get one is a push to that branch at that SHA."; exit 1; }
 deadline=$(( $(date +%s) + 45*60 ))
 run_id=""
 while [ "$(date +%s)" -lt "$deadline" ]; do
   page=1
   while [ "$page" -le 5 ]; do
-    runs_json=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$SHA&per_page=50&page=$page") || die "could not list ci push runs (page $page)"
+    runs_json=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=push&branch=$BRANCH&head_sha=$SHA&per_page=50&page=$page") || die "could not list ci push runs (page $page)"
     run_id=$(printf '%s' "$runs_json" | jq -r --arg sha "$SHA" '[.workflow_runs[]? | select(.head_sha == $sha)][0].id // empty' 2>/dev/null) || die "could not parse the ci push run list (page $page)"
     [ -n "$run_id" ] && break 2
     count=$(printf '%s' "$runs_json" | jq '.workflow_runs | length' 2>/dev/null) || die "could not count the ci push run list (page $page)"
@@ -19,7 +20,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   done
   sleep 60
 done
-[ -n "$run_id" ] || die "no ci push run on main at $REF's commit $SHA appeared within 45 minutes"
+[ -n "$run_id" ] || die "no ci push run on $BRANCH at $REF's commit $SHA appeared within 45 minutes"
 while :; do
   status=$(gh api "repos/$REPO/actions/runs/$run_id" --jq .status) || die "could not read push run $run_id's status"
   [ "$status" = "completed" ] && break

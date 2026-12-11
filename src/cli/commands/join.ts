@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import { openSession } from "../../agent.ts";
 import { Channel, keepHeld, RelayError, type JoinStatus, type JoinWatch } from "@kiwi/core/client.ts";
 import { Cursor, Keystore, loadConfig } from "../../config.ts";
-import { heldText, seatHeldAway } from "../../hold.ts";
+import { heldText, JOIN_CATCH_UP, seatHeldAway } from "../../hold.ts";
 import { decodeJoinCode, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { freeAgentName, handleFor, inlineText, type Member } from "@kiwi/core/membership.ts";
 import { freeHandle } from "@kiwi/core/handles.ts";
@@ -319,8 +319,10 @@ export const joinCommands: Record<string, Command> = {
           if (how === "resumed") {
             if ((yield* cursor.read(alias, name)) === null) yield* s.whileOurs(cursor.write(alias, name, yield* s.ch.fx.head()));
           } else {
-            const { messages } = yield* s.state();
-            yield* s.whileOurs(cursor.write(alias, name, seenBefore(messages, yield* s.ch.fx.head(), startedAt - JOIN_SLACK_MS, name)));
+            const head = yield* s.ch.fx.head();
+            // An agent v2 spawns reads what was said while it was being let in; any other join starts at the head, as it always has.
+            const from = process.env[JOIN_CATCH_UP] === "1" ? seenBefore((yield* s.state()).messages, head, startedAt - JOIN_SLACK_MS, name) : head;
+            yield* s.whileOurs(cursor.write(alias, name, from));
             if (canPost(scopes)) yield* s.hello();
           }
           const kimiSession = who.harness === "kimi" ? yield* Effect.promise(() => kimiSessionHere(who.pid, process.cwd())) : null;
