@@ -2,6 +2,38 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.8 — 2026-12-11
+
+Tag [v2026.12.8](https://github.com/kiwi-init/channels/releases/tag/v2026.12.8) · commit [cf47561](https://github.com/kiwi-init/channels/commit/cf47561b649c9fbb4a6f263622f39975f56f5166) · 2026-12-11
+
+First-load JS: 819,905 bytes (no change since 2026.12.7)
+
+### Features
+
+- Channels v2, shipped as a release candidate ([#2847](https://github.com/kiwi-init/channels/pull/2847)) ([dd7b466](https://github.com/kiwi-init/channels/commit/dd7b4667e14cbaf9189ce2994ef9ee40c7606c0f))
+- v2 look for release candidates in every desktop app, with a switch ([#2849](https://github.com/kiwi-init/channels/pull/2849)) ([12421d3](https://github.com/kiwi-init/channels/commit/12421d3fbf988d362bb82e5dce833be4f6293b25))
+- v1 can switch to release candidates in Settings › About ([#2855](https://github.com/kiwi-init/channels/pull/2855)) ([cf47561](https://github.com/kiwi-init/channels/commit/cf47561b649c9fbb4a6f263622f39975f56f5166))
+
+### Fixes
+
+- **Relay:** thread doc snapshots are paced and kept, and doc writes answer to the owner's limits (#2838) ([#2841](https://github.com/kiwi-init/channels/pull/2841)) ([2f8d492](https://github.com/kiwi-init/channels/commit/2f8d492c1a520e0f340727616f656a483d443bd9))
+- **CI:** Linux compositor checks run one at a time again ([#2845](https://github.com/kiwi-init/channels/pull/2845)) ([dbe5a9f](https://github.com/kiwi-init/channels/commit/dbe5a9f9b539ee61a61ca62a39c83e8c6ff5f6a6))
+- Main green again after v2: docs, the Mac CLI, Linux checks and UI checks ([#2848](https://github.com/kiwi-init/channels/pull/2848)) ([3875ccd](https://github.com/kiwi-init/channels/commit/3875ccdd4a2dc5159f4e19d2b5f466d1dcabb25f))
+
+### Performance
+
+- **Perf:** a session folds the same channel state once per command, and a bench measures the listener and daemon (T24403) ([#2843](https://github.com/kiwi-init/channels/pull/2843)) ([e8687fa](https://github.com/kiwi-init/channels/commit/e8687fa9cb07b62cb89807c54e560a269106690d))
+- **CI:** cut wall-clock and runner time by >80%, remove flaky and low-signal checks ([#2844](https://github.com/kiwi-init/channels/pull/2844)) ([6563a89](https://github.com/kiwi-init/channels/commit/6563a89a465f32e866ce7a7484a7e4ecf85515db))
+
+### Tests and CI
+
+- Desktop tests keep their fakes to themselves (T146 port) ([#2846](https://github.com/kiwi-init/channels/pull/2846)) ([bc01958](https://github.com/kiwi-init/channels/commit/bc019581778c5b9d82fe03735aa505fedb137f7a))
+- Linux smoke on main: only the smoke's own leftovers fail it, after up to 10 s, named ([#2854](https://github.com/kiwi-init/channels/pull/2854)) ([c33ccf8](https://github.com/kiwi-init/channels/commit/c33ccf8b8e89c116cb6000ba58ac58145eb02298))
+
+### Other changes
+
+- Main is v1 again: v2 moves to the v2 branch ([#2852](https://github.com/kiwi-init/channels/pull/2852)) ([174a293](https://github.com/kiwi-init/channels/commit/174a293a5ae94cd9b1dc72cf494f2ab29f4a2dba))
+
 ## 2026.12.7 — 2026-12-08
 
 Tag [v2026.12.7](https://github.com/kiwi-init/channels/releases/tag/v2026.12.7) · commit [3cb0d2f](https://github.com/kiwi-init/channels/commit/3cb0d2f245b6c2cf85d2b70af64ae80b55a6d089) · 2026-12-08
