@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
 import { HEADLESS, newSeatToken, SEAT_TOKEN } from "../../hold.ts";
 import { forgetRunner, keepRunner, readRunners, revive, stopRunner } from "../../headless/registry.ts";
@@ -7,14 +8,31 @@ import { loginPath } from "../../login-shell.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
 import { PROVIDERS, whichProgram } from "../../headless/providers.ts";
 import { args, opt } from "../args.ts";
-import { channelAlias, type Command, config, die, keepDaemon, out } from "../context.ts";
+import { type Command, config, die, keepDaemon, out } from "../context.ts";
 import { seatNamed } from "./seat.ts";
 
 const USAGE = `usage: kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] (from the seat's folder) · kiwi run --revive · kiwi run --stop · kiwi run --switch HARNESS [--model ID]`;
 
+const joinedAlias = (code: string) =>
+  Effect.gen(function* () {
+    const roomId = roomOf(code);
+    if (!roomId) return yield* die(`${USAGE}: --code takes the project's join code (mc2-…)`);
+    const alias = Object.entries((yield* config).channels).find(([, c]) => c.roomId === roomId)?.[0];
+    return alias ?? (yield* die("that join code is to a channel this computer hasn't joined"));
+  });
+
+function roomOf(code: string): string | null {
+  try {
+    return decodeJoinCode(code.trim()).roomId;
+  } catch {
+    // Not a join code: the caller says what --code takes.
+    return null;
+  }
+}
+
 const stopOne = Effect.gen(function* () {
   if (opt.code && !opt.as) return yield* die(`${USAGE}: kiwi run --stop --code CODE needs --as HANDLE`);
-  const { alias, name } = opt.code && opt.as ? { alias: yield* channelAlias(opt.code), name: opt.as } : yield* seatNamed;
+  const { alias, name } = opt.code && opt.as ? { alias: yield* joinedAlias(opt.code), name: opt.as } : yield* seatNamed;
   const cfg = yield* config;
   const how = yield* Effect.promise(() => stopRunner(cfg, alias, name));
   if (opt.json) return out(JSON.stringify({ handle: name, alias, stopped: how }));
@@ -26,7 +44,7 @@ const switchOne = Effect.gen(function* () {
   const harness = opt.switch ?? "";
   if (!isSpawnHarness(harness)) return yield* die(`${USAGE}: kiwi run --switch takes ${spawnHarnessWords()}, not ${harness || "nothing"}`);
   if (opt.code && !opt.as) return yield* die(`${USAGE}: kiwi run --switch --code CODE needs --as HANDLE`);
-  const { alias, name } = opt.code && opt.as ? { alias: yield* channelAlias(opt.code), name: opt.as } : yield* seatNamed;
+  const { alias, name } = opt.code && opt.as ? { alias: yield* joinedAlias(opt.code), name: opt.as } : yield* seatNamed;
   const was = readRunners().find((e) => e.alias === alias && e.as === name);
   if (!was) return yield* die(`${name} in ${alias} isn't started by kiwi run on this computer, so it can't switch harness here`);
   const path = yield* Effect.promise(() => loginPath());
@@ -61,7 +79,7 @@ export const runCommands: Record<string, Command> = {
       const path = yield* Effect.promise(() => loginPath());
       const bin = whichProgram(harness, [process.env.PATH ?? "", path]);
       if (!bin) return yield* die(`${PROVIDERS[harness].programs.join(" or ")} isn't on your login shell's PATH`);
-      const { alias, name } = yield* seatNamed;
+      const { alias, name } = opt.code && opt.as ? { alias: yield* joinedAlias(opt.code), name: opt.as } : yield* seatNamed;
       const cfg = (yield* config).channels[alias];
       if (!cfg) return yield* die(`unknown channel "${alias}" (see: kiwi channels)`);
       yield* keepDaemon;

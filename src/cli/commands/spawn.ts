@@ -71,7 +71,7 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
     "run",
     "--harness",
     p.pref.harness,
-    ...(p.alias ? ["-c", word(p.alias)] : []),
+    ...(p.alias ? ["-c", word(p.alias)] : ["--code", word(p.code)]),
     "--as",
     word(p.handle),
     ...(p.pref.model ? ["--model", word(p.pref.model)] : []),

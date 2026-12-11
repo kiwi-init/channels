@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join_ } from "node:path";
 import { createHeadlessE2e, type HeadlessE2e } from "./headless-e2e.ts";
@@ -51,6 +51,24 @@ describe("v2 headless lifecycle e2e harness", () => {
 
     await env.owner.ownerCh.send(`@${worker.handle} run the build`, { kind: "msg", to: [worker.handle] });
     await env.until(() => env!.events(worker.handle).some((e) => e.ev === "listened" && e.out?.includes("run the build")), "worker received message");
+  });
+
+  test("the app's coordinator starts in a folder that already has seats in other channels", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true } });
+    const file = join_(env.home, "config.json");
+    const roomId = "ab".repeat(16);
+    const before = JSON.parse(existsSync(file) ? readFileSync(file, "utf8") : "{}") as { channels?: Record<string, unknown>; bindings?: Record<string, unknown> };
+    writeFileSync(
+      file,
+      JSON.stringify({
+        ...before,
+        channels: { ...before.channels, older: { roomId, ownerPk: "x", epoch: 0, keys: {}, relay: env.relayUrl, as: "someone" } },
+        bindings: { ...before.bindings, [env.projectDir]: { alias: "older", as: "someone", plain: true, model: "default", at: Date.now() } },
+      }),
+    );
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    expect(env.readRunners().some((r) => r.as === coord.handle && r.alias !== "older")).toBe(true);
+    expect(env.readLog(coord.handle)).toContain("holding clever-fox");
   });
 
   test("killing the agent child restarts and resumes the same session", async () => {
