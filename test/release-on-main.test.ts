@@ -88,6 +88,7 @@ test("only a vYYYY.M.PATCH tag releases: a Livewire RC, a release candidate or t
   git("commit", "-q", "--allow-empty", "-m", "a");
   const tip = git("rev-parse", "HEAD");
   git("update-ref", "refs/remotes/origin/main", tip);
+  git("update-ref", "refs/remotes/origin/v2", tip);
   const check = step("on-main", "Check the tagged commit is on main").run;
   const run = (tag: string) => bash(check, join(root, "formats"), { GITHUB_SHA: tip, GITHUB_REF_NAME: tag });
   expect(run("v2026.10.7").code).toBe(0);
@@ -97,6 +98,22 @@ test("only a vYYYY.M.PATCH tag releases: a Livewire RC, a release candidate or t
     expect({ tag, code: r.code }).toEqual({ tag, code: 1 });
     expect(r.out).toContain("isn't vYYYY.M.PATCH");
   }
+});
+
+test("a release comes from main and a release candidate from v2: each refused on the other branch", () => {
+  const git = repo("branches");
+  git("commit", "-q", "--allow-empty", "-m", "base");
+  const base = git("rev-parse", "HEAD");
+  git("commit", "-q", "--allow-empty", "-m", "v2 only");
+  const v2 = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", base);
+  git("update-ref", "refs/remotes/origin/v2", v2);
+  const check = step("on-main", "Check the tagged commit is on main").run;
+  const run = (tag: string, sha: string) => bash(check, join(root, "branches"), { GITHUB_SHA: sha, GITHUB_REF_NAME: tag });
+  expect(run("v2026.10.7", base).code).toBe(0);
+  expect(run("v2026.10.7", v2).code).toBe(1);
+  expect(run("v2026.10.7-rc.1", v2).code).toBe(0);
+  expect(run("v2026.10.7-rc.1", v2).out).toContain("on v2");
 });
 
 test("a release is published as GitHub's latest, which is what releases/latest, the install script and every installed app read; a release candidate is a pre-release, which only apps that asked for candidates read", async () => {
