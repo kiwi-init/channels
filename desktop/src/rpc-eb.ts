@@ -2,9 +2,8 @@ import { createRPC, type RPCTransport } from "electrobun/rpc";
 
 import type { KeysReply, KeysRequest } from "./bridge.ts";
 import type { Call, CallArgs, CallValue, Handlers, Push, Pushes } from "./calls.ts";
-import { answer, keysRequest } from "./bridge-answer.ts";
-import { frameOf, pageOnly, type BunSide, type CallSide, type Frame, type PacketTransport, type PageSide } from "./eb-bridge.ts";
-import type { KeysFrame } from "./keys-controller.ts";
+import { answer, frameOf, keysRequest, pageOnly, type BunSide, type CallSide, type Frame, type PacketTransport, type PageSide } from "./eb-bridge.ts";
+import type { KeysFrame } from "./keys-eb.ts";
 
 export interface BunBridge {
   setTransport(t: RPCTransport): void;

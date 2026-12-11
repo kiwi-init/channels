@@ -376,7 +376,7 @@ export function Rail() {
   )
 }
 
-export function WindowControls({ control }: { control: (action: "minimize" | "maximize" | "close") => void }) {
+function WindowControls({ control }: { control: (action: "minimize" | "maximize" | "close") => void }) {
   const maximized = useWindowMaximized()
   return (
     <div className="wm-controls">

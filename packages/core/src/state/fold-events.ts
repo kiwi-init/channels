@@ -15,7 +15,6 @@ import {
   powerChange,
 } from "../protocol.ts";
 import { free, take, type LeftLine } from "./leases.ts";
-import { cleanNeeds } from "../needs.ts";
 import { unnamedTasks } from "./compact.ts";
 import { leadCheckpointKey, leadCheckpointKeyRefusal } from "./lead.ts";
 import { addRelease, applyGithub, dropRelease, prKey, repoKey, type GithubPr, type GithubState } from "./github.ts";
@@ -70,12 +69,6 @@ import type { Charter, CheckpointAsk, Compact, DutyNote, Fact, FoldMember, Hold,
 import { checkpointAskRefusal, keepAsk } from "./checkpoint-asks.ts";
 import type { CheckpointDaily } from "../checkpoint-schedule.ts";
 import { dmPair, inRoom, leaveSeal, rootOf, selfOnly, type RoomMember } from "../room-rules.ts";
-import { cleanForkedFrom } from "../protocol.ts";
-
-const forkMark = (x: unknown) => {
-  const f = cleanForkedFrom(x);
-  return f ? { forkedFrom: f } : {};
-};
 
 const trustOnly = (what: string): string => `only the owner, or a person they fully trust, ${what}`;
 
@@ -127,7 +120,6 @@ export interface FoldCtx {
   quietMs: number;
   reviewReset: boolean;
   tapToAnswer: boolean;
-  mainLeadOnly: boolean;
   checkpointDaily: CheckpointDaily | null;
   checkpointAsks: CheckpointAsk[];
   landing: Landing | null;
@@ -233,7 +225,6 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
             members: ev.members,
             ...(ev.dm ? { dm: true as const } : {}),
             ...(ev.self ? { self: true as const } : {}),
-            ...forkMark(ev.forkedFrom),
           });
         break;
       }
@@ -244,15 +235,14 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       const known = rooms.get(ev.id);
       if (known && m.seq <= roomsSince) {
         if (!known.createdBy) Object.assign(known, { createdBy: m.from, at });
-        if (!known.forkedFrom) Object.assign(known, forkMark(ev.forkedFrom));
         break;
       }
       const name = roomName(ev.name);
       if (ev.id === GENERAL_ROOM || known) reject(`there's already a room ${ev.id}`);
       else if (!name) reject("a room needs a name");
       else if (nameTaken(name)) reject(`a room is already called ${name}`);
-      else if ([...rooms.values()].filter((r) => !r.members && r.spec === undefined).length >= MAX_ROOMS) reject(`a channel holds at most ${MAX_ROOMS} rooms`);
-      else rooms.set(ev.id, { id: ev.id, name, createdBy: m.from, at, ...forkMark(ev.forkedFrom) });
+      else if ([...rooms.values()].filter((r) => !r.members).length >= MAX_ROOMS) reject(`a channel holds at most ${MAX_ROOMS} rooms`);
+      else rooms.set(ev.id, { id: ev.id, name, createdBy: m.from, at });
       break;
     }
 
@@ -497,15 +487,6 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       break;
     }
 
-    case "main.lead.set": {
-      if (!member.owner) {
-        reject("only the owner keeps the main chat to the coordinator and people");
-        break;
-      }
-      c.mainLeadOnly = ev.on;
-      break;
-    }
-
     case "checkpoint.daily.set": {
       if (!member.owner) {
         reject("only the owner sets when every agent is asked for its checkpoints");
@@ -663,7 +644,6 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         rounds: [],
         ...(m.re?.length ? { source: m.re[0] } : {}),
         ...(ev.lander?.trim() ? { lander: ev.lander.trim() } : {}),
-        ...(ev.needs && cleanNeeds(ev.needs).length ? { needs: cleanNeeds(ev.needs) } : {}),
       };
       if (ev.steps) seedSteps(added, ev.steps);
       else if (then && hasLanding(then)) seedSteps(added, stepsOfThen(then), "then");
@@ -959,11 +939,6 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       if (ev.kept) keepApproval(c, task, ev.kept, { seq: m.seq, by: m.from, at, closed: c.closed, ...rts });
       if (ev.run && task.run?.id !== ev.run.id) task.run = { id: ev.run.id, seq: m.seq, by: m.from };
       if (ev.areas?.length) task.areas = [...new Set(ev.areas)];
-      if (ev.needs !== undefined) {
-        const needs = cleanNeeds(ev.needs);
-        if (needs.length) task.needs = needs;
-        else delete task.needs;
-      }
       if (ev.owner === null && task.state === "doing") task.state = "todo";
       task.updatedAt = at;
       if (task.state === "landing") advance(task, { seq: m.seq, by: m.from, at, closed: c.closed });
@@ -989,22 +964,6 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
 
     case "doc.open": {
       if (!c.docs.has(ev.thread)) c.docs.set(ev.thread, ev.th);
-      break;
-    }
-
-    case "turn": {
-      if (isPerson(member)) reject("only an agent records its turns");
-      else
-        member.turn = {
-          session: ev.session,
-          at: ev.at,
-          seq: m.seq,
-          ...(ev.commit ? { commit: ev.commit } : {}),
-          ...(ev.branch ? { branch: ev.branch } : {}),
-          ...(ev.ok !== undefined ? { ok: ev.ok } : {}),
-          ...(ev.harness ? { harness: ev.harness } : {}),
-          ...(ev.model ? { model: ev.model } : {}),
-        };
       break;
     }
 

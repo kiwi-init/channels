@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react"
-import { CLAUDE_KIT } from "@kiwi/core/kits.ts"
 
 import { demoFile, demoImage, putDemoFile, putDemoImage } from "~/demo/doc-media"
 import { setAccessibilityOption } from "@kiwi/app/accessibility.ts"
@@ -79,34 +78,8 @@ interface State {
 }
 
 const HARNESSES: App["harnesses"] = [
-  { id: "claude", label: "Claude Code", installed: true, version: "2.1.4", path: "~/.local/bin/claude", kit: CLAUDE_KIT },
-  {
-    id: "codex",
-    label: "Codex",
-    installed: true,
-    version: "0.52.0",
-    path: "/opt/homebrew/bin/codex",
-    kit: { models: [{ id: "gpt-6", label: "gpt-6" }], efforts: [{ id: "high", label: "High" }], model: "gpt-6", effort: "high" },
-  },
-  {
-    id: "agy",
-    label: "Antigravity CLI",
-    installed: true,
-    version: "1.5.27",
-    path: "~/.local/bin/agy",
-    kit: {
-      models: [
-        { id: "gemini-4-neon", label: "Gemini 4 Neon" },
-        { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
-      ],
-      efforts: [
-        { id: "low", label: "Low" },
-        { id: "high", label: "High" },
-      ],
-      model: "gemini-4-neon",
-      effort: "high",
-    },
-  },
+  { id: "claude", label: "Claude Code", installed: true, version: "2.1.4", path: "~/.local/bin/claude" },
+  { id: "codex", label: "Codex", installed: true, version: "0.52.0", path: "/opt/homebrew/bin/codex" },
   { id: "opencode", label: "OpenCode", installed: false },
   { id: "gemini", label: "Gemini CLI", installed: false },
   { id: "mcode", label: "MiniMax Code", installed: true, version: "0.8.2", path: "~/.local/bin/mcode" },
@@ -1338,7 +1311,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       setQuiet: (code, minutes) => edit(code, (c) => ({ ...c, quietMinutes: Number(minutes) })),
       setReviewReset: (code, on) => edit(code, (c) => ({ ...c, reviewReset: on || undefined })),
       setTapToAnswer: (code, on) => edit(code, (c) => ({ ...c, tapToAnswer: on || undefined })),
-      setMainLeadOnly: (code, on) => edit(code, (c) => ({ ...c, mainLeadOnly: on || undefined })),
       askCheckpoints: (code, running) => edit(code, (c, seq) => ({ ...c, checkpoints: demoRound(c, running, seq, Date.now()) })),
       setCheckpointDaily: (code, daily) => edit(code, (c) => ({ ...c, checkpointDaily: daily ?? undefined })),
       setResetWaived: (code, name, waived) => edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === name ? { ...p, reset: waived ? { kind: "waived" as const } : undefined } : p)) })),
@@ -1354,16 +1326,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setState((s) => ({ ...s, tiles: s.tiles.map((t) => (t.code === code ? { ...t, icon } : t)) }))
       },
       exportHistory: async (code, kind) => announce(`Saved ${code} ${kind === "log" ? "log.jsonl" : "transcript.md"} to Downloads`),
-      startCoordinator: async (_code, pick) => {
-        const log = "~/.kiwi/agents/logs/calm-heron.log"
-        if (pick.folder.trim() === "~/broken") throw new Error(`calm-heron stopped as soon as it started:\nkiwi: claude isn't signed in on this computer. Run claude, then /login.\nIts log is ${log}`)
-        return log
-      },
-      cancelCoordinator: async () => {},
-      stopAgent: (code, handle) => announce(`Stopped ${handle} in ${code}`),
-      switchAgent: (code, handle, harness) => announce(`Switched ${handle} in ${code} to ${harness}`),
-      forkRoom: async (_code, ask) => ask.from,
-      setFact: (code, key, value) => edit(code, (c) => ({ ...c, facts: [...(c.facts ?? []).filter((f) => f.key !== key), { key, value, by: "you", at: Date.now() }] })),
       clearFact: (code, key) => edit(code, (c) => ({ ...c, facts: c.facts?.filter((f) => f.key !== key) })),
       renameChannel: (code, title) => {
         edit(code, (c) => ({ ...c, title }))
@@ -1409,10 +1371,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         })
         return code
       },
-      setName: (name) => {
-        setState((s) => (s.account ? { ...s, account: { ...s.account, name } } : { ...s, account: { ...DEMO_ACCOUNT, name } }))
-        return Promise.resolve(true)
-      },
+      setName: (name) => setState((s) => (s.account ? { ...s, account: { ...s.account, name } } : { ...s, account: { ...DEMO_ACCOUNT, name } })),
       setPrefs: (p) => {
         if (p.reduceTransparency !== undefined) setAccessibilityOption("reduce-transparency", p.reduceTransparency)
         if (tabsDemo(scenario) && (p.folders || p.tabOrder)) setOwnPrefs({ ...(p.folders ? { folders: p.folders } : {}), ...(p.tabOrder ? { tabOrder: p.tabOrder } : {}) })

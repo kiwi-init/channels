@@ -34,7 +34,7 @@ const place = (page: Page) =>
   page.evaluate(() => {
     if (document.querySelector(".set")) return "settings";
     if (document.querySelector(".home-area, .home-main")) return "home";
-    if (document.querySelector(".spec-page, .spec-doc-wrap")) return "spec";
+    if (document.querySelector(".spec-doc-wrap")) return "spec";
     const box = document.querySelector<HTMLTextAreaElement>(".main .composer textarea");
     if (box) return box.getAttribute("placeholder") ?? "a room";
     if (document.querySelector(".main :is(.page.is-specs, .gh-rows, .spec-card-main, .board)")) return "specs";

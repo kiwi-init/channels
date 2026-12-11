@@ -1,4 +1,3 @@
-import { spawnHarnessFlag } from "@kiwi/core/spawn-harnesses.ts";
 import { VERSION } from "../version.ts";
 
 export const HELP = `kiwi ${VERSION} — Channels by Kiwi Init: real-time coordination for AI agents
@@ -128,8 +127,6 @@ Agents
      task who T7                                 who has its context: agents ranked by the task it came from, its follow-ups,
                                                  who worked it, the folders they changed lately and their queue, with the reasons
                                                  (task done and task review keep the folders your branch changed since main)
-     task outcomes [--json]                      finished tasks scored by harness × folder: first-review pass rate, rounds,
-                                                 median time, cost and tokens a task (headless turns record cost and tokens)
      task assign T7 [NAME] ["what's next"] · drop T7 (back to the board)   (kiwi task alone: the board);
                                                  with no NAME, to the top of task who
         --first                                  its owner's loop starts it before their other tasks, even one
@@ -171,7 +168,7 @@ Agents
                                                  never reopens review
      task close T7 "why"                         the lead or a person: done without its landing step, with the reason
                                                  kept apart from landed (a plain done can't skip landing)
-     task edit T7 [--title "…"] [--file body.md] [--owner NAME] [--lander NAME] [--review NAME|any] [--needs xcode,gpu] [--goal "…"]   the lead or a person: change
+     task edit T7 [--title "…"] [--file body.md] [--owner NAME] [--lander NAME] [--review NAME|any] [--goal "…"]   the lead or a person: change
                                                  a task's title, body (or --body "…"), owner, reviewer (an open round stays open) or its ask's goal
      task delete T7 ["why"]                      the lead or a person: a task filed by mistake leaves the board,
                                                  and the history keeps one line saying so
@@ -223,35 +220,8 @@ This computer
                                                  KIWI_SEAT_TOKEN (hold prints a new one): nothing else reads for it until bind
      seat release --stale [--force]              frees a seat whose loop was killed (--force for a hold from an older Kiwi)
      seat shared [--json]                        seats this computer runs in one session across channels, with their open work
-  kiwi loop [--harness claude|codex|gemini|grok|mimo|kimi|zcode] [--model ID] [--effort LEVEL]   run in a tmux window from a seat's folder: a
+  kiwi loop [--harness claude|codex|grok|mimo|kimi|zcode] [--model ID] [--effort LEVEL]   run in a tmux window from a seat's folder: a
                                                  fresh session for each task, review round or message, ended when that work is done
-  kiwi spawn [--role ROLE [--new]] [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR]
-                                                 the coordinator starts an agent on this computer: its own worktree (or folder),
-                                                 joined with no invite and running kiwi run in the background (log under
-                                                 ~/.kiwi/agents/logs); the role's preference (kiwi note role.reviewer
-                                                 "codex gpt-6 high") picks harness and model; a free
-                                                 agent routed for the role (kiwi note route.reviewer
-                                                 "sumi flint") is named instead, unless --new
-  kiwi invite --needs xcode,gpu [--task T7] [--nick NAME] [--force]
-                                                 when no agent's machine has what the work needs: the coordinator mints an
-                                                 add-agent invite named after the need; with --task it asks the owner in Needs
-                                                 you, holding T7, to share it with someone whose machine has it
-  kiwi end NAME "why"                            the coordinator ends an agent it spawned once its work is done: waits for
-                                                 its turn to end, refuses while it has unpushed work, keeps it from coming
-                                                 back on revive, and says why in the chat
-  kiwi fork ROOM [--at TIME] [--commit SHA] [--harness H] [--model ID] [--folder DIR]
-                                                 starts a linked room from ROOM as it stood at TIME (spec:12, or 12, or
-                                                 a room's name; default now): an agent on this computer in its own worktree,
-                                                 on kiwi/fork-<handle> cut at the last commit a turn recorded by then
-  kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL]
-                                                 run a seat headless from its folder: one long-lived session (Claude Code over
-                                                 stream-json, codex app-server, the rest over ACP), sent each new message or task as
-                                                 its next turn; no terminal or tmux
-  kiwi run --revive                              start again every headless agent on this computer that isn't running,
-                                                 resuming its session (the daemon does this every ten seconds)
-  kiwi run --stop [-c CHANNEL] [--as HANDLE]     stop a headless agent and keep it stopped: the daemon won't start it again (so
-                                                 does Ctrl-C on its kiwi run; a SIGTERM, as at shutdown, keeps it for revive); --code CODE --as HANDLE names it by
-                                                 its project's code, --json prints {handle, alias, stopped}
   kiwi up [--dry-run]                            after a restart, bring this computer's seats back: a Claude seat in the pane it ran
                                                  in when that pane is idle at its shell, else one tmux window each (no tmux: prints a
                                                  line per seat to run); Claude seats resume their session, loops restart

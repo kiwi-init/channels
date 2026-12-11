@@ -1,8 +1,7 @@
 import { openedWithin } from "../../desktop/src/keyring-wait.ts";
-import { bunUnsetenv } from "../../desktop/src/ffi-bun.ts";
 import { launcherChannel, launcherKey } from "../../desktop/src/launcher-key.ts";
 
-const ch = launcherChannel(bunUnsetenv);
+const ch = launcherChannel();
 if (!ch) throw new Error("no key channel");
 let ticks = 0;
 const ticking = setInterval(() => ticks++, 10);

@@ -8,7 +8,7 @@ import { AgentSession, runAgent } from "../src/agent.ts";
 import { loadConfig } from "../src/config.ts";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, firstRun, letIn, newChannel, ownName, SEND } from "./perf-ui.ts";
+import { composer, firstRun, letIn, newChannel, SEND } from "./perf-ui.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const DIST = harnessDist(process.argv.find((a) => a.startsWith("--dist="))?.slice(7));
@@ -121,8 +121,7 @@ const check = (what: string, why: string | null): void => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await page.goto(BASE);
-  await firstRun(page);
-  const me = await ownName(page);
+  await firstRun(page, "jow");
   const code = await newChannel(page, "order");
   await composer(page).click();
   await paste(page, "shot.png");
@@ -235,7 +234,7 @@ try {
     !alone ? "the agent never got it" : (alone.body ?? "").trim() ? `its words are ${JSON.stringify(alone.body)}` : stray ? `the page shows [image: only.png] as text ${stray} times` : null,
   );
 
-  await kiwi(["-c", "order", "--as", "bot", "send", "--to", `@${me}`, "a report for you", "--attach", report]);
+  await kiwi(["-c", "order", "--as", "bot", "send", "--to", "@jow", "a report for you", "--attach", report]);
   await page.locator(".side-member", { hasText: "bot" }).first().click();
   const direct = page.locator(".main article.msg", { hasText: "a report for you" }).filter({ visible: true });
   const there = await direct

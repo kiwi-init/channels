@@ -56,15 +56,6 @@ describe("the admission rule", () => {
     expect(await checkInvite(minted, peekInvite(minted)!.nonce, askOf(owner.pk, { machine: elsewhere.pk }))).toEqual({ kind: "refuse", reason: "invalid" });
   });
 
-  test("an invite signed by the coordinator admits when the owner's side names it as an inviter", async () => {
-    const owner = await generateIdentity("human");
-    const lead = await generateIdentity("lead");
-    const minted = await mintInvite(lead, room, { now });
-    const nonce = peekInvite(minted)!.nonce;
-    expect(await checkInvite(minted, nonce, { ...askOf(owner.pk), inviters: [lead.pk] })).toMatchObject({ kind: "live" });
-    expect(await checkInvite(minted, nonce, askOf(owner.pk))).toEqual({ kind: "refuse", reason: "invalid" });
-  });
-
   test("each bad invite is refused with its reason, never treated as bare", async () => {
     const owner = await generateIdentity("human");
     const token = await mintInvite(owner, room, { handle: "brave-otter", harness: "codex", now });

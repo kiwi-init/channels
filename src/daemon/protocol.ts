@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Info, MemberRow } from "@kiwi/core/client.ts";
 import { home } from "../config.ts";
-import { KEEP_MAX, type Activity, type Reach, type Unarmed } from "@kiwi/core/protocol.ts";
+import { KEEP_MAX, type Reach, type Unarmed } from "@kiwi/core/protocol.ts";
 import type { WakeCommand, WakePath } from "@kiwi/core/wake.ts";
 import type { PairedPerson } from "./pair.ts";
 
@@ -28,7 +28,6 @@ export type DaemonVerb =
   | "listen"
   | "listening"
   | "hold"
-  | "activity"
   | "listeners"
   | "unarmed"
   | "read"
@@ -50,7 +49,7 @@ export type DaemonVerb =
   | "keep"
   | "stop";
 
-export const DAEMON_PROTOCOL = 10;
+export const DAEMON_PROTOCOL = 9;
 
 const ROOM_RE = /^[0-9a-f]{32}$/;
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -91,7 +90,7 @@ export interface DaemonWake {
   ok: boolean;
 }
 
-export type ListenerKind = "listen" | "hook" | "session" | "runner";
+export type ListenerKind = "listen" | "hook" | "session";
 
 export interface DaemonListener {
   channel: string;
@@ -148,7 +147,7 @@ export function readListener(x: unknown): DaemonListener | null {
   const r = x as Record<string, unknown>;
   const channel = optionalText(r.channel);
   const agent = optionalText(r.agent ?? r.as);
-  if (!channel || !agent || (r.kind !== "listen" && r.kind !== "hook" && r.kind !== "session" && r.kind !== "runner")) return null;
+  if (!channel || !agent || (r.kind !== "listen" && r.kind !== "hook" && r.kind !== "session")) return null;
   return {
     channel,
     agent,
@@ -170,7 +169,6 @@ export interface DaemonSeat {
   read: DaemonRead | null;
   wake: { on: boolean; path: WakePath; last: DaemonWake | null };
   reach: Reach | null;
-  activity?: Activity;
   unarmed: Unarmed | null;
   untaken: Unarmed | null;
 }

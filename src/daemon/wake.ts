@@ -6,7 +6,7 @@ import { pendingDocWakes } from "../config/doc-wakes.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { ChannelState } from "@kiwi/core/state.ts";
 import { commandOf, findOnPath, runnable } from "../harness-bin.ts";
-import { holderGone, seatHeldAway } from "../hold.ts";
+import { seatHeldAway } from "../hold.ts";
 import { pinSeatBin, processGone } from "../seats.ts";
 import { listenHooksInstalled } from "../hooks/install/claude.ts";
 import { mimoInstalled } from "../hooks/install/mimo.ts";
@@ -79,7 +79,6 @@ const TYPE_RETRY_MS = 10_000;
 
 export const pathOf = async (cfg: Config, alias: string, agent: string): Promise<WakePath> => {
   const record = seatRecordFor(cfg, alias, agent);
-  if (record?.runner && record.hold && !holderGone(record.hold)) return { kind: "listener" };
   const seen = record && {
     ...record,
     held: seatHeldAway(cfg, alias, agent, {}),

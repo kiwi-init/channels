@@ -8,6 +8,5 @@ import needs from "~/i18n/en/needs"
 import settings from "~/i18n/en/settings"
 import shellLater from "~/i18n/en/shell-later"
 import specs from "~/i18n/en/specs"
-import v2 from "~/i18n/en/v2"
 
-export const english = { ...en, ...liveLater, ...settings, ...chatLater, ...specs, ...modals, ...needs, ...shellLater, ...githubLater, ...kitLater, ...v2 } as const
+export const english = { ...en, ...liveLater, ...settings, ...chatLater, ...specs, ...modals, ...needs, ...shellLater, ...githubLater, ...kitLater } as const

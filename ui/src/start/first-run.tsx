@@ -1,12 +1,13 @@
 import "~/i18n/en/shell-later"
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react"
+import { lazy, Suspense, useId, useState } from "react"
 
 import "~/styles/start.css"
 import { cx } from "~/kit/bits"
 import { useApp } from "~/nav"
+import { onboarded } from "~/start/onboarded"
+import { Onboarding } from "~/start/onboarding"
 import { t } from "~/i18n/i18n"
 import { useNoMatch } from "~/start/no-match"
-import { computerName } from "~/start/own-name"
 
 const Enroll = lazy(() => import("~/start/enroll"))
 const NoMatch = lazy(() => import("~/start/enroll").then((m) => ({ default: m.NoMatch })))
@@ -23,6 +24,24 @@ function problemWith(name: string): string | null {
 }
 
 export function FirstRun() {
+  const { app } = useApp()
+  const [intro, setIntro] = useState(() => {
+    const show = !app.account && !onboarded(false)
+    if (show)
+      void import("~/meadow/meadow").catch(() => {
+        // The intro loads it again itself and shows without the scene if it can't.
+      })
+    return show
+  })
+  return (
+    <>
+      <FirstStep />
+      {intro && <Onboarding onDone={() => setIntro(false)} />}
+    </>
+  )
+}
+
+function FirstStep() {
   const { app } = useApp()
   const signIn = app.signIn
   const missed = useNoMatch()
@@ -53,29 +72,7 @@ export function FirstRun() {
         </Suspense>
       </main>
     )
-  return <OwnName />
-}
-
-function OwnName() {
-  const { app } = useApp()
-  const setName = app.actions.setName
-  const [failed, setFailed] = useState(false)
-  const asked = useRef(false)
-  useEffect(() => {
-    if (asked.current) return
-    asked.current = true
-    void computerName()
-      .then(setName)
-      .then((made) => {
-        if (!made) setFailed(true)
-      })
-  }, [setName])
-  if (failed) return <NameForm />
-  return (
-    <main className="start-first">
-      <div className="start-drag" />
-    </main>
-  )
+  return <NameForm />
 }
 
 function NameForm() {
@@ -93,7 +90,7 @@ function NameForm() {
         noValidate
         onSubmit={(e) => {
           e.preventDefault()
-          if (clean && !problem) void app.actions.setName(clean)
+          if (clean && !problem) app.actions.setName(clean)
         }}
       >
         <span className="start-mark">

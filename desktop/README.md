@@ -85,59 +85,6 @@ bun run typecheck:eb                                  # fetches the devkit into 
   There is no pacman package either: it would lose the AppImage's self-update and gain
   nothing, since the app already uses Arch's own WebKitGTK.
 
-## Electron shell (moving over, spec #17)
-
-The app is moving to Electron, beside Electrobun until the release switch (T66). Today it is
-a dev shell only:
-
-```sh
-bun run ui:build && cd desktop && bun run start:el          # opens the app
-bun run start:el -- --v2                                    # opens the v2 shell
-KIWI_EL_RELAY=http://127.0.0.1:8787 KIWI_EL_DATA=/tmp/el bun run start:el   # an isolated relay and data folder
-```
-
-- `src/main-el.ts` — one instance, the page on `app://channels/index.html` served from
-  `ui/dist` by `protocol.handle` with `csp(relay)` as a real header (`src/el-page.ts`), the
-  keys Worker, and the window. Navigation stays on that page (its query and hash too, so
-  `?v2` works); links, `window.open` and any other navigation go to the browser; every
-  permission but a sanitized clipboard write is denied; only the page's own `blob:` and
-  `data:` downloads go through; no `<webview>`. The renderer is sandboxed with context
-  isolation and no Node.
-- `src/preload-el.ts` — `window.kiwi` from `calls.ts`' `makeBridge` over IPC
-  (`src/el-bridge.ts`); main answers only the page's top frame.
-- `src/host-el.ts` — the `Host` (`host.ts`) on Electron's APIs.
-- `scripts/el.ts` — builds main, preload and the keys Worker into `release-el/dev` and runs
-  Electron on it, with `KIWI_HOME` under `release-el/` unless set, so it never adopts the
-  daemon of the Channels you use.
-
-The store is sealed like Electrobun's (`src/keys-el.ts`): on a Mac its key is the keychain item named
-for the bundle id, on Linux and Windows `Channels`/`store-key` once packaged. The dev shell uses
-`com.kiwiinit.channels.dev` and its own data folder, so it never opens the installed app's store;
-`KIWI_EL_TEST_STORE=1` keeps a plain JSON store instead. The keys Worker runs in a utilityProcess.
-
-`bun scripts/el-keychain-acl.ts` (macOS, a Developer ID in the keychain) signs a keychain probe as the
-Electrobun side and an Electron app, both with the same Team ID and a test bundle id, and checks that each
-reads the other's item without a prompt, while another bundle id of the same team gets a prompt.
-
-### Packing the Electron app
-
-`bun scripts/el-pack.ts --platform mac|linux|win --arch x64|arm64 --kind release|test|dev` (after
-`bun run ui:build`) packs with electron-builder into `release-el/out`, under the names the updater
-already asks for:
-
-| Platform | Assets |
-|---|---|
-| Mac | `Channels-<v>-mac-<arch>.zip` (ditto, `Channels.app` at its root) and `.dmg` |
-| Linux | `Channels-<v>-linux-x86_64.AppImage`, `Channels-<v>-linux-aarch64.AppImage` |
-| Windows | `Channels-<v>-windows-x64-Setup.zip` (holds `Channels-Setup.exe`, NSIS, per user) |
-
-- **In the app**: the kiwi CLI ships as `kiwi.zst`. On Linux, `secret-tool` is bundled too.
-- **Fuses**: RunAsNode, NODE_OPTIONS and inspect arguments are off; asar integrity and only-from-asar are on.
-- **Environment**: test and dev builds read `KIWI_EL_*`; a release build ignores all of it.
-- **Signing**: `EL_SIGN=1` signs with the keychain's Developer ID. Notarizing happens when `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set.
-- **Size budgets**: as installed, 300 MB (Mac `.app`, Linux AppImage) and 400 MB (Windows); each download, 160 MB.
-- **CI**: `gh workflow run ci.yml -f jobs=desktop-el-pack` packs test builds on all four.
-
 ## Layout
 
 - Identity (`generateIdentity`) and pairing (`newSecret`/`pairCode`/`openMailbox`/`answerPair`)

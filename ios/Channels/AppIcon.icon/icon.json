@@ -1,24 +1,13 @@
 {
   "fill" : {
-    "solid" : "extended-gray:0.00000,1.00000"
+    "automatic-gradient" : "extended-gray:1.00000,1.00000"
   },
   "groups" : [
     {
       "layers" : [
         {
-          "blend-mode" : "overlay",
-          "fill" : "automatic",
-          "glass" : true,
           "image-name" : "prism-1024.svg",
-          "name" : "prism-1024",
-          "opacity" : 1,
-          "position" : {
-            "scale" : 1.49,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
+          "name" : "prism-1024"
         }
       ],
       "shadow" : {

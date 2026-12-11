@@ -23,7 +23,7 @@ export function Panel({ onClose, ...shown }: Shown & { onClose: () => void }) {
   )
 }
 
-function Log({ channel, runs, target }: Shown) {
+export function Log({ channel, runs, target }: Shown) {
   return (
     <div className="updates-log">
       <ActivityText channel={channel} runs={runs} target={target} />

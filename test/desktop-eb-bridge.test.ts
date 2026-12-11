@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { StoreSnapshot } from "../desktop/src/bridge.ts";
 import type { Handlers } from "../desktop/src/calls.ts";
-import { answer } from "../desktop/src/bridge-answer.ts";
-import { BOOT_GLOBAL, bootOf, frameOf, lockInternalRpc, onOurPage, PAGE_INTERNAL_RPC, pageOnly, preloadSource, RECEIVE_GLOBAL, toPageScript } from "../desktop/src/eb-bridge.ts";
+import { answer, BOOT_GLOBAL, bootOf, frameOf, lockInternalRpc, onOurPage, PAGE_INTERNAL_RPC, pageOnly, preloadSource, RECEIVE_GLOBAL, toPageScript } from "../desktop/src/eb-bridge.ts";
 import { PAGE_URL } from "../desktop/src/eb-page.ts";
 import { useHost } from "../desktop/src/host.ts";
 import { handlers } from "../desktop/src/ipc/handlers.ts";

@@ -1,7 +1,7 @@
 import "~/i18n/en/shell-later"
 import "~/styles/start.css"
 
-import GithubLogoGlyph from "@phosphor-icons/core/light/github-logo-light.svg"
+import { GithubIcon } from "@hugeicons/core-free-icons"
 import { useEffect, useState } from "react"
 
 import { GlyphIcon } from "~/kit/icons"
@@ -59,7 +59,7 @@ function Ask({ code, problem, onOther, onCancel }: { code: { code: string; url: 
       <h1 className="start-word">channels</h1>
       <p className="start-lede">{known ? t("start.github.lede.known") : t("start.github.lede")}</p>
       <button type="button" className="btn is-primary start-gh" autoFocus onClick={() => app.actions.signInWithGithub()}>
-        <GlyphIcon glyph={GithubLogoGlyph} size={16} />
+        <GlyphIcon glyph={GithubIcon} size={16} />
         {t("start.github.sign.in")}
       </button>
       <p className={problem ? "start-hint is-error" : "start-hint"} aria-live="polite">
@@ -89,7 +89,7 @@ function SignedIn({ login }: { login: string }) {
       <h1 className="start-word">{t("start.github.signed.in", { login })}</h1>
       {name !== login && <p className="start-lede">{t("start.github.seen.as", { name })}</p>}
       <div className="start-row start-go">
-        <button type="button" className="btn is-primary" autoFocus onClick={() => void app.actions.setName(name)}>
+        <button type="button" className="btn is-primary" autoFocus onClick={() => app.actions.setName(name)}>
           {t("start.github.continue")}
         </button>
       </div>

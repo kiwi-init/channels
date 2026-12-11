@@ -63,9 +63,6 @@ export function CommentBox({
   reply,
   onUnreply,
   onDone,
-  onSent,
-  placeholder,
-  autoFocus,
 }: {
   channel: Channel
   spec: Spec
@@ -73,9 +70,6 @@ export function CommentBox({
   reply?: CommentReply | null
   onUnreply?: () => void
   onDone?: () => void
-  onSent?: () => void
-  placeholder?: string
-  autoFocus?: boolean
 }) {
   const { actions, toast } = useAct()
   const [text, setText] = useState("")
@@ -91,8 +85,8 @@ export function CommentBox({
   const s = useSuggest({ channel, id: `spec:${channel.code}:${spec.ask}${quote ? ":quote" : ""}`, text, area: box, onText: typed })
   const { attach, paste, reading, dropping, dropZone } = useAttach({ files, setFiles, zone, toast })
   useEffect(() => {
-    if (quote || reply || autoFocus) box.current?.focus()
-  }, [quote, reply, autoFocus])
+    if (quote || reply) box.current?.focus()
+  }, [quote, reply])
   useLayoutEffect(() => {
     const el = box.current
     const hold = field.current
@@ -112,7 +106,6 @@ export function CommentBox({
     setFiles([])
     if (reply) onUnreply?.()
     onDone?.()
-    onSent?.()
   }
   const sendKeys = commentKeys(send, reply ? onUnreply : onDone)
   const title = sendTitle()
@@ -142,8 +135,7 @@ export function CommentBox({
           rows={quote ? 3 : 1}
           value={text}
           placeholder={
-            placeholder ??
-            (quote ? t("specs.comment.placeholder.quote") : reply ? (reply.excerpt ? t("specs.comment.placeholder.excerpt") : t("specs.comment.reply.to", { who })) : t("specs.comment.placeholder"))
+            quote ? t("specs.comment.placeholder.quote") : reply ? (reply.excerpt ? t("specs.comment.placeholder.excerpt") : t("specs.comment.reply.to", { who })) : t("specs.comment.placeholder")
           }
           title={quote ? undefined : t("specs.comment.select.hint")}
           aria-label={quote ? t("specs.comment.label.quote") : reply ? t("specs.comment.reply.to", { who }) : t("specs.comment.label.spec")}

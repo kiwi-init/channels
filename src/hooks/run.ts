@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ChannelGone } from "@kiwi/core/client.ts";
 import { Keystore } from "../config.ts";
-import { inHeadless } from "../hold.ts";
 import { claimTaken, hereAs, kimiHookHere, noteHarnessSession, noteLaunch, notePlace, offerOnce, onGrokBot, ownSeatsUnserved, sameSeat, seatsHeldAnywhere, type Binding, type Here } from "../seats.ts";
 import { writeSync } from "node:fs";
 import { answer, answered, fromAgy, hookOutput, kimiReason, noticeKind, printed, seatBudget, tellKimi, type Answer, type HookInput } from "./answer.ts";
@@ -30,7 +29,6 @@ function heldOrNamed(who: Here, session: string | undefined, model: string | und
 }
 
 export const runHook = Effect.fn("Hooks.run")(function* (event: string, harness?: string) {
-  if (inHeadless()) return 0;
   const raw = yield* Effect.promise(() => new Response(Bun.stdin.stream()).text().catch(() => ""));
   let input: HookInput = {};
   try {

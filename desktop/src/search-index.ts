@@ -1,5 +1,6 @@
+import { Database } from "bun:sqlite";
+
 import type { IndexHit } from "./search-types.ts";
-import { inTransaction, sql, type Db } from "./sqlite.ts";
 
 export interface IndexedRow {
   seq: number;
@@ -36,17 +37,17 @@ function matchQuery(query: string): string | null {
 }
 
 export class SearchIndex {
-  private constructor(private readonly db: Db) {
-    for (const text of SCHEMA) db.exec(text);
+  private constructor(private readonly db: Database) {
+    for (const sql of SCHEMA) db.run(sql);
   }
 
   static empty(): SearchIndex {
-    return new SearchIndex(sql().open());
+    return new SearchIndex(new Database(":memory:"));
   }
 
   static from(bytes: Uint8Array<ArrayBuffer>): SearchIndex | null {
     try {
-      const index = new SearchIndex(sql().open(bytes));
+      const index = new SearchIndex(Database.deserialize(bytes));
       return index.stamp() ? index : (index.close(), null);
     } catch {
       // A file that doesn't open as an index is rebuilt from the archive instead.
@@ -68,38 +69,38 @@ export class SearchIndex {
   }
 
   get(k: string): string | null {
-    return this.db.prepare("SELECT v FROM meta WHERE k = ?").get<{ v: string }>(k)?.v ?? null;
+    return this.db.query<{ v: string }, [string]>("SELECT v FROM meta WHERE k = ?").get(k)?.v ?? null;
   }
 
   set(k: string, v: string): void {
-    this.db.prepare("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").run(k, v);
+    this.db.run("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", [k, v]);
   }
 
   put(rows: readonly IndexedRow[]): void {
     const drop = this.db.prepare("DELETE FROM hits WHERE rowid = ?");
     const add = this.db.prepare("INSERT INTO hits (rowid, body, who, room, at) VALUES (?, ?, ?, ?, ?)");
-    inTransaction(this.db, () => {
+    this.db.transaction(() => {
       for (const r of rows) {
         drop.run(r.seq);
         if (r.text.trim()) add.run(r.seq, r.text, r.from, r.room, r.at);
       }
-    });
+    })();
   }
 
   drop(seqs: readonly number[]): void {
     const drop = this.db.prepare("DELETE FROM hits WHERE rowid = ?");
-    inTransaction(this.db, () => {
+    this.db.transaction(() => {
       for (const seq of seqs) drop.run(seq);
-    });
+    })();
   }
 
   retext(seq: number, text: string): void {
-    if (text.trim()) this.db.prepare("UPDATE hits SET body = ? WHERE rowid = ?").run(text, seq);
+    if (text.trim()) this.db.run("UPDATE hits SET body = ? WHERE rowid = ?", [text, seq]);
     else this.drop([seq]);
   }
 
   dropRoom(room: string): void {
-    this.db.prepare("DELETE FROM hits WHERE room = ?").run(room);
+    this.db.run("DELETE FROM hits WHERE room = ?", [room]);
   }
 
   search(query: string, rooms: readonly string[], limit: number): IndexHit[] {
@@ -107,8 +108,8 @@ export class SearchIndex {
     if (!match || !rooms.length) return [];
     const marks = rooms.map(() => "?").join(", ");
     return this.db
-      .prepare(`SELECT rowid AS seq, rank, room, who AS "from", body AS text, at FROM hits WHERE hits MATCH ? AND room IN (${marks}) ORDER BY rank, rowid DESC LIMIT ?`)
-      .all<IndexHit>(match, ...rooms, Math.max(1, Math.min(limit, 500)));
+      .query<IndexHit, (string | number)[]>(`SELECT rowid AS seq, rank, room, who AS "from", body AS text, at FROM hits WHERE hits MATCH ? AND room IN (${marks}) ORDER BY rank, rowid DESC LIMIT ?`)
+      .all(match, ...rooms, Math.max(1, Math.min(limit, 500)));
   }
 
   around(seq: number, rooms: readonly string[], span: number): IndexHit[] {
@@ -116,16 +117,16 @@ export class SearchIndex {
     const marks = rooms.map(() => "?").join(", ");
     const wide = Math.max(1, Math.min(span, 500));
     return this.db
-      .prepare(`SELECT rowid AS seq, 0 AS rank, room, who AS "from", body AS text, at FROM hits WHERE rowid BETWEEN ? AND ? AND room IN (${marks}) ORDER BY rowid`)
-      .all<IndexHit>(seq - wide, seq + wide, ...rooms);
+      .query<IndexHit, (string | number)[]>(`SELECT rowid AS seq, 0 AS rank, room, who AS "from", body AS text, at FROM hits WHERE rowid BETWEEN ? AND ? AND room IN (${marks}) ORDER BY rowid`)
+      .all(seq - wide, seq + wide, ...rooms);
   }
 
   rows(): { seq: number; room: string; text: string }[] {
-    return this.db.prepare("SELECT rowid AS seq, room, body AS text FROM hits ORDER BY rowid").all<{ seq: number; room: string; text: string }>();
+    return this.db.query<{ seq: number; room: string; text: string }, []>("SELECT rowid AS seq, room, body AS text FROM hits ORDER BY rowid").all();
   }
 
   count(): number {
-    return this.db.prepare("SELECT COUNT(*) AS n FROM hits").get<{ n: number }>()?.n ?? 0;
+    return this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM hits").get()?.n ?? 0;
   }
 
   bytes(): Uint8Array {

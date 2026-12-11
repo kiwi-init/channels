@@ -2,7 +2,6 @@
 // main-eb.ts and preload-eb.ts; renderer-neutral on purpose (no node imports),
 // so ui/ can type against it without touching this process.
 
-import type { AgentStart, AgentStarted, AgentStop, AgentStopped, AgentSwitch, AgentSwitched } from "@kiwi/core/agent-start.ts";
 import type { UiCommand } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
@@ -442,12 +441,6 @@ export interface KiwiBridge {
   bringBackOnly(picks: UpPick[]): Promise<UpOutcome[] | null>;
   upReports(ids: string[]): Promise<UpReport[] | null>;
   setLauncher(seat: UpPick, words: string): Promise<LauncherAnswer>;
-  /** Starts an agent on this computer with `kiwi spawn --code`: joined on the invite, then running headless under kiwi run, with a log. */
-  startAgent(start: AgentStart): Promise<AgentStarted>;
-  /** Stops an agent running headless on this computer with `kiwi run --stop`, and keeps the daemon from starting it again. */
-  stopAgent(stop: AgentStop): Promise<AgentStopped>;
-  /** Restarts an agent running headless on this computer on another harness with `kiwi run --switch`, in the same seat and folder. */
-  switchAgent(to: AgentSwitch): Promise<AgentSwitched>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;
   /** Put the bundled kiwi binary in ~/.kiwi/bin and on the PATH (the app also does this on every start). */
@@ -470,15 +463,11 @@ export interface KiwiBridge {
   /** Restart into the downloaded update. */
   installUpdate(): Promise<boolean>;
   checkUpdate(): Promise<UpdateCheckView>;
-  updateTrack(): Promise<"stable" | "rc">;
-  setUpdateTrack(to: "stable" | "rc"): Promise<"stable" | "rc">;
   movedApp(): Promise<MovedView | null>;
   dismissMovedApp(): Promise<void>;
   openExternal(url: string): Promise<void>;
   copyText(text: string): Promise<void>;
   saveFile(name: string, text: string): Promise<string>;
-  /** The system folder picker, opened at start (the home folder when empty); null when the person cancels. */
-  chooseFolder(start: string): Promise<string | null>;
   takeDroppedFiles(): Promise<DroppedFile[]>;
   takePastedImage(): Promise<PastedImage | null>;
   compressImage(data: string, limit: number): Promise<PastedImage>;
@@ -502,7 +491,7 @@ export interface KiwiBridge {
   onFrost(cb: (on: boolean) => void): () => void;
   getAccentColor(): Promise<string | null>;
   /** What this app can run: its UI contract version and the channel calls it serves, so a newer UI hides what it can't do. */
-  capabilities(): Promise<{ contract: string; channelCalls: string[]; user?: string }>;
+  capabilities(): Promise<{ contract: string; channelCalls: string[] }>;
   onAccent(cb: (color: string | null) => void): () => void;
   setPersonalities(list: Personality[]): Promise<void>;
   contextLine(): Promise<"on" | "off" | null>;

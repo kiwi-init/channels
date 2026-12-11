@@ -34,7 +34,6 @@ import {
   type Kind,
   type Message,
   type Step,
-  type ForkedFrom,
 } from "@kiwi/core/protocol.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { canPost, describeScopes, refusal } from "@kiwi/core/scopes.ts";
@@ -49,7 +48,6 @@ import {
   landingTouchedByClose,
   leadForAsk,
   nextIn,
-  MAIN_LEAD_ONLY,
   ON_HOLD,
   ownerOf,
   placeIn,
@@ -59,7 +57,6 @@ import {
   type ChannelState,
   handedToLead,
   leadHoldsFor,
-  wireRoom,
 } from "@kiwi/core/state.ts";
 import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
 import { addressed, blockMedia, docPlaceOfMessage, dropBlock, editBlock, readDoc, writeBlock, type DocPlace } from "./docs.ts";
@@ -135,15 +132,7 @@ export class SessionMessaging extends SessionListen {
       if (opts.task !== undefined && !state.tasks.has(opts.task)) return yield* new Rejected(`no task ${taskId(opts.task)}`);
       if (opts.dm && (to?.length !== 1 || to[0] === this.me || !state.members.get(to[0]!)?.active)) return yield* new Rejected("a direct message goes to exactly one other member: --to @name");
       const inThread = !!opts.re?.length;
-      const me = state.members.get(this.me);
-      const wire = wireRoom(state, room);
-      const aboutSpec = wire.spec !== undefined && !inThread && opts.task === undefined ? wire.spec : undefined;
-      const thread = inThread ? opts.re![0]! : aboutSpec;
-      const parentPlace = thread !== undefined ? state.placeOf.get(thread) : undefined;
-      const toMain =
-        !opts.ev && (wire.room ?? GENERAL_ROOM) === GENERAL_ROOM && (thread !== undefined ? parentPlace?.kind !== "task" && parentPlace?.kind !== "dm" : opts.task === undefined && !opts.dm);
-      if (state.mainLeadOnly && toMain && me && !isPerson(me) && this.me !== state.lead && !opts.esc && !opts.permission) return yield* new Rejected(MAIN_LEAD_ONLY);
-      const sending = { ...opts, to, room: wire.room, ...(aboutSpec !== undefined ? { re: [aboutSpec] } : {}), ...(inThread ? { task: undefined, dm: undefined } : {}) };
+      const sending = { ...opts, to, room, ...(inThread ? { task: undefined, dm: undefined } : {}) };
       const seq = yield* this.ch.fx.send(body, { ...sending, wake: wakeList(state, this.me, sending) });
       return seq;
     },
@@ -286,7 +275,7 @@ export class SessionMessaging extends SessionListen {
       const to = orig.from === this.me ? orig.to : [orig.from];
       yield* this.mayI({ kind, to });
       const block = at && kind === "msg" ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, extra.files) } : undefined;
-      const replying = { to, kind, re: [seq], side: true, imgs, room: wireRoom(state, state.roomOf.get(seq) ?? orig.room).room, ...extra, ...(block ? { block } : {}) };
+      const replying = { to, kind, re: [seq], side: true, imgs, room: state.roomOf.get(seq) ?? orig.room, ...extra, ...(block ? { block } : {}) };
       const me = state.members.get(this.me);
       const shared = orig.from !== this.me && !(orig.to?.length === 1 && orig.to[0] === this.me) && !(me && isPerson(me));
       const asked = state.lead === this.me || !!orig.to?.includes(this.me) || mentionsOf(orig.body).has(this.me.toLowerCase());
@@ -585,12 +574,6 @@ export class SessionMessaging extends SessionListen {
     const late = checkChangeRefusal(landingTouchedByClose(state.tasks, state.checks, ask), { person: !!me && isPerson(me), lead }, "closes a check on");
     if (late) return yield* new Rejected(late);
     return yield* this.event({ op: "ask.close", ask, ...(why ? { why } : {}) }, why ? `closed #${ask}: ${why}` : `closed #${ask}`, undefined, ask);
-  });
-
-  readonly forkRoom = Effect.fn("AgentSession.forkRoom")({ self: this }, function* (this: SessionMessaging, room: { id: string; name: string }, forkedFrom: ForkedFrom, source: string) {
-    const seq = yield* this.event({ op: "room.create", ...room, forkedFrom }, `forked #${source}`);
-    yield* this.confirm(seq);
-    return seq;
   });
 
   readonly setFact = Effect.fn("AgentSession.setFact")({ self: this }, function* (this: SessionMessaging, key: string, value: string, ttlSec?: number) {
