@@ -6,7 +6,8 @@ import { JOIN_SCHEME } from "./src/deep-links.ts";
 
 const DEV_ID = `${RELEASE_ID}.dev`;
 const identifier = process.env.CHANNELS_EB_TEST === "1" ? TEST_ID : (process.env.CHANNELS_EB_IDENTIFIER ?? (process.env.CHANNELS_EB_RELEASE === "1" ? RELEASE_ID : DEV_ID));
-const officialUi = identifier === RELEASE_ID || identifier === DEV_ID;
+// The v2 branch ships its UI inside the app: the published UI channel is main's, which is v1, so a v2 build never boots it.
+const officialUi = false;
 const devBuild = identifier === DEV_ID || process.env.CHANNELS_EB_LOCAL_UI === "1";
 
 export default {

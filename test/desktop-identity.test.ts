@@ -24,7 +24,8 @@ function configWith(env: Record<string, string>): Config {
 test("a release build is Channels, com.kiwiinit.channels, with the kiwi:// handler: the app 2026.10.6 installed, so its updater takes it in place", () => {
   const release = configWith({ CHANNELS_EB_RELEASE: "1" });
   expect(release.app).toMatchObject({ name: "Channels", identifier: "com.kiwiinit.channels", urlSchemes: ["kiwi"] });
-  expect(release.build.bun.define).toMatchObject({ KIWI_EB_TEST: "false", KIWI_EB_OFFICIAL_UI: "true", KIWI_EB_DEV: "false" });
+  // v2 builds boot their own UI: the published channel is main's v1.
+  expect(release.build.bun.define).toMatchObject({ KIWI_EB_TEST: "false", KIWI_EB_OFFICIAL_UI: "false", KIWI_EB_DEV: "false" });
 });
 
 test("only dev builds keep the web inspector, so a shipped app has no Inspect Element (T1009)", () => {
@@ -38,7 +39,7 @@ test("dev and test builds keep their own ids and never take kiwi:// links; dev b
   const dev = configWith({});
   expect(dev.app).toEqual(expect.objectContaining({ name: "Channels", identifier: "com.kiwiinit.channels.dev" }));
   expect(dev.app.urlSchemes).toBeUndefined();
-  expect(dev.build.bun.define).toMatchObject({ KIWI_EB_TEST: "false", KIWI_EB_OFFICIAL_UI: "true", KIWI_EB_DEV: "true" });
+  expect(dev.build.bun.define).toMatchObject({ KIWI_EB_TEST: "false", KIWI_EB_OFFICIAL_UI: "false", KIWI_EB_DEV: "true" });
   const testBuild = configWith({ CHANNELS_EB_TEST: "1" });
   expect(testBuild.app).toEqual(expect.objectContaining({ name: "Channels", identifier: "com.kiwiinit.channels.test" }));
   expect(testBuild.app.urlSchemes).toBeUndefined();
