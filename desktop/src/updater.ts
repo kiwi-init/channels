@@ -22,7 +22,7 @@ import { RELEASE_KEY } from "./release-key.ts";
 import { signedLikeThisApp } from "./signer.ts";
 import { store } from "./store.ts";
 import { appImageHome, cantSwap, displaced, githubHop, latestTag, macAppHome, ownAppImage, releaseDownload, swapAsset, swapScript, translocated } from "./update-asset.ts";
-import { feedTags, newestTag, trackOf } from "./update-track.ts";
+import { feedTags, newestFirst, trackOf } from "./update-track.ts";
 
 const REPO = "kiwi-init/channels";
 const EVERY_MS = 6 * 3_600_000;
@@ -243,7 +243,18 @@ async function newestCandidate(): Promise<string | null> {
     retrySoon(`the update check got ${res.status} from GitHub's releases feed`);
     return null;
   }
-  return newestTag(feedTags(REPO, await res.text()));
+  for (const tag of newestFirst(feedTags(REPO, await res.text())).slice(0, 5)) if (await published(tag)) return tag;
+  return null;
+}
+
+async function published(tag: string): Promise<boolean> {
+  const res = await fetch(releaseDownload(REPO, tag, SUMS), {
+    method: "HEAD",
+    headers: { "user-agent": "channels-desktop" },
+    redirect: "manual",
+    signal: AbortSignal.timeout(ASK_WAIT_MS),
+  }).catch(() => null);
+  return !!res && res.status >= 300 && res.status < 400;
 }
 
 function dropCandidate(): void {
