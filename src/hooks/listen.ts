@@ -51,7 +51,9 @@ const ANSWERED_WAIT_MS = 20_000;
 const DOC_POLL_MS = 1_000;
 const SLOT_RETRY_FIRST_MS = 2_000;
 const SLOT_RETRY_MAX_MS = 60_000;
-export const SLOT_GIVE_UP_MS = 2 * 60_000;
+// A daemon that stays out of reach ends the hook after these tries (about two minutes), so a hook
+// on a computer whose daemon can't start doesn't wait, and start daemons, for the session's life.
+const SLOT_RETRIES = 6;
 
 const tune = Effect.fn("Hooks.tune")(function* ({ b, cfg }: Served, who: Here, woke: Effect.Effect<void, never, Scope.Scope>) {
   const s = yield* openSession(b.alias, cfg, b.as);
@@ -120,14 +122,14 @@ type Arming = { kind: "armed"; tuned: Tuned } | { kind: "not-needed" } | { kind:
 const arm = Effect.fn("Hooks.arm")(function* (seat: Served, who: Here, woke: Effect.Effect<void, never, Scope.Scope>) {
   const { b } = seat;
   if (!wakeOn(loadConfig(), b.alias, b.as) || isListening(b.alias, b.as)) return { kind: "not-needed" } satisfies Arming;
-  const giveUpAt = Date.now() + SLOT_GIVE_UP_MS;
   const slot = yield* Effect.promise(() => takeListenSlot(b.alias, b.as, who.session ?? "")).pipe(
     Effect.repeat({
-      while: (got) => got.kind === "unreachable" && Date.now() < giveUpAt && (!who.pid || alive(who.pid)),
+      while: (got) => got.kind === "unreachable" && (!who.pid || alive(who.pid)),
+      times: SLOT_RETRIES,
       schedule: Schedule.min([Schedule.exponential(SLOT_RETRY_FIRST_MS), Schedule.spaced(SLOT_RETRY_MAX_MS)]),
     }),
   );
-  if (slot.kind === "unreachable") return { kind: "failed", b, why: `no kiwi daemon answered within ${SLOT_GIVE_UP_MS / 60_000} minutes` } satisfies Arming;
+  if (slot.kind === "unreachable") return { kind: "not-needed" } satisfies Arming;
   if (slot.kind === "taken") return { kind: "failed", b, why: `the listen slot for ${b.as} in ${b.alias} is held by ${holderWords(slot.holder)}` } satisfies Arming;
   const release = () => slot.slot.close();
   yield* Effect.addFinalizer(() => Effect.sync(release));

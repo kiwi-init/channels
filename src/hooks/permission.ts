@@ -13,9 +13,23 @@ import { home, Keystore } from "../config.ts";
 import { sameSeat, seatsHeldAnywhere, type Binding } from "../seats.ts";
 import { PERMISSION_SECONDS } from "./install/claude.ts";
 import { pendingCall, watchCall, type PendingCall, type Settled } from "./permission-call.ts";
+import { LOOP_ENV } from "./loop-wait.ts";
+import { upLaunch } from "../hold.ts";
 
 const POLL_MS = 500;
 const WAIT_MS = (PERMISSION_SECONDS - 60) * 1000;
+// In a person's own terminal Claude Code shows its prompt only once this hook ends, so the app gets
+// a short while to answer and the terminal then asks as usual: no prompt waits half an hour there.
+// A session kiwi started (kiwi loop, kiwi up) or one an SDK host runs (the prompt shows alongside)
+// keeps the long wait.
+export const TERMINAL_WAIT_MS = 60_000;
+
+export function permissionWaitMs(env: Record<string, string | undefined> = process.env): number {
+  const entry = env["CLAUDE_CODE_ENTRYPOINT"];
+  const terminal = entry === undefined || entry === "" || entry === "cli";
+  const kiwiStarted = env[LOOP_ENV] === "1" || upLaunch(env) !== null;
+  return terminal && !kiwiStarted ? TERMINAL_WAIT_MS : WAIT_MS;
+}
 const CLOSE_MS = 3_000;
 const FOLD_TRIES = 10;
 const FOLD_WAIT_MS = 500;
@@ -208,7 +222,7 @@ const listenForSignals = Effect.acquireRelease(
 
 const waitForAnswer = Effect.fn("Hooks.permission.wait")(function* (s: Asking, input: PermissionInput, call: PendingCall, transcript: string, claudePid: number | null, held: Held, signals: Signals) {
   const id = randomUUID();
-  const expiresAt = Date.now() + WAIT_MS;
+  const expiresAt = Date.now() + permissionWaitMs();
   const shown = permissionShown({ tool_name: input.tool_name, tool_input: input.tool_input, cwd: shownCwd(input.cwd), mcp_server: input.mcp_server }, randomBytes(18).toString("base64url"), expiresAt);
   if (!shown) return null;
   const { state } = yield* s.state();

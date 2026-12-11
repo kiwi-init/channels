@@ -132,6 +132,13 @@ export function launcherScript(bun: string, cli: string, self: string): string {
     "#!/bin/sh",
     `bun=${q(bun)}`,
     `cli=${q(cli)}`,
+    // kiwi takes KIWI_LAUNCHER out of its environment as it starts, so finding it set here means
+    // a launcher started this one without kiwi running in between: a launcher whose Bun is a
+    // launcher again would exec itself forever. It stops instead, and says why.
+    'if [ -n "${KIWI_LAUNCHER:-}" ] || [ "$bun" -ef "$0" ] || [ "$cli" -ef "$0" ]; then',
+    `  echo ${q("kiwi: this launcher would start itself again, not kiwi. Open Channels again to repair it, or install kiwi on its own: curl -fsSL https://channels.kiwiinit.com/install | sh")} >&2`,
+    "  exit 126",
+    "fi",
     'if [ ! -x "$bun" ] || [ ! -f "$cli" ]; then',
     `  echo ${q("kiwi: the Channels app this kiwi runs on was moved or removed. Open Channels again, or install kiwi on its own: curl -fsSL https://channels.kiwiinit.com/install | sh")} >&2`,
     "  exit 127",
@@ -146,20 +153,18 @@ export function launcherScript(bun: string, cli: string, self: string): string {
   ].join("\n");
 }
 
-/** Whether a launcher at dest would run itself: its CLI is the launcher's own file. */
-export function launchesItself(cli: string, dest: string): boolean {
-  const real = (p: string) => {
-    try {
-      return fs.realpathSync(p);
-    } catch {
-      return path.resolve(p);
-    }
-  };
-  return real(cli) === real(dest);
+function same(a: string, b: string): boolean {
+  try {
+    const x = fs.statSync(a);
+    const y = fs.statSync(b);
+    return x.dev === y.dev && x.ino === y.ino;
+  } catch {
+    return path.resolve(a) === path.resolve(b);
+  }
 }
 
 async function launch(bun: string, bundled: string, out: string, dest: string): Promise<void> {
-  if (launchesItself(bundled, dest)) throw new Error(`the kiwi launcher at ${dest} would run itself: the app's CLI is that same file`);
+  if (same(bun, dest) || same(bundled, dest)) throw new Error(`the kiwi launcher at ${dest} would start itself (its Bun is ${bun}, its CLI ${bundled})`);
   await fs.promises.writeFile(out, launcherScript(bun, path.resolve(bundled), dest), { mode: 0o755 });
   await run(out, ["--version"], "the kiwi CLI on the app's Bun doesn't run");
 }
