@@ -11,8 +11,14 @@ let roster: Roster;
 
 type Draft = Omit<Message, "seq" | "rts" | "sigOk" | "v" | "id" | "ts" | "pk" | "sig">;
 
-async function signedLog(drafts: Draft[]): Promise<Message[]> {
+// Spec rooms are how a v2 channel lays out its specs: every log here starts with the switch the v2 app turns on, at seq 0
+// so the asks keep their numbers.
+async function signedLog(drafts: Draft[], v2 = true): Promise<Message[]> {
   const out: Message[] = [];
+  if (v2) {
+    const p = await sign(ids.jow!, { v: 1 as const, id: crypto.randomUUID(), ts: T0 - 1_000, from: "jow", kind: "event", body: "", ev: { op: "main.lead.set", on: true } });
+    out.push({ ...p, seq: 0, rts: T0 - 1_000, sigOk: await verify(p) } as Message);
+  }
   for (const [i, d] of drafts.entries()) {
     const ts = T0 + i * 1_000;
     const p = await sign(ids[d.from]!, { v: 1 as const, id: crypto.randomUUID(), ts, ...d });
@@ -62,10 +68,10 @@ describe("an approved spec becomes a room", () => {
       await signedLog([
         say("ana", "labels out?"),
         write("lead", 1, SPEC),
-        say("dev", "does it need the 3D labels too?", { re: [1] }),
+        say("jow", "does it need the 3D labels too?", { re: [1] }),
         approve("ana", 1, 2),
         say("ana", "no, flat ones only", { re: [1] }),
-        say("dev", "ok", { re: [5] }),
+        say("jow", "ok", { re: [5] }),
       ]),
       roster,
       T0,
@@ -114,7 +120,12 @@ describe("an approved spec becomes a room", () => {
       say("ana", "remember the BOM for Excel", { re: [1] }),
     ]);
     const s = fold(log, roster, T0);
-    expect(recipients(log[5]!, s).sort()).toEqual(["dev", "lead"]);
+    expect(
+      recipients(
+        log.find((m) => m.seq === 6)!,
+        s,
+      ).sort(),
+    ).toEqual(["dev", "lead"]);
   });
 
   test("a spec's room never rides the wire: a word sent there is a reply to the spec's ask, so an older app folds it the same", async () => {
@@ -133,5 +144,28 @@ describe("an approved spec becomes a room", () => {
     expect(formatSpecs(s)).toStartWith("#1 Export annotations as CSV (#export-annotations-as-csv) · approved");
     expect(formatSpec(s, spec)).toContain("its room: #export-annotations-as-csv, where its talk and its tasks' threads land");
     expect(planningText(s, spec)).toContain("kiwi send --to '#spec:1'");
+  });
+});
+
+describe("a v1 channel keeps its specs in main (spec rooms are the v2 layout)", () => {
+  test("approving a spec in a channel the v2 app didn't start opens no room, and its talk and task threads stay where they were", async () => {
+    const log = await signedLog(
+      [
+        say("ana", "labels out?"),
+        write("lead", 1, SPEC),
+        approve("ana", 1, 2),
+        ev("lead", { op: "task.add", title: "CSV writer" }, 1),
+        ev("dev", { op: "task.claim", task: 4 }),
+        say("ana", "remember the BOM for Excel", { re: [1] }),
+        say("dev", "on it", { task: 4 }),
+      ],
+      false,
+    );
+    const s = fold(log, roster, T0);
+    expect(s.specs.get(1)?.room).toBeUndefined();
+    expect([...s.rooms.values()].some((r) => r.spec !== undefined)).toBe(false);
+    expect(roomOf(s, 6)).toBe(GENERAL_ROOM);
+    expect(roomOf(s, 7)).toBe(GENERAL_ROOM);
+    expect(planningText(s, s.specs.get(1)!)).not.toContain("its room");
   });
 });

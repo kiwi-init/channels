@@ -71,7 +71,17 @@ export interface ThreadChoice {
   undm?: true;
 }
 
-function workOf(state: Pick<ChannelState, "tasks" | "lead" | "members">, me: string, to: string, body: string): number | undefined {
+/**
+ * A channel laid out the v2 way: the owner keeps its main chat to the coordinator and people, which the v2 app turns on
+ * for every channel it starts. Only there do approved specs get rooms and agents' sends get filed into tasks' threads;
+ * a v1 channel keeps the routing it always had.
+ */
+export const v2Channel = (state: { mainLeadOnly?: boolean | undefined }): boolean => state.mainLeadOnly === true;
+
+type Routed = Pick<ChannelState, "tasks" | "lead" | "members"> & { mainLeadOnly?: boolean | undefined };
+
+function workOf(state: Routed, me: string, to: string, body: string): number | undefined {
+  if (!v2Channel(state)) return undefined;
   const kind = (name: string) => [...state.members].find(([n]) => n.toLowerCase() === name.toLowerCase())?.[1].kind;
   if (kind(me) === "human" || kind(to) === undefined || kind(to) === "human") return undefined;
   if (state.lead === me) return leadsTaskOf(state, `@${to} ${body}`);
@@ -98,7 +108,7 @@ export function leadsTaskOf(state: Pick<ChannelState, "tasks" | "members">, body
   return doing.length === 1 ? doing[0]!.id : theirs.length === 1 ? theirs[0]!.id : undefined;
 }
 
-export function chooseThread(state: Pick<ChannelState, "tasks" | "lead" | "members">, me: string, a: ThreadAsk): ThreadChoice | string {
+export function chooseThread(state: Routed, me: string, a: ThreadAsk): ThreadChoice | string {
   if ([a.task !== undefined, !!a.main, !!a.room, !!a.dm].filter(Boolean).length > 1)
     return "say one place: a task (--to T7), #general (--to '#general'), a room (--to '#room') or a direct thread (--to @name)";
   if (a.dm) {
@@ -109,7 +119,7 @@ export function chooseThread(state: Pick<ChannelState, "tasks" | "lead" | "membe
   if (a.room) return { room: a.room };
   if (a.main || a.reply) return {};
   if (state.lead === me) {
-    const briefs = a.body ? leadsTaskOf(state, a.body) : undefined;
+    const briefs = a.body && v2Channel(state) ? leadsTaskOf(state, a.body) : undefined;
     return briefs === undefined ? {} : { task: briefs, briefs };
   }
   const doing = [...state.tasks.values()].filter((t) => t.owner === me && t.state === "doing").map((t) => t.id);

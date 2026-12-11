@@ -27,7 +27,7 @@ import { checkAnswered, checkClosed, checkStep, migrateChecks, questionAnswered,
 import { choiceIn } from "../checks.ts";
 import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
-import { dmPlace, MAIN, summarize } from "./places.ts";
+import { dmPlace, MAIN, summarize, v2Channel } from "./places.ts";
 import { rootOf, sentTo } from "../room-rules.ts";
 import { askHeadOf, askOfMessage, fileTask, readHandedOver } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
@@ -501,7 +501,8 @@ export function cursor(
   const roomOf = shown<number, string>(from?.roomOf);
   const openSpecRoom = (ask: number, by: string, at: number) => {
     const spec = specs.get(ask);
-    if (!spec || spec.room || (roomOf.get(ask) ?? GENERAL_ROOM) !== GENERAL_ROOM || (placeOf.get(ask) ?? MAIN).kind !== "main") return;
+    // A room for each approved spec is how v2 lays a channel out: a v1 channel keeps its specs' talk and threads in main.
+    if (!v2Channel(ctx) || !spec || spec.room || (roomOf.get(ask) ?? GENERAL_ROOM) !== GENERAL_ROOM || (placeOf.get(ask) ?? MAIN).kind !== "main") return;
     const room = rooms.get(specRoomId(ask)) ?? specRoom(rooms, spec, askHeads.get(ask), by, at);
     rooms.set(room.id, room);
     specs.set(ask, { ...spec, room: room.id });
