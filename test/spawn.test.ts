@@ -38,10 +38,10 @@ describe("the agent joins, then runs headless", () => {
     expect(line).toContain("-u KIWI_HEADLESS");
   });
 
-  test("from the app: no channel yet, so kiwi run finds its seat by its folder, and the invite rides on the join", () => {
+  test("from the app: no channel alias yet, so kiwi run names its channel by the join code, and the invite rides on the join", () => {
     const line = spawnScript(["kiwi"], { code: "mc2-abc-def", handle: "lead", invite: "tok_1", pref: { harness: "claude" } });
     expect(line).toContain("kiwi join mc2-abc-def --as lead --harness claude --timeout 10m --invite tok_1 --model default &&");
-    expect(line).toContain("kiwi run --harness claude --as lead");
+    expect(line).toContain("kiwi run --harness claude --code mc2-abc-def --as lead");
     expect(line).not.toContain(" -c ");
   });
 });
