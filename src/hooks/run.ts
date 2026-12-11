@@ -31,7 +31,7 @@ function heldOrNamed(who: Here, session: string | undefined, model: string | und
 // A hook's own children inherit this, so a kiwi hook started from inside another one (a shim or
 // launcher that resolves back to a hook, a harness a hook started) does nothing and ends at once,
 // and can't fork itself without end. The daemon a hook starts doesn't inherit it (spawnDaemon).
-export const IN_HOOK_ENV = "KIWI_IN_HOOK";
+const IN_HOOK_ENV = "KIWI_IN_HOOK";
 
 const nested = !!process.env[IN_HOOK_ENV];
 

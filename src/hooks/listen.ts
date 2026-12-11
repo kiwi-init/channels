@@ -53,7 +53,7 @@ const SLOT_RETRY_FIRST_MS = 2_000;
 const SLOT_RETRY_MAX_MS = 60_000;
 // A daemon that stays out of reach ends the hook after these tries (about two minutes), so a hook
 // on a computer whose daemon can't start doesn't wait, and start daemons, for the session's life.
-export const SLOT_RETRIES = 6;
+const SLOT_RETRIES = 6;
 
 const tune = Effect.fn("Hooks.tune")(function* ({ b, cfg }: Served, who: Here, woke: Effect.Effect<void, never, Scope.Scope>) {
   const s = yield* openSession(b.alias, cfg, b.as);
