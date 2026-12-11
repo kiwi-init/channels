@@ -1,4 +1,4 @@
-export const UI_CONTRACT = "3.14.0";
+export const UI_CONTRACT = "3.15.0";
 
 export const UI_REQUIRES = "3.0.0";
 
@@ -197,6 +197,7 @@ export const UI_SURFACE_DELTAS: readonly (readonly [string, SurfaceDelta])[] = [
   ["3.12.0", { add: [], remove: [] }],
   ["3.13.0", { add: ["kiwi.upReports"], remove: [] }],
   ["3.14.0", { add: ["kiwi.setLauncher"], remove: [] }],
+  ["3.15.0", { add: ["kiwi.setUpdateTrack", "kiwi.updateTrack"], remove: [] }],
 ];
 
 export function buildSurfaces(firstVersion: string, firstSurfaces: readonly string[], deltas: readonly (readonly [string, SurfaceDelta])[]): Record<string, readonly string[]> {

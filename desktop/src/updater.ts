@@ -1,5 +1,5 @@
 // Keeping the app itself current, from proper releases only: GitHub's "latest release" never names a
-// pre-release, so release candidates never reach anyone who didn't download one. Checked at start and
+// pre-release, so release candidates reach only those who turned them on in Settings › About. Checked at start and
 // every few hours; a newer one is downloaded in the background, checked against the release's
 // SHA256SUMS (on Linux, only once SHA256SUMS.minisig verifies it with the key pinned in
 // release-key.ts), and put in place the next time the app quits (or now, from "Restart to update").
@@ -20,7 +20,9 @@ import { logMainError } from "./main-log.ts";
 import { minisignVerifies } from "./minisign.ts";
 import { RELEASE_KEY } from "./release-key.ts";
 import { signedLikeThisApp } from "./signer.ts";
+import { store } from "./store.ts";
 import { appImageHome, cantSwap, displaced, githubHop, latestTag, macAppHome, ownAppImage, releaseDownload, swapAsset, swapScript, translocated } from "./update-asset.ts";
+import { feedTags, newestTag, trackOf } from "./update-track.ts";
 
 const REPO = "kiwi-init/channels";
 const EVERY_MS = 6 * 3_600_000;
@@ -219,9 +221,7 @@ async function adoptStage(): Promise<void> {
   console.log(`Channels: the update to ${kept.version} downloaded before is still good, so it isn't downloaded again`);
 }
 
-async function check(): Promise<UpdateCheck> {
-  if (fetching && current) return current;
-  await (adopted ??= adoptStage());
+async function newestStable(): Promise<string | null> {
   const res = await fetch(`https://github.com/${REPO}/releases/latest`, {
     headers: { "user-agent": "channels-desktop" },
     redirect: "manual",
@@ -229,9 +229,36 @@ async function check(): Promise<UpdateCheck> {
   });
   if (res.status < 300 || res.status >= 400) {
     retrySoon(`the update check got ${res.status} from GitHub, not the latest release's redirect`);
-    return { state: "failed" };
+    return null;
   }
-  const tag = latestTag(REPO, res.headers.get("location"));
+  return latestTag(REPO, res.headers.get("location"));
+}
+
+async function newestCandidate(): Promise<string | null> {
+  const res = await fetch(`https://github.com/${REPO}/releases.atom`, {
+    headers: { "user-agent": "channels-desktop" },
+    signal: AbortSignal.timeout(ASK_WAIT_MS),
+  });
+  if (!res.ok) {
+    retrySoon(`the update check got ${res.status} from GitHub's releases feed`);
+    return null;
+  }
+  return newestTag(feedTags(REPO, await res.text()));
+}
+
+function dropCandidate(): void {
+  if (!staged?.version.includes("-") || fetching) return;
+  if (staged.dir) fs.rmSync(staged.dir, { recursive: true, force: true });
+  staged = null;
+  current = null;
+}
+
+async function check(): Promise<UpdateCheck> {
+  if (fetching && current) return current;
+  await (adopted ??= adoptStage());
+  const candidates = trackOf(store.track, host().app.version()) === "rc";
+  if (!candidates) dropCandidate();
+  const tag = candidates ? await newestCandidate() : await newestStable();
   if (!tag) return { state: "failed" };
   const version = tag.slice(1);
   if (compareVersions(version, host().app.version()) <= 0) return { state: "current", version: host().app.version() };
