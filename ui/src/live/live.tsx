@@ -2,10 +2,11 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react"
 
 import type { HarnessRow } from "@kiwi/core/harnesses.ts"
 import type { Personality } from "@kiwi/core/personality.ts"
+import { openAt } from "@kiwi/core/open-link.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import { useAutoApproval } from "@kiwi/app/auto-approval.ts"
 import { parseHash } from "@kiwi/channel/hash.ts"
-import { loadMember, loadPending } from "@kiwi/channel/store.ts"
+import { allMembers, loadMember, loadPending } from "@kiwi/channel/store.ts"
 import { useChannelList, type ChannelRow } from "@kiwi/channel/list.ts"
 import { joinCodeFromLink } from "@kiwi/app/deep-link.ts"
 import { adoptThisComputer } from "@kiwi/app/computers.ts"
@@ -19,8 +20,8 @@ import { useAccount, useEnrolling, useGithubGate, useGithubSignIn } from "~/live
 import { makeActions } from "~/live/actions"
 import { OpenMember, type View } from "~/live/channel"
 import { iconUrl } from "~/live/icon"
-import { hashTarget, messageOfLink } from "~/live/links"
-import { openFromNote } from "~/live/open-message"
+import { hashTarget, messageOfLink, openTarget, type OpenTarget } from "~/live/links"
+import { openFromNote, openMessage, openTask } from "~/live/open-message"
 import { harnessChoices } from "~/live/harness-rows"
 import { OpenPending, pendingTitle } from "~/live/pending"
 import { usePrefs } from "~/live/prefs"
@@ -29,7 +30,9 @@ import { useDeviceLists } from "~/live/devices"
 import { useGone, useHome, useOpened } from "~/live/store"
 import type { App, ChannelTile, HomeChannel } from "~/model"
 import { useOwned } from "~/live/owned"
+import { t } from "~/i18n/i18n"
 import { later } from "~/kit/later"
+import { announce } from "~/kit/toasts"
 import type { Go } from "~/nav"
 
 const HomeMembers = later(() => import("~/live/home").then((m) => m.HomeMembers))
@@ -141,6 +144,13 @@ export function useLive(open: string | null): App {
   )
 }
 
+function openHere(target: OpenTarget, showChannel: (code: string) => void): void {
+  if (target.kind === "unknown") return announce(t("live.open.not.here"))
+  showChannel(target.code)
+  if (target.kind === "ask") openMessage(target.code, target.seq, true)
+  if (target.kind === "task") openTask(target.code, target.task)
+}
+
 function useOpenLinks(go: (g: Go) => void, ready: boolean) {
   const take = useRef<(code: string, jump?: true) => void>(() => {})
   useEffect(() => {
@@ -170,8 +180,15 @@ function useOpenLinks(go: (g: Go) => void, ready: boolean) {
       void b
         .getDeepLink()
         .then((url) => {
-          const code = url ? joinCodeFromLink(url) : null
-          if (!url || !code) return
+          if (!url) return
+          const at = openAt(url)
+          if (at)
+            return openTarget(
+              at,
+              allMembers().map((m) => m.code)
+            ).then((target) => openHere(target, (c) => take.current(c, true)))
+          const code = joinCodeFromLink(url)
+          if (!code) return
           const seq = messageOfLink(url)
           if (seq) openFromNote(code, seq, (c) => take.current(c, true))
           else take.current(code)

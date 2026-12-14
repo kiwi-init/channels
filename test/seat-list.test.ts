@@ -5,6 +5,7 @@ import { fold, type ChannelState, type Roster } from "@kiwi/core/state.ts";
 import type { SeatRecord } from "../src/config.ts";
 import type { Liveness } from "../src/hold.ts";
 import { boundSeats, listedSeats, seatListLines } from "../src/seat-list.ts";
+import { openAt, openTag } from "@kiwi/core/open-link.ts";
 
 const NAMES = ["jon", "owl", "win", "mac"] as const;
 type Name = (typeof NAMES)[number];
@@ -58,6 +59,9 @@ const cfg: Parameters<typeof boundSeats>[0] = {
   },
 };
 
+const TAG = await openTag("ab".repeat(16));
+const TAGS = new Map([["here", TAG]]);
+
 const live =
   (dead: readonly number[] = []) =>
   (b: SeatRecord): Liveness =>
@@ -97,7 +101,7 @@ describe("what kiwi seat list says of each seat", () => {
     const c = channel();
     const t = await c.add("win", "ship the list");
     await c.start("win", t);
-    const out = listedSeats(boundSeats(cfg, live()), new Map([["here", c.state()]]), NOW);
+    const out = listedSeats(boundSeats(cfg, live()), new Map([["here", c.state()]]), TAGS, NOW);
     expect(out[0]).toEqual({
       channel: "here",
       handle: "win",
@@ -111,9 +115,10 @@ describe("what kiwi seat list says of each seat", () => {
       state: "working",
       task: { id: `T${t}`, title: "ship the list" },
       gate: null,
+      link: `kiwi://open/${TAG}?task=T${t}`,
       stale: false,
     });
-    expect(out[1]).toMatchObject({ handle: "mac", state: "idle", task: null, gate: null, stale: false });
+    expect(out[1]).toMatchObject({ handle: "mac", state: "idle", task: null, gate: null, link: null, stale: false });
   });
 
   test("waiting on a person's decision carries the ask and who answers it", async () => {
@@ -121,13 +126,14 @@ describe("what kiwi seat list says of each seat", () => {
     const t = await c.add("win", "pick a name");
     await c.start("win", t);
     const ask = await c.say("win", "ask", "seat list or seats?", { to: ["jon"], holds: [t] });
-    const [win] = listedSeats(boundSeats(cfg, live()), new Map([["here", c.state()]]), NOW);
-    expect(win).toMatchObject({ state: "waiting", task: { id: `T${t}`, title: "pick a name" }, gate: { kind: "decision", ask: ask.seq, by: "jon" } });
+    const [win] = listedSeats(boundSeats(cfg, live()), new Map([["here", c.state()]]), TAGS, NOW);
+    expect(win).toMatchObject({ state: "waiting", task: { id: `T${t}`, title: "pick a name" }, gate: { kind: "decision", ask: ask.seq, by: "jon" }, link: `kiwi://open/${TAG}?ask=${ask.seq}` });
+    expect(openAt(win?.link ?? "")).toEqual({ channel: TAG, item: { ask: ask.seq } });
     expect(win?.gate?.text).toContain(`#${ask.seq}`);
   });
 
   test("a running seat whose channel didn't answer is stale, with no state; one that isn't running is neither", () => {
-    const out = listedSeats(boundSeats(cfg, live([102])), new Map([["here", null]]), NOW);
+    const out = listedSeats(boundSeats(cfg, live([102])), new Map([["here", null]]), TAGS, NOW);
     expect(out[0]).toMatchObject({ handle: "win", running: true, state: null, task: null, stale: true });
     expect(out[1]).toMatchObject({ handle: "mac", running: false, state: null, task: null, stale: false });
     expect(out[2]).toMatchObject({ handle: "owl", channel: "there", running: true, stale: true });
@@ -137,13 +143,13 @@ describe("what kiwi seat list says of each seat", () => {
     const c = channel();
     await c.say("owl", "msg", "hello");
     const gone = boundSeats({ channels: cfg.channels, bindings: { "/home/dev/code/app": seat("zed", "here", 105) } }, live());
-    expect(listedSeats(gone, new Map([["here", c.state()]]), NOW)[0]).toMatchObject({ handle: "zed", running: true, state: null, stale: false });
+    expect(listedSeats(gone, new Map([["here", c.state()]]), TAGS, NOW)[0]).toMatchObject({ handle: "zed", running: true, state: null, stale: false });
   });
 
   test("nothing in the output but what the contract names: no key, no room id, no relay", async () => {
     const c = channel();
-    const out = listedSeats(boundSeats(cfg, live()), new Map([["here", c.state()]]), NOW);
-    const keys = ["channel", "folder", "gate", "handle", "harness", "model", "pid", "role", "running", "session", "stale", "state", "task"];
+    const out = listedSeats(boundSeats(cfg, live()), new Map([["here", c.state()]]), TAGS, NOW);
+    const keys = ["channel", "folder", "gate", "handle", "harness", "link", "model", "pid", "role", "running", "session", "stale", "state", "task"];
     for (const s of out) expect(Object.keys(s).sort()).toEqual(keys);
     expect(JSON.stringify(out)).not.toContain("relay.example");
     expect(JSON.stringify(out)).not.toContain("ab".repeat(16));
@@ -155,7 +161,7 @@ describe("the lines a person reads", () => {
     const c = channel();
     const t = await c.add("win", "ship the list");
     await c.start("win", t);
-    const lines = seatListLines(listedSeats(boundSeats(cfg, live([103])), new Map([["here", c.state()]]), NOW));
+    const lines = seatListLines(listedSeats(boundSeats(cfg, live([103])), new Map([["here", c.state()]]), TAGS, NOW));
     expect(lines).toEqual([`@win in "here" (pid 101): working on T${t} "ship the list"`, '@mac in "here" (pid 102): idle', '@owl in "there" (pid 103): not running']);
   });
 });
