@@ -70,7 +70,7 @@ export function stopAt(x: number, left: number, width: number, stops: number): n
   return Math.min(stops - 1, Math.max(0, Math.round(((x - left) / width) * (stops - 1))))
 }
 
-export function EffortSlider({ label, value, options, onChange }: { label: string; value: string; options: readonly Choice[]; onChange: (id: string) => void }) {
+function EffortSlider({ label, value, options, onChange }: { label: string; value: string; options: readonly Choice[]; onChange: (id: string) => void }) {
   const track = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<number | null>(null)
   const at = options.findIndex((o) => o.id === value)
