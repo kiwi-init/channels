@@ -122,6 +122,14 @@ describe("main's handlers reach the shell only through the host", () => {
     expect(did).toEqual(["badge 3", "badge 0"]);
   });
 
+  test("a haptic from the page plays on the trackpad; only alignment, levelChange and generic pass", async () => {
+    did.length = 0;
+    await bridge.haptic("alignment");
+    await bridge.haptic("generic");
+    await expect(bridge.haptic("buzz" as "generic")).rejects.toThrow("a haptic is alignment, levelChange or generic");
+    expect(did).toEqual(["haptic alignment", "haptic generic"]);
+  });
+
   test("the page's theme reaches the window's appearance; anything but system, light or dark is refused", async () => {
     did.length = 0;
     await bridge.setAppearance("dark");

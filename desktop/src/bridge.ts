@@ -448,7 +448,7 @@ export interface KiwiBridge {
   stopAgent(stop: AgentStop): Promise<AgentStopped>;
   /** Restarts an agent running headless on this computer on another harness with `kiwi run --switch`, in the same seat and folder. */
   switchAgent(to: AgentSwitch): Promise<AgentSwitched>;
-  haptic?(kind: "alignment" | "levelChange" | "generic"): void;
+  haptic(kind: "alignment" | "levelChange" | "generic"): Promise<void>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;
   /** Put the bundled kiwi binary in ~/.kiwi/bin and on the PATH (the app also does this on every start). */

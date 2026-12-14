@@ -26,6 +26,7 @@ export interface Host {
   pastedImage(): Promise<PastedImage | null>;
   shrinkImage(input: Uint8Array, limit: number): Promise<Shrunk>;
   badge(count: number): void;
+  haptic(kind: "alignment" | "levelChange" | "generic"): void;
   appearance(appearance: "system" | "light" | "dark"): void;
   wallpaper(dark: boolean): Promise<Uint8Array | null>;
   wallpaperImage(dark: boolean, width: number, height: number): Promise<Uint8Array | null>;

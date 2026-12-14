@@ -235,6 +235,12 @@ export function onShortcut(window: Pointer | null, pressed: (action: number) => 
 
 const badge = windows ? null : dlopen(shellPath, { kiwi_badge: { args: [FFIType.i32], returns: mac ? FFIType.void : FFIType.bool } }).symbols.kiwi_badge;
 
+const haptic = mac ? dlopen(shellPath, { kiwi_haptic: { args: [FFIType.i32], returns: FFIType.void } }).symbols.kiwi_haptic : null;
+
+const HAPTICS = { alignment: 0, levelChange: 1, generic: 2 } as const;
+
+export const playHaptic = (kind: keyof typeof HAPTICS): void => void haptic?.(HAPTICS[kind]);
+
 export const showBadge = (count: number): void => void badge?.(Math.max(0, Math.min(Math.trunc(count), 1_000_000)));
 
 export function sandboxOff(): string | null {
