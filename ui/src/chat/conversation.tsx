@@ -1,7 +1,7 @@
-import { Fragment, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { Fragment, type ReactNode, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { useHold } from "~/chat/whole"
-import { Composer } from "~/chat/composer"
+import { Composer, type Draft } from "~/chat/composer"
 import { docOf } from "~/chat/doc-of"
 import { EditHere } from "~/chat/editing"
 import { FlatFeed } from "~/chat/flat"
@@ -170,6 +170,7 @@ export function Conversation({
   keep,
   quiet,
   flat = false,
+  deck,
 }: {
   channel: Channel
   jump: Jump | null
@@ -177,6 +178,7 @@ export function Conversation({
   keep?: (m: Message) => boolean
   quiet?: boolean
   flat?: boolean
+  deck?: (draft: Draft) => ReactNode
 }) {
   const nav = useNav()
   const actions = useActions()
@@ -237,7 +239,7 @@ export function Conversation({
           {where.kind === "theirs" ? (
             <ReadOnly channel={channel} between={where.between} />
           ) : (
-            <Composer channel={channel} where={where} placeholder={placeholder ?? t("chat.conversation.message.place", { place: placeName })} doc={doc} />
+            <Composer channel={channel} where={where} placeholder={placeholder ?? t("chat.conversation.message.place", { place: placeName })} doc={doc} deck={deck} />
           )}
         </EditHere.Provider>
       </ReplyContext.Provider>

@@ -172,6 +172,16 @@ const words = {
   "v2.route.free": "Free",
   "v2.route.busy": "Working",
   "v2.route.off": "Not running",
+  "v2.pulse.working": "working",
+  "v2.pulse.listening": "{name} is listening",
+  "v2.pulse.asleep": "{name} is asleep · your message wakes it",
+  "v2.pulse.unsure": "Can't tell if {name} is there",
+  "v2.pulse.off": "{name} is off",
+  "v2.pulse.restart": "Restart",
+  "v2.pulse.restarting": "Restarting…",
+  "v2.decide.answering": "Answering {answer}",
+  "v2.decide.undo": "Undo",
+  "v2.decide.typed": "Send what I typed as the answer",
 } as const satisfies Record<string, Msg>
 
 addWords(words)

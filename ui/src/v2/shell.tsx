@@ -28,6 +28,7 @@ import { GithubRow, PeopleSection } from "~/v2/people"
 import { V2_PALETTE } from "~/v2/flag"
 import { NoCoordinator } from "~/v2/new-project"
 import { SpecsSection } from "~/v2/specs"
+import { Deck } from "~/v2/deck"
 import { coordinatorOf, isMainChat, mainChatKeeps, projectCards, roomsOf } from "~/v2/parts"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
 
@@ -651,6 +652,7 @@ function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null })
         keep={keep}
         quiet
         flat
+        deck={(draft) => <Deck channel={channel} draft={draft} />}
         placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
       />
     </Canvas>

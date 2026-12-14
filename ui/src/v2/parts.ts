@@ -21,6 +21,16 @@ export function threadsOf(channel: Pick<Channel, "tasks">): Threads {
 
 export const coordinatorOf = (channel: Pick<Channel, "lead" | "people">): Person | undefined => (channel.lead ? channel.people.find((p) => p.name === channel.lead) : undefined)
 
+export type Pulse = "working" | "listening" | "asleep" | "unsure" | "off"
+
+export function leadPulse(lead: Pick<Person, "presence" | "activity" | "reach" | "wakes">): Pulse {
+  if (lead.presence !== "offline" && lead.activity?.state === "working") return "working"
+  if (lead.presence !== "offline" && lead.activity?.state === "unknown") return "unsure"
+  if (lead.presence === "online" && lead.reach !== "wakes") return "listening"
+  if (lead.reach === "wakes" || lead.wakes) return "asleep"
+  return lead.presence === "offline" ? "off" : "listening"
+}
+
 export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: Pick<Message, "from" | "system">) => boolean) => {
   if (!channel.lead) return () => true
   const agents = new Set(channel.people.filter((p) => p.kind === "agent" && p.name !== channel.lead).map((p) => p.name))
