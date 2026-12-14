@@ -33,7 +33,7 @@ export function presenceWord(p: Pick<Person, "presence" | "lastSeen">): string {
 
 const holdStyle = { "--hold": `${UNDO_HOLD_MS}ms` } as CSSProperties
 
-export const removeKey = (code: string, name: string): string => heldKey(code, `remove:${name}`)
+const removeKey = (code: string, name: string): string => heldKey(code, `remove:${name}`)
 
 export const canManage = (channel: Pick<Channel, "youOwn">, p: Pick<Person, "you" | "owner" | "kind" | "left">): boolean => !!channel.youOwn && !p.you && !p.owner && p.kind === "human" && !p.left
 

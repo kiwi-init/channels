@@ -7,7 +7,7 @@ import { trusted, type Person, type Powers } from "~/model"
 
 export type Access = "reads" | "member" | "trusted"
 
-export const ACCESS: readonly Access[] = ["reads", "member", "trusted"]
+const ACCESS: readonly Access[] = ["reads", "member", "trusted"]
 
 export interface AccessState {
   readOnly: boolean

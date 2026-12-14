@@ -1328,7 +1328,7 @@
   inset-inline: 8px;
   bottom: 0;
   height: 2px;
-  border-radius: 1px;
+  border-radius: var(--r-tick);
   background: var(--line-3);
   transform-origin: left;
   animation: v2-held-run var(--hold) linear forwards;
@@ -1378,7 +1378,7 @@
   bottom: 2px;
   left: 2px;
   width: calc((100% - 4px) / 3);
-  border-radius: calc(var(--r-ctl) - 2px);
+  border-radius: var(--r-row);
   background: var(--wash-2);
   box-shadow: var(--shadow-pop);
   transform: translateX(calc(var(--at) * 100%));
