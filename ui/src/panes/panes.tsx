@@ -32,7 +32,7 @@ import {
   type Split,
 } from "~/panes/store"
 import { setDrag, useDrag } from "~/panes/drag-state"
-import { boxes, closePane, css, fillPane, focusPane, isNone, panelGo, pixels, resizeSplit, splitAt, without } from "~/panes/ops"
+import { boxes, closePane, css, evenSplit, fillPane, focusPane, isNone, panelGo, pixels, resizeSplit, splitAt, without } from "~/panes/ops"
 import { useDrawer } from "~/shell/side"
 import { useTabs } from "~/shell/top-layout"
 import { wordsPlain } from "~/words"
@@ -490,6 +490,7 @@ function Gap({ code, split, box, at, host, probe }: { code: string; split: Split
   }
   return (
     <div
+      onDoubleClick={() => evenSplit(code, split.id)}
       className={cx("pane-gap", row ? "is-row" : "is-column", split.fix && "is-dock")}
       role="separator"
       aria-orientation={row ? "vertical" : "horizontal"}
