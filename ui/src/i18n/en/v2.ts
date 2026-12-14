@@ -234,6 +234,7 @@ const words = {
   "v2.side.read.one": "Marked read",
   "v2.side.read.many": "Marked {count} channels read",
   "v2.side.read.all": "Mark all read",
+  "v2.side.unread": "{count} unread",
   "v2.lead.listening": "listening",
   "v2.lead.asleep": "asleep · wakes when you write",
   "v2.lead.unsure": "can't tell",

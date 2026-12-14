@@ -233,6 +233,7 @@ export default {
   "v2.side.read.one": "既読にしました",
   "v2.side.read.many": "{count} 件のチャンネルを既読にしました",
   "v2.side.read.all": "すべて既読にする",
+  "v2.side.unread": "未読 {count} 件",
   "v2.lead.listening": "待機中",
   "v2.lead.asleep": "スリープ中 · 書き込むと起動",
   "v2.lead.unsure": "状態不明",

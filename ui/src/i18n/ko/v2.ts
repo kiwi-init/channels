@@ -233,6 +233,7 @@ export default {
   "v2.side.read.one": "읽음으로 표시했습니다",
   "v2.side.read.many": "채널 {count}개를 읽음으로 표시했습니다",
   "v2.side.read.all": "모두 읽음으로 표시",
+  "v2.side.unread": "읽지 않음 {count}개",
   "v2.lead.listening": "듣는 중",
   "v2.lead.asleep": "잠듦 · 메시지를 쓰면 깨어남",
   "v2.lead.unsure": "알 수 없음",
