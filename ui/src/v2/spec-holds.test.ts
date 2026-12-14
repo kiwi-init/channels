@@ -1,11 +1,13 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, jest, test } from "bun:test"
 
 import type { Spec } from "~/model"
-import { flushHeld, heldNow } from "~/v2/held"
+import { UNDO_HOLD_MS } from "~/kit/hold"
+import { flushHeld, heldNow, undoHeld } from "~/v2/held"
 import {
   consumeNewSpec,
   holdSpecAction,
   holdSpecBatch,
+  holdSpecDelete,
   holdSpecSave,
   requestNewSpec,
   resetSpecHoldsForTest,
@@ -15,10 +17,9 @@ import {
   toggleSpecBox,
   undoSpecAction,
   undoSpecBatch,
-  undoSpecBoxes,
   undoSpecSave,
 } from "~/v2/spec-holds"
-import { wrote } from "~/words"
+import { wordsRaw, wrote } from "~/words"
 
 const spec = (more: Partial<Spec> = {}): Spec => ({
   ask: 150,
@@ -41,9 +42,8 @@ const spec = (more: Partial<Spec> = {}): Spec => ({
 })
 
 afterEach(() => {
-  for (const h of heldNow()) undoSpecAction("kiwi", Number(h.id.split(":").at(-1)))
-  undoSpecBoxes("kiwi", 150)
-  undoSpecSave("kiwi", 150)
+  jest.useRealTimers()
+  while (undoHeld()) continue
   resetSpecHoldsForTest()
 })
 
@@ -81,26 +81,142 @@ describe("spec holds and quick actions", () => {
     expect(takeRestoredBackNote("kiwi", 150)).toBeNull()
   })
 
-  test("holdSpecBatch holds all items and undoSpecBatch cancels them together", () => {
+  test("Undo all takes back only the batch it came from", () => {
     const ran: number[] = []
+    holdSpecAction({ kind: "approve", code: "kiwi", ask: 120, label: "Approved" }, () => ran.push(120))
     holdSpecBatch([
       { meta: { kind: "approve", code: "kiwi", ask: 150, label: "Approved" }, commit: () => ran.push(150) },
       { meta: { kind: "accept", code: "kiwi", ask: 170, label: "Accepted" }, commit: () => ran.push(170) },
     ])
-    expect(heldNow()).toHaveLength(2)
-    expect(undoSpecBatch("kiwi", [150, 170])).toBe(2)
-    expect(heldNow()).toHaveLength(0)
-    expect(ran).toEqual([])
+    expect(heldNow()).toHaveLength(3)
+    expect(undoSpecBatch("kiwi", 2)).toBe(0)
+    expect(heldNow()).toHaveLength(3)
+    expect(undoSpecBatch("kiwi", 1)).toBe(2)
+    expect(heldNow().map((h) => h.id)).toEqual(["spec:kiwi:120"])
+    flushHeld()
+    expect(ran).toEqual([120])
   })
 
-  test("toggleSpecBox batches multiple ticks into one write and cancels when toggled back", () => {
+  test("a held decision commits once when its time is up, and never twice", () => {
+    jest.useFakeTimers()
+    let committed = 0
+    holdSpecAction({ kind: "approve", code: "kiwi", ask: 150, label: "Approved" }, () => committed++)
+    jest.advanceTimersByTime(UNDO_HOLD_MS - 1)
+    expect(committed).toBe(0)
+    jest.advanceTimersByTime(1)
+    expect(committed).toBe(1)
+    expect(heldNow()).toHaveLength(0)
+    jest.advanceTimersByTime(UNDO_HOLD_MS * 2)
+    flushHeld()
+    expect(committed).toBe(1)
+    expect(undoSpecAction("kiwi", 150)).toBeNull()
+  })
+
+  test("deciding the same spec again replaces the held decision instead of sending both", () => {
+    jest.useFakeTimers()
+    const ran: string[] = []
+    holdSpecAction({ kind: "approve", code: "kiwi", ask: 150, label: "Approved" }, () => ran.push("approve"))
+    holdSpecAction({ kind: "accept", code: "kiwi", ask: 150, label: "Accepted" }, () => ran.push("accept"))
+    jest.advanceTimersByTime(UNDO_HOLD_MS)
+    expect(ran).toEqual(["accept"])
+  })
+
+  test("a held cancel commits on its timer and a held approve on the same spec does not undo it", () => {
+    jest.useFakeTimers()
+    const ran: string[] = []
+    holdSpecAction({ kind: "cancel", code: "kiwi", ask: 150, label: "Cancelling" }, () => ran.push("cancel"))
+    holdSpecAction({ kind: "approve", code: "kiwi", ask: 150, label: "Approved" }, () => ran.push("approve"))
+    expect(heldNow()).toHaveLength(2)
+    expect(undoSpecAction("kiwi", 150)?.kind).toBe("cancel")
+    expect(undoSpecAction("kiwi", 150)?.kind).toBe("approve")
+    holdSpecAction({ kind: "cancel", code: "kiwi", ask: 150, label: "Cancelling" }, () => ran.push("cancel"))
+    jest.advanceTimersByTime(UNDO_HOLD_MS)
+    expect(ran).toEqual(["cancel"])
+  })
+
+  test("a held delete leaves the spec page only when the person is still on it", () => {
+    jest.useFakeTimers()
+    const ran: string[] = []
+    let here = true
+    holdSpecDelete(
+      "kiwi",
+      150,
+      "Deleting",
+      () => ran.push("delete 150"),
+      () => here,
+      () => ran.push("leave 150")
+    )
+    holdSpecDelete(
+      "kiwi",
+      170,
+      "Deleting",
+      () => ran.push("delete 170"),
+      () => here,
+      () => ran.push("leave 170")
+    )
+    jest.advanceTimersByTime(UNDO_HOLD_MS / 2)
+    undoSpecAction("kiwi", 170)
+    here = false
+    jest.advanceTimersByTime(UNDO_HOLD_MS)
+    expect(ran).toEqual(["delete 150"])
+
+    here = true
+    holdSpecDelete(
+      "kiwi",
+      150,
+      "Deleting",
+      () => ran.push("delete again"),
+      () => here,
+      () => ran.push("leave")
+    )
+    jest.advanceTimersByTime(UNDO_HOLD_MS)
+    expect(ran).toEqual(["delete 150", "delete again", "leave"])
+  })
+
+  test("Undo from outside (the palette) clears the held decision and gives back the send-back note", () => {
+    holdSpecAction({ kind: "back", code: "kiwi", ask: 150, label: "Sending back", note: "missing header row" }, () => {})
+    expect(undoHeld()?.id).toBe("spec:kiwi:150")
+    expect(undoSpecAction("kiwi", 150)).toBeNull()
+    expect(takeRestoredBackNote("kiwi", 150)).toBe("missing header row")
+  })
+
+  test("Undo from outside drops held ticks, so the next tick starts from the spec", () => {
     const writes: string[] = []
     const s = spec({ stage: "working" })
-    const first = toggleSpecBox("kiwi", s, "First", true, "Done when", (text) => writes.push(text))
+    toggleSpecBox(
+      "kiwi",
+      s,
+      "First",
+      true,
+      "Done when",
+      () => wordsRaw(s.text),
+      (text) => writes.push(text)
+    )
+    expect(undoHeld()?.id).toBe("spec-boxes:kiwi:150")
+    toggleSpecBox(
+      "kiwi",
+      s,
+      "Second",
+      true,
+      "Done when",
+      () => wordsRaw(s.text),
+      (text) => writes.push(text)
+    )
+    flushHeld()
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).toContain("- [ ] First")
+    expect(writes[0]).toContain("- [x] Second")
+  })
+
+  test("toggleSpecBox batches ticks into one write and cancels when toggled back", () => {
+    const writes: string[] = []
+    const s = spec({ stage: "working" })
+    const latest = () => wordsRaw(s.text)
+    const first = toggleSpecBox("kiwi", s, "First", true, "Done when", latest, (text) => writes.push(text))
     expect(first?.allDone).toBe(false)
     expect(heldNow()).toHaveLength(1)
 
-    const second = toggleSpecBox("kiwi", s, "Second", true, "Done when", (text) => writes.push(text))
+    const second = toggleSpecBox("kiwi", s, "Second", true, "Done when", latest, (text) => writes.push(text))
     expect(second?.allDone).toBe(true)
     expect(heldNow()).toHaveLength(1)
 
@@ -109,14 +225,59 @@ describe("spec holds and quick actions", () => {
     expect(writes[0]).toContain("- [x] First")
     expect(writes[0]).toContain("- [x] Second")
 
-    toggleSpecBox("kiwi", s, "First", true, "Done when", (text) => writes.push(text))
-    toggleSpecBox("kiwi", s, "First", false, "Done when", (text) => writes.push(text))
+    toggleSpecBox("kiwi", s, "First", true, "Done when", latest, (text) => writes.push(text))
+    toggleSpecBox("kiwi", s, "First", false, "Done when", latest, (text) => writes.push(text))
     expect(heldNow()).toHaveLength(0)
+  })
+
+  test("a held tick commits on its timer onto the latest text, keeping edits made meanwhile", () => {
+    jest.useFakeTimers()
+    const writes: string[] = []
+    const s = spec({ stage: "working" })
+    let latest = wordsRaw(s.text)
+    toggleSpecBox(
+      "kiwi",
+      s,
+      "First",
+      true,
+      "Done when",
+      () => latest,
+      (text) => writes.push(text)
+    )
+    latest = latest.replace("# Export CSV", "# Export CSV and TSV")
+    jest.advanceTimersByTime(UNDO_HOLD_MS)
+    expect(writes).toEqual(["# Export CSV and TSV\n\n## Done when\n- [x] First\n- [ ] Second"])
+    jest.advanceTimersByTime(UNDO_HOLD_MS)
+    expect(writes).toHaveLength(1)
+  })
+
+  test("saving an edit sends held ticks first and keeps them in the saved text", () => {
+    jest.useFakeTimers()
+    const writes: string[] = []
+    const s = spec({ stage: "working" })
+    let latest = wordsRaw(s.text)
+    const write = (text: string) => {
+      writes.push(text)
+      latest = text
+    }
+    toggleSpecBox("kiwi", s, "First", true, "Done when", () => latest, write)
+    holdSpecSave("kiwi", 150, wordsRaw(s.text), "# Export CSV\n\nNow with headers.\n\n## Done when\n- [ ] First\n- [ ] Second", "Saved", () => latest, write)
+    expect(writes).toEqual(["# Export CSV\n\n## Done when\n- [x] First\n- [ ] Second"])
+    jest.advanceTimersByTime(UNDO_HOLD_MS)
+    expect(writes.at(-1)).toBe("# Export CSV\n\nNow with headers.\n\n## Done when\n- [x] First\n- [ ] Second")
   })
 
   test("holdSpecSave holds the edit and undoSpecSave cancels it", () => {
     const saved: string[] = []
-    holdSpecSave("kiwi", 150, "# Updated", "Saved", (text) => saved.push(text))
+    holdSpecSave(
+      "kiwi",
+      150,
+      "# Export CSV",
+      "# Updated",
+      "Saved",
+      () => "# Export CSV",
+      (text) => saved.push(text)
+    )
     expect(heldNow()).toHaveLength(1)
     expect(undoSpecSave("kiwi", 150)).toBe(true)
     expect(heldNow()).toHaveLength(0)
