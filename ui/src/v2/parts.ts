@@ -1,4 +1,5 @@
 import type { Channel, ChannelTile, Harness, HomeAgent, HomeChannel, Message, Person, QuestionAsk, Room, Spec, Task, TaskStatus, Where } from "~/model"
+import { t } from "~/i18n/i18n"
 import { openAsks } from "~/needs/open"
 
 const ORDER: Record<TaskStatus, number> = { waiting: 0, doing: 1, review: 2, landing: 3, todo: 4, done: 5 }
@@ -86,6 +87,15 @@ export function projectCards(tiles: readonly ChannelTile[], home: readonly HomeC
       }
     })
     .sort((a, b) => b.needsYou - a.needsYou || b.last - a.last)
+}
+
+export function sideLabel(card: Pick<ProjectCard, "title" | "needsYou" | "unread" | "working" | "lead" | "coordinator">): string {
+  const parts = [card.title]
+  if (card.needsYou > 0) parts.push(t("v2.channel.needs", { count: card.needsYou }))
+  else if (card.unread > 0) parts.push(t("v2.side.unread", { count: card.unread }))
+  if (card.working > 0) parts.push(t("v2.channel.working", { count: card.working }))
+  else if (card.lead === "off" && card.coordinator) parts.push(t("v2.lead.side.off", { name: card.coordinator }))
+  return parts.join(", ")
 }
 
 export const roomsOf = (channel: Pick<Channel, "rooms">): Room[] =>

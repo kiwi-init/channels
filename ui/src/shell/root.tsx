@@ -23,7 +23,7 @@ import { applyTheme, colorsOf, usePreview, useSystemDark } from "~/theme/apply"
 import { loadRex, useRex } from "~/theme/rex"
 import { activeTheme, wantsRex } from "~/theme/themes"
 import { closeFocused } from "~/panes/store"
-import { V2_PALETTE, v2Wanted } from "~/v2/flag"
+import { PALETTE_TOGGLE, V2_PALETTE, v2Wanted } from "~/v2/flag"
 import { useNoMatch } from "~/start/no-match"
 
 const Settings = later(() => import("~/settings/settings").then((m) => m.Settings))
@@ -74,7 +74,10 @@ function Shown({ app, nav, go, broken }: RootProps) {
   }, [app])
   const now = useCallback(() => latest.current, [])
   const act = useMemo(() => ({ actions: app.actions, go, toast, now }), [app.actions, go, toast, now])
-  const togglePalette = useCallback(() => (v2 ? window.dispatchEvent(new Event(V2_PALETTE)) : go({ to: "dialog", dialog: nav.dialog === "palette" ? null : "palette" })), [v2, go, nav.dialog])
+  const togglePalette = useCallback(
+    () => (v2 ? window.dispatchEvent(new CustomEvent(V2_PALETTE, { detail: PALETTE_TOGGLE })) : go({ to: "dialog", dialog: nav.dialog === "palette" ? null : "palette" })),
+    [v2, go, nav.dialog]
+  )
   usePaletteKey(togglePalette)
   const blueprint = useBlueprint()
   useLayoutEffect(watchScrollbar, [])

@@ -1,6 +1,7 @@
+import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
 import type { ChannelTile, HomeChannel, Person, Spec, Task } from "~/model"
-import { mainChatKeeps, projectCards, specGroupsOf, specHarnesses, stateOf, threadsOf } from "~/v2/parts"
+import { mainChatKeeps, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf } from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -111,5 +112,20 @@ describe("a project's specs, as rooms: what waits on you, what's working, what's
     const tasks = [task(9, { owner: "win" }), task(10, { owner: "pixel" }), task(11, { owner: "nova", cancelled: true })]
     expect(specHarnesses({ people, tasks }, { tasks: [9, 10, 11], planner: "maya" })).toEqual(["claude"])
     expect(specHarnesses({ people, tasks }, { tasks: [9], planner: "nova" })).toEqual(["claude", "codex"])
+  })
+})
+
+describe("a sidebar row says what its dot and count show", () => {
+  const card = { title: "kiwi", needsYou: 0, unread: 0, working: 0, lead: null, coordinator: "atlas" } as const
+  test("the title alone when nothing is going on", () => {
+    expect(sideLabel(card)).toBe("kiwi")
+  })
+  test("what needs you wins over unread, and the working count follows", () => {
+    expect(sideLabel({ ...card, needsYou: 3, unread: 9, working: 2 })).toBe("kiwi, 3 need you, 2 working")
+    expect(sideLabel({ ...card, unread: 4 })).toBe("kiwi, 4 unread")
+  })
+  test("an offline orchestrator is said by name", () => {
+    expect(sideLabel({ ...card, lead: "off" })).toBe("kiwi, atlas is offline")
+    expect(sideLabel({ ...card, lead: "off", coordinator: null })).toBe("kiwi")
   })
 })
