@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { COMMAND_MODULES, COMMANDS, commandFor } from "../src/cli/commands.ts";
 import { nearest } from "../src/cli/near.ts";
+import { spawnOwnedSync } from "./owned.ts";
 
 describe("the CLI's command table", () => {
   test("each command module's commands are exactly the names the table lists for it", async () => {
@@ -52,7 +53,7 @@ describe("a mistyped command (did you mean)", () => {
   });
 
   test("kiwi says it and runs nothing", () => {
-    const run = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "stauts"], { stderr: "pipe", stdout: "pipe" });
+    const run = spawnOwnedSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "stauts"], { stderr: "pipe", stdout: "pipe" });
     expect(run.exitCode).not.toBe(0);
     expect(run.stdout.toString()).toBe("");
     expect(run.stderr.toString()).toBe('kiwi: unknown command "stauts": did you mean kiwi status? (see: kiwi help)\n');
