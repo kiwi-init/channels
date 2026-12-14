@@ -11,7 +11,7 @@ import { UNDO_HOLD_MS } from "~/kit/hold"
 import { announce } from "~/kit/toasts"
 import { useApp, useGo, useNav } from "~/nav"
 import { V2_PALETTE } from "~/v2/flag"
-import { projectCards, type ProjectCard } from "~/v2/parts"
+import { askedTiles, projectCards, type ProjectCard } from "~/v2/parts"
 
 const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards))
 
@@ -85,7 +85,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   const nav = useNav()
   const root = useRef<HTMLElement>(null)
   const all = projectCards(app.channels, app.home)
-  const asked = app.channels.filter((tile) => tile.state === "waiting")
+  const asked = askedTiles(app.channels)
   const current = nav.page === "channel" ? nav.channel : null
   const commitRead = useCallback(
     (code: string) => {

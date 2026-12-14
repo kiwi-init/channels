@@ -591,9 +591,8 @@ button.needs-name:hover {
 
 .needs-drain {
   position: absolute;
-  right: 0;
+  inset-inline: 0;
   bottom: 0;
-  left: 32px;
   height: 2px;
   border-radius: var(--r-tick);
   background: var(--muted);

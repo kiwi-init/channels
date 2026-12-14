@@ -73,6 +73,6 @@ const subscribe = (l: () => void): (() => void) => {
   return () => listeners.delete(l)
 }
 
-export const useHeld = (): readonly Held[] => useSyncExternalStore(subscribe, heldNow)
+export const useHeld = (): readonly Held[] => useSyncExternalStore(subscribe, heldNow, heldNow)
 
 if (typeof window !== "undefined") window.addEventListener("pagehide", flushHeld)

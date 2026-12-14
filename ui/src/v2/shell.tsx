@@ -36,7 +36,7 @@ import { NoCoordinator, useFirstAsk } from "~/v2/new-project"
 import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
-import { coordinatorOf, isMainChat, mainChatKeeps, projectCards, roomsOf } from "~/v2/parts"
+import { coordinatorOf, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf } from "~/v2/parts"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
 
 const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
@@ -383,19 +383,15 @@ function BarButton({ icon, label, active, controls, onClick }: { icon: Parameter
 function useLetIn(channel: Channel | null) {
   const asked = useRef<string | null>(null)
   const code = channel?.code ?? null
-  const pending = !!channel?.waiting && channel.waiting.state !== "declined"
+  const waiting = channel?.waiting
   const title = channel?.title ?? ""
   useEffect(() => {
-    if (pending) {
-      asked.current = code
-      return
-    }
-    if (code && asked.current === code) {
-      haptic("levelChange")
-      announce(t("v2.join.in", { name: title }))
-    }
-    asked.current = null
-  }, [code, pending, title])
+    const step = letInStep(asked.current, code ? { code, waiting } : null)
+    asked.current = step.asked
+    if (!step.joined) return
+    haptic("levelChange")
+    announce(t("v2.join.in", { name: title }))
+  }, [code, waiting, title])
 }
 
 function TopBar({
