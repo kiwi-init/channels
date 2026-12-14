@@ -1,7 +1,7 @@
 import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
-import { type CSSProperties, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
+import { type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"
 import { later } from "~/kit/later"
@@ -38,6 +38,7 @@ import { useFirstAsk } from "~/v2/first-ask"
 import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
+import { useDismiss, useEscape } from "~/v2/dismiss"
 import { coordinatorOf, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
@@ -368,41 +369,6 @@ function useWide(): boolean {
     }
   }, [])
   return wide
-}
-
-const dismissing: (() => void)[] = []
-
-function escapeTop(e: KeyboardEvent) {
-  const top = dismissing.at(-1)
-  if (e.key !== "Escape" || e.defaultPrevented || !top) return
-  e.preventDefault()
-  top()
-}
-
-function useEscape(open: boolean, close: () => void) {
-  useEffect(() => {
-    if (!open) return
-    const mine = () => close()
-    dismissing.push(mine)
-    if (dismissing.length === 1) window.addEventListener("keydown", escapeTop)
-    return () => {
-      dismissing.splice(dismissing.indexOf(mine), 1)
-      if (!dismissing.length) window.removeEventListener("keydown", escapeTop)
-    }
-  }, [open, close])
-}
-
-function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>) {
-  useEscape(open, close)
-  useEffect(() => {
-    if (!open) return
-    const down = (e: PointerEvent) => {
-      const target = e.target as Element
-      if (root.current && !root.current.contains(target) && !target.closest?.(`[aria-controls="${root.current.id}"]`)) close()
-    }
-    window.addEventListener("pointerdown", down)
-    return () => window.removeEventListener("pointerdown", down)
-  }, [open, close, root])
 }
 
 function BarButton({ icon, label, active, controls, onClick }: { icon: Parameters<typeof Icon>[0]["name"]; label: string; active?: boolean; controls?: string; onClick: () => void }) {
