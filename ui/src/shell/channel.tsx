@@ -10,7 +10,7 @@ import { later } from "~/kit/later"
 import { useMedia, WIDE } from "~/kit/media"
 import type { Channel } from "~/model"
 import { drawerNews } from "~/live/links"
-import { dropMessage, findWanted, specOfWanted, useWantedMessage } from "~/live/open-message"
+import { dropMessage, dropTask, findWanted, findWantedTask, specOfWanted, useWantedMessage, useWantedTask } from "~/live/open-message"
 import { sameWhere, useGo, useNav, useActions } from "~/nav"
 import { whereKey } from "~/places"
 import { useSidebarHidden } from "@kiwi/app/sidebar-hidden.ts"
@@ -23,6 +23,8 @@ import { Sidebar } from "~/shell/sidebar"
 import { useTabs } from "~/shell/top-layout"
 import { ActivityButton } from "~/chat/events"
 import { t } from "~/i18n/i18n"
+import { announce } from "~/kit/toasts"
+import { taskId } from "@kiwi/core/state.ts"
 
 const Panes = later(() => import("~/panes/panes").then((m) => m.Panes))
 const Page = later(() => import("~/panes/page").then((m) => m.Page))
@@ -45,6 +47,8 @@ function KeptSpecs({ channel, shown }: { channel: Channel; shown: boolean }) {
   if (shown && held !== channel) setHeld(channel)
   return <SpecList channel={shown ? channel : held} />
 }
+
+const LINK_WAIT_MS = 5_000
 
 export function ChannelScreen({ channel }: { channel: Channel }) {
   const nav = useNav()
@@ -77,7 +81,9 @@ export function ChannelScreen({ channel }: { channel: Channel }) {
   useEffect(() => {
     if (!wanted || found.kind !== "older" || root !== undefined) return
     void earlierTo(wanted.code, wanted.seq).then((held) => {
-      if (!held) dropMessage(wanted)
+      if (held) return
+      if (wanted.told) announce(t("live.open.no.message", { n: String(wanted.seq) }))
+      dropMessage(wanted)
     })
   }, [wanted, found.kind, earlierTo, root])
   useEffect(() => {
@@ -86,12 +92,32 @@ export function ChannelScreen({ channel }: { channel: Channel }) {
       go({ to: "spec", ask: root, part: "spec" })
       return dropMessage(wanted)
     }
-    if (found.kind === "missing") return dropMessage(wanted)
+    if (found.kind === "missing") {
+      if (wanted.told) announce(t("live.open.no.message", { n: String(wanted.seq) }))
+      return dropMessage(wanted)
+    }
     if (!anchor) return
     if (!atAnchor) return go({ to: "where", where: anchor.where, replace: true })
     if (jump?.m.seq !== anchor.seq) return
     dropMessage(wanted)
   }, [wanted, found.kind, anchor, root, atAnchor, jump, go])
+  const unreached = !!wanted?.told && found.kind === "waiting" && !channel.loading && channel.connection === "live"
+  useEffect(() => {
+    if (!wanted || !unreached) return
+    const timer = setTimeout(() => {
+      announce(t("live.open.no.message", { n: String(wanted.seq) }))
+      dropMessage(wanted)
+    }, LINK_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [wanted, unreached])
+  const wantedTask = useWantedTask()
+  const foundTask = findWantedTask(wantedTask, channel.code, channel.tasks, !!channel.loading)
+  useEffect(() => {
+    if (!wantedTask || foundTask === "none" || foundTask === "waiting") return
+    if (foundTask === "found") go({ to: "panel", panel: { kind: "task", task: wantedTask.task } })
+    else announce(t("live.open.no.task", { id: taskId(wantedTask.task) }))
+    dropTask(wantedTask)
+  }, [wantedTask, foundTask, go])
   const room = nav.where.kind === "room" ? nav.where.room : null
   const gone = room !== null && !channel.loading && channel.connection === "live" && nav.tab === "chat" && !channel.rooms.some((r) => r.id === room)
   useEffect(() => {
