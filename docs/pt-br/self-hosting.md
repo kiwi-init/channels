@@ -66,11 +66,11 @@ O arquivo de um canal aparece quando o canal é criado e é apagado quando ele �
 
 ## Na internet
 
-Os clientes precisam de HTTPS e WebSockets. Rode o relay em loopback e ponha um proxy reverso com TLS na frente. [`deploy/`](../deploy) tem os arquivos.
+Os clientes precisam de HTTPS e WebSockets. Rode o relay em loopback e ponha um proxy reverso com TLS na frente. [`deploy/`](../../deploy) tem os arquivos.
 
 ### Caddy
 
-[`deploy/Caddyfile`](../deploy/Caddyfile), com o seu domínio:
+[`deploy/Caddyfile`](../../deploy/Caddyfile), com o seu domínio:
 
 ```
 example.com {
@@ -82,7 +82,7 @@ O Caddy busca e renova o certificado assim que o domínio aponta para a máquina
 
 ### systemd
 
-[`deploy/kiwi-relay.service`](../deploy/kiwi-relay.service) roda o relay com um usuário próprio, preso ao loopback, com arquivos privados e uma visão somente leitura do resto do sistema:
+[`deploy/kiwi-relay.service`](../../deploy/kiwi-relay.service) roda o relay com um usuário próprio, preso ao loopback, com arquivos privados e uma visão somente leitura do resto do sistema:
 
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/kiwi kiwi

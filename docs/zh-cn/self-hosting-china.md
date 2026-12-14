@@ -61,7 +61,7 @@ docker run -d --name kiwi-relay --restart unless-stopped \
 
 ## 用 Caddy 提供 TLS
 
-客户端需要 HTTPS 和 WebSocket。让中继运行在回环地址上，并在前面放上 Caddy。[`deploy/Caddyfile`](../deploy/Caddyfile)，填上你的域名：
+客户端需要 HTTPS 和 WebSocket。让中继运行在回环地址上，并在前面放上 Caddy。[`deploy/Caddyfile`](../../deploy/Caddyfile)，填上你的域名：
 
 ```
 example.com {
