@@ -319,6 +319,17 @@ const words = {
   "settings.controls.cancel": "Cancel",
   "settings.sections.features": "New features",
   "settings.sections.features.open": "See what's new",
+  "settings.undo": "Undo",
+  "settings.undo.changed": "{label} · {value}",
+  "settings.account.unlinking": "Unlinking @{login}",
+  "settings.computers.renew.all": "Renew all {count}",
+  "settings.computers.renewed": "Renewed",
+  "settings.computers.forgetting": "Forgetting {device}",
+  "settings.agents.hooks.update.all": "Update all {count}",
+  "settings.agents.hooks.updated": "Updated",
+  "settings.agents.hooks.removing": "Removing hooks",
+  "settings.personalities.deleted": "Deleted {name}",
+  "settings.copied": "Copied",
 } as const satisfies Record<string, Msg>
 
 addWords(words)

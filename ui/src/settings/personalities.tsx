@@ -10,12 +10,15 @@ import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { useAppSince } from "~/settings/app-since"
 import { Toggle } from "~/kit/form"
+import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { useLook } from "~/kit/look"
 import { RoleFace } from "~/kit/role-face"
 import { useApp } from "~/nav"
-import { Confirm, Row, Seg } from "~/settings/controls"
+import { Row, Seg } from "~/settings/controls"
 import { DiscardAsk, useDiscard } from "~/kit/discard"
+import { hold } from "~/v2/held"
+import { settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 
 const TAGLINE: Record<string, Key> = {
   builder: "settings.personalities.tagline.builder",
@@ -62,12 +65,14 @@ function tagline(p: Personality): string {
 
 export function Personalities() {
   const { app } = useApp()
-  const own = app.ownPersonalities
-  const taken = new Set([...PRESETS, ...own].map((p) => p.id))
+  const held = useSettingsHeld()
+  const hidden = new Set(held.map((h) => h.id))
+  const own = app.ownPersonalities.filter((p) => !hidden.has(settingsHoldId("personality-delete", p.id)))
+  const taken = new Set([...PRESETS, ...app.ownPersonalities].map((p) => p.id))
   const copy = (p: Personality): Personality => ({ ...copyOf(p, taken), name: t("settings.personalities.yours", { name: p.name }).slice(0, MAX_NAME) })
   const [draft, setDraft] = useState<Personality | null>(() => (SHOT === "personality-editor" && PRESETS[0] ? copy(PRESETS[0]) : null))
 
-  if (draft) return <Editor key={draft.id} start={draft} isNew={!own.some((p) => p.id === draft.id)} onDone={() => setDraft(null)} />
+  if (draft) return <Editor key={draft.id} start={draft} isNew={!app.ownPersonalities.some((p) => p.id === draft.id)} onDone={() => setDraft(null)} />
   return (
     <section className="set-group" aria-label={t("settings.personalities.title")}>
       <div className="heading">
@@ -133,13 +138,15 @@ function Editor({ start, isNew, onDone }: { start: Personality; isNew: boolean; 
   const { app } = useApp()
   const [draft, setDraft] = useState(start)
   const [area, setArea] = useState("")
-  const [deleting, setDeleting] = useState(false)
   const ref = useRef<HTMLFormElement>(null)
   const discard = useDiscard(JSON.stringify(draft) !== JSON.stringify(start) || !!area.trim(), onDone)
   const own = app.ownPersonalities
   const keepsAsk = useAppSince(ASK_PEOPLE_SINCE)
   const set = (patch: Partial<Personality>) => setDraft((d) => ({ ...d, ...patch }))
-  const toggle = (c: Capability) => set({ capabilities: CAPABILITIES.filter((x) => (x === c ? !draft.capabilities.includes(c) : draft.capabilities.includes(x))) })
+  const toggle = (c: Capability) => {
+    haptic("alignment")
+    set({ capabilities: CAPABILITIES.filter((x) => (x === c ? !draft.capabilities.includes(c) : draft.capabilities.includes(x))) })
+  }
   const addArea = () => {
     const a = area.trim()
     if (!a || draft.areas.includes(a) || draft.areas.length >= MAX_AREAS) return
@@ -164,7 +171,7 @@ function Editor({ start, isNew, onDone }: { start: Personality; isNew: boolean; 
         onDone()
       }}
       onKeyDown={(e) => {
-        if (e.key !== "Escape" || deleting) return
+        if (e.key !== "Escape") return
         e.preventDefault()
         discard.leave()
       }}
@@ -245,7 +252,19 @@ function Editor({ start, isNew, onDone }: { start: Personality; isNew: boolean; 
       </label>
       <div className="persona-foot">
         {!isNew && (
-          <button type="button" className="btn is-danger is-small" onClick={() => setDeleting(true)}>
+          <button
+            type="button"
+            className="btn is-danger is-small"
+            onClick={() => {
+              const key = settingsHoldId("personality-delete", start.id)
+              haptic("generic")
+              hold(key, t("settings.personalities.deleted", { name: start.name }), () => {
+                haptic("generic")
+                app.actions.savePersonalities(app.ownPersonalities.filter((p) => p.id !== start.id))
+              })
+              onDone()
+            }}
+          >
             {t("settings.personalities.delete")}
           </button>
         )}
@@ -258,18 +277,6 @@ function Editor({ start, isNew, onDone }: { start: Personality; isNew: boolean; 
           {t("settings.personalities.save")}
         </button>
       </div>
-      <Confirm
-        open={deleting}
-        title={t("settings.personalities.delete.title")}
-        sub={t("settings.personalities.delete.sub")}
-        action={t("settings.personalities.delete")}
-        onClose={() => setDeleting(false)}
-        onConfirm={() => {
-          setDeleting(false)
-          app.actions.savePersonalities(own.filter((p) => p.id !== start.id))
-          onDone()
-        }}
-      />
     </form>
   )
 }
