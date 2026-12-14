@@ -675,6 +675,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/eb-window-controls.ts "$PWD/$TEST_APP"
           xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/smoke-eb.ts "$TEST_APP"
           xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/join-link-eb.ts "$TEST_APP"
+          xvfb-run -a -s "-screen 0 1280x800x24" bun desktop/scripts/open-link-eb.ts "$TEST_APP"
           bash desktop/scripts/wayland-check/kwin.sh "$PWD/$TEST_APP" "$RUNNER_TEMP/wayland-check"
           bash desktop/scripts/wlroots-check/sway.sh "$PWD/$TEST_APP" "$RUNNER_TEMP/wlroots-check"
           bash desktop/scripts/floating-check/weston.sh "$PWD/$TEST_APP" "$RUNNER_TEMP/floating-check"
