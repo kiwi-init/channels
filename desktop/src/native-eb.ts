@@ -238,7 +238,7 @@ const badge = windows ? null : dlopen(shellPath, { kiwi_badge: { args: [FFIType.
 
 const tap = mac ? dlopen(shellPath, { kiwi_haptic: { args: [FFIType.i32], returns: FFIType.void } }).symbols.kiwi_haptic : null;
 
-const HAPTICS: Record<Haptic, number> = { alignment: 0, level: 1, generic: 2 };
+const HAPTICS: Record<Haptic, number> = { alignment: 0, levelChange: 1, generic: 2 };
 
 export const tapTrackpad = (kind: Haptic): void => void tap?.(HAPTICS[kind]);
 

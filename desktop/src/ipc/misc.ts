@@ -84,7 +84,7 @@ export function miscCalls(
       host.badge(count);
     },
     haptic: (kind: string) => {
-      if (kind !== "alignment" && kind !== "level" && kind !== "generic") throw new Error("a haptic is alignment, level or generic");
+      if (kind !== "alignment" && kind !== "levelChange" && kind !== "generic") throw new Error("a haptic is alignment, levelChange or generic");
       host.haptic(kind);
     },
     setAppearance: (appearance: string) => {

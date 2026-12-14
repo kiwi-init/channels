@@ -122,11 +122,11 @@ describe("main's handlers reach the shell only through the host", () => {
     expect(did).toEqual(["badge 3", "badge 0"]);
   });
 
-  test("the page's haptic taps the trackpad through the host; anything but alignment, level or generic is refused", async () => {
+  test("the page's haptic taps the trackpad through the host; anything but alignment, levelChange or generic is refused", async () => {
     did.length = 0;
     await bridge.haptic("alignment");
     await bridge.haptic("generic");
-    for (const bad of ["", "Alignment", "boom"]) await expect(bridge.haptic(bad as "level")).rejects.toThrow("a haptic is alignment, level or generic");
+    for (const bad of ["", "Alignment", "boom"]) await expect(bridge.haptic(bad as "levelChange")).rejects.toThrow("a haptic is alignment, levelChange or generic");
     expect(did).toEqual(["haptic alignment", "haptic generic"]);
   });
 
