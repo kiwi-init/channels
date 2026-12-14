@@ -1269,6 +1269,151 @@
   }
 }
 
+.v2-person {
+  position: relative;
+}
+
+.v2-person > .v2-rail-row {
+  padding-inline-end: 4.5rem;
+}
+
+.v2-person-chip {
+  position: absolute;
+  top: 4px;
+  inset-inline-end: 4px;
+  max-width: 4.5rem;
+  font: 400 var(--t-stamp) var(--mono);
+  letter-spacing: -0.01em;
+}
+
+.v2-person-chip.is-trusted {
+  color: var(--decide);
+}
+
+@media (hover: hover) {
+  .v2-person-chip.is-member {
+    opacity: 0;
+    transition: opacity var(--quick);
+  }
+
+  .v2-person:hover .v2-person-chip,
+  .v2-person-chip:focus-visible,
+  .v2-person.is-open .v2-person-chip {
+    opacity: 1;
+  }
+}
+
+.v2-person.is-open .v2-person-chip {
+  background: var(--wash-2);
+  color: var(--ink);
+}
+
+.v2-person.is-removing .v2-rail-name {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.v2-person-drain {
+  position: absolute;
+  inset-inline: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--line-3);
+  transform-origin: left;
+  animation: v2-held-run var(--hold) linear forwards;
+  pointer-events: none;
+}
+
+.v2-person-tools {
+  display: grid;
+  gap: 8px;
+  padding: 4px 0 8px;
+  animation: v2-pop var(--quick);
+}
+
+.v2-person-acts {
+  display: flex;
+  gap: 4px;
+}
+
+.v2-person-acts .v2-rail-act {
+  margin-left: 0;
+}
+
+.v2-rail-act.is-danger:hover {
+  background: var(--alert-wash);
+  color: var(--alert);
+}
+
+.v2-access {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 2px;
+  border-radius: var(--r-ctl);
+  background: var(--bg-3);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.v2-access.is-dragging {
+  cursor: grabbing;
+}
+
+.v2-access-pill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / 3);
+  border-radius: calc(var(--r-ctl) - 2px);
+  background: var(--wash-2);
+  box-shadow: var(--shadow-pop);
+  transform: translateX(calc(var(--at) * 100%));
+  transition:
+    transform var(--glide),
+    background var(--quick);
+}
+
+.v2-access.is-dragging .v2-access-pill {
+  transition:
+    transform var(--quick),
+    background var(--quick);
+}
+
+.v2-access.is-reads .v2-access-pill {
+  background: var(--wash);
+}
+
+.v2-access.is-trusted .v2-access-pill {
+  background: var(--decide-wash);
+}
+
+.v2-access-stop {
+  position: relative;
+  height: var(--ctl-sm);
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font: 500 var(--t-meta) var(--ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: inherit;
+  transition: color var(--quick);
+}
+
+.v2-access-stop.is-on {
+  color: var(--ink);
+}
+
+.v2-access.is-trusted .v2-access-stop.is-on {
+  color: var(--decide);
+}
+
 .v2-sheet {
   display: grid;
   grid-template-columns: 14rem minmax(0, 1fr);

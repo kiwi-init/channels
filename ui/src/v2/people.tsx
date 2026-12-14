@@ -1,14 +1,18 @@
-import { useState } from "react"
+import { type CSSProperties, useEffect, useRef, useState } from "react"
 
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
+import { haptic } from "~/kit/haptic"
+import { UNDO_HOLD_MS } from "~/kit/hold"
 import { Icon } from "~/kit/icons"
 import { showMenu } from "~/kit/menu-open"
 import { ago } from "~/kit/time"
 import { memberOf, type Channel, type Direct, type Person } from "~/model"
-import { sameWhere, useAct, useGo, useNav } from "~/nav"
+import { sameWhere, useAct, useApp, useGo, useNav } from "~/nav"
 import { nickname, onePerPerson, seatRoot, shown } from "~/names"
 import { personGo } from "~/person-go"
+import { AccessSlider, accessOf, accessWord, stateFor, stateOf, writeAccess, type AccessState } from "~/v2/access"
+import { heldKey, hold, undoHeld, useHeld } from "~/v2/held"
 
 const PRESENCE_RANK = { online: 0, away: 1, offline: 2 } as const
 
@@ -27,9 +31,67 @@ export function presenceWord(p: Pick<Person, "presence" | "lastSeen">): string {
   return p.presence === "away" ? t("shell.sidebar.away") : t("shell.sidebar.online")
 }
 
+const holdStyle = { "--hold": `${UNDO_HOLD_MS}ms` } as CSSProperties
+
+export const removeKey = (code: string, name: string): string => heldKey(code, `remove:${name}`)
+
+export const canManage = (channel: Pick<Channel, "youOwn">, p: Pick<Person, "you" | "owner" | "kind" | "left">): boolean => !!channel.youOwn && !p.you && !p.owner && p.kind === "human" && !p.left
+
+function useRecent(): { recent: ReadonlyMap<string, AccessState>; keep: (name: string, was: AccessState) => void; drop: (name: string) => void } {
+  const [recent, setRecent] = useState<ReadonlyMap<string, AccessState>>(new Map())
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const all = timers.current
+    return () => all.forEach(clearTimeout)
+  }, [])
+  const drop = (name: string) => {
+    clearTimeout(timers.current.get(name))
+    timers.current.delete(name)
+    setRecent((was) => {
+      const next = new Map(was)
+      next.delete(name)
+      return next
+    })
+  }
+  const keep = (name: string, was: AccessState) => {
+    clearTimeout(timers.current.get(name))
+    setRecent((now) => (now.has(name) ? now : new Map(now).set(name, was)))
+    timers.current.set(
+      name,
+      setTimeout(() => drop(name), UNDO_HOLD_MS)
+    )
+  }
+  return { recent, keep, drop }
+}
+
 export function PeopleSection({ channel, listed, onPick }: { channel: Channel; listed: ReadonlySet<string>; onPick: (then: () => void) => void }) {
   const go = useGo()
+  const { app } = useApp()
   const [openEarlier, setOpenEarlier] = useState(false)
+  const [tools, setTools] = useState<string | null>(null)
+  const { recent, keep, drop } = useRecent()
+  const held = new Set(useHeld().map((h) => h.id))
+  const writes = (name: string) => ({
+    setReadOnly: (on: boolean) => app.actions.setReadOnly(channel.code, name, on),
+    setPowers: (powers: Parameters<typeof app.actions.setPowers>[2]) => app.actions.setPowers(channel.code, name, powers),
+  })
+  const setAccess = (p: Person, level: Parameters<typeof stateFor>[0]) => {
+    const was = stateOf(p)
+    writeAccess(was, stateFor(level, was), writes(p.name))
+    keep(p.name, recent.get(p.name) ?? was)
+  }
+  const undoAccess = (p: Person) => {
+    const was = recent.get(p.name)
+    if (!was) return
+    writeAccess(stateOf(p), was, writes(p.name))
+    drop(p.name)
+    haptic("levelChange")
+  }
+  const remove = (p: Person) => {
+    setTools(null)
+    haptic("generic")
+    hold(removeKey(channel.code, p.name), shown(p), () => app.actions.removeMember(channel.code, p.name))
+  }
   const humans = humansOf(channel)
   const earlier = earlierOf(channel, new Set([...listed, ...humans.map((p) => seatRoot(channel, p.name))]))
   const earlierNews = earlier.reduce((n, d) => n + d.unread, 0)
@@ -54,7 +116,28 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
       </div>
       <div className="v2-rail-list">
         {humans.map((p) => (
-          <PersonRow key={p.name} channel={channel} person={p} onPick={onPick} />
+          <PersonRow
+            key={p.name}
+            channel={channel}
+            person={p}
+            onPick={onPick}
+            manage={
+              canManage(channel, p)
+                ? {
+                    open: tools === p.name,
+                    toggle: () => setTools((was) => (was === p.name ? null : p.name)),
+                    undoable: recent.has(p.name),
+                    removing: held.has(removeKey(channel.code, p.name)),
+                    setAccess: (level) => setAccess(p, level),
+                    undoAccess: () => undoAccess(p),
+                    remove: () => remove(p),
+                    undoRemove: () => {
+                      if (undoHeld(removeKey(channel.code, p.name))) haptic("levelChange")
+                    },
+                  }
+                : null
+            }
+          />
         ))}
         {channel.youOwn && !others.length && (
           <button type="button" className="v2-rail-row is-add" onClick={() => onPick(() => go({ to: "modal", modal: { kind: "invite" } }))}>
@@ -84,7 +167,18 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
   )
 }
 
-function PersonRow({ channel, person, onPick }: { channel: Channel; person: Person; onPick: (then: () => void) => void }) {
+interface Manage {
+  open: boolean
+  toggle: () => void
+  undoable: boolean
+  removing: boolean
+  setAccess: (level: Parameters<typeof stateFor>[0]) => void
+  undoAccess: () => void
+  remove: () => void
+  undoRemove: () => void
+}
+
+function PersonRow({ channel, person, onPick, manage }: { channel: Channel; person: Person; onPick: (then: () => void) => void; manage: Manage | null }) {
   const go = useGo()
   const nav = useNav()
   const { actions } = useAct()
@@ -92,7 +186,7 @@ function PersonRow({ channel, person, onPick }: { channel: Channel; person: Pers
   const where = target.to === "where" ? target.where : null
   const current = !!where && nav.tab === "chat" && sameWhere(nav.where, where)
   const unread = where?.kind === "dm" ? (channel.directs.find((d) => d.with === where.with)?.unread ?? 0) : 0
-  return (
+  const row = (
     <button
       type="button"
       className={cx("v2-rail-row", current && "is-current", person.presence === "offline" && "is-off")}
@@ -113,6 +207,52 @@ function PersonRow({ channel, person, onPick }: { channel: Channel; person: Pers
       </span>
       {unread > 0 && <span className="v2-rail-count num is-needs">{unread}</span>}
     </button>
+  )
+  if (!manage) return row
+  const access = accessOf(person)
+  if (manage.removing)
+    return (
+      <div className="v2-person is-removing" style={holdStyle}>
+        <div className="v2-rail-row is-static">
+          <Avatar person={person} size="sm" />
+          <span className="v2-rail-text">
+            <span className="v2-rail-name">{shown(person)}</span>
+            <span className="v2-rail-meta">{t("v2.people.removed")}</span>
+          </span>
+        </div>
+        <button type="button" className="v2-rail-act v2-person-chip" onClick={manage.undoRemove}>
+          {t("v2.people.undo")}
+        </button>
+        <span className="v2-person-drain" aria-hidden="true" />
+      </div>
+    )
+  return (
+    <div className={cx("v2-person", manage.open && "is-open")} style={manage.undoable ? holdStyle : undefined}>
+      {row}
+      {manage.undoable ? (
+        <button type="button" className="v2-rail-act v2-person-chip" onClick={manage.undoAccess}>
+          {t("v2.people.undo")}
+        </button>
+      ) : (
+        <button type="button" className={cx("v2-rail-act v2-person-chip", `is-${access}`)} aria-expanded={manage.open} onClick={manage.toggle}>
+          {accessWord(access)}
+        </button>
+      )}
+      {manage.undoable && <span key={access} className="v2-person-drain" aria-hidden="true" />}
+      {manage.open && (
+        <div className="v2-person-tools">
+          <AccessSlider name={shown(person)} value={access} onPick={manage.setAccess} />
+          <div className="v2-person-acts">
+            <button type="button" className="v2-rail-act" onClick={() => onPick(() => go({ to: "modal", modal: { kind: "person", name: person.name } }))}>
+              {t("v2.people.profile")}
+            </button>
+            <button type="button" className="v2-rail-act is-danger" onClick={manage.remove}>
+              {t("v2.people.remove")}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
