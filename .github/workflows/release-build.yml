@@ -427,6 +427,13 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
+      - name: the kiwi CLI for Windows prints its version
+        run: |
+          bun scripts/build-cli.ts --target bun-windows-x64 --outfile dist/kiwi-windows-x64
+          want=$(bun -p 'require("./package.json").version' | tr -d '\r')
+          got=$(./dist/kiwi-windows-x64.exe --version | tr -d '\r')
+          [ "$got" = "$want" ] || { echo "kiwi-windows-x64.exe --version printed '$got', not $want"; exit 1; }
+
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.hutch

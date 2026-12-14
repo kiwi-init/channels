@@ -24,3 +24,11 @@ describe("the CLI's command table", () => {
     }
   });
 });
+
+describe("the CLI's entry", () => {
+  test("runs main() ungated: import.meta.main is false in the compiled Windows binary, which then did nothing", () => {
+    const source = readFileSync(join(import.meta.dir, "../src/cli/main.ts"), "utf8");
+    expect(source.match(/import\.meta\.main/g)).toBeNull();
+    expect(source.match(/^main\(\)\.catch\(/gm)).toHaveLength(1);
+  });
+});
