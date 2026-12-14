@@ -2,6 +2,21 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.9 — 2026-12-12
+
+Tag [v2026.12.9](https://github.com/kiwi-init/channels/releases/tag/v2026.12.9) · commit [71efc53](https://github.com/kiwi-init/channels/commit/71efc53ab387329c8893dfd0b160844fbaa05b3e) · 2026-12-12
+
+First-load JS: 819,905 bytes (no change since 2026.12.7)
+
+### Fixes
+
+- **Release candidates:** only offer a tag whose release is published ([#2857](https://github.com/kiwi-init/channels/pull/2857)) ([8e70f70](https://github.com/kiwi-init/channels/commit/8e70f70c4f2f4d0180ad47500aac1db40894d9f0))
+
+### Other changes
+
+- Kiwi hooks can't fork without end; terminal permission prompts aren't held 30 min (main) ([#2860](https://github.com/kiwi-init/channels/pull/2860)) ([4ba3b76](https://github.com/kiwi-init/channels/commit/4ba3b765283cbb2e8bfc0b36ce43c04a4e675f0d))
+- Hooks can't pile up kiwi processes or hold a permission prompt for long ([#2862](https://github.com/kiwi-init/channels/pull/2862)) ([71efc53](https://github.com/kiwi-init/channels/commit/71efc53ab387329c8893dfd0b160844fbaa05b3e))
+
 ## 2026.12.8 — 2026-12-11
 
 Tag [v2026.12.8](https://github.com/kiwi-init/channels/releases/tag/v2026.12.8) · commit [cf47561](https://github.com/kiwi-init/channels/commit/cf47561b649c9fbb4a6f263622f39975f56f5166) · 2026-12-11
