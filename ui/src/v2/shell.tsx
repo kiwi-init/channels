@@ -30,7 +30,7 @@ import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
-import { V2_PALETTE } from "~/v2/flag"
+import { PALETTE_TOGGLE, V2_PALETTE } from "~/v2/flag"
 import { LeadChip } from "~/v2/lead-chip"
 import { NeedsDrawer } from "~/v2/needs-drawer"
 import { NoCoordinator, useFirstAsk } from "~/v2/new-project"
@@ -757,13 +757,13 @@ function Palette({ channel, onSearch }: { channel: Channel | null; onSearch: ((q
   const [open, setOpen] = useState(false)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        setOpen((was) => !was)
-      }
+      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      keyRan("jump")
+      setOpen((was) => !was)
     }
-    const show = () => setOpen(true)
+    const show = (e: Event) => setOpen((was) => (e instanceof CustomEvent && e.detail === PALETTE_TOGGLE ? !was : true))
     window.addEventListener("keydown", key, true)
     window.addEventListener(V2_PALETTE, show)
     return () => {
