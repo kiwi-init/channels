@@ -1,7 +1,7 @@
 import "~/i18n/en/chat-later"
 import "~/styles/controls.css"
 
-import { Fragment, type MouseEvent, type ReactNode } from "react"
+import { Fragment, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import type { ASTNode } from "react-native-enriched-markdown/lib/typescript/src/web/types"
 
 import type { Draw, DrawTools } from "~/chat/markdown"
@@ -9,6 +9,7 @@ import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Toggle } from "~/kit/form"
 import { Track } from "~/kit/glide"
+import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { doOf } from "~/panes/engine"
 
@@ -117,6 +118,37 @@ function rowOf(item: ASTNode, parts: Parts): Row | null {
   return { on: null, url: "", marks, label, hint, line, nested }
 }
 
+const COPIED_MS = 1200
+
+function CopyChip({ label, ariaLabel, title, onPress }: { label: string; ariaLabel: string; title: string; onPress: () => void }) {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current)
+    },
+    []
+  )
+  return (
+    <button
+      type="button"
+      className={cx("ctl-chip", copied && "is-copied")}
+      aria-label={ariaLabel}
+      title={title}
+      onClick={() => {
+        haptic("alignment")
+        onPress()
+        setCopied(true)
+        if (timer.current) clearTimeout(timer.current)
+        timer.current = setTimeout(() => setCopied(false), COPIED_MS)
+      }}
+    >
+      <span className="ctl-code">{label}</span>
+      <Icon name={copied ? "check" : "copy"} size={14} />
+    </button>
+  )
+}
+
 export function withControls(draw: Draw, parts: Parts): Draw {
   const go = (tools: DrawTools, url: string) => (e: MouseEvent) => {
     e.preventDefault()
@@ -145,17 +177,13 @@ export function withControls(draw: Draw, parts: Parts): Draw {
     if (!url || tone === "label") return <Fragment key={key}>{label}</Fragment>
     if (isChip(node, parts.owns))
       return (
-        <button
+        <CopyChip
           key={key}
-          type="button"
-          className="ctl-chip"
-          aria-label={did.label ?? t("chat.markdown.copy.text", { text: label })}
+          label={label}
+          ariaLabel={did.label ?? t("chat.markdown.copy.text", { text: label })}
           title={did.tip ?? did.label ?? t("chat.markdown.copy")}
-          onClick={() => tools.press(did.url)}
-        >
-          <span className="ctl-code">{label}</span>
-          <Icon name="copy" size={14} />
-        </button>
+          onPress={() => tools.press(did.url)}
+        />
       )
     if (tone === "hint")
       return (

@@ -205,6 +205,10 @@
   color: var(--ink);
 }
 
+.ctl-chip.is-copied .icon {
+  color: var(--live);
+}
+
 .ctl-chip:active {
   transform: scale(0.96);
 }

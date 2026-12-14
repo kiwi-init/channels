@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { failedToast } from "~/kit/failed"
+import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { useLook } from "~/kit/look"
 import { LOGOS } from "~/kit/logos"
@@ -14,8 +15,13 @@ import { useApp, useGo } from "~/nav"
 import { backRow } from "~/settings/back-row"
 import { Personalities } from "~/settings/personalities"
 import { acts, esc, field, fine, join, row, say, Sheet, toggle, words, type Acts } from "~/settings/sheet"
+import { hold, undoHeld, type Held } from "~/v2/held"
+import { HoldInline, LiveMark } from "~/v2/settings-controls"
+import { outdatedHooks, recordUndo, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 
 type Hook = ThisComputer["hooks"][number]
+
+const FLASH_MS = 1600
 
 const REMOVE = { action: "settings.agents.hooks.remove", label: "settings.agents.hooks.remove.for" } as const
 const UPDATE = { action: "settings.agents.hooks.update", label: "settings.agents.hooks.update.for" } as const
@@ -62,16 +68,30 @@ function findingRow(f: Finding): string {
   return label && value ? row({ mark: "fine", label, hint: esc(value) }) : row({ mark: "fine", label: f.what })
 }
 
-function hookRow(harness: Harness, label: string, version: string | undefined, path: string | undefined, hook: Hook | undefined, a: Acts, change: (hook: Hook) => void): string {
+function hookRow(
+  harness: Harness,
+  label: string,
+  version: string | undefined,
+  path: string | undefined,
+  hook: Hook | undefined,
+  held: boolean,
+  flashed: boolean,
+  a: Acts,
+  change: (hook: Hook) => void
+): string {
   const says = hook ? HOOK_SAYS[hook.state] : undefined
   const shown = says ? (says.why ? words(esc(t(says.state)), { tip: t(says.why) }) : esc(t(says.state))) : ""
   const state = says?.loud ? `**${shown}**` : `*${shown}*`
+  const nested: string[] = []
+  if (held) nested.push(field(`hold-hook:${harness}`))
+  else if (flashed) nested.push(field(`hook-done:${harness}`))
   return row({
     mark: `harness:${harness}`,
     label,
     tag: version,
     hint: path ? esc(path) : "",
-    line: hook && says ? `${state} ${a.act(t(says.action), () => change(hook), { tip: t("settings.agents.hooks.do"), label: t(says.label, { harness: hook.label }) })}` : "",
+    line: held || flashed ? "" : hook && says ? `${state} ${a.act(t(says.action), () => change(hook), { tip: t("settings.agents.hooks.do"), label: t(says.label, { harness: hook.label }) })}` : "",
+    nested,
   })
 }
 
@@ -97,20 +117,38 @@ function checkRow(check: Check, a: Acts, run: () => void): string {
 export function AgentsPage() {
   const { app } = useApp()
   const go = useGo()
+  const held = useSettingsHeld()
+  const heldById = new Map<string, Held>(held.map((h) => [h.id, h]))
   const [check, setCheck] = useState<Check>("idle")
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set())
+  const [flashed, setFlashed] = useState<ReadonlySet<string>>(() => new Set())
   const { computer, actions } = app
   const hooks = computer?.hooks ?? []
+  const stale = outdatedHooks(hooks)
   const loose = hooks.filter((k) => !app.harnesses.some((h) => h.id === k.harness))
   const here = app.harnesses.filter((h) => h.installed || hooks.some((k) => k.harness === h.id))
   const away = app.harnesses.filter((h) => !here.includes(h))
   const marks = new Map<string, Harness>([...here.map((h) => h.id), ...loose.map((k) => k.harness)].map((id) => [`harness:${id}`, id]))
-  const change = (hook: Hook) => {
+
+  const flashDone = (ids: readonly string[]) => {
+    setFlashed((was) => new Set([...was, ...ids]))
+    setTimeout(() => {
+      setFlashed((was) => {
+        const next = new Set(was)
+        for (const id of ids) next.delete(id)
+        return next
+      })
+    }, FLASH_MS)
+  }
+
+  const runHook = (hook: Hook, on: boolean) => {
     if (busy.has(hook.harness)) return
-    const on = hook.state !== "installed"
     setBusy((was) => new Set(was).add(hook.harness))
     void actions
       .setHooks(hook.harness, on)
+      .then(() => {
+        if (on) flashDone([hook.harness])
+      })
       .catch((err: unknown) =>
         failedToast(t("settings.agents.hooks.failed", { harness: hook.label }), err, {
           other: t("settings.agents.hooks.failed.next", { command: `kiwi hooks ${on ? "install" : "uninstall"} ${hook.harness}` }),
@@ -124,25 +162,53 @@ export function AgentsPage() {
         })
       )
   }
+
+  const change = (hook: Hook) => {
+    if (busy.has(hook.harness)) return
+    const on = hook.state !== "installed"
+    if (!on) {
+      const key = settingsHoldId("hook-remove", hook.harness)
+      haptic("generic")
+      hold(key, t("settings.agents.hooks.removing"), () => {
+        haptic("generic")
+        runHook(hook, false)
+      })
+      return
+    }
+    haptic("generic")
+    const wasOff = hook.state === "missing" || hook.state === "off"
+    runHook(hook, true)
+    if (wasOff) recordUndo(t("settings.undo.changed", { label: hook.label, value: t("settings.agents.hooks.on") }), () => runHook(hook, false))
+  }
+
+  const updateAll = () => {
+    if (!stale.length) return
+    haptic("levelChange")
+    for (const hook of stale) runHook(hook, true)
+  }
+
   const run = () => {
+    haptic("alignment")
     setCheck("running")
     actions.checkComputer().then(
       (f) => setCheck(f ?? "failed"),
       () => setCheck("failed")
     )
   }
+
   const bring = () =>
     computer?.pick
       ? go({ to: "dialog", dialog: "bring-back" })
       : void actions.bringAgentsBack().catch(() => {
           // the shared run state already says kiwi up didn't answer
         })
+
   const a = acts()
   const kiwi = kiwiState(computer)
   const md = join([
     `# ${esc(t("settings.settings.agents"))}`,
     field("personalities"),
-    `## ${esc(t("settings.agents.harnesses"))}${kiwi ? ` · ${esc(kiwi)}` : ""}`,
+    field("harnesses-head"),
     [
       ...here.map((h) =>
         hookRow(
@@ -151,11 +217,13 @@ export function AgentsPage() {
           h.version,
           h.path,
           hooks.find((k) => k.harness === h.id),
+          heldById.has(settingsHoldId("hook-remove", h.id)),
+          flashed.has(h.id),
           a,
           change
         )
       ),
-      ...loose.map((k) => hookRow(k.harness, k.label, undefined, undefined, k, a, change)),
+      ...loose.map((k) => hookRow(k.harness, k.label, undefined, undefined, k, heldById.has(settingsHoldId("hook-remove", k.harness)), flashed.has(k.harness), a, change)),
     ].join("\n"),
     away.length ? fine(say("settings.agents.not.installed", { names: away.map((h) => h.label).join(", ") })) : "",
     computer ? `## ${esc(t("settings.agents.this.computer"))}` : "",
@@ -167,7 +235,12 @@ export function AgentsPage() {
             ? ""
             : toggle(
                 computer.contextLine,
-                a.act(t("settings.agents.checkpoint"), () => actions.setContextLine(!computer.contextLine)),
+                a.act(t("settings.agents.checkpoint"), () => {
+                  const was = Boolean(computer.contextLine)
+                  haptic("alignment")
+                  actions.setContextLine(!was)
+                  recordUndo(t("settings.agents.checkpoint"), () => actions.setContextLine(was))
+                }),
                 say("settings.agents.checkpoint.hint")
               ),
         ]
@@ -175,9 +248,41 @@ export function AgentsPage() {
           .join("\n")
       : "",
   ])
+
   const mark = (name: string): ReactNode | undefined => {
     const harness = marks.get(name)
     return harness ? <HarnessMark harness={harness} /> : undefined
   }
-  return <Sheet md={md} seal={a.seal} field={(name) => (name === "personalities" ? <Personalities /> : undefined)} mark={mark} />
+
+  const fields = (name: string): ReactNode | undefined => {
+    if (name === "personalities") return <Personalities />
+    if (name === "harnesses-head")
+      return (
+        <div className="v2-set-group-head">
+          <h2>{`${t("settings.agents.harnesses")}${kiwi ? ` · ${kiwi}` : ""}`}</h2>
+          {stale.length >= 2 && (
+            <button type="button" className="btn is-small v2-set-batch" onClick={updateAll}>
+              {t("settings.agents.hooks.update.all", { count: stale.length })}
+            </button>
+          )}
+        </div>
+      )
+    if (name.startsWith("hold-hook:")) {
+      const id = name.slice("hold-hook:".length)
+      const key = settingsHoldId("hook-remove", id)
+      const h = heldById.get(key)
+      return h ? (
+        <HoldInline
+          held={h}
+          onUndo={() => {
+            if (undoHeld(key)) haptic("levelChange")
+          }}
+        />
+      ) : null
+    }
+    if (name.startsWith("hook-done:")) return <LiveMark label={t("settings.agents.hooks.updated")} />
+    return undefined
+  }
+
+  return <Sheet md={md} seal={a.seal} field={fields} mark={mark} />
 }

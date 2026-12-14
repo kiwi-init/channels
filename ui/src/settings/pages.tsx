@@ -10,6 +10,7 @@ import { LANG_NAMES, LANGS, setLanguage, t, useLanguage, type LangPref } from "~
 import { cx } from "~/kit/bits"
 import { setDebugOptions, useDebugOptions } from "~/kit/debug"
 import { Details, failedToast, failure, type Failure } from "~/kit/failed"
+import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { copyText } from "~/kit/toasts"
 import type { Account, Prefs, Theme, UpdateCheck } from "~/model"
@@ -27,6 +28,9 @@ import { TypesafeKeyField } from "~/whatsnew/typesafe-key"
 import { useUsage, type SeenUsage } from "~/usage/store"
 import { canUpgrade, levelOf, planHint, planName, resetsIn, seemsUnlimited, upgradeLabel, usageHint, usedOf } from "~/usage/words"
 import { setV2Look, v2LookOn, v2Offered } from "~/v2/flag"
+import { hold, undoHeld } from "~/v2/held"
+import { FontPicker, HoldInline, SizeSlider } from "~/v2/settings-controls"
+import { recordUndo, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 
 function hostOf(url: string): string {
   try {
@@ -70,7 +74,14 @@ function usageRows(usage: SeenUsage | null): string[] {
   ]
 }
 
-function accountPage(account: Account, usage: SeenUsage | null, loginKey: string | null, a: Acts, hooks: { unlink: () => void; signOut: () => void; linkGithub: () => void }): string {
+function accountPage(
+  account: Account,
+  usage: SeenUsage | null,
+  loginKey: string | null,
+  unlinking: boolean,
+  a: Acts,
+  hooks: { unlink: () => void; signOut: () => void; linkGithub: () => void }
+): string {
   const github = account.github
   const ghCode = !github ? account.githubCode : undefined
   const key = account.key
@@ -79,9 +90,12 @@ function accountPage(account: Account, usage: SeenUsage | null, loginKey: string
     row({
       label: "GitHub",
       hint: account.githubSignIn ? say("settings.sections.github.sign.in") : github ? "" : say("settings.sections.github.why"),
-      line: github
-        ? [esc(`@${github.login}`), account.githubSignIn ? "" : a.act(t("settings.sections.github.unlink"), hooks.unlink)].filter(Boolean).join(" ")
-        : main(a.act(t("settings.sections.github.link"), hooks.linkGithub)),
+      line: unlinking
+        ? ""
+        : github
+          ? [esc(`@${github.login}`), account.githubSignIn ? "" : a.act(t("settings.sections.github.unlink"), hooks.unlink)].filter(Boolean).join(" ")
+          : main(a.act(t("settings.sections.github.link"), hooks.linkGithub)),
+      nested: unlinking ? [field("unlink-hold")] : [],
     }),
     ghCode
       ? row({
@@ -111,14 +125,24 @@ function accountPage(account: Account, usage: SeenUsage | null, loginKey: string
 export function AccountPage() {
   const { app } = useApp()
   const [leaving, setLeaving] = useState(false)
-  const [unlinking, setUnlinking] = useState(false)
   const usage = useUsage(app.actions.myUsage)
   const loginKey = useFingerprint(app.account?.personPk)
+  const held = useSettingsHeld()
+  const unlinkKey = settingsHoldId("unlink-github")
+  const unlinkHeld = held.find((h) => h.id === unlinkKey) ?? null
   const account = app.account
   if (!account) return null
   const { actions } = app
   const a = acts()
-  const md = accountPage(account, usage, loginKey, a, { unlink: () => setUnlinking(true), signOut: () => setLeaving(true), linkGithub: actions.linkGithub })
+  const startUnlink = () => {
+    if (!account.github) return
+    haptic("generic")
+    hold(unlinkKey, t("settings.account.unlinking", { login: account.github.login }), () => {
+      haptic("generic")
+      actions.unlinkGithub()
+    })
+  }
+  const md = accountPage(account, usage, loginKey, !!unlinkHeld, a, { unlink: startUnlink, signOut: () => setLeaving(true), linkGithub: actions.linkGithub })
   const near = usage ? levelOf(usage) !== "calm" : false
   return (
     <>
@@ -131,22 +155,16 @@ export function AccountPage() {
               <span className={cx("set-value set-mono", near && "is-near")}>{usedOf(usage)}</span>
               <UsageBar usage={usage} />
             </span>
+          ) : name === "unlink-hold" && unlinkHeld ? (
+            <HoldInline
+              held={unlinkHeld}
+              onUndo={() => {
+                if (undoHeld(unlinkKey)) haptic("levelChange")
+              }}
+            />
           ) : undefined
         }
       />
-      {account.github && (
-        <Confirm
-          open={unlinking}
-          title={t("settings.sections.github.unlink.ask", { login: account.github.login })}
-          sub={t("settings.sections.github.unlink.sub")}
-          action={t("settings.sections.github.unlink")}
-          onClose={() => setUnlinking(false)}
-          onConfirm={() => {
-            setUnlinking(false)
-            actions.unlinkGithub()
-          }}
-        />
-      )}
       <Confirm
         open={leaving}
         title={t("settings.sections.sign.out.title")}
@@ -202,7 +220,20 @@ function LanguageSelect() {
   const { pref } = useLanguage()
   return (
     <span className="set-select">
-      <select className="input" aria-label={t("settings.language")} value={pref} onChange={(e) => setLanguage(e.target.value as LangPref)}>
+      <select
+        className="input"
+        aria-label={t("settings.language")}
+        value={pref}
+        onChange={(e) => {
+          const prev = pref
+          const next = e.target.value as LangPref
+          if (next === prev) return
+          haptic("alignment")
+          setLanguage(next)
+          const label = next === "system" ? t("settings.language.system") : LANG_NAMES[next]
+          recordUndo(t("settings.undo.changed", { label: t("settings.language"), value: label }), () => setLanguage(prev))
+        }}
+      >
         <option value="system">{t("settings.language.system")}</option>
         {LANGS.map((lang) => (
           <option key={lang} value={lang} lang={lang}>
@@ -215,38 +246,91 @@ function LanguageSelect() {
   )
 }
 
-const appearanceFields = (name: string): ReactNode | undefined =>
-  name === "language" ? (
-    <LanguageSelect />
-  ) : name === "themes" ? (
-    <Suspense fallback={null}>
-      <Themes />
-    </Suspense>
-  ) : undefined
-
 export function AppearancePage() {
   const { app } = useApp()
   const { prefs, actions } = app
   const set = (p: Partial<Prefs>) => actions.setPrefs(p)
   const a = acts()
   const themed = useLook() !== "logos"
+  const themeOpts = themes()
+  const sizeOpts = sizes()
+  const fontOpts = fonts()
+  const motionOpts = motions()
+  const transOpts = transparencies()
+
+  const pickWithUndo = <T,>(label: string, valueLabel: string, apply: (v: T) => void, prev: T, next: T) => {
+    if (prev === next) return
+    haptic("alignment")
+    apply(next)
+    recordUndo(t("settings.undo.changed", { label, value: valueLabel }), () => apply(prev))
+  }
+
+  const labelOf = <T,>(opts: readonly (readonly [T, string])[], v: T): string => opts.find(([x]) => x === v)?.[1] ?? String(v)
+
   const md = join([
     `# ${esc(t("settings.settings.appearance"))}`,
     say("settings.sections.appearance.lede"),
     [
-      row({ label: t("settings.sections.mode"), nested: [choices(a, themes(), prefs.theme, (theme) => set({ theme }))] }),
-      row({ label: t("settings.sections.text.size"), nested: [choices<number>(a, sizes(), prefs.textSize, (textSize) => set({ textSize }))] }),
-      row({ label: t("settings.sections.font"), nested: [choices(a, fonts(), prefs.font, (font) => set({ font }))] }),
-      row({ label: t("settings.sections.motion"), nested: [choices(a, motions(), prefs.reduceMotion ? "reduced" : "full", (m) => set({ reduceMotion: m === "reduced" }))] }),
+      row({
+        label: t("settings.sections.mode"),
+        nested: [choices(a, themeOpts, prefs.theme, (theme) => pickWithUndo(t("settings.sections.mode"), labelOf(themeOpts, theme), (v) => set({ theme: v }), prefs.theme, theme))],
+      }),
+      row({ label: t("settings.sections.text.size"), nested: [field("text-size")] }),
+      row({ label: t("settings.sections.font"), nested: [field("font")] }),
+      row({
+        label: t("settings.sections.motion"),
+        nested: [
+          choices(a, motionOpts, prefs.reduceMotion ? "reduced" : "full", (m) =>
+            pickWithUndo(t("settings.sections.motion"), labelOf(motionOpts, m), (v) => set({ reduceMotion: v === "reduced" }), prefs.reduceMotion ? "reduced" : "full", m)
+          ),
+        ],
+      }),
       row({
         label: t("settings.sections.transparency"),
-        nested: [choices(a, transparencies(), prefs.reduceTransparency ? "reduced" : "full", (m) => set({ reduceTransparency: m === "reduced" }))],
+        nested: [
+          choices(a, transOpts, prefs.reduceTransparency ? "reduced" : "full", (m) =>
+            pickWithUndo(t("settings.sections.transparency"), labelOf(transOpts, m), (v) => set({ reduceTransparency: v === "reduced" }), prefs.reduceTransparency ? "reduced" : "full", m)
+          ),
+        ],
       }),
       row({ label: t("settings.language"), nested: [field("language")] }),
     ].join("\n"),
     themed ? field("themes") : "",
   ])
-  return <Sheet md={md} seal={a.seal} field={appearanceFields} />
+
+  const fields = (name: string): ReactNode | undefined => {
+    if (name === "text-size")
+      return (
+        <SizeSlider
+          value={prefs.textSize}
+          stops={sizeOpts.map(([value, label]) => ({ value, label }))}
+          onChange={(textSize) => set({ textSize })}
+          onCommit={(from, to) => recordUndo(t("settings.undo.changed", { label: t("settings.sections.text.size"), value: labelOf(sizeOpts, to) }), () => set({ textSize: from }))}
+        />
+      )
+    if (name === "font")
+      return (
+        <FontPicker
+          value={prefs.font}
+          options={fontOpts}
+          onChange={(font) => {
+            const prev = prefs.font
+            set({ font })
+            recordUndo(t("settings.undo.changed", { label: t("settings.sections.font"), value: labelOf(fontOpts, font) }), () => set({ font: prev }))
+          }}
+        />
+      )
+    if (name === "language") return <LanguageSelect />
+    if (name === "themes")
+      return (
+        <Suspense fallback={null}>
+          <Themes />
+        </Suspense>
+      )
+    return undefined
+  }
+
+  return <Sheet md={md} seal={a.seal} field={fields} />
 }
 
 function versionRow(account: Account, a: Acts, check: { busy: boolean; result: UpdateCheck | null; run: () => void; install: () => void }, ui: string): string {
@@ -298,7 +382,12 @@ function featureRows(a: Acts, on: readonly string[]): string[] {
     ...NOTES.filter((n) => n.toggle).flatMap((n) => [
       toggle(
         on.includes(n.id),
-        a.act(n.title, () => setFeature(n.id, !on.includes(n.id))),
+        a.act(n.title, () => {
+          const was = on.includes(n.id)
+          haptic("alignment")
+          setFeature(n.id, !was)
+          recordUndo(n.title, () => setFeature(n.id, was))
+        }),
         esc(firstLine(n.body))
       ),
       on.includes(n.id) && n.needs ? field(`needs-${n.needs}`) : "",
@@ -362,7 +451,12 @@ function aboutPage(
       : "",
     toggle(
       debug,
-      a.act(t("settings.sections.debug"), () => setDebugOptions(!debug)),
+      a.act(t("settings.sections.debug"), () => {
+        const was = debug
+        haptic("alignment")
+        setDebugOptions(!was)
+        recordUndo(t("settings.sections.debug"), () => setDebugOptions(was))
+      }),
       say("settings.sections.debug.hint"),
       "*"
     ),

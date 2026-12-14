@@ -1,17 +1,20 @@
 import "~/i18n/en/settings"
 
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Details, failure, type Failure } from "~/kit/failed"
+import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { ago, useNow } from "~/kit/time"
 import { copyText } from "~/kit/toasts"
 import type { Account, Computer, Device, LaunchedAgent } from "~/model"
 import { useApp } from "~/nav"
-import { Confirm } from "~/settings/controls"
 import { acts, card, code, esc, field, join, note, row, say, Sheet, words, type Acts } from "~/settings/sheet"
+import { hold, undoHeld, type Held } from "~/v2/held"
+import { HoldInline, LiveMark } from "~/v2/settings-controls"
+import { DAY_MS, deviceDue, dueDevices, runnerOf, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 
 type Kind = "computer" | "phone"
 
@@ -19,6 +22,7 @@ const SHOT = new URLSearchParams(location.search).get("shot")
 const PRESET: Kind | null = SHOT === "settings-link-phone" || SHOT === "settings-link-phone-stuck" ? "phone" : SHOT === "settings-add-computer" ? "computer" : null
 
 const LOGIN = "kiwi login"
+const FLASH_MS = 1600
 
 const isPhone = (c: Computer): boolean => c.os === "iphone" || c.os === "android"
 
@@ -82,77 +86,10 @@ function TheirSettings({ computer }: { computer: Computer }) {
   )
 }
 
-const DAY = 86_400_000
-const RENEW_WITHIN = 14 * DAY
-
 function expiry(until: number, now = Date.now()): string {
   if (until <= now) return t("settings.computers.expired")
-  const days = Math.ceil((until - now) / DAY)
+  const days = Math.ceil((until - now) / DAY_MS)
   return days === 1 ? t("settings.computers.expires.tomorrow") : t("settings.computers.expires.in", { count: days })
-}
-
-const due = (until: number, now = Date.now()): boolean => until - now < RENEW_WITHIN
-
-function ForgetDevice({ forget, onClose }: { forget: { row: Device; runner: Device | null } | null; onClose: () => void }) {
-  const { app } = useApp()
-  const [keep, setKeep] = useState(false)
-  const [got, setGot] = useState<{ key: string; agents: LaunchedAgent[] } | null>(null)
-  const ids = forget ? [...(forget.runner ? [forget.runner.id] : []), forget.row.id] : []
-  const key = ids.join(" ")
-  const agents = got?.key === key ? got.agents : null
-  const { launchedFrom } = app.actions
-  useEffect(() => {
-    let live = true
-    if (key)
-      launchedFrom(key.split(" ")).then(
-        (found) => live && setGot({ key, agents: found }),
-        () => live && setGot({ key, agents: [] })
-      )
-    return () => {
-      live = false
-    }
-  }, [key, launchedFrom])
-  const title = (code: string): string => app.channels.find((c) => c.code === code)?.title ?? code
-  const close = () => {
-    setKeep(false)
-    onClose()
-  }
-  return (
-    <Confirm
-      open={!!forget}
-      title={t("settings.computers.forget.title", { device: forget?.row.label ?? "" })}
-      sub={agents?.length ? t("settings.computers.forget.ran") : t("settings.computers.forget.one")}
-      action={t("settings.computers.forget")}
-      ready={agents !== null}
-      onClose={close}
-      onConfirm={() => {
-        app.actions.forgetDevice(ids, keep && agents ? agents.map(({ code, pk, from }) => ({ code, pk, from })) : undefined)
-        close()
-      }}
-    >
-      {agents && agents.length > 0 && (
-        <>
-          <ul className="set-forget-agents">
-            {[...new Set(agents.map((a) => a.code))].map((code) => (
-              <li key={code}>
-                <span className="set-forget-names">
-                  {agents
-                    .filter((a) => a.code === code)
-                    .map((a) => a.name)
-                    .join(", ")}
-                </span>
-                <span className="set-forget-in"> {t("settings.computers.forget.in", { channel: title(code) })}</span>
-              </li>
-            ))}
-          </ul>
-          <div className="set-forget-choices" role="radiogroup" aria-label={t("settings.computers.forget.agents")}>
-            <ForgetChoice on={!keep} pick={() => setKeep(false)} label={t("settings.computers.forget.lost")} about={t("settings.computers.forget.lost.about")} />
-            <ForgetChoice on={keep} pick={() => setKeep(true)} label={t("settings.computers.forget.keep")} about={t("settings.computers.forget.keep.about")} />
-          </div>
-        </>
-      )}
-    </Confirm>
-  )
 }
 
 function ForgetChoice({ on, pick, label, about }: { on: boolean; pick: () => void; label: string; about: string }) {
@@ -168,11 +105,59 @@ function ForgetChoice({ on, pick, label, about }: { on: boolean; pick: () => voi
   )
 }
 
-const day = (at: number): string => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" })
-
-function phoneWarning(phone: Computer): string {
-  return phone.holds?.length ? t("settings.computers.phone.holds", { channels: phone.holds.join(", ") }) : t("settings.computers.phone.holds.linked")
+function InlineForgetAgents({ device, agents, onCancel, onForget }: { device: Device; agents: readonly LaunchedAgent[]; onCancel: () => void; onForget: (keep: boolean) => void }) {
+  const { app } = useApp()
+  const [keep, setKeep] = useState(false)
+  const title = (code: string): string => app.channels.find((c) => c.code === code)?.title ?? code
+  return (
+    <div className="v2-set-inline-forget" role="region" aria-label={t("settings.computers.forget.title", { device: device.label })}>
+      <p className="v2-set-inline-forget-sub">{t("settings.computers.forget.ran")}</p>
+      <ul className="set-forget-agents">
+        {[...new Set(agents.map((a) => a.code))].map((c) => (
+          <li key={c}>
+            <span className="set-forget-names">
+              {agents
+                .filter((a) => a.code === c)
+                .map((a) => a.name)
+                .join(", ")}
+            </span>
+            <span className="set-forget-in"> {t("settings.computers.forget.in", { channel: title(c) })}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="set-forget-choices" role="radiogroup" aria-label={t("settings.computers.forget.agents")}>
+        <ForgetChoice
+          on={!keep}
+          pick={() => {
+            haptic("alignment")
+            setKeep(false)
+          }}
+          label={t("settings.computers.forget.lost")}
+          about={t("settings.computers.forget.lost.about")}
+        />
+        <ForgetChoice
+          on={keep}
+          pick={() => {
+            haptic("alignment")
+            setKeep(true)
+          }}
+          label={t("settings.computers.forget.keep")}
+          about={t("settings.computers.forget.keep.about")}
+        />
+      </div>
+      <div className="v2-set-inline-forget-foot">
+        <button type="button" className="btn is-quiet is-small" onClick={onCancel}>
+          {t("settings.controls.cancel")}
+        </button>
+        <button type="button" className="btn is-danger is-small" onClick={() => onForget(keep)}>
+          {t("settings.computers.forget")}
+        </button>
+      </div>
+    </div>
+  )
 }
+
+const day = (at: number): string => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" })
 
 function notices(account: Account): string {
   return join([
@@ -181,66 +166,65 @@ function notices(account: Account): string {
   ])
 }
 
-type Forgetting = { row: Device; runner: Device | null }
-
-const runnerOf = (devices: readonly Device[], d: Device): Device | null => devices.find((x) => x.as === "computer" && x.app === d.id) ?? null
-
-function presetForget(devices: readonly Device[]): Forgetting | null {
-  const row =
-    SHOT === "settings-forget-agents"
-      ? devices.find((d) => d.as === "desktop" && !d.thisOne && runnerOf(devices, d))
-      : SHOT === "settings-forget-plain"
-        ? devices.find((d) => d.as === "phone")
-        : undefined
-  return row ? { row, runner: runnerOf(devices, row) } : null
-}
+type Forgetting = { row: Device; runner: Device | null; agents: LaunchedAgent[] }
 
 interface Hooks {
-  renew: (...ids: string[]) => void
-  forgetDevice: (f: Forgetting) => void
-  forget: (c: Computer) => void
+  renew: (rowId: string, ...ids: string[]) => void
+  forgetDevice: (row: Device, runner: Device | null) => void
+  forgetComputer: (c: Computer) => void
   toggle: (id: string) => void
   link: (kind: Kind | null) => void
   linkThis: () => void
 }
 
-function deviceRows(devices: readonly Device[], now: number, a: Acts, hooks: Hooks): string {
+function deviceRows(devices: readonly Device[], now: number, heldById: ReadonlyMap<string, Held>, renewed: ReadonlySet<string>, expandingId: string | null, a: Acts, hooks: Hooks): string {
   return devices
     .filter((d) => !(d.app && devices.some((x) => x.id === d.app)))
     .map((d) => {
       const runner = runnerOf(devices, d)
-      const soonest = [d, runner].flatMap((x) => (x && due(x.until, now) ? [x.until] : [])).sort((p, q) => p - q)[0]
+      const soonest = [d, runner].flatMap((x) => (x && deviceDue(x.until, now) ? [x.until] : [])).sort((p, q) => p - q)[0]
       const about = [d.os, d.as === "computer" ? t("settings.computers.agents.only") : "", runner ? t("settings.computers.runs.agents") : ""].filter(Boolean).map(esc)
-      const renew = [d, runner].flatMap((x) => (x && due(x.until, now) ? [x.id] : []))
+      const renew = [d, runner].flatMap((x) => (x && deviceDue(x.until, now) ? [x.id] : []))
+      const held = heldById.has(settingsHoldId("forget-device", d.id))
+      const justRenewed = renewed.has(d.id) && !renew.length
+      const nested: string[] = []
+      if (held) nested.push(field(`hold-device:${d.id}`))
+      else if (justRenewed) nested.push(field(`renewed:${d.id}`))
+      if (expandingId === d.id) nested.push(field(`forget-agents:${d.id}`))
       return row({
         mark: d.as === "phone" ? "phone" : "computer",
         label: d.label,
         tag: d.thisOne ? t("settings.computers.this.app") : undefined,
         hint: [...about, soonest === undefined ? "" : soonest <= now ? words(esc(expiry(soonest, now)), { tone: "alert" }) : `**${esc(expiry(soonest, now))}**`].filter(Boolean).join(" · "),
-        line: [
-          renew.length ? a.act(t("settings.computers.renew"), () => hooks.renew(...renew)) : "",
-          d.thisOne ? "" : a.act(t("settings.computers.forget"), () => hooks.forgetDevice({ row: d, runner })),
-        ]
-          .filter(Boolean)
-          .join(" "),
+        line:
+          held || justRenewed
+            ? ""
+            : [renew.length ? a.act(t("settings.computers.renew"), () => hooks.renew(d.id, ...renew)) : "", d.thisOne ? "" : a.act(t("settings.computers.forget"), () => hooks.forgetDevice(d, runner))]
+                .filter(Boolean)
+                .join(" "),
+        nested,
       })
     })
     .join("\n")
 }
 
-function computerRow(c: Computer, shown: string | null, a: Acts, hooks: Hooks): string {
+function computerRow(c: Computer, shown: string | null, held: boolean, a: Acts, hooks: Hooks): string {
   const status = [
     c.online ? t("settings.computers.online") : t("settings.computers.offline", { ago: ago(c.lastSeen) }),
     isPhone(c) ? "" : c.agents === 0 ? t("settings.computers.no.agents") : t("settings.computers.agents", { count: c.agents }),
   ]
-  const acts = c.thisOne ? [] : [isPhone(c) ? "" : a.act(t("settings.computers.its.settings"), () => hooks.toggle(c.id)), a.act(t("settings.computers.forget"), () => hooks.forget(c))]
+  const actsList =
+    held || c.thisOne ? [] : [isPhone(c) ? "" : a.act(t("settings.computers.its.settings"), () => hooks.toggle(c.id)), a.act(t("settings.computers.forget"), () => hooks.forgetComputer(c))]
+  const nested: string[] = []
+  if (held) nested.push(field(`hold-computer:${c.id}`))
+  if (shown === c.id) nested.push(field(`their:${c.id}`))
   return row({
     mark: isPhone(c) ? "phone" : "computer",
     label: c.label,
     tag: c.thisOne ? t("settings.computers.this.computer") : undefined,
     hint: `${code(c.online ? "online" : "offline")} ${status.filter(Boolean).map(esc).join(" · ")}`,
-    line: acts.filter(Boolean).join(" "),
-    nested: shown === c.id ? [field(`their:${c.id}`)] : [],
+    line: actsList.filter(Boolean).join(" "),
+    nested,
   })
 }
 
@@ -279,57 +263,205 @@ function PairStatus({ kind, error }: { kind: Kind; error: string | undefined }) 
 export function ComputersPage() {
   const { app } = useApp()
   const now = useNow(60_000)
+  const held = useSettingsHeld()
+  const heldById = new Map(held.map((h) => [h.id, h]))
   const [linking, setLinking] = useState<Kind | null>(PRESET)
-  const [forget, setForget] = useState<Computer | null>(null)
-  const [forgetting, setForgetting] = useState<Forgetting | null>(() => presetForget(app.account?.devices ?? []))
+  const [forgetting, setForgetting] = useState<Forgetting | null>(null)
   const [shown, setShown] = useState<string | null>(null)
+  const [renewed, setRenewed] = useState<ReadonlySet<string>>(() => new Set())
+  const presetRan = useRef(false)
   const asked = app.account?.enrollAsk?.id
   const [seen, setSeen] = useState(asked)
   if (asked !== seen) {
     setSeen(asked)
     if (asked) setLinking(null)
   }
+
   const account = app.account
-  if (!account) return null
+  const accountDevices = account?.devices
   const { actions } = app
-  const devices = account.devices ?? []
+
+  useEffect(() => {
+    if (presetRan.current || SHOT !== "settings-forget-agents") return
+    const list = accountDevices ?? []
+    const target = list.find((d) => d.as === "desktop" && !d.thisOne && runnerOf(list, d))
+    if (!target) return
+    presetRan.current = true
+    const runner = runnerOf(list, target)
+    const ids = [...(runner ? [runner.id] : []), target.id]
+    void actions.launchedFrom(ids).then(
+      (agents) => {
+        if (agents.length) setForgetting({ row: target, runner, agents })
+      },
+      () => {
+        // Preset shot ignores lookup failure when no agent list is available.
+      }
+    )
+  }, [actions, accountDevices])
+
+  if (!account) return null
+  const devices = accountDevices ?? []
+
+  const flashRenewed = (ids: readonly string[]) => {
+    setRenewed((was) => new Set([...was, ...ids]))
+    setTimeout(() => {
+      setRenewed((was) => {
+        const next = new Set(was)
+        for (const id of ids) next.delete(id)
+        return next
+      })
+    }, FLASH_MS)
+  }
+
+  const startForgetDevice = (d: Device, runner: Device | null, keepAgents?: LaunchedAgent[]) => {
+    const ids = [...(runner ? [runner.id] : []), d.id]
+    const key = settingsHoldId("forget-device", d.id)
+    haptic("generic")
+    hold(key, t("settings.computers.forgetting", { device: d.label }), () => {
+      haptic("generic")
+      actions.forgetDevice(ids, keepAgents ? keepAgents.map(({ code: c, pk, from }) => ({ code: c, pk, from })) : undefined)
+    })
+  }
+
+  const askForgetDevice = (d: Device, runner: Device | null) => {
+    const ids = [...(runner ? [runner.id] : []), d.id]
+    void actions.launchedFrom(ids).then(
+      (agents) => {
+        if (agents.length) {
+          haptic("alignment")
+          setForgetting({ row: d, runner, agents })
+        } else {
+          startForgetDevice(d, runner)
+        }
+      },
+      () => {
+        // Fallback when agent lookup fails: forget via standard 5 s undo hold.
+        startForgetDevice(d, runner)
+      }
+    )
+  }
+
+  const due = dueDevices(devices, now)
   const computers = [...account.computers].sort((x, y) => Number(y.thisOne) - Number(x.thisOne) || Number(y.online) - Number(x.online))
   const a = acts()
   const hooks: Hooks = {
-    renew: (...ids) => actions.renewDevice(...ids),
-    forgetDevice: setForgetting,
-    forget: setForget,
-    toggle: (id) => setShown((was) => (was === id ? null : id)),
+    renew: (rowId, ...ids) => {
+      haptic("generic")
+      actions.renewDevice(...ids)
+      flashRenewed([rowId])
+    },
+    forgetDevice: askForgetDevice,
+    forgetComputer: (c) => {
+      const key = settingsHoldId("forget-computer", c.id)
+      haptic("generic")
+      hold(key, t("settings.computers.forgetting", { device: c.label }), () => {
+        haptic("generic")
+        actions.forgetComputer(c.id)
+      })
+    },
+    toggle: (id) => {
+      haptic("alignment")
+      setShown((was) => (was === id ? null : id))
+    },
     link: setLinking,
     linkThis: () => actions.enrollBegin(),
   }
+
+  const renewAll = () => {
+    if (!due.ids.length) return
+    haptic("levelChange")
+    const rowIds = devices
+      .filter((d) => !(d.app && devices.some((x) => x.id === d.app)))
+      .filter((d) => {
+        const r = runnerOf(devices, d)
+        return deviceDue(d.until, now) || (r ? deviceDue(r.until, now) : false)
+      })
+      .map((d) => d.id)
+    actions.renewDevice(...due.ids)
+    flashRenewed(rowIds)
+  }
+
   const md = join([
     `# ${esc(t("settings.settings.computers"))}`,
     !devices.length && account.forgotHere ? notices(account) : "",
-    devices.length ? join([`## ${esc(t("settings.computers.signed.in"))}`, notices(account), deviceRows(devices, now, a, hooks), `## ${esc(t("settings.computers.paired"))}`]) : "",
-    computers.map((c) => computerRow(c, shown, a, hooks)).join("\n"),
+    devices.length
+      ? join([field("signed-in-head"), notices(account), deviceRows(devices, now, heldById, renewed, forgetting?.row.id ?? null, a, hooks), `## ${esc(t("settings.computers.paired"))}`])
+      : "",
+    computers.map((c) => computerRow(c, shown, heldById.has(settingsHoldId("forget-computer", c.id)), a, hooks)).join("\n"),
     pairing(linking, a, hooks, !app.channels.length && !devices.length),
   ])
+
   const fields = (name: string): ReactNode | undefined => {
+    if (name === "signed-in-head")
+      return (
+        <div className="v2-set-group-head">
+          <h2>{t("settings.computers.signed.in")}</h2>
+          {due.rows >= 2 && (
+            <button type="button" className="btn is-small v2-set-batch" onClick={renewAll}>
+              {t("settings.computers.renew.all", { count: due.rows })}
+            </button>
+          )}
+        </div>
+      )
     if (name === "pair-status") return linking ? <PairStatus kind={linking} error={account.enrollError} /> : undefined
+    if (name.startsWith("hold-device:")) {
+      const id = name.slice("hold-device:".length)
+      const key = settingsHoldId("forget-device", id)
+      const h = heldById.get(key)
+      return h ? (
+        <HoldInline
+          held={h}
+          onUndo={() => {
+            if (undoHeld(key)) haptic("levelChange")
+          }}
+        />
+      ) : null
+    }
+    if (name.startsWith("renewed:")) {
+      const id = name.slice("renewed:".length)
+      const d = devices.find((x) => x.id === id)
+      const runner = d ? runnerOf(devices, d) : null
+      return (
+        <span className="v2-set-row-acts">
+          <LiveMark label={t("settings.computers.renewed")} />
+          {d && !d.thisOne && (
+            <button type="button" className="btn is-quiet is-small" onClick={() => askForgetDevice(d, runner)}>
+              {t("settings.computers.forget")}
+            </button>
+          )}
+        </span>
+      )
+    }
+    if (name.startsWith("forget-agents:") && forgetting && forgetting.row.id === name.slice("forget-agents:".length)) {
+      return (
+        <InlineForgetAgents
+          device={forgetting.row}
+          agents={forgetting.agents}
+          onCancel={() => setForgetting(null)}
+          onForget={(keep) => {
+            const target = forgetting
+            setForgetting(null)
+            startForgetDevice(target.row, target.runner, keep ? target.agents : undefined)
+          }}
+        />
+      )
+    }
+    if (name.startsWith("hold-computer:")) {
+      const id = name.slice("hold-computer:".length)
+      const key = settingsHoldId("forget-computer", id)
+      const h = heldById.get(key)
+      return h ? (
+        <HoldInline
+          held={h}
+          onUndo={() => {
+            if (undoHeld(key)) haptic("levelChange")
+          }}
+        />
+      ) : null
+    }
     const computer = name.startsWith("their:") ? computers.find((c) => c.id === name.slice("their:".length)) : undefined
     return computer ? <TheirSettings computer={computer} /> : undefined
   }
-  return (
-    <>
-      <Sheet md={md} seal={a.seal} field={fields} />
-      <ForgetDevice forget={forgetting} onClose={() => setForgetting(null)} />
-      <Confirm
-        open={!!forget}
-        title={t("settings.computers.forget.title", { device: forget?.label ?? "" })}
-        sub={forget && isPhone(forget) ? phoneWarning(forget) : t("settings.computers.signed.out")}
-        action={t("settings.computers.forget")}
-        onClose={() => setForget(null)}
-        onConfirm={() => {
-          if (forget) app.actions.forgetComputer(forget.id)
-          setForget(null)
-        }}
-      />
-    </>
-  )
+
+  return <Sheet md={md} seal={a.seal} field={fields} />
 }
