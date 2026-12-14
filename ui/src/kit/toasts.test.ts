@@ -18,6 +18,11 @@ describe("toasts (T1000)", () => {
     expect(ids(kept([error(1), error(2), info(3)], error(4)))).toEqual([1, 2, 4])
   })
 
+  test("an info toast keeps its action, so an Undo can ride on it", () => {
+    const run = () => {}
+    expect(kept([], { id: 1, text: "Marked read", tone: "info", action: { label: "Undo", run } })[0]?.action?.label).toBe("Undo")
+  })
+
   test("a new toast still shows when three errors wait: the oldest error goes", () => {
     expect(ids(kept([error(1), error(2), error(3)], info(4)))).toEqual([2, 3, 4])
   })

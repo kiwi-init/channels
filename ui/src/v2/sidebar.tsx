@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from "react"
+import { Suspense, useCallback, useEffect, useRef, useState } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
@@ -6,6 +6,9 @@ import { Icon } from "~/kit/icons"
 import { keysHint } from "~/kit/keys"
 import { later } from "~/kit/later"
 import { openMenu } from "~/kit/menu-open"
+import { haptic } from "~/kit/haptic"
+import { UNDO_HOLD_MS } from "~/kit/hold"
+import { announce } from "~/kit/toasts"
 import { useApp, useGo, useNav } from "~/nav"
 import { V2_PALETTE } from "~/v2/flag"
 import { projectCards, type ProjectCard } from "~/v2/parts"
@@ -15,6 +18,42 @@ const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards)
 const SIDE_KEY = "kiwi:v2:side"
 
 const SIDE_ID = "v2-side"
+
+function useReadLater(commit: (code: string) => void): { held: ReadonlySet<string>; read: (codes: string[]) => void } {
+  const [held, setHeld] = useState<ReadonlySet<string>>(new Set())
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const all = timers.current
+    return () => all.forEach((timer) => clearTimeout(timer))
+  }, [])
+  const read = useCallback(
+    (codes: string[]) => {
+      if (!codes.length) return
+      haptic("generic")
+      setHeld((was) => new Set([...was, ...codes]))
+      for (const code of codes) {
+        timers.current.set(
+          code,
+          setTimeout(() => {
+            timers.current.delete(code)
+            commit(code)
+            setHeld((was) => new Set([...was].filter((c) => c !== code)))
+          }, UNDO_HOLD_MS)
+        )
+      }
+      const undo = () => {
+        for (const code of codes) {
+          clearTimeout(timers.current.get(code))
+          timers.current.delete(code)
+        }
+        setHeld((was) => new Set([...was].filter((c) => !codes.includes(c))))
+      }
+      announce(codes.length === 1 ? t("v2.side.read.one") : t("v2.side.read.many", { count: codes.length }), "info", { label: t("v2.lead.undo"), run: undo })
+    },
+    [commit]
+  )
+  return { held, read }
+}
 
 export function useSide(wide: boolean): { open: boolean; set: (open: boolean) => void } {
   const [kept, setKept] = useState<boolean | null>(() => {
@@ -45,8 +84,18 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   const go = useGo()
   const nav = useNav()
   const root = useRef<HTMLElement>(null)
-  const cards = projectCards(app.channels, app.home)
+  const all = projectCards(app.channels, app.home)
   const current = nav.page === "channel" ? nav.channel : null
+  const commitRead = useCallback(
+    (code: string) => {
+      const tile = app.channels.find((c) => c.code === code)
+      if (tile) app.actions.markChannelRead(code, tile.head)
+    },
+    [app]
+  )
+  const later = useReadLater(commitRead)
+  const cards = all.map((card) => (later.held.has(card.code) ? { ...card, unread: 0 } : card))
+  const unread = cards.filter((card) => card.unread > 0 && card.needsYou === 0 && card.code !== current).map((card) => card.code)
   const after = (then: () => void) => {
     if (over) close()
     then()
@@ -108,14 +157,29 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
         </button>
       </div>
       <div className="v2-side-list">
-        <button type="button" className={cx("v2-side-head", !current && nav.page === "channel" && "is-current")} onClick={() => after(() => go({ to: "home" }))}>
-          {t("v2.channels")}
-        </button>
+        <div className="v2-side-headrow">
+          <button type="button" className={cx("v2-side-head", !current && nav.page === "channel" && "is-current")} onClick={() => after(() => go({ to: "home" }))}>
+            {t("v2.channels")}
+          </button>
+          {unread.length > 1 && (
+            <button type="button" className="v2-side-allread" onClick={() => later.read(unread)}>
+              <Icon name="check" size={11} />
+              {t("v2.side.read.all")}
+            </button>
+          )}
+        </div>
         {cards.length === 0 ? (
           <p className="v2-side-empty">{t("v2.side.none")}</p>
         ) : (
           cards.map((card) => (
-            <ChannelRow key={card.code} card={card} on={card.code === current} pick={() => after(() => go({ to: "channel", code: card.code }))} onMenu={(at) => channelMenu(card.code, at)} />
+            <ChannelRow
+              key={card.code}
+              card={card}
+              on={card.code === current}
+              pick={() => after(() => go({ to: "channel", code: card.code }))}
+              onMenu={(at) => channelMenu(card.code, at)}
+              onRead={card.unread > 0 && card.needsYou === 0 ? () => later.read([card.code]) : null}
+            />
           ))
         )}
       </div>
@@ -132,24 +196,31 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   )
 }
 
-function ChannelRow({ card, on, pick, onMenu }: { card: ProjectCard; on: boolean; pick: () => void; onMenu: (at: { x: number; y: number }) => void }) {
-  const state = card.needsYou > 0 ? "needs" : card.working > 0 ? "working" : null
+function ChannelRow({ card, on, pick, onMenu, onRead }: { card: ProjectCard; on: boolean; pick: () => void; onMenu: (at: { x: number; y: number }) => void; onRead: (() => void) | null }) {
+  const state = card.needsYou > 0 ? "needs" : card.working > 0 ? "working" : card.lead === "off" ? "off" : null
   const count = card.needsYou || card.unread
   return (
-    <button
-      type="button"
-      className={cx("v2-side-row", on && "is-current")}
-      aria-current={on ? "page" : undefined}
-      onClick={pick}
-      onContextMenu={(e) => {
-        e.preventDefault()
-        const box = e.currentTarget.getBoundingClientRect()
-        onMenu({ x: box.left, y: box.bottom + 4 })
-      }}
-    >
-      <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" />
-      <span className="v2-side-name">{card.title}</span>
-      {count > 0 && <span className={cx("v2-side-count num", card.needsYou > 0 && "is-needs")}>{count}</span>}
-    </button>
+    <div className={cx("v2-side-item", onRead && "can-read")}>
+      <button
+        type="button"
+        className={cx("v2-side-row", on && "is-current")}
+        aria-current={on ? "page" : undefined}
+        onClick={pick}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          const box = e.currentTarget.getBoundingClientRect()
+          onMenu({ x: box.left, y: box.bottom + 4 })
+        }}
+      >
+        <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" title={state === "off" && card.coordinator ? t("v2.lead.side.off", { name: card.coordinator }) : undefined} />
+        <span className="v2-side-name">{card.title}</span>
+        {count > 0 && <span className={cx("v2-side-count num", card.needsYou > 0 && "is-needs")}>{count}</span>}
+      </button>
+      {onRead && (
+        <button type="button" className="v2-side-read" aria-label={t("v2.side.read", { name: card.title })} title={t("v2.side.read", { name: card.title })} onClick={onRead}>
+          <Icon name="check" size={12} />
+        </button>
+      )}
+    </div>
   )
 }

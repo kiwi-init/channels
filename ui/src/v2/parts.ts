@@ -1,4 +1,4 @@
-import type { Channel, ChannelTile, Harness, HomeChannel, Message, Person, QuestionAsk, Room, Spec, Task, TaskStatus, Where } from "~/model"
+import type { Channel, ChannelTile, Harness, HomeAgent, HomeChannel, Message, Person, QuestionAsk, Room, Spec, Task, TaskStatus, Where } from "~/model"
 import { openAsks } from "~/needs/open"
 
 const ORDER: Record<TaskStatus, number> = { waiting: 0, doing: 1, review: 2, landing: 3, todo: 4, done: 5 }
@@ -50,10 +50,18 @@ export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: P
   return (m) => !!m.system || !agents.has(m.from)
 }
 
+export type LeadState = "working" | "off" | null
+
+export const leadStateOf = (lead: string | null, agents: readonly Pick<HomeAgent, "name" | "state">[]): LeadState => {
+  const state = lead ? agents.find((a) => a.name === lead)?.state : undefined
+  return state === "working" ? "working" : state === "away" ? "off" : null
+}
+
 export interface ProjectCard {
   code: string
   title: string
   coordinator: string | null
+  lead: LeadState
   needsYou: number
   unread: number
   working: number
@@ -70,6 +78,7 @@ export function projectCards(tiles: readonly ChannelTile[], home: readonly HomeC
         code: tile.code,
         title: tile.title,
         coordinator: h?.leadName ?? null,
+        lead: h ? leadStateOf(h.lead, h.agents) : null,
         needsYou: tile.needsYou,
         unread: tile.unread,
         working: h?.agents.filter((a) => a.state === "working").length ?? 0,
