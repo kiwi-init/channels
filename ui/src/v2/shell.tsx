@@ -10,6 +10,8 @@ import { keyRan, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
 import { cx, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
+import { haptic } from "~/kit/haptic"
+import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
 import { ago } from "~/kit/time"
@@ -34,7 +36,7 @@ import { NoCoordinator, useFirstAsk } from "~/v2/new-project"
 import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
-import { coordinatorOf, isMainChat, mainChatKeeps, projectCards, roomsOf } from "~/v2/parts"
+import { coordinatorOf, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf } from "~/v2/parts"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
 
 const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
@@ -90,6 +92,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const needsOpen = !!channel && live && needsAt === channel.code
   const closeNeeds = useCallback(() => setNeedsAt(null), [])
   const toggleNeeds = () => setNeedsAt(needsOpen || !channel ? null : channel.code)
+  useLetIn(channel)
   return (
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
@@ -375,6 +378,20 @@ function BarButton({ icon, label, active, controls, onClick }: { icon: Parameter
       <Icon name={icon} size={16} />
     </button>
   )
+}
+
+function useLetIn(channel: Channel | null) {
+  const asked = useRef<string | null>(null)
+  const code = channel?.code ?? null
+  const waiting = channel?.waiting
+  const title = channel?.title ?? ""
+  useEffect(() => {
+    const step = letInStep(asked.current, code ? { code, waiting } : null)
+    asked.current = step.asked
+    if (!step.joined) return
+    haptic("levelChange")
+    announce(t("v2.join.in", { name: title }))
+  }, [code, waiting, title])
 }
 
 function TopBar({

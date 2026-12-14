@@ -579,3 +579,33 @@ button.needs-name:hover {
   padding: 0;
   text-align: center;
 }
+
+.needs-held {
+  position: relative;
+  padding-bottom: 8px;
+}
+
+.needs-held-word {
+  color: var(--ink-2);
+}
+
+.needs-drain {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: var(--r-tick);
+  background: var(--muted);
+  transform-origin: left;
+  animation: needs-drain linear forwards;
+  pointer-events: none;
+}
+
+@keyframes needs-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}

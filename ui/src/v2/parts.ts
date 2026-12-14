@@ -119,3 +119,10 @@ export function specHarnesses(channel: Pick<Channel, "people" | "tasks">, spec: 
   const seen = channel.people.filter((p) => owners.has(p.name) && p.harness).map((p) => p.harness!)
   return [...new Set(seen)]
 }
+
+export const askedTiles = (tiles: readonly ChannelTile[]): ChannelTile[] => tiles.filter((tile) => tile.state === "waiting")
+
+export function letInStep(asked: string | null, channel: Pick<Channel, "code" | "waiting"> | null): { asked: string | null; joined: boolean } {
+  if (channel?.waiting && channel.waiting.state !== "declined") return { asked: channel.code, joined: false }
+  return { asked: null, joined: !!channel && asked === channel.code }
+}

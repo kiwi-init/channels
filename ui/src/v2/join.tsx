@@ -2,7 +2,9 @@ import "~/i18n/en/shell-later"
 import { useEffect, useRef, useState } from "react"
 
 import { t } from "~/i18n/i18n"
+import { tr } from "~/i18n/rich"
 import { autofocus } from "~/kit/bits"
+import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import type { InviteInfo } from "~/model"
 import { useApp } from "~/nav"
@@ -10,6 +12,8 @@ import { inviteCode } from "~/start/join"
 import { joinName, nameProblemOf } from "~/start/join-name"
 import { useTrap } from "~/v2/trap"
 import { plainWhy } from "~/v2/why"
+
+const focusNow = (el: HTMLElement | null) => el?.focus({ preventScroll: true })
 
 export function JoinSheet() {
   const { app, nav, go } = useApp()
@@ -19,6 +23,7 @@ export function JoinSheet() {
   const [invite, setInvite] = useState<InviteInfo | null>(null)
   const [mine] = useState(() => joinName(app.account?.name))
   const [name, setName] = useState(mine.name)
+  const [naming, setNaming] = useState(mine.asks)
   const box = useRef<HTMLFormElement>(null)
   useTrap(box)
   const close = () => !busy && go({ to: "dialog", dialog: null })
@@ -40,7 +45,10 @@ export function JoinSheet() {
       const info = await app.actions.inviteInfo(c)
       if (info.state === "member") return go({ to: "channel", code: info.code })
       if (info.state === "gone") setFailed(t("v2.join.gone"))
-      else setInvite(info)
+      else {
+        haptic("alignment")
+        setInvite(info)
+      }
     } catch (err) {
       setFailed(`${t("start.join.check.failed")} ${plainWhy(err)}`)
     } finally {
@@ -64,6 +72,7 @@ export function JoinSheet() {
     if (nameProblem) return
     setBusy(true)
     setFailed(null)
+    haptic("generic")
     try {
       go({ to: "channel", code: await app.actions.joinChannel(invite.code, name.trim()) })
     } catch (err) {
@@ -96,21 +105,30 @@ export function JoinSheet() {
         {invite ? (
           <>
             <p className="v2-new-note">{owner ? t("start.join.sub.named", { owner }) : t("start.join.sub")}</p>
-            <label className="v2-new-field">
-              <span>{t("v2.join.your.name")}</span>
-              <input
-                key="name"
-                ref={autofocus}
-                className="v2-new-mono"
-                autoComplete="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                aria-invalid={nameProblem ? true : undefined}
-              />
-              {nameProblem && <small className="is-alert">{nameProblem}</small>}
-            </label>
+            {naming || nameProblem ? (
+              <label className="v2-new-field">
+                <span>{t("v2.join.your.name")}</span>
+                <input
+                  key="name"
+                  ref={focusNow}
+                  className="v2-new-mono"
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  aria-invalid={nameProblem ? true : undefined}
+                />
+                {nameProblem && <small className="is-alert">{nameProblem}</small>}
+              </label>
+            ) : (
+              <p className="v2-join-as">
+                <span>{tr("start.join.as", { name: <b className="v2-join-name">{name.trim()}</b> })}</span>
+                <button type="button" className="v2-join-change" onClick={() => setNaming(true)}>
+                  {t("start.join.change")}
+                </button>
+              </p>
+            )}
           </>
         ) : (
           <label className="v2-new-field">
@@ -128,6 +146,15 @@ export function JoinSheet() {
                 setText(e.target.value)
                 setFailed(null)
               }}
+              onPaste={(e) => {
+                const pasted = inviteCode(e.clipboardData.getData("text"))
+                if (!pasted || busy) return
+                e.preventDefault()
+                setText(e.clipboardData.getData("text").trim())
+                setBusy(true)
+                setFailed(null)
+                void inspect(pasted)
+              }}
               aria-invalid={bad ? true : undefined}
             />
             <small className={bad ? "is-alert" : undefined}>{bad ? t("start.join.not.invite") : t("v2.join.note")}</small>
@@ -140,7 +167,7 @@ export function JoinSheet() {
         )}
         <footer className="v2-new-foot">
           {invite ? (
-            <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => (setInvite(null), setFailed(null))}>
+            <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => (setInvite(null), setFailed(null), setNaming(mine.asks))}>
               {t("start.join.back")}
             </button>
           ) : (
@@ -148,7 +175,7 @@ export function JoinSheet() {
               {t("v2.join.new.instead")}
             </button>
           )}
-          <button type="submit" className="v2-new-go" disabled={busy || (invite ? !!nameProblem : !code)}>
+          <button key={invite ? "ask" : "check"} ref={invite && !naming && !nameProblem ? focusNow : undefined} type="submit" className="v2-new-go" disabled={busy || (invite ? !!nameProblem : !code)}>
             {invite ? (busy ? t("start.join.asking") : t("start.join.ask")) : busy ? t("start.join.checking") : t("start.join.continue")}
           </button>
         </footer>

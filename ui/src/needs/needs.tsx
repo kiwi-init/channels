@@ -12,6 +12,7 @@ import { t } from "~/i18n/i18n"
 import { Loading } from "~/kit/bits"
 import { Empty } from "~/kit/empty"
 import { Toggle } from "~/kit/form"
+import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { ago, clock, lasting, useNow } from "~/kit/time"
 import { NO_POWERS, trusted, type Ask, type Channel, type JoinAsk, type PermissionAsk, type Powers, type PullRequest, type QuestionAsk, type ReviewAsk } from "~/model"
@@ -23,6 +24,7 @@ import { nickname } from "~/names"
 import { SendBack } from "~/tasks/send-back"
 import { isOpen, openAsks } from "~/needs/open"
 import { SpecNeedCard } from "~/specs/card"
+import { heldKey, hold, undoHeld, useHeld } from "~/v2/held"
 import { authored, esc, face, type Stranger } from "~/panes/engine"
 import { card, join, link, main, maker, newTag, PageFrame, PageText, prTail, steps, taskRow, type Maker } from "~/panes/page"
 
@@ -410,12 +412,25 @@ function JoinGate({ channel, ask }: { channel: Channel; ask: JoinAsk }) {
   const only = readOnly ?? channel.newMembers === "read"
   const can = powers ?? channel.newPowers ?? NO_POWERS
   const blocked = pinWaits || pinGone
-  const letIn = () =>
-    app.actions.answerJoin(channel.code, ask.id, true, {
-      ...(ask.freeName ? { as: ask.freeName } : {}),
-      ...(agent ? { persona: chosen, ...(color ? { color } : {}) } : { powers: can }),
-      ...(chosen ? {} : { readOnly: only }),
+  const key = heldKey(channel.code, ask.id)
+  const held = useHeld().find((h) => h.id === key)
+  const who = ask.freeName ?? ask.name
+  const settle = (label: string, run: () => void) => {
+    haptic("generic")
+    hold(key, label, () => {
+      haptic("levelChange")
+      run()
     })
+  }
+  const letIn = () =>
+    settle(t("needs.join.letting.in", { name: who }), () =>
+      app.actions.answerJoin(channel.code, ask.id, true, {
+        ...(ask.freeName ? { as: ask.freeName } : {}),
+        ...(agent ? { persona: chosen, ...(color ? { color } : {}) } : { powers: can }),
+        ...(chosen ? {} : { readOnly: only }),
+      })
+    )
+  const turnAway = () => settle(t("needs.join.turning.away", { name: who }), () => app.actions.answerJoin(channel.code, ask.id, false))
   return (
     <div className="needs-gate">
       {!ask.revoked && (
@@ -492,26 +507,43 @@ function JoinGate({ channel, ask }: { channel: Channel; ask: JoinAsk }) {
           )}
         </div>
       )}
-      <div className="needs-foot">
-        <button type="button" className="btn is-danger" onClick={() => app.actions.answerJoin(channel.code, ask.id, false)}>
-          {t("needs.join.turn.away")}
-        </button>
-        {ask.revoked ? null : unchecked ? (
-          <button type="button" className="btn is-primary" onClick={() => app.actions.answerJoin(channel.code, ask.id, true)}>
-            {agent ? t("needs.join.show.its.code") : t("needs.join.show.their.code")}
+      {held ? (
+        <div className="needs-foot needs-held" role="status">
+          <span className="needs-held-word">{held.label}</span>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              haptic("alignment")
+              undoHeld(key)
+            }}
+          >
+            {t("needs.join.undo")}
           </button>
-        ) : (
-          <button type="button" className="btn is-primary" disabled={!ready || blocked} onClick={letIn}>
-            {!ready
-              ? t("needs.join.waiting.code", { name: ask.name })
-              : pinGone
-                ? t("needs.join.pick.first")
-                : label
-                  ? t("needs.join.let.in.as", { label })
-                  : t("needs.join.let.in", { name: ask.freeName ?? ask.name })}
+          <span className="needs-drain" style={{ animationDuration: `${held.ms}ms` }} aria-hidden="true" />
+        </div>
+      ) : (
+        <div className="needs-foot">
+          <button type="button" className="btn is-danger" onClick={turnAway}>
+            {t("needs.join.turn.away")}
           </button>
-        )}
-      </div>
+          {ask.revoked ? null : unchecked ? (
+            <button type="button" className="btn is-primary" onClick={() => app.actions.answerJoin(channel.code, ask.id, true)}>
+              {agent ? t("needs.join.show.its.code") : t("needs.join.show.their.code")}
+            </button>
+          ) : (
+            <button type="button" className="btn is-primary" disabled={!ready || blocked} onClick={letIn}>
+              {!ready
+                ? t("needs.join.waiting.code", { name: ask.name })
+                : pinGone
+                  ? t("needs.join.pick.first")
+                  : label
+                    ? t("needs.join.let.in.as", { label })
+                    : t("needs.join.let.in", { name: ask.freeName ?? ask.name })}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
