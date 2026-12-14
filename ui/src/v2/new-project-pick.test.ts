@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { usableFolder, wholeFolder } from "./folder-pick.tsx"
-import { nameFromFolder, readPick } from "./new-project.tsx"
+import { holdFirstAsk, joinedNow, nameFromFolder, readPick } from "./new-project.tsx"
 
 describe("starting a coordinator again remembers what you picked", () => {
   test("the folder, harness, model and effort come back", () => {
@@ -49,5 +49,26 @@ describe("choosing a folder names the channel", () => {
 
   test("a long folder name fits the 40 characters a name takes", () => {
     expect(nameFromFolder(`~/code/${"a".repeat(60)}`)).toHaveLength(40)
+  })
+})
+
+describe("the first ask waits for the orchestrator", () => {
+  test("it goes once, the moment the orchestrator joins", () => {
+    holdFirstAsk("landing", "Set up the hero")
+    expect(joinedNow("landing")).toEqual({ ours: true, ask: "Set up the hero" })
+    expect(joinedNow("landing")).toEqual({ ours: false })
+  })
+
+  test("writing it again replaces what was held, and Undo drops it", () => {
+    holdFirstAsk("shop", "first")
+    holdFirstAsk("shop", "second")
+    expect(joinedNow("shop").ask).toBe("second")
+    holdFirstAsk("shop", "third")
+    holdFirstAsk("shop", null)
+    expect(joinedNow("shop")).toEqual({ ours: false })
+  })
+
+  test("a channel whose orchestrator was already there sends nothing", () => {
+    expect(joinedNow("kiwi")).toEqual({ ours: false })
   })
 })

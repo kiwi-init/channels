@@ -31,7 +31,7 @@ const starts = store<ReadonlyMap<string, Starting>>(new Map())
 const firstAsks = store<ReadonlyMap<string, string>>(new Map())
 const GENERAL: Where = { kind: "room", room: "general" }
 
-function queue(code: string, text: string | null): void {
+export function holdFirstAsk(code: string, text: string | null): void {
   const next = new Map(firstAsks.get())
   if (text) next.set(code, text)
   else next.delete(code)
@@ -261,10 +261,33 @@ export function NewProjectSheet() {
   )
 }
 
+function QueuedAsk({ code, text, onUndo }: { code: string; text: string; onUndo?: () => void }) {
+  return (
+    <div className="v2-first-ask">
+      <p className="v2-first-text">{text}</p>
+      <p className="v2-first-meta">
+        <span>{t("v2.new.first.queued")}</span>
+        <button
+          type="button"
+          className="v2-pulse-act"
+          onClick={() => {
+            haptic("alignment")
+            holdFirstAsk(code, null)
+            onUndo?.()
+          }}
+        >
+          {t("v2.decide.undo")}
+        </button>
+      </p>
+    </div>
+  )
+}
+
 export function NoCoordinator({ channel }: { channel: Channel }) {
   const actions = useActions()
   const [pick, set] = usePick()
   const now = useSyncExternalStore(starts.subscribe, starts.get).get(channel.code)
+  const asked = useSyncExternalStore(firstAsks.subscribe, firstAsks.get).get(channel.code)
   const since = channel.starting
   const waiting = now?.kind === "starting" || (since !== undefined && now?.kind !== "failed")
   const log = now?.kind === "starting" ? now.log : undefined
@@ -293,6 +316,7 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
         <h1>{t("v2.new.start.title")}</h1>
       </header>
       {now?.kind === "failed" && <p className="v2-new-failed">{t("v2.new.start.failed", { why: now.why })}</p>}
+      {asked && <QueuedAsk code={channel.code} text={asked} />}
       <CoordinatorFields pick={pick} set={set} />
       <footer className="v2-new-foot is-end">
         <button type="submit" className="v2-new-go" disabled={!usableFolder(pick.folder)}>
@@ -303,16 +327,22 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
   )
 }
 
+export function joinedNow(code: string): { ours: boolean; ask?: string } {
+  const ask = firstAsks.get().get(code)
+  const ours = starts.get().has(code) || ask !== undefined
+  if (starts.get().has(code)) mark(code, null)
+  if (ask === undefined) return { ours }
+  holdFirstAsk(code, null)
+  return { ours, ask }
+}
+
 export function useFirstAsk(channel: Channel, joined: boolean): void {
   const actions = useActions()
   useEffect(() => {
-    if (!joined || !starts.get().has(channel.code)) return
-    mark(channel.code, null)
-    haptic("levelChange")
-    const text = firstAsks.get().get(channel.code)
-    if (!text) return
-    queue(channel.code, null)
-    void actions.send(channel.code, GENERAL, text)
+    if (!joined) return
+    const { ours, ask } = joinedNow(channel.code)
+    if (ours) haptic("levelChange")
+    if (ask) void actions.send(channel.code, GENERAL, ask)
   }, [joined, channel.code, actions])
 }
 
@@ -336,29 +366,13 @@ function StartingCard({ channel, at }: { channel: Channel; at: number | undefine
     const said = text.trim()
     if (!said) return
     haptic("generic")
-    queue(channel.code, said)
+    holdFirstAsk(channel.code, said)
     setText("")
   }
   return (
     <div className="v2-new is-inline v2-first" role="status">
       {asked ? (
-        <div className="v2-first-ask">
-          <p className="v2-first-text">{asked}</p>
-          <p className="v2-first-meta">
-            <span>{t("v2.new.first.queued")}</span>
-            <button
-              type="button"
-              className="v2-pulse-act"
-              onClick={() => {
-                haptic("alignment")
-                queue(channel.code, null)
-                setText(asked)
-              }}
-            >
-              {t("v2.decide.undo")}
-            </button>
-          </p>
-        </div>
+        <QueuedAsk code={channel.code} text={asked} onUndo={() => setText(asked)} />
       ) : (
         <textarea
           ref={autofocus}
@@ -385,10 +399,7 @@ function StartingCard({ channel, at }: { channel: Channel; at: number | undefine
             className="v2-pulse-act"
             onClick={() =>
               void actions.cancelCoordinator(channel.code).then(
-                () => {
-                  queue(channel.code, null)
-                  mark(channel.code, null)
-                },
+                () => mark(channel.code, null),
                 (err: unknown) => mark(channel.code, { kind: "failed", why: plainWhy(err) })
               )
             }
