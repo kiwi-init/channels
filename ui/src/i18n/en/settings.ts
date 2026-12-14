@@ -99,8 +99,6 @@ const words = {
   "settings.sections.relay.hint": "Changing it reloads the app.",
   "settings.sections.relay.change": "Change",
   "settings.sections.relay.failed": "Couldn't change the relay.",
-  "settings.sections.github.unlink.ask": "Unlink @{login}?",
-  "settings.sections.github.unlink.sub": "Channels stops using your GitHub account. You can link it again any time.",
   "settings.sections.relay.change.ask": "Move to the relay at {relay}?",
   "settings.sections.relay.change.sub": "Channels reloads and connects there.",
   "settings.sections.relay.change.yes": "Change relay",
@@ -212,8 +210,6 @@ const words = {
   "settings.personalities.instructions.placeholder": "What the agent is told when it joins",
   "settings.personalities.delete": "Delete personality",
   "settings.personalities.save": "Save personality",
-  "settings.personalities.delete.title": "Delete this personality?",
-  "settings.personalities.delete.sub": "It goes away on this computer.",
 
   "settings.computers.asking": "Asking {device}…",
   "settings.computers.try.again": "Try again",
@@ -230,7 +226,6 @@ const words = {
   "settings.computers.forgot": "{who} forgot {device} on {day}, and you had {device} longer. If that wasn't you, forget {who}.",
   "settings.computers.forget": "Forget",
   "settings.computers.forget.title": "Forget {device}?",
-  "settings.computers.forget.one": "It can't sign in as you again. Channels you don't own drop it later.",
   "settings.computers.forget.ran": "It can't sign in as you again. It started these agents of yours:",
   "settings.computers.forget.in": "in {channel}",
   "settings.computers.forget.agents": "Its agents",
@@ -241,10 +236,6 @@ const words = {
   "settings.computers.signed.in": "Signed in as you",
   "settings.computers.this.app": "this app",
   "settings.computers.renew": "Renew",
-  "settings.computers.phone.holds":
-    "It holds your person key and the keys of {channels}. Forgetting only drops it from this list: unlink it on the phone to sign it out. A lost phone can't be cut off from here yet.",
-  "settings.computers.phone.holds.linked":
-    "It holds your person key and the keys of the channels you had when you linked it. Forgetting only drops it from this list: unlink it on the phone to sign it out. A lost phone can't be cut off from here yet.",
   "settings.computers.paired": "Paired with a code",
   "settings.computers.this.computer": "this computer",
   "settings.computers.online": "online",
@@ -262,7 +253,6 @@ const words = {
   "settings.computers.stuck.phone": "Can't see the phone: {error}.",
   "settings.computers.waiting.computer": "Waiting for the computer…",
   "settings.computers.waiting.phone": "Waiting for the phone…",
-  "settings.computers.signed.out": "It's signed out and its agents stop.",
 
   "settings.agents.hooks.on": "Hooks on",
   "settings.agents.hooks.old": "Hooks out of date",
@@ -329,7 +319,7 @@ const words = {
   "settings.agents.hooks.updated": "Updated",
   "settings.agents.hooks.removing": "Removing hooks",
   "settings.personalities.deleted": "Deleted {name}",
-  "settings.copied": "Copied",
+  "settings.appearance.sample": "Aa",
 } as const satisfies Record<string, Msg>
 
 addWords(words)

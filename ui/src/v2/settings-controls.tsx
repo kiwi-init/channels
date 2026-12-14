@@ -101,7 +101,7 @@ export function SizeSlider({ value, stops, onChange, onCommit }: { value: number
     <div className={cx("v2-size-slider", dragging && "is-dragging")}>
       <div className="v2-size-rail">
         <span className="v2-size-aa is-sm" aria-hidden="true">
-          Aa
+          {t("settings.appearance.sample")}
         </span>
         <div className="v2-size-body">
           <div
@@ -145,7 +145,7 @@ export function SizeSlider({ value, stops, onChange, onCommit }: { value: number
           </div>
         </div>
         <span className="v2-size-aa is-lg" aria-hidden="true">
-          Aa
+          {t("settings.appearance.sample")}
         </span>
       </div>
     </div>
