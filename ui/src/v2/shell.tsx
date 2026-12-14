@@ -34,7 +34,7 @@ import { GithubRow, PeopleSection } from "~/v2/people"
 import { PALETTE_TOGGLE, V2_PALETTE } from "~/v2/flag"
 import { LeadChip } from "~/v2/lead-chip"
 import { NeedsDrawer } from "~/v2/needs-drawer"
-import { NoCoordinator, useFirstAsk } from "~/v2/new-project"
+import { useFirstAsk } from "~/v2/first-ask"
 import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
@@ -46,6 +46,7 @@ const SpecsPage = later(() => import("~/v2/specs-page").then((m) => m.SpecsPage)
 const SpecPage = later(() => import("~/specs/page").then((m) => m.SpecPage))
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
+const NoCoordinator = later(() => import("~/v2/new-project").then((m) => m.NoCoordinator))
 const JoinSheet = later(() => import("~/v2/join").then((m) => m.JoinSheet))
 const Page = later(() => import("~/panes/page").then((m) => m.Page))
 const PanelView = later(() => import("~/shell/panel-view").then((m) => m.PanelView))
