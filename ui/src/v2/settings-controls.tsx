@@ -7,6 +7,7 @@ import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Track } from "~/kit/glide"
 import { haptic } from "~/kit/haptic"
+import { holdStill } from "~/kit/hold-still"
 import { HeldStrip } from "~/kit/held"
 import { Icon } from "~/kit/icons"
 import { undoHeld, type Held } from "~/v2/held"
@@ -58,8 +59,7 @@ export function SizeSlider({ value, stops, onChange, onCommit }: { value: number
     if (e.button !== 0 && e.pointerType === "mouse") return
     const el = track.current
     if (!el) return
-    e.preventDefault()
-    el.setPointerCapture(e.pointerId)
+    holdStill(e)
     drag.current = { active: true, start: value, last: value }
     setDragging(true)
     setSettingsPreviewing(true)
