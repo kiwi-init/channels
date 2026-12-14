@@ -1,6 +1,6 @@
 export type WakeHarness = "claude" | "codex" | "gemini" | "cursor" | "grok" | "opencode" | "kimi" | "mimo" | "grok-bot" | "pi" | "zcode" | "agy" | "deepcode" | "mcode";
 
-export type WakeCommand = "codex-queue" | "opencode-api" | "webhook" | "kimi-server" | "tmux-typing";
+export type WakeCommand = "codex-queue" | "opencode-api" | "webhook" | "kimi-server" | "tmux-typing" | "claude-resume";
 
 export type WakePath = { kind: "hooks" } | { kind: "extension"; via: WakeExtension } | { kind: "command"; via: WakeCommand; session: string } | { kind: "listener" } | { kind: "none"; why: string };
 
@@ -8,7 +8,7 @@ type WakeExtension = "pi-extension" | "mimo-plugin";
 
 export type WakeVia = "hooks" | WakeExtension | "listener" | WakeCommand;
 
-const WAKE_VIA: readonly WakeVia[] = ["hooks", "pi-extension", "mimo-plugin", "listener", "codex-queue", "opencode-api", "webhook", "kimi-server", "tmux-typing"];
+const WAKE_VIA: readonly WakeVia[] = ["hooks", "pi-extension", "mimo-plugin", "listener", "codex-queue", "opencode-api", "webhook", "kimi-server", "tmux-typing", "claude-resume"];
 
 export function isWakeVia(v: unknown): v is WakeVia {
   return typeof v === "string" && (WAKE_VIA as readonly string[]).includes(v);
@@ -34,6 +34,8 @@ export function wakeWords(via: WakeVia): string {
       return "Kimi's server";
     case "tmux-typing":
       return "typing into its tmux pane";
+    case "claude-resume":
+      return "resuming its sleeping background session";
   }
 }
 
@@ -84,7 +86,7 @@ export function viaOf(path: WakePath): WakeVia | null {
 }
 
 export function wakePath(
-  record: { harness?: WakeHarness; session?: string; harnessSession?: string; served?: boolean; held?: boolean; tmux?: { pane: string } } | null,
+  record: { harness?: WakeHarness; session?: string; harnessSession?: string; served?: boolean; held?: boolean; asleep?: boolean; tmux?: { pane: string } } | null,
   claudeHooks: boolean,
   webhook = false,
   extensions: { pi?: boolean; mimo?: boolean } = {},
@@ -94,6 +96,7 @@ export function wakePath(
   if (record.tmux && TYPED_IN_TMUX.has(record.harness)) return { kind: "command", via: "tmux-typing", session: record.tmux.pane };
   switch (record.harness) {
     case "claude":
+      if (record.asleep && record.session) return { kind: "command", via: "claude-resume", session: record.session };
       return claudeHooks ? { kind: "hooks" } : { kind: "none", why: "Claude Code's listening hooks aren't installed, or this Claude Code is older than 2.1.296 (kiwi hooks install)" };
     case "codex":
       return record.session ? { kind: "command", via: "codex-queue", session: record.session } : { kind: "none", why: "Codex didn't say which thread this is" };
@@ -153,7 +156,7 @@ export function wakePrompt(alias: string, agent: string): string {
   return `New Kiwi messages for you in ${JSON.stringify(alias)}. If they aren't shown here, read them with: kiwi ${channelOption(alias)} ${asOption(agent)} join, then act on them.`;
 }
 
-export function wakeArgv(via: Exclude<WakeCommand, "webhook" | "kimi-server" | "tmux-typing">, session: string, prompt: string): string[] {
+export function wakeArgv(via: Exclude<WakeCommand, "webhook" | "kimi-server" | "tmux-typing" | "claude-resume">, session: string, prompt: string): string[] {
   switch (via) {
     case "codex-queue":
       return ["codex", "queue", "--thread", session, "--message", prompt];
