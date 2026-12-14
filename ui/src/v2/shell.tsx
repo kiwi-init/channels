@@ -1,12 +1,12 @@
 import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
-import { type CSSProperties, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type CSSProperties, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"
 import { later } from "~/kit/later"
 import type { Jump, Older } from "~/chat/search-box"
-import { keyRan, onCommand } from "~/kit/commands"
+import { channelOf, keyRan, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
 import { cx, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
@@ -25,6 +25,7 @@ import { placeName, viewOf, type View } from "~/panes/place"
 import type { Broken } from "~/shell/root"
 import { opening } from "~/shell/opening"
 import { WindowControls } from "~/shell/rail"
+import { isSideKey } from "~/shell/side"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
@@ -95,6 +96,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const closeNeeds = useCallback(() => setNeedsAt(null), [])
   const toggleNeeds = () => setNeedsAt(needsOpen || !channel ? null : channel.code)
   useLetIn(channel)
+  useMenuKeys(side)
   return (
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
@@ -380,6 +382,34 @@ function BarButton({ icon, label, active, controls, onClick }: { icon: Parameter
       <Icon name={icon} size={16} />
     </button>
   )
+}
+
+function useMenuKeys(side: { open: boolean; set: (open: boolean) => void }) {
+  const { app } = useApp()
+  const go = useGo()
+  const toggle = useEffectEvent(() => side.set(!side.open))
+  const pick = useEffectEvent((n: number) => {
+    const card = projectCards(app.channels, app.home)[n - 1]
+    if (card) go({ to: "channel", code: card.code })
+  })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isSideKey(e)) return
+      e.preventDefault()
+      keyRan("sidebar")
+      toggle()
+    }
+    const stop = onCommand((c) => {
+      const n = channelOf(c)
+      if (n) pick(n)
+      else if (c === "sidebar") toggle()
+    })
+    window.addEventListener("keydown", onKey)
+    return () => {
+      stop()
+      window.removeEventListener("keydown", onKey)
+    }
+  }, [])
 }
 
 function useLetIn(channel: Channel | null) {
