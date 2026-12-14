@@ -102,7 +102,9 @@ function Group({ channel, title, specs, needs }: { channel: Channel; title: stri
   const holds = useSpecHolds(channel.code)
   if (!specs.length) return null
   const pending = needs ? specs.filter((s) => !holds.has(s.ask) && specQuickKind(s) !== null) : []
-  const heldAsks = needs ? specs.filter((s) => holds.has(s.ask)).map((s) => s.ask) : []
+  const batches = needs ? specs.flatMap((s) => holds.get(s.ask)?.meta.batch ?? []) : []
+  const batch = batches.length ? Math.max(...batches) : null
+  const inBatch = batch === null ? 0 : batches.filter((b) => b === batch).length
   const runBatch = () => {
     holdSpecBatch(
       pending.map((s) => {
@@ -126,8 +128,8 @@ function Group({ channel, title, specs, needs }: { channel: Channel; title: stri
           {title}
           <span className="num">{specs.length}</span>
         </h2>
-        {heldAsks.length >= 2 ? (
-          <button type="button" className="v2-specs-batch" onClick={() => undoSpecBatch(channel.code, heldAsks)}>
+        {batch !== null && inBatch >= 2 ? (
+          <button type="button" className="v2-specs-batch" onClick={() => undoSpecBatch(channel.code, batch)}>
             {t("v2.specs.undo.all")}
           </button>
         ) : (

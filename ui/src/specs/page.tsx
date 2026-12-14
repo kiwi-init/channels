@@ -1,7 +1,7 @@
 import "~/i18n/en/specs"
 import "~/styles/specs.css"
 
-import { useState, type CSSProperties, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
@@ -22,7 +22,20 @@ import { Inline } from "~/specs/inline"
 import { Boxes, Progress } from "~/specs/progress"
 import { chatOf, freeCount, mirrorOf, stageLine, tasksOf } from "~/specs/read"
 import { Talk } from "~/specs/talk"
-import { holdSpecAction, holdSpecSave, takeRestoredBackNote, undoSpecAction, undoSpecSave, useSpecHold, useSpecPulse, useSpecSaveHold, type SpecHold, type SpecHoldKind } from "~/v2/spec-holds"
+import {
+  holdSpecAction,
+  holdSpecDelete,
+  holdSpecSave,
+  latestSpecText,
+  undoSpecAction,
+  undoSpecSave,
+  useRestoredBackNote,
+  useSpecHold,
+  useSpecPulse,
+  useSpecSaveHold,
+  type SpecHold,
+  type SpecHoldKind,
+} from "~/v2/spec-holds"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
 
 type More = "chat" | "work" | "text"
@@ -68,8 +81,15 @@ function HoldBar({ label, ms, tone, onUndo }: { label: string; ms: number; tone?
 }
 
 export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: Spec; tactile?: boolean }) {
-  const { actions } = useAct()
+  const { actions, now } = useAct()
   const nav = useNav()
+  const here = useRef<number | null>(spec.ask)
+  useEffect(() => {
+    here.current = spec.ask
+    return () => {
+      here.current = null
+    }
+  }, [spec.ask])
   const [more, setMore] = useState<More | null>(MORE_OF[nav.part ?? "spec"])
   const [editing, setEditing] = useState(false)
   const opened = `${spec.ask}:${nav.part ?? "spec"}`
@@ -99,7 +119,18 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
     setMore("text")
     setEditing(true)
   }
-  const onSave = tactile ? (text: string) => holdSpecSave(channel.code, spec.ask, text, t("v2.specs.held.saved"), (nextText) => actions.writeSpec(channel.code, spec.ask, nextText)) : undefined
+  const onSave = tactile
+    ? (text: string) =>
+        holdSpecSave(
+          channel.code,
+          spec.ask,
+          wordsRaw(spec.text),
+          text,
+          t("v2.specs.held.saved"),
+          () => latestSpecText(now, channel.code, spec),
+          (nextText) => actions.writeSpec(channel.code, spec.ask, nextText)
+        )
+    : undefined
   const gateHolds = !!hold && (hold.meta.kind === "approve" || hold.meta.kind === "back" || (hold.meta.kind === "accept" && spec.stage === "delivered"))
   return (
     <div className={cx("spec-page", removing && "is-removing")}>
@@ -115,7 +146,7 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
             </button>
           )}
           <ForkFromHere channel={channel} spec={spec} />
-          <SpecMenu channel={channel} spec={spec} onEdit={edit} tactile={tactile} />
+          <SpecMenu channel={channel} spec={spec} onEdit={edit} tactile={tactile} stillHere={() => here.current === spec.ask} held={!!activeHold} />
         </span>
       </header>
       <p className="spec-sub">
@@ -162,7 +193,7 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
         {mirror.open.length > 0 && <MirrorRow label={t("specs.mirror.open")} items={mirror.open} tone="tone-decide" />}
       </section>
 
-      <Decide channel={channel} spec={spec} onChanges={() => setMore("text")} tactile={tactile} hold={gateHolds ? hold : null} />
+      {!removing && <Decide channel={channel} spec={spec} onChanges={() => setMore("text")} tactile={tactile} hold={gateHolds ? hold : null} />}
 
       {saved && (
         <div className="v2-spec-save-hold">
@@ -227,7 +258,7 @@ function MirrorRow({ label, items, tone }: { label: string; items: string[]; ton
   )
 }
 
-function SpecMenu({ channel, spec, onEdit, tactile }: { channel: Channel; spec: Spec; onEdit: () => void; tactile?: boolean }) {
+function SpecMenu({ channel, spec, onEdit, tactile, stillHere, held }: { channel: Channel; spec: Spec; onEdit: () => void; tactile?: boolean; stillHere: () => boolean; held: boolean }) {
   const { actions, go } = useAct()
   const label = t("specs.page.menu.label", { ask: String(spec.ask) })
   const withOpen = (first: string): string => withTasks(first, openTasks(channel, spec))
@@ -239,7 +270,7 @@ function SpecMenu({ channel, spec, onEdit, tactile }: { channel: Channel; spec: 
         groups={() => [
           [
             ...(spec.result ? [] : [{ label: t("specs.page.edit"), run: onEdit }]),
-            ...(spec.canJudge && spec.approved && !spec.result && spec.stage !== "delivered"
+            ...(!held && spec.canJudge && spec.approved && !spec.result && spec.stage !== "delivered"
               ? [
                   {
                     label: t("v2.specs.accept.now"),
@@ -247,7 +278,7 @@ function SpecMenu({ channel, spec, onEdit, tactile }: { channel: Channel; spec: 
                   },
                 ]
               : []),
-            ...(spec.result || !spec.canJudge
+            ...(held || spec.result || !spec.canJudge
               ? []
               : [
                   {
@@ -261,10 +292,14 @@ function SpecMenu({ channel, spec, onEdit, tactile }: { channel: Channel; spec: 
                 {
                   label: t("v2.specs.delete"),
                   run: () =>
-                    holdSpecAction({ kind: "delete", code: channel.code, ask: spec.ask, label: t("v2.specs.held.delete") }, () => {
-                      actions.deleteSpec(channel.code, spec.ask)
-                      go({ to: "spec", ask: null })
-                    }),
+                    holdSpecDelete(
+                      channel.code,
+                      spec.ask,
+                      t("v2.specs.held.delete"),
+                      () => actions.deleteSpec(channel.code, spec.ask),
+                      stillHere,
+                      () => go({ to: "spec", ask: null })
+                    ),
                 },
               ]
             : [],
@@ -346,18 +381,15 @@ function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel;
     setSay(null)
     setNote("")
   }
-  const onUndoGate = () => {
-    undoSpecAction(channel.code, spec.ask)
-    const restored = takeRestoredBackNote(channel.code, spec.ask)
-    if (restored !== null) {
-      setNote(restored)
-      setSay("back")
-    }
-  }
+  const restore = useCallback((restored: string) => {
+    setNote(restored)
+    setSay("back")
+  }, [])
+  useRestoredBackNote(channel.code, spec.ask, !!hold, restore)
   if (hold) {
     return (
       <div className="spec-gate is-held">
-        <HoldBar label={HELD_COPY[hold.meta.kind]()} ms={hold.held.ms} tone={hold.meta.kind === "accept" ? "live" : undefined} onUndo={onUndoGate} />
+        <HoldBar label={HELD_COPY[hold.meta.kind]()} ms={hold.held.ms} tone={hold.meta.kind === "accept" ? "live" : undefined} onUndo={() => undoSpecAction(channel.code, spec.ask)} />
       </div>
     )
   }

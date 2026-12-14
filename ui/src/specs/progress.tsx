@@ -15,7 +15,7 @@ import { useAct } from "~/nav"
 import { nickname, Shown } from "~/names"
 import { Inline } from "~/specs/inline"
 import { alarmsOf, boxesOf, tasksOf, type Alarm } from "~/specs/read"
-import { toggleSpecBox, undoSpecBoxes, useSpecBoxesHold, useSpecPulse } from "~/v2/spec-holds"
+import { applyBoxes, latestSpecText, toggleSpecBox, undoSpecBoxes, useSpecBoxesHold, useSpecPulse } from "~/v2/spec-holds"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
 
 const ALARM_WORDS: Record<Alarm["kind"], Key> = {
@@ -31,9 +31,9 @@ const whyCancelled = (task: Task, nicknames: ReadonlyMap<string, string>): strin
 }
 
 export function Boxes({ channel, spec, label, tactile, locked }: { channel: Channel; spec: Spec; label?: string; tactile?: boolean; locked?: boolean }) {
-  const { actions } = useAct()
+  const { actions, now } = useAct()
   const held = useSpecBoxesHold(channel.code, spec.ask)
-  const shown = tactile && held ? { ...spec, text: wrote(held.text) } : spec
+  const shown = tactile && held ? { ...spec, text: wrote(applyBoxes(wordsRaw(spec.text), held.changes)) } : spec
   const boxes = boxesOf(shown)
   const ticked = boxes.filter((b) => b.done).length
   const allDone = boxes.length > 0 && ticked === boxes.length
@@ -41,7 +41,15 @@ export function Boxes({ channel, spec, label, tactile, locked }: { channel: Chan
   const canTick = !spec.result && !!spec.approved && !locked
   const tick = (text: string, on: boolean) => {
     if (tactile) {
-      toggleSpecBox(channel.code, spec, text, on, t("specs.mirror.done.when"), (nextText) => actions.writeSpec(channel.code, spec.ask, nextText))
+      toggleSpecBox(
+        channel.code,
+        spec,
+        text,
+        on,
+        t("specs.mirror.done.when"),
+        () => latestSpecText(now, channel.code, spec),
+        (nextText) => actions.writeSpec(channel.code, spec.ask, nextText)
+      )
       return
     }
     const next = tickDoneWhen(wordsRaw(spec.text), text, on)
