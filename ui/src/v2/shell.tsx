@@ -279,8 +279,21 @@ function Plate({ children }: { children: ReactNode }) {
 const clampColumn = (w: number): number => Math.round(Math.min(COLUMN.max, Math.max(COLUMN.min, w)))
 
 function storedColumn(): number {
-  const kept = Number(localStorage.getItem(COLUMN_KEY))
-  return kept ? clampColumn(kept) : COLUMN.start
+  try {
+    const kept = Number(localStorage.getItem(COLUMN_KEY))
+    return kept ? clampColumn(kept) : COLUMN.start
+  } catch {
+    // Storage can be off: the panel starts at its usual width.
+    return COLUMN.start
+  }
+}
+
+function keepColumn(width: number): void {
+  try {
+    localStorage.setItem(COLUMN_KEY, String(width))
+  } catch {
+    // Storage can be off: the new width holds until the app closes.
+  }
 }
 
 function ColumnGrip({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
@@ -288,7 +301,7 @@ function ColumnGrip({ width, onWidth }: { width: number; onWidth: (w: number) =>
   const keep = (w: number) => {
     const next = clampColumn(w)
     onWidth(next)
-    localStorage.setItem(COLUMN_KEY, String(next))
+    keepColumn(next)
   }
   return (
     <div
