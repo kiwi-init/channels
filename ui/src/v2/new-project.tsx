@@ -4,14 +4,16 @@ import { harnessName } from "@kiwi/app/harness.ts"
 import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { t } from "~/i18n/i18n"
-import { autofocus } from "~/kit/bits"
+import { autofocus, cx } from "~/kit/bits"
+import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { kitOf, spawnChoices } from "~/live/harness-rows"
 import { store } from "~/live/value"
-import type { Actions, Channel } from "~/model"
+import type { Actions, Channel, Where } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
-import { FolderPick, noteFolder, usableFolder } from "~/v2/folder-pick"
+import { FolderPick, folderName, noteFolder, usableFolder } from "~/v2/folder-pick"
+import { tally } from "~/v2/lead-state"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { useTrap } from "~/v2/trap"
@@ -23,9 +25,20 @@ const JOIN_WAIT_MS = 3 * 60_000
 
 const waitLeft = (since: number | undefined): number => (since === undefined ? JOIN_WAIT_MS : JOIN_WAIT_MS - (Date.now() - since))
 
-type Starting = { kind: "starting"; log?: string } | { kind: "failed"; why: string }
+type Starting = { kind: "starting"; at: number; log?: string } | { kind: "failed"; why: string }
 
 const starts = store<ReadonlyMap<string, Starting>>(new Map())
+const firstAsks = store<ReadonlyMap<string, string>>(new Map())
+const GENERAL: Where = { kind: "room", room: "general" }
+
+export function holdFirstAsk(code: string, text: string | null): void {
+  const next = new Map(firstAsks.get())
+  if (text) next.set(code, text)
+  else next.delete(code)
+  firstAsks.set(next)
+}
+
+export const nameFromFolder = (folder: string): string => (usableFolder(folder) ? folderName(folder.trim()).slice(0, 40) : "")
 
 function mark(code: string, s: Starting | null): void {
   const next = new Map(starts.get())
@@ -83,7 +96,7 @@ function usePick(): [Pick, (p: Partial<Pick>) => void] {
 
 async function startOn(actions: Actions, code: string, pick: Pick): Promise<void> {
   keepPick(pick)
-  mark(code, { kind: "starting" })
+  mark(code, { kind: "starting", at: Date.now() })
   try {
     const log = await actions.startCoordinator(code, {
       folder: pick.folder.trim(),
@@ -91,42 +104,71 @@ async function startOn(actions: Actions, code: string, pick: Pick): Promise<void
       ...(pick.model ? { model: pick.model } : {}),
       ...(pick.effort ? { effort: pick.effort } : {}),
     })
-    if (log && starts.get().get(code)?.kind === "starting") mark(code, { kind: "starting", log })
+    const was = starts.get().get(code)
+    if (log && was?.kind === "starting") mark(code, { ...was, log })
   } catch (err) {
     mark(code, { kind: "failed", why: plainWhy(err) })
   }
 }
 
+function whoWords(pick: Pick, kit: ReturnType<typeof kitOf>): string {
+  const modelId = pick.model ?? kit?.model ?? kit?.models[0]?.id
+  const model = kit?.models.find((m) => m.id === modelId)?.label ?? modelId
+  const effortId = pick.effort ?? kit?.effort
+  const effort = (kit?.efforts.length ?? 0) > 1 ? kit?.efforts.find((e) => e.id === effortId)?.label : undefined
+  return [harnessName(pick.harness), model, effort].filter(Boolean).join(" · ")
+}
+
 function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) => void }) {
   const { app } = useApp()
   const kit = kitOf(app.harnesses, pick.harness)
+  const installed = spawnChoices(app.harnesses).some((c) => c.id === pick.harness && c.installed)
+  const [open, setOpen] = useState(!installed)
   return (
     <>
-      <FolderPick label={t("v2.new.folder")} note={t("v2.new.folder.note")} value={pick.folder} onChange={(folder) => set({ folder })} />
-      <div className="v2-new-field">
-        <span>{t("v2.new.coordinator")}</span>
-        <Pick
-          chips
-          label={t("v2.new.coordinator")}
-          className="is-field"
-          value={pick.harness}
-          options={spawnChoices(app.harnesses).map(({ id, installed }) => ({
-            id,
-            label: harnessName(id),
-            icon: <HarnessLogo harness={id} size={14} />,
-            disabled: !installed,
-            ...(installed ? {} : { note: t("v2.agents.missing", { harness: harnessName(id) }) }),
-          }))}
-          onChange={(id) => set({ harness: id as SpawnHarness, model: undefined, effort: undefined })}
-        />
-        <ModelPick
-          kit={kit}
-          who={t("v2.agents.coordinator")}
-          chosen={{ ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) }}
-          onChange={(c) => set({ model: c.model, effort: c.effort })}
-        />
-        <small>{t("v2.new.coordinator.note")}</small>
-      </div>
+      <FolderPick label={t("v2.new.folder")} note="" value={pick.folder} onChange={(folder) => set({ folder })} />
+      {!open ? (
+        <div className="v2-new-field">
+          <span>{t("v2.new.coordinator")}</span>
+          <button
+            type="button"
+            className="v2-folder-pick v2-new-who"
+            aria-label={`${t("v2.new.coordinator")}: ${whoWords(pick, kit)}`}
+            onClick={() => {
+              haptic("alignment")
+              setOpen(true)
+            }}
+          >
+            <HarnessLogo harness={pick.harness} size={14} />
+            <span className="v2-new-who-text">{whoWords(pick, kit)}</span>
+            <span className="v2-folder-change">{t("v2.new.folder.change")}</span>
+          </button>
+        </div>
+      ) : (
+        <div className="v2-new-field v2-new-unfold">
+          <span>{t("v2.new.coordinator")}</span>
+          <Pick
+            chips
+            label={t("v2.new.coordinator")}
+            className="is-field"
+            value={pick.harness}
+            options={spawnChoices(app.harnesses).map(({ id, installed }) => ({
+              id,
+              label: harnessName(id),
+              icon: <HarnessLogo harness={id} size={14} />,
+              disabled: !installed,
+              ...(installed ? {} : { note: t("v2.agents.missing", { harness: harnessName(id) }) }),
+            }))}
+            onChange={(id) => set({ harness: id as SpawnHarness, model: undefined, effort: undefined })}
+          />
+          <ModelPick
+            kit={kit}
+            who={t("v2.agents.coordinator")}
+            chosen={{ ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) }}
+            onChange={(c) => set({ model: c.model, effort: c.effort })}
+          />
+        </div>
+      )}
     </>
   )
 }
@@ -135,7 +177,12 @@ export function NewProjectSheet() {
   const go = useGo()
   const actions = useActions()
   const [name, setName] = useState("")
-  const [pick, set] = usePick()
+  const [typed, setTyped] = useState(false)
+  const [pick, setPick] = usePick()
+  const set = (p: Partial<Pick>) => {
+    setPick(p)
+    if (p.folder !== undefined && !typed) setName(nameFromFolder(p.folder))
+  }
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
   const close = () => !busy && go({ to: "dialog", dialog: null })
@@ -184,7 +231,20 @@ export function NewProjectSheet() {
         </header>
         <label className="v2-new-field">
           <span>{t("v2.new.name")}</span>
-          <input ref={autofocus} autoComplete="off" spellCheck={false} maxLength={40} placeholder={t("v2.new.name.placeholder")} value={name} onChange={(e) => setName(e.target.value)} />
+          <input
+            ref={autofocus}
+            key={typed ? "typed" : name}
+            className={cx(!typed && name && "is-auto")}
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={40}
+            placeholder={t("v2.new.name.placeholder")}
+            value={name}
+            onChange={(e) => {
+              setTyped(!!e.target.value)
+              setName(e.target.value)
+            }}
+          />
         </label>
         <CoordinatorFields pick={pick} set={set} />
         {failed && <p className="v2-new-failed">{failed}</p>}
@@ -201,10 +261,33 @@ export function NewProjectSheet() {
   )
 }
 
+function QueuedAsk({ code, text, onUndo }: { code: string; text: string; onUndo?: () => void }) {
+  return (
+    <div className="v2-first-ask">
+      <p className="v2-first-text">{text}</p>
+      <p className="v2-first-meta">
+        <span>{t("v2.new.first.queued")}</span>
+        <button
+          type="button"
+          className="v2-pulse-act"
+          onClick={() => {
+            haptic("alignment")
+            holdFirstAsk(code, null)
+            onUndo?.()
+          }}
+        >
+          {t("v2.decide.undo")}
+        </button>
+      </p>
+    </div>
+  )
+}
+
 export function NoCoordinator({ channel }: { channel: Channel }) {
   const actions = useActions()
   const [pick, set] = usePick()
   const now = useSyncExternalStore(starts.subscribe, starts.get).get(channel.code)
+  const asked = useSyncExternalStore(firstAsks.subscribe, firstAsks.get).get(channel.code)
   const since = channel.starting
   const waiting = now?.kind === "starting" || (since !== undefined && now?.kind !== "failed")
   const log = now?.kind === "starting" ? now.log : undefined
@@ -214,37 +297,7 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
     const late = window.setTimeout(() => mark(channel.code, { kind: "failed", why: log ? t("v2.new.start.late.log", { log }) : t("v2.new.start.late") }), Math.max(0, left))
     return () => window.clearTimeout(late)
   }, [waiting, since, channel.code, log])
-  if (waiting)
-    return (
-      <div className="v2-new is-inline" role="status">
-        <p className="v2-new-wait">
-          <span className="v2-indicator is-working" />
-          {t("v2.new.starting")}
-        </p>
-        <small className="v2-new-note">{t("v2.new.starting.note")}</small>
-        {log && (
-          <small className="v2-new-note">
-            {t("v2.new.starting.log")} <code className="v2-new-log">{log}</code>
-          </small>
-        )}
-        {channel.youOwn && (
-          <footer className="v2-new-foot is-end">
-            <button
-              type="button"
-              className="v2-new-quiet"
-              onClick={() =>
-                void actions.cancelCoordinator(channel.code).then(
-                  () => mark(channel.code, null),
-                  (err: unknown) => mark(channel.code, { kind: "failed", why: plainWhy(err) })
-                )
-              }
-            >
-              {t("v2.new.start.cancel")}
-            </button>
-          </footer>
-        )}
-      </div>
-    )
+  if (waiting) return <StartingCard channel={channel} at={now?.kind === "starting" ? now.at : since} />
   if (!channel.youOwn)
     return (
       <div className="v2-new is-inline">
@@ -263,6 +316,7 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
         <h1>{t("v2.new.start.title")}</h1>
       </header>
       {now?.kind === "failed" && <p className="v2-new-failed">{t("v2.new.start.failed", { why: now.why })}</p>}
+      {asked && <QueuedAsk code={channel.code} text={asked} />}
       <CoordinatorFields pick={pick} set={set} />
       <footer className="v2-new-foot is-end">
         <button type="submit" className="v2-new-go" disabled={!usableFolder(pick.folder)}>
@@ -270,5 +324,90 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
         </button>
       </footer>
     </form>
+  )
+}
+
+export function joinedNow(code: string): { ours: boolean; ask?: string } {
+  const ask = firstAsks.get().get(code)
+  const ours = starts.get().has(code) || ask !== undefined
+  if (starts.get().has(code)) mark(code, null)
+  if (ask === undefined) return { ours }
+  holdFirstAsk(code, null)
+  return { ours, ask }
+}
+
+export function useFirstAsk(channel: Channel, joined: boolean): void {
+  const actions = useActions()
+  useEffect(() => {
+    if (!joined) return
+    const { ours, ask } = joinedNow(channel.code)
+    if (ours) haptic("levelChange")
+    if (ask) void actions.send(channel.code, GENERAL, ask)
+  }, [joined, channel.code, actions])
+}
+
+function useTick(): number {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(tick)
+  }, [])
+  return now
+}
+
+function StartingCard({ channel, at }: { channel: Channel; at: number | undefined }) {
+  const actions = useActions()
+  const now = useTick()
+  const [opened] = useState(Date.now)
+  const from = at ?? opened
+  const asked = useSyncExternalStore(firstAsks.subscribe, firstAsks.get).get(channel.code)
+  const [text, setText] = useState("")
+  const send = () => {
+    const said = text.trim()
+    if (!said) return
+    haptic("generic")
+    holdFirstAsk(channel.code, said)
+    setText("")
+  }
+  return (
+    <div className="v2-new is-inline v2-first" role="status">
+      {asked ? (
+        <QueuedAsk code={channel.code} text={asked} onUndo={() => setText(asked)} />
+      ) : (
+        <textarea
+          ref={autofocus}
+          className="v2-first-field"
+          rows={3}
+          aria-label={t("v2.message.coordinator.plain")}
+          placeholder={t("v2.message.coordinator.plain")}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              send()
+            }
+          }}
+        />
+      )}
+      <p className="v2-pulse is-working v2-first-pulse">
+        <span className="v2-indicator is-working" aria-hidden="true" />
+        <span className="v2-pulse-text">{t("v2.new.starting.for", { time: tally(now - from) })}</span>
+        {channel.youOwn && (
+          <button
+            type="button"
+            className="v2-pulse-act"
+            onClick={() =>
+              void actions.cancelCoordinator(channel.code).then(
+                () => mark(channel.code, null),
+                (err: unknown) => mark(channel.code, { kind: "failed", why: plainWhy(err) })
+              )
+            }
+          >
+            {t("v2.new.start.cancel")}
+          </button>
+        )}
+      </p>
+    </div>
   )
 }

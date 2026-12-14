@@ -30,7 +30,7 @@ import { GithubRow, PeopleSection } from "~/v2/people"
 import { V2_PALETTE } from "~/v2/flag"
 import { LeadChip } from "~/v2/lead-chip"
 import { NeedsDrawer } from "~/v2/needs-drawer"
-import { NoCoordinator } from "~/v2/new-project"
+import { NoCoordinator, useFirstAsk } from "~/v2/new-project"
 import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
@@ -651,6 +651,7 @@ function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null })
     return () => deleteWithUndo(null)
   }, [remove])
   const coordinator = coordinatorOf(channel)
+  useFirstAsk(channel, !!coordinator)
   const keep = useMemo(() => mainChatKeeps({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
   if (!coordinator)
     return (

@@ -1378,9 +1378,35 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setState((s) => ({ ...s, tiles: s.tiles.map((t) => (t.code === code ? { ...t, icon } : t)) }))
       },
       exportHistory: async (code, kind) => announce(`Saved ${code} ${kind === "log" ? "log.jsonl" : "transcript.md"} to Downloads`),
-      startCoordinator: async (_code, pick) => {
+      startCoordinator: async (code, pick) => {
         const log = "~/.kiwi/agents/logs/calm-heron.log"
         if (pick.folder.trim() === "~/broken") throw new Error(`calm-heron stopped as soon as it started:\nkiwi: claude isn't signed in on this computer. Run claude, then /login.\nIts log is ${log}`)
+        const joins = Number(new URLSearchParams(location.search).get("joins") ?? "0")
+        if (joins > 0)
+          setTimeout(
+            () =>
+              edit(code, (c) => ({
+                ...c,
+                lead: "calm-heron",
+                people: [
+                  ...c.people,
+                  {
+                    name: "calm-heron",
+                    kind: "agent",
+                    owner: false,
+                    you: false,
+                    presence: "online",
+                    reach: "listening",
+                    activity: { state: "idle" },
+                    harness: pick.harness,
+                    lastSeen: Date.now(),
+                    joined: Date.now(),
+                    messages: 0,
+                  },
+                ],
+              })),
+            joins
+          )
         return log
       },
       cancelCoordinator: async () => {},

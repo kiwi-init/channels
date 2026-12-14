@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { usableFolder, wholeFolder } from "./folder-pick.tsx"
-import { readPick } from "./new-project.tsx"
+import { holdFirstAsk, joinedNow, nameFromFolder, readPick } from "./new-project.tsx"
 
 describe("starting a coordinator again remembers what you picked", () => {
   test("the folder, harness, model and effort come back", () => {
@@ -31,5 +31,44 @@ describe("a channel can't start its orchestrator in a whole home folder or disk"
     for (const folder of ["~/code/todo", "/Users/jow/Channels-v2", "/home/maya/app", "D:\\work\\app"]) expect(usableFolder(folder)).toBe(true)
     expect(wholeFolder("")).toBe(false)
     expect(usableFolder(" ")).toBe(false)
+  })
+})
+
+describe("choosing a folder names the channel", () => {
+  test("the name is the folder's own name, on any separator", () => {
+    expect(nameFromFolder("~/code/landing-site")).toBe("landing-site")
+    expect(nameFromFolder("/Users/maya/work/billing-api/")).toBe("billing-api")
+    expect(nameFromFolder("C:\\Users\\maya\\src\\shop")).toBe("shop")
+  })
+
+  test("a whole home folder or an empty one names nothing", () => {
+    expect(nameFromFolder("~")).toBe("")
+    expect(nameFromFolder("/Users/maya")).toBe("")
+    expect(nameFromFolder("  ")).toBe("")
+  })
+
+  test("a long folder name fits the 40 characters a name takes", () => {
+    expect(nameFromFolder(`~/code/${"a".repeat(60)}`)).toHaveLength(40)
+  })
+})
+
+describe("the first ask waits for the orchestrator", () => {
+  test("it goes once, the moment the orchestrator joins", () => {
+    holdFirstAsk("landing", "Set up the hero")
+    expect(joinedNow("landing")).toEqual({ ours: true, ask: "Set up the hero" })
+    expect(joinedNow("landing")).toEqual({ ours: false })
+  })
+
+  test("writing it again replaces what was held, and Undo drops it", () => {
+    holdFirstAsk("shop", "first")
+    holdFirstAsk("shop", "second")
+    expect(joinedNow("shop").ask).toBe("second")
+    holdFirstAsk("shop", "third")
+    holdFirstAsk("shop", null)
+    expect(joinedNow("shop")).toEqual({ ours: false })
+  })
+
+  test("a channel whose orchestrator was already there sends nothing", () => {
+    expect(joinedNow("kiwi")).toEqual({ ours: false })
   })
 })
