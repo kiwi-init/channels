@@ -1574,7 +1574,7 @@
   flex: none;
   width: 1.25rem;
   height: 1.25rem;
-  border-radius: 6px;
+  border-radius: var(--r-tag);
   background: var(--ground);
   color: var(--ink-2);
   font: 500 var(--t-stamp) var(--mono);
