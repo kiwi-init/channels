@@ -181,6 +181,7 @@ const words = {
   "v2.pulse.restarting": "Restarting…",
   "v2.decide.answering": "Answering {answer}",
   "v2.decide.undo": "Undo",
+  "v2.decide.next": "Next decision",
   "v2.decide.typed": "Send what I typed as the answer",
 } as const satisfies Record<string, Msg>
 

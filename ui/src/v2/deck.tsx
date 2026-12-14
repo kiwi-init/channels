@@ -18,11 +18,10 @@ export const HOLD_MS = 4000
 
 const DOT: Record<Pulse, string> = { working: "is-working", listening: "is-current", asleep: "is-todo", unsure: "is-todo", off: "is-needs" }
 
-export function openDecision(channel: Pick<Channel, "asks" | "you">): QuestionAsk | null {
-  const open = openAsks(channel).filter(
-    (a): a is QuestionAsk => a.kind === "question" && a.options.length > 0 && !a.step && !a.handoff && a.task === undefined && (!a.askedOf || a.askedOf.includes(channel.you))
-  )
-  return open.sort((a, b) => b.at - a.at)[0] ?? null
+export function openDecisions(channel: Pick<Channel, "asks" | "you">): QuestionAsk[] {
+  return openAsks(channel)
+    .filter((a): a is QuestionAsk => a.kind === "question" && a.options.length > 0 && !a.step && !a.handoff && a.task === undefined && (!a.askedOf || a.askedOf.includes(channel.you)))
+    .sort((a, b) => a.at - b.at)
 }
 
 export const optionParts = (option: string, i: number): { letter: string; label: string } => {
@@ -73,7 +72,7 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
 
 type Held = { ask: string; text: string; shown: string; until: number }
 
-function DecisionDeck({ channel, ask, draft }: { channel: Channel; ask: QuestionAsk; draft: Draft }) {
+function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel; ask: QuestionAsk; draft: Draft; place: { at: number; of: number }; onNext: () => void }) {
   const actions = useActions()
   const [held, setHeld] = useState<Held | null>(null)
   const sending = useRef<Held | null>(null)
@@ -120,9 +119,27 @@ function DecisionDeck({ channel, ask, draft }: { channel: Channel; ask: Question
     )
   return (
     <div className="v2-decide" role="group" aria-label={wordsPlain(ask.text, channel.nicknames)}>
-      <p className="v2-decide-q" title={wordsPlain(ask.text, channel.nicknames)}>
-        {wordsPlain(ask.text, channel.nicknames)}
-      </p>
+      <div className="v2-decide-head">
+        <p className="v2-decide-q" title={wordsPlain(ask.text, channel.nicknames)}>
+          {wordsPlain(ask.text, channel.nicknames)}
+        </p>
+        {place.of > 1 && (
+          <button
+            type="button"
+            className="v2-decide-count num"
+            aria-label={t("v2.decide.next")}
+            title={t("v2.decide.next")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              haptic("alignment")
+              onNext()
+            }}
+          >
+            {place.at} / {place.of}
+            <span aria-hidden="true"> ›</span>
+          </button>
+        )}
+      </div>
       <div className="v2-decide-row">
         {ask.options.map((o, i) => {
           const { letter, label } = optionParts(wordsPlain(o, channel.nicknames), i)
@@ -153,11 +170,14 @@ function DecisionDeck({ channel, ask, draft }: { channel: Channel; ask: Question
 
 export function Deck({ channel, draft }: { channel: Channel; draft: Draft }) {
   const lead = coordinatorOf(channel)
-  const ask = openDecision(channel)
+  const asks = openDecisions(channel)
+  const [turn, setTurn] = useState(0)
+  const at = asks.length ? turn % asks.length : 0
+  const ask = asks[at]
   if (!lead && !ask) return null
   return (
     <div className="v2-deck">
-      {ask && <DecisionDeck key={ask.id} channel={channel} ask={ask} draft={draft} />}
+      {ask && <DecisionDeck key={ask.id} channel={channel} ask={ask} draft={draft} place={{ at: at + 1, of: asks.length }} onNext={() => setTurn(at + 1)} />}
       {lead && <LeadPulse channel={channel} lead={lead} />}
     </div>
   )

@@ -7,7 +7,8 @@ import { BlockFilesSpots } from "~/chat/block-files-spots"
 import { ShownImage } from "~/chat/feed-image"
 import { withoutMediaNames } from "~/chat/doc/finished"
 import { PrChip, TaskChip } from "~/chat/cards"
-import { EditHere, useEditing } from "~/chat/editing"
+import { EditHere, HOLD_DELETE_MS, undoHeld, useEditing, useHeldDelete } from "~/chat/editing"
+import { haptic } from "~/kit/haptic"
 import { FlatFeed, opensThread } from "~/chat/flat"
 import { quotedExcerpt } from "~/chat/quote"
 import { preview, replyTo, useReplying } from "~/chat/reply"
@@ -247,6 +248,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
   const who = memberOf(channel, m.from)
   const at = useContext(EditHere)
   const editing = useEditing(channel.code, m.seq, at)
+  const leaving = useHeldDelete(channel.code, m.seq)
   const ask = m.ask ? channel.asks.find((a) => a.id === m.ask) : undefined
   const spec = channel.specs?.find((s) => s.ask === m.seq)
   const [SpecView] = useState(() => specCardNow() ?? SpecCard)
@@ -285,7 +287,8 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
         m.mentionsYou && "is-for-you",
         m.pending && "is-pending",
         m.failed !== undefined && "is-failed",
-        m.leftOut && "is-left-out"
+        m.leftOut && "is-left-out",
+        leaving && "is-leaving"
       )}
       data-seq={m.seq}
       aria-label={`${nickname(channel, m.from)}, ${clock(m.at)}`}
@@ -391,7 +394,23 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
           </p>
         )}
       </div>
-      {!m.pending && m.failed === undefined && !m.leftOut && !m.fromDoc && !m.deleted && !editing && (
+      {leaving && (
+        <div className="msg-leaving" role="status">
+          <span className="msg-leaving-fill" style={{ animationDuration: `${HOLD_DELETE_MS}ms` }} aria-hidden="true" />
+          <span className="msg-leaving-text">{t("chat.message.deleted.held")}</span>
+          <button
+            type="button"
+            className="msg-leaving-undo"
+            onClick={() => {
+              haptic("alignment")
+              undoHeld()
+            }}
+          >
+            {t("chat.message.deleted.undo")}
+          </button>
+        </div>
+      )}
+      {!m.pending && m.failed === undefined && !m.leftOut && !m.fromDoc && !m.deleted && !editing && !leaving && (
         <div className="msg-tools" role="toolbar" aria-label={t("chat.message.actions")}>
           {m.where.kind !== "theirs" &&
             QUICK.map((e) => (

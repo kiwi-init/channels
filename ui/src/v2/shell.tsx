@@ -28,6 +28,7 @@ import { GithubRow, PeopleSection } from "~/v2/people"
 import { V2_PALETTE } from "~/v2/flag"
 import { NoCoordinator } from "~/v2/new-project"
 import { SpecsSection } from "~/v2/specs"
+import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { coordinatorOf, isMainChat, mainChatKeeps, projectCards, roomsOf } from "~/v2/parts"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
@@ -633,6 +634,12 @@ function Canvas({ children }: { children: ReactNode }) {
 }
 
 function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
+  const { app } = useApp()
+  const remove = app.actions.deleteMessage
+  useEffect(() => {
+    deleteWithUndo(remove)
+    return () => deleteWithUndo(null)
+  }, [remove])
   const coordinator = coordinatorOf(channel)
   const keep = useMemo(() => mainChatKeeps({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
   if (!coordinator)

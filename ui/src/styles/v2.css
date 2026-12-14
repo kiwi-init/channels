@@ -1495,7 +1495,38 @@
   animation: v2-pop 0.18s ease-out;
 }
 
+.v2-decide-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.v2-decide-count {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-row);
+  background: transparent;
+  color: var(--ink-3);
+  font: 500 var(--t-stamp) var(--mono);
+  transition:
+    background var(--quick),
+    transform var(--settle);
+}
+
+.v2-decide-count:hover {
+  background: var(--wash-2);
+  color: var(--ink);
+}
+
+.v2-decide-count:active {
+  transform: scale(var(--press));
+}
+
 .v2-decide-q {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   margin: 0;
   padding: 0 2px;
@@ -1599,6 +1630,57 @@
 }
 
 .v2-decide-undo:active {
+  transform: scale(var(--press));
+}
+
+.v2 .msg.is-leaving > :not(.msg-leaving) {
+  display: none;
+}
+
+.v2 .msg-leaving {
+  position: relative;
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  overflow: hidden;
+  width: 100%;
+  min-height: var(--ctl);
+  padding: 0 6px 0 12px;
+  border-radius: var(--r-ctl);
+  box-shadow: inset 0 0 0 1px var(--faint);
+  animation: v2-pop 0.14s ease-out;
+}
+
+.v2 .msg-leaving-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--g-wash);
+  transform-origin: left;
+  animation: v2-fill linear both;
+  pointer-events: none;
+}
+
+.v2 .msg-leaving-text {
+  position: relative;
+  color: var(--ink-3);
+  font: 400 var(--t-meta) var(--ui);
+}
+
+.v2 .msg-leaving-undo {
+  position: relative;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-row);
+  background: var(--ground);
+  color: var(--ink);
+  font: 500 var(--t-meta) var(--ui);
+  transition: transform var(--settle);
+}
+
+.v2 .msg-leaving-undo:active {
   transform: scale(var(--press));
 }
 
