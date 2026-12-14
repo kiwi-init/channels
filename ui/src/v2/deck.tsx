@@ -4,6 +4,7 @@ import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import type { Draft } from "~/chat/composer"
 import { haptic } from "~/kit/haptic"
+import { UNDO_HOLD_MS } from "~/kit/hold"
 import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
 import { liveOf } from "~/doing"
@@ -13,8 +14,6 @@ import { useActions } from "~/nav"
 import { shown } from "~/names"
 import { wordsPlain, wordsRaw } from "~/words"
 import { coordinatorOf, leadPulse, type Pulse } from "~/v2/parts"
-
-export const HOLD_MS = 4000
 
 const DOT: Record<Pulse, string> = { working: "is-working", listening: "is-current", asleep: "is-todo", unsure: "is-todo", off: "is-needs" }
 
@@ -100,7 +99,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
   )
   const pick = (text: string, label: string) => {
     haptic("generic")
-    setHeld({ ask: ask.id, text, shown: label, until: Date.now() + HOLD_MS })
+    setHeld({ ask: ask.id, text, shown: label, until: Date.now() + UNDO_HOLD_MS })
   }
   const undo = () => {
     haptic("alignment")
@@ -110,7 +109,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
   if (held)
     return (
       <div className="v2-decide is-held" role="status">
-        <span className="v2-decide-fill" style={{ animationDuration: `${HOLD_MS}ms` }} aria-hidden="true" />
+        <span className="v2-decide-fill" style={{ animationDuration: `${UNDO_HOLD_MS}ms` }} aria-hidden="true" />
         <span className="v2-decide-sent">{t("v2.decide.answering", { answer: held.shown })}</span>
         <button type="button" className="v2-decide-undo" onMouseDown={(e) => e.preventDefault()} onClick={undo}>
           {t("v2.decide.undo")}

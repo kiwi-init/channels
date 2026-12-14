@@ -7,8 +7,9 @@ import { BlockFilesSpots } from "~/chat/block-files-spots"
 import { ShownImage } from "~/chat/feed-image"
 import { withoutMediaNames } from "~/chat/doc/finished"
 import { PrChip, TaskChip } from "~/chat/cards"
-import { EditHere, HOLD_DELETE_MS, undoHeld, useEditing, useHeldDelete } from "~/chat/editing"
+import { EditHere, undoHeld, useEditing, useHeldDelete } from "~/chat/editing"
 import { haptic } from "~/kit/haptic"
+import { UNDO_HOLD_MS } from "~/kit/hold"
 import { FlatFeed, opensThread } from "~/chat/flat"
 import { quotedExcerpt } from "~/chat/quote"
 import { preview, replyTo, useReplying } from "~/chat/reply"
@@ -396,7 +397,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
       </div>
       {leaving && (
         <div className="msg-leaving" role="status">
-          <span className="msg-leaving-fill" style={{ animationDuration: `${HOLD_DELETE_MS}ms` }} aria-hidden="true" />
+          <span className="msg-leaving-fill" style={{ animationDuration: `${UNDO_HOLD_MS}ms` }} aria-hidden="true" />
           <span className="msg-leaving-text">{t("chat.message.deleted.held")}</span>
           <button
             type="button"

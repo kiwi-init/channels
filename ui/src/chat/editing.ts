@@ -1,6 +1,7 @@
 import { createContext, useSyncExternalStore } from "react"
 
 import { haptic } from "~/kit/haptic"
+import { UNDO_HOLD_MS } from "~/kit/hold"
 
 export type EditAt = "main" | "panel" | ""
 
@@ -19,8 +20,6 @@ export function startEditing(code: string, seq: number, at: EditAt = ""): void {
 let deleting: string | null = null
 
 type Deleter = (code: string, seq: number) => void
-
-export const HOLD_DELETE_MS = 4000
 
 let undoable: Deleter | null = null
 let held: { key: string; code: string; seq: number; run: Deleter; timer: number } | null = null
@@ -53,7 +52,7 @@ export function askDelete(code: string, seq: number): void {
   if (undoable) {
     commitHeld()
     haptic("generic")
-    held = { key: `${code}:${seq}`, code, seq, run: undoable, timer: window.setTimeout(commitHeld, HOLD_DELETE_MS) }
+    held = { key: `${code}:${seq}`, code, seq, run: undoable, timer: window.setTimeout(commitHeld, UNDO_HOLD_MS) }
     emit()
     return
   }
