@@ -6,7 +6,7 @@ import { AttachedFiles, DropHint } from "~/chat/attached"
 import { preview } from "~/chat/preview"
 import { withExcerpt } from "~/chat/quote"
 import { composing, sendsOn, sendTitle, type SendKey } from "~/chat/send-keys"
-import { listId, useSuggest } from "~/chat/suggest"
+import { activeOption, listId, useSuggest } from "~/chat/suggest"
 import { Suggestions } from "~/chat/suggestions"
 import { t } from "~/i18n/i18n"
 import { tr } from "~/i18n/rich"
@@ -142,6 +142,7 @@ export function CommentBox({
           aria-autocomplete="list"
           aria-expanded={s.count > 0}
           aria-controls={listId(s)}
+          aria-activedescendant={activeOption(s)}
           onChange={(e: ChangeEvent<HTMLTextAreaElement>) => typed(e.target.value, e.target.selectionStart)}
           onSelect={(e: SyntheticEvent<HTMLTextAreaElement>) => s.moved(e.currentTarget.selectionStart)}
           onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => {
