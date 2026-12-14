@@ -1,11 +1,13 @@
 import * as Effect from "effect/Effect";
 import { Keystore, loadConfig } from "../../config.ts";
 import { sharedLines, sharedSeats } from "../../shared-seats.ts";
+import { SEAT_LIST_VERSION, seatList, seatListLines } from "../../seat-list.ts";
+import { sessionLiveness } from "../../up/liveness.ts";
 import { bindHeldSeat, holdSeat, isSeatHarness, newSeatToken, releaseSeat, releaseStale, SEAT_TOKEN, type HeldSession, type HoldChange } from "../../hold.ts";
 import { args, opt } from "../args.ts";
 import { agentName, channelAlias, type Command, config, die, out, type Quit } from "../context.ts";
 
-const USAGE = `usage: kiwi seat hold | bind --harness HARNESS (--session ID [--pid PID] | --pid PID for kimi) | release [--stale [--force]] (bind and release read ${SEAT_TOKEN}; release --stale needs none)`;
+const USAGE = `usage: kiwi seat list [--all] [--json] | shared [--json] | hold | bind --harness HARNESS (--session ID [--pid PID] | --pid PID for kimi) | release [--stale [--force]] (bind and release read ${SEAT_TOKEN}; release --stale needs none)`;
 
 export const seatNamed = Effect.gen(function* () {
   const alias = yield* channelAlias();
@@ -56,6 +58,10 @@ export const seatCommands: Record<string, Command> = {
       if (sub === "shared") {
         const seats = yield* sharedSeats(loadConfig());
         return out(opt.json ? JSON.stringify({ seats }) : sharedLines(seats).join("\n") || "no session on this computer runs seats in more than one channel");
+      }
+      if (sub === "list") {
+        const seats = yield* seatList(loadConfig(), (b) => sessionLiveness(b), !!opt.all);
+        return out(opt.json ? JSON.stringify({ version: SEAT_LIST_VERSION, seats }) : seatListLines(seats).join("\n") || "no agent session runs on this computer");
       }
       if (sub === "hold") {
         const given = process.env[SEAT_TOKEN];
