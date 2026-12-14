@@ -3,33 +3,84 @@ import { isSpawnHarness, type SpawnHarness } from "./spawn-harnesses.ts";
 
 export const ROLE_FACT = "role.";
 export const ROLE_NAMES = ["default", "coder", "reviewer", "researcher", "designer", "tester"] as const;
-export interface RolePref {
+export interface RoleModel {
   harness: SpawnHarness;
   model?: string;
   effort?: string;
+  priority?: number;
+}
+export interface RolePref extends RoleModel {
   needs?: string[];
+  more?: RoleModel[];
 }
 
 const NEEDS = "needs=";
+const PRIORITY = "p=";
+const SPLIT = "|";
+const MAX_PRIORITY = 99;
 
 const WORD = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,79}$/;
 const ROLE = /^[a-z][a-z0-9-]{0,31}$/;
 
 export const isRoleName = (v: string): boolean => ROLE.test(v);
 
+function readModel(words: string[]): RoleModel | null {
+  const tagged = words.filter((w) => w.startsWith(PRIORITY));
+  if (tagged.length > 1) return null;
+  const priority = tagged.length ? Number(tagged[0]!.slice(PRIORITY.length)) : 1;
+  if (!Number.isInteger(priority) || priority < 1 || priority > MAX_PRIORITY) return null;
+  const [harness, model, effort, ...rest] = words.filter((w) => !w.startsWith(PRIORITY));
+  if (!harness || !isSpawnHarness(harness) || rest.length) return null;
+  if ((model !== undefined && model !== "-" && !WORD.test(model)) || (effort !== undefined && !WORD.test(effort))) return null;
+  return { harness, ...(model && model !== "-" ? { model } : {}), ...(effort ? { effort } : {}), ...(priority !== 1 ? { priority } : {}) };
+}
+
 export function readRolePref(value: string): RolePref | null {
   const words = value.trim().split(/\s+/);
   const tagged = words.filter((w) => w.startsWith(NEEDS));
   if (tagged.length > 1) return null;
   const needs = tagged.length ? cleanNeeds(tagged[0]!.slice(NEEDS.length)) : [];
-  const [harness, model, effort, ...rest] = words.filter((w) => !w.startsWith(NEEDS));
-  if (!harness || !isSpawnHarness(harness) || rest.length) return null;
-  if ((model !== undefined && model !== "-" && !WORD.test(model)) || (effort !== undefined && !WORD.test(effort))) return null;
-  return { harness, ...(model && model !== "-" ? { model } : {}), ...(effort ? { effort } : {}), ...(needs.length ? { needs } : {}) };
+  const parts = words
+    .filter((w) => !w.startsWith(NEEDS))
+    .join(" ")
+    .split(SPLIT)
+    .map((part) => part.trim().split(/\s+/).filter(Boolean));
+  const models = parts.map(readModel);
+  if (models.some((m) => m === null)) return null;
+  const [first, ...more] = models as RoleModel[];
+  if (!first) return null;
+  return { ...first, ...(needs.length ? { needs } : {}), ...(more.length ? { more } : {}) };
 }
 
+const modelText = (m: RoleModel): string =>
+  [m.harness, m.model ?? (m.effort ? "-" : undefined), m.effort, m.priority && m.priority !== 1 ? `${PRIORITY}${m.priority}` : undefined].filter((w): w is string => !!w).join(" ");
+
 export function rolePrefText(pref: RolePref): string {
-  return [pref.harness, pref.model ?? (pref.effort ? "-" : undefined), pref.effort, pref.needs?.length ? `${NEEDS}${pref.needs.join(",")}` : undefined].filter((w): w is string => !!w).join(" ");
+  const head = [modelText(pref), pref.needs?.length ? `${NEEDS}${pref.needs.join(",")}` : undefined].filter((w): w is string => !!w).join(" ");
+  return [head, ...(pref.more ?? []).map(modelText)].join(` ${SPLIT} `);
+}
+
+const bare = (m: RoleModel): RoleModel => ({
+  harness: m.harness,
+  ...(m.model ? { model: m.model } : {}),
+  ...(m.effort ? { effort: m.effort } : {}),
+  ...(m.priority && m.priority !== 1 ? { priority: m.priority } : {}),
+});
+
+export const roleModels = (pref: RolePref): RoleModel[] => [bare(pref), ...(pref.more ?? []).map(bare)];
+
+export function withModels(models: readonly RoleModel[], needs?: readonly string[]): RolePref | null {
+  const [first, ...more] = models.map(bare);
+  if (!first) return null;
+  return { ...first, ...(needs?.length ? { needs: [...needs] } : {}), ...(more.length ? { more } : {}) };
+}
+
+export const priorityOf = (m: RoleModel): number => m.priority ?? 1;
+
+export function balanced(models: readonly RoleModel[], usable: (m: RoleModel) => boolean, load: (m: RoleModel) => number): RoleModel | null {
+  const ranked = models.map((m, i) => ({ m, i, n: usable(m) ? load(m) : Number.POSITIVE_INFINITY })).filter((x) => x.n !== Number.POSITIVE_INFINITY);
+  ranked.sort((a, b) => priorityOf(a.m) - priorityOf(b.m) || a.n - b.n || a.i - b.i);
+  return ranked[0]?.m ?? null;
 }
 
 export function rolesOf(facts: ReadonlyMap<string, { value: string }>): Map<string, RolePref> {

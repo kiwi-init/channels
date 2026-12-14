@@ -2,7 +2,8 @@ import * as Effect from "effect/Effect";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { isRoleName, prefFor, readRoute, rolesOf, ROUTE_FACT, type RolePref } from "@kiwi/core/roles.ts";
+import { balanced, isRoleName, prefFor, readRoute, roleModels, rolesOf, ROUTE_FACT, type RoleModel, type RolePref } from "@kiwi/core/roles.ts";
+import { harnessId } from "@kiwi/core/outcomes.ts";
 import { detectCard } from "../../card.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { freeAgents, fullyTrusted, isPerson, newRoomId, parseTaskId, specTasks, taskId, type ChannelState } from "@kiwi/core/state.ts";
@@ -83,14 +84,31 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
 
 export function chosenPref(roles: ReturnType<typeof rolesOf>, role: string | undefined, given: { harness?: string; model?: string; effort?: string }): RolePref | string {
   if (given.harness !== undefined && !isSpawnHarness(given.harness)) return `--harness takes ${spawnHarnessWords()}, not ${given.harness}`;
-  const base = given.harness ? { harness: given.harness } : (prefFor(roles, role) ?? { harness: "claude" as const });
+  const set = prefFor(roles, role);
+  const base = given.harness ? { harness: given.harness } : (set ?? { harness: "claude" as const });
   const pref: RolePref = {
     harness: base.harness,
     ...((given.model ?? (given.harness ? undefined : base.model)) ? { model: given.model ?? base.model } : {}),
     ...((given.effort ?? (given.harness ? undefined : base.effort)) ? { effort: given.effort ?? base.effort } : {}),
   };
-  const needs = prefFor(roles, role)?.needs;
-  return needs?.length ? { ...pref, needs } : pref;
+  const withNeeds = set?.needs?.length ? { ...pref, needs: set.needs } : pref;
+  if (given.harness || given.model || given.effort || !set?.more?.length) return withNeeds;
+  return { ...withNeeds, ...(set.priority ? { priority: set.priority } : {}), more: set.more };
+}
+
+export function loadOf(state: Pick<ChannelState, "members" | "lead">): (m: RoleModel) => number {
+  const running = [...state.members.values()]
+    .filter((x) => x.active && !isPerson(x) && x.kind !== "computer" && x.name !== state.lead)
+    .map((x) => ({ harness: harnessId(x.runs?.harness ?? x.card?.harness ?? ""), model: x.runs?.model ?? x.card?.model }));
+  return (m) => running.filter((r) => r.harness === m.harness && (!m.model || r.model === m.model)).length;
+}
+
+export function pickModel(pref: RolePref, installed: (h: SpawnHarness) => boolean, load: (m: RoleModel) => number): RolePref | null {
+  const models = roleModels(pref);
+  if (models.length === 1) return installed(pref.harness) ? pref : null;
+  const m = balanced(models, (x) => installed(x.harness), load);
+  if (!m) return null;
+  return { harness: m.harness, ...(m.model ? { model: m.model } : {}), ...(m.effort ? { effort: m.effort } : {}), ...(pref.needs?.length ? { needs: pref.needs } : {}) };
 }
 
 export function routedFor(state: Pick<ChannelState, "facts" | "members" | "tasks" | "lead">, role: string): { free?: string; busy: string[] } {
@@ -155,16 +173,21 @@ interface Launch {
   nick?: string;
   invite?: string;
   pref: RolePref;
+  load?: (m: RoleModel) => number;
 }
 
 const launch = (asked: Launch) =>
   Effect.gen(function* () {
-    const { label, programs } = PROVIDERS[asked.pref.harness];
-    const bin = yield* found(asked.pref.harness);
-    if (!bin) return yield* die(`${programs.join(" or ")} isn't installed on this computer`);
-    const kit = yield* Effect.promise(() => kitFor(asked.pref.harness, bin));
-    const { picked, note } = pickFrom(kit, label, asked.pref);
-    const l: Launch = { ...asked, pref: { harness: asked.pref.harness, ...picked } };
+    const bins = new Map<SpawnHarness, string | null>();
+    for (const m of roleModels(asked.pref)) if (!bins.has(m.harness)) bins.set(m.harness, yield* found(m.harness));
+    const chosen = pickModel(asked.pref, (h) => !!bins.get(h), asked.load ?? (() => 0));
+    const named = [...bins.keys()].map((h) => PROVIDERS[h].programs.join(" or "));
+    if (!chosen) return yield* die(named.length === 1 ? `${named[0]} isn't installed on this computer` : `none of ${named.join(", ")} is installed on this computer`);
+    const { label } = PROVIDERS[chosen.harness];
+    const bin = bins.get(chosen.harness)!;
+    const kit = yield* Effect.promise(() => kitFor(chosen.harness, bin));
+    const { picked, note } = pickFrom(kit, label, chosen);
+    const l: Launch = { ...asked, pref: { harness: chosen.harness, ...picked } };
     mkdirSync(l.dir, { recursive: true });
     const script = spawnScript(selfArgv(), {
       ...(l.alias ? { alias: l.alias } : {}),
@@ -333,7 +356,17 @@ const fork = Effect.gen(function* () {
   const made = { id: newRoomId(), name: forkName(state.rooms.values(), room.name) };
   yield* s.forkRoom(made, { room: room.id, at }, room.name);
   const invite = yield* signedInvite(ch.roomId, handle, state.lead === s.me || me.owner ? s.identity : null);
-  const started = yield* launch({ code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir: tree.dir, pref, nick: "Fork", ...(invite ? { invite } : {}) });
+  const started = yield* launch({
+    code: ch.code,
+    ...(ch.relay ? { relay: ch.relay } : {}),
+    alias: s.alias,
+    handle,
+    dir: tree.dir,
+    pref,
+    load: loadOf(state),
+    nick: "Fork",
+    ...(invite ? { invite } : {}),
+  });
   yield* s.send(forkKickoff({ handle, room: room.name, at, commit, branch: forkBranch(handle), ...(ask !== null ? { ask } : {}) }), { room: made.id });
   if (opt.json) return out(JSON.stringify({ room: made.id, name: made.name, handle, commit, branch: forkBranch(handle), dir: tree.dir, place: started.log }));
   out([started.note, `#${made.name} forks #${room.name} at ${new Date(at).toISOString()}, from ${commit.slice(0, 12)}.`, said(started.l, started.log)].filter(Boolean).join("\n"));
@@ -405,7 +438,7 @@ export const spawnCommands: Record<string, Command> = {
       if (tooBroad(dir)) return yield* die(wholeFolder(dir));
       const nick = opt.nick?.trim() || (opt.role ? `${opt.role[0]!.toUpperCase()}${opt.role.slice(1)}` : undefined);
       const invite = yield* signedInvite(ch.roomId, handle, state.lead === s.me || me.owner ? s.identity : null);
-      const l: Launch = { code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir, pref, ...(nick ? { nick } : {}), ...(invite ? { invite } : {}) };
+      const l: Launch = { code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir, pref, load: loadOf(state), ...(nick ? { nick } : {}), ...(invite ? { invite } : {}) };
       const started = yield* launch(l);
       noteSpawned(s.alias, handle, s.me);
       const busyLine = routed.busy.length ? `${listed(routed.busy.map((n) => `@${n}`))} ${routed.busy.length === 1 ? "is" : "are"} routed for ${opt.role} but busy, so a new agent starts` : undefined;

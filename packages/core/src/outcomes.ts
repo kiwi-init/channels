@@ -6,7 +6,7 @@ export const NO_AREA = "other";
 
 const CARD_HARNESS: Readonly<Record<string, string>> = { "claude-code": "claude", "kimi-code": "kimi", mimocode: "mimo", "grok-bot": "grokbot", antigravity: "agy", "minimax-code": "mcode" };
 
-const harnessId = (name: string): string => CARD_HARNESS[name] ?? name;
+export const harnessId = (name: string): string => CARD_HARNESS[name] ?? name;
 
 export interface Outcome {
   task: number;

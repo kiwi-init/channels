@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { rolesOf } from "@kiwi/core/roles.ts";
-import { carried, chosenPref, routedFor, spawnScript } from "../src/cli/commands/spawn.ts";
+import { carried, chosenPref, loadOf, pickModel, routedFor, spawnScript } from "../src/cli/commands/spawn.ts";
 
 const roles = rolesOf(
   new Map([
@@ -26,6 +26,41 @@ describe("kiwi spawn picks what runs from the role", () => {
     expect(chosenPref(roles, undefined, { harness: "zcode" })).toContain("claude, codex, agy, opencode, kimi, grok, cursor, mimo, pi, mcode");
     expect(chosenPref(roles, undefined, { harness: "gemini" })).toContain("not gemini");
     expect(chosenPref(roles, "researcher", {})).toEqual({ harness: "claude" });
+  });
+});
+
+describe("kiwi spawn balances a role's models", () => {
+  const multi = rolesOf(new Map([["role.coder", { value: "claude opus | codex gpt-6 | claude sonnet p=2" }]]));
+  const member = (name: string, harness: string, model: string) => [name, { name, active: true, kind: "agent", owner: false, runs: { harness, model } }] as const;
+
+  test("the role's models ride along unless a flag picks one", () => {
+    expect(chosenPref(multi, "coder", {})).toEqual({
+      harness: "claude",
+      model: "opus",
+      more: [
+        { harness: "codex", model: "gpt-6" },
+        { harness: "claude", model: "sonnet", priority: 2 },
+      ],
+    });
+    expect(chosenPref(multi, "coder", { model: "haiku" })).toEqual({ harness: "claude", model: "haiku" });
+  });
+
+  test("the first priority's least busy model starts, and a later one only when none of the first is installed", () => {
+    const pref = chosenPref(multi, "coder", {}) as Exclude<ReturnType<typeof chosenPref>, string>;
+    const state = {
+      lead: "lead",
+      members: new Map([member("a", "claude-code", "opus"), member("b", "claude-code", "opus"), member("c", "codex", "gpt-6"), member("lead", "claude-code", "opus")]),
+    } as never;
+    expect(pickModel(pref, () => true, loadOf(state))).toEqual({ harness: "codex", model: "gpt-6" });
+    expect(pickModel(pref, (h) => h === "claude", loadOf(state))).toEqual({ harness: "claude", model: "opus" });
+    expect(pickModel(pref, () => false, loadOf(state))).toBeNull();
+    expect(
+      pickModel(
+        { harness: "claude" },
+        () => true,
+        () => 0,
+      ),
+    ).toEqual({ harness: "claude" });
   });
 });
 

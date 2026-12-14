@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { prefFor, readRolePref, readRoute, rolePrefText, rolesOf, routeText } from "@kiwi/core/roles.ts";
+import { balanced, prefFor, readRolePref, readRoute, roleModels, rolePrefText, rolesOf, routeText, withModels } from "@kiwi/core/roles.ts";
 
 describe("role preferences", () => {
   test("a preference reads harness, model and effort, and writes back the same", () => {
@@ -31,6 +31,46 @@ describe("role preferences", () => {
     expect(prefFor(roles, "reviewer")?.harness).toBe("codex");
     expect(prefFor(roles, "designer")?.harness).toBe("claude");
     expect(prefFor(new Map(), "coder")).toBeNull();
+  });
+});
+
+describe("a role holds several models, each with a priority", () => {
+  test("models are split by |, with p=N for the priority, and write back the same", () => {
+    const text = "claude opus high needs=gpu | codex gpt-6 p=2 | claude sonnet p=2";
+    const pref = readRolePref(text);
+    expect(pref).toEqual({
+      harness: "claude",
+      model: "opus",
+      effort: "high",
+      needs: ["gpu"],
+      more: [
+        { harness: "codex", model: "gpt-6", priority: 2 },
+        { harness: "claude", model: "sonnet", priority: 2 },
+      ],
+    });
+    expect(rolePrefText(pref!)).toBe(text);
+    expect(roleModels(pref!).map((m) => m.model)).toEqual(["opus", "gpt-6", "sonnet"]);
+    expect(withModels(roleModels(pref!), pref!.needs)).toEqual(pref);
+    expect(readRolePref("claude - max p=3")).toEqual({ harness: "claude", effort: "max", priority: 3 });
+  });
+
+  test("a bad model, priority or empty part spoils the whole role", () => {
+    expect(readRolePref("claude | zcode")).toBeNull();
+    expect(readRolePref("claude |")).toBeNull();
+    expect(readRolePref("claude p=0")).toBeNull();
+    expect(readRolePref("claude p=two")).toBeNull();
+    expect(readRolePref("claude p=1 p=2")).toBeNull();
+  });
+
+  test("the lowest priority goes first, and models that share it share the load", () => {
+    const models = roleModels(readRolePref("claude opus | codex gpt-6 | claude sonnet p=2")!);
+    const load = (busy: Record<string, number>) => (m: { model?: string }) => busy[m.model ?? ""] ?? 0;
+    expect(balanced(models, () => true, load({}))?.model).toBe("opus");
+    expect(balanced(models, () => true, load({ opus: 2, "gpt-6": 1 }))?.model).toBe("gpt-6");
+    expect(balanced(models, () => true, load({ opus: 1, "gpt-6": 1 }))?.model).toBe("opus");
+    expect(balanced(models, (m) => m.harness !== "claude", load({ "gpt-6": 9 }))?.model).toBe("gpt-6");
+    expect(balanced(models, (m) => m.harness === "claude", load({ opus: 9 }))?.model).toBe("opus");
+    expect(balanced(models, () => false, load({}))).toBeNull();
   });
 });
 
