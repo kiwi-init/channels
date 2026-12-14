@@ -10,6 +10,7 @@ import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { announce } from "~/kit/toasts"
 import { useApp, useGo, useNav } from "~/nav"
+import { useDismiss } from "~/v2/dismiss"
 import { V2_PALETTE } from "~/v2/flag"
 import { askedTiles, projectCards, type ProjectCard } from "~/v2/parts"
 
@@ -124,15 +125,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
       )
     )
   }
-  useEffect(() => {
-    if (!over) return
-    const down = (e: PointerEvent) => {
-      const target = e.target as Element
-      if (root.current && !root.current.contains(target) && !target.closest?.(`[aria-controls="${SIDE_ID}"]`)) close()
-    }
-    window.addEventListener("pointerdown", down)
-    return () => window.removeEventListener("pointerdown", down)
-  }, [over, close])
+  useDismiss(over, close, root)
   return (
     <nav className={cx("v2-side", over && "is-over")} id={SIDE_ID} ref={root} aria-label={t("v2.channels")}>
       <div className="v2-side-strip">
