@@ -1,4 +1,5 @@
-import type { Channel, ChannelTile, Harness, HomeChannel, Message, Person, Room, Spec, Task, TaskStatus, Where } from "~/model"
+import type { Channel, ChannelTile, Harness, HomeChannel, Message, Person, QuestionAsk, Room, Spec, Task, TaskStatus, Where } from "~/model"
+import { openAsks } from "~/needs/open"
 
 const ORDER: Record<TaskStatus, number> = { waiting: 0, doing: 1, review: 2, landing: 3, todo: 4, done: 5 }
 
@@ -29,6 +30,18 @@ export function leadPulse(lead: Pick<Person, "presence" | "activity" | "reach" |
   if (lead.presence === "online" && lead.reach !== "wakes") return "listening"
   if (lead.reach === "wakes" || lead.wakes) return "asleep"
   return lead.presence === "offline" ? "off" : "listening"
+}
+
+export function openDecisions(channel: Pick<Channel, "asks" | "you">): QuestionAsk[] {
+  return openAsks(channel)
+    .filter((a): a is QuestionAsk => a.kind === "question" && a.options.length > 0 && !a.step && !a.handoff && a.task === undefined && (!a.askedOf || a.askedOf.includes(channel.you)))
+    .sort((a, b) => a.at - b.at)
+}
+
+export const optionParts = (option: string, i: number): { letter: string; label: string } => {
+  const letter = String.fromCharCode(65 + i)
+  const label = option.replace(new RegExp(`^\\s*${letter}\\s*[:.)]\\s*`, "i"), "")
+  return { letter, label }
 }
 
 export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: Pick<Message, "from" | "system">) => boolean) => {

@@ -9,25 +9,12 @@ import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
 import { liveOf } from "~/doing"
 import type { Channel, Person, QuestionAsk } from "~/model"
-import { openAsks } from "~/needs/open"
 import { useActions } from "~/nav"
 import { shown } from "~/names"
 import { wordsPlain, wordsRaw } from "~/words"
-import { coordinatorOf, leadPulse, type Pulse } from "~/v2/parts"
+import { coordinatorOf, leadPulse, openDecisions, optionParts, type Pulse } from "~/v2/parts"
 
 const DOT: Record<Pulse, string> = { working: "is-working", listening: "is-current", asleep: "is-todo", unsure: "is-todo", off: "is-needs" }
-
-export function openDecisions(channel: Pick<Channel, "asks" | "you">): QuestionAsk[] {
-  return openAsks(channel)
-    .filter((a): a is QuestionAsk => a.kind === "question" && a.options.length > 0 && !a.step && !a.handoff && a.task === undefined && (!a.askedOf || a.askedOf.includes(channel.you)))
-    .sort((a, b) => a.at - b.at)
-}
-
-export const optionParts = (option: string, i: number): { letter: string; label: string } => {
-  const letter = String.fromCharCode(65 + i)
-  const label = option.replace(new RegExp(`^\\s*${letter}\\s*[:.)]\\s*`, "i"), "")
-  return { letter, label }
-}
 
 function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const actions = useActions()
