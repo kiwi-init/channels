@@ -131,7 +131,7 @@ export function ownersUp(o: Owners, ppid: () => number = () => process.ppid, isA
 
 const OWNERS_EVERY = "2 seconds";
 
-export const whileOwned = <A, E, R>(work: Effect.Effect<A, E, R>, owners: Owners = ownersOf(here().pid)): Effect.Effect<A | 0, E, R> =>
+const whileOwned = <A, E, R>(work: Effect.Effect<A, E, R>, owners: Owners = ownersOf(here().pid)): Effect.Effect<A | 0, E, R> =>
   Effect.raceFirst(
     work,
     Effect.as(
