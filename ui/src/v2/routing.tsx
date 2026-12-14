@@ -372,6 +372,7 @@ function RoleEditor({
             <ModelList who={who} pref={pref} role={role} base={base} onPref={onPref} />
           ) : (
             <Pick
+              chips
               label={t("v2.agents.harness", { role: who })}
               value=""
               options={harnessOptions(app.harnesses, null, { id: "", label: role === "default" ? harnessName(base) : t("v2.agents.same"), icon: <HarnessLogo harness={base} size={12} /> })}
@@ -423,6 +424,7 @@ function ModelList({ who, pref, role, base, onPref }: { who: string; pref: RoleP
             <PriorityField who={modelName(m)} value={priorityOf(m)} onChange={(priority) => put(i, { ...m, priority })} />
             <div className="v2-route-model-fields">
               <Pick
+                chips
                 label={t("v2.agents.harness", { role: who })}
                 value={m.harness}
                 options={harnessOptions(app.harnesses, m.harness, inherit)}

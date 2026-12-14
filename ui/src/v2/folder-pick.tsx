@@ -3,6 +3,7 @@ import { useState, type Ref } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
+import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 
 type Picker = Pick<KiwiBridge, "chooseFolder">
@@ -16,6 +17,64 @@ const WHOLE = [/^~$/, /^$/, /^\/(Users|home)\/[^/]+$/, /^\/root$/, /^\/var\/home
 export const wholeFolder = (folder: string): boolean => {
   const f = folder.trim()
   return !!f && WHOLE.some((re) => re.test(f.replace(/[\\/]+$/, "")))
+}
+
+const RECENT_KEY = "kiwi:v2:folders"
+const LAST_KEY = "kiwi:v2:folder"
+const RECENT_MAX = 4
+
+export function recentFolders(): string[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]")
+    const list = Array.isArray(raw) ? raw.filter((f): f is string => typeof f === "string" && usableFolder(f)) : []
+    const last = localStorage.getItem(LAST_KEY)?.trim()
+    return (list.length || !last || !usableFolder(last) ? list : [last]).slice(0, RECENT_MAX)
+  } catch {
+    // Storage off or unreadable: no recent folders to offer.
+    return []
+  }
+}
+
+export function noteFolder(folder: string): void {
+  const f = folder.trim()
+  if (!usableFolder(f)) return
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify([f, ...recentFolders().filter((x) => x !== f)].slice(0, RECENT_MAX)))
+  } catch {
+    // Storage off or full: the next pick starts without this folder in the list.
+  }
+}
+
+export const folderName = (folder: string): string =>
+  folder
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .at(-1) || folder
+
+function Recent({ value, onChange }: { value: string; onChange: (folder: string) => void }) {
+  const [recent] = useState(recentFolders)
+  if (recent.length < 1 || (recent.length === 1 && recent[0] === value.trim())) return null
+  return (
+    <span className="v2-folder-recent" role="group" aria-label={t("v2.new.folder.recent")}>
+      {recent.map((f) => (
+        <button
+          key={f}
+          type="button"
+          className="v2-spawn-chip"
+          aria-pressed={f === value.trim()}
+          title={f}
+          onClick={() => {
+            if (f === value.trim()) return
+            haptic("alignment")
+            onChange(f)
+          }}
+        >
+          <Icon name="folder" size={12} />
+          {folderName(f)}
+        </button>
+      ))}
+    </span>
+  )
 }
 
 export const usableFolder = (folder: string): boolean => !!folder.trim() && !wholeFolder(folder)
@@ -36,6 +95,7 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
+        <Recent value={value} onChange={onChange} />
         <Note note={note} folder={value} />
       </label>
     )
@@ -68,6 +128,7 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
         <span className="v2-folder-path">{chosen || t("v2.new.folder.choose")}</span>
         {chosen && <span className="v2-folder-change">{t("v2.new.folder.change")}</span>}
       </button>
+      <Recent value={chosen} onChange={onChange} />
       <Note note={note} folder={chosen} />
     </div>
   )

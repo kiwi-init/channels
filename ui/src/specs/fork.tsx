@@ -15,7 +15,7 @@ import { kitOf, spawnChoices } from "~/live/harness-rows"
 import type { Channel, Room, Spec } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
 import { nickname } from "~/names"
-import { FolderPick } from "~/v2/folder-pick"
+import { FolderPick, noteFolder } from "~/v2/folder-pick"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { useTrap } from "~/v2/trap"
@@ -102,6 +102,7 @@ function ForkSheet({ channel, spec, at, point, onClose }: { channel: Channel; sp
     if (!ready || !model) return
     setBusy(true)
     setFailed(null)
+    noteFolder(pick.folder)
     try {
       const room = await actions.forkRoom(channel.code, {
         from: specRoomId(spec.ask),
@@ -143,6 +144,7 @@ function ForkSheet({ channel, spec, at, point, onClose }: { channel: Channel; sp
         <div className="v2-new-field">
           <span>{t("v2.fork.agent")}</span>
           <Pick
+            chips
             label={t("v2.fork.agent")}
             className="is-field"
             value={pick.harness}

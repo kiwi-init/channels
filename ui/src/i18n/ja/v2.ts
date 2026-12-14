@@ -83,6 +83,7 @@ export default {
   "v2.new.folder.whole": "これはホームフォルダ全体またはディスク全体で、エージェントはここでは作業できません。プロジェクトのフォルダを選んでください。",
   "v2.people.earlier": "以前の会話 ({count})",
   "v2.new.folder.choose": "フォルダーを選択…",
+  "v2.new.folder.recent": "最近のフォルダ",
   "v2.new.folder.change": "変更",
   "v2.new.folder.placeholder": "~/code/my-app",
   "v2.new.coordinator": "オーケストレーター",

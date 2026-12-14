@@ -1,9 +1,10 @@
-import { useState } from "react"
+import { useRef, useState, type CSSProperties, type PointerEvent } from "react"
 import { isWord } from "@kiwi/core/agent-start.ts"
 import type { Choice, Kit } from "@kiwi/core/kits.ts"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
+import { haptic } from "~/kit/haptic"
 import { Pick } from "~/v2/pick"
 
 export interface Chosen {
@@ -54,8 +55,85 @@ export function ModelPick({ kit, chosen, who, onChange, className }: { kit: Kit 
   const effort = chosen.effort ?? kit.effort ?? ""
   return (
     <div className={cx("v2-model-pick", className)}>
-      <Pick label={t("v2.agents.model", { role: who })} value={model} options={listed(kit.models, model)} onChange={(id) => onChange({ ...chosen, model: id })} />
-      {kit.efforts.length > 0 && <Pick label={t("v2.agents.effort", { role: who })} value={effort} options={listed(kit.efforts, effort)} onChange={(id) => onChange({ ...chosen, effort: id })} />}
+      <Pick chips label={t("v2.agents.model", { role: who })} value={model} options={listed(kit.models, model)} onChange={(id) => onChange({ ...chosen, model: id })} />
+      {kit.efforts.length > 1 ? (
+        <EffortSlider label={t("v2.agents.effort", { role: who })} value={effort} options={kit.efforts} onChange={(id) => onChange({ ...chosen, effort: id })} />
+      ) : (
+        kit.efforts.length > 0 && <Pick label={t("v2.agents.effort", { role: who })} value={effort} options={listed(kit.efforts, effort)} onChange={(id) => onChange({ ...chosen, effort: id })} />
+      )}
+    </div>
+  )
+}
+
+export function stopAt(x: number, left: number, width: number, stops: number): number {
+  if (stops < 2 || width <= 0) return 0
+  return Math.min(stops - 1, Math.max(0, Math.round(((x - left) / width) * (stops - 1))))
+}
+
+export function EffortSlider({ label, value, options, onChange }: { label: string; value: string; options: readonly Choice[]; onChange: (id: string) => void }) {
+  const track = useRef<HTMLDivElement>(null)
+  const [drag, setDrag] = useState<number | null>(null)
+  const at = options.findIndex((o) => o.id === value)
+  const shown = drag ?? at
+  const last = options.length - 1
+  const stop = (e: PointerEvent) => {
+    const r = track.current?.getBoundingClientRect()
+    return r ? stopAt(e.clientX, r.left, r.width, options.length) : Math.max(0, at)
+  }
+  const reach = (i: number) => {
+    if (i === shown) return
+    haptic(i === 0 || i === last ? "levelChange" : "alignment")
+    setDrag(i)
+  }
+  const commit = (i: number) => {
+    setDrag(null)
+    const id = options[i]?.id
+    if (id === undefined || i === at) return
+    haptic("generic")
+    onChange(id)
+  }
+  return (
+    <div className="v2-effort">
+      <div
+        ref={track}
+        role="slider"
+        tabIndex={0}
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={last}
+        aria-valuenow={Math.max(0, shown)}
+        aria-valuetext={options[shown]?.label ?? value}
+        className={cx("v2-effort-track", drag !== null && "is-held")}
+        style={{ "--at": shown < 0 ? 0 : shown / last } as CSSProperties}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          const i = stop(e)
+          if (i !== shown) haptic("alignment")
+          setDrag(i)
+        }}
+        onPointerMove={(e) => {
+          if (drag !== null) reach(stop(e))
+        }}
+        onPointerUp={() => drag !== null && commit(drag)}
+        onPointerCancel={() => setDrag(null)}
+        onKeyDown={(e) => {
+          const next = e.key === "ArrowRight" || e.key === "ArrowUp" ? shown + 1 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? shown - 1 : e.key === "Home" ? 0 : e.key === "End" ? last : null
+          if (next === null) return
+          e.preventDefault()
+          commit(Math.min(last, Math.max(0, next)))
+        }}
+      >
+        <span className="v2-effort-fill" />
+        {options.map((o, i) => (
+          <span key={o.id} className={cx("v2-effort-stop", i <= shown && "is-on")} style={{ "--stop": i / last } as CSSProperties} />
+        ))}
+        <span className="v2-effort-knob-rail">
+          <span className="v2-effort-knob" />
+        </span>
+      </div>
+      <span className="v2-effort-word" aria-hidden="true">
+        {options[shown]?.label ?? t("v2.agents.unlisted", { value })}
+      </span>
     </div>
   )
 }
