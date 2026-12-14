@@ -2,7 +2,7 @@ import type { KeysPort, KiwiBridge, StoreSnapshot, UiUpdateView, UpdateView } fr
 import type { UiCommand } from "./ui-command.ts";
 import type { TextStep } from "./text-size.ts";
 
-export type Call = { [K in keyof KiwiBridge]: KiwiBridge[K] extends (...args: never[]) => Promise<unknown> ? K : never }[keyof KiwiBridge];
+export type Call = { [K in keyof KiwiBridge]-?: KiwiBridge[K] extends (...args: never[]) => Promise<unknown> ? K : never }[keyof KiwiBridge];
 export type CallArgs<K extends Call> = KiwiBridge[K] extends (...args: infer A) => Promise<unknown> ? A : never;
 export type CallValue<K extends Call> = KiwiBridge[K] extends (...args: never[]) => Promise<infer V> ? V : never;
 
