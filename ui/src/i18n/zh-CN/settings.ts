@@ -235,6 +235,8 @@ export default {
   "settings.computers.signed.in": "已以你的身份登录",
   "settings.computers.this.app": "此应用",
   "settings.computers.renew": "续期",
+  "settings.computers.phone.holds": "它保存着你的个人密钥和{channels}的密钥。移除只会把它从这个列表中删掉：要让它退出登录，请在手机上取消关联。目前还无法从这里切断丢失的手机。",
+  "settings.computers.phone.holds.linked": "它保存着你的个人密钥，以及关联时你已有频道的密钥。移除只会把它从这个列表中删掉：要让它退出登录，请在手机上取消关联。目前还无法从这里切断丢失的手机。",
   "settings.computers.paired": "已通过验证码配对",
   "settings.computers.this.computer": "这台电脑",
   "settings.computers.online": "在线",

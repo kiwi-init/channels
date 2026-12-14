@@ -15,9 +15,9 @@ import { useApp, useGo } from "~/nav"
 import { backRow } from "~/settings/back-row"
 import { Personalities } from "~/settings/personalities"
 import { acts, esc, field, fine, join, row, say, Sheet, toggle, words, type Acts } from "~/settings/sheet"
-import { hold, undoHeld, type Held } from "~/v2/held"
-import { HoldInline, LiveMark } from "~/v2/settings-controls"
-import { outdatedHooks, recordUndo, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
+import type { Held } from "~/v2/held"
+import { LiveMark, SettingsHeld } from "~/v2/settings-controls"
+import { changeUndoable, holdRemoveHooks, outdatedHooks, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 
 type Hook = ThisComputer["hooks"][number]
 
@@ -167,18 +167,14 @@ export function AgentsPage() {
     if (busy.has(hook.harness)) return
     const on = hook.state !== "installed"
     if (!on) {
-      const key = settingsHoldId("hook-remove", hook.harness)
       haptic("generic")
-      hold(key, t("settings.agents.hooks.removing"), () => {
-        haptic("generic")
-        runHook(hook, false)
-      })
+      holdRemoveHooks(hook.harness, t("settings.agents.hooks.removing"), () => runHook(hook, false))
       return
     }
     haptic("generic")
     const wasOff = hook.state === "missing" || hook.state === "off"
     runHook(hook, true)
-    if (wasOff) recordUndo(t("settings.undo.changed", { label: hook.label, value: t("settings.agents.hooks.on") }), () => runHook(hook, false))
+    if (wasOff) changeUndoable(t("settings.undo.changed", { label: hook.label, value: t("settings.agents.hooks.on") }), () => runHook(hook, false))
   }
 
   const updateAll = () => {
@@ -239,7 +235,7 @@ export function AgentsPage() {
                   const was = Boolean(computer.contextLine)
                   haptic("alignment")
                   actions.setContextLine(!was)
-                  recordUndo(t("settings.agents.checkpoint"), () => actions.setContextLine(was))
+                  changeUndoable(t("settings.agents.checkpoint"), () => actions.setContextLine(was))
                 }),
                 say("settings.agents.checkpoint.hint")
               ),
@@ -269,16 +265,8 @@ export function AgentsPage() {
       )
     if (name.startsWith("hold-hook:")) {
       const id = name.slice("hold-hook:".length)
-      const key = settingsHoldId("hook-remove", id)
-      const h = heldById.get(key)
-      return h ? (
-        <HoldInline
-          held={h}
-          onUndo={() => {
-            if (undoHeld(key)) haptic("levelChange")
-          }}
-        />
-      ) : null
+      const h = heldById.get(settingsHoldId("hook-remove", id))
+      return h ? <SettingsHeld held={h} /> : null
     }
     if (name.startsWith("hook-done:")) return <LiveMark label={t("settings.agents.hooks.updated")} />
     return undefined

@@ -5683,68 +5683,6 @@
   transform: scale(0.96);
 }
 
-.v2-set-hold {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 6px 6px 10px;
-  border-radius: var(--r-ctl);
-  background: var(--alert-wash);
-  overflow: hidden;
-  animation: v2-in var(--quick);
-}
-
-.v2-set-hold.is-live {
-  background: var(--wash);
-}
-
-.v2-set-hold-text {
-  color: var(--alert);
-  font: 500 var(--t-meta) var(--ui);
-}
-
-.v2-set-hold.is-live .v2-set-hold-text {
-  color: var(--live);
-}
-
-.v2-set-hold-undo {
-  height: var(--ctl-sm);
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--r-row);
-  background: var(--ground);
-  color: var(--ink);
-  font: 500 var(--t-meta) var(--ui);
-  cursor: pointer;
-  transition:
-    background var(--quick),
-    transform var(--quick);
-}
-
-.v2-set-hold-undo:hover {
-  background: var(--bg-3);
-}
-
-.v2-set-hold-undo:active {
-  transform: scale(0.96);
-}
-
-.v2-set-hold-line {
-  position: absolute;
-  inset: auto 0 0;
-  height: 2px;
-  background: var(--alert);
-  transform-origin: left;
-  animation-name: v2-held-run;
-  animation-timing-function: linear;
-  animation-fill-mode: forwards;
-}
-
-.v2-set-hold.is-live .v2-set-hold-line {
-  background: var(--live);
-}
-
 .v2-set-row-acts {
   display: inline-flex;
   align-items: center;

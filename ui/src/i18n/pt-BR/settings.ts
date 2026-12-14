@@ -235,6 +235,10 @@ export default {
   "settings.computers.signed.in": "Conectado como você",
   "settings.computers.this.app": "este app",
   "settings.computers.renew": "Renovar",
+  "settings.computers.phone.holds":
+    "Ele guarda sua chave pessoal e as chaves de {channels}. Esquecer só o tira desta lista: desvincule no celular para desconectá-lo. Ainda não dá para cortar um celular perdido daqui.",
+  "settings.computers.phone.holds.linked":
+    "Ele guarda sua chave pessoal e as chaves dos canais que você tinha quando o vinculou. Esquecer só o tira desta lista: desvincule no celular para desconectá-lo. Ainda não dá para cortar um celular perdido daqui.",
   "settings.computers.paired": "Pareado com um código",
   "settings.computers.this.computer": "este computador",
   "settings.computers.online": "online",

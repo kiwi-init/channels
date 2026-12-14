@@ -973,6 +973,7 @@ export interface Actions {
   saveTheme(theme: CustomTheme): void
   deleteTheme(id: string): void
   savePersonalities(list: Personality[]): void
+  deletePersonality(id: string): void
   setHooks(harness: HookHarness, on: boolean): Promise<void>
   checkComputer(): Promise<Finding[] | null>
   bringAgentsBack(): Promise<BackRun>

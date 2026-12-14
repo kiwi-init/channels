@@ -235,6 +235,10 @@ export default {
   "settings.computers.signed.in": "내 계정으로 로그인됨",
   "settings.computers.this.app": "이 앱",
   "settings.computers.renew": "갱신",
+  "settings.computers.phone.holds":
+    "내 사람 키와 {channels}의 키를 가지고 있습니다. 삭제는 이 목록에서만 빠집니다. 로그아웃하려면 휴대폰에서 연결을 해제하세요. 잃어버린 휴대폰은 아직 여기서 차단할 수 없습니다.",
+  "settings.computers.phone.holds.linked":
+    "내 사람 키와 연결할 때 있던 채널의 키를 가지고 있습니다. 삭제는 이 목록에서만 빠집니다. 로그아웃하려면 휴대폰에서 연결을 해제하세요. 잃어버린 휴대폰은 아직 여기서 차단할 수 없습니다.",
   "settings.computers.paired": "코드로 페어링됨",
   "settings.computers.this.computer": "이 컴퓨터",
   "settings.computers.online": "온라인",

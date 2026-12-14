@@ -37,10 +37,15 @@ export function useHeld<T>(id: string, commit: (value: T) => void): Held<T> {
   return { value: live ? value : null, at: live?.until ?? 0, hold, undo, flush }
 }
 
+function HeldFill({ at }: { at: number }) {
+  const [left] = useState(() => Math.max(0, Math.min(UNDO_HOLD_MS, at - Date.now())))
+  return <span className="held-strip-fill" style={{ animationDuration: `${UNDO_HOLD_MS}ms`, animationDelay: `${left - UNDO_HOLD_MS}ms` }} aria-hidden="true" />
+}
+
 export function HeldStrip({ text, at, onUndo, undo }: { text: string; at: number; onUndo: () => void; undo: string }) {
   return (
     <div className="held-strip" role="status">
-      <span key={at} className="held-strip-fill" style={{ animationDuration: `${UNDO_HOLD_MS}ms` }} aria-hidden="true" />
+      <HeldFill key={at} at={at} />
       <span className="held-strip-text">{text}</span>
       <button type="button" className="held-strip-undo" onClick={onUndo}>
         {undo}

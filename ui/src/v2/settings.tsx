@@ -11,8 +11,8 @@ import { GlyphIcon, Icon } from "~/kit/icons"
 import { useNow } from "~/kit/time"
 import { useApp, useGo, useNav, type Section } from "~/nav"
 import { Current, SECTIONS } from "~/settings/settings"
-import { undoHeld } from "~/v2/held"
-import { clearSettingsUndo, holdShownInline, settingsBadges, undoSettings, useSettingsHeld, useSettingsPreviewing, useSettingsUndo } from "~/v2/settings-state"
+import { settleHeld, undoHeld } from "~/v2/held"
+import { holdShownInline, SETTINGS_CHANGE, settingsBadges, useSettingsHeld, useSettingsPreviewing } from "~/v2/settings-state"
 import { useTrap } from "~/v2/trap"
 
 function badgeFor(section: Section, badges: ReturnType<typeof settingsBadges>): number {
@@ -22,10 +22,10 @@ function badgeFor(section: Section, badges: ReturnType<typeof settingsBadges>): 
   return 0
 }
 
-function UndoBar({ id, label, until, ms, more, tone, onUndo }: { id: string | number; label: string; until: number; ms: number; more: number; tone: "live" | "alert"; onUndo: () => void }) {
+function UndoBar({ id, label, until, ms, more, tone, onUndo }: { id: string; label: string; until: number; ms: number; more: number; tone: "live" | "alert"; onUndo: () => void }) {
   const [left] = useState(() => Math.max(0, until - Date.now()))
   return (
-    <div key={String(id)} className={cx("v2-set-undo", `is-${tone}`)} role="status">
+    <div key={id} className={cx("v2-set-undo", `is-${tone}`)} role="status">
       <Icon name={tone === "alert" ? "close" : "check"} size={14} />
       <span className="v2-set-undo-label">{label}</span>
       {more > 0 && <span className="v2-set-undo-more num">+{more}</span>}
@@ -43,25 +43,24 @@ export function SettingsSheet() {
   const go = useGo()
   const now = useNow(60_000)
   const close = () => {
-    clearSettingsUndo()
+    settleHeld(SETTINGS_CHANGE)
     go({ to: "back" })
   }
   const box = useRef<HTMLDivElement>(null)
   const sideRef = useGlide<HTMLElement>(".v2-sheet-row.is-on")
   const previewing = useSettingsPreviewing()
-  const undo = useSettingsUndo()
   const held = useSettingsHeld()
   const lastHeld = held.at(-1) ?? null
   const offPageHeld = held.filter((h) => !holdShownInline(h.id, nav.section))
   const barHeld = offPageHeld.at(-1) ?? null
-  const badges = settingsBadges(app.account, app.computer, now)
+  const badges = settingsBadges(app.account, app.computer, now, held)
   useTrap(box)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || document.querySelector("dialog[open]")) return
       if (e.key === "Escape") {
-        clearSettingsUndo()
+        settleHeld(SETTINGS_CHANGE)
         go({ to: "back" })
         return
       }
@@ -71,15 +70,12 @@ export function SettingsSheet() {
         if (lastHeld) {
           e.preventDefault()
           if (undoHeld(lastHeld.id)) haptic("levelChange")
-        } else if (undo) {
-          e.preventDefault()
-          if (undoSettings()) haptic("levelChange")
         }
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [go, lastHeld, undo])
+  }, [go, lastHeld])
 
   const bar = barHeld
     ? {
@@ -88,24 +84,12 @@ export function SettingsSheet() {
         until: barHeld.until,
         ms: barHeld.ms,
         more: offPageHeld.length - 1,
-        tone: "alert" as const,
+        tone: barHeld.id === SETTINGS_CHANGE ? ("live" as const) : ("alert" as const),
         onUndo: () => {
           if (undoHeld(barHeld.id)) haptic("levelChange")
         },
       }
-    : undo
-      ? {
-          id: undo.id,
-          label: undo.label,
-          until: undo.until,
-          ms: undo.ms,
-          more: 0,
-          tone: "live" as const,
-          onUndo: () => {
-            if (undoSettings()) haptic("levelChange")
-          },
-        }
-      : null
+    : null
 
   return (
     <div className={cx("v2-scrim is-center", previewing && "is-previewing")} onPointerDown={(e) => e.target === e.currentTarget && close()}>
@@ -147,7 +131,7 @@ export function SettingsSheet() {
               <Current section={nav.section} />
             </div>
           </div>
-          {bar && <UndoBar key={String(bar.id)} {...bar} />}
+          {bar && <UndoBar key={`${bar.id}:${bar.until}`} {...bar} />}
         </div>
       </div>
     </div>

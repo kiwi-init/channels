@@ -236,6 +236,10 @@ const words = {
   "settings.computers.signed.in": "Signed in as you",
   "settings.computers.this.app": "this app",
   "settings.computers.renew": "Renew",
+  "settings.computers.phone.holds":
+    "It holds your person key and the keys of {channels}. Forgetting only drops it from this list: unlink it on the phone to sign it out. A lost phone can't be cut off from here yet.",
+  "settings.computers.phone.holds.linked":
+    "It holds your person key and the keys of the channels you had when you linked it. Forgetting only drops it from this list: unlink it on the phone to sign it out. A lost phone can't be cut off from here yet.",
   "settings.computers.paired": "Paired with a code",
   "settings.computers.this.computer": "this computer",
   "settings.computers.online": "online",

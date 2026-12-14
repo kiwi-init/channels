@@ -12,9 +12,9 @@ import { copyText } from "~/kit/toasts"
 import type { Account, Computer, Device, LaunchedAgent } from "~/model"
 import { useApp } from "~/nav"
 import { acts, card, code, esc, field, join, note, row, say, Sheet, words, type Acts } from "~/settings/sheet"
-import { hold, undoHeld, type Held } from "~/v2/held"
-import { HoldInline, LiveMark } from "~/v2/settings-controls"
-import { DAY_MS, deviceDue, dueDevices, runnerOf, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
+import type { Held } from "~/v2/held"
+import { LiveMark, SettingsHeld } from "~/v2/settings-controls"
+import { DAY_MS, deviceDue, dueDevices, forgettingDevices, holdForgetComputer, holdForgetDevice, runnerOf, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 
 type Kind = "computer" | "phone"
 
@@ -105,13 +105,29 @@ function ForgetChoice({ on, pick, label, about }: { on: boolean; pick: () => voi
   )
 }
 
+function InlineForget({ title, sub, onCancel, onForget, children }: { title: string; sub: string; onCancel: () => void; onForget: () => void; children?: ReactNode }) {
+  return (
+    <div className="v2-set-inline-forget" role="region" aria-label={title}>
+      <p className="v2-set-inline-forget-sub">{sub}</p>
+      {children}
+      <div className="v2-set-inline-forget-foot">
+        <button type="button" className="btn is-quiet is-small" onClick={onCancel}>
+          {t("settings.controls.cancel")}
+        </button>
+        <button type="button" className="btn is-danger is-small" onClick={onForget}>
+          {t("settings.computers.forget")}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function InlineForgetAgents({ device, agents, onCancel, onForget }: { device: Device; agents: readonly LaunchedAgent[]; onCancel: () => void; onForget: (keep: boolean) => void }) {
   const { app } = useApp()
   const [keep, setKeep] = useState(false)
   const title = (code: string): string => app.channels.find((c) => c.code === code)?.title ?? code
   return (
-    <div className="v2-set-inline-forget" role="region" aria-label={t("settings.computers.forget.title", { device: device.label })}>
-      <p className="v2-set-inline-forget-sub">{t("settings.computers.forget.ran")}</p>
+    <InlineForget title={t("settings.computers.forget.title", { device: device.label })} sub={t("settings.computers.forget.ran")} onCancel={onCancel} onForget={() => onForget(keep)}>
       <ul className="set-forget-agents">
         {[...new Set(agents.map((a) => a.code))].map((c) => (
           <li key={c}>
@@ -145,16 +161,12 @@ function InlineForgetAgents({ device, agents, onCancel, onForget }: { device: De
           about={t("settings.computers.forget.keep.about")}
         />
       </div>
-      <div className="v2-set-inline-forget-foot">
-        <button type="button" className="btn is-quiet is-small" onClick={onCancel}>
-          {t("settings.controls.cancel")}
-        </button>
-        <button type="button" className="btn is-danger is-small" onClick={() => onForget(keep)}>
-          {t("settings.computers.forget")}
-        </button>
-      </div>
-    </div>
+    </InlineForget>
   )
+}
+
+function phoneWarning(phone: Computer): string {
+  return phone.holds?.length ? t("settings.computers.phone.holds", { channels: phone.holds.join(", ") }) : t("settings.computers.phone.holds.linked")
 }
 
 const day = (at: number): string => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" })
@@ -208,15 +220,16 @@ function deviceRows(devices: readonly Device[], now: number, heldById: ReadonlyM
     .join("\n")
 }
 
-function computerRow(c: Computer, shown: string | null, held: boolean, a: Acts, hooks: Hooks): string {
+function computerRow(c: Computer, shown: string | null, held: boolean, asking: boolean, a: Acts, hooks: Hooks): string {
   const status = [
     c.online ? t("settings.computers.online") : t("settings.computers.offline", { ago: ago(c.lastSeen) }),
     isPhone(c) ? "" : c.agents === 0 ? t("settings.computers.no.agents") : t("settings.computers.agents", { count: c.agents }),
   ]
   const actsList =
-    held || c.thisOne ? [] : [isPhone(c) ? "" : a.act(t("settings.computers.its.settings"), () => hooks.toggle(c.id)), a.act(t("settings.computers.forget"), () => hooks.forgetComputer(c))]
+    held || asking || c.thisOne ? [] : [isPhone(c) ? "" : a.act(t("settings.computers.its.settings"), () => hooks.toggle(c.id)), a.act(t("settings.computers.forget"), () => hooks.forgetComputer(c))]
   const nested: string[] = []
   if (held) nested.push(field(`hold-computer:${c.id}`))
+  else if (asking) nested.push(field(`forget-phone:${c.id}`))
   if (shown === c.id) nested.push(field(`their:${c.id}`))
   return row({
     mark: isPhone(c) ? "phone" : "computer",
@@ -268,6 +281,7 @@ export function ComputersPage() {
   const [linking, setLinking] = useState<Kind | null>(PRESET)
   const [forgetting, setForgetting] = useState<Forgetting | null>(null)
   const [shown, setShown] = useState<string | null>(null)
+  const [askingPhone, setAskingPhone] = useState<string | null>(() => (SHOT === "settings-forget-phone" ? (app.account?.computers.find(isPhone)?.id ?? null) : null))
   const [renewed, setRenewed] = useState<ReadonlySet<string>>(() => new Set())
   const presetRan = useRef(false)
   const asked = app.account?.enrollAsk?.id
@@ -314,13 +328,13 @@ export function ComputersPage() {
   }
 
   const startForgetDevice = (d: Device, runner: Device | null, keepAgents?: LaunchedAgent[]) => {
-    const ids = [...(runner ? [runner.id] : []), d.id]
-    const key = settingsHoldId("forget-device", d.id)
     haptic("generic")
-    hold(key, t("settings.computers.forgetting", { device: d.label }), () => {
-      haptic("generic")
-      actions.forgetDevice(ids, keepAgents ? keepAgents.map(({ code: c, pk, from }) => ({ code: c, pk, from })) : undefined)
-    })
+    holdForgetDevice(actions, t("settings.computers.forgetting", { device: d.label }), d, runner, keepAgents)
+  }
+
+  const startForgetComputer = (c: Computer) => {
+    haptic("generic")
+    holdForgetComputer(actions, t("settings.computers.forgetting", { device: c.label }), c)
   }
 
   const askForgetDevice = (d: Device, runner: Device | null) => {
@@ -341,7 +355,7 @@ export function ComputersPage() {
     )
   }
 
-  const due = dueDevices(devices, now)
+  const due = dueDevices(devices, now, forgettingDevices(held))
   const computers = [...account.computers].sort((x, y) => Number(y.thisOne) - Number(x.thisOne) || Number(y.online) - Number(x.online))
   const a = acts()
   const hooks: Hooks = {
@@ -352,12 +366,9 @@ export function ComputersPage() {
     },
     forgetDevice: askForgetDevice,
     forgetComputer: (c) => {
-      const key = settingsHoldId("forget-computer", c.id)
-      haptic("generic")
-      hold(key, t("settings.computers.forgetting", { device: c.label }), () => {
-        haptic("generic")
-        actions.forgetComputer(c.id)
-      })
+      if (!isPhone(c)) return startForgetComputer(c)
+      haptic("alignment")
+      setAskingPhone(c.id)
     },
     toggle: (id) => {
       haptic("alignment")
@@ -370,15 +381,8 @@ export function ComputersPage() {
   const renewAll = () => {
     if (!due.ids.length) return
     haptic("levelChange")
-    const rowIds = devices
-      .filter((d) => !(d.app && devices.some((x) => x.id === d.app)))
-      .filter((d) => {
-        const r = runnerOf(devices, d)
-        return deviceDue(d.until, now) || (r ? deviceDue(r.until, now) : false)
-      })
-      .map((d) => d.id)
     actions.renewDevice(...due.ids)
-    flashRenewed(rowIds)
+    flashRenewed(due.rows)
   }
 
   const md = join([
@@ -387,7 +391,7 @@ export function ComputersPage() {
     devices.length
       ? join([field("signed-in-head"), notices(account), deviceRows(devices, now, heldById, renewed, forgetting?.row.id ?? null, a, hooks), `## ${esc(t("settings.computers.paired"))}`])
       : "",
-    computers.map((c) => computerRow(c, shown, heldById.has(settingsHoldId("forget-computer", c.id)), a, hooks)).join("\n"),
+    computers.map((c) => computerRow(c, shown, heldById.has(settingsHoldId("forget-computer", c.id)), askingPhone === c.id, a, hooks)).join("\n"),
     pairing(linking, a, hooks, !app.channels.length && !devices.length),
   ])
 
@@ -396,26 +400,17 @@ export function ComputersPage() {
       return (
         <div className="v2-set-group-head">
           <h2>{t("settings.computers.signed.in")}</h2>
-          {due.rows >= 2 && (
+          {due.rows.length >= 2 && (
             <button type="button" className="btn is-small v2-set-batch" onClick={renewAll}>
-              {t("settings.computers.renew.all", { count: due.rows })}
+              {t("settings.computers.renew.all", { count: due.rows.length })}
             </button>
           )}
         </div>
       )
     if (name === "pair-status") return linking ? <PairStatus kind={linking} error={account.enrollError} /> : undefined
     if (name.startsWith("hold-device:")) {
-      const id = name.slice("hold-device:".length)
-      const key = settingsHoldId("forget-device", id)
-      const h = heldById.get(key)
-      return h ? (
-        <HoldInline
-          held={h}
-          onUndo={() => {
-            if (undoHeld(key)) haptic("levelChange")
-          }}
-        />
-      ) : null
+      const h = heldById.get(settingsHoldId("forget-device", name.slice("hold-device:".length)))
+      return h ? <SettingsHeld held={h} /> : null
     }
     if (name.startsWith("renewed:")) {
       const id = name.slice("renewed:".length)
@@ -447,14 +442,19 @@ export function ComputersPage() {
       )
     }
     if (name.startsWith("hold-computer:")) {
-      const id = name.slice("hold-computer:".length)
-      const key = settingsHoldId("forget-computer", id)
-      const h = heldById.get(key)
-      return h ? (
-        <HoldInline
-          held={h}
-          onUndo={() => {
-            if (undoHeld(key)) haptic("levelChange")
+      const h = heldById.get(settingsHoldId("forget-computer", name.slice("hold-computer:".length)))
+      return h ? <SettingsHeld held={h} /> : null
+    }
+    if (name.startsWith("forget-phone:")) {
+      const phone = computers.find((c) => c.id === name.slice("forget-phone:".length))
+      return phone ? (
+        <InlineForget
+          title={t("settings.computers.forget.title", { device: phone.label })}
+          sub={phoneWarning(phone)}
+          onCancel={() => setAskingPhone(null)}
+          onForget={() => {
+            setAskingPhone(null)
+            startForgetComputer(phone)
           }}
         />
       ) : null
