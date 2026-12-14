@@ -3,12 +3,14 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { freeHandle } from "@kiwi/core/handles.ts"
 import { peekInvite } from "@kiwi/core/invite.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
+import { prefFor, rolesOf } from "@kiwi/core/roles.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { cancelStarts, dropStart, forgetStarts, leadPass, liveStart, noteNonce, ownerKey, startingLead, startsOf } from "~/live/lead-start"
 import { forkStarted, noteFork } from "~/live/fork-starts"
-import { letIn } from "~/live/manage"
+import { letIn, setRole } from "~/live/manage"
+import { forgetRole, noteRole, startedAs } from "~/live/spawn-roles"
 import { owner } from "~/live/run"
 import { runWhenOpened, type Run } from "~/live/store"
 import type { JoinRequest } from "@kiwi/core/membership.ts"
@@ -91,7 +93,12 @@ export async function admitSpawned(run: Run): Promise<number> {
     admitting.add(r.id)
     try {
       if (r.check === "unchecked") await run.ch.checkRequest(r)
-      else if (r.check === "ready" && r.code) await letIn(run, r, {})
+      else if (r.check === "ready" && r.code) {
+        await letIn(run, r, {})
+        const role = startedAs(r)
+        if (role) await setRole(run.code, r.name, role)
+        forgetRole(r)
+      }
     } catch {
       // The next pass tries again: a request that can't be checked or let in yet stays listed.
     } finally {
@@ -138,6 +145,41 @@ export async function startFork(code: string, pick: CoordinatorPick, commit: str
   })
   if (!started.branch) throw new Error(t("v2.start.needs.update"))
   return started
+}
+
+const FOLDER_KEY = "kiwi:v2:folder"
+
+function lastFolder(): string {
+  try {
+    return localStorage.getItem(FOLDER_KEY)?.trim() ?? ""
+  } catch {
+    // Storage off: there is no folder to start in, and the caller says so.
+    return ""
+  }
+}
+
+export async function startRole(code: string, role: string, nick: string): Promise<AgentStarted> {
+  const folder = lastFolder()
+  if (!folder) throw new Error(t("v2.spawn.no.folder"))
+  const run = owner(code)
+  const pref = prefFor(rolesOf(run.state.facts), role) ?? { harness: "claude" as const }
+  const handle = freeHandle(run.roster)
+  const invite = await run.ch.mintInvite({ handle, nick })
+  const nonce = peekInvite(invite)?.nonce
+  if (!nonce) throw new Error(t("v2.spawn.failed"))
+  noteFork(code, nonce)
+  if (role !== "default") noteRole(nonce, role)
+  return startHere({
+    code,
+    handle,
+    folder,
+    invite,
+    harness: pref.harness,
+    nick,
+    relay: relayUrl(),
+    ...(pref.model ? { model: pref.model } : {}),
+    ...(pref.effort ? { effort: pref.effort } : {}),
+  })
 }
 
 export async function startCoordinator(code: string, pick: CoordinatorPick, id: string): Promise<AgentStarted | null> {

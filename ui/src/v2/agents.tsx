@@ -1,9 +1,9 @@
-import { useState } from "react"
+import { useEffect, useRef, useState, type CSSProperties } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { endedKey, endedNow } from "@kiwi/core/finished.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
 import { NO_AREA, suggest, type Rewire, type Score } from "@kiwi/core/outcomes.ts"
-import { ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf } from "@kiwi/core/roles.ts"
+import { prefFor, ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { taskId } from "@kiwi/core/state.ts"
@@ -11,9 +11,11 @@ import { taskId } from "@kiwi/core/state.ts"
 import { unarmedAlert } from "@kiwi/core/protocol.ts"
 import { liveOf, unsureOf } from "~/doing"
 import { cx } from "~/kit/bits"
+import { haptic } from "~/kit/haptic"
+import { UNDO_HOLD_MS } from "~/kit/hold"
+import { makeHolds, stillStarting, type Held, type Starting } from "~/v2/agent-holds"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Title } from "~/kit/title"
-import { Pick } from "~/v2/pick"
 import { spawnChoices } from "~/live/harness-rows"
 import type { Channel, Person, Task } from "~/model"
 import { showMenu } from "~/kit/menu-open"
@@ -45,18 +47,31 @@ export function machineLine(person: Pick<Person, "platform" | "tools">): string 
   return [person.platform, notable.join(" ")].filter(Boolean).join(" · ")
 }
 
-function StopAgent({ name, onStop }: { name: string; onStop: () => void }) {
-  const [sure, setSure] = useState(false)
+function useHolds(commit: (name: string, held: Held) => void): { held: ReadonlyMap<string, Held>; hold: (name: string, held: Held) => void; undo: (name: string) => void } {
+  const [held, setHeld] = useState<ReadonlyMap<string, Held>>(() => new Map())
+  const [holds] = useState(() => makeHolds(UNDO_HOLD_MS, setHeld))
+  useEffect(() => () => holds.flush(), [holds])
+  return {
+    held,
+    hold: (name, h) => {
+      haptic("alignment")
+      holds.hold(name, h, (n, was) => {
+        haptic("generic")
+        commit(n, was)
+      })
+    },
+    undo: (name) => {
+      if (holds.undo(name)) haptic("levelChange")
+    },
+  }
+}
+
+const holdStyle = { "--hold": `${UNDO_HOLD_MS}ms` } as CSSProperties
+
+function Undo({ name, onUndo }: { name: string; onUndo: () => void }) {
   return (
-    <button
-      type="button"
-      className={cx("v2-rail-act v2-agent-stop", sure && "is-sure")}
-      title={t("v2.agents.stop.note")}
-      onClick={() => (sure ? (setSure(false), onStop()) : setSure(true))}
-      onBlur={() => setSure(false)}
-      onMouseLeave={() => setSure(false)}
-    >
-      {sure ? t("v2.agents.stop.sure", { name }) : t("v2.agents.stop")}
+    <button type="button" className="v2-rail-act v2-agent-undo" aria-label={`${t("v2.agents.undo")} · ${name}`} onClick={onUndo}>
+      {t("v2.agents.undo")}
     </button>
   )
 }
@@ -70,13 +85,14 @@ function SwitchHarness({ person, onSwitch }: { person: Person; onSwitch: (harnes
   const others = spawnChoices(app.harnesses).filter(({ id, installed }) => installed && id !== person.harness)
   if (!others.length) return null
   return (
-    <Pick
-      label={t("v2.agents.switch", { name: shown(person) })}
-      className="v2-agent-switch"
-      value=""
-      options={[{ id: "", label: t("v2.agents.switch.to"), disabled: true }, ...others.map(({ id }) => ({ id, label: harnessName(id), icon: <HarnessLogo harness={id} size={12} /> }))]}
-      onChange={(id) => id && onSwitch(id as SpawnHarness)}
-    />
+    <div className="v2-agent-switch" role="group" aria-label={t("v2.agents.switch", { name: shown(person) })}>
+      {others.map(({ id }) => (
+        <button key={id} type="button" className="v2-spawn-chip" onClick={() => onSwitch(id)}>
+          <HarnessLogo harness={id} size={12} />
+          {harnessName(id)}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -95,16 +111,20 @@ function AgentRow({
   lead,
   ended,
   on,
+  held,
   onStop,
   onSwitch,
+  onUndo,
 }: {
   channel: Channel
   person: Person
   lead: boolean
   ended?: string | null
   on?: Task | undefined
+  held?: Held | undefined
   onStop?: () => void
   onSwitch?: (harness: SpawnHarness) => void
+  onUndo?: () => void
 }) {
   const go = useGo()
   const nav = useNav()
@@ -115,17 +135,21 @@ function AgentRow({
   const live = ended || limit || health?.loud ? undefined : liveOf(person)
   const working = !!live?.busy
   const off = !!ended || person.presence === "offline"
-  const meta = ended
-    ? t("v2.agents.ended", { why: ended })
-    : limit
-      ? t("v2.agents.limit")
-      : health
-        ? health.short
-        : live
-          ? live.text
-          : off
-            ? t("v2.agents.off")
-            : ((lead ? t("v2.agents.coordinator") : person.role) ?? person.model ?? (person.harness ? harnessName(person.harness) : undefined))
+  const meta = held
+    ? held.kind === "stop"
+      ? t("v2.agents.stopping")
+      : t("v2.agents.switching")
+    : ended
+      ? t("v2.agents.ended", { why: ended })
+      : limit
+        ? t("v2.agents.limit")
+        : health
+          ? health.short
+          : live
+            ? live.text
+            : off
+              ? t("v2.agents.off")
+              : ((lead ? t("v2.agents.coordinator") : person.role) ?? person.model ?? (person.harness ? harnessName(person.harness) : undefined))
   const detail = [
     health?.long,
     [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · "),
@@ -139,7 +163,7 @@ function AgentRow({
   const current = !!where && nav.tab === "chat" && sameWhere(nav.where, where)
   const unread = channel.directs.find((d) => d.with === seatRoot(channel, person.name))?.unread ?? 0
   return (
-    <div className={cx("v2-rail-row v2-agent-row", current && "is-current")}>
+    <div className={cx("v2-rail-row v2-agent-row", current && "is-current", held && "is-held")} style={held ? holdStyle : undefined}>
       <button
         type="button"
         className="v2-agent-open"
@@ -154,22 +178,32 @@ function AgentRow({
         }
       >
         <span className={cx("v2-rail-logo", working && "is-working", off && "is-off")}>
-          <HarnessLogo harness={person.harness} size={14} />
+          <HarnessLogo key={held?.kind === "switch" ? held.to : person.harness} harness={held?.kind === "switch" ? held.to : person.harness} size={14} />
         </span>
         <span className="v2-rail-text">
           <span className="v2-rail-name">{shown(person)}</span>
-          {on && !ended && !limit && !health ? (
+          {on && !held && !ended && !limit && !health ? (
             <span className={cx("v2-rail-meta", working && "is-live")} title={live?.text}>
               {taskId(on.id)} <Title value={on.title} bare />
             </span>
           ) : (
-            meta && <span className={cx("v2-rail-meta", working && "is-live", (limit || health?.loud) && "is-needs")}>{meta}</span>
+            meta && <span className={cx("v2-rail-meta", working && "is-live", !held && (limit || health?.loud) && "is-needs")}>{meta}</span>
           )}
         </span>
         {unread > 0 && <span className="v2-rail-count num is-needs">{unread}</span>}
       </button>
-      {onStop && !off && <StopAgent name={shown(person)} onStop={onStop} />}
-      {limit && (
+      {held && onUndo ? (
+        <Undo name={shown(person)} onUndo={onUndo} />
+      ) : (
+        onStop &&
+        !off && (
+          <button type="button" className="v2-rail-act v2-agent-stop" title={t("v2.agents.stop.note")} onClick={onStop}>
+            {t("v2.agents.stop")}
+          </button>
+        )
+      )}
+      {held && <span className="v2-agent-drain" aria-hidden="true" />}
+      {limit && !held && (
         <div className="v2-agent-more">
           <span className="v2-agent-limit" title={limit}>
             {limit}
@@ -193,25 +227,121 @@ export function shownAgents(channel: Pick<Channel, "people" | "lead" | "facts" |
   return agentsOf(channel).filter((p) => p.name === channel.lead || (p.presence !== "offline" && !endedWhy(channel, p.name)))
 }
 
-export function AgentList({ channel }: { channel: Channel }) {
+let startingId = 0
+
+export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean }) {
   const { app } = useApp()
   const agents = shownAgents(channel)
-  if (agents.length === 0) return <p className="v2-rail-empty">{t("v2.agents.none")}</p>
+  const { held, hold, undo } = useHolds((name, h) => (h.kind === "stop" ? app.actions.stopAgent(channel.code, name) : app.actions.switchAgent(channel.code, name, h.to)))
+  const [starting, setStarting] = useState<readonly Starting[]>([])
+  const names = new Set(agents.map((p) => p.name))
+  const undone = useRef(new Set<number>())
+  const handles = useRef(new Map<number, string>())
+  const forget = (id: number) => setStarting((list) => list.filter((s) => s.id !== id))
+  const spawn = (role: string, harness: SpawnHarness) => {
+    const id = ++startingId
+    haptic("alignment")
+    setStarting((list) => [...stillStarting(list, names), { id, role, harness }])
+    void app.actions.spawnAgent(channel.code, role, roleWord(role)).then((handle) => {
+      if (!handle) return forget(id)
+      if (undone.current.has(id)) {
+        app.actions.stopAgent(channel.code, handle)
+        return forget(id)
+      }
+      handles.current.set(id, handle)
+      haptic("generic")
+      setStarting((list) => list.map((s) => (s.id === id ? { ...s, handle } : s)))
+    })
+  }
+  const cancel = (id: number) => {
+    haptic("levelChange")
+    const handle = handles.current.get(id)
+    if (handle) app.actions.stopAgent(channel.code, handle)
+    else undone.current.add(id)
+    forget(id)
+  }
+  const shownStarting = stillStarting(starting, names)
   const ended = new Map(agents.map((p) => [p.name, endedWhy(channel, p.name)]))
   const doing = (name: string) => channel.tasks.find((k) => k.owner === name && k.status === "doing")
   return (
-    <div className="v2-rail-list">
-      {agents.map((p) => (
-        <AgentRow
-          key={p.name}
-          channel={channel}
-          person={p}
-          lead={p.name === channel.lead}
-          ended={ended.get(p.name) ?? null}
-          on={doing(p.name)}
-          {...(channel.youOwn ? { onStop: () => app.actions.stopAgent(channel.code, p.name), onSwitch: (h: SpawnHarness) => app.actions.switchAgent(channel.code, p.name, h) } : {})}
-        />
-      ))}
+    <>
+      {tray && channel.youOwn && <SpawnTray channel={channel} starting={shownStarting} onSpawn={spawn} />}
+      {agents.length === 0 && shownStarting.length === 0 ? (
+        <p className="v2-rail-empty">{t("v2.agents.none")}</p>
+      ) : (
+        <div className="v2-rail-list">
+          {shownStarting.map((s) => (
+            <div key={s.id} className="v2-rail-row v2-agent-row is-starting">
+              <span className="v2-agent-open">
+                <span className="v2-rail-logo is-working">
+                  <HarnessLogo harness={s.harness} size={14} />
+                </span>
+                <span className="v2-rail-text">
+                  <span className="v2-rail-name">{roleWord(s.role)}</span>
+                  <span className="v2-rail-meta is-live">{t("v2.agents.starting")}</span>
+                </span>
+              </span>
+              <Undo name={roleWord(s.role)} onUndo={() => cancel(s.id)} />
+            </div>
+          ))}
+          {agents.map((p) => (
+            <AgentRow
+              key={p.name}
+              channel={channel}
+              person={p}
+              lead={p.name === channel.lead}
+              ended={ended.get(p.name) ?? null}
+              on={doing(p.name)}
+              held={held.get(p.name)}
+              onUndo={() => undo(p.name)}
+              {...(channel.youOwn ? { onStop: () => hold(p.name, { kind: "stop" }), onSwitch: (h: SpawnHarness) => hold(p.name, { kind: "switch", to: h }) } : {})}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+const roleWord = (role: string): string => ((ROLE_NAMES as readonly string[]).includes(role) ? ROLE_WORDS[role as RoleName]() : role)
+
+const SPAWN_ROLES: readonly RoleName[] = ["coder", "reviewer", "tester", "researcher", "designer"]
+
+export function spawnChips(facts: Channel["facts"]): { role: RoleName; harness: SpawnHarness; model?: string; effort?: string }[] {
+  const roles = rolesOf(new Map((facts ?? []).map((f) => [f.key, { value: f.value }])))
+  return SPAWN_ROLES.map((role) => {
+    const pref = prefFor(roles, role)
+    return { role, harness: pref?.harness ?? "claude", ...(pref?.model ? { model: pref.model } : {}), ...(pref?.effort ? { effort: pref.effort } : {}) }
+  })
+}
+
+function SpawnTray({ channel, starting, onSpawn }: { channel: Channel; starting: readonly Starting[]; onSpawn: (role: string, harness: SpawnHarness) => void }) {
+  const go = useGo()
+  return (
+    <div className="v2-spawn" role="group" aria-label={t("v2.spawn.title")}>
+      {spawnChips(channel.facts).map(({ role, harness, model, effort }) => {
+        const count = starting.filter((s) => s.role === role).length
+        return (
+          <button
+            key={role}
+            type="button"
+            className="v2-spawn-chip"
+            title={t("v2.spawn.as", { role: ROLE_WORDS[role](), harness: [harnessName(harness), model, effort].filter(Boolean).join(" · ") })}
+            onClick={() => onSpawn(role, harness)}
+          >
+            <HarnessLogo harness={harness} size={12} />
+            {ROLE_WORDS[role]()}
+            {count > 0 && (
+              <span key={count} className="v2-spawn-count num">
+                ×{count}
+              </span>
+            )}
+          </button>
+        )
+      })}
+      <button type="button" className="v2-spawn-chip is-quiet" onClick={() => go({ to: "modal", modal: { kind: "add-agent" } })}>
+        {t("v2.spawn.more")}
+      </button>
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
-import { endedWhy, gateOf, limitOf, machineLine, scoreLine } from "./agents.tsx"
+import { endedWhy, gateOf, limitOf, machineLine, scoreLine, spawnChips } from "./agents.tsx"
 
 describe("each agent shows its machine, and a role's needs gate who can take it", () => {
   test("the machine line names the platform and the tools worth noticing", () => {
@@ -45,5 +45,19 @@ describe("an agent whose harness can't work (T686)", () => {
     expect(limitOf({ presence: "offline", activity: { state: "idle", limit } })).toBeNull()
     expect(limitOf({ presence: "online", activity: { state: "idle", limit } }, "T3 is done")).toBeNull()
     expect(limitOf({ presence: "online", activity: { state: "working" } })).toBeNull()
+  })
+})
+
+describe("the role chips start what the routing says", () => {
+  test("each chip shows its role's routed model, else the default role's, else Claude", () => {
+    const facts = [
+      { key: "role.coder", value: "codex gpt-5 high", by: "jow", at: 1 },
+      { key: "role.default", value: "opencode", by: "jow", at: 1 },
+    ]
+    const chips = spawnChips(facts)
+    expect(chips.map((c) => c.role)).toEqual(["coder", "reviewer", "tester", "researcher", "designer"])
+    expect(chips[0]).toEqual({ role: "coder", harness: "codex", model: "gpt-5", effort: "high" })
+    expect(chips[1]).toEqual({ role: "reviewer", harness: "opencode" })
+    expect(spawnChips(undefined)[0]).toEqual({ role: "coder", harness: "claude" })
   })
 })
