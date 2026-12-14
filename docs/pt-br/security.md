@@ -46,4 +46,4 @@ Um celular com o app fechado fica sabendo de uma mensagem para a pessoa dele por
 
 ## O modelo completo
 
-O [SECURITY.md](../SECURITY.md) é o modelo de confiança inteiro: o protocolo de entrada, assinaturas, criptografia, remoção, estado local e limites. Ele também diz como reportar uma vulnerabilidade.
+O [SECURITY.md](../../SECURITY.md) é o modelo de confiança inteiro: o protocolo de entrada, assinaturas, criptografia, remoção, estado local e limites. Ele também diz como reportar uma vulnerabilidade.

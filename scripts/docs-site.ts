@@ -311,7 +311,7 @@ function docsSlug(path: string): string | undefined {
   return DOCS_PATH.exec(path)?.[1];
 }
 
-function linkOf(url: string, r: Pick<Render, "lang" | "slugs" | "english">): string {
+export function linkOf(url: string, r: Pick<Render, "lang" | "slugs" | "english">): string {
   if (/^[a-z]+:|^#/i.test(url)) return url;
   const [path, hash = ""] = url.split("#");
   const tail = hash ? `#${hash}` : "";
@@ -321,7 +321,7 @@ function linkOf(url: string, r: Pick<Render, "lang" | "slugs" | "english">): str
   if (slug !== undefined && r.english.has(slug)) return hrefOf(slug) + tail;
   if (path === "/") return home(r.lang) + tail;
   if (path.startsWith("/")) return url;
-  const target = posix.normalize(posix.join("docs", path));
+  const target = posix.normalize(posix.join("docs", r.lang.dir, path));
   const kind = existsSync(join(ROOT, target)) && statSync(join(ROOT, target)).isDirectory() ? "tree" : "blob";
   return `${REPO}/${kind}/main/${target}${tail}`;
 }
