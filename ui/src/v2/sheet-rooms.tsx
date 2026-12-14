@@ -233,7 +233,7 @@ export function SheetRooms({ channel }: { channel: Channel }) {
   const sets = channel.youOwn || !!channel.youTrusted
   const rooms = channel.rooms.filter((r) => r.name.trim())
   const people = roomPeople(channel)
-  const held = useHeld<Change>((change) => {
+  const held = useHeld<Change>(`rooms:${channel.code}`, (change) => {
     const room = channel.rooms.find((r) => r.id === change.room)
     if (room) void app.actions.setRoomMembers(channel.code, room.id, membersAfter(roomSelection(channel, room.members ?? []), change.flips))
   })
@@ -246,7 +246,7 @@ export function SheetRooms({ channel }: { channel: Channel }) {
     if (now.includes(name) === !inside) next.delete(name)
     else next.set(name, !inside)
     if (next.size === 0) return held.undo()
-    held.hold({ room: room.id, flips: next })
+    held.hold({ room: room.id, flips: next }, `#${room.name}`)
   }
   return (
     <ul className="v2-rooms">

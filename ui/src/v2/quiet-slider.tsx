@@ -18,8 +18,8 @@ export function span(minutes: number): string {
   return t("v2.quiet.hours", { n: Number.isInteger(hours) ? String(hours) : hours.toFixed(1) })
 }
 
-export function QuietSlider({ minutes, can, onSet }: { minutes: number; can: boolean; onSet: (minutes: number) => void }) {
-  const held = useHeld<number>((value) => onSet(value))
+export function QuietSlider({ code, minutes, can, onSet }: { code: string; minutes: number; can: boolean; onSet: (minutes: number) => void }) {
+  const held = useHeld<number>(`quiet:${code}`, (value) => onSet(value))
   const settled = held.value ?? minutes
   const [drag, setDrag] = useState<number | null>(null)
   const shown = drag ?? settled
@@ -30,7 +30,7 @@ export function QuietSlider({ minutes, can, onSet }: { minutes: number; can: boo
   const release = () => {
     if (drag === null) return
     setDrag(null)
-    if (drag !== settled) held.hold(drag)
+    if (drag !== settled) held.hold(drag, t("v2.quiet.set", { time: span(drag) }))
   }
   return (
     <div className="v2-quiet">

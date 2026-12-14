@@ -263,7 +263,7 @@ interface Picking {
   edits: ReadonlyMap<string, boolean>
 }
 
-export function Rooms({ channel }: { channel: Channel }) {
+function Rooms({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const go = useGo()
   const canChange = useAppCan("changeRoom")
@@ -362,7 +362,7 @@ export function GitHub({ channel, undo = false }: { channel: Channel; undo?: boo
   const [offers, setOffers] = useState<Failure | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   const [prefixing, setPrefixing] = useState(false)
-  const leaving = useHeld<string>((repo) => app.actions.removeRepo(channel.code, repo))
+  const leaving = useHeld<string>(`repo:${channel.code}`, (repo) => app.actions.removeRepo(channel.code, repo))
   useEffect(() => {
     if (!sets) return
     let live = true
@@ -401,7 +401,9 @@ export function GitHub({ channel, undo = false }: { channel: Channel; undo?: boo
           hint: link(`github.com/${r}`, `https://github.com/${r}`),
           line:
             sets && leaving.value !== r
-              ? a.act(t("modals.channel.settings.repo.remove.yes"), () => (undo ? leaving.hold(r) : setRemoving(r)), { label: t("modals.channel.settings.repo.remove", { repo: r }) })
+              ? a.act(t("modals.channel.settings.repo.remove.yes"), () => (undo ? leaving.hold(r, t("modals.channel.settings.repo.removed", { repo: r })) : setRemoving(r)), {
+                  label: t("modals.channel.settings.repo.remove", { repo: r }),
+                })
               : "",
           nested: leaving.value === r ? [field("held-repo")] : [],
         })
@@ -528,7 +530,7 @@ export function Tasks({ channel, quiet: slider }: { channel: Channel; quiet?: Re
 export function Facts({ channel, undo = false }: { channel: Channel; undo?: boolean }) {
   const { app } = useApp()
   const [clearing, setClearing] = useState<string | null>(null)
-  const cleared = useHeld<string>((key) => app.actions.clearFact(channel.code, key))
+  const cleared = useHeld<string>(`note:${channel.code}`, (key) => app.actions.clearFact(channel.code, key))
   const p = page()
   const { a } = p
   const md = join([
@@ -553,7 +555,7 @@ export function Facts({ channel, undo = false }: { channel: Channel; undo?: bool
                       setClearing(null)
                     })
                   )}`
-                : `${a.chip(f.value, () => void copyText(f.value, t("modals.channel.settings.note.copied", { key: f.key })))} ${a.act(t("modals.channel.settings.clear"), () => (undo ? cleared.hold(f.key) : setClearing(f.key)), { label: t("modals.channel.settings.note.clear", { key: f.key }) })}`,
+                : `${a.chip(f.value, () => void copyText(f.value, t("modals.channel.settings.note.copied", { key: f.key })))} ${a.act(t("modals.channel.settings.clear"), () => (undo ? cleared.hold(f.key, t("modals.channel.settings.note.cleared", { key: f.key })) : setClearing(f.key)), { label: t("modals.channel.settings.note.clear", { key: f.key }) })}`,
         })
       )
       .join("\n"),

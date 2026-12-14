@@ -90,7 +90,14 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
             ) : section === "tasks" ? (
               <Tasks
                 channel={channel}
-                quiet={<QuietSlider minutes={channel.quietMinutes ?? QUIET_MINUTES} can={own || !!channel.youTrusted} onSet={(minutes) => app.actions.setQuiet(channel.code, String(minutes))} />}
+                quiet={
+                  <QuietSlider
+                    code={channel.code}
+                    minutes={channel.quietMinutes ?? QUIET_MINUTES}
+                    can={own || !!channel.youTrusted}
+                    onSet={(minutes) => app.actions.setQuiet(channel.code, String(minutes))}
+                  />
+                }
               />
             ) : section === "github" ? (
               <GitHub channel={channel} undo />

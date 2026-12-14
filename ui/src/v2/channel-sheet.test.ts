@@ -20,7 +20,15 @@ describe("quiet time slides over stops", () => {
 
 describe("who's in a room, from its row", () => {
   test("taps in a row add and take out on top of who's in now", () => {
-    expect(membersAfter(["maya", "atlas"], new Map([["maya", false], ["win", true]]))).toEqual(["atlas", "win"])
+    expect(
+      membersAfter(
+        ["maya", "atlas"],
+        new Map([
+          ["maya", false],
+          ["win", true],
+        ])
+      )
+    ).toEqual(["atlas", "win"])
   })
 
   test("a new room's name is lower case with dashes, without the #", () => {

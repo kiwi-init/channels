@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { flushHeld, heldKey, heldNow, hold, undoHeld } from "~/v2/held"
+import { flushHeld, heldKey, heldNow, hold, settleHeld, undoHeld } from "~/v2/held"
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -40,6 +40,18 @@ describe("an answer waits behind Undo before it goes", () => {
     flushHeld()
     expect(sent).toEqual(["a"])
     expect(heldNow()).toEqual([])
+  })
+
+  test("settling one held change sends it now and leaves the others waiting", async () => {
+    const sent: string[] = []
+    hold("a", "Removed repo", () => sent.push("a"), 10)
+    hold("b", "#launch", () => sent.push("b"), 10)
+    settleHeld("b")
+    expect(sent).toEqual(["b"])
+    expect(heldNow().map((h) => h.id)).toEqual(["a"])
+    settleHeld("b")
+    await wait(30)
+    expect(sent).toEqual(["b", "a"])
   })
 
   test("Undo with nothing held does nothing", () => {
