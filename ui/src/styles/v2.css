@@ -2168,6 +2168,43 @@
   gap: 6px;
 }
 
+.v2-route-models {
+  display: grid;
+  gap: 6px;
+}
+
+.v2-route-order li.v2-route-model {
+  align-items: flex-start;
+  padding: 4px;
+}
+
+.v2-route-model-fields {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+
+.v2-route-priority {
+  flex: none;
+  width: 2.5rem;
+  height: var(--ctl-sm);
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: var(--g-tile);
+  color: var(--live);
+  font: 600 var(--t-stamp) var(--mono);
+  text-align: center;
+  appearance: textfield;
+}
+
+.v2-route-priority::-webkit-inner-spin-button,
+.v2-route-priority::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
 @container v2 (max-width: 56rem) {
   .v2-route-board {
     gap: 32px;

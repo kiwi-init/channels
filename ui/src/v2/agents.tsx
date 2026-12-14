@@ -265,7 +265,7 @@ export function Rewires({ channel }: { channel: Channel }) {
               app.actions.setFact(
                 channel.code,
                 `${ROLE_FACT}${r.role}`,
-                rolePrefText({ ...(was && was.harness === r.to ? was : {}), harness: r.to as SpawnHarness, ...(was?.needs ? { needs: was.needs } : {}) })
+                rolePrefText({ ...(was && was.harness === r.to ? was : {}), harness: r.to as SpawnHarness, ...(was?.needs ? { needs: was.needs } : {}), ...(was?.more ? { more: was.more } : {}) })
               )
             }}
           >

@@ -1,6 +1,6 @@
 import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
-import { readRoute, ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf, ROUTE_FACT, routeText, type RolePref } from "@kiwi/core/roles.ts"
+import { priorityOf, readRoute, ROLE_FACT, ROLE_NAMES, roleModels, rolePrefText, rolesOf, ROUTE_FACT, routeText, withModels, type RoleModel, type RolePref } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { liveOf } from "~/doing"
@@ -14,7 +14,7 @@ import { shown } from "~/names"
 import { useApp } from "~/nav"
 import { agentsOf, endedWhy, Gate, NeedsField, Rewires, ROLE_WORDS, ScoreLine, type RoleName } from "~/v2/agents"
 import { ModelPick } from "~/v2/model-pick"
-import { Pick } from "~/v2/pick"
+import { Pick, type PickOption } from "~/v2/pick"
 
 type Target = { kind: "agent"; person: Person } | { kind: "harness"; id: SpawnHarness; installed: boolean }
 
@@ -69,7 +69,11 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
     const pref = roles.get(role)
     return pref ? { id: pref.harness, own: true } : { id: role === "default" ? FALLBACK : base, own: false }
   }
-  const used = new Set(ROLE_NAMES.map((r) => harnessOf(r).id))
+  const harnessesOf = (role: RoleName): SpawnHarness[] => {
+    const pref = roles.get(role)
+    return pref ? [...new Set(roleModels(pref).map((m) => m.harness))] : [harnessOf(role).id]
+  }
+  const used = new Set(ROLE_NAMES.flatMap(harnessesOf))
   const [more, setMore] = useState(false)
   const choices = spawnChoices(app.harnesses)
   const harnesses = choices.filter((c) => more || c.installed || used.has(c.id))
@@ -97,8 +101,8 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
     routeOf(role).forEach((name, i) => {
       if (invited.some((p) => p.name === name)) cables.push({ key: `${role}:a:${name}`, from: `out:${role}`, to: `t:a:${name}`, role, kind: "agent", order: i + 1 })
     })
-    const h = harnessOf(role)
-    cables.push({ key: `${role}:h`, from: `out:${role}`, to: `t:h:${h.id}`, role, kind: h.own ? "harness" : "inherited" })
+    const own = harnessOf(role).own
+    for (const id of harnessesOf(role)) cables.push({ key: `${role}:h:${id}`, from: `out:${role}`, to: `t:h:${id}`, role, kind: own ? "harness" : "inherited" })
   }
 
   const savePref = (role: RoleName, next: RolePref | null) => {
@@ -114,12 +118,18 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
     if (text) app.actions.setFact(channel.code, key, text)
     else if (facts.has(key)) app.actions.clearFact(channel.code, key)
   }
-  const linked = (role: RoleName, target: Target): boolean => (target.kind === "agent" ? routeOf(role).includes(target.person.name) : roles.get(role)?.harness === target.id)
+  const linked = (role: RoleName, target: Target): boolean => {
+    if (target.kind === "agent") return routeOf(role).includes(target.person.name)
+    const pref = roles.get(role)
+    return !!pref && roleModels(pref).some((m) => m.harness === target.id)
+  }
   const connect = (role: RoleName, target: Target) => {
     if (target.kind === "agent") return saveRoute(role, [...routeOf(role), target.person.name])
     const was = roles.get(role)
-    if (was?.harness === target.id) return
-    savePref(role, { harness: target.id, ...(was?.needs ? { needs: was.needs } : {}) })
+    if (!was) return savePref(role, { harness: target.id })
+    if (linked(role, target)) return
+    const models = roleModels(was)
+    savePref(role, withModels([...models, { harness: target.id, ...(priorityOf(models.at(-1)!) !== 1 ? { priority: priorityOf(models.at(-1)!) } : {}) }], was.needs))
   }
   const disconnect = (role: RoleName, target: Target) => {
     if (target.kind === "agent")
@@ -127,7 +137,16 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
         role,
         routeOf(role).filter((n) => n !== target.person.name)
       )
-    savePref(role, null)
+    const was = roles.get(role)
+    savePref(
+      role,
+      was
+        ? withModels(
+            roleModels(was).filter((m) => m.harness !== target.id),
+            was.needs
+          )
+        : null
+    )
   }
   const toggle = (role: RoleName, target: Target) => (linked(role, target) ? disconnect(role, target) : connect(role, target))
 
@@ -203,8 +222,11 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
             const pref = roles.get(role)
             const h = harnessOf(role)
             const sent = routeOf(role).flatMap((n) => invited.filter((p) => p.name === n).map(shown))
+            const extra = pref ? roleModels(pref).length - 1 : 0
             const meta = pref
-              ? [harnessName(pref.harness), pref.model, pref.effort].filter(Boolean).join(" · ")
+              ? extra > 0
+                ? t("v2.route.models.more", { first: harnessName(pref.harness), count: extra })
+                : [harnessName(pref.harness), pref.model, pref.effort].filter(Boolean).join(" · ")
               : role === "default"
                 ? harnessName(h.id)
                 : t("v2.route.inherits", { harness: harnessName(h.id) })
@@ -346,27 +368,14 @@ function RoleEditor({
       <div className="v2-route-step">
         <h4>{t("v2.route.then")}</h4>
         <div className="v2-route-fields">
-          <Pick
-            label={t("v2.agents.harness", { role: who })}
-            value={pref?.harness ?? ""}
-            options={[
-              { id: "", label: role === "default" ? harnessName(base) : t("v2.agents.same"), icon: <HarnessLogo harness={base} size={12} /> },
-              ...spawnChoices(app.harnesses).map(({ id, installed }) => ({
-                id,
-                label: harnessName(id),
-                icon: <HarnessLogo harness={id} size={12} />,
-                disabled: !installed && pref?.harness !== id,
-                ...(installed ? {} : { note: t("v2.agents.missing", { harness: harnessName(id) }) }),
-              })),
-            ]}
-            onChange={(id) => onPref(id ? { harness: id as SpawnHarness, ...(pref?.needs ? { needs: pref.needs } : {}) } : null)}
-          />
-          {pref && (
-            <ModelPick
-              kit={kitOf(app.harnesses, pref.harness)}
-              who={who}
-              chosen={{ ...(pref.model ? { model: pref.model } : {}), ...(pref.effort ? { effort: pref.effort } : {}) }}
-              onChange={(c) => onPref({ harness: pref.harness, ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}), ...(pref.needs ? { needs: pref.needs } : {}) })}
+          {pref ? (
+            <ModelList who={who} pref={pref} role={role} base={base} onPref={onPref} />
+          ) : (
+            <Pick
+              label={t("v2.agents.harness", { role: who })}
+              value=""
+              options={harnessOptions(app.harnesses, null, { id: "", label: role === "default" ? harnessName(base) : t("v2.agents.same"), icon: <HarnessLogo harness={base} size={12} /> })}
+              onChange={(id) => id && onPref({ harness: id as SpawnHarness })}
             />
           )}
           {pref && <NeedsField key={(pref.needs ?? []).join(",")} who={who} needs={pref.needs ?? []} onChange={(needs) => onPref({ ...pref, needs })} />}
@@ -375,5 +384,106 @@ function RoleEditor({
         <ScoreLine scores={channel.scores ?? []} harness={pref?.harness ?? base} />
       </div>
     </section>
+  )
+}
+
+function harnessOptions(harnesses: Parameters<typeof spawnChoices>[0], current: SpawnHarness | null, first?: PickOption): PickOption[] {
+  return [
+    ...(first ? [first] : []),
+    ...spawnChoices(harnesses).map(({ id, installed }) => ({
+      id,
+      label: harnessName(id),
+      icon: <HarnessLogo harness={id} size={12} />,
+      disabled: !installed && current !== id,
+      ...(installed ? {} : { note: t("v2.agents.missing", { harness: harnessName(id) }) }),
+    })),
+  ]
+}
+
+const modelName = (m: RoleModel): string => [harnessName(m.harness), m.model].filter(Boolean).join(" · ")
+
+function ModelList({ who, pref, role, base, onPref }: { who: string; pref: RolePref; role: RoleName; base: SpawnHarness; onPref: (next: RolePref | null) => void }) {
+  const { app } = useApp()
+  const models = roleModels(pref)
+  const save = (next: RoleModel[]) =>
+    onPref(
+      withModels(
+        [...next].sort((a, b) => priorityOf(a) - priorityOf(b)),
+        pref.needs
+      )
+    )
+  const put = (i: number, m: RoleModel) => save(models.map((x, j) => (j === i ? m : x)))
+  const drop = (i: number) => save(models.filter((_, j) => j !== i))
+  const inherit = models.length === 1 ? { id: "", label: role === "default" ? harnessName(base) : t("v2.agents.same"), icon: <HarnessLogo harness={base} size={12} /> } : undefined
+  return (
+    <div className="v2-route-models">
+      <ol className="v2-route-order">
+        {models.map((m, i) => (
+          <li key={`${i}:${m.harness}:${m.model ?? ""}`} className="v2-route-model">
+            <PriorityField who={modelName(m)} value={priorityOf(m)} onChange={(priority) => put(i, { ...m, priority })} />
+            <div className="v2-route-model-fields">
+              <Pick
+                label={t("v2.agents.harness", { role: who })}
+                value={m.harness}
+                options={harnessOptions(app.harnesses, m.harness, inherit)}
+                onChange={(id) => (id ? put(i, { harness: id as SpawnHarness, ...(m.priority ? { priority: m.priority } : {}) }) : onPref(null))}
+              />
+              <ModelPick
+                kit={kitOf(app.harnesses, m.harness)}
+                who={who}
+                chosen={{ ...(m.model ? { model: m.model } : {}), ...(m.effort ? { effort: m.effort } : {}) }}
+                onChange={(c) => put(i, { harness: m.harness, ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}), ...(m.priority ? { priority: m.priority } : {}) })}
+              />
+            </div>
+            {models.length > 1 && (
+              <button
+                type="button"
+                className="v2-glyph-btn"
+                aria-label={t("v2.route.remove.model", { model: modelName(m) })}
+                title={t("v2.route.remove.model", { model: modelName(m) })}
+                onClick={() => drop(i)}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+      <button
+        type="button"
+        className="v2-rail-more"
+        onClick={() => save([...models, { harness: models.at(-1)!.harness, ...(priorityOf(models.at(-1)!) !== 1 ? { priority: priorityOf(models.at(-1)!) } : {}) }])}
+      >
+        <span>{t("v2.route.add.model")}</span>
+        <Icon name="plus" size={11} />
+      </button>
+      {models.length > 1 && <p className="v2-route-empty">{t("v2.route.balance")}</p>}
+    </div>
+  )
+}
+
+function PriorityField({ who, value, onChange }: { who: string; value: number; onChange: (priority: number) => void }) {
+  const [text, setText] = useState(String(value))
+  const commit = () => {
+    const n = Math.round(Number(text))
+    if (!Number.isFinite(n) || n < 1 || n > 99) return setText(String(value))
+    if (n !== value) onChange(n)
+  }
+  return (
+    <input
+      className="v2-route-priority num"
+      type="number"
+      min={1}
+      max={99}
+      inputMode="numeric"
+      aria-label={t("v2.route.priority", { model: who })}
+      title={t("v2.route.priority", { model: who })}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit()
+      }}
+    />
   )
 }
