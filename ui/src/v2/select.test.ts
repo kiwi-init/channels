@@ -24,6 +24,12 @@ describe("v2 selects only what people want to copy", () => {
     for (const part of [".md", ".msg-text", ".msg-quote-text", ".spec-doc", ".spec-diff-text", "pre", "code"]) expect([part, !!ruleFor("text", part)]).toEqual([part, true])
   })
 
+  test("click-to-copy code in a message stays selectable, so a copied sentence keeps its code", () => {
+    const code = ruleFor("text", "code")
+    expect(code?.selector).toContain(":is(pre, code, samp):not(button *)")
+    expect(code!.at).toBeGreaterThan(ruleFor("none", '[role="button"]')!.at)
+  })
+
   test("controls and drag handles stay unselectable, even inside content, and fields always select", () => {
     const controls = ruleFor("none", '[role="slider"]')
     const fields = ruleFor("text", "textarea")

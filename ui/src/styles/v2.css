@@ -20,7 +20,7 @@
   user-select: none;
 }
 
-:root[data-ui="v2"] :is(.md, .msg-text, .msg-quote-text, .spec-doc, .spec-diff-text, pre, code, samp) {
+:root[data-ui="v2"] :is(.md, .msg-text, .msg-quote-text, .spec-doc, .spec-diff-text) {
   -webkit-user-select: text;
   user-select: text;
 }
@@ -31,7 +31,8 @@
   user-select: none;
 }
 
-:root[data-ui="v2"] :is(input:not([type="range"], [type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, [contenteditable]:not([contenteditable="false"])) {
+:root[data-ui="v2"]
+  :is(input:not([type="range"], [type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, [contenteditable]:not([contenteditable="false"]), :is(pre, code, samp):not(button *)) {
   -webkit-user-select: text;
   user-select: text;
 }
