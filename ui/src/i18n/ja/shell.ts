@@ -158,6 +158,7 @@ export default {
   "panes.blank.agents": "エージェント",
   "panes.blank.github": "GitHub",
   "panes.move": "ドラッグして移動",
+  "panes.resize": "ドラッグまたは矢印キーでサイズを変更",
   "panes.page.done": "完了",
   "panes.page.prs": "プルリクエスト",
   "panes.page.issues": "Issue",

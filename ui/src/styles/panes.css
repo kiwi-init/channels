@@ -233,8 +233,17 @@
 }
 
 .pane-gap:hover::after,
+.pane-gap:focus-visible::after,
 :root[data-resizing^="panes"] .pane-gap::after {
   opacity: 1;
+}
+
+.pane-gap:focus-visible {
+  outline: none;
+}
+
+.pane-gap:focus-visible::after {
+  background: var(--ink);
 }
 
 .pane-gap.is-row {
