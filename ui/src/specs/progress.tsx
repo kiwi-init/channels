@@ -1,5 +1,5 @@
 import "~/i18n/en/specs"
-import { useState } from "react"
+import { useState, type CSSProperties } from "react"
 
 import { tickDoneWhen } from "@kiwi/core/state.ts"
 
@@ -15,7 +15,8 @@ import { useAct } from "~/nav"
 import { nickname, Shown } from "~/names"
 import { Inline } from "~/specs/inline"
 import { alarmsOf, boxesOf, tasksOf, type Alarm } from "~/specs/read"
-import { wordsPlain, wordsRaw } from "~/words"
+import { toggleSpecBox, undoSpecBoxes, useSpecBoxesHold, useSpecPulse } from "~/v2/spec-holds"
+import { wordsPlain, wordsRaw, wrote } from "~/words"
 
 const ALARM_WORDS: Record<Alarm["kind"], Key> = {
   changed: "specs.inside.alarm.changed",
@@ -29,13 +30,81 @@ const whyCancelled = (task: Task, nicknames: ReadonlyMap<string, string>): strin
   return note ? t("specs.result.cancelled.note", { note: wordsPlain(note.text, nicknames) }) : t("specs.result.cancelled")
 }
 
-export function Boxes({ channel, spec, label }: { channel: Channel; spec: Spec; label?: string }) {
+export function Boxes({ channel, spec, label, tactile, locked }: { channel: Channel; spec: Spec; label?: string; tactile?: boolean; locked?: boolean }) {
   const { actions } = useAct()
-  const boxes = boxesOf(spec)
+  const held = useSpecBoxesHold(channel.code, spec.ask)
+  const shown = tactile && held ? { ...spec, text: wrote(held.text) } : spec
+  const boxes = boxesOf(shown)
   const ticked = boxes.filter((b) => b.done).length
+  const allDone = boxes.length > 0 && ticked === boxes.length
+  const celebrate = useSpecPulse(allDone ? "all" : "part")
+  const canTick = !spec.result && !!spec.approved && !locked
   const tick = (text: string, on: boolean) => {
+    if (tactile) {
+      toggleSpecBox(channel.code, spec, text, on, t("specs.mirror.done.when"), (nextText) => actions.writeSpec(channel.code, spec.ask, nextText))
+      return
+    }
     const next = tickDoneWhen(wordsRaw(spec.text), text, on)
     if ("text" in next) actions.writeSpec(channel.code, spec.ask, next.text)
+  }
+  if (tactile) {
+    return (
+      <div className={cx("v2-boxes", allDone && "is-all-done")}>
+        <div className="v2-boxes-head">
+          <h2 className="progress-h">
+            <span className="progress-h-name">{label ?? t("specs.result.done.when")}</span>
+            {boxes.length > 0 && (
+              <span className={cx("v2-boxes-count num", allDone && "is-done", celebrate && allDone && "is-pop")}>
+                {ticked}/{boxes.length}
+              </span>
+            )}
+          </h2>
+          {held && (
+            <button type="button" className="v2-boxes-undo" onClick={() => undoSpecBoxes(channel.code, spec.ask)}>
+              <span className="v2-spec-fill" style={{ animationDuration: `${held.held.ms}ms` } as CSSProperties} aria-hidden="true" />
+              <span className="v2-boxes-undo-label">{t("v2.agents.undo")}</span>
+            </button>
+          )}
+        </div>
+        {boxes.length > 0 && (
+          <div className="v2-boxes-bar" aria-hidden="true">
+            <span className={cx("v2-boxes-fill", allDone && "is-done")} style={{ transform: `scaleX(${ticked / boxes.length})` }} />
+          </div>
+        )}
+        {boxes.length ? (
+          <ul className="spec-boxes is-tactile">
+            {boxes.map((b) => (
+              <li key={b.text} className={cx(b.done && "is-done")}>
+                {canTick ? (
+                  <button
+                    type="button"
+                    className="v2-box-row"
+                    role="checkbox"
+                    aria-checked={b.done}
+                    title={b.done ? t("specs.result.untick") : t("specs.result.tick")}
+                    onClick={() => tick(b.text, !b.done)}
+                  >
+                    <span className="spec-box" aria-hidden="true" />
+                    <span className="v2-box-text">
+                      <Inline text={b.text} />
+                    </span>
+                  </button>
+                ) : (
+                  <div className="v2-box-row is-static">
+                    <span className="spec-box" aria-hidden="true" />
+                    <span className="v2-box-text">
+                      <Inline text={b.text} />
+                    </span>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="inside-none">{t("specs.result.no.boxes")}</p>
+        )}
+      </div>
+    )
   }
   return (
     <>

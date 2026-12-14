@@ -43,7 +43,19 @@ function anchorOf(blocks: HTMLElement[], quote: string): HTMLElement | undefined
   return undefined
 }
 
-export function SpecDoc({ channel, spec, editing, onEditing }: { channel: Channel; spec: Spec; editing: boolean; onEditing: (on: boolean) => void }) {
+export function SpecDoc({
+  channel,
+  spec,
+  editing,
+  onEditing,
+  onSave,
+}: {
+  channel: Channel
+  spec: Spec
+  editing: boolean
+  onEditing: (on: boolean) => void
+  onSave?: ((text: string) => void) | undefined
+}) {
   const names = useNames(channel)
   const tasks = useTaskIds(channel)
   const comments = commentsOf(channel, spec).filter((c) => c.quote && c.re === undefined)
@@ -65,7 +77,7 @@ export function SpecDoc({ channel, spec, editing, onEditing }: { channel: Channe
     }
   }, [key, editing, diff, channel, spec])
 
-  if (editing) return <Editor channel={channel} spec={spec} onDone={() => onEditing(false)} />
+  if (editing) return <Editor channel={channel} spec={spec} onDone={() => onEditing(false)} onSave={onSave} />
 
   const picked = () => {
     const el = doc.current
@@ -91,7 +103,7 @@ export function SpecDoc({ channel, spec, editing, onEditing }: { channel: Channe
           </button>
         </div>
       )}
-      {diff && spec.approved && <Diff before={wordsPlain(spec.approved.text, channel.nicknames)} after={wordsPlain(spec.text, channel.nicknames)} />}
+      {diff && spec.approved && <SpecDiff before={wordsPlain(spec.approved.text, channel.nicknames)} after={wordsPlain(spec.text, channel.nicknames)} />}
       <div ref={doc} className={cx("spec-doc", comments.length > 0 && "has-lines")} onMouseUp={picked} onKeyUp={picked} onClick={toComment}>
         <Body text={shownText(spec)} seq={spec.ask} names={names} tasks={tasks} onImage={openImage} onMessage={(seq) => openMessage(channel.code, seq)} />
         {pop && (
@@ -115,7 +127,7 @@ export function SpecDoc({ channel, spec, editing, onEditing }: { channel: Channe
   )
 }
 
-function Diff({ before, after }: { before: string; after: string }) {
+export function SpecDiff({ before, after }: { before: string; after: string }) {
   const [whole, setWhole] = useState(false)
   const lines = lineDiff(before, after)
   const near = lines.map((_, i) => lines.slice(Math.max(0, i - DIFF_CONTEXT), i + DIFF_CONTEXT + 1).some((l) => l.kind !== "same"))
@@ -151,13 +163,16 @@ function Diff({ before, after }: { before: string; after: string }) {
   )
 }
 
-function Editor({ channel, spec, onDone }: { channel: Channel; spec: Spec; onDone: () => void }) {
+function Editor({ channel, spec, onDone, onSave }: { channel: Channel; spec: Spec; onDone: () => void; onSave?: ((text: string) => void) | undefined }) {
   const { actions } = useAct()
   const [text, setText] = useState(wordsRaw(spec.text))
   const [base] = useState(spec.v)
   const moved = spec.v !== base
   const save = () => {
-    if (text.trim() && text.trim() !== wordsRaw(spec.text).trim()) actions.writeSpec(channel.code, spec.ask, text)
+    if (text.trim() && text.trim() !== wordsRaw(spec.text).trim()) {
+      if (onSave) onSave(text)
+      else actions.writeSpec(channel.code, spec.ask, text)
+    }
     onDone()
   }
   const discard = useDiscard(text.trim() !== wordsRaw(spec.text).trim(), onDone)
