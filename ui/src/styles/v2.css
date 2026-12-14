@@ -5705,7 +5705,7 @@
 }
 
 .v2-spec-mark-wrap.is-pop {
-  animation: v2-spec-pop 0.16s ease-out;
+  animation: v2-spec-pop var(--quick);
 }
 
 .v2-spec-compose {
@@ -5716,7 +5716,7 @@
   border-radius: var(--r-card);
   background: var(--ground);
   box-shadow: 0 0 0 1px var(--ring);
-  animation: v2-pop 0.14s ease-out;
+  animation: v2-pop var(--quick);
   transition: box-shadow var(--quick);
 }
 
@@ -5770,7 +5770,7 @@
   padding: 6px 6px 6px 12px;
   border-radius: var(--r-ctl);
   box-shadow: inset 0 0 0 1px var(--faint);
-  animation: v2-pop 0.14s ease-out;
+  animation: v2-pop var(--quick);
 }
 
 .v2-spec-hold .v2-spec-undo {
@@ -5793,7 +5793,7 @@
 
 .v2-spec-gate-diff {
   margin-top: 12px;
-  animation: v2-pop 0.14s ease-out;
+  animation: v2-pop var(--quick);
 }
 
 .v2 .spec-page.is-removing .spec-title {
@@ -5828,7 +5828,7 @@
 }
 
 .v2-boxes-count.is-pop {
-  animation: v2-spec-pop 0.16s ease-out;
+  animation: v2-spec-pop var(--quick);
 }
 
 .v2-boxes-undo {
@@ -5845,7 +5845,7 @@
   color: var(--ink);
   font: 500 var(--t-meta) var(--ui);
   cursor: pointer;
-  animation: v2-pop 0.14s ease-out;
+  animation: v2-pop var(--quick);
 }
 
 .v2-boxes-undo-label {
@@ -5856,7 +5856,7 @@
   height: 4px;
   margin-bottom: 12px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--r-tick);
   background: var(--hairline);
 }
 
@@ -5864,7 +5864,7 @@
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--r-tick);
   background: var(--ink);
   transform-origin: left;
   transition:
@@ -5923,7 +5923,7 @@
 }
 
 .v2 .spec-page .is-done .v2-box-row .spec-box {
-  animation: v2-spec-pop 0.16s ease-out;
+  animation: v2-spec-pop var(--quick);
 }
 
 .v2 .spec-page .spec-boxes .is-done .v2-box-text {
