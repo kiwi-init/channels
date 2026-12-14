@@ -6,10 +6,11 @@ import { harnessName } from "@kiwi/app/harness.ts"
 import { liveOf } from "~/doing"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
+import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { ago } from "~/kit/time"
 import { Title } from "~/kit/title"
-import { memberOf, type Channel } from "~/model"
+import { memberOf, type Channel, type HomeAct, type HomeChannel } from "~/model"
 import { useApp, useGo, useOpenToType } from "~/nav"
 import { nickname, seatRoot, shown } from "~/names"
 import { versionsHere } from "~/palette/versions-here"
@@ -17,10 +18,13 @@ import { personGo } from "~/person-go"
 import { shownAgents } from "~/v2/agents"
 import { projectCards, roomsOf, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
 import { earlierOf, humansOf, presenceWord } from "~/v2/people"
+import { heldKey, hold, undoHeld, useHeld, type Held } from "~/v2/held"
 import { useTrap } from "~/v2/trap"
 import { wordsPlain } from "~/words"
 
 const PALETTE_ROWS = 7
+
+const LEAVE_MS = 200
 
 const STATE_WORDS: Record<ThreadState, () => string> = {
   needs: () => t("v2.state.needs"),
@@ -30,15 +34,22 @@ const STATE_WORDS: Record<ThreadState, () => string> = {
   done: () => t("v2.state.done"),
 }
 
+interface PaletteAct {
+  label: string
+  primary?: boolean
+  run: () => void
+}
+
 interface PaletteItem {
   key: string
-  group: "threads" | "rooms" | "people" | "projects" | "actions"
+  group: "needs" | "threads" | "rooms" | "people" | "projects" | "actions"
   title: ReactNode
   text: string
   note?: string
   dot?: string
   icon?: Parameters<typeof Icon>[0]["name"]
   lead?: ReactNode
+  acts?: PaletteAct[]
   run: () => void
 }
 
@@ -56,11 +67,55 @@ function fuzzy(text: string, query: string): number | null {
   return 100 - from
 }
 
+type Answers = Pick<ReturnType<typeof useApp>["app"]["actions"], "answerQuestion" | "answerPermission" | "approveTask" | "approveSpec">
+
+function actsOf(code: string, id: string, act: HomeAct, a: Answers): PaletteAct[] {
+  switch (act.kind) {
+    case "options":
+      return act.options.map((o, i) => ({ label: o.shown, primary: i === 0, run: () => a.answerQuestion(code, id, o.answer) }))
+    case "allow":
+      return [
+        { label: t("v2.palette.allow"), primary: true, run: () => a.answerPermission(code, id, true) },
+        { label: t("v2.palette.deny"), run: () => a.answerPermission(code, id, false) },
+      ]
+    case "approve-task":
+      return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveTask(code, act.task, true) }]
+    case "approve-spec":
+      return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveSpec(code, act.ask, act.v) }]
+    case "open":
+      return []
+  }
+}
+
+export function needsItems(home: readonly HomeChannel[], here: string | null, answers: Answers, open: (code: string) => void): PaletteItem[] {
+  const mine = home.filter((h) => !h.loading && h.asks.length > 0).sort((a, b) => Number(b.code === here) - Number(a.code === here))
+  return mine.flatMap((h) =>
+    h.asks.map((ask): PaletteItem => ({
+      key: heldKey(h.code, ask.id),
+      group: "needs",
+      title: (
+        <>
+          <span className="v2-palette-what">{ask.what}</span> {ask.text}
+        </>
+      ),
+      text: `${ask.what} ${ask.text}`,
+      ...(h.code === here ? {} : { note: h.title }),
+      dot: "needs",
+      acts: actsOf(h.code, ask.id, ask.act, answers),
+      run: () => open(h.code),
+    }))
+  )
+}
+
 function usePaletteItems(channel: Channel | null, close: () => void): PaletteItem[] {
   const { app, nav } = useApp()
   const go = useGo()
   const open = useOpenToType()
-  const items: PaletteItem[] = []
+  const items: PaletteItem[] = needsItems(app.home, channel?.code ?? null, app.actions, (code) => {
+    close()
+    if (code !== channel?.code) go({ to: "channel", code })
+    go({ to: "tab", tab: "needs" })
+  })
   if (channel) {
     for (const task of threadsOf(channel).open) {
       const state = stateOf(task)
@@ -246,6 +301,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
 }
 
 const GROUP_WORDS: Record<PaletteItem["group"], () => string> = {
+  needs: () => t("v2.state.needs"),
   threads: () => t("v2.threads"),
   rooms: () => t("v2.rooms"),
   people: () => t("v2.palette.people"),
@@ -258,8 +314,12 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   useTrap(box)
   const [query, setQuery] = useState("")
   const [pick, setPick] = useState(0)
+  const [leaving, setLeaving] = useState<ReadonlyMap<string, number>>(new Map())
   const list = useRef<HTMLDivElement>(null)
-  const all = usePaletteItems(channel, close)
+  const field = useRef<HTMLInputElement>(null)
+  const held = useHeld()
+  const away = new Set(held.map((h) => h.id))
+  const all = usePaletteItems(channel, close).filter((item) => !away.has(item.key))
   const q = query.trim()
   const shownItems = q
     ? all
@@ -268,37 +328,96 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
         .sort((a, b) => (a.item.group === b.item.group ? b.score - a.score || a.i - b.i : a.i - b.i))
         .map((x) => x.item)
     : all
-  if (q && channel && onSearch)
-    shownItems.push({
-      key: "search",
-      group: "actions",
-      title: t("v2.palette.search.messages", { query: q }),
-      text: q,
-      icon: "search",
-      run: () => {
-        close()
-        onSearch(q)
-      },
-    })
-  const at = shownItems.length ? Math.min(Math.max(pick, 0), shownItems.length - 1) : 0
+  const search: PaletteItem | null =
+    q && channel && onSearch
+      ? {
+          key: "search",
+          group: "actions",
+          title: t("v2.palette.search.messages", { query: q }),
+          text: q,
+          icon: "search",
+          run: () => {
+            close()
+            onSearch(q)
+          },
+        }
+      : null
+  const rows = search ? [...shownItems, search] : shownItems
+  const needs = shownItems.filter((item) => item.group === "needs").length
+  const at = rows.length ? Math.min(Math.max(pick, 0), rows.length - 1) : 0
   useEffect(() => {
     list.current?.querySelector(`[data-row="${at}"]`)?.scrollIntoView({ block: "nearest" })
   }, [at])
+  const answer = (item: PaletteItem, chip: number) => {
+    const act = item.acts?.[chip]
+    if (!act || leaving.has(item.key)) return
+    haptic("generic")
+    field.current?.focus()
+    setLeaving((was) => new Map(was).set(item.key, chip))
+    setTimeout(() => {
+      hold(item.key, act.label, act.run)
+      setLeaving((was) => {
+        const next = new Map(was)
+        next.delete(item.key)
+        return next
+      })
+    }, LEAVE_MS)
+  }
+  const undo = () => {
+    if (undoHeld()) haptic("levelChange")
+    field.current?.focus()
+  }
   const keys = (e: ReactKeyboardEvent) => {
     if (e.key === "ArrowDown") {
       e.preventDefault()
-      setPick(at + 1 >= shownItems.length ? 0 : at + 1)
+      setPick(at + 1 >= rows.length ? 0 : at + 1)
     } else if (e.key === "ArrowUp") {
       e.preventDefault()
-      setPick(at - 1 < 0 ? shownItems.length - 1 : at - 1)
+      setPick(at - 1 < 0 ? rows.length - 1 : at - 1)
     } else if (e.key === "Enter") {
       e.preventDefault()
-      shownItems[at]?.run()
+      rows[at]?.run()
     } else if (e.key === "Escape") {
       e.preventDefault()
       close()
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !query && held.length) {
+      e.preventDefault()
+      undo()
     }
   }
+  const row = (item: PaletteItem, i: number) => {
+    const chosen = leaving.get(item.key)
+    const going = chosen !== undefined
+    const slot = <span className="v2-palette-slot">{item.lead ?? (item.icon ? <Icon name={item.icon} size={14} /> : <span className={cx("v2-dot", item.dot && `is-${item.dot}`)} />)}</span>
+    if (item.acts)
+      return (
+        <div role="option" aria-selected={i === at} data-row={i} className={cx("v2-palette-row is-ask", i === at && "is-on", going && "is-leaving")} onMouseMove={() => setPick(i)}>
+          <button type="button" className="v2-palette-open" onClick={item.run}>
+            {slot}
+            <span className="v2-grow v2-palette-ask">{item.title}</span>
+            {item.note && <span className="v2-palette-note">{item.note}</span>}
+          </button>
+          {item.acts.length > 0 && (
+            <span className="v2-palette-acts">
+              {item.acts.map((act, c) => (
+                <button key={act.label} type="button" className={cx("v2-palette-act", act.primary && "is-primary", chosen === c && "is-chosen")} disabled={going} onClick={() => answer(item, c)}>
+                  {chosen === c && <Icon name="check" size={12} />}
+                  <span>{act.label}</span>
+                </button>
+              ))}
+            </span>
+          )}
+        </div>
+      )
+    return (
+      <button type="button" role="option" aria-selected={i === at} data-row={i} className={cx("v2-palette-row", i === at && "is-on")} onMouseMove={() => setPick(i)} onClick={item.run}>
+        {slot}
+        <span className="v2-grow">{item.title}</span>
+        {item.note && <span className="v2-palette-note num">{item.note}</span>}
+      </button>
+    )
+  }
+  const last = held.at(-1)
   return (
     <div className="v2-scrim" onPointerDown={(e) => e.target === e.currentTarget && close()}>
       <div className="v2-palette" ref={box} role="dialog" aria-modal="true" aria-label={t("v2.palette.open")}>
@@ -306,6 +425,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
           <Icon name="search" size={15} />
           <input
             autoFocus
+            ref={field}
             value={query}
             placeholder={t("v2.palette.search")}
             aria-label={t("v2.palette.search")}
@@ -316,26 +436,47 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
             onKeyDown={keys}
           />
         </label>
-        {shownItems.length === 0 ? (
-          <p className="v2-palette-none">{t("v2.palette.none")}</p>
-        ) : (
-          <div className="v2-palette-list" ref={list} role="listbox" style={{ "--rows": Math.min(shownItems.length, PALETTE_ROWS) } as CSSProperties}>
+        {rows.length === 0 && <p className="v2-palette-none">{t("v2.palette.none")}</p>}
+        {shownItems.length > 0 && (
+          <div className="v2-palette-list" ref={list} role="listbox" style={{ "--rows": Math.min(rows.length, PALETTE_ROWS) } as CSSProperties}>
             {shownItems.map((item, i) => {
               const head = i === 0 || shownItems[i - 1]?.group !== item.group ? GROUP_WORDS[item.group]() : null
               return (
                 <div key={item.key} className="v2-palette-block">
-                  {head && <p className="v2-palette-head">{head}</p>}
-                  <button type="button" role="option" aria-selected={i === at} data-row={i} className={cx("v2-palette-row", i === at && "is-on")} onMouseMove={() => setPick(i)} onClick={item.run}>
-                    <span className="v2-palette-slot">{item.lead ?? (item.icon ? <Icon name={item.icon} size={14} /> : <span className={cx("v2-dot", item.dot && `is-${item.dot}`)} />)}</span>
-                    <span className="v2-grow">{item.title}</span>
-                    {item.note && <span className="v2-palette-note num">{item.note}</span>}
-                  </button>
+                  {head && (
+                    <p className="v2-palette-head">
+                      {head}
+                      {item.group === "needs" && (
+                        <span key={needs} className="v2-palette-count num">
+                          {needs}
+                        </span>
+                      )}
+                    </p>
+                  )}
+                  {row(item, i)}
                 </div>
               )
             })}
           </div>
         )}
+        {search && <div className="v2-palette-foot">{row(search, rows.length - 1)}</div>}
+        {last && <HeldBar key={last.id} held={last} more={held.length - 1} undo={undo} />}
       </div>
+    </div>
+  )
+}
+
+function HeldBar({ held, more, undo }: { held: Held; more: number; undo: () => void }) {
+  const [left] = useState(() => Math.max(0, held.until - Date.now()))
+  return (
+    <div className="v2-palette-held" role="status">
+      <Icon name="check" size={14} />
+      <span className="v2-grow v2-palette-held-label">{t("v2.palette.held", { answer: held.label })}</span>
+      {more > 0 && <span className="v2-palette-note num">+{more}</span>}
+      <button type="button" className="v2-palette-undo" onClick={undo}>
+        {t("v2.palette.undo")}
+      </button>
+      <span className="v2-palette-held-line" style={{ animationDuration: `${held.ms}ms`, animationDelay: `${left - held.ms}ms` }} aria-hidden="true" />
     </div>
   )
 }
