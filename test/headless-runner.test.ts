@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { fold, type Roster } from "@kiwi/core/state.ts";
+import { spawnOwnedSync } from "./owned.ts";
 import { briefText, nudge } from "../src/headless/brief.ts";
 import { agentEnv, backoff, kiwiShim, renudgeDelay } from "../src/headless/runner.ts";
 import { howMessagesReachYou, listenMode } from "../src/hooks/reach.ts";
@@ -136,7 +137,7 @@ describe("the runner's process plumbing", () => {
     const installed = join(root, "installed-kiwi");
     writeFileSync(installed, '#!/bin/sh\necho installed "$@"\n', { mode: 0o755 });
     const dir = kiwiShim(join(root, "agents", "bin"), [join(root, "gone", "kiwi-2026.12.10-rc.1")], installed);
-    expect(Bun.spawnSync([join(dir, "kiwi"), "--version"]).stdout.toString()).toBe("installed --version\n");
+    expect(spawnOwnedSync([join(dir, "kiwi"), "--version"]).stdout.toString()).toBe("installed --version\n");
   });
 });
 
