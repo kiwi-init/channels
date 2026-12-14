@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import { agentJson, agentStates, type AgentState } from "@kiwi/core/agent-state.ts";
+import { openLink, openTag } from "@kiwi/core/open-link.ts";
 import { taskId, type ChannelState } from "@kiwi/core/state.ts";
 import { openSession } from "./agent.ts";
 import type { Config, SeatRecord } from "./config.ts";
@@ -23,6 +24,7 @@ export interface ListedSeat {
   state: "working" | "waiting" | "idle" | null;
   task: { id: string; title: string } | null;
   gate: Gate | null;
+  link: string | null;
   stale: boolean;
 }
 
@@ -50,16 +52,18 @@ export function boundSeats(cfg: { bindings?: Config["bindings"]; channels: Reado
   });
 }
 
-function work(state: Board, handle: string, now: number): Pick<ListedSeat, "state" | "task" | "gate"> {
+function work(state: Board, handle: string, tag: string | undefined, now: number): Pick<ListedSeat, "state" | "task" | "gate" | "link"> {
   const mine: AgentState | undefined = agentStates(state, () => true, now).find((a) => a.name === handle);
-  if (!mine || mine.state === "away") return { state: null, task: null, gate: null };
+  if (!mine || mine.state === "away") return { state: null, task: null, gate: null, link: null };
   const json = agentJson(mine);
   const id = mine.state === "idle" ? undefined : mine.task;
   const title = id === undefined ? undefined : state.tasks.get(id)?.title;
-  return { state: mine.state, task: id && title !== undefined ? { id: taskId(id), title } : null, gate: json.gate };
+  const task = id && title !== undefined ? { id: taskId(id), title } : null;
+  const item = json.gate?.kind === "decision" ? { ask: json.gate.ask } : id && task ? { task: id } : null;
+  return { state: mine.state, task, gate: json.gate, link: tag !== undefined && item ? openLink(tag, item) : null };
 }
 
-export function listedSeats(seats: readonly BoundSeat[], states: ReadonlyMap<string, Board | null>, now: number = Date.now()): ListedSeat[] {
+export function listedSeats(seats: readonly BoundSeat[], states: ReadonlyMap<string, Board | null>, tags: ReadonlyMap<string, string>, now: number = Date.now()): ListedSeat[] {
   return seats.map(({ folder, seat, running }): ListedSeat => {
     const state = running ? (states.get(seat.alias) ?? null) : null;
     return {
@@ -72,7 +76,7 @@ export function listedSeats(seats: readonly BoundSeat[], states: ReadonlyMap<str
       session: seat.session ?? null,
       running,
       role: state?.members.get(seat.as)?.persona?.role ?? null,
-      ...(state ? work(state, seat.as, now) : { state: null, task: null, gate: null }),
+      ...(state ? work(state, seat.as, tags.get(seat.alias), now) : { state: null, task: null, gate: null, link: null }),
       stale: running && !state,
     };
   });
@@ -82,9 +86,11 @@ export const seatList = (cfg: Config, live: (b: SeatRecord) => Liveness, all: bo
   Effect.gen(function* () {
     const seats = boundSeats(cfg, live).filter((s) => all || s.running);
     const states = new Map<string, ChannelState | null>();
+    const tags = new Map<string, string>();
     for (const { seat, running } of seats) {
       const here = cfg.channels[seat.alias];
       if (!running || !here || states.get(seat.alias)) continue;
+      tags.set(seat.alias, yield* Effect.promise(() => openTag(here.roomId)));
       states.set(
         seat.alias,
         yield* openSession(seat.alias, here, seat.as).pipe(
@@ -94,7 +100,7 @@ export const seatList = (cfg: Config, live: (b: SeatRecord) => Liveness, all: bo
         ),
       );
     }
-    return listedSeats(seats, states);
+    return listedSeats(seats, states, tags);
   });
 
 function doing(s: ListedSeat): string {

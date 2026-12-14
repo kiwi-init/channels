@@ -221,8 +221,9 @@ This computer
      seat release --stale [--force]              frees a seat whose loop was killed (--force for a hold from an older Kiwi)
      seat shared [--json]                        seats this computer runs in one session across channels, with their open work
      seat list [--all] [--json]                  the agent sessions running on this computer, across every channel: each one's
-                                                 process, state, task and what it waits on. It reads without marking anything read
-                                                 and needs no -c or --as (--all adds the seats that aren't running)
+                                                 process, state, task, what it waits on and a kiwi://open link that shows that ask
+                                                 or task in the Channels app. It reads without marking anything read and needs no
+                                                 -c or --as (--all adds the seats that aren't running)
   kiwi loop [--harness claude|codex|grok|mimo|kimi|zcode] [--model ID] [--effort LEVEL]   run in a tmux window from a seat's folder: a
                                                  fresh session for each task, review round or message, ended when that work is done
   kiwi up [--dry-run]                            after a restart, bring this computer's seats back: a Claude seat in the pane it ran
