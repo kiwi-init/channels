@@ -105,6 +105,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
             openSide={() => side.set(true)}
             find={live ? find : null}
             channel={channel ?? null}
+            live={live}
             crumb={crumb}
             task={thread}
             railOpen={rail}
@@ -400,6 +401,7 @@ function TopBar({
   sideOpen,
   openSide,
   channel,
+  live,
   find,
   crumb,
   task,
@@ -412,6 +414,7 @@ function TopBar({
   sideOpen: boolean
   openSide: () => void
   channel: Channel | null
+  live: boolean
   find: Find | null
   crumb: ReactNode
   task: Task | undefined
@@ -424,7 +427,7 @@ function TopBar({
   const go = useGo()
   const nav = useNav()
   const open = useOpenToType()
-  const needsYou = channel && !channel.waiting ? openAsks(channel).length : 0
+  const needsYou = channel && live ? openAsks(channel).length : 0
   return (
     <header className="v2-bar">
       <div className="v2-bar-lead">
@@ -466,7 +469,7 @@ function TopBar({
         )}
         {!sideOpen && <BarButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(V2_PALETTE))} />}
         {channel && <BarButton icon="gear" label={t("v2.channel.settings")} active={nav.modal?.kind === "channel"} onClick={() => go({ to: "modal", modal: { kind: "channel" } })} />}
-        {channel && <BarButton icon="panel" label={t("v2.panel")} active={railOpen} controls={RAIL_ID} onClick={toggleRail} />}
+        {channel && live && <BarButton icon="panel" label={t("v2.panel")} active={railOpen} controls={RAIL_ID} onClick={toggleRail} />}
       </div>
       {end}
     </header>
