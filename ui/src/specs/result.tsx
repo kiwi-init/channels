@@ -1,5 +1,5 @@
 import "~/i18n/en/specs"
-import { useState } from "react"
+import { useId, useState } from "react"
 
 import { tickDoneWhen } from "@kiwi/core/state.ts"
 
@@ -26,6 +26,7 @@ export function Result({ channel, spec }: { channel: Channel; spec: Spec }) {
   const { actions, go } = useAct()
   const [back, setBack] = useState(false)
   const [note, setNote] = useState("")
+  const boxIds = useId()
   const [asking, setAsking] = useState<"drop" | "early" | null>(null)
   const title = wordsPlain(spec.title, channel.nicknames)
   const cancel = cancelConfirm(channel, spec)
@@ -156,20 +157,21 @@ export function Result({ channel, spec }: { channel: Channel; spec: Spec }) {
             </h2>
             {boxes.length ? (
               <ul className="spec-boxes">
-                {boxes.map((b) => (
+                {boxes.map((b, i) => (
                   <li key={b.text} className={cx(b.done && "is-done")}>
                     <button
                       type="button"
                       className="spec-box-btn"
                       role="checkbox"
                       aria-checked={b.done}
+                      aria-labelledby={`${boxIds}-${i}`}
                       disabled={!!spec.result}
                       title={b.done ? t("specs.result.untick") : t("specs.result.tick")}
                       onClick={() => tick(b.text, !b.done)}
                     >
                       <span className="spec-box" aria-hidden="true" />
                     </button>
-                    <span>
+                    <span id={`${boxIds}-${i}`}>
                       <Inline text={b.text} />
                     </span>
                   </li>
