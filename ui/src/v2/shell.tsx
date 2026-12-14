@@ -420,7 +420,6 @@ function TopBar({
             {channel.title}
           </button>
         )}
-        {channel && !crumb && <LeadChip channel={channel} />}
         {channel && crumb && (
           <div className="v2-crumb">
             <span className="v2-crumb-sep" aria-hidden="true">
@@ -429,6 +428,7 @@ function TopBar({
             <span className="v2-crumb-title">{crumb}</span>
           </div>
         )}
+        {channel && crumb && <LeadChip channel={channel} />}
       </div>
       <div className="v2-bar-tools">
         {channel && find?.searching && (

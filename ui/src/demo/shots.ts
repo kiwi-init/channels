@@ -23,8 +23,8 @@ const kiwi = (nav: Partial<Nav> = {}): Shot => ({ scenario: "full", channel: "ki
 
 export const SHOTS: Record<string, Shot> = {
   channel: kiwi(),
-  "lead-off": { scenario: "lead-off", channel: "kiwi" },
-  "lead-busy": { scenario: "lead-busy", channel: "kiwi" },
+  "lead-off": { scenario: "lead-off", channel: "kiwi", nav: { where: { kind: "task", task: 10 } } },
+  "lead-busy": { scenario: "lead-busy", channel: "kiwi", nav: { where: { kind: "task", task: 10 } } },
   "side-unread": { scenario: "side-unread", channel: "kiwi" },
   "channel-broken": { ...kiwi(), broken: true },
   "linux-floating": { ...kiwi(), wm: "floating" },
