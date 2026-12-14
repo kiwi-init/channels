@@ -5327,6 +5327,7 @@
   background: var(--wash-2);
   color: var(--ink);
   box-shadow: var(--live-edge);
+}
 
 .v2-join-as {
   display: flex;
