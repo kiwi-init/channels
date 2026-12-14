@@ -239,6 +239,19 @@ const words = {
   "v2.lead.unsure": "can't tell",
   "v2.lead.restart": "Restart",
   "v2.lead.restarting": "Restarting…",
+  "v2.specs.approve.all": "Approve all {count}",
+  "v2.specs.accept.all": "Accept all {count}",
+  "v2.specs.clear.all": "Approve & accept {count}",
+  "v2.specs.undo.all": "Undo all",
+  "v2.specs.held.approve": "Approved",
+  "v2.specs.held.accept": "Accepted",
+  "v2.specs.held.back": "Sending back",
+  "v2.specs.held.cancel": "Cancelling spec",
+  "v2.specs.held.delete": "Deleting spec",
+  "v2.specs.held.saved": "Saved",
+  "v2.specs.accept.now": "Accept now",
+  "v2.specs.cancel": "Cancel spec",
+  "v2.specs.delete": "Delete spec",
 } as const satisfies Record<string, Msg>
 
 addWords(words)
