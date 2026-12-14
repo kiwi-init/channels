@@ -323,5 +323,5 @@ export function useAccount(): Account | null {
       ...deviceNotices(news),
       ...(code ? { githubCode: code } : {}),
     }
-  }, [person, linked, gate, computers, phones, online, agents, update, code, look, home, unsealed, enroll, trouble, signed, news])
+  }, [person, linked, gate, computers, phones, online, agents, update, stuck, code, look, home, unsealed, enroll, trouble, signed, news])
 }

@@ -284,6 +284,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     [
       code,
       title,
+      docLines,
       icon,
       isOwner,
       me,
