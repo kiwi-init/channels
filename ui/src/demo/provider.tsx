@@ -265,6 +265,12 @@ const BROUGHT_BACK: UpOutcome[] = [
   { channel: "kiwi", handle: "sage", folder: "~/code/kiwi", result: "skipped", why: "kiwi up doesn't restore codex seats yet: start it yourself in its folder" },
 ]
 
+const LEAD_OFF: Partial<Person> = { presence: "offline", activity: { state: "idle" }, wakes: false, lastSeen: Date.now() - 7 * 60_000, yours: true }
+const LEAD_BUSY: Partial<Person> = { activity: { state: "working", tool: "Bash", since: Date.now() - 2 * 60_000 } }
+const LEAD_BACK: Partial<Person> = { presence: "online", activity: { state: "idle" }, reach: "listening", lastSeen: Date.now() }
+
+const withLead = (c: Channel, more: Partial<Person>): Channel => ({ ...c, people: c.people.map((p) => (p.name === c.lead ? { ...p, ...more } : p)) })
+
 function withLeftOut(c: Channel): Channel {
   const at = Date.now() - 20_000
   const seq = Math.max(...c.messages.map((m) => m.seq)) + 1
@@ -522,6 +528,9 @@ function withCompact(c: Channel, approved: boolean): Channel {
 export type Scenario =
   | "full"
   | "agent-limit"
+  | "lead-off"
+  | "lead-busy"
+  | "side-unread"
   | "slow-open"
   | "specs-behind"
   | "compact"
@@ -776,7 +785,9 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
                                                               ? withSigns(DEMO_CHANNEL)
                                                               : scenario === "theirs"
                                                                 ? withTheirs(DEMO_CHANNEL)
-                                                                : DEMO_CHANNEL,
+                                                                : scenario === "lead-off" || scenario === "lead-busy"
+                                                                  ? withLead(DEMO_CHANNEL, scenario === "lead-off" ? LEAD_OFF : LEAD_BUSY)
+                                                                  : DEMO_CHANNEL,
       DEMO_EMPTY,
       DEMO_WAITING,
       DEMO_INTERLINKED,
@@ -846,7 +857,8 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   }
   if (scenario === "closed" || scenario === "removed")
     return { account: DEMO_ACCOUNT, tiles: DEMO_TILES.filter((t) => t.code !== "studio"), channels, prefs, seq: 1000, gone: { code: "studio", title: "studio", why: scenario } }
-  const plain: State = { account: DEMO_ACCOUNT, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  const tiles = scenario === "side-unread" ? DEMO_TILES.map((t) => (t.code === "interlinked" ? { ...t, unread: 4 } : t.code === "landing" ? { ...t, unread: 2 } : t)) : DEMO_TILES
+  const plain: State = { account: DEMO_ACCOUNT, tiles, channels, prefs, seq: 1000 }
   if (scenario === "doc-busy" && DEMO_FROZEN) return Array.from({ length: BUSY_FROZEN_STEPS }, (_, i) => i + 1).reduce(busyStep, plain)
   if (scenario === "ci-live" && DEMO_FROZEN) return Array.from({ length: CI_FROZEN_STEPS }, (_, i) => i).reduce(ciStep, plain)
   return plain
@@ -1372,9 +1384,14 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         return log
       },
       cancelCoordinator: async () => {},
-      stopAgent: (code, handle) => edit(code, (c) => ({ ...c, people: c.people.filter((p) => p.name !== handle) })),
-      switchAgent: (code, handle, harness) =>
-        edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === handle ? { ...p, harness, model: undefined, activity: { state: "idle" as const } } : p)) })),
+      stopAgent: (code, handle) => {
+        if (scenario === "lead-off") return void edit(code, (c) => (c.lead === handle ? withLead(c, { ...LEAD_OFF, lastSeen: Date.now() }) : c))
+        edit(code, (c) => ({ ...c, people: c.people.filter((p) => p.name !== handle) }))
+      },
+      switchAgent: (code, handle, harness) => {
+        if (scenario === "lead-off") return void setTimeout(() => edit(code, (c) => (c.lead === handle ? withLead(c, { ...LEAD_BACK, lastSeen: Date.now() }) : c)), 600)
+        edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === handle ? { ...p, harness, model: undefined, activity: { state: "idle" as const } } : p)) }))
+      },
       spawnAgent: async (code, role) => {
         const name = await new Promise<string>((settle) =>
           setTimeout(() => {

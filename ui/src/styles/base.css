@@ -1016,7 +1016,8 @@ kbd {
   animation: toast-in var(--pop);
 }
 
-.toast.is-error {
+.toast.is-error,
+.toast.has-action {
   display: flex;
   align-items: center;
   gap: 10px;

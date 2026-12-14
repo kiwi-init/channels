@@ -28,6 +28,8 @@ import { useAppCan } from "~/live/app-can"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
 import { V2_PALETTE } from "~/v2/flag"
+import { LeadChip } from "~/v2/lead-chip"
+import { NeedsDrawer } from "~/v2/needs-drawer"
 import { NoCoordinator } from "~/v2/new-project"
 import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
@@ -84,6 +86,10 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const side = useSide(wide)
   const closeSide = useCallback(() => side.set(false), [side])
   const channelModal = nav.modal?.kind === "channel" ? nav.modal : null
+  const [needsAt, setNeedsAt] = useState<string | null>(null)
+  const needsOpen = !!channel && live && needsAt === channel.code
+  const closeNeeds = useCallback(() => setNeedsAt(null), [])
+  const toggleNeeds = () => setNeedsAt(needsOpen || !channel ? null : channel.code)
   return (
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
@@ -98,6 +104,8 @@ export function V2Shell({ broken }: { broken?: Broken }) {
             task={thread}
             railOpen={rail}
             toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
+            needsOpen={needsOpen}
+            toggleNeeds={toggleNeeds}
             end={floating ? <WindowControls control={app.actions.windowControl} /> : null}
           />
           <div className={cx("v2-workspace", rail && "has-rail")}>
@@ -155,9 +163,14 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     ) : (
                       <ProjectView channel={channel} jump={find.jump} />
                     )}
+                    {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
                   </div>
                   {rail && wide && <ColumnGrip width={width} onWidth={setColumn} />}
-                  {panel ? <PanelColumn channel={channel} over={!wide} /> : rail && <RightPanel channel={channel} over={!wide} close={() => setRailOpen(false)} />}
+                  {panel ? (
+                    <PanelColumn channel={channel} over={!wide} />
+                  ) : (
+                    rail && <RightPanel channel={channel} over={!wide} close={() => setRailOpen(false)} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
+                  )}
                 </>
               )}
             </Boundary>
@@ -356,26 +369,10 @@ function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElemen
   }, [open, close, root])
 }
 
-function BarButton({
-  icon,
-  label,
-  active,
-  controls,
-  alert,
-  onClick,
-}: {
-  icon: Parameters<typeof Icon>[0]["name"]
-  label: string
-  active?: boolean
-  controls?: string
-  alert?: string
-  onClick: () => void
-}) {
-  const said = alert ? `${label} · ${alert}` : label
+function BarButton({ icon, label, active, controls, onClick }: { icon: Parameters<typeof Icon>[0]["name"]; label: string; active?: boolean; controls?: string; onClick: () => void }) {
   return (
-    <button type="button" className={cx("v2-bar-btn", active && "is-active")} aria-label={said} title={said} aria-pressed={active} aria-controls={controls} onClick={onClick}>
+    <button type="button" className={cx("v2-bar-btn", active && "is-active")} aria-label={label} title={label} aria-pressed={active} aria-controls={controls} onClick={onClick}>
       <Icon name={icon} size={16} />
-      {alert && <span className="v2-dot is-needs v2-bar-alert" aria-hidden="true" />}
     </button>
   )
 }
@@ -389,6 +386,8 @@ function TopBar({
   task,
   railOpen,
   toggleRail,
+  needsOpen,
+  toggleNeeds,
   end,
 }: {
   sideOpen: boolean
@@ -399,13 +398,14 @@ function TopBar({
   task: Task | undefined
   railOpen: boolean
   toggleRail: () => void
+  needsOpen: boolean
+  toggleNeeds: () => void
   end: ReactNode
 }) {
   const go = useGo()
   const nav = useNav()
-  const { app } = useApp()
   const open = useOpenToType()
-  const needsYou = channel ? (app.channels.find((c) => c.code === channel.code)?.needsYou ?? 0) : 0
+  const needsYou = channel && !channel.waiting ? openAsks(channel).length : 0
   return (
     <header className="v2-bar">
       <div className="v2-bar-lead">
@@ -428,6 +428,7 @@ function TopBar({
             <span className="v2-crumb-title">{crumb}</span>
           </div>
         )}
+        {channel && crumb && <LeadChip channel={channel} />}
       </div>
       <div className="v2-bar-tools">
         {channel && find?.searching && (
@@ -438,25 +439,22 @@ function TopBar({
           </div>
         )}
         {task && <Steps task={task} />}
+        {channel && !railOpen && needsYou > 0 && (
+          <button type="button" className={cx("v2-needs-chip", needsOpen && "is-active")} data-needs-opener aria-expanded={needsOpen} onClick={toggleNeeds}>
+            <span className="v2-dot is-needs" aria-hidden="true" />
+            <span className="num">{t("v2.channel.needs", { count: needsYou })}</span>
+          </button>
+        )}
         {!sideOpen && <BarButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(V2_PALETTE))} />}
         {channel && <BarButton icon="gear" label={t("v2.channel.settings")} active={nav.modal?.kind === "channel"} onClick={() => go({ to: "modal", modal: { kind: "channel" } })} />}
-        {channel && (
-          <BarButton
-            icon="panel"
-            label={t("v2.panel")}
-            active={railOpen}
-            controls={RAIL_ID}
-            {...(!railOpen && needsYou > 0 ? { alert: t("v2.channel.needs", { count: needsYou }) } : {})}
-            onClick={toggleRail}
-          />
-        )}
+        {channel && <BarButton icon="panel" label={t("v2.panel")} active={railOpen} controls={RAIL_ID} onClick={toggleRail} />}
       </div>
       {end}
     </header>
   )
 }
 
-function RightPanel({ channel, over, close }: { channel: Channel; over: boolean; close: () => void }) {
+function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel: Channel; over: boolean; close: () => void; needsOpen: boolean; toggleNeeds: () => void }) {
   const open = useOpenToType()
   const go = useGo()
   const nav = useNav()
@@ -477,7 +475,13 @@ function RightPanel({ channel, over, close }: { channel: Channel; over: boolean;
     <aside className="v2-rail" id={RAIL_ID} ref={root} aria-label={t("v2.panel")}>
       <div className="v2-rail-list v2-rail-top">
         {asks > 0 && (
-          <button type="button" className={cx("v2-rail-row v2-rail-needs", nav.tab === "needs" && "is-current")} onClick={() => leave(() => go({ to: "tab", tab: "needs" }))}>
+          <button
+            type="button"
+            className={cx("v2-rail-row v2-rail-needs", (needsOpen || nav.tab === "needs") && "is-current")}
+            data-needs-opener
+            aria-expanded={needsOpen}
+            onClick={() => leave(toggleNeeds)}
+          >
             <span className="v2-dot is-needs" />
             <span className="v2-rail-name">{t("v2.state.needs")}</span>
             <span className="v2-rail-count num is-needs">{asks}</span>

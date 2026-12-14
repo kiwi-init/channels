@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
 
 import { t } from "~/i18n/i18n"
+import { UNDO_HOLD_MS } from "~/kit/hold"
 import { Icon } from "~/kit/icons"
 
 export type Tone = "info" | "error"
@@ -12,7 +13,7 @@ export interface ToastAction {
   run: () => void
 }
 
-export type Toast = { id: number; text: string; tone: "info" } | { id: number; text: string; tone: "error"; action?: ToastAction }
+export type Toast = { id: number; text: string; tone: Tone; action?: ToastAction }
 
 const SHOWN_MS = 2600
 const MOST = 3
@@ -21,8 +22,6 @@ type Listener = (text: string, tone: Tone, action?: ToastAction) => void
 
 const heard = new Set<Listener>()
 
-export function announce(text: string, tone?: "info"): void
-export function announce(text: string, tone: "error", action?: ToastAction): void
 export function announce(text: string, tone: Tone = "info", action?: ToastAction): void {
   for (const l of heard) l(text, tone, action)
 }
@@ -94,8 +93,8 @@ export function useToasts(): [Toast[], (text: string, tone?: Tone, action?: Toas
   const push = useCallback(
     (text: string, tone: Tone = "info", action?: ToastAction) => {
       const id = ++next.current
-      setToasts((list) => kept(list, tone === "error" ? { id, text, tone, action } : { id, text, tone }))
-      if (tone === "info") setTimeout(() => dismiss(id), SHOWN_MS)
+      setToasts((list) => kept(list, action ? { id, text, tone, action } : { id, text, tone }))
+      if (tone === "info") setTimeout(() => dismiss(id), action ? UNDO_HOLD_MS : SHOWN_MS)
     },
     [dismiss]
   )
@@ -124,6 +123,20 @@ export function Toasts({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id:
             )}
             <button type="button" className="toast-close" aria-label={t("kit.toasts.dismiss")} onClick={() => onDismiss(toast.id)}>
               <Icon name="close" size={14} />
+            </button>
+          </div>
+        ) : toast.action ? (
+          <div key={toast.id} className="toast has-action">
+            <span>{toast.text}</span>
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                toast.action?.run()
+                onDismiss(toast.id)
+              }}
+            >
+              {toast.action.label}
             </button>
           </div>
         ) : (
