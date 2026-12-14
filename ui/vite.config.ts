@@ -131,8 +131,8 @@ export default defineConfig(({ mode }) => ({
   define: { __DEV__: "false", ...(mode === "harness" ? { "import.meta.env.DEV": "true" } : {}) },
   resolve: {
     alias: {
-      "react-native": resolve(import.meta.dirname, "./src/chat/react-native.ts"),
-      katex: resolve(import.meta.dirname, "./src/chat/react-native.ts"),
+      "react-native": resolve(import.meta.dirname, "./stubs/react-native/index.js"),
+      katex: resolve(import.meta.dirname, "./stubs/react-native/index.js"),
       "elkjs/lib/elk.bundled.js": resolve(import.meta.dirname, "./src/chat/no-elk.ts"),
       "~": resolve(import.meta.dirname, "./src"),
     },
