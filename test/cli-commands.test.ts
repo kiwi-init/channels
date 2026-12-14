@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { COMMAND_MODULES, COMMANDS, commandFor } from "../src/cli/commands.ts";
+import { nearest } from "../src/cli/near.ts";
+import { spawnOwnedSync } from "./owned.ts";
 
 describe("the CLI's command table", () => {
   test("each command module's commands are exactly the names the table lists for it", async () => {
@@ -30,5 +32,30 @@ describe("the CLI's entry", () => {
     const source = readFileSync(join(import.meta.dir, "../src/cli/main.ts"), "utf8");
     expect(source.match(/import\.meta\.main/g)).toBeNull();
     expect(source.match(/^main\(\)\.catch\(/gm)).toHaveLength(1);
+  });
+});
+
+describe("a mistyped command (did you mean)", () => {
+  const names = [...COMMANDS.keys(), "help", "version"];
+
+  test("a slip of one or two keys names the command, swapped letters included", () => {
+    expect(nearest("stauts", names)).toBe("status");
+    expect(nearest("sned", names)).toBe("send");
+    expect(nearest("lisetn", names)).toBe("listen");
+    expect(nearest("Join", names)).toBe("join");
+    expect(nearest("hepl", names)).toBe("help");
+  });
+
+  test("a word that isn't close to one command, or is as close to two, names none", () => {
+    expect(nearest("xyzzy", names)).toBeUndefined();
+    expect(nearest("banana", names)).toBeUndefined();
+    expect(nearest("ab", ["a", "b"])).toBeUndefined();
+  });
+
+  test("kiwi says it and runs nothing", () => {
+    const run = spawnOwnedSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "stauts"], { stderr: "pipe", stdout: "pipe" });
+    expect(run.exitCode).not.toBe(0);
+    expect(run.stdout.toString()).toBe("");
+    expect(run.stderr.toString()).toBe('kiwi: unknown command "stauts": did you mean kiwi status? (see: kiwi help)\n');
   });
 });
