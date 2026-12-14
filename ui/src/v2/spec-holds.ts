@@ -24,22 +24,22 @@ export interface SpecHold {
   meta: SpecHoldMeta
 }
 
-export interface SpecBoxesMeta {
+interface SpecBoxesMeta {
   code: string
   ask: number
   baseText: string
   text: string
 }
 
-export interface SpecSaveMeta {
+interface SpecSaveMeta {
   code: string
   ask: number
   text: string
 }
 
-export const specHoldId = (code: string, ask: number): string => `spec:${code}:${ask}`
-export const specBoxesId = (code: string, ask: number): string => `spec-boxes:${code}:${ask}`
-export const specSaveId = (code: string, ask: number): string => `spec-save:${code}:${ask}`
+const specHoldId = (code: string, ask: number): string => `spec:${code}:${ask}`
+const specBoxesId = (code: string, ask: number): string => `spec-boxes:${code}:${ask}`
+const specSaveId = (code: string, ask: number): string => `spec-save:${code}:${ask}`
 
 const decisions = new Map<string, SpecHoldMeta>()
 const boxesMap = new Map<string, SpecBoxesMeta>()

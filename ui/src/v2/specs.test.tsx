@@ -1,0 +1,153 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { renderToStaticMarkup } from "react-dom/server"
+
+import type { Channel, Person, Spec } from "~/model"
+import { ActContext, AppContext, NavContext, type Act, type Ctx, type Nav } from "~/nav"
+import { SpecPage } from "~/specs/page"
+import { heldNow } from "~/v2/held"
+import { holdSpecAction, holdSpecBatch, resetSpecHoldsForTest, toggleSpecBox, undoSpecAction, undoSpecBoxes, undoSpecSave } from "~/v2/spec-holds"
+import { SpecsSection } from "~/v2/specs"
+import { SpecsPage } from "~/v2/specs-page"
+import { wrote } from "~/words"
+
+const NOW = 1_800_000_000_000
+const person = (name: string, kind: Person["kind"]): Person => ({ name, kind, owner: false, you: false, presence: "online", lastSeen: NOW, joined: NOW, messages: 0 })
+
+const makeSpec = (ask: number, more: Partial<Spec> = {}): Spec => ({
+  ask,
+  title: wrote(`Spec ${ask}`),
+  words: wrote(`ask ${ask}`),
+  by: "jow",
+  at: NOW,
+  text: wrote(`# Spec ${ask}\n\n## Why\nBecause it helps.\n\n## Done when\n- [x] First\n- [ ] Second`),
+  v: 10,
+  edited: { by: "atlas", at: NOW },
+  edits: 1,
+  editors: ["atlas"],
+  stage: "draft",
+  ready: { by: "atlas", at: NOW, v: 10 },
+  backs: [],
+  comments: [],
+  tasks: [],
+  canJudge: true,
+  ...more,
+})
+
+const channelOf = (specs: Spec[]): Channel =>
+  ({
+    code: "kiwi",
+    title: "kiwi",
+    youOwn: true,
+    you: "jow",
+    repos: [],
+    rooms: [],
+    directs: [],
+    theirs: [],
+    people: [person("jow", "human"), person("atlas", "agent")],
+    nicknames: new Map(),
+    messages: [],
+    tasks: [],
+    asks: [],
+    specs,
+    free: ["atlas"],
+    connection: "live",
+  }) as unknown as Channel
+
+const wrap = (channel: Channel, node: React.ReactNode): string =>
+  renderToStaticMarkup(
+    <AppContext.Provider value={{ app: { channel, actions: {} }, go: () => {} } as unknown as Ctx}>
+      <NavContext.Provider value={{ tab: "specs", part: "spec" } as unknown as Nav}>
+        <ActContext.Provider value={{ actions: {}, go: () => {}, toast: () => {} } as unknown as Act}>{node}</ActContext.Provider>
+      </NavContext.Provider>
+    </AppContext.Provider>
+  )
+
+afterEach(() => {
+  for (const h of heldNow()) {
+    const ask = Number(h.id.split(":").at(-1))
+    undoSpecAction("kiwi", ask)
+    undoSpecBoxes("kiwi", ask)
+    undoSpecSave("kiwi", ask)
+  }
+  resetSpecHoldsForTest()
+})
+
+describe("v2 specs list and right rail tactile controls", () => {
+  test("SpecsPage renders inline Approve / Accept and mixed batch action, then Undo all while held", () => {
+    const draft = makeSpec(150, { stage: "draft" })
+    const delivered = makeSpec(170, { stage: "delivered", ready: undefined })
+    const channel = channelOf([draft, delivered])
+
+    const idle = wrap(channel, <SpecsPage channel={channel} />)
+    expect(idle).toContain("Approve &amp; accept 2")
+    expect(idle).toContain(">Approve</button>")
+    expect(idle).toContain(">Accept</button>")
+
+    holdSpecBatch([
+      { meta: { kind: "approve", code: "kiwi", ask: 150, label: "Approved" }, commit: () => {} },
+      { meta: { kind: "accept", code: "kiwi", ask: 170, label: "Accepted" }, commit: () => {} },
+    ])
+    const held = wrap(channel, <SpecsPage channel={channel} />)
+    expect(held).toContain("Undo all")
+    expect(held).toContain("Approved")
+    expect(held).toContain("Accepted")
+  })
+
+  test("SpecsSection renders clickable Specs heading, New spec +, inline actions, and Undo when held", () => {
+    const draft = makeSpec(150, { stage: "draft" })
+    const channel = channelOf([draft])
+
+    const idle = wrap(channel, <SpecsSection channel={channel} />)
+    expect(idle).toContain('class="v2-rail-head-link"')
+    expect(idle).toContain('aria-label="New spec"')
+    expect(idle).toContain('class="v2-spec-rail-act">Approve</button>')
+
+    holdSpecAction({ kind: "approve", code: "kiwi", ask: 150, label: "Approved" }, () => {})
+    const held = wrap(channel, <SpecsSection channel={channel} />)
+    expect(held).toContain("v2-spec-undo is-rail")
+    expect(held).toContain("Approved")
+  })
+})
+
+describe("v2 tactile SpecPage", () => {
+  test("renders visible Edit button, full-row checklist with live counter and progress bar, and batched Undo", () => {
+    const working = makeSpec(160, {
+      stage: "working",
+      ready: undefined,
+      approved: { by: "jow", at: NOW, v: 9, text: wrote("# Spec 160\n\n## Done when\n- [ ] First\n- [ ] Second") },
+    })
+    const channel = channelOf([working])
+
+    const idle = wrap(channel, <SpecPage channel={channel} spec={working} tactile />)
+    expect(idle).toContain("v2-spec-edit-btn")
+    expect(idle).toContain('class="v2-box-row"')
+    expect(idle).toContain("1/2")
+    expect(idle).toContain("v2-boxes-bar")
+
+    toggleSpecBox("kiwi", working, "Second", true, "Done when", () => {})
+    const ticked = wrap(channel, <SpecPage channel={channel} spec={working} tactile />)
+    expect(ticked).toContain("2/2")
+    expect(ticked).toContain("v2-boxes-undo")
+    expect(ticked).toContain("is-all-done")
+  })
+
+  test("renders inline diff inside the gate for changed specs and HoldBar while held", () => {
+    const changed = makeSpec(160, {
+      stage: "working",
+      changed: true,
+      ready: { by: "atlas", at: NOW, v: 10 },
+      approved: { by: "jow", at: NOW, v: 9, text: wrote("# Spec 160\n\n## Why\nOld reason.\n\n## Done when\n- [x] First\n- [ ] Second") },
+    })
+    const channel = channelOf([changed])
+
+    const html = wrap(channel, <SpecPage channel={channel} spec={changed} tactile />)
+    expect(html).toContain("v2-spec-gate-diff")
+    expect(html).toContain("Hide the changes")
+
+    holdSpecAction({ kind: "approve", code: "kiwi", ask: 160, label: "Approved" }, () => {})
+    const held = wrap(channel, <SpecPage channel={channel} spec={changed} tactile />)
+    expect(held).toContain("v2-spec-hold")
+    expect(held).toContain("Approved")
+    expect(held).toContain("Undo")
+  })
+})
