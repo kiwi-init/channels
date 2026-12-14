@@ -11,6 +11,7 @@ import { dialogOpen, mod } from "~/kit/keys"
 import { cx, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
 import { haptic } from "~/kit/haptic"
+import { holdStill } from "~/kit/hold-still"
 import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
@@ -298,7 +299,7 @@ function ColumnGrip({ width, onWidth }: { width: number; onWidth: (w: number) =>
       aria-valuenow={width}
       tabIndex={0}
       onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId)
+        holdStill(e)
         setHeld({ x: e.clientX, width })
       }}
       onPointerMove={(e) => {

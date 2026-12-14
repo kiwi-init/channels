@@ -7,6 +7,7 @@ import { liveOf } from "~/doing"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
+import { holdStill } from "~/kit/hold-still"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
@@ -184,8 +185,7 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
     return el?.dataset["target"] ?? null
   }
   const grab = (role: RoleName) => (e: ReactPointerEvent) => {
-    e.preventDefault()
-    e.currentTarget.setPointerCapture(e.pointerId)
+    holdStill(e)
     setPicked(role)
     setDrag({ role, ...at(e), over: null })
   }
@@ -384,8 +384,7 @@ function RoleEditor({
   const grabRow = (i: number) => (e: ReactPointerEvent) => {
     const rows = [...(list.current?.children ?? [])].map((li) => li.getBoundingClientRect())
     if (!rows[i]) return
-    e.preventDefault()
-    e.currentTarget.setPointerCapture(e.pointerId)
+    holdStill(e)
     haptic("alignment")
     setHold({ from: i, to: i, y0: e.clientY, dy: 0, mids: rows.filter((_, j) => j !== i).map((r) => r.top + r.height / 2), row: rows[i].height + 4 })
   }

@@ -29,6 +29,7 @@ import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
 import { GlyphIcon, Icon } from "~/kit/icons"
+import { holdStill } from "~/kit/hold-still"
 import { clock } from "~/kit/time"
 import type { Person, Upload } from "~/model"
 import { useAct } from "~/nav"
@@ -324,7 +325,7 @@ export default function Annotator({ image, sender, face, at, onSend, onClose }: 
     if (e.button !== 0) return
     if (tool === "move") {
       pan.current = { x: e.clientX, y: e.clientY }
-      e.currentTarget.setPointerCapture(e.pointerId)
+      holdStill(e)
       return
     }
     const p = pointAt(e)
@@ -335,7 +336,7 @@ export default function Annotator({ image, sender, face, at, onSend, onClose }: 
       setTyping({ at: p, text: "" })
       return
     }
-    e.currentTarget.setPointerCapture(e.pointerId)
+    holdStill(e)
     setDraft(tool === "pen" ? { kind: "pen", points: [p] } : { kind: tool, from: p, to: p })
   }
   const move = (e: ReactPointerEvent<SVGSVGElement>) => {

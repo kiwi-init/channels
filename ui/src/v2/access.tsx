@@ -3,6 +3,7 @@ import { type CSSProperties, type PointerEvent as ReactPointerEvent, useRef, use
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
+import { holdStill } from "~/kit/hold-still"
 import { trusted, type Person, type Powers } from "~/model"
 
 export type Access = "reads" | "member" | "trusted"
@@ -77,7 +78,7 @@ export function AccessSlider({ name, value, onPick }: { name: string; value: Acc
       style={{ "--at": ACCESS.indexOf(shown) } as CSSProperties}
       onPointerDown={(e) => {
         if (e.button !== 0) return
-        e.currentTarget.setPointerCapture(e.pointerId)
+        holdStill(e)
         setDrag(at(e))
       }}
       onPointerMove={(e) => {
