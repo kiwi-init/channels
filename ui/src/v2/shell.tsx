@@ -1,12 +1,12 @@
 import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
-import { type CSSProperties, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type CSSProperties, type ReactNode, type RefObject, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"
 import { later } from "~/kit/later"
 import type { Jump, Older } from "~/chat/search-box"
-import { keyRan, onCommand } from "~/kit/commands"
+import { channelOf, keyRan, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
 import { cx, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
@@ -25,15 +25,16 @@ import { placeName, viewOf, type View } from "~/panes/place"
 import type { Broken } from "~/shell/root"
 import { opening } from "~/shell/opening"
 import { WindowControls } from "~/shell/rail"
+import { isSideKey } from "~/shell/side"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
-import { V2_PALETTE } from "~/v2/flag"
+import { PALETTE_TOGGLE, V2_PALETTE } from "~/v2/flag"
 import { LeadChip } from "~/v2/lead-chip"
 import { NeedsDrawer } from "~/v2/needs-drawer"
-import { NoCoordinator, useFirstAsk } from "~/v2/new-project"
+import { useFirstAsk } from "~/v2/first-ask"
 import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
@@ -46,6 +47,7 @@ const SpecsPage = later(() => import("~/v2/specs-page").then((m) => m.SpecsPage)
 const SpecPage = later(() => import("~/specs/page").then((m) => m.SpecPage))
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
+const NoCoordinator = later(() => import("~/v2/new-project").then((m) => m.NoCoordinator))
 const JoinSheet = later(() => import("~/v2/join").then((m) => m.JoinSheet))
 const Page = later(() => import("~/panes/page").then((m) => m.Page))
 const PanelView = later(() => import("~/shell/panel-view").then((m) => m.PanelView))
@@ -61,7 +63,7 @@ const BASE_TITLE = "Channels"
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
 const COLUMN_KEY = "kiwi:v2:column"
-const COLUMN = { start: 232, min: 120, max: 440, step: 8, panel: 360 }
+const COLUMN = { start: 232, min: 120, max: 440, step: 8, panel: 360, fold: 56 }
 
 export function V2Shell({ broken }: { broken?: Broken }) {
   const { app, nav } = useApp()
@@ -99,6 +101,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   useLetIn(channel)
   const nicks = useNicknames()
   useWindowTitle(windowTitle([thread ? wordsPlain(thread.title, nicks) : typeof crumb === "string" ? crumb : null, channel?.title], BASE_TITLE))
+  useMenuKeys(side)
   return (
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
@@ -109,6 +112,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
             openSide={() => side.set(true)}
             find={live ? find : null}
             channel={channel ?? null}
+            live={live}
             crumb={crumb}
             task={thread}
             railOpen={rail}
@@ -174,7 +178,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     )}
                     {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
                   </div>
-                  {rail && wide && <ColumnGrip width={width} onWidth={setColumn} />}
+                  {rail && wide && <ColumnGrip width={width} onWidth={setColumn} onFold={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(false))} />}
                   {panel ? (
                     <PanelColumn channel={channel} over={!wide} />
                   ) : (
@@ -281,20 +285,33 @@ function Plate({ children }: { children: ReactNode }) {
 const clampColumn = (w: number): number => Math.round(Math.min(COLUMN.max, Math.max(COLUMN.min, w)))
 
 function storedColumn(): number {
-  const kept = Number(localStorage.getItem(COLUMN_KEY))
-  return kept ? clampColumn(kept) : COLUMN.start
+  try {
+    const kept = Number(localStorage.getItem(COLUMN_KEY))
+    return kept ? clampColumn(kept) : COLUMN.start
+  } catch {
+    // Storage can be off: the panel starts at its usual width.
+    return COLUMN.start
+  }
 }
 
-function ColumnGrip({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
-  const [held, setHeld] = useState<{ x: number; width: number } | null>(null)
+function keepColumn(width: number): void {
+  try {
+    localStorage.setItem(COLUMN_KEY, String(width))
+  } catch {
+    // Storage can be off: the new width holds until the app closes.
+  }
+}
+
+function ColumnGrip({ width, onWidth, onFold }: { width: number; onWidth: (w: number) => void; onFold: () => void }) {
+  const [held, setHeld] = useState<{ x: number; width: number; folding: boolean } | null>(null)
   const keep = (w: number) => {
     const next = clampColumn(w)
     onWidth(next)
-    localStorage.setItem(COLUMN_KEY, String(next))
+    keepColumn(next)
   }
   return (
     <div
-      className={cx("v2-grip", held && "is-held")}
+      className={cx("v2-grip", held && "is-held", held?.folding && "is-folding")}
       role="separator"
       aria-orientation="vertical"
       aria-controls={RAIL_ID}
@@ -305,13 +322,23 @@ function ColumnGrip({ width, onWidth }: { width: number; onWidth: (w: number) =>
       tabIndex={0}
       onPointerDown={(e) => {
         holdStill(e)
-        setHeld({ x: e.clientX, width })
+        setHeld({ x: e.clientX, width, folding: false })
       }}
       onPointerMove={(e) => {
-        if (held) onWidth(clampColumn(held.width + held.x - e.clientX))
+        if (!held) return
+        const wanted = held.width + held.x - e.clientX
+        const folding = wanted < COLUMN.min - COLUMN.fold
+        if (folding !== held.folding) {
+          haptic("alignment")
+          setHeld({ ...held, folding })
+        }
+        onWidth(clampColumn(wanted))
       }}
       onPointerUp={(e) => {
-        if (held) keep(held.width + held.x - e.clientX)
+        if (held?.folding) {
+          onWidth(storedColumn())
+          onFold()
+        } else if (held) keep(held.width + held.x - e.clientX)
         setHeld(null)
       }}
       onPointerCancel={() => setHeld(null)}
@@ -393,6 +420,34 @@ function useWindowTitle(title: string) {
   useEffect(() => () => void (document.title = BASE_TITLE), [])
 }
 
+function useMenuKeys(side: { open: boolean; set: (open: boolean) => void }) {
+  const { app } = useApp()
+  const go = useGo()
+  const toggle = useEffectEvent(() => side.set(!side.open))
+  const pick = useEffectEvent((n: number) => {
+    const card = projectCards(app.channels, app.home)[n - 1]
+    if (card) go({ to: "channel", code: card.code })
+  })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isSideKey(e)) return
+      e.preventDefault()
+      keyRan("sidebar")
+      toggle()
+    }
+    const stop = onCommand((c) => {
+      const n = channelOf(c)
+      if (n) pick(n)
+      else if (c === "sidebar") toggle()
+    })
+    window.addEventListener("keydown", onKey)
+    return () => {
+      stop()
+      window.removeEventListener("keydown", onKey)
+    }
+  }, [])
+}
+
 function useLetIn(channel: Channel | null) {
   const asked = useRef<string | null>(null)
   const code = channel?.code ?? null
@@ -411,6 +466,7 @@ function TopBar({
   sideOpen,
   openSide,
   channel,
+  live,
   find,
   crumb,
   task,
@@ -423,6 +479,7 @@ function TopBar({
   sideOpen: boolean
   openSide: () => void
   channel: Channel | null
+  live: boolean
   find: Find | null
   crumb: ReactNode
   task: Task | undefined
@@ -435,7 +492,7 @@ function TopBar({
   const go = useGo()
   const nav = useNav()
   const open = useOpenToType()
-  const needsYou = channel && !channel.waiting ? openAsks(channel).length : 0
+  const needsYou = channel && live ? openAsks(channel).length : 0
   return (
     <header className="v2-bar">
       <div className="v2-bar-lead">
@@ -477,7 +534,7 @@ function TopBar({
         )}
         {!sideOpen && <BarButton icon="search" label={t("v2.palette.open")} onClick={() => window.dispatchEvent(new Event(V2_PALETTE))} />}
         {channel && <BarButton icon="gear" label={t("v2.channel.settings")} active={nav.modal?.kind === "channel"} onClick={() => go({ to: "modal", modal: { kind: "channel" } })} />}
-        {channel && <BarButton icon="panel" label={t("v2.panel")} active={railOpen} controls={RAIL_ID} onClick={toggleRail} />}
+        {channel && live && <BarButton icon="panel" label={t("v2.panel")} active={railOpen} controls={RAIL_ID} onClick={toggleRail} />}
       </div>
       {end}
     </header>
@@ -768,13 +825,13 @@ function Palette({ channel, onSearch }: { channel: Channel | null; onSearch: ((q
   const [open, setOpen] = useState(false)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        setOpen((was) => !was)
-      }
+      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      keyRan("jump")
+      setOpen((was) => !was)
     }
-    const show = () => setOpen(true)
+    const show = (e: Event) => setOpen((was) => (e instanceof CustomEvent && e.detail === PALETTE_TOGGLE ? !was : true))
     window.addEventListener("keydown", key, true)
     window.addEventListener(V2_PALETTE, show)
     return () => {

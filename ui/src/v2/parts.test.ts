@@ -1,6 +1,7 @@
+import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
 import type { ChannelTile, HomeChannel, Person, Spec, Task } from "~/model"
-import { mainChatKeeps, projectCards, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
+import { mainChatKeeps, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -122,5 +123,20 @@ describe("the window title names where you are, nearest first", () => {
   })
   test("a thread title's code marks and stray spaces drop out", () => {
     expect(windowTitle(["Speed up `kiwi listen` ", "kiwi"], "Channels")).toBe("Speed up kiwi listen · kiwi · Channels")
+  })
+})
+
+describe("a sidebar row says what its dot and count show", () => {
+  const card = { title: "kiwi", needsYou: 0, unread: 0, working: 0, lead: null, coordinator: "atlas" } as const
+  test("the title alone when nothing is going on", () => {
+    expect(sideLabel(card)).toBe("kiwi")
+  })
+  test("what needs you wins over unread, and the working count follows", () => {
+    expect(sideLabel({ ...card, needsYou: 3, unread: 9, working: 2 })).toBe("kiwi, 3 need you, 2 working")
+    expect(sideLabel({ ...card, unread: 4 })).toBe("kiwi, 4 unread")
+  })
+  test("an offline orchestrator is said by name", () => {
+    expect(sideLabel({ ...card, lead: "off" })).toBe("kiwi, atlas is offline")
+    expect(sideLabel({ ...card, lead: "off", coordinator: null })).toBe("kiwi")
   })
 })

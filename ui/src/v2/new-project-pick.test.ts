@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { usableFolder, wholeFolder } from "./folder-pick.tsx"
-import { holdFirstAsk, joinedNow, nameFromFolder, readPick } from "./new-project.tsx"
+import { holdFirstAsk, joinedNow } from "./first-ask.ts"
+import { nameFromFolder, readPick } from "./new-project.tsx"
 
 describe("starting a coordinator again remembers what you picked", () => {
   test("the folder, harness, model and effort come back", () => {

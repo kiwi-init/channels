@@ -389,6 +389,14 @@
   outline: none;
 }
 
+.v2-workspace:has(> .v2-grip.is-held) > .v2-rail {
+  transition: opacity var(--quick);
+}
+
+.v2-workspace:has(> .v2-grip.is-folding) > .v2-rail {
+  opacity: 0.4;
+}
+
 .v2-canvas {
   display: flex;
   flex: 1;

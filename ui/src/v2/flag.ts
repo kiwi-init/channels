@@ -44,3 +44,5 @@ export function setV2Look(on: boolean): void {
 }
 
 export const V2_PALETTE = "kiwi:v2:palette"
+
+export const PALETTE_TOGGLE = "toggle"
