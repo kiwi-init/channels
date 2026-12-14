@@ -2,6 +2,27 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.10 — 2026-12-14
+
+Tag [v2026.12.10](https://github.com/kiwi-init/channels/releases/tag/v2026.12.10) · commit [21630cc](https://github.com/kiwi-init/channels/commit/21630cc2893f6e93ae69d1efdc6e2f41f69f8460) · 2026-12-14
+
+First-load JS: 819,360 bytes (-545 since 2026.12.9)
+
+### Features
+
+- **kiwi seat list:** this computer's agent sessions and what each is doing, for other tools (--json) ([#2865](https://github.com/kiwi-init/channels/pull/2865)) ([cbcfcc6](https://github.com/kiwi-init/channels/commit/cbcfcc6d85ccd4ccc02c3b0959e61f10fb24d9f1))
+- kiwi://open: a link that opens the app at a channel's ask or task, and kiwi seat list gives it ([#2871](https://github.com/kiwi-init/channels/pull/2871)) ([bda7861](https://github.com/kiwi-init/channels/commit/bda7861417d7994a695b6dc989269244b1b3fdd4))
+- **Wake:** the daemon resumes a Claude Code background session that fell asleep (T1755) ([#2872](https://github.com/kiwi-init/channels/pull/2872)) ([4cc0ff9](https://github.com/kiwi-init/channels/commit/4cc0ff92e67e1abd029b7acdf55d1a3d8cd65792))
+
+### Fixes
+
+- A backgrounded kiwi listen or kiwi join ends when its agent does ([#2867](https://github.com/kiwi-init/channels/pull/2867)) ([51b5e0b](https://github.com/kiwi-init/channels/commit/51b5e0b21e3c3e246940cdb954031fcc8345763a))
+- **Windows:** the kiwi CLI runs its command instead of exiting silently ([#2870](https://github.com/kiwi-init/channels/pull/2870)) ([2012be4](https://github.com/kiwi-init/channels/commit/2012be49bf8e44ac9199bdd14ede6a8083a94cf4))
+
+### Performance
+
+- The app's first load fits its budget again: open links and a pending join load when used ([#2873](https://github.com/kiwi-init/channels/pull/2873)) ([21630cc](https://github.com/kiwi-init/channels/commit/21630cc2893f6e93ae69d1efdc6e2f41f69f8460))
+
 ## 2026.12.9 — 2026-12-12
 
 Tag [v2026.12.9](https://github.com/kiwi-init/channels/releases/tag/v2026.12.9) · commit [71efc53](https://github.com/kiwi-init/channels/commit/71efc53ab387329c8893dfd0b160844fbaa05b3e) · 2026-12-12
