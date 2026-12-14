@@ -83,6 +83,7 @@ export default {
   "v2.new.folder.whole": "홈 폴더나 디스크 전체라서 에이전트가 작업할 수 없어요. 프로젝트 폴더를 고르세요.",
   "v2.people.earlier": "이전 대화 ({count})",
   "v2.new.folder.choose": "폴더 선택…",
+  "v2.new.folder.recent": "최근 폴더",
   "v2.new.folder.change": "변경",
   "v2.new.folder.placeholder": "~/code/my-app",
   "v2.new.coordinator": "오케스트레이터",

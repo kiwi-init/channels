@@ -84,6 +84,7 @@ const words = {
   "v2.new.folder.whole": "That's a whole home folder or disk, which no agent can work in. Choose your project's own folder.",
   "v2.people.earlier": "Earlier conversations ({count})",
   "v2.new.folder.choose": "Choose a folder…",
+  "v2.new.folder.recent": "Recent folders",
   "v2.new.folder.change": "Change",
   "v2.new.folder.placeholder": "~/code/my-app",
   "v2.new.coordinator": "Orchestrator",

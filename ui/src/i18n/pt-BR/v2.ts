@@ -83,6 +83,7 @@ export default {
   "v2.new.folder.whole": "Essa é uma pasta pessoal inteira ou um disco, onde nenhum agente consegue trabalhar. Escolha a pasta do seu projeto.",
   "v2.people.earlier": "Conversas anteriores ({count})",
   "v2.new.folder.choose": "Escolher uma pasta…",
+  "v2.new.folder.recent": "Pastas recentes",
   "v2.new.folder.change": "Trocar",
   "v2.new.folder.placeholder": "~/code/my-app",
   "v2.new.coordinator": "Orquestrador",

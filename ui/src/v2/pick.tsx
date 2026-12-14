@@ -1,6 +1,8 @@
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react"
 
 import { cx } from "~/kit/bits"
+import { Track } from "~/kit/glide"
+import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 
 export interface PickOption {
@@ -11,7 +13,58 @@ export interface PickOption {
   disabled?: boolean
 }
 
-export function Pick({ label, value, options, onChange, className }: { label: string; value: string; options: readonly PickOption[]; onChange: (id: string) => void; className?: string }) {
+export const CHIPS_MAX = 5
+
+export function chipsOf(options: readonly PickOption[], value: string): PickOption[] | null {
+  const shown = options.filter((o) => !o.disabled || o.id === value)
+  return shown.length >= 2 && shown.length <= CHIPS_MAX ? shown : null
+}
+
+export function Pick({
+  label,
+  value,
+  options,
+  onChange,
+  className,
+  chips,
+}: {
+  label: string
+  value: string
+  options: readonly PickOption[]
+  onChange: (id: string) => void
+  className?: string
+  chips?: boolean
+}) {
+  const few = chips ? chipsOf(options, value) : null
+  if (few) return <Chips label={label} value={value} options={few} onChange={onChange} className={className} />
+  return <Menu label={label} value={value} options={options} onChange={onChange} className={className} />
+}
+
+function Chips({ label, value, options, onChange, className }: { label: string; value: string; options: readonly PickOption[]; onChange: (id: string) => void; className?: string | undefined }) {
+  return (
+    <Track className={cx("seg v2-chips", className)} role="group" aria-label={label}>
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          aria-pressed={o.id === value}
+          disabled={o.disabled && o.id !== value}
+          title={o.note}
+          onClick={() => {
+            if (o.id === value) return
+            haptic("alignment")
+            onChange(o.id)
+          }}
+        >
+          {o.icon && <span className="v2-pick-icon">{o.icon}</span>}
+          {o.label}
+        </button>
+      ))}
+    </Track>
+  )
+}
+
+function Menu({ label, value, options, onChange, className }: { label: string; value: string; options: readonly PickOption[]; onChange: (id: string) => void; className?: string | undefined }) {
   const id = useId()
   const anchor = `--pick${id.replace(/[^A-Za-z0-9_-]/g, "")}`
   const list = useRef<HTMLDivElement>(null)

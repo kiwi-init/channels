@@ -83,6 +83,7 @@ export default {
   "v2.new.folder.whole": "这是整个主文件夹或磁盘，智能体无法在这里工作。请选择项目自己的文件夹。",
   "v2.people.earlier": "更早的对话 ({count})",
   "v2.new.folder.choose": "选择文件夹…",
+  "v2.new.folder.recent": "最近的文件夹",
   "v2.new.folder.change": "更改",
   "v2.new.folder.placeholder": "~/code/my-app",
   "v2.new.coordinator": "编排者",

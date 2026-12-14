@@ -11,7 +11,7 @@ import { kitOf, spawnChoices } from "~/live/harness-rows"
 import { store } from "~/live/value"
 import type { Actions, Channel } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
-import { FolderPick, usableFolder } from "~/v2/folder-pick"
+import { FolderPick, noteFolder, usableFolder } from "~/v2/folder-pick"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { useTrap } from "~/v2/trap"
@@ -60,6 +60,7 @@ function lastPick(): Pick {
 }
 
 function keepPick(pick: Pick): void {
+  noteFolder(pick.folder)
   try {
     localStorage.setItem(FOLDER_KEY, pick.folder.trim())
     localStorage.setItem(PICK_KEY, JSON.stringify({ harness: pick.harness, ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) }))
@@ -105,6 +106,7 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
       <div className="v2-new-field">
         <span>{t("v2.new.coordinator")}</span>
         <Pick
+          chips
           label={t("v2.new.coordinator")}
           className="is-field"
           value={pick.harness}
