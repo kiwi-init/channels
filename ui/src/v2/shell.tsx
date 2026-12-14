@@ -41,6 +41,7 @@ import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
 
 const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
 const SpecsPage = later(() => import("~/v2/specs-page").then((m) => m.SpecsPage))
+const SpecPage = later(() => import("~/specs/page").then((m) => m.SpecPage))
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
 const JoinSheet = later(() => import("~/v2/join").then((m) => m.JoinSheet))
@@ -695,9 +696,22 @@ function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null })
 }
 
 function PageView({ channel, view }: { channel: Channel; view: View }) {
+  const spec = view.kind === "spec" ? channel.specs?.find((s) => s.ask === view.ask) : undefined
   return (
     <main className="v2-canvas v2-page">
-      <Suspense fallback={null}>{view.kind === "specs" ? <SpecsPage channel={channel} /> : <Page channel={channel} view={view} />}</Suspense>
+      <Suspense fallback={null}>
+        {view.kind === "specs" ? (
+          <SpecsPage channel={channel} />
+        ) : view.kind === "spec" ? (
+          spec ? (
+            <SpecPage key={`${channel.code}:${spec.ask}`} channel={channel} spec={spec} tactile />
+          ) : (
+            <SpecsPage channel={channel} />
+          )
+        ) : (
+          <Page channel={channel} view={view} />
+        )}
+      </Suspense>
     </main>
   )
 }
