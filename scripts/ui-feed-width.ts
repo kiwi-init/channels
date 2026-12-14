@@ -131,10 +131,14 @@ async function check(browser: Browser, target: (typeof FEEDS)[number], place: "a
     const widths = new Set([start.width]);
     for (const [step, back, act] of await steps(page, target.feed, target.height)) {
       await act();
-      // Crossing into the narrow layout mounts the panel from a lazily loaded chunk (its Suspense fallback is empty),
-      // so wait for the feed to be back before letting it settle.
-      await page.locator(target.feed).first().waitFor({ timeout: 15_000 });
       await page.waitForTimeout(WAIT_MS);
+      // Crossing into the narrow layout moves a thread from its pane into the narrow panel, which mounts from a lazily
+      // loaded chunk (its Suspense fallback is empty). Right after the resize the old pane can still be there, so look
+      // once the step has settled, and if the feed is between the two, wait for it and let it settle again.
+      if (!(await feed.count())) {
+        await feed.first().waitFor({ timeout: 15_000 });
+        await page.waitForTimeout(WAIT_MS);
+      }
       const now = await read(page, target.feed, start.row);
       widths.add(now.width);
       if (now.room > 0.5) fails.push(`${step}: ${Math.round(now.room)}px of blank room under the last line`);
