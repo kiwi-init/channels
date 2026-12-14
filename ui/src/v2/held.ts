@@ -51,6 +51,13 @@ export function undoHeld(id?: string): Held | null {
   return { id: e.id, label: e.label, until: e.until, ms: e.ms }
 }
 
+export function settleHeld(id: string): void {
+  const e = take(id)
+  if (!e) return
+  emit()
+  e.run()
+}
+
 export function flushHeld(): void {
   const due = entries
   entries = []
