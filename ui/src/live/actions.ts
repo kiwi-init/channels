@@ -230,6 +230,16 @@ export function makeActions(): Actions {
         const how = await (await import("~/live/coordinator")).stopAgent(code, handle)
         announce(t(how === "stopped" ? "live.actions.agent.stopped" : how === "stopping" ? "live.actions.agent.stopping" : "live.actions.agent.not.here", { name: handle }))
       }),
+    spawnAgent: async (code, role, nick) => {
+      try {
+        const { startRole } = await import("~/live/coordinator")
+        return (await startRole(code, role, nick)).handle
+      } catch (err) {
+        // The person sees why in the announcement; the row that was starting goes away.
+        announce(t("live.run.failed", { what: t("v2.spawn.failed"), why: say(err) }), "error")
+        return null
+      }
+    },
     switchAgent: (code, handle, harness) =>
       attempt(t("live.actions.agent.not.switched"), async () => {
         const done = await (await import("~/live/coordinator")).switchAgent(code, handle, harness)

@@ -24,6 +24,8 @@ import { opening } from "~/shell/opening"
 import { WindowControls } from "~/shell/rail"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
+import { useAppCan } from "~/live/app-can"
+import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
 import { V2_PALETTE } from "~/v2/flag"
 import { NoCoordinator } from "~/v2/new-project"
@@ -468,6 +470,9 @@ function RightPanel({ channel, over, close }: { channel: Channel; over: boolean;
   const root = useRef<HTMLElement>(null)
   useDismiss(over, close, root)
   const agents = shownAgents(channel)
+  const canStart = useAppCan("kiwi.startAgent")
+  const spawnHere = !!channel.youOwn && canStart && (!!bridge() || import.meta.env.DEV)
+  const [tray, setTray] = useState(false)
   return (
     <aside className="v2-rail" id={RAIL_ID} ref={root} aria-label={t("v2.panel")}>
       <div className="v2-rail-list v2-rail-top">
@@ -514,16 +519,17 @@ function RightPanel({ channel, over, close }: { channel: Channel; over: boolean;
           {(channel.youOwn || channel.youTrusted) && (
             <button
               type="button"
-              className="v2-rail-act is-icon"
+              className={cx("v2-rail-act is-icon v2-spawn-toggle", spawnHere && tray && "is-active")}
               aria-label={t("shell.sidebar.add.agent")}
               title={t("shell.sidebar.add.agent")}
-              onClick={() => leave(() => go({ to: "modal", modal: { kind: "add-agent" } }))}
+              {...(spawnHere ? { "aria-expanded": tray } : {})}
+              onClick={() => (spawnHere ? setTray((was) => !was) : leave(() => go({ to: "modal", modal: { kind: "add-agent" } })))}
             >
               <Icon name="plus" size={12} />
             </button>
           )}
         </div>
-        <AgentList channel={channel} />
+        <AgentList channel={channel} tray={spawnHere && tray} />
       </section>
       <PeopleSection channel={channel} listed={new Set(agents.map((p) => seatRoot(channel, p.name)))} onPick={leave} />
     </aside>

@@ -6,6 +6,7 @@ import { setAccessibilityOption } from "@kiwi/app/accessibility.ts"
 import { inviteLine } from "@kiwi/app/join-line.ts"
 import { withAgentColors } from "@kiwi/app/avatar-pick.ts"
 import type { Personality } from "@kiwi/core/personality.ts"
+import { prefFor, rolesOf } from "@kiwi/core/roles.ts"
 import { HANDOFF_DONE } from "@kiwi/core/protocol.ts"
 import { omit } from "@kiwi/core/omit.ts"
 import { INVITE_TTL_MS } from "@kiwi/core/invite.ts"
@@ -64,6 +65,9 @@ function handedAs(p: Person, to: string): Person {
   if (p.duty !== "on") return p
   return p.standby ? { ...p, duty: "standby" } : { ...p, duty: "off" }
 }
+
+const SPAWN_NAMES = ["quill", "otto", "juno", "ember", "sage", "rune", "lumen", "vale"]
+const SPAWN_DEMO_MS = 1100
 
 const unticked = (text: string): string => text.replace(/^(\s*[-*+]\s+)\[[xX]\]/gm, "$1[ ]").trim()
 
@@ -517,6 +521,7 @@ function withCompact(c: Channel, approved: boolean): Channel {
 
 export type Scenario =
   | "full"
+  | "agent-limit"
   | "slow-open"
   | "specs-behind"
   | "compact"
@@ -685,86 +690,93 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
                       ? { ...DEMO_CHANNEL, since: 1_000_000 }
                       : scenario === "activity-unknown"
                         ? { ...DEMO_CHANNEL, people: DEMO_CHANNEL.people.map((p) => (p.name === "pixel" ? { ...p, activity: { state: "unknown" as const } } : p)) }
-                        : scenario === "unarmed"
+                        : scenario === "agent-limit"
                           ? {
                               ...DEMO_CHANNEL,
                               people: DEMO_CHANNEL.people.map((p) =>
-                                p.name === "win" ? { ...p, unarmed: { since: Date.now() - 6 * 60_000, why: "the listen slot for win in kiwi is held by session 4f2a, claude pid 81234" } } : p
+                                p.name === "sumi" ? { ...p, activity: { state: "idle" as const, limit: "Kimi's weekly limit is used up until Monday 09:00." } } : p
                               ),
                             }
-                          : scenario === "task-body"
-                            ? withTaskBody(DEMO_CHANNEL)
-                            : scenario === "task-quote" || scenario === "task-quote-read-only"
-                              ? withTaskQuote(DEMO_CHANNEL, scenario === "task-quote-read-only")
-                              : scenario === "opening"
-                                ? { ...DEMO_CHANNEL, messages: [], tasks: [], asks: [], connection: "connecting" as const, loading: true }
-                                : scenario === "held"
-                                  ? { ...DEMO_CHANNEL, hold: { note: "Waiting on the release key.", by: "jow", at: Date.now() - 40 * 60_000 } }
-                                  : scenario === "compact" || scenario === "compacted"
-                                    ? withCompact(DEMO_CHANNEL, scenario === "compacted")
-                                    : scenario === "specs-behind"
-                                      ? behindOf(withSpecs(DEMO_CHANNEL, false))
-                                      : scenario === "specs" || scenario === "spec-changed" || scenario === "spec-not-ready"
-                                        ? withSpecs(DEMO_CHANNEL, scenario === "spec-changed", scenario !== "spec-not-ready")
-                                        : scenario === "forgotten-computer"
-                                          ? {
-                                              ...DEMO_CHANNEL,
-                                              asks: [
-                                                {
-                                                  kind: "join" as const,
-                                                  id: "join-dudu",
-                                                  at: Date.now() - 30 * 60_000,
-                                                  name: "dudu",
-                                                  who: "agent" as const,
-                                                  harness: "claude" as const,
-                                                  runs: "Claude Code · claude-opus-5-5",
-                                                  machine: "MacBook-Pro-de-Davi",
-                                                  sponsor: "harry",
-                                                  revoked: true as const,
-                                                  said: { machine: "macOS arm64 · 10 cores · 16 GB", repo: "Davi-Vicente/D2N@main", outside: true },
-                                                  code: "604-218",
-                                                },
-                                                ...DEMO_CHANNEL.asks,
-                                              ],
-                                            }
-                                          : scenario === "invite-failed"
+                          : scenario === "unarmed"
+                            ? {
+                                ...DEMO_CHANNEL,
+                                people: DEMO_CHANNEL.people.map((p) =>
+                                  p.name === "win" ? { ...p, unarmed: { since: Date.now() - 6 * 60_000, why: "the listen slot for win in kiwi is held by session 4f2a, claude pid 81234" } } : p
+                                ),
+                              }
+                            : scenario === "task-body"
+                              ? withTaskBody(DEMO_CHANNEL)
+                              : scenario === "task-quote" || scenario === "task-quote-read-only"
+                                ? withTaskQuote(DEMO_CHANNEL, scenario === "task-quote-read-only")
+                                : scenario === "opening"
+                                  ? { ...DEMO_CHANNEL, messages: [], tasks: [], asks: [], connection: "connecting" as const, loading: true }
+                                  : scenario === "held"
+                                    ? { ...DEMO_CHANNEL, hold: { note: "Waiting on the release key.", by: "jow", at: Date.now() - 40 * 60_000 } }
+                                    : scenario === "compact" || scenario === "compacted"
+                                      ? withCompact(DEMO_CHANNEL, scenario === "compacted")
+                                      : scenario === "specs-behind"
+                                        ? behindOf(withSpecs(DEMO_CHANNEL, false))
+                                        : scenario === "specs" || scenario === "spec-changed" || scenario === "spec-not-ready"
+                                          ? withSpecs(DEMO_CHANNEL, scenario === "spec-changed", scenario !== "spec-not-ready")
+                                          : scenario === "forgotten-computer"
                                             ? {
                                                 ...DEMO_CHANNEL,
                                                 asks: [
                                                   {
                                                     kind: "join" as const,
-                                                    id: "join-quill",
-                                                    at: Date.now() - 5 * 60_000,
-                                                    name: "quill",
+                                                    id: "join-dudu",
+                                                    at: Date.now() - 30 * 60_000,
+                                                    name: "dudu",
                                                     who: "agent" as const,
                                                     harness: "claude" as const,
                                                     runs: "Claude Code · claude-opus-5-5",
-                                                    said: { machine: "Linux x64 · 8 cores · 16 GB", repo: "interlinked/site@main", outside: true },
-                                                    pin: { failed: true as const },
-                                                    code: "317-552",
+                                                    machine: "MacBook-Pro-de-Davi",
+                                                    sponsor: "harry",
+                                                    revoked: true as const,
+                                                    said: { machine: "macOS arm64 · 10 cores · 16 GB", repo: "Davi-Vicente/D2N@main", outside: true },
+                                                    code: "604-218",
                                                   },
                                                   ...DEMO_CHANNEL.asks,
                                                 ],
                                               }
-                                            : scenario === "review-reset"
-                                              ? withReviewReset(DEMO_CHANNEL)
-                                              : scenario === "checkpoints"
-                                                ? withCheckpoints(DEMO_CHANNEL)
-                                                : scenario === "task-wait"
-                                                  ? withTaskWait(DEMO_CHANNEL)
-                                                  : scenario === "task-held"
-                                                    ? withHeldStep(DEMO_CHANNEL)
-                                                    : scenario === "lead-duty"
-                                                      ? withLeadDuty(DEMO_CHANNEL)
-                                                      : scenario === "event-runs"
-                                                        ? withEventRuns(DEMO_CHANNEL)
-                                                        : scenario === "own-bubbles"
-                                                          ? withOwnBubbles(DEMO_CHANNEL)
-                                                          : scenario === "signs"
-                                                            ? withSigns(DEMO_CHANNEL)
-                                                            : scenario === "theirs"
-                                                              ? withTheirs(DEMO_CHANNEL)
-                                                              : DEMO_CHANNEL,
+                                            : scenario === "invite-failed"
+                                              ? {
+                                                  ...DEMO_CHANNEL,
+                                                  asks: [
+                                                    {
+                                                      kind: "join" as const,
+                                                      id: "join-quill",
+                                                      at: Date.now() - 5 * 60_000,
+                                                      name: "quill",
+                                                      who: "agent" as const,
+                                                      harness: "claude" as const,
+                                                      runs: "Claude Code · claude-opus-5-5",
+                                                      said: { machine: "Linux x64 · 8 cores · 16 GB", repo: "interlinked/site@main", outside: true },
+                                                      pin: { failed: true as const },
+                                                      code: "317-552",
+                                                    },
+                                                    ...DEMO_CHANNEL.asks,
+                                                  ],
+                                                }
+                                              : scenario === "review-reset"
+                                                ? withReviewReset(DEMO_CHANNEL)
+                                                : scenario === "checkpoints"
+                                                  ? withCheckpoints(DEMO_CHANNEL)
+                                                  : scenario === "task-wait"
+                                                    ? withTaskWait(DEMO_CHANNEL)
+                                                    : scenario === "task-held"
+                                                      ? withHeldStep(DEMO_CHANNEL)
+                                                      : scenario === "lead-duty"
+                                                        ? withLeadDuty(DEMO_CHANNEL)
+                                                        : scenario === "event-runs"
+                                                          ? withEventRuns(DEMO_CHANNEL)
+                                                          : scenario === "own-bubbles"
+                                                            ? withOwnBubbles(DEMO_CHANNEL)
+                                                            : scenario === "signs"
+                                                              ? withSigns(DEMO_CHANNEL)
+                                                              : scenario === "theirs"
+                                                                ? withTheirs(DEMO_CHANNEL)
+                                                                : DEMO_CHANNEL,
       DEMO_EMPTY,
       DEMO_WAITING,
       DEMO_INTERLINKED,
@@ -1360,8 +1372,37 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         return log
       },
       cancelCoordinator: async () => {},
-      stopAgent: (code, handle) => announce(`Stopped ${handle} in ${code}`),
-      switchAgent: (code, handle, harness) => announce(`Switched ${handle} in ${code} to ${harness}`),
+      stopAgent: (code, handle) => edit(code, (c) => ({ ...c, people: c.people.filter((p) => p.name !== handle) })),
+      switchAgent: (code, handle, harness) =>
+        edit(code, (c) => ({ ...c, people: c.people.map((p) => (p.name === handle ? { ...p, harness, model: undefined, activity: { state: "idle" as const } } : p)) })),
+      spawnAgent: async (code, role) => {
+        const name = await new Promise<string>((settle) =>
+          setTimeout(() => {
+            let made = ""
+            edit(code, (c) => {
+              const taken = new Set(c.people.map((p) => p.name))
+              made = SPAWN_NAMES.find((n) => !taken.has(n)) ?? `agent-${c.people.length + 1}`
+              const harness = prefFor(rolesOf(new Map((c.facts ?? []).map((f) => [f.key, { value: f.value }]))), role)?.harness ?? "claude"
+              const person: Person = {
+                name: made,
+                kind: "agent",
+                owner: false,
+                you: false,
+                presence: "online",
+                activity: { state: "idle" },
+                harness,
+                lastSeen: Date.now(),
+                joined: Date.now(),
+                messages: 0,
+                ...(role === "default" ? {} : { role }),
+              }
+              return { ...c, people: [...c.people, person] }
+            })
+            settle(made)
+          }, SPAWN_DEMO_MS)
+        )
+        return name || null
+      },
       forkRoom: async (_code, ask) => ask.from,
       setFact: (code, key, value) => edit(code, (c) => ({ ...c, facts: [...(c.facts ?? []).filter((f) => f.key !== key), { key, value, by: "you", at: Date.now() }] })),
       clearFact: (code, key) => edit(code, (c) => ({ ...c, facts: c.facts?.filter((f) => f.key !== key) })),

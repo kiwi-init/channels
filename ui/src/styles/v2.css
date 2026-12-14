@@ -4130,3 +4130,116 @@
 .v2 .gh-card :is(.gh-checks, .gh-card-foot) {
   border-top: 0;
 }
+
+.v2-spawn {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 8px 8px;
+  animation: v2-pop var(--quick);
+}
+
+.v2-spawn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: var(--gf-tile);
+  color: var(--ink-2);
+  font: 500 var(--t-meta) var(--ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    scale var(--quick),
+    background var(--quick),
+    color var(--quick);
+}
+
+.v2-spawn-chip:hover {
+  background: var(--wash-2);
+  color: var(--ink);
+}
+
+.v2-spawn-chip:active {
+  scale: var(--press);
+}
+
+.v2-spawn-chip.is-quiet {
+  background: none;
+  color: var(--ink-3);
+}
+
+.v2-spawn-count {
+  color: var(--ink);
+  font: 500 var(--t-stamp) var(--mono);
+  animation: v2-count-pop var(--settle);
+}
+
+@keyframes v2-count-pop {
+  from {
+    transform: scale(1.5);
+  }
+}
+
+.v2-agent-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.v2-agent-open {
+  transition: opacity var(--quick);
+}
+
+.v2-agent-row.is-held > .v2-agent-open {
+  opacity: 0.45;
+}
+
+.v2-agent-row.is-held .v2-rail-logo > *,
+.v2-agent-row.is-starting {
+  animation: v2-row-in var(--glide);
+}
+
+@keyframes v2-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.v2-agent-row > .v2-agent-undo {
+  align-self: center;
+  color: var(--ink);
+}
+
+.v2-agent-row.is-starting {
+  cursor: default;
+}
+
+.v2-agent-row.is-starting > .v2-agent-open {
+  cursor: default;
+}
+
+.v2-agent-drain {
+  position: absolute;
+  inset-inline: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: var(--r-tick);
+  background: var(--muted);
+  transform-origin: left;
+  animation: v2-drain var(--hold) linear forwards;
+  pointer-events: none;
+}
+
+@keyframes v2-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}

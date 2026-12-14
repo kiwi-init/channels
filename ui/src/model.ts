@@ -934,6 +934,7 @@ export interface Actions {
   forkRoom(code: string, ask: ForkAsk): Promise<string>
   cancelCoordinator(code: string): Promise<void>
   stopAgent(code: string, handle: string): void
+  spawnAgent(code: string, role: string, nick: string): Promise<string | null>
   switchAgent(code: string, handle: string, harness: SpawnHarness): void
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
