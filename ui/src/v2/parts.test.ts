@@ -1,7 +1,7 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
 import type { ChannelTile, HomeChannel, Person, Spec, Task } from "~/model"
-import { mainChatKeeps, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf } from "~/v2/parts"
+import { mainChatKeeps, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -112,6 +112,17 @@ describe("a project's specs, as rooms: what waits on you, what's working, what's
     const tasks = [task(9, { owner: "win" }), task(10, { owner: "pixel" }), task(11, { owner: "nova", cancelled: true })]
     expect(specHarnesses({ people, tasks }, { tasks: [9, 10, 11], planner: "maya" })).toEqual(["claude"])
     expect(specHarnesses({ people, tasks }, { tasks: [9], planner: "nova" })).toEqual(["claude", "codex"])
+  })
+})
+
+describe("the window title names where you are, nearest first", () => {
+  test("place, then channel, then the app", () => {
+    expect(windowTitle(["# releases", "kiwi"], "Channels")).toBe("# releases · kiwi · Channels")
+    expect(windowTitle([null, "kiwi"], "Channels")).toBe("kiwi · Channels")
+    expect(windowTitle([undefined, undefined], "Channels")).toBe("Channels")
+  })
+  test("a thread title's code marks and stray spaces drop out", () => {
+    expect(windowTitle(["Speed up `kiwi listen` ", "kiwi"], "Channels")).toBe("Speed up kiwi listen · kiwi · Channels")
   })
 })
 

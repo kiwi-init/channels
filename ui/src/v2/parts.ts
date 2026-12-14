@@ -89,6 +89,9 @@ export function projectCards(tiles: readonly ChannelTile[], home: readonly HomeC
     .sort((a, b) => b.needsYou - a.needsYou || b.last - a.last)
 }
 
+export const windowTitle = (parts: readonly (string | null | undefined)[], base: string): string =>
+  [...parts.map((p) => p?.replaceAll("`", "").trim()).filter((p): p is string => !!p), base].join(" · ")
+
 export function sideLabel(card: Pick<ProjectCard, "title" | "needsYou" | "unread" | "working" | "lead" | "coordinator">): string {
   const parts = [card.title]
   if (card.needsYou > 0) parts.push(t("v2.channel.needs", { count: card.needsYou }))
