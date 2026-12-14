@@ -11,7 +11,7 @@ import { UNDO_HOLD_MS } from "~/kit/hold"
 import { announce } from "~/kit/toasts"
 import { useApp, useGo, useNav } from "~/nav"
 import { V2_PALETTE } from "~/v2/flag"
-import { askedTiles, projectCards, type ProjectCard } from "~/v2/parts"
+import { askedTiles, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
 
 const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards))
 
@@ -219,6 +219,7 @@ function ChannelRow({ card, on, pick, onMenu, onRead }: { card: ProjectCard; on:
         type="button"
         className={cx("v2-side-row", on && "is-current")}
         aria-current={on ? "page" : undefined}
+        aria-label={sideLabel(card)}
         onClick={pick}
         onContextMenu={(e) => {
           e.preventDefault()
