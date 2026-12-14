@@ -7,7 +7,7 @@ export interface Clock {
   clear: (timer: unknown) => void
 }
 
-const realClock: Clock = {
+export const realClock: Clock = {
   set: (run, ms) => setTimeout(run, ms),
   clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 }

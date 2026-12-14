@@ -5328,3 +5328,94 @@
   color: var(--ink);
   box-shadow: var(--live-edge);
 }
+
+.v2-route-next {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 4px;
+  color: var(--ink-2);
+  font: 500 var(--t-meta) var(--ui);
+  animation: v2-pop var(--quick);
+}
+
+.v2-route-next > .icon {
+  color: var(--muted);
+}
+
+.v2-route-order li {
+  transition:
+    transform var(--glide),
+    background var(--quick);
+}
+
+.v2-route-order.is-sorting li {
+  user-select: none;
+}
+
+.v2-route-order li.is-held {
+  position: relative;
+  z-index: 1;
+  background: var(--ground);
+  box-shadow: var(--shadow-card);
+  transition: background var(--quick);
+}
+
+.v2-route-rank.is-grab {
+  display: inline-grid;
+  place-items: center;
+  height: var(--ctl-sm);
+  border-radius: var(--r-tag);
+  touch-action: none;
+  cursor: grab;
+}
+
+.v2-route-rank.is-grab:hover {
+  background: var(--g-tile);
+}
+
+.v2-route-order.is-sorting .v2-route-rank.is-grab {
+  cursor: grabbing;
+}
+
+.v2-route-stepper {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.v2-route-stepper .v2-route-priority {
+  width: 2rem;
+}
+
+.v2-cable.is-snapped path {
+  stroke-dasharray: none;
+}
+
+.v2-route-undo {
+  position: sticky;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--r-ctl);
+  background: var(--ground);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+  font: 500 var(--t-meta) var(--ui);
+  animation: v2-pop var(--quick);
+}
+
+.v2-route-undo > .v2-rail-act {
+  margin-left: 0;
+  color: var(--ink);
+}
+
+.v2-route-undo > .v2-agent-drain {
+  inset-inline: 12px;
+  bottom: 2px;
+}
