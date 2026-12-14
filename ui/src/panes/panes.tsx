@@ -1,6 +1,17 @@
 import "~/i18n/en/shell-later"
 import "~/styles/panes.css"
-import { Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
+import {
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react"
 import { createPortal } from "react-dom"
 
 import { cx, IconButton } from "~/kit/bits"
@@ -457,27 +468,47 @@ export function Panes({ channel, label, main, place, now }: { channel: Channel; 
   )
 }
 
+const KEY_STEP = 16
+const KEY_STEP_BIG = 64
+
 function Gap({ code, split, box, at, host, probe }: { code: string; split: Split; box: Box; at: Len; host: RefObject<HTMLDivElement | null>; probe: RefObject<HTMLElement | null> }) {
   const row = split.dir === "row"
-  const down = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const fix = split.fix
+  const measure = () => {
     const el = host.current
-    if (!el || e.button !== 0) return
-    e.preventDefault()
-    const grip = e.currentTarget
-    grip.setPointerCapture(e.pointerId)
+    if (!el) return null
     const r = el.getBoundingClientRect()
     const side = probe.current?.offsetWidth ?? 0
     const whole = row ? r.width : r.height
     const from = (row ? r.left : r.top) + pixels(row ? box.x : box.y, whole, side)
     const size = pixels(row ? box.w : box.h, whole, side)
     const least = Math.min(size / 2, row ? MIN_W : MIN_H)
-    const fix = split.fix
-    const root = document.documentElement
-    root.dataset.resizing = row ? "panes-row" : "panes-column"
-    const move = (m: PointerEvent) => {
-      const first = Math.min(size - least, Math.max(least, (row ? m.clientX : m.clientY) - from))
+    const place = (at: number) => {
+      const first = Math.min(size - least, Math.max(least, at))
       resizeSplit(code, split.id, fix ? { px: fix.side === "a" ? first : size - first } : { ratio: first / size })
     }
+    return { from, size, least, place }
+  }
+  const keys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? KEY_STEP_BIG : KEY_STEP
+    const by = e.key === (row ? "ArrowLeft" : "ArrowUp") ? -step : e.key === (row ? "ArrowRight" : "ArrowDown") ? step : 0
+    if (!by && e.key !== "Home" && e.key !== "End") return
+    const m = measure()
+    if (!m) return
+    e.preventDefault()
+    const g = e.currentTarget.getBoundingClientRect()
+    const now = (row ? g.left + g.width / 2 : g.top + g.height / 2) - m.from
+    m.place(e.key === "Home" ? m.least : e.key === "End" ? m.size - m.least : now + by)
+  }
+  const down = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const m = e.button === 0 ? measure() : null
+    if (!m) return
+    e.preventDefault()
+    const grip = e.currentTarget
+    grip.setPointerCapture(e.pointerId)
+    const root = document.documentElement
+    root.dataset.resizing = row ? "panes-row" : "panes-column"
+    const move = (p: PointerEvent) => m.place((row ? p.clientX : p.clientY) - m.from)
     const end = () => {
       grip.removeEventListener("pointermove", move)
       grip.removeEventListener("pointerup", end)
@@ -492,9 +523,13 @@ function Gap({ code, split, box, at, host, probe }: { code: string; split: Split
     <div
       className={cx("pane-gap", row ? "is-row" : "is-column", split.fix && "is-dock")}
       role="separator"
+      tabIndex={0}
+      aria-label={t("panes.resize")}
       aria-orientation={row ? "vertical" : "horizontal"}
+      {...(fix ? {} : { "aria-valuenow": Math.round(split.ratio * 100), "aria-valuemin": 0, "aria-valuemax": 100 })}
       style={row ? { left: css(at), top: css(box.y), height: css(box.h) } : { top: css(at), left: css(box.x), width: css(box.w) }}
       onPointerDown={down}
+      onKeyDown={keys}
     />
   )
 }

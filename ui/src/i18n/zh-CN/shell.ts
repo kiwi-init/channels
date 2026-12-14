@@ -157,6 +157,7 @@ export default {
   "panes.blank.agents": "智能体",
   "panes.blank.github": "GitHub",
   "panes.move": "拖动以移动",
+  "panes.resize": "拖动或用方向键调整大小",
   "panes.page.done": "已完成",
   "panes.page.prs": "拉取请求",
   "panes.page.issues": "Issue",

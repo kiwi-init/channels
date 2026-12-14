@@ -242,6 +242,7 @@ const words = {
   "panes.blank.agents": "Agents",
   "panes.blank.github": "GitHub",
   "panes.move": "Drag to move",
+  "panes.resize": "Drag or use the arrow keys to resize",
   "panes.page.done": "Done",
   "panes.page.prs": "Pull requests",
   "panes.page.issues": "Issues",

@@ -158,6 +158,7 @@ export default {
   "panes.blank.agents": "에이전트",
   "panes.blank.github": "GitHub",
   "panes.move": "끌어서 이동",
+  "panes.resize": "끌거나 화살표 키로 크기 조절",
   "panes.page.done": "완료",
   "panes.page.prs": "풀 리퀘스트",
   "panes.page.issues": "이슈",

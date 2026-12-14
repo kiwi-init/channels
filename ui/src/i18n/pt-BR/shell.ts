@@ -158,6 +158,7 @@ export default {
   "panes.blank.agents": "Agentes",
   "panes.blank.github": "GitHub",
   "panes.move": "Arraste para mover",
+  "panes.resize": "Arraste ou use as setas para redimensionar",
   "panes.page.done": "Concluídas",
   "panes.page.prs": "Pull requests",
   "panes.page.issues": "Issues",
