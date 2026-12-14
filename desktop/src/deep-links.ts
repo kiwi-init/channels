@@ -1,3 +1,4 @@
+import { openAt } from "@kiwi/core/open-link.ts";
 import { host } from "./host.ts";
 
 export const JOIN_SCHEME = "kiwi";
@@ -15,7 +16,8 @@ export function takeDeepLink(): string | null {
   return link;
 }
 
-const opensChannel = (link: unknown): string | null => (typeof link === "string" && link.length <= MAX_LINK && link.startsWith(`${JOIN_SCHEME}://join/`) ? link : null);
+export const opensChannel = (link: unknown): string | null =>
+  typeof link === "string" && link.length <= MAX_LINK && (link.startsWith(`${JOIN_SCHEME}://join/`) || openAt(link) !== null) ? link : null;
 
 export function handleDeepLink(url: string, token?: string): void {
   if (!opensChannel(url)) return;
