@@ -1439,7 +1439,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 20px;
+  min-height: 1.25rem;
   margin: 0;
   padding-left: 8px;
   color: var(--ink-3);
@@ -1465,7 +1465,7 @@
 .v2-pulse-act {
   border: 0;
   flex: none;
-  height: 20px;
+  height: 1.25rem;
   padding: 0 8px;
   border-radius: var(--r-row);
   background: var(--wash-2);
@@ -1503,7 +1503,7 @@
 
 .v2-decide-count {
   flex: none;
-  height: 22px;
+  height: 1.375rem;
   padding: 0 8px;
   border: 0;
   border-radius: var(--r-row);
@@ -1572,8 +1572,8 @@
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 1.25rem;
+  height: 1.25rem;
   border-radius: 6px;
   background: var(--ground);
   color: var(--ink-2);
@@ -1620,7 +1620,7 @@
 .v2-decide-undo {
   border: 0;
   position: relative;
-  height: 24px;
+  height: 1.5rem;
   padding: 0 10px;
   border-radius: var(--r-row);
   background: var(--ground);
@@ -1670,7 +1670,7 @@
 
 .v2 .msg-leaving-undo {
   position: relative;
-  height: 24px;
+  height: 1.5rem;
   padding: 0 10px;
   border: 0;
   border-radius: var(--r-row);
