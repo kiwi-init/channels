@@ -88,3 +88,14 @@ describe("a spec's result names agents by nickname (#1763)", () => {
     expect(html).not.toContain("gentle-otter")
   })
 })
+
+describe("a spec's done-when boxes", () => {
+  test("each box is named by its own line, so a screen reader says what ticking it proves", () => {
+    const html = render({ ...spec, text: wrote("# Export the board\n\n## Done when\n- [x] a button\n- [ ] a spreadsheet opens") })
+    const labels = [...html.matchAll(/role="checkbox" aria-checked="(true|false)" aria-labelledby="([^"]+)"/g)].map((m) => [m[1], m[2]])
+    expect(labels).toHaveLength(2)
+    const words = labels.map(([, id]) => new RegExp(`<span id="${id}">(.*?)</span></li>`).exec(html)?.[1]?.replace(/<[^>]+>/g, ""))
+    expect(labels.map(([on]) => on)).toEqual(["true", "false"])
+    expect(words).toEqual(["a button", "a spreadsheet opens"])
+  })
+})
