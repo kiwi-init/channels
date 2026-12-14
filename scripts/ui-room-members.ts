@@ -20,7 +20,7 @@ const built = await Bun.build({
     {
       name: "web-markdown",
       setup(build) {
-        const web = join(import.meta.dir, "../ui/src/chat/react-native.ts");
+        const web = join(import.meta.dir, "../ui/stubs/react-native/index.js");
         build.onResolve({ filter: /^(react-native|katex)$/ }, () => ({ path: web }));
       },
     },

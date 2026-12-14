@@ -1,10 +1,8 @@
-import { describe, expect, mock, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ASTNode } from "react-native-enriched-markdown/lib/typescript/src/web/types"
-import * as shim from "~/chat/react-native.ts"
 
-void mock.module("react-native", () => shim)
 Object.assign(globalThis, { __DEV__: false })
 
 const { parseMarkdown } = await import("react-native-enriched-markdown/lib/module/web/parseMarkdown.js")

@@ -1,11 +1,9 @@
-import { describe, expect, mock, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 
-import * as shim from "~/chat/react-native"
 import type { Actions, Ask, Channel, Task } from "~/model"
 import type { Ctx } from "~/panes/detail"
 import { wrote } from "~/words"
 
-void mock.module("react-native", () => shim)
 Object.assign(globalThis, { __DEV__: false })
 
 const { parseMarkdown } = await import("react-native-enriched-markdown/lib/module/web/parseMarkdown.js")

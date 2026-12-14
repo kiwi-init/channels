@@ -1,11 +1,9 @@
-import { describe, expect, mock, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Fragment } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 
-import * as shim from "~/chat/react-native"
 import type { Task } from "~/model"
 
-void mock.module("react-native", () => shim)
 Object.assign(globalThis, { __DEV__: false })
 
 const { parseMarkdown } = await import("react-native-enriched-markdown/lib/module/web/parseMarkdown.js")

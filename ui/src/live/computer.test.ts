@@ -1,4 +1,4 @@
-import { describe, expect, jest, mock, test } from "bun:test"
+import { afterAll, describe, expect, jest, test } from "bun:test"
 
 import type { HookRow, KnownHarness } from "@kiwi/core/harnesses.ts"
 import type { UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts"
@@ -15,6 +15,7 @@ let hooks: HookRow[] = [
 ]
 
 const fake = {
+  getSnapshot: () => ({}),
   daemonStatus: async () => (running ? { running, version: "2026.10.8" } : { running }),
   hooks: async () => hooks,
   setHooks: async (harness: KnownHarness, to: "on" | "off") => {
@@ -87,7 +88,6 @@ const picker = {
 }
 let bridged = false
 let older = false
-mock.module("@kiwi/secrets/secrets.ts", () => ({ bridge: () => (bridged ? (older ? fake : Object.assign(Object.create(fake), picker)) : null) }))
 const {
   backChoices,
   bringPickedBack,
@@ -111,6 +111,17 @@ const { backRow } = await import("~/settings/back-row")
 const { acts } = await import("~/settings/sheet")
 const { dismissBack } = await import("~/shell/back-dismissed")
 const { t } = await import("~/i18n/i18n")
+Object.defineProperty(globalThis, "window", {
+  configurable: true,
+  value: {
+    get kiwi() {
+      return bridged ? (older ? fake : Object.assign(Object.create(fake), picker)) : undefined
+    },
+  },
+})
+afterAll(() => {
+  Reflect.deleteProperty(globalThis, "window")
+})
 
 const toasts: [string, string][] = []
 const card = () =>
