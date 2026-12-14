@@ -28,9 +28,8 @@ import { TypesafeKeyField } from "~/whatsnew/typesafe-key"
 import { useUsage, type SeenUsage } from "~/usage/store"
 import { canUpgrade, levelOf, planHint, planName, resetsIn, seemsUnlimited, upgradeLabel, usageHint, usedOf } from "~/usage/words"
 import { setV2Look, v2LookOn, v2Offered } from "~/v2/flag"
-import { hold, undoHeld } from "~/v2/held"
-import { FontPicker, HoldInline, SizeSlider } from "~/v2/settings-controls"
-import { recordUndo, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
+import { FontPicker, SettingsHeld, SizeSlider } from "~/v2/settings-controls"
+import { changeUndoable, holdUnlink, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 
 function hostOf(url: string): string {
   try {
@@ -137,10 +136,7 @@ export function AccountPage() {
   const startUnlink = () => {
     if (!account.github) return
     haptic("generic")
-    hold(unlinkKey, t("settings.account.unlinking", { login: account.github.login }), () => {
-      haptic("generic")
-      actions.unlinkGithub()
-    })
+    holdUnlink(actions, t("settings.account.unlinking", { login: account.github.login }))
   }
   const md = accountPage(account, usage, loginKey, !!unlinkHeld, a, { unlink: startUnlink, signOut: () => setLeaving(true), linkGithub: actions.linkGithub })
   const near = usage ? levelOf(usage) !== "calm" : false
@@ -156,12 +152,7 @@ export function AccountPage() {
               <UsageBar usage={usage} />
             </span>
           ) : name === "unlink-hold" && unlinkHeld ? (
-            <HoldInline
-              held={unlinkHeld}
-              onUndo={() => {
-                if (undoHeld(unlinkKey)) haptic("levelChange")
-              }}
-            />
+            <SettingsHeld held={unlinkHeld} />
           ) : undefined
         }
       />
@@ -231,7 +222,7 @@ function LanguageSelect() {
           haptic("alignment")
           setLanguage(next)
           const label = next === "system" ? t("settings.language.system") : LANG_NAMES[next]
-          recordUndo(t("settings.undo.changed", { label: t("settings.language"), value: label }), () => setLanguage(prev))
+          changeUndoable(t("settings.undo.changed", { label: t("settings.language"), value: label }), () => setLanguage(prev))
         }}
       >
         <option value="system">{t("settings.language.system")}</option>
@@ -262,7 +253,7 @@ export function AppearancePage() {
     if (prev === next) return
     haptic("alignment")
     apply(next)
-    recordUndo(t("settings.undo.changed", { label, value: valueLabel }), () => apply(prev))
+    changeUndoable(t("settings.undo.changed", { label, value: valueLabel }), () => apply(prev))
   }
 
   const labelOf = <T,>(opts: readonly (readonly [T, string])[], v: T): string => opts.find(([x]) => x === v)?.[1] ?? String(v)
@@ -305,7 +296,7 @@ export function AppearancePage() {
           value={prefs.textSize}
           stops={sizeOpts.map(([value, label]) => ({ value, label }))}
           onChange={(textSize) => set({ textSize })}
-          onCommit={(from, to) => recordUndo(t("settings.undo.changed", { label: t("settings.sections.text.size"), value: labelOf(sizeOpts, to) }), () => set({ textSize: from }))}
+          onCommit={(from, to) => changeUndoable(t("settings.undo.changed", { label: t("settings.sections.text.size"), value: labelOf(sizeOpts, to) }), () => set({ textSize: from }))}
         />
       )
     if (name === "font")
@@ -316,7 +307,7 @@ export function AppearancePage() {
           onChange={(font) => {
             const prev = prefs.font
             set({ font })
-            recordUndo(t("settings.undo.changed", { label: t("settings.sections.font"), value: labelOf(fontOpts, font) }), () => set({ font: prev }))
+            changeUndoable(t("settings.undo.changed", { label: t("settings.sections.font"), value: labelOf(fontOpts, font) }), () => set({ font: prev }))
           }}
         />
       )
@@ -386,7 +377,7 @@ function featureRows(a: Acts, on: readonly string[]): string[] {
           const was = on.includes(n.id)
           haptic("alignment")
           setFeature(n.id, !was)
-          recordUndo(n.title, () => setFeature(n.id, was))
+          changeUndoable(n.title, () => setFeature(n.id, was))
         }),
         esc(firstLine(n.body))
       ),
@@ -455,7 +446,7 @@ function aboutPage(
         const was = debug
         haptic("alignment")
         setDebugOptions(!was)
-        recordUndo(t("settings.sections.debug"), () => setDebugOptions(was))
+        changeUndoable(t("settings.sections.debug"), () => setDebugOptions(was))
       }),
       say("settings.sections.debug.hint"),
       "*"

@@ -5,7 +5,7 @@ import { type Personality } from "@kiwi/core/personality.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 
 import { writeLocal } from "@kiwi/secrets/local-store.ts";
-import { bridge, useSecrets } from "@kiwi/secrets/secrets.ts";
+import { bridge, secrets, useSecrets } from "@kiwi/secrets/secrets.ts";
 
 export function useOwnPersonalities(): Personality[] {
   const kept = useSecrets().personalities;
@@ -27,3 +27,18 @@ export async function savePersonalities(list: Personality[]): Promise<void> {
   if (clean.length !== list.length) throw new Error("A personality isn't valid: check its name, role, capabilities, areas and instructions.");
   writeLocal({ personalities: clean });
 }
+
+export function personalityDeleter(read: () => Personality[], save: (list: Personality[]) => Promise<void>): (id: string) => Promise<void> {
+  let saving: Personality[] | null = null;
+  return async (id) => {
+    const next = (saving ?? read()).filter((p) => p.id !== id);
+    saving = next;
+    try {
+      await save(next);
+    } finally {
+      if (saving === next) saving = null;
+    }
+  };
+}
+
+export const deletePersonality = personalityDeleter(() => cleanPersonalities(secrets().personalities), savePersonalities);

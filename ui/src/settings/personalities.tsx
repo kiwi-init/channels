@@ -17,8 +17,7 @@ import { RoleFace } from "~/kit/role-face"
 import { useApp } from "~/nav"
 import { Row, Seg } from "~/settings/controls"
 import { DiscardAsk, useDiscard } from "~/kit/discard"
-import { hold } from "~/v2/held"
-import { settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
+import { holdDeletePersonality, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 
 const TAGLINE: Record<string, Key> = {
   builder: "settings.personalities.tagline.builder",
@@ -256,12 +255,8 @@ function Editor({ start, isNew, onDone }: { start: Personality; isNew: boolean; 
             type="button"
             className="btn is-danger is-small"
             onClick={() => {
-              const key = settingsHoldId("personality-delete", start.id)
               haptic("generic")
-              hold(key, t("settings.personalities.deleted", { name: start.name }), () => {
-                haptic("generic")
-                app.actions.savePersonalities(app.ownPersonalities.filter((p) => p.id !== start.id))
-              })
+              holdDeletePersonality(app.actions, t("settings.personalities.deleted", { name: start.name }), start.id)
               onDone()
             }}
           >

@@ -4,7 +4,7 @@ import { assignTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
 import { forgetChannel, forgetPending, loadMember, loadPending, renameChannel } from "@kiwi/channel/store.ts"
 import { linkOf, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
-import { savePersonalities } from "@kiwi/app/personalities.ts"
+import { deletePersonality, savePersonalities } from "@kiwi/app/personalities.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { createPerson, bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
@@ -361,6 +361,7 @@ export function makeActions(): Actions {
     saveTheme,
     deleteTheme,
     savePersonalities: (list) => attempt(t("live.actions.not.saved"), () => savePersonalities(list)),
+    deletePersonality: (id) => attempt(t("live.actions.not.saved"), () => deletePersonality(id)),
     setHooks,
     checkComputer,
     bringAgentsBack,

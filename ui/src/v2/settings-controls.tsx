@@ -1,14 +1,16 @@
 import "~/i18n/en/settings"
 
 import type { TextFont } from "@kiwi/app/theme.ts"
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Track } from "~/kit/glide"
 import { haptic } from "~/kit/haptic"
+import { holdStill } from "~/kit/hold-still"
+import { HeldStrip } from "~/kit/held"
 import { Icon } from "~/kit/icons"
-import type { Held } from "~/v2/held"
+import { undoHeld, type Held } from "~/v2/held"
 import { setSettingsPreviewing } from "~/v2/settings-state"
 
 export interface SizeStop {
@@ -31,6 +33,8 @@ export function SizeSlider({ value, stops, onChange, onCommit }: { value: number
     stops.findIndex((s) => s.value === value)
   )
   const pct = stops.length > 1 ? (idx / (stops.length - 1)) * 100 : 0
+
+  useEffect(() => () => setSettingsPreviewing(false), [])
 
   const stepTo = (nextIdx: number, commitNow: boolean) => {
     const clamped = Math.max(0, Math.min(stops.length - 1, nextIdx))
@@ -55,8 +59,7 @@ export function SizeSlider({ value, stops, onChange, onCommit }: { value: number
     if (e.button !== 0 && e.pointerType === "mouse") return
     const el = track.current
     if (!el) return
-    e.preventDefault()
-    el.setPointerCapture(e.pointerId)
+    holdStill(e)
     drag.current = { active: true, start: value, last: value }
     setDragging(true)
     setSettingsPreviewing(true)
@@ -118,6 +121,7 @@ export function SizeSlider({ value, stops, onChange, onCommit }: { value: number
             onPointerMove={onMove}
             onPointerUp={finish}
             onPointerCancel={finish}
+            onLostPointerCapture={finish}
             onKeyDown={onKey}
           >
             <span className="v2-size-bar" aria-hidden="true">
@@ -174,16 +178,16 @@ export function FontPicker({ value, options, onChange }: { value: TextFont; opti
   )
 }
 
-export function HoldInline({ held, onUndo, tone = "alert" }: { held: Held; onUndo: () => void; tone?: "alert" | "live" }) {
-  const [left] = useState(() => Math.max(0, held.until - Date.now()))
+export function SettingsHeld({ held }: { held: Held }) {
   return (
-    <span className={cx("v2-set-hold", `is-${tone}`)} role="status">
-      <span className="v2-set-hold-text">{held.label}</span>
-      <button type="button" className="v2-set-hold-undo" onClick={onUndo}>
-        {t("settings.undo")}
-      </button>
-      <span className="v2-set-hold-line" style={{ animationDuration: `${held.ms}ms`, animationDelay: `${left - held.ms}ms` }} aria-hidden="true" />
-    </span>
+    <HeldStrip
+      text={held.label}
+      at={held.until}
+      undo={t("settings.undo")}
+      onUndo={() => {
+        if (undoHeld(held.id)) haptic("levelChange")
+      }}
+    />
   )
 }
 

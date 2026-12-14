@@ -46,6 +46,10 @@ export function hold(id: string, label: string, run: () => void, ms = UNDO_HOLD_
   emit()
 }
 
+export function undoable(id: string, label: string, revert: () => void, ms = UNDO_HOLD_MS): void {
+  hold(id, label, () => {}, ms, revert)
+}
+
 export function undoHeld(id?: string): Held | null {
   const e = take(id ?? entries.at(-1)?.id ?? "")
   if (!e) return null

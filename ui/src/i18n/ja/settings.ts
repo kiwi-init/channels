@@ -235,6 +235,10 @@ export default {
   "settings.computers.signed.in": "あなたとしてサインイン中",
   "settings.computers.this.app": "このアプリ",
   "settings.computers.renew": "更新",
+  "settings.computers.phone.holds":
+    "あなたの個人の鍵と {channels} の鍵を保持しています。削除しても、この一覧から外れるだけです。サインアウトさせるには、スマートフォン側でリンクを解除してください。紛失したスマートフォンをここから切り離すことは、まだできません。",
+  "settings.computers.phone.holds.linked":
+    "あなたの個人の鍵と、リンクした時点のチャンネルの鍵を保持しています。削除しても、この一覧から外れるだけです。サインアウトさせるには、スマートフォン側でリンクを解除してください。紛失したスマートフォンをここから切り離すことは、まだできません。",
   "settings.computers.paired": "コードでペアリング済み",
   "settings.computers.this.computer": "このコンピューター",
   "settings.computers.online": "オンライン",
