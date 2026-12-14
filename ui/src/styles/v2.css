@@ -15,6 +15,33 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+:root[data-ui="v2"] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:root[data-ui="v2"] :is(.md, .msg-text, .msg-quote-text, .spec-doc, .spec-diff-text) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+:root[data-ui="v2"] :is(button, [role="button"], [role="slider"], [role="separator"], [role="radio"], [role="tab"], [role="option"], [role="menuitem"], [draggable="true"], .is-grab),
+:root[data-ui="v2"] :is(button, [role="button"], [role="slider"], [role="separator"], [role="radio"], [role="tab"], [role="option"], [role="menuitem"], [draggable="true"], .is-grab) * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:root[data-ui="v2"]
+  :is(input:not([type="range"], [type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, [contenteditable]:not([contenteditable="false"]), :is(pre, code, samp):not(button *)) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+:root[data-ui="v2"] :is(.start-digits, .start-code, .start-gh-code, .set-pair-line code, .invite-box code) {
+  -webkit-user-select: all;
+  user-select: all;
+}
+
 .v2,
 .v2 * {
   scrollbar-width: thin;

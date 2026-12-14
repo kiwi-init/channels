@@ -5,6 +5,7 @@ import type { Choice, Kit } from "@kiwi/core/kits.ts"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
+import { holdStill } from "~/kit/hold-still"
 import { Pick } from "~/v2/pick"
 
 export interface Chosen {
@@ -106,7 +107,7 @@ function EffortSlider({ label, value, options, onChange }: { label: string; valu
         className={cx("v2-effort-track", drag !== null && "is-held")}
         style={{ "--at": shown < 0 ? 0 : shown / last } as CSSProperties}
         onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId)
+          holdStill(e)
           const i = stop(e)
           if (i !== shown) haptic("alignment")
           setDrag(i)
