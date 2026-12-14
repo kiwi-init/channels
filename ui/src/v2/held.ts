@@ -12,6 +12,7 @@ export interface Held {
 
 interface Entry extends Held {
   run: () => void
+  undo: (() => void) | undefined
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -32,7 +33,8 @@ function take(id: string): Entry | undefined {
   return e
 }
 
-export function hold(id: string, label: string, run: () => void, ms = UNDO_HOLD_MS, now = Date.now()): void {
+export function hold(id: string, label: string, run: () => void, ms = UNDO_HOLD_MS, undo?: () => void): void {
+  const now = Date.now()
   take(id)
   const timer = setTimeout(() => {
     if (take(id)) {
@@ -40,13 +42,14 @@ export function hold(id: string, label: string, run: () => void, ms = UNDO_HOLD_
       run()
     }
   }, ms)
-  entries = [...entries, { id, label, until: now + ms, ms, run, timer }]
+  entries = [...entries, { id, label, until: now + ms, ms, run, undo, timer }]
   emit()
 }
 
 export function undoHeld(id?: string): Held | null {
   const e = take(id ?? entries.at(-1)?.id ?? "")
   if (!e) return null
+  e.undo?.()
   emit()
   return { id: e.id, label: e.label, until: e.until, ms: e.ms }
 }

@@ -6,8 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { Channel, Person, Spec } from "~/model"
 import { ActContext, AppContext, NavContext, type Act, type Ctx, type Nav } from "~/nav"
 import { SpecPage } from "~/specs/page"
-import { heldNow } from "~/v2/held"
-import { holdSpecAction, holdSpecBatch, resetSpecHoldsForTest, toggleSpecBox, undoSpecAction, undoSpecBoxes, undoSpecSave } from "~/v2/spec-holds"
+import { undoHeld } from "~/v2/held"
+import { holdSpecAction, holdSpecBatch, resetSpecHoldsForTest, toggleSpecBox } from "~/v2/spec-holds"
 import { SpecsSection } from "~/v2/specs"
 import { SpecsPage } from "~/v2/specs-page"
 import { wrote } from "~/words"
@@ -65,12 +65,7 @@ const wrap = (channel: Channel, node: React.ReactNode): string =>
   )
 
 afterEach(() => {
-  for (const h of heldNow()) {
-    const ask = Number(h.id.split(":").at(-1))
-    undoSpecAction("kiwi", ask)
-    undoSpecBoxes("kiwi", ask)
-    undoSpecSave("kiwi", ask)
-  }
+  while (undoHeld()) continue
   resetSpecHoldsForTest()
 })
 
@@ -126,7 +121,15 @@ describe("v2 tactile SpecPage", () => {
     expect(idle).toContain("1/2")
     expect(idle).toContain("v2-boxes-bar")
 
-    toggleSpecBox("kiwi", working, "Second", true, "Done when", () => {})
+    toggleSpecBox(
+      "kiwi",
+      working,
+      "Second",
+      true,
+      "Done when",
+      () => null,
+      () => {}
+    )
     const ticked = wrap(channel, <SpecPage channel={channel} spec={working} tactile />)
     expect(ticked).toContain("2/2")
     expect(ticked).toContain("v2-boxes-undo")
@@ -151,5 +154,28 @@ describe("v2 tactile SpecPage", () => {
     expect(held).toContain("v2-spec-hold")
     expect(held).toContain("Approved")
     expect(held).toContain("Undo")
+  })
+
+  test("a held cancel or delete hides the gate, so Approve cannot ride on it", () => {
+    const draft = makeSpec(150, { stage: "draft" })
+    const channel = channelOf([draft])
+    expect(wrap(channel, <SpecPage channel={channel} spec={draft} tactile />)).toContain(">Approve</button>")
+
+    for (const kind of ["cancel", "delete"] as const) {
+      holdSpecAction({ kind, code: "kiwi", ask: 150, label: kind }, () => {})
+      const held = wrap(channel, <SpecPage channel={channel} spec={draft} tactile />)
+      expect(held).not.toContain(">Approve</button>")
+      expect(held).not.toContain("spec-gate")
+      expect(held).toContain("v2-spec-top-hold")
+      undoHeld()
+    }
+  })
+
+  test("Undo all shows only for a batch, not for single holds side by side", () => {
+    const specs = [makeSpec(150), makeSpec(160), makeSpec(170, { stage: "delivered", ready: undefined })]
+    const channel = channelOf(specs)
+    holdSpecAction({ kind: "approve", code: "kiwi", ask: 150, label: "Approved" }, () => {})
+    holdSpecAction({ kind: "approve", code: "kiwi", ask: 160, label: "Approved" }, () => {})
+    expect(wrap(channel, <SpecsPage channel={channel} />)).not.toContain("Undo all")
   })
 })

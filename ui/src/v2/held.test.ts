@@ -54,6 +54,35 @@ describe("an answer waits behind Undo before it goes", () => {
     expect(sent).toEqual(["b", "a"])
   })
 
+  test("Undo tells the change it was taken back, and a send or a replace does not", () => {
+    const undone: string[] = []
+    hold(
+      "a",
+      "Yes",
+      () => {},
+      60_000,
+      () => undone.push("a")
+    )
+    hold(
+      "a",
+      "No",
+      () => {},
+      60_000,
+      () => undone.push("a2")
+    )
+    hold(
+      "b",
+      "Allow",
+      () => {},
+      60_000,
+      () => undone.push("b")
+    )
+    settleHeld("b")
+    expect(undone).toEqual([])
+    undoHeld()
+    expect(undone).toEqual(["a2"])
+  })
+
   test("Undo with nothing held does nothing", () => {
     expect(undoHeld()).toBeNull()
     expect(undoHeld("gone")).toBeNull()
