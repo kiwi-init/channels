@@ -1,4 +1,4 @@
-import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { type CSSProperties, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { priorityOf, readRoute, ROLE_FACT, ROLE_NAMES, roleModels, rolePrefText, rolesOf, ROUTE_FACT, routeText, withModels, type RoleModel, type RolePref } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
@@ -6,6 +6,8 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { liveOf } from "~/doing"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
+import { haptic } from "~/kit/haptic"
+import { UNDO_HOLD_MS } from "~/kit/hold"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { kitOf, spawnChoices } from "~/live/harness-rows"
@@ -15,6 +17,7 @@ import { useApp } from "~/nav"
 import { agentsOf, endedWhy, Gate, NeedsField, Rewires, ROLE_WORDS, ScoreLine, type RoleName } from "~/v2/agents"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick, type PickOption } from "~/v2/pick"
+import { makeUndo, moved, nextFor, slotAt, type Undoable } from "~/v2/route-undo"
 
 type Target = { kind: "agent"; person: Person } | { kind: "harness"; id: SpawnHarness; installed: boolean }
 
@@ -105,18 +108,32 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
     for (const id of harnessesOf(role)) cables.push({ key: `${role}:h:${id}`, from: `out:${role}`, to: `t:h:${id}`, role, kind: own ? "harness" : "inherited" })
   }
 
+  const [undoShown, setUndoShown] = useState<Undoable | null>(null)
+  const [undo] = useState(() => makeUndo(UNDO_HOLD_MS, setUndoShown))
+  useEffect(() => () => undo.drop(), [undo])
+  const write = (key: string, text: string | null, label: string) => {
+    const was = facts.get(key)?.value ?? null
+    if (text === was) return
+    undo.note(key, was, label)
+    if (text === null) app.actions.clearFact(channel.code, key)
+    else app.actions.setFact(channel.code, key, text)
+  }
+  const takeBack = () => {
+    const entry = undo.undo()
+    if (!entry) return
+    haptic("levelChange")
+    if (entry.was === null) app.actions.clearFact(channel.code, entry.key)
+    else app.actions.setFact(channel.code, entry.key, entry.was)
+  }
   const savePref = (role: RoleName, next: RolePref | null) => {
-    const key = `${ROLE_FACT}${role}`
     const was = roles.get(role)
-    if (!next) return was && app.actions.clearFact(channel.code, key)
-    const text = rolePrefText(next)
-    if (!was || text !== rolePrefText(was)) app.actions.setFact(channel.code, key, text)
+    const text = next ? rolePrefText(next) : null
+    if (was && text === rolePrefText(was)) return
+    write(`${ROLE_FACT}${role}`, text, `${ROLE_WORDS[role]()} · ${next ? prefName(next) : role === "default" ? harnessName(FALLBACK) : t("v2.agents.same")}`)
   }
   const saveRoute = (role: RoleName, names: readonly string[]) => {
-    const key = `${ROUTE_FACT}${role}`
-    const text = routeText(names)
-    if (text) app.actions.setFact(channel.code, key, text)
-    else if (facts.has(key)) app.actions.clearFact(channel.code, key)
+    const shownNames = names.flatMap((n) => invited.filter((p) => p.name === n).map(shown))
+    write(`${ROUTE_FACT}${role}`, routeText(names) || null, `${ROLE_WORDS[role]()} · ${shownNames.length ? shownNames.join(", ") : t("v2.route.ondemand")}`)
   }
   const linked = (role: RoleName, target: Target): boolean => {
     if (target.kind === "agent") return routeOf(role).includes(target.person.name)
@@ -148,7 +165,15 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
         : null
     )
   }
-  const toggle = (role: RoleName, target: Target) => (linked(role, target) ? disconnect(role, target) : connect(role, target))
+  const toggle = (role: RoleName, target: Target) => {
+    if (linked(role, target)) {
+      haptic("levelChange")
+      disconnect(role, target)
+    } else {
+      haptic("generic")
+      connect(role, target)
+    }
+  }
 
   const at = (e: { clientX: number; clientY: number }) => {
     const box = board.current!.getBoundingClientRect()
@@ -164,16 +189,25 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
     setPicked(role)
     setDrag({ role, ...at(e), over: null })
   }
-  const move = (e: ReactPointerEvent) => drag && setDrag({ ...drag, ...at(e), over: overTarget(e) })
+  const move = (e: ReactPointerEvent) => {
+    if (!drag) return
+    const over = overTarget(e)
+    if (over && over !== drag.over) haptic("alignment")
+    setDrag({ ...drag, ...at(e), over })
+  }
   const drop = (e: ReactPointerEvent) => {
     if (!drag) return
     const id = overTarget(e)
     const target = targets.find((x) => targetId(x) === id)
-    if (target) connect(drag.role, target)
+    if (target && !linked(drag.role, target)) {
+      haptic("generic")
+      connect(drag.role, target)
+    }
     setDrag(null)
   }
 
   const start = drag ? points.get(`out:${drag.role}`) : undefined
+  const end = drag ? ((drag.over ? points.get(`t:${drag.over}`) : undefined) ?? drag) : undefined
   const focus = drag?.role ?? picked
 
   return (
@@ -197,9 +231,9 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
               </g>
             )
           })}
-          {drag && start && (
-            <g className="v2-cable is-drag is-lit">
-              <path d={curve(start, drag)} />
+          {drag && start && end && (
+            <g className={cx("v2-cable is-drag is-lit", drag.over && "is-snapped")}>
+              <path d={curve(start, end)} />
             </g>
           )}
         </svg>
@@ -300,6 +334,15 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
         onPref={(next) => savePref(picked, next)}
         onRoute={(names) => saveRoute(picked, names)}
       />
+      {undoShown && (
+        <div key={undoShown.label} className="v2-route-undo" role="status" style={{ "--hold": `${UNDO_HOLD_MS}ms` } as CSSProperties}>
+          <span className="v2-grow">{undoShown.label}</span>
+          <button type="button" className="v2-rail-act" onClick={takeBack}>
+            {t("v2.agents.undo")}
+          </button>
+          <span className="v2-agent-drain" aria-hidden="true" />
+        </div>
+      )}
     </div>
   )
 }
@@ -326,18 +369,63 @@ function RoleEditor({
   const { app } = useApp()
   const who = ROLE_WORDS[role]()
   const people = route.flatMap((name) => invited.filter((p) => p.name === name))
+  const next = nextFor(
+    people.map((p) => p.name),
+    invited.map((p) => ({ name: p.name, free: agentState(p) === "free" })),
+    pref,
+    base
+  )
+  const nextWords =
+    next.kind === "agent"
+      ? t("v2.route.next.agent", { name: shown(invited.find((p) => p.name === next.name) ?? { name: next.name }) })
+      : t("v2.route.next.spawn", { model: [harnessName(next.model.harness), next.model.model, next.model.effort].filter(Boolean).join(" · ") })
+  const list = useRef<HTMLOListElement>(null)
+  const [hold, setHold] = useState<{ from: number; to: number; y0: number; dy: number; mids: number[]; row: number } | null>(null)
+  const grabRow = (i: number) => (e: ReactPointerEvent) => {
+    const rows = [...(list.current?.children ?? [])].map((li) => li.getBoundingClientRect())
+    if (!rows[i]) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    haptic("alignment")
+    setHold({ from: i, to: i, y0: e.clientY, dy: 0, mids: rows.filter((_, j) => j !== i).map((r) => r.top + r.height / 2), row: rows[i].height + 4 })
+  }
+  const dragRow = (e: ReactPointerEvent) => {
+    if (!hold) return
+    const to = slotAt(e.clientY, hold.mids)
+    if (to !== hold.to) haptic("alignment")
+    setHold({ ...hold, to, dy: e.clientY - hold.y0 })
+  }
+  const dropRow = () => {
+    if (!hold) return
+    setHold(null)
+    if (hold.to === hold.from) return
+    haptic("generic")
+    onRoute(moved(people, hold.from, hold.to).map((p) => p.name))
+  }
+  const shift = (j: number): number => {
+    if (!hold || j === hold.from) return 0
+    if (hold.from < hold.to && j > hold.from && j <= hold.to) return -hold.row
+    if (hold.to < hold.from && j >= hold.to && j < hold.from) return hold.row
+    return 0
+  }
   return (
     <section className="v2-route-edit" aria-label={who}>
       <h3 className="v2-route-edit-title">{who}</h3>
+      <p key={nextWords} className="v2-route-next">
+        <Icon name="route" size={12} />
+        {nextWords}
+      </p>
       <div className="v2-route-step">
         <h4>{t("v2.route.first")}</h4>
         {people.length === 0 ? (
           <p className="v2-route-empty">{t("v2.route.first.none", { role: who })}</p>
         ) : (
-          <ol className="v2-route-order">
+          <ol className={cx("v2-route-order", hold && "is-sorting")} ref={list} onPointerMove={dragRow} onPointerUp={dropRow} onPointerCancel={() => setHold(null)}>
             {people.map((p, i) => (
-              <li key={p.name}>
-                <span className="v2-route-rank num">{i + 1}</span>
+              <li key={p.name} className={cx(hold?.from === i && "is-held")} style={hold ? ({ transform: `translateY(${hold.from === i ? hold.dy : shift(i)}px)` } as CSSProperties) : undefined}>
+                <span className="v2-route-rank num is-grab" role="presentation" title={t("v2.route.drag.order", { name: shown(p) })} onPointerDown={grabRow(i)}>
+                  {i + 1}
+                </span>
                 <HarnessLogo harness={p.harness} size={14} />
                 <span className="v2-grow">{shown(p)}</span>
                 {i > 0 && (
@@ -402,6 +490,11 @@ function harnessOptions(harnesses: Parameters<typeof spawnChoices>[0], current: 
 }
 
 const modelName = (m: RoleModel): string => [harnessName(m.harness), m.model].filter(Boolean).join(" · ")
+
+const prefName = (pref: RolePref): string => {
+  const more = roleModels(pref).length - 1
+  return more > 0 ? t("v2.route.models.more", { first: harnessName(pref.harness), count: more }) : [harnessName(pref.harness), pref.model, pref.effort].filter(Boolean).join(" · ")
+}
 
 function ModelList({ who, pref, role, base, onPref }: { who: string; pref: RolePref; role: RoleName; base: SpawnHarness; onPref: (next: RolePref | null) => void }) {
   const { app } = useApp()
@@ -471,21 +564,36 @@ function PriorityField({ who, value, onChange }: { who: string; value: number; o
     if (!Number.isFinite(n) || n < 1 || n > 99) return setText(String(value))
     if (n !== value) onChange(n)
   }
+  const step = (by: number) => {
+    const n = Math.min(99, Math.max(1, value + by))
+    if (n === value) return
+    haptic(n === 1 ? "levelChange" : "alignment")
+    setText(String(n))
+    onChange(n)
+  }
   return (
-    <input
-      className="v2-route-priority num"
-      type="number"
-      min={1}
-      max={99}
-      inputMode="numeric"
-      aria-label={t("v2.route.priority", { model: who })}
-      title={t("v2.route.priority", { model: who })}
-      value={text}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") commit()
-      }}
-    />
+    <span className="v2-route-stepper">
+      <button type="button" className="v2-glyph-btn" aria-label={t("v2.route.priority.up", { model: who })} disabled={value <= 1} onClick={() => step(-1)}>
+        <Icon name="minus" size={11} />
+      </button>
+      <input
+        className="v2-route-priority num"
+        type="number"
+        min={1}
+        max={99}
+        inputMode="numeric"
+        aria-label={t("v2.route.priority", { model: who })}
+        title={t("v2.route.priority", { model: who })}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit()
+        }}
+      />
+      <button type="button" className="v2-glyph-btn" aria-label={t("v2.route.priority.down", { model: who })} disabled={value >= 99} onClick={() => step(1)}>
+        <Icon name="plus" size={11} />
+      </button>
+    </span>
   )
 }
