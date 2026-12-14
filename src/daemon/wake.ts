@@ -17,6 +17,7 @@ import { withDeadline, type DaemonWake } from "./protocol.ts";
 import { seatRecordFor, wakeOn } from "./reach.ts";
 import { paneServer, tmuxPane } from "../tmux-pane.ts";
 import { typeSeatPane } from "./wake-pane.ts";
+import { claudeAsleep, resumeClaude } from "./claude-bg.ts";
 import type { Seat } from "./seat.ts";
 import { CODEX_QUIET_MS, codexControlSocket, codexHome, codexLastTurn, codexRollout, codexWindowRestart, startCodexQueue } from "./codex-queue.ts";
 
@@ -50,8 +51,8 @@ const WAKE_RUN_MS = 60_000;
 
 type Session = import("../agent.ts").AgentSession;
 
-export async function runBounded(argv: string[], ms: number, started: (child: Subprocess) => void = () => {}): Promise<{ code: number; err: string } | null> {
-  const child = Bun.spawn(argv, { env: { ...process.env }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+export async function runBounded(argv: string[], ms: number, started: (child: Subprocess) => void = () => {}, cwd?: string): Promise<{ code: number; err: string } | null> {
+  const child = Bun.spawn(argv, { env: { ...process.env }, stdin: "ignore", stdout: "ignore", stderr: "pipe", ...(cwd ? { cwd } : {}) });
   started(child);
   let timer: ReturnType<typeof setTimeout> | null = null;
   const late = new Promise<null>((resolve) => {
@@ -79,10 +80,12 @@ const TYPE_RETRY_MS = 10_000;
 
 export const pathOf = async (cfg: Config, alias: string, agent: string): Promise<WakePath> => {
   const record = seatRecordFor(cfg, alias, agent);
+  const held = seatHeldAway(cfg, alias, agent, {});
   const seen = record && {
     ...record,
-    held: seatHeldAway(cfg, alias, agent, {}),
+    held,
     ...(record.harness === "kimi" ? { served: !!kimiServer(record.pid) } : {}),
+    ...(record.harness === "claude" && !held && !record.hold ? { asleep: await claudeAsleep(record) } : {}),
   };
   return wakePath(seen, listenHooksInstalled(), !!cfg.wakeHooks?.[wakeKey(alias, agent)], {
     pi: piInstalled(),
@@ -173,13 +176,21 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
     if (!cmd) return "command not found on PATH";
     const pinned = pinnedExe(seat, cmd);
     if ("why" in pinned) return pinned.why;
-    const { exe } = pinned;
+    return await runArgv(seat, [pinned.exe, ...rest]);
+  };
+
+  const runArgv = async (seat: Seat, argv: string[], cwd?: string): Promise<string | null> => {
     let mine: Subprocess | null = null;
     try {
-      const ran = await runBounded([exe, ...rest], WAKE_RUN_MS, (child) => {
-        mine = child;
-        seat.wakeChild = child;
-      });
+      const ran = await runBounded(
+        argv,
+        WAKE_RUN_MS,
+        (child) => {
+          mine = child;
+          seat.wakeChild = child;
+        },
+        cwd,
+      );
       if (ran === null) return `no answer in ${WAKE_RUN_MS / 1000} s`;
       return ran.code === 0 ? null : `exit ${ran.code}${oneLine(ran.err) ? `: ${oneLine(ran.err)}` : ""}`;
     } catch (err) {
@@ -410,7 +421,9 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
             ? await wakeKimi(seat, path.session, prompt)
             : path.via === "tmux-typing"
               ? await typeInto(seat, path.session, prompt).then((t) => ((retry = t.retry), t.why))
-              : await runWake(seat, wakeArgv(path.via, path.session, prompt));
+              : path.via === "claude-resume"
+                ? await resumeClaude(path.session, prompt, (argv, cwd) => runArgv(seat, argv, cwd))
+                : await runWake(seat, wakeArgv(path.via, path.session, prompt));
       if (!current(seat)) return;
       if (retry) {
         seat.clock?.rearm(attempts);
