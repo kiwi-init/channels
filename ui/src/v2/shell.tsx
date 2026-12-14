@@ -59,7 +59,7 @@ const GENERAL = { kind: "room", room: "general" } as const
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
 const COLUMN_KEY = "kiwi:v2:column"
-const COLUMN = { start: 232, min: 120, max: 440, step: 8, panel: 360 }
+const COLUMN = { start: 232, min: 120, max: 440, step: 8, panel: 360, fold: 56 }
 
 export function V2Shell({ broken }: { broken?: Broken }) {
   const { app, nav } = useApp()
@@ -170,7 +170,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     )}
                     {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
                   </div>
-                  {rail && wide && <ColumnGrip width={width} onWidth={setColumn} />}
+                  {rail && wide && <ColumnGrip width={width} onWidth={setColumn} onFold={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(false))} />}
                   {panel ? (
                     <PanelColumn channel={channel} over={!wide} />
                   ) : (
@@ -281,8 +281,8 @@ function storedColumn(): number {
   return kept ? clampColumn(kept) : COLUMN.start
 }
 
-function ColumnGrip({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
-  const [held, setHeld] = useState<{ x: number; width: number } | null>(null)
+function ColumnGrip({ width, onWidth, onFold }: { width: number; onWidth: (w: number) => void; onFold: () => void }) {
+  const [held, setHeld] = useState<{ x: number; width: number; folding: boolean } | null>(null)
   const keep = (w: number) => {
     const next = clampColumn(w)
     onWidth(next)
@@ -290,7 +290,7 @@ function ColumnGrip({ width, onWidth }: { width: number; onWidth: (w: number) =>
   }
   return (
     <div
-      className={cx("v2-grip", held && "is-held")}
+      className={cx("v2-grip", held && "is-held", held?.folding && "is-folding")}
       role="separator"
       aria-orientation="vertical"
       aria-controls={RAIL_ID}
@@ -301,13 +301,23 @@ function ColumnGrip({ width, onWidth }: { width: number; onWidth: (w: number) =>
       tabIndex={0}
       onPointerDown={(e) => {
         holdStill(e)
-        setHeld({ x: e.clientX, width })
+        setHeld({ x: e.clientX, width, folding: false })
       }}
       onPointerMove={(e) => {
-        if (held) onWidth(clampColumn(held.width + held.x - e.clientX))
+        if (!held) return
+        const wanted = held.width + held.x - e.clientX
+        const folding = wanted < COLUMN.min - COLUMN.fold
+        if (folding !== held.folding) {
+          haptic("alignment")
+          setHeld({ ...held, folding })
+        }
+        onWidth(clampColumn(wanted))
       }}
       onPointerUp={(e) => {
-        if (held) keep(held.width + held.x - e.clientX)
+        if (held?.folding) {
+          onWidth(storedColumn())
+          onFold()
+        } else if (held) keep(held.width + held.x - e.clientX)
         setHeld(null)
       }}
       onPointerCancel={() => setHeld(null)}
