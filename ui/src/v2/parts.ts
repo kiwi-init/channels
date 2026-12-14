@@ -88,6 +88,9 @@ export function projectCards(tiles: readonly ChannelTile[], home: readonly HomeC
     .sort((a, b) => b.needsYou - a.needsYou || b.last - a.last)
 }
 
+export const windowTitle = (parts: readonly (string | null | undefined)[], base: string): string =>
+  [...parts.map((p) => p?.replaceAll("`", "").trim()).filter((p): p is string => !!p), base].join(" · ")
+
 export const roomsOf = (channel: Pick<Channel, "rooms">): Room[] =>
   channel.rooms.filter((r) => r.id !== "general").sort((a, b) => b.mentions - a.mentions || b.unread - a.unread || a.name.localeCompare(b.name))
 

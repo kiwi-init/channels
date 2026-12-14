@@ -18,7 +18,7 @@ import { LookContext } from "~/kit/look"
 import { ago } from "~/kit/time"
 import type { Channel, Task } from "~/model"
 import { openAsks } from "~/needs/open"
-import { useApp, useGo, useNav, useOpenToType } from "~/nav"
+import { useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
 import { nickname, seatRoot, Shown, shown } from "~/names"
 import { EndsShown, Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
@@ -37,7 +37,8 @@ import { NoCoordinator, useFirstAsk } from "~/v2/new-project"
 import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
-import { coordinatorOf, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf } from "~/v2/parts"
+import { coordinatorOf, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
+import { wordsPlain } from "~/words"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
 
 const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
@@ -56,6 +57,7 @@ const PaletteSheet = later(() => import("~/v2/palette").then((m) => m.PaletteShe
 const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
+const BASE_TITLE = "Channels"
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
 const COLUMN_KEY = "kiwi:v2:column"
@@ -95,6 +97,8 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const closeNeeds = useCallback(() => setNeedsAt(null), [])
   const toggleNeeds = () => setNeedsAt(needsOpen || !channel ? null : channel.code)
   useLetIn(channel)
+  const nicks = useNicknames()
+  useWindowTitle(windowTitle([thread ? wordsPlain(thread.title, nicks) : typeof crumb === "string" ? crumb : null, channel?.title], BASE_TITLE))
   return (
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
@@ -380,6 +384,13 @@ function BarButton({ icon, label, active, controls, onClick }: { icon: Parameter
       <Icon name={icon} size={16} />
     </button>
   )
+}
+
+function useWindowTitle(title: string) {
+  useEffect(() => {
+    document.title = title
+  }, [title])
+  useEffect(() => () => void (document.title = BASE_TITLE), [])
 }
 
 function useLetIn(channel: Channel | null) {
