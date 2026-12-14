@@ -56,18 +56,29 @@ function useReadLater(commit: (code: string) => void): { held: ReadonlySet<strin
 }
 
 export function useSide(wide: boolean): { open: boolean; set: (open: boolean) => void } {
-  const [kept, setKept] = useState<boolean | null>(() => {
-    const was = localStorage.getItem(SIDE_KEY)
-    return was === null ? null : was === "1"
-  })
+  const [kept, setKept] = useState<boolean | null>(keptSide)
   const [narrow, setNarrow] = useState<{ wide: boolean; open: boolean }>({ wide, open: false })
   const open = wide ? (kept ?? true) : narrow.wide === wide && narrow.open
   const set = (next: boolean) => {
     if (!wide) return setNarrow({ wide, open: next })
     setKept(next)
-    localStorage.setItem(SIDE_KEY, next ? "1" : "0")
+    try {
+      localStorage.setItem(SIDE_KEY, next ? "1" : "0")
+    } catch {
+      // Storage can be off: the sidebar still opens and closes, it just isn't remembered for the next launch.
+    }
   }
   return { open, set }
+}
+
+function keptSide(): boolean | null {
+  try {
+    const was = localStorage.getItem(SIDE_KEY)
+    return was === null ? null : was === "1"
+  } catch {
+    // Storage can be off: the sidebar starts as it does on a first launch.
+    return null
+  }
 }
 
 export function SideToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
