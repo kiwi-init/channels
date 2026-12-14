@@ -1,0 +1,53 @@
+import { describe, expect, test } from "bun:test"
+
+import { flushHeld, heldKey, heldNow, hold, undoHeld } from "~/v2/held"
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+describe("an answer waits behind Undo before it goes", () => {
+  test("it goes once its time is up, and leaves the held list", async () => {
+    const sent: string[] = []
+    hold("a", "Yes", () => sent.push("a"), 10)
+    expect(heldNow().map((h) => h.id)).toEqual(["a"])
+    expect(sent).toEqual([])
+    await wait(30)
+    expect(sent).toEqual(["a"])
+    expect(heldNow()).toEqual([])
+  })
+
+  test("Undo takes back the latest answer, and it never goes", async () => {
+    const sent: string[] = []
+    hold("a", "Yes", () => sent.push("a"), 10)
+    hold("b", "Allow", () => sent.push("b"), 10)
+    expect(undoHeld()?.label).toBe("Allow")
+    expect(heldNow().map((h) => h.id)).toEqual(["a"])
+    await wait(30)
+    expect(sent).toEqual(["a"])
+  })
+
+  test("answering the same ask again replaces the held answer", async () => {
+    const sent: string[] = []
+    hold("a", "Yes", () => sent.push("yes"), 10)
+    hold("a", "No", () => sent.push("no"), 10)
+    expect(heldNow().map((h) => h.label)).toEqual(["No"])
+    await wait(30)
+    expect(sent).toEqual(["no"])
+  })
+
+  test("leaving the page sends what is still held at once", () => {
+    const sent: string[] = []
+    hold("a", "Yes", () => sent.push("a"), 60_000)
+    flushHeld()
+    expect(sent).toEqual(["a"])
+    expect(heldNow()).toEqual([])
+  })
+
+  test("Undo with nothing held does nothing", () => {
+    expect(undoHeld()).toBeNull()
+    expect(undoHeld("gone")).toBeNull()
+  })
+
+  test("one key per channel and ask, so the palette and the composer hold the same answer", () => {
+    expect(heldKey("abc", "12")).toBe("abc:12")
+  })
+})
