@@ -212,7 +212,7 @@ function PersonRow({ channel, person, onPick, manage }: { channel: Channel; pers
   const access = accessOf(person)
   if (manage.removing)
     return (
-      <div className="v2-person is-removing" style={holdStyle}>
+      <div className="v2-person has-chip is-removing" style={holdStyle}>
         <div className="v2-rail-row is-static">
           <Avatar person={person} size="sm" />
           <span className="v2-rail-text">
@@ -227,7 +227,7 @@ function PersonRow({ channel, person, onPick, manage }: { channel: Channel; pers
       </div>
     )
   return (
-    <div className={cx("v2-person", manage.open && "is-open")} style={manage.undoable ? holdStyle : undefined}>
+    <div className={cx("v2-person", manage.open && "is-open", (access !== "member" || manage.open || manage.undoable) && "has-chip")} style={manage.undoable ? holdStyle : undefined}>
       {row}
       {manage.undoable ? (
         <button type="button" className="v2-rail-act v2-person-chip" onClick={manage.undoAccess}>

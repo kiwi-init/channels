@@ -1273,8 +1273,14 @@
   position: relative;
 }
 
-.v2-person > .v2-rail-row {
+.v2-person.has-chip > .v2-rail-row {
   padding-inline-end: 4.5rem;
+}
+
+@media (hover: none) {
+  .v2-person > .v2-rail-row {
+    padding-inline-end: 4.5rem;
+  }
 }
 
 .v2-person-chip {
@@ -1300,6 +1306,10 @@
   .v2-person-chip:focus-visible,
   .v2-person.is-open .v2-person-chip {
     opacity: 1;
+  }
+
+  .v2-person:not(.has-chip):is(:hover, :focus-within) .v2-rail-count {
+    visibility: hidden;
   }
 }
 
