@@ -1,3 +1,5 @@
+import "~/i18n/en/v2"
+
 import { afterEach, describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 
