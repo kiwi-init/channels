@@ -58,6 +58,8 @@ export default {
   "chat.message.actions": "메시지 작업",
   "chat.message.react": "{emoji} 반응",
   "chat.message.reply": "답장",
+  "chat.message.deleted.held": "메시지를 삭제했습니다",
+  "chat.message.deleted.undo": "실행 취소",
   "chat.message.reply.thread": "스레드에 답장",
   "chat.message.thread.replies": { other: "답장 {count}개" },
   "chat.message.copy.text": "텍스트 복사",
