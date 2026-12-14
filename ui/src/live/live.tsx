@@ -2,7 +2,6 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react"
 
 import type { HarnessRow } from "@kiwi/core/harnesses.ts"
 import type { Personality } from "@kiwi/core/personality.ts"
-import { openAt } from "@kiwi/core/open-link.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import { useAutoApproval } from "@kiwi/app/auto-approval.ts"
 import { parseHash } from "@kiwi/channel/hash.ts"
@@ -20,22 +19,21 @@ import { useAccount, useEnrolling, useGithubGate, useGithubSignIn } from "~/live
 import { makeActions } from "~/live/actions"
 import { OpenMember, type View } from "~/live/channel"
 import { iconUrl } from "~/live/icon"
-import { hashTarget, messageOfLink, openTarget, type OpenTarget } from "~/live/links"
-import { openFromNote, openMessage, openTask } from "~/live/open-message"
+import { hashTarget, messageOfLink } from "~/live/links"
+import { openFromNote } from "~/live/open-message"
 import { harnessChoices } from "~/live/harness-rows"
-import { OpenPending, pendingTitle } from "~/live/pending"
+import { pendingTitle } from "~/live/pending"
 import { usePrefs } from "~/live/prefs"
 import { useComputer } from "~/live/computer"
 import { useDeviceLists } from "~/live/devices"
 import { useGone, useHome, useOpened } from "~/live/store"
 import type { App, ChannelTile, HomeChannel } from "~/model"
 import { useOwned } from "~/live/owned"
-import { t } from "~/i18n/i18n"
 import { later } from "~/kit/later"
-import { announce } from "~/kit/toasts"
 import type { Go } from "~/nav"
 
 const HomeMembers = later(() => import("~/live/home").then((m) => m.HomeMembers))
+const OpenPending = later(() => import("~/live/pending-open").then((m) => m.OpenPending))
 
 const STATE: Record<ChannelRow["state"], ChannelTile["state"]> = { member: "member", pending: "waiting", agents: "gone", elsewhere: "gone" }
 
@@ -144,12 +142,7 @@ export function useLive(open: string | null): App {
   )
 }
 
-function openHere(target: OpenTarget, showChannel: (code: string) => void): void {
-  if (target.kind === "unknown") return announce(t("live.open.not.here"))
-  showChannel(target.code)
-  if (target.kind === "ask") openMessage(target.code, target.seq, true)
-  if (target.kind === "task") openTask(target.code, target.task)
-}
+const OPEN_LINK = "kiwi://open/"
 
 function useOpenLinks(go: (g: Go) => void, ready: boolean) {
   const take = useRef<(code: string, jump?: true) => void>(() => {})
@@ -181,12 +174,14 @@ function useOpenLinks(go: (g: Go) => void, ready: boolean) {
         .getDeepLink()
         .then((url) => {
           if (!url) return
-          const at = openAt(url)
-          if (at)
-            return openTarget(
-              at,
-              allMembers().map((m) => m.code)
-            ).then((target) => openHere(target, (c) => take.current(c, true)))
+          if (url.trim().startsWith(OPEN_LINK))
+            return import("~/live/open-link").then((m) =>
+              m.openLinkHere(
+                url,
+                allMembers().map((m) => m.code),
+                (c) => take.current(c, true)
+              )
+            )
           const code = joinCodeFromLink(url)
           if (!code) return
           const seq = messageOfLink(url)
@@ -235,7 +230,9 @@ export function LiveDuties({ open, view, go }: { open: string | null; view: View
     return (
       <>
         {homes}
-        <OpenPending key={pending.code} pending={pending} />
+        <Suspense fallback={null}>
+          <OpenPending key={pending.code} pending={pending} />
+        </Suspense>
       </>
     )
   if (!open && person) return homes

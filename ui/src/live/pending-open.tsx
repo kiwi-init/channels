@@ -1,26 +1,16 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useState } from "react"
 
-import { decodeJoinCode } from "@kiwi/core/crypto.ts"
 import { checkJoin } from "@kiwi/channel/join.ts"
 import { type PendingJoin } from "@kiwi/channel/store.ts"
 import { isJoinBlip } from "@kiwi/app/join-blip.ts"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { inviteOwner } from "~/live/invites"
+import { pendingTitle } from "~/live/pending"
 import { closeOpened, publish } from "~/live/store"
 import type { Channel } from "~/model"
 
 const POLL_MS = 2000
-
-export function pendingTitle(code: string): string {
-  const owner = inviteOwner(code)
-  if (owner) return t("live.pending.title.owner", { owner })
-  try {
-    return t("live.pending.title.code", { id: decodeJoinCode(code).roomId.slice(0, 4).toUpperCase() })
-  } catch {
-    return t("live.pending.title")
-  }
-}
 
 export const OpenPending = memo(function OpenPending({ pending }: { pending: PendingJoin }) {
   const [verify, setVerify] = useState<string | null>(null)
