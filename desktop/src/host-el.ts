@@ -75,6 +75,7 @@ export function elHost(identifier: string, dataDir: string): Host {
       const png = await item.getType("image/png");
       return png.size > MAX_PASTED_BYTES ? null : { type: "image/png", data: Buffer.from(await png.arrayBuffer()).toString("base64") };
     },
+    haptic: () => {},
     badge: (count) => {
       app.setBadgeCount(Math.max(0, count));
       trayUnread(count);

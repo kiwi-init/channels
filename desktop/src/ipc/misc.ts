@@ -35,6 +35,7 @@ export function miscCalls(
   | "takePastedImage"
   | "compressImage"
   | "setBadge"
+  | "haptic"
   | "setAppearance"
   | "wallpaperTints"
   | "wallpaperBackdrop"
@@ -81,6 +82,10 @@ export function miscCalls(
     setBadge: (count: number) => {
       if (!Number.isSafeInteger(count) || count < 0) throw new Error("a badge is a count of zero or more");
       host.badge(count);
+    },
+    haptic: (kind: string) => {
+      if (kind !== "alignment" && kind !== "level" && kind !== "generic") throw new Error("a haptic is alignment, level or generic");
+      host.haptic(kind);
     },
     setAppearance: (appearance: string) => {
       if (appearance !== "system" && appearance !== "light" && appearance !== "dark") throw new Error("an appearance is system, light or dark");
