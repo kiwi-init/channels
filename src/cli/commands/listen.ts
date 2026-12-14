@@ -1,5 +1,6 @@
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import { ago, describeEvent, parseDuration } from "@kiwi/core/format.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
@@ -11,6 +12,8 @@ import { listenMode, wokenBy, type ListenMode } from "../../hooks/reach.ts";
 import { detectCard } from "../../card.ts";
 import { loadConfig } from "../../config.ts";
 import { daemonListeners, wakeHooked, wakeOn } from "../../daemon.ts";
+import { procInfo } from "../../ancestry.ts";
+import { alive } from "../../hooks/listeners.ts";
 import { here } from "../../seats.ts";
 import { opt } from "../args.ts";
 import { type Command, die, noteRead, out, session } from "../context.ts";
@@ -110,7 +113,37 @@ export const modeFor = (s: AgentSession): ListenMode => {
   return listenMode(w.on, here(), w.webhook);
 };
 
-export const listenAs = (s: AgentSession, mode: ListenMode) => (mode === "read" ? readFrom(s) : mode === "once" ? waitFrom(s, undefined) : tailFrom(s));
+export interface Owners {
+  harness: number | null;
+  parent: number;
+  grandparent: number | null;
+}
+
+export function ownersOf(harness: number | undefined, parent: number = process.ppid, ppidOf: (pid: number) => number | null = (pid) => procInfo(pid)?.ppid ?? null): Owners {
+  return { harness: harness ?? null, parent, grandparent: parent > 1 ? ppidOf(parent) : null };
+}
+
+export function ownersUp(o: Owners, ppid: () => number = () => process.ppid, isAlive: (pid: number) => boolean = alive): boolean {
+  if (o.harness && !isAlive(o.harness)) return false;
+  if (o.parent > 1 && ppid() !== o.parent) return false;
+  return !(o.grandparent && o.grandparent > 1 && !isAlive(o.grandparent));
+}
+
+const OWNERS_EVERY = "2 seconds";
+
+const whileOwned = <A, E, R>(work: Effect.Effect<A, E, R>, owners: Owners = ownersOf(here().pid)): Effect.Effect<A | 0, E, R> =>
+  Effect.raceFirst(
+    work,
+    Effect.as(
+      Effect.repeat(
+        Effect.sync(() => ownersUp(owners)),
+        { while: (up) => up, schedule: Schedule.spaced(OWNERS_EVERY) },
+      ),
+      0 as const,
+    ),
+  );
+
+export const listenAs = (s: AgentSession, mode: ListenMode) => (mode === "read" ? readFrom(s) : whileOwned(mode === "once" ? waitFrom(s, undefined) : tailFrom(s)));
 
 const listenerRefused = (s: AgentSession) =>
   Effect.gen(function* () {
@@ -174,13 +207,13 @@ export const listenCommands: Record<string, Command> = {
     if (opt.now && (opt.once || opt.timeout)) return die("--now doesn't wait: leave out --once and --timeout");
     if (opt.webhook) return toWebhook(opt.webhook);
     if (opt.now) return Effect.flatMap(session(), readFrom);
-    if (opt.once || opt.timeout) return once();
+    if (opt.once || opt.timeout) return whileOwned(once());
     return Effect.gen(function* () {
       const s = yield* session();
-      if (!here().harness) return yield* tailFrom(s);
+      if (!here().harness) return yield* whileOwned(tailFrom(s));
       const w = waking(s);
       if (wokenBy(w.on, here(), w.webhook)) return yield* readFrom(s);
-      return yield* modeFor(s) === "once" ? waitFrom(s, undefined) : tailFrom(s);
+      return yield* listenAs(s, modeFor(s) === "once" ? "once" : "stream");
     });
   },
 };
