@@ -51,13 +51,13 @@ export function membershipIn(alias: string, roll: Roll | undefined, as: string):
 
 export const nicknameOf = (m: Membership): string | undefined => (m.kind === "member" ? m.nickname : undefined);
 
-type Placed = SeatAt & { record: SeatRecord };
+export type Placed = SeatAt & { record: SeatRecord };
 
-function placed(cfg: Config): Placed[] {
+export function placed(cfg: Pick<Config, "bindings">): Placed[] {
   return Object.entries(cfg.bindings ?? {}).flatMap(([dir, v]) => (Array.isArray(v) ? v : [v]).map((record) => ({ alias: record.alias, as: record.as, dir, record })));
 }
 
-function primary(first: Placed, rest: readonly Placed[]): Placed {
+export function primary(first: Placed, rest: readonly Placed[]): Placed {
   return rest.reduce((best, p) => (best.record.hold ? best : p.record.hold || (p.record.at ?? 0) > (best.record.at ?? 0) ? p : best), first);
 }
 
