@@ -435,7 +435,7 @@ jobs:
           pids=""
           for shard in 1/2 2/2; do
             if [ "${{ matrix.engine }}" = chromium ]; then
-              bun scripts/shoot-app.ts --dist ui/dist --theme dark --shard "$shard" "$RUNNER_TEMP/shots" &
+              bun scripts/shoot-app.ts --dist ui/dist --v2 --theme dark --shard "$shard" "$RUNNER_TEMP/shots" &
             else
               bun scripts/shoot-app.ts --dist ui/dist --browser webkit --theme light --shard "$shard" "$RUNNER_TEMP/shots-webkit" &
             fi
@@ -443,7 +443,7 @@ jobs:
           done
           status=0
           if [ "${{ matrix.engine }}" = chromium ]; then
-            bun scripts/shoot-app.ts --dist ui/dist --size 390x844 --only channel,tasks --theme dark "$RUNNER_TEMP/shots/phone" || status=1
+            bun scripts/shoot-app.ts --dist ui/dist --size 390x844 --only channel,tasks --v2 --theme dark "$RUNNER_TEMP/shots/phone" || status=1
           fi
           for pid in $pids; do wait "$pid" || status=1; done
           exit "$status"

@@ -829,7 +829,8 @@ reach. Its look is the desktop's: §3's tokens on stock controls.
    text and with reduced motion.
 4. Add it to `ui/src/demo/shots.ts` and look at it:
    `bun scripts/shoot-app.ts --dist ui/dist --only <name> --theme dark,light`,
-   and with `--browser webkit` (the engine of the desktop app).
+   and with `--browser webkit` (the engine of the desktop app). Add `--v2` to
+   shoot it in the v2 look (`?v2=1`).
 5. Click through it in WebKit too: a click that works in Chromium can do
    nothing in WebKit (section 10).
 6. Every member it names reads as a nickname, never a handle (section 13).
