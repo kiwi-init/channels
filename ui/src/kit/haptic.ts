@@ -1,6 +1,6 @@
 import { bridge } from "@kiwi/secrets/secrets.ts"
 
-export type Haptic = "alignment" | "level" | "generic"
+export type Haptic = "alignment" | "levelChange" | "generic"
 
 export function haptic(kind: Haptic): void {
   const b = bridge()

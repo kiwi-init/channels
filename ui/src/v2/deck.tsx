@@ -70,7 +70,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
   useEffect(() => {
     if (!held) return
     const timer = window.setTimeout(() => {
-      haptic("level")
+      haptic("levelChange")
       sending.current = null
       answer(code, held.ask, held.text)
       setHeld(null)
