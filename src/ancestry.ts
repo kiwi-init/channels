@@ -28,7 +28,7 @@ function fromPs(pid: number): ProcInfo | null {
   return m ? { ppid: Number(m[1]), name: basename(m[2] ?? "") } : null;
 }
 
-function procInfo(pid: number): ProcInfo | null {
+export function procInfo(pid: number): ProcInfo | null {
   return process.platform === "linux" ? fromProc(pid) : fromPs(pid);
 }
 
