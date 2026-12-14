@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { usableFolder, wholeFolder } from "./folder-pick.tsx"
-import { readPick } from "./new-project.tsx"
+import { nameFromFolder, readPick } from "./new-project.tsx"
 
 describe("starting a coordinator again remembers what you picked", () => {
   test("the folder, harness, model and effort come back", () => {
@@ -31,5 +31,23 @@ describe("a channel can't start its orchestrator in a whole home folder or disk"
     for (const folder of ["~/code/todo", "/Users/jow/Channels-v2", "/home/maya/app", "D:\\work\\app"]) expect(usableFolder(folder)).toBe(true)
     expect(wholeFolder("")).toBe(false)
     expect(usableFolder(" ")).toBe(false)
+  })
+})
+
+describe("choosing a folder names the channel", () => {
+  test("the name is the folder's own name, on any separator", () => {
+    expect(nameFromFolder("~/code/landing-site")).toBe("landing-site")
+    expect(nameFromFolder("/Users/maya/work/billing-api/")).toBe("billing-api")
+    expect(nameFromFolder("C:\\Users\\maya\\src\\shop")).toBe("shop")
+  })
+
+  test("a whole home folder or an empty one names nothing", () => {
+    expect(nameFromFolder("~")).toBe("")
+    expect(nameFromFolder("/Users/maya")).toBe("")
+    expect(nameFromFolder("  ")).toBe("")
+  })
+
+  test("a long folder name fits the 40 characters a name takes", () => {
+    expect(nameFromFolder(`~/code/${"a".repeat(60)}`)).toHaveLength(40)
   })
 })

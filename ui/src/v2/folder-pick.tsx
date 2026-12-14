@@ -135,6 +135,7 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
 }
 
 function Note({ note, folder }: { note: string; folder: string }) {
+  if (!note && !wholeFolder(folder)) return null
   return wholeFolder(folder) ? (
     <small className="is-alert" role="alert">
       {t("v2.new.folder.whole")}
