@@ -631,3 +631,49 @@
     grid-template-columns: auto auto minmax(0, 1fr);
   }
 }
+
+.start-wait .start-code {
+  animation: start-code-in var(--glide) var(--ease);
+}
+
+@keyframes start-code-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+
+.start-copy {
+  margin-bottom: 16px;
+}
+
+.start-leaving {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding-bottom: 8px;
+  color: var(--ink-2);
+}
+
+.start-drain {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: var(--r-tick);
+  background: var(--muted);
+  transform-origin: left;
+  animation: start-drain linear forwards;
+  pointer-events: none;
+}
+
+@keyframes start-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}

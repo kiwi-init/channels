@@ -120,6 +120,8 @@ export default {
   "v2.join.your.name": "Seu nome neste canal",
   "v2.join.note": "Cole o link ou o código que enviaram para você.",
   "v2.join.new.instead": "Novo canal em vez disso",
+  "v2.join.waiting": "aguardando",
+  "v2.join.in": "Você entrou em {name}",
   "v2.new.start.late.log": "ele não entrou depois de 3 minutos. O log mostra o motivo: {log}",
   "v2.palette.open": "Buscar",
   "v2.palette.search": "Buscar canais, threads, pessoas e ações",

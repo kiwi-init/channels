@@ -67,6 +67,8 @@ function handedAs(p: Person, to: string): Person {
 }
 
 const SPAWN_NAMES = ["quill", "otto", "juno", "ember", "sage", "rune", "lumen", "vale"]
+const JOIN_DEMO_PIN_MS = 2000
+const JOIN_DEMO_IN_MS = 14_000
 const SPAWN_DEMO_MS = 1100
 
 const unticked = (text: string): string => text.replace(/^(\s*[-*+]\s+)\[[xX]\]/gm, "$1[ ]").trim()
@@ -1489,8 +1491,33 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setState((s) => {
           const channels = new Map(s.channels)
           channels.set(code, { ...DEMO_WAITING, code, title: "maya's channel", waiting: { code: "", since: Date.now(), owner: "maya" } })
-          return { ...s, channels, tiles: [...s.tiles, { code, title: code, state: "waiting", unread: 0, needsYou: 0, last: Date.now() }] }
+          return { ...s, channels, tiles: [...s.tiles, { code, title: "maya's channel", state: "waiting", unread: 0, needsYou: 0, last: Date.now() }] }
         })
+        const step = (ms: number, change: (c: Channel) => Channel, tile?: true) =>
+          setTimeout(
+            () =>
+              setState((s) => {
+                const was = s.channels.get(code)
+                if (!was?.waiting) return s
+                const channels = new Map(s.channels)
+                channels.set(code, change(was))
+                return { ...s, channels, tiles: tile ? s.tiles.map((x) => (x.code === code ? { ...x, state: "member" as const } : x)) : s.tiles }
+              }),
+            ms
+          )
+        step(JOIN_DEMO_PIN_MS, (c) => ({ ...c, waiting: c.waiting && { ...c.waiting, code: "205-318" } }))
+        step(
+          JOIN_DEMO_IN_MS,
+          (c) => ({
+            ...c,
+            waiting: undefined,
+            people: [
+              { ...(DEMO_CHANNEL.people[0] as Person), name: "maya", you: false, owner: true },
+              { ...(DEMO_CHANNEL.people[0] as Person), name: "jow", you: true, owner: false },
+            ],
+          }),
+          true
+        )
         return code
       },
       setName: (name) => {

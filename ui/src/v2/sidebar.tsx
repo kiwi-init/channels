@@ -85,6 +85,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   const nav = useNav()
   const root = useRef<HTMLElement>(null)
   const all = projectCards(app.channels, app.home)
+  const asked = app.channels.filter((tile) => tile.state === "waiting")
   const current = nav.page === "channel" ? nav.channel : null
   const commitRead = useCallback(
     (code: string) => {
@@ -168,7 +169,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
             </button>
           )}
         </div>
-        {cards.length === 0 ? (
+        {cards.length === 0 && asked.length === 0 ? (
           <p className="v2-side-empty">{t("v2.side.none")}</p>
         ) : (
           cards.map((card) => (
@@ -182,6 +183,19 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
             />
           ))
         )}
+        {asked.map((tile) => (
+          <button
+            key={tile.code}
+            type="button"
+            className={cx("v2-side-row is-asked", tile.code === current && "is-current")}
+            aria-current={tile.code === current ? "page" : undefined}
+            onClick={() => after(() => go({ to: "channel", code: tile.code }))}
+          >
+            <span className="v2-dot is-asked" aria-hidden="true" />
+            <span className="v2-side-name">{tile.title}</span>
+            <span className="v2-side-wait">{t("v2.join.waiting")}</span>
+          </button>
+        ))}
       </div>
       <Suspense fallback={null}>
         <SideCards />

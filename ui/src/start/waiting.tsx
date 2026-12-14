@@ -1,21 +1,41 @@
 import "~/i18n/en/shell-later"
 import "~/styles/start.css"
+import { useEffect, useRef } from "react"
+
 import { Dot } from "~/kit/bits"
+import { haptic } from "~/kit/haptic"
+import { copyText } from "~/kit/toasts"
 import { ageOf, ago, useNow } from "~/kit/time"
 import type { Channel } from "~/model"
 import { useApp } from "~/nav"
 import { t } from "~/i18n/i18n"
+import { heldKey, hold, undoHeld, useHeld } from "~/v2/held"
 
 export function Waiting({ channel }: { channel: Channel }) {
   const { app, go } = useApp()
   const now = useNow(30_000)
   const waiting = channel.waiting
+  const pin = waiting?.code ?? ""
+  const seen = useRef(pin)
+  useEffect(() => {
+    if (pin && pin !== seen.current) haptic("alignment")
+    seen.current = pin
+  }, [pin])
+  const key = heldKey(channel.code, "leave")
+  const leaving = useHeld().find((h) => h.id === key)
   if (!waiting) return null
   const since = ago(waiting.since, now)
   const cancel = () => {
     app.actions.leaveChannel(channel.code)
     const next = app.channels.find((c) => c.code !== channel.code && c.state === "member")
     go(next ? { to: "channel", code: next.code } : { to: "home" })
+  }
+  const cancelHeld = () => {
+    haptic("generic")
+    hold(key, t("start.waiting.cancelling"), () => {
+      haptic("levelChange")
+      cancel()
+    })
   }
   const owner = waiting.owner
   if (waiting.state === "declined")
@@ -44,16 +64,36 @@ export function Waiting({ channel }: { channel: Channel }) {
         {waiting.code ? (
           <>
             <p className="start-sub">{t("start.waiting.tell.code")}</p>
-            <p className="start-code" aria-label={t("start.waiting.your.code", { code: waiting.code.split("").join(" ") })}>
+            <p key={waiting.code} className="start-code" aria-label={t("start.waiting.your.code", { code: waiting.code.split("").join(" ") })}>
               {waiting.code}
             </p>
+            <button type="button" className="btn is-quiet start-copy" onClick={() => void copyText(waiting.code)}>
+              {t("start.waiting.copy")}
+            </button>
           </>
         ) : (
           <p className="start-sub">{owner ? t("start.waiting.code.soon.named", { owner }) : t("start.waiting.code.soon")}</p>
         )}
-        <button type="button" className="btn is-quiet" onClick={cancel}>
-          {t("start.waiting.cancel")}
-        </button>
+        {leaving ? (
+          <p className="start-leaving" role="status">
+            <span>{leaving.label}</span>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                haptic("alignment")
+                undoHeld(key)
+              }}
+            >
+              {t("start.waiting.undo")}
+            </button>
+            <span className="start-drain" style={{ animationDuration: `${leaving.ms}ms` }} aria-hidden="true" />
+          </p>
+        ) : (
+          <button type="button" className="btn is-quiet" onClick={cancelHeld}>
+            {t("start.waiting.cancel")}
+          </button>
+        )}
       </div>
     </main>
   )

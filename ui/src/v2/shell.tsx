@@ -10,6 +10,8 @@ import { keyRan, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
 import { cx, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
+import { haptic } from "~/kit/haptic"
+import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
 import { ago } from "~/kit/time"
@@ -90,6 +92,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const needsOpen = !!channel && live && needsAt === channel.code
   const closeNeeds = useCallback(() => setNeedsAt(null), [])
   const toggleNeeds = () => setNeedsAt(needsOpen || !channel ? null : channel.code)
+  useLetIn(channel)
   return (
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
@@ -375,6 +378,24 @@ function BarButton({ icon, label, active, controls, onClick }: { icon: Parameter
       <Icon name={icon} size={16} />
     </button>
   )
+}
+
+function useLetIn(channel: Channel | null) {
+  const asked = useRef<string | null>(null)
+  const code = channel?.code ?? null
+  const pending = !!channel?.waiting && channel.waiting.state !== "declined"
+  const title = channel?.title ?? ""
+  useEffect(() => {
+    if (pending) {
+      asked.current = code
+      return
+    }
+    if (code && asked.current === code) {
+      haptic("levelChange")
+      announce(t("v2.join.in", { name: title }))
+    }
+    asked.current = null
+  }, [code, pending, title])
 }
 
 function TopBar({
