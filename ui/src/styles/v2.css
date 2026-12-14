@@ -25,6 +25,11 @@
   user-select: text;
 }
 
+:root[data-ui="v2"] .ctl-page .md {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 :root[data-ui="v2"] :is(button, [role="button"], [role="slider"], [role="separator"], [role="radio"], [role="tab"], [role="option"], [role="menuitem"], [draggable="true"], .is-grab),
 :root[data-ui="v2"] :is(button, [role="button"], [role="slider"], [role="separator"], [role="radio"], [role="tab"], [role="option"], [role="menuitem"], [draggable="true"], .is-grab) * {
   -webkit-user-select: none;

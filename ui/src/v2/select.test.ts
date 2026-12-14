@@ -24,6 +24,14 @@ describe("v2 selects only what people want to copy", () => {
     for (const part of [".md", ".msg-text", ".msg-quote-text", ".spec-doc", ".spec-diff-text", "pre", "code"]) expect([part, !!ruleFor("text", part)]).toEqual([part, true])
   })
 
+  test("settings sheets render through markdown but stay chrome: labels never select, their codes and fields still do", () => {
+    const sheet = ruleFor("none", ".ctl-page .md")
+    expect(sheet).toBeDefined()
+    expect(sheet!.at).toBeGreaterThan(ruleFor("text", ".msg-text")!.at)
+    expect(sheet!.at).toBeLessThan(ruleFor("text", "textarea")!.at)
+    expect(read("../settings/sheet.tsx")).toContain('<div className="ctl-page">')
+  })
+
   test("click-to-copy code in a message stays selectable, so a copied sentence keeps its code", () => {
     const code = ruleFor("text", "code")
     expect(code?.selector).toContain(":is(pre, code, samp):not(button *)")
