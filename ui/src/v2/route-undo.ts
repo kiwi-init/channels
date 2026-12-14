@@ -1,7 +1,7 @@
 import type { RoleModel, RolePref } from "@kiwi/core/roles.ts"
 import { roleModels, priorityOf } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
-import type { Clock } from "~/v2/agent-holds"
+import { realClock, type Clock } from "~/v2/agent-holds"
 
 export interface Undoable {
   key: string
@@ -13,11 +13,6 @@ export interface UndoStore {
   note: (key: string, was: string | null, label: string) => void
   undo: () => Undoable | null
   drop: () => void
-}
-
-const realClock: Clock = {
-  set: (run, ms) => setTimeout(run, ms),
-  clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 }
 
 export function makeUndo(wait: number, changed: (shown: Undoable | null) => void, clock: Clock = realClock): UndoStore {
