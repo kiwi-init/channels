@@ -11,7 +11,7 @@ import type { Host } from "./host.ts";
 import type { HostToKeys } from "./keys-server.ts";
 import { readDropped } from "./dropped.ts";
 import { followTheme } from "./frost-eb.ts";
-import { droppedPaths, pastedPng, showBadge, wallpaperImage, wallpaperPixels } from "./native-eb.ts";
+import { droppedPaths, pastedPng, showBadge, tapTrackpad, wallpaperImage, wallpaperPixels } from "./native-eb.ts";
 import { freePath } from "./save-file.ts";
 import { trayUnread } from "./menus-eb.ts";
 import { relaunchAfter } from "./update-asset.ts";
@@ -83,6 +83,7 @@ export const ebHost: Host = {
     const png = pastedPng(MAX_PASTED_BYTES);
     return png ? { type: "image/png", data: Buffer.from(png).toString("base64") } : null;
   },
+  haptic: (kind) => tapTrackpad(kind),
   badge: (count) => {
     showBadge(count);
     trayUnread(count);

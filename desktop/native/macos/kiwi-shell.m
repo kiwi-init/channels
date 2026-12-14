@@ -279,6 +279,13 @@ void kiwi_window_appearance(void *ptr, int32_t appearance) {
   });
 }
 
+void kiwi_haptic(int32_t kind) {
+  NSHapticFeedbackPattern pattern = kind == 1 ? NSHapticFeedbackPatternLevelChange : kind == 2 ? NSHapticFeedbackPatternGeneric : NSHapticFeedbackPatternAlignment;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [[NSHapticFeedbackManager defaultPerformer] performFeedbackPattern:pattern performanceTime:NSHapticFeedbackPerformanceTimeNow];
+  });
+}
+
 void kiwi_badge(int32_t count) {
   dispatch_async(dispatch_get_main_queue(), ^{
     NSApp.dockTile.badgeLabel = count > 0 ? [NSString stringWithFormat:@"%d", count] : nil;

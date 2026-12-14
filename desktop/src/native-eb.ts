@@ -2,6 +2,7 @@ import { dlopen, FFIType, JSCallback, ptr, suffix, type Pointer } from "bun:ffi"
 import fs from "node:fs";
 import path from "node:path";
 
+import type { Haptic } from "./bridge.ts";
 import { PAGE_URL } from "./eb-page.ts";
 import { linuxWallpaper } from "./wallpaper-path.ts";
 
@@ -234,6 +235,12 @@ export function onShortcut(window: Pointer | null, pressed: (action: number) => 
 }
 
 const badge = windows ? null : dlopen(shellPath, { kiwi_badge: { args: [FFIType.i32], returns: mac ? FFIType.void : FFIType.bool } }).symbols.kiwi_badge;
+
+const tap = mac ? dlopen(shellPath, { kiwi_haptic: { args: [FFIType.i32], returns: FFIType.void } }).symbols.kiwi_haptic : null;
+
+const HAPTICS: Record<Haptic, number> = { alignment: 0, levelChange: 1, generic: 2 };
+
+export const tapTrackpad = (kind: Haptic): void => void tap?.(HAPTICS[kind]);
 
 export const showBadge = (count: number): void => void badge?.(Math.max(0, Math.min(Math.trunc(count), 1_000_000)));
 
