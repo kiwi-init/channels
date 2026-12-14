@@ -8,10 +8,13 @@ import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Icon, type IconName } from "~/kit/icons"
-import { End, Facts, General, GitHub, Rooms, Tasks } from "~/modals/channel-settings"
+import { QUIET_MINUTES } from "@kiwi/core/protocol.ts"
+import { End, Facts, General, GitHub, Tasks } from "~/modals/channel-settings"
 import type { Channel } from "~/model"
 import { type ChannelTab, useApp } from "~/nav"
+import { QuietSlider } from "~/v2/quiet-slider"
 import { RoutingGraph } from "~/v2/routing"
+import { SheetRooms } from "~/v2/sheet-rooms"
 import { useTrap } from "~/v2/trap"
 
 const SECTIONS: readonly (readonly [ChannelTab, Key, IconName])[] = [
@@ -83,13 +86,16 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
             ) : section === "routing" ? (
               <RoutingGraph channel={channel} />
             ) : section === "rooms" ? (
-              <Rooms channel={channel} />
+              <SheetRooms channel={channel} />
             ) : section === "tasks" ? (
-              <Tasks channel={channel} />
+              <Tasks
+                channel={channel}
+                quiet={<QuietSlider minutes={channel.quietMinutes ?? QUIET_MINUTES} can={own || !!channel.youTrusted} onSet={(minutes) => app.actions.setQuiet(channel.code, String(minutes))} />}
+              />
             ) : section === "github" ? (
-              <GitHub channel={channel} />
+              <GitHub channel={channel} undo />
             ) : (
-              <Facts channel={channel} />
+              <Facts channel={channel} undo />
             )}
           </div>
         </div>

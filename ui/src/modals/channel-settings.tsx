@@ -29,6 +29,7 @@ import { acts, card, code, esc, field, fine, join, link, main, note, row, say, S
 import { useAppCan } from "~/live/app-can"
 import { isMuted } from "~/live/mute"
 import { copyText } from "~/kit/toasts"
+import { HeldStrip, useHeld } from "~/kit/held"
 
 const TABS: readonly (readonly [ChannelTab, Key])[] = [
   ["general", "modals.channel.settings.tab.general"],
@@ -351,7 +352,7 @@ export function Rooms({ channel }: { channel: Channel }) {
   return <ChannelSheet md={md} p={p} field={fields} mark={mark} calm />
 }
 
-export function GitHub({ channel }: { channel: Channel }) {
+export function GitHub({ channel, undo = false }: { channel: Channel; undo?: boolean }) {
   const { app } = useApp()
   const own = channel.youOwn
   const sets = own || !!channel.youTrusted
@@ -361,6 +362,7 @@ export function GitHub({ channel }: { channel: Channel }) {
   const [offers, setOffers] = useState<Failure | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   const [prefixing, setPrefixing] = useState(false)
+  const leaving = useHeld<string>((repo) => app.actions.removeRepo(channel.code, repo))
   useEffect(() => {
     if (!sets) return
     let live = true
@@ -397,7 +399,11 @@ export function GitHub({ channel }: { channel: Channel }) {
           mark: "cs:github",
           label: r,
           hint: link(`github.com/${r}`, `https://github.com/${r}`),
-          line: sets ? a.act(t("modals.channel.settings.repo.remove.yes"), () => setRemoving(r), { label: t("modals.channel.settings.repo.remove", { repo: r }) }) : "",
+          line:
+            sets && leaving.value !== r
+              ? a.act(t("modals.channel.settings.repo.remove.yes"), () => (undo ? leaving.hold(r) : setRemoving(r)), { label: t("modals.channel.settings.repo.remove", { repo: r }) })
+              : "",
+          nested: leaving.value === r ? [field("held-repo")] : [],
         })
       )
       .join("\n"),
@@ -425,6 +431,8 @@ export function GitHub({ channel }: { channel: Channel }) {
     }),
   ])
   const fields = (name: string): ReactNode | undefined => {
+    if (name === "held-repo" && leaving.value)
+      return <HeldStrip text={t("modals.channel.settings.repo.removed", { repo: leaving.value })} at={leaving.at} onUndo={leaving.undo} undo={t("modals.channel.settings.undo")} />
     if (name === "repo-add") return <RepoAdd channel={channel} offer={repoOffers(mine, channel.repos)} />
     if (name === "repos-failed") return offers ? <Failed failure={offers} /> : undefined
     if (name === "prefix")
@@ -456,7 +464,7 @@ function repoFailure(err: unknown): Failure | null {
   return failure(t("modals.channel.settings.repos.failed"), err, { other: t(expired ? "modals.channel.settings.repos.expired" : "modals.channel.settings.repos.type") })
 }
 
-export function Tasks({ channel }: { channel: Channel }) {
+export function Tasks({ channel, quiet: slider }: { channel: Channel; quiet?: ReactNode }) {
   const { app } = useApp()
   const own = channel.youOwn
   const sets = own || !!channel.youTrusted
@@ -477,9 +485,9 @@ export function Tasks({ channel }: { channel: Channel }) {
   const md = [
     row({
       label: t("modals.channel.settings.quiet"),
-      hint: say("modals.channel.settings.quiet.hint", { minutes: quiet }),
-      line: editing ? "" : [code(quiet), sets ? a.act(t("modals.channel.settings.change"), () => setEditing(true)) : ""].filter(Boolean).join(" "),
-      nested: editing ? [field("quiet")] : [],
+      hint: slider ? "" : say("modals.channel.settings.quiet.hint", { minutes: quiet }),
+      line: slider || editing ? "" : [code(quiet), sets ? a.act(t("modals.channel.settings.change"), () => setEditing(true)) : ""].filter(Boolean).join(" "),
+      nested: slider ? [field("quiet-slider")] : editing ? [field("quiet")] : [],
     }),
     schedules || daily
       ? row({
@@ -505,7 +513,9 @@ export function Tasks({ channel }: { channel: Channel }) {
     }),
   ].join("\n")
   const fields = (name: string): ReactNode | undefined =>
-    name === "quiet" ? (
+    name === "quiet-slider" ? (
+      slider
+    ) : name === "quiet" ? (
       <Edit value={quiet} label={t("modals.channel.settings.quiet")} onSave={(v) => app.actions.setQuiet(channel.code, v)} onDone={() => setEditing(false)} />
     ) : name === "landing" ? (
       <LandingPick value={landing} onPick={(then) => app.actions.setLanding(channel.code, then)} />
@@ -515,9 +525,10 @@ export function Tasks({ channel }: { channel: Channel }) {
   return <ChannelSheet md={md} p={p} field={fields} />
 }
 
-export function Facts({ channel }: { channel: Channel }) {
+export function Facts({ channel, undo = false }: { channel: Channel; undo?: boolean }) {
   const { app } = useApp()
   const [clearing, setClearing] = useState<string | null>(null)
+  const cleared = useHeld<string>((key) => app.actions.clearFact(channel.code, key))
   const p = page()
   const { a } = p
   const md = join([
@@ -531,20 +542,27 @@ export function Facts({ channel }: { channel: Channel }) {
             ageOf(f.at) === "now"
               ? say("modals.channel.settings.note.copy.now", { who: nickname(channel, f.by) })
               : say("modals.channel.settings.note.copy.ago", { who: nickname(channel, f.by), time: ago(f.at) }),
+          nested: cleared.value === f.key ? [field("held-note")] : [],
           line:
-            clearing === f.key
-              ? `${a.act(t("modals.channel.settings.note.keep"), () => setClearing(null))} ${main(
-                  a.act(t("modals.channel.settings.clear"), () => {
-                    app.actions.clearFact(channel.code, f.key)
-                    setClearing(null)
-                  })
-                )}`
-              : `${a.chip(f.value, () => void copyText(f.value, t("modals.channel.settings.note.copied", { key: f.key })))} ${a.act(t("modals.channel.settings.clear"), () => setClearing(f.key), { label: t("modals.channel.settings.note.clear", { key: f.key }) })}`,
+            cleared.value === f.key
+              ? ""
+              : clearing === f.key
+                ? `${a.act(t("modals.channel.settings.note.keep"), () => setClearing(null))} ${main(
+                    a.act(t("modals.channel.settings.clear"), () => {
+                      app.actions.clearFact(channel.code, f.key)
+                      setClearing(null)
+                    })
+                  )}`
+                : `${a.chip(f.value, () => void copyText(f.value, t("modals.channel.settings.note.copied", { key: f.key })))} ${a.act(t("modals.channel.settings.clear"), () => (undo ? cleared.hold(f.key) : setClearing(f.key)), { label: t("modals.channel.settings.note.clear", { key: f.key }) })}`,
         })
       )
       .join("\n"),
   ])
-  return <ChannelSheet md={md} p={p} calm />
+  const fields = (name: string): ReactNode | undefined =>
+    name === "held-note" && cleared.value ? (
+      <HeldStrip text={t("modals.channel.settings.note.cleared", { key: cleared.value })} at={cleared.at} onUndo={cleared.undo} undo={t("modals.channel.settings.undo")} />
+    ) : undefined
+  return <ChannelSheet md={md} p={p} field={fields} calm />
 }
 
 export function End({ channel, open, onClose, onDone }: { channel: Channel; open: boolean; onClose: () => void; onDone: () => void }) {
