@@ -46,6 +46,20 @@ export function homebrewKiwi(prefixes: readonly string[]): string | null {
   return null;
 }
 
+/**
+ * A headless agent's kiwi shim that an older kiwi wrote over the CLI's place: two lines that exec one
+ * binary, often a versioned app copy an update has since removed, or the launcher it replaced, which
+ * then execs itself. Either way it's no installed kiwi, so it's replaced, not asked its version.
+ */
+export function agentShim(file: string): boolean {
+  try {
+    if (fs.statSync(file).size > 4096) return false;
+    return /^#!\/bin\/sh\nexec [^\n]+ "\$@"\n$/.test(fs.readFileSync(file, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
 export interface KeptCli {
   path: string;
   version: string;
@@ -65,7 +79,7 @@ export async function keepCli(bundled: string, bundledVersion: string, prefixes:
   const brewVersion = brew ? await versionOf(brew, probeMs) : null;
   if (brew && typeof brewVersion === "string") return { path: brew, version: brewVersion, updated: false, homebrew: true };
   const dest = cliPath();
-  const was = fs.existsSync(dest) ? await versionOf(dest, probeMs) : null;
+  const was = fs.existsSync(dest) && !agentShim(dest) ? await versionOf(dest, probeMs) : null;
   if (was === SLOW) return { path: dest, version: bundledVersion, updated: false, homebrew: false, unsure: true };
   if (was && compareVersions(was, bundledVersion) >= 0) return { path: dest, version: was, updated: false, homebrew: false };
   await place(bundled, dest, bun);

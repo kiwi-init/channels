@@ -1,10 +1,11 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { fold, type Roster } from "@kiwi/core/state.ts";
+import { spawnOwnedSync } from "./owned.ts";
 import { briefText, nudge } from "../src/headless/brief.ts";
 import { agentEnv, backoff, kiwiShim, renudgeDelay } from "../src/headless/runner.ts";
 import { howMessagesReachYou, listenMode } from "../src/hooks/reach.ts";
@@ -120,10 +121,23 @@ describe("the runner's process plumbing", () => {
     expect([0, 1, 2, 3, 20].map(backoff)).toEqual([5_000, 5_000, 10_000, 20_000, 300_000]);
   });
 
-  test("a kiwi shim puts this kiwi on the agent's PATH", () => {
-    const dir = kiwiShim(join(mkdtempSync(join(tmpdir(), "kiwi-shim-")), "bin"), ["/opt/bun", "/src/main.ts"]);
-    expect(readFileSync(join(dir, "kiwi"), "utf8")).toBe('#!/bin/sh\nexec /opt/bun /src/main.ts "$@"\n');
+  test("a kiwi shim puts this kiwi on the agent's PATH, and falls back to the installed kiwi once this one is gone", () => {
+    const dir = kiwiShim(join(mkdtempSync(join(tmpdir(), "kiwi-shim-")), "agents", "bin"), ["/opt/bun", "/src/main.ts"], "/home/me/.kiwi/bin/kiwi");
+    expect(readFileSync(join(dir, "kiwi"), "utf8")).toBe('#!/bin/sh\nif [ -x /opt/bun ]; then exec /opt/bun /src/main.ts "$@"; fi\nexec /home/me/.kiwi/bin/kiwi "$@"\n');
     expect(statSync(join(dir, "kiwi")).mode & 0o111).toBeTruthy();
+  });
+
+  test("the shim never takes the installed kiwi's place", () => {
+    const root = mkdtempSync(join(tmpdir(), "kiwi-shim-"));
+    expect(() => kiwiShim(join(root, "bin"), ["/x/kiwi-2026.12.10-rc.1"], join(root, "bin", "kiwi"))).toThrow("installed kiwi");
+  });
+
+  test("an agent whose kiwi binary was removed by an update still reaches kiwi", () => {
+    const root = mkdtempSync(join(tmpdir(), "kiwi-shim-"));
+    const installed = join(root, "installed-kiwi");
+    writeFileSync(installed, '#!/bin/sh\necho installed "$@"\n', { mode: 0o755 });
+    const dir = kiwiShim(join(root, "agents", "bin"), [join(root, "gone", "kiwi-2026.12.10-rc.1")], installed);
+    expect(spawnOwnedSync([join(dir, "kiwi"), "--version"]).stdout.toString()).toBe("installed --version\n");
   });
 });
 

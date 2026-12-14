@@ -1,8 +1,9 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { binDir } from "@kiwi/core/node/shell-path.ts";
 import { reason } from "@kiwi/core/client.ts";
 import type { Activity } from "@kiwi/core/protocol.ts";
 import { detectCard } from "../card.ts";
@@ -100,11 +101,22 @@ const look = (s: ChannelSession) =>
     return { state, forMe: at.unread + pendingDocWakes(s.alias, s.me).length, ...(latest !== undefined ? { latest } : {}) } satisfies Seen;
   });
 
-export function kiwiShim(dir: string, self: readonly string[]): string {
+/**
+ * Puts this kiwi on the agent's PATH as `kiwi`. It lives in a folder of its own, never the installed
+ * CLI's (~/.kiwi/bin): written there it took the place of the app's launcher, and an update that removed
+ * the versioned binary it named left every `kiwi` on the computer broken. When this kiwi's binary is gone
+ * (an update replaced it under a running agent), the shim runs the installed kiwi instead.
+ */
+export function kiwiShim(dir: string, self: readonly string[], installed: string = join(binDir(), "kiwi")): string {
+  if (resolve(dir) === resolve(dirname(installed))) throw new Error(`the agent's kiwi shim can't go in ${dir}: that's where the installed kiwi lives`);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "kiwi");
-  writeFileSync(file, `#!/bin/sh\nexec ${self.map(word).join(" ")} "$@"\n`);
-  chmodSync(file, 0o755);
+  const first = self[0] ?? installed;
+  const lines = ["#!/bin/sh", `if [ -x ${word(first)} ]; then exec ${self.map(word).join(" ")} "$@"; fi`, `exec ${word(installed)} "$@"`, ""];
+  const tmp = `${file}.new-${process.pid}`;
+  writeFileSync(tmp, lines.join("\n"));
+  chmodSync(tmp, 0o755);
+  renameSync(tmp, file);
   return dir;
 }
 
@@ -300,7 +312,7 @@ const release = (seat: HeadlessSeat) =>
 
 const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Effect<void, unknown, Agent> =>
   Effect.gen(function* () {
-    const shim = kiwiShim(join(home(), "bin"), selfArgv());
+    const shim = kiwiShim(join(home(), "agents", "bin"), selfArgv());
     const env = agentEnv(process.env, seat, shim);
     const stallMs = knob("KIWI_TURN_STALL_MS", STALL_MS);
     const renudgeMs = knob("KIWI_RENUDGE_MS", RENUDGE_MS);

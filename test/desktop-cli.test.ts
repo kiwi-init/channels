@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { kiwiCli } from "../desktop/src/bundled-daemon.ts";
-import { appBun, keepCli, launcherScript } from "../desktop/src/cli.ts";
+import { agentShim, appBun, keepCli, launcherScript } from "../desktop/src/cli.ts";
 import { useHost } from "../desktop/src/host.ts";
 import { fakeHost } from "./fake-host.ts";
 
@@ -51,6 +51,27 @@ test.skipIf(process.platform === "win32")(
     writeFileSync(dest, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     expect(await keepCli(bundle, "9.9.9", [])).toEqual({ path: dest, version: "9.9.9", updated: true, homebrew: false });
     expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("kiwi 9.9.9");
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "an agent's kiwi shim written over the install folder's kiwi is replaced, whether its binary is gone or it runs itself",
+  async () => {
+    const dir = folder();
+    const bundle = join(dir, "kiwi.js");
+    writeFileSync(bundle, 'if (process.argv.includes("--version")) console.log("kiwi 9.9.9");\n');
+    process.env["KIWI_INSTALL"] = join(dir, "bin");
+    mkdirSync(join(dir, "bin"));
+    const dest = join(dir, "bin", "kiwi");
+    expect(agentShim(dest)).toBe(false);
+    for (const target of [join(dir, "stable", "bin", "kiwi-2026.12.10-rc.1"), dest]) {
+      writeFileSync(dest, `#!/bin/sh\nexec '${target}' "$@"\n`, { mode: 0o755 });
+      expect(agentShim(dest)).toBe(true);
+      expect(await keepCli(bundle, "9.9.9", [], 300)).toEqual({ path: dest, version: "9.9.9", updated: true, homebrew: false });
+      expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("kiwi 9.9.9");
+      expect(agentShim(dest)).toBe(false);
+    }
   },
   30_000,
 );
