@@ -3,6 +3,7 @@ dist/
 .wrangler/
 .relay-data/
 *.bun-build
+*.tsbuildinfo
 temp/
 __pycache__/
 
