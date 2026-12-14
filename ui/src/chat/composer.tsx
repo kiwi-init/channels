@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { lazy, type ReactNode, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { IMAGE_TYPES, useAttach } from "~/chat/attach"
 import { matchCommands, parseCommand } from "~/chat/commands"
@@ -34,13 +34,18 @@ const AttachedFiles = lazy(() => import("~/chat/attached").then((m) => ({ defaul
 
 type Cue = { key: string; back: boolean; left: number; lost?: number }
 
-type ComposerProps = { channel: Channel; where: Where; placeholder: string; inThread?: number; doc?: string | null }
+export interface Draft {
+  text: string
+  clear: () => void
+}
+
+type ComposerProps = { channel: Channel; where: Where; placeholder: string; inThread?: number; doc?: string | null; deck?: ((draft: Draft) => ReactNode) | undefined }
 
 export function Composer(props: ComposerProps) {
   return <ComposerIn key={composerKey(props.channel.code, props.where, props.inThread)} {...props} />
 }
 
-function ComposerIn({ channel, where, placeholder, inThread, doc }: ComposerProps) {
+function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: ComposerProps) {
   const actions = useActions()
   const toast = useToast()
   const replying = useReplying()
@@ -226,6 +231,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc }: ComposerProp
 
   return (
     <div className="compose" ref={box}>
+      {deck?.({ text, clear: () => update("") })}
       {listed.length > 0 && (
         <ul className="mentions" role="listbox" aria-label={t("chat.composer.commands")} id={`${key}-commands`}>
           {listed.map((c, i) => (

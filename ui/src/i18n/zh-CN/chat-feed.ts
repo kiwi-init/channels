@@ -58,6 +58,8 @@ export default {
   "chat.message.actions": "消息操作",
   "chat.message.react": "用 {emoji} 回应",
   "chat.message.reply": "回复",
+  "chat.message.deleted.held": "消息已删除",
+  "chat.message.deleted.undo": "撤销",
   "chat.message.reply.thread": "在讨论串中回复",
   "chat.message.thread.replies": { other: "{count} 条回复" },
   "chat.message.copy.text": "复制文本",
