@@ -131,6 +131,9 @@ async function check(browser: Browser, target: (typeof FEEDS)[number], place: "a
     const widths = new Set([start.width]);
     for (const [step, back, act] of await steps(page, target.feed, target.height)) {
       await act();
+      // Crossing into the narrow layout mounts the panel from a lazily loaded chunk (its Suspense fallback is empty),
+      // so wait for the feed to be back before letting it settle.
+      await page.locator(target.feed).first().waitFor({ timeout: 15_000 });
       await page.waitForTimeout(WAIT_MS);
       const now = await read(page, target.feed, start.row);
       widths.add(now.width);
