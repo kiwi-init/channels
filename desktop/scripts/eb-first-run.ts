@@ -10,6 +10,10 @@ export const fillIn = ({ selector, value }: { selector: string; value: string })
 };
 
 export const gone = ({ selector }: { selector: string }): boolean => !document.querySelector(selector);
+export const shown = ({ selector }: { selector: string }): boolean => {
+  const r = document.querySelector<HTMLElement>(selector)?.getBoundingClientRect();
+  return !!r && r.width > 0 && r.height > 0;
+};
 
 export const clickButton = ({ name, within }: { name: string; within: string }): boolean => {
   const button = [...document.querySelectorAll<HTMLButtonElement>(`${within} button`)].find(
@@ -55,6 +59,7 @@ export async function firstChannel(d: Driver, messages: number): Promise<void> {
   await step("New channel", 60_000, () => d.evaluate(clickButton, { name: "New channel", within: "body" }, probe));
   await step("the new channel's name", 10_000, () => d.evaluate(fillIn, { selector: '[role="dialog"] input', value: "cold" }, probe));
   await step("Create channel", 10_000, () => d.evaluate(clickButton, { name: "Create channel", within: '[role="dialog"]' }, probe));
+  await step("the new channel's page", 30_000, () => d.evaluate(shown, { selector: ".main" }, probe));
   for (let i = 0; i < messages; i++) {
     const text = `Message ${i + 1}: the relay deploy is done, numbers in a minute.`;
     await step(`message ${i + 1}, sent and in the conversation`, 60_000, () => d.evaluate(sendMessage, { text, shows: text }, probe));
