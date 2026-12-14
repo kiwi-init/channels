@@ -19,6 +19,7 @@ import { args, ignoredOptions, opt, queryWorker, unexpectedOptions } from "./arg
 import { die, out } from "./context.ts";
 import { commandFor, COMMANDS, RENAMED } from "./commands.ts";
 import { fail } from "./fail.ts";
+import { nearest } from "./near.ts";
 
 // Early signals for `kiwi daemon` only (the first positional, same as the CLI). Bun plus the
 // Effect runtime take ~100ms before runDaemonForeground arms a clean shutdown. A supervisor
@@ -79,7 +80,9 @@ async function main(): Promise<void> {
   if (command && cmd !== "daemon" && cmd !== "relay" && cmd !== "hook") await refreshListeners();
   // One runtime for the whole command: the relay over HTTP, and this computer's files.
   const runtime = ManagedRuntime.make(AgentLive);
-  const exit = await runtime.runPromiseExit(command ? command() : die(renamed ? `${cmd} is now kiwi ${renamed}` : `unknown command "${cmd}" (see: kiwi help)`));
+  const meant = command || renamed ? undefined : nearest(cmd, [...COMMANDS.keys(), ...Object.keys(RENAMED), "help", "version", "upgrade", "update"]);
+  const unknown = `unknown command "${cmd}"${meant ? `: did you mean kiwi ${Object.hasOwn(RENAMED, meant) ? RENAMED[meant] : meant}?` : ""} (see: kiwi help)`;
+  const exit = await runtime.runPromiseExit(command ? command() : die(renamed ? `${cmd} is now kiwi ${renamed}` : unknown));
   if (Exit.isFailure(exit)) await runtime.runPromise(fail(exit.cause));
   else if (cmd !== "relay") {
     const ignored = cmd === "daemon" || cmd === "hook" ? [] : ignoredOptions();
