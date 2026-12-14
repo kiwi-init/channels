@@ -66,6 +66,7 @@ test.skipIf(process.platform === "win32")(
     const dest = join(dir, "bin", "kiwi");
     expect(agentShim(dest)).toBe(false);
     for (const target of [join(dir, "stable", "bin", "kiwi-2026.12.10-rc.1"), dest]) {
+      rmSync(dest, { force: true });
       writeFileSync(dest, `#!/bin/sh\nexec '${target}' "$@"\n`, { mode: 0o755 });
       expect(agentShim(dest)).toBe(true);
       expect(await keepCli(bundle, "9.9.9", [], 300)).toEqual({ path: dest, version: "9.9.9", updated: true, homebrew: false });
