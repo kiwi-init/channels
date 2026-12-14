@@ -21,7 +21,7 @@ import type { Channel, Upload, Where } from "~/model"
 import { claimFocus, useActions, useToast } from "~/nav"
 import { nickname } from "~/names"
 import { withNames } from "~/chat/linked"
-import { listId, useSuggest } from "~/chat/suggest"
+import { activeOption, listId, optionId, useSuggest } from "~/chat/suggest"
 import { wordsRaw } from "~/words"
 import { keysHint } from "~/kit/keys"
 import { forgetUndo } from "~/kit/undo"
@@ -229,7 +229,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc }: ComposerProp
       {listed.length > 0 && (
         <ul className="mentions" role="listbox" aria-label={t("chat.composer.commands")} id={`${key}-commands`}>
           {listed.map((c, i) => (
-            <li key={c.name} role="option" aria-selected={i === s.pick}>
+            <li key={c.name} id={optionId(`${key}-commands`, i)} role="option" aria-selected={i === s.pick}>
               <button type="button" tabIndex={-1} className={cx("mention-row task-row", i === s.pick && "is-on")} onMouseDown={(e) => e.preventDefault()} onClick={() => s.insert(`/${c.name} `)}>
                 <span className="command-name">/{c.name}</span>
                 {c.args && <span className="task-row-id">{c.args}</span>}
@@ -343,6 +343,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc }: ComposerProp
             aria-autocomplete="list"
             aria-expanded={options > 0}
             aria-controls={listId(s) ?? (listed.length > 0 ? `${key}-commands` : undefined)}
+            aria-activedescendant={activeOption(s) ?? (s.pick < listed.length ? optionId(`${key}-commands`, s.pick) : undefined)}
             placeholder={excerpt ? t("chat.composer.say.about.it") : replyTo ? t("chat.composer.reply.to", { name: nickname(channel, replyTo.from) }) : placeholder}
             onChange={(e) => {
               setCue(null)

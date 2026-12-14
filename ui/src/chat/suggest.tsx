@@ -136,3 +136,12 @@ export function useSuggest({
 export function listId(s: Suggest): string | undefined {
   return s.people.length ? `${s.id}-people` : s.tasks.length + s.specs.length ? `${s.id}-tasks` : undefined
 }
+
+export function optionId(list: string, i: number): string {
+  return `${list}-${i}`
+}
+
+export function activeOption(s: Suggest): string | undefined {
+  const list = listId(s)
+  return list && s.pick < s.count ? optionId(list, s.pick) : undefined
+}

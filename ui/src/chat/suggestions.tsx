@@ -1,4 +1,4 @@
-import type { Suggest } from "~/chat/suggest"
+import { optionId, type Suggest } from "~/chat/suggest"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx, Dot, STATUS_WORDS } from "~/kit/bits"
 import type { Channel } from "~/model"
@@ -9,7 +9,7 @@ export function Suggestions({ channel, s }: { channel: Channel; s: Suggest }) {
     return (
       <ul className="mentions" role="listbox" aria-label={t("chat.suggest.tasks")} id={`${s.id}-tasks`}>
         {s.tasks.map((t, i) => (
-          <li key={t.id} role="option" aria-selected={i === s.pick}>
+          <li key={t.id} id={optionId(`${s.id}-tasks`, i)} role="option" aria-selected={i === s.pick}>
             <button type="button" tabIndex={-1} className={cx("mention-row task-row", i === s.pick && "is-on")} onMouseDown={(e) => e.preventDefault()} onClick={() => s.completeTask(t.id)}>
               <Dot status={t.status} />
               <span className="task-row-id">T{t.id}</span>
@@ -21,7 +21,7 @@ export function Suggestions({ channel, s }: { channel: Channel; s: Suggest }) {
           </li>
         ))}
         {s.specs.map((sp, i) => (
-          <li key={`spec-${sp.ask}`} role="option" aria-selected={s.tasks.length + i === s.pick}>
+          <li key={`spec-${sp.ask}`} id={optionId(`${s.id}-tasks`, s.tasks.length + i)} role="option" aria-selected={s.tasks.length + i === s.pick}>
             <button
               type="button"
               tabIndex={-1}
@@ -43,7 +43,7 @@ export function Suggestions({ channel, s }: { channel: Channel; s: Suggest }) {
   return (
     <ul className="mentions" role="listbox" aria-label={t("chat.suggest.people")} id={`${s.id}-people`}>
       {s.people.map((p, i) => (
-        <li key={p.name} role="option" aria-selected={i === s.pick}>
+        <li key={p.name} id={optionId(`${s.id}-people`, i)} role="option" aria-selected={i === s.pick}>
           <button type="button" tabIndex={-1} className={cx("mention-row", i === s.pick && "is-on")} onMouseDown={(e) => e.preventDefault()} onClick={() => s.complete(p.name)}>
             <Avatar person={p} size="sm" pip />
             <span className="mention-name">{shown(p)}</span>

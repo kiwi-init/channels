@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { useRef } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 
-import { useSuggest, type Suggest } from "~/chat/suggest"
+import { activeOption, useSuggest, type Suggest } from "~/chat/suggest"
 import { Suggestions } from "~/chat/suggestions"
 import type { Channel, Person, Spec, Task } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
@@ -118,6 +118,16 @@ describe("one suggestion list for the chat composer and spec comments (#1888)", 
     expect(html.indexOf("T7")).toBeLessThan(html.indexOf("#10"))
     hooked.s?.completeSpec(10)
     expect(hooked.text).toBe("see #10 ")
+  })
+
+  test("the picked row is the list's active option, so a screen reader reads it as the arrows move", () => {
+    const people = probe("see @")
+    expect(people.s.count).toBe(2)
+    expect(activeOption(people.s)).toBe("probe-people-0")
+    expect(people.html).toContain('id="probe-people-0" role="option" aria-selected="true"')
+    expect(people.html).toContain('id="probe-people-1" role="option" aria-selected="false"')
+    expect(activeOption(probe("blocked by #exp").s)).toBe("probe-tasks-0")
+    expect(activeOption(probe("plain words").s)).toBeUndefined()
   })
 
   test("the spec comment box is wired to the list", () => {
