@@ -527,7 +527,7 @@ export function Tasks({ channel, quiet: slider }: { channel: Channel; quiet?: Re
   return <ChannelSheet md={md} p={p} field={fields} />
 }
 
-export function Facts({ channel, undo = false }: { channel: Channel; undo?: boolean }) {
+function Facts({ channel, undo = false }: { channel: Channel; undo?: boolean }) {
   const { app } = useApp()
   const [clearing, setClearing] = useState<string | null>(null)
   const cleared = useHeld<string>(`note:${channel.code}`, (key) => app.actions.clearFact(channel.code, key))

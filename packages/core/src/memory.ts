@@ -1,6 +1,6 @@
 import { inlineText } from "./membership.ts";
 
-export const MEMORY_FACT = "memory.";
+const MEMORY_FACT = "memory.";
 export const MEMORY_MAX = 10_000;
 
 const TOPIC = /^[a-z0-9][a-z0-9-]{0,47}$/;
