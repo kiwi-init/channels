@@ -97,6 +97,24 @@ export function menuAt(row: { left: number; right: number; top: number; bottom: 
   return inside ? pointer : { x: row.left, y: row.bottom + 4 }
 }
 
+export function gripKey(key: string, width: number, column: { min: number; max: number; step: number }): number | "fold" | null {
+  const clamp = (w: number) => Math.min(column.max, Math.max(column.min, w))
+  switch (key) {
+    case "ArrowLeft":
+      return clamp(width + column.step)
+    case "ArrowRight":
+      return clamp(width - column.step)
+    case "Home":
+      return column.min
+    case "End":
+      return column.max
+    case "Enter":
+      return "fold"
+    default:
+      return null
+  }
+}
+
 export function sideLabel(card: Pick<ProjectCard, "title" | "needsYou" | "unread" | "working" | "lead" | "coordinator">): string {
   const parts = [card.title]
   if (card.needsYou > 0) parts.push(t("v2.channel.needs", { count: card.needsYou }))
