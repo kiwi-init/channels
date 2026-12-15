@@ -18,6 +18,7 @@ import { personGo } from "~/person-go"
 import { shownAgents } from "~/v2/agents"
 import { projectCards, roomsOf, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
 import { earlierOf, humansOf, presenceWord } from "~/v2/people"
+import { ranked } from "~/v2/palette-rank"
 import { heldKey, hold, undoHeld, useHeld, type Held } from "~/v2/held"
 import { useTrap } from "~/v2/trap"
 import { wordsPlain } from "~/words"
@@ -51,20 +52,6 @@ interface PaletteItem {
   lead?: ReactNode
   acts?: PaletteAct[]
   run: () => void
-}
-
-function fuzzy(text: string, query: string): number | null {
-  const hay = text.toLowerCase()
-  const q = query.toLowerCase()
-  const at = hay.indexOf(q)
-  if (at >= 0) return 1000 - at
-  let from = 0
-  for (const ch of q) {
-    const i = hay.indexOf(ch, from)
-    if (i < 0) return null
-    from = i + 1
-  }
-  return 100 - from
 }
 
 type Answers = Pick<ReturnType<typeof useApp>["app"]["actions"], "answerQuestion" | "answerPermission" | "approveTask" | "approveSpec">
@@ -321,13 +308,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   const away = new Set(held.map((h) => h.id))
   const all = usePaletteItems(channel, close).filter((item) => !away.has(item.key))
   const q = query.trim()
-  const shownItems = q
-    ? all
-        .map((item, i) => ({ item, i, score: fuzzy(`${item.text} ${item.note ?? ""}`, q) }))
-        .filter((x): x is { item: PaletteItem; i: number; score: number } => x.score !== null)
-        .sort((a, b) => (a.item.group === b.item.group ? b.score - a.score || a.i - b.i : a.i - b.i))
-        .map((x) => x.item)
-    : all
+  const shownItems = q ? ranked(all, q) : all
   const search: PaletteItem | null =
     q && channel && onSearch
       ? {
