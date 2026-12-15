@@ -1,9 +1,9 @@
 import { claudeMode } from "../loop/claude.ts";
 import { bunSpawner, Inbox } from "./process.ts";
 import type { AgentEvent, AgentSession, SessionSpec, Spawner, TurnUsage } from "./session.ts";
+import { closeOnExit, stopProcess } from "./turns.ts";
 
 const SUMMARY_MAX = 200;
-const STOP_GRACE_MS = 5_000;
 
 export function claudeHeadlessArgv(spec: SessionSpec): string[] {
   const mode = claudeMode(spec.permission);
@@ -103,33 +103,21 @@ export function startClaude(spec: SessionSpec, spawn: Spawner = bunSpawner): Age
   let sessionId = spec.resume;
   const send = (said: string) => proc.write(claudeUserLine(said));
   send(spec.brief);
-  void (async () => {
+  const reading = (async () => {
     for await (const line of proc.lines)
       for (const event of claudeEvents(line)) {
         if (event.type === "started") sessionId = event.sessionId;
         events.push(event);
       }
-    const code = await proc.exited;
-    const error = code ? proc.stderrTail() : "";
-    events.push(error ? { type: "exit", code, error } : { type: "exit", code });
-    events.close();
   })();
+  closeOnExit(proc, events, reading);
   return {
     provider: "claude",
     capabilities: { queue: true, interrupt: false, resume: true },
     events,
     send,
     interrupt: () => Promise.reject(new Error("Claude Code in headless mode can't interrupt a turn: stop the session and resume it")),
-    stop: async () => {
-      proc.closeInput();
-      proc.kill("SIGTERM");
-      const timer = setTimeout(() => proc.kill("SIGKILL"), STOP_GRACE_MS);
-      try {
-        return await proc.exited;
-      } finally {
-        clearTimeout(timer);
-      }
-    },
+    stop: () => stopProcess(proc),
     sessionId: () => sessionId,
   };
 }
