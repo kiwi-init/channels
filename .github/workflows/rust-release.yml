@@ -1,0 +1,162 @@
+name: rust-release
+
+# The Rust CLI (rust/), built as `channels` (installed beside `chn`, and `kiwi` for one release) for every platform kiwi ships on, the way a release ships it:
+# macOS arm64 and x64 signed with the Developer ID and notarized, Linux x64 and arm64 static
+# (musl), Windows x64 and arm64 with a static C runtime. Each binary must run and say the
+# release's version (KIWI_VERSION), and stay under the size budget.
+#
+# release-build.yml calls this on every release and rehearsal while the TypeScript kiwi still
+# ships. Its `ship` input (RUST_KIWI=ship there) names the artifacts release-channels-*, which
+# release.yml publishes; otherwise they are rust-channels-* and only kept for a few days.
+
+on:
+  workflow_call:
+    inputs:
+      rehearsal:
+        type: boolean
+        default: false
+      ship:
+        type: boolean
+        default: false
+    secrets:
+      MAC_CERT_P12_BASE64:
+        required: false
+      MAC_CERT_PASSWORD:
+        required: false
+      APPLE_API_KEY_P8:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # The raw binary's budget, in bytes (rust/README.md targets about 10 MB).
+  SIZE_BUDGET: "10000000"
+
+jobs:
+  kiwi:
+    name: channels (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    environment: ${{ (!inputs.rehearsal || github.ref == 'refs/heads/main') && 'release' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: darwin-arm64, os: depot-macos-26, target: aarch64-apple-darwin }
+          - { name: darwin-x64, os: depot-macos-26, target: x86_64-apple-darwin }
+          - { name: linux-x64, os: depot-ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, os: depot-ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: windows-x64, os: depot-windows-2025, target: x86_64-pc-windows-msvc, exe: .exe }
+          - { name: windows-arm64, os: depot-windows-2025, target: aarch64-pc-windows-msvc, exe: .exe, cross: true }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/stamp
+
+      - name: The version this kiwi says
+        run: |
+          v=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json | head -1)
+          [ -n "$v" ] || { echo "::error::no version in package.json"; exit 1; }
+          echo "KIWI_VERSION=$v" >> "$GITHUB_ENV"
+          echo "building kiwi $v for ${{ matrix.target }}"
+
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+          rustc --version
+
+      - if: runner.os == 'Linux'
+        name: musl, for any C a dependency compiles
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Build
+        working-directory: rust
+        env:
+          # Windows: the C runtime linked in, so kiwi.exe needs no Visual C++ redistributable.
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+        run: |
+          # The bin crate is channels (rust/channels); before that rename it was kiwi.
+          bin=channels; [ -d channels ] || bin=kiwi
+          cargo build --release --locked -p "$bin" --target ${{ matrix.target }}
+          mkdir -p ../dist
+          cp "target/${{ matrix.target }}/release/$bin${{ matrix.exe }}" "../dist/channels-${{ matrix.name }}${{ matrix.exe }}"
+
+      - if: runner.os == 'macOS'
+        uses: ./.github/actions/mac-keychain
+        with:
+          cert-p12-base64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          cert-password: ${{ secrets.MAC_CERT_PASSWORD }}
+          api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
+
+      - if: runner.os == 'macOS'
+        name: Sign (Developer ID, hardened runtime) and notarize
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          REHEARSAL: ${{ inputs.rehearsal }}
+        run: |
+          f="dist/channels-${{ matrix.name }}"
+          if [ "${EL_SIGN:-}" != 1 ]; then
+            if [ "${{ inputs.ship }}" = true ] && [ "$REHEARSAL" != true ]; then echo "::error::a shipped Mac kiwi must be signed: no Developer ID here"; exit 1; fi
+            echo "no Developer ID here: ad-hoc signed, not notarized"
+            codesign --force --sign - "$f"
+            exit 0
+          fi
+          id=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)
+          codesign --force --options runtime --timestamp --identifier com.kiwiinit.channels.cli --sign "$id" "$f"
+          codesign --verify --strict --verbose=2 "$f"
+          # A bare binary can't be stapled: Gatekeeper finds its ticket online. Notarizing a zip of it
+          # registers the binary's own signature.
+          ditto -c -k --keepParent "$f" "$RUNNER_TEMP/kiwi-notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/kiwi-notarize.zip" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait --timeout 15m | tee "$RUNNER_TEMP/notary.txt"
+          grep -q "status: Accepted" "$RUNNER_TEMP/notary.txt" || { echo "::error::notarization didn't accept kiwi"; exit 1; }
+
+      - name: It runs and says this release's version
+        run: |
+          f="dist/channels-${{ matrix.name }}${{ matrix.exe }}"
+          case "${{ matrix.name }}" in
+            windows-arm64) echo "built on x64: an arm64 kiwi.exe can't run here"; file "$f" 2>/dev/null || true; exit 0 ;;
+            darwin-x64) run=(arch -x86_64 "$f"); arch -x86_64 /usr/bin/true 2>/dev/null || { echo "no Rosetta here: not run"; lipo -archs "$f"; exit 0; } ;;
+            *) run=("$f") ;;
+          esac
+          said=$("${run[@]}" --version | tr -d '\r')
+          echo "kiwi --version: $said"
+          [ "${said##* }" = "$KIWI_VERSION" ] || { echo "::error::kiwi says \"$said\", not $KIWI_VERSION"; exit 1; }
+          if [ "${{ runner.os }}" = Linux ]; then
+            file "$f"
+            ! ldd "$f" 2>/dev/null | grep -q "=>" || { echo "::error::the Linux kiwi links shared libraries"; ldd "$f"; exit 1; }
+          fi
+
+      - name: Pack and check the size budget
+        working-directory: dist
+        run: |
+          f="channels-${{ matrix.name }}${{ matrix.exe }}"
+          case "${{ matrix.name }}" in *-arm64) bcj=--arm64 ;; *) bcj=--x86 ;; esac
+          gzip -9 -n -k "$f"
+          xz "$bcj" --lzma2=preset=9 -T0 -k "$f" 2>/dev/null || xz --lzma2=preset=9 -k "$f"
+          [ -z "${{ matrix.exe }}" ] || 7z a -tzip -mx=9 "${f%.exe}.zip" "$f" > /dev/null || powershell -NoProfile -Command "Compress-Archive -Path '$f' -DestinationPath '${f%.exe}.zip'"
+          raw=$(wc -c < "$f"); gz=$(wc -c < "$f.gz"); xzb=$(wc -c < "$f.xz")
+          line="| ${{ matrix.name }} | $raw | $xzb | $gz |"
+          echo "$line"
+          { echo "| channels | bytes | .xz | .gz |"; echo "|---|---:|---:|---:|"; echo "$line"; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$raw" -le "$SIZE_BUDGET" ] || { echo "::error::channels-${{ matrix.name }} is $raw bytes, over its $SIZE_BUDGET budget"; exit 1; }
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.ship && !inputs.rehearsal && 'release-' || 'rust-' }}channels-${{ matrix.name }}
+          retention-days: ${{ inputs.ship && !inputs.rehearsal && 0 || 3 }}
+          path: dist/channels-*
+          if-no-files-found: error
+          overwrite: true

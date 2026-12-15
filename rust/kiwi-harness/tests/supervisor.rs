@@ -1,0 +1,548 @@
+//! End to end: the supervisor running the fake harness (`src/bin/fake.rs`) as real processes.
+#![cfg(unix)]
+
+use kiwi_harness::env::agent_env;
+use kiwi_harness::process::alive;
+use kiwi_harness::supervisor::{AgentState, Launch};
+use kiwi_harness::{AgentEvent, HarnessKind, Knobs, SessionSpec, SupEvent, Supervisor};
+use serde_json::Value;
+use std::path::PathBuf;
+use std::time::Duration;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+const FAKE: &str = env!("CARGO_BIN_EXE_kiwi-fake-harness");
+
+struct World {
+    sup: Supervisor,
+    rx: UnboundedReceiver<SupEvent>,
+    dir: PathBuf,
+    seen: Vec<SupEvent>,
+}
+
+fn knobs() -> Knobs {
+    Knobs {
+        park_after: Some(Duration::from_millis(400)),
+        stall: Duration::from_secs(30),
+        grace: Duration::from_millis(500),
+        quick_end: Duration::from_millis(50),
+        backoff: Duration::from_millis(50),
+        backoff_max: Duration::from_millis(200),
+        tick: Duration::from_millis(20),
+        ..Knobs::default()
+    }
+}
+
+impl World {
+    fn new(name: &str, knobs: Knobs) -> World {
+        let dir =
+            std::env::temp_dir().join(format!("kiwi-harness-e2e-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (sup, rx) = Supervisor::start(knobs);
+        World {
+            sup,
+            rx,
+            dir,
+            seen: Vec::new(),
+        }
+    }
+
+    fn spec(&self, kind: HarnessKind, agent: &str) -> SessionSpec {
+        let mut spec = SessionSpec::new(kind, FAKE, &self.dir, "");
+        let log = self.log_path();
+        spec.env = agent_env(
+            std::env::vars(),
+            &[("FAKE_LOG", log.to_str().unwrap()), ("KIWI_AS", agent)],
+            None,
+        );
+        spec
+    }
+
+    fn add(&self, kind: HarnessKind, agent: &str, session: Option<&str>) {
+        self.sup.add(
+            agent,
+            Launch::Headless(self.spec(kind, agent)),
+            session.map(str::to_owned),
+        );
+    }
+
+    fn log_path(&self) -> PathBuf {
+        self.dir.join("fake.log")
+    }
+
+    /// What the fake harness logged.
+    fn log(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.log_path())
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect()
+    }
+
+    /// Waits for an event that matches, keeping everything seen on the way.
+    async fn until(&mut self, what: &str, mut hit: impl FnMut(&SupEvent) -> bool) -> SupEvent {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match tokio::time::timeout(left, self.rx.recv()).await {
+                Ok(Some(e)) => {
+                    self.seen.push(e.clone());
+                    if hit(&e) {
+                        return e;
+                    }
+                }
+                _ => panic!("no {what} within 15 s; saw {:#?}", self.seen),
+            }
+        }
+    }
+
+    async fn answer(&mut self, agent: &str) -> AgentEvent {
+        let agent = agent.to_owned();
+        match self.until("turn end", |e| matches!(e, SupEvent::Agent { agent: a, event: AgentEvent::TurnEnd { .. } } if *a == agent)).await {
+            SupEvent::Agent { event, .. } => event,
+            _ => unreachable!(),
+        }
+    }
+
+    async fn spawned(&mut self, agent: &str) -> (u32, Option<String>, bool) {
+        let agent = agent.to_owned();
+        match self
+            .until(
+                "spawn",
+                |e| matches!(e, SupEvent::Spawned { agent: a, .. } if *a == agent),
+            )
+            .await
+        {
+            SupEvent::Spawned {
+                pid,
+                resume,
+                shared,
+                ..
+            } => (pid, resume, shared),
+            _ => unreachable!(),
+        }
+    }
+
+    async fn parked(&mut self, agent: &str) -> Option<String> {
+        let agent = agent.to_owned();
+        match self
+            .until(
+                "park",
+                |e| matches!(e, SupEvent::Parked { agent: a, .. } if *a == agent),
+            )
+            .await
+        {
+            SupEvent::Parked { session, .. } => session,
+            _ => unreachable!(),
+        }
+    }
+
+    fn said(&self, agent: &str) -> Vec<String> {
+        self.seen
+            .iter()
+            .filter_map(|e| match e {
+                SupEvent::Agent {
+                    agent: a,
+                    event: AgentEvent::Text { text },
+                } if a == agent => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+async fn gone(pid: u32) -> bool {
+    for _ in 0..100 {
+        if !alive(pid) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+fn ok(e: &AgentEvent) -> bool {
+    matches!(e, AgentEvent::TurnEnd { ok: true, .. })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_has_no_process_until_work_comes_and_parks_when_idle_then_resumes_its_session() {
+    let mut w = World::new("park", knobs());
+    w.add(HarnessKind::Claude, "wren", None);
+    let status = w.sup.status().await;
+    assert_eq!((status[0].state, status[0].pid), (AgentState::Parked, None));
+
+    w.sup.deliver("wren", "hello");
+    let (pid, resume, shared) = w.spawned("wren").await;
+    assert_eq!((resume, shared), (None, false));
+    assert!(ok(&w.answer("wren").await));
+    assert_eq!(w.said("wren"), ["echo: hello"]);
+    let session = w.parked("wren").await.expect("the session is kept");
+    assert_eq!(session, format!("c-{pid}"));
+    assert!(gone(pid).await, "a parked agent's harness is gone");
+
+    w.sup.deliver("wren", "again");
+    let (pid2, resume, _) = w.spawned("wren").await;
+    assert_eq!(resume.as_deref(), Some(session.as_str()));
+    assert_ne!(pid, pid2);
+    assert!(ok(&w.answer("wren").await));
+    let spawns: Vec<Value> = w
+        .log()
+        .into_iter()
+        .filter(|l| l["ev"] == "spawn")
+        .map(|l| l["resume"].clone())
+        .collect();
+    assert_eq!(spawns, [Value::Null, Value::String(session)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_to_a_live_agent_go_to_the_same_process() {
+    let mut w = World::new(
+        "live",
+        Knobs {
+            park_after: None,
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "one");
+    let (pid, ..) = w.spawned("wren").await;
+    w.answer("wren").await;
+    w.sup.deliver("wren", "two");
+    w.answer("wren").await;
+    assert_eq!(w.said("wren"), ["echo: one", "echo: two"]);
+    assert!(
+        !w.seen
+            .iter()
+            .any(|e| matches!(e, SupEvent::Spawned { pid: p, .. } if *p != pid))
+    );
+    let status = w.sup.status().await;
+    assert_eq!(
+        (status[0].state, status[0].pid, status[0].owed),
+        (AgentState::Live, Some(pid), 0)
+    );
+    w.sup.shutdown().await;
+    assert!(gone(pid).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_harness_that_dies_mid_turn_is_revived_resuming_its_session_and_told_again() {
+    let mut w = World::new("crash", knobs());
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "warm up");
+    w.answer("wren").await;
+    w.sup.deliver("wren", "please #crash");
+    w.until("exit", |e| {
+        matches!(
+            e,
+            SupEvent::Agent {
+                event: AgentEvent::Exit { code: Some(3), .. },
+                ..
+            }
+        )
+    })
+    .await;
+    let reviving = w
+        .until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+        .await;
+    let SupEvent::Reviving { resume, .. } = reviving else {
+        unreachable!()
+    };
+    let (_, resumed, _) = w.spawned("wren").await;
+    assert_eq!(resumed, resume);
+    assert!(resumed.is_some());
+    assert!(ok(&w.answer("wren").await));
+    let last = w.said("wren").pop().unwrap();
+    assert!(
+        last.contains("Kiwi restarted") && last.contains("please #crash"),
+        "{last}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_that_cant_be_resumed_is_dropped_and_the_agent_starts_fresh() {
+    let mut w = World::new("dead", knobs());
+    w.add(HarnessKind::Claude, "wren", Some("dead-1"));
+    w.sup.deliver("wren", "hello");
+    let (_, resume, _) = w.spawned("wren").await;
+    assert_eq!(resume.as_deref(), Some("dead-1"));
+    let exit = w
+        .until("exit", |e| {
+            matches!(
+                e,
+                SupEvent::Agent {
+                    event: AgentEvent::Exit { .. },
+                    ..
+                }
+            )
+        })
+        .await;
+    let SupEvent::Agent {
+        event: AgentEvent::Exit { code, error },
+        ..
+    } = exit
+    else {
+        unreachable!()
+    };
+    assert_eq!(code, Some(1));
+    assert!(error.unwrap_or_default().contains("No conversation found"));
+    let dropped = w
+        .until("drop", |e| matches!(e, SupEvent::SessionDropped { .. }))
+        .await;
+    assert!(
+        matches!(dropped, SupEvent::SessionDropped { session, why, .. } if session == "dead-1" && why.contains("couldn't resume"))
+    );
+    let (_, resume, _) = w.spawned("wren").await;
+    assert_eq!(resume, None);
+    assert!(ok(&w.answer("wren").await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_hangs_is_restarted_and_after_the_limit_the_agent_is_stuck_until_new_work() {
+    let mut w = World::new(
+        "stall",
+        Knobs {
+            stall: Duration::from_millis(300),
+            stall_limit: 2,
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "this #hang once");
+    w.until("stall", |e| matches!(e, SupEvent::Stalled { .. }))
+        .await;
+    let (_, resume, _) = w.spawned("wren").await;
+    assert!(resume.is_some(), "a hung session is resumed, not dropped");
+    assert!(ok(&w.answer("wren").await));
+
+    w.sup.deliver("wren", "#hangforever");
+    w.until("stuck", |e| matches!(e, SupEvent::Stuck { stalls: 2, .. }))
+        .await;
+    let spawns = w
+        .seen
+        .iter()
+        .filter(|e| matches!(e, SupEvent::Spawned { .. }))
+        .count();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(w.sup.status().await[0].state, AgentState::Stuck);
+    while let Ok(e) = w.rx.try_recv() {
+        w.seen.push(e);
+    }
+    assert_eq!(
+        w.seen
+            .iter()
+            .filter(|e| matches!(e, SupEvent::Spawned { .. }))
+            .count(),
+        spawns,
+        "a stuck agent isn't restarted"
+    );
+
+    w.sup.deliver("wren", "something new");
+    w.spawned("wren").await;
+    assert!(ok(&w.answer("wren").await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parking_and_ending_kill_everything_the_harness_started() {
+    let mut w = World::new(
+        "group",
+        Knobs {
+            park_after: None,
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "start a #child");
+    let (pid, ..) = w.spawned("wren").await;
+    w.answer("wren").await;
+    let child = w
+        .log()
+        .iter()
+        .find(|l| l["ev"] == "child")
+        .and_then(|l| l["pid"].as_u64())
+        .expect("the fake started a child") as u32;
+    assert!(alive(child));
+    w.sup.park("wren");
+    w.parked("wren").await;
+    assert!(gone(pid).await);
+    assert!(gone(child).await, "the harness's grandchild went with it");
+
+    w.sup.deliver("wren", "another #child then #crash");
+    w.until("exit", |e| {
+        matches!(
+            e,
+            SupEvent::Agent {
+                event: AgentEvent::Exit { code: Some(3), .. },
+                ..
+            }
+        )
+    })
+    .await;
+    let child = w
+        .log()
+        .iter()
+        .rfind(|l| l["ev"] == "child")
+        .and_then(|l| l["pid"].as_u64())
+        .unwrap() as u32;
+    assert!(
+        gone(child).await,
+        "a crashed harness's grandchild is killed too"
+    );
+    w.spawned("wren").await;
+    w.answer("wren").await;
+    w.sup.end("wren");
+    w.until("end", |e| matches!(e, SupEvent::Ended { .. }))
+        .await;
+    assert!(w.sup.status().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_codex_agent_shares_one_app_server_which_ends_when_the_last_parks() {
+    let mut w = World::new(
+        "codex",
+        Knobs {
+            park_after: None,
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Codex, "wren", None);
+    w.add(HarnessKind::Codex, "otter", None);
+    w.sup.deliver("wren", "hi wren");
+    let (pid, _, shared) = w.spawned("wren").await;
+    assert!(shared);
+    w.answer("wren").await;
+    w.sup.deliver("otter", "hi otter");
+    let (pid2, _, _) = w.spawned("otter").await;
+    assert_eq!(pid, pid2, "one app-server for both");
+    w.answer("otter").await;
+    assert_eq!(w.said("wren"), ["echo: hi wren"]);
+    assert_eq!(w.said("otter"), ["echo: hi otter"]);
+    let log = w.log();
+    assert_eq!(log.iter().filter(|l| l["ev"] == "spawn").count(), 1);
+    let seats: Vec<Value> = log
+        .iter()
+        .filter(|l| l["ev"] == "thread")
+        .map(|l| l["config"]["shell_environment_policy.set"]["KIWI_AS"].clone())
+        .collect();
+    assert_eq!(
+        seats,
+        ["wren", "otter"],
+        "each thread's commands get their own agent's seat"
+    );
+
+    w.sup.park("wren");
+    let wren_thread = w.parked("wren").await.unwrap();
+    assert!(alive(pid), "the server stays up while otter is on it");
+    w.sup.deliver("otter", "still here?");
+    assert!(ok(&w.answer("otter").await));
+    w.sup.park("otter");
+    w.parked("otter").await;
+    assert!(gone(pid).await, "the server ends with its last thread");
+
+    w.sup.deliver("wren", "back");
+    let (pid3, resume, _) = w.spawned("wren").await;
+    assert_ne!(pid3, pid);
+    assert_eq!(resume, Some(wren_thread));
+    assert!(ok(&w.answer("wren").await));
+    w.sup.shutdown().await;
+    assert!(gone(pid3).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn acp_and_pi_agents_run_through_the_supervisor() {
+    let mut w = World::new("acp", knobs());
+    for (kind, agent) in [
+        (HarnessKind::Opencode, "oc"),
+        (HarnessKind::Grok, "gk"),
+        (HarnessKind::Pi, "pi"),
+    ] {
+        w.add(kind, agent, None);
+        w.sup.deliver(agent, format!("hello {agent}"));
+        w.spawned(agent).await;
+        assert!(ok(&w.answer(agent).await));
+        assert_eq!(w.said(agent), [format!("echo: hello {agent}")]);
+        let session = w.parked(agent).await;
+        assert!(session.is_some());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_harness_that_cant_start_is_reported() {
+    let mut w = World::new("missing", knobs());
+    let mut spec = w.spec(HarnessKind::Claude, "wren");
+    spec.bin = "/nonexistent/claude".into();
+    w.sup.add("wren", Launch::Headless(spec), None);
+    w.sup.deliver("wren", "hello");
+    let failed = w
+        .until("failure", |e| matches!(e, SupEvent::Failed { .. }))
+        .await;
+    assert!(
+        matches!(failed, SupEvent::Failed { error, .. } if error.contains("/nonexistent/claude"))
+    );
+    assert_eq!(w.sup.status().await[0].state, AgentState::Parked);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interactive_harness_in_a_tmux_pane_is_typed_to_and_its_turn_end_seen() {
+    if std::process::Command::new("tmux")
+        .arg("-V")
+        .output()
+        .is_err()
+    {
+        eprintln!("no tmux here: skipped");
+        return;
+    }
+    use kiwi_harness::tmux::{TmuxHarness, TmuxSpec};
+    let mut w = World::new(
+        "tmux",
+        Knobs {
+            park_after: None,
+            ..knobs()
+        },
+    );
+    let socket = w.dir.join("tmux.sock");
+    let mut spec = TmuxSpec::new(
+        TmuxHarness::Other(vec![FAKE.into(), "tty".into()]),
+        FAKE,
+        &w.dir,
+        &socket,
+    );
+    spec.settle = Duration::from_millis(300);
+    spec.env = agent_env(
+        std::env::vars(),
+        &[("FAKE_LOG", w.log_path().to_str().unwrap())],
+        None,
+    );
+    w.sup.add("wren", Launch::Tmux(spec), None);
+    w.sup.deliver("wren", "hello pane");
+    let (pid, ..) = w.spawned("wren").await;
+    w.until("start", |e| {
+        matches!(
+            e,
+            SupEvent::Agent {
+                event: AgentEvent::Started { .. },
+                ..
+            }
+        )
+    })
+    .await;
+    assert!(ok(&w.answer("wren").await));
+    w.sup.deliver("wren", "second");
+    assert!(ok(&w.answer("wren").await));
+    let inputs: Vec<Value> = w
+        .log()
+        .into_iter()
+        .filter(|l| l["ev"] == "input")
+        .map(|l| l["text"].clone())
+        .collect();
+    assert_eq!(inputs, ["hello pane", "second"]);
+    w.sup.end("wren");
+    w.until("end", |e| matches!(e, SupEvent::Ended { .. }))
+        .await;
+    assert!(gone(pid).await);
+    let _ = std::process::Command::new("tmux")
+        .arg("-S")
+        .arg(&socket)
+        .arg("kill-server")
+        .status();
+}
