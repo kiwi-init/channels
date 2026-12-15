@@ -45,28 +45,6 @@ pub const PONG: &str = r#"{"t":"pong"}"#;
 pub const CLOSE_REMOVED: u16 = 4403;
 pub const CLOSE_CLOSED: u16 = 4410;
 
-/// A room id as the relay names it (hex).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct RoomId(pub String);
-
-/// A member's handle in a channel, like `quick-wren`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Handle(pub String);
-
-/// One event in a room's log, decrypted. `op` and the rest of the fields stay as JSON
-/// until the typed `Message`/`Event` land; kiwi-core folds these into channel state.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Event {
-    pub seq: u64,
-    pub from: Handle,
-    pub at: u64,
-    pub op: String,
-    #[serde(flatten)]
-    pub body: serde_json::Map<String, serde_json::Value>,
-}
-
 /// How far one member has read: a seq and when it got there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadMark {
