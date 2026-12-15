@@ -90,11 +90,11 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
               <Icon name="close" size={15} />
             </button>
             <div className="v2-sheet-body set-body" key={section}>
-              <header className="set-head">
+              <div className="set-head">
                 <h2 className="set-title">{t(sections.find(([id]) => id === section)![1])}</h2>
                 {section === "memory" && <p className="set-lede">{t("v2.memory.note")}</p>}
                 {section === "schedules" && <p className="set-lede">{t("v2.sched.note")}</p>}
-              </header>
+              </div>
               {section === "overview" ? (
                 <Overview channel={channel} onOpen={setPicked} />
               ) : section === "general" ? (
