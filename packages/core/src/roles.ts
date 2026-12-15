@@ -153,8 +153,6 @@ export function readAreas(value: string): string[] {
   return [...new Set(out)];
 }
 
-const areasText = (areas: readonly string[]): string => readAreas(areas.join(" ")).join(" ");
-
 export function areasOfRoles(facts: ReadonlyMap<string, { value: string }>): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const [key, f] of facts) {
@@ -177,64 +175,4 @@ export function roleForAreas(areasByRole: ReadonlyMap<string, readonly string[]>
     if (!best || depth > best.depth || (depth === best.depth && role < best.role)) best = { role, areas: hit, depth };
   }
   return best ? { role: best.role, areas: best.areas } : null;
-}
-
-export interface RoutingLineError {
-  line: number;
-  why: string;
-}
-
-export function routingText(facts: ReadonlyMap<string, { value: string }>): string {
-  const names = new Set<string>();
-  for (const key of facts.keys()) for (const prefix of [ROLE_FACT, ROUTE_FACT, AREA_FACT]) if (key.startsWith(prefix) && isRoleName(key.slice(prefix.length))) names.add(key.slice(prefix.length));
-  const order = [...names].sort((a, b) => Number(b === "default") - Number(a === "default") || a.localeCompare(b));
-  const lines: string[] = [];
-  for (const name of order) {
-    const pref = facts.get(`${ROLE_FACT}${name}`);
-    const route = readRoute(facts.get(`${ROUTE_FACT}${name}`)?.value ?? "");
-    const areas = readAreas(facts.get(`${AREA_FACT}${name}`)?.value ?? "");
-    if (pref && readRolePref(pref.value)) lines.push(`${name}: ${rolePrefText(readRolePref(pref.value)!)}`);
-    if (route.length) lines.push(`${name} first: ${route.map((n) => `@${n}`).join(" ")}`);
-    if (areas.length) lines.push(`${name} areas: ${areas.join(" ")}`);
-  }
-  return lines.join("\n");
-}
-
-const LINE = /^([a-z][a-z0-9-]{0,31})(?:\s+(first|areas))?\s*:\s*(.*)$/;
-
-export function readRoutingText(text: string): { facts: Map<string, string>; errors: RoutingLineError[] } {
-  const facts = new Map<string, string>();
-  const errors: RoutingLineError[] = [];
-  text.split("\n").forEach((raw, i) => {
-    const line = raw.replace(/#.*$/, "").trim();
-    if (!line) return;
-    const m = LINE.exec(line);
-    if (!m) return errors.push({ line: i + 1, why: "write it as ROLE: models, ROLE first: @agents or ROLE areas: paths" });
-    const [, name, kind, rest] = m as unknown as [string, string, string | undefined, string];
-    const key = `${kind === "first" ? ROUTE_FACT : kind === "areas" ? AREA_FACT : ROLE_FACT}${name}`;
-    if (facts.has(key)) return errors.push({ line: i + 1, why: `${name}${kind ? ` ${kind}` : ""} is set twice` });
-    if (kind === "first") {
-      const names = readRoute(rest);
-      if (!names.length) return errors.push({ line: i + 1, why: "name at least one agent, like @sumi" });
-      return void facts.set(key, routeText(names));
-    }
-    if (kind === "areas") {
-      const areas = readAreas(rest);
-      if (!areas.length) return errors.push({ line: i + 1, why: "name at least one folder, like src/relay" });
-      return void facts.set(key, areasText(areas));
-    }
-    const pref = readRolePref(rest);
-    if (!pref) return errors.push({ line: i + 1, why: "models are HARNESS [MODEL] [EFFORT] [p=N] [max=N], split by |, like claude opus high | codex gpt-6 p=2" });
-    facts.set(key, rolePrefText(pref));
-  });
-  return { facts, errors };
-}
-
-const isRoutingKey = (key: string): boolean => [ROLE_FACT, ROUTE_FACT, AREA_FACT].some((p) => key.startsWith(p) && isRoleName(key.slice(p.length)));
-
-export function routingChanges(was: ReadonlyMap<string, { value: string }>, next: ReadonlyMap<string, string>): { set: [string, string][]; clear: string[] } {
-  const set: [string, string][] = [];
-  for (const [k, v] of next) if (was.get(k)?.value !== v) set.push([k, v]);
-  const clear = [...was.keys()].filter((k) => isRoutingKey(k) && !next.has(k));
-  return { set, clear };
 }

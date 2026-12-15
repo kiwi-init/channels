@@ -15,4 +15,10 @@ describe("v2 picks from its own menu, never a native select", () => {
     expect(["gpt 5", "", "-x", "a;b"].some(isWord)).toBe(false)
     expect(read("model-pick.tsx")).toContain("isWord(model)")
   })
+
+  test("only the primary button drags the effort slider, so a right-click can't change effort", () => {
+    const src = read("model-pick.tsx")
+    const down = src.slice(src.indexOf("onPointerDown"), src.indexOf("holdStill(e)", src.indexOf("onPointerDown")))
+    expect(down).toContain("e.button !== 0")
+  })
 })

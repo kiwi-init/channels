@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright-core";
 import { pageErrors } from "./page-errors.ts";
+import { serveDist } from "./serve-dist.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`A feed keeps its place when its width changes. Each demo feed is opened at the bottom and again scrolled up, then the
@@ -44,15 +45,7 @@ interface Seen {
   rowInView: boolean;
 }
 
-const server = Bun.serve({
-  port: 0,
-  hostname: "127.0.0.1",
-  async fetch(req) {
-    const path = decodeURIComponent(new URL(req.url).pathname);
-    const file = Bun.file(join(dist, path === "/" || !path.includes(".") ? "index.html" : path));
-    return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
-  },
-});
+const server = serveDist(dist);
 
 const read = (page: Page, feed: string, row: number | null): Promise<Seen> =>
   page.evaluate(

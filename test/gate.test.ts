@@ -1,4 +1,4 @@
-import { spawnOwned } from "./owned.ts";
+import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 import { kiwiCmd } from "./owner.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -57,6 +57,48 @@ describe("kiwi gate (flow step 3)", () => {
     expect(r.out).toContain("gate lint failed");
     expect(r.out).toContain("exit 3: broken");
     expect(await ok("task", "show", task)).not.toContain("waits: gate lint");
+  });
+
+  test("a command past its --timeout fails the gate, and stops everything it started", async () => {
+    const mark = join(home, "gate-left-running");
+    const started = Date.now();
+    const r = await run("gate", "slow", "--task", task, "--run", `sleep 20; touch ${mark}`, "--timeout", "1s");
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("gate slow failed");
+    expect(r.out).toContain("timed out after 1s");
+    expect(await ok("task", "show", task)).not.toContain("waits: gate slow");
+    const alive = spawnOwnedSync(["pgrep", "-f", `touch ${mark}`])
+      .stdout.toString()
+      .trim();
+    expect(alive).toBe("");
+  });
+
+  test("stopping kiwi gate stops the command it runs too", async () => {
+    const mark = join(home, "gate-stopped");
+    const p = spawnOwned(kiwiCmd(["gate", "stopped", "--task", task, "--run", `sleep 20; touch ${mark}`]), {
+      cwd: home,
+      env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_NO_HOOKS: "1" },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const until = Date.now() + 10_000;
+    while (
+      Date.now() < until &&
+      !spawnOwnedSync(["pgrep", "-f", `touch ${mark}`])
+        .stdout.toString()
+        .trim()
+    )
+      await Bun.sleep(100);
+    p.kill("SIGTERM");
+    expect(await p.exited).toBe(143);
+    await Bun.sleep(300);
+    expect(
+      spawnOwnedSync(["pgrep", "-f", `touch ${mark}`])
+        .stdout.toString()
+        .trim(),
+    ).toBe("");
   });
 
   test("any tool can push a result in, and bad input is refused", async () => {

@@ -9,7 +9,7 @@ const MIN = /^:([0-5]\d)$/;
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
-const PROMPT_MAX = 4_000;
+export const SCHEDULE_PROMPT_MAX = 4_000;
 
 export type Day = (typeof DAYS)[number];
 
@@ -90,11 +90,19 @@ export function readSchedule(name: string, value: string): Schedule | null {
   const prompt = value.slice(cut + 1).trim();
   const off = /(^|\s)off$/.test(head);
   const when = readWhen(off ? head.replace(/\s*off$/, "") : head);
-  if (!when || !prompt || prompt.length > PROMPT_MAX) return null;
+  if (!when || !prompt || prompt.length > SCHEDULE_PROMPT_MAX) return null;
   return { name, when, prompt, ...(off ? { off: true as const } : {}) };
 }
 
 export const scheduleText = (s: Pick<Schedule, "when" | "prompt" | "off">): string => `${whenText(s.when)}${s.off ? " off" : ""} | ${s.prompt.trim()}`;
+
+export function editedSchedule(was: Pick<Schedule, "off"> | undefined, when: When, prompt: string): Pick<Schedule, "when" | "prompt" | "off"> | { why: string } {
+  const what = prompt.trim();
+  if (!what) return { why: "say what the orchestrator should do each time" };
+  if (what.length > SCHEDULE_PROMPT_MAX)
+    return { why: `the task is ${what.length} characters, over the ${SCHEDULE_PROMPT_MAX} a scheduled task holds: put the details in project memory and point to them` };
+  return { when, prompt: what, ...(was?.off ? { off: true as const } : {}) };
+}
 
 export function schedulesOf(facts: ReadonlyMap<string, { value: string }>): Schedule[] {
   const out: Schedule[] = [];
@@ -106,7 +114,22 @@ export function schedulesOf(facts: ReadonlyMap<string, { value: string }>): Sche
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const dateIn = (tz: string, t: number): string => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(t));
+const formats = new Map<string, { date: Intl.DateTimeFormat; hour: Intl.DateTimeFormat }>();
+
+function formatsIn(tz: string): { date: Intl.DateTimeFormat; hour: Intl.DateTimeFormat } {
+  const known = formats.get(tz);
+  if (known) return known;
+  const made = {
+    date: new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }),
+    hour: new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", hour: "2-digit" }),
+  };
+  formats.set(tz, made);
+  return made;
+}
+
+const dateIn = (tz: string, t: number): string => formatsIn(tz).date.format(new Date(t));
+
+const HOURS_AROUND = 3;
 
 const dayOf = (date: string): Day => DAYS[new Date(`${date}T12:00:00Z`).getUTCDay()]!;
 
@@ -119,17 +142,18 @@ function runsAround(w: When, now: number, back: number, ahead: number): Run[] {
   const out: Run[] = [];
   if (w.kind === "hourly") {
     const base = Math.floor(now / HOUR_MS) * HOUR_MS;
-    for (let h = -back * 24; h <= ahead * 24; h++) {
+    for (let h = -Math.min(back * 24, HOURS_AROUND); h <= Math.min(ahead * 24, HOURS_AROUND); h++) {
       const t = base + h * HOUR_MS;
       const date = dateIn(w.tz, t);
-      const hour = new Intl.DateTimeFormat("en-US", { timeZone: w.tz, hourCycle: "h23", hour: "2-digit" }).format(new Date(t));
+      const hour = formatsIn(w.tz).hour.format(new Date(t));
       const at = `${hour.padStart(2, "0")}:${String(w.minute).padStart(2, "0")}`;
       const due = dueOn(date, at, w.tz);
       if (due !== null && !out.some((r) => r.due === due)) out.push({ id: `${date}T${at}`, due });
     }
   } else {
+    const today = Date.parse(`${dateIn(w.tz, now)}T12:00:00Z`);
     for (let d = -back; d <= ahead; d++) {
-      const date = dateIn(w.tz, now + d * DAY_MS);
+      const date = new Date(today + d * DAY_MS).toISOString().slice(0, 10);
       if (!w.days.includes(dayOf(date))) continue;
       const due = dueOn(date, w.at, w.tz);
       if (due !== null && !out.some((r) => r.id === `${date}T${w.at}`)) out.push({ id: `${date}T${w.at}`, due });

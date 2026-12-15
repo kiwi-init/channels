@@ -1,4 +1,4 @@
-import { type CSSProperties, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { AREA_FACT, isRoleName, readRoute, ROLE_FACT, ROLE_NAMES, roleModels, rolePrefText, rolesOf, ROUTE_FACT, routeText, withModels, type RoleModel, type RolePref } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
@@ -16,6 +16,7 @@ import type { Channel, Person } from "~/model"
 import { shown } from "~/names"
 import { useApp } from "~/nav"
 import { agentsOf, endedWhy, roleWord } from "~/v2/agents"
+import { rankMove } from "~/v2/arrows"
 import { customRoles, makeUndo, type Undoable } from "~/v2/route-undo"
 
 type RoleName = string
@@ -282,6 +283,18 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     setCard(null)
     return g
   }
+  useEffect(() => {
+    if (!dragging) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      haptic("alignment")
+      end()
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [dragging])
   const [landed, setLanded] = useState<string | null>(null)
   const drop = () => {
     const g = end()
@@ -304,6 +317,27 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     }
   }
 
+  const [keyed, setKeyed] = useState<string | null>(null)
+  useEffect(() => {
+    if (!keyed) return
+    const el = hand.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(keyed)}"]`)
+    if (el && document.activeElement !== el) el.focus()
+  }, [keyed, facts])
+  const rankKeys = (role: RoleName, target: Target, row: string, at: number, count: number) => (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget) return
+    const to = rankMove(e, at, count)
+    if (to === null) return
+    e.preventDefault()
+    if (to === "lift") {
+      setKeyed(null)
+      toggle(role, target)
+      hand.current?.querySelector<HTMLElement>(`[data-spot="${CSS.escape(role)}"] .v2-hand-spot-name`)?.focus()
+      return
+    }
+    haptic("generic")
+    place(role, target, to)
+    setKeyed(row)
+  }
   const held = card ? byId.get(card.id) : undefined
   const fan = (i: number, n: number): CSSProperties => {
     const o = i - (n - 1) / 2
@@ -362,6 +396,9 @@ export function RoutingPage({ channel }: { channel: Channel }) {
                         data-row={`${role}|agent|${id}`}
                         className={cx("v2-hand-row", landed === `${role}|${id}` && "is-landed", card?.id === id && card.from === role && "is-lifted", state === "off" && "is-off")}
                         title={t("v2.hand.drag", { name: shown(p) })}
+                        tabIndex={0}
+                        aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Home Alt+End Delete"
+                        onKeyDown={rankKeys(role, target, `${role}|agent|${id}`, i, agents.length)}
                         onPointerDown={grab(id, role)}
                       >
                         <span className="v2-hand-rank num">{i + 1}</span>
@@ -388,6 +425,9 @@ export function RoutingPage({ channel }: { channel: Channel }) {
                         data-row={`${role}|harness|${id}`}
                         className={cx("v2-hand-row is-spawn", landed === `${role}|${id}` && "is-landed", card?.id === id && card.from === role && "is-lifted")}
                         title={t("v2.hand.drag", { name })}
+                        tabIndex={0}
+                        aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Home Alt+End Delete"
+                        onKeyDown={rankKeys(role, target, `${role}|harness|${id}`, i, models.length)}
                         onPointerDown={grab(id, role)}
                       >
                         <span className="v2-hand-rank num">{agents.length + i + 1}</span>

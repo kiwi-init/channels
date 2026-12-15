@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
@@ -17,6 +17,7 @@ import { personGo } from "~/person-go"
 import { endedWhy } from "~/v2/agents"
 import { leadLine, tally, type LeadLine } from "~/v2/lead-state"
 import { coordinatorOf } from "~/v2/parts"
+import { useDismiss } from "~/v2/dismiss"
 
 export function LeadChip({ channel }: { channel: Channel }) {
   const lead = coordinatorOf(channel)
@@ -48,21 +49,8 @@ function Chip({ channel, lead }: { channel: Channel; lead: Person }) {
     haptic("levelChange")
     announce(t("v2.lead.back", { name }), "info", { label: t("v2.lead.undo"), run: () => stop(channel.code, lead.name) })
   }, [tone, name, stop, channel.code, lead.name])
-  useEffect(() => {
-    if (!open) return
-    const down = (e: PointerEvent) => {
-      if (root.current && !root.current.contains(e.target as Node)) setOpen(false)
-    }
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false)
-    }
-    window.addEventListener("pointerdown", down)
-    window.addEventListener("keydown", key)
-    return () => {
-      window.removeEventListener("pointerdown", down)
-      window.removeEventListener("keydown", key)
-    }
-  }, [open])
+  const close = useCallback(() => setOpen(false), [])
+  useDismiss(open, close, root)
   return (
     <div className="v2-anchor v2-lead" ref={root}>
       <button

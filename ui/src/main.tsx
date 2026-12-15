@@ -7,6 +7,9 @@ import "~/styles/base.css"
 import "~/styles/shell.css"
 import "~/styles/chat.css"
 import { Boundary } from "~/kit/boundary"
+import { loadDocView } from "~/chat/doc/load"
+import { loadMarkdown } from "~/chat/markdown-load"
+import { loadSpecCard } from "~/specs/card-load"
 import { startLanguage } from "~/i18n/i18n"
 import { warmLater } from "~/kit/later"
 import { LiveDuties, useLive } from "~/live/live"
@@ -95,11 +98,11 @@ const render = (app: ReactNode) => {
 }
 
 const warmColdOpen = () => {
-  void import("~/chat/markdown-load").then((m) => m.loadMarkdown()).then((m) => m.warmParser())
+  void loadMarkdown().then((m) => m.warmParser())
   requestAnimationFrame(() =>
     setTimeout(() => {
-      void import("~/chat/doc/load").then((m) => m.loadDocView())
-      void import("~/specs/card-load").then((m) => m.loadSpecCard())
+      void loadDocView()
+      void loadSpecCard()
     }, 0)
   )
 }

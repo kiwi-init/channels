@@ -30,12 +30,20 @@ export default function Menu({ menu }: { menu: OpenMenu }) {
   const [asking, setAsking] = useState<MenuItem | null>(null)
   const [typed, setTyped] = useState(menu.field?.value ?? "")
   const latest = useRef(typed)
+  const [from] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null))
   const leave = useCallback(
     (keep: boolean) => {
       if (keep && menu.field && latest.current.trim() !== menu.field.value) menu.field.save(latest.current)
       openMenu.set(null)
     },
     [menu]
+  )
+  useEffect(
+    () => () => {
+      const at = document.activeElement
+      if ((!at || at === document.body) && from?.isConnected) from.focus()
+    },
+    [from]
   )
   useLayoutEffect(() => {
     const el = box.current

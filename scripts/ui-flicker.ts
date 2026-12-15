@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
+import { serveDist } from "./serve-dist.ts";
 
 const flag = (name: string): string | undefined => {
   const at = process.argv.indexOf(name);
@@ -30,15 +31,7 @@ const SHORT_MS = Number(flag("--short") ?? 100);
 const STEADY_MS = Number(flag("--steady") ?? 150);
 const STEP_MS = 3000;
 
-const server = Bun.serve({
-  port: 0,
-  hostname: "127.0.0.1",
-  async fetch(req) {
-    const path = decodeURIComponent(new URL(req.url).pathname);
-    const file = Bun.file(join(dist, path === "/" || !path.includes(".") ? "index.html" : path));
-    return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
-  },
-});
+const server = serveDist(dist);
 const base = `http://127.0.0.1:${server.port}/`;
 
 type Log = { times: number[]; labels: [number, string][]; changes: Record<string, [number, string][]> };

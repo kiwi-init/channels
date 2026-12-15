@@ -11,7 +11,7 @@ import * as Y from "yjs"
 
 import { blockAt, caretAway, continues, dropEmptyOwn, emptyHidden, isEmpty, noteMade, unreply, type Made } from "~/chat/doc/blocks"
 import { filesOf } from "~/chat/doc/files-of"
-import { caretShown } from "~/chat/doc/carets"
+import { caretAwareness, caretShown, toneOf } from "~/chat/doc/carets"
 import { writeOwnLinesOnly } from "~/chat/doc/own-writes"
 import { keepScreenSelection, withScreenSelection } from "~/chat/doc/screen-selection"
 import { docKeys, type CommandFor } from "~/chat/doc/keys"
@@ -414,10 +414,10 @@ function steadyPlugin(scroller: () => HTMLElement | null, hold: (on: boolean) =>
 }
 
 function caretBuilder(seen: Map<number, { key: string; at: number }>) {
-  return (user: { name: string; color: string }, clientId: number): HTMLElement => {
+  return (user: { name: string; color: string; tone?: string }, clientId: number): HTMLElement => {
     const el = document.createElement("span")
     el.className = "doc-caret"
-    el.style.setProperty("--member", `var(--c-${user.color})`)
+    el.style.setProperty("--member", `var(--c-${toneOf(user)})`)
     const tag = document.createElement("span")
     tag.className = "doc-caret-tag"
     tag.textContent = user.name
@@ -468,10 +468,10 @@ function makeView(mount: HTMLElement, shared: Shared, me: string, heads: Heads, 
     schema,
     plugins: [
       ySyncPlugin(shared.doc.getXmlFragment(FRAGMENT)),
-      yCursorPlugin(shared.awareness, {
+      yCursorPlugin(caretAwareness(shared.awareness), {
         awarenessStateFilter: caretShown(me),
         cursorBuilder: caretBuilder(seen),
-        selectionBuilder: (u: { color: string }) => ({ class: "doc-sel", style: `--member: var(--c-${u.color})` }),
+        selectionBuilder: (u: { color: string; tone?: string }) => ({ class: "doc-sel", style: `--member: var(--c-${toneOf(u)})` }),
       }),
       yUndoPlugin(),
       suggestPlugin(opts.onQuery, opts.onKey),

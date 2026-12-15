@@ -3,7 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, r
 import { dirname, join } from "node:path";
 import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { loadConfig } from "../config.ts";
-import type { Config } from "../config/file.ts";
+import { withLock, type Config } from "../config/file.ts";
 import { home, writePrivate } from "../config/paths.ts";
 import { holderGone } from "../hold.ts";
 import { selfArgv } from "../hooks/self.ts";
@@ -62,7 +62,8 @@ function writeRunners(all: RunnerEntry[]): void {
 }
 
 function change(edit: (all: RunnerEntry[]) => RunnerEntry[]): void {
-  writeRunners(edit(readRunners()));
+  mkdirSync(dirname(file()), { recursive: true });
+  withLock(`${file()}.lock`, () => writeRunners(edit(readRunners())));
 }
 
 export function keepRunner(entry: Omit<RunnerEntry, "at" | "session">): void {
@@ -140,8 +141,19 @@ export function runArgs(e: Pick<RunnerEntry, "alias" | "as" | "harness" | "model
   return ["run", "--harness", e.harness, "-c", e.alias, "--as", e.as, ...(e.model ? ["--model", e.model] : []), ...(e.effort ? ["--effort", e.effort] : [])];
 }
 
+export const AGENT_LOG_KEEP_BYTES = 1_000_000;
+
+function rotate(log: string): void {
+  try {
+    if ((statSync(log, { throwIfNoEntry: false })?.size ?? 0) > AGENT_LOG_KEEP_BYTES) renameSync(log, `${log}.1`);
+  } catch {
+    // A log that can't be moved aside keeps growing; the agent still starts.
+  }
+}
+
 export function detach(argv: readonly string[], dir: string, log: string, env: Record<string, string | undefined>, ended?: (code: number | null) => void): number | null {
   mkdirSync(dirname(log), { recursive: true });
+  rotate(log);
   const fd = openSync(log, "a");
   try {
     const child = spawnChild(argv[0]!, argv.slice(1), { cwd: dir, detached: true, stdio: ["ignore", fd, fd], env });

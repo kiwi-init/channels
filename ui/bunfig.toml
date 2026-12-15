@@ -1,0 +1,3 @@
+[test]
+# The root preload (test/setup.ts), so a test run from inside ui/ loads what CI loads.
+preload = ["../test/setup.ts"]
