@@ -121,7 +121,7 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
         className={cx("v2-folder-pick", !chosen && "is-empty", wholeFolder(chosen) && "is-wrong")}
         aria-label={chosen ? `${label}: ${chosen}` : t("v2.new.folder.choose")}
         title={chosen || undefined}
-        disabled={open}
+        aria-disabled={open || undefined}
         onClick={() => void choose()}
       >
         <Icon name="folder" size={14} />
