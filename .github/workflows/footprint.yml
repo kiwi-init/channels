@@ -68,6 +68,8 @@ jobs:
       - uses: ./.github/actions/setup
       - run: bun run ui:build
       - name: The app a user downloads, from this commit
+        env:
+          CSC_FOR_PULL_REQUEST: "true"
         run: bun desktop/scripts/el-pack.ts --platform mac --arch arm64 --kind test
       - name: Install it in a fresh home, run a channel of agents, end them, quit, and hold every budget
         env:
