@@ -49,7 +49,11 @@ pub struct Plugins {
 
 impl Default for Plugins {
     fn default() -> Self {
-        Plugins { dialer: Arc::new(NoKeys), harness: Arc::new(NoHarness), commands: None }
+        Plugins {
+            dialer: Arc::new(NoKeys),
+            harness: Arc::new(NoHarness),
+            commands: None,
+        }
     }
 }
 
@@ -81,13 +85,27 @@ impl Shared {
     }
 
     pub fn agent(&self, channel: &str, agent: &str) -> Option<AgentHandle> {
-        self.agents.lock().unwrap().get(&(channel.to_string(), agent.to_string())).cloned()
+        self.agents
+            .lock()
+            .unwrap()
+            .get(&(channel.to_string(), agent.to_string()))
+            .cloned()
     }
 
     /// Start an agent's task from its stored row.
     pub fn host(&self, row: &AgentRow) -> AgentHandle {
-        let h = agent::start(builtin::spec_of(row), &self.hub, self.plugins.dialer.clone(), self.plugins.harness.clone());
-        if let Some(old) = self.agents.lock().unwrap().insert((row.channel.clone(), row.agent.clone()), h.clone()) {
+        let h = agent::start(
+            builtin::spec_of(row),
+            &self.hub,
+            self.plugins.dialer.clone(),
+            self.plugins.harness.clone(),
+        );
+        if let Some(old) = self
+            .agents
+            .lock()
+            .unwrap()
+            .insert((row.channel.clone(), row.agent.clone()), h.clone())
+        {
             old.tell(agent::Ctl::Stop);
         }
         h
@@ -95,9 +113,19 @@ impl Shared {
 
     /// Remove agent worktrees no hosted agent uses and nobody touched for `idle_ms`.
     pub async fn sweep(&self, idle_ms: u128) -> worktree::Swept {
-        let live: Vec<PathBuf> = self.agents.lock().unwrap().values().map(|a| a.spec.dir.clone()).collect();
+        let live: Vec<PathBuf> = self
+            .agents
+            .lock()
+            .unwrap()
+            .values()
+            .map(|a| a.spec.dir.clone())
+            .collect();
         let root = paths::agents_dir(&self.home);
-        tokio::task::spawn_blocking(move || worktree::sweep(&root, &live, std::time::SystemTime::now(), idle_ms)).await.unwrap_or_default()
+        tokio::task::spawn_blocking(move || {
+            worktree::sweep(&root, &live, std::time::SystemTime::now(), idle_ms)
+        })
+        .await
+        .unwrap_or_default()
     }
 }
 
@@ -127,7 +155,12 @@ impl Daemon {
         let io = |e: rusqlite::Error| std::io::Error::other(e.to_string());
         let store = Store::open(&paths::store_path(home)).map_err(io)?;
         if let Some(r) = store.import_once(home).map_err(io)? {
-            log(format!("imported {} files and {} agents into {} (originals kept)", r.files.len(), r.runners, store.path.display()));
+            log(format!(
+                "imported {} files and {} agents into {} (originals kept)",
+                r.files.len(),
+                r.runners,
+                store.path.display()
+            ));
             for s in &r.skipped {
                 log(format!("skipped {s}: not valid JSON"));
             }
@@ -154,13 +187,19 @@ impl Daemon {
             if Path::new(&row.dir).is_dir() {
                 shared.host(&row);
             } else {
-                log(format!("{} in {}: its folder {} is gone, so it stays ended", row.agent, row.channel, row.dir));
+                log(format!(
+                    "{} in {}: its folder {} is gone, so it stays ended",
+                    row.agent, row.channel, row.dir
+                ));
                 let _ = shared.store.drop_agent(&row.channel, &row.agent);
             }
         }
         let swept = shared.sweep(worktree::SWEEP_IDLE_MS).await;
         if !swept.removed.is_empty() {
-            log(format!("removed {} stale agent worktrees", swept.removed.len()));
+            log(format!(
+                "removed {} stale agent worktrees",
+                swept.removed.len()
+            ));
         }
         for (dir, why) in &swept.kept {
             log(format!("kept {}: {why}", dir.display()));
@@ -168,7 +207,12 @@ impl Daemon {
         let sock = paths::daemon_sock(home);
         listen(shared.clone(), &sock)?;
         tokio::spawn(clock::run(shared.clone(), lock.clone()));
-        Ok(Daemon { shared, sock, stopped, _lock: lock })
+        Ok(Daemon {
+            shared,
+            sock,
+            stopped,
+            _lock: lock,
+        })
     }
 
     /// Wait until asked to stop (the `stop` verb, Ctrl-C or SIGTERM), then wind down.
@@ -176,7 +220,9 @@ impl Daemon {
         let term = async {
             #[cfg(unix)]
             {
-                if let Ok(mut t) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                if let Ok(mut t) =
+                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                {
                     t.recv().await;
                     return;
                 }
@@ -219,7 +265,9 @@ fn listen(shared: Arc<Shared>, sock: &Path) -> std::io::Result<()> {
 fn listen(shared: Arc<Shared>, sock: &Path) -> std::io::Result<()> {
     use tokio::net::windows::named_pipe::ServerOptions;
     let name = sock.to_string_lossy().into_owned();
-    let mut server = ServerOptions::new().first_pipe_instance(true).create(&name)?;
+    let mut server = ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&name)?;
     tokio::spawn(async move {
         loop {
             if server.connect().await.is_err() {
@@ -239,7 +287,9 @@ fn listen(shared: Arc<Shared>, sock: &Path) -> std::io::Result<()> {
 /// This process's resident memory in KB, where the OS says.
 pub fn rss_kb() -> Option<u64> {
     let s = std::fs::read_to_string("/proc/self/status").ok()?;
-    s.lines().find_map(|l| l.strip_prefix("VmRSS:")).and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+    s.lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
 }
 
 /// Run the daemon in the foreground until it's asked to stop. Returns the exit code.
@@ -263,7 +313,10 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
     }
-    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("kiwi daemon: {e}");

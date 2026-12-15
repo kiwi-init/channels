@@ -15,9 +15,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
-use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 /// `WS_PROTOCOL` in packages/core: the first subprotocol; the second is the auth token.
 pub const WS_PROTOCOL: &str = "channel-one.v1";
@@ -78,10 +78,22 @@ pub struct RelayHub {
 impl RelayHub {
     /// Start hosting a seat: frames go to `events`. Returns the seat's outbox.
     /// Hosting the same seat again replaces the old one.
-    pub fn host(&self, seat: SeatKey, dialer: Arc<dyn Dialer>, events: mpsc::Sender<LinkEvent>, since: Arc<std::sync::atomic::AtomicU64>) -> Outbox {
+    pub fn host(
+        &self,
+        seat: SeatKey,
+        dialer: Arc<dyn Dialer>,
+        events: mpsc::Sender<LinkEvent>,
+        since: Arc<std::sync::atomic::AtomicU64>,
+    ) -> Outbox {
         let (stop_tx, stop_rx) = watch::channel(false);
         let (out_tx, out_rx) = mpsc::unbounded_channel();
-        if let Some(old) = self.seats.lock().unwrap().insert(seat.clone(), Hosted { stop: stop_tx, out: out_tx.clone() }) {
+        if let Some(old) = self.seats.lock().unwrap().insert(
+            seat.clone(),
+            Hosted {
+                stop: stop_tx,
+                out: out_tx.clone(),
+            },
+        ) {
             let _ = old.stop.send(true);
         }
         tokio::spawn(run_seat(seat, dialer, events, since, stop_rx, out_rx));
@@ -95,7 +107,12 @@ impl RelayHub {
     }
 
     pub fn send(&self, seat: &SeatKey, frame: String) -> bool {
-        self.seats.lock().unwrap().get(seat).map(|h| h.out.send(frame).is_ok()).unwrap_or(false)
+        self.seats
+            .lock()
+            .unwrap()
+            .get(seat)
+            .map(|h| h.out.send(frame).is_ok())
+            .unwrap_or(false)
     }
 
     /// Relays with at least one seat, and how many seats each.
@@ -142,7 +159,12 @@ async fn run_seat(
             },
             Err(e) => (1006, e, false),
         };
-        if events.send(LinkEvent::Closed { code, reason }).await.is_err() || final_close(code) {
+        if events
+            .send(LinkEvent::Closed { code, reason })
+            .await
+            .is_err()
+            || final_close(code)
+        {
             return;
         }
         if opened {
@@ -163,7 +185,11 @@ fn jitter(d: Duration) -> Duration {
 }
 
 /// Open one socket and pump it until it closes. Returns (code, reason, opened).
-async fn open_room(dial: Dial, events: &mpsc::Sender<LinkEvent>, out: &mut mpsc::UnboundedReceiver<String>) -> (u16, String, bool) {
+async fn open_room(
+    dial: Dial,
+    events: &mpsc::Sender<LinkEvent>,
+    out: &mut mpsc::UnboundedReceiver<String>,
+) -> (u16, String, bool) {
     let mut req = match dial.url.as_str().into_client_request() {
         Ok(r) => r,
         Err(e) => return (1006, e.to_string(), false),
@@ -173,7 +199,12 @@ async fn open_room(dial: Dial, events: &mpsc::Sender<LinkEvent>, out: &mut mpsc:
             req.headers_mut().insert("Sec-WebSocket-Protocol", v);
         }
     }
-    let (ws, _) = match tokio::time::timeout(Duration::from_secs(20), tokio_tungstenite::connect_async(req)).await {
+    let (ws, _) = match tokio::time::timeout(
+        Duration::from_secs(20),
+        tokio_tungstenite::connect_async(req),
+    )
+    .await
+    {
         Ok(Ok(x)) => x,
         Ok(Err(e)) => return (1006, e.to_string(), false),
         Err(_) => return (1006, "no answer in 20 s".into(), false),
@@ -223,7 +254,10 @@ mod tests {
     impl Dialer for Local {
         fn dial(&self, seat: &SeatKey, since: u64) -> Result<Dial, String> {
             self.1.fetch_add(1, Ordering::SeqCst);
-            Ok(Dial { url: format!("ws://{}/rooms/{}/ws?after={since}", self.0, seat.room), protocols: vec![WS_PROTOCOL.into(), "tok".into()] })
+            Ok(Dial {
+                url: format!("ws://{}/rooms/{}/ws?after={since}", self.0, seat.room),
+                protocols: vec![WS_PROTOCOL.into(), "tok".into()],
+            })
         }
     }
 
@@ -243,9 +277,13 @@ mod tests {
                     Ok(res)
                 };
                 let mut ws = tokio_tungstenite::accept_hdr_async(s, pick).await.unwrap();
-                ws.send(WsMessage::Text(format!(r#"{{"t":"msg","seq":{n}}}"#))).await.unwrap();
+                ws.send(WsMessage::Text(format!(r#"{{"t":"msg","seq":{n}}}"#)))
+                    .await
+                    .unwrap();
                 if let Some(Ok(WsMessage::Text(t))) = ws.next().await {
-                    ws.send(WsMessage::Text(format!(r#"{{"t":"echo","got":{t}}}"#))).await.unwrap();
+                    ws.send(WsMessage::Text(format!(r#"{{"t":"echo","got":{t}}}"#)))
+                        .await
+                        .unwrap();
                 }
                 drop(ws);
             }
@@ -253,12 +291,25 @@ mod tests {
         let hub = RelayHub::default();
         let dials = Arc::new(AtomicUsize::new(0));
         let (tx, mut rx) = mpsc::channel(16);
-        let seat = SeatKey { relay: addr.clone(), room: "r1".into(), agent: "wren".into() };
-        let out = hub.host(seat.clone(), Arc::new(Local(addr, dials.clone())), tx, Arc::new(AtomicU64::new(0)));
+        let seat = SeatKey {
+            relay: addr.clone(),
+            room: "r1".into(),
+            agent: "wren".into(),
+        };
+        let out = hub.host(
+            seat.clone(),
+            Arc::new(Local(addr, dials.clone())),
+            tx,
+            Arc::new(AtomicU64::new(0)),
+        );
         let mut msgs = 0;
         let mut opens = 0;
         while msgs < 2 {
-            match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap() {
+            match tokio::time::timeout(Duration::from_secs(10), rx.recv())
+                .await
+                .unwrap()
+                .unwrap()
+            {
                 LinkEvent::Open => {
                     opens += 1;
                     out.send(r#"{"t":"hi"}"#.into()).unwrap();
@@ -267,7 +318,10 @@ mod tests {
                 _ => {}
             }
         }
-        assert!(opens >= 2 && dials.load(Ordering::SeqCst) >= 2, "reconnected after the drop");
+        assert!(
+            opens >= 2 && dials.load(Ordering::SeqCst) >= 2,
+            "reconnected after the drop"
+        );
         assert_eq!(hub.relays().len(), 1);
         hub.drop_seat(&seat);
         assert!(hub.relays().is_empty());

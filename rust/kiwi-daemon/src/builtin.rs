@@ -13,15 +13,25 @@ use std::sync::Arc;
 type Out = Result<Value, Failure>;
 
 fn arg<'a>(c: &'a CmdParams, k: &str) -> Option<&'a str> {
-    c.args.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
+    c.args
+        .get(k)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
 }
 
 fn pos(c: &CmdParams, i: usize) -> Option<&str> {
-    c.args.get("_").and_then(Value::as_array).and_then(|a| a.get(i)).and_then(Value::as_str)
+    c.args
+        .get("_")
+        .and_then(Value::as_array)
+        .and_then(|a| a.get(i))
+        .and_then(Value::as_str)
 }
 
 fn fail(e: impl Into<String>) -> Failure {
-    Failure { error: e.into(), fix: None }
+    Failure {
+        error: e.into(),
+        fix: None,
+    }
 }
 
 fn done(text: String, data: Value) -> Out {
@@ -47,7 +57,14 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         }
         ["daemon", "sweep"] => {
             let s = shared.sweep(0).await;
-            done(format!("removed {} worktrees, kept {}", s.removed.len(), s.kept.len()), json!(s))
+            done(
+                format!(
+                    "removed {} worktrees, kept {}",
+                    s.removed.len(),
+                    s.kept.len()
+                ),
+                json!(s),
+            )
         }
         _ => return None,
     })
@@ -64,13 +81,27 @@ fn status(shared: &Shared) -> Value {
 }
 
 fn agents(shared: &Shared) -> Out {
-    let views: Vec<Value> = shared.agents.lock().unwrap().values().map(|a| a.view()).collect();
+    let views: Vec<Value> = shared
+        .agents
+        .lock()
+        .unwrap()
+        .values()
+        .map(|a| a.view())
+        .collect();
     let text = if views.is_empty() {
         "no agents on this computer".to_string()
     } else {
         views
             .iter()
-            .map(|v| format!("{}  {}  {}  {}", v["agent"].as_str().unwrap_or(""), v["channel"].as_str().unwrap_or(""), v["harness"].as_str().unwrap_or(""), v["state"]["link"].as_str().unwrap_or("")))
+            .map(|v| {
+                format!(
+                    "{}  {}  {}  {}",
+                    v["agent"].as_str().unwrap_or(""),
+                    v["channel"].as_str().unwrap_or(""),
+                    v["harness"].as_str().unwrap_or(""),
+                    v["state"]["link"].as_str().unwrap_or("")
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n")
     };
@@ -80,24 +111,42 @@ fn agents(shared: &Shared) -> Out {
 /// `kiwi agent start <agent> --channel C [--repo DIR] [--branch B] [--base REF] [--harness H]
 /// [--relay URL --room ID] [--brief TEXT] [--session S] [--no-worktree]`
 async fn start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let agent = pos(c, 0).or(arg(c, "agent")).ok_or_else(|| fail("name the agent: kiwi agent start <name> --channel <channel>"))?.to_string();
-    let channel = arg(c, "channel").ok_or_else(|| fail("say which channel: --channel <channel>"))?.to_string();
+    let agent = pos(c, 0)
+        .or(arg(c, "agent"))
+        .ok_or_else(|| fail("name the agent: kiwi agent start <name> --channel <channel>"))?
+        .to_string();
+    let channel = arg(c, "channel")
+        .ok_or_else(|| fail("say which channel: --channel <channel>"))?
+        .to_string();
     if shared.agent(&channel, &agent).is_some() {
-        return Err(Failure { error: format!("{agent} is already running in {channel}"), fix: Some(format!("kiwi agent end {agent} --channel {channel}")) });
+        return Err(Failure {
+            error: format!("{agent} is already running in {channel}"),
+            fix: Some(format!("kiwi agent end {agent} --channel {channel}")),
+        });
     }
-    let repo = arg(c, "repo").map(PathBuf::from).unwrap_or_else(|| c.cwd.clone());
-    let no_tree = c.args.get("no-worktree").and_then(Value::as_bool).unwrap_or(false);
+    let repo = arg(c, "repo")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| c.cwd.clone());
+    let no_tree = c
+        .args
+        .get("no-worktree")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let (dir, tree) = if no_tree {
         (repo, None)
     } else {
         let root = crate::paths::agents_dir(&shared.home);
-        let branch = arg(c, "branch").map(str::to_owned).unwrap_or_else(|| format!("kiwi/{agent}"));
+        let branch = arg(c, "branch")
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("kiwi/{agent}"));
         let base = arg(c, "base").map(str::to_owned);
         let (ch, ag) = (channel.clone(), agent.clone());
-        let made = tokio::task::spawn_blocking(move || worktree::create(&repo, &root, &ch, &ag, &branch, base.as_deref()))
-            .await
-            .map_err(|e| fail(e.to_string()))?
-            .map_err(|e| fail(format!("couldn't make {agent}'s worktree: {e}")))?;
+        let made = tokio::task::spawn_blocking(move || {
+            worktree::create(&repo, &root, &ch, &ag, &branch, base.as_deref())
+        })
+        .await
+        .map_err(|e| fail(e.to_string()))?
+        .map_err(|e| fail(format!("couldn't make {agent}'s worktree: {e}")))?;
         (made.clone(), Some(made))
     };
     let row = AgentRow {
@@ -114,44 +163,79 @@ async fn start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         brief: arg(c, "brief").map(str::to_owned),
         at: now_ms(),
     };
-    shared.store.put_agent(&row).map_err(|e| fail(e.to_string()))?;
+    shared
+        .store
+        .put_agent(&row)
+        .map_err(|e| fail(e.to_string()))?;
     let h = shared.host(&row);
-    done(format!("started {agent} in {channel} at {}", dir.display()), h.view())
+    done(
+        format!("started {agent} in {channel} at {}", dir.display()),
+        h.view(),
+    )
 }
 
 /// `kiwi agent end <agent> --channel C`: stop its task, then remove its worktree unless
 /// it holds uncommitted work. The branch and commits stay in the repository.
 async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let agent = pos(c, 0).or(arg(c, "agent")).ok_or_else(|| fail("name the agent: kiwi agent end <name>"))?.to_string();
+    let agent = pos(c, 0)
+        .or(arg(c, "agent"))
+        .ok_or_else(|| fail("name the agent: kiwi agent end <name>"))?
+        .to_string();
     let channel = match arg(c, "channel") {
         Some(ch) => ch.to_string(),
         None => {
-            let all: Vec<String> = shared.agents.lock().unwrap().keys().filter(|(_, a)| *a == agent).map(|(c, _)| c.clone()).collect();
+            let all: Vec<String> = shared
+                .agents
+                .lock()
+                .unwrap()
+                .keys()
+                .filter(|(_, a)| *a == agent)
+                .map(|(c, _)| c.clone())
+                .collect();
             match all.as_slice() {
                 [one] => one.clone(),
                 [] => return Err(fail(format!("no agent named {agent} runs here"))),
-                _ => return Err(fail(format!("{agent} runs in {} channels: add --channel", all.len()))),
+                _ => {
+                    return Err(fail(format!(
+                        "{agent} runs in {} channels: add --channel",
+                        all.len()
+                    )));
+                }
             }
         }
     };
-    let h = shared.agents.lock().unwrap().remove(&(channel.clone(), agent.clone()));
+    let h = shared
+        .agents
+        .lock()
+        .unwrap()
+        .remove(&(channel.clone(), agent.clone()));
     if let Some(h) = &h {
         h.tell(agent::Ctl::Stop);
     }
     let rows = shared.store.agents().map_err(|e| fail(e.to_string()))?;
-    let row = rows.into_iter().find(|r| r.channel == channel && r.agent == agent);
+    let row = rows
+        .into_iter()
+        .find(|r| r.channel == channel && r.agent == agent);
     if h.is_none() && row.is_none() {
         return Err(fail(format!("no agent named {agent} in {channel}")));
     }
     let _ = shared.store.drop_agent(&channel, &agent);
     let Some(tree) = row.and_then(|r| r.worktree).map(PathBuf::from) else {
-        return done(format!("ended {agent}"), json!({ "ended": agent, "worktree": null }));
+        return done(
+            format!("ended {agent}"),
+            json!({ "ended": agent, "worktree": null }),
+        );
     };
     let root = crate::paths::agents_dir(&shared.home);
     let t = tree.clone();
-    let r = tokio::task::spawn_blocking(move || worktree::remove(&t, &root)).await.map_err(|e| fail(e.to_string()))?;
+    let r = tokio::task::spawn_blocking(move || worktree::remove(&t, &root))
+        .await
+        .map_err(|e| fail(e.to_string()))?;
     match r {
-        worktree::Removal::Removed => done(format!("ended {agent} and removed {}", tree.display()), json!({ "ended": agent, "removed": tree })),
+        worktree::Removal::Removed => done(
+            format!("ended {agent} and removed {}", tree.display()),
+            json!({ "ended": agent, "removed": tree }),
+        ),
         worktree::Removal::Kept(why) => Ok(json!({
             "text": format!("ended {agent}; kept {} ({why}): commit or discard it, and the next sweep removes it", tree.display()),
             "data": { "ended": agent, "kept": tree, "why": why }
@@ -164,7 +248,15 @@ fn schedules(shared: &Shared) -> Out {
     let text = if rows.is_empty() {
         "no schedules".into()
     } else {
-        rows.iter().map(|r| format!("#{}  {} in {}  {}  next {}", r.id, r.agent, r.channel, r.text, r.next_at)).collect::<Vec<_>>().join("\n")
+        rows.iter()
+            .map(|r| {
+                format!(
+                    "#{}  {} in {}  {}  next {}",
+                    r.id, r.agent, r.channel, r.text, r.next_at
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     done(text, json!(rows))
 }
@@ -172,57 +264,126 @@ fn schedules(shared: &Shared) -> Out {
 /// `kiwi schedule add <text> --agent A --channel C (--every SECONDS | --in SECONDS | --at EPOCH_MS)`.
 /// Calendar rules (cron, DST) come from kiwi-core; the daemon keeps the clock.
 fn schedule_add(shared: &Shared, c: &CmdParams) -> Out {
-    let text = pos(c, 0).or(arg(c, "text")).ok_or_else(|| fail("say what to do: kiwi schedule add \"<text>\" --agent <name>"))?;
+    let text = pos(c, 0)
+        .or(arg(c, "text"))
+        .ok_or_else(|| fail("say what to do: kiwi schedule add \"<text>\" --agent <name>"))?;
     let agent = arg(c, "agent").ok_or_else(|| fail("say which agent: --agent <name>"))?;
-    let channel = arg(c, "channel").ok_or_else(|| fail("say which channel: --channel <channel>"))?;
-    let num = |k: &str| c.args.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
+    let channel =
+        arg(c, "channel").ok_or_else(|| fail("say which channel: --channel <channel>"))?;
+    let num = |k: &str| {
+        c.args.get(k).and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+    };
     let now = now_ms();
     let every = num("every").map(|s| s * 1000).filter(|ms| *ms >= 1000);
-    let next = num("at").or_else(|| num("in").map(|s| now + s * 1000)).or(every.map(|e| now + e));
-    let next = next.ok_or_else(|| fail("say when: --every <seconds>, --in <seconds> or --at <epoch ms>"))?;
-    let id = shared.store.add_schedule(channel, agent, text, every, next).map_err(|e| fail(e.to_string()))?;
+    let next = num("at")
+        .or_else(|| num("in").map(|s| now + s * 1000))
+        .or(every.map(|e| now + e));
+    let next =
+        next.ok_or_else(|| fail("say when: --every <seconds>, --in <seconds> or --at <epoch ms>"))?;
+    let id = shared
+        .store
+        .add_schedule(channel, agent, text, every, next)
+        .map_err(|e| fail(e.to_string()))?;
     shared.clock.notify_one();
-    done(format!("schedule #{id}: {text}"), json!({ "id": id, "next_at": next, "every_ms": every }))
+    done(
+        format!("schedule #{id}: {text}"),
+        json!({ "id": id, "next_at": next, "every_ms": every }),
+    )
 }
 
 fn schedule_drop(shared: &Shared, c: &CmdParams) -> Out {
-    let id = pos(c, 0).and_then(|s| s.trim_start_matches('#').parse::<i64>().ok()).ok_or_else(|| fail("name the schedule: kiwi schedule drop <id>"))?;
-    if !shared.store.drop_schedule(id).map_err(|e| fail(e.to_string()))? {
-        return Err(Failure { error: format!("no schedule #{id}"), fix: Some("kiwi schedule".into()) });
+    let id = pos(c, 0)
+        .and_then(|s| s.trim_start_matches('#').parse::<i64>().ok())
+        .ok_or_else(|| fail("name the schedule: kiwi schedule drop <id>"))?;
+    if !shared
+        .store
+        .drop_schedule(id)
+        .map_err(|e| fail(e.to_string()))?
+    {
+        return Err(Failure {
+            error: format!("no schedule #{id}"),
+            fix: Some("kiwi schedule".into()),
+        });
     }
     shared.clock.notify_one();
     done(format!("dropped schedule #{id}"), json!({ "dropped": id }))
 }
 
 fn locks(shared: &Shared) -> Out {
-    let rows = shared.store.locks(now_ms()).map_err(|e| fail(e.to_string()))?;
-    let text = if rows.is_empty() { "no leases".into() } else { rows.iter().map(|l| format!("{}  {}", l.name, l.holder)).collect::<Vec<_>>().join("\n") };
+    let rows = shared
+        .store
+        .locks(now_ms())
+        .map_err(|e| fail(e.to_string()))?;
+    let text = if rows.is_empty() {
+        "no leases".into()
+    } else {
+        rows.iter()
+            .map(|l| format!("{}  {}", l.name, l.holder))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     done(text, json!(rows))
 }
 
 /// `kiwi lock take <name> --as HOLDER [--for SECONDS]` (default 15 minutes).
 fn lock_take(shared: &Shared, c: &CmdParams) -> Out {
-    let name = pos(c, 0).ok_or_else(|| fail("name the lock: kiwi lock take <name> --as <agent>"))?;
-    let holder = arg(c, "as").or_else(|| c.env.get("KIWI_AS").and_then(Value::as_str)).ok_or_else(|| fail("say who holds it: --as <agent>"))?;
-    let secs = c.args.get("ttl").or(c.args.get("for")).and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(900);
-    let row = shared.store.take_lock(name, holder, secs.max(1) * 1000, now_ms()).map_err(|e| fail(e.to_string()))?;
+    let name =
+        pos(c, 0).ok_or_else(|| fail("name the lock: kiwi lock take <name> --as <agent>"))?;
+    let holder = arg(c, "as")
+        .or_else(|| c.env.get("KIWI_AS").and_then(Value::as_str))
+        .ok_or_else(|| fail("say who holds it: --as <agent>"))?;
+    let secs = c
+        .args
+        .get("ttl")
+        .or(c.args.get("for"))
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+        .unwrap_or(900);
+    let row = shared
+        .store
+        .take_lock(name, holder, secs.max(1) * 1000, now_ms())
+        .map_err(|e| fail(e.to_string()))?;
     shared.clock.notify_one();
     if row.holder != holder {
-        return Err(Failure { error: format!("{} holds {name}", row.holder), fix: Some(format!("kiwi send @{} \"can I have {name}?\"", row.holder)) });
+        return Err(Failure {
+            error: format!("{} holds {name}", row.holder),
+            fix: Some(format!("kiwi send @{} \"can I have {name}?\"", row.holder)),
+        });
     }
     done(format!("{holder} holds {name}"), json!(row))
 }
 
 fn lock_release(shared: &Shared, c: &CmdParams) -> Out {
-    let name = pos(c, 0).ok_or_else(|| fail("name the lock: kiwi lock release <name> --as <agent>"))?;
-    let holder = arg(c, "as").or_else(|| c.env.get("KIWI_AS").and_then(Value::as_str)).ok_or_else(|| fail("say who holds it: --as <agent>"))?;
-    let released = shared.store.release_lock(name, holder).map_err(|e| fail(e.to_string()))?;
-    done(if released { format!("released {name}") } else { format!("{holder} didn't hold {name}") }, json!({ "released": released }))
+    let name =
+        pos(c, 0).ok_or_else(|| fail("name the lock: kiwi lock release <name> --as <agent>"))?;
+    let holder = arg(c, "as")
+        .or_else(|| c.env.get("KIWI_AS").and_then(Value::as_str))
+        .ok_or_else(|| fail("say who holds it: --as <agent>"))?;
+    let released = shared
+        .store
+        .release_lock(name, holder)
+        .map_err(|e| fail(e.to_string()))?;
+    done(
+        if released {
+            format!("released {name}")
+        } else {
+            format!("{holder} didn't hold {name}")
+        },
+        json!({ "released": released }),
+    )
 }
 
 #[allow(dead_code)]
 fn seat_of(row: &AgentRow) -> Option<SeatSpec> {
-    Some(SeatSpec { relay: row.relay.clone()?, room: row.room.clone()? })
+    Some(SeatSpec {
+        relay: row.relay.clone()?,
+        room: row.room.clone()?,
+    })
 }
 
 pub fn spec_of(row: &AgentRow) -> AgentSpec {

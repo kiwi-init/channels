@@ -105,7 +105,10 @@ pub struct HookResult {
 /// pipe `\\.\pipe\kiwi-daemon-<tag>` that `daemonSock` in src/daemon/protocol.ts names.
 pub fn socket_path(home: &Path) -> PathBuf {
     if cfg!(windows) {
-        return PathBuf::from(format!(r"\\.\pipe\kiwi-daemon-{}", pipe_tag(&home.to_string_lossy())));
+        return PathBuf::from(format!(
+            r"\\.\pipe\kiwi-daemon-{}",
+            pipe_tag(&home.to_string_lossy())
+        ));
     }
     home.join("daemon.sock")
 }
@@ -123,7 +126,11 @@ pub fn pipe_tag(dir: &str) -> String {
     }
     let t = out.trim_matches('-');
     let t = &t[t.len().saturating_sub(64)..];
-    if t.is_empty() { "kiwi".into() } else { t.into() }
+    if t.is_empty() {
+        "kiwi".into()
+    } else {
+        t.into()
+    }
 }
 
 /// Where the token that every request carries lives.

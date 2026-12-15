@@ -21,10 +21,16 @@ impl DaemonLock {
         let until = Instant::now() + WAIT;
         let me = std::process::id();
         loop {
-            match fs::OpenOptions::new().write(true).create_new(true).open(path) {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+            {
                 Ok(mut f) => {
                     f.write_all(me.to_string().as_bytes())?;
-                    return Ok(DaemonLock { path: path.to_owned() });
+                    return Ok(DaemonLock {
+                        path: path.to_owned(),
+                    });
                 }
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e),
@@ -32,7 +38,9 @@ impl DaemonLock {
             let h = holder(path);
             if let Some((Some(pid), _)) = h {
                 if pid == me {
-                    return Ok(DaemonLock { path: path.to_owned() });
+                    return Ok(DaemonLock {
+                        path: path.to_owned(),
+                    });
                 }
             }
             let busy = match h {
@@ -42,7 +50,10 @@ impl DaemonLock {
             };
             if busy {
                 if Instant::now() > until {
-                    let who = h.and_then(|h| h.0).map(|p| format!(" (pid {p})")).unwrap_or_default();
+                    let who = h
+                        .and_then(|h| h.0)
+                        .map(|p| format!(" (pid {p})"))
+                        .unwrap_or_default();
                     return Err(std::io::Error::new(
                         ErrorKind::WouldBlock,
                         format!("another kiwi daemon{who} holds {}", path.display()),
@@ -81,7 +92,11 @@ impl Drop for DaemonLock {
 
 fn holder(path: &Path) -> Option<(Option<u32>, Duration)> {
     let meta = fs::metadata(path).ok()?;
-    let age = meta.modified().ok().and_then(|m| m.elapsed().ok()).unwrap_or_default();
+    let age = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .unwrap_or_default();
     let text = fs::read_to_string(path).ok()?;
     let pid = text.trim().parse::<u32>().ok().filter(|p| *p > 0);
     Some((pid, age))
@@ -91,7 +106,12 @@ fn holder(path: &Path) -> Option<(Option<u32>, Duration)> {
 pub fn running(pid: u32) -> bool {
     #[cfg(unix)]
     {
-        let Some(p) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) else { return false };
+        let Some(p) = i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+        else {
+            return false;
+        };
         match rustix::process::test_kill_process(p) {
             Ok(()) => true,
             Err(e) => e == rustix::io::Errno::PERM,

@@ -69,7 +69,11 @@ where
     let mut buf = Vec::new();
     loop {
         buf.clear();
-        match (&mut r).take(MAX_LINE as u64).read_until(b'\n', &mut buf).await {
+        match (&mut r)
+            .take(MAX_LINE as u64)
+            .read_until(b'\n', &mut buf)
+            .await
+        {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
@@ -79,11 +83,22 @@ where
         if out.closed() {
             break;
         }
-        let Ok(req) = serde_json::from_slice::<Value>(&buf) else { continue };
-        let (Some(id), Some(verb)) = (req.get("id").and_then(Value::as_u64), req.get("verb").and_then(Value::as_str)) else { continue };
+        let Ok(req) = serde_json::from_slice::<Value>(&buf) else {
+            continue;
+        };
+        let (Some(id), Some(verb)) = (
+            req.get("id").and_then(Value::as_u64),
+            req.get("verb").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
         let token = req.get("token").and_then(Value::as_str).unwrap_or("");
         if !same(token.as_bytes(), shared.token.as_bytes()) {
-            out.send(fail(id, "this daemon answers only a caller holding its token", None));
+            out.send(fail(
+                id,
+                "this daemon answers only a caller holding its token",
+                None,
+            ));
             continue;
         }
         let verb = verb.to_string();
@@ -101,7 +116,14 @@ fn text<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
     p.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-async fn handle(shared: &Arc<Shared>, conn: u64, out: &Out, id: u64, verb: &str, p: &Value) -> Option<Value> {
+async fn handle(
+    shared: &Arc<Shared>,
+    conn: u64,
+    out: &Out,
+    id: u64,
+    verb: &str,
+    p: &Value,
+) -> Option<Value> {
     let r = match verb {
         "hello" => Ok(hello(shared)),
         "stop" => {
@@ -110,11 +132,23 @@ async fn handle(shared: &Arc<Shared>, conn: u64, out: &Out, id: u64, verb: &str,
         }
         "listen" => return listen(shared, out, id, p),
         "listening" => {
-            let subs: Vec<Value> = shared.agents.lock().unwrap().values().map(|a| seat_info(a)).collect();
+            let subs: Vec<Value> = shared
+                .agents
+                .lock()
+                .unwrap()
+                .values()
+                .map(seat_info)
+                .collect();
             Ok(obj(json!({ "subscriptions": subs })))
         }
         "listeners" => {
-            let l: Vec<Value> = shared.held.lock().unwrap().iter().map(|(_, v)| v.clone()).collect();
+            let l: Vec<Value> = shared
+                .held
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, v)| v.clone())
+                .collect();
             Ok(obj(json!({ "listeners": l })))
         }
         "hold" => hold(shared, conn, p),
@@ -127,7 +161,11 @@ async fn handle(shared: &Arc<Shared>, conn: u64, out: &Out, id: u64, verb: &str,
             }
             _ => Err(r#"read needs {"channel", "as", "session"?}"#.to_string()),
         },
-        "mark" => match (text(p, "channel"), text(p, "as"), p.get("seq").and_then(Value::as_u64)) {
+        "mark" => match (
+            text(p, "channel"),
+            text(p, "as"),
+            p.get("seq").and_then(Value::as_u64),
+        ) {
             (Some(c), Some(a), Some(seq)) => match shared.agent(c, a) {
                 Some(h) => {
                     let mut s = h.state.lock().unwrap();
@@ -153,26 +191,46 @@ async fn handle(shared: &Arc<Shared>, conn: u64, out: &Out, id: u64, verb: &str,
                 if let Some(h) = shared.agent(c, a) {
                     let why: String = why.chars().take(300).collect();
                     let mut s = h.state.lock().unwrap();
-                    let since = s.unarmed.as_ref().and_then(|u| u.get("since").cloned()).unwrap_or(crate::store::now_ms().into());
+                    let since = s
+                        .unarmed
+                        .as_ref()
+                        .and_then(|u| u.get("since").cloned())
+                        .unwrap_or(crate::store::now_ms().into());
                     s.unarmed = Some(json!({ "since": since, "why": why }));
                 }
                 Ok(Map::new())
             }
             _ => Err(r#"unarmed needs {"channel", "as", "why"}"#.to_string()),
         },
-        "presence" => Ok(match text(p, "channel").zip(text(p, "as")).and_then(|(c, a)| shared.agent(c, a)) {
-            Some(h) if h.state.lock().unwrap().link == "open" => obj(json!({ "live": true, "since": shared.started_ms, "presence": [] })),
-            _ => obj(json!({ "live": false })),
-        }),
+        "presence" => Ok(
+            match text(p, "channel")
+                .zip(text(p, "as"))
+                .and_then(|(c, a)| shared.agent(c, a))
+            {
+                Some(h) if h.state.lock().unwrap().link == "open" => {
+                    obj(json!({ "live": true, "since": shared.started_ms, "presence": [] }))
+                }
+                _ => obj(json!({ "live": false })),
+            },
+        ),
         "peek" => Ok(obj(json!({ "live": false }))),
         "hosting" => hosting(shared, p),
-        "harnesses" => Ok(obj(json!({ "harnesses": shared.plugins.harness.inventory() }))),
+        "harnesses" => Ok(obj(
+            json!({ "harnesses": shared.plugins.harness.inventory() }),
+        )),
         "cmd" => return Some(cmd(shared, id, p).await),
         "hook" => {
-            let params = serde_json::from_value::<kiwi_ipc::HookParams>(p.clone()).map_err(|e| format!("hook: {e}"));
+            let params = serde_json::from_value::<kiwi_ipc::HookParams>(p.clone())
+                .map_err(|e| format!("hook: {e}"));
             match (params, shared.plugins.commands.as_ref()) {
                 (Err(e), _) => Err(e),
-                (Ok(h), Some(c)) => return Some(reply_of(id, c.hook(h).map(|r| serde_json::to_value(r).unwrap_or_default()))),
+                (Ok(h), Some(c)) => {
+                    return Some(reply_of(
+                        id,
+                        c.hook(h)
+                            .map(|r| serde_json::to_value(r).unwrap_or_default()),
+                    ));
+                }
                 (Ok(_), None) => Err(not_yet(verb)),
             }
         }
@@ -209,8 +267,15 @@ fn hello(shared: &Shared) -> Map<String, Value> {
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or(Value::Null);
     let id = &m["identity"];
-    let person = if m["person"].is_object() { m["person"].clone() } else { m["device"]["person"].clone() };
-    let certified = m["cert"].is_object() || m["device"]["links"].as_array().is_some_and(|l| !l.is_empty());
+    let person = if m["person"].is_object() {
+        m["person"].clone()
+    } else {
+        m["device"]["person"].clone()
+    };
+    let certified = m["cert"].is_object()
+        || m["device"]["links"]
+            .as_array()
+            .is_some_and(|l| !l.is_empty());
     obj(json!({
         "version": crate::VERSION,
         "protocol": kiwi_ipc::DAEMON_PROTOCOL,
@@ -238,7 +303,9 @@ fn seat_info(h: &crate::agent::AgentHandle) -> Value {
 
 fn hold(shared: &Shared, conn: u64, p: &Value) -> Result<Map<String, Value>, String> {
     let kind = text(p, "kind");
-    let (Some(channel), Some(agent), Some(kind)) = (text(p, "channel"), text(p, "agent").or(text(p, "as")), kind) else {
+    let (Some(channel), Some(agent), Some(kind)) =
+        (text(p, "channel"), text(p, "agent").or(text(p, "as")), kind)
+    else {
         return Err(r#"hold needs {"channel", "as", "kind": "listen" or "hook", "cwd"?, "harness"?, "session"?, "pid"?}"#.into());
     };
     if !matches!(kind, "listen" | "hook" | "session" | "runner") {
@@ -270,7 +337,10 @@ fn hold(shared: &Shared, conn: u64, p: &Value) -> Result<Map<String, Value>, Str
 }
 
 fn hosting(shared: &Shared, p: &Value) -> Result<Map<String, Value>, String> {
-    let (Some(channel), Some(agents)) = (text(p, "channel"), p.get("agents").and_then(Value::as_array)) else {
+    let (Some(channel), Some(agents)) = (
+        text(p, "channel"),
+        p.get("agents").and_then(Value::as_array),
+    ) else {
         return Err("hosting needs a channel and agent names".into());
     };
     let notes: Vec<Value> = agents
@@ -298,7 +368,11 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
         return Some(fail(id, r#"listen needs {"channel", "as", cursor}"#, None));
     };
     let Some(mut cursor) = p.get("cursor").and_then(Value::as_u64) else {
-        return Some(fail(id, "listen needs a cursor: the last sequence number this subscriber saw (0 for everything)", None));
+        return Some(fail(
+            id,
+            "listen needs a cursor: the last sequence number this subscriber saw (0 for everything)",
+            None,
+        ));
     };
     let Some(h) = shared.agent(channel, agent) else {
         return Some(fail(
@@ -308,7 +382,10 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
         ));
     };
     let mut feed = h.feed.subscribe();
-    out.send(ok(id, obj(json!({ "stream": true, "head": h.head(), "channel": channel, "agent": agent }))));
+    out.send(ok(
+        id,
+        obj(json!({ "stream": true, "head": h.head(), "channel": channel, "agent": agent })),
+    ));
     for m in h.after(cursor) {
         cursor = cursor.max(m["seq"].as_u64().unwrap_or(0));
         if !out.send(json!({ "id": id, "message": m })) {
@@ -352,7 +429,15 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
         return reply_of(id, r);
     }
     match shared.plugins.commands.as_ref() {
-        Some(h) => reply_of(id, h.cmd(c).map(|r| serde_json::to_value(r).unwrap_or_default())),
-        None => fail(id, format!("\"kiwi {}\" isn't in the Rust daemon yet", c.path.join(" ")), None),
+        Some(h) => reply_of(
+            id,
+            h.cmd(c)
+                .map(|r| serde_json::to_value(r).unwrap_or_default()),
+        ),
+        None => fail(
+            id,
+            format!("\"kiwi {}\" isn't in the Rust daemon yet", c.path.join(" ")),
+            None,
+        ),
     }
 }

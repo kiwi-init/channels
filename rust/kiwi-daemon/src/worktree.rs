@@ -13,7 +13,12 @@ const OWN: &[&str] = &["bin", "logs", "starting"];
 pub const SWEEP_IDLE_MS: u128 = 30 * 60_000;
 
 fn git(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
-    Command::new("git").arg("-C").arg(dir).args(args).stdin(Stdio::null()).output()
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
 }
 
 fn lexical(p: &Path) -> PathBuf {
@@ -49,8 +54,15 @@ pub fn worktree_git_dir(dir: &Path) -> Option<PathBuf> {
         return None;
     }
     let text = std::fs::read_to_string(&dot).ok()?;
-    let at = text.lines().find_map(|l| l.strip_prefix("gitdir: "))?.trim();
-    let gd = if Path::new(at).is_absolute() { PathBuf::from(at) } else { dir.join(at) };
+    let at = text
+        .lines()
+        .find_map(|l| l.strip_prefix("gitdir: "))?
+        .trim();
+    let gd = if Path::new(at).is_absolute() {
+        PathBuf::from(at)
+    } else {
+        dir.join(at)
+    };
     gd.join("commondir").exists().then_some(gd)
 }
 
@@ -58,14 +70,23 @@ pub fn worktree_git_dir(dir: &Path) -> Option<PathBuf> {
 pub fn agent_worktrees(root: &Path) -> Vec<PathBuf> {
     let kids = |d: &Path| -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = std::fs::read_dir(d)
-            .map(|rd| rd.flatten().filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false)).map(|e| e.path()).collect())
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+                    .map(|e| e.path())
+                    .collect()
+            })
             .unwrap_or_default();
         v.sort();
         v
     };
     let mut found = Vec::new();
     for group in kids(root) {
-        if group.file_name().map(|n| OWN.iter().any(|o| n == *o)).unwrap_or(true) {
+        if group
+            .file_name()
+            .map(|n| OWN.iter().any(|o| n == *o))
+            .unwrap_or(true)
+        {
             continue;
         }
         for dir in kids(&group) {
@@ -78,11 +99,16 @@ pub fn agent_worktrees(root: &Path) -> Vec<PathBuf> {
 }
 
 fn last_touched(dir: &Path, git_dir: &Path) -> SystemTime {
-    [dir.to_path_buf(), git_dir.join("index"), git_dir.join("HEAD"), dir.join(".git")]
-        .iter()
-        .filter_map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
-        .max()
-        .unwrap_or(SystemTime::UNIX_EPOCH)
+    [
+        dir.to_path_buf(),
+        git_dir.join("index"),
+        git_dir.join("HEAD"),
+        dir.join(".git"),
+    ]
+    .iter()
+    .filter_map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+    .max()
+    .unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
 #[derive(Debug, PartialEq)]
@@ -107,13 +133,23 @@ pub fn remove(dir: &Path, root: &Path) -> Removal {
     let dirty = String::from_utf8_lossy(&status.stdout).trim().to_string();
     if !dirty.is_empty() {
         let n = dirty.lines().count();
-        return Removal::Kept(format!("{n} uncommitted or untracked {}", if n == 1 { "file" } else { "files" }));
+        return Removal::Kept(format!(
+            "{n} uncommitted or untracked {}",
+            if n == 1 { "file" } else { "files" }
+        ));
     }
     match git(dir, &["worktree", "remove", &dir.to_string_lossy()]) {
         Ok(o) if o.status.success() => Removal::Removed,
         Ok(o) => {
-            let e = String::from_utf8_lossy(&o.stderr).trim().trim_start_matches("fatal: ").to_string();
-            Removal::Kept(if e.is_empty() { "git worktree remove failed".into() } else { e })
+            let e = String::from_utf8_lossy(&o.stderr)
+                .trim()
+                .trim_start_matches("fatal: ")
+                .to_string();
+            Removal::Kept(if e.is_empty() {
+                "git worktree remove failed".into()
+            } else {
+                e
+            })
         }
         Err(e) => Removal::Kept(format!("git didn't run: {e}")),
     }
@@ -134,8 +170,13 @@ pub fn sweep(root: &Path, live: &[PathBuf], now: SystemTime, idle_ms: u128) -> S
         if live.iter().any(|d| d.starts_with(&at)) {
             continue;
         }
-        let Some(gd) = worktree_git_dir(&dir) else { continue };
-        let age = now.duration_since(last_touched(&dir, &gd)).map(|d| d.as_millis()).unwrap_or(0);
+        let Some(gd) = worktree_git_dir(&dir) else {
+            continue;
+        };
+        let age = now
+            .duration_since(last_touched(&dir, &gd))
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
         if age < idle_ms {
             continue;
         }
@@ -149,9 +190,21 @@ pub fn sweep(root: &Path, live: &[PathBuf], now: SystemTime, idle_ms: u128) -> S
 
 /// Make the worktree an agent starts in: `agents/<channel>/<agent>` on branch `branch`
 /// (made from `base`, default HEAD, if it doesn't exist). An existing worktree there is reused.
-pub fn create(repo: &Path, root: &Path, channel: &str, agent: &str, branch: &str, base: Option<&str>) -> Result<PathBuf, String> {
+pub fn create(
+    repo: &Path,
+    root: &Path,
+    channel: &str,
+    agent: &str,
+    branch: &str,
+    base: Option<&str>,
+) -> Result<PathBuf, String> {
     for part in [channel, agent] {
-        if part.is_empty() || part.contains(['/', '\\']) || part == "." || part == ".." || OWN.contains(&part) {
+        if part.is_empty()
+            || part.contains(['/', '\\'])
+            || part == "."
+            || part == ".."
+            || OWN.contains(&part)
+        {
             return Err(format!("\"{part}\" can't name an agent folder"));
         }
     }
@@ -160,7 +213,17 @@ pub fn create(repo: &Path, root: &Path, channel: &str, agent: &str, branch: &str
         return Ok(dir);
     }
     std::fs::create_dir_all(root.join(channel)).map_err(|e| e.to_string())?;
-    let has_branch = git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).map(|o| o.status.success()).unwrap_or(false);
+    let has_branch = git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .map(|o| o.status.success())
+    .unwrap_or(false);
     let d = dir.to_string_lossy().into_owned();
     let mut args = vec!["worktree", "add"];
     if has_branch {
@@ -173,7 +236,10 @@ pub fn create(repo: &Path, root: &Path, channel: &str, agent: &str, branch: &str
     }
     let o = git(repo, &args).map_err(|e| format!("git didn't run: {e}"))?;
     if !o.status.success() {
-        return Err(String::from_utf8_lossy(&o.stderr).trim().trim_start_matches("fatal: ").to_string());
+        return Err(String::from_utf8_lossy(&o.stderr)
+            .trim()
+            .trim_start_matches("fatal: ")
+            .to_string());
     }
     Ok(dir)
 }
@@ -186,9 +252,31 @@ mod tests {
     fn repo() -> tempfile::TempDir {
         let t = tempfile::tempdir().unwrap();
         let r = t.path();
-        let run = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(r).args(args).output().unwrap().status.success(), "{args:?}");
+        let run = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(r)
+                    .args(args)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success(),
+                "{args:?}"
+            )
+        };
         run(&["init", "-q", "-b", "main"]);
-        run(&["-c", "user.email=k@k", "-c", "user.name=k", "commit", "-q", "--allow-empty", "-m", "first"]);
+        run(&[
+            "-c",
+            "user.email=k@k",
+            "-c",
+            "user.name=k",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "first",
+        ]);
         t
     }
 
@@ -211,9 +299,15 @@ mod tests {
         assert!(worktree_git_dir(&dir).is_some());
         assert_eq!(agent_worktrees(&root), vec![dir.clone()]);
         // Reused when asked again.
-        assert_eq!(create(r.path(), &root, "main", "wren", "kiwi/wren", None).unwrap(), dir);
+        assert_eq!(
+            create(r.path(), &root, "main", "wren", "kiwi/wren", None).unwrap(),
+            dir
+        );
         std::fs::write(dir.join("notes.txt"), "wip").unwrap();
-        assert_eq!(remove(&dir, &root), Removal::Kept("1 uncommitted or untracked file".into()));
+        assert_eq!(
+            remove(&dir, &root),
+            Removal::Kept("1 uncommitted or untracked file".into())
+        );
         std::fs::remove_file(dir.join("notes.txt")).unwrap();
         assert_eq!(remove(&dir, &root), Removal::Removed);
         assert!(!dir.exists());
@@ -229,10 +323,15 @@ mod tests {
         let root = home.path().join("agents");
         let live = create(r.path(), &root, "main", "live", "kiwi/live", None).unwrap();
         let old = create(r.path(), &root, "main", "old", "kiwi/old", None).unwrap();
-        let s = sweep(&root, &[live.clone()], SystemTime::now(), SWEEP_IDLE_MS);
+        let s = sweep(
+            &root,
+            std::slice::from_ref(&live),
+            SystemTime::now(),
+            SWEEP_IDLE_MS,
+        );
         assert!(s.removed.is_empty(), "recent worktrees stay");
         let later = SystemTime::now() + Duration::from_secs(3600);
-        let s = sweep(&root, &[live.clone()], later, SWEEP_IDLE_MS);
+        let s = sweep(&root, std::slice::from_ref(&live), later, SWEEP_IDLE_MS);
         assert_eq!(s.removed, vec![old.clone()]);
         assert!(live.exists() && !old.exists());
     }

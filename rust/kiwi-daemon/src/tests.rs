@@ -28,7 +28,12 @@ impl Client {
         let s = UnixStream::connect(paths::daemon_sock(home)).await.unwrap();
         let token = std::fs::read_to_string(paths::daemon_token(home)).unwrap();
         let (r, w) = s.into_split();
-        Client { r: BufReader::new(r), w, token, id: 0 }
+        Client {
+            r: BufReader::new(r),
+            w,
+            token,
+            id: 0,
+        }
     }
     async fn send(&mut self, verb: &str, mut params: Value) -> u64 {
         self.id += 1;
@@ -37,12 +42,18 @@ impl Client {
         if params.get("token").is_none() {
             params["token"] = self.token.clone().into();
         }
-        self.w.write_all(format!("{params}\n").as_bytes()).await.unwrap();
+        self.w
+            .write_all(format!("{params}\n").as_bytes())
+            .await
+            .unwrap();
         self.id
     }
     async fn line(&mut self) -> Value {
         let mut l = String::new();
-        tokio::time::timeout(Duration::from_secs(10), self.r.read_line(&mut l)).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(10), self.r.read_line(&mut l))
+            .await
+            .unwrap()
+            .unwrap();
         serde_json::from_str(&l).unwrap()
     }
     async fn call(&mut self, verb: &str, params: Value) -> Value {
@@ -50,15 +61,40 @@ impl Client {
         self.line().await
     }
     async fn cmd(&mut self, path: &[&str], args: Value, cwd: &Path) -> Value {
-        self.call("cmd", json!({ "path": path, "args": args, "cwd": cwd, "env": {}, "json": true })).await
+        self.call(
+            "cmd",
+            json!({ "path": path, "args": args, "cwd": cwd, "env": {}, "json": true }),
+        )
+        .await
     }
 }
 
 fn repo() -> tempfile::TempDir {
     let t = tempfile::tempdir().unwrap();
-    let run = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(t.path()).args(args).output().unwrap().status.success());
+    let run = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(t.path())
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        )
+    };
     run(&["init", "-q", "-b", "main"]);
-    run(&["-c", "user.email=k@k", "-c", "user.name=k", "commit", "-q", "--allow-empty", "-m", "first"]);
+    run(&[
+        "-c",
+        "user.email=k@k",
+        "-c",
+        "user.name=k",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "first",
+    ]);
     t
 }
 
@@ -67,28 +103,71 @@ async fn socket_verbs_agents_schedules_leases() {
     let home = tempfile::tempdir().unwrap();
     let h = home.path();
     std::fs::write(h.join("config.json"), r#"{"channels":{}}"#).unwrap();
-    std::fs::write(h.join("machine.json"), r#"{"identity":{"pk":"PK","xpk":"XPK"},"label":"box","relay":"https://r"}"#).unwrap();
+    std::fs::write(
+        h.join("machine.json"),
+        r#"{"identity":{"pk":"PK","xpk":"XPK"},"label":"box","relay":"https://r"}"#,
+    )
+    .unwrap();
     let rec = Arc::new(Rec(Mutex::new(vec![])));
-    let d = Daemon::start(h, Plugins { harness: rec.clone(), ..Plugins::default() }).await.unwrap();
+    let d = Daemon::start(
+        h,
+        Plugins {
+            harness: rec.clone(),
+            ..Plugins::default()
+        },
+    )
+    .await
+    .unwrap();
     let shared = d.shared.clone();
     let waiting = tokio::spawn(d.wait());
     let mut c = Client::new(h).await;
 
     // Today's hello, and the token rule.
     let hi = c.call("hello", json!({})).await;
-    assert_eq!((hi["ok"].clone(), hi["protocol"].clone(), hi["machine"].clone(), hi["certified"].clone()), (json!(true), json!(10), json!("PK"), json!(false)));
+    assert_eq!(
+        (
+            hi["ok"].clone(),
+            hi["protocol"].clone(),
+            hi["machine"].clone(),
+            hi["certified"].clone()
+        ),
+        (json!(true), json!(10), json!("PK"), json!(false))
+    );
     let bad = c.call("hello", json!({ "token": "nope" })).await;
-    assert_eq!(bad["error"], "this daemon answers only a caller holding its token");
-    assert!(c.call("launch", json!({})).await["error"].as_str().unwrap().contains("isn't in the Rust daemon yet"));
-    assert_eq!(shared.store.doc("file", "config.json").unwrap().unwrap(), json!({"channels": {}}));
+    assert_eq!(
+        bad["error"],
+        "this daemon answers only a caller holding its token"
+    );
+    assert!(
+        c.call("launch", json!({})).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("isn't in the Rust daemon yet")
+    );
+    assert_eq!(
+        shared.store.doc("file", "config.json").unwrap().unwrap(),
+        json!({"channels": {}})
+    );
 
     // An agent starts with its own worktree.
     let r = repo();
-    let started = c.cmd(&["agent", "start"], json!({ "_": ["wren"], "channel": "main", "brief": "you review" }), r.path()).await;
+    let started = c
+        .cmd(
+            &["agent", "start"],
+            json!({ "_": ["wren"], "channel": "main", "brief": "you review" }),
+            r.path(),
+        )
+        .await;
     assert_eq!(started["ok"], true, "{started}");
     let tree = h.join("agents/main/wren");
     assert!(tree.join(".git").is_file());
-    let again = c.cmd(&["agent", "start"], json!({ "_": ["wren"], "channel": "main" }), r.path()).await;
+    let again = c
+        .cmd(
+            &["agent", "start"],
+            json!({ "_": ["wren"], "channel": "main" }),
+            r.path(),
+        )
+        .await;
     assert_eq!(again["fix"], "kiwi agent end wren --channel main");
 
     // listen: replay past the cursor, then push.
@@ -96,9 +175,21 @@ async fn socket_verbs_agents_schedules_leases() {
     agent::push_for_test(&a, json!({ "seq": 1, "text": "one" }));
     agent::push_for_test(&a, json!({ "seq": 2, "text": "two" }));
     let mut l = Client::new(h).await;
-    let lid = l.send("listen", json!({ "channel": "main", "as": "wren", "cursor": 1 })).await;
+    let lid = l
+        .send(
+            "listen",
+            json!({ "channel": "main", "as": "wren", "cursor": 1 }),
+        )
+        .await;
     let head = l.line().await;
-    assert_eq!((head["id"].as_u64(), head["stream"].clone(), head["head"].clone()), (Some(lid), json!(true), json!(2)));
+    assert_eq!(
+        (
+            head["id"].as_u64(),
+            head["stream"].clone(),
+            head["head"].clone()
+        ),
+        (Some(lid), json!(true), json!(2))
+    );
     assert_eq!(l.line().await["message"]["text"], "two");
     agent::push_for_test(&a, json!({ "seq": 3, "text": "three" }));
     assert_eq!(l.line().await["message"]["text"], "three");
@@ -106,14 +197,36 @@ async fn socket_verbs_agents_schedules_leases() {
     assert_eq!(listening["subscriptions"][0]["subscribers"], 1);
 
     // hold: a second hook for the same session is told who holds it.
-    let held = c.call("hold", json!({ "channel": "main", "as": "wren", "kind": "hook", "session": "s" })).await;
+    let held = c
+        .call(
+            "hold",
+            json!({ "channel": "main", "as": "wren", "kind": "hook", "session": "s" }),
+        )
+        .await;
     assert_eq!(held["held"], true);
-    let other = l.call("hold", json!({ "channel": "main", "as": "wren", "kind": "hook", "session": "s" })).await;
+    let other = l
+        .call(
+            "hold",
+            json!({ "channel": "main", "as": "wren", "kind": "hook", "session": "s" }),
+        )
+        .await;
     assert_eq!(other["held"], false);
-    assert_eq!(c.call("listeners", json!({})).await["listeners"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        c.call("listeners", json!({})).await["listeners"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     // A schedule due now wakes the agent through the harness.
-    let s = c.cmd(&["schedule", "add"], json!({ "_": ["standup"], "agent": "wren", "channel": "main", "in": 0 }), r.path()).await;
+    let s = c
+        .cmd(
+            &["schedule", "add"],
+            json!({ "_": ["standup"], "agent": "wren", "channel": "main", "in": 0 }),
+            r.path(),
+        )
+        .await;
     assert_eq!(s["ok"], true, "{s}");
     for _ in 0..50 {
         if !rec.0.lock().unwrap().is_empty() {
@@ -122,16 +235,38 @@ async fn socket_verbs_agents_schedules_leases() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let w = rec.0.lock().unwrap().clone();
-    assert_eq!((w[0].why.as_str(), w[0].unread, w[0].brief.as_deref()), ("standup", 3, Some("you review")));
-    assert!(shared.store.schedules().unwrap().is_empty(), "one-off dropped");
+    assert_eq!(
+        (w[0].why.as_str(), w[0].unread, w[0].brief.as_deref()),
+        ("standup", 3, Some("you review"))
+    );
+    assert!(
+        shared.store.schedules().unwrap().is_empty(),
+        "one-off dropped"
+    );
 
     // Leases.
-    assert_eq!(c.cmd(&["lock", "take"], json!({ "_": ["src/x.rs"], "as": "wren" }), r.path()).await["ok"], true);
-    let taken = c.cmd(&["lock", "take"], json!({ "_": ["src/x.rs"], "as": "otter" }), r.path()).await;
+    assert_eq!(
+        c.cmd(
+            &["lock", "take"],
+            json!({ "_": ["src/x.rs"], "as": "wren" }),
+            r.path()
+        )
+        .await["ok"],
+        true
+    );
+    let taken = c
+        .cmd(
+            &["lock", "take"],
+            json!({ "_": ["src/x.rs"], "as": "otter" }),
+            r.path(),
+        )
+        .await;
     assert_eq!(taken["error"], "wren holds src/x.rs");
 
     // Ending removes the worktree and keeps the branch.
-    let ended = c.cmd(&["agent", "end"], json!({ "_": ["wren"] }), r.path()).await;
+    let ended = c
+        .cmd(&["agent", "end"], json!({ "_": ["wren"] }), r.path())
+        .await;
     assert_eq!(ended["ok"], true, "{ended}");
     assert!(!tree.exists());
     assert!(shared.store.agents().unwrap().is_empty());
@@ -140,7 +275,10 @@ async fn socket_verbs_agents_schedules_leases() {
 
     // stop answers, then the daemon winds down and removes its socket.
     assert_eq!(c.call("stop", json!({})).await["ok"], true);
-    tokio::time::timeout(Duration::from_secs(5), waiting).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(!paths::daemon_sock(h).exists());
 }
 
@@ -152,13 +290,24 @@ async fn agents_come_back_after_a_restart() {
     {
         let d = Daemon::start(h, Plugins::default()).await.unwrap();
         let mut c = Client::new(h).await;
-        assert_eq!(c.cmd(&["agent", "start"], json!({ "_": ["wren"], "channel": "main" }), r.path()).await["ok"], true);
+        assert_eq!(
+            c.cmd(
+                &["agent", "start"],
+                json!({ "_": ["wren"], "channel": "main" }),
+                r.path()
+            )
+            .await["ok"],
+            true
+        );
         d.shared.stop();
         d.wait().await;
     }
     let d = Daemon::start(h, Plugins::default()).await.unwrap();
     assert!(d.shared.agent("main", "wren").is_some());
-    assert!(h.join("agents/main/wren/.git").is_file(), "a live agent's worktree isn't swept");
+    assert!(
+        h.join("agents/main/wren/.git").is_file(),
+        "a live agent's worktree isn't swept"
+    );
     d.shared.stop();
     d.wait().await;
 }

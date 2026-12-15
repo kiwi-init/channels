@@ -22,7 +22,8 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
         let lease = shared.store.next_lock_expiry().ok().flatten();
         let mut at = beat_at.min(sweep_at);
         for ms in [next_job, lease].into_iter().flatten() {
-            at = at.min(Instant::now() + Duration::from_millis(ms.saturating_sub(now).max(0) as u64));
+            at = at
+                .min(Instant::now() + Duration::from_millis(ms.saturating_sub(now).max(0) as u64));
         }
         tokio::select! {
             _ = tokio::time::sleep_until(at) => {}

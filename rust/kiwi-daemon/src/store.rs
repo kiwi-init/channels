@@ -2,7 +2,7 @@
 //! kiwi scatters over `~/.kiwi`. The first start imports them once and leaves the
 //! originals where they are.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -126,13 +126,19 @@ impl Store {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
         }
-        Ok(Store { db: Arc::new(Mutex::new(db)), path: path.to_owned() })
+        Ok(Store {
+            db: Arc::new(Mutex::new(db)),
+            path: path.to_owned(),
+        })
     }
 
     pub fn memory() -> Result<Store> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(SCHEMA)?;
-        Ok(Store { db: Arc::new(Mutex::new(db)), path: PathBuf::from(":memory:") })
+        Ok(Store {
+            db: Arc::new(Mutex::new(db)),
+            path: PathBuf::from(":memory:"),
+        })
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
@@ -141,7 +147,10 @@ impl Store {
     }
 
     pub fn meta(&self, k: &str) -> Result<Option<String>> {
-        self.with(|db| db.query_row("SELECT v FROM meta WHERE k = ?1", [k], |r| r.get(0)).optional())
+        self.with(|db| {
+            db.query_row("SELECT v FROM meta WHERE k = ?1", [k], |r| r.get(0))
+                .optional()
+        })
     }
 
     pub fn set_meta(&self, k: &str, v: &str) -> Result<()> {
@@ -149,8 +158,14 @@ impl Store {
     }
 
     pub fn doc(&self, ns: &str, key: &str) -> Result<Option<Value>> {
-        let text: Option<String> =
-            self.with(|db| db.query_row("SELECT value FROM docs WHERE ns = ?1 AND key = ?2", [ns, key], |r| r.get(0)).optional())?;
+        let text: Option<String> = self.with(|db| {
+            db.query_row(
+                "SELECT value FROM docs WHERE ns = ?1 AND key = ?2",
+                [ns, key],
+                |r| r.get(0),
+            )
+            .optional()
+        })?;
         Ok(text.and_then(|t| serde_json::from_str(&t).ok()))
     }
 
@@ -169,8 +184,8 @@ impl Store {
     pub fn doc_keys(&self, ns: &str) -> Result<Vec<String>> {
         self.with(|db| {
             let mut st = db.prepare("SELECT key FROM docs WHERE ns = ?1 ORDER BY key")?;
-            let rows = st.query_map([ns], |r| r.get(0))?.collect();
-            rows
+
+            st.query_map([ns], |r| r.get(0))?.collect()
         })
     }
 
@@ -194,7 +209,8 @@ impl Store {
     pub fn agents(&self) -> Result<Vec<AgentRow>> {
         self.with(|db| {
             let mut st = db.prepare("SELECT channel, agent, dir, harness, model, effort, session, worktree, relay, room, brief, at FROM agents ORDER BY channel, agent")?;
-            let rows = st
+
+            st
                 .query_map([], |r| {
                     Ok(AgentRow {
                         channel: r.get(0)?,
@@ -211,18 +227,30 @@ impl Store {
                         at: r.get(11)?,
                     })
                 })?
-                .collect();
-            rows
+                .collect()
         })
     }
 
     pub fn drop_agent(&self, channel: &str, agent: &str) -> Result<bool> {
-        self.with(|db| db.execute("DELETE FROM agents WHERE channel = ?1 AND agent = ?2", [channel, agent]).map(|n| n > 0))
+        self.with(|db| {
+            db.execute(
+                "DELETE FROM agents WHERE channel = ?1 AND agent = ?2",
+                [channel, agent],
+            )
+            .map(|n| n > 0)
+        })
     }
 
     // Schedules ------------------------------------------------------------
 
-    pub fn add_schedule(&self, channel: &str, agent: &str, text: &str, every_ms: Option<i64>, next_at: i64) -> Result<i64> {
+    pub fn add_schedule(
+        &self,
+        channel: &str,
+        agent: &str,
+        text: &str,
+        every_ms: Option<i64>,
+        next_at: i64,
+    ) -> Result<i64> {
         self.with(|db| {
             db.execute(
                 "INSERT INTO schedules (channel, agent, text, every_ms, next_at, created) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -235,21 +263,30 @@ impl Store {
     pub fn schedules(&self) -> Result<Vec<ScheduleRow>> {
         self.with(|db| {
             let mut st = db.prepare("SELECT id, channel, agent, text, every_ms, next_at FROM schedules ORDER BY next_at, id")?;
-            let rows = st
+
+            st
                 .query_map([], |r| {
                     Ok(ScheduleRow { id: r.get(0)?, channel: r.get(1)?, agent: r.get(2)?, text: r.get(3)?, every_ms: r.get(4)?, next_at: r.get(5)? })
                 })?
-                .collect();
-            rows
+                .collect()
         })
     }
 
     pub fn move_schedule(&self, id: i64, next_at: i64) -> Result<()> {
-        self.with(|db| db.execute("UPDATE schedules SET next_at = ?2 WHERE id = ?1", params![id, next_at]).map(|_| ()))
+        self.with(|db| {
+            db.execute(
+                "UPDATE schedules SET next_at = ?2 WHERE id = ?1",
+                params![id, next_at],
+            )
+            .map(|_| ())
+        })
     }
 
     pub fn drop_schedule(&self, id: i64) -> Result<bool> {
-        self.with(|db| db.execute("DELETE FROM schedules WHERE id = ?1", [id]).map(|n| n > 0))
+        self.with(|db| {
+            db.execute("DELETE FROM schedules WHERE id = ?1", [id])
+                .map(|n| n > 0)
+        })
     }
 
     // Locks ----------------------------------------------------------------
@@ -277,15 +314,28 @@ impl Store {
     }
 
     pub fn release_lock(&self, name: &str, holder: &str) -> Result<bool> {
-        self.with(|db| db.execute("DELETE FROM locks WHERE name = ?1 AND holder = ?2", [name, holder]).map(|n| n > 0))
+        self.with(|db| {
+            db.execute(
+                "DELETE FROM locks WHERE name = ?1 AND holder = ?2",
+                [name, holder],
+            )
+            .map(|n| n > 0)
+        })
     }
 
     pub fn locks(&self, now: i64) -> Result<Vec<LockRow>> {
         self.with(|db| {
             db.execute("DELETE FROM locks WHERE until <= ?1", [now])?;
             let mut st = db.prepare("SELECT name, holder, until FROM locks ORDER BY name")?;
-            let rows = st.query_map([], |r| Ok(LockRow { name: r.get(0)?, holder: r.get(1)?, until: r.get(2)? }))?.collect();
-            rows
+
+            st.query_map([], |r| {
+                Ok(LockRow {
+                    name: r.get(0)?,
+                    holder: r.get(1)?,
+                    until: r.get(2)?,
+                })
+            })?
+            .collect()
         })
     }
 
@@ -308,7 +358,9 @@ impl Store {
             read_json(home, rel, &mut found, &mut report);
         }
         for dir in IMPORTED_DIRS {
-            let Ok(rd) = std::fs::read_dir(home.join(dir)) else { continue };
+            let Ok(rd) = std::fs::read_dir(home.join(dir)) else {
+                continue;
+            };
             let mut names: Vec<String> = rd
                 .flatten()
                 .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
@@ -354,7 +406,9 @@ impl Store {
 
 fn read_json(home: &Path, rel: &str, found: &mut Vec<(String, Value)>, report: &mut ImportReport) {
     let p = home.join(rel);
-    let Ok(text) = std::fs::read_to_string(&p) else { return };
+    let Ok(text) = std::fs::read_to_string(&p) else {
+        return;
+    };
     match serde_json::from_str::<Value>(&text) {
         Ok(v) => found.push((rel.to_string(), v)),
         Err(_) => report.skipped.push(rel.to_string()),
@@ -389,7 +443,11 @@ mod tests {
     fn imports_once_and_keeps_originals() {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
-        std::fs::write(h.join("config.json"), r#"{"channels":{"main":{"roomId":"ab"}}}"#).unwrap();
+        std::fs::write(
+            h.join("config.json"),
+            r#"{"channels":{"main":{"roomId":"ab"}}}"#,
+        )
+        .unwrap();
         std::fs::create_dir_all(h.join("agents")).unwrap();
         std::fs::write(
             h.join("agents/runners.json"),
@@ -402,10 +460,16 @@ mod tests {
 
         let s = Store::open(&h.join("kiwi.db")).unwrap();
         let r = s.import_once(h).unwrap().expect("first import");
-        assert_eq!(r.files, vec!["config.json", "agents/runners.json", "cursors/main.json"]);
+        assert_eq!(
+            r.files,
+            vec!["config.json", "agents/runners.json", "cursors/main.json"]
+        );
         assert_eq!(r.skipped, vec!["hooks.json"]);
         assert_eq!(r.runners, 1);
-        assert_eq!(s.doc("file", "config.json").unwrap().unwrap()["channels"]["main"]["roomId"], json!("ab"));
+        assert_eq!(
+            s.doc("file", "config.json").unwrap().unwrap()["channels"]["main"]["roomId"],
+            json!("ab")
+        );
         let a = s.agents().unwrap();
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].agent, "quick-wren");
@@ -417,9 +481,18 @@ mod tests {
     #[test]
     fn leases() {
         let s = Store::memory().unwrap();
-        assert_eq!(s.take_lock("src/a.rs", "wren", 1000, 0).unwrap().holder, "wren");
-        assert_eq!(s.take_lock("src/a.rs", "otter", 1000, 500).unwrap().holder, "wren");
-        assert_eq!(s.take_lock("src/a.rs", "otter", 1000, 1500).unwrap().holder, "otter");
+        assert_eq!(
+            s.take_lock("src/a.rs", "wren", 1000, 0).unwrap().holder,
+            "wren"
+        );
+        assert_eq!(
+            s.take_lock("src/a.rs", "otter", 1000, 500).unwrap().holder,
+            "wren"
+        );
+        assert_eq!(
+            s.take_lock("src/a.rs", "otter", 1000, 1500).unwrap().holder,
+            "otter"
+        );
         assert!(!s.release_lock("src/a.rs", "wren").unwrap());
         assert_eq!(s.locks(1600).unwrap().len(), 1);
         assert_eq!(s.locks(2600).unwrap().len(), 0);
@@ -428,7 +501,9 @@ mod tests {
     #[test]
     fn schedules_roundtrip() {
         let s = Store::memory().unwrap();
-        let id = s.add_schedule("main", "wren", "standup", Some(60_000), 100).unwrap();
+        let id = s
+            .add_schedule("main", "wren", "standup", Some(60_000), 100)
+            .unwrap();
         s.move_schedule(id, 60_100).unwrap();
         assert_eq!(s.schedules().unwrap()[0].next_at, 60_100);
         assert!(s.drop_schedule(id).unwrap());

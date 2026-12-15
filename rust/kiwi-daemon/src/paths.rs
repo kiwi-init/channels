@@ -16,7 +16,9 @@ fn home_dir() -> PathBuf {
     let var = "USERPROFILE";
     #[cfg(not(windows))]
     let var = "HOME";
-    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub use kiwi_ipc::{socket_path as daemon_sock, token_path as daemon_token};
@@ -56,4 +58,3 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     }
     std::fs::rename(&tmp, path)
 }
-

@@ -4,7 +4,7 @@
 
 use crate::relay::{Dialer, LinkEvent, RelayHub, SeatKey};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -113,7 +113,13 @@ impl AgentHandle {
 
     /// Messages after `cursor`, oldest first.
     pub fn after(&self, cursor: u64) -> Vec<Value> {
-        self.inbox.lock().unwrap().iter().filter(|m| seq_of(m) > cursor).cloned().collect()
+        self.inbox
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| seq_of(m) > cursor)
+            .cloned()
+            .collect()
     }
 
     pub fn head(&self) -> u64 {
@@ -133,25 +139,45 @@ fn seq_of(m: &Value) -> u64 {
 }
 
 /// Start an agent's task.
-pub fn start(spec: AgentSpec, hub: &RelayHub, dialer: Arc<dyn Dialer>, harness: Arc<dyn Harness>) -> AgentHandle {
+pub fn start(
+    spec: AgentSpec,
+    hub: &RelayHub,
+    dialer: Arc<dyn Dialer>,
+    harness: Arc<dyn Harness>,
+) -> AgentHandle {
     let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
     let (feed, _) = broadcast::channel(256);
     let since = Arc::new(AtomicU64::new(0));
     let h = AgentHandle {
         spec: Arc::new(spec),
-        state: Arc::new(Mutex::new(AgentState { link: "none", ..Default::default() })),
+        state: Arc::new(Mutex::new(AgentState {
+            link: "none",
+            ..Default::default()
+        })),
         inbox: Arc::new(Mutex::new(VecDeque::new())),
         feed,
         ctl: ctl_tx,
         since: since.clone(),
     };
     let (ev_tx, ev_rx) = mpsc::channel(64);
-    let seat = h.spec.seat.as_ref().map(|s| SeatKey { relay: s.relay.clone(), room: s.room.clone(), agent: h.spec.agent.clone() });
+    let seat = h.spec.seat.as_ref().map(|s| SeatKey {
+        relay: s.relay.clone(),
+        room: s.room.clone(),
+        agent: h.spec.agent.clone(),
+    });
     if let Some(seat) = &seat {
         h.state.lock().unwrap().link = "opening";
         hub.host(seat.clone(), dialer.clone(), ev_tx, since);
     }
-    tokio::spawn(run(h.clone(), seat, hub.clone(), dialer, harness, ev_rx, ctl_rx));
+    tokio::spawn(run(
+        h.clone(),
+        seat,
+        hub.clone(),
+        dialer,
+        harness,
+        ev_rx,
+        ctl_rx,
+    ));
     h
 }
 
@@ -290,8 +316,16 @@ mod tests {
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn schedule_wakes_and_inbox_dedupes() {
         let rec = Arc::new(Rec(Mutex::new(vec![])));
-        let spec = AgentSpec { channel: "main".into(), agent: "wren".into(), harness: "claude".into(), dir: "/w".into(),
-                               seat: None, session: Some("s1".into()), worktree: None, brief: Some("you review".into()) };
+        let spec = AgentSpec {
+            channel: "main".into(),
+            agent: "wren".into(),
+            harness: "claude".into(),
+            dir: "/w".into(),
+            seat: None,
+            session: Some("s1".into()),
+            worktree: None,
+            brief: Some("you review".into()),
+        };
         let h = start(spec, &RelayHub::default(), Arc::new(Nil), rec.clone());
         assert!(push_for_test(&h, json!({"seq": 1, "text": "a"})));
         assert!(!push_for_test(&h, json!({"seq": 1, "text": "a"})));
