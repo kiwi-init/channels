@@ -489,8 +489,6 @@ jobs:
       - uses: ./.github/actions/own-tools
       - name: build renderer, bundled CLI, electrobun toolchain and desktop unit tests
         timeout-minutes: 6
-        env:
-          DASH_RELEASE_OFFLINE: "1"
         run: |
           mkdir -p dist
           bun scripts/ci-parallel.ts -j 3 <<'EOF'
