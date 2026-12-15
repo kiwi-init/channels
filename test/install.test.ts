@@ -4,7 +4,7 @@
 
 import { spawnOwnedSync } from "./owned.ts";
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -50,7 +50,7 @@ function install(dir: string, args: string[], env: Record<string, string> = {}, 
   });
 }
 
-const BARE_TOOLS = ["basename", "chmod", "cp", "cut", "dirname", "grep", "mkdir", "mktemp", "mv", "rm", "sha256sum", "tail", "uname"];
+const BARE_TOOLS = ["awk", "basename", "chmod", "cp", "cut", "dirname", "grep", "ln", "mkdir", "mktemp", "mv", "readlink", "rm", "sha256sum", "tail", "uname"];
 
 function bare(dir: string, args: string[], env: Record<string, string> = {}) {
   const toolbin = join(dir, "toolbin");
@@ -74,6 +74,23 @@ describe("the installer", () => {
       const r = install(dir, ["join", "mc2-abc", "--relay", "http://localhost:8787"]);
       expect(r.exitCode).toBe(0);
       expect(readFileSync(join(dir, "ran"), "utf8").trim()).toBe("ran: cleanup --quiet\nran: join mc2-abc --relay http://localhost:8787");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("installs versioned: bin/kiwi links to versions/<version>/kiwi, and a reinstall keeps the version it replaces", () => {
+    const dir = sandbox();
+    try {
+      expect(install(dir, []).exitCode).toBe(0);
+      expect(realpathSync(join(dir, "bin", "kiwi"))).toBe(realpathSync(join(dir, "versions", "9.9.9", "kiwi")));
+      mkdirSync(join(dir, "versions", "9.9.8"));
+      mkdirSync(join(dir, "versions", "9.9.7"));
+      symlinkSync(join(dir, "versions", "9.9.8", "kiwi"), join(dir, "bin", "kiwi.old"));
+      renameSync(join(dir, "bin", "kiwi.old"), join(dir, "bin", "kiwi"));
+      expect(install(dir, []).exitCode).toBe(0);
+      expect(readdirSync(join(dir, "versions")).sort()).toEqual(["9.9.8", "9.9.9"]);
+      expect(realpathSync(join(dir, "bin", "kiwi"))).toBe(realpathSync(join(dir, "versions", "9.9.9", "kiwi")));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -17,6 +17,11 @@ export const KIMI_STOP = "kimi-stop";
 export const LISTEN_SECONDS = 7 * 24 * 3600;
 
 export function stableBin(exe: string): string {
+  // A versioned install (~/.kiwi/versions/<version>/kiwi) is reached through its link, ~/.kiwi/bin/kiwi,
+  // which moves to each new version: the versioned file goes once two newer ones are installed, so
+  // whatever starts kiwi again (hooks, restarted agents) names the link, and gets the newest kiwi.
+  const v = /^(.*)[/\\]versions[/\\][^/\\]+[/\\](kiwi(?:\.exe)?)$/.exec(exe);
+  if (v?.[1] && v[2] && existsSync(join(v[1], "bin", v[2]))) return join(v[1], "bin", v[2]);
   const m = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/([^/]+)$/.exec(exe);
   if (!m?.[1] || !m[2] || !m[3]) return exe;
   for (const link of [join(m[1], "bin", m[3]), join(m[1], "opt", m[2], "bin", m[3])]) {
