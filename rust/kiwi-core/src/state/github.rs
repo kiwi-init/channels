@@ -592,3 +592,118 @@ pub fn pr_checks<'a>(g: &'a GithubState, pr: &GithubPr) -> Vec<&'a GithubCheck> 
         None => vec![],
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::types::GithubState;
+
+    fn note(event: GithubEvent) -> GithubNote {
+        serde_json::from_value(serde_json::json!({"event": event, "repo": "o/r", "at": 999}))
+            .unwrap()
+    }
+
+    // github-event-times.test.ts: "the earliest start GitHub reports for a run stays, with
+    // the first run-name, found by name or by id (T2183)"
+    #[test]
+    fn the_earliest_start_and_first_name_stay() {
+        let mut g = GithubState::default();
+        let at = |s: &str| s.parse::<jiff::Timestamp>().unwrap().as_millisecond();
+        let run = |started: i64, title: Option<&str>| GithubNote {
+            run: Some(9),
+            name: Some("Deploy".into()),
+            sha: Some("a".repeat(40)),
+            started: Some(started),
+            title: title.map(str::to_owned),
+            ..note(GithubEvent::WorkflowRun)
+        };
+        apply_github(
+            &mut g,
+            &[
+                run(at("2026-11-06T10:20:00Z"), Some("job-1")),
+                run(at("2026-11-06T09:40:00Z"), None),
+                run(at("2026-11-06T10:30:00Z"), Some("job-2")),
+            ],
+            1,
+        );
+        let runs: Vec<&GithubRun> = g.runs.values().collect();
+        assert_eq!(
+            runs,
+            [&GithubRun {
+                repo: "o/r".into(),
+                run: 9,
+                title: Some("job-1".into()),
+                started: at("2026-11-06T09:40:00Z"),
+                attempt: None,
+                conclusion: None,
+            }]
+        );
+        assert_eq!(run_start(&g, "job-1", 0).map(|r| r.run), Some(9));
+        assert_eq!(
+            run_start(&g, "9", 0).and_then(|r| r.title.as_deref()),
+            Some("job-1")
+        );
+        assert!(run_start(&g, "job-2", 0).is_none());
+        assert!(run_start(&g, "job-1", at("2026-11-06T09:40:01Z")).is_none());
+    }
+
+    // github-relay.test.ts: "a PR's size rides along: a count of zero or more, kept on the
+    // PR the channel folds"
+    #[test]
+    fn a_prs_size_rides_along() {
+        let mut g = GithubState::default();
+        let pr = GithubNote {
+            number: Some(7),
+            state: Some("open".into()),
+            additions: Some(30),
+            deletions: Some(0),
+            files: Some(2),
+            at: 1,
+            ..note(GithubEvent::PullRequest)
+        };
+        apply_github(&mut g, &[pr], 5);
+        let got = &g.prs[&pr_key("o/r", 7)];
+        assert_eq!(
+            (got.additions, got.deletions, got.files),
+            (Some(30), Some(0), Some(2))
+        );
+    }
+
+    // github-event-times.test.ts: a finished check with no completion time has none, so it
+    // never counts as held before a ship
+    #[test]
+    fn a_check_without_a_completion_time_has_none() {
+        let mut g = GithubState::default();
+        let sha = "b".repeat(40);
+        let pr = GithubNote {
+            number: Some(8),
+            state: Some("open".into()),
+            sha: Some(sha.clone()),
+            ..note(GithubEvent::PullRequest)
+        };
+        let check = GithubNote {
+            name: Some("ci-ok".into()),
+            sha: Some(sha),
+            run: Some(3),
+            status: Some("completed".into()),
+            conclusion: Some("success".into()),
+            ..note(GithubEvent::CheckRun)
+        };
+        apply_github(&mut g, &[pr, check], 2);
+        let pull = &g.prs[&pr_key("o/r", 8)];
+        let checks = pr_checks(&g, pull);
+        assert_eq!(checks[0].conclusion.as_deref(), Some("success"));
+        assert_eq!(checks[0].completed_at, None);
+        assert!(!crate::state::times::held_before(
+            checks[0].completed_at,
+            Some(1)
+        ));
+    }
+
+    #[test]
+    fn keys_lowercase_the_repo() {
+        assert_eq!(pr_key("O/R", 7), "o/r#7");
+        assert_eq!(sha_key("O/R", "AbC"), "o/r@AbC");
+        assert_eq!(run_key("O/R", 3), "o/r/3");
+    }
+}

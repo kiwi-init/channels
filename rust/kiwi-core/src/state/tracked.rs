@@ -112,6 +112,12 @@ impl<K: Hash + Eq + Clone, V> TrackedMap<K, V> {
         self.map.get(key)
     }
 
+    /// A value changed in place without a record, as JavaScript can through an object read
+    /// before the map was tracked; `unrecorded` finds such changes.
+    pub fn peek_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.map.get_mut(key)
+    }
+
     pub fn rest(&mut self) {
         self.touched.clear();
         self.removed.clear();

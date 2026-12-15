@@ -386,3 +386,89 @@ pub fn permission_answer(
     (as_human || owner_of(state).as_deref() == Some(reply.from.as_str()))
         .then_some(PermissionAnswer::Deny)
 }
+
+#[cfg(test)]
+mod tests {
+    //! From test/permission.test.ts, "a permission on the wire".
+    use super::*;
+    use serde_json::json;
+
+    fn good() -> Value {
+        json!({"tool": "Bash", "command": "rm -rf dist", "cwd": "/w", "nonce": "n0nce_ABCDEF12", "expiresAt": 1_800_000_000_000i64, "canAllow": true})
+    }
+
+    fn with(over: Value) -> Value {
+        let mut g = good();
+        for (k, v) in over.as_object().unwrap() {
+            if v.is_null() {
+                g.as_object_mut().unwrap().remove(k);
+            } else {
+                g[k] = v.clone();
+            }
+        }
+        g
+    }
+
+    // "refused: ... with an extra key, a bad nonce or time, past a cap"
+    #[test]
+    fn refused_shapes() {
+        assert!(well_formed_permission(&good()));
+        assert!(well_formed_permission(&with(
+            json!({"call": "toolu_01ABC"})
+        )));
+        for bad in [
+            json!({"secret": "x"}),
+            json!({"nonce": "short"}),
+            json!({"nonce": "has space here"}),
+            json!({"command": "x".repeat(2_001)}),
+            json!({"expiresAt": 9e15}),
+            json!({"canAllow": "yes"}),
+            json!({"sandbox": "off"}),
+            json!({"command": null, "paths": ["/a"]}),
+            json!({"command": null, "mcp": {"server": "a", "tool": "b", "args": ["c"]}}),
+            json!({"canAllow": false, "mcp": {"server": "a", "tool": "b", "args": ["c"], "values": []}}),
+            json!({"canAllow": false, "mcp": {"server": "a", "tool": "b", "args": [], "extra": 1}}),
+            json!({"call": "bad id!"}),
+            json!({"expiresAt": null}),
+        ] {
+            assert!(!well_formed_permission(&with(bad.clone())), "{bad}");
+        }
+        assert!(!well_formed_permission(&Value::Null));
+        assert!(!well_formed_permission(&json!([good()])));
+    }
+
+    // "an edit that would be allowed must show what it replaces"
+    #[test]
+    fn unseen_edits_can_only_be_denied() {
+        let unseen =
+            with(json!({"tool": "Edit", "command": null, "paths": ["/a"], "content": "x"}));
+        assert!(!well_formed_permission(&unseen));
+        let mut denied = unseen.clone();
+        denied["canAllow"] = json!(false);
+        assert!(well_formed_permission(&denied));
+        let edit = with(
+            json!({"tool": "Edit", "command": null, "paths": ["/a"], "content": "x", "replaced": "y", "replaceAll": false}),
+        );
+        assert!(!well_formed_permission(&edit));
+    }
+
+    // "choices that aren't plain JSON are just not the permission choices"
+    #[test]
+    fn the_choices_are_exactly_allow_and_deny() {
+        assert!(permission_choices(&json!(PERMISSION_CHOICES)));
+        assert!(!permission_choices(&json!([1])));
+        assert!(!permission_choices(&json!([PERMISSION_CHOICES[0]])));
+    }
+
+    #[test]
+    fn replies_and_settles_are_checked() {
+        assert!(well_formed_perm_reply(
+            &json!({"ask": "x", "by": "win", "of": "s", "allow": true})
+        ));
+        assert!(!well_formed_perm_reply(
+            &json!({"ask": "x", "by": "win", "of": "s", "allow": "yes"})
+        ));
+        assert!(well_formed_settled(&json!("timeout")));
+        assert!(!well_formed_settled(&json!("later")));
+    }
+}

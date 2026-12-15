@@ -73,6 +73,81 @@ pub fn lead_checkpoint_key_refusal(key: &str, from: &str, ttl: Option<i64>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire_tmp::Message;
+    use serde_json::json;
+
+    fn task(id: i64, state: &str) -> Task {
+        serde_json::from_value(json!({
+            "id": id, "title": format!("task {id}"), "state": state, "createdBy": "jow",
+            "createdAt": 1, "updatedAt": 1, "notes": [], "workedBy": [], "rounds": [],
+        }))
+        .unwrap()
+    }
+
+    fn ask(seq: i64) -> Message {
+        serde_json::from_value(json!({
+            "v": 1, "id": format!("q{seq}"), "from": "jow", "kind": "ask",
+            "body": "Ship 2.0 today?", "seq": seq, "sigOk": true,
+        }))
+        .unwrap()
+    }
+
+    fn channel(tasks: &[(i64, &str)], asks: &[i64]) -> ChannelState {
+        ChannelState {
+            tasks: tasks.iter().map(|&(id, st)| (id, task(id, st))).collect(),
+            open_asks: asks.iter().map(|&s| ask(s)).collect(),
+            ..Default::default()
+        }
+    }
+
+    // lead-duty-printout.test.ts: the sender's checkpoint names every task in flight,
+    // landing ones too, and leaves out the done
+    #[test]
+    fn a_checkpoint_names_every_task_in_flight() {
+        let before = channel(
+            &[
+                (1, "todo"),
+                (2, "doing"),
+                (3, "review"),
+                (4, "landing"),
+                (5, "done"),
+            ],
+            &[],
+        );
+        let refused = sender_checkpoint_refusal(Some("nothing named"), &before).unwrap();
+        assert!(refused.contains("leaves out T1, T2, T3, T4"));
+        assert!(!refused.contains("T5"));
+        assert_eq!(
+            sender_checkpoint_refusal(Some("T1 T2 T3 T4"), &before),
+            None
+        );
+        assert_eq!(
+            handover_checkpoint_refusal(Some("T1 T2 T3"), before.tasks.values(), [], None),
+            None
+        );
+    }
+
+    // lead-duty-printout.test.ts: "a checkpoint missing two tasks and one question is
+    // refused with all three ids in one message; a complete one is accepted"
+    #[test]
+    fn a_checkpoint_missing_tasks_and_a_question_is_refused() {
+        let s = channel(&[(1, "doing"), (2, "doing")], &[3]);
+        assert_eq!(
+            sender_checkpoint_refusal(Some("where we stand"), &s).as_deref(),
+            Some(
+                "a handover checkpoint names everything still open, each task (T7) and question (#123) by its id; this one leaves out T1, T2, #3"
+            )
+        );
+        assert_eq!(
+            sender_checkpoint_refusal(Some("T1 and T2 are being built; #3 waits for jow."), &s),
+            None
+        );
+        assert!(
+            sender_checkpoint_refusal(Some("  "), &s)
+                .unwrap()
+                .starts_with("the lead on duty")
+        );
+    }
 
     #[test]
     fn only_the_lead_writes_its_checkpoint() {
