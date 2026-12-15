@@ -4539,6 +4539,19 @@
   opacity: 1;
 }
 
+.v2-side-num {
+  margin-left: auto;
+  color: var(--ink-3);
+  font: 400 var(--t-stamp) var(--ui);
+  animation: v2-side-num-in var(--quick) both;
+}
+
+@keyframes v2-side-num-in {
+  from {
+    opacity: 0;
+  }
+}
+
 .v2 .task-history {
   padding-left: 0;
   border-left: 0;
