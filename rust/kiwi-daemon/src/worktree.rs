@@ -138,7 +138,29 @@ pub fn remove(dir: &Path, root: &Path) -> Removal {
             if n == 1 { "file" } else { "files" }
         ));
     }
-    match git(dir, &["worktree", "remove", &dir.to_string_lossy()]) {
+    // Run from the main repository, not inside the folder being removed: Windows won't
+    // delete a process's working directory.
+    let common = worktree_git_dir(dir).and_then(|gd| {
+        let c = std::fs::read_to_string(gd.join("commondir")).ok()?;
+        let c = Path::new(c.trim());
+        Some(if c.is_absolute() {
+            c.to_path_buf()
+        } else {
+            gd.join(c)
+        })
+    });
+    let removed = match &common {
+        Some(c) => Command::new("git")
+            .arg("--git-dir")
+            .arg(c)
+            .args(["worktree", "remove"])
+            .arg(dir)
+            .current_dir(c)
+            .stdin(Stdio::null())
+            .output(),
+        None => git(dir, &["worktree", "remove", &dir.to_string_lossy()]),
+    };
+    match removed {
         Ok(o) if o.status.success() => Removal::Removed,
         Ok(o) => {
             let e = String::from_utf8_lossy(&o.stderr)
