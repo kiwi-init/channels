@@ -145,18 +145,20 @@ function NewRoomRow({ channel }: { channel: Channel }) {
   const [typed, setTyped] = useState("")
   const [only, setOnly] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [back, setBack] = useState(false)
   const name = roomName(typed)
   const problem = name ? roomProblem(channel.rooms, name) : null
   if (!open)
     return (
       <li>
-        <button type="button" className="v2-room-new" onClick={() => setOpen(true)}>
+        <button type="button" className="v2-room-new" autoFocus={back} onClick={() => setOpen(true)}>
           <Icon name="plus" size={13} />
           {t("modals.channel.settings.new.room")}
         </button>
       </li>
     )
-  const close = () => {
+  const close = (byKey = false) => {
+    setBack(byKey)
     setOpen(false)
     setTyped("")
     setOnly(false)
@@ -165,6 +167,12 @@ function NewRoomRow({ channel }: { channel: Channel }) {
     <li className="v2-room is-new">
       <form
         className="v2-room-form"
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return
+          e.preventDefault()
+          e.stopPropagation()
+          close(true)
+        }}
         onSubmit={(e) => {
           e.preventDefault()
           if (!name || problem || busy) return
@@ -192,12 +200,6 @@ function NewRoomRow({ channel }: { channel: Channel }) {
           aria-invalid={problem ? true : undefined}
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== "Escape") return
-            e.preventDefault()
-            e.stopPropagation()
-            close()
-          }}
         />
         {canPick && (
           <span className="v2-room-scope" role="radiogroup" aria-label={t("shell.new.room.who")}>
