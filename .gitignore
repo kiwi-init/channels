@@ -48,3 +48,7 @@ site/afk/
 
 # scripts/preview-site.ts: the relocatable demo build cloud sessions publish as a preview
 preview-site/
+
+# Screenshots taken while working: they go to the pr-shots branch, never into the tree
+/*.png
+/ui/*.png
