@@ -244,38 +244,132 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
     setDrag(null)
   }
 
-  const [card, setCard] = useState<{ id: string; from: RoleName | null; x0: number; y0: number; x: number; y: number; moved: boolean; over: RoleName | null } | null>(null)
+  // Drag runs outside React: the pointer and the spring live in a ref and a
+  // rAF loop moves the ghost by transform. React only hears about the start,
+  // a change of target, and the drop.
+  const [card, setCard] = useState<{ id: string; from: RoleName | null; over: RoleName | null } | null>(null)
   const hand = useRef<HTMLDivElement>(null)
-  const handAt = (e: { clientX: number; clientY: number }) => {
-    const box = hand.current!.getBoundingClientRect()
-    return { x: e.clientX - box.left, y: e.clientY - box.top }
+  const ghost = useRef<HTMLDivElement>(null)
+  const live = useRef<{
+    id: string
+    from: RoleName | null
+    x0: number
+    y0: number
+    px: number
+    py: number
+    gx: number
+    gy: number
+    vx: number
+    vy: number
+    s: number
+    vs: number
+    rot: number
+    moved: boolean
+    over: RoleName | null
+    pull: number
+    frame: number
+    last: number
+  } | null>(null)
+  const spots = useRef<{ role: RoleName; x: number; y: number; w: number; h: number }[]>([])
+  const MAGNET = 72
+  const magnet = (x: number, y: number): { over: RoleName | null; pull: number } => {
+    let best: { over: RoleName | null; pull: number; d: number } = { over: null, pull: 0, d: Infinity }
+    for (const r of spots.current) {
+      const d = Math.hypot(Math.max(r.x - x, 0, x - (r.x + r.w)), Math.max(r.y - y, 0, y - (r.y + r.h)))
+      if (d < MAGNET && d < best.d) best = { over: r.role, pull: 1 - d / MAGNET, d }
+    }
+    return { over: best.over, pull: best.pull }
   }
-  const overSpot = (e: { clientX: number; clientY: number }): RoleName | null => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-spot]")?.dataset["spot"] ?? null
+  const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
+  const step = (now: number) => {
+    const g = live.current
+    if (!g) return
+    const dt = Math.min(2, (now - (g.last || now - 16.7)) / 16.7)
+    g.last = now
+    const r = g.over ? spots.current.find((x) => x.role === g.over) : undefined
+    const k = r ? 0.45 + 0.5 * g.pull : 0
+    const tx = r ? g.px + (r.x + r.w / 2 - g.px) * k : g.px
+    const ty = r ? g.py + (r.y + r.h / 2 - g.py) * k : g.py
+    const ts = r ? 0.72 : 1.04
+    if (still) {
+      g.gx = tx
+      g.gy = ty
+      g.s = ts
+    } else {
+      const damp = Math.pow(0.62, dt)
+      g.vx = (g.vx + (tx - g.gx) * 0.24 * dt) * damp
+      g.vy = (g.vy + (ty - g.gy) * 0.24 * dt) * damp
+      g.vs = (g.vs + (ts - g.s) * 0.2 * dt) * Math.pow(0.6, dt)
+      g.gx += g.vx * dt
+      g.gy += g.vy * dt
+      g.s += g.vs * dt
+    }
+    const tilt = r || still ? 0 : Math.max(-14, Math.min(14, g.vx * 1.1))
+    g.rot += (tilt - g.rot) * Math.min(1, 0.3 * dt)
+    const el = ghost.current
+    if (el) el.style.transform = `translate3d(${g.gx.toFixed(1)}px, ${g.gy.toFixed(1)}px, 0) translate(-50%, -50%) rotate(${g.rot.toFixed(2)}deg) scale(${g.s.toFixed(3)})`
+    g.frame = requestAnimationFrame(step)
+  }
+  useEffect(() => () => cancelAnimationFrame(live.current?.frame ?? 0), [])
   const grabCard = (id: string, from: RoleName | null) => (e: ReactPointerEvent) => {
     if (e.button !== 0) return
     holdStill(e)
-    const p = handAt(e)
-    setCard({ id, from, x0: p.x, y0: p.y, ...p, moved: false, over: null })
+    const box = hand.current!.getBoundingClientRect()
+    spots.current = [...hand.current!.querySelectorAll<HTMLElement>("[data-spot]")].map((el) => {
+      const r = el.getBoundingClientRect()
+      return { role: el.dataset["spot"]!, x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height }
+    })
+    const x = e.clientX - box.left
+    const y = e.clientY - box.top
+    live.current = { id, from, x0: x, y0: y, px: x, py: y, gx: x, gy: y, vx: 0, vy: 0, s: 1, vs: 0, rot: 0, moved: false, over: null, pull: 0, frame: 0, last: 0 }
   }
   const moveCard = (e: ReactPointerEvent) => {
-    if (!card) return
-    const p = handAt(e)
-    const moved = card.moved || Math.hypot(p.x - card.x0, p.y - card.y0) > 6
-    if (moved && !card.moved) haptic("alignment")
-    const over = moved ? overSpot(e) : null
-    if (over && over !== card.over) haptic("alignment")
-    setCard({ ...card, ...p, moved, over })
+    const g = live.current
+    if (!g) return
+    const box = hand.current!.getBoundingClientRect()
+    g.px = e.clientX - box.left
+    g.py = e.clientY - box.top
+    if (!g.moved) {
+      if (Math.hypot(g.px - g.x0, g.py - g.y0) <= 6) return
+      g.moved = true
+      haptic("alignment")
+      setCard({ id: g.id, from: g.from, over: null })
+      g.frame = requestAnimationFrame(step)
+    }
+    const { over, pull } = magnet(g.px, g.py)
+    g.pull = pull
+    if (over !== g.over) {
+      g.over = over
+      if (over) haptic("alignment")
+      setCard({ id: g.id, from: g.from, over })
+    }
   }
-  const dropCard = (e: ReactPointerEvent) => {
-    if (!card) return
+  const endCard = () => {
+    const g = live.current
+    live.current = null
+    if (g) cancelAnimationFrame(g.frame)
     setCard(null)
+    return g
+  }
+  const [landed, setLanded] = useState<string | null>(null)
+  const [flipped, setFlipped] = useState<RoleName | null>(null)
+  const modelLine = (role: RoleName): string => {
+    const pref = roles.get(role)
+    return pref ? prefName(pref) : role === "default" ? harnessName(harnessOf(role).id) : t("v2.route.inherits", { harness: harnessName(harnessOf(role).id) })
+  }
+  const dropCard = () => {
+    const card = endCard()
+    if (!card) return
     const target = targets.find((x) => targetId(x) === card.id)
     if (!target) return
     if (!card.moved) {
-      if (card.from) return setPicked(card.from)
+      if (card.from) {
+        setPicked(card.from)
+        return setFlipped(card.from)
+      }
       return toggle(picked, target)
     }
-    const spot = overSpot(e)
+    const spot = card.over
     if (spot === card.from) return
     if (card.from) {
       haptic("levelChange")
@@ -285,9 +379,10 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
       haptic("generic")
       connect(spot, target)
       setPicked(spot)
+      setLanded(`${spot}:${card.id}`)
     }
   }
-  const held = card?.moved ? targets.find((x) => targetId(x) === card.id) : undefined
+  const held = card ? targets.find((x) => targetId(x) === card.id) : undefined
   const fan = (i: number, n: number): CSSProperties => {
     const o = i - (n - 1) / 2
     const tilt = Math.min(3, 20 / Math.max(n, 1))
@@ -304,21 +399,55 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
   const end = drag ? ((drag.over ? points.get(`t:${drag.over}`) : undefined) ?? drag) : undefined
   const focus = drag?.role ?? picked
 
+  const editor = (role: RoleName) => (
+    <RoleEditor
+      key={`${channel.code}:${role}`}
+      channel={channel}
+      role={role}
+      route={routeOf(role)}
+      areas={areasOf(role)}
+      onAreas={(areas) => saveAreas(role, areas)}
+      invited={invited}
+      pref={roles.get(role) ?? null}
+      base={harnessOf(role).id}
+      load={loadIn(channel)}
+      {...((ROLE_NAMES as readonly string[]).includes(role) ? {} : { onRemove: () => removeRole(role) })}
+      onPref={(next) => savePref(role, next)}
+      onRoute={(names) => saveRoute(role, names)}
+    />
+  )
+
   return (
     <div className="v2-route">
       <Rewires channel={channel} />
       {view === "cards" ? (
-        <div className={cx("v2-hand", card?.moved && "is-dragging")} ref={hand} onPointerMove={moveCard} onPointerUp={dropCard} onPointerCancel={() => setCard(null)}>
+        <div className={cx("v2-hand", card && "is-dragging")} ref={hand} onPointerMove={moveCard} onPointerUp={dropCard} onPointerCancel={endCard}>
           <p className="v2-hand-hint">{t("v2.hand.hint", { role: roleWord(picked) })}</p>
           <div className="v2-hand-table">
             {roleNames.map((role) => {
               const cards = dealt(role)
               const lift = held && card?.over === role
               return (
-                <div key={role} data-spot={role} className={cx("v2-hand-spot", role === picked && "is-picked", lift && "is-over", held && linked(role, held) && "is-has")}>
-                  <button type="button" className="v2-hand-spot-head" aria-pressed={role === picked} onClick={() => setPicked(role)}>
-                    <span className="v2-hand-spot-name">{roleWord(role)}</span>
-                    <span className="v2-hand-spot-meta">{cards.length ? t("v2.hand.count", { count: cards.length }) : t("v2.route.inherits", { harness: harnessName(harnessOf(role).id) })}</span>
+                <div
+                  key={role}
+                  data-spot={role}
+                  className={cx("v2-hand-spot", role === picked && "is-picked", flipped === role && "is-flipped", lift && "is-over", held && linked(role, held) && "is-has")}
+                >
+                  <button
+                    type="button"
+                    className="v2-hand-spot-head"
+                    aria-expanded={flipped === role}
+                    title={t("v2.hand.flip", { role: roleWord(role) })}
+                    onClick={() => {
+                      setPicked(role)
+                      setFlipped((was) => (was === role ? null : role))
+                    }}
+                  >
+                    <span className="v2-hand-spot-text">
+                      <span className="v2-hand-spot-name">{roleWord(role)}</span>
+                      <span className="v2-hand-spot-meta">{lift && held ? t("v2.hand.release", { name: targetName(held) }) : modelLine(role)}</span>
+                    </span>
+                    <Icon name={flipped === role ? "up" : "gear"} size={12} />
                   </button>
                   <div className="v2-hand-dealt">
                     {cards.map((target) => {
@@ -327,7 +456,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
                         <button
                           key={id}
                           type="button"
-                          className={cx("v2-hand-chip", card?.moved && card.id === id && card.from === role && "is-lifted")}
+                          className={cx("v2-hand-chip", landed === `${role}:${id}` && "is-landed", card?.id === id && card.from === role && "is-lifted")}
                           aria-label={t("v2.route.disconnect", { role: roleWord(role), target: targetName(target) })}
                           title={t("v2.hand.chip", { name: targetName(target) })}
                           onPointerDown={grabCard(id, role)}
@@ -349,6 +478,14 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
               <AddRole taken={roleNames} onAdd={addRole} />
             </div>
           </div>
+          {flipped && (
+            <div className="v2-hand-back">
+              {editor(flipped)}
+              <button type="button" className="v2-rail-act v2-hand-done" onClick={() => setFlipped(null)}>
+                {t("v2.hand.done")}
+              </button>
+            </div>
+          )}
           <div className="v2-hand-fan" role="group" aria-label={t("v2.hand.yours")}>
             {targets.map((target, i) => {
               const id = targetId(target)
@@ -359,7 +496,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
                 <button
                   key={id}
                   type="button"
-                  className={cx("v2-hand-card", on && "is-on", state === "off" && "is-off", target.kind === "harness" && "is-spawn", card?.moved && card.id === id && !card.from && "is-lifted")}
+                  className={cx("v2-hand-card", on && "is-on", state === "off" && "is-off", target.kind === "harness" && "is-spawn", card?.id === id && !card.from && "is-lifted")}
                   style={fan(i, targets.length)}
                   aria-pressed={on}
                   aria-label={t(on ? "v2.route.disconnect" : "v2.route.connect", { role: roleWord(picked), target: targetName(target) })}
@@ -383,7 +520,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
             </button>
           )}
           {held && card && (
-            <div className="v2-hand-ghost" aria-hidden="true" style={{ left: card.x, top: card.y }}>
+            <div ref={ghost} className={cx("v2-hand-ghost", card.over && "is-snapped")} aria-hidden="true">
               <HarnessLogo harness={held.kind === "agent" ? held.person.harness : held.id} size={22} />
               <span className="v2-hand-card-name">{targetName(held)}</span>
               <span className="v2-hand-card-meta">{card.over ? roleWord(card.over) : card.from ? t("v2.hand.off", { role: roleWord(card.from) }) : cardMeta(held)}</span>
@@ -504,21 +641,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
           </div>
         </div>
       )}
-      <RoleEditor
-        key={`${channel.code}:${picked}`}
-        channel={channel}
-        role={picked}
-        route={routeOf(picked)}
-        areas={areasOf(picked)}
-        onAreas={(areas) => saveAreas(picked, areas)}
-        invited={invited}
-        pref={roles.get(picked) ?? null}
-        base={harnessOf(picked).id}
-        load={loadIn(channel)}
-        {...((ROLE_NAMES as readonly string[]).includes(picked) ? {} : { onRemove: () => removeRole(picked) })}
-        onPref={(next) => savePref(picked, next)}
-        onRoute={(names) => saveRoute(picked, names)}
-      />
+      {view === "board" && editor(picked)}
       {undoShown && (
         <div key={undoShown.label} className="v2-route-undo" role="status" style={{ "--hold": `${UNDO_HOLD_MS}ms` } as CSSProperties}>
           <span className="v2-grow">{undoShown.label}</span>
