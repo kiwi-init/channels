@@ -128,8 +128,9 @@ function runsAround(w: When, now: number, back: number, ahead: number): Run[] {
       if (due !== null && !out.some((r) => r.due === due)) out.push({ id: `${date}T${at}`, due });
     }
   } else {
+    const today = Date.parse(`${dateIn(w.tz, now)}T12:00:00Z`);
     for (let d = -back; d <= ahead; d++) {
-      const date = dateIn(w.tz, now + d * DAY_MS);
+      const date = new Date(today + d * DAY_MS).toISOString().slice(0, 10);
       if (!w.days.includes(dayOf(date))) continue;
       const due = dueOn(date, w.at, w.tz);
       if (due !== null && !out.some((r) => r.id === `${date}T${w.at}`)) out.push({ id: `${date}T${w.at}`, due });
