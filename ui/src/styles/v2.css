@@ -2889,6 +2889,11 @@
   background: var(--wash);
 }
 
+.v2-sheet.is-wide {
+  width: min(66rem, calc(100vw - 32px));
+  height: min(46rem, calc(100vh - 48px));
+}
+
 .v2-sheet-foot {
   margin-top: auto;
 }
@@ -7043,34 +7048,4 @@
   color: var(--ink-2);
   font: 400 var(--t-meta) / 1.5 var(--ui);
   list-style: none;
-}
-
-.v2-sheet.is-full {
-  width: calc(100vw - 32px);
-  height: calc(100vh - 32px);
-}
-
-.v2-sheet.is-full .v2-route-board {
-  grid-template-columns: minmax(8rem, 10rem) minmax(10rem, 14rem) minmax(0, 1fr);
-  justify-content: stretch;
-}
-
-.v2-sheet.is-full .v2-route-col.is-targets {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
-  align-content: start;
-  gap: 6px 8px;
-}
-
-.v2-sheet.is-full .v2-route-col.is-targets > :is(.v2-route-head, .v2-route-empty, .v2-rail-more),
-.v2-sheet.is-full .v2-route-slot > .v2-route-head {
-  grid-column: 1 / -1;
-}
-
-.v2-sheet.is-full .v2-route-slot {
-  display: contents;
-}
-
-.v2-sheet.is-full .v2-cable:not(.is-lit, .is-feed, .is-drag) path {
-  opacity: 0;
 }
