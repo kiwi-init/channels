@@ -121,3 +121,13 @@ console.log(JSON.stringify(out));
     expect(stableBin("/Users/someone/.kiwi/bin/kiwi")).toBe("/Users/someone/.kiwi/bin/kiwi");
   });
 });
+
+test("a kiwi run from its versions folder names the install's link, which follows every update", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiwi-stable-"));
+  dirs.push(dir);
+  const exe = join(dir, "versions", "2026.12.12-rc.4", "kiwi");
+  expect(stableBin(exe)).toBe(exe);
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  writeFileSync(join(dir, "bin", "kiwi"), "");
+  expect(stableBin(exe)).toBe(join(dir, "bin", "kiwi"));
+});
