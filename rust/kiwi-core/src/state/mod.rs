@@ -13,6 +13,8 @@ pub mod clocks;
 pub mod compact;
 pub mod duty_notes;
 pub mod expiry;
+pub mod fold;
+pub mod fold_events;
 pub mod github;
 pub mod landing_steps;
 pub mod lead;

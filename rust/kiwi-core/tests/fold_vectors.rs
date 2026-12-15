@@ -63,3 +63,146 @@ fn state_and_message_types_round_trip() {
         &bad[..bad.len().min(15)]
     );
 }
+
+/// Where two JSON values first differ, as a path.
+fn first_diff(path: &str, a: &Value, b: &Value, out: &mut Vec<String>) {
+    if out.len() >= 3 || a == b {
+        return;
+    }
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            for k in x.keys().chain(y.keys().filter(|k| !x.contains_key(*k))) {
+                let (va, vb) = (
+                    x.get(k).unwrap_or(&Value::Null),
+                    y.get(k).unwrap_or(&Value::Null),
+                );
+                if x.get(k) != y.get(k) {
+                    if x.get(k).is_none() || y.get(k).is_none() {
+                        out.push(format!(
+                            "{path}.{k}: rust {} / ts {}",
+                            short(x.get(k)),
+                            short(y.get(k))
+                        ));
+                    } else {
+                        first_diff(&format!("{path}.{k}"), va, vb, out);
+                    }
+                }
+            }
+        }
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
+            for (i, (va, vb)) in x.iter().zip(y).enumerate() {
+                first_diff(&format!("{path}[{i}]"), va, vb, out);
+            }
+        }
+        _ => out.push(format!(
+            "{path}: rust {} / ts {}",
+            short(Some(a)),
+            short(Some(b))
+        )),
+    }
+}
+
+fn short(v: Option<&Value>) -> String {
+    match v {
+        None => "(absent)".to_owned(),
+        Some(v) => {
+            let s = v.to_string();
+            if s.len() > 160 {
+                format!("{}…", s.chars().take(160).collect::<String>())
+            } else {
+                s
+            }
+        }
+    }
+}
+
+/// Fold one recorded case the way TypeScript did.
+fn fold_case(c: &Value) -> Value {
+    use kiwi_core::state::fold::fold;
+    use kiwi_core::state::types::{GuardFloor, RoomsFloor, Roster};
+    let messages: Vec<Message> = serde_json::from_value(c["messages"].clone()).unwrap();
+    let roster: Roster = serde_json::from_value(c["roster"].clone()).unwrap();
+    // A floor TS reads only through `.since`: one that doesn't parse reads as none.
+    let rooms: Option<RoomsFloor> = serde_json::from_value(c["roomsFloor"].clone())
+        .ok()
+        .flatten();
+    let guard: Option<GuardFloor> = serde_json::from_value(c["guardFloor"].clone())
+        .ok()
+        .flatten();
+    let now = c["now"].as_i64().unwrap();
+    let state = fold(&messages, &roster, now, rooms.as_ref(), guard.as_ref());
+    serde_json::to_value(&state).unwrap()
+}
+
+/// A case with a message whose `re` isn't an array.
+fn odd_re(c: &Value) -> bool {
+    c["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m.get("re").is_some_and(|r| !r.is_array()))
+}
+
+/// The Rust fold builds the state TypeScript recorded, case by case.
+#[test]
+fn fold_matches_typescript() {
+    let cases = cases();
+    let only = std::env::var("FOLD_CASE").ok();
+    let mut matched = 0;
+    let mut outside: Vec<String> = Vec::new();
+    let mut bad: Vec<String> = Vec::new();
+    let mut by_key: std::collections::BTreeMap<String, usize> = Default::default();
+    for (i, c) in cases.iter().enumerate() {
+        if only.as_deref().is_some_and(|o| o != i.to_string()) {
+            continue;
+        }
+        let test = c["test"].as_str().unwrap_or("?");
+        let got = std::panic::catch_unwind(|| fold_case(c));
+        let got = match got {
+            Ok(g) => g,
+            Err(e) => {
+                let why = e
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_default();
+                *by_key.entry("PANIC".to_owned()).or_default() += 1;
+                bad.push(format!("#{i} {test}: panicked: {why}"));
+                continue;
+            }
+        };
+        if got == c["state"] {
+            matched += 1;
+            continue;
+        }
+        if odd_re(c) {
+            // TS throws on `(m.re ?? []).filter` for a `re` that isn't an array and marks the
+            // message "malformed message"; `Message` reads such a `re` as none, so the fold
+            // never sees it. Outside the fold: the wire type decides.
+            outside.push(format!("#{i} {test}"));
+            continue;
+        }
+        let mut diffs = Vec::new();
+        first_diff("", &got, &c["state"], &mut diffs);
+        if let (Some(g), Some(t)) = (got.as_object(), c["state"].as_object()) {
+            for k in t.keys().chain(g.keys()) {
+                if g.get(k) != t.get(k) {
+                    *by_key.entry(k.clone()).or_default() += 1;
+                }
+            }
+        }
+        bad.push(format!("#{i} {test}: {}", diffs.join(" | ")));
+    }
+    let total = if only.is_some() { 1 } else { cases.len() };
+    eprintln!("fold: {matched} of {total} cases match");
+    eprintln!("differ for a reason outside the fold (a `re` that isn't an array): {outside:?}");
+    eprintln!("differing keys (cases): {by_key:?}");
+    for b in bad.iter().take(40) {
+        eprintln!("  {b}");
+    }
+    assert!(
+        outside.len() <= 1,
+        "more odd-`re` cases than the one hardening test"
+    );
+    assert_eq!(matched + outside.len(), total, "{} cases differ", bad.len());
+}
