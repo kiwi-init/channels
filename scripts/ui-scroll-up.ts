@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { webkit, type Browser } from "playwright-core";
+import { serveDist } from "./serve-dist.ts";
 
 const at = process.argv.indexOf("--dist");
 const dist = at > 0 ? (process.argv[at + 1] ?? "ui/dist") : "ui/dist";
@@ -16,15 +17,7 @@ const SIZES = [
 const WHEELS = 40;
 const STEP_MS = 300;
 
-const server = Bun.serve({
-  port: 0,
-  hostname: "127.0.0.1",
-  async fetch(req) {
-    const path = decodeURIComponent(new URL(req.url).pathname);
-    const file = Bun.file(join(dist, path === "/" || !path.includes(".") ? "index.html" : path));
-    return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
-  },
-});
+const server = serveDist(dist);
 
 async function climb(browser: Browser, width: number, height: number): Promise<string | null> {
   const page = await browser.newPage({ viewport: { width, height } });

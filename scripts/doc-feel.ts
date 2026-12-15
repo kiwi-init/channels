@@ -3,20 +3,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { pageErrors } from "./page-errors.ts";
+import { serveDist } from "./serve-dist.ts";
 
 const dist = process.argv[2] ?? "ui/dist";
 const keys = Number(process.env.DOC_FEEL_KEYS ?? 120);
 if (!existsSync(join(dist, "index.html"))) throw new Error(`no index.html in ${dist}: run bun run ui:build first`);
 
-const server = Bun.serve({
-  port: 0,
-  hostname: "127.0.0.1",
-  async fetch(req) {
-    const path = decodeURIComponent(new URL(req.url).pathname);
-    const file = Bun.file(join(dist, path === "/" || !path.includes(".") ? "index.html" : path));
-    return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
-  },
-});
+const server = serveDist(dist);
 
 interface Stats {
   median: number;
