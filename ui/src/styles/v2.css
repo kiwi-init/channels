@@ -7370,7 +7370,7 @@
 
 .v2-hand-brief.is-empty {
   color: var(--ink-3);
-  opacity: 0.7;
+  font-style: italic;
 }
 
 .v2-hand-brief:hover {
