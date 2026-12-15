@@ -98,7 +98,7 @@ export function sendOptions(state: ChannelState, messages: readonly Wire[], me: 
   return wire.spec !== undefined ? { ...base, ...(re === undefined ? { re: [wire.spec] } : {}) } : { ...base, room: where.room }
 }
 
-export function inDoc(state: Pick<ChannelState, "docs">, me: string, where: Exclude<Where, { kind: "theirs" }>, opts: SendExtras): SendExtras {
+function inDoc(state: Pick<ChannelState, "docs">, me: string, where: Exclude<Where, { kind: "theirs" }>, opts: SendExtras): SendExtras {
   if (!opts.block || opts.block.th) return opts
   const { block, ...rest } = opts
   const th = state.docs.get(docThread(where.kind === "dm" ? dmPlace(me, where.with) : where.kind === "room" ? { kind: "room", room: where.room } : { kind: "task", task: where.task }))
