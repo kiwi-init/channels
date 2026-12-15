@@ -168,6 +168,12 @@ function NoteEditor({ taken, onCancel, onSave }: { taken: readonly string[]; onC
         e.preventDefault()
         if (ready) onSave(topic, text.trim())
       }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return
+        e.preventDefault()
+        e.stopPropagation()
+        onCancel()
+      }}
     >
       <div className="v2-mem-body">
         <input
