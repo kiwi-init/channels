@@ -1,7 +1,7 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
 import type { ChannelTile, HomeChannel, Person, Spec, Task } from "~/model"
-import { mainChatKeeps, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
+import { mainChatKeeps, menuAt, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -138,5 +138,15 @@ describe("a sidebar row says what its dot and count show", () => {
   test("an offline orchestrator is said by name", () => {
     expect(sideLabel({ ...card, lead: "off" })).toBe("kiwi, atlas is offline")
     expect(sideLabel({ ...card, lead: "off", coordinator: null })).toBe("kiwi")
+  })
+})
+
+describe("a sidebar row's menu opens where it was asked for", () => {
+  const row = { left: 12, right: 252, top: 280, bottom: 304 }
+  test("a right-click opens it at the pointer, like every other menu", () => {
+    expect(menuAt(row, { x: 140, y: 290 })).toEqual({ x: 140, y: 290 })
+  })
+  test("the menu key, with no pointer on the row, opens it under the row", () => {
+    expect(menuAt(row, { x: 0, y: 0 })).toEqual({ x: 12, y: 308 })
   })
 })

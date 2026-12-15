@@ -12,7 +12,7 @@ import { announce } from "~/kit/toasts"
 import { useApp, useGo, useNav } from "~/nav"
 import { useDismiss } from "~/v2/dismiss"
 import { V2_PALETTE } from "~/v2/flag"
-import { askedTiles, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
+import { askedTiles, menuAt, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
 
 const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards))
 
@@ -227,8 +227,7 @@ function ChannelRow({ card, on, pick, onMenu, onRead }: { card: ProjectCard; on:
         onClick={pick}
         onContextMenu={(e) => {
           e.preventDefault()
-          const box = e.currentTarget.getBoundingClientRect()
-          onMenu({ x: box.left, y: box.bottom + 4 })
+          onMenu(menuAt(e.currentTarget.getBoundingClientRect(), { x: e.clientX, y: e.clientY }))
         }}
       >
         <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" title={state === "off" && card.coordinator ? t("v2.lead.side.off", { name: card.coordinator }) : undefined} />
