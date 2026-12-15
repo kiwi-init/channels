@@ -55,6 +55,7 @@ const claudeDir = mkdtempSync(join(tmpdir(), "mc-claude-"));
 
 /** Whether these args act as the owner's person seat: a person at a terminal, not an agent's harness. */
 const asPerson = (args: string[]) => args.some((a, i) => a === "--as" && args[i + 1] === "human");
+const NO_CHANNELS = "no channels on this computer yet: kiwi join <code> joins one\n";
 
 function mc(home: string, ...args: string[]) {
   return spawnOwned(kiwiCmd(args), {
@@ -334,7 +335,7 @@ describe("leaving, removal and closing through the CLI", () => {
 
     // alice leaves: she's out and forgets the channel; the owner's next command rotates the key.
     expect(await ok(a, "leave")).toContain("left");
-    expect(await ok(a, "channels")).toBe("");
+    expect(await ok(a, "channels")).toBe(NO_CHANNELS);
     // Her keys for this channel are destroyed with it, so no backup of the relay can ever be opened with them.
     expect(readdirSync(join(a, "identities"))).toEqual([]);
     expect(await ok(owner, "status", "--all")).toMatch(/left or removed: .*alice/);
@@ -347,13 +348,13 @@ describe("leaving, removal and closing through the CLI", () => {
     expect(after.code).toBe(4);
     expect(after.err).toContain("the owner removed you from this channel (x); forgot bob's key on this machine");
     expect(after.err).toContain("kiwi join CODE --as bob");
-    expect(await ok(b, "channels")).toBe("");
+    expect(await ok(b, "channels")).toBe(NO_CHANNELS);
     expect(readdirSync(join(b, "identities"))).toEqual([]);
 
     // The owner closes it: deleted at the relay, nothing left locally.
     expect((await run(owner, "--as", "human", "close")).err).toContain("go-ahead");
     expect(await ok(owner, "--as", "human", "close", "--yes")).toContain("closed");
-    expect(await ok(owner, "channels")).toBe("");
+    expect(await ok(owner, "channels")).toBe(NO_CHANNELS);
     expect(readdirSync(join(owner, "identities"))).toEqual([]);
     expect(readdirSync(join(owner, "cache"))).toEqual([]);
     if (!external) expect(readdirSync(dataDir).filter((f) => f.endsWith(".sqlite")).length).toBeGreaterThan(0);
