@@ -175,6 +175,7 @@ export default {
   "v2.sched.resume": "恢复 {name}",
   "v2.sched.paused": "已暂停",
   "v2.sched.next": "下次 {at}",
+  "v2.sched.ignored": "不会运行：由 {name} 设置，只有人和编排者可以设置定时任务",
   "v2.sched.last": "上次运行 {run}",
   "v2.sched.edit": "编辑",
   "v2.sched.name": "名称",

@@ -176,6 +176,7 @@ const words = {
   "v2.sched.resume": "Resume {name}",
   "v2.sched.paused": "Paused",
   "v2.sched.next": "Next {at}",
+  "v2.sched.ignored": "Never runs: set by {name}, and only people and the orchestrator set scheduled tasks",
   "v2.sched.last": "Last ran {run}",
   "v2.sched.edit": "Edit",
   "v2.sched.name": "Name",

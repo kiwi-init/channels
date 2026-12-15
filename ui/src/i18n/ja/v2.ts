@@ -175,6 +175,7 @@ export default {
   "v2.sched.resume": "{name}を再開",
   "v2.sched.paused": "一時停止中",
   "v2.sched.next": "次回 {at}",
+  "v2.sched.ignored": "実行されません: {name} が設定しました。スケジュールを設定できるのは人とオーケストレーターだけです",
   "v2.sched.last": "前回 {run}",
   "v2.sched.edit": "編集",
   "v2.sched.name": "名前",
