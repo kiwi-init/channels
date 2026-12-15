@@ -2889,11 +2889,6 @@
   background: var(--wash);
 }
 
-.v2-sheet.is-wide {
-  width: min(66rem, calc(100vw - 32px));
-  height: min(46rem, calc(100vh - 48px));
-}
-
 .v2-sheet-foot {
   margin-top: auto;
 }
@@ -3684,10 +3679,6 @@
 .v2 .usage-bar {
   background: var(--wash-2);
 }
-
-
-
-
 
 .v2 .spec-page {
   --spec-max: 42.5rem;
