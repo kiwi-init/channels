@@ -10,6 +10,7 @@ import { taskAreas } from "@kiwi/core/routing.ts";
 import { freeAgents, fullyTrusted, isPerson, newRoomId, parseTaskId, specTasks, taskId, type ChannelState } from "@kiwi/core/state.ts";
 import { cleanNeeds, fits, missingFor } from "@kiwi/core/needs.ts";
 import { COMMIT_RE } from "@kiwi/core/agent-start.ts";
+import { removeWorktree, underAgents } from "../../headless/worktrees.ts";
 import { forkBranch, forkKickoff, forkName, forkPoint, forkSeats, specOfRoom } from "@kiwi/core/fork.ts";
 import { turnsOf } from "@kiwi/core/turns.ts";
 import { findRoom, specRoomId } from "@kiwi/core/state/rooms.ts";
@@ -437,6 +438,8 @@ const end = Effect.gen(function* () {
   const left = entry ? unpushed(entry.dir) : null;
   if (entry && left) return yield* die(`@${name} has ${left} in ${entry.dir}: ask it to push first (kiwi send --to @${name} "push your work and say when it's up"), then end it`);
   const how = yield* Effect.promise(() => stopRunner(loadConfig(), s.alias, name, END_WAIT_MS, true));
+  // An agent still finishing its turn keeps its folder: the daemon's sweep removes it once it's idle.
+  if (entry && how !== "stopping" && underAgents(entry.dir)) removeWorktree(entry.dir);
   forgetSpawned(s.alias, name);
   yield* s.setFact(endedKey(name), why);
   yield* s.send(`Ended @${name}: ${why}`);

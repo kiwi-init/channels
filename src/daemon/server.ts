@@ -61,6 +61,8 @@ const lineEncoder = new TextEncoder();
 const TICK_MS = 5_000;
 const PRUNE_EVERY_MS = 24 * 3600_000;
 const RUNNING_EVERY_MS = 60_000;
+/** How often the daemon removes the worktrees of agents that ended: once at start, then this often. */
+const SWEEP_EVERY_MS = 10 * 60_000;
 const HOOK_FILES_KEEP_MS = 7 * 24 * 3600_000;
 const ORPHAN_MS = 10 * 60_000;
 const RETRY_FIRST_MS = 5_000;
@@ -1156,10 +1158,29 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
       .catch(() => {});
   };
   reviveNow();
+  let sweptAt = 0;
+  const toldKept = new Set<string>();
+  const sweepNow = (): void => {
+    if (Date.now() - sweptAt < SWEEP_EVERY_MS) return;
+    sweptAt = Date.now();
+    void import("../headless/worktrees.ts")
+      .then(({ sweepWorktrees }) => {
+        const r = sweepWorktrees();
+        for (const one of r.removed) process.stderr.write(`kiwi daemon: removed ended agent's worktree ${one}\n`);
+        for (const one of r.kept) {
+          if (toldKept.has(one.dir)) continue;
+          toldKept.add(one.dir);
+          process.stderr.write(`kiwi daemon: kept ended agent's worktree ${one.dir}: ${one.why}\n`);
+        }
+      })
+      .catch(() => {});
+  };
+  sweepNow();
   const tick = setInterval(() => {
     pruneNow();
     sampleNow();
     reviveNow();
+    sweepNow();
     if (!existsSync(dir) || !beatLock(lock)) return void stop();
     void seatSync.now();
     void orphaned().then((dead) => {
