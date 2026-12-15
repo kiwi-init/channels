@@ -279,3 +279,18 @@ impl Message {
         self.ev.as_ref()?.get("op")?.as_str()
     }
 }
+
+// ---- added by helpers port A ----
+
+impl Message {
+    /// Whether a field this mirror doesn't type yet (`handoff`, `step`, `permission`…)
+    /// is set, the way JavaScript reads `!!m.field`.
+    pub fn has_extra(&self, key: &str) -> bool {
+        match self.rest.get(key) {
+            None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+            Some(Value::String(s)) => !s.is_empty(),
+            Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0),
+            Some(_) => true,
+        }
+    }
+}

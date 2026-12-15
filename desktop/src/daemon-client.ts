@@ -194,6 +194,11 @@ export function daemonEnv(from: NodeJS.ProcessEnv, home: string, relay: string):
   return { ...childEnv(from), KIWI_HOME: home, KIWI_RELAY: relay };
 }
 
+/**
+ * Starts the daemon on its own, detached from the app on purpose: it hosts the agents, which keep
+ * working (and the CLI keeps answering) after the app quits. The app finds it running at its next
+ * start and replaces it only when it's older than the app's kiwi. `kiwi daemon stop` ends it.
+ */
 export function spawnDaemon(bin: string, home: string, relay: string): void {
   const log = openDaemonLog(home);
   const child = spawn(bin, ["daemon"], { cwd: os.homedir(), env: daemonEnv(process.env, home, relay), detached: true, stdio: ["ignore", log, log], windowsHide: true });

@@ -5,6 +5,7 @@
 //! all agree on who owns which task and what the facts are. Conflicts resolve
 //! deterministically: the earlier sequence number wins.
 
+pub mod people;
 pub mod types;
 
 pub use types::*;
