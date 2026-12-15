@@ -23,6 +23,7 @@ Everything below runs headless, so an agent in a cloud container can see and dri
 - Drive it for real: `bun run ui:build && bun run smoke:v2` starts a local relay, names you, creates a channel and walks the palette, sidebar and Home. Add a step to `scripts/smoke-v2.ts` when you change one of those flows.
 - Unit tests: `bun run test` inside `ui/` runs every UI test the way CI does (each file in its own process, with the root preload). A bare `bun test src` there shares one process across files, so one file's `mock.module` leaks into the next and tests fail that pass in CI. From the root, `bun scripts/ci-tests.ts unit` is exactly CI's unit job.
 - These use Playwright's own Chromium. Where it isn't installed and can't be (a cloud container with a preinstalled browser), point them at any Chromium with `SMOKE_CHROMIUM=<path to chromium>`.
+- Drive an agent joining: after the same build, `bun scripts/smoke-v2-join.ts` makes a channel, has an agent `kiwi join` it with the invite, checks both sides see the same digits, lets it in and reads its first message.
 
 ## Branches and CI
 - Small commits. Before every push, run the checks for the area you touched, then a plain `git push`.
