@@ -35,9 +35,34 @@ fn lexical(p: &Path) -> PathBuf {
     out
 }
 
+/// The path with symlinks resolved, so a runner's cwd (the real path) and the home as
+/// written (say /var behind /private/var) compare equal. When the path is gone, resolve
+/// its nearest existing ancestor and keep the rest as written.
+pub fn real(p: &Path) -> PathBuf {
+    let p = lexical(p);
+    let mut rest = Vec::new();
+    let mut at = p.as_path();
+    loop {
+        if let Ok(c) = std::fs::canonicalize(at) {
+            let mut out = c;
+            for part in rest.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                at = parent;
+            }
+            _ => return p,
+        }
+    }
+}
+
 /// Whether `dir` sits inside the agents root and outside kiwi's own folders.
 pub fn under_agents(dir: &Path, root: &Path) -> bool {
-    let (dir, root) = (lexical(dir), lexical(root));
+    let (dir, root) = (real(dir), real(root));
     match dir.strip_prefix(&root) {
         Ok(rel) => match rel.components().next() {
             Some(Component::Normal(first)) => !OWN.iter().any(|o| first == *o),
@@ -185,10 +210,10 @@ pub struct Swept {
 
 /// Remove every agent worktree no live agent uses and nobody touched for `idle_ms`.
 pub fn sweep(root: &Path, live: &[PathBuf], now: SystemTime, idle_ms: u128) -> Swept {
-    let live: Vec<PathBuf> = live.iter().map(|d| lexical(d)).collect();
+    let live: Vec<PathBuf> = live.iter().map(|d| real(d)).collect();
     let mut out = Swept::default();
     for dir in agent_worktrees(root) {
-        let at = lexical(&dir);
+        let at = real(&dir);
         if live.iter().any(|d| d.starts_with(&at)) {
             continue;
         }
@@ -356,5 +381,33 @@ mod tests {
         let s = sweep(&root, std::slice::from_ref(&live), later, SWEEP_IDLE_MS);
         assert_eq!(s.removed, vec![old.clone()]);
         assert!(live.exists() && !old.exists());
+    }
+
+    /// The home as written goes through a symlink (/var -> /private/var on macOS), while
+    /// a runner reports its cwd as the real path. Both must count as the same worktree.
+    #[cfg(unix)]
+    #[test]
+    fn home_behind_a_symlink() {
+        let r = repo();
+        let real_home = tempfile::tempdir().unwrap();
+        let links = tempfile::tempdir().unwrap();
+        let home = links.path().join("home");
+        std::os::unix::fs::symlink(real_home.path(), &home).unwrap();
+        let root = home.join("agents");
+        let live = create(r.path(), &root, "main", "live", "kiwi/live", None).unwrap();
+        let gone = create(r.path(), &root, "main", "gone", "kiwi/gone", None).unwrap();
+        let live_cwd = std::fs::canonicalize(&live).unwrap();
+        assert_ne!(live_cwd, live, "the test needs the link to matter");
+        let later = SystemTime::now() + Duration::from_secs(3600);
+        let s = sweep(&root, std::slice::from_ref(&live_cwd), later, SWEEP_IDLE_MS);
+        assert_eq!(
+            s.removed,
+            vec![gone.clone()],
+            "the running agent's worktree stays"
+        );
+        assert!(live.exists());
+        assert!(under_agents(&live_cwd, &root));
+        assert_eq!(remove(&live_cwd, &root), Removal::Removed);
+        assert!(!live.exists());
     }
 }
