@@ -139,10 +139,10 @@ let v = verdict(
     build: "success",
     doc: "success",
     fuzz: "success",
-      "desktop-linux": "success",
-      shots: "skipped",
+    "desktop-linux": "success",
+    shots: "skipped",
     "desktop-distros": "skipped",
-      android: "skipped",
+    android: "skipped",
     "desktop-windows": "skipped",
   }),
 );
