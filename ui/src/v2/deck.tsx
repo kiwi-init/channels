@@ -113,7 +113,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
           <button
             type="button"
             className="v2-decide-count num"
-            aria-label={t("v2.decide.next")}
+            aria-label={t("v2.decide.next.at", { at: place.at, of: place.of })}
             title={t("v2.decide.next")}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {

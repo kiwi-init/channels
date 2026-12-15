@@ -274,6 +274,7 @@ export default {
   "v2.room.in": "{names} を追加",
   "v2.room.out": "{names} を除外",
   "v2.decide.next": "次の判断",
+  "v2.decide.next.at": "{at} / {of}、次の判断",
   "v2.decide.typed": "入力した内容を回答として送る",
   "v2.lead.off": "オフライン",
   "v2.lead.label": "{name}: {state}",

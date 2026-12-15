@@ -275,6 +275,7 @@ const words = {
   "v2.room.in": "{names} in",
   "v2.room.out": "{names} out",
   "v2.decide.next": "Next decision",
+  "v2.decide.next.at": "{at} / {of}, next decision",
   "v2.decide.typed": "Send what I typed as the answer",
   "v2.lead.off": "offline",
   "v2.lead.label": "{name}: {state}",

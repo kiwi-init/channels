@@ -274,6 +274,7 @@ export default {
   "v2.room.in": "{names} 넣음",
   "v2.room.out": "{names} 뺌",
   "v2.decide.next": "다음 결정",
+  "v2.decide.next.at": "{at} / {of}, 다음 결정",
   "v2.decide.typed": "입력한 내용을 답으로 보내기",
   "v2.lead.off": "오프라인",
   "v2.lead.label": "{name}: {state}",
