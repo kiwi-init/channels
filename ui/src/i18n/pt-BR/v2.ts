@@ -175,6 +175,7 @@ export default {
   "v2.sched.resume": "Retomar {name}",
   "v2.sched.paused": "Pausada",
   "v2.sched.next": "Próxima {at}",
+  "v2.sched.ignored": "Nunca roda: definida por {name}, e só pessoas e o orquestrador definem tarefas agendadas",
   "v2.sched.last": "Última execução {run}",
   "v2.sched.edit": "Editar",
   "v2.sched.name": "Nome",

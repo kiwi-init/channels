@@ -175,6 +175,7 @@ export default {
   "v2.sched.resume": "{name} 재개",
   "v2.sched.paused": "일시정지됨",
   "v2.sched.next": "다음 {at}",
+  "v2.sched.ignored": "실행되지 않음: {name}이(가) 설정했으며, 예약 작업은 사람과 오케스트레이터만 설정할 수 있습니다",
   "v2.sched.last": "마지막 실행 {run}",
   "v2.sched.edit": "편집",
   "v2.sched.name": "이름",

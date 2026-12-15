@@ -60,8 +60,8 @@ describe("the orchestrator gets a scheduled task once when it's due", () => {
   const set = at("2026-12-01T00:00:00Z");
   const facts = (ran?: string) =>
     new Map([
-      ["schedule.triage", { value: `weekdays 09:00 tz=${SP} | Triage new GitHub issues`, ts: set }],
-      ["schedule.paused", { value: `daily 09:00 tz=${SP} off | never`, ts: set }],
+      ["schedule.triage", { value: `weekdays 09:00 tz=${SP} | Triage new GitHub issues`, ts: set, by: "jow" }],
+      ["schedule.paused", { value: `daily 09:00 tz=${SP} off | never`, ts: set, by: "jow" }],
       ...(ran ? [["schedule-ran.triage", { value: ran, ts: set }] as const] : []),
     ]);
 
@@ -75,7 +75,7 @@ describe("the orchestrator gets a scheduled task once when it's due", () => {
   });
 
   test("the lead's nudge carries it with a key the runner marks as run; other agents never get it", () => {
-    const state = { lead: "atlas", facts: facts(), tasks: new Map(), specs: new Map(), members: new Map() } as never;
+    const state = { lead: "atlas", facts: facts(), tasks: new Map(), specs: new Map(), members: new Map([["jow", { kind: "human" }]]) } as never;
     const n = nudge({ state, forMe: 0 }, "atlas", null, "kiwi", at("2026-12-14T12:05:00Z"));
     expect(n.key).toBe("sched:triage@2026-12-14T09:00");
     expect(n.text).toContain("Triage new GitHub issues");

@@ -1,6 +1,7 @@
 import { inlineText } from "@kiwi/core/membership.ts";
 import { areasOfRoles, AREA_FACT, readRoute, roleModels, rolesOf, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts";
 import { dueSchedules, scheduledText, schedulesOf, whenText } from "@kiwi/core/schedules.ts";
+import { peoplesSchedules } from "@kiwi/core/schedule-trust.ts";
 import { reentryText } from "@kiwi/core/reentry.ts";
 import { planningText } from "@kiwi/core/spec-lines.ts";
 import { taskId, type ChannelState } from "@kiwi/core/state.ts";
@@ -55,7 +56,7 @@ export function scheduledRun(key: string | null): { name: string; id: string } |
 }
 
 export function nudge(seen: Seen, me: string, last: string | null, mc = "kiwi", now = Date.now()): Nudge {
-  const due = seen.state.lead === me ? dueSchedules(seen.state.facts, now)[0] : undefined;
+  const due = seen.state.lead === me ? dueSchedules(peoplesSchedules(seen.state), now)[0] : undefined;
   if (due) {
     const key = `${SCHEDULED}${due.schedule.name}@${due.run.id}`;
     if (key !== last) return { key, text: scheduledText(due.schedule, due.run, mc) };
@@ -95,8 +96,8 @@ export function rolesLine(state: Pick<ChannelState, "facts">, mc = "kiwi"): stri
     .join("\n");
 }
 
-function schedulesLine(state: Pick<ChannelState, "facts">, mc = "kiwi"): string {
-  const all = schedulesOf(state.facts).filter((x) => !x.off);
+function schedulesLine(state: Pick<ChannelState, "facts" | "members" | "lead">, mc = "kiwi"): string {
+  const all = schedulesOf(peoplesSchedules(state)).filter((x) => !x.off);
   if (!all.length) return `People can set scheduled tasks (\`${mc} schedule\`): when one is due, it reaches you as a message, and you do it like any ask.`;
   return [
     `Scheduled tasks people set (\`${mc} schedule\` lists them; each reaches you as a message when it's due, and you do it like any ask):`,
