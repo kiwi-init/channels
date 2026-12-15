@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, scheduleNameOf, schedulesOf, scheduleText, type Day, type Schedule, type When } from "@kiwi/core/schedules.ts"
+import { isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, SCHEDULE_PROMPT_MAX, scheduleNameOf, schedulesOf, scheduleText, type Day, type Schedule, type When } from "@kiwi/core/schedules.ts"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
@@ -163,7 +163,7 @@ function ScheduleForm({ initial, taken, onCancel, onSave, onRemove }: { initial?
       {nameWhy && <p className="v2-sched-why">{nameWhy}</p>}
       <label className="v2-sched-field">
         <span>{t("v2.sched.prompt")}</span>
-        <textarea className="v2-sched-input" rows={3} placeholder={t("v2.sched.prompt.placeholder")} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        <textarea className="v2-sched-input" rows={3} maxLength={SCHEDULE_PROMPT_MAX} placeholder={t("v2.sched.prompt.placeholder")} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
       </label>
       <div className="v2-sched-field">
         <span>{t("v2.sched.repeat")}</span>

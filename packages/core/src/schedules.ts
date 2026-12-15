@@ -9,7 +9,7 @@ const MIN = /^:([0-5]\d)$/;
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
-const PROMPT_MAX = 4_000;
+export const SCHEDULE_PROMPT_MAX = 4_000;
 
 export type Day = (typeof DAYS)[number];
 
@@ -90,11 +90,19 @@ export function readSchedule(name: string, value: string): Schedule | null {
   const prompt = value.slice(cut + 1).trim();
   const off = /(^|\s)off$/.test(head);
   const when = readWhen(off ? head.replace(/\s*off$/, "") : head);
-  if (!when || !prompt || prompt.length > PROMPT_MAX) return null;
+  if (!when || !prompt || prompt.length > SCHEDULE_PROMPT_MAX) return null;
   return { name, when, prompt, ...(off ? { off: true as const } : {}) };
 }
 
 export const scheduleText = (s: Pick<Schedule, "when" | "prompt" | "off">): string => `${whenText(s.when)}${s.off ? " off" : ""} | ${s.prompt.trim()}`;
+
+export function editedSchedule(was: Pick<Schedule, "off"> | undefined, when: When, prompt: string): Pick<Schedule, "when" | "prompt" | "off"> | { why: string } {
+  const what = prompt.trim();
+  if (!what) return { why: "say what the orchestrator should do each time" };
+  if (what.length > SCHEDULE_PROMPT_MAX)
+    return { why: `the task is ${what.length} characters, over the ${SCHEDULE_PROMPT_MAX} a scheduled task holds: put the details in project memory and point to them` };
+  return { when, prompt: what, ...(was?.off ? { off: true as const } : {}) };
+}
 
 export function schedulesOf(facts: ReadonlyMap<string, { value: string }>): Schedule[] {
   const out: Schedule[] = [];
