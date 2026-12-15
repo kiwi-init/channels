@@ -1,5 +1,5 @@
 import type { RoleModel, RolePref } from "@kiwi/core/roles.ts"
-import { AREA_FACT, balanced, isRoleName, roleModels, ROLE_FACT, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts"
+import { AREA_FACT, balanced, BRIEF_FACT, isRoleName, roleModels, ROLE_FACT, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { realClock, type Clock } from "~/v2/agent-holds"
 
@@ -7,10 +7,11 @@ export interface Undoable {
   key: string
   was: string | null
   label: string
+  also?: { key: string; was: string | null }[]
 }
 
 export interface UndoStore {
-  note: (key: string, was: string | null, label: string) => void
+  note: (key: string, was: string | null, label: string, also?: { key: string; was: string | null }[]) => void
   undo: () => Undoable | null
   drop: () => void
 }
@@ -24,10 +25,10 @@ export function makeUndo(wait: number, changed: (shown: Undoable | null) => void
     changed(null)
   }
   return {
-    note: (key, was, label) => {
+    note: (key, was, label, also) => {
       const keep = open?.entry.key === key ? open.entry.was : was
       if (open) clock.clear(open.timer)
-      const entry = { key, was: keep, label }
+      const entry = { key, was: keep, label, ...(also?.length ? { also } : {}) }
       open = { entry, timer: clock.set(close, wait) }
       changed(entry)
     },
@@ -63,7 +64,7 @@ export function nextFor(route: readonly string[], agents: readonly { name: strin
 export function customRoles(keys: Iterable<string>): string[] {
   const names = new Set<string>()
   for (const key of keys) {
-    const prefix = [ROLE_FACT, ROUTE_FACT, AREA_FACT].find((p) => key.startsWith(p))
+    const prefix = [ROLE_FACT, ROUTE_FACT, AREA_FACT, BRIEF_FACT].find((p) => key.startsWith(p))
     const name = prefix ? key.slice(prefix.length) : null
     if (name && isRoleName(name) && !(ROLE_NAMES as readonly string[]).includes(name)) names.add(name)
   }

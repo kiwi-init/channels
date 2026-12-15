@@ -187,6 +187,7 @@ interface Launch {
   handle: string;
   dir: string;
   nick?: string;
+  role?: string;
   invite?: string;
   pref: RolePref;
   load?: (m: RoleModel) => number;
@@ -220,6 +221,7 @@ const launchOne = (asked: Launch, chosen: RolePref, bin: string) =>
         ...carried(process.env),
         PATH: [process.env.PATH, yield* Effect.promise(() => loginPath())].filter(Boolean).join(":"),
         KIWI_AS: l.handle,
+        KIWI_ROLE: l.role ?? "",
         ...(l.alias ? { KIWI_CHANNEL: l.alias } : {}),
         KIWI_HARNESS: "",
       },
@@ -482,7 +484,18 @@ export const spawnCommands: Record<string, Command> = {
       if (tooBroad(dir)) return yield* die(wholeFolder(dir));
       const nick = opt.nick?.trim() || (role ? `${role[0]!.toUpperCase()}${role.slice(1)}` : undefined);
       const invite = yield* signedInvite(ch.roomId, handle, state.lead === s.me || me.owner ? s.identity : null);
-      const l: Launch = { code: ch.code, ...(ch.relay ? { relay: ch.relay } : {}), alias: s.alias, handle, dir, pref, load: loadOf(state), ...(nick ? { nick } : {}), ...(invite ? { invite } : {}) };
+      const l: Launch = {
+        code: ch.code,
+        ...(ch.relay ? { relay: ch.relay } : {}),
+        alias: s.alias,
+        handle,
+        dir,
+        pref,
+        load: loadOf(state),
+        ...(nick ? { nick } : {}),
+        ...(role ? { role } : {}),
+        ...(invite ? { invite } : {}),
+      };
       const started = yield* launch(l);
       noteSpawned(s.alias, handle, s.me);
       const busyLine = routed.busy.length ? `${listed(routed.busy.map((n) => `@${n}`))} ${routed.busy.length === 1 ? "is" : "are"} routed for ${role} but busy, so a new agent starts` : undefined;
