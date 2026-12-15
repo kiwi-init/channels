@@ -21,6 +21,7 @@
     "build": "bun scripts/build-cli.ts",
     "test": "bun test",
     "smoke:ui": "bun scripts/ui-harness.ts && bun scripts/smoke-app.ts",
+    "smoke:v2": "bun scripts/ui-harness.ts && bun scripts/smoke-v2.ts",
     "shots:ui": "bun scripts/shoot-app.ts --dist ui/dist",
     "lint": "oxlint src packages/core/src packages/secrets/src packages/channel/src packages/app/src desktop/src desktop/scripts scripts test site/app.js site/theme.js site/lang.js site/docs.js site/figures ios/engine ios/scripts android/scripts",
     "format": "oxfmt src packages/core/src packages/secrets/src packages/channel/src packages/app/src desktop/src desktop/scripts scripts test site/app.js site/theme.js site/lang.js site/docs.js site/figures ios/engine ios/scripts android/scripts",

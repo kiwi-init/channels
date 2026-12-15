@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { Suspense, useEffect, useRef, useState } from "react"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 
 import { t } from "~/i18n/i18n"
@@ -8,12 +8,12 @@ import { keysHint, onMac } from "~/kit/keys"
 import { later } from "~/kit/later"
 import { openMenu } from "~/kit/menu-open"
 import { haptic } from "~/kit/haptic"
-import { UNDO_HOLD_MS } from "~/kit/hold"
 import { announce } from "~/kit/toasts"
 import { useApp, useGo, useNav } from "~/nav"
 import { useDismiss } from "~/v2/dismiss"
 import { V2_PALETTE } from "~/v2/flag"
-import { askedTiles, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
+import { readLater, useReading } from "~/v2/read-later"
+import { askedTiles, menuAt, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
 
 const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards))
 
@@ -55,39 +55,18 @@ function useModHeld(on: boolean): boolean {
   return held
 }
 
-function useReadLater(commit: (code: string) => void): { held: ReadonlySet<string>; read: (codes: string[]) => void } {
-  const [held, setHeld] = useState<ReadonlySet<string>>(new Set())
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
-  useEffect(() => {
-    const all = timers.current
-    return () => all.forEach((timer) => clearTimeout(timer))
-  }, [])
-  const read = useCallback(
-    (codes: string[]) => {
-      if (!codes.length) return
-      haptic("generic")
-      setHeld((was) => new Set([...was, ...codes]))
-      for (const code of codes) {
-        timers.current.set(
-          code,
-          setTimeout(() => {
-            timers.current.delete(code)
-            commit(code)
-            setHeld((was) => new Set([...was].filter((c) => c !== code)))
-          }, UNDO_HOLD_MS)
-        )
-      }
-      const undo = () => {
-        for (const code of codes) {
-          clearTimeout(timers.current.get(code))
-          timers.current.delete(code)
-        }
-        setHeld((was) => new Set([...was].filter((c) => !codes.includes(c))))
-      }
-      announce(codes.length === 1 ? t("v2.side.read.one") : t("v2.side.read.many", { count: codes.length }), "info", { label: t("v2.lead.undo"), run: undo })
-    },
-    [commit]
-  )
+function useReadLater(app: ReturnType<typeof useApp>["app"]): { held: ReadonlySet<string>; read: (codes: string[]) => void } {
+  const held = useReading()
+  const read = (codes: string[]) => {
+    const reads = codes.flatMap((code) => {
+      const tile = app.channels.find((c) => c.code === code)
+      return tile ? [{ code, run: () => app.actions.markChannelRead(code, tile.head) }] : []
+    })
+    if (!reads.length) return
+    haptic("generic")
+    const undo = readLater(reads)
+    announce(reads.length === 1 ? t("v2.side.read.one") : t("v2.side.read.many", { count: reads.length }), "info", { label: t("v2.lead.undo"), run: undo })
+  }
   return { held, read }
 }
 
@@ -134,14 +113,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   const all = projectCards(app.channels, app.home)
   const asked = askedTiles(app.channels)
   const current = nav.page === "channel" ? nav.channel : null
-  const commitRead = useCallback(
-    (code: string) => {
-      const tile = app.channels.find((c) => c.code === code)
-      if (tile) app.actions.markChannelRead(code, tile.head)
-    },
-    [app]
-  )
-  const later = useReadLater(commitRead)
+  const later = useReadLater(app)
   const cards = all.map((card) => (later.held.has(card.code) ? { ...card, unread: 0 } : card))
   const unread = cards.filter((card) => card.unread > 0 && card.needsYou === 0 && card.code !== current).map((card) => card.code)
   const after = (then: () => void) => {
@@ -280,8 +252,7 @@ function ChannelRow({
         onClick={pick}
         onContextMenu={(e) => {
           e.preventDefault()
-          const box = e.currentTarget.getBoundingClientRect()
-          onMenu({ x: box.left, y: box.bottom + 4 })
+          onMenu(menuAt(e.currentTarget.getBoundingClientRect(), { x: e.clientX, y: e.clientY }))
         }}
       >
         <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" title={state === "off" && card.coordinator ? t("v2.lead.side.off", { name: card.coordinator }) : undefined} />
