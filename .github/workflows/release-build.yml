@@ -27,10 +27,10 @@ permissions:
 env:
   # v2 ships as the Electron app; main (v1) stays on Electrobun.
   STABLE_SHELL: el
-  # The Rust kiwi (rust/, rust-release.yml), set by the repository variable RUST_KIWI:
+  # The Rust CLI, `channels` (rust/, rust-release.yml), set by the repository variable RUST_KIWI:
   #   off    not built
   #   build  built, signed and checked on every platform beside the TypeScript kiwi, which still ships (the default)
-  #   ship   also published (kiwi-rs-*), and the Electron app carries it as its kiwi
+  #   ship   also published (channels-<os>-<arch>), and the Electron app carries it as its kiwi
   RUST_KIWI: ${{ vars.RUST_KIWI || 'build' }}
   ELECTRON_LAST_MAC_ARM64: v0.26.0
   # The last Electrobun release candidate: its Macs must update into the Electron app.

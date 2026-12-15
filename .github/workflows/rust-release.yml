@@ -1,13 +1,13 @@
 name: rust-release
 
-# The Rust kiwi (rust/), built for every platform kiwi ships on, the way a release ships it:
+# The Rust CLI (rust/), built as `channels` (installed beside `chn`, and `kiwi` for one release) for every platform kiwi ships on, the way a release ships it:
 # macOS arm64 and x64 signed with the Developer ID and notarized, Linux x64 and arm64 static
 # (musl), Windows x64 and arm64 with a static C runtime. Each binary must run and say the
 # release's version (KIWI_VERSION), and stay under the size budget.
 #
 # release-build.yml calls this on every release and rehearsal while the TypeScript kiwi still
-# ships. Its `ship` input (RUST_KIWI=ship there) names the artifacts release-kiwi-rs-*, which
-# release.yml publishes; otherwise they are rust-kiwi-* and only kept for a few days.
+# ships. Its `ship` input (RUST_KIWI=ship there) names the artifacts release-channels-*, which
+# release.yml publishes; otherwise they are rust-channels-* and only kept for a few days.
 
 on:
   workflow_call:
@@ -41,7 +41,7 @@ env:
 
 jobs:
   kiwi:
-    name: kiwi-rs (${{ matrix.name }})
+    name: channels (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     environment: ${{ (!inputs.rehearsal || github.ref == 'refs/heads/main') && 'release' || '' }}
@@ -88,7 +88,7 @@ jobs:
         run: |
           cargo build --release --locked -p kiwi --target ${{ matrix.target }}
           mkdir -p ../dist
-          cp "target/${{ matrix.target }}/release/kiwi${{ matrix.exe }}" "../dist/kiwi-rs-${{ matrix.name }}${{ matrix.exe }}"
+          cp "target/${{ matrix.target }}/release/kiwi${{ matrix.exe }}" "../dist/channels-${{ matrix.name }}${{ matrix.exe }}"
 
       - if: runner.os == 'macOS'
         uses: ./.github/actions/mac-keychain
@@ -104,7 +104,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           REHEARSAL: ${{ inputs.rehearsal }}
         run: |
-          f="dist/kiwi-rs-${{ matrix.name }}"
+          f="dist/channels-${{ matrix.name }}"
           if [ "${EL_SIGN:-}" != 1 ]; then
             if [ "${{ inputs.ship }}" = true ] && [ "$REHEARSAL" != true ]; then echo "::error::a shipped Mac kiwi must be signed: no Developer ID here"; exit 1; fi
             echo "no Developer ID here: ad-hoc signed, not notarized"
@@ -112,7 +112,7 @@ jobs:
             exit 0
           fi
           id=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)
-          codesign --force --options runtime --timestamp --identifier com.kiwiinit.kiwi --sign "$id" "$f"
+          codesign --force --options runtime --timestamp --identifier com.kiwiinit.channels.cli --sign "$id" "$f"
           codesign --verify --strict --verbose=2 "$f"
           # A bare binary can't be stapled: Gatekeeper finds its ticket online. Notarizing a zip of it
           # registers the binary's own signature.
@@ -122,7 +122,7 @@ jobs:
 
       - name: It runs and says this release's version
         run: |
-          f="dist/kiwi-rs-${{ matrix.name }}${{ matrix.exe }}"
+          f="dist/channels-${{ matrix.name }}${{ matrix.exe }}"
           case "${{ matrix.name }}" in
             windows-arm64) echo "built on x64: an arm64 kiwi.exe can't run here"; file "$f" 2>/dev/null || true; exit 0 ;;
             darwin-x64) run=(arch -x86_64 "$f"); arch -x86_64 /usr/bin/true 2>/dev/null || { echo "no Rosetta here: not run"; lipo -archs "$f"; exit 0; } ;;
@@ -139,7 +139,7 @@ jobs:
       - name: Pack and check the size budget
         working-directory: dist
         run: |
-          f="kiwi-rs-${{ matrix.name }}${{ matrix.exe }}"
+          f="channels-${{ matrix.name }}${{ matrix.exe }}"
           case "${{ matrix.name }}" in *-arm64) bcj=--arm64 ;; *) bcj=--x86 ;; esac
           gzip -9 -n -k "$f"
           xz "$bcj" --lzma2=preset=9 -T0 -k "$f" 2>/dev/null || xz --lzma2=preset=9 -k "$f"
@@ -147,14 +147,14 @@ jobs:
           raw=$(wc -c < "$f"); gz=$(wc -c < "$f.gz"); xzb=$(wc -c < "$f.xz")
           line="| ${{ matrix.name }} | $raw | $xzb | $gz |"
           echo "$line"
-          { echo "| kiwi-rs | bytes | .xz | .gz |"; echo "|---|---:|---:|---:|"; echo "$line"; } >> "$GITHUB_STEP_SUMMARY"
-          [ "$raw" -le "$SIZE_BUDGET" ] || { echo "::error::kiwi-rs-${{ matrix.name }} is $raw bytes, over its $SIZE_BUDGET budget"; exit 1; }
+          { echo "| channels | bytes | .xz | .gz |"; echo "|---|---:|---:|---:|"; echo "$line"; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$raw" -le "$SIZE_BUDGET" ] || { echo "::error::channels-${{ matrix.name }} is $raw bytes, over its $SIZE_BUDGET budget"; exit 1; }
 
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.ship && !inputs.rehearsal && 'release-' || 'rust-' }}kiwi-rs-${{ matrix.name }}
+          name: ${{ inputs.ship && !inputs.rehearsal && 'release-' || 'rust-' }}channels-${{ matrix.name }}
           retention-days: ${{ inputs.ship && !inputs.rehearsal && 0 || 3 }}
-          path: dist/kiwi-rs-*
+          path: dist/channels-*
           if-no-files-found: error
           overwrite: true
