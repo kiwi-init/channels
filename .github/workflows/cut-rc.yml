@@ -1,0 +1,106 @@
+name: cut-rc
+
+# Cuts a v2 release candidate without a laptop: tags a commit of v2 as vYYYY.M.PATCH-rc.N
+# and lets release.yml (which runs on that tag push) gate, build and publish it.
+#
+# Cloud sessions can't push tags, so they start this instead:
+#   gh api -X POST repos/kiwi-init/channels/actions/workflows/cut-rc.yml/dispatches \
+#     -f ref=main -f "inputs[tag]=v2026.12.10-rc.1"
+#
+# The tag is created with the Bus app's token, not GITHUB_TOKEN: a ref that GITHUB_TOKEN creates
+# starts no workflows, so release.yml would never run. A pull request that edits this file runs it
+# as a dry run: every check, and minting the token, but no tag.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The RC tag, like v2026.12.10-rc.1 (tag the next RC above the next stable)"
+        required: true
+      sha:
+        description: "The v2 commit to tag (default: the tip of v2)"
+        default: ""
+      dry-run:
+        description: "Check everything, create no tag"
+        type: boolean
+        default: false
+  pull_request:
+    paths: [.github/workflows/cut-rc.yml]
+
+concurrency:
+  group: cut-rc
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  cut:
+    name: cut-rc
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag || 'v2026.12.99-rc.1' }}
+      SHA_IN: ${{ inputs.sha }}
+      DRY: ${{ github.event_name == 'pull_request' || inputs.dry-run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v2
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag and the commit
+        id: check
+        run: |
+          [[ "$TAG" =~ ^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}-rc\.[0-9]{1,6}$ ]] || {
+            echo "::error::$TAG isn't vYYYY.M.PATCH-rc.N: this workflow only cuts release candidates (stable releases are tagged on main)"
+            exit 1
+          }
+          git fetch --tags --force origin
+          if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
+            echo "::error::$TAG already exists (on $(git rev-parse --short "refs/tags/$TAG^{commit}")): pick the next rc number"
+            exit 1
+          fi
+          sha=$(git rev-parse --verify "${SHA_IN:-origin/v2}^{commit}") || {
+            echo "::error::$SHA_IN isn't a commit here"
+            exit 1
+          }
+          git merge-base --is-ancestor "$sha" origin/v2 || {
+            echo "::error::$sha isn't on v2: release candidates are tags on commits of v2"
+            exit 1
+          }
+          # A stable vX outranks vX-rc.N, so RC users would fall back to it: warn when this RC
+          # sits at or below a stable tag that already exists.
+          base=${TAG%-rc.*}
+          newest=$(git tag -l 'v*' | grep -Ev -- '-' | sort -V | tail -1)
+          if [ -n "$newest" ] && [ "$(printf '%s\n%s\n' "$base" "$newest" | sort -V | tail -1)" = "$newest" ]; then
+            echo "::warning::$TAG ranks below the stable $newest, so RC-track apps would stay on $newest: tag the next RC above the next stable"
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "will tag $sha ($(git log -1 --format=%s "$sha")) as $TAG"
+
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BUS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BUS_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SHA: ${{ steps.check.outputs.sha }}
+        run: |
+          if [ "$DRY" = "true" ]; then
+            echo "dry run: would create refs/tags/$TAG at $SHA"
+            gh api "repos/$GITHUB_REPOSITORY" --jq '"token can read " + .full_name'
+            exit 0
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA" > /dev/null
+          echo "created $TAG at $SHA"
+          {
+            echo "### $TAG"
+            echo "Tagged \`$SHA\` on v2. release.yml now gates it on v2's push CI, then builds and publishes."
+            echo "Watch: https://github.com/$GITHUB_REPOSITORY/actions/workflows/release.yml?query=branch%3A$TAG"
+          } >> "$GITHUB_STEP_SUMMARY"
