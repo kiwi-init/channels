@@ -298,21 +298,31 @@ describe("agents coordinating through the CLI", () => {
     }
   });
 
-  test("facts are shared and last write wins", async () => {
+  test("notes are memory: shared, last write wins, and kiwi note and kiwi memory read the same note", async () => {
     await ok(mac, "note", "mac.ip", "192.168.1.20");
     await ok(win, "note", "mac.ip", "192.168.1.21");
     expect((await ok(lead, "note", "mac.ip")).trim()).toBe("192.168.1.21");
-    expect(await ok(lead, "note")).toContain("mac.ip = 192.168.1.21  (win, ");
+    expect((await ok(lead, "memory", "mac-ip")).trim()).toBe("192.168.1.21");
+    expect(await ok(lead, "note")).toContain("  mac-ip: 192.168.1.21 (win)");
+    expect(await ok(lead, "memory")).toContain("  mac-ip: 192.168.1.21 (win)");
     expect((await run(lead, "note", "nope")).code).toBe(2);
+  });
+
+  test("settings keep their keys under kiwi note and stay out of memory", async () => {
+    await ok(lead, "note", "role.reviewer", "codex - high");
+    expect((await ok(lead, "note", "role.reviewer")).trim()).toBe("codex - high");
+    expect(await ok(lead, "note")).toContain("role.reviewer = codex - high");
+    expect(await ok(lead, "memory")).not.toContain("role");
+    expect(await ok(lead, "note", "role.reviewer", "--clear")).toBe("cleared role.reviewer\n");
   });
 
   test("clearing a note says so, and a note that isn't there is refused instead of posting an unset", async () => {
     await ok(mac, "note", "build.cache", "warm");
-    expect(await ok(win, "note", "build.cache", "--clear")).toBe("cleared build.cache\n");
+    expect(await ok(win, "note", "build.cache", "--clear")).toBe('forgot memory note "build-cache"\n');
     expect((await run(lead, "note", "build.cache")).code).toBe(2);
     const again = await run(win, "note", "build.cache", "--clear");
     expect(again.code).toBe(2);
-    expect(again.err).toContain('no note "build.cache" to clear');
+    expect(again.err).toContain('no memory note "build-cache" to forget');
   });
 
   test("role addressing and the status snapshot", async () => {
@@ -321,7 +331,7 @@ describe("agents coordinating through the CLI", () => {
     expect(status).toContain("waiting on you (1)");
     expect(status).toContain("status of the v2 client?");
     expect(status).toMatch(/tasks \(\d+ open, 2 done \(1 cancelled\)\)/);
-    expect(status).toContain("mac.ip = 192.168.1.21");
+    expect(status).toContain("mac-ip: 192.168.1.21 (win)");
   });
 });
 

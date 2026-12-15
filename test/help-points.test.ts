@@ -9,7 +9,7 @@ const known = (word: string): boolean => COMMANDS.has(word);
 describe("kiwi help sends you to help that is there", () => {
   test("an old name shows what it is now, and that command's part", () => {
     expect(helpFor("tasks", known)).toBe(`kiwi tasks is now kiwi task\n\n${helpFor("task", known)}`);
-    expect(helpFor("unset", known)).toStartWith("kiwi unset is now kiwi note KEY --clear\n\n  kiwi note ");
+    expect(helpFor("unset", known)).toStartWith("kiwi unset is now kiwi memory TOPIC --clear\n\n  kiwi memory ");
     for (const [old, now] of Object.entries(RENAMED)) if (hasHelp(now.split(" ")[0]!, known)) expect([old, helpFor(old, known).startsWith("no help")]).toEqual([old, false]);
   });
 

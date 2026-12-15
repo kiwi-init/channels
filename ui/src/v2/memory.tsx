@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { isTopic, MEMORY_FACT, MEMORY_MAX, memoryOf, summaryOf, topicOf, type MemoryNote } from "@kiwi/core/memory.ts"
+import { isTopic, MEMORY_MAX, memoryOf, summaryOf, topicOf, type MemoryNote } from "@kiwi/core/memory.ts"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
@@ -27,13 +27,16 @@ export function MemoryPage({ channel }: { channel: Channel }) {
   const [query, setQuery] = useState("")
   const can = channel.youOwn || !!channel.youTrusted
   const shown = notesShown(notes, query)
-  const save = (topic: string, text: string) => {
+  // A note kept under an older plain key moves to memory.TOPIC when it's saved.
+  const save = (topic: string, text: string, was = "") => {
     haptic("generic")
-    app.actions.setFact(channel.code, `${MEMORY_FACT}${topic}`, text)
+    const key = `memory.${topic}`
+    app.actions.setFact(channel.code, key, text)
+    if (was && was != key) app.actions.clearFact(channel.code, was)
   }
-  const forget = (topic: string) => {
+  const forget = (note: MemoryNote) => {
     haptic("levelChange")
-    app.actions.clearFact(channel.code, `${MEMORY_FACT}${topic}`)
+    app.actions.clearFact(channel.code, note.key)
     setOpen(null)
   }
   return (
@@ -81,8 +84,8 @@ export function MemoryPage({ channel }: { channel: Channel }) {
               open={open === n.topic}
               can={can}
               onToggle={() => setOpen(open === n.topic ? null : n.topic)}
-              onSave={(text) => save(n.topic, text)}
-              onForget={() => forget(n.topic)}
+              onSave={(text) => save(n.topic, text, n.key)}
+              onForget={() => forget(n)}
             />
           ))}
         </ul>

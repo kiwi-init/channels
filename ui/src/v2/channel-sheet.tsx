@@ -8,11 +8,8 @@ import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Icon, type IconName } from "~/kit/icons"
-import { isMemoryKey } from "@kiwi/core/memory.ts"
 import { QUIET_MINUTES } from "@kiwi/core/protocol.ts"
-import { AREA_FACT, ROLE_FACT, ROUTE_FACT } from "@kiwi/core/roles.ts"
-import { RAN_FACT, SCHEDULE_FACT } from "@kiwi/core/schedules.ts"
-import { End, Facts, General, GitHub, Tasks } from "~/modals/channel-settings"
+import { End, General, GitHub, Tasks } from "~/modals/channel-settings"
 import type { Channel } from "~/model"
 import { type ChannelTab, useApp } from "~/nav"
 import { QuietSlider } from "~/v2/quiet-slider"
@@ -24,8 +21,6 @@ import { useTrap } from "~/v2/trap"
 
 import { SchedulesPage } from "~/v2/schedules"
 
-const hiddenNote = (key: string): boolean => isMemoryKey(key) || [ROLE_FACT, ROUTE_FACT, AREA_FACT, SCHEDULE_FACT, RAN_FACT].some((prefix) => key.startsWith(prefix))
-
 const SECTIONS: readonly (readonly [ChannelTab, Key, IconName])[] = [
   ["overview", "v2.ov.title", "home"],
   ["general", "modals.channel.settings.tab.general", "gear"],
@@ -35,16 +30,15 @@ const SECTIONS: readonly (readonly [ChannelTab, Key, IconName])[] = [
   ["rooms", "modals.channel.settings.tab.rooms", "thread"],
   ["tasks", "modals.channel.settings.tab.tasks", "check"],
   ["github", "modals.channel.settings.tab.github", "github"],
-  ["notes", "modals.channel.settings.tab.notes", "edit"],
 ]
 
 export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel; tab?: ChannelTab | undefined; end?: true | undefined; onClose: () => void }) {
   const { app, go, toast } = useApp()
   const own = channel.youOwn
   const [ending, setEnding] = useState(!!end)
-  const sections = SECTIONS.filter(([id]) => id !== "notes" || (channel.facts ?? []).some((f) => !hiddenNote(f.key)))
-  const [picked, setPicked] = useState<ChannelTab>(tab ?? "overview")
-  const section = sections.some(([id]) => id === picked) ? picked : "overview"
+  // Notes and memory are one thing now: a link to the old Notes tab opens Memory.
+  const [picked, setPicked] = useState<ChannelTab>(tab === "notes" ? "memory" : (tab ?? "overview"))
+  const section = SECTIONS.some(([id]) => id === picked) ? picked : "overview"
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
   useEffect(() => {
@@ -61,7 +55,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
         <nav className="v2-sheet-side" aria-label={t("modals.channel.settings.sections")}>
           <h1 className="v2-sheet-title">{channel.title}</h1>
           <ul>
-            {sections.map(([id, label, icon]) => {
+            {SECTIONS.map(([id, label, icon]) => {
               const on = section === id
               return (
                 <li key={id}>
@@ -91,7 +85,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
             </button>
             <div className="v2-sheet-body set-body" key={section}>
               <div className="set-head">
-                <h2 className="set-title">{t(sections.find(([id]) => id === section)![1])}</h2>
+                <h2 className="set-title">{t(SECTIONS.find(([id]) => id === section)![1])}</h2>
                 {section === "memory" && <p className="set-lede">{t("v2.memory.note")}</p>}
                 {section === "schedules" && <p className="set-lede">{t("v2.sched.note")}</p>}
               </div>
@@ -119,10 +113,8 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
                     />
                   }
                 />
-              ) : section === "github" ? (
-                <GitHub channel={channel} undo />
               ) : (
-                <Facts channel={{ ...channel, facts: (channel.facts ?? []).filter((f) => !hiddenNote(f.key)) }} undo />
+                <GitHub channel={channel} undo />
               )}
             </div>
           </div>

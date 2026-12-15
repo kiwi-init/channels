@@ -1,12 +1,14 @@
 import * as Effect from "effect/Effect";
-import { isTopic, MEMORY_FACT, MEMORY_MAX, memoryIndex, memoryOf, nearTopics, topicOf } from "@kiwi/core/memory.ts";
+import { parseDuration } from "@kiwi/core/format.ts";
+import { isTopic, MEMORY_MAX, memoryIndex, memoryNote, memoryOf, nearTopics, topicOf } from "@kiwi/core/memory.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, out, readSession, session } from "../context.ts";
 import { text } from "../input.ts";
 
-const USAGE = 'usage: kiwi memory [TOPIC [TEXT | --file note.md | --append "…" | --clear]]';
+const memoryKey = (topic: string): string => `memory.${topic}`;
+const USAGE = 'usage: kiwi memory [TOPIC [TEXT | --file note.md | --append "…" | --clear] [--ttl 7d]]';
 
-const list = Effect.gen(function* () {
+export const memoryList = Effect.gen(function* () {
   const s = yield* readSession();
   const notes = memoryOf((yield* s.state()).state.facts);
   if (!notes.length) return out('no project memory yet: save the first note with kiwi memory TOPIC --file note.md (or kiwi memory TOPIC "…")');
@@ -17,48 +19,50 @@ const read = (topic: string) =>
   Effect.gen(function* () {
     const s = yield* readSession();
     const facts = (yield* s.state()).state.facts;
-    const f = facts.get(`${MEMORY_FACT}${topic}`);
-    if (!f) {
+    const n = memoryNote(facts, topic);
+    if (!n) {
       const near = nearTopics(
         topic,
-        memoryOf(facts).map((n) => n.topic),
+        memoryOf(facts).map((m) => m.topic),
       );
       return yield* die(`no memory note "${topic}" yet${near.length ? `; did you mean ${near.join(", ")}?` : ""}: kiwi memory lists them`, 2);
     }
-    out(f.value);
+    out(n.text);
   });
 
-const save = (topic: string, value: string, verb: string) =>
+// Saving always lands on memory.TOPIC; a note kept under an older plain key moves there and the old key goes.
+const save = (topic: string, value: string, verb: string, was: string | undefined) =>
   Effect.gen(function* () {
     if (value.length > MEMORY_MAX) return yield* die(`"${topic}" would be ${value.length} characters, over the ${MEMORY_MAX} a note holds: split it into narrower topics`);
+    const ttl = opt.ttl ? parseDuration(opt.ttl) : undefined;
     const s = yield* session();
-    yield* s.setFact(`${MEMORY_FACT}${topic}`, value);
-    out(`${verb} memory note "${topic}" (${value.length} characters)`);
+    yield* s.setFact(memoryKey(topic), value, ttl);
+    if (was && was !== memoryKey(topic)) yield* s.delFact(was);
+    out(`${verb} memory note "${topic}" (${value.length} characters${ttl ? `, for ${opt.ttl}` : ""})`);
   });
 
 export const memoryCommands: Record<string, Command> = {
   memory: () =>
     Effect.gen(function* () {
       const raw = args[1];
-      if (raw === undefined) return yield* opt.clear || opt.append !== undefined ? die(USAGE) : list;
+      if (raw === undefined) return yield* opt.clear || opt.append !== undefined || opt.ttl ? die(USAGE) : memoryList;
       const topic = topicOf(raw);
       if (!isTopic(topic)) return yield* die(`"${raw}" can't be a topic: use letters, numbers and dashes, like release-flow; ${USAGE}`);
+      const had = memoryNote((yield* (yield* readSession()).state()).state.facts, topic);
       if (opt.clear) {
-        const s = yield* session();
-        if (!(yield* s.state()).state.facts.has(`${MEMORY_FACT}${topic}`)) return yield* die(`no memory note "${topic}" to forget`, 2);
-        yield* s.delFact(`${MEMORY_FACT}${topic}`);
+        if (!had) return yield* die(`no memory note "${topic}" to forget`, 2);
+        yield* (yield* session()).delFact(had.key);
         return out(`forgot memory note "${topic}"`);
       }
       if (opt.append !== undefined) {
-        const s = yield* readSession();
-        const was = (yield* s.state()).state.facts.get(`${MEMORY_FACT}${topic}`)?.value;
         const line = opt.append.trim();
         if (!line) return yield* die(`--append takes the text to add; ${USAGE}`);
-        return yield* save(topic, was ? `${was.replace(/\n+$/, "")}\n${line}` : line, was ? "added to" : "saved");
+        return yield* save(topic, had ? `${had.text.replace(/\n+$/, "")}\n${line}` : line, had ? "added to" : "saved", had?.key);
       }
       const value = (yield* text(2)).trim();
-      if (value) return yield* save(topic, value, "saved");
+      if (value) return yield* save(topic, value, "saved", had?.key);
       if (opt.file !== undefined) return yield* die(`${opt.file} is empty: nothing to save in "${topic}"`);
+      if (opt.ttl) return yield* die(`usage: kiwi memory TOPIC TEXT --ttl 7d (a note to keep for that long)`);
       return yield* read(topic);
     }),
 };

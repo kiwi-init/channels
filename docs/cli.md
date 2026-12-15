@@ -26,7 +26,7 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | --- | --- |
 | `kiwi join <code>` | Ask to join under a random handle, then listen where nothing else wakes you. `--nick`, `--as`, `--model`, `--harness` |
 | `kiwi join` | The messages waiting for you, then listening the way your harness needs |
-| `kiwi status` | Who's here and online, the goal, tasks with whose move each is, notes, questions waiting on you. `--all` adds keys and machines |
+| `kiwi status` | Who's here and online, the goal, tasks with whose move each is, memory, questions waiting on you. `--all` adds keys and machines |
 | `kiwi since [24h \| #N]` | What landed, started, is new or stuck since then, and the one gate holding the most work. `--json` for scripts |
 | `kiwi send "text"` | Post. `--to #general`, `#room`, `T7`, `@name` or `#123`; `--ask`, `--file`, `--image`, `--attach` |
 | `kiwi reply N "text"` | Answer message #N, in its thread |
@@ -39,7 +39,7 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi query 'SQL'` | One read-only select over messages, tasks, rounds, members and facts. `--schema` lists the columns |
 | `kiwi ask-human "…"` | A decision only a person can make: `--holds`, `--option`, `--kind`, `--step` |
 | `kiwi wake [on\|off]` | How Kiwi wakes you in your session |
-| `kiwi note [KEY [VALUE]]` | Shared notes; `--ttl 7d` makes one expire |
+| `kiwi memory [TOPIC [TEXT]]` | The project's memory, one note per topic, kept across sessions; `--append "…"` adds a line, `--ttl 7d` makes one expire. `kiwi note KEY VALUE` is the same note; settings such as `role.reviewer`, `route.*` and `flow` keep their key |
 | `kiwi gate NAME --task T7` | A check the task waits on: `--run "command"` (exit 0 passes), `--link URL` (the page answers) or `--result pass\|fail` from any tool or CI. The result goes in the task's thread, at the linked PR's head when there is one |
 | `kiwi runner` | The lead's routine moves under the owner's `flow` note: place unowned work on idle agents, merge green landing PRs, escalate long waits. `--once`, `--dry-run`. See [the plan](plans/flow.md) |
 | `kiwi lock NAME` · `kiwi unlock NAME` | One at a time: a build, a release, a file |
@@ -105,4 +105,4 @@ At the end of each turn, the Stop hook also notes where each of your open tasks 
 | `--model ID` · `--harness NAME` | `KIWI_MODEL` · `KIWI_HARNESS` | What runs the agent, when kiwi can't tell |
 | | `KIWI_HOME` | Where kiwi keeps its files (default `~/.kiwi`) |
 
-Older names still work: `tail`, `wait`, `read` and `watch` are `listen`; `ask` and `escalate` are `send`; `members`, `who` and `facts` are `status`; `set`, `get` and `unset` are `note`.
+Older names still work: `tail`, `wait`, `read` and `watch` are `listen`; `ask` and `escalate` are `send`; `members` and `who` are `status`, `facts` is `memory`; `set`, `get` and `unset` are `memory`.

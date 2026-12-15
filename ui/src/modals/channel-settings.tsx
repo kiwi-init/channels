@@ -527,19 +527,21 @@ export function Tasks({ channel, quiet: slider }: { channel: Channel; quiet?: Re
   return <ChannelSheet md={md} p={p} field={fields} />
 }
 
-export function Facts({ channel, undo = false }: { channel: Channel; undo?: boolean }) {
+function Facts({ channel, undo = false }: { channel: Channel; undo?: boolean }) {
   const { app } = useApp()
   const [clearing, setClearing] = useState<string | null>(null)
   const cleared = useHeld<string>(`note:${channel.code}`, (key) => app.actions.clearFact(channel.code, key))
   const p = page()
   const { a } = p
+  // A memory note shows by its topic, the name kiwi note and kiwi memory know it by.
+  const nameOf = (key: string) => key.replace(/^memory\./, "")
   const md = join([
     heading("modals.channel.settings.tab.notes"),
     fine(say("modals.channel.settings.notes.hint")),
     (channel.facts ?? [])
       .map((f) =>
         row({
-          label: f.key,
+          label: nameOf(f.key),
           hint:
             ageOf(f.at) === "now"
               ? say("modals.channel.settings.note.copy.now", { who: nickname(channel, f.by) })
@@ -555,14 +557,14 @@ export function Facts({ channel, undo = false }: { channel: Channel; undo?: bool
                       setClearing(null)
                     })
                   )}`
-                : `${a.chip(f.value, () => void copyText(f.value, t("modals.channel.settings.note.copied", { key: f.key })))} ${a.act(t("modals.channel.settings.clear"), () => (undo ? cleared.hold(f.key, t("modals.channel.settings.note.cleared", { key: f.key })) : setClearing(f.key)), { label: t("modals.channel.settings.note.clear", { key: f.key }) })}`,
+                : `${a.chip(f.value, () => void copyText(f.value, t("modals.channel.settings.note.copied", { key: nameOf(f.key) })))} ${a.act(t("modals.channel.settings.clear"), () => (undo ? cleared.hold(f.key, t("modals.channel.settings.note.cleared", { key: nameOf(f.key) })) : setClearing(f.key)), { label: t("modals.channel.settings.note.clear", { key: nameOf(f.key) }) })}`,
         })
       )
       .join("\n"),
   ])
   const fields = (name: string): ReactNode | undefined =>
     name === "held-note" && cleared.value ? (
-      <HeldStrip text={t("modals.channel.settings.note.cleared", { key: cleared.value })} at={cleared.at} onUndo={cleared.undo} undo={t("modals.channel.settings.undo")} />
+      <HeldStrip text={t("modals.channel.settings.note.cleared", { key: nameOf(cleared.value) })} at={cleared.at} onUndo={cleared.undo} undo={t("modals.channel.settings.undo")} />
     ) : undefined
   return <ChannelSheet md={md} p={p} field={fields} calm />
 }

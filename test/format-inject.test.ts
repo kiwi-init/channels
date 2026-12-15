@@ -102,8 +102,10 @@ test("a newline, CR, line separator and RTL override cannot start a new row", ()
     rounds: [],
   };
   state.tasks.set(3, task);
-  const fact: Fact = { key: PWN, value: PWN, by: "mac", ts: 0, seq: 2 };
-  state.facts.set("k", fact);
+  // A setting prints its whole value under its key; a memory note prints only its first line.
+  const fact: Fact = { key: `role.${PWN}`, value: PWN, by: "mac", ts: 0, seq: 2 };
+  state.facts.set(fact.key, fact);
+  state.facts.set("k", { key: "k", value: PWN, by: "mac", ts: 0, seq: 3 });
 
   const status = formatStatus({
     alias: "c",

@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { isMemoryKey, isTopic, memoryIndex, memoryOf, MEMORY_RULE, nearTopics, summaryOf, topicOf } from "@kiwi/core/memory.ts";
+import { isMemoryKey, isSettingKey, isTopic, memoryIndex, memoryOf, MEMORY_RULE, nearTopics, summaryOf, topicOf } from "@kiwi/core/memory.ts";
+import { endedKey } from "@kiwi/core/finished.ts";
+import { AREA_FACT, ROLE_FACT, ROUTE_FACT } from "@kiwi/core/roles.ts";
+import { RAN_FACT, SCHEDULE_FACT } from "@kiwi/core/schedules.ts";
+import { leadCheckpointKey } from "@kiwi/core/state.ts";
 import { briefText } from "../src/brief.ts";
 
 const facts = new Map([
@@ -7,15 +11,36 @@ const facts = new Map([
   ["memory.prefs", { value: "Jonatas wants results, not questions.", by: "maya", ts: 30 }],
   ["memory.Bad Topic", { value: "x", by: "atlas", ts: 40 }],
   ["staging", { value: "https://staging", by: "win", ts: 50 }],
+  ["role.reviewer", { value: "codex", by: "win", ts: 60 }],
 ]);
 
 describe("project memory", () => {
-  test("notes are memory.<topic> facts, newest first, and other facts aren't notes", () => {
+  test("notes are memory.<topic> facts and older plain notes, newest first; settings aren't notes", () => {
     const notes = memoryOf(facts);
-    expect(notes.map((n) => n.topic)).toEqual(["prefs", "release-flow"]);
+    expect(notes.map((n) => n.topic)).toEqual(["staging", "prefs", "release-flow"]);
+    expect(notes[0]).toMatchObject({ topic: "staging", key: "staging", text: "https://staging" });
+    expect(notes[1]?.key).toBe("memory.prefs");
     expect(isMemoryKey("memory.prefs")).toBe(true);
     expect(isMemoryKey("staging")).toBe(false);
     expect(isMemoryKey("memory.Bad Topic")).toBe(false);
+  });
+
+  test("an older plain note reads under its key as a topic, and a memory note on that topic wins", () => {
+    const old = new Map([
+      ["release.date", { value: "Friday", by: "win", ts: 5, expires: 99 }],
+      ["memory.prefs", { value: "new", by: "maya", ts: 2 }],
+      ["Prefs", { value: "old", by: "maya", ts: 1 }],
+    ]);
+    expect(memoryOf(old)).toEqual([
+      { topic: "release-date", key: "release.date", text: "Friday", by: "win", ts: 5 },
+      { topic: "prefs", key: "memory.prefs", text: "new", by: "maya", ts: 2 },
+    ]);
+  });
+
+  test("the setting keys kept out of memory match the keys the app writes", () => {
+    for (const key of [`${ROLE_FACT}x`, `${ROUTE_FACT}x`, `${AREA_FACT}x`, `${SCHEDULE_FACT}x`, `${RAN_FACT}x`, endedKey("x"), leadCheckpointKey("x"), "answering #3", "flow", "next"])
+      expect(isSettingKey(key)).toBe(true);
+    for (const key of ["staging", "flow.x", "nextjs", "roles", "memory.x"]) expect(isSettingKey(key)).toBe(false);
   });
 
   test("a topic is typed loosely and stored as a short slug", () => {
@@ -29,8 +54,8 @@ describe("project memory", () => {
   test("the index shows each note's first line, without a heading's marks", () => {
     expect(summaryOf("\n# Release flow\nTag RCs")).toBe("Release flow");
     const index = memoryIndex(memoryOf(facts));
-    expect(index[0]).toContain("project memory (2 notes;");
-    expect(index[2]).toBe("  release-flow: Release flow (atlas)");
+    expect(index[0]).toContain("project memory (3 notes;");
+    expect(index[3]).toBe("  release-flow: Release flow (atlas)");
     expect(memoryIndex([])).toEqual([]);
   });
 
