@@ -101,7 +101,7 @@ export function sendOptions(state: ChannelState, messages: readonly Wire[], me: 
 function inDoc(state: Pick<ChannelState, "docs">, me: string, where: Exclude<Where, { kind: "theirs" }>, opts: SendExtras): SendExtras {
   if (!opts.block || opts.block.th) return opts
   const { block, ...rest } = opts
-  const th = state.docs.get(docThread(where.kind === "dm" ? dmPlace(me, where.with) : where.kind === "room" ? { kind: "room", room: where.room } : { kind: "task", task: where.task }))
+  const th = state.docs.get(docThread(where.kind === "dm" ? dmPlace(me, where.with) : where))
   return th ? { ...rest, block: { th, id: block.id } } : rest
 }
 
@@ -456,17 +456,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const holdLine = useCallback(
     (where: Where, text: string, opts: SendExtras): (() => void) => {
       const key = nextUnsentKey()
-      const waiting: Pending = {
-        key,
-        where,
-        text: text.trim(),
-        at: Date.now(),
-        id: newSendId(),
-        ...(opts.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
-        ...(opts.block ? { block: opts.block } : {}),
-        ...(opts.media ? { media: opts.media } : {}),
-      }
-      setPending((list) => [...list, waiting])
+      setPending((list) => [...list, { ...opts, key, where, text: text.trim(), at: Date.now(), id: newSendId() }])
       return () => discard(key)
     },
     [setPending, discard]
