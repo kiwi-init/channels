@@ -9,7 +9,7 @@ interface Step {
   run?: string;
 }
 
-const ci = Bun.YAML.parse(await Bun.file(".github/workflows/ci.yml").text()) as { jobs: Record<string, { steps?: Step[] }> };
+const ci = Bun.YAML.parse(await Bun.file(".depot/workflows/ci.yml").text()) as { jobs: Record<string, { steps?: Step[] }> };
 const script = ci.jobs.plan?.steps?.find((s) => s.id === "plan")?.run;
 if (!script) throw new Error("ci.yml's plan job has no step with id plan; update this test");
 
@@ -42,7 +42,7 @@ describe("which jobs CI runs (T5174)", () => {
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-distros" }))).toEqual(["desktop-linux", "desktop-distros"]);
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-distros", RELEASE: "2026.12.7" }))).toEqual(["desktop-distros"]);
     const push = plan({ EVENT: "push" });
-    expect(Object.keys(push).filter((k) => !push[k])).toEqual(["shots", "desktop-distros", "ios", "android", "desktop-windows", "desktop-el-pack"]);
+    expect(Object.keys(push).filter((k) => !push[k])).toEqual(["shots", "desktop-distros", "ios", "android", "desktop-el-pack"]);
     const unnamed = picked(plan({ EVENT: "workflow_dispatch", JOBS: "" }));
     expect(unnamed).not.toContain("desktop-distros");
     expect(unnamed).not.toContain("shots");

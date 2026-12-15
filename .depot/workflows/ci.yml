@@ -74,17 +74,6 @@ jobs:
           for j in $pick; do case " $all $optional " in *" $j "*) ;; *) echo "no job named $j; the jobs are: $all $optional"; exit 1 ;; esac; done
           json=$(for j in $all $optional; do case " $pick " in *" $j "*) v=true ;; *) v=false ;; esac; printf '"%s":%s,' "$j" "$v"; done)
           echo "run={${json%,}}" >> "$GITHUB_OUTPUT"
-      - run: |
-          legs='["repo / static","test / unit, 1/3","test / unit, 2/3","test / unit, 3/3","test / flows, 1/2","test / flows, 2/2","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / fuzz","desktop / mac","desktop / linux, ubuntu-24.04","cli / macos","ci-ok"]'
-          printf '%s' "$legs" > ci-legs.json
-        if: github.event_name == 'push'
-      - name: upload the expected legs manifest
-        if: github.event_name == 'push'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-legs
-          path: ci-legs.json
-          retention-days: 90
 
   desktop-el-pack:
     name: desktop / electron pack, ${{ matrix.platform }} ${{ matrix.arch }}
@@ -607,7 +596,7 @@ jobs:
           find "$debs" -maxdepth 1 -name '*.deb' | wc -l > "$RUNNER_TEMP/debs-before"
           echo "Dir::Cache::Archives \"$debs/\";" | sudo tee /etc/apt/apt.conf.d/90linux-debs > /dev/null
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libpipewire-0.3-dev bison bubblewrap xdg-dbus-proxy xvfb xauth xdotool x11-utils squashfs-tools gnome-keyring libsecret-tools dbus ${{ matrix.drive && 'weston xwayland kwin-wayland plasma-wayland-protocols libkf6iconthemes-dev qt6-base-dev qt6-svg-plugins breeze-icon-theme sway swaybg grim gsettings-desktop-schemas libglib2.0-bin libwayland-dev python3-gi gir1.2-gtk-3.0 gir1.2-gdkpixbuf-2.0 openbox wmctrl' || '' }}
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libpipewire-0.3-dev bison bubblewrap xdg-dbus-proxy xvfb xauth xdotool x11-utils squashfs-tools gnome-keyring libsecret-tools dbus libncurses-dev ${{ matrix.drive && 'weston xwayland kwin-wayland plasma-wayland-protocols libkf6iconthemes-dev qt6-base-dev qt6-svg-plugins breeze-icon-theme sway swaybg grim gsettings-desktop-schemas libglib2.0-bin libwayland-dev python3-gi gir1.2-gtk-3.0 gir1.2-gdkpixbuf-2.0 openbox wmctrl' || '' }}
       - id: debs
         name: keep what apt downloaded, even when it ran out of time
         if: always()
@@ -769,7 +758,7 @@ jobs:
       - if: ${{ !cancelled() && matrix.drive }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-checks-${{ matrix.os }}
+          name: linux-checks-${{ matrix.release }}
           path: |
             ${{ runner.temp }}/start-failure
             ${{ runner.temp }}/window-controls
@@ -786,7 +775,7 @@ jobs:
       - if: ${{ !cancelled() && !matrix.drive }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-packages-${{ matrix.os }}
+          name: linux-packages-${{ matrix.release }}
           path: desktop/release-eb/linux/*
           if-no-files-found: warn
           retention-days: 3

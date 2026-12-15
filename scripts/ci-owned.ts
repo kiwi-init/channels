@@ -13,10 +13,10 @@ type Entry = { pid: number; start: string | null; group: boolean };
 export function running(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (err) {
     return err instanceof Error && "code" in err && err.code === "EPERM";
   }
+  return process.platform !== "linux" || procOf(pid) !== null;
 }
 
 export function ledgerLine(pid: number, group: boolean, cmd: readonly string[]): string {

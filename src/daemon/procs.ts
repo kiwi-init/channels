@@ -5,6 +5,7 @@ export type Proc = { pid: number; ppid: number; pgid: number; start: string };
 
 function fromStat(pid: number, stat: string): Proc | null {
   const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  if (fields[0] === "Z") return null;
   const [ppid, pgid, start] = [Number(fields[1]), Number(fields[2]), fields[19]];
   return Number.isSafeInteger(ppid) && Number.isSafeInteger(pgid) && start ? { pid, ppid, pgid, start } : null;
 }

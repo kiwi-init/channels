@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
 const gradle = readFileSync(join(root, "android/app/build.gradle.kts"), "utf8");
-const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+const ci = readFileSync(join(root, ".depot/workflows/ci.yml"), "utf8");
 
 const block = (text: string, open: string): string => {
   const at = text.indexOf(open);

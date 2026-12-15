@@ -76,7 +76,7 @@ function jobDefs(doc: unknown): Map<string, JobDef> | null {
   return out;
 }
 
-const ciDoc: unknown = Bun.YAML.parse(await Bun.file(".github/workflows/ci.yml").text());
+const ciDoc: unknown = Bun.YAML.parse(await Bun.file(".depot/workflows/ci.yml").text());
 const parsed = jobDefs(ciDoc);
 const failures: string[] = [];
 const check = (what: string, ok: boolean) => {
@@ -114,7 +114,6 @@ const FULLPLAN = JSON.stringify({
   "desktop-distros": false,
   ios: false,
   android: false,
-  "desktop-windows": false,
 });
 const DOCPLAN = JSON.stringify({
   static: false,
@@ -130,7 +129,6 @@ const DOCPLAN = JSON.stringify({
   "desktop-distros": false,
   ios: false,
   android: false,
-  "desktop-windows": false,
 });
 
 let v = verdict(
@@ -150,7 +148,6 @@ let v = verdict(
     "desktop-distros": "skipped",
     ios: "skipped",
     android: "skipped",
-    "desktop-windows": "skipped",
   }),
 );
 check(`full green passes (${v.out})`, v.code === 0);
