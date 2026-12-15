@@ -1,6 +1,6 @@
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
-import { priorityOf, readRoute, ROLE_FACT, ROLE_NAMES, roleModels, rolePrefText, rolesOf, ROUTE_FACT, routeText, withModels, type RoleModel, type RolePref } from "@kiwi/core/roles.ts"
+import { isRoleName, priorityOf, readRoute, ROLE_FACT, ROLE_NAMES, roleModels, rolePrefText, rolesOf, ROUTE_FACT, routeText, withModels, type RoleModel, type RolePref } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { liveOf } from "~/doing"
@@ -15,10 +15,12 @@ import { kitOf, spawnChoices } from "~/live/harness-rows"
 import type { Channel, Person } from "~/model"
 import { shown } from "~/names"
 import { useApp } from "~/nav"
-import { agentsOf, endedWhy, Gate, NeedsField, Rewires, ROLE_WORDS, ScoreLine, type RoleName } from "~/v2/agents"
+import { agentsOf, endedWhy, Gate, NeedsField, Rewires, roleWord, ScoreLine } from "~/v2/agents"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick, type PickOption } from "~/v2/pick"
-import { makeUndo, moved, nextFor, slotAt, type Undoable } from "~/v2/route-undo"
+import { customRoles, loadIn, makeUndo, moved, nextFor, slotAt, type Undoable } from "~/v2/route-undo"
+
+type RoleName = string
 
 type Target = { kind: "agent"; person: Person } | { kind: "harness"; id: SpawnHarness; installed: boolean }
 
@@ -77,7 +79,8 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
     const pref = roles.get(role)
     return pref ? [...new Set(roleModels(pref).map((m) => m.harness))] : [harnessOf(role).id]
   }
-  const used = new Set(ROLE_NAMES.flatMap(harnessesOf))
+  const roleNames: RoleName[] = [...ROLE_NAMES, ...customRoles(facts.keys())]
+  const used = new Set(roleNames.flatMap(harnessesOf))
   const [more, setMore] = useState(false)
   const choices = spawnChoices(app.harnesses)
   const harnesses = choices.filter((c) => more || c.installed || used.has(c.id))
@@ -88,7 +91,7 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
   const [drag, setDrag] = useState<{ role: RoleName; x: number; y: number; over: string | null } | null>(null)
   const board = useRef<HTMLDivElement>(null)
   const [points, setPoints] = useState<Points>(new Map())
-  const shape = `${targets.map(targetId).join(",")}|${lead?.name ?? ""}`
+  const shape = `${targets.map(targetId).join(",")}|${lead?.name ?? ""}|${roleNames.join(",")}`
   useLayoutEffect(() => {
     const el = board.current
     if (!el) return
@@ -100,7 +103,7 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
   }, [shape])
 
   const cables: Cable[] = []
-  for (const role of ROLE_NAMES) {
+  for (const role of roleNames) {
     cables.push({ key: `feed:${role}`, from: "lead", to: `in:${role}`, role, kind: "feed" })
     routeOf(role).forEach((name, i) => {
       if (invited.some((p) => p.name === name)) cables.push({ key: `${role}:a:${name}`, from: `out:${role}`, to: `t:a:${name}`, role, kind: "agent", order: i + 1 })
@@ -130,11 +133,22 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
     const was = roles.get(role)
     const text = next ? rolePrefText(next) : null
     if (was && text === rolePrefText(was)) return
-    write(`${ROLE_FACT}${role}`, text, `${ROLE_WORDS[role]()} · ${next ? prefName(next) : role === "default" ? harnessName(FALLBACK) : t("v2.agents.same")}`)
+    write(`${ROLE_FACT}${role}`, text, `${roleWord(role)} · ${next ? prefName(next) : role === "default" ? harnessName(FALLBACK) : t("v2.agents.same")}`)
   }
   const saveRoute = (role: RoleName, names: readonly string[]) => {
     const shownNames = names.flatMap((n) => invited.filter((p) => p.name === n).map(shown))
-    write(`${ROUTE_FACT}${role}`, routeText(names) || null, `${ROLE_WORDS[role]()} · ${shownNames.length ? shownNames.join(", ") : t("v2.route.ondemand")}`)
+    write(`${ROUTE_FACT}${role}`, routeText(names) || null, `${roleWord(role)} · ${shownNames.length ? shownNames.join(", ") : t("v2.route.ondemand")}`)
+  }
+  const addRole = (name: string) => {
+    haptic("generic")
+    savePref(name, { harness: harnessOf(name).id })
+    setPicked(name)
+  }
+  const removeRole = (name: string) => {
+    haptic("levelChange")
+    if (facts.has(`${ROUTE_FACT}${name}`)) app.actions.clearFact(channel.code, `${ROUTE_FACT}${name}`)
+    write(`${ROLE_FACT}${name}`, null, t("v2.route.role.removed", { role: roleWord(name) }))
+    setPicked("default")
   }
   const linked = (role: RoleName, target: Target): boolean => {
     if (target.kind === "agent") return routeOf(role).includes(target.person.name)
@@ -252,7 +266,7 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
 
         <div className="v2-route-col">
           <h3 className="v2-route-head">{t("v2.route.roles")}</h3>
-          {ROLE_NAMES.map((role) => {
+          {roleNames.map((role) => {
             const pref = roles.get(role)
             const h = harnessOf(role)
             const sent = routeOf(role).flatMap((n) => invited.filter((p) => p.name === n).map(shown))
@@ -269,14 +283,15 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
                 <span className="v2-route-port is-in" data-port={`in:${role}`} />
                 <button type="button" className="v2-route-hit" aria-pressed={role === picked} onClick={() => setPicked(role)}>
                   <span className="v2-route-text">
-                    <span className="v2-route-name">{ROLE_WORDS[role]()}</span>
+                    <span className="v2-route-name">{roleWord(role)}</span>
                     <span className="v2-route-meta">{sent.length > 0 ? t("v2.route.then.short", { agents: sent.join(", "), harness: harnessName(h.id) }) : meta}</span>
                   </span>
                 </button>
-                <span className="v2-route-port is-out is-grab" data-port={`out:${role}`} role="presentation" title={t("v2.route.drag", { role: ROLE_WORDS[role]() })} onPointerDown={grab(role)} />
+                <span className="v2-route-port is-out is-grab" data-port={`out:${role}`} role="presentation" title={t("v2.route.drag", { role: roleWord(role) })} onPointerDown={grab(role)} />
               </div>
             )
           })}
+          <AddRole taken={roleNames} onAdd={addRole} />
         </div>
 
         <div className="v2-route-col is-targets">
@@ -296,7 +311,7 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
                   data-target={id}
                   className={cx("v2-route-node is-target", on && "is-on", drag?.over === id && "is-over", target.kind === "harness" && !target.installed && "is-missing")}
                   aria-pressed={on}
-                  aria-label={t(on ? "v2.route.disconnect" : "v2.route.connect", { role: ROLE_WORDS[focus](), target: name })}
+                  aria-label={t(on ? "v2.route.disconnect" : "v2.route.connect", { role: roleWord(focus), target: name })}
                   onClick={() => toggle(focus, target)}
                 >
                   <span className="v2-route-port is-in" data-port={`t:${id}`} />
@@ -331,6 +346,8 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
         invited={invited}
         pref={roles.get(picked) ?? null}
         base={harnessOf(picked).id}
+        load={loadIn(channel)}
+        {...((ROLE_NAMES as readonly string[]).includes(picked) ? {} : { onRemove: () => removeRole(picked) })}
         onPref={(next) => savePref(picked, next)}
         onRoute={(names) => saveRoute(picked, names)}
       />
@@ -354,6 +371,8 @@ function RoleEditor({
   invited,
   pref,
   base,
+  load,
+  onRemove,
   onPref,
   onRoute,
 }: {
@@ -363,22 +382,27 @@ function RoleEditor({
   invited: readonly Person[]
   pref: RolePref | null
   base: SpawnHarness
+  load: (m: RoleModel) => number
+  onRemove?: () => void
   onPref: (next: RolePref | null) => void
   onRoute: (names: string[]) => void
 }) {
   const { app } = useApp()
-  const who = ROLE_WORDS[role]()
+  const who = roleWord(role)
   const people = route.flatMap((name) => invited.filter((p) => p.name === name))
   const next = nextFor(
     people.map((p) => p.name),
     invited.map((p) => ({ name: p.name, free: agentState(p) === "free" })),
     pref,
-    base
+    base,
+    load
   )
   const nextWords =
     next.kind === "agent"
       ? t("v2.route.next.agent", { name: shown(invited.find((p) => p.name === next.name) ?? { name: next.name }) })
-      : t("v2.route.next.spawn", { model: [harnessName(next.model.harness), next.model.model, next.model.effort].filter(Boolean).join(" · ") })
+      : next.kind === "full"
+        ? t("v2.route.next.full")
+        : t("v2.route.next.spawn", { model: [harnessName(next.model.harness), next.model.model, next.model.effort].filter(Boolean).join(" · ") })
   const list = useRef<HTMLOListElement>(null)
   const [hold, setHold] = useState<{ from: number; to: number; y0: number; dy: number; mids: number[]; row: number } | null>(null)
   const grabRow = (i: number) => (e: ReactPointerEvent) => {
@@ -409,7 +433,14 @@ function RoleEditor({
   }
   return (
     <section className="v2-route-edit" aria-label={who}>
-      <h3 className="v2-route-edit-title">{who}</h3>
+      <div className="v2-route-edit-head">
+        <h3 className="v2-route-edit-title">{who}</h3>
+        {onRemove && (
+          <button type="button" className="v2-rail-act" onClick={onRemove}>
+            {t("v2.route.remove.role", { role: who })}
+          </button>
+        )}
+      </div>
       <p key={nextWords} className="v2-route-next">
         <Icon name="route" size={12} />
         {nextWords}
@@ -456,7 +487,7 @@ function RoleEditor({
         <h4>{t("v2.route.then")}</h4>
         <div className="v2-route-fields">
           {pref ? (
-            <ModelList who={who} pref={pref} role={role} base={base} onPref={onPref} />
+            <ModelList who={who} pref={pref} role={role} base={base} load={load} onPref={onPref} />
           ) : (
             <Pick
               chips
@@ -495,7 +526,23 @@ const prefName = (pref: RolePref): string => {
   return more > 0 ? t("v2.route.models.more", { first: harnessName(pref.harness), count: more }) : [harnessName(pref.harness), pref.model, pref.effort].filter(Boolean).join(" · ")
 }
 
-function ModelList({ who, pref, role, base, onPref }: { who: string; pref: RolePref; role: RoleName; base: SpawnHarness; onPref: (next: RolePref | null) => void }) {
+const kept = (m: RoleModel): Pick<RoleModel, "priority" | "max"> => ({ ...(m.priority ? { priority: m.priority } : {}), ...(m.max ? { max: m.max } : {}) })
+
+function ModelList({
+  who,
+  pref,
+  role,
+  base,
+  load,
+  onPref,
+}: {
+  who: string
+  pref: RolePref
+  role: RoleName
+  base: SpawnHarness
+  load: (m: RoleModel) => number
+  onPref: (next: RolePref | null) => void
+}) {
   const { app } = useApp()
   const models = roleModels(pref)
   const save = (next: RoleModel[]) =>
@@ -520,13 +567,27 @@ function ModelList({ who, pref, role, base, onPref }: { who: string; pref: RoleP
                 label={t("v2.agents.harness", { role: who })}
                 value={m.harness}
                 options={harnessOptions(app.harnesses, m.harness, inherit)}
-                onChange={(id) => (id ? put(i, { harness: id as SpawnHarness, ...(m.priority ? { priority: m.priority } : {}) }) : onPref(null))}
+                onChange={(id) => (id ? put(i, { harness: id as SpawnHarness, ...kept(m) }) : onPref(null))}
               />
               <ModelPick
                 kit={kitOf(app.harnesses, m.harness)}
                 who={who}
                 chosen={{ ...(m.model ? { model: m.model } : {}), ...(m.effort ? { effort: m.effort } : {}) }}
-                onChange={(c) => put(i, { harness: m.harness, ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}), ...(m.priority ? { priority: m.priority } : {}) })}
+                onChange={(c) => put(i, { harness: m.harness, ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}), ...kept(m) })}
+              />
+              <CapField
+                who={modelName(m)}
+                value={m.max ?? null}
+                running={load(m)}
+                onChange={(max) =>
+                  put(i, {
+                    harness: m.harness,
+                    ...(m.model ? { model: m.model } : {}),
+                    ...(m.effort ? { effort: m.effort } : {}),
+                    ...(m.priority ? { priority: m.priority } : {}),
+                    ...(max === null ? {} : { max }),
+                  })
+                }
               />
             </div>
             {models.length > 1 && (
@@ -551,7 +612,7 @@ function ModelList({ who, pref, role, base, onPref }: { who: string; pref: RoleP
         <span>{t("v2.route.add.model")}</span>
         <Icon name="plus" size={11} />
       </button>
-      {models.length > 1 && <p className="v2-route-empty">{t("v2.route.balance")}</p>}
+      <p className="v2-route-empty">{models.length > 1 ? `${t("v2.route.balance")} ${t("v2.route.failover")}` : t("v2.route.cap.note")}</p>
     </div>
   )
 }
@@ -594,5 +655,85 @@ function PriorityField({ who, value, onChange }: { who: string; value: number; o
         <Icon name="plus" size={11} />
       </button>
     </span>
+  )
+}
+
+function CapField({ who, value, running, onChange }: { who: string; value: number | null; running: number; onChange: (max: number | null) => void }) {
+  const [text, setText] = useState(value === null ? "" : String(value))
+  const commit = () => {
+    if (!text.trim()) return value === null ? undefined : onChange(null)
+    const n = Math.round(Number(text))
+    if (!Number.isFinite(n) || n < 1 || n > 99) return setText(value === null ? "" : String(value))
+    if (n !== value) onChange(n)
+  }
+  const full = value !== null && running >= value
+  return (
+    <label className={cx("v2-route-cap", full && "is-full")} title={t("v2.route.cap", { model: who })}>
+      <span>{t("v2.route.cap.short")}</span>
+      <input
+        className="v2-route-priority num"
+        type="number"
+        min={1}
+        max={99}
+        inputMode="numeric"
+        placeholder="∞"
+        aria-label={t("v2.route.cap", { model: who })}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit()
+        }}
+      />
+      {running > 0 && <span className="v2-route-meta num">{t("v2.route.running", { count: running })}</span>}
+    </label>
+  )
+}
+
+function AddRole({ taken, onAdd }: { taken: readonly string[]; onAdd: (name: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState("")
+  const name = text.trim().toLowerCase().replace(/\s+/g, "-")
+  const bad = name.length > 0 && (!isRoleName(name) || taken.includes(name))
+  const add = () => {
+    if (!name || bad) return
+    onAdd(name)
+    setText("")
+    setOpen(false)
+  }
+  if (!open)
+    return (
+      <button type="button" className="v2-rail-more" onClick={() => setOpen(true)}>
+        <span>{t("v2.route.add.role")}</span>
+        <Icon name="plus" size={11} />
+      </button>
+    )
+  return (
+    <form
+      className="v2-route-add"
+      onSubmit={(e) => {
+        e.preventDefault()
+        add()
+      }}
+    >
+      <input
+        className="v2-route-add-input"
+        autoFocus
+        maxLength={32}
+        placeholder={t("v2.route.role.placeholder")}
+        aria-label={t("v2.route.role.name")}
+        aria-invalid={bad}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation()
+            setOpen(false)
+          }
+        }}
+        onBlur={() => !text && setOpen(false)}
+      />
+      {bad && <p className="v2-route-empty">{taken.includes(name) ? t("v2.route.role.taken") : t("v2.route.role.bad")}</p>}
+    </form>
   )
 }

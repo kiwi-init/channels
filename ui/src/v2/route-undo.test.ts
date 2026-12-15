@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Clock } from "./agent-holds.ts"
-import { makeUndo, moved, nextFor, slotAt, type Undoable } from "./route-undo.ts"
+import { customRoles, loadIn, makeUndo, moved, nextFor, slotAt, type Undoable } from "./route-undo.ts"
 
 function fakeClock(): Clock & { run: () => void; pending: () => number } {
   const timers = new Map<number, () => void>()
@@ -109,5 +109,26 @@ describe("the role says who takes its next task", () => {
 
   test("with no model set it starts the channel's default harness", () => {
     expect(nextFor([], agents, null, "codex")).toEqual({ kind: "spawn", model: { harness: "codex" } })
+  })
+})
+
+describe("custom roles and caps on the routing board", () => {
+  test("roles beyond the built-in six come from role. and route. facts, once each, sorted", () => {
+    expect(customRoles(["role.default", "role.security", "route.docs", "route.security", "role.Bad", "notes"])).toEqual(["docs", "security"])
+  })
+
+  test("the next task skips a model at its cap, and says so when every model is full", () => {
+    const channel = {
+      lead: "atlas",
+      people: [
+        { name: "atlas", kind: "agent", harness: "claude", model: "opus" },
+        { name: "a", kind: "agent", harness: "claude", model: "opus" },
+      ],
+    }
+    const load = loadIn(channel)
+    expect(load({ harness: "claude", model: "opus" })).toBe(1)
+    const pref = { harness: "claude" as const, model: "opus", max: 1, more: [{ harness: "codex" as const, model: "gpt-6", priority: 2 }] }
+    expect(nextFor([], [], pref, "claude", load)).toEqual({ kind: "spawn", model: { harness: "codex", model: "gpt-6", priority: 2 } })
+    expect(nextFor([], [], { harness: "claude", model: "opus", max: 1 }, "claude", load)).toEqual({ kind: "full" })
   })
 })

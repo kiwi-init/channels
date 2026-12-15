@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { balanced, prefFor, ranked, readRolePref, readRoute, roleModels, rolePrefText, rolesOf, routeText, withModels } from "@kiwi/core/roles.ts";
+import { rolesLine } from "../src/headless/brief.ts";
 
 describe("role preferences", () => {
   test("a preference reads harness, model and effort, and writes back the same", () => {
@@ -106,5 +107,20 @@ describe("a model can cap how many of it run at once", () => {
     expect(balanced(models, () => true, load({ opus: 2 }))?.model).toBe("gpt-6");
     expect(ranked(models, () => true, load({})).map((m) => m.model)).toEqual(["opus", "gpt-6"]);
     expect(ranked(roleModels(readRolePref("claude opus max=1")!), () => true, load({ opus: 1 }))).toEqual([]);
+  });
+});
+
+describe("the orchestrator's brief lists the project's roles", () => {
+  test("each role says who goes first and which models follow, and custom roles are called out", () => {
+    const facts = new Map([
+      ["role.default", { value: "claude" }],
+      ["role.security", { value: "codex gpt-6 high max=1 | claude opus p=2" }],
+      ["route.security", { value: "sumi" }],
+    ]);
+    const line = rolesLine({ facts } as never);
+    expect(line).toContain("- default: then claude");
+    expect(line).toContain("- security: first @sumi, then codex gpt-6 high max=1 | claude opus p=2");
+    expect(line).toContain("Give work that fits security to that role");
+    expect(rolesLine({ facts: new Map() } as never)).toBe("");
   });
 });

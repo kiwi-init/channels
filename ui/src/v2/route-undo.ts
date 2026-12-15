@@ -1,5 +1,5 @@
 import type { RoleModel, RolePref } from "@kiwi/core/roles.ts"
-import { roleModels, priorityOf } from "@kiwi/core/roles.ts"
+import { balanced, isRoleName, roleModels, ROLE_FACT, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { realClock, type Clock } from "~/v2/agent-holds"
 
@@ -50,12 +50,26 @@ export const moved = <T>(list: readonly T[], from: number, to: number): T[] => {
 
 export const slotAt = (y: number, mids: readonly number[]): number => mids.filter((m) => y > m).length
 
-export type Next = { kind: "agent"; name: string } | { kind: "spawn"; model: RoleModel }
+export type Next = { kind: "agent"; name: string } | { kind: "spawn"; model: RoleModel } | { kind: "full" }
 
-export function nextFor(route: readonly string[], agents: readonly { name: string; free: boolean }[], pref: RolePref | null, base: SpawnHarness): Next {
+export function nextFor(route: readonly string[], agents: readonly { name: string; free: boolean }[], pref: RolePref | null, base: SpawnHarness, load: (m: RoleModel) => number = () => 0): Next {
   const free = route.find((name) => agents.some((a) => a.name === name && a.free))
   if (free) return { kind: "agent", name: free }
-  const models = pref ? roleModels(pref) : []
-  const best = models.length ? Math.min(...models.map(priorityOf)) : 1
-  return { kind: "spawn", model: models.find((m) => priorityOf(m) === best) ?? { harness: base } }
+  if (!pref) return { kind: "spawn", model: { harness: base } }
+  const best = balanced(roleModels(pref), () => true, load)
+  return best ? { kind: "spawn", model: best } : { kind: "full" }
+}
+
+export function customRoles(keys: Iterable<string>): string[] {
+  const names = new Set<string>()
+  for (const key of keys) {
+    const name = key.startsWith(ROLE_FACT) ? key.slice(ROLE_FACT.length) : key.startsWith(ROUTE_FACT) ? key.slice(ROUTE_FACT.length) : null
+    if (name && isRoleName(name) && !(ROLE_NAMES as readonly string[]).includes(name)) names.add(name)
+  }
+  return [...names].sort()
+}
+
+export function loadIn(channel: { people: readonly { name: string; kind?: string; presence?: string; harness?: string; model?: string }[]; lead?: string | null }): (m: RoleModel) => number {
+  const running = channel.people.filter((p) => p.kind === "agent" && p.name !== channel.lead && p.presence !== "offline")
+  return (m) => running.filter((p) => p.harness === m.harness && (!m.model || p.model === m.model)).length
 }

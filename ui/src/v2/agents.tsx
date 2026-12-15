@@ -303,7 +303,7 @@ export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean 
   )
 }
 
-const roleWord = (role: string): string => ((ROLE_NAMES as readonly string[]).includes(role) ? ROLE_WORDS[role as RoleName]() : role)
+export const roleWord = (role: string): string => ((ROLE_NAMES as readonly string[]).includes(role) ? ROLE_WORDS[role as RoleName]() : `${role[0]?.toUpperCase() ?? ""}${role.slice(1)}`)
 
 const SPAWN_ROLES: readonly RoleName[] = ["coder", "reviewer", "tester", "researcher", "designer"]
 
