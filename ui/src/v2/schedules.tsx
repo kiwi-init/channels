@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react"
-import { isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, scheduleNameOf, schedulesOf, scheduleText, type Day, type Schedule, type When } from "@kiwi/core/schedules.ts"
+import { isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, SCHEDULE_PROMPT_MAX, scheduleNameOf, schedulesOf, scheduleText, type Day, type Schedule, type When } from "@kiwi/core/schedules.ts"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
-import type { Channel } from "~/model"
+import { memberOf, type Channel } from "~/model"
+import { setsSchedules } from "@kiwi/core/schedule-trust.ts"
 import { useApp } from "~/nav"
 import { useNow } from "~/kit/time"
 
@@ -41,8 +42,12 @@ const stamp = (at: number): string => new Intl.DateTimeFormat(undefined, { weekd
 
 export function SchedulesPage({ channel }: { channel: Channel }) {
   const { app } = useApp()
-  const facts = useMemo(() => new Map((channel.facts ?? []).map((f) => [f.key, { value: f.value }])), [channel.facts])
+  const facts = useMemo(() => new Map((channel.facts ?? []).map((f) => [f.key, { value: f.value, by: f.by }])), [channel.facts])
   const all = useMemo(() => schedulesOf(facts), [facts])
+  const setBy = (name: string): { by: string; runs: boolean } => {
+    const by = facts.get(`${SCHEDULE_FACT}${name}`)?.by ?? ""
+    return { by, runs: setsSchedules(by, memberOf(channel, by), channel.lead ?? null) }
+  }
   const [editing, setEditing] = useState<string | "new" | null>(null)
   const can = channel.youOwn || !!channel.youTrusted
   const save = (s: Schedule, was?: string) => {
@@ -114,7 +119,13 @@ export function SchedulesPage({ channel }: { channel: Channel }) {
                 </div>
                 <p className="v2-sched-prompt">{s.prompt}</p>
                 <div className="v2-sched-foot">
-                  <span>{s.off ? t("v2.sched.paused") : t("v2.sched.next", { at: stamp(nextRun(s.when, now)?.due ?? now) })}</span>
+                  <span>
+                    {!setBy(s.name).runs
+                      ? t("v2.sched.ignored", { name: setBy(s.name).by || "?" })
+                      : s.off
+                        ? t("v2.sched.paused")
+                        : t("v2.sched.next", { at: stamp(nextRun(s.when, now)?.due ?? now) })}
+                  </span>
                   {facts.get(`${RAN_FACT}${s.name}`) && <span>{t("v2.sched.last", { run: facts.get(`${RAN_FACT}${s.name}`)!.value.replace("T", " ") })}</span>}
                   {s.when.tz !== localZone() && <span>{s.when.tz}</span>}
                   {can && (
@@ -155,6 +166,12 @@ function ScheduleForm({ initial, taken, onCancel, onSave, onRemove }: { initial?
         e.preventDefault()
         if (ready) onSave({ name: slug, when: when!, prompt: prompt.trim(), ...(initial?.off ? { off: true as const } : {}) })
       }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return
+        e.preventDefault()
+        e.stopPropagation()
+        onCancel()
+      }}
     >
       <label className="v2-sched-field">
         <span>{t("v2.sched.name")}</span>
@@ -163,7 +180,7 @@ function ScheduleForm({ initial, taken, onCancel, onSave, onRemove }: { initial?
       {nameWhy && <p className="v2-sched-why">{nameWhy}</p>}
       <label className="v2-sched-field">
         <span>{t("v2.sched.prompt")}</span>
-        <textarea className="v2-sched-input" rows={3} placeholder={t("v2.sched.prompt.placeholder")} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        <textarea className="v2-sched-input" rows={3} maxLength={SCHEDULE_PROMPT_MAX} placeholder={t("v2.sched.prompt.placeholder")} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
       </label>
       <div className="v2-sched-field">
         <span>{t("v2.sched.repeat")}</span>

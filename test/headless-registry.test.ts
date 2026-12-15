@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnOwned } from "./owned.ts";
 
 const home = mkdtempSync(join(tmpdir(), "kiwi-runners-"));
 const prior = process.env.KIWI_HOME;
@@ -51,5 +52,21 @@ describe("the computer keeps a list of its headless agents, and brings them back
     expect(out).toEqual({ started: [], forgot: ["nowhere/cy"] });
     expect(started).toEqual([]);
     expect(r.readRunners()).toEqual([]);
+  });
+
+  test("agents saving their sessions at the same moment from separate processes all keep theirs", async () => {
+    const seats = ["a1", "a2", "a3", "a4", "a5", "a6"];
+    for (const as of seats) r.keepRunner({ alias: "busy", as, dir: "/w", harness: "claude" });
+    const script = `const r = await import(${JSON.stringify(join(import.meta.dir, "../src/headless/registry.ts"))}); for (let i = 1; i <= 25; i++) r.noteSession("busy", process.argv.at(-1), "s-" + i);`;
+    const runs = seats.map((as) => spawnOwned([process.execPath, "-e", script, as], { env: { ...process.env, KIWI_HOME: home }, stderr: "pipe" }));
+    expect(await Promise.all(runs.map((p) => p.exited))).toEqual(seats.map(() => 0));
+    expect(
+      Object.fromEntries(
+        r
+          .readRunners()
+          .filter((e) => e.alias === "busy")
+          .map((e) => [e.as, e.session]),
+      ),
+    ).toEqual(Object.fromEntries(seats.map((as) => [as, "s-25"])));
   });
 });

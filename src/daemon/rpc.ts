@@ -1,6 +1,6 @@
 import { procOf } from "./procs.ts";
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Socket } from "bun";
 import type { Info, MemberRow } from "@kiwi/core/client.ts";
@@ -228,6 +228,7 @@ export async function ensureDaemon(dir = home(), argv?: string[]): Promise<Daemo
   const live = await tryHello(sock, where);
   if (current(live)) return live;
   if (live) await stopDaemon(sock, where);
+  mkdirSync(where, { recursive: true, mode: 0o700 });
   if (live || claimSpawn(where)) spawnDaemon(dir, argv);
   const until = Date.now() + 15_000;
   for (;;) {
@@ -244,6 +245,7 @@ export function spawnDaemon(dir = home(), argv?: string[]): void {
   const env: NodeJS.ProcessEnv = { ...process.env, KIWI_HOME: abs };
   delete env["KIWI_IN_HOOK"];
   const child = spawn(cmd[0]!, cmd.slice(1), { cwd: abs, env, stdio: "ignore", detached: true });
+  child.once("error", (err) => void process.stderr.write(`kiwi: the daemon couldn't be started: ${err.message}\n`));
   child.unref();
   const ledger = process.env.KIWI_TEST_SPAWNS;
   if (ledger && child.pid)

@@ -1,15 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
 
-let latest = Date.now();
-const clockTimer = setInterval(() => {
-  latest = Date.now();
-}, 1000) as unknown as { unref?: () => void };
-clockTimer.unref?.();
-
-export function clockNow(): number {
-  return latest;
-}
-
 export const tickOf = (at: number, intervalMs: number): number => at - (at % intervalMs);
 
 interface Tick {

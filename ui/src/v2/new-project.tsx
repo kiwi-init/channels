@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
 import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
+import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { autofocus, cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
@@ -12,6 +13,7 @@ import { kitOf, spawnChoices } from "~/live/harness-rows"
 import type { Actions, Channel } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
 import { FolderPick, folderName, noteFolder, usableFolder } from "~/v2/folder-pick"
+import { useNow } from "~/kit/time"
 import { tally } from "~/v2/lead-state"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
@@ -104,16 +106,18 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
   const kit = kitOf(app.harnesses, pick.harness)
   const installed = spawnChoices(app.harnesses).some((c) => c.id === pick.harness && c.installed)
   const [open, setOpen] = useState(!installed)
+  const id = useId()
   return (
     <>
       <FolderPick label={t("v2.new.folder")} note="" value={pick.folder} onChange={(folder) => set({ folder })} />
       {!open ? (
         <div className="v2-new-field">
-          <span>{t("v2.new.coordinator")}</span>
+          <span id={`${id}-label`}>{t("v2.new.coordinator")}</span>
           <button
+            id={id}
             type="button"
             className="v2-folder-pick v2-new-who"
-            aria-label={`${t("v2.new.coordinator")}: ${whoWords(pick, kit)}`}
+            aria-labelledby={`${id}-label ${id}`}
             onClick={() => {
               haptic("alignment")
               setOpen(true)
@@ -170,7 +174,7 @@ export function NewProjectSheet() {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
   const close = () => !busy && go({ to: "dialog", dialog: null })
-  const box = useRef<HTMLFormElement>(null)
+  const box = useRef<HTMLDivElement>(null)
   useTrap(box)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -196,51 +200,49 @@ export function NewProjectSheet() {
   }
   return (
     <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && !name.trim() && close()}>
-      <form
-        ref={box}
-        className="v2-new"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("v2.new.channel")}
-        onSubmit={(e) => {
-          e.preventDefault()
-          void create()
-        }}
-      >
-        <header className="v2-new-head">
-          <h1>{t("v2.new.channel")}</h1>
-          <button type="button" className="v2-glyph-btn" aria-label={t("v2.new.close")} title={t("v2.new.close")} onClick={close}>
-            <Icon name="close" size={15} />
-          </button>
-        </header>
-        <label className="v2-new-field">
-          <span>{t("v2.new.name")}</span>
-          <input
-            ref={autofocus}
-            key={filled}
-            className={cx(!typed && name && "is-auto")}
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={40}
-            placeholder={t("v2.new.name.placeholder")}
-            value={name}
-            onChange={(e) => {
-              setTyped(!!e.target.value)
-              setName(e.target.value)
-            }}
-          />
-        </label>
-        <CoordinatorFields pick={pick} set={set} />
-        {failed && <p className="v2-new-failed">{failed}</p>}
-        <footer className="v2-new-foot">
-          <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => go({ to: "dialog", dialog: "join" })}>
-            {t("v2.new.join.instead")}
-          </button>
-          <button type="submit" className="v2-new-go" disabled={!ready}>
-            {busy ? t("v2.new.making") : t("v2.new.create")}
-          </button>
-        </footer>
-      </form>
+      <div ref={box} className="v2-new" role="dialog" aria-modal="true" aria-label={t("v2.new.channel")}>
+        <form
+          className="v2-new-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void create()
+          }}
+        >
+          <header className="v2-new-head">
+            <h1>{t("v2.new.channel")}</h1>
+            <button type="button" className="v2-glyph-btn" aria-label={t("v2.new.close")} title={t("v2.new.close")} onClick={close}>
+              <Icon name="close" size={15} />
+            </button>
+          </header>
+          <label className="v2-new-field">
+            <span>{t("v2.new.name")}</span>
+            <input
+              ref={autofocus}
+              key={filled}
+              className={cx(!typed && name && "is-auto")}
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={40}
+              placeholder={t("v2.new.name.placeholder")}
+              value={name}
+              onChange={(e) => {
+                setTyped(!!e.target.value)
+                setName(e.target.value)
+              }}
+            />
+          </label>
+          <CoordinatorFields pick={pick} set={set} />
+          {failed && <p className="v2-new-failed">{failed}</p>}
+          <footer className="v2-new-foot">
+            <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => go({ to: "dialog", dialog: "join" })}>
+              {t("v2.new.join.instead")}
+            </button>
+            <button type="submit" className="v2-new-go" disabled={!ready}>
+              {busy ? t("v2.new.making") : t("v2.new.create")}
+            </button>
+          </footer>
+        </form>
+      </div>
     </div>
   )
 }
@@ -311,18 +313,9 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
   )
 }
 
-function useTick(): number {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const tick = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(tick)
-  }, [])
-  return now
-}
-
 function StartingCard({ channel, at }: { channel: Channel; at: number | undefined }) {
   const actions = useActions()
-  const now = useTick()
+  const now = useNow(1000)
   const [opened] = useState(Date.now)
   const from = at ?? opened
   const asked = useSyncExternalStore(firstAsks.subscribe, firstAsks.get).get(channel.code)
@@ -348,7 +341,7 @@ function StartingCard({ channel, at }: { channel: Channel; at: number | undefine
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
               e.preventDefault()
               send()
             }

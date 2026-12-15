@@ -619,7 +619,8 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
 function Steps({ task }: { task: Task }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
-  useDismiss(open, () => setOpen(false), root)
+  const close = useCallback(() => setOpen(false), [])
+  useDismiss(open, close, root)
   const steps = task.steps ?? []
   if (!steps.length) return null
   const finished = steps.filter((s) => s.state === "done").length

@@ -1449,7 +1449,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         return name || null
       },
       forkRoom: async (_code, ask) => ask.from,
-      setFact: (code, key, value) => edit(code, (c) => ({ ...c, facts: [...(c.facts ?? []).filter((f) => f.key !== key), { key, value, by: "you", at: Date.now() }] })),
+      setFact: (code, key, value) => edit(code, (c) => ({ ...c, facts: [...(c.facts ?? []).filter((f) => f.key !== key), { key, value, by: c.you, at: Date.now() }] })),
       clearFact: (code, key) => edit(code, (c) => ({ ...c, facts: c.facts?.filter((f) => f.key !== key) })),
       renameChannel: (code, title) => {
         edit(code, (c) => ({ ...c, title }))

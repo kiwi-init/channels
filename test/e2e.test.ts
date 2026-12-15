@@ -305,6 +305,15 @@ describe("agents coordinating through the CLI", () => {
     expect((await run(lead, "note", "nope")).code).toBe(2);
   });
 
+  test("clearing a note says so, and a note that isn't there is refused instead of posting an unset", async () => {
+    await ok(mac, "note", "build.cache", "warm");
+    expect(await ok(win, "note", "build.cache", "--clear")).toBe("cleared build.cache\n");
+    expect((await run(lead, "note", "build.cache")).code).toBe(2);
+    const again = await run(win, "note", "build.cache", "--clear");
+    expect(again.code).toBe(2);
+    expect(again.err).toContain('no note "build.cache" to clear');
+  });
+
   test("role addressing and the status snapshot", async () => {
     await ok(lead, "send", "--ask", "--to", "role:windows", "status of the v2 client?");
     const status = await ok(win, "status");

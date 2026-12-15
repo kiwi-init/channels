@@ -10,6 +10,13 @@ import { shown } from "~/names"
 import { useApp } from "~/nav"
 import { ago } from "~/kit/time"
 
+const SEARCH_FROM = 4
+
+export const notesShown = (notes: readonly MemoryNote[], query: string): readonly MemoryNote[] => {
+  const q = notes.length >= SEARCH_FROM ? query.trim().toLowerCase() : ""
+  return q ? notes.filter((n) => `${n.topic}\n${n.text}`.toLowerCase().includes(q)) : notes
+}
+
 const whoOf = (channel: Channel, name: string): string => shown(channel.people.find((p) => p.name === name) ?? { name })
 
 export function MemoryPage({ channel }: { channel: Channel }) {
@@ -19,7 +26,7 @@ export function MemoryPage({ channel }: { channel: Channel }) {
   const [adding, setAdding] = useState(false)
   const [query, setQuery] = useState("")
   const can = channel.youOwn || !!channel.youTrusted
-  const shown = query.trim() ? notes.filter((n) => `${n.topic}\n${n.text}`.toLowerCase().includes(query.trim().toLowerCase())) : notes
+  const shown = notesShown(notes, query)
   const save = (topic: string, text: string) => {
     haptic("generic")
     app.actions.setFact(channel.code, `${MEMORY_FACT}${topic}`, text)
@@ -32,7 +39,7 @@ export function MemoryPage({ channel }: { channel: Channel }) {
   return (
     <div className="v2-mem">
       <div className="v2-mem-bar">
-        {notes.length > 3 && (
+        {notes.length >= SEARCH_FROM && (
           <label className="v2-mem-search">
             <Icon name="search" size={13} />
             <input type="search" placeholder={t("v2.memory.search")} aria-label={t("v2.memory.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -101,8 +108,9 @@ function NoteRow({
   onSave: (text: string) => void
   onForget: () => void
 }) {
-  const [text, setText] = useState(note.text)
+  const [draft, setDraft] = useState<string | null>(null)
   const [sure, setSure] = useState(false)
+  const text = draft ?? note.text
   const changed = text.trim() !== note.text.trim()
   const lines = note.text.split("\n").length
   return (
@@ -114,7 +122,16 @@ function NoteRow({
         <Icon name={open ? "down" : "chevron"} size={11} />
       </button>
       {open && (
-        <div className="v2-mem-body">
+        <div
+          className="v2-mem-body"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return
+            e.preventDefault()
+            e.stopPropagation()
+            e.currentTarget.parentElement?.querySelector<HTMLElement>(".v2-mem-head")?.focus()
+            onToggle()
+          }}
+        >
           {can ? (
             <textarea
               className="v2-mem-text"
@@ -122,7 +139,7 @@ function NoteRow({
               maxLength={MEMORY_MAX}
               aria-label={t("v2.memory.edit", { topic: note.topic })}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => setDraft(e.target.value === note.text ? null : e.target.value)}
             />
           ) : (
             <pre className="v2-mem-text is-read">{note.text}</pre>
@@ -144,7 +161,7 @@ function NoteRow({
                   {t("v2.memory.forget")}
                 </button>
               )}
-              <button type="button" className="v2-mem-save" disabled={!changed || !text.trim()} onClick={() => onSave(text.trim())}>
+              <button type="button" className="v2-mem-save" disabled={!changed || !text.trim()} onClick={() => (onSave(text.trim()), setDraft(null))}>
                 {t("v2.memory.save")}
               </button>
             </div>
@@ -167,6 +184,12 @@ function NoteEditor({ taken, onCancel, onSave }: { taken: readonly string[]; onC
       onSubmit={(e) => {
         e.preventDefault()
         if (ready) onSave(topic, text.trim())
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return
+        e.preventDefault()
+        e.stopPropagation()
+        onCancel()
       }}
     >
       <div className="v2-mem-body">

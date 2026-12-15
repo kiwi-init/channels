@@ -1,4 +1,4 @@
-import { type RefObject, useEffect } from "react"
+import { type RefObject, useEffect, useState } from "react"
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 const traps: RefObject<HTMLElement | null>[] = []
@@ -17,9 +17,11 @@ function onTab(e: KeyboardEvent) {
   }
 }
 
+const focused = (): HTMLElement | null => (typeof HTMLElement !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null)
+
 export function useTrap(root: RefObject<HTMLElement | null>) {
+  const [from] = useState(focused)
   useEffect(() => {
-    const from = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const box = root.current
     if (box && !box.contains(document.activeElement)) {
       const wanted = box.querySelector<HTMLElement>("[autofocus]")
@@ -31,7 +33,7 @@ export function useTrap(root: RefObject<HTMLElement | null>) {
     return () => {
       traps.splice(traps.indexOf(root), 1)
       if (!traps.length) document.removeEventListener("keydown", onTab, true)
-      if (from?.isConnected) from.focus()
+      if (!box?.isConnected && from?.isConnected) from.focus()
     }
-  }, [root])
+  }, [root, from])
 }

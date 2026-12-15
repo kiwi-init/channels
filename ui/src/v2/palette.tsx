@@ -10,6 +10,7 @@ import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { ago } from "~/kit/time"
 import { Title } from "~/kit/title"
+import { composing } from "~/chat/send-keys"
 import { memberOf, type Channel, type HomeAct, type HomeChannel } from "~/model"
 import { useApp, useGo, useOpenToType } from "~/nav"
 import { nickname, seatRoot, shown } from "~/names"
@@ -351,6 +352,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
     field.current?.focus()
   }
   const keys = (e: ReactKeyboardEvent) => {
+    if (composing(e)) return
     if (e.key === "ArrowDown") {
       e.preventDefault()
       setPick(at + 1 >= rows.length ? 0 : at + 1)

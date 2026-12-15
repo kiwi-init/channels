@@ -13,7 +13,7 @@ export function inText(el: EventTarget | null): boolean {
   return el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement || el.isContentEditable
 }
 
-export const dialogOpen = (): boolean => !!document.querySelector("dialog[open]")
+export const dialogOpen = (): boolean => !!document.querySelector("dialog[open], [aria-modal='true']:not(dialog)")
 
 export function keysHint(key: string, shift: boolean = false, mac: boolean = onMac()): string {
   if (mac) return `${shift ? "⇧" : ""}⌘${key === "Enter" ? ` ${t("shell.keys.enter")}` : key}`

@@ -2,11 +2,12 @@ import "~/i18n/en/shell-later"
 
 import BellGlyph from "@phosphor-icons/core/light/bell-light.svg"
 import BellSlashGlyph from "@phosphor-icons/core/light/bell-slash-light.svg"
-import { useState } from "react"
+import { useId, useState } from "react"
 
 import { roomProblem } from "@kiwi/app/rooms.ts"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
+import { failedToast } from "~/kit/failed"
 import { haptic } from "~/kit/haptic"
 import { HeldStrip, useHeld } from "~/kit/held"
 import { GlyphIcon, Icon } from "~/kit/icons"
@@ -37,15 +38,7 @@ function Faces({ channel, people, inside, onFlip }: { channel: Channel; people: 
       {people.map((p) => {
         const on = inside.has(p.name)
         return (
-          <button
-            key={p.name}
-            type="button"
-            className={cx("v2-room-face", on && "is-in")}
-            aria-pressed={on}
-            title={shown(p)}
-            aria-label={t(on ? "v2.room.take.out" : "v2.room.bring.in", { name: nickname(channel, p.name) })}
-            onClick={() => onFlip(p.name)}
-          >
+          <button key={p.name} type="button" className={cx("v2-room-face", on && "is-in")} aria-pressed={on} title={shown(p)} aria-label={nickname(channel, p.name)} onClick={() => onFlip(p.name)}>
             <Avatar person={p} size="sm" />
           </button>
         )
@@ -75,6 +68,7 @@ function RoomRow({
 }) {
   const { app } = useApp()
   const [naming, setNaming] = useState(false)
+  const nameId = useId()
   const now = roomSelection(channel, room.members ?? [])
   const inside = new Set(held ? membersAfter(now, held.flips) : now)
   const who = room.members
@@ -97,14 +91,16 @@ function RoomRow({
           />
         ) : (
           <>
-            <span className="v2-room-name">{room.name}</span>
+            <span className="v2-room-name" id={nameId}>
+              {room.name}
+            </span>
             <span className="v2-room-who">{who}</span>
           </>
         )}
       </span>
       {!naming && room.members && sets && canChange && <Faces channel={channel} people={people} inside={inside} onFlip={onFlip} />}
       {!naming && sets && (
-        <button type="button" className="v2-room-act" onClick={() => setNaming(true)}>
+        <button type="button" className="v2-room-act" aria-describedby={nameId} onClick={() => setNaming(true)}>
           {t("modals.channel.settings.rename")}
         </button>
       )}
@@ -145,18 +141,20 @@ function NewRoomRow({ channel }: { channel: Channel }) {
   const [typed, setTyped] = useState("")
   const [only, setOnly] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [back, setBack] = useState(false)
   const name = roomName(typed)
   const problem = name ? roomProblem(channel.rooms, name) : null
   if (!open)
     return (
       <li>
-        <button type="button" className="v2-room-new" onClick={() => setOpen(true)}>
+        <button type="button" className="v2-room-new" autoFocus={back} onClick={() => setOpen(true)}>
           <Icon name="plus" size={13} />
           {t("modals.channel.settings.new.room")}
         </button>
       </li>
     )
-  const close = () => {
+  const close = (byKey = false) => {
+    setBack(byKey)
     setOpen(false)
     setTyped("")
     setOnly(false)
@@ -165,6 +163,12 @@ function NewRoomRow({ channel }: { channel: Channel }) {
     <li className="v2-room is-new">
       <form
         className="v2-room-form"
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return
+          e.preventDefault()
+          e.stopPropagation()
+          close(true)
+        }}
         onSubmit={(e) => {
           e.preventDefault()
           if (!name || problem || busy) return
@@ -175,6 +179,7 @@ function NewRoomRow({ channel }: { channel: Channel }) {
               haptic("generic")
               close()
             })
+            .catch((err: unknown) => failedToast(t("shell.new.room.failed"), err))
             .finally(() => setBusy(false))
         }}
       >
@@ -192,12 +197,6 @@ function NewRoomRow({ channel }: { channel: Channel }) {
           aria-invalid={problem ? true : undefined}
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== "Escape") return
-            e.preventDefault()
-            e.stopPropagation()
-            close()
-          }}
         />
         {canPick && (
           <span className="v2-room-scope" role="radiogroup" aria-label={t("shell.new.room.who")}>
