@@ -19,8 +19,9 @@ Everything below runs headless, so an agent in a cloud container can see and dri
 
 - Look at it: `bun run ui:dev`, then open `http://localhost:5175/?demo&v2=1` (a demo channel with agents, rooms and asks, no relay needed) or `/?shot=<name>&v2=1` for one prepared screen (names in `ui/src/demo/shots.ts`).
 - Shoot it: `bun run ui:build && bun run shots:ui -- --v2 --only <name> <folder>` writes a PNG per shot into `<folder>` (keep it outside the repo).
-- Drive it for real: `bun run ui:build && bun run smoke:v2` starts a local relay, names you, creates a channel and walks the palette, sidebar and Home. Add a step to `scripts/smoke-v2.ts` when you change one of those flows. `bun scripts/smoke-v2-join.ts` (after the same build) walks an agent joining: invite, `kiwi join`, matching digits, let in, its first message.
+- Drive it for real: `bun run ui:build && bun run smoke:v2` starts a local relay, names you, creates a channel and walks the palette, sidebar and Home. Add a step to `scripts/smoke-v2.ts` when you change one of those flows.
 - These use Playwright's own Chromium. Where it isn't installed and can't be (a cloud container with a preinstalled browser), point them at any Chromium with `SMOKE_CHROMIUM=<path to chromium>`.
+- Drive an agent joining: after the same build, `bun scripts/smoke-v2-join.ts` makes a channel, has an agent `kiwi join` it with the invite, checks both sides see the same digits, lets it in and reads its first message.
 
 ## Branches and CI
 - Small commits. Before every push, run the checks for the area you touched, then a plain `git push`.
