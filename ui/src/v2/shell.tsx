@@ -181,7 +181,9 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     )}
                     {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
                   </div>
-                  {rail && wide && <ColumnGrip width={width} floor={panel ? COLUMN.panel : COLUMN.min} onWidth={setColumn} onFold={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(false))} />}
+                  {rail && wide && (
+                    <ColumnGrip width={width} floor={panel ? COLUMN.panel : COLUMN.min} onWidth={setColumn} onFold={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(false))} />
+                  )}
                   {panel ? (
                     <PanelColumn channel={channel} over={!wide} />
                   ) : (
