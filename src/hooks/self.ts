@@ -55,10 +55,22 @@ export function migrated(install: () => string): string | null {
   return null;
 }
 
+/**
+ * The command that starts this kiwi again. An app update deletes the versioned binary a running
+ * daemon was started from (kiwi-<version> in the app's data folder), and every agent the daemon
+ * then restarted failed on the missing file. When this kiwi's own file is gone, the installed kiwi
+ * (~/.kiwi/bin/kiwi) starts in its place.
+ */
+export function liveSelf(own: string[], installed: string = join(binDir(), "kiwi"), canRun: (file: string) => boolean = runnable): string[] {
+  const first = own[0];
+  if (!first || canRun(first) || !canRun(installed)) return own;
+  return own.length > 1 && /\.(ts|js)$/.test(own[1]!) ? own : [installed];
+}
+
 export function selfArgv(): string[] {
-  if (launcher) return [launcher];
+  if (launcher) return liveSelf([launcher]);
   const compiled = !/\.(ts|js)$/.test(Bun.main);
-  return compiled ? [stableBin(process.execPath)] : [Bun.which("bun") ?? process.execPath, Bun.main];
+  return compiled ? liveSelf([stableBin(process.execPath)]) : [Bun.which("bun") ?? process.execPath, Bun.main];
 }
 
 function selfCommand(): string {
