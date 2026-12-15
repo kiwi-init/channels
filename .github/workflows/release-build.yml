@@ -27,7 +27,7 @@ env:
 
 jobs:
   version:
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
@@ -76,7 +76,7 @@ jobs:
 
   cli:
     needs: version
-    runs-on: macos-latest
+    runs-on: depot-macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,7 +121,7 @@ jobs:
 
   desktop-mac-eb:
     needs: version
-    runs-on: macos-latest
+    runs-on: depot-macos-26
     timeout-minutes: 60
     environment: ${{ (!inputs.rehearsal || github.ref == 'refs/heads/main') && 'release' || '' }}
     steps:
@@ -238,7 +238,7 @@ jobs:
 
   desktop-linux-eb:
     needs: version
-    runs-on: ubuntu-24.04
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -310,7 +310,13 @@ jobs:
           rm -rf "$RUNNER_TEMP/squashfs-root"
 
       - name: The AppImage starts
-        run: xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$PWD/$(ls out/Channels-*-linux-x86_64.AppImage)" unsandboxed --appimage-extract-and-run
+        run: |
+          # Depot's Linux machines differ: some restrict unprivileged user namespaces (AppArmor), as GitHub's 24.04 image
+          # does, so bwrap can't build WebKitGTK's sandbox and the app must say so; on the others the sandbox must run.
+          want=sandboxed
+          [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2> /dev/null)" != 1 ] || want=unsandboxed
+          echo "kernel.apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2> /dev/null || echo unset): the app starts $want"
+          xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$PWD/$(ls out/Channels-*-linux-x86_64.AppImage)" "$want" --appimage-extract-and-run
 
       - name: Upload
         if: ${{ !inputs.rehearsal || github.event_name == 'workflow_dispatch' }}
@@ -324,7 +330,7 @@ jobs:
 
   desktop-linux-eb-arm64:
     needs: version
-    runs-on: ubuntu-24.04-arm
+    runs-on: depot-ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -396,7 +402,13 @@ jobs:
           rm -rf "$RUNNER_TEMP/squashfs-root"
 
       - name: The AppImage starts
-        run: xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$PWD/$(ls out/Channels-*-linux-aarch64.AppImage)" unsandboxed --appimage-extract-and-run
+        run: |
+          # Depot's Linux machines differ: some restrict unprivileged user namespaces (AppArmor), as GitHub's 24.04 image
+          # does, so bwrap can't build WebKitGTK's sandbox and the app must say so; on the others the sandbox must run.
+          want=sandboxed
+          [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2> /dev/null)" != 1 ] || want=unsandboxed
+          echo "kernel.apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2> /dev/null || echo unset): the app starts $want"
+          xvfb-run -a -s "-screen 0 1280x800x24" bash desktop/scripts/eb-linux-start.sh "$PWD/$(ls out/Channels-*-linux-aarch64.AppImage)" "$want" --appimage-extract-and-run
 
       - name: Upload
         if: ${{ !inputs.rehearsal || github.event_name == 'workflow_dispatch' }}
@@ -410,7 +422,7 @@ jobs:
 
   desktop-windows-eb:
     needs: version
-    runs-on: windows-latest
+    runs-on: depot-windows-2025
     timeout-minutes: 60
     defaults:
       run:

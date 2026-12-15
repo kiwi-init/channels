@@ -33,8 +33,10 @@ async function until<T>(what: string, ms: number, probe: () => T | null): Promis
   }
 }
 
+// An on-screen, normal-level window of the launched app's processes. Not by its title: macOS hides window titles
+// from a process without Screen Recording access, which Depot's Mac runners don't grant (GitHub's do).
 function windowOf(pids: number[]): string | null {
-  const script = `ObjC.import("CoreGraphics"); const pids = ${JSON.stringify(pids)}; const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, 0))); JSON.stringify(list.filter((w) => pids.includes(w.kCGWindowOwnerPID) && w.kCGWindowName === "Channels" && w.kCGWindowIsOnscreen).map((w) => w.kCGWindowNumber))`;
+  const script = `ObjC.import("CoreGraphics"); const pids = ${JSON.stringify(pids)}; const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, 0))); JSON.stringify(list.filter((w) => pids.includes(w.kCGWindowOwnerPID) && w.kCGWindowLayer === 0 && w.kCGWindowIsOnscreen).map((w) => w.kCGWindowNumber))`;
   const r = spawnSync("osascript", ["-l", "JavaScript", "-e", script], { encoding: "utf8" });
   const ids = r.status === 0 ? (JSON.parse(r.stdout) as unknown) : [];
   return Array.isArray(ids) && ids.length ? String(ids[0]) : null;
