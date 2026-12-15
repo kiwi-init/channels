@@ -17,6 +17,7 @@ pub mod paths;
 pub mod relay;
 pub mod sock;
 pub mod store;
+pub mod supervised;
 pub mod worktree;
 
 use agent::{AgentHandle, Harness, NoHarness};
@@ -49,11 +50,14 @@ pub struct Plugins {
     pub dialer: Arc<dyn Dialer>,
     pub harness: Arc<dyn Harness>,
     pub commands: Option<Arc<dyn Commands>>,
+    /// Run harnesses through kiwi-harness's supervisor (replaces `harness` at start).
+    pub supervise: bool,
 }
 
 impl Default for Plugins {
     fn default() -> Self {
         Plugins {
+            supervise: false,
             dialer: Arc::new(NoKeys),
             harness: Arc::new(NoHarness),
             commands: None,
@@ -234,7 +238,7 @@ impl Daemon {
     pub async fn start_folding(
         home: &Path,
         old: Option<PathBuf>,
-        plugins: Plugins,
+        mut plugins: Plugins,
     ) -> std::io::Result<Daemon> {
         std::fs::create_dir_all(home)?;
         #[cfg(unix)]
@@ -258,6 +262,12 @@ impl Daemon {
             for s in &r.skipped {
                 log(format!("skipped {s}: not valid JSON"));
             }
+        }
+        if plugins.supervise {
+            plugins.harness = Arc::new(supervised::Supervised::start(
+                home.to_owned(),
+                store.clone(),
+            ));
         }
         let mut raw = [0u8; 32];
         getrandom::getrandom(&mut raw).map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -477,6 +487,7 @@ pub fn run(args: &[String]) -> i32 {
     rt.block_on(async {
         let plugins = Plugins {
             dialer: Arc::new(keys::ProtoKeys { home: home.clone() }),
+            supervise: true,
             ..Plugins::default()
         };
         match Daemon::start_folding(&home, old, plugins).await {
