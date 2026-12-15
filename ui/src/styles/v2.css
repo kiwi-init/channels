@@ -7303,8 +7303,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 1.875rem;
+  height: 1.875rem;
   border-radius: var(--r-ctl);
   background: var(--gf-tile, var(--wash-2));
   color: var(--ink-2);
@@ -7454,20 +7454,20 @@
 .v2-start-mono {
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
+  width: 3.5rem;
+  height: 3.5rem;
   margin-bottom: 4px;
   border-radius: var(--r-card);
   background: var(--ink);
   color: var(--ground);
-  font: 600 24px / 1 var(--ui);
+  font: 600 1.5rem / 1 var(--ui);
   letter-spacing: -0.02em;
 }
 
 .v2-start-title {
   margin: 0;
   color: var(--ink);
-  font: 400 32px / 1.15 var(--display);
+  font: 400 2rem / 1.15 var(--display);
   letter-spacing: -0.015em;
 }
 
@@ -7494,7 +7494,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  height: 1.5rem;
   padding: 0 10px 0 6px;
   border-radius: 999px;
   background: var(--wash);
@@ -7538,7 +7538,7 @@
 }
 
 .v2 .compose .composer textarea {
-  min-height: 48px;
+  min-height: 3rem;
   padding: 6px 6px 4px;
   font-size: var(--t-body);
 }
