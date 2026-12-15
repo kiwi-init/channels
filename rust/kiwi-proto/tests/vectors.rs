@@ -479,11 +479,34 @@ fn events() {
         assert_eq!(&serde_json::to_value(&typed).unwrap(), e);
     }
     for e in v["notEvents"].as_array().unwrap() {
-        assert!(
-            serde_json::from_value::<Event>(e.clone()).is_err(),
-            "{e} should not read as an event"
+        let typed: Event = serde_json::from_value(e.clone()).unwrap();
+        assert!(!typed.is_well_formed(), "{e} should read as malformed");
+        assert_eq!(
+            &serde_json::to_value(&typed).unwrap(),
+            e,
+            "a malformed event still keeps what was sent"
         );
     }
+    assert!(serde_json::from_value::<Event>(json!("not an object")).is_err());
+    // What kiwi-core's recorded fold inputs hold: fields from older clients, fields a fold writes, wrong types.
+    for e in [
+        json!({ "op": "hello", "role": "coder", "host": "mac", "dir": "/w" }),
+        json!({ "op": "task.update", "task": 3, "after": [17], "handoff": { "branch": "b", "commit": "c", "files": 2 } }),
+        json!({ "op": "task.add", "title": "t", "steps": [{ "words": "run", "by": "ann", "run": { "expected": 1, "due": 5 } }] }),
+    ] {
+        let typed: Event = serde_json::from_value(e.clone()).unwrap();
+        assert!(typed.is_well_formed(), "{e}");
+        assert_eq!(
+            serde_json::to_value(&typed).unwrap(),
+            e,
+            "unknown fields survive"
+        );
+    }
+    let bad = json!({ "op": "scope.set", "member": "bob", "pk": "p", "scopes": "nope" });
+    let typed: Event = serde_json::from_value(bad.clone()).unwrap();
+    assert!(typed.is_known() && !typed.is_well_formed());
+    assert_eq!(typed.op(), "scope.set");
+    assert_eq!(serde_json::to_value(&typed).unwrap(), bad);
     let card = json!({ "op": "card", "os": "linux", "runs": [1, 2], "later": { "x": true } });
     let typed: Event = serde_json::from_value(card.clone()).unwrap();
     assert_eq!(

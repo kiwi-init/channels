@@ -11,7 +11,6 @@
 //! fractional (`ttl`, `cost`) are `f64`, written back the JavaScript way.
 
 use crate::json::serialize_num;
-use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
@@ -215,6 +214,9 @@ pub enum StepDetector {
 pub struct StepWaitSpec {
     pub reason: String,
     pub ms: u64,
+    /// Fields this build doesn't know (a fold writes `due` into run), kept as sent.
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,6 +224,9 @@ pub struct StepRunSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     pub expected: u64,
+    /// Fields this build doesn't know (a fold writes `due` into run), kept as sent.
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 /// One landing step as a task or the channel names it (steps.ts).
@@ -236,6 +241,9 @@ pub struct StepSpec {
     pub wait: Option<StepWaitSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<StepRunSpec>,
+    /// Fields this build doesn't know (a fold writes `due` into run), kept as sent.
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 /// A change to a task's landing steps.
@@ -243,7 +251,7 @@ pub struct StepSpec {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum StepEdit {
     Add {
-        step: StepSpec,
+        step: Box<StepSpec>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<String>,
     },
@@ -482,6 +490,9 @@ pub enum Event {
         role: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         about: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     /// A task. Older clients may also carry `after` and `handoff`; they're kept in `older`.
     #[serde(rename = "task.add")]
@@ -509,9 +520,17 @@ pub enum Event {
         after: Option<Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         handoff: Option<Value>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "task.claim")]
-    TaskClaim { task: u64 },
+    TaskClaim {
+        task: u64,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "task.update", rename_all = "camelCase")]
     TaskUpdate {
         task: u64,
@@ -560,9 +579,17 @@ pub enum Event {
         runs: Option<Vec<u64>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kept: Option<KeptEvidence>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "task.first")]
-    TaskFirst { task: u64 },
+    TaskFirst {
+        task: u64,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "task.nudge")]
     TaskNudge {
         task: u64,
@@ -576,6 +603,9 @@ pub enum Event {
         wake: Option<WakeSeen>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waited: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "task.wait")]
     TaskWait {
@@ -583,15 +613,26 @@ pub enum Event {
         reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<u64>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "task.wait.end")]
-    TaskWaitEnd { task: u64 },
+    TaskWaitEnd {
+        task: u64,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "task.wake")]
     TaskWake {
         task: u64,
         mover: String,
         since: u64,
         got: WakeGot,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "task.snapshot")]
     TaskSnapshot {
@@ -605,6 +646,9 @@ pub enum Event {
         more: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<SnapshotBase>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     /// A task landed: an artifact, or (with `step`) one of its landing steps.
     #[serde(rename = "task.landed")]
@@ -618,14 +662,26 @@ pub enum Event {
         link: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "task.steps")]
-    TaskSteps { task: u64, edit: StepEdit },
+    TaskSteps {
+        task: u64,
+        edit: StepEdit,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "task.delete")]
     TaskDelete {
         task: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     /// What a member is and has, said by itself (`Card`).
     #[serde(rename = "card")]
@@ -670,11 +726,17 @@ pub enum Event {
         machine: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         checkout: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "release")]
     Release {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paths: Option<Vec<String>>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "fact.set")]
     FactSet {
@@ -686,9 +748,17 @@ pub enum Event {
             serialize_with = "some_num"
         )]
         ttl: Option<f64>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "fact.del")]
-    FactDel { key: String },
+    FactDel {
+        key: String,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "lease.take")]
     LeaseTake {
         name: String,
@@ -697,18 +767,34 @@ pub enum Event {
         note: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task: Option<u64>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "lease.free")]
-    LeaseFree { name: String },
+    LeaseFree {
+        name: String,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "role.set")]
     RoleSet {
         member: String,
         role: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none", with = "nullable")]
         about: Option<Option<String>>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "role.refuse")]
-    RoleRefuse { member: String },
+    RoleRefuse {
+        member: String,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     /// Use [`Event::power_change`] to read it: older events carry only `managesAgents`.
     #[serde(rename = "power.set", rename_all = "camelCase")]
     PowerSet {
@@ -721,22 +807,34 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         manages_agents: Option<bool>,
         was: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "seat.reclaim")]
     SeatReclaim {
         member: String,
         from: String,
         to: String,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "color.set")]
     ColorSet {
         member: String,
         color: Option<Color>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "picture.set")]
     PictureSet {
         member: String,
         picture: Option<Picture>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "scope.set", rename_all = "camelCase")]
     ScopeSet {
@@ -751,12 +849,18 @@ pub enum Event {
         keep_lead: bool,
         #[serde(default, skip_serializing_if = "Option::is_none", with = "nullable")]
         persona: Option<Option<Persona>>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     /// Coordinator-only mode is gone; older logs still carry these and they fold to nothing.
     #[serde(rename = "mode.set", rename_all = "camelCase")]
     ModeSet {
         coordinator_only: bool,
         strict: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "room.create", rename_all = "camelCase")]
     RoomCreate {
@@ -770,6 +874,9 @@ pub enum Event {
         self_: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forked_from: Option<Value>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "room.members")]
     RoomMembers {
@@ -780,6 +887,9 @@ pub enum Event {
         dm: bool,
         #[serde(default, rename = "self", skip_serializing_if = "is_false")]
         self_: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "room.seal")]
     RoomSeal {
@@ -789,6 +899,9 @@ pub enum Event {
         meta: SealedBox,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proof: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "room.msg")]
     RoomMsg {
@@ -796,13 +909,33 @@ pub enum Event {
         n: u64,
         iv: String,
         ct: String,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "room.rename")]
-    RoomRename { id: String, name: String },
+    RoomRename {
+        id: String,
+        name: String,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "room.leave")]
-    RoomLeave { id: String },
+    RoomLeave {
+        id: String,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "doc.open")]
-    DocOpen { thread: String, th: String },
+    DocOpen {
+        thread: String,
+        th: String,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "turn")]
     Turn {
         session: String,
@@ -825,28 +958,58 @@ pub enum Event {
         cost: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tokens: Option<u64>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "charter.set")]
-    CharterSet { text: Option<String> },
+    CharterSet {
+        text: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "compact.propose")]
-    CompactPropose { summary: String, through: u64 },
+    CompactPropose {
+        summary: String,
+        through: u64,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "compact")]
     Compact {
         summary: String,
         through: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proposal: Option<u64>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "repos.set")]
-    ReposSet { repos: Vec<String> },
+    ReposSet {
+        repos: Vec<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "github")]
-    Github { items: Vec<GithubNote> },
+    Github {
+        items: Vec<GithubNote>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "github.rules")]
     GithubRules {
         repo: String,
         branch: String,
         required: Vec<String>,
         merge: Vec<MergeMethod>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "github.release")]
     GithubRelease {
@@ -857,53 +1020,125 @@ pub enum Event {
         prs: Vec<u64>,
         #[serde(default, skip_serializing_if = "is_false")]
         gone: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "hold.set")]
     HoldSet {
         on: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "voice.set")]
-    VoiceSet { on: bool },
+    VoiceSet {
+        on: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "github.write.set")]
-    GithubWriteSet { on: bool },
+    GithubWriteSet {
+        on: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "branch.prefix.set")]
-    BranchPrefixSet { prefix: Option<String> },
+    BranchPrefixSet {
+        prefix: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "quiet.set")]
-    QuietSet { minutes: u64 },
+    QuietSet {
+        minutes: u64,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "landing.set")]
     LandingSet {
         then: Option<Landing>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         steps: Option<Vec<StepSpec>>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "merges.set")]
-    MergesSet { by: Merger },
+    MergesSet {
+        by: Merger,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "review.reset.set")]
-    ReviewResetSet { on: bool },
+    ReviewResetSet {
+        on: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "asks.tap.set")]
-    AsksTapSet { on: bool },
+    AsksTapSet {
+        on: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "main.lead.set")]
-    MainLeadSet { on: bool },
+    MainLeadSet {
+        on: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "checkpoint.daily.set")]
-    CheckpointDailySet { daily: Option<CheckpointDaily> },
+    CheckpointDailySet {
+        daily: Option<CheckpointDaily>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "checkpoint.ask")]
     CheckpointAsk {
         asks: Vec<CheckpointOwed>,
         unreachable: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         occurrence: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "review.reset.waive")]
-    ReviewResetWaive { member: String, waived: bool },
+    ReviewResetWaive {
+        member: String,
+        waived: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "ask.name")]
-    AskName { ask: u64, name: Option<String> },
+    AskName {
+        ask: u64,
+        name: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "ask.close")]
     AskClose {
         ask: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     /// Device links are signed records checked by devices.ts; they stay JSON here.
     #[serde(rename = "devices")]
@@ -911,27 +1146,59 @@ pub enum Event {
         links: Vec<Map<String, Value>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keep: Option<DeviceKeep>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "react")]
-    React { seq: u64, emoji: Option<String> },
+    React {
+        seq: u64,
+        emoji: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "msg.edit")]
-    MsgEdit { seq: u64, body: String },
+    MsgEdit {
+        seq: u64,
+        body: String,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "msg.delete")]
-    MsgDelete { seq: u64 },
+    MsgDelete {
+        seq: u64,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "member.gone")]
     MemberGone {
         member: String,
         pk: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "member.back")]
-    MemberBack { member: String, pk: String },
+    MemberBack {
+        member: String,
+        pk: String,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "nickname.set")]
     NicknameSet {
         member: String,
         pk: String,
         nickname: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "spec.set")]
     SpecSet {
@@ -939,40 +1206,85 @@ pub enum Event {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         v: Option<u64>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "spec.approve")]
-    SpecApprove { ask: u64, v: u64 },
+    SpecApprove {
+        ask: u64,
+        v: u64,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "spec.ready")]
-    SpecReady { ask: u64, v: u64 },
+    SpecReady {
+        ask: u64,
+        v: u64,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "spec.unready")]
-    SpecUnready { ask: u64, v: u64 },
+    SpecUnready {
+        ask: u64,
+        v: u64,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "spec.result")]
     SpecResult {
         ask: u64,
         verdict: SpecVerdict,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "spec.delete")]
     SpecDelete {
         ask: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     #[serde(rename = "specs.only.set")]
-    SpecsOnlySet { on: bool },
+    SpecsOnlySet {
+        on: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "lead.standby")]
-    LeadStandby { name: String, on: bool },
+    LeadStandby {
+        name: String,
+        on: bool,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "lead.duty")]
     LeadDuty {
         to: String,
         from: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         checkpoint: Option<String>,
+        /// Fields this build doesn't know, kept as sent.
+        #[serde(flatten)]
+        rest: Map<String, Value>,
     },
     /// An op this build doesn't know (`NewerEvent`): its fields, `op` included, as sent.
     #[serde(skip)]
     Unknown(Map<String, Value>),
+    /// A known op whose fields don't have the shapes it needs. `wellFormed` refuses
+    /// these; they still read, as sent, so a fold can record and refuse them.
+    #[serde(skip)]
+    Malformed(Map<String, Value>),
 }
 
 /// Every op this build reads, in the order protocol.ts lists them.
@@ -1080,7 +1392,7 @@ pub fn newer_op_ok(op: &str) -> bool {
 impl Serialize for Event {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match self {
-            Event::Unknown(fields) => fields.serialize(s),
+            Event::Unknown(fields) | Event::Malformed(fields) => fields.serialize(s),
             known => Event::serialize(known, s),
         }
     }
@@ -1090,15 +1402,16 @@ impl<'de> Deserialize<'de> for Event {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Event, D::Error> {
         let fields = Map::<String, Value>::deserialize(d)?;
         let Some(Value::String(op)) = fields.get("op") else {
-            return Err(D::Error::custom("an event names its op"));
+            return Ok(Event::Malformed(fields));
         };
         if !known_op(op) {
-            if !newer_op_ok(op) {
-                return Err(D::Error::custom(format!("{op:?} is not an op")));
-            }
-            return Ok(Event::Unknown(fields));
+            return Ok(if newer_op_ok(op) {
+                Event::Unknown(fields)
+            } else {
+                Event::Malformed(fields)
+            });
         }
-        Event::deserialize(Value::Object(fields)).map_err(D::Error::custom)
+        Ok(Event::deserialize(Value::Object(fields.clone())).unwrap_or(Event::Malformed(fields)))
     }
 }
 
@@ -1106,7 +1419,9 @@ impl Event {
     /// The op, as on the wire.
     pub fn op(&self) -> &str {
         match self {
-            Event::Unknown(fields) => fields.get("op").and_then(Value::as_str).unwrap_or(""),
+            Event::Unknown(fields) | Event::Malformed(fields) => {
+                fields.get("op").and_then(Value::as_str).unwrap_or("")
+            }
             Event::Hello { .. } => "hello",
             Event::TaskAdd { .. } => "task.add",
             Event::TaskClaim { .. } => "task.claim",
@@ -1187,6 +1502,11 @@ impl Event {
     /// Whether this build knows the op (`isEvent`).
     pub fn is_known(&self) -> bool {
         !matches!(self, Event::Unknown(_))
+    }
+
+    /// Whether this is a known op with every field in shape (`wellFormedEvent`, as far as types go).
+    pub fn is_well_formed(&self) -> bool {
+        !matches!(self, Event::Unknown(_) | Event::Malformed(_))
     }
 
     /// `powerChange`: which power a `power.set` turns on or off (older events say only `managesAgents`).
