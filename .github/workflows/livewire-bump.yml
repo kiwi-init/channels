@@ -21,6 +21,7 @@ concurrency:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   bump:
@@ -104,12 +105,17 @@ jobs:
           echo "fresh=$fresh" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      - if: steps.push.outputs.fresh == 'true'
+        uses: depot/setup-action@91bc8495a33ebfc504ffc89e5674379ccf23c29c # v1
+
       - id: checks
         if: steps.push.outputs.fresh == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           SHA: ${{ steps.push.outputs.sha }}
         run: |
+          depot=$(depot ci dispatch --repo "$GITHUB_REPOSITORY" --workflow ci.yml --ref "$BRANCH" --input jobs="$JOBS" -o json | jq -r '.run_id // empty')
+          [ -n "$depot" ] || { echo "Depot CI did not start the ci run for the Mac legs"; exit 1; }
           gh workflow run ci.yml --ref "$BRANCH" -f jobs="$JOBS"
           run=""
           for _ in $(seq 1 30); do
@@ -120,7 +126,11 @@ jobs:
           [ -n "$run" ] || { echo "the dispatched ci run never showed up"; exit 1; }
           echo "run=$run" >> "$GITHUB_OUTPUT"
           until [ "$(gh run view "$run" --json status --jq .status)" = completed ]; do sleep 60; done
-          echo "conclusion=$(gh run view "$run" --json conclusion --jq .conclusion)" >> "$GITHUB_OUTPUT"
+          until state=$(depot ci status "$depot" | sed -nE 's/^Run: [a-z0-9]+ \(([a-z_]+)\)$/\1/p'); [ -n "$state" ] && [ "$state" != queued ] && [ "$state" != running ]; do sleep 60; done
+          echo "Depot CI's ci run $depot (the Mac legs): $state"
+          conclusion=$(gh run view "$run" --json conclusion --jq .conclusion)
+          [ "$state" = finished ] || conclusion="depot-$state"
+          echo "conclusion=$conclusion" >> "$GITHUB_OUTPUT"
 
       - if: steps.checks.outputs.conclusion == 'success' && steps.look.outputs.paired == 'true'
         env:

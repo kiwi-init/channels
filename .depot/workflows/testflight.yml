@@ -19,7 +19,7 @@ jobs:
   upload:
     name: testflight / upload
     if: github.repository == 'kiwi-init/channels' && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && !inputs.upload))
-    runs-on: macos-latest
+    runs-on: depot-macos-26
     timeout-minutes: 40
     env:
       DESTINATION: ${{ github.event_name == 'workflow_dispatch' && !inputs.upload && 'export' || 'upload' }}

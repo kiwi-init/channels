@@ -24,7 +24,10 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       !contains(github.event.workflow_run.head_commit.message, 'UI-publish: no'))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      checks: read
     outputs:
       sha: ${{ steps.gate.outputs.sha }}
       go: ${{ steps.gate.outputs.go }}
@@ -34,6 +37,13 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Depot CI's Mac legs passed on this commit too
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bash scripts/ci-passed.sh "$SHA" "ci / ci-ok"
 
       - name: Publish only what main's full CI passed, and only when the UI changed
         id: gate

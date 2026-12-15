@@ -9,15 +9,18 @@ const SCRIPTS = join(ROOT, "desktop/scripts/update-check");
 type Step = { run?: string; uses?: string };
 type Workflow = { on: Record<string, unknown>; env: Record<string, string>; jobs: Record<string, { "timeout-minutes"?: number; steps: Step[] }> };
 
-const workflow = Bun.YAML.parse(readFileSync(join(ROOT, ".github/workflows/update-check.yml"), "utf8")) as Workflow;
+const workflows = [".github/workflows/update-check.yml", ".depot/workflows/update-check.yml"].map((path) => Bun.YAML.parse(readFileSync(join(ROOT, path), "utf8")) as Workflow);
 
-test("the update check runs only when dispatched by hand, never on a push or a pull request", () => {
-  expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
-  expect(workflow.env).toEqual({ FROM: "${{ inputs.from }}", TO: "${{ inputs.to }}" });
+test("the update check runs only when dispatched by hand, never on a push or a pull request, on GitHub Actions and on Depot CI (the Mac)", () => {
+  for (const workflow of workflows) {
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+    expect(workflow.env).toEqual({ FROM: "${{ inputs.from }}", TO: "${{ inputs.to }}" });
+  }
+  expect(workflows.flatMap((w) => Object.keys(w.jobs)).sort()).toEqual(["linux", "mac", "release"]);
 });
 
 test("every job checks the two versions before it downloads or runs anything, and has a time limit", () => {
-  for (const [id, job] of Object.entries(workflow.jobs)) {
+  for (const [id, job] of workflows.flatMap((w) => Object.entries(w.jobs))) {
     expect({ id, timeout: (job["timeout-minutes"] ?? 0) > 0 }).toEqual({ id, timeout: true });
     const runs = job.steps.flatMap((s) => (s.run ? [s.run] : []));
     expect({ id, first: runs[0] }).toEqual({ id, first: 'bash desktop/scripts/update-check/versions.sh "$FROM" "$TO"' });
