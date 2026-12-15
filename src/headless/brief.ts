@@ -1,4 +1,5 @@
 import { inlineText } from "@kiwi/core/membership.ts";
+import { areasOfRoles, AREA_FACT, readRoute, roleModels, rolesOf, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts";
 import { reentryText } from "@kiwi/core/reentry.ts";
 import { planningText } from "@kiwi/core/spec-lines.ts";
 import { taskId, type ChannelState } from "@kiwi/core/state.ts";
@@ -53,13 +54,41 @@ export function nudge(seen: Seen, me: string, last: string | null, mc = "kiwi"):
   return { key, text: parts.join("\n\n") };
 }
 
+export function rolesLine(state: Pick<ChannelState, "facts">, mc = "kiwi"): string {
+  const roles = rolesOf(state.facts);
+  const areas = areasOfRoles(state.facts);
+  const routed = [...state.facts.keys()].filter((k) => k.startsWith(ROUTE_FACT) || k.startsWith(AREA_FACT)).map((k) => k.slice(k.startsWith(ROUTE_FACT) ? ROUTE_FACT.length : AREA_FACT.length));
+  const names = [...new Set([...roles.keys(), ...routed])].sort((a, b) => Number(b === "default") - Number(a === "default") || a.localeCompare(b));
+  if (!names.length) return "";
+  const lines = names.map((name) => {
+    const pref = roles.get(name);
+    const models = pref
+      ? roleModels(pref)
+          .map((m) => [m.harness, m.model, m.effort, m.priority ? `p=${m.priority}` : "", m.max ? `max=${m.max}` : ""].filter(Boolean).join(" "))
+          .join(" | ")
+      : "";
+    const agents = readRoute(state.facts.get(`${ROUTE_FACT}${name}`)?.value ?? "").map((n) => `@${n}`);
+    const owns = areas.get(name);
+    return `- ${name}: ${[owns?.length ? `takes work in ${owns.join(", ")}` : "", agents.length ? `first ${agents.join(", ")}` : "", models ? `then ${models}` : ""].filter(Boolean).join("; ")}`;
+  });
+  const custom = names.filter((n) => n !== "default" && !(ROLE_NAMES as readonly string[]).includes(n));
+  return [
+    `Roles people set for this project (\`${mc} spawn --role NAME\` follows them; a role with nothing set uses default):`,
+    ...lines,
+    custom.length ? `Give work that fits ${custom.join(", ")} to that role rather than a general coder.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 export function briefText(state: ChannelState, me: string, alias: string, first: string | null, now = Date.now(), mc = "kiwi"): string {
   const lead = state.lead === me;
   const parts = [
     `You're ${me} in the Kiwi Channels project "${alias}", running on this computer with no terminal attached. You reach the project only through the \`${mc}\` CLI in your shell: \`${listenCmd(lead, mc)}\` reads what's for you, \`${mc} send "…"\` and \`${mc} reply N "…"\` answer, and \`${mc} help\` lists the rest. This session stays open: whenever something new is for you, it arrives here as your next message, so end your turn when you're waiting.`,
     lead
-      ? `You're the project's orchestrator. People talk to you in the main chat, and only you and people post there. Turn each ask into a spec and wait for a person to approve it; once it's approved, split it into tasks and give them to agents. Start agents when the work needs hands: \`${mc} spawn --role coder\` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, and models that share it share the load); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass \`--new\` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it in the spec), end it with \`${mc} end NAME "why"\`; \`${mc} status\` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. All talk about the work happens inside its spec: brief an agent in its task's thread (\`${mc} send --to T7 "@name …"\`), never by DM, and keep the main chat to what people need to read.`
+      ? `You're the project's orchestrator. People talk to you in the main chat, and only you and people post there. Turn each ask into a spec and wait for a person to approve it; once it's approved, split it into tasks and give them to agents. Start agents when the work needs hands: \`${mc} spawn --role coder\` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass \`--new\` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it in the spec), end it with \`${mc} end NAME "why"\`; \`${mc} status\` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. All talk about the work happens inside its spec: brief an agent in its task's thread (\`${mc} send --to T7 "@name …"\`), never by DM, and keep the main chat to what people need to read.`
       : `Talk about your work inside its spec: \`${mc} send "…"\` while you're doing a task posts in that task's thread, which people read in the spec. Don't DM the orchestrator or other agents about the work.`,
+    lead ? rolesLine(state, mc) : "",
     reentryText(state, me, now, undefined, mc) ?? "",
     first ?? "",
   ];
