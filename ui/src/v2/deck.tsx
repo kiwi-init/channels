@@ -12,7 +12,7 @@ import type { Channel, Person, QuestionAsk } from "~/model"
 import { useActions } from "~/nav"
 import { shown } from "~/names"
 import { wordsPlain, wordsRaw } from "~/words"
-import { coordinatorOf, leadPulse, openDecisions, optionParts, type Pulse } from "~/v2/parts"
+import { coordinatorOf, leadPulse, openDecisions, optionParts, pulseWords, type Pulse } from "~/v2/parts"
 
 const DOT: Record<Pulse, string> = { working: "is-working", listening: "is-current", asleep: "is-todo", unsure: "is-todo", off: "is-needs" }
 
@@ -21,22 +21,16 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const pulse = leadPulse(lead)
   const name = shown(lead)
   const [restarting, setRestarting] = useState(false)
-  const text =
-    pulse === "working"
-      ? `${name} · ${liveOf(lead)?.text ?? t("v2.pulse.working")}`
-      : pulse === "listening"
-        ? t("v2.pulse.listening", { name })
-        : pulse === "asleep"
-          ? t("v2.pulse.asleep", { name })
-          : pulse === "unsure"
-            ? t("v2.pulse.unsure", { name })
-            : t("v2.pulse.off", { name })
+  const words = pulseWords(pulse, name, liveOf(lead)?.text)
   const harness = isSpawnHarness(lead.harness) ? lead.harness : null
   const canRestart = pulse === "off" && channel.youOwn && harness !== null
   return (
-    <p className={cx("v2-pulse", `is-${pulse}`)} role="status" aria-live="polite">
+    <p className={cx("v2-pulse", `is-${pulse}`)}>
+      <span className="sr" role="status">
+        {words.spoken}
+      </span>
       <span className={cx("v2-indicator", DOT[pulse])} aria-hidden="true" />
-      <span className="v2-pulse-text">{text}</span>
+      <span className="v2-pulse-text">{words.shown}</span>
       {canRestart && harness && (
         <button
           type="button"

@@ -33,6 +33,13 @@ export function leadPulse(lead: Pick<Person, "presence" | "activity" | "reach" |
   return lead.presence === "offline" ? "off" : "listening"
 }
 
+export function pulseWords(pulse: Pulse, name: string, doing?: string): { shown: string; spoken: string } {
+  if (pulse === "working") return { shown: `${name} · ${doing ?? t("v2.pulse.working")}`, spoken: `${name} · ${t("v2.pulse.working")}` }
+  const words =
+    pulse === "listening" ? t("v2.pulse.listening", { name }) : pulse === "asleep" ? t("v2.pulse.asleep", { name }) : pulse === "unsure" ? t("v2.pulse.unsure", { name }) : t("v2.pulse.off", { name })
+  return { shown: words, spoken: words }
+}
+
 export function openDecisions(channel: Pick<Channel, "asks" | "you">): QuestionAsk[] {
   return openAsks(channel)
     .filter((a): a is QuestionAsk => a.kind === "question" && a.options.length > 0 && !a.step && !a.handoff && a.task === undefined && (!a.askedOf || a.askedOf.includes(channel.you)))
