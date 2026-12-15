@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
 import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
@@ -104,16 +104,18 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
   const kit = kitOf(app.harnesses, pick.harness)
   const installed = spawnChoices(app.harnesses).some((c) => c.id === pick.harness && c.installed)
   const [open, setOpen] = useState(!installed)
+  const id = useId()
   return (
     <>
       <FolderPick label={t("v2.new.folder")} note="" value={pick.folder} onChange={(folder) => set({ folder })} />
       {!open ? (
         <div className="v2-new-field">
-          <span>{t("v2.new.coordinator")}</span>
+          <span id={`${id}-label`}>{t("v2.new.coordinator")}</span>
           <button
+            id={id}
             type="button"
             className="v2-folder-pick v2-new-who"
-            aria-label={`${t("v2.new.coordinator")}: ${whoWords(pick, kit)}`}
+            aria-labelledby={`${id}-label ${id}`}
             onClick={() => {
               haptic("alignment")
               setOpen(true)
