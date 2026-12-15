@@ -51,7 +51,8 @@ export const enrollAsk = (() => {
     value = next
     for (const l of listeners) l()
   }
-  const check = async () => {
+  let polling: Promise<void> | null = null
+  const poll = async () => {
     if (timer) clearTimeout(timer)
     timer = null
     const b = bridge()
@@ -68,6 +69,16 @@ export const enrollAsk = (() => {
       enrollTrouble.set(err instanceof Error ? err.message : String(err))
     }
     timer = setTimeout(() => void check(), value?.stage === "waiting" ? ENROLL_WAIT_MS : ENROLL_POLL_MS)
+  }
+  let next: Promise<void> | null = null
+  // One poll at a time. Asked again while one is out (a focus, an answer), one more follows it, so the answer is fresh,
+  // instead of a second chain of polls that never stops.
+  const check = (): Promise<void> => {
+    if (!polling) return (polling = poll().finally(() => (polling = null)))
+    return (next ??= polling.then(() => {
+      next = null
+      return check()
+    }))
   }
   return {
     get: () => value,
