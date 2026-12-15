@@ -13,7 +13,7 @@ import { End, Facts, General, GitHub, Tasks } from "~/modals/channel-settings"
 import type { Channel } from "~/model"
 import { type ChannelTab, useApp } from "~/nav"
 import { QuietSlider } from "~/v2/quiet-slider"
-import { RoutingGraph } from "~/v2/routing"
+import { RoutingPage } from "~/v2/routing"
 import { SheetRooms } from "~/v2/sheet-rooms"
 import { useTrap } from "~/v2/trap"
 
@@ -84,7 +84,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
             {section === "general" ? (
               <General channel={channel} onEnd={() => setEnding(true)} />
             ) : section === "routing" ? (
-              <RoutingGraph channel={channel} />
+              <RoutingPage channel={channel} />
             ) : section === "rooms" ? (
               <SheetRooms channel={channel} />
             ) : section === "tasks" ? (

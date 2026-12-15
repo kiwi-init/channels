@@ -1,6 +1,26 @@
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
-import { isRoleName, priorityOf, readRoute, ROLE_FACT, ROLE_NAMES, roleModels, rolePrefText, rolesOf, ROUTE_FACT, routeText, withModels, type RoleModel, type RolePref } from "@kiwi/core/roles.ts"
+import {
+  AREA_FACT,
+  areasText,
+  isRoleName,
+  priorityOf,
+  readAreas,
+  readRoutingText,
+  routingChanges,
+  routingText,
+  readRoute,
+  ROLE_FACT,
+  ROLE_NAMES,
+  roleModels,
+  rolePrefText,
+  rolesOf,
+  ROUTE_FACT,
+  routeText,
+  withModels,
+  type RoleModel,
+  type RolePref,
+} from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { liveOf } from "~/doing"
@@ -63,11 +83,12 @@ function agentState(person: Person): "off" | "busy" | "free" {
   return liveOf(person)?.busy ? "busy" : "free"
 }
 
-export function RoutingGraph({ channel }: { channel: Channel }) {
+function RoutingGraph({ channel }: { channel: Channel }) {
   const { app } = useApp()
   const facts = useMemo(() => new Map((channel.facts ?? []).map((f) => [f.key, { value: f.value }])), [channel.facts])
   const roles = useMemo(() => rolesOf(facts), [facts])
   const routeOf = (role: RoleName): string[] => readRoute(facts.get(`${ROUTE_FACT}${role}`)?.value ?? "")
+  const areasOf = (role: RoleName): string[] => readAreas(facts.get(`${AREA_FACT}${role}`)?.value ?? "")
   const lead = channel.people.find((p) => p.name === channel.lead)
   const invited = agentsOf(channel).filter((p) => p.name !== channel.lead && !endedWhy(channel, p.name))
   const base = roles.get("default")?.harness ?? FALLBACK
@@ -135,6 +156,8 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
     if (was && text === rolePrefText(was)) return
     write(`${ROLE_FACT}${role}`, text, `${roleWord(role)} · ${next ? prefName(next) : role === "default" ? harnessName(FALLBACK) : t("v2.agents.same")}`)
   }
+  const saveAreas = (role: RoleName, areas: readonly string[]) =>
+    write(`${AREA_FACT}${role}`, areasText(areas) || null, `${roleWord(role)} · ${areas.length ? areas.join(", ") : t("v2.route.areas.any")}`)
   const saveRoute = (role: RoleName, names: readonly string[]) => {
     const shownNames = names.flatMap((n) => invited.filter((p) => p.name === n).map(shown))
     write(`${ROUTE_FACT}${role}`, routeText(names) || null, `${roleWord(role)} · ${shownNames.length ? shownNames.join(", ") : t("v2.route.ondemand")}`)
@@ -147,6 +170,7 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
   const removeRole = (name: string) => {
     haptic("levelChange")
     if (facts.has(`${ROUTE_FACT}${name}`)) app.actions.clearFact(channel.code, `${ROUTE_FACT}${name}`)
+    if (facts.has(`${AREA_FACT}${name}`)) app.actions.clearFact(channel.code, `${AREA_FACT}${name}`)
     write(`${ROLE_FACT}${name}`, null, t("v2.route.role.removed", { role: roleWord(name) }))
     setPicked("default")
   }
@@ -285,6 +309,7 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
                   <span className="v2-route-text">
                     <span className="v2-route-name">{roleWord(role)}</span>
                     <span className="v2-route-meta">{sent.length > 0 ? t("v2.route.then.short", { agents: sent.join(", "), harness: harnessName(h.id) }) : meta}</span>
+                    {areasOf(role).length > 0 && <span className="v2-route-areas">{areasOf(role).join(" · ")}</span>}
                   </span>
                 </button>
                 <span className="v2-route-port is-out is-grab" data-port={`out:${role}`} role="presentation" title={t("v2.route.drag", { role: roleWord(role) })} onPointerDown={grab(role)} />
@@ -343,6 +368,8 @@ export function RoutingGraph({ channel }: { channel: Channel }) {
         channel={channel}
         role={picked}
         route={routeOf(picked)}
+        areas={areasOf(picked)}
+        onAreas={(areas) => saveAreas(picked, areas)}
         invited={invited}
         pref={roles.get(picked) ?? null}
         base={harnessOf(picked).id}
@@ -368,6 +395,8 @@ function RoleEditor({
   channel,
   role,
   route,
+  areas,
+  onAreas,
   invited,
   pref,
   base,
@@ -379,6 +408,8 @@ function RoleEditor({
   channel: Channel
   role: RoleName
   route: readonly string[]
+  areas: readonly string[]
+  onAreas: (areas: string[]) => void
   invited: readonly Person[]
   pref: RolePref | null
   base: SpawnHarness
@@ -445,6 +476,11 @@ function RoleEditor({
         <Icon name="route" size={12} />
         {nextWords}
       </p>
+      <div className="v2-route-step is-wide">
+        <h4>{t("v2.route.areas")}</h4>
+        <AreasField key={areas.join(" ")} who={who} areas={areas} onChange={onAreas} />
+        <p className="v2-route-empty">{areas.length ? t("v2.route.areas.on", { role: who }) : t("v2.route.areas.off")}</p>
+      </div>
       <div className="v2-route-step">
         <h4>{t("v2.route.first")}</h4>
         {people.length === 0 ? (
@@ -735,5 +771,106 @@ function AddRole({ taken, onAdd }: { taken: readonly string[]; onAdd: (name: str
       />
       {bad && <p className="v2-route-empty">{taken.includes(name) ? t("v2.route.role.taken") : t("v2.route.role.bad")}</p>}
     </form>
+  )
+}
+
+function AreasField({ who, areas, onChange }: { who: string; areas: readonly string[]; onChange: (areas: string[]) => void }) {
+  const [text, setText] = useState(areas.join(" "))
+  const commit = () => {
+    const next = readAreas(text)
+    if (next.join(" ") !== areas.join(" ")) onChange(next)
+  }
+  return (
+    <input
+      className="v2-role-pick v2-model-field v2-route-areas-field"
+      aria-label={t("v2.route.areas.label", { role: who })}
+      placeholder={t("v2.route.areas.placeholder")}
+      spellCheck={false}
+      autoComplete="off"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit()
+      }}
+    />
+  )
+}
+
+export function RoutingPage({ channel }: { channel: Channel }) {
+  const [mode, setMode] = useState<"board" | "text">("board")
+  return (
+    <div className="v2-route-page">
+      <div className="v2-route-modes" role="tablist" aria-label={t("v2.route.modes")}>
+        {(["board", "text"] as const).map((m) => (
+          <button key={m} type="button" role="tab" aria-selected={mode === m} className={cx("v2-route-mode", mode === m && "is-on")} onClick={() => setMode(m)}>
+            <Icon name={m === "board" ? "route" : "edit"} size={12} />
+            <span>{t(m === "board" ? "v2.route.mode.board" : "v2.route.mode.text")}</span>
+          </button>
+        ))}
+      </div>
+      {mode === "board" ? <RoutingGraph channel={channel} /> : <RoutingText channel={channel} onDone={() => setMode("board")} />}
+    </div>
+  )
+}
+
+function RoutingText({ channel, onDone }: { channel: Channel; onDone: () => void }) {
+  const { app } = useApp()
+  const facts = useMemo(() => new Map((channel.facts ?? []).map((f) => [f.key, { value: f.value }])), [channel.facts])
+  const saved = useMemo(() => routingText(facts), [facts])
+  const [text, setText] = useState(saved || t("v2.route.text.sample"))
+  const read = readRoutingText(text)
+  const changes = routingChanges(facts, read.facts)
+  const count = changes.set.length + changes.clear.length
+  const apply = () => {
+    if (read.errors.length || !count) return
+    haptic("generic")
+    for (const [key, value] of changes.set) app.actions.setFact(channel.code, key, value)
+    for (const key of changes.clear) app.actions.clearFact(channel.code, key)
+    onDone()
+  }
+  const lines = text.split("\n").length
+  const bad = new Set(read.errors.map((e) => e.line))
+  return (
+    <div className="v2-route-text">
+      <div className="v2-route-code">
+        <ol className="v2-route-gutter num" aria-hidden="true">
+          {Array.from({ length: lines }, (_, i) => (
+            <li key={i} className={cx(bad.has(i + 1) && "is-bad")}>
+              {i + 1}
+            </li>
+          ))}
+        </ol>
+        <textarea
+          className="v2-route-editor"
+          spellCheck={false}
+          autoComplete="off"
+          rows={Math.max(10, lines + 2)}
+          aria-label={t("v2.route.text.label")}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </div>
+      {read.errors.length > 0 ? (
+        <ul className="v2-route-errors" role="alert">
+          {read.errors.map((e) => (
+            <li key={e.line}>
+              <span className="num">{t("v2.route.text.line", { n: e.line })}</span> {e.why}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="v2-route-empty">{t("v2.route.text.help")}</p>
+      )}
+      <div className="v2-route-acts">
+        <span className="v2-route-count">{count ? t("v2.route.text.changes", { count }) : t("v2.route.text.same")}</span>
+        <button type="button" className="v2-rail-act" onClick={() => setText(saved)} disabled={text === saved}>
+          {t("v2.route.text.reset")}
+        </button>
+        <button type="button" className="v2-route-apply" disabled={!!read.errors.length || !count} onClick={apply}>
+          {t("v2.route.text.apply")}
+        </button>
+      </div>
+    </div>
   )
 }

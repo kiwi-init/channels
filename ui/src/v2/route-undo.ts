@@ -1,5 +1,5 @@
 import type { RoleModel, RolePref } from "@kiwi/core/roles.ts"
-import { balanced, isRoleName, roleModels, ROLE_FACT, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts"
+import { AREA_FACT, balanced, isRoleName, roleModels, ROLE_FACT, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { realClock, type Clock } from "~/v2/agent-holds"
 
@@ -63,7 +63,8 @@ export function nextFor(route: readonly string[], agents: readonly { name: strin
 export function customRoles(keys: Iterable<string>): string[] {
   const names = new Set<string>()
   for (const key of keys) {
-    const name = key.startsWith(ROLE_FACT) ? key.slice(ROLE_FACT.length) : key.startsWith(ROUTE_FACT) ? key.slice(ROUTE_FACT.length) : null
+    const prefix = [ROLE_FACT, ROUTE_FACT, AREA_FACT].find((p) => key.startsWith(p))
+    const name = prefix ? key.slice(prefix.length) : null
     if (name && isRoleName(name) && !(ROLE_NAMES as readonly string[]).includes(name)) names.add(name)
   }
   return [...names].sort()

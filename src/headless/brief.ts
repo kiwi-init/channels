@@ -1,5 +1,5 @@
 import { inlineText } from "@kiwi/core/membership.ts";
-import { readRoute, roleModels, rolesOf, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts";
+import { areasOfRoles, AREA_FACT, readRoute, roleModels, rolesOf, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts";
 import { reentryText } from "@kiwi/core/reentry.ts";
 import { planningText } from "@kiwi/core/spec-lines.ts";
 import { taskId, type ChannelState } from "@kiwi/core/state.ts";
@@ -56,7 +56,8 @@ export function nudge(seen: Seen, me: string, last: string | null, mc = "kiwi"):
 
 export function rolesLine(state: Pick<ChannelState, "facts">, mc = "kiwi"): string {
   const roles = rolesOf(state.facts);
-  const routed = [...state.facts.keys()].filter((k) => k.startsWith(ROUTE_FACT)).map((k) => k.slice(ROUTE_FACT.length));
+  const areas = areasOfRoles(state.facts);
+  const routed = [...state.facts.keys()].filter((k) => k.startsWith(ROUTE_FACT) || k.startsWith(AREA_FACT)).map((k) => k.slice(k.startsWith(ROUTE_FACT) ? ROUTE_FACT.length : AREA_FACT.length));
   const names = [...new Set([...roles.keys(), ...routed])].sort((a, b) => Number(b === "default") - Number(a === "default") || a.localeCompare(b));
   if (!names.length) return "";
   const lines = names.map((name) => {
@@ -67,7 +68,8 @@ export function rolesLine(state: Pick<ChannelState, "facts">, mc = "kiwi"): stri
           .join(" | ")
       : "";
     const agents = readRoute(state.facts.get(`${ROUTE_FACT}${name}`)?.value ?? "").map((n) => `@${n}`);
-    return `- ${name}: ${[agents.length ? `first ${agents.join(", ")}` : "", models ? `then ${models}` : ""].filter(Boolean).join(", ")}`;
+    const owns = areas.get(name);
+    return `- ${name}: ${[owns?.length ? `takes work in ${owns.join(", ")}` : "", agents.length ? `first ${agents.join(", ")}` : "", models ? `then ${models}` : ""].filter(Boolean).join("; ")}`;
   });
   const custom = names.filter((n) => n !== "default" && !(ROLE_NAMES as readonly string[]).includes(n));
   return [
