@@ -96,12 +96,12 @@ export function JoinSheet() {
           void submit()
         }}
       >
-        <header className="v2-new-head">
+        <div className="v2-new-head">
           <h1>{heading}</h1>
           <button type="button" className="v2-glyph-btn" aria-label={t("v2.new.close")} title={t("v2.new.close")} onClick={close}>
             <Icon name="close" size={15} />
           </button>
-        </header>
+        </div>
         {invite ? (
           <>
             <p className="v2-new-note">{owner ? t("start.join.sub.named", { owner }) : t("start.join.sub")}</p>

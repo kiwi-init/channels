@@ -207,12 +207,12 @@ export function NewProjectSheet() {
           void create()
         }}
       >
-        <header className="v2-new-head">
+        <div className="v2-new-head">
           <h1>{t("v2.new.channel")}</h1>
           <button type="button" className="v2-glyph-btn" aria-label={t("v2.new.close")} title={t("v2.new.close")} onClick={close}>
             <Icon name="close" size={15} />
           </button>
-        </header>
+        </div>
         <label className="v2-new-field">
           <span>{t("v2.new.name")}</span>
           <input
@@ -296,9 +296,9 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
         if (usableFolder(pick.folder)) void startOn(actions, channel.code, pick)
       }}
     >
-      <header className="v2-new-head">
+      <div className="v2-new-head">
         <h1>{t("v2.new.start.title")}</h1>
-      </header>
+      </div>
       {now?.kind === "failed" && <p className="v2-new-failed">{t("v2.new.start.failed", { why: now.why })}</p>}
       {asked && <QueuedAsk code={channel.code} text={asked} />}
       <CoordinatorFields pick={pick} set={set} />
