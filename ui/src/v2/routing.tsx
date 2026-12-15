@@ -83,7 +83,7 @@ function agentState(person: Person): "off" | "busy" | "free" {
   return liveOf(person)?.busy ? "busy" : "free"
 }
 
-function RoutingGraph({ channel }: { channel: Channel }) {
+function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "cards" }) {
   const { app } = useApp()
   const facts = useMemo(() => new Map((channel.facts ?? []).map((f) => [f.key, { value: f.value }])), [channel.facts])
   const roles = useMemo(() => rolesOf(facts), [facts])
@@ -244,6 +244,62 @@ function RoutingGraph({ channel }: { channel: Channel }) {
     setDrag(null)
   }
 
+  const [card, setCard] = useState<{ id: string; from: RoleName | null; x0: number; y0: number; x: number; y: number; moved: boolean; over: RoleName | null } | null>(null)
+  const hand = useRef<HTMLDivElement>(null)
+  const handAt = (e: { clientX: number; clientY: number }) => {
+    const box = hand.current!.getBoundingClientRect()
+    return { x: e.clientX - box.left, y: e.clientY - box.top }
+  }
+  const overSpot = (e: { clientX: number; clientY: number }): RoleName | null => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-spot]")?.dataset["spot"] ?? null
+  const grabCard = (id: string, from: RoleName | null) => (e: ReactPointerEvent) => {
+    if (e.button !== 0) return
+    holdStill(e)
+    const p = handAt(e)
+    setCard({ id, from, x0: p.x, y0: p.y, ...p, moved: false, over: null })
+  }
+  const moveCard = (e: ReactPointerEvent) => {
+    if (!card) return
+    const p = handAt(e)
+    const moved = card.moved || Math.hypot(p.x - card.x0, p.y - card.y0) > 6
+    if (moved && !card.moved) haptic("alignment")
+    const over = moved ? overSpot(e) : null
+    if (over && over !== card.over) haptic("alignment")
+    setCard({ ...card, ...p, moved, over })
+  }
+  const dropCard = (e: ReactPointerEvent) => {
+    if (!card) return
+    setCard(null)
+    const target = targets.find((x) => targetId(x) === card.id)
+    if (!target) return
+    if (!card.moved) {
+      if (card.from) return setPicked(card.from)
+      return toggle(picked, target)
+    }
+    const spot = overSpot(e)
+    if (spot === card.from) return
+    if (card.from) {
+      haptic("levelChange")
+      disconnect(card.from, target)
+    }
+    if (spot && !linked(spot, target)) {
+      haptic("generic")
+      connect(spot, target)
+      setPicked(spot)
+    }
+  }
+  const held = card?.moved ? targets.find((x) => targetId(x) === card.id) : undefined
+  const fan = (i: number, n: number): CSSProperties => {
+    const o = i - (n - 1) / 2
+    const tilt = Math.min(3, 20 / Math.max(n, 1))
+    return { "--n": Math.max(n, 2), "--tilt": `${(o * tilt).toFixed(2)}deg`, "--drop": `${((o * o * tilt) / 3).toFixed(1)}px`, zIndex: i + 1 } as CSSProperties
+  }
+  const cardMeta = (target: Target): string => {
+    if (target.kind === "harness") return target.installed ? t("v2.route.ondemand") : t("v2.agents.missing", { harness: targetName(target) })
+    const state = agentState(target.person)
+    return [STATE_WORDS[state](), target.person.harness ? harnessName(target.person.harness) : undefined].filter(Boolean).join(" · ")
+  }
+  const dealt = (role: RoleName): Target[] => targets.filter((x) => (x.kind === "agent" ? linked(role, x) : harnessOf(role).own && linked(role, x)))
+
   const start = drag ? points.get(`out:${drag.role}`) : undefined
   const end = drag ? ((drag.over ? points.get(`t:${drag.over}`) : undefined) ?? drag) : undefined
   const focus = drag?.role ?? picked
@@ -251,118 +307,203 @@ function RoutingGraph({ channel }: { channel: Channel }) {
   return (
     <div className="v2-route">
       <Rewires channel={channel} />
-      <div className="v2-route-board" ref={board} onPointerMove={move} onPointerUp={drop} onPointerCancel={() => setDrag(null)}>
-        <svg className="v2-route-cables" aria-hidden="true">
-          {cables.map((c) => {
-            const a = points.get(c.from)
-            const b = points.get(c.to)
-            if (!a || !b) return null
-            const lit = c.role === focus
-            return (
-              <g key={c.key} className={cx("v2-cable", `is-${c.kind}`, lit && "is-lit")}>
-                <path d={curve(a, b)} />
-                {c.order !== undefined && lit && (
-                  <text x={b.x - 14} y={b.y - 6} className="num">
-                    {c.order}
-                  </text>
-                )}
-              </g>
-            )
-          })}
-          {drag && start && end && (
-            <g className={cx("v2-cable is-drag is-lit", drag.over && "is-snapped")}>
-              <path d={curve(start, end)} />
-            </g>
-          )}
-        </svg>
-
-        <div className="v2-route-col is-lead">
-          <h3 className="v2-route-head">{t("v2.agents.coordinator")}</h3>
-          <div className="v2-route-node is-lead">
-            <HarnessLogo harness={lead?.harness} size={16} />
-            <span className="v2-route-text">
-              <span className="v2-route-name">{lead ? shown(lead) : t("v2.channel.no.coordinator")}</span>
-              {lead?.model && <span className="v2-route-meta">{lead.model}</span>}
-            </span>
-            <span className="v2-route-port" data-port="lead" />
+      {view === "cards" ? (
+        <div className={cx("v2-hand", card?.moved && "is-dragging")} ref={hand} onPointerMove={moveCard} onPointerUp={dropCard} onPointerCancel={() => setCard(null)}>
+          <p className="v2-hand-hint">{t("v2.hand.hint", { role: roleWord(picked) })}</p>
+          <div className="v2-hand-table">
+            {roleNames.map((role) => {
+              const cards = dealt(role)
+              const lift = held && card?.over === role
+              return (
+                <div key={role} data-spot={role} className={cx("v2-hand-spot", role === picked && "is-picked", lift && "is-over", held && linked(role, held) && "is-has")}>
+                  <button type="button" className="v2-hand-spot-head" aria-pressed={role === picked} onClick={() => setPicked(role)}>
+                    <span className="v2-hand-spot-name">{roleWord(role)}</span>
+                    <span className="v2-hand-spot-meta">{cards.length ? t("v2.hand.count", { count: cards.length }) : t("v2.route.inherits", { harness: harnessName(harnessOf(role).id) })}</span>
+                  </button>
+                  <div className="v2-hand-dealt">
+                    {cards.map((target) => {
+                      const id = targetId(target)
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          className={cx("v2-hand-chip", card?.moved && card.id === id && card.from === role && "is-lifted")}
+                          aria-label={t("v2.route.disconnect", { role: roleWord(role), target: targetName(target) })}
+                          title={t("v2.hand.chip", { name: targetName(target) })}
+                          onPointerDown={grabCard(id, role)}
+                          onClick={(e) => {
+                            if (e.detail === 0) toggle(role, target)
+                          }}
+                        >
+                          <HarnessLogo harness={target.kind === "agent" ? target.person.harness : target.id} size={12} />
+                          <span>{targetName(target)}</span>
+                        </button>
+                      )
+                    })}
+                    {cards.length === 0 && <span className="v2-hand-empty">{t("v2.hand.empty")}</span>}
+                  </div>
+                </div>
+              )
+            })}
+            <div className="v2-hand-spot is-add">
+              <AddRole taken={roleNames} onAdd={addRole} />
+            </div>
           </div>
-        </div>
-
-        <div className="v2-route-col">
-          <h3 className="v2-route-head">{t("v2.route.roles")}</h3>
-          {roleNames.map((role) => {
-            const pref = roles.get(role)
-            const h = harnessOf(role)
-            const sent = routeOf(role).flatMap((n) => invited.filter((p) => p.name === n).map(shown))
-            const extra = pref ? roleModels(pref).length - 1 : 0
-            const meta = pref
-              ? extra > 0
-                ? t("v2.route.models.more", { first: harnessName(pref.harness), count: extra })
-                : [harnessName(pref.harness), pref.model, pref.effort].filter(Boolean).join(" · ")
-              : role === "default"
-                ? harnessName(h.id)
-                : t("v2.route.inherits", { harness: harnessName(h.id) })
-            return (
-              <div key={role} className={cx("v2-route-node is-role", role === picked && "is-picked", drag?.role === role && "is-held")}>
-                <span className="v2-route-port is-in" data-port={`in:${role}`} />
-                <button type="button" className="v2-route-hit" aria-pressed={role === picked} onClick={() => setPicked(role)}>
-                  <span className="v2-route-text">
-                    <span className="v2-route-name">{roleWord(role)}</span>
-                    <span className="v2-route-meta">{sent.length > 0 ? t("v2.route.then.short", { agents: sent.join(", "), harness: harnessName(h.id) }) : meta}</span>
-                    {areasOf(role).length > 0 && <span className="v2-route-areas">{areasOf(role).join(" · ")}</span>}
-                  </span>
-                </button>
-                <span className="v2-route-port is-out is-grab" data-port={`out:${role}`} role="presentation" title={t("v2.route.drag", { role: roleWord(role) })} onPointerDown={grab(role)} />
-              </div>
-            )
-          })}
-          <AddRole taken={roleNames} onAdd={addRole} />
-        </div>
-
-        <div className="v2-route-col is-targets">
-          <h3 className="v2-route-head">{t("v2.route.invited")}</h3>
-          {invited.length === 0 && <p className="v2-route-empty">{t("v2.route.invited.none")}</p>}
-          {targets.map((target, i) => {
-            const id = targetId(target)
-            const on = linked(focus, target)
-            const name = targetName(target)
-            const state = target.kind === "agent" ? agentState(target.person) : null
-            const first = target.kind === "harness" && targets[i - 1]?.kind !== "harness"
-            return (
-              <div key={id} className="v2-route-slot">
-                {first && <h3 className="v2-route-head is-gap">{t("v2.route.ondemand")}</h3>}
+          <div className="v2-hand-fan" role="group" aria-label={t("v2.hand.yours")}>
+            {targets.map((target, i) => {
+              const id = targetId(target)
+              const on = linked(picked, target)
+              const state = target.kind === "agent" ? agentState(target.person) : null
+              const where = roleNames.filter((r) => (target.kind === "agent" ? linked(r, target) : harnessOf(r).own && linked(r, target))).map(roleWord)
+              return (
                 <button
+                  key={id}
                   type="button"
-                  data-target={id}
-                  className={cx("v2-route-node is-target", on && "is-on", drag?.over === id && "is-over", target.kind === "harness" && !target.installed && "is-missing")}
+                  className={cx("v2-hand-card", on && "is-on", state === "off" && "is-off", target.kind === "harness" && "is-spawn", card?.moved && card.id === id && !card.from && "is-lifted")}
+                  style={fan(i, targets.length)}
                   aria-pressed={on}
-                  aria-label={t(on ? "v2.route.disconnect" : "v2.route.connect", { role: roleWord(focus), target: name })}
-                  onClick={() => toggle(focus, target)}
+                  aria-label={t(on ? "v2.route.disconnect" : "v2.route.connect", { role: roleWord(picked), target: targetName(target) })}
+                  onPointerDown={grabCard(id, null)}
+                  onClick={(e) => {
+                    if (e.detail === 0) toggle(picked, target)
+                  }}
                 >
-                  <span className="v2-route-port is-in" data-port={`t:${id}`} />
-                  <HarnessLogo harness={target.kind === "agent" ? target.person.harness : target.id} size={16} />
-                  <span className="v2-route-text">
-                    <span className="v2-route-name">{name}</span>
-                    <span className={cx("v2-route-meta", state === "busy" && "is-live")}>
-                      {target.kind === "agent"
-                        ? [STATE_WORDS[state ?? "free"](), target.person.harness ? harnessName(target.person.harness) : undefined].filter(Boolean).join(" · ")
-                        : target.installed
-                          ? t("v2.route.spawn")
-                          : t("v2.agents.missing", { harness: name })}
-                    </span>
-                  </span>
+                  <HarnessLogo harness={target.kind === "agent" ? target.person.harness : target.id} size={22} />
+                  <span className="v2-hand-card-name">{targetName(target)}</span>
+                  <span className={cx("v2-hand-card-meta", state === "busy" && "is-live")}>{cardMeta(target)}</span>
+                  <span className="v2-hand-card-where">{where.length ? where.join(", ") : t("v2.hand.none")}</span>
                 </button>
-              </div>
-            )
-          })}
+              )
+            })}
+          </div>
           {(hidden > 0 || more) && (
-            <button type="button" className="v2-rail-more" aria-expanded={more} onClick={() => setMore((was) => !was)}>
+            <button type="button" className="v2-rail-more v2-hand-more" aria-expanded={more} onClick={() => setMore((was) => !was)}>
               <span>{more ? t("v2.route.fewer") : t("v2.route.more", { count: hidden })}</span>
               <Icon name={more ? "down" : "chevron"} size={11} />
             </button>
           )}
+          {held && card && (
+            <div className="v2-hand-ghost" aria-hidden="true" style={{ left: card.x, top: card.y }}>
+              <HarnessLogo harness={held.kind === "agent" ? held.person.harness : held.id} size={22} />
+              <span className="v2-hand-card-name">{targetName(held)}</span>
+              <span className="v2-hand-card-meta">{card.over ? roleWord(card.over) : card.from ? t("v2.hand.off", { role: roleWord(card.from) }) : cardMeta(held)}</span>
+            </div>
+          )}
         </div>
-      </div>
+      ) : (
+        <div className="v2-route-board" ref={board} onPointerMove={move} onPointerUp={drop} onPointerCancel={() => setDrag(null)}>
+          <svg className="v2-route-cables" aria-hidden="true">
+            {cables.map((c) => {
+              const a = points.get(c.from)
+              const b = points.get(c.to)
+              if (!a || !b) return null
+              const lit = c.role === focus
+              return (
+                <g key={c.key} className={cx("v2-cable", `is-${c.kind}`, lit && "is-lit")}>
+                  <path d={curve(a, b)} />
+                  {c.order !== undefined && lit && (
+                    <text x={b.x - 14} y={b.y - 6} className="num">
+                      {c.order}
+                    </text>
+                  )}
+                </g>
+              )
+            })}
+            {drag && start && end && (
+              <g className={cx("v2-cable is-drag is-lit", drag.over && "is-snapped")}>
+                <path d={curve(start, end)} />
+              </g>
+            )}
+          </svg>
+
+          <div className="v2-route-col is-lead">
+            <h3 className="v2-route-head">{t("v2.agents.coordinator")}</h3>
+            <div className="v2-route-node is-lead">
+              <HarnessLogo harness={lead?.harness} size={16} />
+              <span className="v2-route-text">
+                <span className="v2-route-name">{lead ? shown(lead) : t("v2.channel.no.coordinator")}</span>
+                {lead?.model && <span className="v2-route-meta">{lead.model}</span>}
+              </span>
+              <span className="v2-route-port" data-port="lead" />
+            </div>
+          </div>
+
+          <div className="v2-route-col">
+            <h3 className="v2-route-head">{t("v2.route.roles")}</h3>
+            {roleNames.map((role) => {
+              const pref = roles.get(role)
+              const h = harnessOf(role)
+              const sent = routeOf(role).flatMap((n) => invited.filter((p) => p.name === n).map(shown))
+              const extra = pref ? roleModels(pref).length - 1 : 0
+              const meta = pref
+                ? extra > 0
+                  ? t("v2.route.models.more", { first: harnessName(pref.harness), count: extra })
+                  : [harnessName(pref.harness), pref.model, pref.effort].filter(Boolean).join(" · ")
+                : role === "default"
+                  ? harnessName(h.id)
+                  : t("v2.route.inherits", { harness: harnessName(h.id) })
+              return (
+                <div key={role} className={cx("v2-route-node is-role", role === picked && "is-picked", drag?.role === role && "is-held")}>
+                  <span className="v2-route-port is-in" data-port={`in:${role}`} />
+                  <button type="button" className="v2-route-hit" aria-pressed={role === picked} onClick={() => setPicked(role)}>
+                    <span className="v2-route-text">
+                      <span className="v2-route-name">{roleWord(role)}</span>
+                      <span className="v2-route-meta">{sent.length > 0 ? t("v2.route.then.short", { agents: sent.join(", "), harness: harnessName(h.id) }) : meta}</span>
+                      {areasOf(role).length > 0 && <span className="v2-route-areas">{areasOf(role).join(" · ")}</span>}
+                    </span>
+                  </button>
+                  <span className="v2-route-port is-out is-grab" data-port={`out:${role}`} role="presentation" title={t("v2.route.drag", { role: roleWord(role) })} onPointerDown={grab(role)} />
+                </div>
+              )
+            })}
+            <AddRole taken={roleNames} onAdd={addRole} />
+          </div>
+
+          <div className="v2-route-col is-targets">
+            <h3 className="v2-route-head">{t("v2.route.invited")}</h3>
+            {invited.length === 0 && <p className="v2-route-empty">{t("v2.route.invited.none")}</p>}
+            {targets.map((target, i) => {
+              const id = targetId(target)
+              const on = linked(focus, target)
+              const name = targetName(target)
+              const state = target.kind === "agent" ? agentState(target.person) : null
+              const first = target.kind === "harness" && targets[i - 1]?.kind !== "harness"
+              return (
+                <div key={id} className="v2-route-slot">
+                  {first && <h3 className="v2-route-head is-gap">{t("v2.route.ondemand")}</h3>}
+                  <button
+                    type="button"
+                    data-target={id}
+                    className={cx("v2-route-node is-target", on && "is-on", drag?.over === id && "is-over", target.kind === "harness" && !target.installed && "is-missing")}
+                    aria-pressed={on}
+                    aria-label={t(on ? "v2.route.disconnect" : "v2.route.connect", { role: roleWord(focus), target: name })}
+                    onClick={() => toggle(focus, target)}
+                  >
+                    <span className="v2-route-port is-in" data-port={`t:${id}`} />
+                    <HarnessLogo harness={target.kind === "agent" ? target.person.harness : target.id} size={16} />
+                    <span className="v2-route-text">
+                      <span className="v2-route-name">{name}</span>
+                      <span className={cx("v2-route-meta", state === "busy" && "is-live")}>
+                        {target.kind === "agent"
+                          ? [STATE_WORDS[state ?? "free"](), target.person.harness ? harnessName(target.person.harness) : undefined].filter(Boolean).join(" · ")
+                          : target.installed
+                            ? t("v2.route.spawn")
+                            : t("v2.agents.missing", { harness: name })}
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              )
+            })}
+            {(hidden > 0 || more) && (
+              <button type="button" className="v2-rail-more" aria-expanded={more} onClick={() => setMore((was) => !was)}>
+                <span>{more ? t("v2.route.fewer") : t("v2.route.more", { count: hidden })}</span>
+                <Icon name={more ? "down" : "chevron"} size={11} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <RoleEditor
         key={`${channel.code}:${picked}`}
         channel={channel}
@@ -798,18 +939,18 @@ function AreasField({ who, areas, onChange }: { who: string; areas: readonly str
 }
 
 export function RoutingPage({ channel }: { channel: Channel }) {
-  const [mode, setMode] = useState<"board" | "text">("board")
+  const [mode, setMode] = useState<"cards" | "board" | "text">("cards")
   return (
     <div className="v2-route-page">
       <div className="v2-route-modes" role="tablist" aria-label={t("v2.route.modes")}>
-        {(["board", "text"] as const).map((m) => (
+        {(["cards", "board", "text"] as const).map((m) => (
           <button key={m} type="button" role="tab" aria-selected={mode === m} className={cx("v2-route-mode", mode === m && "is-on")} onClick={() => setMode(m)}>
-            <Icon name={m === "board" ? "route" : "edit"} size={12} />
-            <span>{t(m === "board" ? "v2.route.mode.board" : "v2.route.mode.text")}</span>
+            <Icon name={m === "cards" ? "people" : m === "board" ? "route" : "edit"} size={12} />
+            <span>{t(m === "cards" ? "v2.route.mode.cards" : m === "board" ? "v2.route.mode.board" : "v2.route.mode.text")}</span>
           </button>
         ))}
       </div>
-      {mode === "board" ? <RoutingGraph channel={channel} /> : <RoutingText channel={channel} onDone={() => setMode("board")} />}
+      {mode === "text" ? <RoutingText channel={channel} onDone={() => setMode("cards")} /> : <RoutingGraph key={mode} channel={channel} view={mode} />}
     </div>
   )
 }
