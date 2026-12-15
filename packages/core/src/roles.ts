@@ -94,7 +94,7 @@ export function withModels(models: readonly RoleModel[], needs?: readonly string
   return { ...first, ...(needs?.length ? { needs: [...needs] } : {}), ...(more.length ? { more } : {}) };
 }
 
-export const priorityOf = (m: RoleModel): number => m.priority ?? 1;
+const priorityOf = (m: RoleModel): number => m.priority ?? 1;
 
 export const isFull = (m: RoleModel, load: number): boolean => m.max !== undefined && load >= m.max;
 
@@ -153,7 +153,7 @@ export function readAreas(value: string): string[] {
   return [...new Set(out)];
 }
 
-export const areasText = (areas: readonly string[]): string => readAreas(areas.join(" ")).join(" ");
+const areasText = (areas: readonly string[]): string => readAreas(areas.join(" ")).join(" ");
 
 export function areasOfRoles(facts: ReadonlyMap<string, { value: string }>): Map<string, string[]> {
   const out = new Map<string, string[]>();
