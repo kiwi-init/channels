@@ -118,7 +118,8 @@ try {
   if (plist(target, "CFBundleIdentifier") !== "com.kiwiinit.channels") throw new Error("update rehearsal: the swapped app isn't com.kiwiinit.channels");
   const now = (JSON.parse(fs.readFileSync(path.join(target, "Contents", "Resources", "version.json"), "utf8")) as { version?: unknown }).version;
   if (now !== to) throw new Error(`update rehearsal: ${target} is ${String(now)} after the swap, not ${to}`);
-  console.log(`swapped in place: ${target} is Channels ${to} on Electrobun`);
+  const shell = fs.existsSync(path.join(target, "Contents", "Resources", "app.asar")) ? "Electron" : "Electrobun";
+  console.log(`swapped in place: ${target} is Channels ${to} on ${shell}`);
 
   const home = path.join(tmp, "home");
   fs.mkdirSync(home);
