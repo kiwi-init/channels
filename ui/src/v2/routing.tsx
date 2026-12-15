@@ -244,38 +244,78 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
     setDrag(null)
   }
 
-  const [card, setCard] = useState<{ id: string; from: RoleName | null; x0: number; y0: number; x: number; y: number; moved: boolean; over: RoleName | null } | null>(null)
+  const [card, setCard] = useState<{
+    id: string
+    from: RoleName | null
+    x0: number
+    y0: number
+    x: number
+    y: number
+    moved: boolean
+    over: RoleName | null
+    pull: number
+    gx: number
+    gy: number
+  } | null>(null)
   const hand = useRef<HTMLDivElement>(null)
   const handAt = (e: { clientX: number; clientY: number }) => {
     const box = hand.current!.getBoundingClientRect()
     return { x: e.clientX - box.left, y: e.clientY - box.top }
   }
-  const overSpot = (e: { clientX: number; clientY: number }): RoleName | null => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-spot]")?.dataset["spot"] ?? null
+  const spots = useRef<{ role: RoleName; x: number; y: number; w: number; h: number }[]>([])
+  const MAGNET = 72
+  const magnet = (p: { x: number; y: number }): { over: RoleName | null; pull: number } => {
+    let best: { over: RoleName | null; pull: number; d: number } = { over: null, pull: 0, d: Infinity }
+    for (const r of spots.current) {
+      const dx = Math.max(r.x - p.x, 0, p.x - (r.x + r.w))
+      const dy = Math.max(r.y - p.y, 0, p.y - (r.y + r.h))
+      const d = Math.hypot(dx, dy)
+      if (d < MAGNET && d < best.d) best = { over: r.role, pull: 1 - d / MAGNET, d }
+    }
+    return { over: best.over, pull: best.pull }
+  }
   const grabCard = (id: string, from: RoleName | null) => (e: ReactPointerEvent) => {
     if (e.button !== 0) return
     holdStill(e)
+    const box = hand.current!.getBoundingClientRect()
+    spots.current = [...hand.current!.querySelectorAll<HTMLElement>("[data-spot]")].map((el) => {
+      const r = el.getBoundingClientRect()
+      return { role: el.dataset["spot"]!, x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height }
+    })
     const p = handAt(e)
-    setCard({ id, from, x0: p.x, y0: p.y, ...p, moved: false, over: null })
+    setCard({ id, from, x0: p.x, y0: p.y, ...p, gx: p.x, gy: p.y, moved: false, over: null, pull: 0 })
   }
   const moveCard = (e: ReactPointerEvent) => {
     if (!card) return
     const p = handAt(e)
     const moved = card.moved || Math.hypot(p.x - card.x0, p.y - card.y0) > 6
     if (moved && !card.moved) haptic("alignment")
-    const over = moved ? overSpot(e) : null
+    const { over, pull } = moved ? magnet(p) : { over: null, pull: 0 }
     if (over && over !== card.over) haptic("alignment")
-    setCard({ ...card, ...p, moved, over })
+    const r = over ? spots.current.find((x) => x.role === over) : undefined
+    const k = 0.35 + 0.45 * pull
+    const g = r ? { gx: p.x + (r.x + r.w / 2 - p.x) * k, gy: p.y + (r.y + r.h / 2 - p.y) * k } : { gx: p.x, gy: p.y }
+    setCard({ ...card, ...p, ...g, moved, over, pull })
   }
-  const dropCard = (e: ReactPointerEvent) => {
+  const [landed, setLanded] = useState<string | null>(null)
+  const [flipped, setFlipped] = useState<RoleName | null>(null)
+  const modelLine = (role: RoleName): string => {
+    const pref = roles.get(role)
+    return pref ? prefName(pref) : role === "default" ? harnessName(harnessOf(role).id) : t("v2.route.inherits", { harness: harnessName(harnessOf(role).id) })
+  }
+  const dropCard = () => {
     if (!card) return
     setCard(null)
     const target = targets.find((x) => targetId(x) === card.id)
     if (!target) return
     if (!card.moved) {
-      if (card.from) return setPicked(card.from)
+      if (card.from) {
+        setPicked(card.from)
+        return setFlipped(card.from)
+      }
       return toggle(picked, target)
     }
-    const spot = overSpot(e)
+    const spot = card.over
     if (spot === card.from) return
     if (card.from) {
       haptic("levelChange")
@@ -285,6 +325,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
       haptic("generic")
       connect(spot, target)
       setPicked(spot)
+      setLanded(`${spot}:${card.id}`)
     }
   }
   const held = card?.moved ? targets.find((x) => targetId(x) === card.id) : undefined
@@ -304,6 +345,24 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
   const end = drag ? ((drag.over ? points.get(`t:${drag.over}`) : undefined) ?? drag) : undefined
   const focus = drag?.role ?? picked
 
+  const editor = (role: RoleName) => (
+    <RoleEditor
+      key={`${channel.code}:${role}`}
+      channel={channel}
+      role={role}
+      route={routeOf(role)}
+      areas={areasOf(role)}
+      onAreas={(areas) => saveAreas(role, areas)}
+      invited={invited}
+      pref={roles.get(role) ?? null}
+      base={harnessOf(role).id}
+      load={loadIn(channel)}
+      {...((ROLE_NAMES as readonly string[]).includes(role) ? {} : { onRemove: () => removeRole(role) })}
+      onPref={(next) => savePref(role, next)}
+      onRoute={(names) => saveRoute(role, names)}
+    />
+  )
+
   return (
     <div className="v2-route">
       <Rewires channel={channel} />
@@ -315,10 +374,26 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
               const cards = dealt(role)
               const lift = held && card?.over === role
               return (
-                <div key={role} data-spot={role} className={cx("v2-hand-spot", role === picked && "is-picked", lift && "is-over", held && linked(role, held) && "is-has")}>
-                  <button type="button" className="v2-hand-spot-head" aria-pressed={role === picked} onClick={() => setPicked(role)}>
-                    <span className="v2-hand-spot-name">{roleWord(role)}</span>
-                    <span className="v2-hand-spot-meta">{cards.length ? t("v2.hand.count", { count: cards.length }) : t("v2.route.inherits", { harness: harnessName(harnessOf(role).id) })}</span>
+                <div
+                  key={role}
+                  data-spot={role}
+                  className={cx("v2-hand-spot", role === picked && "is-picked", flipped === role && "is-flipped", lift && "is-over", held && linked(role, held) && "is-has")}
+                >
+                  <button
+                    type="button"
+                    className="v2-hand-spot-head"
+                    aria-expanded={flipped === role}
+                    title={t("v2.hand.flip", { role: roleWord(role) })}
+                    onClick={() => {
+                      setPicked(role)
+                      setFlipped((was) => (was === role ? null : role))
+                    }}
+                  >
+                    <span className="v2-hand-spot-text">
+                      <span className="v2-hand-spot-name">{roleWord(role)}</span>
+                      <span className="v2-hand-spot-meta">{lift && held ? t("v2.hand.release", { name: targetName(held) }) : modelLine(role)}</span>
+                    </span>
+                    <Icon name={flipped === role ? "up" : "gear"} size={12} />
                   </button>
                   <div className="v2-hand-dealt">
                     {cards.map((target) => {
@@ -327,7 +402,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
                         <button
                           key={id}
                           type="button"
-                          className={cx("v2-hand-chip", card?.moved && card.id === id && card.from === role && "is-lifted")}
+                          className={cx("v2-hand-chip", landed === `${role}:${id}` && "is-landed", card?.moved && card.id === id && card.from === role && "is-lifted")}
                           aria-label={t("v2.route.disconnect", { role: roleWord(role), target: targetName(target) })}
                           title={t("v2.hand.chip", { name: targetName(target) })}
                           onPointerDown={grabCard(id, role)}
@@ -349,6 +424,14 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
               <AddRole taken={roleNames} onAdd={addRole} />
             </div>
           </div>
+          {flipped && (
+            <div className="v2-hand-back">
+              {editor(flipped)}
+              <button type="button" className="v2-rail-act v2-hand-done" onClick={() => setFlipped(null)}>
+                {t("v2.hand.done")}
+              </button>
+            </div>
+          )}
           <div className="v2-hand-fan" role="group" aria-label={t("v2.hand.yours")}>
             {targets.map((target, i) => {
               const id = targetId(target)
@@ -383,7 +466,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
             </button>
           )}
           {held && card && (
-            <div className="v2-hand-ghost" aria-hidden="true" style={{ left: card.x, top: card.y }}>
+            <div className={cx("v2-hand-ghost", card.over && "is-snapped")} aria-hidden="true" style={{ left: card.gx, top: card.gy }}>
               <HarnessLogo harness={held.kind === "agent" ? held.person.harness : held.id} size={22} />
               <span className="v2-hand-card-name">{targetName(held)}</span>
               <span className="v2-hand-card-meta">{card.over ? roleWord(card.over) : card.from ? t("v2.hand.off", { role: roleWord(card.from) }) : cardMeta(held)}</span>
@@ -504,21 +587,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
           </div>
         </div>
       )}
-      <RoleEditor
-        key={`${channel.code}:${picked}`}
-        channel={channel}
-        role={picked}
-        route={routeOf(picked)}
-        areas={areasOf(picked)}
-        onAreas={(areas) => saveAreas(picked, areas)}
-        invited={invited}
-        pref={roles.get(picked) ?? null}
-        base={harnessOf(picked).id}
-        load={loadIn(channel)}
-        {...((ROLE_NAMES as readonly string[]).includes(picked) ? {} : { onRemove: () => removeRole(picked) })}
-        onPref={(next) => savePref(picked, next)}
-        onRoute={(names) => saveRoute(picked, names)}
-      />
+      {view === "board" && editor(picked)}
       {undoShown && (
         <div key={undoShown.label} className="v2-route-undo" role="status" style={{ "--hold": `${UNDO_HOLD_MS}ms` } as CSSProperties}>
           <span className="v2-grow">{undoShown.label}</span>

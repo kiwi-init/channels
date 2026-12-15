@@ -7607,7 +7607,8 @@
   box-shadow: inset 0 0 0 1.5px transparent;
   transition:
     background var(--quick),
-    box-shadow var(--quick);
+    box-shadow var(--quick),
+    transform var(--glide);
 }
 
 .v2-hand.is-dragging .v2-hand-spot:not(.is-add) {
@@ -7620,8 +7621,17 @@
 }
 
 .v2-hand .v2-hand-spot.is-over {
+  z-index: 1;
   background: var(--wash-2);
-  box-shadow: inset 0 0 0 2px var(--live);
+  box-shadow:
+    inset 0 0 0 2px var(--live),
+    var(--shadow-pop);
+  transform: scale(1.06);
+}
+
+.v2-hand-spot.is-over .v2-hand-spot-meta {
+  color: var(--live);
+  font-weight: 600;
 }
 
 .v2-hand .v2-hand-spot.is-has {
@@ -7636,8 +7646,8 @@
 
 .v2-hand-spot-head {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: flex-start;
+  gap: 8px;
   padding: 4px 6px;
   border: 0;
   border-radius: var(--r-ctl);
@@ -7645,6 +7655,46 @@
   color: var(--ink);
   text-align: start;
   cursor: pointer;
+}
+
+.v2-hand-spot-head > svg {
+  flex: none;
+  margin-top: 4px;
+  color: var(--ink-3);
+}
+
+.v2-hand-spot-head:hover > svg {
+  color: var(--ink);
+}
+
+.v2-hand-spot-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.v2-hand-spot.is-flipped {
+  box-shadow: inset 0 0 0 2px var(--ink-3);
+}
+
+.v2-hand-back {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: v2-hand-flip var(--glide) 1;
+}
+
+.v2-hand-done {
+  align-self: flex-end;
+}
+
+@keyframes v2-hand-flip {
+  from {
+    opacity: 0;
+    transform: perspective(60rem) rotateX(-8deg);
+  }
 }
 
 .v2-hand-spot-name {
@@ -7797,10 +7847,42 @@
     var(--shadow-pop),
     inset 0 0 0 2px var(--live);
   transform: translate(-50%, -40%) rotate(-3deg);
+  transition: transform var(--glide);
+}
+
+.v2-hand-ghost.is-snapped {
+  transform: translate(-50%, -50%) scale(0.86) rotate(0deg);
+  transition:
+    left 0.12s ease-out,
+    top 0.12s ease-out,
+    transform var(--glide);
+}
+
+.v2-hand-chip.is-landed {
+  animation: v2-hand-land var(--glide) 1;
+}
+
+@keyframes v2-hand-land {
+  from {
+    transform: scale(1.4);
+    box-shadow: 0 0 0 4px var(--live);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .v2-hand-card {
+  .v2-hand-card,
+  .v2-hand-spot,
+  .v2-hand-ghost,
+  .v2-hand-ghost.is-snapped {
     transition: none;
+  }
+
+  .v2-hand-chip.is-landed,
+  .v2-hand-back {
+    animation: none;
+  }
+
+  .v2-hand .v2-hand-spot.is-over {
+    transform: none;
   }
 }
