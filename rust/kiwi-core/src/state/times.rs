@@ -1,6 +1,6 @@
 //! Port of packages/core/src/state/times.ts.
 
-use crate::wire_tmp::Message;
+use crate::wire::Message;
 
 /// The time the relay vouches for, when it stamped one.
 pub fn trusted_at(m: &Message) -> Option<i64> {

@@ -15,7 +15,7 @@ use crate::state::specs::{changed_after_approval, spec_title_of};
 use crate::state::tasks::task_id;
 use crate::state::{ChannelState, Task};
 use crate::steps::{span_text_of as span_text, step_by_id};
-use crate::wire_tmp::{Card, Message, Power, TaskState, power_change, truthy};
+use crate::wire::{Card, Message, Power, TaskState, power_change, truthy};
 
 /// JavaScript's `Math.round`: halves go up.
 pub fn js_round(x: f64) -> f64 {

@@ -52,7 +52,7 @@ use crate::state::tasks::{
 };
 use crate::state::types::*;
 use crate::steps::steps_of_then;
-use crate::wire_tmp::{
+use crate::wire::{
     EVENT_OPS_VERSION, FOLD_RULES, GENERAL_ROOM, GITHUB_CLOSED_KEEP_MS, HANDOVER_CHECKPOINT_OPS,
     MAX_GOAL_NAME, MAX_ROOMS, Message, POWERS, Power, TaskState, Trust, WakeGot, WakeSeen,
     editable, ignored, is_overlay, older_rules, power_change, room_id_ok, truthy,
@@ -136,9 +136,9 @@ fn spec_event(op: &str, ask: i64, ev: &Ev) -> SpecEvent {
         _ => SpecEvent::Result {
             ask,
             verdict: match ev.str("verdict") {
-                Some("accepted") => crate::wire_tmp::SpecVerdict::Accepted,
-                Some("back") => crate::wire_tmp::SpecVerdict::Back,
-                _ => crate::wire_tmp::SpecVerdict::Dropped,
+                Some("accepted") => crate::wire::SpecVerdict::Accepted,
+                Some("back") => crate::wire::SpecVerdict::Back,
+                _ => crate::wire::SpecVerdict::Dropped,
             },
             note: ev.str("note").map(str::to_owned),
         },
@@ -1664,7 +1664,7 @@ impl Cursor {
                 seq,
                 by: by.to_owned(),
                 at,
-                verdict: crate::wire_tmp::SpecVerdict::Accepted,
+                verdict: crate::wire::SpecVerdict::Accepted,
                 note: None,
                 auto: true,
             });

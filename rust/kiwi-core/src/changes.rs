@@ -1,7 +1,7 @@
 //! Port of packages/core/src/changes.ts.
 
 use crate::serde_util::OSet;
-use crate::wire_tmp::Message;
+use crate::wire::Message;
 
 /// JavaScript line terminators, where `^` and `$` match under the `m` flag.
 fn line_end(c: char) -> bool {

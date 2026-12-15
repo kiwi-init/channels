@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use crate::state::fold::{Cursor, Finishing, MsgX};
 use crate::state::types::{ChannelState, FoldBase, GuardFloor, RoomsFloor, Roster};
-use crate::wire_tmp::Message;
+use crate::wire::Message;
 
 /// `Folded`: the state so far, and a way to step on.
 pub struct Folded {

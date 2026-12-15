@@ -11,7 +11,7 @@ use crate::state::types::{
     ChannelState, GithubPr, GithubState, MergeMethod, PrState, Task, TaskProof,
 };
 use crate::steps::{current_step, step_text};
-use crate::wire_tmp::TaskState;
+use crate::wire::TaskState;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrChecks {

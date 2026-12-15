@@ -7,8 +7,8 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::serde_util::OMap;
 use crate::state::types::{ChannelState, Member, MemberKind, Room, SecretRoom};
-use crate::wire_tmp::Message;
-pub use crate::wire_tmp::{RoomMember, RoomMeta, RoomSeal};
+use crate::wire::Message;
+pub use crate::wire::{RoomMember, RoomMeta, RoomSeal};
 
 pub const MAX_ROOM_MEMBERS: usize = 200;
 

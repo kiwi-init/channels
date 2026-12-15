@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::js;
 use crate::serde_util::{OMap, is_false};
 use crate::state::types::{ChannelState, Member};
-use crate::wire_tmp::{Message, Trust};
+use crate::wire::{Message, Trust};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionMcp {

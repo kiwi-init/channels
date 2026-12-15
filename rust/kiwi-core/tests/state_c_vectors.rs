@@ -46,7 +46,7 @@ use kiwi_core::state::types::{
 };
 use kiwi_core::steps::StepEdit;
 use kiwi_core::task_snapshot::{SnapshotFacts, snapshot_lines, well_formed_snapshot};
-use kiwi_core::wire_tmp::{Verdict, WakeGot, WakeSeen};
+use kiwi_core::wire::{Verdict, WakeGot, WakeSeen};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 

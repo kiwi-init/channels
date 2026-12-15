@@ -45,7 +45,7 @@ use crate::state::types::*;
 use crate::steps::{
     StepEdit, landed_step_refusal, step_by_id, step_text, steps_of_then, then_changed,
 };
-use crate::wire_tmp::{
+use crate::wire::{
     CheckpointOwed, ForkedFrom, GENERAL_ROOM, GithubNote, IssueRef, KeptEvidence, KeptHow,
     MAX_CHARTER, MAX_NICKNAME, MAX_ROOMS, MAX_TAGS, MemberPicture, Message, PROOF_MAX, Power,
     RoomMember, RoomSeal, TASK_TITLE_MAX_LENGTH, TaskState, Verdict, clean_forked_from,

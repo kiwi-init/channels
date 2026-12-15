@@ -10,7 +10,7 @@ use crate::state::types::{
     ChannelState, CheckPhase, CheckState, ReviewRound, RoundResult, Task, TaskNote,
 };
 use crate::steps::{current_step, then_changed};
-use crate::wire_tmp::{Landing, TaskState, Verdict};
+use crate::wire::{Landing, TaskState, Verdict};
 
 pub fn task_id(id: i64) -> String {
     format!("T{id}")

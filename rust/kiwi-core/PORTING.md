@@ -21,7 +21,8 @@ TypeScript exactly; parity is proved with vectors, not assumed.
 - Text: use `crate::js` for `trim`, `\s`, `.length` (UTF-16 units) and `slice`, so limits
   measure text the way JavaScript does. `localeCompare` on ASCII ids is byte order.
 - Types: `state/types.rs` holds ChannelState and every record the fold keeps. Wire types come
-  from `wire_tmp.rs` until kiwi-proto's `wire::{Message, Event}` land, then switch imports.
+  from `wire.rs`; the fold reads `wire::Message` (raw `ev`), converted from kiwi-proto's typed
+  `Message` with `TryFrom`.
 - Errors and refusals: where TS returns a `string` reason or `null`, return `Option<String>`.
 
 ## Tests

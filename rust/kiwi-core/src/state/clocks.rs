@@ -15,7 +15,7 @@ use crate::state::types::{
     ChannelState, ClockAct, GithubState, Lease, Member, Task, TaskClock, Woke,
 };
 use crate::steps::{RunSight, StepMove, current_step, step_move, timed_of};
-use crate::wire_tmp::{NudgeStep, QUIET_MINUTES, TaskState, WakeGot, WakeSeen};
+use crate::wire::{NudgeStep, QUIET_MINUTES, TaskState, WakeGot, WakeSeen};
 
 pub const QUIET_MS: i64 = QUIET_MINUTES * 60_000;
 pub const QUEUE_MS: i64 = 24 * 60 * 60_000;

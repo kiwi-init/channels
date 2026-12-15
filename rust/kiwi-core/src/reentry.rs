@@ -11,8 +11,8 @@ use crate::state::specs::spec_title;
 use crate::state::tasks::{open_round, task_id};
 use crate::state::{ChannelState, Fact, Task};
 use crate::task_snapshot::{SnapshotFacts, snapshot_lines};
-use crate::wire_tmp::CHECKPOINT_MAX_LENGTH;
-use crate::wire_tmp::TaskState;
+use crate::wire::CHECKPOINT_MAX_LENGTH;
+use crate::wire::TaskState;
 
 pub const REENTRY_MAX: usize = 4_000;
 const CHECKPOINT_SHOWN: usize = 1_500;

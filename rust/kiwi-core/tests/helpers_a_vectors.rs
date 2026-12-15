@@ -21,7 +21,7 @@ use kiwi_core::steps::{
     parse_span, span_text, wait_from_older, well_formed_step_edit, well_formed_step_landed,
     well_formed_step_spec, well_formed_step_specs,
 };
-use kiwi_core::wire_tmp::{Card, Kind};
+use kiwi_core::wire::{Card, Kind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

@@ -12,7 +12,7 @@ use crate::prs::{checks_of, pr_links, proof_pr, rules_text, task_pr};
 use crate::serde_util::is_false;
 use crate::state::github::{pr_key, rules_of};
 use crate::state::types::{ChannelState, GithubPr, Place, PrState, ReviewRound, RoundResult, Task};
-use crate::wire_tmp::{Message, TaskState, ignored};
+use crate::wire::{Message, TaskState, ignored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -8,7 +8,7 @@ use crate::serde_util::OMap;
 use crate::stage::same_head;
 use crate::state::github::{rules_of, sha_key};
 use crate::state::types::{ChannelState, GithubState, PrState};
-use crate::wire_tmp::is_review_check;
+use crate::wire::is_review_check;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetiredHead {

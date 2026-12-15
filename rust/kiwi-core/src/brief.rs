@@ -20,7 +20,7 @@ use crate::spec_lines::planning_text;
 use crate::state::specs::{changed_since_approval, set_aside_by_spec, spec_planner, spec_queue};
 use crate::state::tasks::{lander_of, open_round, task_id};
 use crate::state::{ChannelState, Fact, Task};
-use crate::wire_tmp::TaskState;
+use crate::wire::TaskState;
 
 // ---- src/loop/work.ts (pure parts) ----
 

@@ -10,7 +10,7 @@ use crate::state::types::{
     GithubCheck, GithubIssue, GithubPr, GithubRelease, GithubRules, GithubRun, GithubState,
     IssueState, PrState, RunAttempt,
 };
-use crate::wire_tmp::{GithubEvent, GithubNote, handoff_url};
+use crate::wire::{GithubEvent, GithubNote, handoff_url};
 
 const MAX_RELEASES: usize = 30;
 const MAX_SHAS: usize = 300;

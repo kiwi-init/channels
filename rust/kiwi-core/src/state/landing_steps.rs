@@ -17,7 +17,7 @@ use crate::steps::{
     RunSight, STEPS_MAX, StepEdit, arm, current_step, current_step_index, hold_of, mint_steps,
     step_by_id, step_text, steps_of_then,
 };
-use crate::wire_tmp::{TaskState, is_review_check};
+use crate::wire::{TaskState, is_review_check};
 
 /// Who moved a step, when, and what to call when that closes the task.
 pub struct StepMark<'a> {

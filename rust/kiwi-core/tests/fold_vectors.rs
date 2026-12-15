@@ -4,7 +4,7 @@
 use std::io::Read;
 
 use kiwi_core::ChannelState;
-use kiwi_core::wire_tmp::Message;
+use kiwi_core::wire::Message;
 use serde_json::Value;
 
 fn cases() -> Vec<Value> {
@@ -14,6 +14,35 @@ fn cases() -> Vec<Value> {
         .read_to_string(&mut text)
         .unwrap();
     serde_json::from_str(&text).unwrap()
+}
+
+/// Every recorded message reads into kiwi-proto's typed Message, and converts from it to the
+/// fold's Message exactly as if read straight from JSON: kiwi-proto keeps odd events whole.
+#[test]
+fn proto_messages_convert_to_fold_messages() {
+    let mut n = 0;
+    let mut bad = Vec::new();
+    for c in &cases() {
+        let test = c["test"].as_str().unwrap_or("?");
+        for m in c["messages"].as_array().unwrap() {
+            n += 1;
+            let direct: Message = serde_json::from_value(m.clone()).unwrap();
+            let typed: kiwi_proto::message::Message = match serde_json::from_value(m.clone()) {
+                Ok(t) => t,
+                Err(e) => {
+                    bad.push(format!("{test}: message {}: {e}", m["seq"]));
+                    continue;
+                }
+            };
+            match Message::try_from(&typed) {
+                Ok(via) if via == direct => {}
+                Ok(_) => bad.push(format!("{test}: message {} changes", m["seq"])),
+                Err(e) => bad.push(format!("{test}: message {}: {e}", m["seq"])),
+            }
+        }
+    }
+    assert!(n > 10_000);
+    assert!(bad.is_empty(), "{} of {n}:\n{}", bad.len(), bad.join("\n"));
 }
 
 /// Every state TypeScript folds reads into ChannelState and writes back the same JSON,

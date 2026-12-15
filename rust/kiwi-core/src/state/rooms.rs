@@ -10,7 +10,7 @@ use crate::membership::inline_text;
 use crate::serde_util::OMap;
 use crate::state::specs::spec_title;
 use crate::state::types::{AskHead, ChannelState, Room};
-use crate::wire_tmp::{GENERAL_ROOM, MAX_ROOM_NAME};
+use crate::wire::{GENERAL_ROOM, MAX_ROOM_NAME};
 
 /// `roomOfMessage`: `m` as its seq and room.
 pub fn room_of_message(state: &ChannelState, seq: i64, room: Option<&str>) -> String {

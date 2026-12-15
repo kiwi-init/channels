@@ -35,7 +35,7 @@ use kiwi_core::state::{
     ChannelState, DutyNote, Fact, GithubCheck, GithubPr, GithubRelease, GithubState, Lease,
     LeaseWaiter, Member, Place, Task,
 };
-use kiwi_core::wire_tmp::{Card, GithubEvent, GithubNote, Message, Trust, handoff_url};
+use kiwi_core::wire::{Card, GithubEvent, GithubNote, Message, Trust, handoff_url};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 

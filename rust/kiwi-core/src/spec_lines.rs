@@ -7,7 +7,7 @@ use crate::state::specs::{
 };
 use crate::state::tasks::task_id;
 use crate::state::{ChannelState, Spec, Task};
-use crate::wire_tmp::TaskState;
+use crate::wire::TaskState;
 
 fn ordinal(n: i64) -> String {
     if n == 1 {

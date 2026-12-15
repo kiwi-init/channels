@@ -6,8 +6,8 @@ use crate::js;
 use crate::needs::fits;
 use crate::state::people::is_person;
 use crate::state::{ChannelState, Task};
-use crate::wire_tmp::MAX_AREAS;
-use crate::wire_tmp::TaskState;
+use crate::wire::MAX_AREAS;
+use crate::wire::TaskState;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]

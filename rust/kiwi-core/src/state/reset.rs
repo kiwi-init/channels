@@ -5,7 +5,7 @@ use crate::serde_util::OMap;
 use crate::state::people::is_person;
 use crate::state::tasks::task_id;
 use crate::state::types::{Member, ResetMark, Role, Task};
-use crate::wire_tmp::session_print;
+use crate::wire::session_print;
 
 /// A `{ kind: "needs" }` reset mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

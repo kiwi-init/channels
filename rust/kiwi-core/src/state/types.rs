@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::serde_util::{OMap, OSet, is_false};
-use crate::wire_tmp::{
+use crate::wire::{
     Card, CheckpointOwed, Color, ForkedFrom, IssueRef, KeptHow, Landing, MemberPicture, Message,
     Power, RoomMember, RoomMeta, RoomSeal, SpecVerdict, TaskState, Trust, Verdict,
 };

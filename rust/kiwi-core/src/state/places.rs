@@ -8,7 +8,7 @@ use crate::js::digits_number as js_number;
 use crate::serde_util::OMap;
 use crate::state::tasks::task_id;
 use crate::state::types::{ChannelState, MemberKind, Place, PlaceSummary, Task};
-use crate::wire_tmp::{GENERAL_ROOM, TaskState, Trust, ignored};
+use crate::wire::{GENERAL_ROOM, TaskState, Trust, ignored};
 
 pub const MAIN: Place = Place::Main;
 

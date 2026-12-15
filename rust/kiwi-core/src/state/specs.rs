@@ -12,7 +12,7 @@ use crate::state::types::{
     AskHead, ChannelState, Member, MemberKind, Spec, SpecApproved, SpecBack, SpecComment, SpecMark,
     SpecReady, SpecResult, Task,
 };
-use crate::wire_tmp::{SpecVerdict, TaskState};
+use crate::wire::{SpecVerdict, TaskState};
 
 const MAX_BACKS: usize = 20;
 const MAX_EDITORS: usize = 40;

@@ -8,7 +8,7 @@ use crate::room_rules::{person_of, root_of};
 use crate::scopes::can_post;
 use crate::serde_util::OMap;
 use crate::state::types::{ChannelState, LeadAsk, LeadOwned, Member, MemberKind};
-use crate::wire_tmp::{Color, Message};
+use crate::wire::{Color, Message};
 
 pub fn is_person(m: &Member) -> bool {
     m.kind == Some(MemberKind::Human) || m.owner

@@ -9,7 +9,7 @@ use crate::state::people::{answers_ask, is_person};
 use crate::state::places::place_key;
 use crate::state::specs::commented_spec;
 use crate::state::types::{AskHead, ChannelState, Place, Spec, Task};
-use crate::wire_tmp::{Message, Step, ignored, is_decision_kind, well_formed_area};
+use crate::wire::{Message, Step, ignored, is_decision_kind, well_formed_area};
 
 const ASK_WORDS_MAX: usize = 200;
 
@@ -171,7 +171,7 @@ pub fn held_by(state: &ChannelState, task: Option<i64>, holds: Option<&[i64]>) -
         .collect();
     ids.into_iter()
         .filter(|id| match state.tasks.get(id) {
-            Some(t) => t.state != crate::wire_tmp::TaskState::Done,
+            Some(t) => t.state != crate::wire::TaskState::Done,
             None => state.ask_heads.contains_key(id),
         })
         .collect()

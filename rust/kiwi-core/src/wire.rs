@@ -1,23 +1,14 @@
-//! TEMPORARY: the protocol types kiwi-core reads, mirrored from
-//! `packages/core/src/protocol.ts` until kiwi-proto's `wire::{Message, Event}`
-//! land. Names match what kiwi-proto announced, so switching is an import change.
+//! The protocol types kiwi-core reads, mirrored from `packages/core/src/protocol.ts`.
+//!
+//! [`Message`] is the fold's view of a message: the event stays raw JSON (`ev`) because the
+//! fold reads events field by field the way TypeScript does, malformed ones included. Callers
+//! holding kiwi-proto's typed [`kiwi_proto::message::Message`] convert with `TryFrom`, which
+//! keeps every field as sent. Types kiwi-proto already shares exactly ([`Trust`]) come from it.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// How far to trust who a message says it's from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Trust {
-    Verified,
-    Forged,
-    Refused,
-}
-
-/// Whether a message is one to leave out: forged, or against what the owner allows.
-pub fn ignored(trust: Option<Trust>) -> bool {
-    matches!(trust, Some(Trust::Forged | Trust::Refused))
-}
+pub use kiwi_proto::message::{Trust, ignored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -266,6 +257,17 @@ fn lenient_seqs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<i64
     let v = Value::deserialize(d)?;
     Ok(v.as_array()
         .map(|a| a.iter().filter_map(Value::as_i64).collect()))
+}
+
+/// A message kiwi-proto read, as the fold reads it. The event goes back to the JSON it came
+/// from (kiwi-proto keeps unknown and malformed events whole), so nothing is lost; this fails
+/// only on values the fold's integer fields can't hold (a fractional `ts`, a seq past `i64`).
+impl TryFrom<&kiwi_proto::message::Message> for Message {
+    type Error = serde_json::Error;
+
+    fn try_from(m: &kiwi_proto::message::Message) -> Result<Self, Self::Error> {
+        serde_json::from_value(serde_json::to_value(m)?)
+    }
 }
 
 impl Message {

@@ -20,7 +20,7 @@ use kiwi_core::routing::{areas_of, pick_for, task_areas, task_candidates};
 use kiwi_core::routing_text::format_candidates;
 use kiwi_core::spec_lines::{comments_line, format_spec, format_specs, planning_text, spec_line};
 use kiwi_core::state::{Fact, MemberKind};
-use kiwi_core::wire_tmp::Message;
+use kiwi_core::wire::Message;
 use serde_json::{Value, json};
 
 fn fold_cases() -> Vec<Value> {
