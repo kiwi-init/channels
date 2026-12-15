@@ -7564,3 +7564,37 @@
 .v2 .msg .msg-name {
   font-weight: 600;
 }
+
+.v2-agent-row .v2-rail-logo {
+  width: 28px;
+  height: 28px;
+  margin-top: 0;
+  border-radius: var(--r-ctl);
+}
+
+.v2-rail-meta.is-live {
+  background: linear-gradient(90deg, var(--ink-3) 30%, var(--ink) 50%, var(--ink-3) 70%) 0 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: v2-shimmer 2.2s linear 8;
+}
+
+@keyframes v2-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-rail-meta.is-live {
+    animation: none;
+  }
+}
+
+:root[data-motion="reduced"] .v2-rail-meta.is-live {
+  animation: none;
+}
