@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test"
 
 import type { Powers } from "~/model"
-import { accessOf, stateFor, stateOf, writeAccess, type AccessState } from "~/v2/access"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+
+import { AccessSlider, accessOf, stateFor, stateOf, stepOf, writeAccess, type AccessState } from "~/v2/access"
 import { canManage } from "~/v2/people"
 
 const NONE: Powers = { addsAgents: false, answersDecisions: false, managesAgents: false }
@@ -59,5 +62,26 @@ describe("what a person can do, as one of three stops", () => {
     expect(canManage({ youOwn: true }, { ...p, owner: true })).toBe(false)
     expect(canManage({ youOwn: true }, { ...p, kind: "agent" })).toBe(false)
     expect(canManage({ youOwn: true }, { ...p, left: true })).toBe(false)
+  })
+})
+
+describe("the access stops are one radio group on the keyboard", () => {
+  test("only the chosen stop is in the tab order", () => {
+    const html = renderToStaticMarkup(createElement(AccessSlider, { name: "ana", value: "member", onPick: () => {} }))
+    expect(html.match(/tabindex="0"/g)?.length).toBe(1)
+    expect(html.match(/tabindex="-1"/g)?.length).toBe(2)
+    expect(html).toMatch(/aria-checked="true" tabindex="0"/)
+  })
+
+  test("arrows step one stop and stop at the ends, Home and End jump", () => {
+    expect(stepOf("ArrowRight", 1, 3)).toBe(2)
+    expect(stepOf("ArrowDown", 1, 3)).toBe(2)
+    expect(stepOf("ArrowLeft", 1, 3)).toBe(0)
+    expect(stepOf("ArrowUp", 1, 3)).toBe(0)
+    expect(stepOf("ArrowRight", 2, 3)).toBe(2)
+    expect(stepOf("ArrowLeft", 0, 3)).toBe(0)
+    expect(stepOf("Home", 2, 3)).toBe(0)
+    expect(stepOf("End", 0, 3)).toBe(2)
+    expect(stepOf("a", 1, 3)).toBe(1)
   })
 })
