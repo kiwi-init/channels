@@ -95,7 +95,9 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
   }
   const options = ask.options.map((o, i) => ({ raw: wordsRaw(o), ...optionParts(wordsPlain(o, channel.nicknames), i) }))
   const latest = useRef({ options, pick })
-  latest.current = { options, pick }
+  useEffect(() => {
+    latest.current = { options, pick }
+  })
   const waiting = held !== null
   const count = options.length
   useEffect(() => {
