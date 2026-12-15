@@ -273,6 +273,7 @@ export default {
   "v2.room.in": "{names} entra",
   "v2.room.out": "{names} sai",
   "v2.decide.next": "Próxima decisão",
+  "v2.decide.next.at": "{at} / {of}, próxima decisão",
   "v2.decide.typed": "Enviar o que digitei como resposta",
   "v2.lead.off": "offline",
   "v2.lead.label": "{name}: {state}",
