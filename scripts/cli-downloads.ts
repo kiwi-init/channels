@@ -1,13 +1,14 @@
 import { readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+// Raised Dec 15 by about 3 MB each: #3020 builds the binaries with bytecode (16 ms startup), which adds ~9 MB before xz.
 const BUDGETS = {
-  "kiwi-darwin-arm64": 25_000_000,
-  "kiwi-darwin-x64": 32_000_000,
-  "kiwi-linux-x64": 39_000_000,
-  "kiwi-linux-arm64": 34_000_000,
-  "kiwi-windows-x64.exe": 43_000_000,
-  "kiwi-windows-arm64.exe": 37_000_000,
+  "kiwi-darwin-arm64": 27_500_000,
+  "kiwi-darwin-x64": 35_500_000,
+  "kiwi-linux-x64": 42_500_000,
+  "kiwi-linux-arm64": 37_500_000,
+  "kiwi-windows-x64.exe": 46_000_000,
+  "kiwi-windows-arm64.exe": 38_500_000,
 } as const;
 
 const dir = resolve(process.argv[2] ?? "dist");

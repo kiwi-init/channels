@@ -10,7 +10,10 @@ import { signedLikeThisApp } from "../src/signer.ts";
 import { swapAsset, swapScript } from "../src/update-asset.ts";
 import { homeKeychain, stuck } from "./eb-home-keychain.ts";
 
-const [oldZip, newZip] = process.argv.slice(2);
+const args = process.argv.slice(2);
+// A rehearsal stamps the next stable version, which can sort below the release candidate it updates from: it still rehearses the swap.
+const anyVersion = args.includes("--any-version");
+const [oldZip, newZip] = args.filter((a) => a !== "--any-version");
 if (!oldZip || !newZip) throw new Error("usage: bun desktop/scripts/eb-update-rehearsal.ts <an older Channels-…-mac-arm64.zip> <new Channels-…-mac-arm64.zip>");
 const signed = process.env.EB_SIGNED === "1";
 const later = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -63,10 +66,13 @@ try {
   fs.mkdirSync(apps);
   must("ditto", ["-x", "-k", oldZip, apps], "installing the older app");
   const target = path.join(apps, "Channels.app");
-  const from = plist(target, "CFBundleShortVersionString");
+  // The updater compares the app's own version, which version.json holds in full (2026.12.12-rc.4); Info.plist drops the -rc.N.
+  const ownVersion = path.join(target, "Contents", "Resources", "version.json");
+  const from = fs.existsSync(ownVersion) ? String((JSON.parse(fs.readFileSync(ownVersion, "utf8")) as { version?: unknown }).version) : plist(target, "CFBundleShortVersionString");
   const to = desktopPackage.version;
   console.log(`the installed app: ${from}; the update: ${to}`);
-  if (compareVersions(to, from) <= 0) throw new Error(`update rehearsal: the updater only takes a newer release, and ${to} isn't newer than ${from}`);
+  if (compareVersions(to, from) <= 0 && anyVersion) console.log(`a rehearsal: ${to} isn't newer than ${from}, so the version order is the real release's to prove`);
+  else if (compareVersions(to, from) <= 0) throw new Error(`update rehearsal: the updater only takes a newer release, and ${to} isn't newer than ${from}`);
 
   const name = swapAsset(to, "darwin", "arm64");
   if (path.basename(newZip) !== name) throw new Error(`update rehearsal: the updater asks for ${String(name)}, and the release has ${path.basename(newZip)}`);
@@ -118,7 +124,8 @@ try {
   if (plist(target, "CFBundleIdentifier") !== "com.kiwiinit.channels") throw new Error("update rehearsal: the swapped app isn't com.kiwiinit.channels");
   const now = (JSON.parse(fs.readFileSync(path.join(target, "Contents", "Resources", "version.json"), "utf8")) as { version?: unknown }).version;
   if (now !== to) throw new Error(`update rehearsal: ${target} is ${String(now)} after the swap, not ${to}`);
-  console.log(`swapped in place: ${target} is Channels ${to} on Electrobun`);
+  const shell = fs.existsSync(path.join(target, "Contents", "Resources", "app.asar")) ? "Electron" : "Electrobun";
+  console.log(`swapped in place: ${target} is Channels ${to} on ${shell}`);
 
   const home = path.join(tmp, "home");
   fs.mkdirSync(home);
