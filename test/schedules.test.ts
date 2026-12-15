@@ -35,24 +35,6 @@ describe("when a scheduled task runs", () => {
   });
 });
 
-describe("editing a scheduled task", () => {
-  const when = readWhen(`weekdays 10:00 tz=${SP}`)!;
-  test("a paused task stays paused when its time or words change", () => {
-    expect(editedSchedule({ off: true }, when, "Triage")).toEqual({ when, prompt: "Triage", off: true });
-    expect(editedSchedule({}, when, "Triage")).toEqual({ when, prompt: "Triage" });
-    expect(editedSchedule(undefined, when, "  Triage  ")).toEqual({ when, prompt: "Triage" });
-  });
-  test("a task too long to read back is refused instead of saved and lost", () => {
-    const long = "x".repeat(SCHEDULE_PROMPT_MAX + 1);
-    expect(readSchedule("t", `daily 09:00 | ${long}`)).toBeNull();
-    expect(editedSchedule(undefined, when, long)).toHaveProperty("why");
-    expect(editedSchedule(undefined, when, "   ")).toHaveProperty("why");
-    const fits = editedSchedule(undefined, when, "x".repeat(SCHEDULE_PROMPT_MAX));
-    if ("why" in fits) throw new Error(fits.why);
-    expect(readSchedule("t", scheduleText(fits))?.prompt.length).toBe(SCHEDULE_PROMPT_MAX);
-  });
-});
-
 describe("the orchestrator gets a scheduled task once when it's due", () => {
   const set = at("2026-12-01T00:00:00Z");
   const facts = (ran?: string) =>
@@ -79,5 +61,23 @@ describe("the orchestrator gets a scheduled task once when it's due", () => {
     expect(scheduledRun(n.key)).toEqual({ name: "triage", id: "2026-12-14T09:00" });
     expect(scheduledRun("coding:T7")).toBeNull();
     expect(nudge({ state, forMe: 0 }, "ivy", null, "kiwi", at("2026-12-14T12:05:00Z")).key ?? "").not.toContain("sched:");
+  });
+});
+
+describe("editing a scheduled task", () => {
+  const when = readWhen(`weekdays 10:00 tz=${SP}`)!;
+  test("a paused task stays paused when its time or words change", () => {
+    expect(editedSchedule({ off: true }, when, "Triage")).toEqual({ when, prompt: "Triage", off: true });
+    expect(editedSchedule({}, when, "Triage")).toEqual({ when, prompt: "Triage" });
+    expect(editedSchedule(undefined, when, "  Triage  ")).toEqual({ when, prompt: "Triage" });
+  });
+  test("a task too long to read back is refused instead of saved and lost", () => {
+    const long = "x".repeat(SCHEDULE_PROMPT_MAX + 1);
+    expect(readSchedule("t", `daily 09:00 | ${long}`)).toBeNull();
+    expect(editedSchedule(undefined, when, long)).toHaveProperty("why");
+    expect(editedSchedule(undefined, when, "   ")).toHaveProperty("why");
+    const fits = editedSchedule(undefined, when, "x".repeat(SCHEDULE_PROMPT_MAX));
+    if ("why" in fits) throw new Error(fits.why);
+    expect(readSchedule("t", scheduleText(fits))?.prompt.length).toBe(SCHEDULE_PROMPT_MAX);
   });
 });
