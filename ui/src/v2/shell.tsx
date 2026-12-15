@@ -15,7 +15,7 @@ import { holdStill } from "~/kit/hold-still"
 import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
-import { ago } from "~/kit/time"
+import { ago, useNow } from "~/kit/time"
 import type { Channel, Task } from "~/model"
 import { openAsks } from "~/needs/open"
 import { useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
@@ -33,6 +33,7 @@ import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
 import { PALETTE_TOGGLE, V2_PALETTE } from "~/v2/flag"
 import { LeadChip } from "~/v2/lead-chip"
+import { BarGoal, BarProject } from "~/v2/project-strip"
 import { NeedsDrawer } from "~/v2/needs-drawer"
 import { useFirstAsk } from "~/v2/first-ask"
 import { SpecsSection } from "~/v2/specs"
@@ -41,6 +42,7 @@ import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
 import { askedTiles, coordinatorOf, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
+import { walkRows } from "~/v2/arrows"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
 
 const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
@@ -61,6 +63,7 @@ const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
 const BASE_TITLE = "Channels"
+const AGES_TICK_MS = 30_000
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
 const COLUMN_KEY = "kiwi:v2:column"
@@ -465,16 +468,16 @@ function TopBar({
     <header className="v2-bar">
       <div className="v2-bar-lead">
         {!sideOpen && <SideToggle open={false} onToggle={openSide} />}
-        {channel && (
-          <button
-            type="button"
-            className={cx("v2-bar-title", crumb ? "is-parent" : null)}
-            title={crumb ? t("v2.back", { name: channel.title }) : t("v2.channel.settings")}
-            onClick={() => (crumb ? open(channel.code, GENERAL) : go({ to: "modal", modal: { kind: "channel" } }))}
-          >
-            {channel.title}
-          </button>
-        )}
+        {channel &&
+          (crumb ? (
+            <button type="button" className="v2-bar-title is-parent" title={t("v2.back", { name: channel.title })} onClick={() => open(channel.code, GENERAL)}>
+              {channel.title}
+            </button>
+          ) : (
+            <span className="v2-bar-title is-here" aria-current="page">
+              {channel.title}
+            </span>
+          ))}
         {channel && crumb && (
           <div className="v2-crumb">
             <span className="v2-crumb-sep" aria-hidden="true">
@@ -484,6 +487,7 @@ function TopBar({
           </div>
         )}
         {channel && crumb && <LeadChip channel={channel} />}
+        {channel && live && !crumb && <BarGoal channel={channel} />}
       </div>
       <div className="v2-bar-tools">
         {channel && find?.searching && (
@@ -494,6 +498,7 @@ function TopBar({
           </div>
         )}
         {task && <Steps task={task} />}
+        {channel && live && !crumb && !find?.searching && <BarProject channel={channel} />}
         {channel && !railOpen && needsYou > 0 && (
           <button type="button" className={cx("v2-needs-chip", needsOpen && "is-active")} data-needs-opener aria-expanded={needsOpen} onClick={toggleNeeds}>
             <span className="v2-dot is-needs" aria-hidden="true" />
@@ -632,6 +637,7 @@ function Home() {
   const cards = projectCards(app.channels, app.home)
   const asked = askedTiles(app.channels)
   const listed = cards.length + asked.length
+  const now = useNow(listed > 0 ? AGES_TICK_MS : null)
   return (
     <main className="v2-home">
       <div className="v2-index">
@@ -659,7 +665,7 @@ function Home() {
               {t("v2.channels")}
               <span className="num">{listed}</span>
             </h1>
-            <ol className="v2-index-list">
+            <ol className="v2-index-list" onKeyDown={walkRows(".v2-index-row")}>
               {cards.map((card) => (
                 <li key={card.code}>
                   <button type="button" className="v2-index-row" onClick={() => go({ to: "channel", code: card.code })}>
@@ -669,7 +675,7 @@ function Home() {
                       {card.needsYou > 0 && <span className="is-needs">{t("v2.channel.needs", { count: card.needsYou })}</span>}
                       {card.working > 0 && <span>{t("v2.channel.working", { count: card.working })}</span>}
                     </span>
-                    <span className="v2-index-time num">{ago(card.last)}</span>
+                    <span className="v2-index-time num">{ago(card.last, now)}</span>
                   </button>
                 </li>
               ))}
@@ -678,7 +684,7 @@ function Home() {
                   <button type="button" className="v2-index-row is-asked" onClick={() => go({ to: "channel", code: tile.code })}>
                     <span className="v2-index-name">{tile.title}</span>
                     <span className="v2-index-who">{t("v2.join.home.waiting")}</span>
-                    <span className="v2-index-time num">{ago(tile.last)}</span>
+                    <span className="v2-index-time num">{ago(tile.last, now)}</span>
                   </button>
                 </li>
               ))}

@@ -1,0 +1,188 @@
+import { type ReactNode, useMemo, useState } from "react"
+import { memoryOf, summaryOf } from "@kiwi/core/memory.ts"
+import { roleModels, rolesOf } from "@kiwi/core/roles.ts"
+import { nextRun, schedulesOf } from "@kiwi/core/schedules.ts"
+import { harnessName } from "@kiwi/app/harness.ts"
+
+import { liveOf } from "~/doing"
+import { t } from "~/i18n/i18n"
+import { cx } from "~/kit/bits"
+import { HarnessLogo } from "~/kit/harness-logo"
+import { Icon, type IconName } from "~/kit/icons"
+import { useNow } from "~/kit/time"
+import type { Channel } from "~/model"
+import { shown } from "~/names"
+import { type ChannelTab, useApp } from "~/nav"
+
+const stamp = (at: number): string => new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(at))
+
+export function Overview({ channel, onOpen }: { channel: Channel; onOpen: (tab: ChannelTab) => void }) {
+  const now = useNow(60_000)
+  const facts = useMemo(() => new Map((channel.facts ?? []).map((f) => [f.key, { value: f.value, by: f.by, ts: f.at }])), [channel.facts])
+  const notes = useMemo(() => memoryOf(facts), [facts])
+  const schedules = useMemo(() => schedulesOf(facts).filter((s) => !s.off), [facts])
+  const roles = useMemo(() => rolesOf(facts), [facts])
+  const agents = channel.people.filter((p) => p.kind === "agent" && p.presence !== "offline")
+  const working = agents.filter((p) => liveOf(p)?.busy)
+  const harnesses = [...new Set([...agents.map((p) => p.harness), ...[...roles.values()].flatMap((r) => roleModels(r).map((m) => m.harness))].flatMap((h) => (h ? [h] : [])))]
+  const open = (channel.tasks ?? []).filter((x) => x.status !== "done")
+  const next = schedules
+    .map((s) => ({ s, run: nextRun(s.when, now) }))
+    .filter((x) => x.run)
+    .sort((a, b) => a.run!.due - b.run!.due)[0]
+  return (
+    <div className="v2-ov">
+      <Instructions channel={channel} />
+      <div className="v2-ov-grid">
+        <Tile icon="agent" title={t("v2.ov.agents")} big={String(agents.length)} sub={t("v2.ov.agents.sub", { working: working.length })} onOpen={() => onOpen("routing")}>
+          <div className="v2-ov-faces">
+            {harnesses.length ? (
+              harnesses.slice(0, 5).map((h) => (
+                <span key={h} className="v2-ov-chip" title={harnessName(h)}>
+                  <HarnessLogo harness={h} size={12} />
+                  {harnessName(h)}
+                </span>
+              ))
+            ) : (
+              <span className="v2-ov-quiet">{t("v2.ov.routing.none")}</span>
+            )}
+          </div>
+          <span className="v2-ov-quiet">{t("v2.ov.roles", { count: roles.size })}</span>
+        </Tile>
+        <Tile icon="spec" title={t("v2.memory.title")} big={String(notes.length)} sub={t("v2.ov.memory.sub")} onOpen={() => onOpen("memory")}>
+          {notes.length ? (
+            <ul className="v2-ov-list">
+              {notes.slice(0, 3).map((n) => (
+                <li key={n.topic}>
+                  <span className="v2-ov-key">{n.topic}</span>
+                  <span className="v2-ov-quiet">{summaryOf(n.text)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <span className="v2-ov-quiet">{t("v2.ov.memory.none")}</span>
+          )}
+        </Tile>
+        <Tile
+          icon="play"
+          title={t("v2.sched.title")}
+          big={String(schedules.length)}
+          sub={next ? t("v2.ov.sched.next", { name: next.s.name, at: stamp(next.run!.due) }) : t("v2.ov.sched.none")}
+          onOpen={() => onOpen("schedules")}
+        >
+          {schedules.length > 0 && (
+            <ul className="v2-ov-list">
+              {schedules.slice(0, 3).map((s) => (
+                <li key={s.name}>
+                  <span className="v2-ov-key">{s.name}</span>
+                  <span className="v2-ov-quiet">{s.prompt}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Tile>
+        <Tile icon="check" title={t("v2.ov.tasks")} big={String(open.length)} sub={t("v2.ov.tasks.sub", { done: (channel.tasks ?? []).length - open.length })} onOpen={() => onOpen("tasks")}>
+          {working.length > 0 && (
+            <ul className="v2-ov-list">
+              {working.slice(0, 3).map((p) => (
+                <li key={p.name}>
+                  <HarnessLogo harness={p.harness} size={12} />
+                  <span className="v2-ov-key is-name">{shown(p)}</span>
+                  <span className="v2-ov-quiet">{liveOf(p)?.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Tile>
+      </div>
+    </div>
+  )
+}
+
+function Tile({ icon, title, big, sub, onOpen, children }: { icon: IconName; title: string; big: string; sub: string; onOpen: () => void; children?: ReactNode }) {
+  return (
+    <button type="button" className="v2-ov-tile" onClick={onOpen}>
+      <span className="v2-ov-head">
+        <span className="v2-ov-icon">
+          <Icon name={icon} size={13} />
+        </span>
+        <span className="v2-ov-title">{title}</span>
+        <Icon name="chevron" size={11} />
+      </span>
+      <span className="v2-ov-big num">{big}</span>
+      <span className="v2-ov-sub">{sub}</span>
+      <span className="v2-ov-body">{children}</span>
+    </button>
+  )
+}
+
+function Instructions({ channel }: { channel: Channel }) {
+  const { app } = useApp()
+  const [draft, setDraft] = useState(channel.goal ?? "")
+  const [editing, setEditing] = useState(false)
+  const can = channel.youOwn
+  const changed = draft.trim() !== (channel.goal ?? "").trim()
+  return (
+    <section className={cx("v2-ov-instr", editing && "is-editing")}>
+      <div className="v2-ov-instr-head">
+        <span className="v2-ov-title">{t("v2.ov.instructions")}</span>
+        <span className="v2-ov-quiet">{t("v2.ov.instructions.sub")}</span>
+        {can && !editing && (
+          <button type="button" className="v2-rail-act" onClick={() => setEditing(true)}>
+            {t(channel.goal ? "v2.ov.edit" : "v2.ov.add")}
+          </button>
+        )}
+      </div>
+      {editing ? (
+        <form
+          className="v2-ov-instr-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (changed) app.actions.setGoal(channel.code, draft.trim())
+            setEditing(false)
+          }}
+        >
+          <textarea
+            className="v2-ov-text"
+            autoFocus
+            rows={Math.min(14, Math.max(5, draft.split("\n").length + 1))}
+            aria-label={t("v2.ov.instructions")}
+            placeholder={t("v2.ov.instructions.placeholder")}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault()
+                e.currentTarget.form?.requestSubmit()
+              }
+              if (e.key === "Escape") {
+                e.stopPropagation()
+                setDraft(channel.goal ?? "")
+                setEditing(false)
+              }
+            }}
+          />
+          <div className="v2-ov-acts">
+            <button
+              type="button"
+              className="v2-rail-act"
+              onClick={() => {
+                setDraft(channel.goal ?? "")
+                setEditing(false)
+              }}
+            >
+              {t("v2.memory.cancel")}
+            </button>
+            <button type="submit" className="v2-mem-save" disabled={!changed}>
+              {t("v2.memory.save")}
+            </button>
+          </div>
+        </form>
+      ) : channel.goal ? (
+        <p className="v2-ov-goal">{channel.goal}</p>
+      ) : (
+        <p className="v2-ov-quiet">{t("v2.ov.instructions.none")}</p>
+      )}
+    </section>
+  )
+}

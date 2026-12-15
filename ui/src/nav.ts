@@ -10,7 +10,7 @@ type GithubView = "prs" | "issues"
 
 export type Panel = { kind: "task"; task: number } | { kind: "pr"; repo: string; number: number } | { kind: "issue"; repo: string; number: number } | { kind: "thread"; seq: number; focus?: number }
 
-export type ChannelTab = "general" | "routing" | "memory" | "rooms" | "tasks" | "github" | "notes"
+export type ChannelTab = "overview" | "general" | "routing" | "memory" | "schedules" | "rooms" | "tasks" | "github" | "notes"
 
 type ModalView = { kind: "person"; name: string } | { kind: "channel"; tab?: ChannelTab; end?: true } | { kind: "invite" } | { kind: "add-agent" } | { kind: "versions"; thread: string; name: string }
 
@@ -104,6 +104,10 @@ export function historyStep(e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altK
   if (e.code === "BracketLeft" || e.key === "[") return "back"
   if (e.code === "BracketRight" || e.key === "]") return "forward"
   return null
+}
+
+export function historyButton(e: Pick<MouseEvent, "button">): "back" | "forward" | null {
+  return e.button === 3 ? "back" : e.button === 4 ? "forward" : null
 }
 
 export function historyCan(nav: Pick<Nav, "modal" | "back" | "ahead">): { back: boolean; forward: boolean } {

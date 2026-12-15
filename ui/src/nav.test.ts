@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Where } from "~/model"
-import { historyCan, historyStep, navigate, startNav, type Go, type Nav } from "~/nav"
+import { historyButton, historyCan, historyStep, navigate, startNav, type Go, type Nav } from "~/nav"
 import { keepPlace, keepSpot, spotKey, whereOf } from "~/places"
 
 const room = (id: string): Where => ({ kind: "room", room: id })
@@ -259,5 +259,13 @@ describe("the top bar's Back and Forward arrows are on exactly when their histor
     expect(moves(open, "forward")).toBe(true)
     expect(navigate(open, { to: "history", step: "back" }).modal).toBeNull()
     expect(navigate(open, { to: "history", step: "forward" }).modal).toBeNull()
+  })
+})
+
+describe("a mouse's back and forward buttons walk the same history", () => {
+  test("button 3 steps back, button 4 forward, the rest do nothing", () => {
+    expect(historyButton({ button: 3 })).toBe("back")
+    expect(historyButton({ button: 4 })).toBe("forward")
+    for (const button of [0, 1, 2]) expect(historyButton({ button })).toBeNull()
   })
 })
