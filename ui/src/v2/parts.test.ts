@@ -1,7 +1,7 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
 import type { ChannelTile, HomeChannel, Person, Spec, Task } from "~/model"
-import { mainChatKeeps, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
+import { gripKey, mainChatKeeps, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -138,5 +138,26 @@ describe("a sidebar row says what its dot and count show", () => {
   test("an offline orchestrator is said by name", () => {
     expect(sideLabel({ ...card, lead: "off" })).toBe("kiwi, atlas is offline")
     expect(sideLabel({ ...card, lead: "off", coordinator: null })).toBe("kiwi")
+  })
+})
+
+describe("the panel's edge answers the keys of a window splitter", () => {
+  const column = { min: 120, max: 440, step: 8 }
+  test("the arrows widen and narrow it a step at a time, within its limits", () => {
+    expect(gripKey("ArrowLeft", 232, column)).toBe(240)
+    expect(gripKey("ArrowRight", 232, column)).toBe(224)
+    expect(gripKey("ArrowLeft", 436, column)).toBe(440)
+    expect(gripKey("ArrowRight", 124, column)).toBe(120)
+  })
+  test("Home and End jump to its narrowest and widest", () => {
+    expect(gripKey("Home", 232, column)).toBe(120)
+    expect(gripKey("End", 232, column)).toBe(440)
+  })
+  test("Enter folds it away, like dragging past its narrowest", () => {
+    expect(gripKey("Enter", 232, column)).toBe("fold")
+  })
+  test("other keys pass through", () => {
+    expect(gripKey("a", 232, column)).toBeNull()
+    expect(gripKey("Tab", 232, column)).toBeNull()
   })
 })

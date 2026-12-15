@@ -158,10 +158,14 @@ export function NewProjectSheet() {
   const actions = useActions()
   const [name, setName] = useState("")
   const [typed, setTyped] = useState(false)
+  const [filled, setFilled] = useState("")
   const [pick, setPick] = usePick()
   const set = (p: Partial<Pick>) => {
     setPick(p)
-    if (p.folder !== undefined && !typed) setName(nameFromFolder(p.folder))
+    if (p.folder === undefined || typed) return
+    const auto = nameFromFolder(p.folder)
+    setName(auto)
+    setFilled(auto)
   }
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
@@ -213,7 +217,7 @@ export function NewProjectSheet() {
           <span>{t("v2.new.name")}</span>
           <input
             ref={autofocus}
-            key={typed ? "typed" : name}
+            key={filled}
             className={cx(!typed && name && "is-auto")}
             autoComplete="off"
             spellCheck={false}
