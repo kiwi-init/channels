@@ -46,7 +46,11 @@ async function runnableKiwi(): Promise<string> {
   const unpacked = path.join(dir, name);
   if (fs.existsSync(unpacked)) return unpacked;
   await place(bundled, unpacked, appBun());
-  for (const old of await fs.promises.readdir(dir)) if (old.startsWith("kiwi-") && old !== name) await fs.promises.rm(path.join(dir, old), { force: true });
+  // The copy the last version ran from stays, so a daemon or agent it started can still start again;
+  // only older ones go.
+  const others = (await fs.promises.readdir(dir)).filter((old) => old.startsWith("kiwi-") && old !== name && !old.includes(".new-"));
+  const byAge = await Promise.all(others.map(async (old) => ({ old, at: (await fs.promises.stat(path.join(dir, old)).catch(() => null))?.mtimeMs ?? 0 })));
+  for (const { old } of byAge.sort((a, b) => b.at - a.at).slice(1)) await fs.promises.rm(path.join(dir, old), { force: true });
   return unpacked;
 }
 
