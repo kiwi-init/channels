@@ -69,6 +69,22 @@ const read = (page: Page, feed: string, row: number | null): Promise<Seen> =>
     { feed, row },
   );
 
+const SETTLE_MS = 4000;
+
+/** Reads the feed once it has stopped moving: on a loaded CI runner WebKit can take longer than WAIT_MS to re-mount the panel or finish a layout, and a read mid-layout fails a feed that does keep its place. */
+async function settled(page: Page, feed: string, row: number | null): Promise<Seen> {
+  await page.waitForTimeout(WAIT_MS);
+  const until = Date.now() + SETTLE_MS;
+  for (;;) {
+    await page.locator(feed).waitFor({ timeout: Math.max(1, until - Date.now()) });
+    const a = await read(page, feed, row);
+    await page.waitForTimeout(120);
+    const b = await read(page, feed, row);
+    const same = a.top === b.top && a.width === b.width && a.below === b.below && a.room === b.room && (Number.isNaN(a.rowTop) ? Number.isNaN(b.rowTop) : Math.abs(a.rowTop - b.rowTop) < 0.5);
+    if (same || Date.now() > until) return b;
+  }
+}
+
 async function steps(page: Page, feed: string, height: number): Promise<[string, boolean, () => Promise<void>][]> {
   const toggle = () => page.locator(".top-drawer").click();
   const grip = await page.locator(".side-grip").boundingBox();
@@ -124,8 +140,7 @@ async function check(browser: Browser, target: (typeof FEEDS)[number], place: "a
     const widths = new Set([start.width]);
     for (const [step, back, act] of await steps(page, target.feed, target.height)) {
       await act();
-      await page.waitForTimeout(WAIT_MS);
-      const now = await read(page, target.feed, start.row);
+      const now = await settled(page, target.feed, start.row);
       widths.add(now.width);
       if (now.room > 0.5) fails.push(`${step}: ${Math.round(now.room)}px of blank room under the last line`);
       if (place === "at the bottom" && now.below > 1) fails.push(`${step}: the feed rests ${Math.round(now.below)}px above its end`);
