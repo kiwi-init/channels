@@ -64,7 +64,7 @@ if (values.check) {
   console.log(`built ${outfile}: the CLI as one JS file, ${out.size} bytes, for the app to compile with its own Bun`);
 } else {
   const outfile = resolve(values.outfile);
-  const result = await Bun.build({ ...shared, compile: { ...CLI_COMPILE, ...(target === undefined ? {} : { target }), outfile } });
+  const result = await Bun.build({ ...shared, splitting: false, format: "esm", bytecode: true, compile: { ...CLI_COMPILE, ...(target === undefined ? {} : { target }), outfile } });
   if (failed(result)) process.exit(1);
   console.log(`built ${outfile}${target ? ` for ${target}` : ""}`);
 }
