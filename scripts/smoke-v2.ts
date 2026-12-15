@@ -10,6 +10,8 @@ import { pageErrors } from "./page-errors.ts";
 const DIST = harnessDist(process.argv[2]);
 const NAME = "smoke-v2";
 const RENAMED = "smoke-v2-renamed";
+const ROOM = "smoke-room";
+const SAID = "hello from the v2 smoke";
 const FAILED_SHOT = join(tmpdir(), "kiwi-v2-smoke-failure.png");
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-v2-smoke-"));
@@ -89,6 +91,28 @@ try {
   await sheet.waitFor({ state: "detached", timeout: 5000 });
   await page.locator(".v2-bar-title", { hasText: RENAMED }).waitFor({ timeout: 5000 });
   await sidebar.getByRole("button", { name: new RegExp(`^${RENAMED}`) }).waitFor({ timeout: 5000 });
+  step(at);
+
+  at = "a room made in Channel settings takes a message, which comes back through the relay and stays after a reload";
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await sheet.getByRole("button", { name: "Rooms" }).click();
+  await sheet.getByRole("button", { name: "New room" }).click();
+  await sheet.getByRole("textbox", { name: "Room name" }).fill(ROOM);
+  await sheet.getByRole("button", { name: "Create room" }).click();
+  await sheet.getByRole("button", { name: "Create room" }).waitFor({ state: "detached", timeout: 15000 });
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached", timeout: 5000 });
+  const rail = page.getByRole("complementary", { name: "Threads and agents" });
+  await rail.getByRole("button", { name: new RegExp(ROOM) }).click();
+  await page.locator(".v2-crumb", { hasText: ROOM }).waitFor({ timeout: 5000 });
+  const box = page.locator(".v2-main").getByRole("textbox", { name: "Message" });
+  await box.fill(SAID);
+  await box.press("Enter");
+  const said = page.locator(".v2-main").getByText(SAID, { exact: true });
+  await said.waitFor({ timeout: 15000 });
+  if (await box.inputValue()) throw new Error(`the message box still holds "${await box.inputValue()}" after sending`);
+  await page.reload();
+  await said.waitFor({ timeout: 15000 });
   step(at);
 
   at = "Home lists the channel";
