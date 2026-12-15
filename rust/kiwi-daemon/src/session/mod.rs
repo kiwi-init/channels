@@ -4,5 +4,6 @@
 pub mod cache;
 pub mod history;
 pub mod http;
+pub mod info;
 pub mod keys;
 pub mod relay_api;

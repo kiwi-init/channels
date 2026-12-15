@@ -37,7 +37,7 @@ impl Access {
         })
     }
 
-    async fn request(&self, path: &str, c: Call<'_>) -> Result<Value, Refusal> {
+    pub(crate) async fn request(&self, path: &str, c: Call<'_>) -> Result<Value, Refusal> {
         relay_api::request(&self.relay, &self.room, &self.id, path, c).await
     }
 
@@ -78,7 +78,7 @@ impl Access {
         Ok(changed)
     }
 
-    fn key(&self, e: i64) -> Option<&str> {
+    pub(crate) fn key(&self, e: i64) -> Option<&str> {
         self.keys.get(&e.to_string()).and_then(Value::as_str)
     }
 }
