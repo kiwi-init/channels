@@ -2954,7 +2954,11 @@ impl Cursor {
     }
 
     /// The `ChannelState` `finish` returns, after `finalize`.
-    fn state_now(&self, the_lead: Option<String>, open_asks: Vec<Rc<Message>>) -> ChannelState {
+    pub(crate) fn state_now(
+        &self,
+        the_lead: Option<String>,
+        open_asks: Vec<Rc<Message>>,
+    ) -> ChannelState {
         ChannelState {
             members: self.members.clone(),
             tasks: self.tasks.clone(),

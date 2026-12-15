@@ -206,3 +206,76 @@ fn fold_matches_typescript() {
     );
     assert_eq!(matched + outside.len(), total, "{} cases differ", bad.len());
 }
+
+/// `folded` publishes the state `fold` builds, and stepping on with the second half of
+/// a log (when it can) lands on the same state as folding all of it.
+#[test]
+fn folded_steps_on_like_fold() {
+    use kiwi_core::state::fold_on::folded;
+    use kiwi_core::state::types::{GuardFloor, RoomsFloor, Roster};
+    let cases = cases();
+    let (mut whole, mut stepped, mut declined) = (0, 0, 0);
+    let mut bad: Vec<String> = Vec::new();
+    for (i, c) in cases.iter().enumerate() {
+        if odd_re(c) {
+            continue;
+        }
+        let test = c["test"].as_str().unwrap_or("?");
+        let messages: Vec<Message> = serde_json::from_value(c["messages"].clone()).unwrap();
+        let roster: Roster = serde_json::from_value(c["roster"].clone()).unwrap();
+        let rooms: Option<RoomsFloor> = serde_json::from_value(c["roomsFloor"].clone())
+            .ok()
+            .flatten();
+        let guard: Option<GuardFloor> = serde_json::from_value(c["guardFloor"].clone())
+            .ok()
+            .flatten();
+        let now = c["now"].as_i64().unwrap();
+        let all = folded(
+            &messages,
+            &roster,
+            now,
+            rooms.as_ref(),
+            guard.as_ref(),
+            None,
+            false,
+        );
+        if serde_json::to_value(all.state()).unwrap() == c["state"] {
+            whole += 1;
+        } else {
+            bad.push(format!("#{i} {test}: folded(all) differs"));
+        }
+        let half = messages.len() / 2;
+        let mut on = folded(
+            &messages[..half],
+            &roster,
+            now,
+            rooms.as_ref(),
+            guard.as_ref(),
+            None,
+            false,
+        );
+        match on.next(&messages[half..], now) {
+            None => declined += 1,
+            Some(s) => {
+                let got = serde_json::to_value(s).unwrap();
+                if got == c["state"] {
+                    stepped += 1;
+                } else {
+                    let mut diffs = Vec::new();
+                    first_diff("", &got, &c["state"], &mut diffs);
+                    bad.push(format!(
+                        "#{i} {test}: stepped on differs: {}",
+                        diffs.join(" | ")
+                    ));
+                }
+            }
+        }
+    }
+    eprintln!(
+        "folded: {whole} whole match; {stepped} stepped on and match; {declined} declined to step on"
+    );
+    for b in bad.iter().take(30) {
+        eprintln!("  {b}");
+    }
+    assert!(bad.is_empty(), "{} folded cases differ", bad.len());
+}

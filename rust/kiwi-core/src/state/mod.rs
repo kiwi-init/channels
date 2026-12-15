@@ -15,6 +15,7 @@ pub mod duty_notes;
 pub mod expiry;
 pub mod fold;
 pub mod fold_events;
+pub mod fold_on;
 pub mod github;
 pub mod landing_steps;
 pub mod lead;
