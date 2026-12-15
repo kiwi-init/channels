@@ -16,9 +16,13 @@ Decided Dec 15 by Jonatas:
 - `kiwi` keeps working for one release as a link to the same binary, because hooks and agent
   briefs already call it. Run as `kiwi` it behaves the same and, only when stderr is a terminal,
   prints one line naming the new spelling. Hooks get no extra output.
-- Data lives in `~/.channels`. On first start the daemon moves `~/.kiwi` there (one rename, same
-  disk) and leaves `~/.kiwi` as a link to it, so the TypeScript CLI and the app keep working.
-  `CHANNELS_HOME` sets it; `KIWI_HOME` is still read for one release.
+- Data lives in `~/.channels`. The installer may create it with only `bin/` and `versions/`.
+  Whenever `~/.kiwi` is a real directory, the daemon (under its lock, with no daemon running on
+  the old home) moves its entries into `~/.channels` one by one; on a name clash it keeps the
+  `~/.channels` copy of `bin/` and `versions/` and the `~/.kiwi` copy of everything else. Then
+  `~/.kiwi` becomes a link to `~/.channels`, so the TypeScript CLI, the app and PATH entries
+  naming `~/.kiwi/bin` keep working. `CHANNELS_HOME` sets it; `KIWI_HOME` is still read for one
+  release.
 - Seat variables: the daemon sets both `CHANNELS_*` and today's `KIWI_*` (`KIWI_CHANNEL`,
   `KIWI_AS`, `KIWI_SEAT_TOKEN`, ...) for one release; clients read either, `CHANNELS_*` first.
 - The socket is `~/.channels/daemon.sock` (through the link, the same file the app opens today).
