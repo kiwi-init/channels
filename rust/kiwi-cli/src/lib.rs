@@ -9,6 +9,7 @@ pub mod aliases;
 pub mod client;
 pub mod daemon;
 pub mod hook;
+pub mod measure;
 pub mod output;
 pub mod request;
 pub mod tree;
