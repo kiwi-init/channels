@@ -122,6 +122,7 @@ const words = {
   "v2.join.note": "Paste the link or code someone sent you.",
   "v2.join.new.instead": "New channel instead",
   "v2.join.waiting": "waiting",
+  "v2.join.home.waiting": "Asked to join, waiting to be let in",
   "v2.join.in": "You're in {name}",
   "v2.new.start.late.log": "it hasn't joined after 3 minutes. Its log says why: {log}",
   "v2.palette.open": "Search",
