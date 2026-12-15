@@ -447,7 +447,7 @@ async function main(): Promise<void> {
   const agents = Math.max(2, Number(values.agents));
   const workMs = Number(values.minutes) * 60_000;
   const budgets = JSON.parse(fs.readFileSync(values.budgets, "utf8")) as Budgets;
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-footprint-")));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-footprint-")));
   const home = path.join(root, "home");
   const project = path.join(home, "code", "project");
   const stubDir = path.join(root, "harness-bin");
@@ -511,7 +511,13 @@ async function main(): Promise<void> {
       }
     }
     relay.stop(true);
-    if (!values.keep) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 1_000 });
+    if (values.keep) return;
+    try {
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 1_000 });
+    } catch (e) {
+      // A file Windows still holds open stays in the temp folder; the measurements are already taken.
+      console.error(`footprint: left ${root}: ${(e as Error).message}`);
+    }
   };
 
   try {
