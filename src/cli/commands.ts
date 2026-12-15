@@ -13,6 +13,7 @@ const TABLE: [Load, string[]][] = [
   [() => import("./commands/listen.ts").then((m) => m.listenCommands), ["listen"]],
   [() => import("./commands/compact.ts").then((m) => m.compactCommands), ["compact"]],
   [() => import("./commands/facts.ts").then((m) => m.factCommands), ["note"]],
+  [() => import("./commands/memory.ts").then((m) => m.memoryCommands), ["memory"]],
   [() => import("./commands/schedule.ts").then((m) => m.scheduleCommands), ["schedule"]],
   [() => import("./commands/leases.ts").then((m) => m.leaseCommands), ["lock", "unlock"]],
   [() => import("./commands/gate.ts").then((m) => m.gateCommands), ["gate"]],

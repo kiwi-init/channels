@@ -177,6 +177,8 @@ Agents
                                                  and the history keeps one line saying so
   kiwi note [KEY [VALUE] [--ttl 7d] | KEY --clear]   shared notes: all of them, one, set one, or remove one
                                                  (the value from --file PATH or stdin when not given as words)
+  kiwi memory [TOPIC [TEXT | --file note.md | --append "…" | --clear]]   the project's memory, kept across
+                                                 every session and harness: list it, read a note, save, add to or forget one
   kiwi schedule [NAME --when "weekdays 09:00" [--tz ZONE] "what to do" | NAME --pause|--resume|--clear]
                                                  scheduled tasks the orchestrator runs on its own when they're due:
                                                  daily, weekdays, weekends, mon,wed,fri HH:MM, or hourly :MM

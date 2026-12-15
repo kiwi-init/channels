@@ -1,5 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import { balanced, prefFor, readRolePref, readRoute, roleModels, rolePrefText, rolesOf, routeText, withModels } from "@kiwi/core/roles.ts";
+import {
+  areasOfRoles,
+  balanced,
+  prefFor,
+  ranked,
+  readAreas,
+  readRoutingText,
+  roleForAreas,
+  routingChanges,
+  routingText,
+  readRolePref,
+  readRoute,
+  roleModels,
+  rolePrefText,
+  rolesOf,
+  routeText,
+  withModels,
+} from "@kiwi/core/roles.ts";
+import { rolesLine } from "../src/headless/brief.ts";
 
 describe("role preferences", () => {
   test("a preference reads harness, model and effort, and writes back the same", () => {
@@ -86,5 +104,85 @@ describe("role routes", () => {
     expect(routeText(["@sumi", "flint", "sumi"])).toBe("sumi flint");
     expect(routeText([])).toBe("");
     expect(readRoute(routeText(["flint", "sumi"]))).toEqual(["flint", "sumi"]);
+  });
+});
+
+describe("a model can cap how many of it run at once", () => {
+  test("max=N reads and writes back, and a bad cap spoils the role", () => {
+    const text = "claude opus max=2 | codex gpt-6 p=2 max=4";
+    expect(readRolePref(text)).toEqual({ harness: "claude", model: "opus", max: 2, more: [{ harness: "codex", model: "gpt-6", priority: 2, max: 4 }] });
+    expect(rolePrefText(readRolePref(text)!)).toBe(text);
+    expect(readRolePref("claude max=0")).toBeNull();
+    expect(readRolePref("claude max=1 max=2")).toBeNull();
+    expect(readRolePref("claude max=lots")).toBeNull();
+  });
+
+  test("a model at its cap is skipped, so the work overflows to the next priority", () => {
+    const models = roleModels(readRolePref("claude opus max=2 | codex gpt-6 p=2")!);
+    const load = (busy: Record<string, number>) => (m: { model?: string }) => busy[m.model ?? ""] ?? 0;
+    expect(balanced(models, () => true, load({ opus: 1 }))?.model).toBe("opus");
+    expect(balanced(models, () => true, load({ opus: 2 }))?.model).toBe("gpt-6");
+    expect(ranked(models, () => true, load({})).map((m) => m.model)).toEqual(["opus", "gpt-6"]);
+    expect(ranked(roleModels(readRolePref("claude opus max=1")!), () => true, load({ opus: 1 }))).toEqual([]);
+  });
+});
+
+describe("the orchestrator's brief lists the project's roles", () => {
+  test("each role says who goes first and which models follow, and custom roles are called out", () => {
+    const facts = new Map([
+      ["role.default", { value: "claude" }],
+      ["role.security", { value: "codex gpt-6 high max=1 | claude opus p=2" }],
+      ["route.security", { value: "sumi" }],
+    ]);
+    const line = rolesLine({ facts } as never);
+    expect(line).toContain("- default: then claude");
+    expect(line).toContain("- security: first @sumi; then codex gpt-6 high max=1 | claude opus p=2");
+    expect(line).toContain("Give work that fits security to that role");
+    expect(rolesLine({ facts: new Map() } as never)).toBe("");
+  });
+});
+
+describe("a role can take the work in some folders", () => {
+  test("areas read as clean folders, and the deepest matching role wins", () => {
+    expect(readAreas("./src/relay/, ios  ../x src/relay")).toEqual(["src/relay", "ios"]);
+    const byRole = areasOfRoles(
+      new Map([
+        ["areas.security", { value: "src/relay src/auth" }],
+        ["areas.mobile", { value: "ios android" }],
+        ["areas.relay-perf", { value: "src/relay/worker" }],
+      ]),
+    );
+    expect(roleForAreas(byRole, ["ios/engine"])).toEqual({ role: "mobile", areas: ["ios"] });
+    expect(roleForAreas(byRole, ["src/relay/worker"])?.role).toBe("relay-perf");
+    expect(roleForAreas(byRole, ["src/relay"])?.role).toBe("relay-perf");
+    expect(roleForAreas(byRole, ["src/auth/keys"])).toEqual({ role: "security", areas: ["src/auth"] });
+    expect(roleForAreas(byRole, ["ui/src"])).toBeNull();
+  });
+});
+
+describe("the whole routing reads and writes as text", () => {
+  const facts = new Map([
+    ["role.default", { value: "claude" }],
+    ["role.security", { value: "codex gpt-6 high max=1 | claude opus p=2" }],
+    ["route.security", { value: "sumi" }],
+    ["areas.security", { value: "src/relay" }],
+    ["staging", { value: "x" }],
+  ]);
+
+  test("one line per setting, default first, and it reads back to the same facts", () => {
+    const text = routingText(facts);
+    expect(text).toBe("default: claude\nsecurity: codex gpt-6 high max=1 | claude opus p=2\nsecurity first: @sumi\nsecurity areas: src/relay");
+    const read = readRoutingText(text);
+    expect(read.errors).toEqual([]);
+    expect(routingChanges(facts, read.facts)).toEqual({ set: [], clear: [] });
+  });
+
+  test("bad lines say which and why, comments are skipped, and a removed line clears its fact", () => {
+    const read = readRoutingText("# routing\ncoder: claude | zcode\ncoder: codex\nreviewer first:\nwhat is this\nsecurity: codex gpt-6 high max=1 | claude opus p=2");
+    expect(read.errors.map((e) => e.line)).toEqual([2, 4, 5]);
+    expect(read.facts.get("role.coder")).toBe("codex");
+    const changes = routingChanges(facts, read.facts);
+    expect(changes.set).toEqual([["role.coder", "codex"]]);
+    expect(changes.clear.sort()).toEqual(["areas.security", "role.default", "route.security"]);
   });
 });
