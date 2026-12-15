@@ -6,7 +6,7 @@ import { type Command, die, out, readSession, session } from "../context.ts";
 import { text } from "../input.ts";
 import { peoplesSchedules } from "@kiwi/core/schedule-trust.ts";
 
-const USAGE = 'usage: kiwi schedule [NAME --when "weekdays 09:00" [--tz America/Sao_Paulo] "what to do" | NAME --pause | NAME --resume | NAME --clear]';
+const USAGE = 'usage: kiwi schedule [NAME --when "weekdays 09:00" [--tz America/Sao_Paulo] "what to do" | NAME --tz ZONE | NAME --pause | NAME --resume | NAME --clear]';
 
 const localZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
@@ -74,13 +74,19 @@ export const scheduleCommands: Record<string, Command> = {
         return out(opt.pause ? `paused "${name}"` : `"${name}" runs again: ${whenText(was.when)}`);
       }
       const prompt = (yield* text(2)).trim();
-      if (opt.when === undefined) {
+      const asked = opt.when ?? (opt.tz !== undefined && was ? whenText(was.when).replace(/ tz=\S+$/, "") : undefined);
+      if (asked === undefined) {
         if (prompt || !was) return yield* die(was ? USAGE : `no scheduled task "${name}": ${USAGE}`, was ? 1 : 2);
         return out(scheduleLines([was], (n) => state.facts.get(`${RAN_FACT}${n}`)?.value, Date.now()).join("\n"));
       }
-      const tz = opt.tz ?? (was?.when.tz && !opt.when.includes("tz=") ? was.when.tz : localZone());
-      const when = readWhen(opt.when.includes("tz=") ? opt.when : `${opt.when} tz=${tz}`);
-      if (!when) return yield* die(`--when takes daily 09:00, weekdays 09:00, weekends 10:30, mon,wed,fri 14:00 or hourly :15 (and --tz takes a zone like America/Sao_Paulo); not "${opt.when}"`);
+      const zoned = /(^|\s)tz=/i.test(asked);
+      if (zoned && opt.tz !== undefined) return yield* die(`give the zone once, with --tz or with tz= in --when; ${USAGE}`);
+      const tz = opt.tz ?? (was?.when.tz && !zoned ? was.when.tz : localZone());
+      const when = readWhen(zoned ? asked : `${asked} tz=${tz}`);
+      if (!when)
+        return yield* die(
+          `--when takes daily 09:00, weekdays 09:00, weekends 10:30, mon,wed,fri 14:00 or hourly :15 (and --tz takes a zone like America/Sao_Paulo); not "${zoned ? asked : `${asked} --tz ${tz}`}"`,
+        );
       const edited = editedSchedule(was, when, prompt || was?.prompt || "");
       if ("why" in edited) return yield* die(`${edited.why}; ${USAGE}`);
       yield* s.setFact(key, scheduleText(edited));

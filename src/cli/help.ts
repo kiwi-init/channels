@@ -179,7 +179,7 @@ Agents
                                                  (the value from --file PATH or stdin when not given as words)
   kiwi memory [TOPIC [TEXT | --file note.md | --append "…" | --clear]]   the project's memory, kept across
                                                  every session and harness: list it, read a note, save, add to or forget one
-  kiwi schedule [NAME --when "weekdays 09:00" [--tz ZONE] "what to do" | NAME --pause|--resume|--clear]
+  kiwi schedule [NAME --when "weekdays 09:00" [--tz ZONE] "what to do" | NAME --tz ZONE | NAME --pause|--resume|--clear]
                                                  scheduled tasks the orchestrator runs on its own when they're due:
                                                  daily, weekdays, weekends, mon,wed,fri HH:MM, or hourly :MM
   kiwi gate NAME --task T7 --run "command"     a check the task waits on: runs the command here (exit 0 passes) and
