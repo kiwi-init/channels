@@ -240,6 +240,7 @@ impl Daemon {
         old: Option<PathBuf>,
         mut plugins: Plugins,
     ) -> std::io::Result<Daemon> {
+        relay::tls_provider();
         std::fs::create_dir_all(home)?;
         #[cfg(unix)]
         {

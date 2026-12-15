@@ -411,3 +411,23 @@ mod tests {
         assert!(hub.relays().is_empty());
     }
 }
+
+/// Pick ring as rustls's provider for this process (wss:// relays), once. rustls now prefers
+/// aws-lc-rs (post-quantum key exchange), but that needs cmake and a C toolchain on every
+/// target, Windows included; ring builds everywhere we ship.
+#[allow(deprecated)]
+pub fn tls_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+#[cfg(test)]
+mod tls_tests {
+    /// A wss:// relay needs a TLS crypto provider compiled in: tokio-tungstenite builds its
+    /// config with `ClientConfig::builder()`, which panics on the first dial without one.
+    #[test]
+    #[allow(deprecated)]
+    fn wss_dials_have_a_crypto_provider() {
+        super::tls_provider();
+        let _ = rustls::ClientConfig::builder();
+    }
+}
