@@ -11,6 +11,7 @@ import { haptic } from "~/kit/haptic"
 import { announce } from "~/kit/toasts"
 import { useApp, useGo, useNav } from "~/nav"
 import { useDismiss } from "~/v2/dismiss"
+import { walkRows } from "~/v2/arrows"
 import { V2_PALETTE } from "~/v2/flag"
 import { readLater, useReading } from "~/v2/read-later"
 import { askedTiles, menuAt, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
@@ -166,7 +167,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
           <kbd className="v2-side-key">{keysHint("K")}</kbd>
         </button>
       </div>
-      <div className="v2-side-list">
+      <div className="v2-side-list" onKeyDown={walkRows(".v2-side-item > .v2-side-row, .v2-side-row.is-asked")}>
         <div className="v2-side-headrow">
           <button type="button" className={cx("v2-side-head", !current && nav.page === "channel" && "is-current")} onClick={() => after(() => go({ to: "home" }))}>
             {t("v2.channels")}
