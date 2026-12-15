@@ -27,6 +27,11 @@ permissions:
 env:
   # v2 ships as the Electron app; main (v1) stays on Electrobun.
   STABLE_SHELL: el
+  # The Rust kiwi (rust/, rust-release.yml), set by the repository variable RUST_KIWI:
+  #   off    not built
+  #   build  built, signed and checked on every platform beside the TypeScript kiwi, which still ships (the default)
+  #   ship   also published (kiwi-rs-*), and the Electron app carries it as its kiwi
+  RUST_KIWI: ${{ vars.RUST_KIWI || 'build' }}
   ELECTRON_LAST_MAC_ARM64: v0.26.0
   # The last Electrobun release candidate: its Macs must update into the Electron app.
   ELECTROBUN_LAST_RC_MAC_ARM64: v2026.12.12-rc.4
@@ -37,6 +42,7 @@ jobs:
     runs-on: depot-ubuntu-24.04
     outputs:
       shell: ${{ steps.shell.outputs.shell }}
+      rust: ${{ steps.shell.outputs.rust }}
     permissions:
       contents: read
       pull-requests: read
@@ -87,6 +93,9 @@ jobs:
           case "$shell" in eb|el) ;; *) echo "::error::shell is $shell: eb or el"; exit 1 ;; esac
           echo "$TAG builds the desktop app with $shell"
           echo "shell=$shell" >> "$GITHUB_OUTPUT"
+          case "$RUST_KIWI" in off|build|ship) ;; *) echo "::error::RUST_KIWI is $RUST_KIWI: off, build or ship"; exit 1 ;; esac
+          echo "the Rust kiwi: $RUST_KIWI"
+          echo "rust=$RUST_KIWI" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -138,6 +147,18 @@ jobs:
           retention-days: ${{ inputs.rehearsal && 3 || 0 }}
           path: dist/kiwi-*
           overwrite: true
+
+  rust:
+    needs: version
+    if: needs.version.outputs.rust != 'off'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rust-release.yml
+    with:
+      rehearsal: ${{ inputs.rehearsal }}
+      ship: ${{ needs.version.outputs.rust == 'ship' }}
+    # What this build was handed (nothing in a rehearsal started by hand), passed on as it is.
+    secrets: inherit
 
   desktop-mac-eb:
     needs: version
@@ -539,6 +560,17 @@ jobs:
       - uses: ./.github/actions/stamp
 
       - uses: ./.github/actions/setup
+
+      - if: needs.version.outputs.rust == 'ship'
+        name: The Rust toolchain, for the Rust kiwi the app carries
+        run: |
+          case "${{ matrix.platform }}-${{ matrix.arch }}" in
+            mac-arm64) t=aarch64-apple-darwin ;; mac-x64) t=x86_64-apple-darwin ;;
+            linux-arm64) t=aarch64-unknown-linux-musl ;; linux-x64) t=x86_64-unknown-linux-musl ;;
+            win-arm64) t=aarch64-pc-windows-msvc ;; *) t=x86_64-pc-windows-msvc ;;
+          esac
+          rustup toolchain install stable --profile minimal --target "$t" && rustup default stable
+          echo "KIWI_CLI=rust" >> "$GITHUB_ENV"
 
       - if: runner.os == 'Linux'
         name: secret-tool, which the AppImage bundles, and the curses headers tmux's configure looks for

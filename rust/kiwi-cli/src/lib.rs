@@ -9,7 +9,12 @@
 pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("--version" | "version") => {
-            println!("{}", env!("CARGO_PKG_VERSION"));
+            // The release stamps KIWI_VERSION (2026.12.12-rc.5); installs check the last word of this
+            // line before moving ~/.kiwi/bin/kiwi to a new binary.
+            println!(
+                "kiwi {}",
+                option_env!("KIWI_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+            );
             0
         }
         _ => {
