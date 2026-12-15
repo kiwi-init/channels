@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["kiwi-proto", "kiwi-core", "kiwi-ipc", "kiwi-daemon", "kiwi-harness", "kiwi-cli", "kiwi"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+kiwi-proto = { path = "kiwi-proto" }
+kiwi-core = { path = "kiwi-core" }
+kiwi-ipc = { path = "kiwi-ipc" }
+kiwi-daemon = { path = "kiwi-daemon" }
+kiwi-harness = { path = "kiwi-harness" }
+kiwi-cli = { path = "kiwi-cli" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+jiff = "0.2"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# The shipped binary: small first, then fast. Size is a tracked target (~10 MB).
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
