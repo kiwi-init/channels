@@ -270,8 +270,6 @@ export default {
   "v2.quiet.lead": "리드",
   "v2.quiet.owner": "소유자",
   "v2.quiet.set": "조용한 시간 {time}",
-  "v2.room.take.out": "{name} 님 빼기",
-  "v2.room.bring.in": "{name} 님 넣기",
   "v2.room.in": "{names} 넣음",
   "v2.room.out": "{names} 뺌",
   "v2.decide.next": "다음 결정",

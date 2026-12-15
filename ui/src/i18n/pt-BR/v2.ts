@@ -270,8 +270,6 @@ export default {
   "v2.quiet.lead": "Líder",
   "v2.quiet.owner": "Dono",
   "v2.quiet.set": "Tempo de silêncio {time}",
-  "v2.room.take.out": "Tirar {name}",
-  "v2.room.bring.in": "Colocar {name}",
   "v2.room.in": "{names} entra",
   "v2.room.out": "{names} sai",
   "v2.decide.next": "Próxima decisão",

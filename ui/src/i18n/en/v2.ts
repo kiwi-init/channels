@@ -271,8 +271,6 @@ const words = {
   "v2.quiet.lead": "Lead",
   "v2.quiet.owner": "Owner",
   "v2.quiet.set": "Quiet time {time}",
-  "v2.room.take.out": "Take {name} out",
-  "v2.room.bring.in": "Bring {name} in",
   "v2.room.in": "{names} in",
   "v2.room.out": "{names} out",
   "v2.decide.next": "Next decision",
