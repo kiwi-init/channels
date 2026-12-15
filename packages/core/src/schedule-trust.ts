@@ -4,7 +4,7 @@ type Setter = { kind?: string; owner?: boolean };
 
 export const setsSchedules = (by: string | undefined, setter: Setter | undefined, lead: string | null): boolean => !!by && (by === lead || (!!setter && (setter.kind === "human" || !!setter.owner)));
 
-export function withTrustedSchedules<F extends { by?: string }>(facts: ReadonlyMap<string, F>, trusted: (by: string | undefined) => boolean): ReadonlyMap<string, F> {
+function withTrustedSchedules<F extends { by?: string }>(facts: ReadonlyMap<string, F>, trusted: (by: string | undefined) => boolean): ReadonlyMap<string, F> {
   if (![...facts].some(([key, f]) => key.startsWith(SCHEDULE_FACT) && !trusted(f.by))) return facts;
   return new Map([...facts].filter(([key, f]) => !key.startsWith(SCHEDULE_FACT) || trusted(f.by)));
 }
