@@ -266,6 +266,7 @@ jobs:
           bun scripts/ui-mute-room.ts --dist ui/dist
           bun scripts/ui-copy-recovers.ts --dist ui/dist
           bun scripts/ui-modal.ts --dist ui/dist
+          bun scripts/ui-v2-find-key.ts --dist ui/dist
           bun scripts/ui-back-picker.ts --dist ui/dist --browser chromium
           bun scripts/ui-dismiss.ts --dist ui/dist --browser chromium
           bun scripts/ui-sheet-parse.ts --dist ui/dist --browser chromium
