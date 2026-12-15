@@ -38,3 +38,14 @@ describe("kiwi help: a short page for agents, each command's part on request", (
     expect(helpFor("nosuch", known)).toBe(`no help for "nosuch"\n\n${SHORT_HELP}`);
   });
 });
+
+describe("kiwi help COMMAND for the commands the docs send people to", () => {
+  test("hooks, channels, card, demo and relay each have their own part", () => {
+    for (const c of ["hooks", "channels", "card", "demo", "relay"]) {
+      const part = helpFor(c, known);
+      expect([c, part.startsWith("no help"), part.startsWith(`  kiwi ${c}`)]).toEqual([c, false, true]);
+    }
+    expect(helpFor("hooks", known)).toContain("install|uninstall|status");
+    expect(helpFor("card", known)).toContain("--tools a,b");
+  });
+});
