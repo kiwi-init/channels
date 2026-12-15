@@ -52,7 +52,7 @@ export interface SpawnPlan {
 }
 
 /** The two steps a spawned agent runs: join its seat, then run in it. Plain words, not quoted. */
-export function spawnSteps(kiwi: readonly string[], p: SpawnPlan): { join: string[]; run: string[] } {
+function spawnSteps(kiwi: readonly string[], p: SpawnPlan): { join: string[]; run: string[] } {
   const join = [
     ...kiwi,
     "join",
@@ -84,7 +84,7 @@ export function spawnSteps(kiwi: readonly string[], p: SpawnPlan): { join: strin
 }
 
 /** The session markers a spawned agent must not inherit from the coordinator's session. */
-export const UNSET = SESSION_MARKERS.filter((k) => !k.startsWith("KIWI_") || k === HEADLESS);
+const UNSET = SESSION_MARKERS.filter((k) => !k.startsWith("KIWI_") || k === HEADLESS);
 
 export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
   const { join, run } = spawnSteps(kiwi, p);
@@ -93,7 +93,7 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
 }
 
 /** A word for cmd.exe: quoted when it holds anything but plain characters. */
-export function winWord(s: string): string {
+function winWord(s: string): string {
   return /^[A-Za-z0-9_\-.:\\/=@+,]+$/.test(s) ? s : `"${s.replace(/"/g, '""')}"`;
 }
 
