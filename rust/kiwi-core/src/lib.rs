@@ -4,6 +4,10 @@
 //!
 //! Owner: the core thread. Contract: see rust/README.md.
 
+pub mod checkpoint_schedule;
+pub mod js;
+pub mod schedules;
+
 use kiwi_proto::wire::{Event, Handle};
 use std::collections::BTreeMap;
 
