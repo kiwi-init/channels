@@ -101,8 +101,9 @@ function NoteRow({
   onSave: (text: string) => void
   onForget: () => void
 }) {
-  const [text, setText] = useState(note.text)
+  const [draft, setDraft] = useState<string | null>(null)
   const [sure, setSure] = useState(false)
+  const text = draft ?? note.text
   const changed = text.trim() !== note.text.trim()
   const lines = note.text.split("\n").length
   return (
@@ -122,7 +123,7 @@ function NoteRow({
               maxLength={MEMORY_MAX}
               aria-label={t("v2.memory.edit", { topic: note.topic })}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => setDraft(e.target.value === note.text ? null : e.target.value)}
             />
           ) : (
             <pre className="v2-mem-text is-read">{note.text}</pre>
@@ -144,7 +145,7 @@ function NoteRow({
                   {t("v2.memory.forget")}
                 </button>
               )}
-              <button type="button" className="v2-mem-save" disabled={!changed || !text.trim()} onClick={() => onSave(text.trim())}>
+              <button type="button" className="v2-mem-save" disabled={!changed || !text.trim()} onClick={() => (onSave(text.trim()), setDraft(null))}>
                 {t("v2.memory.save")}
               </button>
             </div>
