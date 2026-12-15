@@ -1,19 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  areasOfRoles,
-  balanced,
-  prefFor,
-  ranked,
-  readAreas,
-  roleForAreas,
-  readRolePref,
-  readRoute,
-  roleModels,
-  rolePrefText,
-  rolesOf,
-  routeText,
-  withModels,
-} from "@kiwi/core/roles.ts";
+import { areasOfRoles, balanced, prefFor, ranked, readAreas, roleForAreas, readRolePref, readRoute, roleModels, rolePrefText, rolesOf, routeText, withModels } from "@kiwi/core/roles.ts";
 import { rolesLine } from "../src/headless/brief.ts";
 
 describe("role preferences", () => {
