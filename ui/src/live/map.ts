@@ -523,6 +523,7 @@ export interface Pending {
   replyTo?: number
   seq?: number
   failed?: string
+  resend?: true
   images?: Upload[]
   lostImages?: true
   id?: string

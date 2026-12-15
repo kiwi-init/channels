@@ -137,12 +137,37 @@ describe("a failed message outlives a restart, a reload or a UI swap (T1755)", (
     expect(nextUnsentKey()).toBeGreaterThan(key)
   })
 
-  test("a message still on its way or already landed isn't brought back, so it can't post twice", () => {
+  test("a landed message, or one on its way with no id to send it again under, isn't brought back, so it can't post twice", () => {
     const on = disk()
     restoreUnsent(on)
-    changeUnsent("room-a", () => [pending(1, "on its way"), { ...pending(2, "landed"), seq: 40 }, pending(3, "failed", "offline")])
+    changeUnsent("room-a", () => [pending(1, "on its way"), { ...pending(2, "landed"), seq: 40, id: "b" }, pending(3, "failed", "offline")])
     restoreUnsent(on)
     expect(unsentIn("room-a").map((p) => p.text)).toEqual(["failed"])
+  })
+
+  test("a message still on its way when the window reloads comes back, to be sent again under the same id", () => {
+    const on = disk()
+    restoreUnsent(on)
+    changeUnsent("room-a", () => [{ ...pending(1, "sent just before the reload"), id: "a" }])
+    restoreUnsent(on)
+    expect(unsentIn("room-a")).toEqual([{ ...pending(1, "sent just before the reload"), id: "a", resend: true }])
+  })
+
+  test("once the relay has it, it's no longer kept for a reload", () => {
+    const on = disk()
+    restoreUnsent(on)
+    changeUnsent("room-a", () => [{ ...pending(1, "on its way"), id: "a" }])
+    changeUnsent("room-a", (list) => list.map((p) => ({ ...p, seq: 41 })))
+    restoreUnsent(on)
+    expect(unsentIn("room-a")).toEqual([])
+  })
+
+  test("one on its way with its pictures inline isn't kept, so the disk holds no pictures for it", () => {
+    const on = disk()
+    restoreUnsent(on)
+    changeUnsent("room-a", () => [{ ...pending(1, "see the board"), id: "a", images: [image] }])
+    restoreUnsent(on)
+    expect(unsentIn("room-a")).toEqual([])
   })
 
   test("discarding or sending it clears it from the disk too", () => {
@@ -227,6 +252,17 @@ describe("failed messages send themselves when the connection is back (T1755)", 
     const { sent, retry } = sends("r4", (key) => (key === 1 ? { _tag: "Rejected", message: "too long" } : null))
     await resendDue("r4", NOW, retry)
     expect(sent).toEqual([1, 2])
+  })
+
+  test("one cut short by a reload is sent again like a failed one, and a landed one is dropped", async () => {
+    changeUnsent("r8", () => [
+      { ...pending(1, "cut short"), at: NOW - 1000, id: "a", resend: true as const },
+      { ...pending(2, "made it before the reload"), at: NOW - 1000, id: "b", resend: true as const },
+    ])
+    const { sent, retry } = sends("r8")
+    await resendDue("r8", NOW, retry, new Set(["b"]))
+    expect(sent).toEqual([1])
+    expect(unsentIn("r8")).toEqual([])
   })
 
   test("two reconnects in a row don't send the same message twice", async () => {

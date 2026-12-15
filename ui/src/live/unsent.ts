@@ -33,9 +33,10 @@ const isWhere = (v: unknown): v is Where => {
 
 const optional = (v: object, key: string, type: "number" | "string"): boolean => !(key in v) || typeof Reflect.get(v, key) === type
 
-function isFailed(v: unknown): v is Pending {
-  if (typeof v !== "object" || v === null || !("key" in v) || !("where" in v) || !("text" in v) || !("at" in v) || !("failed" in v)) return false
-  if (typeof v.key !== "number" || typeof v.text !== "string" || typeof v.at !== "number" || typeof v.failed !== "string" || !isWhere(v.where)) return false
+function isKept(v: unknown): v is Pending {
+  if (typeof v !== "object" || v === null || !("key" in v) || !("where" in v) || !("text" in v) || !("at" in v)) return false
+  if (typeof v.key !== "number" || typeof v.text !== "string" || typeof v.at !== "number" || !optional(v, "failed", "string") || !isWhere(v.where)) return false
+  if (!("failed" in v) && !("id" in v)) return false
   if (!optional(v, "inThread", "number") || !optional(v, "replyTo", "number") || !optional(v, "id", "string") || !optional(v, "first", "number")) return false
   if ("images" in v && !(Array.isArray(v.images) && v.images.every(isUpload))) return false
   return !("block" in v) || (typeof v.block === "object" && v.block !== null && "th" in v.block && "id" in v.block && typeof v.block.th === "string" && typeof v.block.id === "string")
@@ -47,7 +48,7 @@ function read(on: Shelf | null): Map<string, Pending[]> {
     if (typeof got !== "object" || got === null) return new Map()
     return new Map(
       Object.entries(got).flatMap(([room, v]: [string, unknown]): [string, Pending[]][] => {
-        const list = Array.isArray(v) ? v.filter(isFailed) : []
+        const list = Array.isArray(v) ? v.filter(isKept).map(cutShort) : []
         return list.length ? [[room, list]] : []
       })
     )
@@ -57,14 +58,20 @@ function read(on: Shelf | null): Map<string, Pending[]> {
   }
 }
 
-const failedIn = (list: readonly Pending[]): Pending[] => list.filter((p) => p.failed !== undefined)
+const inFlight = (p: Pending): boolean => p.failed === undefined && p.seq === undefined && !!p.id && !p.images?.length
+
+const keptIn = (list: readonly Pending[]): Pending[] => list.filter((p) => p.failed !== undefined || inFlight(p))
+
+const cutShort = (p: Pending): Pending => (p.failed === undefined ? { ...p, resend: true } : p)
+
+export const owedAgain = (p: Pending): boolean => p.failed !== undefined || !!p.resend
 
 const saved = (strip: (p: Pending) => Pending): string =>
   JSON.stringify(
     Object.fromEntries(
       [...byRoom].flatMap(([room, list]) => {
-        const failed = failedIn(list).map(strip)
-        return failed.length ? [[room, failed]] : []
+        const kept = keptIn(list).map(strip)
+        return kept.length ? [[room, kept]] : []
       })
     )
   )
@@ -103,11 +110,11 @@ export const newSendId = (): string => crypto.randomUUID().replaceAll("-", "")
 export const unsentIn = (room: string): Pending[] => byRoom.get(room) ?? []
 
 export function changeUnsent(room: string, change: (list: Pending[]) => Pending[]): Pending[] {
-  const before = failedIn(unsentIn(room))
+  const before = keptIn(unsentIn(room))
   const next = change(unsentIn(room))
   if (next.length) byRoom.set(room, next)
   else byRoom.delete(room)
-  const after = failedIn(next)
+  const after = keptIn(next)
   if (before.length !== after.length || before.some((p, i) => p !== after[i])) keep()
   return next
 }
@@ -118,7 +125,7 @@ export function capUnsent(list: Pending[], max: number): Pending[] {
 }
 
 export function landedOut(list: Pending[], landed: ReadonlySet<string>): Pending[] {
-  const next = list.filter((p) => p.failed === undefined || !p.id || !landed.has(p.id))
+  const next = list.filter((p) => !owedAgain(p) || !p.id || !landed.has(p.id))
   return next.length === list.length ? list : next
 }
 
@@ -149,7 +156,7 @@ export async function retryUnsent(list: readonly Pending[], key: number, drop: (
   return post(p.where, p.text, resendOf(p))
 }
 
-const dueAgain = (p: Pending, now: number): boolean => p.failed !== undefined && !p.lostImages && !limitWords(p.failed) && now - (p.first ?? p.at) < FRESH
+const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !(p.failed !== undefined && limitWords(p.failed)) && now - (p.first ?? p.at) < FRESH
 
 export async function resendDue(room: string, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string> = new Set()): Promise<void> {
   if (resending.has(room)) return
@@ -157,7 +164,7 @@ export async function resendDue(room: string, now: number, retry: (key: number) 
   changeUnsent(room, (list) => landedOut(list, landed))
   try {
     for (const { key } of unsentIn(room).filter((p) => dueAgain(p, now))) {
-      if (!unsentIn(room).some((p) => p.key === key && p.failed !== undefined)) continue
+      if (!unsentIn(room).some((p) => p.key === key && owedAgain(p))) continue
       try {
         await retry(key)
       } catch (err) {

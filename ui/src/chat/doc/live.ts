@@ -32,6 +32,7 @@ export interface Poster {
   me: string
   post: (text: string, block: DocBlockRef, reply?: { re: number; quote?: string }, media?: BlockFiles) => Promise<boolean>
   posted?: (block: string) => boolean
+  waits?: (text: string, block: string, reply?: { re: number; quote?: string }, media?: BlockFiles) => () => void
 }
 
 interface Changed {
@@ -71,7 +72,7 @@ export class LiveDoc implements Shared {
   private readonly moved = new Map<string, string>()
   private moveTo: { from: string; to: string } | null = null
   private readonly waiting = new Set<() => void>()
-  private readonly unposted: { b: Finished; failed: () => void }[] = []
+  private readonly unposted: { b: Finished; failed: () => void; drop: () => void }[] = []
   private readonly posting: Posting | null
   private readonly floorOff: () => void
 
@@ -190,7 +191,10 @@ export class LiveDoc implements Shared {
     switch (e._tag) {
       case "Open":
         this.opened = e.th
-        for (const u of this.unposted.splice(0)) this.post(u.b, u.failed)
+        for (const u of this.unposted.splice(0)) {
+          u.drop()
+          this.post(u.b, u.failed)
+        }
         return
       case "Update":
         return Y.applyUpdate(this.doc, fromB64url(e.u), PIPE)
@@ -208,7 +212,10 @@ export class LiveDoc implements Shared {
         this.pipe = null
         this.gaveUp = true
         this.onFail(whyNot(e.error))
-        for (const u of this.unposted.splice(0)) u.failed()
+        for (const u of this.unposted.splice(0)) {
+          u.drop()
+          u.failed()
+        }
         return this.isNowReady()
     }
   }
@@ -248,21 +255,18 @@ export class LiveDoc implements Shared {
 
   private post(b: Finished, failed: () => void = () => giveBackBlock(b.id)): void {
     if (!this.poster) return
-    if (this.gaveUp) failed()
-    else if (this.opened === null) this.unposted.push({ b, failed })
-    else {
-      const media = filesOf(this.doc, b.id)
-      void this.poster
-        .post(
-          withoutPictures(b.text, media.imgs),
-          { th: this.opened, id: b.id },
-          b.re ? { re: b.re, ...(b.quote ? { quote: b.quote } : {}) } : undefined,
-          media.imgs.length || media.files.length ? media : undefined
-        )
-        .then((went) => {
-          if (!went) failed()
-        })
+    if (this.gaveUp) return failed()
+    const media = filesOf(this.doc, b.id)
+    const text = withoutPictures(b.text, media.imgs)
+    const reply = b.re ? { re: b.re, ...(b.quote ? { quote: b.quote } : {}) } : undefined
+    const files = media.imgs.length || media.files.length ? media : undefined
+    if (this.opened === null) {
+      this.unposted.push({ b, failed, drop: this.poster.waits?.(text, b.id, reply, files) ?? (() => {}) })
+      return
     }
+    void this.poster.post(text, { th: this.opened, id: b.id }, reply, files).then((went) => {
+      if (!went) failed()
+    })
   }
 
   private readonly holdFloor = (): void => {
