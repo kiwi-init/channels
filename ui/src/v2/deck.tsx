@@ -22,10 +22,11 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const actions = useActions()
   const pulse = leadPulse(lead)
   const name = shown(lead)
-  const [restarting, setRestarting] = useState(false)
+  const [asked, setAsked] = useState<number | null>(null)
   const words = pulseWords(pulse, name, liveOf(lead)?.text)
   const harness = isSpawnHarness(lead.harness) ? lead.harness : null
   const canRestart = pulse === "off" && channel.youOwn && harness !== null
+  const restarting = asked === lead.lastSeen
   return (
     <p className={cx("v2-pulse", `is-${pulse}`)}>
       <span className="sr" role="status">
@@ -41,7 +42,7 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             haptic("generic")
-            setRestarting(true)
+            setAsked(lead.lastSeen)
             actions.switchAgent(channel.code, lead.name, harness)
           }}
         >
