@@ -45,3 +45,6 @@ site/ko/
 site/zh-cn/
 site/demo/
 site/afk/
+
+# scripts/preview-site.ts: the relocatable demo build cloud sessions publish as a preview
+preview-site/
