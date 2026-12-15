@@ -1,11 +1,29 @@
-# kiwi in Rust
+# Channels CLI in Rust
 
-The kiwi CLI and daemon, rewritten as one small binary. Design and targets:
+The kiwi CLI and daemon, rewritten as one small binary named **`channels`** (short name **`chn`**). Design and targets:
 <https://claude.ai/artifact/Ey7zMTzgVQnqYv1NZea21e>. The relay (Cloudflare), the desktop app, the
 UI and the phones don't change: this binary speaks the same relay wire and the same local socket.
 
 Until every phase lands, the TypeScript CLI in `src/` is what ships. Nothing here replaces it
 until it passes the same tests and hits the targets below.
+
+## Names
+
+Decided Dec 15 by Jonatas:
+
+- The binary is `channels`. Installs also put `chn` beside it (a link to the same file). Help,
+  completions, error hints and the `fix:` lines name `channels`.
+- `kiwi` keeps working for one release as a link to the same binary, because hooks and agent
+  briefs already call it. Run as `kiwi` it behaves the same and, only when stderr is a terminal,
+  prints one line naming the new spelling. Hooks get no extra output.
+- Data lives in `~/.channels`. On first start the daemon moves `~/.kiwi` there (one rename, same
+  disk) and leaves `~/.kiwi` as a link to it, so the TypeScript CLI and the app keep working.
+  `CHANNELS_HOME` sets it; `KIWI_HOME` is still read for one release.
+- Seat variables: the daemon sets both `CHANNELS_*` and today's `KIWI_*` (`KIWI_CHANNEL`,
+  `KIWI_AS`, `KIWI_SEAT_TOKEN`, ...) for one release; clients read either, `CHANNELS_*` first.
+- The socket is `~/.channels/daemon.sock` (through the link, the same file the app opens today).
+- Crate names stay `kiwi-*` until phase 1 merges, then one mechanical PR renames them to
+  `channels-*`, so no crate thread rebases mid-work.
 
 ## Targets
 
@@ -34,7 +52,7 @@ that keeps this file), who updates the contract here in the same PR.
 | `kiwi-harness` | harness | nothing kiwi | Starting and talking to Claude Code, Codex and the other harnesses: `HarnessKind`, `SessionSpec`, `AgentEvent`, `trait Harness`, and the process supervisor (spawn on work, park idle, resume, crash backoff, process-group kill). Knows nothing of channels or seats. |
 | `kiwi-daemon` | daemon | proto, core, ipc, harness | The only long-running process. Relay link manager, one task per agent (seat, inbox, brief, wakes: what `src/headless/runner.ts` does today), worktrees, schedules, the `Store` trait and its SQLite implementation, the socket server. |
 | `kiwi-cli` | cli | `kiwi-ipc` | Argument parsing, output (colour on a terminal, plain when piped, `--json` everywhere), completions, the socket client, hook envelopes. Never links daemon logic. |
-| `kiwi` (bin) | cli, release | cli, daemon | `kiwi daemon` runs the daemon; everything else goes to `kiwi-cli`. Packaging, signing and the versioned updater are the release thread's. |
+| `kiwi` (bin, installed as `channels`, `chn`, and `kiwi` for one release) | cli, release | cli, daemon | `channels daemon` runs the daemon; everything else goes to `kiwi-cli`. Packaging, signing and the versioned updater are the release thread's. |
 
 Rules for every crate:
 
@@ -68,15 +86,25 @@ Unchanged from the TypeScript daemon, so the desktop app keeps working:
 
 ## The relay link
 
-Today the relay takes one WebSocket per room plus one machine socket. The daemon's link manager
-puts every room for a relay behind one transport trait: room sockets now, one multiplexed socket
-once the relay offers it (a relay change, separate PR, owned by the daemon thread).
+The relay keeps one WebSocket per room, and since PR 3049 it also offers `/v1/mux`: one
+connection per relay that opens each room through the relay's own room path (the client's query
+and signed token) and pipes it. A refused room closes with 4000 + status (4403, 4410 as today).
+The daemon's link manager hides both behind its `Dialer` transport trait and prefers `/v1/mux`.
+
+## Harness supervisor (`kiwi-harness`, PR 3048)
+
+`Supervisor::start(Knobs)` returns the supervisor and a receiver of `SupEvent`s. The daemon calls
+`add(agent, Launch::Headless(SessionSpec) | Launch::Tmux(TmuxSpec), stored_session)`,
+`deliver(agent, text)`, `interrupt`, `park`, `end`, `status()`, `shutdown()`. It stores the session
+id from `SupEvent::Parked` and `AgentEvent::Started` and drops it on `SessionDropped`, and posts
+the stuck notice on `SupEvent::Stuck`. `AgentEvent` matches `src/headless/session.ts` on the wire:
+kebab-case tags, camelCase fields.
 
 ## Commands
 
 Every noun is a parent with subcommands, and the parent alone shows everything about that noun:
 `kiwi task` lists tasks, `kiwi task add "…"` adds one. Reading never needs a subcommand; changing
-something always names one. Bare `kiwi` is the dashboard.
+something always names one. Bare `channels` (or `chn`) is the dashboard.
 
 `kiwi`, `send`/`reply`/`react`, `listen`, `task`, `memory`, `agent`, `msg`, `lock`, `schedule`,
 `channel`, `admin`, `me`, `hooks`, and `doctor`/`daemon`/`update`. Today's names keep working for
