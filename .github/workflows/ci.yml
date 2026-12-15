@@ -765,7 +765,11 @@ jobs:
       - name: the kiwi CLI for Windows starts
         run: |
           bun scripts/build-cli.ts --target bun-windows-x64 --outfile dist/kiwi-windows-x64
-          ./dist/kiwi-windows-x64.exe --version
+          ./dist/kiwi-windows-x64.exe --version; echo "DIAG exit $?"
+          ./dist/kiwi-windows-x64.exe help | head -3; echo "DIAG help exit $?"
+          bun -e 'const r=Bun.spawnSync(["./dist/kiwi-windows-x64.exe","--version"]);console.log("DIAG spawn",r.exitCode,JSON.stringify(r.stdout.toString()),JSON.stringify(r.stderr.toString()))'
+          GH_TOKEN=${{ github.token }} gh release download v2026.12.12-rc.4 --repo kiwi-init/channels --pattern kiwi-windows-x64.exe --dir rc4 && ./rc4/kiwi-windows-x64.exe --version; echo "DIAG rc4 exit $?"
+          bun scripts/build-cli.ts --outfile dist/kiwi-native && ./dist/kiwi-native.exe --version; echo "DIAG native exit $?"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.hutch
