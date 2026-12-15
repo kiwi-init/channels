@@ -7203,7 +7203,7 @@
 .v2-ov-big {
   margin-top: 8px;
   color: var(--ink);
-  font: 600 28px / 1.1 var(--ui);
+  font: 600 1.75rem / 1.1 var(--ui);
   letter-spacing: -0.02em;
 }
 
@@ -7237,7 +7237,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
+  height: 1.25rem;
   padding: 0 6px;
   border-radius: var(--r-tag);
   background: var(--g-wash);
