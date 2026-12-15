@@ -18,7 +18,8 @@ import { HEADLESS, holdSeat, releaseSeat, SEAT_TOKEN, type HoldChange } from "..
 import { selfArgv } from "../hooks/self.ts";
 import { SESSION_MARKERS } from "../loop/login-argv.ts";
 import { word } from "../up/launch.ts";
-import { briefText, nudge, RESTARTED, type Seen } from "./brief.ts";
+import { briefText, nudge, RESTARTED, scheduledRun, type Seen } from "./brief.ts";
+import { RAN_FACT } from "@kiwi/core/schedules.ts";
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import type { AgentEvent, TurnUsage } from "./session.ts";
 import { clearClaim, forgetSession, noteSession, sessionOf } from "./registry.ts";
@@ -469,6 +470,11 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
           live.lastAt = Date.now();
           report(live, "working");
           agent.send(text);
+          const ran = scheduledRun(last);
+          if (ran) {
+            const marked = yield* Effect.exit(s.setFact(`${RAN_FACT}${ran.name}`, ran.id));
+            if (Exit.isFailure(marked)) yield* say(`couldn't mark scheduled task ${ran.name} as run: ${reason(Cause.squash(marked.cause))}`);
+          }
         }
       });
       yield* Effect.ensuring(pollLoop, stopAgent.pipe(Effect.andThen(Effect.ignoreCause(recordTurns(s, live).pipe(Effect.timeout(FLUSH_MS))))));

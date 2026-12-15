@@ -127,6 +127,7 @@ export const SHOTS: Record<string, Shot> = {
   "channel-settings-github": kiwi({ modal: { kind: "channel", tab: "github" } }),
   "channel-settings-memory": kiwi({ modal: { kind: "channel", tab: "memory" } }),
   "channel-settings-routing": kiwi({ modal: { kind: "channel", tab: "routing" } }),
+  "channel-settings-schedules": kiwi({ modal: { kind: "channel", tab: "schedules" } }),
   "channel-settings-no-repo": { scenario: "full", channel: "landing", nav: { modal: { kind: "channel", tab: "tasks" } } },
   "review-reset-agent": { scenario: "review-reset", channel: "kiwi", nav: { modal: { kind: "person", name: "atlas" } } },
   "room-members": kiwi({ where: { kind: "room", room: "launch-plan" }, modal: { kind: "channel", tab: "rooms" } }),
