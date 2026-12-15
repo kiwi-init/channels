@@ -11,6 +11,9 @@ publish.workspace = true
 kiwi-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Bundled tz data on every OS, so a schedule falls due at the same instant everywhere.
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+indexmap = { version = "2", features = ["serde"] }
 
 [lints]
 workspace = true
