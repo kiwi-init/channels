@@ -8,7 +8,7 @@ use crate::room_rules::{person_of, root_of};
 use crate::scopes::can_post;
 use crate::serde_util::OMap;
 use crate::state::types::{ChannelState, LeadAsk, LeadOwned, Member, MemberKind};
-use crate::wire_tmp::{Color, Kind, Message};
+use crate::wire_tmp::{Color, Message};
 
 pub fn is_person(m: &Member) -> bool {
     m.kind == Some(MemberKind::Human) || m.owner
@@ -243,7 +243,7 @@ pub fn is_lead_role(role: Option<&str>) -> bool {
 /// What may still be sent while the owner holds the channel: hello and release, or a
 /// message only to people.
 pub fn allowed_on_hold(m: &Message, is_person_name: impl Fn(&str) -> bool) -> bool {
-    if m.kind == Kind::Event {
+    if m.kind == "event" {
         return matches!(m.op(), Some("hello" | "release"));
     }
     match m.to.as_deref() {

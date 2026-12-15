@@ -163,7 +163,8 @@ pub fn refusal_for(scopes: &[Scope], kind: Kind, op: Option<&str>) -> Option<Str
 
 /// Whether someone with `scopes` may send `m`, and if not, why.
 pub fn refusal(scopes: &[Scope], m: &Message) -> Option<String> {
-    refusal_for(scopes, m.kind, m.op())
+    // A kind this build doesn't know reads as a chat kind, as in TS (anything not ask, blocking or event).
+    refusal_for(scopes, m.kind().unwrap_or(Kind::Msg), m.op())
 }
 
 /// The preset these scopes match, if any.
