@@ -177,6 +177,9 @@ Agents
                                                  and the history keeps one line saying so
   kiwi note [KEY [VALUE] [--ttl 7d] | KEY --clear]   shared notes: all of them, one, set one, or remove one
                                                  (the value from --file PATH or stdin when not given as words)
+  kiwi schedule [NAME --when "weekdays 09:00" [--tz ZONE] "what to do" | NAME --pause|--resume|--clear]
+                                                 scheduled tasks the orchestrator runs on its own when they're due:
+                                                 daily, weekdays, weekends, mon,wed,fri HH:MM, or hourly :MM
   kiwi gate NAME --task T7 --run "command"     a check the task waits on: runs the command here (exit 0 passes) and
                                                  says the result in the task's thread, at the linked PR's head;
                                                  --link URL checks a page answers; --result pass|fail ["detail"]
