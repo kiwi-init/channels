@@ -58,8 +58,23 @@ export function useNow(every: number | null): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (every === null) return
-    const timer = setInterval(() => setNow(Date.now()), every)
-    return () => clearInterval(timer)
+    const page = typeof document === "undefined" ? null : document
+    let timer: ReturnType<typeof setInterval> | undefined
+    const tick = () => setNow(Date.now())
+    const run = () => {
+      clearInterval(timer)
+      timer = page?.hidden ? undefined : setInterval(tick, every)
+    }
+    const wake = () => {
+      if (!page?.hidden) tick()
+      run()
+    }
+    run()
+    page?.addEventListener("visibilitychange", wake)
+    return () => {
+      clearInterval(timer)
+      page?.removeEventListener("visibilitychange", wake)
+    }
   }, [every])
   return now
 }
