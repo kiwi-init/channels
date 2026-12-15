@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { usableFolder, wholeFolder } from "./folder-pick.tsx"
 import { holdFirstAsk, joinedNow } from "./first-ask.ts"
 import { nameFromFolder, readPick } from "./new-project.tsx"
@@ -71,5 +73,13 @@ describe("the first ask waits for the orchestrator", () => {
 
   test("a channel whose orchestrator was already there sends nothing", () => {
     expect(joinedNow("kiwi")).toEqual({ ours: false })
+  })
+})
+
+describe("the folder button keeps focus while the system picker is open", () => {
+  test("it is marked busy with aria-disabled, never disabled, so focus doesn't drop to the page", () => {
+    const src = readFileSync(join(import.meta.dir, "folder-pick.tsx"), "utf8")
+    expect(src).toContain("aria-disabled={open || undefined}")
+    expect(src).not.toContain("disabled={open}")
   })
 })

@@ -1657,11 +1657,11 @@
   transition: background var(--quick);
 }
 
-.v2-folder-pick:hover:not(:disabled) {
+.v2-folder-pick:hover:not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--bg-3) 85%, var(--ink));
 }
 
-.v2-folder-pick:disabled {
+.v2-folder-pick[aria-disabled="true"] {
   cursor: progress;
 }
 
