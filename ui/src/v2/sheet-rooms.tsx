@@ -7,6 +7,7 @@ import { useState } from "react"
 import { roomProblem } from "@kiwi/app/rooms.ts"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
+import { failedToast } from "~/kit/failed"
 import { haptic } from "~/kit/haptic"
 import { HeldStrip, useHeld } from "~/kit/held"
 import { GlyphIcon, Icon } from "~/kit/icons"
@@ -175,6 +176,7 @@ function NewRoomRow({ channel }: { channel: Channel }) {
               haptic("generic")
               close()
             })
+            .catch((err: unknown) => failedToast(t("shell.new.room.failed"), err))
             .finally(() => setBusy(false))
         }}
       >
