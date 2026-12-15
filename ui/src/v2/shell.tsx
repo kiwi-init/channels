@@ -323,7 +323,7 @@ function ColumnGrip({ width, floor, onWidth, onFold }: { width: number; floor: n
       aria-orientation="vertical"
       aria-controls={RAIL_ID}
       aria-label={t("v2.panel.resize")}
-      aria-valuemin={COLUMN.min}
+      aria-valuemin={floor}
       aria-valuemax={COLUMN.max}
       aria-valuenow={width}
       tabIndex={0}
@@ -356,9 +356,10 @@ function ColumnGrip({ width, floor, onWidth, onFold }: { width: number; floor: n
       }}
       onDoubleClick={() => keep(COLUMN.start)}
       onKeyDown={(e) => {
-        const next = gripKey(e.key, width, COLUMN)
+        const next = gripKey(e.key, width, { ...COLUMN, min: floor })
         if (next === null) return
         e.preventDefault()
+        if (next === width) return
         if (next !== "fold") return void keep(next)
         onFold()
         requestAnimationFrame(() => document.querySelector<HTMLElement>(`.v2-bar [aria-controls="${RAIL_ID}"]`)?.focus())
