@@ -125,6 +125,7 @@ export const SHOTS: Record<string, Shot> = {
   "lead-duty-off": { scenario: "lead-duty", channel: "kiwi", nav: { modal: { kind: "person", name: "atlas" } } },
   "lead-duty-standby": { scenario: "lead-duty", channel: "kiwi", nav: { modal: { kind: "person", name: "win" } } },
   "channel-settings-github": kiwi({ modal: { kind: "channel", tab: "github" } }),
+  "channel-settings-memory": kiwi({ modal: { kind: "channel", tab: "memory" } }),
   "channel-settings-routing": kiwi({ modal: { kind: "channel", tab: "routing" } }),
   "channel-settings-no-repo": { scenario: "full", channel: "landing", nav: { modal: { kind: "channel", tab: "tasks" } } },
   "review-reset-agent": { scenario: "review-reset", channel: "kiwi", nav: { modal: { kind: "person", name: "atlas" } } },

@@ -115,6 +115,7 @@ function parse() {
         timeout: { type: "string" },
         yes: { type: "boolean", short: "y" },
         clear: { type: "boolean" },
+        append: { type: "string" },
         force: { type: "boolean" },
         new: { type: "boolean" },
         needs: { type: "string" },
