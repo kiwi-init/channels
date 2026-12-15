@@ -121,7 +121,13 @@ function buildRustKiwi(out: string): void {
   const env = { ...process.env, KIWI_VERSION: version, ...(target === "win" ? { RUSTFLAGS: "-C target-feature=+crt-static" } : {}) };
   // The bin crate is channels (rust/channels); before that rename it was kiwi.
   const bin = fs.existsSync(path.join(rust, "channels")) ? "channels" : "kiwi";
-  const r = spawnSync("cargo", ["build", "--release", "--locked", "-p", bin, "--target", triple], { cwd: rust, env, encoding: "utf8", stdio: ["ignore", "inherit", "inherit"] });
+  // Linux: static musl through zig's C toolchain (cargo-zigbuild), as rust-release.yml builds it.
+  const r = spawnSync("cargo", [target === "linux" ? "zigbuild" : "build", "--release", "--locked", "-p", bin, "--target", triple], {
+    cwd: rust,
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "inherit", "inherit"],
+  });
   if (r.status !== 0) throw new Error(`el-pack: building the Rust kiwi for ${triple} failed (cargo exited ${r.status}): rustup target add ${triple}`);
   fs.copyFileSync(path.join(rust, "target", triple, "release", target === "win" ? `${bin}.exe` : bin), out);
   console.log(`el-pack: the Rust kiwi for ${triple}, ${mb(fs.statSync(out).size)}`);
