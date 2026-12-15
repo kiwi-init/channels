@@ -171,7 +171,7 @@ export function NewProjectSheet() {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
   const close = () => !busy && go({ to: "dialog", dialog: null })
-  const box = useRef<HTMLFormElement>(null)
+  const box = useRef<HTMLDivElement>(null)
   useTrap(box)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -197,51 +197,49 @@ export function NewProjectSheet() {
   }
   return (
     <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && !name.trim() && close()}>
-      <form
-        ref={box}
-        className="v2-new"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("v2.new.channel")}
-        onSubmit={(e) => {
-          e.preventDefault()
-          void create()
-        }}
-      >
-        <header className="v2-new-head">
-          <h1>{t("v2.new.channel")}</h1>
-          <button type="button" className="v2-glyph-btn" aria-label={t("v2.new.close")} title={t("v2.new.close")} onClick={close}>
-            <Icon name="close" size={15} />
-          </button>
-        </header>
-        <label className="v2-new-field">
-          <span>{t("v2.new.name")}</span>
-          <input
-            ref={autofocus}
-            key={filled}
-            className={cx(!typed && name && "is-auto")}
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={40}
-            placeholder={t("v2.new.name.placeholder")}
-            value={name}
-            onChange={(e) => {
-              setTyped(!!e.target.value)
-              setName(e.target.value)
-            }}
-          />
-        </label>
-        <CoordinatorFields pick={pick} set={set} />
-        {failed && <p className="v2-new-failed">{failed}</p>}
-        <footer className="v2-new-foot">
-          <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => go({ to: "dialog", dialog: "join" })}>
-            {t("v2.new.join.instead")}
-          </button>
-          <button type="submit" className="v2-new-go" disabled={!ready}>
-            {busy ? t("v2.new.making") : t("v2.new.create")}
-          </button>
-        </footer>
-      </form>
+      <div ref={box} className="v2-new" role="dialog" aria-modal="true" aria-label={t("v2.new.channel")}>
+        <form
+          className="v2-new-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void create()
+          }}
+        >
+          <header className="v2-new-head">
+            <h1>{t("v2.new.channel")}</h1>
+            <button type="button" className="v2-glyph-btn" aria-label={t("v2.new.close")} title={t("v2.new.close")} onClick={close}>
+              <Icon name="close" size={15} />
+            </button>
+          </header>
+          <label className="v2-new-field">
+            <span>{t("v2.new.name")}</span>
+            <input
+              ref={autofocus}
+              key={filled}
+              className={cx(!typed && name && "is-auto")}
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={40}
+              placeholder={t("v2.new.name.placeholder")}
+              value={name}
+              onChange={(e) => {
+                setTyped(!!e.target.value)
+                setName(e.target.value)
+              }}
+            />
+          </label>
+          <CoordinatorFields pick={pick} set={set} />
+          {failed && <p className="v2-new-failed">{failed}</p>}
+          <footer className="v2-new-foot">
+            <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => go({ to: "dialog", dialog: "join" })}>
+              {t("v2.new.join.instead")}
+            </button>
+            <button type="submit" className="v2-new-go" disabled={!ready}>
+              {busy ? t("v2.new.making") : t("v2.new.create")}
+            </button>
+          </footer>
+        </form>
+      </div>
     </div>
   )
 }
