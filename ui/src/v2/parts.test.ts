@@ -159,6 +159,13 @@ describe("the panel's edge answers the keys of a window splitter", () => {
     expect(gripKey("ArrowLeft", 436, column)).toBe(440)
     expect(gripKey("ArrowRight", 124, column)).toBe(120)
   })
+  test("with a panel open its floor is the panel's narrowest, so the arrows stop there instead of sticking below it", () => {
+    const panel = { ...column, min: 360 }
+    expect(gripKey("ArrowRight", 360, panel)).toBe(360)
+    expect(gripKey("ArrowRight", 368, panel)).toBe(360)
+    expect(gripKey("Home", 400, panel)).toBe(360)
+    expect(gripKey("ArrowLeft", 360, panel)).toBe(368)
+  })
   test("Home and End jump to its narrowest and widest", () => {
     expect(gripKey("Home", 232, column)).toBe(120)
     expect(gripKey("End", 232, column)).toBe(440)
