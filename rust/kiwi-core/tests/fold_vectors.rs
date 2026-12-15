@@ -279,3 +279,95 @@ fn folded_steps_on_like_fold() {
     }
     assert!(bad.is_empty(), "{} folded cases differ", bad.len());
 }
+
+/// The base a fold hands to `keep` is the one TypeScript hands over, and a fold that
+/// resumes from the recorded base builds the state TypeScript built from it.
+#[test]
+fn fold_base_matches_typescript() {
+    use kiwi_core::state::fold::fold_with_base;
+    use kiwi_core::state::types::{FoldBase, GuardFloor, RoomsFloor, Roster};
+    let cases = cases();
+    let (mut kept_ok, mut based_ok, mut outside) = (0, 0, 0);
+    let mut bad: Vec<String> = Vec::new();
+    for (i, c) in cases.iter().enumerate() {
+        let test = c["test"].as_str().unwrap_or("?");
+        let messages: Vec<Message> = serde_json::from_value(c["messages"].clone()).unwrap();
+        let roster: Roster = serde_json::from_value(c["roster"].clone()).unwrap();
+        let rooms: Option<RoomsFloor> = serde_json::from_value(c["roomsFloor"].clone())
+            .ok()
+            .flatten();
+        let guard: Option<GuardFloor> = serde_json::from_value(c["guardFloor"].clone())
+            .ok()
+            .flatten();
+        let now = c["now"].as_i64().unwrap();
+        let half = messages.len() / 2;
+        let mut base: Option<FoldBase> = None;
+        let mut keep = |b: FoldBase| base = Some(b);
+        fold_with_base(
+            &messages[..half],
+            &roster,
+            now,
+            rooms.as_ref(),
+            guard.as_ref(),
+            None,
+            Some(&mut keep),
+        );
+        let got = serde_json::to_value(base.unwrap()).unwrap();
+        let odd = odd_re(c);
+        if got == c["base"] {
+            kept_ok += 1;
+        } else if odd
+            && half > 0
+            && c["messages"].as_array().unwrap()[..half]
+                .iter()
+                .any(|m| m.get("re").is_some_and(|r| !r.is_array()))
+        {
+            outside += 1;
+        } else {
+            let mut diffs = Vec::new();
+            first_diff("", &got, &c["base"], &mut diffs);
+            bad.push(format!(
+                "#{i} {test}: kept base differs: {}",
+                diffs.join(" | ")
+            ));
+        }
+        let given: FoldBase = match serde_json::from_value(c["base"].clone()) {
+            Ok(b) => b,
+            Err(e) => {
+                bad.push(format!("#{i} {test}: recorded base doesn't read: {e}"));
+                continue;
+            }
+        };
+        let want = c.get("based").unwrap_or(&c["state"]);
+        let state = fold_with_base(
+            &messages,
+            &roster,
+            now,
+            rooms.as_ref(),
+            guard.as_ref(),
+            Some(&given),
+            None,
+        );
+        let got = serde_json::to_value(state).unwrap();
+        if got == *want {
+            based_ok += 1;
+        } else if odd {
+            outside += 1;
+        } else {
+            let mut diffs = Vec::new();
+            first_diff("", &got, want, &mut diffs);
+            bad.push(format!(
+                "#{i} {test}: resumed state differs: {}",
+                diffs.join(" | ")
+            ));
+        }
+    }
+    eprintln!(
+        "fold base: {kept_ok} of {} kept bases match; {based_ok} resumed states match; {outside} odd-`re` differences",
+        cases.len()
+    );
+    for b in bad.iter().take(30) {
+        eprintln!("  {b}");
+    }
+    assert!(bad.is_empty(), "{} base cases differ", bad.len());
+}

@@ -1013,12 +1013,12 @@ pub fn mint_steps(step_count: &mut Option<i64>, specs: &[StepSpec]) -> Vec<Landi
                 wait: spec.wait.as_ref().map(|w| StepWait::Timed {
                     reason: w.reason.clone(),
                     ms: w.ms,
-                    until: None,
+                    until: w.until,
                 }),
                 run: spec.run.as_ref().map(|r| StepRun {
                     id: r.id.clone(),
                     expected: r.expected,
-                    due: None,
+                    due: r.due,
                 }),
                 hold: None,
                 from: None,

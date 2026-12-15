@@ -87,6 +87,10 @@ pub enum StepDetector {
 pub struct StepWaitSpec {
     pub reason: String,
     pub ms: i64,
+    /// Not part of a spec, but `mintSteps` spreads a spec as given, so one that
+    /// carries it keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +98,10 @@ pub struct StepRunSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     pub expected: i64,
+    /// Not part of a spec, but `mintSteps` spreads a spec as given, so one that
+    /// carries it keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
