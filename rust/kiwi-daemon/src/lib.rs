@@ -15,6 +15,7 @@ pub mod lock;
 mod mux;
 pub mod paths;
 pub mod relay;
+pub mod session;
 pub mod sock;
 pub mod store;
 pub mod supervised;
