@@ -19,12 +19,41 @@ const tail = (text: string): string => {
   return t.length > TAIL ? `…${t.slice(-TAIL)}` : t;
 };
 
-async function runCommand(command: string, ms: number): Promise<Outcome> {
-  const child = Bun.spawn(["sh", "-c", command], { stdout: "pipe", stderr: "pipe" });
-  const timer = setTimeout(() => child.kill(), ms);
+const GRACE_MS = 2_000;
+
+/** Ends the command's whole process group: `sh -c "npm test"` leaves npm and its workers running if only sh is killed, and they hold the output open. */
+function stopGroup(child: Bun.Subprocess, signal: NodeJS.Signals): void {
+  try {
+    if (process.platform === "win32") throw new Error("no process groups");
+    process.kill(-child.pid, signal);
+  } catch {
+    // Already gone, or no process groups here: stop the shell at least.
+    child.kill(signal);
+  }
+}
+
+async function runCommand(command: string, ms: number, limit: string): Promise<Outcome> {
+  const child = Bun.spawn(["sh", "-c", command], { stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+  let late = false;
+  let hard: ReturnType<typeof setTimeout> | undefined;
+  const timer = setTimeout(() => {
+    late = true;
+    stopGroup(child, "SIGTERM");
+    hard = setTimeout(() => stopGroup(child, "SIGKILL"), GRACE_MS);
+  }, ms);
+  // Its own group no longer hears Ctrl-C or a stop meant for kiwi gate, so pass those on before going.
+  const passOn = (signal: NodeJS.Signals) => {
+    stopGroup(child, signal);
+    process.exit(128 + (signal === "SIGINT" ? 2 : signal === "SIGHUP" ? 1 : 15));
+  };
+  const stops = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((signal) => [signal, () => passOn(signal)] as const);
+  for (const [signal, on] of stops) process.on(signal, on);
   const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  for (const [signal, on] of stops) process.off(signal, on);
   clearTimeout(timer);
+  clearTimeout(hard);
   const said = tail(code === 0 ? stdout : stderr || stdout);
+  if (late) return { ok: false, detail: `timed out after ${limit}${said ? `: ${said}` : ""}` };
   return { ok: code === 0, detail: `exit ${code}${said ? `: ${said}` : ""}` };
 }
 
@@ -57,13 +86,14 @@ export const gateCommands: Record<string, Command> = {
       const task = state.tasks.get(id);
       if (!task) return yield* die(`no task ${taskId(id)}`);
       const head = gateHead(state, task);
-      const ms = parseDuration(opt.timeout ?? DEFAULT_TIMEOUT) * 1000;
+      const limit = opt.timeout ?? DEFAULT_TIMEOUT;
+      const ms = parseDuration(limit) * 1000;
       const started = Date.now();
       let outcome: Outcome;
       if (opt.result !== undefined) outcome = { ok: opt.result === "pass", detail: inlineText(args.slice(2).join(" ").trim() || "reported", 200) };
       else {
         yield* s.taskWait(id, { reason: `gate ${name}: running`, until: started + ms });
-        outcome = yield* Effect.promise(() => (command !== undefined ? runCommand(command, ms) : fetchUrl(link ?? "", ms)));
+        outcome = yield* Effect.promise(() => (command !== undefined ? runCommand(command, ms, limit) : fetchUrl(link ?? "", ms)));
       }
       const fresh = (yield* s.state()).state.tasks.get(id);
       if (fresh?.wait) yield* s.taskWait(id, "end");
