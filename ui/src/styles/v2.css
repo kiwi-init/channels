@@ -7363,7 +7363,6 @@
   font: 400 var(--t-meta) / 1.4 var(--ui);
   text-align: start;
   cursor: text;
-  user-select: text;
 }
 
 .v2-hand-brief.is-empty {
@@ -7387,7 +7386,6 @@
   color: var(--ink);
   font: 400 var(--t-ui) / 1.4 var(--ui);
   resize: none;
-  user-select: text;
 }
 
 .v2-hand-areas {
