@@ -9,7 +9,7 @@ import { basename, join, resolve, sep } from "node:path";
 import type { ServerWebSocket } from "bun";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
-import { CLOSE_CLOSED, CLOSE_REMOVED, GONE_WORDS, MAX_BLOB_BYTES, PING, PONG } from "@kiwi/core/protocol.ts";
+import { CLOSE_CLOSED, CLOSE_REMOVED, GONE_WORDS, MAX_BLOB_BYTES, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { NotFound, UpdateRequired } from "./failures.ts";
 import { clockLayer, MAX_REQUEST_BYTES, MAX_SNAPSHOT_REQUEST_BYTES } from "./http.ts";
 import { devHostOk, devHumanAuth, devRequestOk, githubHumanAuth, Human, HUMAN_HEADER, type HumanAuth } from "./human.ts";
@@ -72,6 +72,7 @@ import {
   gone,
 } from "./room.ts";
 import { makeRelay, onHttp, runRoom, runRoomSync } from "./route.ts";
+import { MUX_PATH, muxSession, refusedCode, type DialRoom, type MuxSession } from "./mux.ts";
 import { GITHUB_QUEUE_MAX, GITHUB_QUEUE_TTL_MS, onGithubHttp, type GithubRoutes } from "./github.ts";
 import { GithubApp, githubAppFrom, GithubPush, githubPushFrom, type GithubAppApi, type PushCheck } from "./github-app.ts";
 import { pushConfigFrom, pusherFrom, type Pusher } from "./push.ts";
@@ -79,6 +80,8 @@ import { edgePage, PAGE_CACHE_SECONDS, PAGE_PATH, type PageCache } from "./pages
 
 interface SocketData {
   machine?: string;
+  /** A /v1/mux connection: its rooms are loopback room sockets, piped. */
+  mux?: MuxSession;
   roomId: string;
   pk: string;
   since: number;
@@ -548,6 +551,27 @@ export function startRelay(
   }
 
   let proxyHinted = false;
+  // A mux's room is a real room socket on this same server, so every check a room socket
+  // gets (signature, membership, limits) runs unchanged.
+  const dialLoopback: DialRoom = (room, query, auth, on) =>
+    new Promise((resolve) => {
+      const host = !server.hostname || server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
+      const path = `/v1/rooms/${room}/ws${query ? `?${query}` : ""}`;
+      const ws = new WebSocket(`ws://${host.includes(":") ? `[${host}]` : host}:${server.port}${path}`, [WS_PROTOCOL, auth]);
+      let opened = false;
+      ws.onopen = () => {
+        opened = true;
+        resolve({ send: (f) => ws.readyState === WebSocket.OPEN && ws.send(f), close: (code, reason) => ws.close(code, reason) });
+      };
+      ws.onmessage = (e) => on.frame(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer));
+      ws.onclose = (e) => {
+        if (opened) return on.closed(e.code, e.reason);
+        // The upgrade was refused: ask the same path over HTTP to learn why.
+        fetch(`http://${host.includes(":") ? `[${host}]` : host}:${server.port}${path}`, { headers: { authorization: `Bearer ${auth}` } })
+          .then(async (r) => on.closed(r.status === 426 ? 4500 : refusedCode(r.status), ((await r.json().catch(() => ({}))) as { error?: string }).error ?? `refused (${r.status})`))
+          .catch(() => on.closed(4500, "the room didn't open"));
+      };
+    });
   const server = Bun.serve<SocketData>({
     port: opts.port ?? 8787,
     hostname: opts.hostname ?? "0.0.0.0",
@@ -602,6 +626,11 @@ export function startRelay(
             ...(ip ? { perAddress: () => allowPerMinute(`account-ip:${instance}:${ip}`, MACHINE_WRITES_PER_ADDRESS, clock()) } : {}),
           });
           if (account) return account;
+        }
+        if (url.pathname === MUX_PATH) {
+          const data: SocketData = { roomId: "", pk: "", since: 0, presence: false, reads: false, echo: false, watch: false };
+          if (server.upgrade(req, { data, headers: wsHeaders(req) })) return undefined;
+          return withCors(errorResponse(new UpdateRequired({ message: "expected websocket" })));
         }
         if (machine) {
           const data: SocketData = { machine: machine.upgrade, roomId: "", pk: machine.upgrade, since: 0, presence: false, reads: false, echo: false, watch: false };
@@ -680,6 +709,10 @@ export function startRelay(
     websocket: {
       idleTimeout: 120,
       open(ws) {
+        if (ws.data.roomId === "" && !ws.data.machine) {
+          ws.data.mux = muxSession((f) => void ws.send(f), dialLoopback);
+          return;
+        }
         const mpk = ws.data.machine;
         if (mpk) {
           machineSockets.get(mpk)?.ws.close(4001, "replaced by a newer connection");
@@ -703,6 +736,7 @@ export function startRelay(
       },
       message(ws, data) {
         const raw = typeof data === "string" ? data : new TextDecoder().decode(data);
+        if (ws.data.mux) return ws.data.mux.message(raw);
         if (raw === PING) return void ws.send(PONG);
         if (ws.data.machine) return;
         const db = storeFor(ws.data.roomId, false);
@@ -716,6 +750,7 @@ export function startRelay(
         apply(ws.data.roomId, fx, ws);
       },
       close(ws) {
+        if (ws.data.mux) return ws.data.mux.close();
         const mpk = ws.data.machine;
         if (mpk) {
           if (machineSockets.get(mpk)?.ws !== ws) return;
