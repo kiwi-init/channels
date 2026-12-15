@@ -92,6 +92,11 @@ export function projectCards(tiles: readonly ChannelTile[], home: readonly HomeC
 export const windowTitle = (parts: readonly (string | null | undefined)[], base: string): string =>
   [...parts.map((p) => p?.replaceAll("`", "").trim()).filter((p): p is string => !!p), base].join(" · ")
 
+export function menuAt(row: { left: number; right: number; top: number; bottom: number }, pointer: { x: number; y: number }): { x: number; y: number } {
+  const inside = pointer.x >= row.left && pointer.x <= row.right && pointer.y >= row.top && pointer.y <= row.bottom
+  return inside ? pointer : { x: row.left, y: row.bottom + 4 }
+}
+
 export function gripKey(key: string, width: number, column: { min: number; max: number; step: number }): number | "fold" | null {
   const clamp = (w: number) => Math.min(column.max, Math.max(column.min, w))
   switch (key) {
