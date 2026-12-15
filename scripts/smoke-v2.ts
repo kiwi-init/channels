@@ -58,7 +58,9 @@ try {
   if (!(await page.title()).startsWith(NAME)) throw new Error(`the window title is "${await page.title()}", not the new channel's`);
   step(at);
 
-  at = "the palette opens, finds the channel, and closes on Escape";
+  at = "the palette opens, finds the channel, and closes on Escape, giving focus back to where it was";
+  const row = sidebar.getByRole("button", { name: new RegExp(`^${NAME}`) });
+  await row.focus();
   await page.keyboard.press(`${mod}+k`);
   const palette = page.getByRole("dialog", { name: "Search" });
   await palette.waitFor({ timeout: 5000 });
@@ -69,6 +71,8 @@ try {
     .waitFor({ timeout: 5000 });
   await page.keyboard.press("Escape");
   await palette.waitFor({ state: "detached", timeout: 5000 });
+  if (!(await row.evaluate((el) => el === document.activeElement)))
+    throw new Error(`focus went to ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))} after the palette closed, not back to the channel's row`);
   step(at);
 
   at = "a memory note saved in Channel settings goes through the relay and is still there after a reload";
