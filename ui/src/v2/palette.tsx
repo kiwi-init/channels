@@ -1,6 +1,6 @@
 import "~/i18n/en/shell-later"
 
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react"
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 
 import { liveOf } from "~/doing"
@@ -317,6 +317,8 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   const [leaving, setLeaving] = useState<ReadonlyMap<string, number>>(new Map())
   const list = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
+  const ids = useId()
+  const rowId = (i: number) => `${ids}-row-${i}`
   const held = useHeld()
   const away = new Set(held.map((h) => h.id))
   const all = usePaletteItems(channel, close).filter((item) => !away.has(item.key))
@@ -391,7 +393,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
     const slot = <span className="v2-palette-slot">{item.lead ?? (item.icon ? <Icon name={item.icon} size={14} /> : <span className={cx("v2-dot", item.dot && `is-${item.dot}`)} />)}</span>
     if (item.acts)
       return (
-        <div role="option" aria-selected={i === at} data-row={i} className={cx("v2-palette-row is-ask", i === at && "is-on", going && "is-leaving")} onMouseMove={() => setPick(i)}>
+        <div role="option" id={rowId(i)} aria-selected={i === at} data-row={i} className={cx("v2-palette-row is-ask", i === at && "is-on", going && "is-leaving")} onMouseMove={() => setPick(i)}>
           <button type="button" className="v2-palette-open" onClick={item.run}>
             {slot}
             <span className="v2-grow v2-palette-ask">{item.title}</span>
@@ -410,7 +412,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
         </div>
       )
     return (
-      <button type="button" role="option" aria-selected={i === at} data-row={i} className={cx("v2-palette-row", i === at && "is-on")} onMouseMove={() => setPick(i)} onClick={item.run}>
+      <button type="button" role="option" id={rowId(i)} aria-selected={i === at} data-row={i} className={cx("v2-palette-row", i === at && "is-on")} onMouseMove={() => setPick(i)} onClick={item.run}>
         {slot}
         <span className="v2-grow">{item.title}</span>
         {item.note && <span className="v2-palette-note num">{item.note}</span>}
@@ -429,6 +431,11 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
             value={query}
             placeholder={t("v2.palette.search")}
             aria-label={t("v2.palette.search")}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={rows.length > 0}
+            aria-controls={shownItems.length ? `${ids}-list` : search ? `${ids}-foot` : undefined}
+            aria-activedescendant={rows.length ? rowId(at) : undefined}
             onChange={(e) => {
               setQuery(e.target.value)
               setPick(0)
@@ -436,9 +443,13 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
             onKeyDown={keys}
           />
         </label>
-        {rows.length === 0 && <p className="v2-palette-none">{t("v2.palette.none")}</p>}
+        {rows.length === 0 && (
+          <p className="v2-palette-none" role="status">
+            {t("v2.palette.none")}
+          </p>
+        )}
         {shownItems.length > 0 && (
-          <div className="v2-palette-list" ref={list} role="listbox" style={{ "--rows": Math.min(rows.length, PALETTE_ROWS) } as CSSProperties}>
+          <div className="v2-palette-list" ref={list} id={`${ids}-list`} role="listbox" aria-label={t("v2.palette.open")} style={{ "--rows": Math.min(rows.length, PALETTE_ROWS) } as CSSProperties}>
             {shownItems.map((item, i) => {
               const head = i === 0 || shownItems[i - 1]?.group !== item.group ? GROUP_WORDS[item.group]() : null
               return (
@@ -459,7 +470,11 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
             })}
           </div>
         )}
-        {search && <div className="v2-palette-foot">{row(search, rows.length - 1)}</div>}
+        {search && (
+          <div className="v2-palette-foot" id={`${ids}-foot`} role="listbox" aria-label={t("v2.palette.actions")}>
+            {row(search, rows.length - 1)}
+          </div>
+        )}
         {last && <HeldBar key={last.id} held={last} more={held.length - 1} undo={undo} />}
       </div>
     </div>
