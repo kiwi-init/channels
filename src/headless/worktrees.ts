@@ -6,7 +6,7 @@
 // uses. `git worktree remove` keeps the agent's branch, so its commits stay in the repository;
 // a worktree with uncommitted or untracked changes is left where it is.
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { home } from "../config/paths.ts";
 import { readRunners, type RunnerEntry } from "./registry.ts";
@@ -38,9 +38,23 @@ function worktreeGitDir(dir: string): string | null {
   return existsSync(join(gitDir, "commondir")) ? gitDir : null;
 }
 
+/**
+ * A path with every link followed, so a home reached through a link (macOS /var -> /private/var,
+ * Silverblue /home -> /var/home) compares equal to the real path a process's cwd reports. A path
+ * that doesn't exist (any more) is compared as written.
+ */
+function real(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    // Gone or unreadable: compare it as written.
+    return resolve(p);
+  }
+}
+
 /** Whether `dir` sits inside ~/.kiwi/agents, where kiwi made it. Nothing outside is ever removed. */
 export function underAgents(dir: string, root = agentsRoot()): boolean {
-  const rel = relative(resolve(root), resolve(dir));
+  const rel = relative(real(root), real(dir));
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) && !OWN.has(rel.split(sep)[0]!);
 }
 
@@ -107,10 +121,10 @@ export interface Swept {
 
 /** Remove every agent worktree that no runner uses and that nobody touched for SWEEP_IDLE_MS. */
 export function sweepWorktrees(now = Date.now(), root = agentsRoot(), runners: RunnerEntry[] = readRunners()): Swept {
-  const live = runners.map((e) => resolve(e.dir));
+  const live = runners.map((e) => real(e.dir));
   const out: Swept = { removed: [], kept: [] };
   for (const dir of agentWorktrees(root)) {
-    const at = resolve(dir);
+    const at = real(dir);
     if (live.some((d) => d === at || d.startsWith(at + sep))) continue;
     const gitDir = worktreeGitDir(dir)!;
     if (now - lastTouched(dir, gitDir) < SWEEP_IDLE_MS) continue;
