@@ -2,13 +2,14 @@
 
 use indexmap::IndexSet;
 
+use crate::checks::CheckAsk;
 use crate::js;
 use crate::serde_util::OMap;
 use crate::state::landing_steps::StepMark;
-use crate::state::shims_c::{CheckAsk, current_step, then_changed};
 use crate::state::types::{
     ChannelState, CheckPhase, CheckState, ReviewRound, RoundResult, Task, TaskNote,
 };
+use crate::steps::{current_step, then_changed};
 use crate::wire_tmp::{Landing, TaskState, Verdict};
 
 pub fn task_id(id: i64) -> String {
@@ -31,7 +32,7 @@ pub fn parse_task_id(s: &str) -> Option<i64> {
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    Some(crate::state::shims_c::js_number(digits))
+    Some(js::digits_number(digits))
 }
 
 pub fn worked(task: &mut Task, name: &str) {
@@ -232,7 +233,7 @@ pub fn landing_refusal(task: &Task, ev: &LandingChange, from: FromWho) -> Option
     if task.state == TaskState::Landing && lander_after(task, ev) != lander_of(task) && !trusted {
         return Some(format!("only a person or the lead changes who lands {id}"));
     }
-    let step = current_step(task);
+    let step = current_step(task.steps.as_deref());
     if ev.state == Some("landing") && step.is_none() {
         return Some(format!("{id} has no landing step: it finishes on approval"));
     }
@@ -259,7 +260,8 @@ pub fn landing_reopens(task: &Task, ev: &LandingChange) -> bool {
     if task.state != TaskState::Landing {
         return false;
     }
-    ev.then.is_some_and(|then| then_changed(task, then))
+    ev.then
+        .is_some_and(|then| then_changed(task.steps.as_deref(), then))
         || lander_after(task, ev) != lander_of(task)
         || new_run(task, ev.run)
 }

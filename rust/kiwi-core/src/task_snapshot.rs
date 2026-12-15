@@ -3,7 +3,7 @@
 use serde_json::{Map, Value};
 
 use crate::js;
-use crate::state::shims_c::inline_text;
+use crate::membership::inline_text;
 use crate::state::types::{SnapshotBase, TaskSnapshot};
 
 pub const SNAPSHOT_DIRTY_SHOWN: usize = 20;

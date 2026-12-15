@@ -6,8 +6,8 @@
 use serde_json::Value;
 
 use crate::js;
+use crate::membership::inline_text;
 use crate::serde_util::OMap;
-use crate::state::shims_c::inline_text;
 use crate::state::specs::spec_title;
 use crate::state::types::{AskHead, ChannelState, Room};
 use crate::wire_tmp::{GENERAL_ROOM, MAX_ROOM_NAME};
@@ -26,7 +26,7 @@ pub fn room_of_message(state: &ChannelState, seq: i64, room: Option<&str>) -> St
 /// `roomName`: a room name from anything; not a string gives "".
 pub fn room_name(name: &Value) -> String {
     match name {
-        Value::String(s) => inline_text(s, MAX_ROOM_NAME),
+        Value::String(s) => inline_text(s, MAX_ROOM_NAME as i64),
         _ => String::new(),
     }
 }

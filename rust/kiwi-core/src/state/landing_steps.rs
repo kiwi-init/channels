@@ -3,17 +3,19 @@
 //! Where TS hands a step object that lives in `task.steps`, these take the step's index
 //! in `task.steps`, so the task and its step can change together.
 
+use crate::checks::CheckArtifact;
 use crate::js;
 use crate::serde_util::OMap;
-use crate::state::shims_c::{
-    CheckArtifact, RunSight, STEPS_MAX, StepEdit, approved_at, arm, current_step,
-    current_step_index, hold_of, judged_head, mint_steps, release_of, run_start,
-    runs_unknown_since, sha_key, step_by_id, step_text, steps_of_then, succeeded_by,
-};
+use crate::stage::{approved_at, judged_head};
+use crate::state::github::{release_of, run_start, runs_unknown_since, sha_key, succeeded_by};
 use crate::state::types::{
-    CheckPhase, CheckState, GithubPr, GithubState, LandingStep, PrState, RoundResult, StepDetector,
-    StepEnd, StepFrom, StepHoldTimes, StepProgress, StepRun, StepSeen, StepSpec, StepWait, Task,
-    TaskNote,
+    CheckPhase, CheckState, GithubPr, GithubState, LandingStep, PrState, ReviewRound, RoundResult,
+    StepDetector, StepEnd, StepFrom, StepHoldTimes, StepProgress, StepRun, StepSeen, StepSpec,
+    StepWait, Task, TaskNote,
+};
+use crate::steps::{
+    RunSight, STEPS_MAX, StepEdit, arm, current_step, current_step_index, hold_of, mint_steps,
+    step_by_id, step_text, steps_of_then,
 };
 use crate::wire_tmp::{TaskState, is_review_check};
 
@@ -74,7 +76,7 @@ pub fn artifact_words(a: &CheckArtifact) -> String {
 
 /// `seedSteps`: `from_then` is `from === "then"`.
 pub fn seed_steps(task: &mut Task, specs: &[StepSpec], from_then: bool) {
-    let made: Vec<LandingStep> = mint_steps(task, specs)
+    let made: Vec<LandingStep> = mint_steps(&mut task.step_count, specs)
         .into_iter()
         .map(|mut s| {
             if from_then {
@@ -106,10 +108,12 @@ pub fn reseed_then(task: &mut Task, then: Option<&str>) {
         Some(t) if !t.is_empty() => steps_of_then(t),
         _ => vec![],
     };
-    let made = mint_steps(task, &specs).into_iter().map(|mut s| {
-        s.from = Some(StepFrom::Then);
-        s
-    });
+    let made = mint_steps(&mut task.step_count, &specs)
+        .into_iter()
+        .map(|mut s| {
+            s.from = Some(StepFrom::Then);
+            s
+        });
     let mut rest = kept;
     let tail = rest.split_off(before);
     let next: Vec<LandingStep> = rest.into_iter().chain(made).chain(tail).collect();
@@ -117,7 +121,7 @@ pub fn reseed_then(task: &mut Task, then: Option<&str>) {
 }
 
 pub fn has_open_steps(task: &Task) -> bool {
-    current_step(task).is_some()
+    current_step(task.steps.as_deref()).is_some()
 }
 
 fn before_approval(task: &Task) -> bool {
@@ -126,7 +130,7 @@ fn before_approval(task: &Task) -> bool {
 
 pub fn held_step(task: &Task) -> Option<&LandingStep> {
     let step = if before_approval(task) {
-        current_step(task)
+        current_step(task.steps.as_deref())
     } else {
         None
     };
@@ -196,7 +200,7 @@ pub fn pausing_step<'a>(github: &GithubState, task: &'a Task, now: i64) -> Optio
 
 pub fn advance(task: &mut Task, mark: &StepMark) {
     while task.state == TaskState::Landing {
-        let Some(i) = current_step_index(task) else {
+        let Some(i) = current_step_index(task.steps.as_deref()) else {
             task.state = TaskState::Done;
             task.closed_seq = Some(mark.seq);
             task.updated_at = mark.at;
@@ -324,7 +328,7 @@ pub fn run_sight(github: &GithubState, task: &Task, step: &LandingStep) -> RunSi
     if runs_unknown_since(github, task.id, task.created_rts) {
         return RunSight::Blind;
     }
-    let since = task.created_rts.map_or(f64::NEG_INFINITY, |r| r as f64);
+    let since = task.created_rts.unwrap_or(i64::MIN);
     match run_start(github, run, since) {
         None => RunSight::Unseen,
         Some(seen) => match seen.conclusion.as_deref() {
@@ -416,10 +420,14 @@ fn missing_at_merge(
             .cloned()
             .collect()
     });
-    if !approved_at(round.at.as_deref(), kept.as_deref(), sha) {
+    let round = ReviewRound {
+        kept,
+        ..round.clone()
+    };
+    if !approved_at(&round, sha) {
         return Some(format!("an approval at {}", js::slice_to(sha, 7)));
     }
-    let key = sha_key(&pr.repo, &judged_head(kept.as_deref(), sha));
+    let key = sha_key(&pr.repo, judged_head(&round, sha));
     let checks: Vec<_> = github
         .checks
         .get(&key)
@@ -694,7 +702,7 @@ pub fn check_step(task: &mut Task, check: &CheckState) {
         wait: None,
         run: None,
     };
-    let Some(mut made) = mint_steps(task, &[spec]).into_iter().next() else {
+    let Some(mut made) = mint_steps(&mut task.step_count, &[spec]).into_iter().next() else {
         return;
     };
     made.from = Some(StepFrom::Check);
@@ -751,7 +759,7 @@ pub struct Editor<'a> {
 fn open_before(task: &Task, before: Option<&str>) -> bool {
     match before {
         None => true,
-        Some(b) => step_by_id(task, b).is_some_and(is_open),
+        Some(b) => step_by_id(task.steps.as_deref(), b).is_some_and(is_open),
     }
 }
 
@@ -787,7 +795,7 @@ pub fn step_edit_refusal(task: &Task, edit: &StepEdit, from: Editor) -> Option<S
         | StepEdit::Run { id, .. } => id,
         StepEdit::Add { .. } => return None,
     };
-    let Some(step) = step_by_id(task, edit_id) else {
+    let Some(step) = step_by_id(task.steps.as_deref(), edit_id) else {
         return Some(format!("{tid} has no step {edit_id}"));
     };
     let words = text_of(step);
@@ -888,7 +896,7 @@ fn place_before(
 pub fn edit_steps(task: &mut Task, edit: &StepEdit, mark: &StepMark) {
     let say = |task: &mut Task, text: String| note(task, mark.seq, mark.by, mark.at, text);
     if let StepEdit::Add { step, before } = edit {
-        let Some(made) = mint_steps(task, std::slice::from_ref(step))
+        let Some(made) = mint_steps(&mut task.step_count, std::slice::from_ref(step))
             .into_iter()
             .next()
         else {
@@ -917,9 +925,12 @@ pub fn edit_steps(task: &mut Task, edit: &StepEdit, mark: &StepMark) {
         else {
             return;
         };
-        let current =
-            |task: &Task| task.state == TaskState::Landing && current_step_index(task) == Some(i);
-        let held = |task: &Task| before_approval(task) && current_step_index(task) == Some(i);
+        let current = |task: &Task| {
+            task.state == TaskState::Landing && current_step_index(task.steps.as_deref()) == Some(i)
+        };
+        let held = |task: &Task| {
+            before_approval(task) && current_step_index(task.steps.as_deref()) == Some(i)
+        };
         let words = task
             .steps
             .as_ref()

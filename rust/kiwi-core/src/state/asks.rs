@@ -3,8 +3,9 @@
 use indexmap::{IndexMap, IndexSet};
 
 use crate::js;
+use crate::personality::asks_people;
+use crate::state::people::{answers_ask, is_person};
 use crate::state::places::place_key;
-use crate::state::shims_c::{answers_ask, asks_people, is_person};
 use crate::state::specs::commented_spec;
 use crate::state::types::{AskHead, ChannelState, Place, Task};
 use crate::wire_tmp::{Message, Step, ignored, is_decision_kind, well_formed_area};

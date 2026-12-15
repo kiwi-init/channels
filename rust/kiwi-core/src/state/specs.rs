@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::js;
 use crate::serde_util::OMap;
 use crate::state::asks::ask_of_message;
-use crate::state::shims_c::{answers_decisions, is_person, same_author};
+use crate::state::people::{answers_decisions, is_person, same_author};
 use crate::state::tasks::open_round;
 use crate::state::types::{
     AskHead, ChannelState, Member, MemberKind, Spec, SpecApproved, SpecBack, SpecComment, SpecMark,

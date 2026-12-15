@@ -1,8 +1,8 @@
 //! Port of packages/core/src/state/checks.ts. `CheckState` and `CheckAnswer` live in
 //! `state::types`.
 
+use crate::checks::{CheckAsk, choice_in};
 use crate::serde_util::OMap;
-use crate::state::shims_c::{CheckAsk, choice_in};
 use crate::state::types::{CheckAnswer, CheckState};
 
 /// `checkFrom`: a check copied field by field (the Rust type holds nothing else).
@@ -94,8 +94,8 @@ pub fn answer_checks(
             continue;
         };
         let answer = CheckAnswer {
-            pass: c.choices.first() == Some(&choice),
-            choice,
+            pass: c.choices.first() == Some(choice),
+            choice: choice.clone(),
             by: from.to_owned(),
             seq,
         };
@@ -115,7 +115,7 @@ pub fn close_check(checks: &mut OMap<i64, CheckState>, ask: i64, seq: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::shims_c::CheckArtifact;
+    use crate::checks::CheckArtifact;
     use crate::state::types::CheckPhase;
 
     fn ask(replaces: Option<i64>) -> CheckAsk {

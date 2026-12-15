@@ -359,6 +359,13 @@ pub fn then_changed(steps: Option<&[LandingStep]>, then: &str) -> bool {
     have.len() != want.len() || have.iter().zip(&want).any(|(h, w)| *h != w.words)
 }
 
+/// The index of the first step still open (`currentStep`, for callers that change it).
+pub fn current_step_index(steps: Option<&[LandingStep]>) -> Option<usize> {
+    steps?
+        .iter()
+        .position(|s| matches!(s.progress, StepProgress::Open { .. }))
+}
+
 /// The first step still open.
 pub fn current_step(steps: Option<&[LandingStep]>) -> Option<&LandingStep> {
     steps?

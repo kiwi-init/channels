@@ -90,6 +90,14 @@ pub fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
     primary.then_with(|| ka.iter().map(|k| k.1).cmp(kb.iter().map(|k| k.1)))
 }
 
+/// `Number(digits)` for a run of ASCII digits: past i64 it saturates, as a JS number
+/// would have lost precision anyway.
+pub fn digits_number(digits: &str) -> i64 {
+    digits
+        .parse::<i64>()
+        .unwrap_or_else(|_| digits.parse::<f64>().map_or(0, |f| f as i64))
+}
+
 /// `s.replace(/\s+/g, " ")`
 pub fn collapse_space(s: &str) -> String {
     let mut out = String::with_capacity(s.len());

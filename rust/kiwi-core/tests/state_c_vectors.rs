@@ -7,7 +7,9 @@ use std::cell::RefCell;
 use std::io::Read;
 
 use kiwi_core::ChannelState;
+use kiwi_core::checks::CheckArtifact;
 use kiwi_core::js;
+use kiwi_core::prs::pr_of_task;
 use kiwi_core::serde_util::OMap;
 use kiwi_core::state::asks::{
     Anchors, Handed, ask_groups, ask_of_message, ask_refusal, decided_on_work, direct_thread_start,
@@ -29,7 +31,6 @@ use kiwi_core::state::places::{
 };
 use kiwi_core::state::reset::{ResetEv, no_reviewer, reset_line, reset_refusal};
 use kiwi_core::state::rooms::{find_room, room_name, spec_room};
-use kiwi_core::state::shims_c::{CheckArtifact, StepEdit, pr_of_task};
 use kiwi_core::state::specs::{
     changed_since_approval, closes_on_its_own, done_when, free_agents, on_spec, spec_queue,
     spec_stage, spec_title, spec_title_of, task_spec_refusal, tick_done_when, unanswered_comments,
@@ -42,6 +43,7 @@ use kiwi_core::state::tasks::{
 use kiwi_core::state::types::{
     AskHead, MemberKind, Place, Room, Spec, SpecApproved, SpecMark, StepSpec, StepWaitSpec, Task,
 };
+use kiwi_core::steps::StepEdit;
 use kiwi_core::task_snapshot::{SnapshotFacts, snapshot_lines, well_formed_snapshot};
 use kiwi_core::wire_tmp::{Verdict, WakeGot, WakeSeen};
 use serde::Serialize;
@@ -462,7 +464,7 @@ fn task_facts(st: &ChannelState, now: i64, t: &Task, want: &Value, d: &mut Diffs
         j(t.steps
             .iter()
             .flatten()
-            .map(|s| run_sight(&st.github, t, s))
+            .map(|s| format!("{:?}", run_sight(&st.github, t, s)).to_lowercase())
             .collect::<Vec<_>>()),
     );
     eq(

@@ -5,13 +5,13 @@
 //! apart from the view: the caller takes the task out of `state.tasks` (or clones it),
 //! passes it, and puts it back. Nothing here reads a task's own clock off the view.
 
+use crate::prs::pr_of_task;
 use crate::state::landing_steps::{held_step, pausing_step, run_sight};
+use crate::state::leases::left_at;
 use crate::state::reset::needs_reset;
-use crate::state::shims_c::{
-    RunSight, StepMove, current_step, left_at, pr_of_task, step_move, timed_of,
-};
 use crate::state::tasks::{lander_of, open_round, task_id};
 use crate::state::types::{ChannelState, ClockAct, Lease, Task, TaskClock, Woke};
+use crate::steps::{RunSight, StepMove, current_step, step_move, timed_of};
 use crate::wire_tmp::{NudgeStep, QUIET_MINUTES, TaskState, WakeGot, WakeSeen};
 
 pub const QUIET_MS: i64 = QUIET_MINUTES * 60_000;
@@ -70,7 +70,7 @@ fn member(name: &str, mv: &str, more: &str) -> Party {
 }
 
 fn landing_party(view: &ClockView, t: &Task, now: i64) -> Party {
-    let step = current_step(t);
+    let step = current_step(t.steps.as_deref());
     let lander = lander_of(t).filter(|l| !l.is_empty());
     let Some(step) = step else {
         return match lander {
@@ -85,9 +85,11 @@ fn landing_party(view: &ClockView, t: &Task, now: i64) -> Party {
     };
     match step_move(step, lander, now, sight) {
         StepMove::Waiting { .. } | StepMove::Run { .. } | StepMove::Held { .. } => none(),
-        StepMove::Member { name, why } => {
-            member(&name, "land", &format!("{}|{}", step.id, why.unwrap_or("")))
-        }
+        StepMove::Member { name, why } => member(
+            &name,
+            "land",
+            &format!("{}|{}", step.id, why.map_or("", |w| w.as_str())),
+        ),
         StepMove::Nobody => lead("assign"),
     }
 }
@@ -223,7 +225,7 @@ fn deadlines(view: &ClockView, t: &Task) -> Vec<Option<i64>> {
     if t.state != TaskState::Landing {
         return vec![held_end(view, t), wait_until];
     }
-    let step = current_step(t);
+    let step = current_step(t.steps.as_deref());
     vec![
         step.and_then(timed_of).and_then(|(_, _, until)| until),
         step.and_then(|s| s.run.as_ref()).and_then(|r| r.due),
@@ -248,7 +250,8 @@ pub fn timed_step(t: &Task) -> bool {
     if t.state != TaskState::Landing {
         return held_step(t).is_some();
     }
-    current_step(t).is_some_and(|step| timed_of(step).is_some() || step.run.is_some())
+    current_step(t.steps.as_deref())
+        .is_some_and(|step| timed_of(step).is_some() || step.run.is_some())
 }
 
 fn head_of(view: &ClockView, t: &Task) -> Option<String> {
