@@ -3685,38 +3685,9 @@
   background: var(--wash-2);
 }
 
-.v2-brand {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 10px;
-  margin-top: -4px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--r-ctl);
-  background: none;
-  color: var(--ink);
-  text-align: start;
-  cursor: pointer;
-}
 
-.v2-brand:hover {
-  background: var(--hover-grey);
-}
 
-.v2-brand-mark {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  background: currentColor;
-  -webkit-mask: url("/kiwi-mark.png") center / contain no-repeat;
-  mask: url("/kiwi-mark.png") center / contain no-repeat;
-}
 
-.v2-brand-name {
-  font: 400 1.125rem / 1.2 var(--display);
-  letter-spacing: -0.01em;
-}
 
 .v2 .spec-page {
   --spec-max: 42.5rem;
@@ -7081,4 +7052,34 @@
   color: var(--ink-2);
   font: 400 var(--t-meta) / 1.5 var(--ui);
   list-style: none;
+}
+
+.v2-sheet.is-full {
+  width: calc(100vw - 32px);
+  height: calc(100vh - 32px);
+}
+
+.v2-sheet.is-full .v2-route-board {
+  grid-template-columns: minmax(8rem, 10rem) minmax(10rem, 14rem) minmax(0, 1fr);
+  justify-content: stretch;
+}
+
+.v2-sheet.is-full .v2-route-col.is-targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  align-content: start;
+  gap: 6px 8px;
+}
+
+.v2-sheet.is-full .v2-route-col.is-targets > :is(.v2-route-head, .v2-route-empty, .v2-rail-more),
+.v2-sheet.is-full .v2-route-slot > .v2-route-head {
+  grid-column: 1 / -1;
+}
+
+.v2-sheet.is-full .v2-route-slot {
+  display: contents;
+}
+
+.v2-sheet.is-full .v2-cable:not(.is-lit, .is-feed, .is-drag) path {
+  opacity: 0;
 }

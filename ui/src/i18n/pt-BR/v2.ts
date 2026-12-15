@@ -1,7 +1,6 @@
 import type { Catalog } from "~/i18n/i18n"
 
 export default {
-  "v2.brand": "Kiwi Channels",
   "v2.new.channel": "Novo canal",
   "v2.channels": "Canais",
   "v2.settings": "Configurações",

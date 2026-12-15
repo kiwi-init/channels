@@ -55,7 +55,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
   }, [onClose])
   return (
     <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cx("v2-sheet", section === "routing" && "is-wide")} ref={box} role="dialog" aria-modal="true" aria-label={t("modals.channel.settings.label")}>
+      <div className={cx("v2-sheet", section === "routing" && "is-full")} ref={box} role="dialog" aria-modal="true" aria-label={t("modals.channel.settings.label")}>
         <nav className="v2-sheet-side" aria-label={t("modals.channel.settings.sections")}>
           <h1 className="v2-sheet-title">{channel.title}</h1>
           <ul>

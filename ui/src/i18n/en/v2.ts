@@ -2,7 +2,6 @@ import type { Msg } from "~/i18n/en"
 import { addWords } from "~/i18n/i18n"
 
 const words = {
-  "v2.brand": "Kiwi Channels",
   "v2.new.channel": "New channel",
   "v2.channels": "Channels",
   "v2.settings": "Settings",
