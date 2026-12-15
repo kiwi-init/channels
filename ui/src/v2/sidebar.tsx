@@ -1,9 +1,10 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { bridge } from "@kiwi/secrets/secrets.ts"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
-import { keysHint } from "~/kit/keys"
+import { keysHint, onMac } from "~/kit/keys"
 import { later } from "~/kit/later"
 import { openMenu } from "~/kit/menu-open"
 import { haptic } from "~/kit/haptic"
@@ -19,6 +20,40 @@ const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards)
 const SIDE_KEY = "kiwi:v2:side"
 
 const SIDE_ID = "v2-side"
+
+const KEYS_AFTER_MS = 450
+
+export const modAlone = (e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">, mac: boolean = onMac()): boolean =>
+  e.key === (mac ? "Meta" : "Control") && !e.altKey && !e.shiftKey && (mac ? !e.ctrlKey : !e.metaKey)
+
+function useModHeld(on: boolean): boolean {
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    if (!on) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = () => {
+      clearTimeout(timer)
+      timer = undefined
+      setHeld(false)
+    }
+    const down = (e: KeyboardEvent) => {
+      if (!modAlone(e)) return stop()
+      if (!e.repeat && timer === undefined) timer = setTimeout(() => setHeld(true), KEYS_AFTER_MS)
+    }
+    window.addEventListener("keydown", down, true)
+    window.addEventListener("keyup", stop, true)
+    window.addEventListener("pointerdown", stop, true)
+    window.addEventListener("blur", stop)
+    return () => {
+      stop()
+      window.removeEventListener("keydown", down, true)
+      window.removeEventListener("keyup", stop, true)
+      window.removeEventListener("pointerdown", stop, true)
+      window.removeEventListener("blur", stop)
+    }
+  }, [on])
+  return held
+}
 
 function useReadLater(commit: (code: string) => void): { held: ReadonlySet<string>; read: (codes: string[]) => void } {
   const [held, setHeld] = useState<ReadonlySet<string>>(new Set())
@@ -137,6 +172,8 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
     )
   }
   useDismiss(over, close, root)
+  const numbered = !!bridge() || import.meta.env.DEV
+  const showKeys = useModHeld(numbered)
   return (
     <nav className={cx("v2-side", over && "is-over")} id={SIDE_ID} ref={root} aria-label={t("v2.channels")}>
       <div className="v2-side-strip">
@@ -176,10 +213,11 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
         {cards.length === 0 && asked.length === 0 ? (
           <p className="v2-side-empty">{t("v2.side.none")}</p>
         ) : (
-          cards.map((card) => (
+          cards.map((card, i) => (
             <ChannelRow
               key={card.code}
               card={card}
+              keys={numbered && i < 9 ? { hint: keysHint(String(i + 1)), aria: `${onMac() ? "Meta" : "Control"}+${i + 1}`, shown: showKeys } : null}
               on={card.code === current}
               pick={() => after(() => go({ to: "channel", code: card.code }))}
               onMenu={(at) => channelMenu(card.code, at)}
@@ -214,7 +252,21 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   )
 }
 
-function ChannelRow({ card, on, pick, onMenu, onRead }: { card: ProjectCard; on: boolean; pick: () => void; onMenu: (at: { x: number; y: number }) => void; onRead: (() => void) | null }) {
+function ChannelRow({
+  card,
+  keys,
+  on,
+  pick,
+  onMenu,
+  onRead,
+}: {
+  card: ProjectCard
+  keys: { hint: string; aria: string; shown: boolean } | null
+  on: boolean
+  pick: () => void
+  onMenu: (at: { x: number; y: number }) => void
+  onRead: (() => void) | null
+}) {
   const state = card.needsYou > 0 ? "needs" : card.working > 0 ? "working" : card.lead === "off" ? "off" : null
   const count = card.needsYou || card.unread
   return (
@@ -224,6 +276,7 @@ function ChannelRow({ card, on, pick, onMenu, onRead }: { card: ProjectCard; on:
         className={cx("v2-side-row", on && "is-current")}
         aria-current={on ? "page" : undefined}
         aria-label={sideLabel(card)}
+        aria-keyshortcuts={keys?.aria}
         onClick={pick}
         onContextMenu={(e) => {
           e.preventDefault()
@@ -233,7 +286,13 @@ function ChannelRow({ card, on, pick, onMenu, onRead }: { card: ProjectCard; on:
       >
         <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" title={state === "off" && card.coordinator ? t("v2.lead.side.off", { name: card.coordinator }) : undefined} />
         <span className="v2-side-name">{card.title}</span>
-        {count > 0 && <span className={cx("v2-side-count num", card.needsYou > 0 && "is-needs")}>{count}</span>}
+        {keys?.shown ? (
+          <kbd className="v2-side-num" aria-hidden="true">
+            {keys.hint}
+          </kbd>
+        ) : (
+          count > 0 && <span className={cx("v2-side-count num", card.needsYou > 0 && "is-needs")}>{count}</span>
+        )}
       </button>
       {onRead && (
         <button type="button" className="v2-side-read" aria-label={t("v2.side.read", { name: card.title })} title={t("v2.side.read", { name: card.title })} onClick={onRead}>
