@@ -1,10 +1,10 @@
 import * as Effect from "effect/Effect";
-import { formatFact, parseDuration } from "@kiwi/core/format.ts";
+import { formatFact } from "@kiwi/core/format.ts";
 import { isSettingKey, memoryOf } from "@kiwi/core/memory.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, out, readSession, session } from "../context.ts";
 import { text } from "../input.ts";
-import { memoryCommands, memoryList } from "./memory.ts";
+import { keepFor, memoryCommands, memoryList } from "./memory.ts";
 
 // Notes are project memory: `kiwi note KEY …` is `kiwi memory KEY …`. Only the settings the app keeps under a key
 // (role.*, route.*, flow, schedules, …) are still written here as they are.
@@ -12,7 +12,7 @@ import { memoryCommands, memoryList } from "./memory.ts";
 const store = (key: string, value: string) =>
   Effect.gen(function* () {
     const s = yield* session();
-    const ttl = opt.ttl ? parseDuration(opt.ttl) : undefined;
+    const ttl = keepFor(opt.ttl);
     yield* s.setFact(key, value, ttl);
     out(ttl ? `${key} = ${value} (for ${opt.ttl})` : `${key} = ${value}`);
   });

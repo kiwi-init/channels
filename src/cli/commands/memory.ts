@@ -30,11 +30,18 @@ const read = (topic: string) =>
     out(n.text);
   });
 
+export const keepFor = (raw: string | undefined): number | undefined => {
+  if (!raw) return undefined;
+  const seconds = parseDuration(raw);
+  if (seconds <= 0) throw new Error(`--ttl ${raw} would forget it at once: say how long to keep it (try 30m, 2h, 7d), or leave --ttl out to keep it`);
+  return seconds;
+};
+
 // Saving always lands on memory.TOPIC; a note kept under an older plain key moves there and the old key goes.
 const save = (topic: string, value: string, verb: string, was: string | undefined) =>
   Effect.gen(function* () {
     if (value.length > MEMORY_MAX) return yield* die(`"${topic}" would be ${value.length} characters, over the ${MEMORY_MAX} a note holds: split it into narrower topics`);
-    const ttl = opt.ttl ? parseDuration(opt.ttl) : undefined;
+    const ttl = keepFor(opt.ttl);
     const s = yield* session();
     yield* s.setFact(memoryKey(topic), value, ttl);
     if (was && was !== memoryKey(topic)) yield* s.delFact(was);

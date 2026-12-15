@@ -69,4 +69,20 @@ describe("kiwi memory TOPIC for a note that isn't there", () => {
   test("reads a note that is there", async () => {
     expect((await ok(ivy, "memory", "release-flow")).trim()).toBe("Tag RCs on v2, never main.");
   });
+
+  test("refuses --ttl 0 instead of keeping the note for good", async () => {
+    for (const args of [
+      ["memory", "flaky", "retry once", "--ttl", "0"],
+      ["note", "role.ivy", "builder", "--ttl", "0"],
+    ]) {
+      const r = await run(ivy, ...args);
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain("would forget it at once");
+    }
+    expect((await run(ivy, "memory", "flaky")).code).toBe(2);
+  });
+
+  test("keeps a note for the --ttl it is given", async () => {
+    expect(await ok(ivy, "memory", "standup", "at 10", "--ttl", "2h")).toContain("for 2h");
+  });
 });
