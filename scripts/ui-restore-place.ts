@@ -198,7 +198,10 @@ async function plainFirst() {
   );
   await settle(page, 700);
   const spot = await topRow(page);
-  expect(spot?.seq === row.seq, `the feed rests halfway down a message that painted as plain text first and changes height when markdown lands, where one does (${JSON.stringify(row)} → ${JSON.stringify(spot)})`);
+  expect(
+    spot?.seq === row.seq,
+    `the feed rests halfway down a message that painted as plain text first and changes height when markdown lands, where one does (${JSON.stringify(row)} → ${JSON.stringify(spot)})`,
+  );
   page = await restartMarkdownLate(page, "back to the same message");
   await page.locator("article.msg").first().waitFor();
   await settle(page, MARKDOWN_LATE_MS + 1200);
