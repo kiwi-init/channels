@@ -193,6 +193,10 @@ export function diskBytes(dir: string, skip: readonly string[] = []): number {
   return total;
 }
 
+export function stateBytes(kiwiHome: string): number {
+  return Math.max(0, diskBytes(kiwiHome) - kiwiBinaries(kiwiHome).reduce((sum, file) => sum + (fs.lstatSync(file, { throwIfNoEntry: false })?.blocks ?? 0) * 512, 0));
+}
+
 export function biggest(dir: string, depth: number, skip: readonly string[] = []): { path: string; bytes: number }[] {
   const rows: { path: string; bytes: number }[] = [];
   const walk = (d: string, left: number): void => {
@@ -560,7 +564,7 @@ async function main(): Promise<void> {
     const sampler = setInterval(sample, 2_000);
     measured["disk.kiwi_state_peak_mb"] = 0;
     const diskSampler = setInterval(() => {
-      measured["disk.kiwi_state_peak_mb"] = Math.max(measured["disk.kiwi_state_peak_mb"]!, mb(diskBytes(kiwiHome, [path.join(kiwiHome, "bin")])));
+      measured["disk.kiwi_state_peak_mb"] = Math.max(measured["disk.kiwi_state_peak_mb"]!, mb(stateBytes(kiwiHome)));
     }, 15_000);
     const everyone = ["clever-fox", ...workers];
     const workEnd = Date.now() + workMs;
@@ -615,7 +619,7 @@ async function main(): Promise<void> {
     const leftWorktrees = workers.filter((h) => biggest(agentDirs, 3).some((r) => path.basename(r.path) === h));
     measured["disk.worktrees_left"] = leftWorktrees.length;
     if (leftWorktrees.length) notes.push(`Ended agents left their worktrees on disk: ${leftWorktrees.join(", ")}.`);
-    measured["disk.kiwi_state_mb"] = mb(diskBytes(kiwiHome, [path.join(kiwiHome, "bin")]));
+    measured["disk.kiwi_state_mb"] = mb(stateBytes(kiwiHome));
     measured["disk.home_mb"] = mb(diskBytes(home, [...skip, path.join(home, "Applications")]));
     const copies = kiwiBinaries(home, skip);
     measured["install.kiwi_copies"] = copies.length;

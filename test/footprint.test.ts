@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { brokenLaunchers, classify, judge, kiwiBinaries, launcherTargets, parsePs, pathLines, psSeconds, report } from "../scripts/footprint.ts";
+import { brokenLaunchers, classify, judge, kiwiBinaries, launcherTargets, parsePs, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
 
 const made: string[] = [];
 const scratch = (): string => {
@@ -100,4 +100,16 @@ test("macOS ps rows become processes: CPU time, age, app helpers with spaces in 
   ]);
   expect(all.get(103)!.ticks).toBe(50);
   expect(all.get(102)!.ageS).toBe(299);
+});
+
+test("kiwi's own state leaves out its binaries, wherever the versioned install keeps them", () => {
+  const home = scratch();
+  fs.mkdirSync(path.join(home, "versions", "2026.12.7"), { recursive: true });
+  fs.mkdirSync(path.join(home, "bin"));
+  fs.writeFileSync(path.join(home, "versions", "2026.12.7", "kiwi"), Buffer.alloc(4 * 1024 * 1024, 1), { mode: 0o755 });
+  fs.symlinkSync(path.join(home, "versions", "2026.12.7", "kiwi"), path.join(home, "bin", "kiwi"));
+  fs.writeFileSync(path.join(home, "config.json"), Buffer.alloc(64 * 1024, 1));
+  const state = stateBytes(home);
+  expect(state).toBeGreaterThanOrEqual(64 * 1024);
+  expect(state).toBeLessThan(1024 * 1024);
 });
