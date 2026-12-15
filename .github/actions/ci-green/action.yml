@@ -1,5 +1,5 @@
 name: ci-green
-description: Refuses unless the ci push run on the branch (main, or v2 for a release candidate) at the given SHA is green in every expected leg, latest attempt only.
+description: Refuses unless the ci push run on the branch (main, or v2 for a release candidate) at the given SHA is green in every expected leg, latest attempt only, and Depot CI's Mac legs (ci / desktop / mac, ci / cli / macos, ci / ci-ok) passed on that SHA.
 inputs:
   sha:
     required: true

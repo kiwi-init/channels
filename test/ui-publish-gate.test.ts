@@ -9,6 +9,7 @@ interface Step {
   id?: string;
   uses?: string;
   run?: string;
+  if?: string;
   with?: Record<string, string>;
   env?: Record<string, string>;
 }
@@ -107,6 +108,15 @@ describe("the UI channel ships only what main's full CI passed (T904)", () => {
       "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
     ])
       expect(cond).toContain(part);
+  });
+
+  test("after GitHub's ci, it also waits for Depot CI's ci / ci-ok on that commit, where the Mac legs run", () => {
+    const steps = flow.jobs["gate"]?.steps ?? [];
+    const wait = steps.findIndex((s) => s.run === 'bash scripts/ci-passed.sh "$SHA" "ci / ci-ok"');
+    expect(wait).toBeGreaterThan(-1);
+    expect(steps[wait]?.if).toBe("github.event_name == 'workflow_run'");
+    expect(steps[wait]?.env?.["SHA"]).toBe("${{ github.event.workflow_run.head_sha }}");
+    expect(steps.findIndex((s) => s.run === "bash scripts/ui-publish-gate.sh")).toBeGreaterThan(wait);
   });
 
   test("publish builds and stamps the commit CI passed, not the branch tip", () => {

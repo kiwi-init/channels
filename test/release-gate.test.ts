@@ -17,12 +17,13 @@ const FULL_LEGS = [
   "build / doc, send",
   "build / doc, edit",
   "build / fuzz",
-  "desktop / mac",
   "desktop / linux, ubuntu-24.04",
   "desktop / linux, ubuntu-26.04",
-  "cli / macos",
   "ci-ok",
 ];
+
+const DEPOT_LEGS = ["ci / desktop / mac", "ci / cli / macos", "ci / ci-ok"];
+const DEPOT_GREEN: Record<string, string> = Object.fromEntries(DEPOT_LEGS.map((leg) => [leg, "success"]));
 
 type Job = { name: string; conclusion: string };
 type Run = { id: number; head_sha: string; status: string; attempt: number };
@@ -38,6 +39,7 @@ export function fixture(scenario: {
   ghFails?: boolean;
   statusFailsOnce?: boolean;
   clock?: number[];
+  depot?: Record<string, string>;
 }): string {
   const dir = mkdtempSync(join(tmpdir(), "gate-"));
   const bin = join(dir, "bin");
@@ -57,6 +59,7 @@ export function fixture(scenario: {
   writeFileSync(join(dir, "jobs.json"), JSON.stringify({ jobs: scenario.jobs ?? [] }));
   writeFileSync(join(dir, "jobs2.json"), JSON.stringify({ jobs: scenario.jobsPage2 ?? [] }));
   for (const [attempt, jobs] of Object.entries(scenario.attemptJobs ?? {})) writeFileSync(join(dir, `jobs-a${attempt}.json`), JSON.stringify({ jobs }));
+  writeFileSync(join(dir, "depot.json"), JSON.stringify(Object.fromEntries(Object.entries(scenario.depot ?? DEPOT_GREEN).map(([leg, conclusion]) => [encodeURIComponent(leg), conclusion]))));
   writeFileSync(join(dir, "status.txt"), (scenario.statusSeq ?? ["completed"]).join("\n") + "\n");
   const gh = [
     "#!/usr/bin/env bash",
@@ -67,6 +70,7 @@ export function fixture(scenario: {
     '  repos/o/r/actions/runs/*/attempts/*/jobs*) url="$2"; a=$(echo "$url" | sed -E "s#.*/attempts/([0-9]+)/jobs.*#\\1#"); pg=$(echo "$url" | sed -E "s#.*[&?]page=([0-9]+).*#\\1#"); if [ -f "$GATE_DIR/jobs-a$a.json" ] && [ "$pg" = "1" ]; then payload="$GATE_DIR/jobs-a$a.json"; elif [ "$pg" = "2" ]; then payload="$GATE_DIR/jobs2.json"; else payload="$GATE_DIR/jobs.json"; fi ;;',
     '  repos/o/r/actions/runs/*/artifacts*) payload="$GATE_DIR/artifacts.json" ;;',
     '  repos/o/r/actions/runs/*) if [ "$3" = "--jq" ] && [ "$4" = ".status" ]; then if [ -s "$GATE_DIR/status-err" ]; then rm "$GATE_DIR/status-err"; echo "api down" >&2; exit 2; fi; n=$(cat "$GATE_DIR/scount" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$GATE_DIR/scount"; v=$(sed -n "${n}p" "$GATE_DIR/status.txt"); [ -z "$v" ] && v=$(tail -n 1 "$GATE_DIR/status.txt"); echo "$v"; exit 0; fi; payload="$GATE_DIR/run.json" ;;',
+    '  repos/o/r/commits/abc123/check-runs*) name=$(echo "$2" | sed -E "s#.*check_name=##"); jq -c --arg n "$name" \'{check_runs: [.[$n] // empty | {status: "completed", conclusion: .}]}\' "$GATE_DIR/depot.json" > "$GATE_DIR/checks.json"; payload="$GATE_DIR/checks.json" ;;',
     '  *) payload="" ;;',
     "esac",
     'expr="."',
@@ -183,6 +187,21 @@ describe("the release gate", () => {
     const gateSh = readFileSync(resolve(import.meta.dir, "../.github/actions/ci-green/gate.sh"), "utf8");
     expect(listIn(ci, /legs='(\[[^']*\])'/)).toEqual(FULL_LEGS);
     expect(listIn(gateSh, /FULL_LEGS='(\[[^']*\])'/)).toEqual(FULL_LEGS);
+  });
+
+  for (const leg of DEPOT_LEGS) {
+    test(`Depot CI's ${leg} red refuses, with every GitHub leg green`, () => {
+      const { code, out } = gate({ runs: runAt("abc123"), jobs: greenJobs, manifest, depot: { ...DEPOT_GREEN, [leg]: "failure" } });
+      expect(code).toBe(1);
+      expect(out).toContain(`${leg} on abc123: failure`);
+      expect(out).not.toContain("every expected leg green");
+    });
+  }
+
+  test("Depot CI's legs never reported refuse at the bound", () => {
+    const { code, out } = gate({ runs: runAt("abc123"), jobs: greenJobs, manifest, depot: {}, clock: [1_000, 1_000, 1_000, 1_000, 1_000, 9_999_999] });
+    expect(code).toBe(1);
+    expect(out).toContain("did not pass on abc123");
   });
 
   test("a cancelled attempt refuses", () => {

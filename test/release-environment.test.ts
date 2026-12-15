@@ -6,7 +6,7 @@ interface Job {
   secrets?: unknown;
 }
 
-const WORKFLOWS = [".github/workflows/release.yml", ".github/workflows/release-build.yml", ".github/workflows/ci.yml", ".github/workflows/rehearsal.yml"];
+const WORKFLOWS = [".github/workflows/release.yml", ".github/workflows/release-build.yml", ".github/workflows/ci.yml", ".depot/workflows/ci.yml", ".github/workflows/rehearsal.yml"];
 const REHEARSAL = "${{ (!inputs.rehearsal || github.ref == 'refs/heads/main') && 'release' || '' }}";
 
 const jobsOf = async (file: string) => Object.entries((Bun.YAML.parse(await Bun.file(file).text()) as { jobs: Record<string, Job> }).jobs);

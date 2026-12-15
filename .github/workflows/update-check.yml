@@ -19,19 +19,6 @@ env:
   TO: ${{ inputs.to }}
 
 jobs:
-  mac:
-    name: the installed app updates itself, Mac arm64
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: bash desktop/scripts/update-check/versions.sh "$FROM" "$TO"
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash desktop/scripts/update-check/mac.sh "$FROM" "$TO" "$RUNNER_TEMP/mac"
-
   linux:
     name: the installed app updates itself, Linux ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

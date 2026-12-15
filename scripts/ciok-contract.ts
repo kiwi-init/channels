@@ -86,6 +86,8 @@ const check = (what: string, ok: boolean) => {
 const ciokSteps = parsed?.get("ci-ok")?.steps;
 const ciok = ciokSteps?.[0];
 check("ci-ok exists with a first step", ciok !== undefined && ciokSteps !== undefined);
+const depotCiok = jobDefs(Bun.YAML.parse(await Bun.file(".depot/workflows/ci.yml").text()))?.get("ci-ok")?.steps?.[0];
+check("Depot CI's ci-ok judges its side with the same script", depotCiok?.run !== undefined && depotCiok.run === ciok?.run);
 const fullRun = (ciokSteps ?? []).map((s) => s.run ?? "").join("\n");
 check("ci-ok requires plan success", /plan\.result \/\/ "absent from needs"/.test(fullRun) !== false && /\.plan\.result/.test(fullRun));
 check("ci-ok iterates the plan's selected keys, not needs", /\$plan \| to_entries\[\] \| select\(\.value == true\)/.test(fullRun));
@@ -107,12 +109,9 @@ const FULLPLAN = JSON.stringify({
   build: true,
   doc: true,
   fuzz: true,
-  "desktop-mac": true,
   "desktop-linux": true,
-  "cli-macos": true,
   shots: false,
   "desktop-distros": false,
-  ios: false,
   android: false,
   "desktop-windows": false,
 });
@@ -123,12 +122,9 @@ const DOCPLAN = JSON.stringify({
   build: false,
   doc: true,
   fuzz: false,
-  "desktop-mac": false,
   "desktop-linux": false,
-  "cli-macos": false,
   shots: false,
   "desktop-distros": false,
-  ios: false,
   android: false,
   "desktop-windows": false,
 });
@@ -143,12 +139,9 @@ let v = verdict(
     build: "success",
     doc: "success",
     fuzz: "success",
-    "desktop-mac": "success",
     "desktop-linux": "success",
-    "cli-macos": "success",
     shots: "skipped",
     "desktop-distros": "skipped",
-    ios: "skipped",
     android: "skipped",
     "desktop-windows": "skipped",
   }),
@@ -172,6 +165,8 @@ v = verdict("not json", needs({ plan: "success" }));
 check("invalid plan selection is rejected", v.code !== 0);
 v = verdict("{}", needs({ plan: "success" }));
 check("empty selection object is rejected", v.code !== 0 && v.out.includes("invalid job selection"));
+v = verdict(JSON.stringify({ ...JSON.parse(DOCPLAN), doc: false }), needs({ plan: "success", doc: "skipped" }));
+check(`nothing selected on this side passes: Depot CI runs the rest (${v.out})`, v.code === 0);
 v = verdict('{"doc":"true"}', needs({ plan: "success", doc: "skipped" }));
 check("non-boolean selection values are rejected", v.code !== 0 && v.out.includes("invalid job selection"));
 v = verdict(DOCPLAN, needs({ plan: "success", doc: "success", fuzz: "success" }));

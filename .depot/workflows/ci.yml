@@ -1,0 +1,319 @@
+name: ci
+
+on:
+  push:
+    branches: [main, v2]
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "Only these jobs, comma-separated (desktop-mac, cli-macos, and dispatch-only jobs: ios, desktop-el-pack; the rest run on GitHub Actions, .github/workflows/ci.yml); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
+        required: false
+        default: ""
+      update_from:
+        description: "desktop / distros also updates this released version's AppImage to the latest release (update.sh)"
+        required: false
+        default: ""
+      doc_still_loops:
+        description: "build / doc's busy-doc stillness check in WebKit runs this many loops with --trace, and keeps its log as the doc-still-trace artifact; empty runs it once"
+        required: false
+        default: ""
+      window_controls_loops:
+        description: "desktop / linux runs its window-controls check this many times, a fresh app each, and keeps every loop's log in the window-controls artifact, beside the screenshots each width takes; empty runs it once"
+        required: false
+        default: ""
+      release:
+        description: "desktop / distros checks this published version's AppImage (checked against its SHA256SUMS) instead of this run's build, and doesn't wait for desktop / linux"
+        required: false
+        default: ""
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.event.merge_group.head_ref || (github.event_name == 'push' && github.ref) || (github.event_name == 'workflow_dispatch' && format('{0}-dispatch-{1}{2}{3}', github.ref, toJSON(inputs.jobs), toJSON(inputs.release), toJSON(inputs.update_from))) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 50
+        if: github.event_name == 'workflow_dispatch' && inputs.jobs == ''
+      - run: git fetch --depth=50 origin main || true
+        if: github.event_name == 'workflow_dispatch' && inputs.jobs == ''
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          JOBS: ${{ inputs.jobs }}
+          TITLE: ${{ github.event.pull_request.title }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          all="desktop-mac cli-macos"
+          optional="ios desktop-el-pack"
+          elsewhere="static test-unit test-flows build doc fuzz desktop-linux shots desktop-distros android desktop-windows desktop-el-pack"
+          case "$EVENT" in
+            pull_request) pick="static test-unit"; if echo "$TITLE" | grep -qE '^kiwi [0-9]{4}\.[0-9]{1,2}\.[0-9]+(-rc\.[0-9]+)?$'; then pick="$pick cli-macos"; fi ;;
+            workflow_dispatch)
+              if [ -n "$JOBS" ]; then
+                pick=$(echo "$JOBS" | tr ',' ' ')
+                if [ -z "$RELEASE" ]; then
+                  case " $pick " in *" desktop-distros "*) case " $pick " in *" desktop-linux "*) ;; *) pick="$pick desktop-linux" ;; esac ;; esac
+                fi
+              else
+                pick=$(bash scripts/coverage-pick.sh "$RELEASE")
+              fi ;;
+            *) pick="$all" ;;
+          esac
+          for j in $pick; do case " $all $optional $elsewhere " in *" $j "*) ;; *) echo "no job named $j; the jobs are: $all $optional $elsewhere"; exit 1 ;; esac; done
+          json=$(for j in $all $optional; do case " $pick " in *" $j "*) v=true ;; *) v=false ;; esac; printf '"%s":%s,' "$j" "$v"; done)
+          echo "run={${json%,}}" >> "$GITHUB_OUTPUT"
+
+  desktop-el-pack:
+    name: desktop / electron pack, ${{ matrix.platform }} ${{ matrix.arch }}
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['desktop-el-pack']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: depot-macos-26, platform: mac, arch: arm64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends libsecret-tools
+      - run: bun run ui:build
+      - name: Pack a test build and check its fuses and size budgets
+        run: bun desktop/scripts/el-pack.ts --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --kind test
+      - if: runner.os == 'Linux'
+        name: The AppImage holds the app, its CLI and secret-tool
+        run: |
+          image=$(ls desktop/release-el/out/Channels-*-linux-*.AppImage)
+          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$image" --appimage-extract > /dev/null
+          ls squashfs-root/resources/app.asar squashfs-root/resources/kiwi.zst squashfs-root/resources/secret-tool squashfs-root/channels
+
+  desktop-mac:
+    name: desktop / mac
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['desktop-mac']
+    runs-on: depot-macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: every launch of the app keeps its output, for the crash report step
+        run: echo "KIWI_EB_RUNS=$RUNNER_TEMP/app-runs" >> "$GITHUB_ENV"
+      - name: screen captures go through without the window picker prompt Depot's Mac image raises
+        run: |
+          approvals="$HOME/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
+          for app in $(ps -axo comm= | grep -E '/vz3-agent$' | sort -u); do defaults write "$approvals" "$app" -date "3024-01-01 00:00:00 +0000"; echo "approved $app"; done
+          killall replayd 2> /dev/null || true
+      - uses: ./.github/actions/setup
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.hutch
+          key: hutch-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/electrobun-pins.json') }}
+      - uses: ./.github/actions/own-tools
+      - name: electrobun toolchain, before anything that imports it
+        timeout-minutes: 5
+        working-directory: desktop
+        run: for i in 1 2 3; do bun run prepare:eb && exit 0; echo "electrobun prepare failed ($i of 3)"; [ "$i" -lt 3 ] && sleep 20; done; exit 1
+      - name: build renderer, bundled CLI and desktop unit tests
+        timeout-minutes: 6
+        env:
+          DASH_RELEASE_OFFLINE: "1"
+        run: |
+          mkdir -p dist
+          bun scripts/ci-parallel.ts -j 3 <<'EOF'
+          bun run ui:build
+          bun scripts/build-cli.ts --js dist/kiwi.js
+          cd desktop && bun run typecheck:eb
+          cd desktop && bun test --tsconfig-override tsconfig.eb.json ./eb-tests
+          bun test test/search-index.test.ts test/history-search.test.ts test/desktop-launcher-wait.test.ts
+          EOF
+      - name: release build
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        env:
+          DASH_RELEASE_OFFLINE: "1"
+        run: bun run build:eb
+      - name: test build (the test driver in, its own bundle id)
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: bun scripts/eb.ts build --env=dev
+        env:
+          CHANNELS_EB_TEST: "1"
+          DASH_RELEASE_OFFLINE: "1"
+      - name: bundle, seal, env, quit, key-channel and driver checks
+        if: ${{ !cancelled() }}
+        run: |
+          bun scripts/ci-parallel.ts -j 3 <<'EOF'
+          bun desktop/scripts/eb-size.ts desktop/release-eb
+          into=$(mktemp -d); app=$(INTO="$into" bun -e 'import { payloadOf, shippedApp } from "./desktop/scripts/eb-app.ts"; console.log(shippedApp(payloadOf("desktop/release-eb/artifacts"), process.env.INTO ?? ""))'); bun desktop/scripts/own-tools-check.ts "$app/Contents/Resources"; rm -rf "$into"
+          bun desktop/scripts/eb-seal-check.ts
+          bun desktop/scripts/eb-env-check.ts desktop/release-eb
+          bun desktop/scripts/eb-quit-check.ts desktop/release-eb
+          bun desktop/scripts/eb-keys-check.ts desktop/release-eb
+          bun desktop/scripts/eb-driver-check.ts desktop/release-eb
+          EOF
+      - name: smoke
+        if: ${{ !cancelled() }}
+        run: bun desktop/scripts/smoke-eb.ts desktop/release-eb/build/dev-macos-*/*.app
+      - name: the window opens where it was left, at the size it was left (NSWindow frame autosave)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: bun desktop/scripts/eb-frame-check.ts desktop/release-eb/build/dev-macos-*/*.app
+      - name: the UI boots from a signed channel, swaps while the window is closed, survives restarts, and one that fails is banned (T1246)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bun desktop/scripts/eb-ui-check.ts desktop/release-eb/build/dev-macos-*/*.app
+      - name: a store the app can't read gets its own page instead of first-run, and is never written over (T1772)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: bun desktop/scripts/eb-unreadable-check.ts desktop/release-eb/build/dev-macos-*/*.app
+      - name: the frame is the window's own glass over a bright and a dark wallpaper, solid with Reduce transparency (T2107)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          defaults write com.apple.universalaccess reduceTransparency -bool false || true
+          sudo defaults write /Library/Preferences/com.apple.universalaccess reduceTransparency -bool false || true
+          bun desktop/scripts/eb-glass-check.ts desktop/release-eb/build/dev-macos-*/*.app "$RUNNER_TEMP/glass"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: glass-mac
+          path: ${{ runner.temp }}/glass
+          if-no-files-found: ignore
+          overwrite: true
+      - name: the app's output for every launch, and the crash reports of the launches that crashed
+        if: ${{ failure() }}
+        run: bun desktop/scripts/eb-crash-reports.ts "$RUNNER_TEMP/app-runs"
+      - if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-runs-mac
+          path: ${{ runner.temp }}/app-runs
+          if-no-files-found: ignore
+          overwrite: true
+
+  cli-macos:
+    name: cli / macos
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['cli-macos']
+    runs-on: depot-macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/own-tools
+      - name: mac tests and darwin-arm64 CLI binary
+        run: |
+          export PATH="$PWD/dist:$PATH"
+          bun scripts/ci-tests.ts mac
+          mkdir -p dist
+          bun scripts/build-cli.ts --target bun-darwin-arm64 --outfile dist/kiwi-darwin-arm64
+          codesign --force --sign - dist/kiwi-darwin-arm64
+          ./dist/kiwi-darwin-arm64 --version
+          probe="$RUNNER_TEMP/kiwi-autoload"
+          mkdir -p "$probe"
+          printf 'preload = ["./p.js"]\n' > "$probe/bunfig.toml"
+          printf 'require("node:fs").writeFileSync("preload-ran", "")\n' > "$probe/p.js"
+          (cd "$probe" && "$GITHUB_WORKSPACE/dist/kiwi-darwin-arm64" --version)
+          test ! -e "$probe/preload-ran" || { echo "the kiwi CLI ran a bunfig.toml preload from the folder it was started in"; exit 1; }
+
+  ios:
+    name: ios / build
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['ios']
+    runs-on: depot-macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: newest xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+      - name: phone engine types and tests
+        run: bunx tsrs --noEmit -p ios/engine/tsconfig.json && bunx tsrs --noEmit -p ios/scripts/tsconfig.json && bun scripts/ci-tests.ts phone
+      - name: swift lint
+        if: ${{ !cancelled() }}
+        run: xcrun swift-format lint -r --strict --configuration ios/.swift-format ios/Channels ios/ChannelsUITests ios/ChannelsLive ios/Shared ios/scripts/live-open
+      - name: app build
+        if: ${{ !cancelled() }}
+        run: xcodebuild -project ios/Channels.xcodeproj -scheme Channels -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios" CODE_SIGNING_ALLOWED=NO build
+      - name: every word the app shows is in its String Catalog
+        if: ${{ !cancelled() }}
+        run: bun ios/scripts/catalog-check.ts ios/Channels/Localizable.xcstrings "$RUNNER_TEMP/ios"
+      - name: the Live Activity opens what an agent's daemon seals
+        if: ${{ !cancelled() }}
+        run: bun ios/scripts/live-open-check.ts
+      - name: UI tests in the simulator (a Language pick changes the app at once, the phone's language is followed, updates sit behind an icon)
+        if: ${{ !cancelled() }}
+        run: |
+          sim=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-[0-9]")) | (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | [(.a | tonumber), (.b | tonumber)]) as $v | .value[] | select(.name | startswith("iPhone")) | {v: $v, udid}] | sort_by(.v) | last | .udid')
+          xcrun simctl list devices available | awk -v s="$sim" '/^-- iOS/ { r = $0 } index($0, s) { print r, $0; exit }'
+          xcodebuild -project ios/Channels.xcodeproj -scheme Channels -destination "id=$sim" -derivedDataPath "$RUNNER_TEMP/ios-sim" -resultBundlePath "$RUNNER_TEMP/languages.xcresult" -only-testing:ChannelsUITests/LanguageTests -only-testing:ChannelsUITests/UpdatesTests -only-testing:ChannelsUITests/TitleTests -only-testing:ChannelsUITests/DemoTests -only-testing:ChannelsUITests/LiveShotTests CODE_SIGNING_ALLOWED=NO test
+      - name: language shots
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ios-language-shots"
+          [ -d "$RUNNER_TEMP/languages.xcresult" ] && xcrun xcresulttool export attachments --path "$RUNNER_TEMP/languages.xcresult" --output-path "$RUNNER_TEMP/ios-language-shots" || true
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-language-shots
+          path: ${{ runner.temp }}/ios-language-shots
+          if-no-files-found: ignore
+          overwrite: true
+      - name: the feed never goes blank while you type in a short channel, in the simulator
+        if: ${{ !cancelled() }}
+        run: |
+          sim=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-[0-9]")) | (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | [(.a | tonumber), (.b | tonumber)]) as $v | .value[] | select(.name | startswith("iPhone")) | {v: $v, udid}] | sort_by(.v) | last | .udid')
+          xcrun simctl list devices available | awk -v s="$sim" '/^-- iOS/ { r = $0 } index($0, s) { print r, $0; exit }'
+          xcodebuild -project ios/Channels.xcodeproj -scheme Channels -destination "id=$sim" -derivedDataPath "$RUNNER_TEMP/ios-sim" -resultBundlePath "$RUNNER_TEMP/feed.xcresult" -only-testing:ChannelsUITests/BlankFeedTests/testTheFeedStaysWhileTyping CODE_SIGNING_ALLOWED=NO test
+      - name: feed shots
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ios-feed-shots"
+          [ -d "$RUNNER_TEMP/feed.xcresult" ] && xcrun xcresulttool export attachments --path "$RUNNER_TEMP/feed.xcresult" --output-path "$RUNNER_TEMP/ios-feed-shots" || true
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-feed-shots
+          path: ${{ runner.temp }}/ios-feed-shots
+          if-no-files-found: ignore
+          overwrite: true
+
+  ci-ok:
+    name: ci-ok
+    needs: [plan, desktop-mac, cli-macos, ios, desktop-el-pack]
+    if: always()
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+          PLAN: ${{ needs.plan.outputs.run }}
+        run: |
+          p=$(echo "$NEEDS" | jq -r '.plan.result // "absent from needs"')
+          if [ "$p" != "success" ]; then echo "plan: $p"; exit 1; fi
+          if [ -z "$PLAN" ]; then echo "plan produced no job selection"; exit 1; fi
+          sel=$(jq -n -r --argjson plan "$PLAN" 'if ($plan | type) == "object" and ([$plan | to_entries[] | .value] | all(type == "boolean")) and ($plan | length > 0) then "ok" else "invalid job selection" end')
+          if [ "$sel" != "ok" ]; then echo "plan produced $sel"; exit 1; fi
+          bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.key != "plan") | select(.value.result != "success" and .value.result != "skipped") | "\(.key): \(.value.result)"')
+          if [ -n "$bad" ]; then echo "$bad"; exit 1; fi
+          stray=$(echo "$NEEDS" | jq -r --argjson plan "$PLAN" 'to_entries[] | select(.key != "plan") | select($plan[.key] == false) | select(.value.result == "success") | "\(.key): ran but not selected"')
+          if [ -n "$stray" ]; then echo "$stray"; exit 1; fi
+          missing=$(jq -n -r --argjson plan "$PLAN" --argjson needs "$NEEDS" '$plan | to_entries[] | select(.value == true) | .key as $k | ($needs[$k].result // "absent from needs") as $r | select($r != "success") | "\($k): selected by plan, \($r)"')
+          if [ -n "$missing" ]; then echo "$missing"; exit 1; fi
+          echo "every selected job ran and passed"

@@ -36,7 +36,7 @@ export function unpinnedIn(doc: unknown, file: string): Unpinned[] {
 }
 
 export function workflowFiles(root: string): string[] {
-  const patterns = [".github/workflows/*.{yml,yaml}", ".github/actions/**/action.{yml,yaml}"];
+  const patterns = [".github/workflows/*.{yml,yaml}", ".depot/workflows/*.{yml,yaml}", ".github/actions/**/action.{yml,yaml}"];
   return patterns.flatMap((p) => [...new Glob(p).scanSync({ cwd: root, dot: true })]).sort();
 }
 
