@@ -1,10 +1,10 @@
 import * as Effect from "effect/Effect";
 import { isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, scheduleNameOf, schedulesOf, scheduleText, whenText, type Schedule } from "@kiwi/core/schedules.ts";
-import { peoplesSchedules } from "@kiwi/core/schedule-trust.ts";
 import { isPerson } from "@kiwi/core/state.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, out, readSession, session } from "../context.ts";
 import { text } from "../input.ts";
+import { peoplesSchedules } from "@kiwi/core/schedule-trust.ts";
 
 const USAGE = 'usage: kiwi schedule [NAME --when "weekdays 09:00" [--tz America/Sao_Paulo] "what to do" | NAME --pause | NAME --resume | NAME --clear]';
 
