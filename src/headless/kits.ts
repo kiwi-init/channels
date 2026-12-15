@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { versionIn, type HarnessRow } from "@kiwi/core/harnesses.ts";
 import { CLAUDE_KIT, KIT_PROBED, effortChoice, readKit, type Choice, type Kit, type Kits } from "@kiwi/core/kits.ts";
 import { isAcpHarness, isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
@@ -39,7 +39,7 @@ export function kitFromSession(opened: Json): Kit | null {
   return { models: model.choices, efforts: effort?.choices ?? [], model: model.current, effort: effort?.current ?? null, complete: true };
 }
 
-const withLoginPath = async (): Promise<Record<string, string | undefined>> => ({ ...process.env, PATH: [process.env.PATH, await loginPath()].filter(Boolean).join(":") });
+const withLoginPath = async (): Promise<Record<string, string | undefined>> => ({ ...process.env, PATH: [process.env.PATH, await loginPath()].filter(Boolean).join(delimiter) });
 
 async function probeAcp(bin: string, harness: SpawnHarness, spawn: Spawner = bunSpawner): Promise<Kit | null> {
   if (!isAcpHarness(harness)) return null;

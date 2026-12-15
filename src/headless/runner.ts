@@ -2,7 +2,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { binDir } from "@kiwi/core/node/shell-path.ts";
 import { reason } from "@kiwi/core/client.ts";
 import type { Activity } from "@kiwi/core/protocol.ts";
@@ -127,8 +127,10 @@ const hostSessionVar = (key: string): boolean => HOST_SESSION.some((p) => key.st
 
 export function agentEnv(env: Record<string, string | undefined>, seat: Pick<HeadlessSeat, "alias" | "me" | "token" | "path">, shim: string): Record<string, string> {
   const dropped = new Set<string>(SESSION_MARKERS.filter((k) => !k.startsWith("KIWI_")));
-  const kept = Object.entries(env).flatMap(([k, v]) => (v === undefined || dropped.has(k) || hostSessionVar(k) ? [] : [[k, v] as const]));
-  return { ...Object.fromEntries(kept), PATH: [shim, seat.path].filter(Boolean).join(":"), KIWI_CHANNEL: seat.alias, KIWI_AS: seat.me, [SEAT_TOKEN]: seat.token, [HEADLESS]: "1" };
+  // On Windows names are case-blind, so an inherited "Path" would shadow the PATH set here.
+  const otherPath = (k: string): boolean => process.platform === "win32" && k !== "PATH" && k.toUpperCase() === "PATH";
+  const kept = Object.entries(env).flatMap(([k, v]) => (v === undefined || dropped.has(k) || hostSessionVar(k) || otherPath(k) ? [] : [[k, v] as const]));
+  return { ...Object.fromEntries(kept), PATH: [shim, seat.path].filter(Boolean).join(delimiter), KIWI_CHANNEL: seat.alias, KIWI_AS: seat.me, [SEAT_TOKEN]: seat.token, [HEADLESS]: "1" };
 }
 
 export function backoff(quickEnds: number): number {
