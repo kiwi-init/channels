@@ -79,7 +79,7 @@ export function audit(width: number, height: number, columns: readonly number[])
     const stranger = top && top !== el && !el.contains(top) && !top.contains(el) ? top : null
     const pane = scroller(el)
     const over = stranger && !(pane && !pane.contains(stranger)) ? (stranger.closest(ACTS) ?? (pane ? null : stranger)) : null
-    const modal = over?.closest("dialog, [role='dialog'], [aria-modal='true'], .palette, .rail-menu")
+    const modal = over?.closest("dialog, [role='dialog'], [aria-modal='true'], .palette, .rail-menu, .v2-scrim")
     if (over && over !== el && !over.contains(el) && !el.contains(over) && (!modal || modal.contains(el))) issues.push(at("covered", `${name} is under ${nameOf(over)}`, box))
     if (box.left < -0.5 || box.right > width + 0.5) issues.push(at("outside", `${name} runs outside the window`, box))
     const inline = getComputedStyle(el).display === "inline"
