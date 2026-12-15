@@ -138,8 +138,8 @@ try {
       const value = await kiwi(["-c", "smoke", "--as", "bot", "note", "smoke-url"], { limitMs });
       return { done: false, seen: `smoke-url is still ${value.trim() || "set"}` };
     } catch (e) {
-      // Only the CLI's own "no fact" answer means cleared; a timeout or a failed start is reported as itself.
-      if (e instanceof CallExited && e.out.includes("no fact")) return { done: true, value: undefined };
+      // Only the CLI's own "no memory note" answer means cleared; a timeout or a failed start is reported as itself.
+      if (e instanceof CallExited && e.out.includes("no memory note")) return { done: true, value: undefined };
       throw e;
     }
   });
