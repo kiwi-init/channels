@@ -7299,6 +7299,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
   min-height: 6rem;
   padding: 10px;
   border-radius: var(--r-card);
@@ -7547,13 +7548,19 @@
 .v2-hand-tune {
   display: flex;
   flex-basis: 100%;
+  flex-wrap: wrap;
   gap: 4px;
+  min-width: 0;
   padding-inline-start: 24px;
 }
 
 .v2-hand-chip {
+  field-sizing: content;
   min-width: 0;
   max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   height: 1.5rem;
   padding: 0 8px;
   border: 0;
