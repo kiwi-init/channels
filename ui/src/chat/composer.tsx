@@ -105,9 +105,16 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     openMenu.set({ x: at.left, y: at.top, label: t("chat.composer.add.to.message"), groups: [gifsReady ? [image, gif] : [image]], above: true })
   }
 
+  const sized = useRef<string | null>(null)
   useLayoutEffect(() => {
     const el = area.current
     if (!el) return
+    const was = sized.current
+    sized.current = text
+    if (was !== null && text.length > was.length && text.startsWith(was)) {
+      if (el.scrollHeight > el.clientHeight) el.style.height = `${el.scrollHeight}px`
+      return
+    }
     el.style.height = "0px"
     el.style.height = `${el.scrollHeight}px`
   }, [text])
