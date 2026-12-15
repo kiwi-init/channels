@@ -10,6 +10,21 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+# A stand-in harness for the end-to-end tests: it speaks each protocol well enough to be driven.
+# Never linked into the kiwi binary.
+[[bin]]
+name = "kiwi-fake-harness"
+path = "src/bin/fake.rs"
+test = false
+doc = false
 
 [lints]
 workspace = true
