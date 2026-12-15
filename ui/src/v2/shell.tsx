@@ -492,16 +492,16 @@ function TopBar({
               {channel.title}
             </button>
           ) : (
-            <span className="v2-bar-title is-here" aria-current="page">
+            <h1 className="v2-bar-title is-here" aria-current="page">
               {channel.title}
-            </span>
+            </h1>
           ))}
         {channel && crumb && (
           <div className="v2-crumb">
             <span className="v2-crumb-sep" aria-hidden="true">
               /
             </span>
-            <span className="v2-crumb-title">{crumb}</span>
+            {nav.tab === "specs" ? <span className="v2-crumb-title">{crumb}</span> : <h1 className="v2-crumb-title">{crumb}</h1>}
           </div>
         )}
         {channel && crumb && <LeadChip channel={channel} />}
