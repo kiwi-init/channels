@@ -57,6 +57,12 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
 }
 
 pub fn of(cli: &Cli) -> CmdParams {
+    of_in(cli, &Cli::command())
+}
+
+/// `of`, reusing the command tree the parser already built (building it is most of a
+/// command's memory).
+pub fn of_in(cli: &Cli, tree: &clap::Command) -> CmdParams {
     let mut v = match serde_json::to_value(cli) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
@@ -70,7 +76,7 @@ pub fn of(cli: &Cli) -> CmdParams {
         _ => Map::new(),
     };
     // Bare `kiwi`: the dashboard's own flags. Otherwise the noun's.
-    let stream = cli.noun.is_none() && cli.watch;
+    let stream = cli.noun.is_none() && cli.dash.watch;
     v.remove("watch");
     let mut fields = if cli.noun.is_some() { noun } else { v };
 
@@ -80,7 +86,7 @@ pub fn of(cli: &Cli) -> CmdParams {
             path.push(word);
         }
     }
-    let positional = positionals(&path);
+    let positional = positionals_in(tree, &path);
     let mut args = Map::new();
     let mut rest = Vec::new();
     for id in &positional {
@@ -132,10 +138,14 @@ fn named(args: &Map<String, Value>, ids: &[String]) -> Map<String, Value> {
 
 /// The positional argument ids of the command at `path`, in order.
 pub fn positionals(path: &[String]) -> Vec<String> {
-    let mut cmd = Cli::command();
+    positionals_in(&Cli::command(), path)
+}
+
+pub fn positionals_in(tree: &clap::Command, path: &[String]) -> Vec<String> {
+    let mut cmd = tree;
     for word in path {
         match cmd.find_subcommand(word) {
-            Some(sub) => cmd = sub.clone(),
+            Some(sub) => cmd = sub,
             None => return vec![],
         }
     }
@@ -153,6 +163,40 @@ mod tests {
         let mut argv = vec!["channels"];
         argv.extend(line.split_whitespace());
         of(&Cli::try_parse_from(argv).unwrap())
+    }
+
+    /// Parse with the lean tree, as `run` does.
+    fn lean_req(line: &str) -> CmdParams {
+        let mut argv = vec!["channels"];
+        argv.extend(line.split_whitespace());
+        let mut tree = crate::tree::lean();
+        let m = tree.try_get_matches_from_mut(argv).unwrap();
+        let cli = <Cli as clap::FromArgMatches>::from_arg_matches(&m).unwrap();
+        of_in(&cli, &tree)
+    }
+
+    #[test]
+    fn lean_tree_makes_the_same_requests() {
+        for line in [
+            "-w --since 24h",
+            "task add Fix --ask 12 --start --then merge",
+            "task spec tick 4 words --undo",
+            "-c ch --as bob --json msg -n 5",
+            "agent runner --dry-run",
+            "task steps T7 skip 3 why",
+            "lock take build --ttl 5m",
+            "internal context-line on --x",
+            "memory set k v",
+            "update",
+            "upgrade --check",
+        ] {
+            let (a, b) = (req(line), lean_req(line));
+            assert_eq!(
+                (&a.path, &a.args, a.json, a.stream),
+                (&b.path, &b.args, b.json, b.stream),
+                "{line}"
+            );
+        }
     }
 
     #[test]

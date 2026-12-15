@@ -13,7 +13,7 @@ pub mod output;
 pub mod request;
 pub mod tree;
 
-use clap::{CommandFactory, Parser};
+use clap::CommandFactory;
 use output::Style;
 use serde_json::{Map, Value};
 use std::io::{IsTerminal, Write};
@@ -73,14 +73,17 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         );
     }
     let shown = if name == "chn" { "chn" } else { NAME };
-    let mut cli = match tree::Cli::try_parse_from(
-        std::iter::once(shown.to_string()).chain(argv.iter().cloned()),
-    ) {
+    // One tree, built once: parsing, then the request's positionals, both read it.
+    let mut command = tree::lean();
+    let parsed = command
+        .try_get_matches_from_mut(std::iter::once(shown.to_string()).chain(argv.iter().cloned()))
+        .and_then(|m| <tree::Cli as clap::FromArgMatches>::from_arg_matches(&m));
+    let mut cli = match parsed {
         Ok(cli) => cli,
-        Err(e) => return usage(e, &argv),
+        Err(e) => return usage(e.format(&mut command), &argv),
     };
     cli.global.fill_from_env();
-    if cli.version {
+    if cli.dash.version {
         println!("{NAME} {VERSION}");
         return 0;
     }
@@ -96,7 +99,7 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
     {
         return code;
     }
-    let params = request::of(&cli);
+    let params = request::of_in(&cli, &command);
     let json = params.json;
     let stream = params.stream;
     let listening = params.path.first().map(String::as_str) == Some("listen");
@@ -293,10 +296,34 @@ fn usage(e: clap::Error, argv: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
 
     #[test]
     fn the_tree_is_valid() {
         tree::Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn the_lean_tree_lists_the_same_nouns() {
+        let full = tree::Cli::command();
+        let lean = tree::lean();
+        let shape = |c: &clap::Command| -> Vec<(String, String, bool, Vec<String>)> {
+            c.get_subcommands()
+                .map(|s| {
+                    (
+                        s.get_name().to_string(),
+                        s.get_about().map(|a| a.to_string()).unwrap_or_default(),
+                        s.is_hide_set(),
+                        s.get_all_aliases().map(String::from).collect(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(shape(&lean), shape(&full));
+        let args = |c: &clap::Command| -> Vec<String> {
+            c.get_arguments().map(|a| a.get_id().to_string()).collect()
+        };
+        assert_eq!(args(&lean), args(&full));
     }
 
     #[test]
