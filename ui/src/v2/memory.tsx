@@ -10,6 +10,13 @@ import { shown } from "~/names"
 import { useApp } from "~/nav"
 import { ago } from "~/kit/time"
 
+const SEARCH_FROM = 4
+
+export const notesShown = (notes: readonly MemoryNote[], query: string): readonly MemoryNote[] => {
+  const q = notes.length >= SEARCH_FROM ? query.trim().toLowerCase() : ""
+  return q ? notes.filter((n) => `${n.topic}\n${n.text}`.toLowerCase().includes(q)) : notes
+}
+
 const whoOf = (channel: Channel, name: string): string => shown(channel.people.find((p) => p.name === name) ?? { name })
 
 export function MemoryPage({ channel }: { channel: Channel }) {
@@ -19,7 +26,7 @@ export function MemoryPage({ channel }: { channel: Channel }) {
   const [adding, setAdding] = useState(false)
   const [query, setQuery] = useState("")
   const can = channel.youOwn || !!channel.youTrusted
-  const shown = query.trim() ? notes.filter((n) => `${n.topic}\n${n.text}`.toLowerCase().includes(query.trim().toLowerCase())) : notes
+  const shown = notesShown(notes, query)
   const save = (topic: string, text: string) => {
     haptic("generic")
     app.actions.setFact(channel.code, `${MEMORY_FACT}${topic}`, text)
@@ -32,7 +39,7 @@ export function MemoryPage({ channel }: { channel: Channel }) {
   return (
     <div className="v2-mem">
       <div className="v2-mem-bar">
-        {notes.length > 3 && (
+        {notes.length >= SEARCH_FROM && (
           <label className="v2-mem-search">
             <Icon name="search" size={13} />
             <input type="search" placeholder={t("v2.memory.search")} aria-label={t("v2.memory.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
