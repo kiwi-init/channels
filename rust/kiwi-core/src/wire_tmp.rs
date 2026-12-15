@@ -121,7 +121,7 @@ pub struct MemberPicture {
 }
 
 /// What a member says about itself. Every field is optional and short.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,6 +148,9 @@ pub struct Card {
     pub fresh: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// Fields a newer client added: the fold keeps a card as it came.
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,9 +205,15 @@ pub struct Message {
     pub ops: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<Vec<String>>,
-    pub kind: Kind,
+    /// One of `Kind` on a well-formed message; kept as text so an odd one folds as TS does.
+    pub kind: String,
     pub body: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Sequence numbers this replies to. Anything but an array reads as none, as `m.re?.[0]` does.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_seqs"
+    )]
     pub re: Option<Vec<i64>>,
     /// The event, typed by kiwi-proto once it lands; raw JSON until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,7 +262,18 @@ pub struct Message {
     pub rest: Map<String, Value>,
 }
 
+fn lenient_seqs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<i64>>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(v.as_array()
+        .map(|a| a.iter().filter_map(Value::as_i64).collect()))
+}
+
 impl Message {
+    /// The message's kind, when it is one this build knows.
+    pub fn kind(&self) -> Option<Kind> {
+        serde_json::from_value(Value::String(self.kind.clone())).ok()
+    }
+
     /// The event's op, if this message carries one.
     pub fn op(&self) -> Option<&str> {
         self.ev.as_ref()?.get("op")?.as_str()
