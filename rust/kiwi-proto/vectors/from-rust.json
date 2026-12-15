@@ -1,0 +1,135 @@
+{
+  "note": "Written by kiwi-proto's tests (KIWI_WRITE_VECTORS=1 cargo test -p kiwi-proto). Do not edit by hand.",
+  "identity": {
+    "name": "carol",
+    "pk": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+    "sk": "MC4CAQAwBQYDK2VwBCIEIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+    "xpk": "V9tLNZ8jrl4Ubk4lEgVnBHIlBjSMFQwUdT0Mkz0E1CE",
+    "xsk": "MC4CAQAwBQYDK2VuBCIEIAkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ"
+  },
+  "key": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU",
+  "room": "0123456789abcdef0123456789abcdef",
+  "seal": [
+    {
+      "payload": {
+        "v": 1,
+        "id": "r1",
+        "from": "carol",
+        "kind": "msg",
+        "body": "hi from rust é 😀",
+        "ts": 1700000000000
+      },
+      "pack": false,
+      "iv": "AQEBAQEBAQEBAQEB",
+      "ct": "OC2YZ0r8CY6uDQ3wCkGZLG8vuVmLJFqtb64GbQvjaKoPHj9z_AW6CTL9h76kFHYMoMJH227g2jTRkRMUad7M3BxHma_hl6I3usO3toOKCWRRd32W2dMD8mO1XIrB5Vg9VB_2WOsQRfoJM6jsHnY"
+    },
+    {
+      "payload": {
+        "v": 1,
+        "id": "r2",
+        "from": "carol",
+        "kind": "msg",
+        "body": "rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust rust ",
+        "ts": 1e+21
+      },
+      "pack": true,
+      "iv": "AgICAgICAgICAgIC",
+      "ct": "3rYsjdwMC-zhdCrBzMwKl_2yLMB3YcPgg6kolepO3GMgp24Bn0RBB59Y-jUpN9WMNPHgsKQl41bfMVwcXOdT-Z6Aujr70bAO3MTTS74rEtUwG3JSqccV7PF6w9lkcvHMS3I"
+    }
+  ],
+  "sealBytes": {
+    "ad": "kiwi-doc\nroom\nth",
+    "data": "Ynl0ZXM",
+    "box": {
+      "iv": "BgYGBgYGBgYGBgYG",
+      "ct": "-MIOFCoDx6AzOxvcxMWK28OaeFio"
+    }
+  },
+  "sealWith": {
+    "ad": "mc/member\nroom",
+    "data": "member record",
+    "box": "CAgICAgICAgICAgI.4PjU8c3UawpLcvtpQbp2aXtJtnlOP0n5a9v-qvQ"
+  },
+  "slot": {
+    "name": "listen",
+    "id": "RnQpUBZHOj9sWkhaRpoD8BKDlYB8KWJpGsF78B66OKs"
+  },
+  "box": {
+    "to": "ann",
+    "info": "mc/key\n0123456789abcdef0123456789abcdef\n2",
+    "data": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU",
+    "box": "c7LYt2qptTZgAyvI9di-46OuTjs6f9Sa3oH3NHo0qmg.DAwMDAwMDAwMDAwM.asZbRyFpHJLlPU2CX69Px478XJDleGE7vRS5R9QAXe-1MXNKKM1zf2rrDtqI1QIHiWaccRUDOTIbHb0"
+  },
+  "blob": {
+    "raw": "cnVzdCBibG9iIGJ5dGVz",
+    "id": "b9757e4ce0cb83616af3feb4206450a127f82b8ed981a5b9854d1bc4a7e3a973",
+    "key": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+    "blob": "BAQEBAQEBAQEBAQEMlJguY38a3H7NOInBTFKMT82x_p12cR9BFFLsY8VAg"
+  },
+  "text": {
+    "text": "signed in rust",
+    "sig": "8ze8f2c20jsQs_yXLJx8wnncc82XsxhFNMEwB1tWBepRuQp55cucMoxQ0GAmCklBQVm-gaQUv0iv4T1sEVR3AQ"
+  },
+  "signed": {
+    "z": [
+      1,
+      {
+        "b": 2,
+        "a": 1
+      }
+    ],
+    "a": "x",
+    "pk": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+    "sig": "u90-CrpsZhuLdn7Zgj9K1SAfQzAVSZyr-6UvL2KRBvjihrX8h4wppH5cPjsJ2IqBl6yskr2m1YOSZMcsdO2XBg"
+  },
+  "auth": {
+    "method": "GET",
+    "path": "/rooms/x/ws",
+    "body": "",
+    "ts": 1700000005000,
+    "token": "s1.6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw.1700000005000.zwZa_VBnwVwdYdd0OM-wNPcwVwPJTfRs6zLmOZFAqSB5DkOo4dZ-E2lGES4f3XCfUFVfpvJUPFp4oKzhVnPHBw"
+  },
+  "sas": {
+    "owner": "ann",
+    "nonce": "7DzqKWaXBx4Qh8r5Z93wH8yVivErnF-IeDK6iP_mim8",
+    "commit": "UIAk55vd6e7tsYo1Rba4VYb2BywlErWBJjQ055F7MY0",
+    "ownerNonce": "Sz7OJgGgoDrV79h4lxTVq1h1bQlcavCBxNnJ2wcbH0fRfzMA-6FgJacv87VFogYA4nMbt3JMO2S31BaW_kv2DQ",
+    "code": "127-272"
+  },
+  "joinCode": "mc2-ASNFZ4mrze8BI0VniavN7w-_oEsEvOrTOasXbaa",
+  "doc": {
+    "th": "rustthreadAAAAAAAAAAAA",
+    "update": "ASSJBgAHAQZ0aHJlYWQDBWJsb2NrKACJBgACaWQBdxZydXN0YmxvY2sxQUFBQUFBQUFBQUFBKACJBgAEa2luZAF3BWFnZW50KACJBgAGYXV0aG9yAXcFY2Fyb2woAIkGAAJhdAF3DTE3MDAwMDAwMDAwMDAHAIkGAAMJcGFyYWdyYXBoBwCJBgUGBACJBgYIbGluZSBvbmWHiQYFAwlwYXJhZ3JhcGgHAIkGDwYEAIkGEBFsaW5lIHR3byBzdHJlYW1lZIeJBg8DCXBhcmFncmFwaAcAiQYiBgQAiQYjBG1vcmWHiQYAAwVibG9jaygAiQYoAmlkAXcWcnVzdGJsb2NrMkFBQUFBQUFBQUFBQSgAiQYoBGtpbmQBdwR0ZXh0KACJBigGYXV0aG9yAXcFY2Fyb2woAIkGKAJhdAF3DTE3MDAwMDAwMDAwMDEHAIkGKAMJcGFyYWdyYXBoBwCJBi0GBACJBi4JbGF0ZSB0ZXh0KACJBgAEc2VudAF3ATEoAIkGAAZwb3N0ZWQBdwExh4kGKAMFYmxvY2soAIkGOgJpZAF3FnJ1c3RibG9jazNBQUFBQUFBQUFBQUEoAIkGOgRraW5kAXcHY29tbWVudCgAiQY6BmF1dGhvcgF3BWNhcm9sKACJBjoCYXQBdw0xNzAwMDAwMDAwMDAyBwCJBjoDCXBhcmFncmFwaAcAiQY_BgQAiQZAC2JhY2sgdG8geW91IQCJBjoEc2VudAEhAIkGOgZwb3N0ZWQBqIkGTAF3BGJhY2soAQVydWxlcwh3cml0ZXIuMgF4AYkGAUwC",
+    "blocks": [
+      {
+        "id": "rustblock1AAAAAAAAAAAA",
+        "kind": "agent",
+        "author": "carol",
+        "at": 1700000000000,
+        "sent": true,
+        "posted": true,
+        "text": "line one\nline two streamed\nmore"
+      },
+      {
+        "id": "rustblock2AAAAAAAAAAAA",
+        "kind": "text",
+        "author": "carol",
+        "at": 1700000000001,
+        "text": "late text"
+      },
+      {
+        "id": "rustblock3AAAAAAAAAAAA",
+        "kind": "comment",
+        "author": "carol",
+        "at": 1700000000002,
+        "back": true,
+        "text": "back to you"
+      }
+    ],
+    "writerFloor": 2,
+    "sealed": {
+      "iv": "DQ0NDQ0NDQ0NDQ0N",
+      "ct": "TuGl-2C20NStsssVK35M5g8sGUt_Re-WvkZLACHLIbqrvDAv1svBdTWWwWO6IyZWmvPGdu6N-HQ9Bv_ivtoHyKJA-QQ40FX0bpH8R4Um5A6xNAfsS9gQiOw7aNXhyMkVzcmaTvGzjq71rDbz91Tpt0s2WJrviuQWAOBn6iVtkGpxwvteQYhs2W6hl2KiNyFL4Zi4-qybWoADZlNVZG3tnsr47291HPjgHd-M3zSeN_M36ZNIgQGtX6Xu0ZVMPvADUOfvyPy5qKIC-JtoVXoHBfgGoor-w7VDNWRjANV0CjASBOFFNXuPDLOpDSMmIzoLccJAHuS8wUCczb2sDkXz7gwTGAqsR5tsQYL_qu6VMK5p0FTByaJ9g3hL0efupHDS1QqGEsqZzxVZLbUMwpPTxwSyf_05kptAEhDRMC4N0Py7UzrGlFkgLDUA12tq7Y_Ly5eM3kMgeHX-KDnYEkOZ3_bfsx2pQDI-goPwAXqdtMXGYmfffS7aJz45532li7XjIIcBWD5joLQ--QmhVeSRTTjZrTBYJf9Dz_Do9f94-50z6s9t1K5XdaK-ZW-o09Cdjti_c94fTnwqhShkpH_NsaZ-2zWoQgGlgpi30KrrYCUyhc5TTajh3iGyf13NbQq0FLCJuh7m5LyipRUfSSAvQEl6LWSdg-kU08DAhE7j8S7BrtV3rjwTVgXRC7zTmgFpNjivlz4iizYLcMSN4OzOZznBhInFt01ZOIeOaQBnEySQUEAzgAGaP9ZvbFkrAWuhdAaMfgISqEnh7xm9Vpddzq-UDs_3hSXd9KRPFhm-gLvrkCdtX1u7l5l3eJyY6jVZQWiKBADO72VqhWhL2lxVFhKAxZPmVwdcQFb7yymKMzeW6nNYl9hTium4Yu-0UhXdd4SI-wDlGO5KulEHvyQlv6unUKsfcrLlfftkfs8W139fvLx2jIr6oRog-aIkd31jefdiTK4FgH7JTS6mq2IT8Vdg1vho91WSGLCE5-lt4jZGCfOkFHIjIycbjqEq4W7rEDDVP225pPN1EOIW0Z9AoF-7aeRATiAAlX4ixdmrCXD0-Y-rJEK2gv5sd_cOPfP5pl72KK1aVzJ45C03x_R0miYtynPo8V9i-RwoF0iqrDOmwV8C4sJmmIWS1hRHXEOAPFVzlq5p9LbMJlx22amdQnTVf5Wgsy6u9EJmqAFqBfpQO2rbJWa6YdZ-O02_7ZZ2NaPRTL3RvtgpL68bjmKv4eZusVP39w-mnNNCK1mGtklfx4KxDyS8xU8_WN0iQY_kDc4q7C5FdPoPYrjnIjhwHaAWCfy2fVZDgIoaUL3YFJ90gK7ZFlDOWNBNVCbMvr9v"
+    }
+  }
+}

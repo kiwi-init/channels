@@ -9,6 +9,7 @@ pub mod agent;
 mod builtin;
 mod clock;
 mod home;
+pub mod keys;
 pub mod lock;
 mod mux;
 pub mod paths;
@@ -113,6 +114,84 @@ impl Shared {
         h
     }
 
+    /// Open a seat for every agent key this computer holds in a joined channel, as the
+    /// TypeScript daemon's `syncSeats` does: `config.json` channels by `identities/<room>/`.
+    /// Returns how many seats it started.
+    pub fn sync_seats(&self) -> usize {
+        let Some(cfg) = std::fs::read_to_string(self.home.join("config.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        else {
+            return 0;
+        };
+        let Some(channels) = cfg.get("channels").and_then(Value::as_object) else {
+            return 0;
+        };
+        let mut started = 0;
+        for (alias, c) in channels {
+            let (Some(room), Some(relay)) = (
+                c.get("roomId").and_then(Value::as_str),
+                c.get("relay").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let owner = c.get("ownerPk").and_then(Value::as_str).unwrap_or("");
+            let Ok(rd) = std::fs::read_dir(self.home.join("identities").join(keys::safe(room)))
+            else {
+                continue;
+            };
+            for e in rd.flatten() {
+                let Some(id) = std::fs::read_to_string(e.path())
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                else {
+                    continue;
+                };
+                let (Some(name), Some(pk)) = (
+                    id.get("name").and_then(Value::as_str),
+                    id.get("pk").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                if pk == owner {
+                    continue;
+                }
+                let hosted = self.agent(alias, name);
+                if hosted.as_ref().is_some_and(|h| h.spec.seat.is_some()) {
+                    continue;
+                }
+                // A stored agent without a seat gets one; otherwise a seat-only agent.
+                let mut row = self
+                    .store
+                    .agents()
+                    .ok()
+                    .and_then(|rows| {
+                        rows.into_iter()
+                            .find(|r| r.channel == *alias && r.agent == name)
+                    })
+                    .unwrap_or(AgentRow {
+                        channel: alias.clone(),
+                        agent: name.to_string(),
+                        dir: self.home.to_string_lossy().into_owned(),
+                        harness: "none".into(),
+                        model: None,
+                        effort: None,
+                        session: None,
+                        worktree: None,
+                        relay: None,
+                        room: None,
+                        brief: None,
+                        at: store::now_ms(),
+                    });
+                row.relay = Some(relay.to_string());
+                row.room = Some(room.to_string());
+                self.host(&row);
+                started += 1;
+            }
+        }
+        started
+    }
+
     /// Remove agent worktrees no hosted agent uses and nobody touched for `idle_ms`.
     pub async fn sweep(&self, idle_ms: u128) -> worktree::Swept {
         let live: Vec<PathBuf> = self
@@ -207,6 +286,10 @@ impl Daemon {
                 ));
                 let _ = shared.store.drop_agent(&row.channel, &row.agent);
             }
+        }
+        let seats = shared.sync_seats();
+        if seats > 0 {
+            log(format!("opened {seats} seats from config.json"));
         }
         let swept = shared.sweep(worktree::SWEEP_IDLE_MS).await;
         if !swept.removed.is_empty() {
@@ -386,7 +469,11 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     rt.block_on(async {
-        match Daemon::start_folding(&home, old, Plugins::default()).await {
+        let plugins = Plugins {
+            dialer: Arc::new(keys::ProtoKeys { home: home.clone() }),
+            ..Plugins::default()
+        };
+        match Daemon::start_folding(&home, old, plugins).await {
             Ok(d) => {
                 log(format!("{} listening on {}", VERSION, d.sock.display()));
                 d.wait().await;
