@@ -98,7 +98,7 @@ export async function keepCli(bundled: string, bundledVersion: string, prefixes:
 }
 
 /** The versions folder beside the CLI's folder: ~/.kiwi/versions for ~/.kiwi/bin. */
-export function versionsDir(bin: string = path.dirname(cliPath())): string {
+function versionsDir(bin: string = path.dirname(cliPath())): string {
   return path.join(path.dirname(bin), "versions");
 }
 
@@ -134,7 +134,7 @@ function linked(dest: string): string | null {
  * then points dest at it, in one rename (a link on macOS and Linux, a copy on Windows). The version
  * dest pointed at before stays; older ones go. Anything that fails leaves dest as it was.
  */
-export async function installVersion(bundled: string, version: string, dest: string, bun: string | null = null): Promise<string> {
+async function installVersion(bundled: string, version: string, dest: string, bun: string | null = null): Promise<string> {
   const root = versionsDir(path.dirname(dest));
   const folder = path.join(root, versionFolder(version));
   const exe = path.join(folder, path.basename(dest));
