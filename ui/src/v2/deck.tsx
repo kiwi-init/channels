@@ -8,11 +8,12 @@ import { UNDO_HOLD_MS } from "~/kit/hold"
 import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
 import { liveOf } from "~/doing"
+import { pulseWords } from "~/v2/pulse"
 import type { Channel, Person, QuestionAsk } from "~/model"
 import { useActions } from "~/nav"
 import { shown } from "~/names"
 import { wordsPlain, wordsRaw } from "~/words"
-import { coordinatorOf, leadPulse, openDecisions, optionParts, pulseWords, type Pulse } from "~/v2/parts"
+import { coordinatorOf, leadPulse, openDecisions, optionParts, type Pulse } from "~/v2/parts"
 
 const DOT: Record<Pulse, string> = { working: "is-working", listening: "is-current", asleep: "is-todo", unsure: "is-todo", off: "is-needs" }
 
