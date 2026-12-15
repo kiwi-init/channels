@@ -99,11 +99,16 @@ export const devices = (() => {
   let value: Device[] | null = null
   const listeners = new Set<Listener>()
   let started = false
+  let asked = 0
+  let shown = 0
   const load = async () => {
     const b = bridge()
     if (!b?.devices) return
+    const mine = ++asked
     try {
       const got = await b.devices()
+      if (mine < shown) return
+      shown = mine
       value = got ? got.map((d) => ({ id: d.id, label: d.label, os: d.os, as: d.as, until: d.until, thisOne: d.thisOne, ...(d.app ? { app: d.app } : {}) })) : null
     } catch {
       // Not signed in, or the relay is unreachable: the list shows what it last showed, and focus loads it again.
