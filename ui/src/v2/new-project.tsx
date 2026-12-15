@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
+import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { autofocus, cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
@@ -348,7 +349,7 @@ function StartingCard({ channel, at }: { channel: Channel; at: number | undefine
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !e.shiftKey && !composing(e)) {
               e.preventDefault()
               send()
             }
