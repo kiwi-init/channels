@@ -359,17 +359,26 @@ function ColumnGrip({ width, onWidth, onFold }: { width: number; onWidth: (w: nu
   )
 }
 
-const isWide = (): boolean => window.innerWidth >= WIDE_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16)
+const rootPx = (): number => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+const textScale = (): string => document.documentElement.style.getPropertyValue("--text-scale")
 
 function useWide(): boolean {
-  const [wide, setWide] = useState(isWide)
+  const [wide, setWide] = useState(() => window.innerWidth >= WIDE_REM * rootPx())
   useEffect(() => {
-    const check = () => setWide(isWide())
-    const root = new MutationObserver(check)
-    root.observe(document.documentElement, { attributes: true })
+    let px = rootPx()
+    let scale = textScale()
+    const check = () => setWide(window.innerWidth >= WIDE_REM * px)
+    const sized = new MutationObserver(() => {
+      if (textScale() === scale) return
+      scale = textScale()
+      px = rootPx()
+      check()
+    })
+    sized.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] })
     window.addEventListener("resize", check)
+    check()
     return () => {
-      root.disconnect()
+      sized.disconnect()
       window.removeEventListener("resize", check)
     }
   }, [])
