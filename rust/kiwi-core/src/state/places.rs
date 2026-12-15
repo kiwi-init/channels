@@ -1,0 +1,442 @@
+//! Port of packages/core/src/state/places.ts.
+
+use indexmap::{IndexMap, IndexSet};
+
+use crate::js;
+use crate::serde_util::OMap;
+use crate::state::shims_c::{js_number, mentions_of};
+use crate::state::tasks::task_id;
+use crate::state::types::{ChannelState, MemberKind, Place, PlaceSummary, Task};
+use crate::wire_tmp::{GENERAL_ROOM, TaskState, Trust, ignored};
+
+pub const MAIN: Place = Place::Main;
+
+pub fn place_key(p: &Place) -> String {
+    match p {
+        Place::Main => "main".to_owned(),
+        Place::Task { task } => format!("task:{task}"),
+        Place::Dm { with } => format!("dm:{}~{}", with[0], with[1]),
+    }
+}
+
+pub fn place_from_key(key: &str) -> Option<Place> {
+    if key == "main" {
+        return Some(MAIN);
+    }
+    if let Some(n) = key.strip_prefix("task:") {
+        if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
+            return Some(Place::Task { task: js_number(n) });
+        }
+    }
+    let d = key.strip_prefix("dm:")?;
+    let (a, b) = d.split_once('~')?;
+    (!a.is_empty() && !b.is_empty() && !b.contains('~')).then(|| Place::Dm {
+        with: [a.to_owned(), b.to_owned()],
+    })
+}
+
+pub fn dm_place(a: &str, b: &str) -> Place {
+    // JS compares strings by UTF-16 code units.
+    let with = if a.encode_utf16().lt(b.encode_utf16()) {
+        [a, b]
+    } else {
+        [b, a]
+    };
+    Place::Dm {
+        with: with.map(str::to_owned),
+    }
+}
+
+/// `threadMembers`: reads the state's members, tasks and lead.
+pub fn thread_members(state: &ChannelState, place: &Place) -> Vec<String> {
+    let active = |n: &str| !n.is_empty() && state.members.get(n).is_some_and(|m| m.active);
+    match place {
+        Place::Main => state
+            .members
+            .values()
+            .filter(|m| m.active)
+            .map(|m| m.name.clone())
+            .collect(),
+        Place::Dm { with } => with.iter().filter(|n| active(n)).cloned().collect(),
+        Place::Task { task } => {
+            let Some(t) = state.tasks.get(task) else {
+                return vec![];
+            };
+            let named = t
+                .owner
+                .iter()
+                .chain(&t.worked_by)
+                .chain(t.review.iter().filter(|r| r.as_str() != "*"))
+                .chain(state.lead.iter())
+                .chain(t.posters.iter().flatten());
+            let set: IndexSet<&String> = named.filter(|n| active(n)).collect();
+            set.into_iter().cloned().collect()
+        }
+    }
+}
+
+#[derive(Hash, PartialEq, Eq)]
+enum FoundKey {
+    Task(i64),
+    Key(String),
+}
+
+pub fn summarize(
+    place_of: &OMap<i64, Place>,
+    tasks: &OMap<i64, Task>,
+    trust: &OMap<i64, Trust>,
+    before: &[(Place, i64, i64)],
+) -> OMap<String, PlaceSummary> {
+    let mut found: IndexMap<FoundKey, PlaceSummary> = IndexMap::new();
+    let mut add = |place: &Place, count: i64, last: i64| {
+        let real = match place {
+            Place::Task { task } if !tasks.contains_key(task) => MAIN,
+            p => p.clone(),
+        };
+        let key = match &real {
+            Place::Task { task } => FoundKey::Task(*task),
+            p => FoundKey::Key(place_key(p)),
+        };
+        if let Some(s) = found.get_mut(&key) {
+            s.count += count;
+            s.last = s.last.max(last);
+        } else {
+            let done = match &real {
+                Place::Task { task } => tasks.get(task).is_some_and(|t| t.state == TaskState::Done),
+                _ => false,
+            };
+            found.insert(
+                key,
+                PlaceSummary {
+                    place: real,
+                    last,
+                    count,
+                    done: done.then_some(true),
+                },
+            );
+        }
+    };
+    for (place, count, last) in before {
+        add(place, *count, *last);
+    }
+    for (seq, place) in place_of {
+        if !ignored(trust.get(seq).copied()) {
+            add(place, 1, *seq);
+        }
+    }
+    let mut out = OMap::new();
+    for s in found.into_values() {
+        out.insert(place_key(&s.place), s);
+    }
+    out
+}
+
+/// Where a member asked to send.
+#[derive(Clone, Debug, Default)]
+pub struct ThreadAsk<'a> {
+    pub task: Option<i64>,
+    pub main: bool,
+    pub room: Option<&'a str>,
+    pub dm: Option<&'a str>,
+    pub reply: bool,
+    pub body: Option<&'a str>,
+}
+
+/// Where a message goes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThreadChoice {
+    pub task: Option<i64>,
+    pub room: Option<String>,
+    pub dm: bool,
+    pub to: Option<Vec<String>>,
+    pub doing: Option<i64>,
+    pub several: Option<Vec<i64>>,
+    pub briefs: Option<i64>,
+    pub undm: bool,
+}
+
+fn work_of(state: &ChannelState, me: &str, to: &str, body: &str) -> Option<i64> {
+    let kind = |name: &str| -> Option<MemberKind> {
+        let lower = js::lower(name);
+        state
+            .members
+            .iter()
+            .find(|(n, _)| js::lower(n) == lower)
+            .and_then(|(_, m)| m.kind)
+    };
+    if kind(me) == Some(MemberKind::Human) || matches!(kind(to), None | Some(MemberKind::Human)) {
+        return None;
+    }
+    if state.lead.as_deref() == Some(me) {
+        return leads_task_of(state, &format!("@{to} {body}"));
+    }
+    let doing: Vec<&Task> = state
+        .tasks
+        .values()
+        .filter(|t| t.owner.as_deref() == Some(me) && t.state == TaskState::Doing)
+        .collect();
+    (doing.len() == 1).then(|| doing[0].id)
+}
+
+fn word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// `TASK_NAMED`: `(?<![\w#])T(\d+)\b`, every match in order.
+fn tasks_named(body: &str) -> Vec<i64> {
+    let cs: Vec<char> = body.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i] == 'T' && (i == 0 || !(word(cs[i - 1]) || cs[i - 1] == '#')) {
+            let mut e = i + 1;
+            while e < cs.len() && cs[e].is_ascii_digit() {
+                e += 1;
+            }
+            if e > i + 1 && (e == cs.len() || !word(cs[e])) {
+                let digits: String = cs[i + 1..e].iter().collect();
+                out.push(js_number(&digits));
+                i = e;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn leads_task_of(state: &ChannelState, body: &str) -> Option<i64> {
+    let to = mentions_of(body);
+    let kinds: Vec<Option<MemberKind>> = state
+        .members
+        .iter()
+        .filter(|(name, _)| to.contains(&js::lower(name)))
+        .map(|(_, m)| m.kind)
+        .collect();
+    if kinds.is_empty() || kinds.contains(&Some(MemberKind::Human)) {
+        return None;
+    }
+    let open = |id: i64| {
+        state
+            .tasks
+            .get(&id)
+            .is_some_and(|t| t.state != TaskState::Done)
+    };
+    if let Some(named) = tasks_named(body).into_iter().find(|id| open(*id)) {
+        return Some(named);
+    }
+    if to.len() != 1 {
+        return None;
+    }
+    let who = to.first()?;
+    let theirs: Vec<&Task> = state
+        .tasks
+        .values()
+        .filter(|t| {
+            t.state != TaskState::Done && t.owner.as_deref().map(js::lower).as_ref() == Some(who)
+        })
+        .collect();
+    let doing: Vec<&&Task> = theirs
+        .iter()
+        .filter(|t| t.state == TaskState::Doing)
+        .collect();
+    if doing.len() == 1 {
+        Some(doing[0].id)
+    } else if theirs.len() == 1 {
+        Some(theirs[0].id)
+    } else {
+        None
+    }
+}
+
+/// `chooseThread`: `Err` is the refusal.
+pub fn choose_thread(
+    state: &ChannelState,
+    me: &str,
+    a: &ThreadAsk,
+) -> Result<ThreadChoice, String> {
+    let room = a.room.filter(|r| !r.is_empty());
+    let dm = a.dm.filter(|d| !d.is_empty());
+    let places = [a.task.is_some(), a.main, room.is_some(), dm.is_some()];
+    if places.iter().filter(|p| **p).count() > 1 {
+        return Err("say one place: a task (--to T7), #general (--to '#general'), a room (--to '#room') or a direct thread (--to @name)".to_owned());
+    }
+    if let Some(dm) = dm {
+        let work = work_of(state, me, dm, a.body.unwrap_or(""));
+        return Ok(match work {
+            None => ThreadChoice {
+                to: Some(vec![dm.to_owned()]),
+                dm: true,
+                ..Default::default()
+            },
+            Some(work) => ThreadChoice {
+                task: Some(work),
+                to: Some(vec![dm.to_owned()]),
+                undm: true,
+                ..Default::default()
+            },
+        });
+    }
+    if let Some(task) = a.task {
+        return Ok(ThreadChoice {
+            task: Some(task),
+            ..Default::default()
+        });
+    }
+    if let Some(room) = room {
+        return Ok(ThreadChoice {
+            room: Some(room.to_owned()),
+            ..Default::default()
+        });
+    }
+    if a.main || a.reply {
+        return Ok(ThreadChoice::default());
+    }
+    if state.lead.as_deref() == Some(me) {
+        let briefs = a
+            .body
+            .filter(|b| !b.is_empty())
+            .and_then(|b| leads_task_of(state, b));
+        return Ok(match briefs {
+            None => ThreadChoice::default(),
+            Some(b) => ThreadChoice {
+                task: Some(b),
+                briefs: Some(b),
+                ..Default::default()
+            },
+        });
+    }
+    let doing: Vec<i64> = state
+        .tasks
+        .values()
+        .filter(|t| t.owner.as_deref() == Some(me) && t.state == TaskState::Doing)
+        .map(|t| t.id)
+        .collect();
+    if doing.len() == 1 {
+        return Ok(ThreadChoice {
+            task: Some(doing[0]),
+            doing: Some(doing[0]),
+            ..Default::default()
+        });
+    }
+    Ok(if doing.len() > 1 {
+        ThreadChoice {
+            several: Some(doing),
+            ..Default::default()
+        }
+    } else {
+        ThreadChoice::default()
+    })
+}
+
+pub fn went_to(c: &ThreadChoice) -> String {
+    if let (true, Some(to)) = (c.dm, &c.to) {
+        return format!(
+            " to {} (direct)",
+            to.first().map_or("undefined", String::as_str)
+        );
+    }
+    if let Some(task) = c.task {
+        let t = task_id(task);
+        if c.undm {
+            let who =
+                c.to.as_ref()
+                    .and_then(|t| t.first())
+                    .map_or("them", String::as_str);
+            return format!(
+                " in {t}'s thread, for {who} (agents talk about the work inside its spec, not by DM)"
+            );
+        }
+        if c.briefs.is_some() {
+            return format!(
+                " in {t}'s thread (it's about {t}; --to '#general' for the main conversation)"
+            );
+        }
+        let doing = if c.doing.is_some() {
+            " (the task you're doing; --to '#general' for the main conversation)"
+        } else {
+            ""
+        };
+        return format!(" in {t}'s thread{doing}");
+    }
+    if let Some(room) = c.room.as_deref().filter(|r| !r.is_empty()) {
+        return format!(" in #{room}");
+    }
+    if let Some(several) = &c.several {
+        let ids: Vec<String> = several.iter().map(|id| task_id(*id)).collect();
+        return format!(
+            " in the main conversation: you're doing {}, so say which with --to T7",
+            ids.join(" and ")
+        );
+    }
+    String::new()
+}
+
+const GENERAL_LINES: usize = 6;
+const GENERAL_CHARS: usize = 600;
+
+pub fn in_general(state: &ChannelState, seq: i64) -> bool {
+    place_key(state.place_of.get(&seq).unwrap_or(&MAIN)) == place_key(&MAIN)
+        && state.room_of.get(&seq).map_or(GENERAL_ROOM, String::as_str) == GENERAL_ROOM
+}
+
+pub fn long_for_general(state: &ChannelState, me: &str, body: &str) -> Option<String> {
+    if state
+        .members
+        .get(me)
+        .is_some_and(|m| m.kind == Some(MemberKind::Human))
+    {
+        return None;
+    }
+    let said = js::trim(body);
+    if said.split('\n').count() <= GENERAL_LINES && js::len(said) <= GENERAL_CHARS {
+        return None;
+    }
+    let doing: Vec<&Task> = state
+        .tasks
+        .values()
+        .filter(|t| t.owner.as_deref() == Some(me) && t.state == TaskState::Doing)
+        .collect();
+    let thread = if doing.len() == 1 {
+        task_id(doing[0].id)
+    } else {
+        "T7".to_owned()
+    };
+    Some(format!(
+        "That ran long for #general: people read it like a group chat and see {GENERAL_LINES} lines before Show more. Next time, a line or two there and the detail in the task's thread (kiwi send --to {thread} \"…\")."
+    ))
+}
+
+pub fn tasks_awaiting_people(state: &ChannelState) -> IndexSet<i64> {
+    let mut out = IndexSet::new();
+    for m in state.open_asks.iter().filter(|m| m.is_esc()) {
+        if let Some(Place::Task { task }) = state.place_of.get(&m.seq) {
+            out.insert(*task);
+        }
+        for id in m.holds.iter().flatten() {
+            if state.tasks.contains_key(id) {
+                out.insert(*id);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_tasks_like_the_regex() {
+        assert_eq!(tasks_named("T1 xT2 #T3 T4a T5. (T6)"), [1, 5, 6]);
+    }
+
+    #[test]
+    fn place_keys_round_trip() {
+        for p in [MAIN, Place::Task { task: 7 }, dm_place("b", "a")] {
+            assert_eq!(place_from_key(&place_key(&p)), Some(p));
+        }
+        assert_eq!(place_from_key("dm:a~b~c"), None);
+        assert_eq!(place_from_key("task:"), None);
+    }
+}

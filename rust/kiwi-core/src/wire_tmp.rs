@@ -380,6 +380,82 @@ pub const CHECKPOINT_MAX_LENGTH: usize = 4000;
 
 pub const REVIEW_CHECK: &str = "kiwi/review";
 
+// ---- added by state port C ----
+
+/// `GENERAL_ROOM`: the room a message without one is in.
+pub const GENERAL_ROOM: &str = "general";
+/// `MAX_ROOM_NAME`.
+pub const MAX_ROOM_NAME: usize = 40;
+/// `QUIET_MINUTES`: how long a task's mover may stay quiet before the clock nudges.
+pub const QUIET_MINUTES: i64 = 20;
+
+/// `NudgeStep`: 0 | 1 | 2 | 3.
+pub type NudgeStep = u8;
+
+/// `WakeGot`: what came of a wake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WakeGot {
+    Delivered,
+    Read,
+}
+
+/// `WakeSeen`: how far a wake went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WakeSeen {
+    None,
+    Attempted,
+    Delivered,
+    Read,
+}
+
+/// `DECISION_KINDS`.
+pub const DECISION_KINDS: [&str; 5] = ["intent", "taste", "irreversible", "scope", "choice"];
+
+/// `isDecisionKind`.
+pub fn is_decision_kind(x: Option<&str>) -> bool {
+    x.is_some_and(|x| DECISION_KINDS.contains(&x))
+}
+
+/// `AREA_MAX_LENGTH`.
+pub const AREA_MAX_LENGTH: usize = 40;
+
+/// `wellFormedArea`.
+pub fn well_formed_area(area: Option<&str>) -> bool {
+    area.is_some_and(|a| {
+        let n = crate::js::len(a);
+        n > 0 && n <= AREA_MAX_LENGTH && crate::js::trim(a) == a && !a.contains(['\r', '\n'])
+    })
+}
+
+/// `Step`: a step for a person, on an escalation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub why: String,
+    pub needs_person: String,
+    #[serde(default, rename = "do", skip_serializing_if = "Option::is_none")]
+    pub do_: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<String>>,
+}
+
+/// `sessionPrint`: `/^[A-Za-z0-9_-]{16}$/`.
+pub fn session_print(x: Option<&str>) -> bool {
+    x.is_some_and(|s| {
+        s.len() == 16
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
+}
+
+
+/// `isReviewCheck`.
 pub fn is_review_check(name: &str) -> bool {
     name == REVIEW_CHECK
         || name
@@ -636,4 +712,47 @@ fn ipv6_ok(s: &str) -> bool {
         return false;
     }
     if compressed { a + b <= 7 } else { a == 8 }
+}
+
+/// JavaScript truthiness of a JSON value (`!!x`).
+pub fn truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(_) => true,
+    }
+}
+
+impl Message {
+    /// `!!m.permission`.
+    pub fn has_permission(&self) -> bool {
+        truthy(self.rest.get("permission"))
+    }
+
+    /// `!!m.handoff`.
+    pub fn has_handoff(&self) -> bool {
+        truthy(self.rest.get("handoff"))
+    }
+
+    /// `!!m.step`.
+    pub fn has_step(&self) -> bool {
+        truthy(self.rest.get("step"))
+    }
+
+    /// `!!m.stepReply`.
+    pub fn has_step_reply(&self) -> bool {
+        truthy(self.rest.get("stepReply"))
+    }
+
+    /// `!!m.esc`.
+    pub fn is_esc(&self) -> bool {
+        self.esc == Some(true)
+    }
+
+    /// `!!m.pick`.
+    pub fn is_pick(&self) -> bool {
+        self.pick == Some(true)
+    }
 }
