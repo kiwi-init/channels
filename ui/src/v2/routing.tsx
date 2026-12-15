@@ -282,6 +282,18 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     setCard(null)
     return g
   }
+  useEffect(() => {
+    if (!dragging) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      haptic("alignment")
+      end()
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [dragging])
   const [landed, setLanded] = useState<string | null>(null)
   const drop = () => {
     const g = end()

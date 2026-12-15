@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
 import { pageErrors } from "./page-errors.ts";
 import { TASK_VIEW } from "./task-view.ts";
+import { serveDist } from "./serve-dist.ts";
 
 const args = process.argv.slice(2);
 const flag = (name: string): string | undefined => {
@@ -31,15 +32,7 @@ interface Box {
   bottom: number;
 }
 
-const server = Bun.serve({
-  port: 0,
-  hostname: "127.0.0.1",
-  async fetch(req) {
-    const path = decodeURIComponent(new URL(req.url).pathname);
-    const file = Bun.file(join(dist, path === "/" || !path.includes(".") ? "index.html" : path));
-    return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
-  },
-});
+const server = serveDist(dist);
 const base = `http://127.0.0.1:${server.port}/`;
 const failures: string[] = [];
 const expect = (ok: boolean, what: string): void => {

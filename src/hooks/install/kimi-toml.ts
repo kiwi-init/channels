@@ -1,7 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { omit } from "@kiwi/core/omit.ts";
-import { isRecord, parseToml } from "../files.ts";
+import { isRecord, parseToml, writeWhole } from "../files.ts";
 import { hookCommand, isOurHook, isOurHookCommand, KIMI_STOP } from "../self.ts";
 
 const KIMI_TIMEOUT = 30;
@@ -69,8 +68,7 @@ export function editKimiConfig(path: string, add: boolean): void {
     rmSync(path, { force: true });
     return;
   }
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, after);
+  writeWhole(path, after);
 }
 
 export function kimiConfigInstalled(path: string): boolean {

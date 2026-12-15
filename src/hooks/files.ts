@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export function readJson(p: string): Record<string, unknown> {
@@ -9,8 +9,23 @@ export function readJson(p: string): Record<string, unknown> {
 }
 
 export function writeJson(p: string, value: unknown): void {
+  writeWhole(p, JSON.stringify(value, null, 2) + "\n");
+}
+
+export function writeWhole(p: string, text: string): void {
   mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, JSON.stringify(value, null, 2) + "\n");
+  if (lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync(p)) return void writeFileSync(p, text);
+  const real = existsSync(p) ? realpathSync(p) : p;
+  const mode = statSync(real, { throwIfNoEntry: false })?.mode;
+  const tmp = `${real}.${process.pid}.kiwi-tmp`;
+  try {
+    writeFileSync(tmp, text);
+    if (mode !== undefined) chmodSync(tmp, mode & 0o7777);
+    renameSync(tmp, real);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

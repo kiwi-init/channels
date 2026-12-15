@@ -33,14 +33,35 @@ describe("when a scheduled task runs", () => {
     const h = readWhen("hourly :15 tz=UTC")!;
     expect(nextRun(h, at("2026-12-14T10:20:00Z"))?.due).toBe(at("2026-12-14T11:15:00Z"));
   });
+
+  test("hourly runs step over a clock change and keep to half-hour zones", () => {
+    const ny = readWhen("hourly :30 tz=America/New_York")!;
+    const beforeSpring = at("2026-03-08T06:50:00Z");
+    expect(lastRun(ny, beforeSpring)).toEqual({ id: "2026-03-08T01:30", due: at("2026-03-08T06:30:00Z") });
+    expect(nextRun(ny, beforeSpring)).toEqual({ id: "2026-03-08T03:30", due: at("2026-03-08T07:30:00Z") });
+    const india = readWhen("hourly :00 tz=Asia/Kolkata")!;
+    expect(nextRun(india, at("2026-12-14T10:20:00Z"))).toEqual({ id: "2026-12-14T16:00", due: at("2026-12-14T10:30:00Z") });
+    expect(lastRun(india, at("2026-12-14T10:20:00Z"))).toEqual({ id: "2026-12-14T15:00", due: at("2026-12-14T09:30:00Z") });
+  });
+
+  test("an hourly schedule's next and last runs are cheap enough to read on every render", () => {
+    const h = readWhen("hourly :15 tz=America/Sao_Paulo")!;
+    const now = at("2026-12-14T10:20:00Z");
+    const t0 = performance.now();
+    for (let i = 0; i < 50; i++) {
+      lastRun(h, now);
+      nextRun(h, now);
+    }
+    expect((performance.now() - t0) / 100).toBeLessThan(2);
+  });
 });
 
 describe("the orchestrator gets a scheduled task once when it's due", () => {
   const set = at("2026-12-01T00:00:00Z");
   const facts = (ran?: string) =>
     new Map([
-      ["schedule.triage", { value: `weekdays 09:00 tz=${SP} | Triage new GitHub issues`, ts: set }],
-      ["schedule.paused", { value: `daily 09:00 tz=${SP} off | never`, ts: set }],
+      ["schedule.triage", { value: `weekdays 09:00 tz=${SP} | Triage new GitHub issues`, ts: set, by: "jow" }],
+      ["schedule.paused", { value: `daily 09:00 tz=${SP} off | never`, ts: set, by: "jow" }],
       ...(ran ? [["schedule-ran.triage", { value: ran, ts: set }] as const] : []),
     ]);
 
@@ -54,7 +75,7 @@ describe("the orchestrator gets a scheduled task once when it's due", () => {
   });
 
   test("the lead's nudge carries it with a key the runner marks as run; other agents never get it", () => {
-    const state = { lead: "atlas", facts: facts(), tasks: new Map(), specs: new Map(), members: new Map() } as never;
+    const state = { lead: "atlas", facts: facts(), tasks: new Map(), specs: new Map(), members: new Map([["jow", { kind: "human" }]]) } as never;
     const n = nudge({ state, forMe: 0 }, "atlas", null, "kiwi", at("2026-12-14T12:05:00Z"));
     expect(n.key).toBe("sched:triage@2026-12-14T09:00");
     expect(n.text).toContain("Triage new GitHub issues");

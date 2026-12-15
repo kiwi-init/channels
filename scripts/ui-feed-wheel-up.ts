@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
-import { px, rests, serveDist } from "./feed-place.ts";
+import { px, rests } from "./feed-place.ts";
+import { serveDist } from "./serve-dist.ts";
 import { pageErrors } from "./page-errors.ts";
 
 const flag = (name: string): string | undefined => {

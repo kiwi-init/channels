@@ -20,7 +20,8 @@ describe("v2 headless lifecycle e2e harness", () => {
     env = await createHeadlessE2e({ stub: { autoListen: true, replyPrefix: "ack" } });
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });
     expect(coord.handle).toBe("clever-fox");
-    expect(env.readRunners().some((r) => r.as === "clever-fox" && typeof r.session === "string")).toBe(true);
+    // The runner notes the session when the harness reports it started, which can land just after the brief.
+    await env.until(() => env!.readRunners().some((r) => r.as === "clever-fox" && typeof r.session === "string"), "coordinator session noted");
 
     const askSeq = await env.owner.ownerCh.send("Please plan the release", { kind: "msg" });
     await env.until(() => env!.events("clever-fox").some((e) => e.ev === "replied" && e.code === 0), "coordinator reply");

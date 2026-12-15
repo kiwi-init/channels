@@ -181,7 +181,9 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     )}
                     {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
                   </div>
-                  {rail && wide && <ColumnGrip width={width} onWidth={setColumn} onFold={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(false))} />}
+                  {rail && wide && (
+                    <ColumnGrip width={width} floor={panel ? COLUMN.panel : COLUMN.min} onWidth={setColumn} onFold={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(false))} />
+                  )}
                   {panel ? (
                     <PanelColumn channel={channel} over={!wide} />
                   ) : (
@@ -305,12 +307,14 @@ function keepColumn(width: number): void {
   }
 }
 
-function ColumnGrip({ width, onWidth, onFold }: { width: number; onWidth: (w: number) => void; onFold: () => void }) {
-  const [held, setHeld] = useState<{ x: number; width: number; folding: boolean } | null>(null)
+function ColumnGrip({ width, floor, onWidth, onFold }: { width: number; floor: number; onWidth: (w: number) => void; onFold: () => void }) {
+  const [held, setHeld] = useState<{ x: number; width: number; folding: boolean; body: HTMLElement | null } | null>(null)
+  const show = (body: HTMLElement | null, w: number) => body?.style.setProperty("--rail-w", `${Math.max(w, floor)}px`)
   const keep = (w: number) => {
     const next = clampColumn(w)
     onWidth(next)
     keepColumn(next)
+    return next
   }
   return (
     <div
@@ -325,7 +329,7 @@ function ColumnGrip({ width, onWidth, onFold }: { width: number; onWidth: (w: nu
       tabIndex={0}
       onPointerDown={(e) => {
         holdStill(e)
-        setHeld({ x: e.clientX, width, folding: false })
+        setHeld({ x: e.clientX, width, folding: false, body: e.currentTarget.closest<HTMLElement>(".v2-body") })
       }}
       onPointerMove={(e) => {
         if (!held) return
@@ -335,22 +339,27 @@ function ColumnGrip({ width, onWidth, onFold }: { width: number; onWidth: (w: nu
           haptic("alignment")
           setHeld({ ...held, folding })
         }
-        onWidth(clampColumn(wanted))
+        show(held.body, clampColumn(wanted))
       }}
       onPointerUp={(e) => {
         if (held?.folding) {
-          onWidth(storedColumn())
+          const back = storedColumn()
+          onWidth(back)
+          show(held.body, back)
           onFold()
-        } else if (held) keep(held.width + held.x - e.clientX)
+        } else if (held) show(held.body, keep(held.width + held.x - e.clientX))
         setHeld(null)
       }}
-      onPointerCancel={() => setHeld(null)}
+      onPointerCancel={() => {
+        if (held) show(held.body, held.width)
+        setHeld(null)
+      }}
       onDoubleClick={() => keep(COLUMN.start)}
       onKeyDown={(e) => {
         const next = gripKey(e.key, width, COLUMN)
         if (next === null) return
         e.preventDefault()
-        if (next !== "fold") return keep(next)
+        if (next !== "fold") return void keep(next)
         onFold()
         requestAnimationFrame(() => document.querySelector<HTMLElement>(`.v2-bar [aria-controls="${RAIL_ID}"]`)?.focus())
       }}
@@ -609,7 +618,8 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
 function Steps({ task }: { task: Task }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
-  useDismiss(open, () => setOpen(false), root)
+  const close = useCallback(() => setOpen(false), [])
+  useDismiss(open, close, root)
   const steps = task.steps ?? []
   if (!steps.length) return null
   const finished = steps.filter((s) => s.state === "done").length

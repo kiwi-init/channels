@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { HookRow } from "@kiwi/core/harnesses.ts";
 import { loadConfig } from "../../config.ts";
 import { here } from "../../seats.ts";
 import { EVENTS, hookCommand, isOurHook, LISTEN, LISTEN_SECONDS, migrated, PERMISSION, refuseFromSource, writeHooks, type HookWrite } from "../self.ts";
+import { writeJson } from "../files.ts";
 import { replaceOurs, stripOurs, type HookEntry, type Settings } from "./claude-shaped.ts";
 
 export { withoutOurs, type Settings } from "./claude-shaped.ts";
@@ -23,9 +24,7 @@ function readSettings(): Settings {
 }
 
 function writeSettings(s: Settings): void {
-  const p = settingsPath();
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, JSON.stringify(s, null, 2) + "\n");
+  writeJson(settingsPath(), s);
 }
 
 export function installHooks(keepListen = false, addListen = true): string {

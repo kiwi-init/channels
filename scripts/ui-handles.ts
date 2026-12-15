@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright-core";
 import { DEMO_AGENT_HANDLES } from "../ui/src/demo/handle-names.ts";
 import { pageErrors } from "./page-errors.ts";
+import { serveDist } from "./serve-dist.ts";
 
 const at = process.argv.indexOf("--dist");
 const dist = at > 0 ? (process.argv[at + 1] ?? "ui/dist") : "ui/dist";
@@ -52,15 +53,7 @@ const SHOTS: Record<string, Screen> = {
 
 const SETTLE_MS = 250;
 
-const server = Bun.serve({
-  port: 0,
-  hostname: "127.0.0.1",
-  async fetch(req) {
-    const path = decodeURIComponent(new URL(req.url).pathname);
-    const file = Bun.file(join(dist, path === "/" || !path.includes(".") ? "index.html" : path));
-    return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
-  },
-});
+const server = serveDist(dist);
 
 type Seen = { problems: string[]; hits: string[] };
 type Sabotage = (page: Page) => Promise<void>;

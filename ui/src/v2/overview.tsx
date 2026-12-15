@@ -128,7 +128,14 @@ function Instructions({ channel }: { channel: Channel }) {
         <span className="v2-ov-title">{t("v2.ov.instructions")}</span>
         <span className="v2-ov-quiet">{t("v2.ov.instructions.sub")}</span>
         {can && !editing && (
-          <button type="button" className="v2-rail-act" onClick={() => setEditing(true)}>
+          <button
+            type="button"
+            className="v2-rail-act"
+            onClick={() => {
+              setDraft(channel.goal ?? "")
+              setEditing(true)
+            }}
+          >
             {t(channel.goal ? "v2.ov.edit" : "v2.ov.add")}
           </button>
         )}

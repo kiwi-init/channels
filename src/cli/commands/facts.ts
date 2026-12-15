@@ -34,8 +34,10 @@ export const factCommands: Record<string, Command> = {
       const key = args[1];
       if (!key) return yield* opt.clear || opt.ttl ? die("usage: kiwi note KEY --clear, or kiwi note KEY VALUE --ttl 7d") : all();
       if (opt.clear) {
-        yield* Effect.flatMap(session(), (s) => s.delFact(key));
-        return;
+        const s = yield* session();
+        if (!(yield* s.state()).state.facts.has(key)) return yield* die(`no note "${key}" to clear: kiwi note lists them`, 2);
+        yield* s.delFact(key);
+        return out(`cleared ${key}`);
       }
       const value = yield* text(2);
       if (value) return yield* store(key, value);

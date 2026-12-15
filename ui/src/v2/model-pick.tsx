@@ -2,6 +2,7 @@ import { useRef, useState, type CSSProperties, type PointerEvent } from "react"
 import { isWord } from "@kiwi/core/agent-start.ts"
 import type { Choice, Kit } from "@kiwi/core/kits.ts"
 
+import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
@@ -39,7 +40,7 @@ function ModelField({ chosen, who, onChange }: { chosen: Chosen; who: string; on
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
-        if (e.key === "Enter") commit()
+        if (e.key === "Enter" && !composing(e)) commit()
       }}
     />
   )
@@ -107,6 +108,7 @@ function EffortSlider({ label, value, options, onChange }: { label: string; valu
         className={cx("v2-effort-track", drag !== null && "is-held")}
         style={{ "--at": shown < 0 ? 0 : shown / last } as CSSProperties}
         onPointerDown={(e) => {
+          if (e.button !== 0) return
           holdStill(e)
           const i = stop(e)
           if (i !== shown) haptic("alignment")
