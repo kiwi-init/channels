@@ -21,3 +21,15 @@ describe("the channel clock", () => {
     expect(tickTimers()).toBe(before);
   });
 });
+
+test("loading the clock wakes nothing: timers start only with a subscriber", async () => {
+  const real = globalThis.setInterval;
+  let armed = 0;
+  globalThis.setInterval = ((...a: Parameters<typeof setInterval>) => (armed++, real(...a))) as typeof setInterval;
+  try {
+    await import(`./clock.ts?fresh=${Date.now()}`);
+  } finally {
+    globalThis.setInterval = real;
+  }
+  expect(armed).toBe(0);
+});

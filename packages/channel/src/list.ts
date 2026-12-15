@@ -5,7 +5,6 @@ import { ops, watches } from "./channel-ops.ts";
 import { withHeads } from "./news.ts";
 import { useSecrets } from "@kiwi/secrets/secrets.ts";
 import { HEADS_SAFETY_MS } from "./watch.ts";
-import { clockNow } from "./clock.ts";
 import { channelTitle, loadRecent, type Recent } from "./recent.ts";
 import { allMembers, CHANGED, loadMember, pendingChannels } from "./store.ts";
 
@@ -65,7 +64,7 @@ export function useChannelList(): ChannelRow[] {
         continue;
       }
       if (rows.has(room)) continue;
-      rows.set(room, { code: p.code, room, title: untitled(room), recent: null, ts: clockNow(), at: Number.POSITIVE_INFINITY, state: "pending", owner: false, agents: 0 });
+      rows.set(room, { code: p.code, room, title: untitled(room), recent: null, ts: Date.now(), at: Number.POSITIVE_INFINITY, state: "pending", owner: false, agents: 0 });
     }
     return [...rows.values()].sort((a, b) => b.ts - a.ts);
   }, [local, pending]);
