@@ -11,6 +11,7 @@ import { Icon, type IconName } from "~/kit/icons"
 import { isMemoryKey } from "@kiwi/core/memory.ts"
 import { QUIET_MINUTES } from "@kiwi/core/protocol.ts"
 import { AREA_FACT, ROLE_FACT, ROUTE_FACT } from "@kiwi/core/roles.ts"
+import { RAN_FACT, SCHEDULE_FACT } from "@kiwi/core/schedules.ts"
 import { End, Facts, General, GitHub, Tasks } from "~/modals/channel-settings"
 import type { Channel } from "~/model"
 import { type ChannelTab, useApp } from "~/nav"
@@ -20,12 +21,15 @@ import { RoutingPage } from "~/v2/routing"
 import { SheetRooms } from "~/v2/sheet-rooms"
 import { useTrap } from "~/v2/trap"
 
-const hiddenNote = (key: string): boolean => isMemoryKey(key) || [ROLE_FACT, ROUTE_FACT, AREA_FACT].some((prefix) => key.startsWith(prefix))
+import { SchedulesPage } from "~/v2/schedules"
+
+const hiddenNote = (key: string): boolean => isMemoryKey(key) || [ROLE_FACT, ROUTE_FACT, AREA_FACT, SCHEDULE_FACT, RAN_FACT].some((prefix) => key.startsWith(prefix))
 
 const SECTIONS: readonly (readonly [ChannelTab, Key, IconName])[] = [
   ["general", "modals.channel.settings.tab.general", "gear"],
   ["routing", "v2.route.title", "route"],
   ["memory", "v2.memory.title", "spec"],
+  ["schedules", "v2.sched.title", "play"],
   ["rooms", "modals.channel.settings.tab.rooms", "thread"],
   ["tasks", "modals.channel.settings.tab.tasks", "check"],
   ["github", "modals.channel.settings.tab.github", "github"],
@@ -87,6 +91,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
               <h2 className="set-title">{t(sections.find(([id]) => id === section)![1])}</h2>
               {section === "routing" && <p className="set-lede">{t("v2.route.note")}</p>}
               {section === "memory" && <p className="set-lede">{t("v2.memory.note")}</p>}
+              {section === "schedules" && <p className="set-lede">{t("v2.sched.note")}</p>}
             </header>
             {section === "general" ? (
               <General channel={channel} onEnd={() => setEnding(true)} />
@@ -94,6 +99,8 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
               <RoutingPage channel={channel} />
             ) : section === "memory" ? (
               <MemoryPage channel={channel} />
+            ) : section === "schedules" ? (
+              <SchedulesPage channel={channel} />
             ) : section === "rooms" ? (
               <SheetRooms channel={channel} />
             ) : section === "tasks" ? (

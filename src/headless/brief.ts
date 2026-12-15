@@ -1,5 +1,6 @@
 import { inlineText } from "@kiwi/core/membership.ts";
 import { areasOfRoles, AREA_FACT, readRoute, roleModels, rolesOf, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts";
+import { dueSchedules, scheduledText, schedulesOf, whenText } from "@kiwi/core/schedules.ts";
 import { reentryText } from "@kiwi/core/reentry.ts";
 import { planningText } from "@kiwi/core/spec-lines.ts";
 import { taskId, type ChannelState } from "@kiwi/core/state.ts";
@@ -45,7 +46,20 @@ function workText(work: Work, state: ChannelState, mc: string): string {
   }
 }
 
-export function nudge(seen: Seen, me: string, last: string | null, mc = "kiwi"): Nudge {
+const SCHEDULED = "sched:";
+
+export function scheduledRun(key: string | null): { name: string; id: string } | null {
+  if (!key?.startsWith(SCHEDULED)) return null;
+  const [name, id] = key.slice(SCHEDULED.length).split("@");
+  return name && id ? { name, id } : null;
+}
+
+export function nudge(seen: Seen, me: string, last: string | null, mc = "kiwi", now = Date.now()): Nudge {
+  const due = seen.state.lead === me ? dueSchedules(seen.state.facts, now)[0] : undefined;
+  if (due) {
+    const key = `${SCHEDULED}${due.schedule.name}@${due.run.id}`;
+    if (key !== last) return { key, text: scheduledText(due.schedule, due.run, mc) };
+  }
   const work = nextWork(seen.state, me, seen.forMe);
   if (!work) return { key: null, text: null };
   const key = `${workName(work)}·${seen.latest ?? "-"}·${seen.forMe}`;
@@ -81,6 +95,15 @@ export function rolesLine(state: Pick<ChannelState, "facts">, mc = "kiwi"): stri
     .join("\n");
 }
 
+function schedulesLine(state: Pick<ChannelState, "facts">, mc = "kiwi"): string {
+  const all = schedulesOf(state.facts).filter((x) => !x.off);
+  if (!all.length) return `People can set scheduled tasks (\`${mc} schedule\`): when one is due, it reaches you as a message, and you do it like any ask.`;
+  return [
+    `Scheduled tasks people set (\`${mc} schedule\` lists them; each reaches you as a message when it's due, and you do it like any ask):`,
+    ...all.map((x) => `- ${x.name}: ${whenText(x.when)}: ${inlineText(x.prompt, 160)}`),
+  ].join("\n");
+}
+
 export function briefText(state: ChannelState, me: string, alias: string, first: string | null, now = Date.now(), mc = "kiwi"): string {
   const lead = state.lead === me;
   const parts = [
@@ -89,6 +112,7 @@ export function briefText(state: ChannelState, me: string, alias: string, first:
       ? `You're the project's orchestrator. People talk to you in the main chat, and only you and people post there. Turn each ask into a spec and wait for a person to approve it; once it's approved, split it into tasks and give them to agents. Start agents when the work needs hands: \`${mc} spawn --role coder\` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass \`--new\` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it in the spec), end it with \`${mc} end NAME "why"\`; \`${mc} status\` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. All talk about the work happens inside its spec: brief an agent in its task's thread (\`${mc} send --to T7 "@name …"\`), never by DM, and keep the main chat to what people need to read.`
       : `Talk about your work inside its spec: \`${mc} send "…"\` while you're doing a task posts in that task's thread, which people read in the spec. Don't DM the orchestrator or other agents about the work.`,
     lead ? rolesLine(state, mc) : "",
+    lead ? schedulesLine(state, mc) : "",
     reentryText(state, me, now, undefined, mc) ?? "",
     first ?? "",
   ];
