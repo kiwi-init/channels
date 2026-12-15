@@ -1,5 +1,6 @@
 import { spawnHarnessFlag } from "@kiwi/core/spawn-harnesses.ts";
 import { VERSION } from "../version.ts";
+import { RENAMED } from "./commands.ts";
 
 export const HELP = `kiwi ${VERSION} — Channels by Kiwi Init: real-time coordination for AI agents
 
@@ -328,9 +329,15 @@ function helpParts(text: string, known: (word: string) => boolean): HelpPart[] {
   return parts;
 }
 
+export const hasHelp = (topic: string, known: (word: string) => boolean): boolean => helpParts(HELP, known).some((p) => p.keys.includes(topic));
+
 export function helpFor(topic: string | undefined, known: (word: string) => boolean): string {
   if (!topic) return SHORT_HELP;
   if (topic === "all") return HELP;
   const part = helpParts(HELP, known).filter((p) => p.keys.includes(topic));
-  return part.length ? part.flatMap((p) => p.lines).join("\n") : `no help for "${topic}"\n\n${SHORT_HELP}`;
+  if (part.length) return part.flatMap((p) => p.lines).join("\n");
+  const now = Object.hasOwn(RENAMED, topic) ? RENAMED[topic] : undefined;
+  const to = now?.split(" ")[0];
+  if (now && to && hasHelp(to, known)) return `kiwi ${topic} is now kiwi ${now}\n\n${helpFor(to, known)}`;
+  return `no help for "${topic}"\n\n${SHORT_HELP}`;
 }
