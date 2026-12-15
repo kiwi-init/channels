@@ -18,6 +18,7 @@ export default {
   "shell.channel.needs.you": "Needs you",
   "shell.channel.paused": "paused",
   "shell.channel.search": "Search this channel ({keys})",
+  "shell.keys.alt": "Alt",
   "shell.keys.ctrl": "Ctrl",
   "shell.keys.enter": "Enter",
   "shell.keys.shift": "Shift",

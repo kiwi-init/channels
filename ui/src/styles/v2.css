@@ -71,7 +71,7 @@
   transition: scale var(--quick);
 }
 
-.v2 :is(button, a, input, select, textarea):focus-visible {
+.v2 :is(button, a, input, select, textarea, .v2-hand-row):focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
@@ -7430,6 +7430,7 @@
 }
 
 .v2-hand-row:hover .v2-hand-x,
+.v2-hand-row:focus-visible .v2-hand-x,
 .v2-hand-x:focus-visible {
   opacity: 1;
 }

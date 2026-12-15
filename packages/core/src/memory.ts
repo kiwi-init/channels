@@ -35,6 +35,16 @@ export function memoryOf(facts: ReadonlyMap<string, { value: string; by?: string
 
 export const isMemoryKey = (key: string): boolean => key.startsWith(MEMORY_FACT) && isTopic(key.slice(MEMORY_FACT.length));
 
+export function nearTopics(topic: string, topics: readonly string[], most = 3): string[] {
+  const words = new Set(topic.split("-").filter(Boolean));
+  return topics
+    .map((t) => ({ t, shared: t.split("-").filter((w) => words.has(w)).length, inside: t.includes(topic) || topic.includes(t) }))
+    .filter((x) => x.t !== topic && (x.shared > 0 || x.inside))
+    .sort((a, b) => b.shared - a.shared || Number(b.inside) - Number(a.inside) || a.t.localeCompare(b.t))
+    .slice(0, most)
+    .map((x) => x.t);
+}
+
 export function summaryOf(text: string): string {
   const first = text
     .split("\n")

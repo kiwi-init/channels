@@ -19,3 +19,5 @@ export function keysHint(key: string, shift: boolean = false, mac: boolean = onM
   if (mac) return `${shift ? "⇧" : ""}⌘${key === "Enter" ? ` ${t("shell.keys.enter")}` : key}`
   return [t("shell.keys.ctrl"), ...(shift ? [t("shell.keys.shift")] : []), key === "↩" || key === "Enter" ? t("shell.keys.enter") : key].join("+")
 }
+
+export const altHint = (key: string, mac: boolean = onMac()): string => (mac ? `⌥${key}` : `${t("shell.keys.alt")}+${key}`)

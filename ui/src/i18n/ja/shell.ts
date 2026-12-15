@@ -23,6 +23,7 @@ export default {
   "shell.channel.needs.you": "あなたの対応待ち",
   "shell.channel.paused": "一時停止中",
   "shell.channel.search": "このチャンネルを検索（{keys}）",
+  "shell.keys.alt": "Alt",
   "shell.keys.ctrl": "Ctrl",
   "shell.keys.enter": "Enter",
   "shell.keys.shift": "Shift",

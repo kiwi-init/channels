@@ -19,3 +19,10 @@ export function walkRows(selector: string) {
     rows[next]?.focus()
   }
 }
+
+export function rankMove(e: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">, at: number, count: number): number | "lift" | null {
+  if (e.ctrlKey || e.metaKey || e.shiftKey) return null
+  if (!e.altKey) return e.key === "Delete" || e.key === "Backspace" ? "lift" : null
+  const to = e.key === "ArrowUp" ? at - 1 : e.key === "ArrowDown" ? at + 1 : e.key === "Home" ? 0 : e.key === "End" ? count - 1 : at
+  return to === at || to < 0 || to >= count ? null : to
+}

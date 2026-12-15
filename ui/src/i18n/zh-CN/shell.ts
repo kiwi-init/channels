@@ -23,6 +23,7 @@ export default {
   "shell.channel.needs.you": "待你处理",
   "shell.channel.paused": "已暂停",
   "shell.channel.search": "搜索此频道（{keys}）",
+  "shell.keys.alt": "Alt",
   "shell.keys.ctrl": "Ctrl",
   "shell.keys.enter": "Enter",
   "shell.keys.shift": "Shift",

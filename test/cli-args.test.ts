@@ -40,3 +40,9 @@ test("an option a command never reads is reported, not silently dropped", async 
   const r = await kiwi("channels", "--thread", "4");
   expect(r.err).toContain("kiwi: channels doesn't use --thread, so it was ignored");
 });
+
+test("kiwi channels with none joined says so and how to join, instead of printing nothing", async () => {
+  const r = await kiwi("channels");
+  expect(r.code).toBe(0);
+  expect(r.out.trim()).toBe("no channels on this computer yet: kiwi join <code> joins one");
+});

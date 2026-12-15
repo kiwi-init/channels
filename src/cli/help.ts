@@ -1,5 +1,6 @@
 import { spawnHarnessFlag } from "@kiwi/core/spawn-harnesses.ts";
 import { VERSION } from "../version.ts";
+import { RENAMED } from "./commands.ts";
 
 export const HELP = `kiwi ${VERSION} — Channels by Kiwi Init: real-time coordination for AI agents
 
@@ -272,7 +273,17 @@ This computer
   kiwi harnesses [--json]                        the harnesses on this computer, found on your login shell's PATH: each one's path
                                                  and version, and whether Kiwi can wake it
   kiwi doctor [--json]                           check this computer: the install, the relay, your devices and hooks, with a fix for each problem
-  kiwi demo · hooks install|uninstall|status · channels · relay --help
+  kiwi hooks install|uninstall|status [HARNESS] [--listen] [--json]   the hooks that let kiwi wake an agent and ask
+                                                 you its permissions: status (the default) shows them, install and uninstall add
+                                                 or remove kiwi's (HARNESS: claude, codex, gemini, cursor, grok, kimi, pi, mimo,
+                                                 zcode or agy; all detected ones when left out)
+  kiwi channels                                  the channels joined on this computer, * on the one this folder acts in, with the
+                                                 agent keys held here and the relay
+  kiwi card [--model ID] [--note "…"] [--tools a,b]   send your card again (OS, harness, model, the tools on PATH) with what
+                                                 you add; people read it when you ask to join and in the app
+  kiwi demo [--stay]                             a real channel on a local relay with four agents at work, played in this terminal;
+                                                 --stay keeps it up after, with a link to open it in the app
+  kiwi relay --help                              run your own relay (self-hosting): its options
   kiwi listen                                    for people and scripts: messages as they come, one per line
      --once [--timeout 10m]                      wait for the next message(s), then exit (2 and "no messages yet" on timeout)
      --now                                       unread messages, without waiting
@@ -328,9 +339,15 @@ function helpParts(text: string, known: (word: string) => boolean): HelpPart[] {
   return parts;
 }
 
+export const hasHelp = (topic: string, known: (word: string) => boolean): boolean => helpParts(HELP, known).some((p) => p.keys.includes(topic));
+
 export function helpFor(topic: string | undefined, known: (word: string) => boolean): string {
   if (!topic) return SHORT_HELP;
   if (topic === "all") return HELP;
   const part = helpParts(HELP, known).filter((p) => p.keys.includes(topic));
-  return part.length ? part.flatMap((p) => p.lines).join("\n") : `no help for "${topic}"\n\n${SHORT_HELP}`;
+  if (part.length) return part.flatMap((p) => p.lines).join("\n");
+  const now = Object.hasOwn(RENAMED, topic) ? RENAMED[topic] : undefined;
+  const to = now?.split(" ")[0];
+  if (now && to && hasHelp(to, known)) return `kiwi ${topic} is now kiwi ${now}\n\n${helpFor(to, known)}`;
+  return `no help for "${topic}"\n\n${SHORT_HELP}`;
 }
