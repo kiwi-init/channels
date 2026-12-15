@@ -17,8 +17,8 @@ const NAMED: [RegExp, string][] = [
 ]
 
 const FILLER = new Set(
-  "someone somebody who that which the a an and or for of to in on at with from by this these our your all any every new make makes keep keeps check checks look looks write writes review reviews person agent role should can will be is are it its their them they when what work works do does handle handles take takes care about only also".split(
-    " "
+  "someone|somebody|who|that|which|the|a|an|and|or|for|of|to|in|on|at|with|from|by|this|these|our|your|all|any|every|new|make|makes|keep|keeps|check|checks|look|looks|write|writes|review|reviews|person|agent|role|should|can|will|be|is|are|it|its|their|them|they|when|what|work|works|do|does|handle|handles|take|takes|care|about|only|also".split(
+    "|"
   )
 )
 

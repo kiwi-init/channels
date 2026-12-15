@@ -135,7 +135,9 @@ describe("the orchestrator's brief lists the project's roles", () => {
     expect(line).toContain('- security: "someone who checks auth and payments for security holes"; takes work in src/auth, src/payments; then claude');
     expect(line).toContain('- docs: "keeps the docs in step"');
     expect(line).toContain("the words in quotes are what people said each role is for");
-    expect(roleBrief({ facts } as never, "security")).toBe('You were started for the security role. People said it\'s for: "someone who checks auth and payments for security holes" It takes the work in src/auth, src/payments.');
+    expect(roleBrief({ facts } as never, "security")).toBe(
+      'You were started for the security role. People said it\'s for: "someone who checks auth and payments for security holes" It takes the work in src/auth, src/payments.',
+    );
     expect(roleBrief({ facts } as never, "coder")).toBe("");
     expect(roleBrief({ facts } as never, undefined)).toBe("");
   });

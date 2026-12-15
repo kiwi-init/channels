@@ -145,7 +145,7 @@ export const AREA_FACT = "areas.";
 // What a role is for, in the words of whoever made it: the orchestrator reads it to pick who gets what,
 // and an agent spawned for the role gets it as part of its brief.
 export const BRIEF_FACT = "brief.";
-export const MAX_BRIEF = 600;
+const MAX_BRIEF = 600;
 
 export const readBrief = (value: string): string => value.replace(/\s+/g, " ").trim().slice(0, MAX_BRIEF);
 
