@@ -1,0 +1,470 @@
+//! One `/v1/mux` WebSocket per relay carrying every seat this machine hosts there
+//! (src/relay/mux.ts). Each seat is opened on it with the same query and signed token
+//! its own socket would use. A relay without `/v1/mux` (404 or any refused upgrade
+//! before the first open) gets its seats moved to a socket each.
+
+use crate::relay::{
+    Dialer, FIRST_RETRY, LinkEvent, MAX_RETRY, PING_EVERY, RelayHub, SILENT_FOR, SeatKey,
+    WS_PROTOCOL, jitter,
+};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+/// A seat waiting on a mux: everything needed to open it, or to give it a socket of its own.
+pub struct Parked {
+    pub key: SeatKey,
+    pub dialer: Arc<dyn Dialer>,
+    pub events: mpsc::Sender<LinkEvent>,
+    pub since: Arc<AtomicU64>,
+}
+
+pub enum MuxCmd {
+    Add(Parked),
+    Send(SeatKey, String),
+    Remove(SeatKey),
+}
+
+/// Start the mux task for one relay.
+pub fn start(hub: RelayHub, relay: String) -> mpsc::UnboundedSender<MuxCmd> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(run(hub, relay, rx));
+    tx
+}
+
+/// Hand a seat to its relay's mux, and forward its outbox and stop signal to it.
+pub fn attach(
+    tx: mpsc::UnboundedSender<MuxCmd>,
+    p: Parked,
+    mut stop: watch::Receiver<bool>,
+    mut out: mpsc::UnboundedReceiver<String>,
+    hub: &RelayHub,
+) {
+    let key = p.key.clone();
+    if let Err(mpsc::error::SendError(MuxCmd::Add(p))) = tx.send(MuxCmd::Add(p)) {
+        // That mux just gave up on this relay: the seat gets its own socket.
+        hub.mux_refused(&key.relay, vec![p]);
+        return;
+    }
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                f = out.recv() => match f {
+                    Some(f) => { let _ = tx.send(MuxCmd::Send(key.clone(), f)); }
+                    None => break,
+                },
+                r = stop.changed() => if r.is_err() || *stop.borrow() { break },
+            }
+        }
+        let _ = tx.send(MuxCmd::Remove(key));
+    });
+}
+
+struct Room {
+    p: Parked,
+    open: bool,
+    asked: bool,
+    retry_at: Option<Instant>,
+    wait: Duration,
+}
+
+fn mux_url(relay: &str) -> String {
+    let base = relay.trim_end_matches('/');
+    let base = if let Some(r) = base.strip_prefix("https://") {
+        format!("wss://{r}")
+    } else if let Some(r) = base.strip_prefix("http://") {
+        format!("ws://{r}")
+    } else {
+        base.to_string()
+    };
+    format!("{base}/v1/mux")
+}
+
+/// The `open` frame for a seat: its room, query and token, from its dialer.
+fn open_frame(ch: u64, r: &Room) -> Result<String, String> {
+    let d =
+        r.p.dialer
+            .dial(&r.p.key, r.p.since.load(Ordering::Relaxed))?;
+    let query = d.url.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let auth = d.protocols.get(1).ok_or("the dialer gave no token")?;
+    Ok(
+        json!({ "t": "open", "ch": ch, "room": r.p.key.room, "query": query, "auth": auth })
+            .to_string(),
+    )
+}
+
+async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<MuxCmd>) {
+    let mut rooms: HashMap<u64, Room> = HashMap::new();
+    let mut by_key: HashMap<SeatKey, u64> = HashMap::new();
+    let mut next_ch = 1u64;
+    let mut wait = FIRST_RETRY;
+    let mut ever_opened = false;
+    loop {
+        // Connect.
+        let mut req = match mux_url(&relay).into_client_request() {
+            Ok(r) => r,
+            Err(_) => return give_up(&hub, &relay, rooms, &mut cmds),
+        };
+        req.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            HeaderValue::from_static(WS_PROTOCOL),
+        );
+        let connect = tokio::time::timeout(
+            Duration::from_secs(20),
+            tokio_tungstenite::connect_async(req),
+        );
+        tokio::pin!(connect);
+        // Seats can arrive or leave while it connects; the connect itself carries on.
+        let ws = loop {
+            tokio::select! {
+                r = &mut connect => break r,
+                c = cmds.recv() => match c {
+                    Some(MuxCmd::Add(p)) => {
+                        let ch = next_ch;
+                        next_ch += 1;
+                        if let Some(old) = by_key.insert(p.key.clone(), ch) {
+                            rooms.remove(&old);
+                        }
+                        rooms.insert(ch, Room { p, open: false, asked: false, retry_at: None, wait: FIRST_RETRY });
+                    }
+                    Some(MuxCmd::Remove(k)) => {
+                        if let Some(ch) = by_key.remove(&k) {
+                            rooms.remove(&ch);
+                        }
+                    }
+                    Some(MuxCmd::Send(..)) => {}
+                    None => return hub.mux_ended(&relay),
+                },
+            }
+        };
+        let ws = match ws {
+            Ok(Ok((ws, _))) => ws,
+            Ok(Err(tokio_tungstenite::tungstenite::Error::Http(res)))
+                if !ever_opened && (res.status() == 404 || res.status() == 426) =>
+            {
+                return give_up(&hub, &relay, rooms, &mut cmds);
+            }
+            _ => {
+                for r in rooms.values() {
+                    let _ = r.p.events.try_send(LinkEvent::Closed {
+                        code: 1006,
+                        reason: "the relay connection failed".into(),
+                    });
+                }
+                tokio::time::sleep(jitter(wait)).await;
+                wait = (wait * 2).min(MAX_RETRY);
+                continue;
+            }
+        };
+        ever_opened = true;
+        wait = FIRST_RETRY;
+        let (mut tx, mut rx) = ws.split();
+        for r in rooms.values_mut() {
+            r.open = false;
+            r.asked = false;
+            r.retry_at = Some(Instant::now());
+        }
+        let mut ping = tokio::time::interval(PING_EVERY);
+        ping.tick().await;
+        let mut heard = Instant::now();
+        let dropped = loop {
+            // Ask for every room that's due.
+            let now = Instant::now();
+            for (ch, r) in rooms.iter_mut() {
+                if r.asked || r.retry_at.is_none_or(|t| t > now) {
+                    continue;
+                }
+                r.retry_at = None;
+                match open_frame(*ch, r) {
+                    Ok(f) => {
+                        r.asked = true;
+                        if tx.send(WsMessage::Text(f)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = r.p.events.try_send(LinkEvent::Closed {
+                            code: 1006,
+                            reason: e,
+                        });
+                        r.retry_at = Some(now + jitter(r.wait));
+                        r.wait = (r.wait * 2).min(MAX_RETRY);
+                    }
+                }
+            }
+            let due = rooms.values().filter_map(|r| r.retry_at).min();
+            let sleep = async {
+                match due {
+                    Some(t) => tokio::time::sleep_until(t).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                m = rx.next() => match m {
+                    Some(Ok(WsMessage::Text(t))) => {
+                        heard = Instant::now();
+                        let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
+                        let ch = v.get("ch").and_then(Value::as_u64);
+                        match (v.get("t").and_then(Value::as_str), ch) {
+                            (Some("pong"), _) => {}
+                            (Some("opened"), Some(ch)) => if let Some(r) = rooms.get_mut(&ch) {
+                                r.open = true;
+                                r.wait = FIRST_RETRY;
+                                let _ = r.p.events.send(LinkEvent::Open).await;
+                            },
+                            (Some("closed"), Some(ch)) => if let Some(r) = rooms.get_mut(&ch) {
+                                let code = v.get("code").and_then(Value::as_u64).unwrap_or(1006) as u16;
+                                let reason = v.get("reason").and_then(Value::as_str).unwrap_or("").to_string();
+                                r.open = false;
+                                r.asked = false;
+                                let gone = crate::relay::final_close(code);
+                                let told = r.p.events.send(LinkEvent::Closed { code, reason }).await.is_ok();
+                                if gone || !told {
+                                    let r = rooms.remove(&ch).expect("present");
+                                    by_key.remove(&r.p.key);
+                                } else {
+                                    r.retry_at = Some(Instant::now() + jitter(r.wait));
+                                    r.wait = (r.wait * 2).min(MAX_RETRY);
+                                }
+                            },
+                            (None, Some(ch)) => if let (Some(r), Some(f)) = (rooms.get(&ch), v.get("f").and_then(Value::as_str)) {
+                                if let Ok(frame) = serde_json::from_str::<Value>(f) {
+                                    if frame.get("t").and_then(Value::as_str) != Some("pong") {
+                                        let _ = r.p.events.send(LinkEvent::Frame(frame)).await;
+                                    }
+                                }
+                            },
+                            _ => {}
+                        }
+                    }
+                    Some(Ok(WsMessage::Close(_))) | Some(Err(_)) | None => break true,
+                    Some(Ok(_)) => heard = Instant::now(),
+                },
+                c = cmds.recv() => match c {
+                    Some(MuxCmd::Add(p)) => {
+                        let ch = next_ch;
+                        next_ch += 1;
+                        if let Some(old) = by_key.insert(p.key.clone(), ch) {
+                            rooms.remove(&old);
+                            let _ = tx.send(WsMessage::Text(json!({ "t": "close", "ch": old }).to_string())).await;
+                        }
+                        rooms.insert(ch, Room { p, open: false, asked: false, retry_at: Some(Instant::now()), wait: FIRST_RETRY });
+                    }
+                    Some(MuxCmd::Send(k, f)) => if let Some(ch) = by_key.get(&k) {
+                        if rooms.get(ch).is_some_and(|r| r.open) {
+                            let _ = tx.send(WsMessage::Text(json!({ "t": "send", "ch": ch, "f": f }).to_string())).await;
+                        }
+                    },
+                    Some(MuxCmd::Remove(k)) => {
+                        if let Some(ch) = by_key.remove(&k) {
+                            rooms.remove(&ch);
+                            let _ = tx.send(WsMessage::Text(json!({ "t": "close", "ch": ch }).to_string())).await;
+                        }
+                    }
+                    None => break false,
+                },
+                _ = sleep => {}
+                _ = ping.tick() => {
+                    if heard.elapsed() > SILENT_FOR { break true }
+                    let _ = tx.send(WsMessage::Text(r#"{"t":"ping"}"#.into())).await;
+                }
+            }
+        };
+        if !dropped {
+            let _ = tx.close().await;
+            return hub.mux_ended(&relay);
+        }
+        for r in rooms.values() {
+            let _ = r.p.events.try_send(LinkEvent::Closed {
+                code: 1006,
+                reason: "the relay connection dropped".into(),
+            });
+        }
+        tokio::time::sleep(jitter(wait)).await;
+        wait = (wait * 2).min(MAX_RETRY);
+    }
+}
+
+fn give_up(
+    hub: &RelayHub,
+    relay: &str,
+    rooms: HashMap<u64, Room>,
+    cmds: &mut mpsc::UnboundedReceiver<MuxCmd>,
+) {
+    let mut seats: Vec<Parked> = rooms.into_values().map(|r| r.p).collect();
+    // Seats handed over meanwhile move too; later ones find this mux gone and go alone.
+    cmds.close();
+    while let Ok(c) = cmds.try_recv() {
+        match c {
+            MuxCmd::Add(p) => seats.push(p),
+            MuxCmd::Remove(k) => seats.retain(|p| p.key != k),
+            MuxCmd::Send(..) => {}
+        }
+    }
+    hub.mux_refused(relay, seats);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::relay::Dial;
+    use tokio::net::TcpListener;
+
+    struct Signed;
+    impl Dialer for Signed {
+        fn dial(&self, seat: &SeatKey, since: u64) -> Result<Dial, String> {
+            Ok(Dial {
+                url: format!("ws://x/v1/rooms/{}/ws?since={since}", seat.room),
+                protocols: vec![WS_PROTOCOL.into(), format!("tok-{}", seat.agent)],
+            })
+        }
+    }
+
+    /// A relay speaking /v1/mux: answers each open, sends one frame per room, refuses "bad".
+    async fn mux_relay(conns: Arc<AtomicU64>) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            loop {
+                let (s, _) = l.accept().await.unwrap();
+                conns.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let pick = |_: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                                mut res: tokio_tungstenite::tungstenite::handshake::server::Response| {
+                        res.headers_mut().insert("Sec-WebSocket-Protocol", HeaderValue::from_static(WS_PROTOCOL));
+                        Ok(res)
+                    };
+                    let mut ws = tokio_tungstenite::accept_hdr_async(s, pick).await.unwrap();
+                    while let Some(Ok(WsMessage::Text(t))) = ws.next().await {
+                        let v: Value = serde_json::from_str(&t).unwrap();
+                        if v["t"] == "open" {
+                            let ch = v["ch"].clone();
+                            if v["auth"] == "tok-bad" {
+                                ws.send(WsMessage::Text(
+                                    json!({"t":"closed","ch":ch,"code":4403,"reason":"removed"})
+                                        .to_string(),
+                                ))
+                                .await
+                                .unwrap();
+                                continue;
+                            }
+                            assert_eq!(v["query"], "since=0");
+                            ws.send(WsMessage::Text(json!({"t":"opened","ch":ch}).to_string()))
+                                .await
+                                .unwrap();
+                            let f = json!({"t":"msg","seq":1,"room":v["room"]}).to_string();
+                            ws.send(WsMessage::Text(json!({"ch":ch,"f":f}).to_string()))
+                                .await
+                                .unwrap();
+                        }
+                    }
+                });
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn many_seats_share_one_connection() {
+        let conns = Arc::new(AtomicU64::new(0));
+        let relay = mux_relay(conns.clone()).await;
+        let hub = RelayHub::new(true);
+        let mut rxs = Vec::new();
+        for agent in ["a", "b", "c", "bad"] {
+            let (tx, rx) = mpsc::channel(16);
+            let seat = SeatKey {
+                relay: relay.clone(),
+                room: format!("{agent:0>32}"),
+                agent: agent.into(),
+            };
+            hub.host(seat, Arc::new(Signed), tx, Arc::new(AtomicU64::new(0)));
+            rxs.push(rx);
+        }
+        for rx in rxs.iter_mut().take(3) {
+            let mut got = false;
+            while !got {
+                match tokio::time::timeout(Duration::from_secs(10), rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                {
+                    LinkEvent::Frame(f) => got = f["t"] == "msg",
+                    LinkEvent::Closed { code, reason } => panic!("closed {code} {reason}"),
+                    LinkEvent::Open => {}
+                }
+            }
+        }
+        let bad = tokio::time::timeout(Duration::from_secs(10), rxs[3].recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(bad, LinkEvent::Closed { code: 4403, .. }));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), rxs[3].recv())
+                .await
+                .unwrap()
+                .is_none(),
+            "a removed seat stops"
+        );
+        assert_eq!(
+            conns.load(Ordering::SeqCst),
+            1,
+            "one connection for every seat"
+        );
+        assert_eq!(hub.mux_links(), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_old_relay_gets_a_socket_per_seat() {
+        // An HTTP server that answers 404 to everything, like a relay before /v1/mux.
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                // Read the request before answering, or Windows resets the connection.
+                let mut buf = vec![0u8; 4096];
+                let mut got = Vec::new();
+                while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => got.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = s
+                    .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+                    .await;
+            }
+        });
+        let hub = RelayHub::new(true);
+        let (tx, _rx) = mpsc::channel(16);
+        let seat = SeatKey {
+            relay: format!("http://{addr}"),
+            room: "0".repeat(32),
+            agent: "a".into(),
+        };
+        hub.host(seat, Arc::new(Signed), tx, Arc::new(AtomicU64::new(0)));
+        for _ in 0..100 {
+            if hub.no_mux_for(&format!("http://{addr}")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(hub.no_mux_for(&format!("http://{addr}")));
+        assert_eq!(hub.mux_links(), 0);
+        assert_eq!(
+            hub.relays().len(),
+            1,
+            "the seat is still hosted, on its own socket"
+        );
+    }
+}
