@@ -356,19 +356,16 @@ function ColumnGrip({ width, onWidth, onFold }: { width: number; onWidth: (w: nu
   )
 }
 
-const isWide = (): boolean => window.innerWidth >= WIDE_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16)
+const WIDE = `(min-width: ${WIDE_REM}rem)`
 
 function useWide(): boolean {
-  const [wide, setWide] = useState(isWide)
+  const [wide, setWide] = useState(() => matchMedia(WIDE).matches)
   useEffect(() => {
-    const check = () => setWide(isWide())
-    const root = new MutationObserver(check)
-    root.observe(document.documentElement, { attributes: true })
-    window.addEventListener("resize", check)
-    return () => {
-      root.disconnect()
-      window.removeEventListener("resize", check)
-    }
+    const query = matchMedia(WIDE)
+    const check = () => setWide(query.matches)
+    query.addEventListener("change", check)
+    check()
+    return () => query.removeEventListener("change", check)
   }, [])
   return wide
 }
