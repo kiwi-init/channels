@@ -106,6 +106,10 @@ export function historyStep(e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altK
   return null
 }
 
+export function historyButton(e: Pick<MouseEvent, "button">): "back" | "forward" | null {
+  return e.button === 3 ? "back" : e.button === 4 ? "forward" : null
+}
+
 export function historyCan(nav: Pick<Nav, "modal" | "back" | "ahead">): { back: boolean; forward: boolean } {
   return { back: !!nav.modal || nav.back.length > 0, forward: !!nav.modal || nav.ahead.length > 0 }
 }

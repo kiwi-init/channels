@@ -2889,6 +2889,15 @@
   background: var(--wash);
 }
 
+.v2-bar-title.is-here {
+  align-content: center;
+  cursor: default;
+}
+
+.v2-bar-title.is-here:hover {
+  background: none;
+}
+
 .v2-sheet.is-wide {
   width: min(66rem, calc(100vw - 32px));
   height: min(46rem, calc(100vh - 48px));
@@ -7687,4 +7696,234 @@
 .v2 .v2-agent-row.is-lead .v2-rail-meta {
   color: var(--ink-2);
   font-weight: 500;
+}
+
+.v2-hand {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  touch-action: none;
+  user-select: none;
+}
+
+.v2-hand-hint {
+  margin: 0;
+  color: var(--ink-3);
+  font: 400 var(--t-meta) var(--ui);
+}
+
+.v2-hand-table {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 12px;
+}
+
+.v2-hand-spot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 6rem;
+  padding: 8px;
+  border-radius: var(--r-card);
+  background: var(--g-wash);
+  box-shadow: inset 0 0 0 1.5px transparent;
+  transition:
+    background var(--quick),
+    box-shadow var(--quick);
+}
+
+.v2-hand.is-dragging .v2-hand-spot:not(.is-add) {
+  box-shadow: inset 0 0 0 1.5px var(--line-2, var(--faint));
+}
+
+.v2-hand-spot.is-picked {
+  background: var(--wash-2);
+  box-shadow: var(--live-edge);
+}
+
+.v2-hand .v2-hand-spot.is-over {
+  background: var(--wash-2);
+  box-shadow: inset 0 0 0 2px var(--live);
+}
+
+.v2-hand .v2-hand-spot.is-has {
+  box-shadow: inset 0 0 0 1.5px var(--live);
+}
+
+.v2-hand-spot.is-add {
+  justify-content: center;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--faint);
+}
+
+.v2-hand-spot-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: none;
+  color: var(--ink);
+  text-align: start;
+  cursor: pointer;
+}
+
+.v2-hand-spot-name {
+  font: 600 var(--t-ui) var(--display);
+}
+
+.v2-hand-spot-meta,
+.v2-hand-empty {
+  color: var(--ink-3);
+  font: 400 var(--t-stamp) var(--ui);
+}
+
+.v2-hand-empty {
+  padding: 4px 6px;
+}
+
+.v2-hand-dealt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.v2-hand-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 1.75rem;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--g-tile);
+  color: var(--ink);
+  font: 500 var(--t-meta) var(--ui);
+  cursor: grab;
+  box-shadow: var(--shadow-card);
+}
+
+.v2-hand-chip.is-lifted,
+.v2-hand-card.is-lifted {
+  opacity: 0.3;
+}
+
+.v2-hand-fan {
+  display: flex;
+  justify-content: center;
+  padding: 16px 24px 32px;
+  container-type: inline-size;
+}
+
+.v2-hand-card {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 8rem;
+  height: 11rem;
+  margin-inline-start: min(-32px, calc((100cqi - var(--n) * 8rem) / (var(--n) - 1)));
+  padding: 12px;
+  border: 0;
+  overflow: hidden;
+  border-radius: var(--r-card);
+  background: var(--ground);
+  color: var(--ink);
+  text-align: start;
+  cursor: grab;
+  box-shadow:
+    var(--shadow-card),
+    inset 0 0 0 1px var(--ring);
+  transform: translateY(var(--drop)) rotate(var(--tilt));
+  transform-origin: 50% 140%;
+  transition:
+    transform var(--quick),
+    box-shadow var(--quick),
+    opacity var(--quick);
+}
+
+.v2-hand-card:first-child {
+  margin-inline-start: 0;
+}
+
+.v2-hand-card:hover,
+.v2-hand-card:focus-visible {
+  z-index: 100 !important;
+  transform: translateY(calc(var(--drop) - 16px)) rotate(var(--tilt));
+}
+
+.v2-hand-card.is-on {
+  box-shadow:
+    var(--shadow-card),
+    inset 0 0 0 2px var(--live);
+}
+
+.v2-hand-card.is-off {
+  color: var(--ink-3);
+}
+
+.v2-hand-card.is-spawn {
+  background: light-dark(rgb(246 245 241), rgb(38 38 36));
+}
+
+.v2-hand-card-name {
+  margin-top: 8px;
+  font: 600 var(--t-ui) var(--ui);
+}
+
+.v2-hand-card-name,
+.v2-hand-card-meta,
+.v2-hand-card-where {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v2-hand-card-meta {
+  color: var(--ink-3);
+  font: 400 var(--t-stamp) var(--ui);
+}
+
+.v2-hand-card-meta.is-live {
+  color: var(--live);
+}
+
+.v2-hand-card-where {
+  margin-top: auto;
+  color: var(--ink-2);
+  font: 500 var(--t-stamp) var(--ui);
+}
+
+.v2-hand-more {
+  align-self: center;
+}
+
+.v2-hand-ghost {
+  position: absolute;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 8rem;
+  height: 11rem;
+  padding: 12px;
+  border-radius: var(--r-card);
+  background: var(--ground);
+  color: var(--ink);
+  pointer-events: none;
+  box-shadow:
+    var(--shadow-pop),
+    inset 0 0 0 2px var(--live);
+  transform: translate(-50%, -40%) rotate(-3deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-hand-card {
+    transition: none;
+  }
 }

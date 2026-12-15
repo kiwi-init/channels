@@ -35,6 +35,11 @@ test("every stamped file in the repo takes the tag's version, and only its versi
   expect(app.match(/Channels-9\.8\.7-/g)?.length).toBe(4);
 });
 
+test("bun.lock carries the desktop app's version, so bun install leaves the tree clean", async () => {
+  const desktop = (await Bun.file("desktop/package.json").json()).version;
+  expect((await Bun.file("bun.lock").text()).match(/"name": "kiwi-desktop",\s*"version": "([^"]*)"/)?.[1]).toBe(desktop);
+});
+
 test("a file whose version moved out of reach fails the stamp instead of shipping stale", () => {
   expect(() => stampText("site/app.js", 'const DOWNLOADS = [{ file: "Channels-latest.dmg" }];', "1.0.0")).toThrow("site/app.js");
   expect(() => stampText("src/version.ts", "export const VERSION = `1`;", "1.0.0")).toThrow("src/version.ts");

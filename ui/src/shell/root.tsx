@@ -7,7 +7,7 @@ import { Boundary, Crashed } from "~/kit/boundary"
 import { later } from "~/kit/later"
 import { Toasts, useToasts } from "~/kit/toasts"
 import type { App } from "~/model"
-import { ActContext, AppContext, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, PrefsContext, TilesContext } from "~/nav"
+import { ActContext, AppContext, historyButton, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, PrefsContext, TilesContext } from "~/nav"
 import { keyRan, onCommand } from "~/kit/commands"
 import { mod } from "~/kit/keys"
 import { ContextMenus } from "~/kit/menu-open"
@@ -257,15 +257,28 @@ function LimitWatch() {
 
 function useHistoryKeys(go: (go: Go) => void, modal: boolean) {
   useEffect(() => {
+    const free = () => document.querySelectorAll("dialog[open]").length <= (modal ? 1 : 0)
     const onKey = (e: KeyboardEvent) => {
       const step = historyStep(e)
-      if (!step || e.defaultPrevented || document.querySelectorAll("dialog[open]").length > (modal ? 1 : 0)) return
+      if (!step || e.defaultPrevented || !free()) return
       e.preventDefault()
       keyRan(step)
       go({ to: "history", step })
     }
+    const onButton = (e: MouseEvent) => {
+      const step = historyButton(e)
+      if (!step) return
+      e.preventDefault()
+      if (e.type === "mouseup" && free()) go({ to: "history", step })
+    }
     window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
+    window.addEventListener("mousedown", onButton)
+    window.addEventListener("mouseup", onButton)
+    return () => {
+      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("mousedown", onButton)
+      window.removeEventListener("mouseup", onButton)
+    }
   }, [go, modal])
 }
 

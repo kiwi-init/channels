@@ -234,6 +234,7 @@ jobs:
             src/version.ts
             package.json
             desktop/package.json
+            bun.lock
             site/app.js
             site/README.md
             CHANGELOG.md

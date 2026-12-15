@@ -34,9 +34,10 @@ desktop window. An issue is a control under another one, a target under 24px, te
 edge 1 or 2px off its neighbours, a boxed control off the 8px grid, a lone edge near a common one, or anything that can scroll
 sideways. Exits 1 when any shot has one.
 
-  bun scripts/ui-audit.ts [--dist ui/dist] [--only channel,specs] [--size 1710x1074,1000x760] [--browser webkit|chromium] [--theme dark|light] [--json out.json]
+  bun scripts/ui-audit.ts [--dist ui/dist] [--only channel,specs] [--size 1710x1074,1000x760] [--browser webkit|chromium] [--theme dark|light] [--v2] [--json out.json]
 
-Without --dist it builds ui/ into a temporary folder first. Shots: ${SHOTS.join(", ")}.
+Without --dist it builds ui/ into a temporary folder first. --v2 audits the v2 look (?v2=1). SMOKE_CHROMIUM=<path> runs
+--browser chromium on that Chromium instead of Playwright's own. Shots: ${SHOTS.join(", ")}.
 Sizes: ${SIZES.join(", ")} unless --size names others.`);
   process.exit(0);
 }
@@ -54,6 +55,7 @@ const list = (name: string, all: string[]): string[] =>
 const engine = flag("--browser") ?? "webkit";
 if (engine !== "webkit" && engine !== "chromium") throw new Error(`--browser is webkit or chromium, not ${engine}`);
 const theme = flag("--theme") ?? "dark";
+const look = process.argv.includes("--v2") ? "&v2=1" : "";
 const shots = list("--only", SHOTS);
 const sizes = list("--size", SIZES).map((size) => {
   const [width, height] = size.split("x").map(Number);
@@ -88,7 +90,7 @@ interface Found {
 }
 
 const found: Found[] = [];
-const browser = await (engine === "webkit" ? webkit : chromium).launch();
+const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined }));
 try {
   for (const { width, height } of sizes) {
     for (const shot of shots) {
@@ -102,7 +104,7 @@ try {
           // No storage in this browser: the overlay stays off and the wait below says so.
         }
       });
-      await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&theme=${theme}`);
+      await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&theme=${theme}${look}`);
       await page.waitForSelector('.bp-note[aria-label^="bp: audit"]', { state: "attached", timeout: 15000 });
       await page.waitForTimeout(1200);
       const issues = await page.evaluate(() => [...document.querySelectorAll(".bp-note")].map((note) => note.getAttribute("aria-label") ?? "").filter((label) => label.startsWith("bp: issue")));
