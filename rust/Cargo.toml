@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kiwi-proto", "kiwi-core", "kiwi-ipc", "kiwi-daemon", "kiwi-harness", "kiwi-cli", "kiwi"]
+members = ["kiwi-proto", "kiwi-core", "kiwi-ipc", "kiwi-daemon", "kiwi-harness", "kiwi-cli", "channels"]
 
 [workspace.package]
 version = "0.0.0"

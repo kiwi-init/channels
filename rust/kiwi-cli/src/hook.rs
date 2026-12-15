@@ -12,7 +12,9 @@ use std::time::Duration;
 
 /// A hook started from inside another one (a shim that resolves back to a
 /// hook, a harness a hook started) does nothing and ends at once.
-pub const IN_HOOK_ENV: &str = "KIWI_IN_HOOK";
+pub const IN_HOOK_ENV: &str = "CHANNELS_IN_HOOK";
+/// Today's name for it, set by the TypeScript kiwi; read for one more release.
+pub const IN_HOOK_ENV_OLD: &str = "KIWI_IN_HOOK";
 
 /// Today's budgets: most hooks 1.8 s, a session's start 5 s.
 pub const HOOK_MS: u64 = 1_800;
@@ -43,7 +45,7 @@ pub fn deadline(event: &str, harness: Option<&str>, raw_input: &str) -> Option<u
 
 /// `args` is everything after `hook`.
 pub fn run(args: &[String]) -> i32 {
-    if std::env::var_os(IN_HOOK_ENV).is_some() {
+    if std::env::var_os(IN_HOOK_ENV).is_some() || std::env::var_os(IN_HOOK_ENV_OLD).is_some() {
         return 0;
     }
     let mut event = "";
@@ -61,9 +63,11 @@ pub fn run(args: &[String]) -> i32 {
         }
         i += 1;
     }
-    let harness = harness
-        .map(str::to_string)
-        .or_else(|| std::env::var("KIWI_HARNESS").ok().filter(|h| !h.is_empty()));
+    let harness = harness.map(str::to_string).or_else(|| {
+        ["CHANNELS_HARNESS", "KIWI_HARNESS"]
+            .iter()
+            .find_map(|k| std::env::var(k).ok().filter(|h| !h.is_empty()))
+    });
 
     let mut raw = String::new();
     if !std::io::stdin().is_terminal() {
@@ -107,7 +111,7 @@ pub fn run(args: &[String]) -> i32 {
         Err(e) => {
             let _ = writeln!(
                 std::io::stderr(),
-                "kiwi: hooks are off until this is fixed: {}",
+                "channels: hooks are off until this is fixed: {}",
                 e.line()
             );
             0

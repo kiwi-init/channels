@@ -16,7 +16,7 @@ pub mod tree;
 use clap::{CommandFactory, Parser};
 use output::Style;
 use serde_json::{Map, Value};
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 
 /// The release build stamps KIWI_VERSION; the installer checks the last word of `--version`.
 pub const VERSION: &str = match option_env!("KIWI_VERSION") {
@@ -24,8 +24,22 @@ pub const VERSION: &str = match option_env!("KIWI_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// The name help, completions and every `fix:` line use. `chn` is the same binary.
+pub const NAME: &str = "channels";
+
 /// Run one command line (without the program name). Returns the exit code.
 pub fn run(args: &[String]) -> i32 {
+    run_as(NAME, args)
+}
+
+/// What the binary was started as (`channels`, `chn` or the old `kiwi`), from argv0.
+pub fn invoked_as(argv0: &str) -> &str {
+    let file = argv0.rsplit(['/', '\\']).next().unwrap_or(argv0);
+    file.strip_suffix(".exe").unwrap_or(file)
+}
+
+/// Run one command line started under `name`. Returns the exit code.
+pub fn run_as(name: &str, args: &[String]) -> i32 {
     // The hook fast path: no argument parser, no allocation it doesn't need.
     if args.first().map(String::as_str) == Some("hook") {
         return hook::run(&args[1..]);
@@ -34,7 +48,7 @@ pub fn run(args: &[String]) -> i32 {
         args.first().map(String::as_str),
         Some("version" | "--version" | "-V")
     ) {
-        println!("kiwi {VERSION}");
+        println!("{NAME} {VERSION}");
         return 0;
     }
     let no_color = args.iter().any(|a| a == "--no-color");
@@ -44,25 +58,35 @@ pub fn run(args: &[String]) -> i32 {
         let old = &args[aliases::command_index(args).unwrap_or(0)];
         let _ = writeln!(
             std::io::stderr(),
-            "{} `kiwi {old}` is now `{}`",
-            s.dim("kiwi:"),
+            "{} `{name} {old}` is now `{}`",
+            s.dim("channels:"),
             s.bold(&spelling)
         );
         argv = new;
+    } else if name == "kiwi" && std::io::stderr().is_terminal() {
+        // Run as the old name: one line, on a terminal only (never in hooks or pipes).
+        let s = Style::stderr(no_color);
+        let _ = writeln!(
+            std::io::stderr(),
+            "{} `kiwi` is now `channels` (or `chn`); the kiwi name goes away next release",
+            s.dim("channels:")
+        );
     }
-    let cli = match tree::Cli::try_parse_from(
-        std::iter::once("kiwi".to_string()).chain(argv.iter().cloned()),
+    let shown = if name == "chn" { "chn" } else { NAME };
+    let mut cli = match tree::Cli::try_parse_from(
+        std::iter::once(shown.to_string()).chain(argv.iter().cloned()),
     ) {
         Ok(cli) => cli,
         Err(e) => return usage(e, &argv),
     };
+    cli.global.fill_from_env();
     if cli.version {
-        println!("kiwi {VERSION}");
+        println!("{NAME} {VERSION}");
         return 0;
     }
     if let Some(tree::Noun::Completions(c)) = &cli.noun {
         let mut buf = Vec::new();
-        clap_complete::generate(c.shell, &mut tree::Cli::command(), "kiwi", &mut buf);
+        clap_complete::generate(c.shell, &mut tree::Cli::command(), shown, &mut buf);
         let _ = std::io::stdout().write_all(&buf);
         return 0;
     }
@@ -111,9 +135,9 @@ fn daemon_here(style: Style, json: bool, d: &tree::Daemon) -> Option<i32> {
     Some(match done {
         Ok(started) => {
             let said = if started || restart {
-                "the kiwi daemon is running"
+                "the channels daemon is running"
             } else {
-                "the kiwi daemon was already running"
+                "the channels daemon was already running"
             };
             if json {
                 println!(
@@ -237,12 +261,12 @@ fn usage(e: clap::Error, argv: &[String]) -> i32 {
                 std::io::stderr(),
                 "  {} {}",
                 s.dim("fix:"),
-                s.bold(&format!("kiwi {}", fixed.join(" ")))
+                s.bold(&format!("{NAME} {}", fixed.join(" ")))
             );
             return 2;
         }
     }
-    let mut path = vec!["kiwi".to_string(), "help".to_string()];
+    let mut path = vec![NAME.to_string(), "help".to_string()];
     let mut cmd = tree::Cli::command();
     let mut i = aliases::command_index(argv).unwrap_or(argv.len());
     while i < argv.len() {
@@ -377,7 +401,7 @@ mod tests {
             let (new, _) =
                 aliases::rewrite(&args).unwrap_or_else(|| panic!("{old} has no rewrite"));
             let parsed = tree::Cli::try_parse_from(
-                std::iter::once("kiwi".to_string()).chain(new.iter().cloned()),
+                std::iter::once(NAME.to_string()).chain(new.iter().cloned()),
             );
             assert!(
                 parsed.is_ok(),
@@ -385,6 +409,13 @@ mod tests {
                 parsed.err().map(|e| e.to_string()).unwrap_or_default()
             );
         }
+    }
+
+    #[test]
+    fn names_from_argv0() {
+        assert_eq!(invoked_as("/home/x/.channels/bin/chn"), "chn");
+        assert_eq!(invoked_as("kiwi"), "kiwi");
+        assert_eq!(invoked_as(r"C:\\x\\channels.exe"), "channels");
     }
 
     #[test]

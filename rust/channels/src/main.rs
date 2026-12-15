@@ -1,21 +1,23 @@
-//! The one kiwi binary. `kiwi daemon run` (and a bare `kiwi daemon` with no terminal, which is
-//! what service managers start) runs the daemon; everything else is a client.
+//! The one channels binary, also installed as `chn`, and as `kiwi` for one release.
+//! `channels daemon run` (and a bare `channels daemon` with no terminal, which is what service
+//! managers start) runs the daemon; everything else is a client.
 //! Owner: the cli thread (dispatch) and the release thread (packaging).
 
 use std::io::IsTerminal;
 
 fn main() {
+    let argv0 = std::env::args().next().unwrap_or_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = if runs_daemon(&args, std::io::stdout().is_terminal()) {
         kiwi_daemon::run(&args[1..])
     } else {
-        kiwi_cli::run(&args)
+        kiwi_cli::run_as(kiwi_cli::invoked_as(&argv0), &args)
     };
     std::process::exit(code);
 }
 
-/// `kiwi daemon run`, or `kiwi daemon [flags]` without a terminal. On a terminal a bare
-/// `kiwi daemon` shows the daemon's state instead.
+/// `channels daemon run`, or `channels daemon [flags]` without a terminal. On a terminal a
+/// bare `channels daemon` shows the daemon's state instead.
 fn runs_daemon(args: &[String], tty: bool) -> bool {
     if args.first().map(String::as_str) != Some("daemon") {
         return false;

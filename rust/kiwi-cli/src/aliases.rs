@@ -167,7 +167,7 @@ pub fn rewrite(args: &[String]) -> Option<(Vec<String>, String)> {
 
 fn finish(args: &[String], at: usize, new: Vec<String>, skip: usize) -> (Vec<String>, String) {
     let rest = &args[(at + 1 + skip).min(args.len())..];
-    let mut spelling = String::from("kiwi");
+    let mut spelling = String::from(crate::NAME);
     for w in new.iter().map(String::as_str).chain(
         rest.iter()
             .map(String::as_str)
@@ -256,8 +256,8 @@ mod tests {
     #[test]
     fn spelling_shown() {
         let (_, said) = rewrite(&v("unlock build")).unwrap();
-        assert_eq!(said, "kiwi lock release build");
+        assert_eq!(said, "channels lock release build");
         let (_, said) = rewrite(&v("ask-human hi")).unwrap();
-        assert_eq!(said, "kiwi send --human hi");
+        assert_eq!(said, "channels send --human hi");
     }
 }

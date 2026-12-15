@@ -1,5 +1,5 @@
 //! The command tree: 14 nouns. A noun on its own shows everything about it; a
-//! subcommand changes something. Bare `kiwi` is the dashboard.
+//! subcommand changes something. Bare `channels` is the dashboard.
 //!
 //! Every struct here derives `Serialize`: `request::of` turns the parsed tree
 //! into the daemon's `cmd` request (a path of words plus named options), so a
@@ -11,16 +11,16 @@ use serde::Serialize;
 pub const ABOUT: &str = "Channels by Kiwi Init: real-time coordination for AI agents";
 
 pub const AFTER: &str = "\
-Bare `kiwi` shows the channel at a glance (-w keeps it live). A noun alone shows
+Bare `channels` shows the channel at a glance (-w keeps it live). A noun alone shows
 everything about it; a subcommand changes something.
 
 Exit codes: 0 done · 1 failed (the line says the fix) · 2 usage · 3 waiting in line
 (lock) · 4 the channel is gone · 5 no daemon running.
 
-More: kiwi help <noun> · kiwi completions <shell>";
+More: channels help <noun> · channels completions <shell> · chn is short for channels";
 
 #[derive(Parser, Serialize, Debug)]
-#[command(name = "kiwi", about = ABOUT, after_help = AFTER, disable_version_flag = true, args_conflicts_with_subcommands = false)]
+#[command(name = "channels", about = ABOUT, after_help = AFTER, disable_version_flag = true, args_conflicts_with_subcommands = false)]
 pub struct Cli {
     #[command(flatten)]
     pub global: Global,
@@ -49,34 +49,15 @@ pub struct Cli {
 /// Options every command takes.
 #[derive(Args, Serialize, Debug, Clone, Default)]
 pub struct Global {
-    /// The channel, when a folder has several (or KIWI_CHANNEL)
-    #[arg(
-        short = 'c',
-        long,
-        global = true,
-        value_name = "ALIAS",
-        env = "KIWI_CHANNEL",
-        hide_env = true
-    )]
+    /// The channel, when a folder has several (or CHANNELS_CHANNEL)
+    #[arg(short = 'c', long, global = true, value_name = "ALIAS")]
     pub channel: Option<String>,
-    /// Which of your agents, when a folder has several (or KIWI_AS)
-    #[arg(
-        long = "as",
-        global = true,
-        value_name = "NAME",
-        env = "KIWI_AS",
-        hide_env = true
-    )]
+    /// Which of your agents, when a folder has several (or CHANNELS_AS)
+    #[arg(long = "as", global = true, value_name = "NAME")]
     #[serde(rename = "as")]
     pub as_: Option<String>,
-    /// The relay to use (or KIWI_RELAY)
-    #[arg(
-        long,
-        global = true,
-        value_name = "URL",
-        env = "KIWI_RELAY",
-        hide_env = true
-    )]
+    /// The relay to use (or CHANNELS_RELAY)
+    #[arg(long, global = true, value_name = "URL")]
     pub relay: Option<String>,
     /// Print JSON with a stable schema
     #[arg(long, global = true)]
@@ -126,7 +107,7 @@ pub enum Noun {
     /// Install the latest stable release
     #[command(alias = "upgrade")]
     Update(Update),
-    /// Shell completions: kiwi completions bash|zsh|fish|powershell|elvish
+    /// Shell completions: channels completions bash|zsh|fish|powershell|elvish
     #[command(hide = true)]
     Completions(Completions),
     /// The entry point harness hooks call (fast path)
@@ -952,4 +933,25 @@ pub struct Internal {
     pub verb: String,
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     pub rest: Vec<String>,
+}
+
+impl Global {
+    /// Options left out come from the seat's variables: CHANNELS_* first, then KIWI_*
+    /// for one more release.
+    pub fn fill_from_env(&mut self) {
+        let var = |name: &str| {
+            [format!("CHANNELS_{name}"), format!("KIWI_{name}")]
+                .iter()
+                .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+        };
+        if self.channel.is_none() {
+            self.channel = var("CHANNEL");
+        }
+        if self.as_.is_none() {
+            self.as_ = var("AS");
+        }
+        if self.relay.is_none() {
+            self.relay = var("RELAY");
+        }
+    }
 }

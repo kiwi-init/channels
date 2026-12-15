@@ -53,7 +53,8 @@ pub fn start() -> Result<bool, Error> {
         .stdin(Stdio::null())
         .stdout(log)
         .stderr(log2)
-        .env_remove(crate::hook::IN_HOOK_ENV);
+        .env_remove(crate::hook::IN_HOOK_ENV)
+        .env_remove(crate::hook::IN_HOOK_ENV_OLD);
     detach(&mut cmd);
     cmd.spawn()
         .map_err(|e| Error::Io(format!("couldn't start the daemon: {e}")))?;
@@ -70,7 +71,7 @@ pub fn start() -> Result<bool, Error> {
             READY_WAIT.as_secs(),
             home.join("daemon.log").display()
         ),
-        fix: Some("kiwi doctor".into()),
+        fix: Some("channels doctor".into()),
         exit: None,
     })
 }

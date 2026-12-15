@@ -12,7 +12,17 @@ const TAGS: &[&str] = &["noun", "sub", "spec"];
 
 /// Environment the daemon needs to know who's asking and from where.
 const ENV_PREFIXES: &[&str] = &[
-    "KIWI_", "CLAUDE_", "CODEX_", "GEMINI_", "CURSOR_", "GROK_", "KIMI_", "MIMO_", "ZCODE_", "PI_",
+    "CHANNELS_",
+    "KIWI_",
+    "CLAUDE_",
+    "CODEX_",
+    "GEMINI_",
+    "CURSOR_",
+    "GROK_",
+    "KIMI_",
+    "MIMO_",
+    "ZCODE_",
+    "PI_",
     "AGY_",
 ];
 const ENV_NAMES: &[&str] = &["TMUX", "TMUX_PANE", "TERM_PROGRAM", "SSH_CONNECTION"];
@@ -140,7 +150,7 @@ mod tests {
     use clap::Parser;
 
     fn req(line: &str) -> CmdParams {
-        let mut argv = vec!["kiwi"];
+        let mut argv = vec!["channels"];
         argv.extend(line.split_whitespace());
         of(&Cli::try_parse_from(argv).unwrap())
     }

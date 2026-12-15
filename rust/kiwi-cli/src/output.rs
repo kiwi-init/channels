@@ -62,7 +62,7 @@ impl Style {
 /// An error line, and the command that fixes it.
 pub fn error(style: Style, line: &str, fix: Option<&str>) {
     let mut e = std::io::stderr().lock();
-    let _ = writeln!(e, "{} {line}", style.red(&style.bold("kiwi:")));
+    let _ = writeln!(e, "{} {line}", style.red(&style.bold("channels:")));
     if let Some(fix) = fix {
         let _ = writeln!(e, "  {} {}", style.dim("fix:"), style.bold(fix));
     }

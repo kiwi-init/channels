@@ -12,14 +12,23 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// `$KIWI_HOME`, else `~/.kiwi`.
+/// `$CHANNELS_HOME`, else `$KIWI_HOME` (one more release), else `~/.channels`, else
+/// `~/.kiwi` on a computer the daemon hasn't moved yet.
 pub fn home() -> PathBuf {
-    if let Some(h) = std::env::var_os("KIWI_HOME").filter(|h| !h.is_empty()) {
-        return PathBuf::from(h);
+    for var in ["CHANNELS_HOME", "KIWI_HOME"] {
+        if let Some(h) = std::env::var_os(var).filter(|h| !h.is_empty()) {
+            return PathBuf::from(h);
+        }
     }
     let base =
         std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
-    PathBuf::from(base).join(".kiwi")
+    let channels = PathBuf::from(&base).join(".channels");
+    let kiwi = PathBuf::from(base).join(".kiwi");
+    if channels.exists() || !kiwi.exists() {
+        channels
+    } else {
+        kiwi
+    }
 }
 
 fn read_token(home: &Path) -> Option<String> {
@@ -48,21 +57,21 @@ impl Error {
     /// The line to print after "kiwi: ".
     pub fn line(&self) -> String {
         match self {
-            Error::NoDaemon(p) => format!("no kiwi daemon is running on {}", p.display()),
+            Error::NoDaemon(p) => format!("no channels daemon is running on {}", p.display()),
             Error::Refused { error, .. } => error.clone(),
-            Error::Io(e) => format!("lost the kiwi daemon: {e}"),
+            Error::Io(e) => format!("lost the channels daemon: {e}"),
             Error::Timeout => {
-                "the kiwi daemon didn't answer in time; it may be busy or stuck".into()
+                "the channels daemon didn't answer in time; it may be busy or stuck".into()
             }
         }
     }
     /// The command that fixes it.
     pub fn fix(&self) -> Option<String> {
         match self {
-            Error::NoDaemon(_) => Some("kiwi daemon start".into()),
+            Error::NoDaemon(_) => Some("channels daemon start".into()),
             Error::Refused { fix, .. } => fix.clone(),
-            Error::Io(_) => Some("kiwi daemon restart".into()),
-            Error::Timeout => Some("kiwi doctor".into()),
+            Error::Io(_) => Some("channels daemon restart".into()),
+            Error::Timeout => Some("channels doctor".into()),
         }
     }
     pub fn exit(&self) -> i32 {
@@ -255,12 +264,12 @@ mod tests {
     #[test]
     fn settles_refusals_with_fix() {
         let m: Map<String, Value> = serde_json::from_str(
-            r#"{"id":1,"ok":false,"error":"no seat here","fix":"kiwi channel join CODE","exit":4}"#,
+            r#"{"id":1,"ok":false,"error":"no seat here","fix":"channels channel join CODE","exit":4}"#,
         )
         .unwrap();
         let e = settle(m).unwrap_err();
         assert_eq!(e.line(), "no seat here");
-        assert_eq!(e.fix().as_deref(), Some("kiwi channel join CODE"));
+        assert_eq!(e.fix().as_deref(), Some("channels channel join CODE"));
         assert_eq!(e.exit(), 4);
     }
 
@@ -311,7 +320,7 @@ mod tests {
             .err()
             .unwrap();
         assert!(matches!(e, Error::NoDaemon(_)));
-        assert_eq!(e.fix().as_deref(), Some("kiwi daemon start"));
+        assert_eq!(e.fix().as_deref(), Some("channels daemon start"));
         assert_eq!(e.exit(), 5);
     }
 }
