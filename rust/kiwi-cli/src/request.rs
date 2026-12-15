@@ -1,0 +1,209 @@
+//! The parsed command tree as the daemon's `cmd` request: the path of words,
+//! named options by their flag spelling, positionals in order under `"_"`.
+
+use crate::tree::Cli;
+use clap::CommandFactory;
+use kiwi_ipc::CmdParams;
+use serde_json::{Map, Value};
+use std::io::{IsTerminal, Read};
+
+/// The tag fields the tree's enums carry, outermost first.
+const TAGS: &[&str] = &["noun", "sub", "spec"];
+
+/// Environment the daemon needs to know who's asking and from where.
+const ENV_PREFIXES: &[&str] = &[
+    "KIWI_", "CLAUDE_", "CODEX_", "GEMINI_", "CURSOR_", "GROK_", "KIMI_", "MIMO_", "ZCODE_", "PI_",
+    "AGY_",
+];
+const ENV_NAMES: &[&str] = &["TMUX", "TMUX_PANE", "TERM_PROGRAM", "SSH_CONNECTION"];
+/// Never sent: secrets that happen to share a prefix.
+const ENV_NEVER: &[&str] = &["KEY", "TOKEN", "SECRET", "PASSWORD"];
+
+pub fn env() -> Map<String, Value> {
+    let mut m = Map::new();
+    for (k, v) in std::env::vars_os() {
+        let (Some(k), Some(v)) = (k.to_str(), v.to_str()) else {
+            continue;
+        };
+        let wanted = ENV_NAMES.contains(&k) || ENV_PREFIXES.iter().any(|p| k.starts_with(p));
+        if wanted && !ENV_NEVER.iter().any(|n| k.contains(n)) {
+            m.insert(k.to_string(), Value::String(v.to_string()));
+        }
+    }
+    m
+}
+
+/// Commands whose text comes from stdin when it isn't given (as today).
+fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
+    let p: Vec<&str> = path.iter().map(String::as_str).collect();
+    let field = match p.as_slice() {
+        ["send"] | ["reply"] | ["msg", "edit"] => "text",
+        ["memory", "set"] => "value",
+        ["msg", "query"] => "sql",
+        _ => return false,
+    };
+    let given = |k: &str| args.get(k).is_some_and(|v| !v.is_null());
+    !given(field) && !given("file")
+}
+
+pub fn of(cli: &Cli) -> CmdParams {
+    let mut v = match serde_json::to_value(cli) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    let noun = match v.remove("noun") {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    let global = match v.remove("global") {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    // Bare `kiwi`: the dashboard's own flags. Otherwise the noun's.
+    let stream = cli.noun.is_none() && cli.watch;
+    v.remove("watch");
+    let mut fields = if cli.noun.is_some() { noun } else { v };
+
+    let mut path = Vec::new();
+    for tag in TAGS {
+        if let Some(Value::String(word)) = fields.remove(*tag) {
+            path.push(word);
+        }
+    }
+    let positional = positionals(&path);
+    let mut args = Map::new();
+    let mut rest = Vec::new();
+    for id in &positional {
+        match fields.remove(id) {
+            Some(Value::Array(items)) => rest.extend(items),
+            Some(Value::Null) | None => {}
+            Some(x) => rest.push(x),
+        }
+    }
+    for (k, val) in fields.into_iter().chain(global) {
+        if matches!(val, Value::Null | Value::Bool(false))
+            || val.as_array().is_some_and(Vec::is_empty)
+        {
+            continue;
+        }
+        args.insert(k.replace('_', "-"), val);
+    }
+    // Positionals also stay readable by name for the daemon's convenience.
+    if !rest.is_empty() {
+        args.insert("_".into(), Value::Array(rest));
+    }
+    if reads_stdin(&path, &named(&args, &positional)) {
+        let mut stdin = std::io::stdin();
+        let mut text = String::new();
+        if !stdin.is_terminal() && stdin.read_to_string(&mut text).is_ok() && !text.is_empty() {
+            args.insert("stdin".into(), Value::String(text));
+        }
+    }
+    CmdParams {
+        path,
+        args,
+        cwd: std::env::current_dir().unwrap_or_default(),
+        env: env(),
+        json: cli.global.json,
+        stream,
+    }
+}
+
+/// The positional values by their field name, for the stdin rule.
+fn named(args: &Map<String, Value>, ids: &[String]) -> Map<String, Value> {
+    let mut m = args.clone();
+    if let Some(Value::Array(items)) = args.get("_") {
+        for (id, v) in ids.iter().zip(items) {
+            m.insert(id.clone(), v.clone());
+        }
+    }
+    m
+}
+
+/// The positional argument ids of the command at `path`, in order.
+pub fn positionals(path: &[String]) -> Vec<String> {
+    let mut cmd = Cli::command();
+    for word in path {
+        match cmd.find_subcommand(word) {
+            Some(sub) => cmd = sub.clone(),
+            None => return vec![],
+        }
+    }
+    cmd.get_positionals()
+        .map(|a| a.get_id().to_string())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    fn req(line: &str) -> CmdParams {
+        let mut argv = vec!["kiwi"];
+        argv.extend(line.split_whitespace());
+        of(&Cli::try_parse_from(argv).unwrap())
+    }
+
+    #[test]
+    fn dashboard() {
+        let r = req("-w --since 24h");
+        assert!(r.path.is_empty());
+        assert!(r.stream);
+        assert_eq!(r.args["since"], "24h");
+        assert!(!r.args.contains_key("watch"));
+    }
+
+    #[test]
+    fn nouns_and_subcommands() {
+        let r = req("task add Fix --ask 12 --start --then merge");
+        assert_eq!(r.path, ["task", "add"]);
+        assert_eq!(r.args["_"], serde_json::json!(["Fix"]));
+        assert_eq!(r.args["ask"], "12");
+        assert_eq!(r.args["start"], true);
+        assert_eq!(r.args["then"], serde_json::json!(["merge"]));
+        assert!(!r.args.contains_key("owner"));
+
+        let r = req("task");
+        assert_eq!(r.path, ["task"]);
+        assert!(r.args.is_empty());
+
+        let r = req("task spec tick 4 words --undo");
+        assert_eq!(r.path, ["task", "spec", "tick"]);
+        assert_eq!(r.args["_"], serde_json::json!(["4", "words"]));
+        assert_eq!(r.args["undo"], true);
+
+        let r = req("agent runner --dry-run");
+        assert_eq!(r.path, ["agent", "runner"]);
+        assert_eq!(r.args["dry-run"], true);
+
+        let r = req("task steps T7 skip 3 why");
+        assert_eq!(r.args["_"], serde_json::json!(["T7", "skip", "3", "why"]));
+    }
+
+    #[test]
+    fn globals_and_json() {
+        let r = req("-c ch --as bob --json msg -n 5");
+        assert_eq!(r.path, ["msg"]);
+        assert_eq!(r.args["channel"], "ch");
+        assert_eq!(r.args["as"], "bob");
+        assert_eq!(r.args["count"], 5);
+        assert!(r.json);
+    }
+
+    #[test]
+    fn internal_passes_everything() {
+        let r = req("internal context-line on --x");
+        assert_eq!(r.path, ["internal"]);
+        assert_eq!(
+            r.args["_"],
+            serde_json::json!(["context-line", "on", "--x"])
+        );
+    }
+
+    #[test]
+    fn env_keeps_secrets_out() {
+        let m = env();
+        assert!(m.keys().all(|k| !k.contains("TOKEN") && !k.contains("KEY")));
+    }
+}
