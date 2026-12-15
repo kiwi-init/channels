@@ -29,6 +29,7 @@ import { isSideKey } from "~/shell/side"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
+import { useStepKeys } from "~/v2/step-keys"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
 import { PALETTE_TOGGLE, V2_PALETTE } from "~/v2/flag"
@@ -102,6 +103,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const closeNeeds = useCallback(() => setNeedsAt(null), [])
   const toggleNeeds = () => setNeedsAt(needsOpen || !channel ? null : channel.code)
   useLetIn(channel)
+  useStepKeys()
   const nicks = useNicknames()
   useWindowTitle(windowTitle([thread ? wordsPlain(thread.title, nicks) : typeof crumb === "string" ? crumb : null, channel?.title], BASE_TITLE))
   useMenuKeys(side)
