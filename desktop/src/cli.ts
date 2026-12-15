@@ -135,24 +135,9 @@ function linked(dest: string): string | null {
  * dest pointed at before stays; older ones go. Anything that fails leaves dest as it was.
  */
 async function installVersion(bundled: string, version: string, dest: string, bun: string | null = null): Promise<string> {
+  const exe = await versioned(bundled, version, dest, bun);
   const root = versionsDir(path.dirname(dest));
-  const folder = path.join(root, versionFolder(version));
-  const exe = path.join(folder, path.basename(dest));
-  const ready =
-    fs.existsSync(exe) &&
-    (await verify(exe, version).then(
-      () => true,
-      () => false,
-    ));
-  if (!ready) {
-    try {
-      await place(bundled, exe, bun, dest);
-      await verify(exe, version);
-    } catch (e) {
-      await fs.promises.rm(folder, { recursive: true, force: true });
-      throw e;
-    }
-  }
+  const folder = path.dirname(exe);
   const was = linked(dest);
   if (path.resolve(was ?? "") !== path.resolve(exe)) await point(exe, dest);
   await prune(root, [folder, was ? path.dirname(was) : null]);
@@ -169,6 +154,32 @@ async function adopt(dest: string, version: string): Promise<void> {
   await fs.promises.chmod(exe, 0o755);
   await verify(exe, version);
   await point(exe, dest);
+}
+
+/**
+ * The app's own kiwi, unpacked and checked in its versions folder (versions/<version>/kiwi), without
+ * moving the link: the copy the app runs before (or instead of) the installed kiwi, and the same file
+ * the link points at once it's installed, so the computer holds one copy, not two.
+ */
+export async function versioned(bundled: string, version: string, dest: string = cliPath(), bun: string | null = null): Promise<string> {
+  const folder = path.join(versionsDir(path.dirname(dest)), versionFolder(version));
+  const exe = path.join(folder, path.basename(dest));
+  if (
+    fs.existsSync(exe) &&
+    (await verify(exe, version).then(
+      () => true,
+      () => false,
+    ))
+  )
+    return exe;
+  try {
+    await place(bundled, exe, bun, dest);
+    await verify(exe, version);
+  } catch (e) {
+    await fs.promises.rm(folder, { recursive: true, force: true });
+    throw e;
+  }
+  return exe;
 }
 
 async function point(exe: string, dest: string): Promise<void> {

@@ -5,7 +5,7 @@ import type { DeviceLink } from "@kiwi/core/devices.ts";
 import { certifyMachine } from "@kiwi/core/person.ts";
 import type { ComputerView } from "./bridge.ts";
 import { compareVersions } from "@kiwi/core/versions.ts";
-import { appBun, ensureOnPath, keepCli, place, type KeptCli } from "./cli.ts";
+import { appBun, ensureOnPath, keepCli, versioned, type KeptCli } from "./cli.ts";
 import { daemonAdopt, daemonHello, daemonSocketPath, daemonStop, daemonUnpair, kiwiHome, noteDaemon, spawnDaemon, trimDaemonLog, type HelloResult } from "./daemon-client.ts";
 import { keepAlive } from "./daemon-keeper.ts";
 import { host } from "./host.ts";
@@ -41,17 +41,10 @@ async function keepOwnTools(): Promise<void> {
 async function runnableKiwi(): Promise<string> {
   const bundled = bundledKiwi();
   if (!bundled.endsWith(".zst") && !bundled.endsWith(".js")) return bundled;
-  const dir = path.join(host().app.path("data"), "bin");
-  const name = `kiwi-${host().app.version()}`;
-  const unpacked = path.join(dir, name);
-  if (fs.existsSync(unpacked)) return unpacked;
-  await place(bundled, unpacked, appBun());
-  // The copy the last version ran from stays, so a daemon or agent it started can still start again;
-  // only older ones go.
-  const others = (await fs.promises.readdir(dir)).filter((old) => old.startsWith("kiwi-") && old !== name && !old.includes(".new-"));
-  const byAge = await Promise.all(others.map(async (old) => ({ old, at: (await fs.promises.stat(path.join(dir, old)).catch(() => null))?.mtimeMs ?? 0 })));
-  for (const { old } of byAge.sort((a, b) => b.at - a.at).slice(1)) await fs.promises.rm(path.join(dir, old), { force: true });
-  return unpacked;
+  // The one copy: the versions folder the installed kiwi links into. The per-version copies an older
+  // app kept in its data folder (bin/kiwi-<version>, ~115 MB each) go.
+  void fs.promises.rm(path.join(host().app.path("data"), "bin"), { recursive: true, force: true }).catch(() => undefined);
+  return versioned(bundled, host().app.version(), undefined, appBun());
 }
 
 const LOG_TRIM_EVERY_MS = 10 * 60_000;

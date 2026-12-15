@@ -165,15 +165,23 @@ test.skipIf(process.platform === "win32")(
   90_000,
 );
 
-test("the daemon's own copy: with only kiwi.js in the app, kiwiCli puts a runnable kiwi into the app's data, never hands back the .js", async () => {
+test("the daemon's own copy: with only kiwi.js in the app, kiwiCli puts a runnable kiwi in the versions folder the installed kiwi links to (one copy), never hands back the .js, and drops an older app's data copies", async () => {
   const resources = folder();
   const data = folder();
+  const dir = folder();
+  process.env["KIWI_INSTALL"] = join(dir, "bin");
   writeFileSync(join(resources, "kiwi.js"), 'if (process.argv.includes("--version")) console.log("kiwi 9.9.9");\n');
   mkdirSync(join(data, "bin"), { recursive: true });
+  writeFileSync(join(data, "bin", "kiwi-9.9.8"), "old");
   useHost(fakeHost({ packaged: true, version: "9.9.9", paths: { resources, data } }).host);
   const bin = await kiwiCli();
-  expect(bin).toBe(join(data, "bin", "kiwi-9.9.9"));
+  expect(bin).toBe(join(dir, "versions", "9.9.9", "kiwi"));
   expect(execFileSync(bin, ["--version"], { encoding: "utf8" }).trim()).toBe("kiwi 9.9.9");
+  await keepCli(join(resources, "kiwi.js"), "9.9.9", []);
+  expect(realpathSync(join(dir, "bin", "kiwi"))).toBe(realpathSync(bin));
+  expect(readdirSync(join(dir, "versions"))).toEqual(["9.9.9"]);
+  await Bun.sleep(50);
+  expect(existsSync(join(data, "bin"))).toBe(false);
 }, 30_000);
 
 test("on the app's Bun, kiwi is a few lines that run the app's kiwi.js, and a current one is kept", async () => {

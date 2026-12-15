@@ -29,13 +29,17 @@ const { values } = parseArgs({
     arch: { type: "string", default: process.arch },
     kind: { type: "string", default: "test" },
     out: { type: "string", default: "release-el/out" },
+    // Which kiwi the app carries: ts (scripts/build-cli.ts, what ships today) or rust (rust/, built
+    // here for this target with its release profile). KIWI_CLI sets it in release-build.yml.
+    kiwi: { type: "string", default: process.env["KIWI_CLI"] || "ts" },
   },
 });
 const target = values.platform as Target;
 const arch = values.arch as Arch;
 const kind = values.kind as Kind;
 if (!["mac", "linux", "win"].includes(target) || !["x64", "arm64"].includes(arch) || !["release", "test", "dev"].includes(kind))
-  throw new Error("usage: bun desktop/scripts/el-pack.ts [--platform mac|linux|win] [--arch x64|arm64] [--kind release|test|dev] [--out dir]");
+  throw new Error("usage: bun desktop/scripts/el-pack.ts [--platform mac|linux|win] [--arch x64|arm64] [--kind release|test|dev] [--out dir] [--kiwi ts|rust]");
+if (!["ts", "rust"].includes(values.kiwi)) throw new Error(`el-pack: --kiwi is ts or rust, not ${values.kiwi}`);
 
 const desktop = path.resolve(import.meta.dir, "..");
 const root = path.resolve(desktop, "..");
@@ -104,11 +108,31 @@ async function stageApp(): Promise<void> {
   );
 }
 
+const RUST_TARGET: Record<Target, Record<Arch, string>> = {
+  mac: { arm64: "aarch64-apple-darwin", x64: "x86_64-apple-darwin" },
+  linux: { arm64: "aarch64-unknown-linux-musl", x64: "x86_64-unknown-linux-musl" },
+  win: { arm64: "aarch64-pc-windows-msvc", x64: "x86_64-pc-windows-msvc" },
+};
+
+/** The Rust kiwi for this target, saying this app's version (KIWI_VERSION), copied to out. */
+function buildRustKiwi(out: string): void {
+  const triple = RUST_TARGET[target][arch];
+  const rust = path.join(root, "rust");
+  const env = { ...process.env, KIWI_VERSION: version, ...(target === "win" ? { RUSTFLAGS: "-C target-feature=+crt-static" } : {}) };
+  // The bin crate is channels (rust/channels); before that rename it was kiwi.
+  const bin = fs.existsSync(path.join(rust, "channels")) ? "channels" : "kiwi";
+  const r = spawnSync("cargo", ["build", "--release", "--locked", "-p", bin, "--target", triple], { cwd: rust, env, encoding: "utf8", stdio: ["ignore", "inherit", "inherit"] });
+  if (r.status !== 0) throw new Error(`el-pack: building the Rust kiwi for ${triple} failed (cargo exited ${r.status}): rustup target add ${triple}`);
+  fs.copyFileSync(path.join(rust, "target", triple, "release", target === "win" ? `${bin}.exe` : bin), out);
+  console.log(`el-pack: the Rust kiwi for ${triple}, ${mb(fs.statSync(out).size)}`);
+}
+
 function stageResources(): void {
   fs.mkdirSync(resources, { recursive: true });
   fs.writeFileSync(path.join(resources, "version.json"), JSON.stringify({ identifier, version, channel: shell.channel }));
   const kiwi = path.join(stage, exe);
-  must("bun", [path.join(root, "scripts", "build-cli.ts"), "--target", bunTarget, "--outfile", kiwi], `building kiwi for ${bunTarget}`);
+  if (values.kiwi === "rust") buildRustKiwi(kiwi);
+  else must("bun", [path.join(root, "scripts", "build-cli.ts"), "--target", bunTarget, "--outfile", kiwi], `building kiwi for ${bunTarget}`);
   if (target === "mac") {
     const sign = identity ? ["--options", "runtime", "--timestamp", "--entitlements", entitlements, "--sign", identity] : ["--sign", "-"];
     must("codesign", ["--force", ...sign, kiwi], "signing kiwi");
