@@ -64,7 +64,10 @@ export const scheduleCommands: Record<string, Command> = {
       if (zoned && opt.tz !== undefined) return yield* die(`give the zone once, with --tz or with tz= in --when; ${USAGE}`);
       const tz = opt.tz ?? (was?.when.tz && !zoned ? was.when.tz : localZone());
       const when = readWhen(zoned ? asked : `${asked} tz=${tz}`);
-      if (!when) return yield* die(`--when takes daily 09:00, weekdays 09:00, weekends 10:30, mon,wed,fri 14:00 or hourly :15 (and --tz takes a zone like America/Sao_Paulo); not "${zoned ? asked : `${asked} --tz ${tz}`}"`);
+      if (!when)
+        return yield* die(
+          `--when takes daily 09:00, weekdays 09:00, weekends 10:30, mon,wed,fri 14:00 or hourly :15 (and --tz takes a zone like America/Sao_Paulo); not "${zoned ? asked : `${asked} --tz ${tz}`}"`,
+        );
       const edited = editedSchedule(was, when, prompt || was?.prompt || "");
       if ("why" in edited) return yield* die(`${edited.why}; ${USAGE}`);
       yield* s.setFact(key, scheduleText(edited));
