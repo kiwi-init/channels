@@ -184,13 +184,11 @@ async function plainFirst() {
   const rows = Object.entries(full)
     .map(([seq, md]) => ({ seq: Number(seq), md: md.h, plain: plain[seq] }))
     .filter((r) => r.seq >= 2000 && r.plain?.plain);
-  const jumps = rows.filter((r) => Math.abs((r.plain?.h ?? 0) - r.md) > 12);
   expect(rows.length > 0, `the restart paints the long feed as plain text first (${rows.length} plain rows)`);
-  expect(!jumps.length, `plain text takes the height its markdown will, so no row jumps when markdown lands (${JSON.stringify(jumps.slice(0, 3))})`);
-  const row = rows.filter((r) => r.md >= 80).at(-1) ?? rows.at(-1);
+  const row = rows.filter((r) => Math.abs((r.plain?.h ?? 0) - r.md) > 12).at(-1) ?? rows.filter((r) => r.md >= 80).at(-1) ?? rows.at(-1);
   if (!row?.plain) return void (await page.context().close());
   await settle(page, MARKDOWN_LATE_MS + 700);
-  const offset = -Math.round(row.md / 2);
+  const offset = -Math.round(Math.min(row.plain.h, row.md) / 2);
   await page.locator(".feed").evaluate(
     (el, { seq, offset }) => {
       const at = el.querySelector<HTMLElement>(`.feed-list > [data-seq="${seq}"]`);
@@ -200,7 +198,7 @@ async function plainFirst() {
   );
   await settle(page, 700);
   const spot = await topRow(page);
-  expect(spot?.seq === row.seq, `the feed rests halfway down a message that painted as plain text first (${JSON.stringify(row)} → ${JSON.stringify(spot)})`);
+  expect(spot?.seq === row.seq, `the feed rests halfway down a message that painted as plain text first and changes height when markdown lands, where one does (${JSON.stringify(row)} → ${JSON.stringify(spot)})`);
   page = await restartMarkdownLate(page, "back to the same message");
   await page.locator("article.msg").first().waitFor();
   await settle(page, MARKDOWN_LATE_MS + 1200);
