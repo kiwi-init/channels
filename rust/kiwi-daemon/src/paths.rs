@@ -3,12 +3,53 @@
 
 use std::path::{Path, PathBuf};
 
-/// `$KIWI_HOME`, else `~/.kiwi`.
+/// The home: `$CHANNELS_HOME`, else `$KIWI_HOME`, else `~/.channels`. A `~/.kiwi` from the
+/// TypeScript kiwi moves to `~/.channels` once and stays reachable as a symlink to it.
 pub fn kiwi_home() -> PathBuf {
-    if let Some(h) = std::env::var_os("KIWI_HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(h);
+    for var in ["CHANNELS_HOME", "KIWI_HOME"] {
+        if let Some(h) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+            return PathBuf::from(h);
+        }
     }
-    home_dir().join(".kiwi")
+    adopt_home(&home_dir())
+}
+
+/// `~/.channels`, moving `~/.kiwi` there first if only that exists. Where the move or the
+/// link back can't be made (Windows without symlink rights), `~/.kiwi` stays the home.
+pub fn adopt_home(user: &Path) -> PathBuf {
+    let new = user.join(".channels");
+    let old = user.join(".kiwi");
+    if std::fs::symlink_metadata(&new).is_ok() {
+        return new;
+    }
+    let old_is_dir = std::fs::symlink_metadata(&old)
+        .map(|m| m.is_dir())
+        .unwrap_or(false);
+    if !old_is_dir {
+        return new;
+    }
+    if std::fs::rename(&old, &new).is_err() {
+        return old;
+    }
+    if link_dir(&new, &old).is_err() {
+        // Without the link the TypeScript kiwi and the app would lose their home: put it back.
+        return if std::fs::rename(&new, &old).is_ok() {
+            old
+        } else {
+            new
+        };
+    }
+    new
+}
+
+#[cfg(unix)]
+fn link_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+fn link_dir(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(target, link)
 }
 
 fn home_dir() -> PathBuf {
@@ -57,4 +98,39 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
         f.sync_all()?;
     }
     std::fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kiwi_home_moves_once_and_links_back() {
+        let user = tempfile::tempdir().unwrap();
+        let u = user.path();
+        std::fs::create_dir(u.join(".kiwi")).unwrap();
+        std::fs::write(u.join(".kiwi/config.json"), "{}").unwrap();
+        let h = adopt_home(u);
+        assert_eq!(h, u.join(".channels"));
+        assert!(h.join("config.json").is_file());
+        if cfg!(unix) {
+            assert!(
+                std::fs::symlink_metadata(u.join(".kiwi"))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert!(
+                u.join(".kiwi/config.json").is_file(),
+                "old path still reads"
+            );
+        }
+        assert_eq!(adopt_home(u), u.join(".channels"), "only once");
+        let fresh = tempfile::tempdir().unwrap();
+        assert_eq!(adopt_home(fresh.path()), fresh.path().join(".channels"));
+        assert!(
+            !fresh.path().join(".channels").exists(),
+            "nothing made for a fresh home"
+        );
+    }
 }
