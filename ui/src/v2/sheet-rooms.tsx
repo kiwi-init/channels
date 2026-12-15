@@ -2,7 +2,7 @@ import "~/i18n/en/shell-later"
 
 import BellGlyph from "@phosphor-icons/core/light/bell-light.svg"
 import BellSlashGlyph from "@phosphor-icons/core/light/bell-slash-light.svg"
-import { useState } from "react"
+import { useId, useState } from "react"
 
 import { roomProblem } from "@kiwi/app/rooms.ts"
 import { t } from "~/i18n/i18n"
@@ -37,15 +37,7 @@ function Faces({ channel, people, inside, onFlip }: { channel: Channel; people: 
       {people.map((p) => {
         const on = inside.has(p.name)
         return (
-          <button
-            key={p.name}
-            type="button"
-            className={cx("v2-room-face", on && "is-in")}
-            aria-pressed={on}
-            title={shown(p)}
-            aria-label={t(on ? "v2.room.take.out" : "v2.room.bring.in", { name: nickname(channel, p.name) })}
-            onClick={() => onFlip(p.name)}
-          >
+          <button key={p.name} type="button" className={cx("v2-room-face", on && "is-in")} aria-pressed={on} title={shown(p)} aria-label={nickname(channel, p.name)} onClick={() => onFlip(p.name)}>
             <Avatar person={p} size="sm" />
           </button>
         )
@@ -75,6 +67,7 @@ function RoomRow({
 }) {
   const { app } = useApp()
   const [naming, setNaming] = useState(false)
+  const nameId = useId()
   const now = roomSelection(channel, room.members ?? [])
   const inside = new Set(held ? membersAfter(now, held.flips) : now)
   const who = room.members
@@ -97,14 +90,16 @@ function RoomRow({
           />
         ) : (
           <>
-            <span className="v2-room-name">{room.name}</span>
+            <span className="v2-room-name" id={nameId}>
+              {room.name}
+            </span>
             <span className="v2-room-who">{who}</span>
           </>
         )}
       </span>
       {!naming && room.members && sets && canChange && <Faces channel={channel} people={people} inside={inside} onFlip={onFlip} />}
       {!naming && sets && (
-        <button type="button" className="v2-room-act" onClick={() => setNaming(true)}>
+        <button type="button" className="v2-room-act" aria-describedby={nameId} onClick={() => setNaming(true)}>
           {t("modals.channel.settings.rename")}
         </button>
       )}

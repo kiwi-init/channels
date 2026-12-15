@@ -269,8 +269,6 @@ export default {
   "v2.quiet.lead": "リード",
   "v2.quiet.owner": "オーナー",
   "v2.quiet.set": "静かな時間 {time}",
-  "v2.room.take.out": "{name} を外す",
-  "v2.room.bring.in": "{name} を入れる",
   "v2.room.in": "{names} を追加",
   "v2.room.out": "{names} を除外",
   "v2.decide.next": "次の判断",

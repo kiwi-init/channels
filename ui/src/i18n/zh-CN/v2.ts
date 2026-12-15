@@ -268,8 +268,6 @@ export default {
   "v2.quiet.lead": "负责人",
   "v2.quiet.owner": "所有者",
   "v2.quiet.set": "安静时间 {time}",
-  "v2.room.take.out": "移出 {name}",
-  "v2.room.bring.in": "加入 {name}",
   "v2.room.in": "{names} 加入",
   "v2.room.out": "{names} 移出",
   "v2.decide.next": "下一个决定",
