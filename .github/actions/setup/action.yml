@@ -6,7 +6,9 @@ runs:
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       with:
         bun-version: 1.4.4
+    # Not on Windows: a restored node_modules there loses Bun's links, and builds fail with EPERM reading them.
     - id: nm
+      if: runner.os != 'Windows'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
