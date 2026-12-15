@@ -3685,39 +3685,6 @@
   background: var(--wash-2);
 }
 
-.v2-brand {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 10px;
-  margin-top: -4px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--r-ctl);
-  background: none;
-  color: var(--ink);
-  text-align: start;
-  cursor: pointer;
-}
-
-.v2-brand:hover {
-  background: var(--hover-grey);
-}
-
-.v2-brand-mark {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  background: currentColor;
-  -webkit-mask: url("/kiwi-mark.png") center / contain no-repeat;
-  mask: url("/kiwi-mark.png") center / contain no-repeat;
-}
-
-.v2-brand-name {
-  font: 400 1.125rem / 1.2 var(--display);
-  letter-spacing: -0.01em;
-}
-
 .v2 .spec-page {
   --spec-max: 42.5rem;
   padding: 48px var(--gutter-end) 64px var(--gutter);

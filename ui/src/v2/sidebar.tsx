@@ -151,10 +151,6 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
       <div className="v2-side-strip">
         <SideToggle open onToggle={onToggle} />
       </div>
-      <button type="button" className="v2-brand" onClick={() => after(() => go({ to: "home" }))}>
-        <span className="v2-brand-mark" aria-hidden="true" />
-        <span className="v2-brand-name">{t("v2.brand")}</span>
-      </button>
       <div className="v2-side-acts">
         <button type="button" className="v2-side-row" onClick={() => after(() => go({ to: "dialog", dialog: "new-channel" }))}>
           <Icon name="plus" size={14} />
