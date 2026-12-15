@@ -1,0 +1,85 @@
+name: footprint
+
+on:
+  pull_request:
+    branches: [v2]
+    paths:
+      - "src/**"
+      - "packages/**"
+      - "desktop/**"
+      - "package.json"
+      - "bun.lock"
+      - "scripts/footprint.ts"
+      - "scripts/footprint-budgets.json"
+      - "scripts/build-cli.ts"
+      - ".github/workflows/footprint.yml"
+  push:
+    branches: [v2]
+  workflow_dispatch:
+    inputs:
+      agents:
+        description: "Agents in the channel, the coordinator included (budgets assume 4)"
+        default: "4"
+      minutes:
+        description: "Minutes the agents work before going idle"
+        default: "3"
+
+concurrency:
+  group: footprint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: footprint / real user, linux
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Xvfb and the secret store a desktop has
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends xvfb xauth libsecret-tools gnome-keyring dbus-x11
+      - run: bun run ui:build
+      - name: The app a user downloads, from this commit
+        run: bun desktop/scripts/el-pack.ts --platform linux --arch x64 --kind test
+      - name: Install it in a fresh home, run a channel of agents, end them, quit, and hold every budget
+        env:
+          AGENTS: ${{ inputs.agents || '4' }}
+          MINUTES: ${{ inputs.minutes || '3' }}
+        run: |
+          image=$(ls desktop/release-el/out/Channels-*-linux-*.AppImage)
+          dbus-run-session -- sh -c 'printf throwaway | gnome-keyring-daemon --unlock --components=secrets >/dev/null && bun scripts/footprint.ts --app "$1" --agents "$2" --minutes "$3" --out "$4"' sh "$image" "$AGENTS" "$MINUTES" "$RUNNER_TEMP/footprint"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: footprint-linux
+          path: ${{ runner.temp }}/footprint
+          if-no-files-found: ignore
+          retention-days: 30
+
+  mac:
+    name: footprint / real user, mac
+    runs-on: depot-macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: bun run ui:build
+      - name: The app a user downloads, from this commit
+        env:
+          CSC_FOR_PULL_REQUEST: "true"
+        run: bun desktop/scripts/el-pack.ts --platform mac --arch arm64 --kind test
+      - name: Install it in a fresh home, run a channel of agents, end them, quit, and hold every budget
+        env:
+          AGENTS: ${{ inputs.agents || '4' }}
+          MINUTES: ${{ inputs.minutes || '3' }}
+        run: bun scripts/footprint.ts --app desktop/release-el/out/mac-arm64/Channels.app --agents "$AGENTS" --minutes "$MINUTES" --out "$RUNNER_TEMP/footprint"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: footprint-mac
+          path: ${{ runner.temp }}/footprint
+          if-no-files-found: ignore
+          retention-days: 30

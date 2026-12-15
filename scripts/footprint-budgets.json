@@ -1,0 +1,178 @@
+{
+  "budgets": {
+    "install.seconds": {
+      "max": 90,
+      "unit": "s",
+      "what": "from opening the app to kiwi on PATH with its daemon up"
+    },
+    "install.app_mb": {
+      "max": 160,
+      "unit": "MB",
+      "what": "the downloaded app",
+      "platform": {
+        "darwin": 310
+      }
+    },
+    "install.kiwi_copies": {
+      "max": 2,
+      "target": 1,
+      "unit": "copies",
+      "what": "kiwi binaries on disk outside the app (the app also unpacks its own copy into its data folder)",
+      "owner": "app + Rust rewrite"
+    },
+    "install.kiwi_copies_mb": {
+      "max": 250,
+      "target": 10,
+      "unit": "MB",
+      "what": "disk those kiwi binaries take",
+      "owner": "Rust rewrite"
+    },
+    "install.stale_cli": {
+      "max": 0,
+      "unit": "",
+      "what": "`kiwi` on PATH is not the app's version"
+    },
+    "install.broken_launchers": {
+      "max": 0,
+      "unit": "",
+      "what": "launchers or shims in ~/.kiwi that start a file that is gone"
+    },
+    "install.path_lines": {
+      "max": 1,
+      "unit": "lines",
+      "what": "times one shell profile adds ~/.kiwi/bin to PATH"
+    },
+    "procs.daemons_peak": {
+      "max": 1,
+      "unit": "",
+      "what": "kiwi daemons running at once"
+    },
+    "procs.deleted_exe": {
+      "max": 0,
+      "unit": "",
+      "what": "processes still running a binary an update deleted"
+    },
+    "procs.kiwi_peak": {
+      "max": 5,
+      "target": 1,
+      "unit": "processes",
+      "what": "long-lived kiwi processes with 4 agents working",
+      "owner": "Rust rewrite"
+    },
+    "procs.kiwi_per_agent": {
+      "max": 1,
+      "target": 0,
+      "unit": "per agent",
+      "what": "extra kiwi processes each agent adds",
+      "owner": "Rust rewrite"
+    },
+    "rss.daemon_mb": {
+      "max": 110,
+      "target": 15,
+      "unit": "MB",
+      "what": "kiwi daemon memory",
+      "owner": "Rust rewrite",
+      "platform": {
+        "darwin": 160
+      }
+    },
+    "rss.runner_mb": {
+      "max": 100,
+      "target": 1,
+      "unit": "MB",
+      "what": "kiwi memory per running agent",
+      "owner": "Rust rewrite",
+      "platform": {
+        "darwin": 140
+      }
+    },
+    "rss.kiwi_total_mb": {
+      "max": 450,
+      "target": 20,
+      "unit": "MB",
+      "what": "all kiwi processes together, 4 agents working",
+      "owner": "Rust rewrite",
+      "platform": {
+        "darwin": 650
+      }
+    },
+    "rss.app_total_mb": {
+      "max": 950,
+      "unit": "MB",
+      "what": "the app and its Electron helpers"
+    },
+    "cpu.idle_kiwi_pct": {
+      "max": 10,
+      "target": 0.5,
+      "unit": "% of a core",
+      "what": "all kiwi processes while 4 agents sit idle",
+      "owner": "Rust rewrite"
+    },
+    "cpu.idle_daemon_pct": {
+      "max": 4,
+      "target": 0.2,
+      "unit": "% of a core",
+      "what": "the daemon while nothing happens",
+      "owner": "Rust rewrite"
+    },
+    "cpu.idle_app_pct": {
+      "max": 3,
+      "target": 1,
+      "unit": "% of a core",
+      "what": "the app while nothing happens"
+    },
+    "work.replies_missing_pct": {
+      "max": 10,
+      "unit": "%",
+      "what": "messages to agents that got no reply (the run itself is broken above this)"
+    },
+    "disk.kiwi_state_peak_mb": {
+      "min": 100,
+      "max": 100000,
+      "unit": "MB",
+      "what": "~/.kiwi without kiwi binaries while agents work (each worker installs 40 MB, so the run is real)"
+    },
+    "disk.worktrees_left": {
+      "max": 0,
+      "unit": "",
+      "what": "ended agents' worktrees still on disk"
+    },
+    "disk.kiwi_state_mb": {
+      "max": 5,
+      "target": 2,
+      "unit": "MB",
+      "what": "~/.kiwi without kiwi binaries once agents ended"
+    },
+    "disk.home_mb": {
+      "max": 260,
+      "target": 30,
+      "unit": "MB",
+      "what": "everything the app and kiwi wrote in the home folder, once agents ended",
+      "owner": "Rust rewrite"
+    },
+    "procs.kiwi_after_end": {
+      "max": 2,
+      "target": 1,
+      "unit": "processes",
+      "what": "kiwi processes once only the coordinator is left",
+      "owner": "Rust rewrite"
+    },
+    "procs.harness_after_end": {
+      "max": 1,
+      "target": 0,
+      "unit": "processes",
+      "what": "harness processes for an idle coordinator (target: parked)",
+      "owner": "Rust rewrite"
+    },
+    "procs.left_after_quit": {
+      "max": 0,
+      "unit": "processes",
+      "what": "anything but the daemon still running after the app quit and every agent stopped"
+    },
+    "procs.daemon_after_quit": {
+      "max": 1,
+      "unit": "",
+      "what": "daemons still running after the app quit"
+    }
+  }
+}

@@ -1,0 +1,683 @@
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+
+import { peekInvite } from "@kiwi/core/invite.ts";
+import { personaOf } from "@kiwi/core/personality.ts";
+import { PRESETS } from "@kiwi/core/presets.ts";
+import { startRelay } from "../src/relay/bun.ts";
+import { VERSION } from "../src/version.ts";
+import { setupChannel } from "../test/owner.ts";
+
+export interface Budget {
+  min?: number;
+  max: number;
+  platform?: Partial<Record<NodeJS.Platform, number>>;
+  target?: number;
+  unit: string;
+  what: string;
+  owner?: string;
+}
+
+export interface Budgets {
+  budgets: Record<string, Budget>;
+}
+
+export interface Finding {
+  metric: string;
+  value: number;
+  budget: Budget;
+  over: boolean;
+  offTarget: boolean;
+}
+
+export interface Proc {
+  pid: number;
+  ppid: number;
+  exe: string;
+  argv: string[];
+  rssKb: number;
+  ticks: number;
+  ageS: number;
+  kind: "kiwi" | "app" | "harness" | "other";
+  role: string;
+}
+
+const MB = 1024 * 1024;
+const TICK = 100;
+
+export function judge(measured: Record<string, number>, budgets: Budgets, platform: NodeJS.Platform = process.platform): Finding[] {
+  return Object.entries(budgets.budgets).flatMap(([metric, base]) => {
+    const value = measured[metric];
+    if (value === undefined) return [];
+    const budget = { ...base, max: base.platform?.[platform] ?? base.max };
+    return [{ metric, value, budget, over: value > budget.max || (budget.min !== undefined && value < budget.min), offTarget: budget.target !== undefined && value > budget.target }];
+  });
+}
+
+export function classify(exe: string, argv: readonly string[], stubDir: string): Pick<Proc, "kind" | "role"> {
+  const cmd = argv.join(" ");
+  if (stubDir && cmd.includes(stubDir)) return { kind: "harness", role: "harness" };
+  const base = path.basename(exe.replace(/ \(deleted\)$/, ""));
+  const first = path.basename(argv[0] ?? "");
+  if (base.startsWith("kiwi") || first.startsWith("kiwi")) {
+    const verb = argv.slice(1).find((a) => !a.startsWith("-")) ?? "cli";
+    return { kind: "kiwi", role: verb === "daemon" ? "daemon" : verb === "run" ? "runner" : verb === "hook" ? "hook" : verb === "listen" ? "listen" : verb };
+  }
+  if (base === "channels" || base === "chrome_crashpad_handler" || cmd.includes("Channels.app/Contents/") || /\.AppImage$/.test(base) || /\.AppImage$/.test(first)) {
+    const type = /--type=(\S+)/.exec(cmd)?.[1];
+    return { kind: "app", role: type ? `app ${type}` : "app main" };
+  }
+  return { kind: "other", role: base || first };
+}
+
+function readText(file: string): string {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    // The process ended between listing /proc and reading it.
+    return "";
+  }
+}
+
+type Seen = Proc & { mine: boolean };
+
+function theirs(all: Map<number, Seen>): Proc[] {
+  const mine = (p: Seen, depth = 0): boolean => {
+    if (p.mine) return true;
+    const parent = all.get(p.ppid);
+    return !!parent && depth < 32 && mine(parent, depth + 1);
+  };
+  return [...all.values()]
+    .filter((p) => mine(p) && !(p.kind === "other" && /^(Xvfb|xvfb-run|xauth|dbus-daemon|dbus-run-session|gnome-keyring-d)/.test(p.role)))
+    .map((p) => (p.kind === "other" && all.get(p.ppid)?.kind === "app" ? { ...p, kind: "app" as const, role: `app ${p.role}` } : p));
+}
+
+export function psSeconds(text: string): number {
+  const [days, rest] = text.includes("-") ? [Number(text.split("-")[0]), text.split("-")[1]!] : [0, text];
+  return days * 86_400 + rest.split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
+}
+
+export function parsePs(out: string, root: string, stubDir: string): Map<number, Seen> {
+  const all = new Map<number, Seen>();
+  for (const line of out.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(.*)$/.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    if (pid === process.pid) continue;
+    const command = m[6]!;
+    const app = /^(.*?\.app\/Contents\/[^ ]*(?: [^-][^ ]*)*?)(?: --|$)/.exec(command)?.[1];
+    const argv = app ? [app, ...command.slice(app.length).trim().split(/\s+/).filter(Boolean)] : command.split(/\s+/);
+    const { kind, role } = classify(argv[0] ?? "", argv, stubDir);
+    all.set(pid, {
+      pid,
+      ppid: Number(m[2]),
+      exe: argv[0] ?? "",
+      argv,
+      rssKb: Number(m[3]),
+      ticks: Math.round(psSeconds(m[4]!) * TICK),
+      ageS: Math.round(psSeconds(m[5]!)),
+      kind,
+      role,
+      mine: command.includes(root),
+    });
+  }
+  return all;
+}
+
+export function scan(home: string, stubDir: string, root: string = path.dirname(home)): Proc[] {
+  if (process.platform === "darwin") {
+    const ps = spawnSync("ps", ["-axww", "-o", "pid=,ppid=,rss=,time=,etime=,command="], { encoding: "utf8" });
+    return theirs(parsePs(ps.stdout ?? "", root, stubDir));
+  }
+  const mark = `HOME=${home}\0`;
+  const boot = Number(readText("/proc/uptime").split(" ")[0]) * TICK;
+  const all = new Map<number, Seen>();
+  for (const name of fs.readdirSync("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    if (pid === process.pid) continue;
+    const stat = readText(`/proc/${pid}/stat`);
+    const after = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    if (!stat || after[0] === "Z") continue;
+    const argv = readText(`/proc/${pid}/cmdline`).split("\0").filter(Boolean);
+    let exe = "";
+    try {
+      exe = fs.readlinkSync(`/proc/${pid}/exe`);
+    } catch {
+      // A kernel thread or another user's process has no readable exe link; argv still names it.
+    }
+    const rss = /VmRSS:\s+(\d+)/.exec(readText(`/proc/${pid}/status`));
+    const { kind, role } = classify(exe, argv, stubDir);
+    all.set(pid, {
+      pid,
+      ppid: Number(after[1]),
+      exe,
+      argv,
+      rssKb: rss ? Number(rss[1]) : 0,
+      ticks: Number(after[11]) + Number(after[12]),
+      ageS: Math.round((boot - Number(after[19])) / TICK),
+      kind,
+      role,
+      mine: `${readText(`/proc/${pid}/environ`)}\0`.includes(mark),
+    });
+  }
+  return theirs(all);
+}
+
+function names(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    // Not a folder, unreadable, or gone: nothing to walk.
+    return [];
+  }
+}
+
+export function diskBytes(dir: string, skip: readonly string[] = []): number {
+  let total = 0;
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(dir);
+  } catch {
+    // Gone while walking: it holds nothing.
+    return 0;
+  }
+  if (!st.isDirectory()) return st.blocks * 512;
+  total += st.blocks * 512;
+  for (const name of names(dir)) {
+    const full = path.join(dir, name);
+    if (skip.includes(full)) continue;
+    total += diskBytes(full, skip);
+  }
+  return total;
+}
+
+export function stateBytes(kiwiHome: string): number {
+  return Math.max(0, diskBytes(kiwiHome) - kiwiBinaries(kiwiHome).reduce((sum, file) => sum + (fs.lstatSync(file, { throwIfNoEntry: false })?.blocks ?? 0) * 512, 0));
+}
+
+export function biggest(dir: string, depth: number, skip: readonly string[] = []): { path: string; bytes: number }[] {
+  const rows: { path: string; bytes: number }[] = [];
+  const walk = (d: string, left: number): void => {
+    for (const name of names(d)) {
+      const full = path.join(d, name);
+      if (skip.includes(full)) continue;
+      const bytes = diskBytes(full, skip);
+      rows.push({ path: full, bytes });
+      if (left > 1 && fs.lstatSync(full, { throwIfNoEntry: false })?.isDirectory()) walk(full, left - 1);
+    }
+  };
+  walk(dir, depth);
+  return rows.sort((a, b) => b.bytes - a.bytes);
+}
+
+export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[] {
+  const found: string[] = [];
+  const walk = (d: string): void => {
+    for (const name of names(d)) {
+      const full = path.join(d, name);
+      const st = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (!st || skip.includes(full)) continue;
+      if (st.isDirectory()) walk(full);
+      else if (st.isFile() && /^kiwi/.test(name) && st.size > MB && st.mode & 0o111) found.push(full);
+    }
+  };
+  walk(dir);
+  return found;
+}
+
+export function launcherTargets(text: string): string[] {
+  if (!text.startsWith("#!")) return [];
+  const found = new Set<string>();
+  for (const m of text.matchAll(/(?:^|\s)(?:exec|bun=|cli=)\s*'?"?(\/[^'"\s]+)/gm)) found.add(m[1]!);
+  return [...found];
+}
+
+export function brokenLaunchers(dirs: readonly string[]): string[] {
+  const problems: string[] = [];
+  for (const dir of dirs) {
+    for (const name of names(dir)) {
+      const file = path.join(dir, name);
+      const link = fs.lstatSync(file);
+      if (link.isSymbolicLink() && !fs.existsSync(file)) {
+        problems.push(`${file} links to ${fs.readlinkSync(file)}, which is gone`);
+        continue;
+      }
+      if (!fs.statSync(file).isFile() || fs.statSync(file).size > 64 * 1024) continue;
+      for (const target of launcherTargets(fs.readFileSync(file, "utf8"))) if (!fs.existsSync(target)) problems.push(`${file} starts ${target}, which is gone`);
+    }
+  }
+  return problems;
+}
+
+export function pathLines(home: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const name of [".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile", ".config/fish/config.fish"]) {
+    const text = readText(path.join(home, name));
+    const n = text.split("\n").filter((l) => l.includes(".kiwi/bin") && !l.trim().startsWith("#")).length;
+    if (n) out[name] = n;
+  }
+  return out;
+}
+
+function stubHarness(file: string, events: string, blobMb: number): void {
+  fs.writeFileSync(
+    file,
+    `#!/usr/bin/env bun
+import { appendFileSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
+const note = (row) => appendFileSync(${JSON.stringify(events)}, JSON.stringify({ ...row, pid: process.pid, as: process.env.KIWI_AS ?? "" }) + "\\n");
+const sid = process.argv.includes("--resume") ? process.argv[process.argv.indexOf("--resume") + 1] : "sess-" + process.pid + "-" + Date.now();
+note({ ev: "spawn", sid, token: process.env.KIWI_SEAT_TOKEN, cwd: process.cwd() });
+process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "claude-opus-4-6" }) + "\\n");
+const decoder = new TextDecoder();
+let buf = "";
+let installed = false;
+for await (const chunk of Bun.stdin.stream()) {
+  buf += decoder.decode(chunk, { stream: true });
+  let idx = buf.indexOf("\\n");
+  while (idx >= 0) {
+    const line = buf.slice(0, idx).trim();
+    buf = buf.slice(idx + 1);
+    idx = buf.indexOf("\\n");
+    if (!line) continue;
+    let content = line;
+    try {
+      content = JSON.parse(line)?.message?.content ?? line;
+    } catch {}
+    if (typeof content !== "string") content = JSON.stringify(content);
+    note({ ev: "input" });
+    if (!installed && ${blobMb} > 0) {
+      installed = true;
+      const dir = "node_modules/.footprint";
+      if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+      writeFileSync(dir + "/blob", Buffer.alloc(${blobMb} * 1024 * 1024, 7));
+    }
+    if (content.includes("listen --now")) {
+      const cmd = content.includes("--for-me") ? ["kiwi", "listen", "--now", "--for-me"] : ["kiwi", "listen", "--now"];
+      const r = Bun.spawnSync(cmd, { env: process.env, stdout: "pipe", stderr: "pipe" });
+      const out = r.stdout.toString();
+      const hit = /^#(\\d+)\\s/m.exec(out);
+      if (hit) {
+        const sent = Bun.spawnSync(["kiwi", "reply", hit[1], "done with #" + hit[1]], { env: process.env, stdout: "pipe", stderr: "pipe" });
+        note({ ev: "replied", code: sent.exitCode, err: sent.stderr.toString().slice(0, 300) });
+      }
+    }
+    process.stdout.write(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] } }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok" }) + "\\n");
+  }
+}
+note({ ev: "exit" });
+`,
+  );
+  fs.chmodSync(file, 0o755);
+}
+
+interface Events {
+  ev: string;
+  pid: number;
+  as: string;
+  token?: string;
+  code?: number;
+  err?: string;
+}
+
+function readEvents(file: string): Events[] {
+  return readText(file)
+    .split("\n")
+    .flatMap((l) => {
+      try {
+        return l.trim() ? [JSON.parse(l) as Events] : [];
+      } catch {
+        // A line being written right now.
+        return [];
+      }
+    });
+}
+
+async function until<T>(fn: () => T | null | undefined | false | Promise<T | null | undefined | false>, label: string, ms = 60_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`footprint: timed out waiting for ${label}`);
+    await Bun.sleep(250);
+  }
+}
+
+function git(cwd: string, ...args: string[]): void {
+  const r = spawnSync("git", args, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: "u", GIT_AUTHOR_EMAIL: "u@example.com", GIT_COMMITTER_NAME: "u", GIT_COMMITTER_EMAIL: "u@example.com" } });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+}
+
+const mb = (bytes: number): number => Math.round((bytes / MB) * 10) / 10;
+
+function table(procs: Proc[]): string {
+  return procs.map((p) => `${String(p.pid).padStart(7)} ${String(Math.round(p.rssKb / 1024)).padStart(5)} MB  ${p.kind.padEnd(7)} ${p.role.padEnd(16)} ${p.argv.join(" ").slice(0, 140)}`).join("\n");
+}
+
+export function report(findings: Finding[], notes: string[], extra: string): string {
+  const over = findings.filter((f) => f.over);
+  const off = findings.filter((f) => !f.over && f.offTarget);
+  const line = (f: Finding): string =>
+    `| ${f.over ? "❌ over budget" : f.offTarget ? "⚠️ off target" : "✅"} | \`${f.metric}\` | ${f.value} ${f.budget.unit} | ${f.budget.min !== undefined ? `≥ ${f.budget.min}` : f.budget.max} | ${f.budget.target ?? "–"} | ${f.budget.what}${f.budget.owner ? ` (fix: ${f.budget.owner})` : ""} |`;
+  return [
+    `## Footprint: what a real user's computer carries`,
+    "",
+    over.length ? `**${over.length} budget${over.length > 1 ? "s" : ""} broken.** This change makes Channels heavier than v2 allows.` : "No budget broken.",
+    off.length ? `${off.length} measure${off.length > 1 ? "s are" : " is"} within budget but still above the target the user wants.` : "",
+    "",
+    "| | measure | now | budget | target | what it is |",
+    "|---|---|---|---|---|---|",
+    ...[...over, ...off, ...findings.filter((f) => !f.over && !f.offTarget)].map(line),
+    "",
+    ...(notes.length ? ["### Things a user would notice", "", ...notes.map((n) => `- ${n}`), ""] : []),
+    extra,
+  ].join("\n");
+}
+
+async function main(): Promise<void> {
+  const { values } = parseArgs({
+    options: {
+      app: { type: "string" },
+      cli: { type: "string" },
+      agents: { type: "string", default: "4" },
+      minutes: { type: "string", default: "3" },
+      blob: { type: "string", default: "40" },
+      budgets: { type: "string", default: path.join(import.meta.dir, "footprint-budgets.json") },
+      out: { type: "string", default: "" },
+      keep: { type: "boolean", default: false },
+    },
+  });
+  if (!values.app && !values.cli) throw new Error("usage: bun scripts/footprint.ts --app Channels.AppImage | --cli dist/kiwi [--agents 4] [--minutes 3] [--out dir]");
+  const agents = Math.max(2, Number(values.agents));
+  const workMs = Number(values.minutes) * 60_000;
+  const budgets = JSON.parse(fs.readFileSync(values.budgets, "utf8")) as Budgets;
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-footprint-")));
+  const home = path.join(root, "home");
+  const project = path.join(home, "code", "project");
+  const stubDir = path.join(root, "harness-bin");
+  const events = path.join(root, "harness-events.jsonl");
+  const claudeDir = path.join(root, "claude");
+  for (const d of [home, project, stubDir, claudeDir]) fs.mkdirSync(d, { recursive: true });
+  stubHarness(path.join(stubDir, "claude"), events, Number(values.blob));
+  fs.writeFileSync(path.join(project, ".gitignore"), "node_modules/\n");
+  fs.writeFileSync(path.join(project, "README.md"), "# project\n");
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", ".");
+  git(project, "commit", "-q", "-m", "init");
+
+  const relay = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: path.join(root, "relay"), devNoRateLimits: true });
+  const relayUrl = relay.url.origin;
+  const kiwiHome = path.join(home, ".kiwi");
+  const kiwiBin = path.join(kiwiHome, "bin", "kiwi");
+  const userEnv: Record<string, string> = {
+    HOME: home,
+    USER: os.userInfo().username,
+    SHELL: "/bin/bash",
+    LANG: "C.UTF-8",
+    TMPDIR: os.tmpdir(),
+    PATH: `${stubDir}:${path.dirname(kiwiBin)}:${process.env["PATH"] ?? "/usr/bin:/bin"}`,
+    CLAUDE_CONFIG_DIR: claudeDir,
+    KIWI_NO_HOOKS: "1",
+    KIWI_RELAY: relayUrl,
+    KIWI_EL_RELAY: relayUrl,
+    ...(process.env["DBUS_SESSION_BUS_ADDRESS"] ? { DBUS_SESSION_BUS_ADDRESS: process.env["DBUS_SESSION_BUS_ADDRESS"] } : {}),
+  };
+  const measured: Record<string, number> = {};
+  const notes: string[] = [];
+  const sections: string[] = [];
+  const skip = [project];
+  let app: ChildProcess | null = null;
+  const snap = (): Proc[] => scan(home, stubDir, root);
+
+  const kiwi = async (args: string[], env: Record<string, string> = {}, cwd = project): Promise<{ code: number; out: string; err: string }> => {
+    const p = Bun.spawn([kiwiBin, ...args], { cwd, env: { ...userEnv, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 120_000 });
+    const [code, out, err] = await Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    return { code, out, err };
+  };
+
+  const cleanup = (): void => {
+    for (const p of snap()) {
+      try {
+        process.kill(p.pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+    relay.stop(true);
+    if (!values.keep) fs.rmSync(root, { recursive: true, force: true });
+  };
+
+  try {
+    const t0 = Date.now();
+    if (values.app) {
+      const bundle = values.app.replace(/\/$/, "").endsWith(".app");
+      const image = path.join(home, "Applications", bundle ? "Channels.app" : "Channels.AppImage");
+      fs.mkdirSync(path.dirname(image), { recursive: true });
+      if (bundle) {
+        const copied = spawnSync("ditto", [values.app, image]);
+        if (copied.status !== 0) throw new Error(`footprint: ditto ${values.app}: ${copied.stderr}`);
+      } else {
+        fs.copyFileSync(values.app, image);
+        fs.chmodSync(image, 0o755);
+      }
+      measured["install.app_mb"] = mb(diskBytes(image));
+      skip.push(path.dirname(image));
+      const display = process.platform !== "linux" || process.env["DISPLAY"] ? [] : ["xvfb-run", "-a", "-s", "-screen 0 1280x800x24"];
+      const cmd = [...display, bundle ? path.join(image, "Contents", "MacOS", "Channels") : image, ...(bundle ? [] : ["--no-sandbox"])];
+      const log = fs.openSync(path.join(root, "app.log"), "a");
+      app = spawn(cmd[0]!, cmd.slice(1), {
+        cwd: home,
+        env: { ...userEnv, APPIMAGE_EXTRACT_AND_RUN: "1", ...(bundle ? { CFFIXED_USER_HOME: home } : {}), ...(process.env["DISPLAY"] ? { DISPLAY: process.env["DISPLAY"] } : {}) },
+        stdio: ["ignore", log, log],
+        detached: true,
+      });
+      await until(() => fs.existsSync(kiwiBin) && snap().some((p) => p.role === "daemon"), "the app to place kiwi and start its daemon", 120_000);
+    } else {
+      fs.mkdirSync(path.dirname(kiwiBin), { recursive: true });
+      fs.copyFileSync(values.cli!, kiwiBin);
+      fs.chmodSync(kiwiBin, 0o755);
+    }
+    measured["install.seconds"] = Math.round((Date.now() - t0) / 1000);
+    await Bun.sleep(5_000);
+    const said = await kiwi(["--version"]);
+    const version = said.out.trim().split(/\s+/).pop() ?? "";
+    measured["install.stale_cli"] = version === VERSION ? 0 : 1;
+    if (version !== VERSION) notes.push(`\`kiwi --version\` on PATH says "${said.out.trim() || said.err.trim()}", not ${VERSION}: the user would be running an old or broken kiwi.`);
+
+    const owner = await setupChannel(relayUrl, { ownerName: "owner", personName: "owner" });
+    const lead = PRESETS.find((p) => p.id === "lead")!;
+    const invite = await owner.ownerCh.mintInvite({ handle: "clever-fox", nick: "Coordinator", persona: lead });
+    const nonce = peekInvite(invite)!.nonce;
+    const spawned = await kiwi([
+      "spawn",
+      "--code",
+      owner.code,
+      "--as",
+      "clever-fox",
+      "--folder",
+      project,
+      "--invite",
+      invite,
+      "--harness",
+      "claude",
+      "--nick",
+      "Coordinator",
+      "--relay",
+      relayUrl,
+      "--json",
+    ]);
+    if (spawned.code !== 0) throw new Error(`footprint: kiwi spawn failed (${spawned.code}): ${spawned.err || spawned.out}`);
+    await until(async () => {
+      const reqs = await owner.ownerCh.requests({ person: owner.person.pk });
+      const r = reqs.find((x) => x.invite?.kind === "live" && x.invite.invite.nonce === nonce);
+      if (!r) return false;
+      if (r.check === "unchecked") {
+        await owner.ownerCh.checkRequest(r);
+        return false;
+      }
+      if (r.check === "ready" && r.code) {
+        await owner.ownerCh.approve(r, { persona: personaOf(lead) }, { person: owner.person.pk });
+        return true;
+      }
+      return false;
+    }, "the coordinator's admission");
+    const leadToken = await until(() => readEvents(events).find((e) => e.as === "clever-fox" && e.ev === "spawn" && e.token)?.token, "the coordinator's harness");
+    const alias = Object.keys((JSON.parse(readText(path.join(kiwiHome, "config.json")) || "{}") as { channels?: object }).channels ?? {})[0] ?? "";
+    const asLead = { KIWI_CHANNEL: alias, KIWI_AS: "clever-fox", KIWI_SEAT_TOKEN: leadToken };
+    const leadPk = await until(async () => (await owner.ownerCh.members()).find((m) => m.name === "clever-fox")?.pk, "the coordinator in the member list");
+    const workers: string[] = [];
+    for (let i = 1; i < agents; i++) {
+      const w = await kiwi(["spawn", "--role", "coder", "--json"], asLead);
+      if (w.code !== 0) throw new Error(`footprint: the coordinator's kiwi spawn failed (${w.code}): ${w.err || w.out}`);
+      workers.push((JSON.parse(w.out.trim().split("\n").at(-1) ?? "{}") as { handle: string }).handle);
+    }
+    await until(
+      async () => {
+        for (const r of await owner.ownerCh.requests({ person: owner.person.pk, inviters: [leadPk] })) {
+          if (r.kind !== "agent" || r.invite?.kind !== "live" || r.invite.invite.by !== leadPk) continue;
+          if (r.check === "unchecked") await owner.ownerCh.checkRequest(r);
+          else if (r.check === "ready" && r.code) await owner.ownerCh.approve(r, undefined, { person: owner.person.pk });
+        }
+        return workers.every((h) => readEvents(events).some((e) => e.as === h && e.ev === "input"));
+      },
+      `${workers.length} workers admitted and briefed`,
+      120_000,
+    );
+
+    let peak: Proc[] = [];
+    let peakRss = 0;
+    const roleRss: Record<string, number> = {};
+    const sample = (): void => {
+      const procs = snap();
+      const kiwis = procs.filter((p) => p.kind === "kiwi" && p.ageS >= 10);
+      const rss = kiwis.reduce((s, p) => s + p.rssKb, 0);
+      if (kiwis.length > peak.filter((p) => p.kind === "kiwi").length || rss > peakRss) peak = procs;
+      peakRss = Math.max(peakRss, rss);
+      measured["procs.kiwi_peak"] = Math.max(measured["procs.kiwi_peak"] ?? 0, kiwis.length);
+      measured["procs.daemons_peak"] = Math.max(measured["procs.daemons_peak"] ?? 0, kiwis.filter((p) => p.role === "daemon").length);
+      measured["procs.deleted_exe"] = Math.max(measured["procs.deleted_exe"] ?? 0, procs.filter((p) => p.kind !== "other" && p.exe.endsWith(" (deleted)")).length);
+      for (const p of procs) roleRss[p.kind === "app" ? "app" : p.role] = Math.max(roleRss[p.kind === "app" ? "app" : p.role] ?? 0, p.rssKb);
+      measured["rss.app_total_mb"] = Math.max(measured["rss.app_total_mb"] ?? 0, Math.round(procs.filter((p) => p.kind === "app").reduce((s, p) => s + p.rssKb, 0) / 1024));
+    };
+    const sampler = setInterval(sample, 2_000);
+    measured["disk.kiwi_state_peak_mb"] = 0;
+    const diskSampler = setInterval(() => {
+      measured["disk.kiwi_state_peak_mb"] = Math.max(measured["disk.kiwi_state_peak_mb"]!, mb(stateBytes(kiwiHome)));
+    }, 15_000);
+    const everyone = ["clever-fox", ...workers];
+    const workEnd = Date.now() + workMs;
+    let sent = 0;
+    while (Date.now() < workEnd) {
+      const who = everyone[sent % everyone.length]!;
+      await owner.ownerCh.send(`@${who} step ${sent}: run the tests`, { kind: "msg", to: [who] });
+      sent++;
+      await Bun.sleep(Math.min(10_000, Math.max(2_000, workEnd - Date.now())));
+    }
+    clearInterval(sampler);
+    clearInterval(diskSampler);
+    sample();
+    const replied = readEvents(events).filter((e) => e.ev === "replied" && e.code === 0).length;
+    measured["work.replies_missing_pct"] = sent ? Math.round(((sent - Math.min(sent, replied)) / sent) * 100) : 0;
+    measured["procs.kiwi_per_agent"] = Math.round(((measured["procs.kiwi_peak"]! - measured["procs.daemons_peak"]!) / agents) * 100) / 100;
+    measured["rss.kiwi_total_mb"] = Math.round(peakRss / 1024);
+    measured["rss.daemon_mb"] = Math.round((roleRss["daemon"] ?? 0) / 1024);
+    measured["rss.runner_mb"] = Math.round((roleRss["runner"] ?? 0) / 1024);
+    sections.push("### Processes at the busiest moment", "", "```", "    pid   rss       kind    role", table(peak), "```", "");
+
+    await Bun.sleep(20_000);
+    const before = new Map(snap().map((p) => [p.pid, p]));
+    const idleMs = 30_000;
+    await Bun.sleep(idleMs);
+    const after = snap();
+    const cpu = (kind: Proc["kind"], role?: string): number => {
+      let ticks = 0;
+      for (const p of after) {
+        if (p.kind !== kind || (role && p.role !== role)) continue;
+        ticks += p.ticks - (before.get(p.pid)?.ticks ?? p.ticks);
+      }
+      return Math.round(((ticks / TICK) * 1000 * 1000) / idleMs) / 10;
+    };
+    measured["cpu.idle_kiwi_pct"] = cpu("kiwi");
+    measured["cpu.idle_daemon_pct"] = cpu("kiwi", "daemon");
+    if (app) measured["cpu.idle_app_pct"] = cpu("app");
+
+    for (const h of workers) {
+      const ended = await kiwi(["end", h, "footprint run: the work is done"], asLead);
+      if (ended.code !== 0) notes.push(`\`kiwi end ${h}\` failed: ${(ended.err || ended.out).trim().slice(0, 300)}`);
+    }
+    await until(() => workers.every((h) => !snap().some((p) => p.role === "runner" && p.argv.join(" ").includes(h))), "ended workers' runners to stop", 90_000).catch((e: Error) =>
+      notes.push(e.message),
+    );
+    await Bun.sleep(5_000);
+    const afterEnd = snap();
+    measured["procs.kiwi_after_end"] = afterEnd.filter((p) => p.kind === "kiwi").length;
+    measured["rss.app_after_end_mb"] = Math.round(afterEnd.filter((p) => p.kind === "app").reduce((s, p) => s + p.rssKb, 0) / 1024);
+    measured["procs.harness_after_end"] = afterEnd.filter((p) => p.kind === "harness").length;
+    const agentDirs = path.join(kiwiHome, "agents");
+    const leftWorktrees = workers.filter((h) => biggest(agentDirs, 3).some((r) => path.basename(r.path) === h));
+    measured["disk.worktrees_left"] = leftWorktrees.length;
+    if (leftWorktrees.length) notes.push(`Ended agents left their worktrees on disk: ${leftWorktrees.join(", ")}.`);
+    measured["disk.kiwi_state_mb"] = mb(stateBytes(kiwiHome));
+    measured["disk.home_mb"] = mb(diskBytes(home, [...skip, path.join(home, "Applications")]));
+    const copies = kiwiBinaries(home, skip);
+    measured["install.kiwi_copies"] = copies.length;
+    measured["install.kiwi_copies_mb"] = mb(copies.reduce((s, f) => s + fs.statSync(f).size, 0));
+    if (copies.length > 1) notes.push(`${copies.length} copies of the kiwi binary on disk (${measured["install.kiwi_copies_mb"]} MB): ${copies.map((c) => `\`${c.replace(home, "~")}\``).join(", ")}.`);
+    const broken = brokenLaunchers([path.join(kiwiHome, "bin"), path.join(kiwiHome, "agents", "bin")]);
+    measured["install.broken_launchers"] = broken.length;
+    for (const b of broken) notes.push(`Dangling launcher: ${b.replaceAll(home, "~")}.`);
+    const lines = pathLines(home);
+    measured["install.path_lines"] = Math.max(0, ...Object.values(lines));
+    if (measured["install.path_lines"] > 1) notes.push(`The shell profile adds ~/.kiwi/bin to PATH more than once: ${JSON.stringify(lines)}.`);
+    sections.push(
+      "### Biggest things on disk after the agents ended",
+      "",
+      "```",
+      ...biggest(home, 4, [...skip, path.join(home, "Applications")])
+        .slice(0, 15)
+        .map((r) => `${String(mb(r.bytes)).padStart(8)} MB  ${r.path.replace(home, "~")}`),
+      "```",
+      "",
+      "### Processes after the workers ended (the coordinator stays)",
+      "",
+      "```",
+      table(afterEnd),
+      "```",
+      "",
+    );
+
+    await kiwi(["run", "--stop"], asLead);
+    if (app?.pid) {
+      try {
+        process.kill(-app.pid, "SIGTERM");
+      } catch {
+        // The app already quit.
+      }
+      for (const p of snap().filter((x) => x.kind === "app" && x.role === "app main")) process.kill(p.pid, "SIGTERM");
+    }
+    await Bun.sleep(10_000);
+    const left = snap();
+    measured["procs.left_after_quit"] = left.filter((p) => p.kind !== "harness" && p.role !== "daemon").length;
+    measured["procs.daemon_after_quit"] = left.filter((p) => p.role === "daemon").length;
+    if (left.length) sections.push("### Still running after the app quit and every agent stopped", "", "```", table(left), "```", "");
+  } finally {
+    cleanup();
+  }
+
+  const findings = judge(measured, budgets);
+  const text = report(findings, notes, sections.join("\n"));
+  console.log(text);
+  if (values.out) {
+    fs.mkdirSync(values.out, { recursive: true });
+    fs.writeFileSync(path.join(values.out, "footprint.md"), text);
+    fs.writeFileSync(path.join(values.out, "footprint.json"), JSON.stringify({ version: VERSION, measured, findings, notes }, null, 2));
+  }
+  if (process.env["GITHUB_STEP_SUMMARY"]) fs.appendFileSync(process.env["GITHUB_STEP_SUMMARY"], text + "\n");
+  if (findings.some((f) => f.over)) process.exit(1);
+}
+
+if (import.meta.main) await main();
