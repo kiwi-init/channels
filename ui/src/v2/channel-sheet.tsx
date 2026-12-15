@@ -10,17 +10,17 @@ import { cx } from "~/kit/bits"
 import { Icon, type IconName } from "~/kit/icons"
 import { isMemoryKey } from "@kiwi/core/memory.ts"
 import { QUIET_MINUTES } from "@kiwi/core/protocol.ts"
-import { ROLE_FACT, ROUTE_FACT } from "@kiwi/core/roles.ts"
+import { AREA_FACT, ROLE_FACT, ROUTE_FACT } from "@kiwi/core/roles.ts"
 import { End, Facts, General, GitHub, Tasks } from "~/modals/channel-settings"
 import type { Channel } from "~/model"
 import { type ChannelTab, useApp } from "~/nav"
 import { QuietSlider } from "~/v2/quiet-slider"
 import { MemoryPage } from "~/v2/memory"
-import { RoutingGraph } from "~/v2/routing"
+import { RoutingPage } from "~/v2/routing"
 import { SheetRooms } from "~/v2/sheet-rooms"
 import { useTrap } from "~/v2/trap"
 
-const hiddenNote = (key: string): boolean => isMemoryKey(key) || key.startsWith(ROLE_FACT) || key.startsWith(ROUTE_FACT)
+const hiddenNote = (key: string): boolean => isMemoryKey(key) || [ROLE_FACT, ROUTE_FACT, AREA_FACT].some((prefix) => key.startsWith(prefix))
 
 const SECTIONS: readonly (readonly [ChannelTab, Key, IconName])[] = [
   ["general", "modals.channel.settings.tab.general", "gear"],
@@ -91,7 +91,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
             {section === "general" ? (
               <General channel={channel} onEnd={() => setEnding(true)} />
             ) : section === "routing" ? (
-              <RoutingGraph channel={channel} />
+              <RoutingPage channel={channel} />
             ) : section === "memory" ? (
               <MemoryPage channel={channel} />
             ) : section === "rooms" ? (

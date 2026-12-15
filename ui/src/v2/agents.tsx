@@ -27,7 +27,7 @@ import { t } from "~/i18n/i18n"
 
 export type RoleName = (typeof ROLE_NAMES)[number]
 
-export const ROLE_WORDS: Record<RoleName, () => string> = {
+const ROLE_WORDS: Record<RoleName, () => string> = {
   default: () => t("v2.role.default"),
   coder: () => t("v2.role.coder"),
   reviewer: () => t("v2.role.reviewer"),
@@ -303,7 +303,7 @@ export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean 
   )
 }
 
-const roleWord = (role: string): string => ((ROLE_NAMES as readonly string[]).includes(role) ? ROLE_WORDS[role as RoleName]() : role)
+export const roleWord = (role: string): string => ((ROLE_NAMES as readonly string[]).includes(role) ? ROLE_WORDS[role as RoleName]() : `${role[0]?.toUpperCase() ?? ""}${role.slice(1)}`)
 
 const SPAWN_ROLES: readonly RoleName[] = ["coder", "reviewer", "tester", "researcher", "designer"]
 
