@@ -6567,7 +6567,7 @@
 
 .v2-route-apply {
   height: var(--ctl-sm);
-  padding: 0 14px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--r-tag);
   background: var(--ink);
