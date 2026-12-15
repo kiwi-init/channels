@@ -13,11 +13,9 @@ import { mod } from "~/kit/keys"
 import { ContextMenus } from "~/kit/menu-open"
 import { ImageViews } from "~/chat/image-view"
 import { Palette } from "~/palette/palette"
-import { ChannelScreen } from "~/shell/channel"
 import { Content } from "~/shell/content"
 import { Frame } from "~/shell/frame"
 import { opening } from "~/shell/opening"
-import { Rail } from "~/shell/rail"
 import { useLimitHit } from "~/usage/store"
 import { applyTheme, colorsOf, usePreview, useSystemDark } from "~/theme/apply"
 import { loadRex, useRex } from "~/theme/rex"
@@ -36,6 +34,8 @@ const NewRoomDialog = later(() => import("~/shell/new-room").then((m) => m.NewRo
 const BringBackDialog = later(() => import("~/shell/back-picker").then((m) => m.BringBackDialog))
 const Welcome = later(() => import("~/start/welcome").then((m) => m.Welcome))
 const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
+const Rail = later(() => import("~/shell/rail").then((m) => m.Rail))
+const ChannelScreen = later(() => import("~/shell/channel").then((m) => m.ChannelScreen))
 const V2Shell = later(() => import("~/v2/shell").then((m) => m.V2Shell))
 const AppSide = later(() => import("~/shell/app-side").then((m) => m.AppSide))
 const Blueprint = later(() => import("~/kit/blueprint").then((m) => m.Blueprint))
@@ -127,7 +127,9 @@ function Shown({ app, nav, go, broken }: RootProps) {
           </Suspense>
         ) : (
           <div className="app">
-            <RailOnce />
+            <Suspense fallback={null}>
+              <RailOnce />
+            </Suspense>
             <Boundary frame={inContent} resetKey={nav.page === "settings" ? "settings" : app.channel?.code}>
               {nav.page === "settings" ? (
                 <Suspense fallback={null}>
@@ -153,7 +155,9 @@ function Shown({ app, nav, go, broken }: RootProps) {
                   </Suspense>
                 </Plain>
               ) : app.channel ? (
-                <ScreenOnce key={app.channel.code} channel={app.channel} />
+                <Suspense fallback={null}>
+                  <ScreenOnce key={app.channel.code} channel={app.channel} />
+                </Suspense>
               ) : opening(app, nav) ? (
                 <Plain bare />
               ) : (
