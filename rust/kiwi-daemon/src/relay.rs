@@ -24,10 +24,10 @@ pub const WS_PROTOCOL: &str = "channel-one.v1";
 /// `CLOSE_REMOVED` and `CLOSE_CLOSED` in packages/core/src/protocol.ts.
 pub const CLOSE_REMOVED: u16 = 4403;
 pub const CLOSE_CLOSED: u16 = 4410;
-const FIRST_RETRY: Duration = Duration::from_millis(500);
-const MAX_RETRY: Duration = Duration::from_secs(30);
-const PING_EVERY: Duration = Duration::from_secs(25);
-const SILENT_FOR: Duration = Duration::from_secs(70);
+pub(crate) const FIRST_RETRY: Duration = Duration::from_millis(500);
+pub(crate) const MAX_RETRY: Duration = Duration::from_secs(30);
+pub(crate) const PING_EVERY: Duration = Duration::from_secs(25);
+pub(crate) const SILENT_FOR: Duration = Duration::from_secs(70);
 
 /// One seat on one relay: which room, as which agent key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -70,15 +70,59 @@ struct Hosted {
 }
 
 /// Every relay link in the process.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct RelayHub {
     seats: Arc<Mutex<HashMap<SeatKey, Hosted>>>,
+    /// One `/v1/mux` connection per relay, by relay URL.
+    muxes: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<crate::mux::MuxCmd>>>>,
+    /// Relays that don't offer `/v1/mux`: their seats get a socket each.
+    no_mux: Arc<Mutex<std::collections::HashSet<String>>>,
+    use_mux: bool,
+}
+
+impl Default for RelayHub {
+    fn default() -> Self {
+        Self::new(true)
+    }
 }
 
 impl RelayHub {
-    /// Start hosting a seat: frames go to `events`. Returns the seat's outbox.
-    /// Hosting the same seat again replaces the old one.
-    pub fn host(
+    /// `use_mux`: put every seat on a relay over one `/v1/mux` connection when the relay
+    /// offers it (falling back to a socket per seat when it doesn't).
+    pub fn new(use_mux: bool) -> Self {
+        RelayHub {
+            seats: Arc::default(),
+            muxes: Arc::default(),
+            no_mux: Arc::default(),
+            use_mux,
+        }
+    }
+
+    pub fn no_mux_for(&self, relay: &str) -> bool {
+        self.no_mux.lock().unwrap().contains(relay)
+    }
+
+    /// How many `/v1/mux` connections are up or opening.
+    pub fn mux_links(&self) -> usize {
+        self.muxes.lock().unwrap().len()
+    }
+
+    /// The relay has no `/v1/mux`: move its seats to a socket each.
+    pub(crate) fn mux_refused(&self, relay: &str, seats: Vec<crate::mux::Parked>) {
+        self.no_mux.lock().unwrap().insert(relay.to_string());
+        self.muxes.lock().unwrap().remove(relay);
+        for p in seats {
+            if self.seats.lock().unwrap().contains_key(&p.key) {
+                self.host_alone(p.key, p.dialer, p.events, p.since);
+            }
+        }
+    }
+
+    pub(crate) fn mux_ended(&self, relay: &str) {
+        self.muxes.lock().unwrap().remove(relay);
+    }
+
+    fn host_alone(
         &self,
         seat: SeatKey,
         dialer: Arc<dyn Dialer>,
@@ -97,6 +141,45 @@ impl RelayHub {
             let _ = old.stop.send(true);
         }
         tokio::spawn(run_seat(seat, dialer, events, since, stop_rx, out_rx));
+        out_tx
+    }
+
+    /// Start hosting a seat: frames go to `events`. Returns the seat's outbox.
+    /// Hosting the same seat again replaces the old one.
+    pub fn host(
+        &self,
+        seat: SeatKey,
+        dialer: Arc<dyn Dialer>,
+        events: mpsc::Sender<LinkEvent>,
+        since: Arc<std::sync::atomic::AtomicU64>,
+    ) -> Outbox {
+        if !self.use_mux || self.no_mux.lock().unwrap().contains(&seat.relay) {
+            return self.host_alone(seat, dialer, events, since);
+        }
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (out_tx, out_rx) = mpsc::unbounded_channel();
+        if let Some(old) = self.seats.lock().unwrap().insert(
+            seat.clone(),
+            Hosted {
+                stop: stop_tx,
+                out: out_tx.clone(),
+            },
+        ) {
+            let _ = old.stop.send(true);
+        }
+        let parked = crate::mux::Parked {
+            key: seat.clone(),
+            dialer,
+            events,
+            since,
+        };
+        let mut muxes = self.muxes.lock().unwrap();
+        let tx = muxes
+            .entry(seat.relay.clone())
+            .or_insert_with(|| crate::mux::start(self.clone(), seat.relay.clone()))
+            .clone();
+        drop(muxes);
+        crate::mux::attach(tx, parked, stop_rx, out_rx, self);
         out_tx
     }
 
@@ -130,6 +213,7 @@ impl RelayHub {
         for (_, h) in self.seats.lock().unwrap().drain() {
             let _ = h.stop.send(true);
         }
+        self.muxes.lock().unwrap().clear();
     }
 }
 
@@ -138,7 +222,7 @@ pub fn final_close(code: u16) -> bool {
     matches!(code, CLOSE_REMOVED | CLOSE_CLOSED)
 }
 
-async fn run_seat(
+pub(crate) async fn run_seat(
     seat: SeatKey,
     dialer: Arc<dyn Dialer>,
     events: mpsc::Sender<LinkEvent>,
@@ -178,7 +262,7 @@ async fn run_seat(
     }
 }
 
-fn jitter(d: Duration) -> Duration {
+pub(crate) fn jitter(d: Duration) -> Duration {
     let mut b = [0u8; 1];
     let _ = getrandom::getrandom(&mut b);
     d + d * u32::from(b[0]) / 1024
@@ -288,7 +372,7 @@ mod tests {
                 drop(ws);
             }
         });
-        let hub = RelayHub::default();
+        let hub = RelayHub::new(false);
         let dials = Arc::new(AtomicUsize::new(0));
         let (tx, mut rx) = mpsc::channel(16);
         let seat = SeatKey {

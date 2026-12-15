@@ -9,6 +9,7 @@ pub mod agent;
 mod builtin;
 mod clock;
 pub mod lock;
+mod mux;
 pub mod paths;
 pub mod relay;
 pub mod sock;
