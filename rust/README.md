@@ -56,7 +56,7 @@ that keeps this file), who updates the contract here in the same PR.
 | `kiwi-harness` | harness | nothing kiwi | Starting and talking to Claude Code, Codex and the other harnesses: `HarnessKind`, `SessionSpec`, `AgentEvent`, `trait Harness`, and the process supervisor (spawn on work, park idle, resume, crash backoff, process-group kill). Knows nothing of channels or seats. |
 | `kiwi-daemon` | daemon | proto, core, ipc, harness | The only long-running process. Relay link manager, one task per agent (seat, inbox, brief, wakes: what `src/headless/runner.ts` does today), worktrees, schedules, the `Store` trait and its SQLite implementation, the socket server. |
 | `kiwi-cli` | cli | `kiwi-ipc` | Argument parsing, output (colour on a terminal, plain when piped, `--json` everywhere), completions, the socket client, hook envelopes. Never links daemon logic. |
-| `kiwi` (bin, installed as `channels`, `chn`, and `kiwi` for one release) | cli, release | cli, daemon | `channels daemon` runs the daemon; everything else goes to `kiwi-cli`. Packaging, signing and the versioned updater are the release thread's. |
+| `channels` (bin, `rust/channels`; installed as `channels`, `chn`, and `kiwi` for one release) | cli, release | cli, daemon | `channels daemon` runs the daemon; everything else goes to `kiwi-cli`. Packaging, signing and the versioned updater are the release thread's. |
 
 Rules for every crate:
 
