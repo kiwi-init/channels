@@ -121,6 +121,7 @@ export default {
   "v2.join.note": "受け取ったリンクかコードを貼り付けてください。",
   "v2.join.new.instead": "代わりに新しいチャンネル",
   "v2.join.waiting": "承認待ち",
+  "v2.join.home.waiting": "参加をリクエスト済み、承認待ち",
   "v2.join.in": "{name} に参加しました",
   "v2.new.start.late.log": "3 分たっても参加していません。ログに理由があります: {log}",
   "v2.palette.open": "検索",

@@ -39,7 +39,7 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
-import { coordinatorOf, isMainChat, gripKey, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
+import { askedTiles, coordinatorOf, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
 
@@ -630,10 +630,12 @@ function Home() {
   const { app } = useApp()
   const go = useGo()
   const cards = projectCards(app.channels, app.home)
+  const asked = askedTiles(app.channels)
+  const listed = cards.length + asked.length
   return (
     <main className="v2-home">
       <div className="v2-index">
-        {cards.length === 0 && (
+        {listed === 0 && (
           <div className="v2-empty">
             <h1 className="v2-empty-title">{t("v2.channels.empty.title")}</h1>
             <p>{t("v2.channels.empty")}</p>
@@ -651,11 +653,11 @@ function Home() {
             )}
           </div>
         )}
-        {cards.length > 0 && (
+        {listed > 0 && (
           <>
             <h1 className="v2-index-title">
               {t("v2.channels")}
-              <span className="num">{cards.length}</span>
+              <span className="num">{listed}</span>
             </h1>
             <ol className="v2-index-list">
               {cards.map((card) => (
@@ -668,6 +670,15 @@ function Home() {
                       {card.working > 0 && <span>{t("v2.channel.working", { count: card.working })}</span>}
                     </span>
                     <span className="v2-index-time num">{ago(card.last)}</span>
+                  </button>
+                </li>
+              ))}
+              {asked.map((tile) => (
+                <li key={tile.code}>
+                  <button type="button" className="v2-index-row is-asked" onClick={() => go({ to: "channel", code: tile.code })}>
+                    <span className="v2-index-name">{tile.title}</span>
+                    <span className="v2-index-who">{t("v2.join.home.waiting")}</span>
+                    <span className="v2-index-time num">{ago(tile.last)}</span>
                   </button>
                 </li>
               ))}

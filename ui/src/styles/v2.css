@@ -3547,6 +3547,10 @@
   color: var(--faint);
 }
 
+.v2-index-row.is-asked .v2-index-name {
+  color: var(--ink-3);
+}
+
 .v2-index-who {
   grid-area: who;
   color: var(--ink-3);
