@@ -141,8 +141,19 @@ export function runArgs(e: Pick<RunnerEntry, "alias" | "as" | "harness" | "model
   return ["run", "--harness", e.harness, "-c", e.alias, "--as", e.as, ...(e.model ? ["--model", e.model] : []), ...(e.effort ? ["--effort", e.effort] : [])];
 }
 
+export const AGENT_LOG_KEEP_BYTES = 1_000_000;
+
+function rotate(log: string): void {
+  try {
+    if ((statSync(log, { throwIfNoEntry: false })?.size ?? 0) > AGENT_LOG_KEEP_BYTES) renameSync(log, `${log}.1`);
+  } catch {
+    // A log that can't be moved aside keeps growing; the agent still starts.
+  }
+}
+
 export function detach(argv: readonly string[], dir: string, log: string, env: Record<string, string | undefined>, ended?: (code: number | null) => void): number | null {
   mkdirSync(dirname(log), { recursive: true });
+  rotate(log);
   const fd = openSync(log, "a");
   try {
     const child = spawnChild(argv[0]!, argv.slice(1), { cwd: dir, detached: true, stdio: ["ignore", fd, fd], env });

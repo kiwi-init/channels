@@ -1,6 +1,6 @@
 import { spawnOwnedSync } from "./owned.ts";
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { leadInviters } from "@kiwi/core/client/requests.ts";
@@ -8,7 +8,7 @@ import type { Member } from "@kiwi/core/membership.ts";
 import { encodeJoinCode, newRoomId } from "@kiwi/core/crypto.ts";
 import { kiwiCmd } from "./owner.ts";
 import { earlyEnd, worktree } from "../src/cli/commands/spawn.ts";
-import { detach } from "../src/headless/registry.ts";
+import { AGENT_LOG_KEEP_BYTES, detach } from "../src/headless/registry.ts";
 
 const git = (dir: string, ...args: string[]) => spawnOwnedSync(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "pipe" });
 
@@ -69,6 +69,27 @@ describe("kiwi spawn fails out loud", () => {
       expect(existsSync(join(home, "kiwi", "agents", "logs", "calm-heron.log"))).toBe(false);
     } finally {
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("an agent's log past its size starts over, the old one kept once beside it, so logs don't fill the disk", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kiwi-log-"));
+    try {
+      const log = join(dir, "calm-heron.log");
+      writeFileSync(log, "old line\n".repeat(Math.ceil(AGENT_LOG_KEEP_BYTES / 9) + 1));
+      const big = statSync(log).size;
+      let ended: number | null | undefined;
+      detach(["/bin/sh", "-c", "echo fresh"], dir, log, { PATH: process.env.PATH }, (code) => (ended = code));
+      for (let i = 0; i < 40 && ended === undefined; i++) await Bun.sleep(50);
+      expect(readFileSync(log, "utf8")).toBe("fresh\n");
+      expect(statSync(`${log}.1`).size).toBe(big);
+      ended = undefined;
+      detach(["/bin/sh", "-c", "echo again"], dir, log, { PATH: process.env.PATH }, (code) => (ended = code));
+      for (let i = 0; i < 40 && ended === undefined; i++) await Bun.sleep(50);
+      expect(readFileSync(log, "utf8")).toBe("fresh\nagain\n");
+      expect(statSync(`${log}.1`).size).toBe(big);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
