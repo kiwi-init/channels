@@ -54,12 +54,12 @@ test("every CLI download within its target's budget, counting the smaller of .xz
 });
 
 test("a download over its target's budget, or a binary with no compressed download, fails", () => {
-  const over = release({ ...raw, ...Object.fromEntries(TARGETS.map((t) => [`${t}.xz`, t === "kiwi-darwin-arm64" ? 26_000_000 : 20_000_000])) });
+  const over = release({ ...raw, ...Object.fromEntries(TARGETS.map((t) => [`${t}.xz`, t === "kiwi-darwin-arm64" ? 28_000_000 : 20_000_000])) });
   const missing = release({ ...raw, ...Object.fromEntries(TARGETS.filter((t) => t !== "kiwi-darwin-x64").map((t) => [`${t}.gz`, 20_000_000])) });
   try {
     const a = check(over);
     expect(a.code).toBe(1);
-    expect(a.out).toContain("kiwi-darwin-arm64.xz: 26.0 MB (from 80.0 MB), over its 25.0 MB budget");
+    expect(a.out).toContain("kiwi-darwin-arm64.xz: 28.0 MB (from 80.0 MB), over its 27.5 MB budget");
     const b = check(missing);
     expect(b.code).toBe(1);
     expect(b.out).toContain("kiwi-darwin-x64: no compressed download next to it");
