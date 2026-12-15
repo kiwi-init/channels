@@ -31,7 +31,7 @@ env:
 
 jobs:
   version:
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     outputs:
       shell: ${{ steps.shell.outputs.shell }}
     permissions:
@@ -93,7 +93,7 @@ jobs:
 
   cli:
     needs: version
-    runs-on: macos-latest
+    runs-on: depot-macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,7 +139,7 @@ jobs:
   desktop-mac-eb:
     needs: version
     if: needs.version.outputs.shell == 'eb'
-    runs-on: macos-latest
+    runs-on: depot-macos-26
     timeout-minutes: 60
     environment: ${{ (!inputs.rehearsal || github.ref == 'refs/heads/main') && 'release' || '' }}
     steps:
@@ -257,7 +257,7 @@ jobs:
   desktop-linux-eb:
     needs: version
     if: needs.version.outputs.shell == 'eb'
-    runs-on: ubuntu-24.04
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -344,7 +344,7 @@ jobs:
   desktop-linux-eb-arm64:
     needs: version
     if: needs.version.outputs.shell == 'eb'
-    runs-on: ubuntu-24.04-arm
+    runs-on: depot-ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -431,7 +431,7 @@ jobs:
   desktop-windows-eb:
     needs: version
     if: needs.version.outputs.shell == 'eb'
-    runs-on: windows-latest
+    runs-on: depot-windows-2025
     timeout-minutes: 60
     defaults:
       run:
@@ -510,10 +510,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, platform: mac, arch: arm64 }
-          - { os: ubuntu-24.04, platform: linux, arch: x64 }
-          - { os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
-          - { os: windows-latest, platform: win, arch: x64 }
+          - { os: depot-macos-26, platform: mac, arch: arm64 }
+          - { os: depot-ubuntu-24.04, platform: linux, arch: x64 }
+          - { os: depot-ubuntu-24.04-arm, platform: linux, arch: arm64 }
+          - { os: depot-windows-2025, platform: win, arch: x64 }
     defaults:
       run:
         shell: bash
