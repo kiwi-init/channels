@@ -2889,6 +2889,15 @@
   background: var(--wash);
 }
 
+.v2-bar-title.is-here {
+  align-content: center;
+  cursor: default;
+}
+
+.v2-bar-title.is-here:hover {
+  background: none;
+}
+
 .v2-sheet.is-wide {
   width: min(66rem, calc(100vw - 32px));
   height: min(46rem, calc(100vh - 48px));

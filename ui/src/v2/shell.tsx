@@ -465,16 +465,16 @@ function TopBar({
     <header className="v2-bar">
       <div className="v2-bar-lead">
         {!sideOpen && <SideToggle open={false} onToggle={openSide} />}
-        {channel && (
-          <button
-            type="button"
-            className={cx("v2-bar-title", crumb ? "is-parent" : null)}
-            title={crumb ? t("v2.back", { name: channel.title }) : t("v2.channel.settings")}
-            onClick={() => (crumb ? open(channel.code, GENERAL) : go({ to: "modal", modal: { kind: "channel" } }))}
-          >
-            {channel.title}
-          </button>
-        )}
+        {channel &&
+          (crumb ? (
+            <button type="button" className="v2-bar-title is-parent" title={t("v2.back", { name: channel.title })} onClick={() => open(channel.code, GENERAL)}>
+              {channel.title}
+            </button>
+          ) : (
+            <span className="v2-bar-title is-here" aria-current="page">
+              {channel.title}
+            </span>
+          ))}
         {channel && crumb && (
           <div className="v2-crumb">
             <span className="v2-crumb-sep" aria-hidden="true">
