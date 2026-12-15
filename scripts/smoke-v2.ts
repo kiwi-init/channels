@@ -69,7 +69,8 @@ try {
     .waitFor({ timeout: 5000 });
   await page.keyboard.press("Escape");
   await palette.waitFor({ state: "detached", timeout: 5000 });
-  if (!(await row.evaluate((el) => el === document.activeElement))) throw new Error(`focus went to ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))} after the palette closed, not back to the channel's row`);
+  if (!(await row.evaluate((el) => el === document.activeElement)))
+    throw new Error(`focus went to ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))} after the palette closed, not back to the channel's row`);
   step(at);
 
   at = "the sidebar folds away and comes back with its key";
