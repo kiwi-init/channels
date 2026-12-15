@@ -8,6 +8,7 @@ import { UNDO_HOLD_MS } from "~/kit/hold"
 import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
 import { liveOf } from "~/doing"
+import { pulseWords } from "~/v2/pulse"
 import type { Channel, Person, QuestionAsk } from "~/model"
 import { useActions } from "~/nav"
 import { shown } from "~/names"
@@ -21,22 +22,16 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const pulse = leadPulse(lead)
   const name = shown(lead)
   const [restarting, setRestarting] = useState(false)
-  const text =
-    pulse === "working"
-      ? `${name} · ${liveOf(lead)?.text ?? t("v2.pulse.working")}`
-      : pulse === "listening"
-        ? t("v2.pulse.listening", { name })
-        : pulse === "asleep"
-          ? t("v2.pulse.asleep", { name })
-          : pulse === "unsure"
-            ? t("v2.pulse.unsure", { name })
-            : t("v2.pulse.off", { name })
+  const words = pulseWords(pulse, name, liveOf(lead)?.text)
   const harness = isSpawnHarness(lead.harness) ? lead.harness : null
   const canRestart = pulse === "off" && channel.youOwn && harness !== null
   return (
-    <p className={cx("v2-pulse", `is-${pulse}`)} role="status" aria-live="polite">
+    <p className={cx("v2-pulse", `is-${pulse}`)}>
+      <span className="sr" role="status">
+        {words.spoken}
+      </span>
       <span className={cx("v2-indicator", DOT[pulse])} aria-hidden="true" />
-      <span className="v2-pulse-text">{text}</span>
+      <span className="v2-pulse-text">{words.shown}</span>
       {canRestart && harness && (
         <button
           type="button"
