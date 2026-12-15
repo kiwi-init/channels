@@ -8,29 +8,35 @@ import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { Icon, type IconName } from "~/kit/icons"
+import { isMemoryKey } from "@kiwi/core/memory.ts"
 import { QUIET_MINUTES } from "@kiwi/core/protocol.ts"
+import { ROLE_FACT, ROUTE_FACT } from "@kiwi/core/roles.ts"
 import { End, Facts, General, GitHub, Tasks } from "~/modals/channel-settings"
 import type { Channel } from "~/model"
 import { type ChannelTab, useApp } from "~/nav"
 import { QuietSlider } from "~/v2/quiet-slider"
+import { MemoryPage } from "~/v2/memory"
 import { RoutingGraph } from "~/v2/routing"
 import { SheetRooms } from "~/v2/sheet-rooms"
 import { useTrap } from "~/v2/trap"
 
+const hiddenNote = (key: string): boolean => isMemoryKey(key) || key.startsWith(ROLE_FACT) || key.startsWith(ROUTE_FACT)
+
 const SECTIONS: readonly (readonly [ChannelTab, Key, IconName])[] = [
   ["general", "modals.channel.settings.tab.general", "gear"],
   ["routing", "v2.route.title", "route"],
+  ["memory", "v2.memory.title", "spec"],
   ["rooms", "modals.channel.settings.tab.rooms", "thread"],
   ["tasks", "modals.channel.settings.tab.tasks", "check"],
   ["github", "modals.channel.settings.tab.github", "github"],
-  ["notes", "modals.channel.settings.tab.notes", "spec"],
+  ["notes", "modals.channel.settings.tab.notes", "edit"],
 ]
 
 export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel; tab?: ChannelTab | undefined; end?: true | undefined; onClose: () => void }) {
   const { app, go, toast } = useApp()
   const own = channel.youOwn
   const [ending, setEnding] = useState(!!end)
-  const sections = SECTIONS.filter(([id]) => id !== "notes" || (channel.facts?.length ?? 0) > 0)
+  const sections = SECTIONS.filter(([id]) => id !== "notes" || (channel.facts ?? []).some((f) => !hiddenNote(f.key)))
   const [picked, setPicked] = useState<ChannelTab>(tab ?? "general")
   const section = sections.some(([id]) => id === picked) ? picked : "general"
   const box = useRef<HTMLDivElement>(null)
@@ -80,11 +86,14 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
             <header className="set-head">
               <h2 className="set-title">{t(sections.find(([id]) => id === section)![1])}</h2>
               {section === "routing" && <p className="set-lede">{t("v2.route.note")}</p>}
+              {section === "memory" && <p className="set-lede">{t("v2.memory.note")}</p>}
             </header>
             {section === "general" ? (
               <General channel={channel} onEnd={() => setEnding(true)} />
             ) : section === "routing" ? (
               <RoutingGraph channel={channel} />
+            ) : section === "memory" ? (
+              <MemoryPage channel={channel} />
             ) : section === "rooms" ? (
               <SheetRooms channel={channel} />
             ) : section === "tasks" ? (
@@ -102,7 +111,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
             ) : section === "github" ? (
               <GitHub channel={channel} undo />
             ) : (
-              <Facts channel={channel} undo />
+              <Facts channel={{ ...channel, facts: (channel.facts ?? []).filter((f) => !hiddenNote(f.key)) }} undo />
             )}
           </div>
         </div>

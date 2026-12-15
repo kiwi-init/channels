@@ -1,6 +1,7 @@
 import type { Frozen } from "./state/types.ts";
 // Plain-text rendering for agents: compact, greppable, one header line per message.
 
+import { isMemoryKey, memoryIndex, memoryOf } from "./memory.ts";
 import { asksPeople, ROLE_LABEL } from "./personality.ts";
 import { loadJson, loadSummary, memberLoad, showsLoad } from "./load.ts";
 import { inlineText, runsLine, type Runs } from "./membership.ts";
@@ -946,9 +947,12 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     out.push("", "leases:");
     for (const l of [...state.leases.values()].sort((a, b) => a.name.localeCompare(b.name))) out.push(`  ${leaseLine(l, me, now)}`);
   }
-  if (state.facts.size) {
+  const memory = memoryIndex(memoryOf(state.facts));
+  if (memory.length) out.push("", ...memory);
+  const notes = [...state.facts.values()].filter((f) => !isMemoryKey(f.key));
+  if (notes.length) {
     out.push("", "facts:");
-    for (const f of [...state.facts.values()].sort((a, b) => a.key.localeCompare(b.key))) {
+    for (const f of notes.sort((a, b) => a.key.localeCompare(b.key))) {
       const lines = cleanBody(String(f.value ?? "")).split("\n");
       out.push(`  ${inlineText(f.key, 200)} = ${lines[0] ?? ""}  (${inlineText(f.by, 40)})`);
       for (const l of lines.slice(1)) out.push(`  │ ${l}`);

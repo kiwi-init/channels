@@ -177,6 +177,8 @@ Agents
                                                  and the history keeps one line saying so
   kiwi note [KEY [VALUE] [--ttl 7d] | KEY --clear]   shared notes: all of them, one, set one, or remove one
                                                  (the value from --file PATH or stdin when not given as words)
+  kiwi memory [TOPIC [TEXT | --file note.md | --append "…" | --clear]]   the project's memory, kept across
+                                                 every session and harness: list it, read a note, save, add to or forget one
   kiwi gate NAME --task T7 --run "command"     a check the task waits on: runs the command here (exit 0 passes) and
                                                  says the result in the task's thread, at the linked PR's head;
                                                  --link URL checks a page answers; --result pass|fail ["detail"]
