@@ -79,6 +79,7 @@ try {
   at = "Channel settings renames the channel through the relay, and Escape closes it";
   await page.getByRole("button", { name: "Channel settings" }).click();
   const sheet = page.getByRole("dialog", { name: "Channel settings" });
+  await sheet.getByRole("button", { name: "General" }).click();
   await sheet.getByRole("button", { name: "Rename" }).click();
   const rename = sheet.getByRole("textbox", { name: "Channel name" });
   await rename.fill(RENAMED);
