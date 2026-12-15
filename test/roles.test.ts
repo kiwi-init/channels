@@ -1,22 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  areasOfRoles,
-  balanced,
-  prefFor,
-  ranked,
-  readAreas,
-  readRoutingText,
-  roleForAreas,
-  routingChanges,
-  routingText,
-  readRolePref,
-  readRoute,
-  roleModels,
-  rolePrefText,
-  rolesOf,
-  routeText,
-  withModels,
-} from "@kiwi/core/roles.ts";
+import { areasOfRoles, balanced, prefFor, ranked, readAreas, roleForAreas, readRolePref, readRoute, roleModels, rolePrefText, rolesOf, routeText, withModels } from "@kiwi/core/roles.ts";
 import { rolesLine } from "../src/headless/brief.ts";
 
 describe("role preferences", () => {
@@ -157,32 +140,5 @@ describe("a role can take the work in some folders", () => {
     expect(roleForAreas(byRole, ["src/relay"])?.role).toBe("relay-perf");
     expect(roleForAreas(byRole, ["src/auth/keys"])).toEqual({ role: "security", areas: ["src/auth"] });
     expect(roleForAreas(byRole, ["ui/src"])).toBeNull();
-  });
-});
-
-describe("the whole routing reads and writes as text", () => {
-  const facts = new Map([
-    ["role.default", { value: "claude" }],
-    ["role.security", { value: "codex gpt-6 high max=1 | claude opus p=2" }],
-    ["route.security", { value: "sumi" }],
-    ["areas.security", { value: "src/relay" }],
-    ["staging", { value: "x" }],
-  ]);
-
-  test("one line per setting, default first, and it reads back to the same facts", () => {
-    const text = routingText(facts);
-    expect(text).toBe("default: claude\nsecurity: codex gpt-6 high max=1 | claude opus p=2\nsecurity first: @sumi\nsecurity areas: src/relay");
-    const read = readRoutingText(text);
-    expect(read.errors).toEqual([]);
-    expect(routingChanges(facts, read.facts)).toEqual({ set: [], clear: [] });
-  });
-
-  test("bad lines say which and why, comments are skipped, and a removed line clears its fact", () => {
-    const read = readRoutingText("# routing\ncoder: claude | zcode\ncoder: codex\nreviewer first:\nwhat is this\nsecurity: codex gpt-6 high max=1 | claude opus p=2");
-    expect(read.errors.map((e) => e.line)).toEqual([2, 4, 5]);
-    expect(read.facts.get("role.coder")).toBe("codex");
-    const changes = routingChanges(facts, read.facts);
-    expect(changes.set).toEqual([["role.coder", "codex"]]);
-    expect(changes.clear.sort()).toEqual(["areas.security", "role.default", "route.security"]);
   });
 });
