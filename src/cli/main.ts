@@ -17,7 +17,7 @@ import { forgetSecretCopies } from "../config/wipe.ts";
 import { helpFor } from "./help.ts";
 import { args, ignoredOptions, opt, queryWorker, unexpectedOptions } from "./args.ts";
 import { die, out } from "./context.ts";
-import { commandFor, COMMANDS, RENAMED } from "./commands.ts";
+import { commandFor, COMMANDS, nearCommand, RENAMED } from "./commands.ts";
 import { fail } from "./fail.ts";
 
 // Early signals for `kiwi daemon` only (the first positional, same as the CLI). Bun plus the
@@ -40,6 +40,11 @@ if (args[0] === "daemon") {
     process.removeListener("SIGINT", earlySig);
   };
 }
+
+const unknownCommand = (cmd: string): string => {
+  const near = nearCommand(cmd);
+  return near ? `unknown command "${cmd}": did you mean kiwi ${near}? (see: kiwi help)` : `unknown command "${cmd}" (see: kiwi help)`;
+};
 
 async function main(): Promise<void> {
   if (queryWorker) {
@@ -79,7 +84,7 @@ async function main(): Promise<void> {
   if (command && cmd !== "daemon" && cmd !== "relay" && cmd !== "hook") await refreshListeners();
   // One runtime for the whole command: the relay over HTTP, and this computer's files.
   const runtime = ManagedRuntime.make(AgentLive);
-  const exit = await runtime.runPromiseExit(command ? command() : die(renamed ? `${cmd} is now kiwi ${renamed}` : `unknown command "${cmd}" (see: kiwi help)`));
+  const exit = await runtime.runPromiseExit(command ? command() : die(renamed ? `${cmd} is now kiwi ${renamed}` : unknownCommand(cmd)));
   if (Exit.isFailure(exit)) await runtime.runPromise(fail(exit.cause));
   else if (cmd !== "relay") {
     const ignored = cmd === "daemon" || cmd === "hook" ? [] : ignoredOptions();
