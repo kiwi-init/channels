@@ -15,7 +15,7 @@ use crate::state::specs::{changed_after_approval, spec_title_of};
 use crate::state::tasks::task_id;
 use crate::state::{ChannelState, Task};
 use crate::steps::{span_text_of as span_text, step_by_id};
-use crate::wire_tmp::{Card, Message, Power, TaskState, power_change};
+use crate::wire_tmp::{Card, Message, Power, TaskState, power_change, truthy};
 
 /// JavaScript's `Math.round`: halves go up.
 pub fn js_round(x: f64) -> f64 {
@@ -67,17 +67,6 @@ pub fn join_values(a: &[Value], sep: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(sep)
-}
-
-/// JavaScript truthiness.
-pub fn truthy(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(_) | Value::Object(_)) => true,
-    }
 }
 
 /// `x ?? fallback`: the value unless it is null or missing.

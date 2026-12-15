@@ -4,11 +4,13 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::membership::inline_text;
 use crate::serde_util::OMap;
 use crate::state::github::{pr_checks, pr_key, rules_of};
 use crate::state::types::{
-    ChannelState, GithubPr, GithubState, LandingStep, MergeMethod, PrState, Task, TaskProof,
+    ChannelState, GithubPr, GithubState, MergeMethod, PrState, Task, TaskProof,
 };
+use crate::steps::{current_step, step_text};
 use crate::wire_tmp::TaskState;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,12 +116,6 @@ pub fn rules_text(required: &[String], merge: &[MergeMethod]) -> String {
             .join(" or ")
     };
     format!("{checks}; merges by {by}")
-}
-
-/// One line of at most `max` UTF-16 units: hidden characters and runs of space become one
-/// space, and a cut ends in `…`.
-pub fn inline_text(s: &str, max: usize) -> String {
-    crate::membership::inline_text(s, max as i64)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,14 +328,6 @@ pub fn review_still_required(state: &ChannelState, check: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn current_step(steps: Option<&[LandingStep]>) -> Option<&LandingStep> {
-    crate::steps::current_step(steps)
-}
-
-pub fn step_text(step: &LandingStep) -> String {
-    crate::steps::step_text(&step.id, &step.words)
-}
-
 pub fn landing_waits(task: &Task) -> Option<String> {
     let step = if task.state == TaskState::Landing {
         current_step(task.steps.as_deref())
@@ -354,7 +342,7 @@ pub fn landing_waits(task: &Task) -> Option<String> {
         .filter(|m| !m.is_empty());
     Some(format!(
         "waits for step {}{}",
-        step_text(step),
+        step_text(&step.id, &step.words),
         mover.map(|m| format!(", {m}'s")).unwrap_or_default()
     ))
 }

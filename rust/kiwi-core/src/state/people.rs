@@ -37,13 +37,13 @@ fn seats(members: &OMap<String, Member>) -> Vec<&Member> {
 
 /// The seat of the person an agent acts for: the one their other seats root at, else
 /// their first.
-pub fn human_of(state: &ChannelState, name: &str) -> Option<String> {
-    let m = state.members.get(name)?;
+pub fn human_of(members: &OMap<String, Member>, name: &str) -> Option<String> {
+    let m = members.get(name)?;
     if is_person(m) {
         return None;
     }
     let sponsor = m.sponsor.as_ref()?;
-    let all = seats(&state.members);
+    let all = seats(members);
     let want = format!("person:{}", sponsor.user);
     let theirs: Vec<&Member> = all
         .iter()
@@ -52,27 +52,26 @@ pub fn human_of(state: &ChannelState, name: &str) -> Option<String> {
         .collect();
     theirs
         .iter()
-        .find(|x| root_of(&x.name, &state.members) == x.name)
+        .find(|x| root_of(&x.name, members) == x.name)
         .or(theirs.first())
         .map(|x| x.name.clone())
 }
 
 /// A person's active seats: every person seat that roots at `person`.
-pub fn seats_of(state: &ChannelState, person: &str) -> Vec<String> {
-    state
-        .members
+pub fn seats_of(members: &OMap<String, Member>, person: &str) -> Vec<String> {
+    members
         .values()
-        .filter(|x| x.active && is_person(x) && root_of(&x.name, &state.members) == person)
+        .filter(|x| x.active && is_person(x) && root_of(&x.name, members) == person)
         .map(|x| x.name.clone())
         .collect()
 }
 
 /// Who an agent's question goes to: its person's seats, then the owner's.
-pub fn escalation_targets(state: &ChannelState, agent: &str) -> Vec<String> {
-    let human = human_of(state, agent);
-    let owner = owner_of(state);
+pub fn escalation_targets(members: &OMap<String, Member>, agent: &str) -> Vec<String> {
+    let human = human_of(members, agent);
+    let owner = owner_of(members);
     let rooted = |name: Option<String>| match name {
-        Some(n) => seats_of(state, &root_of(&n, &state.members)),
+        Some(n) => seats_of(members, &root_of(&n, members)),
         None => vec![],
     };
     let all: IndexSet<String> = rooted(human).into_iter().chain(rooted(owner)).collect();
@@ -135,14 +134,17 @@ pub fn trusted_of(state: &ChannelState) -> Vec<String> {
         .collect()
 }
 
-struct AskShape<'a> {
-    from: &'a str,
-    to: &'a [String],
-    esc: bool,
-    plain: bool,
+/// What `answersAsk` reads off an ask: who asked, whom it names, whether it escalates,
+/// and whether it is plain (no handoff, no step).
+pub struct AskShape<'a> {
+    pub from: &'a str,
+    pub to: &'a [String],
+    pub esc: bool,
+    pub plain: bool,
 }
 
-fn answers_shape(members: &OMap<String, Member>, ask: AskShape, name: &str) -> bool {
+/// `answersAsk` over the shape of an ask (a message, or a step's question).
+pub fn answers_shape(members: &OMap<String, Member>, ask: AskShape, name: &str) -> bool {
     if ask.esc {
         ask.to.iter().any(|t| t == name) || (ask.plain && answers_decisions(members, name))
     } else {
@@ -206,9 +208,8 @@ pub fn deciders_of(state: &ChannelState, m: &Message) -> Vec<String> {
         .collect()
 }
 
-pub fn owner_of(state: &ChannelState) -> Option<String> {
-    state
-        .members
+pub fn owner_of(members: &OMap<String, Member>) -> Option<String> {
+    members
         .values()
         .find(|x| x.owner && x.active)
         .map(|x| x.name.clone())
@@ -350,19 +351,22 @@ pub(crate) mod tests {
     #[test]
     fn whose_agents_are_whose() {
         let s = channel();
-        assert_eq!(human_of(&s, "bot").as_deref(), Some("tia"));
-        assert_eq!(human_of(&s, "mine").as_deref(), Some("jow"));
-        assert_eq!(human_of(&s, "tia"), None);
-        assert_eq!(seats_of(&s, "jow"), ["jow", "jow-2"]);
-        assert_eq!(escalation_targets(&s, "bot"), ["tia", "jow", "jow-2"]);
-        assert_eq!(escalation_targets(&s, "mine"), ["jow", "jow-2"]);
+        assert_eq!(human_of(&s.members, "bot").as_deref(), Some("tia"));
+        assert_eq!(human_of(&s.members, "mine").as_deref(), Some("jow"));
+        assert_eq!(human_of(&s.members, "tia"), None);
+        assert_eq!(seats_of(&s.members, "jow"), ["jow", "jow-2"]);
+        assert_eq!(
+            escalation_targets(&s.members, "bot"),
+            ["tia", "jow", "jow-2"]
+        );
+        assert_eq!(escalation_targets(&s.members, "mine"), ["jow", "jow-2"]);
         assert!(sponsors_agent(&s.members, "tia", "bot"));
         assert!(!sponsors_agent(&s.members, "jow", "bot"));
         assert!(sponsors_agent(&s.members, "jow", "mine"));
         assert!(own_seat(&s.members, "jow", "jow-2"));
         assert!(!own_seat(&s.members, "jow-2", "jow"));
         assert!(!own_seat(&s.members, "jow-2", "jow-2"));
-        assert_eq!(owner_of(&s).as_deref(), Some("jow"));
+        assert_eq!(owner_of(&s.members).as_deref(), Some("jow"));
         assert_eq!(color_of(&s, "bot").as_deref(), Some("red"));
         assert_eq!(color_of(&s, "mine"), None);
         assert_eq!(color_of(&s, "jow-2"), None);

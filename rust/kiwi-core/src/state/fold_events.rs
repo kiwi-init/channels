@@ -9,20 +9,61 @@ use std::rc::Rc;
 
 use serde_json::{Map, Value};
 
+use crate::checks::{CheckArtifact, run_pin};
 use crate::js;
+use crate::membership::inline_text;
+use crate::needs::{clean_needs, clean_needs_text};
+use crate::personality::clean_persona;
+use crate::prs::{branch_links, pr_links, pr_of_task};
+use crate::review_check::recorded_runs;
+use crate::room_rules::{dm_pair, in_room, leave_seal, root_of, self_only};
+use crate::scopes::read_scopes;
 use crate::serde_util::OMap;
-use crate::state::fold::{Cursor, Ev, Malformed, Step, jsv};
-use crate::state::shims_d::*;
+use crate::stage::{approved_at, same_head};
+use crate::state::checkpoint_asks::{AskEvent, AskView, checkpoint_ask_refusal, keep_ask};
+use crate::state::fold::{Cursor, Ev, Malformed, Step, jsv, step_mark};
+
+use crate::state::compact::unnamed_tasks;
+use crate::state::github::{add_release, apply_github, drop_release, pr_key, repo_key};
+use crate::state::landing_steps::{
+    Editor, Said, StepMark, StepView, advance, artifact_words, edit_steps, has_open_steps,
+    landed_refusal, observed_refusal, reseed_then, say, see, see_answered, see_then_steps,
+    seed_steps, step_edit_refusal,
+};
+use crate::state::lead::{lead_checkpoint_key, lead_checkpoint_key_refusal};
+use crate::state::leases::{free, take};
+use crate::state::people::{is_person, own_seat, sponsors_agent};
+use crate::state::repos::repos_of;
+use crate::state::reset::{ResetEv, add_reset_refusal, clear_on_card, mark_reset, reset_refusal};
+use crate::state::rooms::room_name;
+use crate::state::tasks::{
+    FromWho, LandingChange, VerdictEv, current_state, lander_of, landing_refusal, landing_reopens,
+    new_run, open_round, review_claim_refusal, review_move_refusal, review_ways_out,
+    reviewer_title, revised_out, run_refusal, task_id, verdict_refusal, worked,
+};
 use crate::state::types::*;
+use crate::steps::{
+    StepEdit, landed_step_refusal, step_by_id, step_text, steps_of_then, then_changed,
+};
 use crate::wire_tmp::{
     CheckpointOwed, ForkedFrom, GENERAL_ROOM, GithubNote, IssueRef, KeptEvidence, KeptHow,
     MAX_CHARTER, MAX_NICKNAME, MAX_ROOMS, MAX_TAGS, MemberPicture, Message, PROOF_MAX, Power,
-    RoomMember, RoomSeal, TASK_TITLE_MAX_LENGTH, TaskState, clean_forked_from, has_landing,
-    power_change, truthy,
+    RoomMember, RoomSeal, TASK_TITLE_MAX_LENGTH, TaskState, Verdict, clean_forked_from,
+    has_landing, power_change, truthy,
 };
 
 fn fork_mark(x: Option<&Value>) -> Option<ForkedFrom> {
     clean_forked_from(x)
+}
+
+/// `cleanNeeds(given)` for an event's `needs`: text splits on spaces and commas, a list
+/// reads each item as text, anything else is no needs.
+fn needs_of(given: &Value) -> Vec<String> {
+    match given {
+        Value::String(s) => clean_needs_text(s),
+        Value::Array(a) => clean_needs(&a.iter().map(|x| jsv(Some(x))).collect::<Vec<_>>()),
+        _ => Vec::new(),
+    }
 }
 
 fn trust_only(what: &str) -> String {
@@ -57,16 +98,13 @@ fn some_trimmed(s: Option<&str>) -> Option<String> {
 }
 
 /// `approvalHoldsAgain(t, head, mark)`.
-fn approval_holds_again(t: &mut Task, head: &str, mark: &mut StepMark) {
+fn approval_holds_again(t: &mut Task, head: &str, mark: &StepMark) {
     let Some(last) = t.rounds.last() else { return };
     let by = match &last.result {
         RoundResult::Approved { by, .. } => by.clone(),
         _ => return,
     };
-    if t.state != TaskState::Review
-        || last.stale.is_none()
-        || !approved_at(last.at.as_deref(), last.kept.as_deref(), head)
-    {
+    if t.state != TaskState::Review || last.stale.is_none() || !approved_at(last, head) {
         return;
     }
     t.rounds.last_mut().unwrap().stale = None;
@@ -74,7 +112,7 @@ fn approval_holds_again(t: &mut Task, head: &str, mark: &mut StepMark) {
     t.approved_by = Some(by);
     t.notes.push(TaskNote {
         seq: mark.seq,
-        by: mark.by.clone(),
+        by: mark.by.to_owned(),
         ts: mark.at,
         text: format!(
             "head {} is the approved code: the approval holds again",
@@ -88,13 +126,13 @@ fn approval_holds_again(t: &mut Task, head: &str, mark: &mut StepMark) {
 }
 
 /// `headMoved(t, pr, mark)`.
-fn head_moved(t: &mut Task, pr: &GithubPr, sha: &str, mark: &mut StepMark) {
+fn head_moved(t: &mut Task, pr: &GithubPr, sha: &str, mark: &StepMark) {
     let Some(last) = t.rounds.last() else { return };
     if !matches!(last.result, RoundResult::Approved { .. }) || or_none(last.at.as_deref()).is_none()
     {
         return;
     }
-    if approved_at(last.at.as_deref(), last.kept.as_deref(), sha) {
+    if approved_at(last, sha) {
         return approval_holds_again(t, sha, mark);
     }
     if t.state != TaskState::Landing {
@@ -105,7 +143,7 @@ fn head_moved(t: &mut Task, pr: &GithubPr, sha: &str, mark: &mut StepMark) {
     t.approved_by = None;
     t.notes.push(TaskNote {
         seq: mark.seq,
-        by: mark.by.clone(),
+        by: mark.by.to_owned(),
         ts: mark.at,
         text: format!(
             "new head {} on {}#{} after the approval: back to review",
@@ -154,7 +192,7 @@ fn runs_of(runs: Vec<i64>) -> Option<Vec<i64>> {
 fn norm_tags(tags: &[Value]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for t in tags {
-        let t = js::lower(js::trim(&js_string(t)));
+        let t = js::lower(js::trim(&jsv(Some(t))));
         if !t.is_empty() && !out.contains(&t) {
             out.push(t);
         }
@@ -176,7 +214,7 @@ fn keep_approval(
     prefix: Option<&str>,
     task: &mut Task,
     kept: &KeptEvidence,
-    mark: &mut StepMark,
+    mark: &StepMark,
     rts: Option<i64>,
 ) {
     let Some(last) = task.rounds.last_mut() else {
@@ -195,7 +233,7 @@ fn keep_approval(
             ref_: kept.ref_.clone(),
             tip: kept.tip.clone(),
             seq: mark.seq,
-            by: mark.by.clone(),
+            by: mark.by.to_owned(),
             rts,
         });
         let words = if kept.how == KeptHow::SameTree {
@@ -205,7 +243,7 @@ fn keep_approval(
         };
         task.notes.push(TaskNote {
             seq: mark.seq,
-            by: mark.by.clone(),
+            by: mark.by.to_owned(),
             ts: mark.at,
             text: format!(
                 "{} is {words} the approved {}: the approval holds",
@@ -313,10 +351,6 @@ impl Cursor {
         }
     }
 
-    fn mark(&self, m: &Message, at: i64) -> StepMark {
-        StepMark::new(m.seq, &m.from, at)
-    }
-
     fn no(&mut self, seq: i64, why: impl Into<String>) {
         self.reject(seq, why.into());
     }
@@ -362,7 +396,7 @@ impl Cursor {
                         let name = if mev.dm || mev.self_ {
                             String::new()
                         } else {
-                            room_name(ev.str("name"))
+                            room_name(ev.get("name").unwrap_or(&Value::Null))
                         };
                         self.rooms.insert(
                             id.clone(),
@@ -398,7 +432,7 @@ impl Cursor {
                     }
                     return Ok(());
                 }
-                let name = room_name(ev.str("name"));
+                let name = room_name(ev.get("name").unwrap_or(&Value::Null));
                 if id == GENERAL_ROOM || known {
                     self.no(seq, format!("there's already a room {id}"));
                 } else if name.is_empty() {
@@ -453,7 +487,7 @@ impl Cursor {
                         name: if mev.dm || mev.self_ {
                             String::new()
                         } else {
-                            room_name(ev.str("name"))
+                            room_name(ev.get("name").unwrap_or(&Value::Null))
                         },
                         created_by: Some(m.from.clone()),
                         at,
@@ -558,7 +592,7 @@ impl Cursor {
                     return Ok(());
                 }
                 let id = ev.str("id").unwrap_or("").to_owned();
-                let name = room_name(ev.str("name"));
+                let name = room_name(ev.get("name").unwrap_or(&Value::Null));
                 if !self.rooms.contains_key(&id) {
                     self.no(seq, format!("no room {}", jsv(ev.get("id"))));
                 } else if seq <= self.rooms_since {
@@ -592,7 +626,7 @@ impl Cursor {
                 let since = self.compact.as_ref().map_or(0, |c| c.through);
                 let summary = ev.text("summary")?.ok_or(Malformed)?.to_owned();
                 let through = ev.i64("through").ok_or(Malformed)?;
-                let missing = unnamed_tasks(&summary, self.tasks.values(), &COMPACT_OPEN);
+                let missing = unnamed_tasks(&summary, self.tasks.values(), None);
                 if op == "compact" && !member.owner {
                     self.no(seq, "only the owner compacts the history");
                 } else if through >= seq || through <= since {
@@ -665,13 +699,13 @@ impl Cursor {
                                     ps.iter().any(|p| {
                                         pr_links(&p.url)
                                             .iter()
-                                            .any(|(_, repo, n)| pr_key(repo, *n) == key)
+                                            .any(|l| pr_key(&l.repo, l.number) == key)
                                     })
                                 });
                         if linked {
-                            let mut mark = self.mark(m, at);
-                            head_moved(self.tasks.get_mut(&id).unwrap(), &pr, &sha, &mut mark);
-                            self.closed_notes(&mut mark);
+                            step_mark!(closed, mark, m.seq, &m.from, at);
+                            head_moved(self.tasks.get_mut(&id).unwrap(), &pr, &sha, &mark);
+                            self.closed_notes(closed);
                         }
                     }
                 }
@@ -856,16 +890,23 @@ impl Cursor {
                 let asks: Vec<CheckpointOwed> = ev.typed("asks")?.unwrap_or_default();
                 let unreachable: Vec<String> = ev.typed("unreachable")?.unwrap_or_default();
                 let occurrence = ev.str("occurrence");
+                let trusts = |_: &str, _: &Member| trusted;
                 let refused = checkpoint_ask_refusal(
-                    &self.members,
-                    self.checkpoint_daily.as_ref(),
-                    &self.checkpoint_asks,
+                    &AskView {
+                        members: &self.members,
+                        trusted: &trusts,
+                        checkpoint_daily: self.checkpoint_daily.as_ref(),
+                        checkpoint_asks: &self.checkpoint_asks,
+                    },
+                    m.pk.as_deref(),
                     m.rts,
                     m.rocc.as_deref(),
-                    &asks,
-                    &unreachable,
-                    occurrence,
-                    trusted,
+                    &AskEvent {
+                        asks: &asks,
+                        unreachable: &unreachable,
+                        occurrence,
+                    },
+                    &member,
                 );
                 if let Some(r) = refused {
                     self.no(seq, r);
@@ -1137,7 +1178,7 @@ impl Cursor {
                 } else if is_person(target.as_ref().unwrap()) {
                     self.no(seq, "only an agent's nickname is changed this way");
                 } else {
-                    let nick = inline_text(Some(ev.str("nickname").unwrap_or("")), MAX_NICKNAME);
+                    let nick = inline_text(ev.str("nickname").unwrap_or(""), MAX_NICKNAME as i64);
                     let nickname = (!nick.is_empty()).then_some(nick);
                     self.nicknames.insert(
                         key.clone(),
@@ -1326,21 +1367,24 @@ impl Cursor {
                 };
                 let edit: StepEdit = ev.typed("edit")?.ok_or(Malformed)?;
                 let lead = self.leads(&member);
-                let refused =
-                    step_edit_refusal(&self.tasks[&id], &edit, &m.from, is_person(&member), lead);
+                let refused = step_edit_refusal(
+                    &self.tasks[&id],
+                    &edit,
+                    Editor {
+                        name: &m.from,
+                        person: is_person(&member),
+                        lead,
+                    },
+                );
                 if let Some(r) = refused {
                     self.no(seq, r);
                 } else {
-                    let mut mark = self.mark(m, at);
-                    edit_steps(self.tasks.get_mut(&id).unwrap(), &edit, &mut mark);
-                    self.closed_notes(&mut mark);
-                    let mut mark = self.mark(m, at);
-                    see_answered(
-                        self.tasks.get_mut(&id).unwrap(),
-                        &self.passed_asks,
-                        &mut mark,
-                    );
-                    self.closed_notes(&mut mark);
+                    step_mark!(closed, mark, m.seq, &m.from, at);
+                    edit_steps(self.tasks.get_mut(&id).unwrap(), &edit, &mark);
+                    self.closed_notes(closed);
+                    step_mark!(closed, mark, m.seq, &m.from, at);
+                    see_answered(self.tasks.get_mut(&id).unwrap(), &self.passed_asks, &mark);
+                    self.closed_notes(closed);
                     match &edit {
                         StepEdit::Hold { id: step, reason } => self.duty_note(DutyNote::Hold {
                             task: id,
@@ -1366,7 +1410,9 @@ impl Cursor {
 
             "fact.set" => {
                 let key = ev.text("key")?.ok_or(Malformed)?.to_owned();
-                if let Some(r) = lead_checkpoint_key_refusal(&key, &m.from, !ev.undef("ttl")) {
+                if let Some(r) =
+                    lead_checkpoint_key_refusal(&key, &m.from, (!ev.undef("ttl")).then_some(0))
+                {
                     self.no(seq, r);
                     return Ok(());
                 }
@@ -1438,7 +1484,7 @@ impl Cursor {
 
             "fact.del" => {
                 let key = ev.text("key")?.ok_or(Malformed)?.to_owned();
-                if let Some(r) = lead_checkpoint_key_refusal(&key, &m.from, false) {
+                if let Some(r) = lead_checkpoint_key_refusal(&key, &m.from, None) {
                     self.no(seq, r);
                 } else {
                     self.facts.delete(&key);
@@ -1468,7 +1514,7 @@ impl Cursor {
                         line_left.push((t, when));
                     }
                 };
-                take(lease, &m.from, ttl, at, note, task, &mut left);
+                take(lease, &m.from, ttl, at, note, task, Some(&mut left));
             }
 
             "lease.free" => {
@@ -1480,7 +1526,7 @@ impl Cursor {
                     }
                 };
                 let freed = match self.leases.get_mut(&name) {
-                    Some(lease) => free(lease, &m.from, at, is_person(&member), &mut left),
+                    Some(lease) => free(lease, &m.from, at, is_person(&member), Some(&mut left)),
                     None => false,
                 };
                 if !freed {
@@ -1685,7 +1731,7 @@ impl Cursor {
         };
         let owner = or_none(owner_ev.flatten()).map(str::to_owned);
         let needs = match ev.get("needs") {
-            Some(n) if truthy(Some(n)) => Some(clean_needs(n)).filter(|n| !n.is_empty()),
+            Some(n) if truthy(Some(n)) => Some(needs_of(n)).filter(|n| !n.is_empty()),
             _ => None,
         };
         let issue = if ev.truthy("issue") {
@@ -1741,24 +1787,20 @@ impl Cursor {
             wait: None,
         };
         if let Some(steps) = &steps {
-            seed_steps(&mut added, steps, None);
+            seed_steps(&mut added, steps, false);
         } else if then
             .as_deref()
             .is_some_and(|t| !t.is_empty() && has_landing(Some(t)))
         {
-            seed_steps(
-                &mut added,
-                &steps_of_then(then.as_deref().unwrap()),
-                Some(StepFrom::Then),
-            );
+            seed_steps(&mut added, &steps_of_then(then.as_deref().unwrap()), true);
         } else if ev.undef("then") {
             if let Some(ls) = self.landing_steps.clone() {
-                seed_steps(&mut added, &ls, None);
+                seed_steps(&mut added, &ls, false);
             }
         }
-        let mut mark = self.mark(m, at);
-        see_answered(&mut added, &self.passed_asks, &mut mark);
-        self.closed_notes(&mut mark);
+        step_mark!(closed, mark, m.seq, &m.from, at);
+        see_answered(&mut added, &self.passed_asks, &mark);
+        self.closed_notes(closed);
         self.tasks.insert(seq, added);
         Ok(())
     }
@@ -1777,7 +1819,8 @@ impl Cursor {
                 other => jsv(other),
             };
             let task = &self.tasks[&id];
-            let idx = step_by_id(task.steps.as_deref(), &step_id);
+            let idx = step_by_id(task.steps.as_deref(), &step_id)
+                .and_then(|s| task.steps.iter().flatten().position(|x| std::ptr::eq(x, s)));
             let artifact: Option<CheckArtifact> = if ev.truthy("artifact") {
                 Some(ev.typed("artifact")?.ok_or(Malformed)?)
             } else {
@@ -1811,14 +1854,19 @@ impl Cursor {
                     format!(
                         "only {}, the lead or a person ends step {} of {tid}",
                         mover.as_deref().unwrap_or("its lander"),
-                        step_text(&step)
+                        step_text(&step.id, &step.words)
                     ),
                 );
                 return Ok(());
             }
             if let Some(artifact) = &artifact {
-                let unseen =
-                    observed_refusal(&self.github, prefix.as_deref(), task, &step, artifact);
+                let github = &self.github;
+                let pr_of = |t: &Task| pr_of_task(github, prefix.as_deref(), t);
+                let view = StepView {
+                    github,
+                    pr_of: &pr_of,
+                };
+                let unseen = observed_refusal(&view, task, &step, artifact);
                 if let Some(u) = unseen {
                     self.no(seq, u);
                 } else {
@@ -1829,15 +1877,15 @@ impl Cursor {
                         }
                         _ => None,
                     };
-                    let mut mark = self.mark(m, at);
+                    step_mark!(closed, mark, m.seq, &m.from, at);
                     see(
                         self.tasks.get_mut(&id).unwrap(),
                         idx,
-                        &mut mark,
+                        &mark,
                         &artifact_words(artifact),
                         merged,
                     );
-                    self.closed_notes(&mut mark);
+                    self.closed_notes(closed);
                 }
                 return Ok(());
             }
@@ -1856,15 +1904,17 @@ impl Cursor {
                 .text("note")?
                 .filter(|n| !n.is_empty())
                 .map(|n| js::trim(n).to_owned());
-            let mut mark = self.mark(m, at);
+            step_mark!(closed, mark, m.seq, &m.from, at);
             say(
                 self.tasks.get_mut(&id).unwrap(),
                 idx,
-                &mut mark,
-                link.as_deref(),
-                note.as_deref(),
+                &mark,
+                &Said {
+                    link: link.as_deref(),
+                    note: note.as_deref(),
+                },
             );
-            self.closed_notes(&mut mark);
+            self.closed_notes(closed);
             return Ok(());
         }
         let task = &self.tasks[&id];
@@ -1880,7 +1930,13 @@ impl Cursor {
                 ))
             } else {
                 let artifact: CheckArtifact = ev.typed("artifact")?.ok_or(Malformed)?;
-                landed_refusal(&self.github, prefix.as_deref(), task, &artifact)
+                let github = &self.github;
+                let pr_of = |t: &Task| pr_of_task(github, prefix.as_deref(), t);
+                let view = StepView {
+                    github,
+                    pr_of: &pr_of,
+                };
+                landed_refusal(&view, task, &artifact)
             };
         if let Some(w) = why {
             self.no(seq, w);
@@ -1888,7 +1944,7 @@ impl Cursor {
         }
         let artifact: CheckArtifact = ev.typed("artifact")?.ok_or(Malformed)?;
         let words = artifact_words(&artifact);
-        let mut mark = self.mark(m, at);
+        step_mark!(closed, mark, m.seq, &m.from, at);
         let task = self.tasks.get_mut(&id).unwrap();
         task.updated_at = at;
         task.notes.push(TaskNote {
@@ -1900,8 +1956,8 @@ impl Cursor {
             assign: false,
         });
         see_then_steps(task, &mark, &words);
-        advance(task, &mut mark);
-        self.closed_notes(&mut mark);
+        advance(task, &mark);
+        self.closed_notes(closed);
         Ok(())
     }
 
@@ -1935,9 +1991,9 @@ impl Cursor {
 
         let task = &self.tasks[&id];
         let review_refused = if ev.truthy("claim") {
-            review_claim_refusal(task, from, ev_review)
+            review_claim_refusal(task, from, ev_review.flatten())
         } else {
-            review_move_refusal(task, from, person, lead, ev_review)
+            review_move_refusal(task, from, FromWho { person, lead }, ev_review)
         };
         if let Some(r) = review_refused {
             self.no(seq, r);
@@ -1975,9 +2031,12 @@ impl Cursor {
             && task.state != TaskState::Done
             && !may_finish
         {
-            let open = open_round(task).map(|i| task.rounds[i].n);
+            let open = open_round(task).map(|r| r.n);
             let tail = match open {
-                Some(n) => format!(": {}", review_ways_out(id, review.as_deref(), n)),
+                Some(n) => format!(
+                    ": {}",
+                    review_ways_out(id, review.as_deref().unwrap_or(""), n)
+                ),
                 None => " (send it for review)".to_owned(),
             };
             self.no(
@@ -1989,28 +2048,36 @@ impl Cursor {
             );
             return Ok(());
         }
+        let ev_then_text: Option<String> = ev_then.map(str::to_owned);
+        let verdict: Option<Verdict> = match ev_verdict {
+            Some("approved") => Some(Verdict::Approved),
+            Some("rejected") => Some(Verdict::Rejected),
+            _ => None,
+        };
         let change = LandingChange {
             state: ev_state,
-            verdict: ev_verdict,
+            verdict,
             close: ev_close,
-            then: ev_then,
+            then: ev_then_text.as_ref(),
             lander: ev_lander,
             owner: ev_owner,
             run: run_id,
         };
-        if let Some(w) = landing_refusal(task, &change, person, lead) {
+        if let Some(w) = landing_refusal(task, &change, FromWho { person, lead }) {
             self.no(seq, w);
             return Ok(());
         }
-        let open = open_round(task);
-        let verdict_wrong = ev_verdict.and_then(|v| {
+        let open = open_round(task).map(|_| task.rounds.len() - 1);
+        let verdict_wrong = verdict.and_then(|v| {
             verdict_refusal(
                 task,
                 v,
-                ev_state,
-                ev_round,
-                ev_at,
-                ev.str("body") == Some("review"),
+                &VerdictEv {
+                    state: ev_state,
+                    round: ev_round,
+                    at: ev_at,
+                    body: ev.str("body") == Some("review"),
+                },
                 may_finish,
                 open.map(|i| &task.rounds[i]),
             )
@@ -2033,7 +2100,7 @@ impl Cursor {
         }
         if let Some(w) = run
             .as_ref()
-            .and_then(|(rid, started)| run_refusal(rid, *started, m.rts))
+            .and_then(|(rid, started)| run_refusal(Some((rid.as_str(), *started)), m.rts))
         {
             self.no(seq, w);
             return Ok(());
@@ -2055,7 +2122,8 @@ impl Cursor {
             (cancel
                 && (may_finish
                     || lead
-                    || (ev_round.is_some() && revised_out(task, from, open.is_some()) == ev_round)))
+                    || (ev_round.is_some()
+                        && revised_out(task, from, open.map(|i| &task.rounds[i])) == ev_round)))
                 .then_some(TaskState::Done)
         } else {
             ev_state.filter(|s| !s.is_empty()).and_then(current_state)
@@ -2076,9 +2144,11 @@ impl Cursor {
         let reset_wrong = reset_refusal(
             &self.members,
             task,
-            ev.truthy("claim"),
-            ev_review,
-            judging,
+            ResetEv {
+                claim: ev.truthy("claim"),
+                review: ev_review,
+                judging,
+            },
             from,
             review.as_deref(),
             state.map(TaskState::as_str),
@@ -2130,8 +2200,8 @@ impl Cursor {
                 let url = p.get("url").and_then(Value::as_str).unwrap_or("");
                 pr_links(url)
                     .into_iter()
-                    .filter_map(|(_, repo, n)| {
-                        let pr = self.github.prs.get(&pr_key(&repo, n))?;
+                    .filter_map(|l| {
+                        let pr = self.github.prs.get(&pr_key(&l.repo, l.number))?;
                         let sha = or_none(pr.sha.as_deref())?;
                         (pr.state == PrState::Open).then(|| (pr.clone(), sha.to_owned()))
                     })
@@ -2142,7 +2212,7 @@ impl Cursor {
         let prefix = self.branch_prefix.clone();
         let review_reset = self.review_reset;
 
-        let mut mark = self.mark(m, at);
+        step_mark!(closed, mark, m.seq, &m.from, at);
         let task = self.tasks.get_mut(&id).unwrap();
         if let (Some(i), Some(st)) = (open, state) {
             if st != TaskState::Review {
@@ -2282,7 +2352,7 @@ impl Cursor {
                 .filter(|c| !c.is_empty())
                 .map(str::to_owned);
             task.closed_seq = Some(seq);
-            mark.closed.push((task.id, task.title.clone(), seq));
+            (mark.closed)(task, seq);
         }
         if state.is_some_and(|s| s != TaskState::Done) {
             task.cancelled = None;
@@ -2350,12 +2420,12 @@ impl Cursor {
                     label,
                 });
                 for (pr, sha) in &proof_heads {
-                    head_moved(task, pr, sha, &mut mark);
+                    head_moved(task, pr, sha, &mark);
                 }
             }
         }
         if let Some(k) = &kept {
-            keep_approval(&self.github, prefix.as_deref(), task, k, &mut mark, rts);
+            keep_approval(&self.github, prefix.as_deref(), task, k, &mark, rts);
         }
         if let Some((rid, _)) = &run {
             if task.run.as_ref().map(|r| &r.id) != Some(rid) {
@@ -2378,7 +2448,7 @@ impl Cursor {
             }
         }
         if let Some(n) = ev.get("needs") {
-            let needs = clean_needs(n);
+            let needs = needs_of(n);
             task.needs = (!needs.is_empty()).then_some(needs);
         }
         if ev.is_null("owner") && task.state == TaskState::Doing {
@@ -2386,9 +2456,9 @@ impl Cursor {
         }
         task.updated_at = at;
         if task.state == TaskState::Landing {
-            advance(task, &mut mark);
+            advance(task, &mark);
         }
-        self.closed_notes(&mut mark);
+        self.closed_notes(closed);
         if judging && may_finish {
             mark_reset(review_reset, self.members.get_mut(from).unwrap(), seq);
         }

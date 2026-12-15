@@ -5,13 +5,13 @@ use std::borrow::Cow;
 
 use indexmap::IndexMap;
 use kiwi_core::changes::{change_to, mentions_of};
+use kiwi_core::membership::inline_text;
 use kiwi_core::permission::{
     answers_as_human, permission_answer, permission_choices, permission_reply,
     well_formed_perm_reply, well_formed_permission, well_formed_settled,
 };
 use kiwi_core::prs::{
-    checks_of, inline_text, landing_waits, pr_links, pr_of_task, review_still_required,
-    task_of_branch, task_pr,
+    checks_of, landing_waits, pr_links, pr_of_task, review_still_required, task_of_branch, task_pr,
 };
 use kiwi_core::review_check::{recorded_runs, retired_heads};
 use kiwi_core::serde_util::OMap;
@@ -590,7 +590,7 @@ fn checkpoints_and_duty_notes_match_typescript() {
 fn text_and_links_match_typescript() {
     let v = vectors();
     for c in v["inlineText"].as_array().unwrap() {
-        let got = inline_text(c[0].as_str().unwrap(), c[1].as_u64().unwrap() as usize);
+        let got = inline_text(c[0].as_str().unwrap(), c[1].as_i64().unwrap());
         assert_eq!(got, c[2], "inlineText({}, {})", c[0], c[1]);
     }
     for c in v["handoffUrl"].as_array().unwrap() {
@@ -638,7 +638,11 @@ fn permission_answers_match_typescript() {
         ..Default::default()
     };
     for c in v["answersAsHuman"][1].as_array().unwrap() {
-        let got = answers_as_human(&state, c[0].as_str().unwrap(), c[1].as_str().unwrap());
+        let got = answers_as_human(
+            &state.members,
+            c[0].as_str().unwrap(),
+            c[1].as_str().unwrap(),
+        );
         assert_eq!(json!(got), c[2], "answersAsHuman({}, {})", c[0], c[1]);
     }
     let pa = &v["permissionAnswer"];

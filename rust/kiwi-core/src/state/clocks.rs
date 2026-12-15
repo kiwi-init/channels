@@ -6,11 +6,14 @@
 //! passes it, and puts it back. Nothing here reads a task's own clock off the view.
 
 use crate::prs::pr_of_task;
+use crate::serde_util::OMap;
 use crate::state::landing_steps::{held_step, pausing_step, run_sight};
 use crate::state::leases::left_at;
 use crate::state::reset::needs_reset;
 use crate::state::tasks::{lander_of, open_round, task_id};
-use crate::state::types::{ChannelState, ClockAct, Lease, Task, TaskClock, Woke};
+use crate::state::types::{
+    ChannelState, ClockAct, GithubState, Lease, Member, Task, TaskClock, Woke,
+};
 use crate::steps::{RunSight, StepMove, current_step, step_move, timed_of};
 use crate::wire_tmp::{NudgeStep, QUIET_MINUTES, TaskState, WakeGot, WakeSeen};
 
@@ -18,8 +21,37 @@ pub const QUIET_MS: i64 = QUIET_MINUTES * 60_000;
 pub const QUEUE_MS: i64 = 24 * 60 * 60_000;
 pub const UNREAD_MS: i64 = 5 * 60_000;
 
-/// `ClockView`.
-pub type ClockView = ChannelState;
+/// `ClockView`: what a task's clock reads, `Pick<ChannelState, "tasks" | "openAsks" |
+/// "github" | "branchPrefix" | "quietMs" | "members" | "leases">`, borrowed so the fold
+/// can build one over its own fields. `open_asks` holds each open ask's (seq, holds).
+pub struct ClockView<'a> {
+    pub tasks: &'a OMap<i64, Task>,
+    pub open_asks: Vec<(i64, &'a [i64])>,
+    pub github: &'a GithubState,
+    pub branch_prefix: Option<&'a str>,
+    pub quiet_ms: i64,
+    pub members: &'a OMap<String, Member>,
+    pub leases: &'a OMap<String, Lease>,
+}
+
+impl<'a> ClockView<'a> {
+    /// The view over a whole channel state.
+    pub fn of(state: &'a ChannelState) -> Self {
+        ClockView {
+            tasks: &state.tasks,
+            open_asks: state
+                .open_asks
+                .iter()
+                .map(|m| (m.seq, m.holds.as_deref().unwrap_or(&[])))
+                .collect(),
+            github: &state.github,
+            branch_prefix: state.branch_prefix.as_deref(),
+            quiet_ms: state.quiet_ms,
+            members: &state.members,
+            leases: &state.leases,
+        }
+    }
+}
 
 const WAITING: &str = "~waiting|";
 const LEAD: &str = "@lead";
@@ -79,7 +111,7 @@ fn landing_party(view: &ClockView, t: &Task, now: i64) -> Party {
         };
     };
     let sight = if step.run.is_some() {
-        run_sight(&view.github, t, step)
+        run_sight(view.github, t, step)
     } else {
         RunSight::Blind
     };
@@ -109,7 +141,7 @@ fn queue_party(view: &ClockView, t: &Task, owner: &str) -> Party {
     member(owner, "start", "")
 }
 
-fn lock_waits(view: &ClockView, id: i64) -> Vec<(&Lease, &str)> {
+fn lock_waits<'a>(view: &ClockView<'a>, id: i64) -> Vec<(&'a Lease, &'a str)> {
     let mut waits = Vec::new();
     for lease in view.leases.values() {
         for q in &lease.queue {
@@ -147,16 +179,16 @@ fn mover_party(view: &ClockView, t: &Task, now: i64) -> Party {
     let question = view
         .open_asks
         .iter()
-        .filter(|m| m.holds.iter().flatten().any(|h| *h == t.id))
-        .min_by_key(|m| m.seq);
-    if let Some(q) = question {
-        let key = format!("?{}", q.seq);
+        .filter(|(_, holds)| holds.contains(&t.id))
+        .min_by_key(|(seq, _)| *seq);
+    if let Some((seq, _)) = question {
+        let key = format!("?{seq}");
         return Party {
             mover: key.clone(),
             key,
         };
     }
-    if pausing_step(&view.github, t, now).is_some() {
+    if pausing_step(view.github, t, now).is_some() {
         return none();
     }
     if wait_active(t, now) {
@@ -177,7 +209,7 @@ fn mover_party(view: &ClockView, t: &Task, now: i64) -> Party {
     };
     let review = t.review.as_deref().filter(|r| !r.is_empty() && *r != "*");
     if let Some(review) = review {
-        if needs_reset(&view.members, Some(review)).is_some() {
+        if needs_reset(view.members, Some(review)).is_some() {
             return lead(&format!("reset|{review}"));
         }
         return member(review, "review", &round.n.to_string());
@@ -189,7 +221,7 @@ fn held_end(view: &ClockView, t: &Task) -> Option<i64> {
     let step = held_step(t)?;
     let hold = step.hold.as_ref()?;
     let sight = if step.run.is_some() {
-        run_sight(&view.github, t, step)
+        run_sight(view.github, t, step)
     } else {
         RunSight::Blind
     };
@@ -255,9 +287,7 @@ pub fn timed_step(t: &Task) -> bool {
 }
 
 fn head_of(view: &ClockView, t: &Task) -> Option<String> {
-    pr_of_task(&view.github, view.branch_prefix.as_deref(), t)?
-        .sha
-        .clone()
+    pr_of_task(view.github, view.branch_prefix, t)?.sha.clone()
 }
 
 /// `rolled`: the task's clock as of `now`, or `None` once it is done or archived.

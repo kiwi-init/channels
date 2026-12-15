@@ -11,14 +11,51 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
+use crate::checks::{CheckAsk, choice_in};
 use crate::js;
+use crate::membership::{inline_text, inline_value};
+use crate::permission::permission_answer_in;
+use crate::personality::carried_persona;
+use crate::room_rules::{in_room, root_of, sent_to};
+use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
-use crate::state::shims_d::*;
+use crate::state::asks::{AskLookup, ask_head_of, ask_of_message, file_task, read_handed_over};
+use crate::state::authors::{pack_authors, unpack_authors};
+use crate::state::checks::{
+    CheckMessage, answer_checks, check_from, close_check, open_check, replace_refusal,
+};
+use crate::state::clocks::{
+    ClockView, Mark, Nudge, NudgeWho, QUIET_MS, TickMark, Wake, nudge, rolled, ticked, timed_step,
+    wait_ended_by, wake_got,
+};
+use crate::state::duty_notes::{DUTY_SAID_MAX, kept_off_duty, newly_ticked};
+use crate::state::github::{link_safe, pr_key, releases_from, repo_key, run_key};
+use crate::state::landing_steps::{
+    StepMark, check_answered, check_closed, check_step, migrate_checks, question_answered,
+    question_watched, seed_steps,
+};
+use crate::state::lead::handover_checkpoint_refusal;
+use crate::state::leases::settle;
+use crate::state::people::{
+    AskShape, LEAD, MAIN_LEAD_ONLY, ON_HOLD, allowed_on_hold, answers_ask, answers_lead_ask,
+    answers_lead_owned, answers_shape, escalation_targets, is_lead_role, is_person, same_author,
+};
+use crate::state::places::{dm_place, summarize};
+use crate::state::repos::repos_of;
+use crate::state::rooms::{room_name, spec_room, spec_room_id};
+use crate::state::specs::{
+    SpecEvent, cancelled_with_spec, closes_on_its_own, fold_spec, note_spec_comment, spec_gate,
+};
+use crate::state::tasks::{
+    FromWho, ReviewMark, back_to_review, check_change_refusal, close_cancelled,
+    landing_touched_by_ask, landing_touched_by_close, task_id,
+};
 use crate::state::types::*;
+use crate::steps::steps_of_then;
 use crate::wire_tmp::{
     EVENT_OPS_VERSION, FOLD_RULES, GENERAL_ROOM, GITHUB_CLOSED_KEEP_MS, HANDOVER_CHECKPOINT_OPS,
-    MAX_GOAL_NAME, MAX_ROOMS, Message, POWERS, Power, TaskState, Trust, editable, ignored,
-    is_overlay, older_rules, power_change, room_id_ok, truthy,
+    MAX_GOAL_NAME, MAX_ROOMS, Message, POWERS, Power, TaskState, Trust, WakeGot, WakeSeen,
+    editable, ignored, is_overlay, older_rules, power_change, room_id_ok, truthy,
 };
 
 const CLOCK_BLIND_OPS: [&str; 24] = [
@@ -55,6 +92,59 @@ const SENT_CAP: usize = 3_000;
 const STEP_RULES: i64 = 27;
 const PASSED_ASKS_KEPT: usize = 500;
 
+/// The tasks a step mark closed, kept for `closedNote` in order.
+#[derive(Default)]
+pub(crate) struct Closings(std::cell::RefCell<Vec<(i64, String, i64)>>);
+
+impl Closings {
+    pub(crate) fn note(&self, t: &Task, seq: i64) {
+        self.0.borrow_mut().push((t.id, t.title.clone(), seq));
+    }
+}
+
+/// `step_mark!(closed, mark, seq, by, at)`: a `StepMark` whose `closed` collects into
+/// `closed`, for `Cursor::closed_notes` once the mark is done.
+macro_rules! step_mark {
+    ($closed:ident, $mark:ident, $seq:expr, $by:expr, $at:expr) => {
+        let $closed = $crate::state::fold::Closings::default();
+        let note = |t: &Task, s: i64| $closed.note(t, s);
+        let $mark = StepMark {
+            seq: $seq,
+            by: $by,
+            at: $at,
+            closed: &note,
+        };
+    };
+}
+pub(crate) use step_mark;
+
+/// The spec event `foldSpec` reads, from a loose event: a missing `text` is "", a
+/// missing or ill-typed `v` matches no version, and a verdict other than "accepted" or
+/// "back" reads as "dropped" (what TS records for it).
+fn spec_event(op: &str, ask: i64, ev: &Ev) -> SpecEvent {
+    let v = ev.i64("v").unwrap_or(i64::MIN);
+    match op {
+        "spec.set" => SpecEvent::Set {
+            ask,
+            text: ev.str("text").unwrap_or("").to_owned(),
+            v: ev.i64("v"),
+        },
+        "spec.ready" => SpecEvent::Ready { ask, v },
+        "spec.unready" => SpecEvent::Unready { ask, v },
+        "spec.approve" => SpecEvent::Approve { ask, v },
+        "spec.delete" => SpecEvent::Delete { ask, why: None },
+        _ => SpecEvent::Result {
+            ask,
+            verdict: match ev.str("verdict") {
+                Some("accepted") => crate::wire_tmp::SpecVerdict::Accepted,
+                Some("back") => crate::wire_tmp::SpecVerdict::Back,
+                _ => crate::wire_tmp::SpecVerdict::Dropped,
+            },
+            note: ev.str("note").map(str::to_owned),
+        },
+    }
+}
+
 fn closed_long_ago(at: i64, hw: i64) -> bool {
     hw - at > GITHUB_CLOSED_KEEP_MS
 }
@@ -67,10 +157,7 @@ pub type Step<T = ()> = Result<T, Malformed>;
 
 /// `String(x)` for an optional event field (`undefined` when missing).
 pub fn jsv(v: Option<&Value>) -> String {
-    match v {
-        None => "undefined".to_owned(),
-        Some(v) => js_string(v),
-    }
+    crate::format::tpl(v)
 }
 
 /// A loose reader over an event's JSON, mirroring JavaScript property reads: a missing
@@ -144,11 +231,7 @@ pub trait MsgX {
     fn permission(&self) -> Option<&Value>;
     fn has_perm(&self) -> bool;
     fn has_settled(&self) -> bool;
-    fn has_handoff(&self) -> bool;
-    fn has_step(&self) -> bool;
-    fn has_step_reply(&self) -> bool;
     fn check(&self) -> Option<CheckAsk>;
-    fn picked(&self) -> bool;
 }
 
 impl MsgX for Message {
@@ -164,21 +247,9 @@ impl MsgX for Message {
     fn has_settled(&self) -> bool {
         truthy(self.rest.get("settled"))
     }
-    fn has_handoff(&self) -> bool {
-        truthy(self.rest.get("handoff"))
-    }
-    fn has_step(&self) -> bool {
-        truthy(self.rest.get("step"))
-    }
-    fn has_step_reply(&self) -> bool {
-        truthy(self.rest.get("stepReply"))
-    }
     fn check(&self) -> Option<CheckAsk> {
         let c = self.rest.get("check").filter(|c| truthy(Some(c)))?;
         serde_json::from_value(c.clone()).ok()
-    }
-    fn picked(&self) -> bool {
-        self.pick.unwrap_or(false)
     }
 }
 
@@ -243,11 +314,7 @@ fn task_from_older(t: &BaseTask, stepless: bool) -> Task {
         && task.steps.is_none()
         && task.state != TaskState::Done
     {
-        seed_steps(
-            &mut task,
-            &steps_of_then(t.then.as_deref().unwrap()),
-            Some(StepFrom::Then),
-        );
+        seed_steps(&mut task, &steps_of_then(t.then.as_deref().unwrap()), true);
     }
     task
 }
@@ -1052,7 +1119,7 @@ impl Cursor {
                 .map(|(seq, by)| (*seq, by.iter().cloned().collect()))
                 .collect();
             c.react_seqs = f.react_seqs.iter().copied().collect();
-            c.chat_by = match unpack_authors(f.authors.as_ref()) {
+            c.chat_by = match f.authors.as_ref().and_then(unpack_authors) {
                 Some(list) => list.into_iter().collect(),
                 None => f.chat_by.iter().cloned().collect(),
             };
@@ -1197,7 +1264,7 @@ impl Cursor {
             .map(|r| r.list.as_slice())
             .unwrap_or(&[])
         {
-            let name = room_name(r.name.as_str());
+            let name = room_name(&Value::from(r.name.as_str()));
             let plain = c.rooms.values().filter(|x| x.spec.is_none()).count();
             if !room_id_ok(&r.id)
                 || name.is_empty()
@@ -1241,7 +1308,7 @@ impl Cursor {
                 c.github.prs = g
                     .prs
                     .iter()
-                    .map(|p| (pr_key(&p.repo, p.number), link_safe_pr(p.clone())))
+                    .map(|p| (pr_key(&p.repo, p.number), link_safe(p)))
                     .collect();
                 c.github.checks = g
                     .checks
@@ -1250,7 +1317,7 @@ impl Cursor {
                         (
                             k.clone(),
                             runs.iter()
-                                .map(|r| (r.name.clone(), link_safe_check(r.clone())))
+                                .map(|r| (r.name.clone(), link_safe(r)))
                                 .collect(),
                         )
                     })
@@ -1259,7 +1326,7 @@ impl Cursor {
                     .issues
                     .iter()
                     .flatten()
-                    .map(|i| (pr_key(&i.repo, i.number), link_safe_issue(i.clone())))
+                    .map(|i| (pr_key(&i.repo, i.number), link_safe(i)))
                     .collect();
                 c.github.rules = g
                     .rules
@@ -1434,14 +1501,14 @@ impl Cursor {
     }
 
     /// `closedNote(task, seq)`, for every task a step mark closed.
-    pub(crate) fn closed_notes(&mut self, mark: &mut StepMark) {
-        for (task, title, seq) in std::mem::take(&mut mark.closed) {
+    pub(crate) fn closed_notes(&mut self, closed: Closings) {
+        for (task, title, seq) in closed.0.into_inner() {
             self.duty_note(DutyNote::Closed { task, title, seq });
         }
     }
 
     fn typed_only(&self, m: &Message, ask: i64) -> bool {
-        self.tap_to_answer && self.decisions.contains(&ask) && !m.picked() && !m.has_step_reply()
+        self.tap_to_answer && self.decisions.contains(&ask) && !m.is_pick() && !m.has_step_reply()
     }
 
     /// `stillOpen(m)`, reading `members` (the cursor's, or the finishing copy).
@@ -1467,7 +1534,7 @@ impl Cursor {
                         .perm_by_seq
                         .get(&r.seq)
                         .is_some_and(|x| Rc::ptr_eq(x, r));
-                    permission_answer(m, r, &self.trust, members, by_seq).is_some()
+                    permission_answer_in(m, r, &self.trust, members, by_seq).is_some()
                 })
             });
             return !(settled || expired || answered);
@@ -1480,16 +1547,7 @@ impl Cursor {
         }
         match self.answered.get(&m.seq) {
             None => true,
-            Some(by) => {
-                let to = m.to.clone().unwrap_or_default();
-                let shape = AskShape {
-                    from: &m.from,
-                    to: &to,
-                    esc: m.esc.unwrap_or(false),
-                    plain: !m.has_handoff() && !m.has_step(),
-                };
-                !by.iter().any(|n| answers_ask(members, &shape, n))
-            }
+            Some(by) => !by.iter().any(|n| answers_ask(members, m, n)),
         }
     }
 
@@ -1559,7 +1617,11 @@ impl Cursor {
                 }
             }
         }
-        let clock = tick(&self.clock_view(), &self.tasks[&id], seq, at, by);
+        let clock = ticked(
+            &self.clock_view(),
+            &self.tasks[&id],
+            TickMark { seq, at, by },
+        );
         self.tasks.get_mut(&id).unwrap().clock = clock;
         self.time_task(id);
     }
@@ -1622,7 +1684,14 @@ impl Cursor {
         }
         let room = match self.rooms.get(&spec_room_id(ask)) {
             Some(r) => r.clone(),
-            None => spec_room(&self.rooms, spec, self.ask_heads.get(&ask), by, at),
+            None => spec_room(
+                &self.rooms,
+                ask,
+                &spec.text,
+                self.ask_heads.get(&ask),
+                by,
+                at,
+            ),
         };
         let mut next = spec.clone();
         next.room = Some(room.id.clone());
@@ -1875,12 +1944,21 @@ impl Cursor {
                 m.choices.as_deref(),
                 m.holds.as_deref(),
             )
+            .into_iter()
+            .map(|t| t.id)
+            .collect()
         };
         let member_leads = self.leads_name(&m.from);
+        let touched: Vec<&Task> = reopened
+            .iter()
+            .filter_map(|id| self.tasks.get(id))
+            .collect();
         let late_check = check_change_refusal(
-            &reopened,
-            member_person,
-            member_leads,
+            &touched,
+            FromWho {
+                person: member_person,
+                lead: member_leads,
+            },
             if check.as_ref().and_then(|c| c.replaces).is_none() {
                 "adds a check to"
             } else {
@@ -1967,11 +2045,13 @@ impl Cursor {
             self.room_of.insert(m.seq, room.clone());
             let superseded = open_check(
                 &mut self.checks,
-                m.seq,
-                &m.from,
-                m.choices.as_deref(),
-                m.holds.as_deref(),
-                check.as_ref(),
+                CheckMessage {
+                    seq: m.seq,
+                    from: &m.from,
+                    choices: m.choices.as_deref(),
+                    holds: m.holds.as_deref(),
+                    check: check.as_ref(),
+                },
             );
             if let Some(s) = superseded {
                 self.closed_asks.insert(s);
@@ -1995,7 +2075,16 @@ impl Cursor {
             };
             for id in &reopened {
                 if let Some(t) = self.tasks.get_mut(id) {
-                    back_to_review(t, m.seq, &m.from, at, m.rts, &changed);
+                    back_to_review(
+                        t,
+                        &ReviewMark {
+                            seq: m.seq,
+                            by: &m.from,
+                            ts: at,
+                            rts: m.rts,
+                        },
+                        &changed,
+                    );
                 }
             }
             let re_kept: Vec<i64> =
@@ -2014,7 +2103,7 @@ impl Cursor {
                 m.seq,
                 &m.from,
                 &m.body,
-                &re_kept,
+                Some(&re_kept),
                 owner.as_deref(),
             );
             if m.choices.as_ref().is_some_and(|c| !c.is_empty())
@@ -2039,9 +2128,9 @@ impl Cursor {
                     .filter(|c| c.answer.as_ref().is_some_and(|a| a.seq == m.seq))
                     .cloned();
                 if let Some(c) = answered_check {
-                    let mut mark = StepMark::new(m.seq, &m.from, at);
-                    check_answered(&mut self.tasks, &c, &mut mark);
-                    self.closed_notes(&mut mark);
+                    step_mark!(closed, mark, m.seq, &m.from, at);
+                    check_answered(&mut self.tasks, &c, &mark);
+                    self.closed_notes(closed);
                 }
                 let Some(question) = self.questions.get(&r).cloned() else {
                     continue;
@@ -2056,13 +2145,13 @@ impl Cursor {
                     esc: question.esc,
                     plain: true,
                 };
-                if !answers_ask(&self.members, &shape, &m.from) || self.typed_only(m, r) {
+                if !answers_shape(&self.members, shape, &m.from) || self.typed_only(m, r) {
                     continue;
                 }
                 let Some(choice) = choice_in(&m.body, &question.choices) else {
                     continue;
                 };
-                if choice != first {
+                if *choice != first {
                     if !question_watched(&self.tasks, r) {
                         self.questions.delete(&r);
                     }
@@ -2075,9 +2164,9 @@ impl Cursor {
                 for o in old {
                     self.passed_asks.delete(&o);
                 }
-                let mut mark = StepMark::new(m.seq, &m.from, at);
-                let seen = question_answered(&mut self.tasks, r, &first, &mut mark);
-                self.closed_notes(&mut mark);
+                step_mark!(closed, mark, m.seq, &m.from, at);
+                let seen = question_answered(&mut self.tasks, r, &first, &mark);
+                self.closed_notes(closed);
                 for id in seen {
                     if self
                         .tasks
@@ -2167,7 +2256,7 @@ impl Cursor {
                 Some(d)
                     if m.from != d
                         && to.contains(&d)
-                        && read_handed_over_from(&m.body).as_deref() == Some(m.from.as_str()) =>
+                        && read_handed_over(&m.body).is_some_and(|h| h.from == m.from) =>
                 {
                     self.lead_asks.insert(
                         m.seq,
@@ -2222,7 +2311,7 @@ impl Cursor {
                 ask: r,
                 by: m.from.clone(),
                 seq: m.seq,
-                said: inline_text(Some(&m.body), DUTY_SAID_MAX),
+                said: inline_text(&m.body, DUTY_SAID_MAX as i64),
             };
             if let Some(handed) = self.lead_asks.get(&r).cloned() {
                 if settles
@@ -2408,13 +2497,16 @@ impl Cursor {
                     if asker != m.from && !member_person {
                         self.reject(seq, "only who asked, or a person, closes an ask".to_owned());
                     } else {
-                        let reopens = landing_touched_by_close(&self.tasks, &self.checks, ask);
+                        let touched = landing_touched_by_close(&self.tasks, &self.checks, ask);
                         let late = check_change_refusal(
-                            &reopens,
-                            member_person,
-                            self.leads_name(&m.from),
+                            &touched,
+                            FromWho {
+                                person: member_person,
+                                lead: self.leads_name(&m.from),
+                            },
                             "closes a check on",
                         );
+                        let reopens: Vec<i64> = touched.iter().map(|t| t.id).collect();
                         if let Some(why) = late {
                             self.reject(seq, why);
                         } else {
@@ -2429,15 +2521,24 @@ impl Cursor {
                                 .filter(|c| c.closed.is_none())
                                 .cloned()
                             {
-                                let mut mark = StepMark::new(seq, &m.from, at);
-                                check_closed(&mut self.tasks, &closing, &mut mark);
-                                self.closed_notes(&mut mark);
+                                step_mark!(closed, mark, seq, &m.from, at);
+                                check_closed(&mut self.tasks, &closing, &mark);
+                                self.closed_notes(closed);
                             }
                             close_check(&mut self.checks, ask, seq);
                             let why = format!("pre-ship check #{ask} closed after the approval");
                             for id in reopens {
                                 if let Some(t) = self.tasks.get_mut(&id) {
-                                    back_to_review(t, seq, &m.from, at, m.rts, &why);
+                                    back_to_review(
+                                        t,
+                                        &ReviewMark {
+                                            seq,
+                                            by: &m.from,
+                                            ts: at,
+                                            rts: m.rts,
+                                        },
+                                        &why,
+                                    );
                                 }
                             }
                         }
@@ -2457,7 +2558,7 @@ impl Cursor {
             let goal = if ev.is_null("name") {
                 None
             } else {
-                Some(inline_text(ev.str("name"), MAX_GOAL_NAME))
+                Some(inline_value(ev.get("name"), MAX_GOAL_NAME as i64))
             };
             match head {
                 None => self.reject(
@@ -2570,7 +2671,7 @@ impl Cursor {
                         .filter(|a| self.still_open(a))
                         .map(|a| a.seq)
                         .collect();
-                    handover_checkpoint_refusal(checkpoint, self.tasks.values(), open.into_iter())
+                    handover_checkpoint_refusal(checkpoint, self.tasks.values(), open, None)
                 } else {
                     None
                 };
@@ -2652,14 +2753,7 @@ impl Cursor {
                 )),
                 Some(ask) => {
                     let lead = self.leads_name(&m.from);
-                    let sev = SpecEv {
-                        op,
-                        ask,
-                        text: ev.str("text"),
-                        v: ev.i64("v"),
-                        verdict: ev.str("verdict"),
-                        note: ev.str("note"),
-                    };
+                    let sev = spec_event(op, ask, &ev);
                     fold_spec(
                         &mut self.specs,
                         &self.ask_heads,
@@ -2674,7 +2768,7 @@ impl Cursor {
             };
             let boxes = match (&why, &before) {
                 (None, Some(b)) if op == "spec.set" => {
-                    newly_ticked(b, ev.str("text").unwrap_or(""))
+                    newly_ticked(b, ev.str("text").unwrap_or("")) as i64
                 }
                 _ => 0,
             };
@@ -2695,10 +2789,14 @@ impl Cursor {
                     || (op == "spec.result" && ev.str("verdict") == Some("dropped"))
                 {
                     let note = format!("cancelled with #{ask}'s spec");
-                    for id in cancelled_with_spec(&self.tasks, ask) {
-                        let mut mark = StepMark::new(seq, &m.from, at);
-                        close_cancelled(self.tasks.get_mut(&id).unwrap(), &mut mark, &note);
-                        self.closed_notes(&mut mark);
+                    let ids: Vec<i64> = cancelled_with_spec(&self.tasks, ask)
+                        .into_iter()
+                        .map(|t| t.id)
+                        .collect();
+                    for id in ids {
+                        step_mark!(closed, mark, seq, &m.from, at);
+                        close_cancelled(self.tasks.get_mut(&id).unwrap(), &mark, &note);
+                        self.closed_notes(closed);
                     }
                 } else {
                     self.close_on_its_own(ask, seq, &m.from, at);
@@ -2743,12 +2841,14 @@ impl Cursor {
                 None => self.reject(seq, format!("no task T{}", jsv(ev.get("task")))),
                 Some(id) => {
                     let step = ev.i64("step").unwrap_or(0).clamp(0, 3) as u8;
-                    let nev = NudgeEv {
+                    let nev = Nudge {
                         mover: ev.str("mover").unwrap_or(""),
                         since: ev.i64("since").unwrap_or(i64::MIN),
                         step,
                         day: ev.i64("day"),
-                        wake: ev.str("wake"),
+                        wake: ev
+                            .str("wake")
+                            .and_then(|w| serde_json::from_value::<WakeSeen>(Value::from(w)).ok()),
                     };
                     let agent_queue = |n: &str| self.agent_here(n);
                     let lead = || self.lead_here();
@@ -2758,15 +2858,19 @@ impl Cursor {
                         lead: &lead,
                         stands: &stands,
                     };
-                    let (clock, wrong) = nudge(
+                    let mut t = self.tasks[&id].clone();
+                    let wrong = nudge(
                         &self.clock_view(),
-                        &self.tasks[&id],
+                        &mut t,
                         &nev,
-                        seq,
-                        at,
-                        &m.from,
+                        Mark {
+                            seq,
+                            at,
+                            by: &m.from,
+                        },
                         &who,
                     );
+                    let clock = t.clock;
                     self.tasks.get_mut(&id).unwrap().clock = clock;
                     match wrong {
                         Some(w) => self.reject(seq, w),
@@ -2779,15 +2883,26 @@ impl Cursor {
             match before {
                 None => self.reject(seq, format!("no task T{}", jsv(ev.get("task")))),
                 Some(id) => {
-                    let (clock, wrong) = wake_got(
+                    let mut t = self.tasks[&id].clone();
+                    let wrong = wake_got(
                         &self.clock_view(),
-                        &self.tasks[&id],
-                        ev.str("mover").unwrap_or(""),
-                        ev.i64("since").unwrap_or(i64::MIN),
-                        ev.str("got").unwrap_or(""),
-                        &m.from,
-                        at,
+                        &mut t,
+                        Wake {
+                            mover: ev.str("mover").unwrap_or(""),
+                            since: ev.i64("since").unwrap_or(i64::MIN),
+                            got: if ev.str("got") == Some("delivered") {
+                                WakeGot::Delivered
+                            } else {
+                                WakeGot::Read
+                            },
+                        },
+                        Mark {
+                            seq,
+                            at,
+                            by: &m.from,
+                        },
                     );
+                    let clock = t.clock;
                     self.tasks.get_mut(&id).unwrap().clock = clock;
                     if let Some(w) = wrong {
                         self.reject(seq, w);

@@ -67,8 +67,11 @@ pub fn timed_of(step: &LandingStep) -> Option<(&str, i64, Option<i64>)> {
     }
 }
 
-/// An edit to a task's steps, as `steps.edit` carries it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// An edit to a task's steps, as `steps.edit` carries it. Its serde form is the wire's
+/// (`kind`-tagged); reading it that way checks only the fields it holds, as the fold's
+/// `ev.edit as StepEdit` does.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
 pub enum StepEdit {
     Add {
         step: StepSpec,
@@ -389,15 +392,16 @@ pub fn mint_steps(step_count: &mut Option<i64>, specs: &[StepSpec]) -> Vec<Landi
                 words: spec.words.clone(),
                 by: spec.by.clone(),
                 detector: spec.detector.clone(),
+                // TS spreads the spec, so a spec that carries `until` or `due` keeps it.
                 wait: spec.wait.as_ref().map(|w| StepWait::Timed {
                     reason: w.reason.clone(),
                     ms: w.ms,
-                    until: None,
+                    until: w.until,
                 }),
                 run: spec.run.as_ref().map(|r| StepRun {
                     id: r.id.clone(),
                     expected: r.expected,
-                    due: None,
+                    due: r.due,
                 }),
                 hold: None,
                 from: None,

@@ -307,20 +307,20 @@ pub use crate::room_rules::{person_of, root_of};
 pub use crate::state::people::{human_of, is_person, owner_of};
 
 /// Whether `name` answers for `agent`'s human: the human, or an active seat of the same person.
-pub fn answers_as_human(state: &ChannelState, agent: &str, name: &str) -> bool {
-    let Some(human) = human_of(state, agent) else {
+pub fn answers_as_human(members: &OMap<String, Member>, agent: &str, name: &str) -> bool {
+    let Some(human) = human_of(members, agent) else {
         return false;
     };
     if name == human {
         return true;
     }
-    let (Some(seat), Some(their)) = (state.members.get(name), state.members.get(&human)) else {
+    let (Some(seat), Some(their)) = (members.get(name), members.get(&human)) else {
         return false;
     };
     if !seat.active || !is_person(seat) {
         return false;
     }
-    let seats: Vec<&Member> = state.members.values().collect();
+    let seats: Vec<&Member> = members.values().collect();
     let person = person_of(their, &seats);
     person.starts_with("person:") && person_of(seat, &seats) == person
 }
@@ -350,15 +350,28 @@ pub fn permission_answer(
     state: &ChannelState,
     by_seq: &OMap<i64, Message>,
 ) -> Option<PermissionAnswer> {
+    let by_seq_is_reply = by_seq
+        .get(&reply.seq)
+        .is_some_and(|m| std::ptr::eq(m, reply));
+    permission_answer_in(ask, reply, &state.trust, &state.members, by_seq_is_reply)
+}
+
+/// `permissionAnswer` over the parts of the state it reads: `by_seq_is_reply` is
+/// `state.bySeq.get(reply.seq) === reply`, which the caller knows.
+pub fn permission_answer_in(
+    ask: &Message,
+    reply: &Message,
+    trust: &OMap<i64, Trust>,
+    members: &OMap<String, Member>,
+    by_seq_is_reply: bool,
+) -> Option<PermissionAnswer> {
     let shown = permission_of(ask)?;
-    if ask.esc != Some(true) || state.trust.get(&ask.seq) != Some(&Trust::Verified) {
+    if ask.esc != Some(true) || trust.get(&ask.seq) != Some(&Trust::Verified) {
         return None;
     }
     let perm = perm_of(reply)?;
     let sig = sig_of(ask)?;
-    if !by_seq
-        .get(&reply.seq)
-        .is_some_and(|m| std::ptr::eq(m, reply))
+    if !by_seq_is_reply
         || perm.ask != ask.id
         || perm.by != ask.from
         || perm.of != sig
@@ -369,21 +382,21 @@ pub fn permission_answer(
     {
         return None;
     }
-    if state.trust.get(&reply.seq) != Some(&Trust::Verified)
+    if trust.get(&reply.seq) != Some(&Trust::Verified)
         || !ask.to.as_ref().is_some_and(|to| to.contains(&reply.from))
         || reply.ts.max(reply.rts.unwrap_or(reply.ts)) > shown.expires_at
     {
         return None;
     }
-    let replier = state.members.get(&reply.from)?;
+    let replier = members.get(&reply.from)?;
     if !is_person(replier) {
         return None;
     }
-    let as_human = answers_as_human(state, &ask.from, &reply.from);
+    let as_human = answers_as_human(members, &ask.from, &reply.from);
     if perm.allow {
         return (shown.can_allow && as_human).then_some(PermissionAnswer::Allow);
     }
-    (as_human || owner_of(state).as_deref() == Some(reply.from.as_str()))
+    (as_human || owner_of(members).as_deref() == Some(reply.from.as_str()))
         .then_some(PermissionAnswer::Deny)
 }
 

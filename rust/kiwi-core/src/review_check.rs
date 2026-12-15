@@ -1,7 +1,5 @@
 //! Port of packages/core/src/review-check.ts.
 
-use std::cmp::Ordering;
-
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
@@ -56,38 +54,9 @@ pub fn retired_heads(state: &ChannelState, check: &str) -> Vec<RetiredHead> {
     }
     let mut heads: Vec<RetiredHead> = out.into_iter().map(|(_, v)| v).collect();
     heads.sort_by(|a, b| {
-        locale_compare(&a.repo, &b.repo).then_with(|| locale_compare(&a.sha, &b.sha))
+        js::locale_compare(&a.repo, &b.repo).then_with(|| js::locale_compare(&a.sha, &b.sha))
     });
     heads
-}
-
-/// `a.localeCompare(b)` for repo names and shas (ASCII letters, digits and `_-./`), as ICU's
-/// root collation orders them: `_ - . /` before digits before letters, letters by their
-/// lowercase first, then lowercase before uppercase at the first place case differs. Other
-/// characters fall back to code point order.
-// TODO(core): move to js
-pub fn locale_compare(a: &str, b: &str) -> Ordering {
-    fn primary(c: char) -> u32 {
-        match c {
-            '_' => 1,
-            '-' => 2,
-            '.' => 3,
-            '/' => 4,
-            '0'..='9' => 10 + (c as u32 - '0' as u32),
-            'a'..='z' => 30 + (c as u32 - 'a' as u32),
-            'A'..='Z' => 30 + (c as u32 - 'A' as u32),
-            _ => 100 + c as u32,
-        }
-    }
-    a.chars()
-        .map(primary)
-        .cmp(b.chars().map(primary))
-        .then_with(|| {
-            a.chars()
-                .map(|c| c.is_ascii_uppercase())
-                .cmp(b.chars().map(|c| c.is_ascii_uppercase()))
-        })
-        .then_with(|| a.cmp(b))
 }
 
 /// The workflow runs recorded on a head (any key for the repo whose sha is the same head),
@@ -115,7 +84,7 @@ pub fn recorded_runs(github: &GithubState, repo: &str, sha: &str) -> Vec<i64> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::js::locale_compare;
 
     #[test]
     fn sorts_like_locale_compare() {

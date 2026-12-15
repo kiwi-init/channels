@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::js;
 use crate::serde_util::OMap;
-use crate::state::asks::ask_of_message;
+use crate::state::asks::{AskLookup, ask_of_message};
 use crate::state::people::{answers_decisions, is_person, same_author};
 use crate::state::tasks::open_round;
 use crate::state::types::{
@@ -122,7 +122,7 @@ pub fn task_spec_refusal(
 ) -> Option<String> {
     state.specs_only?;
     let ask = match (re, from) {
-        (Some(re), _) => ask_of_message(state, re),
+        (Some(re), _) => ask_of_message(&AskLookup::of(state), re),
         (None, Some(from)) => state.tasks.get(&from).and_then(|t| t.ask),
         (None, None) => None,
     };
@@ -449,10 +449,11 @@ fn all_ticked(text: &str) -> bool {
     done_when(text).iter().all(|b| b.done)
 }
 
-pub fn closes_on_its_own(state: &ChannelState, spec: &Spec) -> bool {
+/// `closesOnItsOwn(state, spec)`: reads only the state's tasks.
+pub fn closes_on_its_own(tasks: &OMap<i64, Task>, spec: &Spec) -> bool {
     spec.result.is_none()
         && !done_when(&spec.text).is_empty()
-        && spec_stage(&state.tasks, spec) == SpecStage::Delivered
+        && spec_stage(tasks, spec) == SpecStage::Delivered
 }
 
 pub fn cancelled_with_spec(tasks: &OMap<i64, Task>, ask: i64) -> Vec<&Task> {

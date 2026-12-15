@@ -4,10 +4,11 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::js;
 use crate::personality::asks_people;
+use crate::serde_util::OMap;
 use crate::state::people::{answers_ask, is_person};
 use crate::state::places::place_key;
 use crate::state::specs::commented_spec;
-use crate::state::types::{AskHead, ChannelState, Place, Task};
+use crate::state::types::{AskHead, ChannelState, Place, Spec, Task};
 use crate::wire_tmp::{Message, Step, ignored, is_decision_kind, well_formed_area};
 
 const ASK_WORDS_MAX: usize = 200;
@@ -23,8 +24,32 @@ pub fn ask_head_of(seq: i64, from: &str, body: &str, at: i64) -> AskHead {
     }
 }
 
-pub fn ask_of_message(look: &ChannelState, seq: i64) -> Option<i64> {
-    if let Some(spec) = commented_spec(&look.specs, seq) {
+/// What `askOfMessage` and `fileTask` look things up in: `Pick<ChannelState, "askHeads" |
+/// "threadOf" | "placeOf" | "tasks" | "specs">`, borrowed so the fold can build one over
+/// its own fields.
+pub struct AskLookup<'a> {
+    pub ask_heads: &'a OMap<i64, AskHead>,
+    pub thread_of: &'a OMap<i64, i64>,
+    pub place_of: &'a OMap<i64, Place>,
+    pub tasks: &'a OMap<i64, Task>,
+    pub specs: &'a OMap<i64, Spec>,
+}
+
+impl<'a> AskLookup<'a> {
+    /// The lookup over a whole channel state.
+    pub fn of(state: &'a ChannelState) -> Self {
+        AskLookup {
+            ask_heads: &state.ask_heads,
+            thread_of: &state.thread_of,
+            place_of: &state.place_of,
+            tasks: &state.tasks,
+            specs: &state.specs,
+        }
+    }
+}
+
+pub fn ask_of_message(look: &AskLookup, seq: i64) -> Option<i64> {
+    if let Some(spec) = commented_spec(look.specs, seq) {
         return Some(spec);
     }
     let root = look.thread_of.get(&seq).copied().unwrap_or(seq);
@@ -45,39 +70,39 @@ pub fn ask_of_message(look: &ChannelState, seq: i64) -> Option<i64> {
 }
 
 /// `fileTask`: the ask a new task goes under. Files the task as its own ask when a person
-/// (or an issue) filed it with nothing above it.
+/// (or an issue) filed it with nothing above it: then the head to add
+/// (`look.askHeads.set`) comes back beside it, for the caller to add.
 pub fn file_task(
-    look: &mut ChannelState,
+    look: &AskLookup,
     task: &Task,
     re: Option<i64>,
     by_person: bool,
     at: i64,
-) -> Option<i64> {
+) -> (Option<i64>, Option<AskHead>) {
     if let Some(from_message) = re.and_then(|re| ask_of_message(look, re)) {
-        return Some(from_message);
+        return (Some(from_message), None);
     }
     if let Some(from_parent) = task
         .from
         .and_then(|f| look.tasks.get(&f))
         .and_then(|t| t.ask)
     {
-        return Some(from_parent);
+        return (Some(from_parent), None);
     }
     if !by_person && task.issue.is_none() {
-        return None;
+        return (None, None);
     }
-    look.ask_heads.insert(
-        task.id,
-        AskHead {
+    (
+        Some(task.id),
+        Some(AskHead {
             id: task.id,
             by: task.created_by.clone(),
             words: js::slice_to(&task.title, ASK_WORDS_MAX).to_owned(),
             at,
             goal: None,
             goal_by: None,
-        },
-    );
-    Some(task.id)
+        }),
+    )
 }
 
 /// What a new task is anchored to.
@@ -96,7 +121,7 @@ pub fn ask_refusal(state: &ChannelState, me: &str, anchors: Anchors, fix: &str) 
     let Some(re) = anchors.re else {
         return Some(format!("a task is filed under the ask it serves: {fix}"));
     };
-    if !state.place_of.contains_key(&re) || ask_of_message(state, re).is_some() {
+    if !state.place_of.contains_key(&re) || ask_of_message(&AskLookup::of(state), re).is_some() {
         return None;
     }
     Some(format!(

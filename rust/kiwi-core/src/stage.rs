@@ -7,7 +7,8 @@ use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
 use crate::js;
-use crate::prs::{checks_of, inline_text, pr_links, proof_pr, rules_text, task_pr};
+use crate::membership::inline_text;
+use crate::prs::{checks_of, pr_links, proof_pr, rules_text, task_pr};
 use crate::serde_util::is_false;
 use crate::state::github::{pr_key, rules_of};
 use crate::state::types::{ChannelState, GithubPr, Place, PrState, ReviewRound, RoundResult, Task};
