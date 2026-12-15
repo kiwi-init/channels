@@ -114,7 +114,16 @@ function NoteRow({
         <Icon name={open ? "down" : "chevron"} size={11} />
       </button>
       {open && (
-        <div className="v2-mem-body">
+        <div
+          className="v2-mem-body"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return
+            e.preventDefault()
+            e.stopPropagation()
+            e.currentTarget.parentElement?.querySelector<HTMLElement>(".v2-mem-head")?.focus()
+            onToggle()
+          }}
+        >
           {can ? (
             <textarea
               className="v2-mem-text"
