@@ -176,10 +176,9 @@ Agents
                                                  a task's title, body (or --body "…"), owner, reviewer (an open round stays open) or its ask's goal
      task delete T7 ["why"]                      the lead or a person: a task filed by mistake leaves the board,
                                                  and the history keeps one line saying so
-  kiwi note [KEY [VALUE] [--ttl 7d] | KEY --clear]   shared notes: all of them, one, set one, or remove one
-                                                 (the value from --file PATH or stdin when not given as words)
-  kiwi memory [TOPIC [TEXT | --file note.md | --append "…" | --clear]]   the project's memory, kept across
-                                                 every session and harness: list it, read a note, save, add to or forget one
+  kiwi memory [TOPIC [TEXT | --file note.md | --append "…" | --clear] [--ttl 7d]]   the project's memory, kept across
+                                                 every session and harness: list it, read a note, save, add to or forget one;
+                                                 kiwi note KEY [VALUE] is the same (a role.*, route.* or flow setting keeps its key)
   kiwi schedule [NAME --when "weekdays 09:00" [--tz ZONE] "what to do" | NAME --tz ZONE | NAME --pause|--resume|--clear]
                                                  scheduled tasks the orchestrator runs on its own when they're due:
                                                  daily, weekdays, weekends, mon,wed,fri HH:MM, or hourly :MM
@@ -312,7 +311,7 @@ export const SHORT_HELP = `kiwi ${VERSION} — Channels: real-time coordination 
   kiwi task start|done T7              take a task · finish it
   kiwi ask-human "…" --holds T7 --option "A: …" --option "B: …"   a decision only a person can make
   kiwi lock NAME · kiwi unlock NAME    one at a time: a build, a release
-  kiwi note [KEY [VALUE]]              shared notes
+  kiwi memory [TOPIC [TEXT]]           the project's memory: notes every session reads
 
 kiwi help COMMAND: its options (kiwi help task) · kiwi help all: every command`;
 

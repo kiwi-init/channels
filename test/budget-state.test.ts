@@ -264,24 +264,24 @@ describe("one fold per agent command (T24403)", () => {
     const s = await inAgent(session);
     let expires = 0;
     await until(async () => {
-      expires = (await inAgent(s.state())).state.facts.get("t24403-expiring")?.expires ?? 0;
+      expires = (await inAgent(s.state())).state.facts.get("memory.t24403-expiring")?.expires ?? 0;
       return expires > 0;
     }, "the note in the session's state");
     try {
       setSystemTime(new Date(expires - 1));
       const before = await inAgent(s.state());
       const freshBefore = await inAgent(Effect.flatMap(session, (other) => other.state()));
-      expect(before.state.facts.has("t24403-expiring")).toBe(true);
+      expect(before.state.facts.has("memory.t24403-expiring")).toBe(true);
       expect(before.state).toEqual(freshBefore.state);
       setSystemTime(new Date(expires));
       const after = await inAgent(s.state());
       const freshAfter = await inAgent(Effect.flatMap(session, (other) => other.state()));
-      expect(after.state.facts.has("t24403-expiring")).toBe(false);
+      expect(after.state.facts.has("memory.t24403-expiring")).toBe(false);
       expect(after.state).toEqual(freshAfter.state);
       setSystemTime(new Date(expires - 1));
       const back = await inAgent(s.state());
       const freshBack = await inAgent(Effect.flatMap(session, (other) => other.state()));
-      expect(back.state.facts.has("t24403-expiring")).toBe(true);
+      expect(back.state.facts.has("memory.t24403-expiring")).toBe(true);
       expect(back.state).toEqual(freshBack.state);
     } finally {
       setSystemTime();

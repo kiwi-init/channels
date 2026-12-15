@@ -246,10 +246,10 @@ describe("ten verbs", () => {
     expect(await ok(agent, "show", twoLines, "--raw")).toBe("two\nlines");
   });
 
-  test("note: set, get, list, clear", async () => {
-    expect(await ok(agent, "note", "build.cmd", "bun", "test")).toContain("build.cmd = bun test");
+  test("note: set, get, list, clear (a note is a memory note)", async () => {
+    expect(await ok(agent, "note", "build.cmd", "bun", "test")).toContain('saved memory note "build-cmd"');
     expect((await ok(owner, "note", "build.cmd")).trim()).toBe("bun test");
-    expect(await ok(owner, "note")).toContain("build.cmd");
+    expect(await ok(owner, "note")).toContain("build-cmd: bun test");
     await ok(agent, "note", "build.cmd", "--clear");
     expect((await run(owner, "note", "build.cmd")).code).toBe(2);
     expect((await run(agent, "note", "--clear")).code).toBe(1);
@@ -304,7 +304,7 @@ describe("ten verbs", () => {
     for (const [old, now] of [
       ["who", "status"],
       ["read", "listen --now"],
-      ["facts", "note"],
+      ["facts", "memory"],
       ["wait", "listen --once"],
       ["tasks", "task"],
     ] as const) {

@@ -17,23 +17,58 @@ export const topicOf = (raw: string): string =>
 
 export interface MemoryNote {
   topic: string;
+  /** The fact it's stored under: memory.TOPIC, or the key of a note saved before notes and memory were one. */
+  key: string;
   text: string;
   by: string;
   ts: number;
+  expires?: number;
 }
 
-export function memoryOf(facts: ReadonlyMap<string, { value: string; by?: string; ts?: number }>): MemoryNote[] {
-  const out: MemoryNote[] = [];
+export const memoryKey = (topic: string): string => `${MEMORY_FACT}${topic}`;
+
+/**
+ * Keys the app and the CLI keep for themselves (role and routing preferences, schedules, the flow, checkpoints).
+ * They're settings, not memory: kept out of the memory list and written as they are by `kiwi note`.
+ * test/memory-notes.test.ts checks these against the constants they mirror.
+ */
+export const SETTING_PREFIXES: readonly string[] = ["role.", "route.", "areas.", "schedule.", "schedule-ran.", "ended.", "lead checkpoint/", "answering #"];
+export const SETTING_KEYS: readonly string[] = ["flow", "next"];
+
+export const isSettingKey = (key: string): boolean => SETTING_KEYS.includes(key) || SETTING_PREFIXES.some((p) => key.startsWith(p));
+
+type FactLike = { value: string; by?: string; ts?: number; expires?: number };
+
+export function memoryOf(facts: ReadonlyMap<string, FactLike>): MemoryNote[] {
+  const out = new Map<string, MemoryNote>();
+  const note = (topic: string, key: string, f: FactLike): MemoryNote => ({
+    topic,
+    key,
+    text: String(f.value ?? ""),
+    by: f.by ?? "",
+    ts: f.ts ?? 0,
+    ...(f.expires !== undefined ? { expires: f.expires } : {}),
+  });
   for (const [key, f] of facts) {
     if (!key.startsWith(MEMORY_FACT)) continue;
     const topic = key.slice(MEMORY_FACT.length);
-    if (!isTopic(topic)) continue;
-    out.push({ topic, text: String(f.value ?? ""), by: f.by ?? "", ts: f.ts ?? 0 });
+    if (isTopic(topic)) out.set(topic, note(topic, key, f));
   }
-  return out.sort((a, b) => b.ts - a.ts || a.topic.localeCompare(b.topic));
+  // A note saved with `kiwi note KEY` before notes were memory reads as the memory note on its key's topic, unless one is there already.
+  for (const [key, f] of facts) {
+    if (key.startsWith(MEMORY_FACT) || isSettingKey(key)) continue;
+    const topic = topicOf(key);
+    if (isTopic(topic) && !out.has(topic)) out.set(topic, note(topic, key, f));
+  }
+  return [...out.values()].sort((a, b) => b.ts - a.ts || a.topic.localeCompare(b.topic));
 }
 
+export const memoryNote = (facts: ReadonlyMap<string, FactLike>, topic: string): MemoryNote | undefined => memoryOf(facts).find((n) => n.topic === topic);
+
 export const isMemoryKey = (key: string): boolean => key.startsWith(MEMORY_FACT) && isTopic(key.slice(MEMORY_FACT.length));
+
+/** Whether a fact shows as memory: a memory.TOPIC note, or any other key that isn't a setting. */
+export const readsAsMemory = (key: string): boolean => isMemoryKey(key) || (!key.startsWith(MEMORY_FACT) && !isSettingKey(key) && isTopic(topicOf(key)));
 
 export function nearTopics(topic: string, topics: readonly string[], most = 3): string[] {
   const words = new Set(topic.split("-").filter(Boolean));
