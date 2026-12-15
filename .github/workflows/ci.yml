@@ -487,14 +487,19 @@ jobs:
           path: ~/.hutch
           key: hutch-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/electrobun-pins.json') }}
       - uses: ./.github/actions/own-tools
-      - name: build renderer, bundled CLI, electrobun toolchain and desktop unit tests
+      - name: electrobun toolchain, before anything that imports it
+        timeout-minutes: 5
+        working-directory: desktop
+        run: for i in 1 2 3; do bun run prepare:eb && exit 0; echo "electrobun prepare failed ($i of 3)"; [ "$i" -lt 3 ] && sleep 20; done; exit 1
+      - name: build renderer, bundled CLI and desktop unit tests
         timeout-minutes: 6
+        env:
+          DASH_RELEASE_OFFLINE: "1"
         run: |
           mkdir -p dist
           bun scripts/ci-parallel.ts -j 3 <<'EOF'
           bun run ui:build
           bun scripts/build-cli.ts --js dist/kiwi.js
-          cd desktop && for i in 1 2 3; do bun run prepare:eb && exit 0; echo "electrobun prepare failed ($i of 3)"; [ "$i" -lt 3 ] && sleep 20; done; exit 1
           cd desktop && bun run typecheck:eb
           cd desktop && bun test --tsconfig-override tsconfig.eb.json ./eb-tests
           bun test test/search-index.test.ts test/history-search.test.ts test/desktop-launcher-wait.test.ts
