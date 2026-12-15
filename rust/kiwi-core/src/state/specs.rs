@@ -761,4 +761,48 @@ mod tests {
             "# Title\n- [ ] a\n## Done when\n- [x] b\n * [x] c \n### Notes\n- [ ] d"
         );
     }
+
+    // specs.test.ts: "Done when"
+    const SPEC: &str = "# Export annotations as CSV\n\n## Done when\n- [ ] PR merged with ci-ok\n- [ ] Ana OKs a sample file\n\n## Out\n- batch export";
+
+    fn boxes(x: &[(&str, bool)]) -> Vec<DoneWhen> {
+        x.iter()
+            .map(|(text, done)| DoneWhen {
+                text: (*text).into(),
+                done: *done,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn its_boxes_are_the_ones_under_a_done_when_heading_or_every_box() {
+        assert_eq!(
+            done_when(SPEC),
+            boxes(&[
+                ("PR merged with ci-ok", false),
+                ("Ana OKs a sample file", false)
+            ])
+        );
+        assert_eq!(
+            done_when("# x\n- [x] one\n* [ ] two"),
+            boxes(&[("one", true), ("two", false)])
+        );
+    }
+
+    #[test]
+    fn a_box_is_ticked_by_a_few_words_of_its_line_and_only_when_they_name_one_box() {
+        assert_eq!(
+            tick_done_when(SPEC, "MERGED", true),
+            Ok(SPEC.replace("- [ ] PR merged", "- [x] PR merged"))
+        );
+        assert_eq!(
+            tick_done_when(SPEC, "zzz", true),
+            Err("no box in the spec says “zzz”".into())
+        );
+        assert_eq!(
+            tick_done_when("- [ ] a b\n- [ ] a c", "a", true),
+            Err("2 boxes say “a”: use more of the line".into())
+        );
+        assert_eq!(tick_done_when("- [x] a", "a", false), Ok("- [ ] a".into()));
+    }
 }

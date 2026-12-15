@@ -138,3 +138,44 @@ pub fn snapshot_lines(s: &SnapshotFacts) -> Vec<String> {
         },
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_say_where_the_checkout_stands() {
+        let s = SnapshotFacts {
+            path: "/w".into(),
+            branch: None,
+            head: "0123456789abcdef0123456789abcdef01234567".into(),
+            subject: "Fix it".into(),
+            dirty: vec![],
+            more: None,
+            base: Some(SnapshotBase {
+                name: "main".into(),
+                ahead: 2,
+                behind: 1,
+            }),
+        };
+        assert_eq!(
+            snapshot_lines(&s),
+            [
+                "detached HEAD at 012345678 “Fix it”, 2 ahead and 1 behind main",
+                "nothing uncommitted in that checkout"
+            ]
+        );
+        let other = SnapshotFacts {
+            more: Some(0),
+            ..s.clone()
+        };
+        assert!(same_facts(&s, &other));
+        assert!(!same_facts(
+            &s,
+            &SnapshotFacts {
+                base: None,
+                ..s.clone()
+            }
+        ));
+    }
+}

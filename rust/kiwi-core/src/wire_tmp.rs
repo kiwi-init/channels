@@ -454,7 +454,6 @@ pub fn session_print(x: Option<&str>) -> bool {
     })
 }
 
-
 /// `isReviewCheck`.
 pub fn is_review_check(name: &str) -> bool {
     name == REVIEW_CHECK

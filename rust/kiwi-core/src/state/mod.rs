@@ -27,6 +27,8 @@ pub mod same;
 pub mod shims_c;
 pub mod specs;
 pub mod tasks;
+#[cfg(test)]
+pub(crate) mod test_util;
 pub mod times;
 pub mod tracked;
 pub mod types;

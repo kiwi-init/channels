@@ -439,4 +439,214 @@ mod tests {
         assert_eq!(place_from_key("dm:a~b~c"), None);
         assert_eq!(place_from_key("task:"), None);
     }
+
+    // places.test.ts: "keys round-trip, and the wire fields are checked" (the key half)
+    #[test]
+    fn keys_round_trip() {
+        for k in ["main", "task:12", "dm:alice~bob"] {
+            assert_eq!(place_key(&place_from_key(k).unwrap()), k);
+        }
+        assert_eq!(place_from_key("room:x"), None);
+    }
+
+    // lead-threads.test.ts
+    use crate::state::test_util::{member, task};
+
+    fn board(tasks: &[(i64, &str, &str)]) -> ChannelState {
+        let mut s = ChannelState {
+            lead: Some("coordinator".into()),
+            ..Default::default()
+        };
+        for (name, kind) in [
+            ("jow", "human"),
+            ("coordinator", "agent"),
+            ("coder", "agent"),
+            ("coder-2", "agent"),
+        ] {
+            s.members.insert(name.into(), member(name, kind));
+        }
+        for (id, owner, state) in tasks {
+            s.tasks.insert(*id, task(*id, owner, state));
+        }
+        s
+    }
+
+    fn b() -> ChannelState {
+        board(&[
+            (37, "coder", "doing"),
+            (62, "coder-2", "doing"),
+            (96, "coder-2", "todo"),
+            (42, "coder", "done"),
+        ])
+    }
+
+    fn ask(body: &str) -> ThreadAsk<'_> {
+        ThreadAsk {
+            body: Some(body),
+            ..Default::default()
+        }
+    }
+
+    fn choice(f: impl FnOnce(&mut ThreadChoice)) -> Result<ThreadChoice, String> {
+        let mut c = ThreadChoice::default();
+        f(&mut c);
+        Ok(c)
+    }
+
+    #[test]
+    fn a_brief_that_names_the_agents_task_goes_to_that_task() {
+        let b = b();
+        assert_eq!(
+            leads_task_of(
+                &b,
+                "@coder Slices follow the tasks: you keep T37 (#2473–#2520)."
+            ),
+            Some(37)
+        );
+        assert_eq!(
+            leads_task_of(&b, "@coder-2 Your queue: T62 → T96 → T98."),
+            Some(62)
+        );
+    }
+
+    #[test]
+    fn a_done_task_named_first_gives_way_to_the_next_open_one() {
+        assert_eq!(
+            leads_task_of(&b(), "@coder Thanks for T42, close it. Next: T37."),
+            Some(37)
+        );
+    }
+
+    #[test]
+    fn a_brief_naming_no_task_goes_to_the_one_the_agent_is_doing() {
+        assert_eq!(
+            leads_task_of(
+                &b(),
+                "@coder-2 Read every PR merged since Monday and DM me the list."
+            ),
+            Some(62)
+        );
+    }
+
+    #[test]
+    fn words_to_a_person_several_agents_or_nobody_stay_in_the_main_conversation() {
+        let b = b();
+        assert_eq!(
+            leads_task_of(&b, "@jow T37 is done, the list is in #2625."),
+            None
+        );
+        assert_eq!(
+            leads_task_of(&b, "@coder @coder-2 stop and wait for me."),
+            None
+        );
+        assert_eq!(leads_task_of(&b, "T37 landed."), None);
+        assert_eq!(leads_task_of(&b, "@coder see PR #37"), Some(37));
+    }
+
+    #[test]
+    fn only_the_leads_messages_move_this_way() {
+        let b = b();
+        let body = "@coder keep T37";
+        assert_eq!(
+            choose_thread(&b, "coordinator", &ask(body)),
+            choice(|c| {
+                c.task = Some(37);
+                c.briefs = Some(37);
+            })
+        );
+        let main = ThreadAsk {
+            main: true,
+            ..ask(body)
+        };
+        assert_eq!(choose_thread(&b, "coordinator", &main), choice(|_| {}));
+        let reply = ThreadAsk {
+            reply: true,
+            ..ask(body)
+        };
+        assert_eq!(choose_thread(&b, "coordinator", &reply), choice(|_| {}));
+        let named = ThreadAsk {
+            task: Some(62),
+            ..ask(body)
+        };
+        assert_eq!(
+            choose_thread(&b, "coordinator", &named),
+            choice(|c| c.task = Some(62))
+        );
+        assert_eq!(
+            choose_thread(&b, "coder-2", &ask("@coder look at T37")),
+            choice(|c| {
+                c.task = Some(62);
+                c.doing = Some(62);
+            })
+        );
+        let briefs = ThreadChoice {
+            task: Some(37),
+            briefs: Some(37),
+            ..Default::default()
+        };
+        assert_eq!(
+            went_to(&briefs),
+            " in T37's thread (it's about T37; --to '#general' for the main conversation)"
+        );
+    }
+
+    #[test]
+    fn an_agents_dm_to_the_lead_goes_to_the_task_its_doing() {
+        let a = ThreadAsk {
+            dm: Some("coordinator"),
+            ..ask("done with the slice")
+        };
+        let c = choose_thread(&b(), "coder", &a);
+        assert_eq!(
+            c,
+            choice(|c| {
+                c.task = Some(37);
+                c.to = Some(vec!["coordinator".into()]);
+                c.undm = true;
+            })
+        );
+        assert!(went_to(&c.unwrap()).contains("inside its spec"));
+    }
+
+    #[test]
+    fn the_leads_dm_to_an_agent_goes_to_that_agents_task() {
+        let a = ThreadAsk {
+            dm: Some("coder-2"),
+            ..ask("rebase first")
+        };
+        assert_eq!(
+            choose_thread(&b(), "coordinator", &a),
+            choice(|c| {
+                c.task = Some(62);
+                c.to = Some(vec!["coder-2".into()]);
+                c.undm = true;
+            })
+        );
+    }
+
+    #[test]
+    fn a_dm_with_a_person_or_with_no_task_to_hold_it_stays_direct() {
+        let direct = |to: &str| {
+            choice(|c| {
+                c.to = Some(vec![to.into()]);
+                c.dm = true;
+            })
+        };
+        let dm = |to: &'static str, body: &'static str| ThreadAsk {
+            dm: Some(to),
+            ..ask(body)
+        };
+        assert_eq!(
+            choose_thread(&b(), "coder", &dm("jow", "a question")),
+            direct("jow")
+        );
+        assert_eq!(
+            choose_thread(&b(), "jow", &dm("coder", "hi")),
+            direct("coder")
+        );
+        assert_eq!(
+            choose_thread(&board(&[]), "coder", &dm("coder-2", "hi")),
+            direct("coder-2")
+        );
+    }
 }

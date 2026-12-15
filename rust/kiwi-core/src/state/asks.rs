@@ -578,4 +578,295 @@ mod tests {
             None
         );
     }
+
+    // ask-hand-over.test.ts
+    use crate::state::test_util::message;
+    use serde_json::json;
+
+    fn strs(x: &[&str]) -> Vec<String> {
+        x.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn sign_step() -> Step {
+        Step {
+            why: "the release waits on it".into(),
+            needs_person: "the key is on your Mac".into(),
+            do_: Some(strs(&["Open Keychain"])),
+            run: Some(strs(&["bun run sign"])),
+            expect: Some("signed".into()),
+            links: Some(strs(&["https://example.com/keys"])),
+        }
+    }
+
+    #[test]
+    fn a_decision_keeps_its_options_its_kind_and_what_it_holds() {
+        let choices = strs(&["A: glass", "B: flat"]);
+        let holds = strs(&["T7", "#18"]);
+        let ask = HandedOver {
+            choices: Some(&choices),
+            holds: Some(&holds),
+            decision: Some("taste"),
+            ..Default::default()
+        };
+        assert_eq!(
+            handed_over("wren", " Which look? ", &ask),
+            [
+                "Which look?",
+                "",
+                "Options:",
+                "- A: glass",
+                "- B: flat",
+                "Kind: taste",
+                "Holds: T7, #18",
+                "Handed to you, the Lead: wren doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+            ]
+            .join("\n")
+        );
+    }
+
+    #[test]
+    fn a_step_keeps_why_why_an_agent_cant_and_how() {
+        let holds = strs(&["T7"]);
+        let step = sign_step();
+        let ask = HandedOver {
+            holds: Some(&holds),
+            step: Some(&step),
+            ..Default::default()
+        };
+        assert_eq!(
+            handed_over("wren", "Sign the build", &ask),
+            [
+                "Sign the build",
+                "",
+                "A step for a person: the release waits on it",
+                "Why an agent can't do it: the key is on your Mac",
+                "Do:",
+                "- Open Keychain",
+                "Run:",
+                "- bun run sign",
+                "Expect: signed",
+                "Links:",
+                "- https://example.com/keys",
+                "Holds: T7",
+                "Handed to you, the Lead: wren doesn't ask people. Pass it to a person with kiwi ask-human --step, or say why it isn't needed.",
+            ]
+            .join("\n")
+        );
+    }
+
+    #[test]
+    fn a_bare_question_is_the_question_and_whose_it_is() {
+        assert_eq!(
+            handed_over("wren", "Ship it?", &HandedOver::default()),
+            "Ship it?\n\nHanded to you, the Lead: wren doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human."
+        );
+    }
+
+    #[test]
+    fn a_decision_reads_back_as_it_was_asked() {
+        let choices = strs(&["A: glass", "B: flat"]);
+        let holds = strs(&["T7", "#18"]);
+        let ask = HandedOver {
+            choices: Some(&choices),
+            holds: Some(&holds),
+            decision: Some("taste"),
+            ..Default::default()
+        };
+        let question = "Which look?\n\nThe top bar is flat already.";
+        assert_eq!(
+            read_handed_over(&handed_over("wren", question, &ask)),
+            Some(Handed {
+                from: "wren".into(),
+                question: question.into(),
+                choices,
+                holds,
+                decision: Some("taste".into()),
+                area: None,
+                step: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_step_reads_back_with_why_why_an_agent_cant_and_how() {
+        let holds = strs(&["T7"]);
+        let step = sign_step();
+        let ask = HandedOver {
+            holds: Some(&holds),
+            step: Some(&step),
+            ..Default::default()
+        };
+        assert_eq!(
+            read_handed_over(&handed_over("wren", "Sign the build", &ask)),
+            Some(Handed {
+                from: "wren".into(),
+                question: "Sign the build".into(),
+                choices: vec![],
+                holds: holds.clone(),
+                decision: None,
+                area: None,
+                step: Some(step),
+            })
+        );
+        let bare = Step {
+            do_: None,
+            run: None,
+            expect: None,
+            ..sign_step()
+        };
+        let ask = HandedOver {
+            holds: Some(&holds),
+            step: Some(&bare),
+            ..Default::default()
+        };
+        assert_eq!(
+            read_handed_over(&handed_over("wren", "Sign the build", &ask)).and_then(|h| h.step),
+            Some(bare.clone())
+        );
+    }
+
+    #[test]
+    fn an_area_reads_back_and_one_that_isnt_a_short_line_is_dropped() {
+        let choices = strs(&["A: after", "B: right"]);
+        let ask = HandedOver {
+            choices: Some(&choices),
+            area: Some("Tab strip"),
+            ..Default::default()
+        };
+        assert_eq!(
+            read_handed_over(&handed_over("wren", "Count where?", &ask)).and_then(|h| h.area),
+            Some("Tab strip".into())
+        );
+        let long = "x".repeat(41);
+        let ask = HandedOver {
+            area: Some(&long),
+            ..Default::default()
+        };
+        assert_eq!(
+            read_handed_over(&handed_over("wren", "Count where?", &ask)).and_then(|h| h.area),
+            None
+        );
+    }
+
+    #[test]
+    fn the_hand_over_an_ask_passes_on_is_the_one_sent_to_its_asker_by_its_own_asker() {
+        let handed = message(json!({ "seq": 4, "from": "wren", "to": ["puma"],
+            "body": handed_over("wren", "Count where?", &HandedOver::default()) }));
+        let other =
+            message(json!({ "seq": 5, "from": "otter", "to": ["puma"], "body": "Count where?" }));
+        let all = [handed.clone(), other];
+        let by_number = |seq: i64| all.iter().find(|m| m.seq == seq);
+        assert_eq!(handed_ask_of("puma", Some(&[4]), &by_number), Some(&all[0]));
+        assert_eq!(handed_ask_of("puma", Some(&[5]), &by_number), None);
+        assert_eq!(handed_ask_of("scout", Some(&[4]), &by_number), None);
+        assert_eq!(handed_ask_of("puma", None, &by_number), None);
+    }
+
+    #[test]
+    fn an_answer_to_a_handed_ask_goes_to_the_lead_and_the_asker_on_both_asks() {
+        let handed = message(json!({ "seq": 4, "from": "wren", "to": ["puma"],
+            "body": handed_over("wren", "Count where?", &HandedOver::default()) }));
+        let all = [handed];
+        let by_number = |seq: i64| all.iter().find(|m| m.seq == seq);
+        let addr = |to: &[&str], re: &[i64]| AnswerAddress {
+            to: strs(to),
+            re: re.to_vec(),
+        };
+        assert_eq!(
+            answer_address(7, "puma", Some(&[4]), &by_number),
+            addr(&["puma", "wren"], &[7, 4])
+        );
+        assert_eq!(
+            answer_address(8, "puma", Some(&[5]), &by_number),
+            addr(&["puma"], &[8])
+        );
+        assert_eq!(
+            answer_address(9, "puma", None, &by_number),
+            addr(&["puma"], &[9])
+        );
+    }
+
+    #[test]
+    fn a_bare_question_and_a_message_that_isnt_a_hand_over() {
+        assert_eq!(
+            read_handed_over(&handed_over("wren", "Ship it?", &HandedOver::default())),
+            Some(Handed {
+                from: "wren".into(),
+                question: "Ship it?".into(),
+                choices: vec![],
+                holds: vec![],
+                decision: None,
+                area: None,
+                step: None,
+            })
+        );
+        assert_eq!(read_handed_over("Ship it?"), None);
+        assert_eq!(
+            read_handed_over("Ship it?\n\nOptions:\n- A: yes\n- B: no"),
+            None
+        );
+    }
+
+    #[test]
+    fn only_asks_handed_to_me_by_their_own_asker_count_oldest_first() {
+        let choices = strs(&["A: glass", "B: flat"]);
+        let t7 = strs(&["T7"]);
+        let t8 = strs(&["T8"]);
+        let look = handed_over(
+            "wren",
+            "Which look?",
+            &HandedOver {
+                choices: Some(&choices),
+                holds: Some(&t7),
+                decision: Some("taste"),
+                ..Default::default()
+            },
+        );
+        let step = Step {
+            why: "the release waits on it".into(),
+            needs_person: "the key is on your Mac".into(),
+            do_: None,
+            run: None,
+            expect: None,
+            links: None,
+        };
+        let sign = handed_over(
+            "finch",
+            "Sign the build",
+            &HandedOver {
+                holds: Some(&t8),
+                step: Some(&step),
+                ..Default::default()
+            },
+        );
+        let ask = |seq: i64, from: &str, to: &str, body: &str| {
+            message(
+                json!({ "seq": seq, "ts": 1000 * seq, "from": from, "to": [to], "kind": "blocking", "body": body }),
+            )
+        };
+        let state = ChannelState {
+            open_asks: vec![
+                ask(30, "finch", "puma", &sign),
+                ask(12, "wren", "puma", &look),
+                ask(20, "jon", "puma", "Ship it?"),
+                ask(25, "otter", "puma", &look),
+                ask(40, "wren", "jon", &look),
+            ],
+            ..Default::default()
+        };
+        let listed: Vec<(i64, String, String)> = handed_to(&state, "puma")
+            .into_iter()
+            .map(|h| (h.ask.seq, h.handed.from, h.handed.question))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (12, "wren".into(), "Which look?".into()),
+                (30, "finch".into(), "Sign the build".into())
+            ]
+        );
+        let jon: Vec<i64> = handed_to(&state, "jon").iter().map(|h| h.ask.seq).collect();
+        assert_eq!(jon, [40]);
+        assert!(handed_to(&state, "wren").is_empty());
+    }
 }

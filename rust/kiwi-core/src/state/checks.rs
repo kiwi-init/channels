@@ -111,3 +111,67 @@ pub fn close_check(checks: &mut OMap<i64, CheckState>, ask: i64, seq: i64) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::shims_c::CheckArtifact;
+    use crate::state::types::CheckPhase;
+
+    fn ask(replaces: Option<i64>) -> CheckAsk {
+        CheckAsk {
+            phase: CheckPhase::PreShip,
+            decider: "ana".into(),
+            artifact: CheckArtifact::Run { id: "ci".into() },
+            replaces,
+        }
+    }
+
+    #[test]
+    fn a_check_opens_is_answered_replaced_and_closed() {
+        let mut checks = OMap::new();
+        let choices = vec!["A: ship".to_owned(), "B: hold".to_owned()];
+        let first = ask(None);
+        let m = |seq, check| CheckMessage {
+            seq,
+            from: "dev",
+            choices: Some(&choices),
+            holds: Some(&[7]),
+            check,
+        };
+        assert_eq!(open_check(&mut checks, m(5, Some(&first))), None);
+        assert_eq!(open_check(&mut checks, m(6, None)), None);
+        assert_eq!(checks.len(), 1);
+        // Only the decider or the owner answers, by the option or its letter.
+        answer_checks(&mut checks, 8, "bob", "A", Some(&[5]), Some("jow"));
+        assert!(!check_passed(&checks[&5]));
+        answer_checks(&mut checks, 9, "ana", " a ", Some(&[5]), None);
+        assert!(checks[&5].answer.is_none());
+        answer_checks(&mut checks, 10, "jow", "A", Some(&[5]), Some("jow"));
+        assert!(check_passed(&checks[&5]));
+        answer_checks(&mut checks, 11, "ana", "B: hold", Some(&[5]), None);
+        assert!(!check_passed(&checks[&5]));
+        assert_eq!(checks[&5].answers.as_ref().map(Vec::len), Some(2));
+        // A replacement names a check its own asker made, still open.
+        let second = ask(Some(5));
+        assert_eq!(replace_refusal(&checks, 12, "dev", Some(&second)), None);
+        assert_eq!(
+            replace_refusal(&checks, 12, "bob", Some(&second)).as_deref(),
+            Some("a check replaces only a check its own asker made")
+        );
+        assert_eq!(
+            replace_refusal(&checks, 4, "dev", Some(&second)).as_deref(),
+            Some("#5 isn't a check to replace")
+        );
+        assert_eq!(open_check(&mut checks, m(12, Some(&second))), Some(5));
+        assert_eq!(checks[&5].superseded_by, Some(12));
+        assert_eq!(
+            replace_refusal(&checks, 13, "dev", Some(&second)).as_deref(),
+            Some("#5 is already closed or replaced")
+        );
+        close_check(&mut checks, 12, 14);
+        close_check(&mut checks, 12, 15);
+        assert_eq!(checks[&12].closed, Some(14));
+        assert_eq!(check_from(&checks[&12]), checks[&12]);
+    }
+}
