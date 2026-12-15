@@ -255,6 +255,7 @@ export interface Task {
   suggested?: { name: string; reason?: Frozen<Reason> }
   leftBy?: string
   mentions?: number
+  areas?: string[]
 }
 
 type SpecStage = "draft" | "queued" | "working" | "delivered" | "accepted" | "dropped"

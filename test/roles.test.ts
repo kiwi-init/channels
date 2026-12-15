@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { areasOfRoles, balanced, prefFor, ranked, readAreas, roleForAreas, readRolePref, readRoute, roleModels, rolePrefText, rolesOf, routeText, withModels } from "@kiwi/core/roles.ts";
-import { rolesLine } from "../src/headless/brief.ts";
+import { roleBrief, rolesLine } from "../src/headless/brief.ts";
 
 describe("role preferences", () => {
   test("a preference reads harness, model and effort, and writes back the same", () => {
@@ -122,6 +122,22 @@ describe("the orchestrator's brief lists the project's roles", () => {
     expect(line).toContain("- security: first @sumi; then codex gpt-6 high max=1 | claude opus p=2");
     expect(line).toContain("Give work that fits security to that role");
     expect(rolesLine({ facts: new Map() } as never)).toBe("");
+  });
+
+  test("a role's brief reaches the orchestrator and the agent started for it", () => {
+    const facts = new Map([
+      ["role.security", { value: "claude" }],
+      ["brief.security", { value: "  someone who checks auth\n and payments for security holes " }],
+      ["areas.security", { value: "src/auth src/payments" }],
+      ["brief.docs", { value: "keeps the docs in step" }],
+    ]);
+    const line = rolesLine({ facts } as never);
+    expect(line).toContain('- security: "someone who checks auth and payments for security holes"; takes work in src/auth, src/payments; then claude');
+    expect(line).toContain('- docs: "keeps the docs in step"');
+    expect(line).toContain("the words in quotes are what people said each role is for");
+    expect(roleBrief({ facts } as never, "security")).toBe('You were started for the security role. People said it\'s for: "someone who checks auth and payments for security holes" It takes the work in src/auth, src/payments.');
+    expect(roleBrief({ facts } as never, "coder")).toBe("");
+    expect(roleBrief({ facts } as never, undefined)).toBe("");
   });
 });
 

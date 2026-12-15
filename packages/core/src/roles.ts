@@ -142,6 +142,24 @@ export const routeText = (names: readonly string[]): string => readRoute(names.j
 
 export const AREA_FACT = "areas.";
 
+// What a role is for, in the words of whoever made it: the orchestrator reads it to pick who gets what,
+// and an agent spawned for the role gets it as part of its brief.
+export const BRIEF_FACT = "brief.";
+export const MAX_BRIEF = 600;
+
+export const readBrief = (value: string): string => value.replace(/\s+/g, " ").trim().slice(0, MAX_BRIEF);
+
+export function briefsOfRoles(facts: ReadonlyMap<string, { value: string }>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [key, f] of facts) {
+    if (!key.startsWith(BRIEF_FACT)) continue;
+    const role = key.slice(BRIEF_FACT.length);
+    const brief = isRoleName(role) ? readBrief(f.value) : "";
+    if (brief) out.set(role, brief);
+  }
+  return out;
+}
+
 const AREA = /^[A-Za-z0-9._@+-][A-Za-z0-9._@+/-]{0,119}$/;
 
 export function readAreas(value: string): string[] {

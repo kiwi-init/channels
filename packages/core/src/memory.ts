@@ -27,7 +27,7 @@ export interface MemoryNote {
 // Keys the app and the CLI keep for themselves (role and routing preferences, schedules, the flow, checkpoints):
 // settings, not memory. Kept out of the memory list and written as they are by `kiwi note`.
 // test/memory.test.ts checks this against the constants it mirrors.
-const SETTING = /^((ro(le|ute)|areas|schedule(-ran)?|ended)\.|lead checkpoint\/|answering #|(flow|next)$)/;
+const SETTING = /^((ro(le|ute)|areas|brief|schedule(-ran)?|ended)\.|lead checkpoint\/|answering #|(flow|next)$)/;
 
 export const isSettingKey = (key: string): boolean => SETTING.test(key);
 

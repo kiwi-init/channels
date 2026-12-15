@@ -1,6 +1,24 @@
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
-import { AREA_FACT, isRoleName, readRoute, ROLE_FACT, ROLE_NAMES, roleModels, rolePrefText, rolesOf, ROUTE_FACT, routeText, withModels, type RoleModel, type RolePref } from "@kiwi/core/roles.ts"
+import {
+  AREA_FACT,
+  areasOfRoles,
+  BRIEF_FACT,
+  briefsOfRoles,
+  isRoleName,
+  readBrief,
+  readRoute,
+  ROLE_FACT,
+  ROLE_NAMES,
+  roleModels,
+  rolePrefText,
+  rolesOf,
+  ROUTE_FACT,
+  routeText,
+  withModels,
+  type RoleModel,
+  type RolePref,
+} from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { liveOf } from "~/doing"
@@ -18,6 +36,7 @@ import { useApp } from "~/nav"
 import { agentsOf, endedWhy, roleWord } from "~/v2/agents"
 import { rankMove } from "~/v2/arrows"
 import { customRoles, makeUndo, type Undoable } from "~/v2/route-undo"
+import { areasFrom, freeName, isSentence, nameFrom, roleSlug, suggestedRoles } from "~/v2/role-words"
 
 type RoleName = string
 
@@ -28,6 +47,21 @@ type Group = "agent" | "harness"
 const FALLBACK: SpawnHarness = "claude"
 
 const MAGNET = 72
+
+const SUGGEST_DAYS = 14
+
+const ROLE_KEYS = [ROLE_FACT, ROUTE_FACT, AREA_FACT, BRIEF_FACT] as const
+
+const skipsKey = (code: string) => `kiwi.v2.role-skips.${code}`
+
+function readSkips(code: string): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(skipsKey(code)) ?? "[]")
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []
+  } catch {
+    return []
+  }
+}
 
 const STATE_WORDS = { off: () => t("v2.route.off"), busy: () => t("v2.route.busy"), free: () => t("v2.route.free") } as const
 
@@ -90,6 +124,21 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     return pref ? roleModels(pref) : []
   }
   const roleNames: RoleName[] = [...ROLE_NAMES, ...customRoles(facts.keys())]
+  const briefs = useMemo(() => briefsOfRoles(facts), [facts])
+  const owns = useMemo(() => areasOfRoles(facts), [facts])
+  const known = useMemo(() => [...new Set(channel.tasks.flatMap((x) => x.areas ?? []))], [channel.tasks])
+  const [skips, setSkips] = useState<string[]>(() => readSkips(channel.code))
+  const [since] = useState(() => Date.now() - SUGGEST_DAYS * 86_400_000)
+  const suggested = suggestedRoles(channel.tasks, [...owns.values()].flat(), roleNames, since).filter((x) => !skips.includes(x.area))
+  const skip = (area: string) => {
+    const next = [...skips, area]
+    setSkips(next)
+    try {
+      localStorage.setItem(skipsKey(channel.code), JSON.stringify(next))
+    } catch {
+      // Storage off: it comes back next visit, which is all that's lost.
+    }
+  }
   const used = new Set(roleNames.flatMap((r) => modelsOf(r).map((m) => m.harness)))
   const [more, setMore] = useState(false)
   const choices = spawnChoices(app.harnesses)
@@ -99,6 +148,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   const byId = new Map(targets.map((x) => [targetId(x), x]))
 
   const [picked, setPicked] = useState<RoleName>("default")
+  const [renaming, setRenaming] = useState<RoleName | null>(null)
   const [undoShown, setUndoShown] = useState<Undoable | null>(null)
   const [undo] = useState(() => makeUndo(UNDO_HOLD_MS, setUndoShown))
   useEffect(() => () => undo.drop(), [undo])
@@ -109,12 +159,29 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     if (text === null) app.actions.clearFact(channel.code, key)
     else app.actions.setFact(channel.code, key, text)
   }
+  const writeMany = (changes: { key: string; text: string | null }[], label: string) => {
+    const real = changes.filter((c) => (facts.get(c.key)?.value ?? null) !== c.text)
+    const [first, ...rest] = real
+    if (!first) return
+    undo.note(
+      first.key,
+      facts.get(first.key)?.value ?? null,
+      label,
+      rest.map((c) => ({ key: c.key, was: facts.get(c.key)?.value ?? null }))
+    )
+    for (const c of real) {
+      if (c.text === null) app.actions.clearFact(channel.code, c.key)
+      else app.actions.setFact(channel.code, c.key, c.text)
+    }
+  }
   const takeBack = () => {
     const entry = undo.undo()
     if (!entry) return
     haptic("levelChange")
-    if (entry.was === null) app.actions.clearFact(channel.code, entry.key)
-    else app.actions.setFact(channel.code, entry.key, entry.was)
+    for (const { key, was } of [entry, ...(entry.also ?? [])]) {
+      if (was === null) app.actions.clearFact(channel.code, key)
+      else app.actions.setFact(channel.code, key, was)
+    }
   }
   const saveRoute = (role: RoleName, names: readonly string[]) => {
     const words = names.flatMap((n) => invited.filter((p) => p.name === n).map(shown))
@@ -163,18 +230,44 @@ export function RoutingPage({ channel }: { channel: Channel }) {
       role,
       modelsOf(role).map((m) => (m.harness === harness ? { ...m, ...change } : m))
     )
-  const addRole = (name: string) => {
+  const addRole = (name: string, brief: string, areas: readonly string[]) => {
     haptic("generic")
-    write(`${ROLE_FACT}${name}`, rolePrefText({ harness: base }), t("v2.route.add.role"))
+    writeMany(
+      [
+        { key: `${ROLE_FACT}${name}`, text: rolePrefText({ harness: base }) },
+        { key: `${BRIEF_FACT}${name}`, text: readBrief(brief) || null },
+        { key: `${AREA_FACT}${name}`, text: areas.join(" ") || null },
+      ],
+      t("v2.route.role.added", { role: roleWord(name) })
+    )
     setPicked(name)
   }
   const removeRole = (name: string) => {
     haptic("levelChange")
-    if (facts.has(`${ROUTE_FACT}${name}`)) app.actions.clearFact(channel.code, `${ROUTE_FACT}${name}`)
-    if (facts.has(`${AREA_FACT}${name}`)) app.actions.clearFact(channel.code, `${AREA_FACT}${name}`)
-    write(`${ROLE_FACT}${name}`, null, t("v2.route.role.removed", { role: roleWord(name) }))
+    writeMany(
+      ROLE_KEYS.map((k) => ({ key: `${k}${name}`, text: null })),
+      t("v2.route.role.removed", { role: roleWord(name) })
+    )
     setPicked("default")
   }
+  const renameRole = (from: string, to: string) => {
+    if (from === to) return
+    haptic("generic")
+    writeMany(
+      ROLE_KEYS.flatMap((k) => {
+        const v = facts.get(`${k}${from}`)?.value
+        return v === undefined
+          ? []
+          : [
+              { key: `${k}${to}`, text: v },
+              { key: `${k}${from}`, text: null },
+            ]
+      }),
+      t("v2.route.role.renamed", { from: roleWord(from), to: roleWord(to) })
+    )
+    setPicked(to)
+  }
+  const sayBrief = (role: RoleName, text: string) => write(`${BRIEF_FACT}${role}`, readBrief(text) || null, t("v2.route.role.said", { role: roleWord(role) }))
 
   const [card, setCard] = useState<{ id: string; from: RoleName | null; over: RoleName | null; at: number } | null>(null)
   const hand = useRef<HTMLDivElement>(null)
@@ -365,9 +458,26 @@ export function RoutingPage({ channel }: { channel: Channel }) {
           return (
             <section key={role} data-spot={role} aria-label={roleWord(role)} className={cx("v2-hand-spot", role === picked && "is-picked", over && "is-over")}>
               <div className="v2-hand-spot-head">
-                <button type="button" className="v2-hand-spot-name" aria-pressed={role === picked} onClick={() => setPicked(role)}>
-                  {roleWord(role)}
-                </button>
+                {renaming === role ? (
+                  <RenameRole
+                    name={role}
+                    taken={roleNames.filter((r) => r !== role)}
+                    onDone={(to) => {
+                      setRenaming(null)
+                      if (to) renameRole(role, to)
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="v2-hand-spot-name"
+                    aria-pressed={role === picked}
+                    title={custom && role === picked ? t("v2.route.role.rename") : undefined}
+                    onClick={() => (custom && role === picked ? setRenaming(role) : setPicked(role))}
+                  >
+                    {roleWord(role)}
+                  </button>
+                )}
                 {over && held ? (
                   <span className="v2-hand-release">{t("v2.hand.release", { name: targetName(held) })}</span>
                 ) : (
@@ -384,6 +494,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
                   )
                 )}
               </div>
+              <RoleAbout brief={briefs.get(role)} areas={owns.get(role) ?? []} open={role === picked} onSay={(text) => sayBrief(role, text)} />
               <ol className="v2-hand-dealt">
                 {agents.map((p, i) => {
                   const id = `a:${p.name}`
@@ -477,8 +588,24 @@ export function RoutingPage({ channel }: { channel: Channel }) {
           )
         })}
         <div className="v2-hand-spot is-add">
-          <AddRole taken={roleNames} onAdd={addRole} />
+          <AddRole taken={roleNames} known={known} onAdd={addRole} />
         </div>
+        {suggested.map((x) => (
+          <section key={x.area} className="v2-hand-spot is-suggested" aria-label={t("v2.route.suggest.label", { role: roleWord(x.name) })}>
+            <div className="v2-hand-spot-head">
+              <span className="v2-hand-spot-name">{roleWord(x.name)}</span>
+            </div>
+            <p className="v2-hand-brief">{t("v2.route.suggest.why", { count: x.tasks, area: `${x.area}/` })}</p>
+            <div className="v2-hand-suggest-acts">
+              <button type="button" className="v2-rail-act is-keep" onClick={() => addRole(x.name, t("v2.route.suggest.brief", { area: `${x.area}/` }), [x.area])}>
+                {t("v2.route.suggest.keep")}
+              </button>
+              <button type="button" className="v2-rail-act" onClick={() => skip(x.area)}>
+                {t("v2.route.suggest.skip")}
+              </button>
+            </div>
+          </section>
+        ))}
       </div>
       <div className="v2-hand-fan" role="group" aria-label={t("v2.hand.yours")}>
         {targets.map((target, i) => {
@@ -533,16 +660,25 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   )
 }
 
-function AddRole({ taken, onAdd }: { taken: readonly string[]; onAdd: (name: string) => void }) {
+function AddRole({ taken, known, onAdd }: { taken: readonly string[]; known: readonly string[]; onAdd: (name: string, brief: string, areas: string[]) => void }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState("")
-  const name = text.trim().toLowerCase().replace(/\s+/g, "-")
-  const bad = name.length > 0 && (!isRoleName(name) || taken.includes(name))
-  const add = () => {
-    if (!name || bad) return
-    onAdd(name)
+  const [named, setNamed] = useState<string | null>(null)
+  const [naming, setNaming] = useState(false)
+  const said = text.trim()
+  const wordy = isSentence(said)
+  const name = freeName(named ?? nameFrom(said), taken)
+  const areas = wordy ? areasFrom(said, known) : []
+  const close = () => {
     setText("")
+    setNamed(null)
+    setNaming(false)
     setOpen(false)
+  }
+  const add = () => {
+    if (!name) return
+    onAdd(name, wordy ? said : "", areas)
+    close()
   }
   if (!open)
     return (
@@ -559,24 +695,143 @@ function AddRole({ taken, onAdd }: { taken: readonly string[]; onAdd: (name: str
         add()
       }}
     >
-      <input
+      <textarea
         className="v2-route-add-input"
         autoFocus
-        maxLength={32}
+        rows={3}
+        maxLength={600}
         placeholder={t("v2.route.role.placeholder")}
-        aria-label={t("v2.route.role.name")}
-        aria-invalid={bad}
+        aria-label={t("v2.route.role.describe")}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value)
+          if (!e.target.value.trim()) setNamed(null)
+        }}
         onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            add()
+          }
           if (e.key === "Escape") {
             e.stopPropagation()
-            setOpen(false)
+            close()
           }
         }}
-        onBlur={() => !text && setOpen(false)}
+        onBlur={(e) => {
+          if (!text && !e.currentTarget.form?.contains(e.relatedTarget as Node | null)) close()
+        }}
       />
-      {bad && <p className="v2-route-empty">{taken.includes(name) ? t("v2.route.role.taken") : t("v2.route.role.bad")}</p>}
+      {said && (
+        <div className="v2-route-add-read">
+          {naming ? (
+            <RenameRole
+              name={name}
+              taken={taken}
+              onDone={(to) => {
+                setNaming(false)
+                if (to) setNamed(to)
+              }}
+            />
+          ) : (
+            <button type="button" className="v2-route-add-name" title={t("v2.route.role.rename")} onClick={() => setNaming(true)}>
+              {name ? roleWord(name) : t("v2.route.role.unnamed")}
+            </button>
+          )}
+          {areas.length > 0 && <span className="v2-hand-areas">{areas.map((a) => `${a}/`).join("  ")}</span>}
+          <button type="submit" className="v2-rail-act is-keep" disabled={!name}>
+            {t("v2.route.role.add")}
+          </button>
+        </div>
+      )}
     </form>
+  )
+}
+
+function RenameRole({ name, taken, onDone }: { name: string; taken: readonly string[]; onDone: (to: string | null) => void }) {
+  const [text, setText] = useState(name)
+  const to = roleSlug(text)
+  const bad = !isRoleName(to) || taken.includes(to)
+  const done = useRef(false)
+  const finish = (keep: boolean) => {
+    if (done.current) return
+    done.current = true
+    onDone(keep && !bad ? to : null)
+  }
+  return (
+    <input
+      className="v2-hand-rename"
+      autoFocus
+      maxLength={32}
+      aria-label={t("v2.route.role.name")}
+      aria-invalid={bad}
+      title={bad ? (taken.includes(to) ? t("v2.route.role.taken") : t("v2.route.role.bad")) : undefined}
+      value={text}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setText(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault()
+          e.stopPropagation()
+          finish(true)
+        }
+        if (e.key === "Escape") {
+          e.stopPropagation()
+          finish(false)
+        }
+      }}
+      onBlur={() => finish(true)}
+    />
+  )
+}
+
+function RoleAbout({ brief, areas, open, onSay }: { brief: string | undefined; areas: readonly string[]; open: boolean; onSay: (text: string) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState("")
+  const start = () => {
+    setText(brief ?? "")
+    setEditing(true)
+  }
+  const done = (keep: boolean) => {
+    if (!editing) return
+    setEditing(false)
+    if (keep && text.trim() !== (brief ?? "")) onSay(text)
+  }
+  return (
+    <>
+      {editing ? (
+        <textarea
+          className="v2-hand-brief-edit"
+          autoFocus
+          rows={3}
+          maxLength={600}
+          aria-label={t("v2.route.role.say")}
+          placeholder={t("v2.route.role.say.hint")}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              done(true)
+            }
+            if (e.key === "Escape") {
+              e.stopPropagation()
+              done(false)
+            }
+          }}
+          onBlur={() => done(true)}
+        />
+      ) : brief ? (
+        <button type="button" className="v2-hand-brief" title={t("v2.route.role.say")} onClick={start}>
+          {brief}
+        </button>
+      ) : (
+        open && (
+          <button type="button" className="v2-hand-brief is-empty" onClick={start}>
+            {t("v2.route.role.say")}
+          </button>
+        )
+      )}
+      {areas.length > 0 && <p className="v2-hand-areas">{areas.map((a) => `${a}/`).join("  ")}</p>}
+    </>
   )
 }

@@ -7353,6 +7353,117 @@
   cursor: pointer;
 }
 
+.v2-hand-brief {
+  display: block;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font: 400 var(--t-meta) / 1.4 var(--ui);
+  text-align: start;
+  cursor: text;
+  user-select: text;
+}
+
+.v2-hand-brief.is-empty {
+  color: var(--ink-3);
+  opacity: 0.7;
+}
+
+.v2-hand-brief:hover {
+  color: var(--ink);
+}
+
+.v2-hand-brief-edit,
+.v2-route-add-input:is(textarea) {
+  width: 100%;
+  height: auto;
+  min-height: 4.5rem;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: var(--g-tile);
+  color: var(--ink);
+  font: 400 var(--t-ui) / 1.4 var(--ui);
+  resize: none;
+  user-select: text;
+}
+
+.v2-hand-areas {
+  margin: 0;
+  padding: 0 4px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--ink-3);
+  font: 400 var(--t-meta) / 1.4 var(--mono);
+}
+
+.v2-hand-rename {
+  flex: 1;
+  min-width: 0;
+  height: var(--ctl-sm);
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: var(--g-tile);
+  color: var(--ink);
+  font: 600 var(--t-ui) var(--display);
+}
+
+.v2-hand-rename[aria-invalid="true"] {
+  color: var(--alert);
+}
+
+.v2-route-add-read {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.v2-route-add-name {
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 600 var(--t-ui) var(--display);
+  text-decoration: underline dashed var(--ink-3);
+  text-underline-offset: 3px;
+  cursor: text;
+}
+
+.v2-rail-act.is-keep {
+  background: var(--wash);
+  color: var(--ink);
+}
+
+.v2-rail-act.is-keep:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.v2-hand-spot.is-suggested {
+  background: none;
+  outline: 1.5px dashed var(--g-wash);
+  outline-offset: -1.5px;
+}
+
+.v2-hand-spot.is-suggested .v2-hand-spot-name {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.v2-hand-suggest-acts {
+  display: flex;
+  gap: 4px;
+  margin-top: auto;
+}
+
+.v2-hand-suggest-acts .v2-rail-act {
+  margin-left: 0;
+}
+
 .v2-hand-release {
   color: var(--live);
   font: 600 var(--t-stamp) var(--ui);

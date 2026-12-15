@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { isMemoryKey, isSettingKey, isTopic, memoryIndex, memoryOf, MEMORY_RULE, nearTopics, summaryOf, topicOf } from "@kiwi/core/memory.ts";
 import { endedKey } from "@kiwi/core/finished.ts";
-import { AREA_FACT, ROLE_FACT, ROUTE_FACT } from "@kiwi/core/roles.ts";
+import { AREA_FACT, BRIEF_FACT, ROLE_FACT, ROUTE_FACT } from "@kiwi/core/roles.ts";
 import { RAN_FACT, SCHEDULE_FACT } from "@kiwi/core/schedules.ts";
 import { leadCheckpointKey } from "@kiwi/core/state.ts";
 import { briefText } from "../src/brief.ts";
@@ -38,7 +38,19 @@ describe("project memory", () => {
   });
 
   test("the setting keys kept out of memory match the keys the app writes", () => {
-    for (const key of [`${ROLE_FACT}x`, `${ROUTE_FACT}x`, `${AREA_FACT}x`, `${SCHEDULE_FACT}x`, `${RAN_FACT}x`, endedKey("x"), leadCheckpointKey("x"), "answering #3", "flow", "next"])
+    for (const key of [
+      `${ROLE_FACT}x`,
+      `${ROUTE_FACT}x`,
+      `${AREA_FACT}x`,
+      `${BRIEF_FACT}x`,
+      `${SCHEDULE_FACT}x`,
+      `${RAN_FACT}x`,
+      endedKey("x"),
+      leadCheckpointKey("x"),
+      "answering #3",
+      "flow",
+      "next",
+    ])
       expect(isSettingKey(key)).toBe(true);
     for (const key of ["staging", "flow.x", "nextjs", "roles", "memory.x"]) expect(isSettingKey(key)).toBe(false);
   });

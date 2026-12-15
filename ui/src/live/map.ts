@@ -21,7 +21,7 @@ import { sameSeats } from "~/live/board"
 import { dmDocOf, dmRoomWith } from "~/live/dm"
 import type { Key } from "~/i18n/en"
 import { t, wordsVersion } from "~/i18n/i18n"
-import { pickFor, taskCandidates } from "@kiwi/core/routing.ts"
+import { pickFor, taskAreas, taskCandidates } from "@kiwi/core/routing.ts"
 import { canPost } from "@kiwi/core/scopes.ts"
 import { versionName } from "@kiwi/core/status.ts"
 import {
@@ -975,6 +975,7 @@ export function tasksFrom(state: ChannelState, held: ReadonlySet<number>, me: st
     const mover = moverFor(state, t, now)
     const quiet = quietFor(state, t, now)
     const steps = stepsFor(state, t, me, now)
+    const areas = taskAreas(state, t)
     return {
       id: t.id,
       title: wrote(t.title),
@@ -1007,6 +1008,7 @@ export function tasksFrom(state: ChannelState, held: ReadonlySet<number>, me: st
       ...(review ? { youReview: review } : {}),
       ...(suggested ? { suggested } : {}),
       ...(t.leftBy && !t.owner ? { leftBy: t.leftBy } : {}),
+      ...(areas.length ? { areas: [...areas] } : {}),
     }
   })
 }

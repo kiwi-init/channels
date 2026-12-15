@@ -354,7 +354,9 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
       const first = nudge(seen, seat.me, null);
       let last = first.key;
       let heard = seen.forMe;
-      const brief = resume ? [RESTARTED(seen.state.lead === seat.me), first.text].filter(Boolean).join("\n\n") : briefText(seen.state, seat.me, seat.alias, first.text);
+      const brief = resume
+        ? [RESTARTED(seen.state.lead === seat.me), first.text].filter(Boolean).join("\n\n")
+        : briefText(seen.state, seat.me, seat.alias, first.text, Date.now(), "kiwi", process.env.KIWI_ROLE || undefined);
       const agent = startAgent({
         provider: seat.provider,
         bin: seat.bin,
