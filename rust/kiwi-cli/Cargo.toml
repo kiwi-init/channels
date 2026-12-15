@@ -9,7 +9,10 @@ publish.workspace = true
 
 [dependencies]
 kiwi-ipc.workspace = true
-serde_json.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+clap.workspace = true
+clap_complete.workspace = true
 
 [lints]
 workspace = true

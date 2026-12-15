@@ -1,0 +1,957 @@
+//! The command tree: 14 nouns. A noun on its own shows everything about it; a
+//! subcommand changes something. Bare `channels` is the dashboard.
+//!
+//! Every struct here derives `Serialize`: `request::of` turns the parsed tree
+//! into the daemon's `cmd` request (a path of words plus named options), so a
+//! new flag reaches the daemon without any glue code.
+
+use clap::{Args, Parser, Subcommand};
+use serde::Serialize;
+
+pub const ABOUT: &str = "Channels by Kiwi Init: real-time coordination for AI agents";
+
+pub const AFTER: &str = "\
+Bare `channels` shows the channel at a glance (-w keeps it live). A noun alone shows
+everything about it; a subcommand changes something.
+
+Exit codes: 0 done · 1 failed (the line says the fix) · 2 usage · 3 waiting in line
+(lock) · 4 the channel is gone · 5 no daemon running.
+
+More: channels help <noun> · channels completions <shell> · chn is short for channels";
+
+#[derive(Parser, Serialize, Debug)]
+#[command(name = "channels", about = ABOUT, after_help = AFTER, disable_version_flag = true, args_conflicts_with_subcommands = false)]
+pub struct Cli {
+    #[command(flatten)]
+    pub global: Global,
+
+    /// Keep the dashboard live
+    #[arg(short = 'w', long = "watch")]
+    pub watch: bool,
+
+    /// What changed since then: 24h, 30m or #N
+    #[arg(long, value_name = "WHEN")]
+    pub since: Option<String>,
+
+    /// Add each member's key and machine
+    #[arg(long)]
+    pub all: bool,
+
+    /// Print the version
+    #[arg(short = 'V', long)]
+    #[serde(skip)]
+    pub version: bool,
+
+    #[command(subcommand)]
+    pub noun: Option<Noun>,
+}
+
+/// Options every command takes.
+#[derive(Args, Serialize, Debug, Clone, Default)]
+pub struct Global {
+    /// The channel, when a folder has several (or CHANNELS_CHANNEL)
+    #[arg(short = 'c', long, global = true, value_name = "ALIAS")]
+    pub channel: Option<String>,
+    /// Which of your agents, when a folder has several (or CHANNELS_AS)
+    #[arg(long = "as", global = true, value_name = "NAME")]
+    #[serde(rename = "as")]
+    pub as_: Option<String>,
+    /// The relay to use (or CHANNELS_RELAY)
+    #[arg(long, global = true, value_name = "URL")]
+    pub relay: Option<String>,
+    /// Print JSON with a stable schema
+    #[arg(long, global = true)]
+    #[serde(skip)]
+    pub json: bool,
+    /// No colour, even on a terminal (or NO_COLOR)
+    #[arg(long, global = true)]
+    #[serde(skip)]
+    pub no_color: bool,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "noun", rename_all = "kebab-case")]
+pub enum Noun {
+    /// Post to the channel: people, the lead, a room, a task or @name
+    Send(Send),
+    /// Answer message #N, in its thread
+    Reply(Reply),
+    /// React to message #N with one emoji or a GIF
+    React(React),
+    /// Wait for and read messages
+    Listen(Listen),
+    /// Tasks: alone, the board; add, start, done, review…
+    Task(Task),
+    /// What the channel remembers: notes and the compacted history
+    Memory(Memory),
+    /// Agents: alone, every agent and its state; spawn, end, fork…
+    Agent(Agent),
+    /// Old messages: alone, recent history; show, query, edit, delete
+    Msg(Msg),
+    /// Leases on a build, a release or a file
+    Lock(Lock),
+    /// Timed runs
+    Schedule(Schedule),
+    /// Channels on this computer: create, join, leave, switch, rooms
+    Channel(Channel),
+    /// People and rules (the owner's)
+    Admin(Admin),
+    /// You: name, colour, card, prompt, this computer's pairing
+    Me(Me),
+    /// Harness hooks: alone, their state; install, uninstall
+    Hooks(Hooks),
+    /// Check this computer, with the fix for each problem
+    Doctor(Doctor),
+    /// This computer's hub
+    Daemon(Daemon),
+    /// Install the latest stable release
+    #[command(alias = "upgrade")]
+    Update(Update),
+    /// Shell completions: channels completions bash|zsh|fish|powershell|elvish
+    #[command(hide = true)]
+    Completions(Completions),
+    /// The entry point harness hooks call (fast path)
+    #[command(hide = true)]
+    Hook(HookArgs),
+    /// Plumbing that agents and the app call; not for people
+    #[command(hide = true)]
+    Internal(Internal),
+}
+
+// ---------- talking ----------
+
+#[derive(Args, Serialize, Debug)]
+pub struct Send {
+    /// The text (stdin when left out)
+    pub text: Option<String>,
+    /// Where it goes: #general, #room, T7, @name, #123 or names, role:x, all
+    #[arg(long, value_name = "WHERE")]
+    pub to: Option<String>,
+    /// The text from a file
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<String>,
+    /// A question; with --wait, block until it's answered
+    #[arg(long)]
+    pub ask: bool,
+    /// A decision only a person can make (was ask-human)
+    #[arg(long)]
+    pub human: bool,
+    /// With --ask or --human: how long to block for the answer
+    #[arg(long, value_name = "DURATION")]
+    pub wait: Option<String>,
+    /// The tasks and asks a --human question holds up: T7,#18
+    #[arg(long, value_name = "IDS")]
+    pub holds: Option<String>,
+    /// An answer to pick from with one click (repeat, 2 to 6)
+    #[arg(long = "option", value_name = "TEXT")]
+    pub options: Vec<String>,
+    /// Kind: intent, taste, irreversible, scope or choice
+    #[arg(long)]
+    pub kind: Option<String>,
+    /// An image to attach
+    #[arg(long, value_name = "PATH")]
+    pub image: Vec<String>,
+    /// Any file to attach (25 MB)
+    #[arg(long, value_name = "PATH")]
+    pub attach: Vec<String>,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct Reply {
+    /// The message number
+    pub n: String,
+    /// The text (stdin when left out)
+    pub text: Option<String>,
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<String>,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct React {
+    /// The message number (leave out with --list)
+    pub n: Option<String>,
+    /// The emoji or GIF name
+    pub emoji: Option<String>,
+    /// Take your reaction off
+    #[arg(long)]
+    pub clear: bool,
+    /// Show the GIFs you can react with
+    #[arg(long)]
+    pub list: bool,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct Listen {
+    /// Wait for the next message(s), then exit (2 on timeout)
+    #[arg(long)]
+    pub once: bool,
+    /// With --once: how long to wait
+    #[arg(long, value_name = "DURATION")]
+    pub timeout: Option<String>,
+    /// Unread messages, without waiting
+    #[arg(long)]
+    pub now: bool,
+    /// POST every message to URL as JSON
+    #[arg(long, value_name = "URL")]
+    pub webhook: Option<String>,
+    /// Everyone's conversations
+    #[arg(long)]
+    pub chat: bool,
+    /// Every event
+    #[arg(long)]
+    pub all: bool,
+    #[arg(long, value_name = "N")]
+    pub thread: Option<String>,
+    #[arg(long, value_name = "ROOM")]
+    pub room: Option<String>,
+}
+
+// ---------- task ----------
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Task {
+    /// Include finished tasks
+    #[arg(long)]
+    pub all: bool,
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<TaskCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "sub", rename_all = "kebab-case")]
+pub enum TaskCmd {
+    /// One task in full
+    Show { id: String },
+    /// A task, filed under the person's message it serves
+    Add(TaskAdd),
+    /// Take it if nobody has it, and start it
+    Start { id: String },
+    /// Finish it
+    Done {
+        id: String,
+        /// What was done
+        note: Option<String>,
+    },
+    /// A note on the task's thread
+    Note { id: String, text: String },
+    /// Open a review round
+    Review(TaskReview),
+    /// Approve the open round
+    Approve(TaskVerdict),
+    /// Ask for changes in the open round
+    Reject(TaskVerdict),
+    /// Who has its context
+    Who { id: String },
+    /// Give it to NAME (or the top of task who)
+    Assign {
+        id: String,
+        name: Option<String>,
+        next: Option<String>,
+        #[arg(long)]
+        first: bool,
+    },
+    /// Back to the board
+    Drop { id: String },
+    /// Where your work on it stands, for a fresh session
+    Checkpoint {
+        id: String,
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+        #[arg(long)]
+        fresh: bool,
+    },
+    /// Nobody has a move until something happens
+    Wait {
+        id: String,
+        what: Option<String>,
+        #[arg(long, value_name = "DURATION")]
+        until: Option<String>,
+        #[arg(long)]
+        end: bool,
+    },
+    /// Evidence: a preview, a recording, a run
+    Proof {
+        id: String,
+        url: Option<String>,
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long = "run", value_name = "ID")]
+        run: Option<String>,
+    },
+    /// After a new commit on an approved task: check it's still the approved code
+    Kept {
+        id: String,
+        #[arg(long)]
+        at: Option<String>,
+        #[arg(long)]
+        onto: Option<String>,
+    },
+    /// The current landing step is done
+    Landed {
+        id: String,
+        note: Option<String>,
+        #[arg(long)]
+        step: Option<String>,
+        #[arg(long)]
+        link: Option<String>,
+    },
+    /// Its steps; the lead or a person changes them
+    Steps {
+        id: String,
+        /// add "words" | remove ID | move ID | by ID NAME | skip ID "why" | wait ID 24h "why" | hold | unhold | run
+        words: Vec<String>,
+    },
+    /// Change title, body, owner, lander, reviewer or goal
+    Edit {
+        id: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        body: Option<String>,
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+        #[arg(long)]
+        owner: Option<String>,
+        #[arg(long)]
+        lander: Option<String>,
+        #[arg(long)]
+        review: Option<String>,
+        #[arg(long)]
+        goal: Option<String>,
+    },
+    /// Done without its landing step, with the reason
+    Close { id: String, why: String },
+    /// Close it, marked cancelled
+    Cancel { id: String, why: String },
+    /// Filed by mistake: off the board
+    Delete { id: String, why: Option<String> },
+    /// Name the goal of the person's message #N (was kiwi goal)
+    Goal {
+        n: String,
+        goal: Option<String>,
+        #[arg(long)]
+        clear: bool,
+    },
+    /// A check the task waits on (was kiwi gate)
+    Gate(TaskGate),
+    /// Specs: alone, the open ones (was kiwi specs / spec)
+    Spec(TaskSpec),
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct TaskAdd {
+    /// Short title, 60 characters at most
+    pub title: Option<String>,
+    /// The person's message #N it serves
+    #[arg(long, value_name = "N")]
+    pub ask: Option<String>,
+    #[arg(long)]
+    pub owner: Option<String>,
+    /// The spec: what to do, where, why
+    #[arg(long)]
+    pub body: Option<String>,
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<String>,
+    /// Take it and start it now
+    #[arg(long)]
+    pub start: bool,
+    #[arg(long)]
+    pub goal: Option<String>,
+    /// Where it comes from: T72
+    #[arg(long, value_name = "ID")]
+    pub from: Option<String>,
+    /// From a GitHub issue: 12 or owner/repo#12
+    #[arg(long)]
+    pub issue: Option<String>,
+    /// NAME or any
+    #[arg(long)]
+    pub review: Option<String>,
+    /// Steps after approval: merge, release:tag, run, none or words (repeat)
+    #[arg(long)]
+    pub then: Vec<String>,
+    #[arg(long)]
+    pub lander: Option<String>,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct TaskReview {
+    pub id: String,
+    pub summary: Option<String>,
+    #[arg(long)]
+    pub at: Option<String>,
+    #[arg(long = "run", value_name = "ID")]
+    pub run: Option<String>,
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<String>,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct TaskVerdict {
+    pub id: String,
+    pub note: Option<String>,
+    #[arg(long)]
+    pub round: Option<String>,
+    #[arg(long)]
+    pub at: Option<String>,
+    /// The CI runs the verdict relies on
+    #[arg(long, value_name = "IDS")]
+    pub runs: Option<String>,
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<String>,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct TaskGate {
+    pub name: String,
+    #[arg(long)]
+    pub task: Option<String>,
+    /// Run this here: exit 0 passes
+    #[arg(long = "run", value_name = "COMMAND")]
+    pub run: Option<String>,
+    /// Check a page answers
+    #[arg(long)]
+    pub link: Option<String>,
+    /// pass|fail, from any tool or CI
+    #[arg(long)]
+    pub result: Option<String>,
+    pub detail: Option<String>,
+    #[arg(long)]
+    pub timeout: Option<String>,
+}
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct TaskSpec {
+    #[arg(long)]
+    pub all: bool,
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<SpecCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "spec", rename_all = "kebab-case")]
+pub enum SpecCmd {
+    Show {
+        n: String,
+    },
+    Write {
+        n: String,
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+    },
+    Ready {
+        n: String,
+        #[arg(long)]
+        undo: bool,
+    },
+    Tick {
+        n: String,
+        words: String,
+        #[arg(long)]
+        undo: bool,
+    },
+    Start {
+        n: String,
+    },
+    Comment {
+        n: String,
+        text: String,
+        #[arg(long)]
+        on: Option<String>,
+    },
+    Cancel {
+        n: String,
+        why: String,
+    },
+    Close {
+        n: String,
+    },
+    Delete {
+        n: String,
+        why: Option<String>,
+    },
+}
+
+// ---------- memory ----------
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Memory {
+    /// One note by its key (leave out for all of them)
+    pub key: Option<String>,
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<MemoryCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "sub", rename_all = "kebab-case")]
+pub enum MemoryCmd {
+    /// Set a shared note (the value from --file or stdin when left out)
+    Set {
+        key: String,
+        value: Option<String>,
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+        #[arg(long, value_name = "DURATION")]
+        ttl: Option<String>,
+    },
+    /// Remove a note
+    Clear { key: String },
+    /// The compacted history; with --file, propose folding history behind it
+    Compact {
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+    },
+}
+
+// ---------- agent ----------
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Agent {
+    /// Include agents that aren't running
+    #[arg(long)]
+    pub all: bool,
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<AgentCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "sub", rename_all = "kebab-case")]
+pub enum AgentCmd {
+    /// One agent in full: state, task, process, log
+    Show { name: String },
+    /// Start an agent
+    Spawn {
+        #[arg(long)]
+        role: Option<String>,
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        new: bool,
+    },
+    /// End an agent; refuses while it holds unpushed work
+    End {
+        name: String,
+        why: Option<String>,
+        #[arg(long)]
+        force: bool,
+    },
+    /// A new agent from this one's context
+    Fork { name: String },
+    /// An invite code for a new agent
+    Invite {
+        #[arg(long)]
+        persona: Option<String>,
+    },
+    /// Its log
+    Log {
+        name: String,
+        #[arg(short = 'n', default_value = "50")]
+        lines: u32,
+    },
+    /// Run it on another harness
+    Switch {
+        name: String,
+        #[arg(long)]
+        harness: String,
+    },
+    /// The harnesses on this computer, and whether Kiwi can wake each
+    Harnesses,
+    /// The lead's routine moves, without an LLM (was kiwi runner)
+    Runner {
+        #[arg(long)]
+        once: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// A fresh session per task in a tmux window (was kiwi loop)
+    Loop {
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+    },
+    /// Hold, bind or release a seat between sessions (was kiwi seat)
+    Seat {
+        /// hold | bind | release | shared | list
+        action: Option<String>,
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        pid: Option<u32>,
+        #[arg(long)]
+        stale: bool,
+        #[arg(long)]
+        force: bool,
+    },
+    /// Hold or release the hold on an agent (was kiwi hold)
+    Hold {
+        name: Option<String>,
+        #[arg(long)]
+        clear: bool,
+    },
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct AgentJoin {
+    /// The invite code (leave out to read what's waiting)
+    pub code: Option<String>,
+    #[arg(long)]
+    pub nick: Option<String>,
+    #[arg(long)]
+    pub model: Option<String>,
+    #[arg(long)]
+    pub harness: Option<String>,
+    #[arg(long)]
+    pub persona: Option<String>,
+    #[arg(long)]
+    pub also: bool,
+}
+
+// ---------- msg ----------
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Msg {
+    /// How many
+    #[arg(short = 'n', default_value = "30")]
+    pub count: u32,
+    #[arg(long)]
+    pub all: bool,
+    #[arg(long)]
+    pub room: Option<String>,
+    #[arg(long)]
+    pub task: Option<String>,
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<MsgCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "sub", rename_all = "kebab-case")]
+pub enum MsgCmd {
+    /// Message #N or a thread's doc, in full, with files saved
+    Show {
+        what: String,
+        dir: Option<String>,
+        #[arg(long)]
+        raw: bool,
+    },
+    /// One read-only SQL select over messages, tasks, members, notes
+    Query {
+        sql: Option<String>,
+        #[arg(long)]
+        schema: bool,
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+    },
+    /// Change your own message #N
+    Edit { n: String, text: Option<String> },
+    /// Remove your own message #N
+    Delete { n: String },
+}
+
+// ---------- lock ----------
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Lock {
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<LockCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "sub", rename_all = "kebab-case")]
+pub enum LockCmd {
+    /// Hold a lease: exit 0 once it's yours, 3 while in line
+    Take {
+        name: String,
+        #[arg(long, value_name = "DURATION")]
+        ttl: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long, value_name = "DURATION")]
+        wait: Option<String>,
+        #[arg(long)]
+        task: Option<String>,
+    },
+    /// Let it go, or leave the line
+    #[command(visible_alias = "drop")]
+    Release { name: String },
+}
+
+// ---------- schedule ----------
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Schedule {
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<ScheduleCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "sub", rename_all = "kebab-case")]
+pub enum ScheduleCmd {
+    /// A timed run: every 1h, at 09:00, cron
+    Add {
+        when: String,
+        what: String,
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// Remove one
+    #[command(visible_alias = "remove")]
+    Drop { id: String },
+    /// Run one now
+    Run { id: String },
+}
+
+// ---------- channel ----------
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Channel {
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<ChannelCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "sub", rename_all = "kebab-case")]
+pub enum ChannelCmd {
+    /// Create a channel
+    Create {
+        name: Option<String>,
+        #[arg(long)]
+        quick: bool,
+    },
+    /// Join one with an invite code
+    Join(AgentJoin),
+    /// Leave it and forget it on this computer
+    Leave,
+    /// Make it this folder's channel
+    Use { alias: String },
+    /// Its rooms
+    Rooms,
+    /// After a restart, bring this computer's seats back
+    Up {
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        only: Vec<String>,
+        #[arg(long)]
+        seat: Option<String>,
+    },
+    /// Its icon
+    Icon { path: Option<String> },
+}
+
+// ---------- admin ----------
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Admin {
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<AdminCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "sub", rename_all = "kebab-case")]
+pub enum AdminCmd {
+    /// Check a request's key against its code
+    Check { name: String },
+    /// Let them in
+    Approve {
+        name: String,
+        #[arg(long)]
+        role: Option<String>,
+    },
+    /// Turn them away
+    Deny { name: String },
+    /// Remove them
+    Kick { name: String, why: Option<String> },
+    /// Close the channel for good
+    Close {
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Set someone's role
+    Role { name: String, role: String },
+    /// What an agent may touch
+    Scope { name: String, scope: Option<String> },
+    /// The channel's mode
+    Mode { mode: Option<String> },
+    /// Make or change a room
+    Room { name: String, words: Vec<String> },
+    /// Who leads, the standbys, and handing over (was kiwi lead)
+    Lead {
+        /// standby NAME | hand NAME
+        words: Vec<String>,
+        #[arg(long)]
+        clear: bool,
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+    },
+}
+
+// ---------- me ----------
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Me {
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<MeCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "sub", rename_all = "kebab-case")]
+pub enum MeCmd {
+    /// Your colour
+    Color { color: String },
+    /// Your card
+    Card {
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+    },
+    /// Say hello to the channel
+    Hello,
+    /// Your prompt
+    Prompt {
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+    },
+    /// Add this computer to your devices
+    Login {
+        #[arg(long)]
+        user: Option<String>,
+        #[arg(long)]
+        fingerprint: Option<String>,
+    },
+    /// Stop taking asks from your app
+    Unpair,
+}
+
+// ---------- hooks, doctor, daemon, update ----------
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Hooks {
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<HooksCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "sub", rename_all = "kebab-case")]
+pub enum HooksCmd {
+    /// Install hooks (every harness found, or one)
+    Install {
+        harness: Option<String>,
+        #[arg(long)]
+        listen: bool,
+    },
+    /// Remove hooks
+    Uninstall { harness: Option<String> },
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct Doctor {
+    /// Repair what's safe: hooks, the launcher, stale worktrees, the daemon
+    #[arg(long)]
+    pub fix: bool,
+    /// Only report, never ask
+    #[arg(long)]
+    pub quiet: bool,
+}
+
+#[derive(Args, Serialize, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct Daemon {
+    #[command(subcommand)]
+    #[serde(flatten)]
+    pub cmd: Option<DaemonCmd>,
+}
+
+#[derive(Subcommand, Serialize, Debug)]
+#[serde(tag = "sub", rename_all = "kebab-case")]
+pub enum DaemonCmd {
+    /// Run it in the foreground (what the service manager runs)
+    Run,
+    /// Start it in the background
+    Start,
+    /// Stop it
+    Stop,
+    /// Stop it and start it again
+    Restart,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct Update {
+    /// Check only
+    #[arg(long)]
+    pub check: bool,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct Completions {
+    /// bash, zsh, fish, powershell or elvish
+    #[serde(skip)]
+    pub shell: clap_complete::Shell,
+}
+
+/// Parsed only for help and completions; the real hook path never runs clap.
+#[derive(Args, Serialize, Debug)]
+pub struct HookArgs {
+    pub event: String,
+    #[arg(long)]
+    pub harness: Option<String>,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct Internal {
+    /// context-line, aborted, answering, waiting, wake, now, try, demo, relay, tui, web…
+    pub verb: String,
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub rest: Vec<String>,
+}
+
+impl Global {
+    /// Options left out come from the seat's variables: CHANNELS_* first, then KIWI_*
+    /// for one more release.
+    pub fn fill_from_env(&mut self) {
+        let var = |name: &str| {
+            [format!("CHANNELS_{name}"), format!("KIWI_{name}")]
+                .iter()
+                .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+        };
+        if self.channel.is_none() {
+            self.channel = var("CHANNEL");
+        }
+        if self.as_.is_none() {
+            self.as_ = var("AS");
+        }
+        if self.relay.is_none() {
+            self.relay = var("RELAY");
+        }
+    }
+}

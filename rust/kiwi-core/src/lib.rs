@@ -5,11 +5,36 @@
 //!
 //! Owner: the core thread. Contract: see rust/README.md.
 
+pub mod agent_brief;
+pub mod brief;
+pub mod changes;
 pub mod checkpoint_schedule;
+pub mod checks;
+pub mod event_words;
+pub mod format;
 pub mod js;
+pub mod membership;
+pub mod memory;
+pub mod needs;
+pub mod permission;
+pub mod personality;
+pub mod prs;
+pub mod reentry;
+pub mod review_check;
+pub mod roles;
+pub mod room_rules;
+pub mod routing;
+pub mod routing_text;
 pub mod schedules;
+pub mod scopes;
 pub mod serde_util;
+pub mod shims_e;
+pub mod spawn_harnesses;
+pub mod spec_lines;
+pub mod stage;
 pub mod state;
+pub mod steps;
+pub mod task_snapshot;
 pub mod wire_tmp;
 
 pub use state::ChannelState;

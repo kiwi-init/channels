@@ -13,6 +13,7 @@ import { b64url, decodeJoinCode, encodeJoinCode, fromB64url, open, openBlob, ope
 import { blocksOf } from "@kiwi/core/doc/blocks.ts";
 import { writerFloor } from "@kiwi/core/doc/level.ts";
 import { canonical, sign, signText, verify, verifyText, type Identity } from "@kiwi/core/identity.ts";
+import { knownOp, malformationOf, wellFormedEvent } from "@kiwi/core/protocol.ts";
 import { commitTo, joinCheckCode, joinNonce, ownerNonceStatement, signedJoinNonce } from "@kiwi/core/sas.ts";
 
 const dir = join(import.meta.dir, "..", "rust", "kiwi-proto", "vectors");
@@ -98,6 +99,14 @@ describe("vectors.json is still what TypeScript writes", () => {
     expect(writerFloor(doc)).toBe(c.writerFloor);
     expect((await withIv(c.iv, () => sealBytes(c.key, new TextEncoder().encode(JSON.stringify(c.signed)), `kiwi-doc\n${c.room}\n${c.th}`))).ct).toBe(c.ct);
   });
+});
+
+test("events and payloads are what protocol.ts accepts", () => {
+  for (const op of v.knownOps) expect(knownOp(op)).toBe(true);
+  for (const e of v.events) expect(wellFormedEvent(e)).toBe(true);
+  for (const e of v.newer) expect(knownOp(e.op)).toBe(false);
+  for (const e of v.notEvents) expect(wellFormedEvent(e)).toBe(false);
+  for (const p of v.payloads) expect(malformationOf(p)).toBeNull();
 });
 
 describe("TypeScript opens what Rust writes (from-rust.json)", () => {

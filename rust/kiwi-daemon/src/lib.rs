@@ -5,10 +5,498 @@
 //!
 //! Owner: the daemon thread. Contract: see rust/README.md.
 
+pub mod agent;
+mod builtin;
+mod clock;
+mod home;
+pub mod keys;
+pub mod lock;
+mod mux;
+pub mod paths;
+pub mod relay;
+pub mod sock;
 pub mod store;
+pub mod supervised;
+pub mod worktree;
+
+use agent::{AgentHandle, Harness, NoHarness};
+use relay::{Dial, Dialer, RelayHub, SeatKey};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use store::{AgentRow, Store};
+use tokio::sync::{Notify, watch};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// A refusal the CLI prints, with a command to paste when there is one.
+#[derive(Debug, Clone)]
+pub struct Failure {
+    pub error: String,
+    pub fix: Option<String>,
+}
+
+/// The `cmd` and `hook` verbs beyond what the daemon answers itself (kiwi-core's).
+pub trait Commands: Send + Sync + 'static {
+    fn cmd(&self, c: kiwi_ipc::CmdParams) -> Result<kiwi_ipc::CmdResult, Failure>;
+    fn hook(&self, h: kiwi_ipc::HookParams) -> Result<kiwi_ipc::HookResult, Failure>;
+}
+
+/// What other crates plug in. Each has a default that keeps the daemon running alone.
+#[derive(Clone)]
+pub struct Plugins {
+    pub dialer: Arc<dyn Dialer>,
+    pub harness: Arc<dyn Harness>,
+    pub commands: Option<Arc<dyn Commands>>,
+    /// Run harnesses through kiwi-harness's supervisor (replaces `harness` at start).
+    pub supervise: bool,
+}
+
+impl Default for Plugins {
+    fn default() -> Self {
+        Plugins {
+            supervise: false,
+            dialer: Arc::new(NoKeys),
+            harness: Arc::new(NoHarness),
+            commands: None,
+        }
+    }
+}
+
+/// Until kiwi-proto signs relay requests, a seat can't open.
+struct NoKeys;
+impl Dialer for NoKeys {
+    fn dial(&self, _: &SeatKey, _: u64) -> Result<Dial, String> {
+        Err("relay keys aren't wired into the Rust daemon yet".into())
+    }
+}
+
+pub struct Shared {
+    pub home: PathBuf,
+    pub(crate) token: String,
+    pub store: Store,
+    pub hub: RelayHub,
+    pub agents: Mutex<BTreeMap<(String, String), AgentHandle>>,
+    /// Listeners held by connections (`hold`), with the connection that holds each.
+    pub(crate) held: Mutex<Vec<(u64, Value)>>,
+    pub plugins: Plugins,
+    pub(crate) clock: Notify,
+    pub started_ms: i64,
+    stop_tx: watch::Sender<bool>,
+}
+
+impl Shared {
+    pub fn stop(&self) {
+        let _ = self.stop_tx.send(true);
+    }
+
+    pub fn agent(&self, channel: &str, agent: &str) -> Option<AgentHandle> {
+        self.agents
+            .lock()
+            .unwrap()
+            .get(&(channel.to_string(), agent.to_string()))
+            .cloned()
+    }
+
+    /// Start an agent's task from its stored row.
+    pub fn host(&self, row: &AgentRow) -> AgentHandle {
+        let h = agent::start(
+            builtin::spec_of(row),
+            &self.hub,
+            self.plugins.dialer.clone(),
+            self.plugins.harness.clone(),
+        );
+        if let Some(old) = self
+            .agents
+            .lock()
+            .unwrap()
+            .insert((row.channel.clone(), row.agent.clone()), h.clone())
+        {
+            old.tell(agent::Ctl::Stop);
+        }
+        h
+    }
+
+    /// Open a seat for every agent key this computer holds in a joined channel, as the
+    /// TypeScript daemon's `syncSeats` does: `config.json` channels by `identities/<room>/`.
+    /// Returns how many seats it started.
+    pub fn sync_seats(&self) -> usize {
+        let Some(cfg) = std::fs::read_to_string(self.home.join("config.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        else {
+            return 0;
+        };
+        let Some(channels) = cfg.get("channels").and_then(Value::as_object) else {
+            return 0;
+        };
+        let mut started = 0;
+        for (alias, c) in channels {
+            let (Some(room), Some(relay)) = (
+                c.get("roomId").and_then(Value::as_str),
+                c.get("relay").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let owner = c.get("ownerPk").and_then(Value::as_str).unwrap_or("");
+            let Ok(rd) = std::fs::read_dir(self.home.join("identities").join(keys::safe(room)))
+            else {
+                continue;
+            };
+            for e in rd.flatten() {
+                let Some(id) = std::fs::read_to_string(e.path())
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                else {
+                    continue;
+                };
+                let (Some(name), Some(pk)) = (
+                    id.get("name").and_then(Value::as_str),
+                    id.get("pk").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                if pk == owner {
+                    continue;
+                }
+                let hosted = self.agent(alias, name);
+                if hosted.as_ref().is_some_and(|h| h.spec.seat.is_some()) {
+                    continue;
+                }
+                // A stored agent without a seat gets one; otherwise a seat-only agent.
+                let mut row = self
+                    .store
+                    .agents()
+                    .ok()
+                    .and_then(|rows| {
+                        rows.into_iter()
+                            .find(|r| r.channel == *alias && r.agent == name)
+                    })
+                    .unwrap_or(AgentRow {
+                        channel: alias.clone(),
+                        agent: name.to_string(),
+                        dir: self.home.to_string_lossy().into_owned(),
+                        harness: "none".into(),
+                        model: None,
+                        effort: None,
+                        session: None,
+                        worktree: None,
+                        relay: None,
+                        room: None,
+                        brief: None,
+                        at: store::now_ms(),
+                    });
+                row.relay = Some(relay.to_string());
+                row.room = Some(room.to_string());
+                self.host(&row);
+                started += 1;
+            }
+        }
+        started
+    }
+
+    /// Remove agent worktrees no hosted agent uses and nobody touched for `idle_ms`.
+    pub async fn sweep(&self, idle_ms: u128) -> worktree::Swept {
+        let live: Vec<PathBuf> = self
+            .agents
+            .lock()
+            .unwrap()
+            .values()
+            .map(|a| a.spec.dir.clone())
+            .collect();
+        let root = paths::agents_dir(&self.home);
+        tokio::task::spawn_blocking(move || {
+            worktree::sweep(&root, &live, std::time::SystemTime::now(), idle_ms)
+        })
+        .await
+        .unwrap_or_default()
+    }
+}
+
+/// A running daemon.
+pub struct Daemon {
+    pub shared: Arc<Shared>,
+    pub sock: PathBuf,
+    stopped: watch::Receiver<bool>,
+    _lock: Arc<lock::DaemonLock>,
+}
+
+fn log(line: impl AsRef<str>) {
+    eprintln!("{} daemon: {}", store::now_ms(), line.as_ref());
+}
+
+impl Daemon {
+    /// Take the home's lock, open the store (importing the JSON files once), sweep stale
+    /// worktrees, bring back stored agents, and listen on the socket.
+    pub async fn start(home: &Path, plugins: Plugins) -> std::io::Result<Daemon> {
+        Self::start_folding(home, None, plugins).await
+    }
+
+    /// As [`Daemon::start`], first folding the TypeScript kiwi's home `old` into `home`.
+    pub async fn start_folding(
+        home: &Path,
+        old: Option<PathBuf>,
+        mut plugins: Plugins,
+    ) -> std::io::Result<Daemon> {
+        std::fs::create_dir_all(home)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700));
+        }
+        let lock = Arc::new(lock::DaemonLock::take(&paths::daemon_lock(home))?);
+        if let Some(old) = old.filter(|o| home::pending(o)) {
+            fold_old_home(&old, home).await;
+        }
+        let io = |e: rusqlite::Error| std::io::Error::other(e.to_string());
+        let store = Store::open(&paths::store_path(home)).map_err(io)?;
+        if let Some(r) = store.import_once(home).map_err(io)? {
+            log(format!(
+                "imported {} files and {} agents into {} (originals kept)",
+                r.files.len(),
+                r.runners,
+                store.path.display()
+            ));
+            for s in &r.skipped {
+                log(format!("skipped {s}: not valid JSON"));
+            }
+        }
+        if plugins.supervise {
+            plugins.harness = Arc::new(supervised::Supervised::start(
+                home.to_owned(),
+                store.clone(),
+            ));
+        }
+        let mut raw = [0u8; 32];
+        getrandom::getrandom(&mut raw).map_err(|e| std::io::Error::other(e.to_string()))?;
+        use base64::Engine;
+        let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
+        paths::write_private(&paths::daemon_token(home), token.as_bytes())?;
+        let (stop_tx, stopped) = watch::channel(false);
+        let shared = Arc::new(Shared {
+            home: home.to_owned(),
+            token,
+            store,
+            hub: RelayHub::default(),
+            agents: Mutex::new(BTreeMap::new()),
+            held: Mutex::new(Vec::new()),
+            plugins,
+            clock: Notify::new(),
+            started_ms: store::now_ms(),
+            stop_tx,
+        });
+        for row in shared.store.agents().map_err(io)? {
+            if Path::new(&row.dir).is_dir() {
+                shared.host(&row);
+            } else {
+                log(format!(
+                    "{} in {}: its folder {} is gone, so it stays ended",
+                    row.agent, row.channel, row.dir
+                ));
+                let _ = shared.store.drop_agent(&row.channel, &row.agent);
+            }
+        }
+        let seats = shared.sync_seats();
+        if seats > 0 {
+            log(format!("opened {seats} seats from config.json"));
+        }
+        let swept = shared.sweep(worktree::SWEEP_IDLE_MS).await;
+        if !swept.removed.is_empty() {
+            log(format!(
+                "removed {} stale agent worktrees",
+                swept.removed.len()
+            ));
+        }
+        for (dir, why) in &swept.kept {
+            log(format!("kept {}: {why}", dir.display()));
+        }
+        let sock = paths::daemon_sock(home);
+        listen(shared.clone(), &sock)?;
+        tokio::spawn(clock::run(shared.clone(), lock.clone()));
+        Ok(Daemon {
+            shared,
+            sock,
+            stopped,
+            _lock: lock,
+        })
+    }
+
+    /// Wait until asked to stop (the `stop` verb, Ctrl-C or SIGTERM), then wind down.
+    pub async fn wait(mut self) {
+        let term = async {
+            #[cfg(unix)]
+            {
+                if let Ok(mut t) =
+                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                {
+                    t.recv().await;
+                    return;
+                }
+            }
+            std::future::pending::<()>().await
+        };
+        tokio::select! {
+            _ = self.stopped.wait_for(|s| *s) => {}
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term => {}
+        }
+        self.shared.stop();
+        for (_, a) in std::mem::take(&mut *self.shared.agents.lock().unwrap()) {
+            a.tell(agent::Ctl::Stop);
+        }
+        self.shared.hub.stop_all();
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(&self.sock);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// Fold `~/.kiwi` into `~/.channels` with no daemon on either: stop one answering on the
+/// old home, take its lock, move, link back. Anything in the way leaves it for next start.
+async fn fold_old_home(old: &Path, new: &Path) {
+    home::stop_old_daemon(old).await;
+    let old_lock = match lock::DaemonLock::take(&paths::daemon_lock(old)) {
+        Ok(l) => l,
+        Err(e) => return log(format!("left {} as it is for now: {e}", old.display())),
+    };
+    // The fold removes the old lock file and links the old home here, where the lock path
+    // names this daemon's own lock: dropping the guard would delete that one.
+    std::mem::forget(old_lock);
+    match home::fold(old, new) {
+        Ok(m) => {
+            log(format!(
+                "moved {} entries from {} into {}",
+                m.moved.len(),
+                old.display(),
+                new.display()
+            ));
+            for r in m.replaced {
+                log(format!(
+                    "name clash, other copy kept in {}: {r}",
+                    home::REPLACED
+                ));
+            }
+            if !m.linked {
+                log(format!(
+                    "couldn't link {} to {}: the TypeScript kiwi won't find its files",
+                    old.display(),
+                    new.display()
+                ));
+            }
+        }
+        Err(e) => log(format!("moving {} stopped part way: {e}", old.display())),
+    }
+}
+
+#[cfg(unix)]
+fn listen(shared: Arc<Shared>, sock: &Path) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(sock);
+    let l = tokio::net::UnixListener::bind(sock)?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(sock, std::fs::Permissions::from_mode(0o600));
+    }
+    tokio::spawn(async move {
+        while let Ok((s, _)) = l.accept().await {
+            tokio::spawn(sock::serve(shared.clone(), s));
+        }
+    });
+    Ok(())
+}
+
+#[cfg(windows)]
+fn listen(shared: Arc<Shared>, sock: &Path) -> std::io::Result<()> {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    let name = sock.to_string_lossy().into_owned();
+    let mut server = ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&name)?;
+    tokio::spawn(async move {
+        loop {
+            if server.connect().await.is_err() {
+                return;
+            }
+            let next = match ServerOptions::new().create(&name) {
+                Ok(n) => n,
+                Err(_) => return,
+            };
+            let conn = std::mem::replace(&mut server, next);
+            tokio::spawn(sock::serve(shared.clone(), conn));
+        }
+    });
+    Ok(())
+}
+
+/// This process's resident memory in KB, where the OS says.
+pub fn rss_kb() -> Option<u64> {
+    let s = std::fs::read_to_string("/proc/self/status").ok()?;
+    s.lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+}
 
 /// Run the daemon in the foreground until it's asked to stop. Returns the exit code.
-pub fn run(_args: &[String]) -> i32 {
-    eprintln!("kiwi daemon: not built yet in Rust; the TypeScript daemon still runs");
-    2
+/// `kiwi daemon run [--home DIR]`.
+pub fn run(args: &[String]) -> i32 {
+    let (mut home, mut old) = paths::resolve_home();
+    if let Some(o) = old.as_ref().filter(|o| home::pending(o)) {
+        // Where a folder link can't be made (Windows without rights), ~/.kiwi stays the home.
+        let _ = std::fs::create_dir_all(&home);
+        if !home::can_link(&home) {
+            home = o.clone();
+            old = None;
+        }
+    }
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "run" => {}
+            "--home" => match it.next() {
+                Some(h) => {
+                    home = PathBuf::from(h);
+                    old = None;
+                }
+                None => {
+                    eprintln!("kiwi daemon: --home needs a folder");
+                    return 2;
+                }
+            },
+            other => {
+                eprintln!("kiwi daemon: unknown argument {other}");
+                return 2;
+            }
+        }
+    }
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("kiwi daemon: {e}");
+            return 1;
+        }
+    };
+    rt.block_on(async {
+        let plugins = Plugins {
+            dialer: Arc::new(keys::ProtoKeys { home: home.clone() }),
+            supervise: true,
+            ..Plugins::default()
+        };
+        match Daemon::start_folding(&home, old, plugins).await {
+            Ok(d) => {
+                log(format!("{} listening on {}", VERSION, d.sock.display()));
+                d.wait().await;
+                0
+            }
+            Err(e) => {
+                eprintln!("kiwi daemon: {e}");
+                1
+            }
+        }
+    })
 }
+
+#[cfg(all(test, unix))]
+mod tests;

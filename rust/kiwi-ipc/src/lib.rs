@@ -93,27 +93,43 @@ pub struct HookResult {
     pub answers: Vec<HookAnswer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit: Option<i32>,
+    /// Printed verbatim after the envelope (the permission hook's own decision JSON).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout: Option<String>,
+    /// Printed verbatim to stderr (the listen hook's text before it exits 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr: Option<String>,
 }
 
-/// Where the socket lives for a kiwi home.
+/// Where the socket lives for a kiwi home: `daemon.sock` in it, or on Windows the named
+/// pipe `\\.\pipe\kiwi-daemon-<tag>` that `daemonSock` in src/daemon/protocol.ts names.
 pub fn socket_path(home: &Path) -> PathBuf {
-    #[cfg(windows)]
-    {
-        let tag: String = home
-            .to_string_lossy()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect();
-        let tag = tag.trim_matches('-');
-        let tag = &tag[tag.len().saturating_sub(64)..];
-        PathBuf::from(format!(
+    if cfg!(windows) {
+        return PathBuf::from(format!(
             r"\\.\pipe\kiwi-daemon-{}",
-            if tag.is_empty() { "kiwi" } else { tag }
-        ))
+            pipe_tag(&home.to_string_lossy())
+        ));
     }
-    #[cfg(not(windows))]
-    {
-        home.join("daemon.sock")
+    home.join("daemon.sock")
+}
+
+/// `dir.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(-64) || "kiwi"`, as
+/// TypeScript tags a home's pipe. Runs of other characters become one dash.
+pub fn pipe_tag(dir: &str) -> String {
+    let mut out = String::new();
+    for c in dir.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let t = out.trim_matches('-');
+    let t = &t[t.len().saturating_sub(64)..];
+    if t.is_empty() {
+        "kiwi".into()
+    } else {
+        t.into()
     }
 }
 
@@ -133,6 +149,14 @@ mod tests {
         assert_eq!(req.verb, "hello");
         assert_eq!(req.params["folder"], "/x");
         assert_eq!(serde_json::to_string(&req).unwrap(), line);
+    }
+
+    #[test]
+    fn pipe_tags_match_typescript() {
+        assert_eq!(pipe_tag("/Users/jow/.kiwi"), "Users-jow-kiwi");
+        assert_eq!(pipe_tag(r"C:\Users\jow\.kiwi"), "C-Users-jow-kiwi");
+        assert_eq!(pipe_tag("///"), "kiwi");
+        assert_eq!(pipe_tag(&format!("/{}", "a".repeat(100))).len(), 64);
     }
 
     #[test]

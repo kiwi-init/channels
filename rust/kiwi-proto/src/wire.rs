@@ -6,7 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub use crate::event::*;
+pub use crate::message::*;
 
 /// Longest ciphertext the relay stores (base64url characters).
 pub const MAX_CT_LENGTH: usize = 512 * 1024;

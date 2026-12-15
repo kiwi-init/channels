@@ -52,10 +52,10 @@ jobs:
         run: cargo test --workspace --locked
       - name: release binary size
         run: |
-          cargo build --release --locked -p kiwi
-          f=target/release/kiwi; [ -f "$f.exe" ] && f="$f.exe"
+          cargo build --release --locked -p channels
+          f=target/release/channels; [ -f "$f.exe" ] && f="$f.exe"
           ls -l "$f"
-          echo "kiwi binary: $(wc -c < "$f") bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo "channels binary: $(wc -c < "$f") bytes" >> "$GITHUB_STEP_SUMMARY"
 
   rust-ok:
     name: rust-ok

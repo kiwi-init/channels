@@ -5,6 +5,32 @@
 //! all agree on who owns which task and what the facts are. Conflicts resolve
 //! deterministically: the earlier sequence number wins.
 
+pub mod asks;
+pub mod authors;
+pub mod checkpoint_asks;
+pub mod checks;
+pub mod clocks;
+pub mod compact;
+pub mod duty_notes;
+pub mod expiry;
+pub mod github;
+pub mod landing_steps;
+pub mod lead;
+pub mod leases;
+pub mod mentions;
+pub mod people;
+pub mod places;
+pub mod repos;
+pub mod reset;
+pub mod rooms;
+pub mod same;
+pub mod shims_c;
+pub mod specs;
+pub mod tasks;
+#[cfg(test)]
+pub(crate) mod test_util;
+pub mod times;
+pub mod tracked;
 pub mod types;
 
 pub use types::*;
