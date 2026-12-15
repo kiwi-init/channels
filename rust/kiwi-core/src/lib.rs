@@ -28,7 +28,6 @@ pub mod routing_text;
 pub mod schedules;
 pub mod scopes;
 pub mod serde_util;
-pub mod shims_e;
 pub mod spawn_harnesses;
 pub mod spec_lines;
 pub mod stage;

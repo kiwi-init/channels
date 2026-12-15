@@ -9,12 +9,13 @@ use serde_json::Value;
 
 use crate::event_words::{EventSay, say_event};
 use crate::js;
-use crate::shims_e::{
-    artifact_words, changed_after_approval, describe_scopes, inline_opt, inline_text, is_running,
-    power_change, read_scopes, rules_text, span_text, spec_title_of, step_by_id, task_id,
-};
+use crate::membership::inline_text;
+use crate::scopes::{Preset, describe_scopes, preset_of, read_scopes, scope_label};
+use crate::state::specs::{changed_after_approval, spec_title_of};
+use crate::state::tasks::task_id;
 use crate::state::{ChannelState, Task};
-use crate::wire_tmp::{Card, Message, Power, TaskState};
+use crate::steps::{span_text_of as span_text, step_by_id};
+use crate::wire_tmp::{Card, Message, Power, TaskState, power_change};
 
 /// JavaScript's `Math.round`: halves go up.
 pub fn js_round(x: f64) -> f64 {
@@ -92,8 +93,60 @@ fn num_of(ev: &Value, k: &str) -> Option<f64> {
     ev.get(k).and_then(Value::as_f64)
 }
 
+/// `inlineText(x, max)` for an optional field: a missing one is "".
+fn inline_opt(s: Option<&str>, max: i64) -> String {
+    inline_text(s.unwrap_or(""), max)
+}
+
+/// `isRunning(item)` (protocol.ts) over a raw GithubNote.
+fn is_running(i: &Value) -> bool {
+    matches!(
+        i.get("event").and_then(Value::as_str),
+        Some("check_run" | "workflow_run")
+    ) && i.get("conclusion").is_none()
+}
+
+/// `artifactWords(a)` (state/landing-steps.ts) over a raw CheckArtifact, whatever it holds.
+fn artifact_words(a: &Value) -> String {
+    let s = |k: &str| tpl(a.get(k));
+    match a.get("kind").and_then(Value::as_str) {
+        Some("pr") => format!(
+            "{}#{} at {}",
+            s("repo"),
+            s("pr"),
+            js::slice_to(a.get("sha").and_then(Value::as_str).unwrap_or(""), 7)
+        ),
+        Some("run") => format!("run {}", s("id")),
+        _ => format!("{}@{}", s("pkg"), s("version")),
+    }
+}
+
+/// `rulesText(required, merge)` (prs.ts) over the raw lists, whatever they hold.
+fn rules_text(required: &[String], merge: &[String]) -> String {
+    let checks = if required.is_empty() {
+        "no required checks".to_owned()
+    } else {
+        format!(
+            "{} must pass",
+            required
+                .iter()
+                .map(|c| inline_text(c, 60))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    format!(
+        "{checks}; merges by {}",
+        if merge.is_empty() {
+            "no method GitHub allows".to_owned()
+        } else {
+            merge.join(" or ")
+        }
+    )
+}
+
 /// `inlineText(ev[k], max)`: a field that isn't text is "".
-fn inline_of(ev: &Value, k: &str, max: usize) -> String {
+fn inline_of(ev: &Value, k: &str, max: i64) -> String {
     inline_opt(str_of(ev, k), max)
 }
 
@@ -305,7 +358,7 @@ pub fn card_line(c: Option<&Card>, runs: bool, machine: bool) -> String {
         ),
         None => String::new(),
     };
-    let joined = |xs: [&Option<String>; 2], max: usize, sep: &str| {
+    let joined = |xs: [&Option<String>; 2], max: i64, sep: &str| {
         xs.iter()
             .filter_map(|x| truthy_str(x))
             .map(|x| inline_text(x, max))
@@ -366,7 +419,7 @@ pub fn may_do(scopes: &[crate::state::Scope]) -> String {
     if scopes.is_empty() {
         return "read only".to_owned();
     }
-    if crate::shims_e::preset_of(scopes) == Some("full") {
+    if preset_of(scopes) == Some(Preset::Full) {
         return "do everything a member does".to_owned();
     }
     // A grant from before the two levels: say what it still allows.
@@ -374,7 +427,7 @@ pub fn may_do(scopes: &[crate::state::Scope]) -> String {
         "read; {} (an older, limited setting)",
         scopes
             .iter()
-            .map(|s| crate::shims_e::scope_label(*s))
+            .map(|s| scope_label(*s))
             .collect::<Vec<_>>()
             .join("; ")
     )
@@ -441,7 +494,7 @@ pub fn round_tag(t: Option<&Task>, seq: i64, named: Option<f64>, say: &EventSay)
 
 fn step_name(state: Option<&ChannelState>, task: i64, id: &str) -> String {
     let t = state.and_then(|s| s.tasks.get(&task));
-    match t.and_then(|t| step_by_id(t, id)) {
+    match t.and_then(|t| step_by_id(t.steps.as_deref(), id)) {
         Some(step) => format!("{id} “{}”", inline_text(&step.words, 80)),
         None => id.to_owned(),
     }

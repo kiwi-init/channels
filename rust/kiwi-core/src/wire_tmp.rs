@@ -760,6 +760,8 @@ impl Message {
 // Protocol helpers and constants the fold reads, copied from `packages/core/src/protocol.ts`.
 
 pub const MAX_GOAL_NAME: usize = 80;
+/// `MAX_AREAS`: how many areas a route may name.
+pub const MAX_AREAS: usize = 20;
 pub const MAX_ROOMS: usize = 50;
 pub const MAX_CHARTER: usize = 2000;
 pub const MAX_NICKNAME: usize = 40;

@@ -1,9 +1,11 @@
 //! Port of packages/core/src/spec-lines.ts: specs in words.
 
-use crate::shims_e::{
-    SpecStage, changed_since_approval, done_when, free_agents, inline_text, on_spec, spec_planner,
-    spec_queue, spec_stage, spec_tasks, spec_title, task_id, unanswered_comments,
+use crate::membership::inline_text;
+use crate::state::specs::{
+    SpecStage, changed_since_approval, done_when, free_agents, on_spec, spec_planner, spec_queue,
+    spec_stage, spec_tasks, spec_title, unanswered_comments,
 };
+use crate::state::tasks::task_id;
 use crate::state::{ChannelState, Spec, Task};
 use crate::wire_tmp::TaskState;
 
@@ -40,7 +42,7 @@ fn task_states(tasks: &[&Task]) -> String {
 }
 
 fn spec_stage_text(state: &ChannelState, spec: &Spec) -> String {
-    let stage = spec_stage(state, spec);
+    let stage = spec_stage(&state.tasks, spec);
     let asker = state.ask_heads.get(&spec.ask).map(|h| h.by.as_str());
     let ready = spec.ready.as_ref().is_some_and(|r| r.v == spec.v);
     match stage {
@@ -89,7 +91,7 @@ fn spec_stage_text(state: &ChannelState, spec: &Spec) -> String {
             )
         }
         SpecStage::Working => {
-            let open: Vec<&Task> = spec_tasks(state, spec.ask)
+            let open: Vec<&Task> = spec_tasks(&state.tasks, spec.ask)
                 .into_iter()
                 .filter(|t| {
                     t.state != TaskState::Done
@@ -150,7 +152,10 @@ pub fn spec_line(state: &ChannelState, spec: &Spec) -> String {
     format!(
         "#{} {}{} · {}{}",
         spec.ask,
-        inline_text(&spec_title(spec, state.ask_heads.get(&spec.ask)), 80),
+        inline_text(
+            &spec_title(spec.ask, &spec.text, state.ask_heads.get(&spec.ask)),
+            80
+        ),
         match room {
             Some(r) => format!(" (#{r})"),
             None => String::new(),
@@ -216,7 +221,7 @@ pub fn format_specs(state: &ChannelState, all: bool) -> String {
 
 pub fn format_spec(state: &ChannelState, spec: &Spec) -> String {
     let head = state.ask_heads.get(&spec.ask);
-    let tasks = spec_tasks(state, spec.ask);
+    let tasks = spec_tasks(&state.tasks, spec.ask);
     let room = room_name(state, spec).filter(|r| !r.is_empty());
     let mut lines: Vec<Option<String>> = vec![
         Some(format!("#{} · {}", spec.ask, spec_stage_text(state, spec))),
@@ -260,7 +265,7 @@ pub fn format_spec(state: &ChannelState, spec: &Spec) -> String {
 
 pub fn planning_text(state: &ChannelState, spec: &Spec, mc: &str) -> String {
     let back = spec.backs.last();
-    let done = spec_tasks(state, spec.ask)
+    let done = spec_tasks(&state.tasks, spec.ask)
         .iter()
         .filter(|t| t.state == TaskState::Done)
         .count();
@@ -277,7 +282,10 @@ pub fn planning_text(state: &ChannelState, spec: &Spec, mc: &str) -> String {
     let mut parts = vec![
         format!(
             "Spec #{ask} “{}” is approved and you're free, so it's yours to start. {why}",
-            inline_text(&spec_title(spec, state.ask_heads.get(&ask)), 120)
+            inline_text(
+                &spec_title(spec.ask, &spec.text, state.ask_heads.get(&ask)),
+                120
+            )
         ),
         format!(
             "Read it with `{mc} spec show {ask}`. Split what's left into tasks filed under it (`{mc} task add \"…\" --ask {ask}`), each small enough for one session, take the first with `{mc} task start T…`, and leave the rest open: free agents take them by themselves."

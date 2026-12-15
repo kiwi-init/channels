@@ -3,17 +3,20 @@
 
 use crate::format::{ago, marked_text, task_state_word};
 use crate::js;
-use crate::shims_e::{
-    CHECKPOINT_MAX_LENGTH, inline_text, lead_checkpoint_key, open_round, snapshot_lines,
-    spec_title, task_id, unnamed_asks, unnamed_tasks,
-};
+use crate::membership::inline_text;
 use crate::spec_lines::{comments_line, comments_waiting};
+use crate::state::compact::{unnamed_asks, unnamed_tasks};
+use crate::state::lead::lead_checkpoint_key;
+use crate::state::specs::spec_title;
+use crate::state::tasks::{open_round, task_id};
 use crate::state::{ChannelState, Fact, Task};
+use crate::task_snapshot::{SnapshotFacts, snapshot_lines};
+use crate::wire_tmp::CHECKPOINT_MAX_LENGTH;
 use crate::wire_tmp::TaskState;
 
 pub const REENTRY_MAX: usize = 4_000;
 const CHECKPOINT_SHOWN: usize = 1_500;
-const NOTE_SHOWN: usize = 300;
+const NOTE_SHOWN: i64 = 300;
 const BOARD_SHOWN: usize = 12;
 const FOOTER_IDS: usize = 8;
 const HEADER: &str = "Where your work stands, from the channel (this session starts without what an earlier one knew):";
@@ -63,7 +66,7 @@ pub fn lead_checkpoint_refusal(state: &ChannelState, me: &str, text: &str) -> Op
             state.lead.as_deref().unwrap_or("nobody")
         ));
     }
-    let mut left: Vec<String> = unnamed_tasks(text, state.tasks.values())
+    let mut left: Vec<String> = unnamed_tasks(text, state.tasks.values(), None)
         .into_iter()
         .map(task_id)
         .collect();
@@ -200,7 +203,11 @@ fn task_block(t: &Task, part: Part, now: i64, mc: &str) -> Block {
             s.seq,
             inline_text(&s.path, 200)
         ));
-        lines.extend(snapshot_lines(s).into_iter().map(|l| format!("  │ {l}")));
+        lines.extend(
+            snapshot_lines(&SnapshotFacts::from(s))
+                .into_iter()
+                .map(|l| format!("  │ {l}")),
+        );
     }
     Block {
         text: lines.join("\n"),
@@ -260,7 +267,10 @@ fn comment_blocks(state: &ChannelState, me: &str, mc: &str) -> Vec<Block> {
             text: format!(
                 "#{}'s spec “{}”: {}",
                 spec.ask,
-                inline_text(&spec_title(spec, state.ask_heads.get(&spec.ask)), 120),
+                inline_text(
+                    &spec_title(spec.ask, &spec.text, state.ask_heads.get(&spec.ask)),
+                    120
+                ),
                 comments_line(spec.ask, &seqs, mc)
             ),
             task: None,

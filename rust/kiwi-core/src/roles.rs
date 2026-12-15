@@ -5,9 +5,10 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::js;
+use crate::js::{collapse_space, split_space_comma};
+use crate::needs::clean_needs_text;
 use crate::schedules::FactLike;
 use crate::serde_util::OMap;
-use crate::shims_e::{clean_needs_str, collapse_space, split_space_comma};
 use crate::spawn_harnesses::is_spawn_harness;
 
 pub const ROLE_FACT: &str = "role.";
@@ -198,7 +199,7 @@ pub fn read_role_pref(value: &str) -> Option<RolePref> {
     }
     let needs = tagged
         .first()
-        .map(|t| clean_needs_str(&t[NEEDS.len()..]))
+        .map(|t| clean_needs_text(&t[NEEDS.len()..]))
         .unwrap_or_default();
     let joined = words
         .iter()

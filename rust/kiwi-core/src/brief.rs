@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use indexmap::IndexMap;
 
 use crate::js;
+use crate::membership::inline_text;
 use crate::reentry::{REENTRY_MAX, reentry_text};
 use crate::roles::{
     ROLE_NAMES, ROUTE_FACT, areas_of_roles, briefs_of_roles, read_route, role_models, roles_of,
@@ -15,11 +16,9 @@ use crate::roles::{
 use crate::schedules::{
     Setter, due_schedules, peoples_schedules, scheduled_text, schedules_of, when_text,
 };
-use crate::shims_e::{
-    changed_since_approval, inline_text, lander_of, open_round, set_aside_by_spec, spec_planner,
-    spec_queue, task_id,
-};
 use crate::spec_lines::planning_text;
+use crate::state::specs::{changed_since_approval, set_aside_by_spec, spec_planner, spec_queue};
+use crate::state::tasks::{lander_of, open_round, task_id};
 use crate::state::{ChannelState, Fact, Task};
 use crate::wire_tmp::TaskState;
 
@@ -68,7 +67,7 @@ fn spec_to_plan(state: &ChannelState, me: &str, set_aside: &[String]) -> Option<
         .into_iter()
         .find(|s| {
             let planner = spec_planner(state, s.ask);
-            (planner.is_none() || planner == Some(me))
+            (planner.is_none() || planner.as_deref() == Some(me))
                 && !set_aside.contains(&format!("#{}'s spec", s.ask))
         })
         .map(|s| s.ask)
@@ -147,7 +146,7 @@ pub fn next_work(
     }
     if let Some(planned) = spec_queue(state)
         .into_iter()
-        .find(|s| spec_planner(state, s.ask) == Some(me))
+        .find(|s| spec_planner(state, s.ask).as_deref() == Some(me))
     {
         return Some(Work::Planning { ask: planned.ask });
     }

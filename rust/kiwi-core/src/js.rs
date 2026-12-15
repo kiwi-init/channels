@@ -90,6 +90,52 @@ pub fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
     primary.then_with(|| ka.iter().map(|k| k.1).cmp(kb.iter().map(|k| k.1)))
 }
 
+/// `s.replace(/\s+/g, " ")`
+pub fn collapse_space(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_space = false;
+    for c in s.chars() {
+        if is_space(c) {
+            if !in_space {
+                out.push(' ');
+            }
+            in_space = true;
+        } else {
+            out.push(c);
+            in_space = false;
+        }
+    }
+    out
+}
+
+/// `s.split(/[\s,]+/)`, keeping the empty ends JavaScript keeps.
+pub fn split_space_comma(s: &str) -> Vec<&str> {
+    let sep = |c: char| is_space(c) || c == ',';
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut in_sep = false;
+    let mut sep_start = 0;
+    for (i, c) in s.char_indices() {
+        if sep(c) {
+            if !in_sep {
+                sep_start = i;
+                in_sep = true;
+            }
+        } else if in_sep {
+            out.push(&s[start..sep_start]);
+            start = i;
+            in_sep = false;
+        }
+    }
+    if in_sep {
+        out.push(&s[start..sep_start]);
+        out.push("");
+    } else {
+        out.push(&s[start..]);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
