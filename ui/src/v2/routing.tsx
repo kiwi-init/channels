@@ -244,36 +244,73 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
     setDrag(null)
   }
 
-  const [card, setCard] = useState<{
+  // Drag runs outside React: the pointer and the spring live in a ref and a
+  // rAF loop moves the ghost by transform. React only hears about the start,
+  // a change of target, and the drop.
+  const [card, setCard] = useState<{ id: string; from: RoleName | null; over: RoleName | null } | null>(null)
+  const hand = useRef<HTMLDivElement>(null)
+  const ghost = useRef<HTMLDivElement>(null)
+  const live = useRef<{
     id: string
     from: RoleName | null
     x0: number
     y0: number
-    x: number
-    y: number
+    px: number
+    py: number
+    gx: number
+    gy: number
+    vx: number
+    vy: number
+    s: number
+    vs: number
+    rot: number
     moved: boolean
     over: RoleName | null
     pull: number
-    gx: number
-    gy: number
+    frame: number
+    last: number
   } | null>(null)
-  const hand = useRef<HTMLDivElement>(null)
-  const handAt = (e: { clientX: number; clientY: number }) => {
-    const box = hand.current!.getBoundingClientRect()
-    return { x: e.clientX - box.left, y: e.clientY - box.top }
-  }
   const spots = useRef<{ role: RoleName; x: number; y: number; w: number; h: number }[]>([])
   const MAGNET = 72
-  const magnet = (p: { x: number; y: number }): { over: RoleName | null; pull: number } => {
+  const magnet = (x: number, y: number): { over: RoleName | null; pull: number } => {
     let best: { over: RoleName | null; pull: number; d: number } = { over: null, pull: 0, d: Infinity }
     for (const r of spots.current) {
-      const dx = Math.max(r.x - p.x, 0, p.x - (r.x + r.w))
-      const dy = Math.max(r.y - p.y, 0, p.y - (r.y + r.h))
-      const d = Math.hypot(dx, dy)
+      const d = Math.hypot(Math.max(r.x - x, 0, x - (r.x + r.w)), Math.max(r.y - y, 0, y - (r.y + r.h)))
       if (d < MAGNET && d < best.d) best = { over: r.role, pull: 1 - d / MAGNET, d }
     }
     return { over: best.over, pull: best.pull }
   }
+  const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
+  const step = (now: number) => {
+    const g = live.current
+    if (!g) return
+    const dt = Math.min(2, (now - (g.last || now - 16.7)) / 16.7)
+    g.last = now
+    const r = g.over ? spots.current.find((x) => x.role === g.over) : undefined
+    const k = r ? 0.45 + 0.5 * g.pull : 0
+    const tx = r ? g.px + (r.x + r.w / 2 - g.px) * k : g.px
+    const ty = r ? g.py + (r.y + r.h / 2 - g.py) * k : g.py
+    const ts = r ? 0.72 : 1.04
+    if (still) {
+      g.gx = tx
+      g.gy = ty
+      g.s = ts
+    } else {
+      const damp = Math.pow(0.62, dt)
+      g.vx = (g.vx + (tx - g.gx) * 0.24 * dt) * damp
+      g.vy = (g.vy + (ty - g.gy) * 0.24 * dt) * damp
+      g.vs = (g.vs + (ts - g.s) * 0.2 * dt) * Math.pow(0.6, dt)
+      g.gx += g.vx * dt
+      g.gy += g.vy * dt
+      g.s += g.vs * dt
+    }
+    const tilt = r || still ? 0 : Math.max(-14, Math.min(14, g.vx * 1.1))
+    g.rot += (tilt - g.rot) * Math.min(1, 0.3 * dt)
+    const el = ghost.current
+    if (el) el.style.transform = `translate3d(${g.gx.toFixed(1)}px, ${g.gy.toFixed(1)}px, 0) translate(-50%, -50%) rotate(${g.rot.toFixed(2)}deg) scale(${g.s.toFixed(3)})`
+    g.frame = requestAnimationFrame(step)
+  }
+  useEffect(() => () => cancelAnimationFrame(live.current?.frame ?? 0), [])
   const grabCard = (id: string, from: RoleName | null) => (e: ReactPointerEvent) => {
     if (e.button !== 0) return
     holdStill(e)
@@ -282,20 +319,37 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
       const r = el.getBoundingClientRect()
       return { role: el.dataset["spot"]!, x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height }
     })
-    const p = handAt(e)
-    setCard({ id, from, x0: p.x, y0: p.y, ...p, gx: p.x, gy: p.y, moved: false, over: null, pull: 0 })
+    const x = e.clientX - box.left
+    const y = e.clientY - box.top
+    live.current = { id, from, x0: x, y0: y, px: x, py: y, gx: x, gy: y, vx: 0, vy: 0, s: 1, vs: 0, rot: 0, moved: false, over: null, pull: 0, frame: 0, last: 0 }
   }
   const moveCard = (e: ReactPointerEvent) => {
-    if (!card) return
-    const p = handAt(e)
-    const moved = card.moved || Math.hypot(p.x - card.x0, p.y - card.y0) > 6
-    if (moved && !card.moved) haptic("alignment")
-    const { over, pull } = moved ? magnet(p) : { over: null, pull: 0 }
-    if (over && over !== card.over) haptic("alignment")
-    const r = over ? spots.current.find((x) => x.role === over) : undefined
-    const k = 0.35 + 0.45 * pull
-    const g = r ? { gx: p.x + (r.x + r.w / 2 - p.x) * k, gy: p.y + (r.y + r.h / 2 - p.y) * k } : { gx: p.x, gy: p.y }
-    setCard({ ...card, ...p, ...g, moved, over, pull })
+    const g = live.current
+    if (!g) return
+    const box = hand.current!.getBoundingClientRect()
+    g.px = e.clientX - box.left
+    g.py = e.clientY - box.top
+    if (!g.moved) {
+      if (Math.hypot(g.px - g.x0, g.py - g.y0) <= 6) return
+      g.moved = true
+      haptic("alignment")
+      setCard({ id: g.id, from: g.from, over: null })
+      g.frame = requestAnimationFrame(step)
+    }
+    const { over, pull } = magnet(g.px, g.py)
+    g.pull = pull
+    if (over !== g.over) {
+      g.over = over
+      if (over) haptic("alignment")
+      setCard({ id: g.id, from: g.from, over })
+    }
+  }
+  const endCard = () => {
+    const g = live.current
+    live.current = null
+    if (g) cancelAnimationFrame(g.frame)
+    setCard(null)
+    return g
   }
   const [landed, setLanded] = useState<string | null>(null)
   const [flipped, setFlipped] = useState<RoleName | null>(null)
@@ -304,8 +358,8 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
     return pref ? prefName(pref) : role === "default" ? harnessName(harnessOf(role).id) : t("v2.route.inherits", { harness: harnessName(harnessOf(role).id) })
   }
   const dropCard = () => {
+    const card = endCard()
     if (!card) return
-    setCard(null)
     const target = targets.find((x) => targetId(x) === card.id)
     if (!target) return
     if (!card.moved) {
@@ -328,7 +382,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
       setLanded(`${spot}:${card.id}`)
     }
   }
-  const held = card?.moved ? targets.find((x) => targetId(x) === card.id) : undefined
+  const held = card ? targets.find((x) => targetId(x) === card.id) : undefined
   const fan = (i: number, n: number): CSSProperties => {
     const o = i - (n - 1) / 2
     const tilt = Math.min(3, 20 / Math.max(n, 1))
@@ -367,7 +421,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
     <div className="v2-route">
       <Rewires channel={channel} />
       {view === "cards" ? (
-        <div className={cx("v2-hand", card?.moved && "is-dragging")} ref={hand} onPointerMove={moveCard} onPointerUp={dropCard} onPointerCancel={() => setCard(null)}>
+        <div className={cx("v2-hand", card && "is-dragging")} ref={hand} onPointerMove={moveCard} onPointerUp={dropCard} onPointerCancel={endCard}>
           <p className="v2-hand-hint">{t("v2.hand.hint", { role: roleWord(picked) })}</p>
           <div className="v2-hand-table">
             {roleNames.map((role) => {
@@ -402,7 +456,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
                         <button
                           key={id}
                           type="button"
-                          className={cx("v2-hand-chip", landed === `${role}:${id}` && "is-landed", card?.moved && card.id === id && card.from === role && "is-lifted")}
+                          className={cx("v2-hand-chip", landed === `${role}:${id}` && "is-landed", card?.id === id && card.from === role && "is-lifted")}
                           aria-label={t("v2.route.disconnect", { role: roleWord(role), target: targetName(target) })}
                           title={t("v2.hand.chip", { name: targetName(target) })}
                           onPointerDown={grabCard(id, role)}
@@ -442,7 +496,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
                 <button
                   key={id}
                   type="button"
-                  className={cx("v2-hand-card", on && "is-on", state === "off" && "is-off", target.kind === "harness" && "is-spawn", card?.moved && card.id === id && !card.from && "is-lifted")}
+                  className={cx("v2-hand-card", on && "is-on", state === "off" && "is-off", target.kind === "harness" && "is-spawn", card?.id === id && !card.from && "is-lifted")}
                   style={fan(i, targets.length)}
                   aria-pressed={on}
                   aria-label={t(on ? "v2.route.disconnect" : "v2.route.connect", { role: roleWord(picked), target: targetName(target) })}
@@ -466,7 +520,7 @@ function RoutingGraph({ channel, view }: { channel: Channel; view: "board" | "ca
             </button>
           )}
           {held && card && (
-            <div className={cx("v2-hand-ghost", card.over && "is-snapped")} aria-hidden="true" style={{ left: card.gx, top: card.gy }}>
+            <div ref={ghost} className={cx("v2-hand-ghost", card.over && "is-snapped")} aria-hidden="true">
               <HarnessLogo harness={held.kind === "agent" ? held.person.harness : held.id} size={22} />
               <span className="v2-hand-card-name">{targetName(held)}</span>
               <span className="v2-hand-card-meta">{card.over ? roleWord(card.over) : card.from ? t("v2.hand.off", { role: roleWord(card.from) }) : cardMeta(held)}</span>

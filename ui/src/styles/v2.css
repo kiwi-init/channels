@@ -7832,6 +7832,8 @@
 
 .v2-hand-ghost {
   position: absolute;
+  top: 0;
+  left: 0;
   z-index: 200;
   display: flex;
   flex-direction: column;
@@ -7845,17 +7847,15 @@
   pointer-events: none;
   box-shadow:
     var(--shadow-pop),
-    inset 0 0 0 2px var(--live);
-  transform: translate(-50%, -40%) rotate(-3deg);
-  transition: transform var(--glide);
+    inset 0 0 0 1px var(--ring);
+  will-change: transform;
+  contain: layout paint;
 }
 
 .v2-hand-ghost.is-snapped {
-  transform: translate(-50%, -50%) scale(0.86) rotate(0deg);
-  transition:
-    left 0.12s ease-out,
-    top 0.12s ease-out,
-    transform var(--glide);
+  box-shadow:
+    var(--shadow-pop),
+    inset 0 0 0 2px var(--live);
 }
 
 .v2-hand-chip.is-landed {
@@ -7871,9 +7871,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .v2-hand-card,
-  .v2-hand-spot,
-  .v2-hand-ghost,
-  .v2-hand-ghost.is-snapped {
+  .v2-hand-spot {
     transition: none;
   }
 
