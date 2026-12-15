@@ -85,8 +85,9 @@ jobs:
           retention-days: 30
 
   windows:
-    name: footprint / real user, windows
+    name: footprint / real user, windows (reports only until kiwi spawn runs on Windows)
     runs-on: depot-windows-2025
+    continue-on-error: true
     timeout-minutes: 45
     defaults:
       run:

@@ -565,180 +565,188 @@ async function main(): Promise<void> {
     measured["install.stale_cli"] = version === VERSION ? 0 : 1;
     if (version !== VERSION) notes.push(`\`kiwi --version\` on PATH says "${said.out.trim() || said.err.trim()}", not ${VERSION}: the user would be running an old or broken kiwi.`);
 
-    const owner = await setupChannel(relayUrl, { ownerName: "owner", personName: "owner" });
-    const lead = PRESETS.find((p) => p.id === "lead")!;
-    const invite = await owner.ownerCh.mintInvite({ handle: "clever-fox", nick: "Coordinator", persona: lead });
-    const nonce = peekInvite(invite)!.nonce;
-    const spawned = await kiwi([
-      "spawn",
-      "--code",
-      owner.code,
-      "--as",
-      "clever-fox",
-      "--folder",
-      project,
-      "--invite",
-      invite,
-      "--harness",
-      "claude",
-      "--nick",
-      "Coordinator",
-      "--relay",
-      relayUrl,
-      "--json",
-    ]);
-    if (spawned.code !== 0) {
-      const log = readText(path.join(kiwiHome, "agents", "logs", "clever-fox.log"))
-        .split("\n")
-        .slice(-40)
-        .join("\n");
-      throw new Error(`footprint: kiwi spawn failed (${spawned.code}): ${spawned.err || spawned.out}\n${log}`);
-    }
-    await until(async () => {
-      const reqs = await owner.ownerCh.requests({ person: owner.person.pk });
-      const r = reqs.find((x) => x.invite?.kind === "live" && x.invite.invite.nonce === nonce);
-      if (!r) return false;
-      if (r.check === "unchecked") {
-        await owner.ownerCh.checkRequest(r);
-        return false;
+    let asLead: Record<string, string> | null = null;
+    try {
+      const owner = await setupChannel(relayUrl, { ownerName: "owner", personName: "owner" });
+      const lead = PRESETS.find((p) => p.id === "lead")!;
+      const invite = await owner.ownerCh.mintInvite({ handle: "clever-fox", nick: "Coordinator", persona: lead });
+      const nonce = peekInvite(invite)!.nonce;
+      const spawned = await kiwi([
+        "spawn",
+        "--code",
+        owner.code,
+        "--as",
+        "clever-fox",
+        "--folder",
+        project,
+        "--invite",
+        invite,
+        "--harness",
+        "claude",
+        "--nick",
+        "Coordinator",
+        "--relay",
+        relayUrl,
+        "--json",
+      ]);
+      if (spawned.code !== 0) {
+        const log = readText(path.join(kiwiHome, "agents", "logs", "clever-fox.log"))
+          .split("\n")
+          .slice(-40)
+          .join("\n");
+        throw new Error(`footprint: kiwi spawn failed (${spawned.code}): ${spawned.err || spawned.out}\n${log}`);
       }
-      if (r.check === "ready" && r.code) {
-        await owner.ownerCh.approve(r, { persona: personaOf(lead) }, { person: owner.person.pk });
-        return true;
-      }
-      return false;
-    }, "the coordinator's admission");
-    const leadToken = await until(() => readEvents(events).find((e) => e.as === "clever-fox" && e.ev === "spawn" && e.token)?.token, "the coordinator's harness");
-    const alias = Object.keys((JSON.parse(readText(path.join(kiwiHome, "config.json")) || "{}") as { channels?: object }).channels ?? {})[0] ?? "";
-    const asLead = { KIWI_CHANNEL: alias, KIWI_AS: "clever-fox", KIWI_SEAT_TOKEN: leadToken };
-    const leadPk = await until(async () => (await owner.ownerCh.members()).find((m) => m.name === "clever-fox")?.pk, "the coordinator in the member list");
-    const workers: string[] = [];
-    for (let i = 1; i < agents; i++) {
-      const w = await kiwi(["spawn", "--role", "coder", "--json"], asLead);
-      if (w.code !== 0) throw new Error(`footprint: the coordinator's kiwi spawn failed (${w.code}): ${w.err || w.out}`);
-      workers.push((JSON.parse(w.out.trim().split("\n").at(-1) ?? "{}") as { handle: string }).handle);
-    }
-    await until(
-      async () => {
-        for (const r of await owner.ownerCh.requests({ person: owner.person.pk, inviters: [leadPk] })) {
-          if (r.kind !== "agent" || r.invite?.kind !== "live" || r.invite.invite.by !== leadPk) continue;
-          if (r.check === "unchecked") await owner.ownerCh.checkRequest(r);
-          else if (r.check === "ready" && r.code) await owner.ownerCh.approve(r, undefined, { person: owner.person.pk });
+      await until(async () => {
+        const reqs = await owner.ownerCh.requests({ person: owner.person.pk });
+        const r = reqs.find((x) => x.invite?.kind === "live" && x.invite.invite.nonce === nonce);
+        if (!r) return false;
+        if (r.check === "unchecked") {
+          await owner.ownerCh.checkRequest(r);
+          return false;
         }
-        return workers.every((h) => readEvents(events).some((e) => e.as === h && e.ev === "input"));
-      },
-      `${workers.length} workers admitted and briefed`,
-      120_000,
-    );
-
-    let peak: Proc[] = [];
-    let peakRss = 0;
-    const roleRss: Record<string, number> = {};
-    const sample = async (): Promise<void> => {
-      const procs = await snap();
-      const kiwis = procs.filter((p) => p.kind === "kiwi" && p.ageS >= 10);
-      const rss = kiwis.reduce((s, p) => s + p.rssKb, 0);
-      if (kiwis.length > peak.filter((p) => p.kind === "kiwi").length || rss > peakRss) peak = procs;
-      peakRss = Math.max(peakRss, rss);
-      measured["procs.kiwi_peak"] = Math.max(measured["procs.kiwi_peak"] ?? 0, kiwis.length);
-      measured["procs.daemons_peak"] = Math.max(measured["procs.daemons_peak"] ?? 0, kiwis.filter((p) => p.role === "daemon").length);
-      measured["procs.deleted_exe"] = Math.max(measured["procs.deleted_exe"] ?? 0, procs.filter((p) => p.kind !== "other" && p.exe.endsWith(" (deleted)")).length);
-      for (const p of procs) roleRss[p.kind === "app" ? "app" : p.role] = Math.max(roleRss[p.kind === "app" ? "app" : p.role] ?? 0, p.rssKb);
-      measured["rss.app_total_mb"] = Math.max(measured["rss.app_total_mb"] ?? 0, Math.round(procs.filter((p) => p.kind === "app").reduce((s, p) => s + p.rssKb, 0) / 1024));
-    };
-    const sampler = setInterval(() => void sample(), 2_000);
-    measured["disk.kiwi_state_peak_mb"] = 0;
-    const diskSampler = setInterval(() => {
-      measured["disk.kiwi_state_peak_mb"] = Math.max(measured["disk.kiwi_state_peak_mb"]!, mb(stateBytes(kiwiHome)));
-    }, 15_000);
-    const everyone = ["clever-fox", ...workers];
-    const workEnd = Date.now() + workMs;
-    let sent = 0;
-    while (Date.now() < workEnd) {
-      const who = everyone[sent % everyone.length]!;
-      await owner.ownerCh.send(`@${who} step ${sent}: run the tests`, { kind: "msg", to: [who] });
-      sent++;
-      await Bun.sleep(Math.min(10_000, Math.max(2_000, workEnd - Date.now())));
-    }
-    clearInterval(sampler);
-    clearInterval(diskSampler);
-    await sample();
-    const replied = readEvents(events).filter((e) => e.ev === "replied" && e.code === 0).length;
-    measured["work.replies_missing_pct"] = sent ? Math.round(((sent - Math.min(sent, replied)) / sent) * 100) : 0;
-    measured["procs.kiwi_per_agent"] = Math.round(((measured["procs.kiwi_peak"]! - measured["procs.daemons_peak"]!) / agents) * 100) / 100;
-    measured["rss.kiwi_total_mb"] = Math.round(peakRss / 1024);
-    measured["rss.daemon_mb"] = Math.round((roleRss["daemon"] ?? 0) / 1024);
-    measured["rss.runner_mb"] = Math.round((roleRss["runner"] ?? 0) / 1024);
-    sections.push("### Processes at the busiest moment", "", "```", "    pid   rss       kind    role", table(peak), "```", "");
-
-    await Bun.sleep(20_000);
-    const before = new Map((await snap()).map((p) => [p.pid, p]));
-    const idleMs = 30_000;
-    await Bun.sleep(idleMs);
-    const after = await snap();
-    const cpu = (kind: Proc["kind"], role?: string): number => {
-      let ticks = 0;
-      for (const p of after) {
-        if (p.kind !== kind || (role && p.role !== role)) continue;
-        ticks += p.ticks - (before.get(p.pid)?.ticks ?? p.ticks);
+        if (r.check === "ready" && r.code) {
+          await owner.ownerCh.approve(r, { persona: personaOf(lead) }, { person: owner.person.pk });
+          return true;
+        }
+        return false;
+      }, "the coordinator's admission");
+      const leadToken = await until(() => readEvents(events).find((e) => e.as === "clever-fox" && e.ev === "spawn" && e.token)?.token, "the coordinator's harness");
+      const alias = Object.keys((JSON.parse(readText(path.join(kiwiHome, "config.json")) || "{}") as { channels?: object }).channels ?? {})[0] ?? "";
+      asLead = { KIWI_CHANNEL: alias, KIWI_AS: "clever-fox", KIWI_SEAT_TOKEN: leadToken };
+      const leadPk = await until(async () => (await owner.ownerCh.members()).find((m) => m.name === "clever-fox")?.pk, "the coordinator in the member list");
+      const workers: string[] = [];
+      for (let i = 1; i < agents; i++) {
+        const w = await kiwi(["spawn", "--role", "coder", "--json"], asLead);
+        if (w.code !== 0) throw new Error(`footprint: the coordinator's kiwi spawn failed (${w.code}): ${w.err || w.out}`);
+        workers.push((JSON.parse(w.out.trim().split("\n").at(-1) ?? "{}") as { handle: string }).handle);
       }
-      return Math.round(((ticks / TICK) * 1000 * 1000) / idleMs) / 10;
-    };
-    measured["cpu.idle_kiwi_pct"] = cpu("kiwi");
-    measured["cpu.idle_daemon_pct"] = cpu("kiwi", "daemon");
-    if (app) measured["cpu.idle_app_pct"] = cpu("app");
+      await until(
+        async () => {
+          for (const r of await owner.ownerCh.requests({ person: owner.person.pk, inviters: [leadPk] })) {
+            if (r.kind !== "agent" || r.invite?.kind !== "live" || r.invite.invite.by !== leadPk) continue;
+            if (r.check === "unchecked") await owner.ownerCh.checkRequest(r);
+            else if (r.check === "ready" && r.code) await owner.ownerCh.approve(r, undefined, { person: owner.person.pk });
+          }
+          return workers.every((h) => readEvents(events).some((e) => e.as === h && e.ev === "input"));
+        },
+        `${workers.length} workers admitted and briefed`,
+        120_000,
+      );
 
-    for (const h of workers) {
-      const ended = await kiwi(["end", h, "footprint run: the work is done"], asLead);
-      if (ended.code !== 0) notes.push(`\`kiwi end ${h}\` failed: ${(ended.err || ended.out).trim().slice(0, 300)}`);
-    }
-    await until(
-      async () => {
+      let peak: Proc[] = [];
+      let peakRss = 0;
+      const roleRss: Record<string, number> = {};
+      const sample = async (): Promise<void> => {
         const procs = await snap();
-        return workers.every((h) => !procs.some((p) => p.role === "runner" && p.argv.join(" ").includes(h)));
-      },
-      "ended workers' runners to stop",
-      90_000,
-    ).catch((e: Error) => notes.push(e.message));
-    await Bun.sleep(5_000);
-    const afterEnd = await snap();
-    measured["procs.kiwi_after_end"] = afterEnd.filter((p) => p.kind === "kiwi").length;
-    measured["rss.app_after_end_mb"] = Math.round(afterEnd.filter((p) => p.kind === "app").reduce((s, p) => s + p.rssKb, 0) / 1024);
-    measured["procs.harness_after_end"] = afterEnd.filter((p) => p.kind === "harness").length;
-    const agentDirs = path.join(kiwiHome, "agents");
-    const leftWorktrees = workers.filter((h) => biggest(agentDirs, 3).some((r) => path.basename(r.path) === h));
-    measured["disk.worktrees_left"] = leftWorktrees.length;
-    if (leftWorktrees.length) notes.push(`Ended agents left their worktrees on disk: ${leftWorktrees.join(", ")}.`);
-    measured["disk.kiwi_state_mb"] = mb(stateBytes(kiwiHome));
-    measured["disk.home_mb"] = mb(diskBytes(home, [...skip, path.join(home, "Applications")]));
-    const copies = kiwiBinaries(home, skip);
-    measured["install.kiwi_copies"] = copies.length;
-    measured["install.kiwi_copies_mb"] = mb(copies.reduce((s, f) => s + fs.statSync(f).size, 0));
-    if (copies.length > 1) notes.push(`${copies.length} copies of the kiwi binary on disk (${measured["install.kiwi_copies_mb"]} MB): ${copies.map((c) => `\`${c.replace(home, "~")}\``).join(", ")}.`);
-    const broken = brokenLaunchers([path.join(kiwiHome, "bin"), path.join(kiwiHome, "agents", "bin")]);
-    measured["install.broken_launchers"] = broken.length;
-    for (const b of broken) notes.push(`Dangling launcher: ${b.replaceAll(home, "~")}.`);
-    const lines = pathLines(home);
-    if (process.platform !== "win32") measured["install.path_lines"] = Math.max(0, ...Object.values(lines));
-    if ((measured["install.path_lines"] ?? 0) > 1) notes.push(`The shell profile adds ~/.kiwi/bin to PATH more than once: ${JSON.stringify(lines)}.`);
-    sections.push(
-      "### Biggest things on disk after the agents ended",
-      "",
-      "```",
-      ...biggest(home, 4, [...skip, path.join(home, "Applications")])
-        .slice(0, 15)
-        .map((r) => `${String(mb(r.bytes)).padStart(8)} MB  ${r.path.replace(home, "~")}`),
-      "```",
-      "",
-      "### Processes after the workers ended (the coordinator stays)",
-      "",
-      "```",
-      table(afterEnd),
-      "```",
-      "",
-    );
+        const kiwis = procs.filter((p) => p.kind === "kiwi" && p.ageS >= 10);
+        const rss = kiwis.reduce((s, p) => s + p.rssKb, 0);
+        if (kiwis.length > peak.filter((p) => p.kind === "kiwi").length || rss > peakRss) peak = procs;
+        peakRss = Math.max(peakRss, rss);
+        measured["procs.kiwi_peak"] = Math.max(measured["procs.kiwi_peak"] ?? 0, kiwis.length);
+        measured["procs.daemons_peak"] = Math.max(measured["procs.daemons_peak"] ?? 0, kiwis.filter((p) => p.role === "daemon").length);
+        measured["procs.deleted_exe"] = Math.max(measured["procs.deleted_exe"] ?? 0, procs.filter((p) => p.kind !== "other" && p.exe.endsWith(" (deleted)")).length);
+        for (const p of procs) roleRss[p.kind === "app" ? "app" : p.role] = Math.max(roleRss[p.kind === "app" ? "app" : p.role] ?? 0, p.rssKb);
+        measured["rss.app_total_mb"] = Math.max(measured["rss.app_total_mb"] ?? 0, Math.round(procs.filter((p) => p.kind === "app").reduce((s, p) => s + p.rssKb, 0) / 1024));
+      };
+      const sampler = setInterval(() => void sample(), 2_000);
+      measured["disk.kiwi_state_peak_mb"] = 0;
+      const diskSampler = setInterval(() => {
+        measured["disk.kiwi_state_peak_mb"] = Math.max(measured["disk.kiwi_state_peak_mb"]!, mb(stateBytes(kiwiHome)));
+      }, 15_000);
+      const everyone = ["clever-fox", ...workers];
+      const workEnd = Date.now() + workMs;
+      let sent = 0;
+      while (Date.now() < workEnd) {
+        const who = everyone[sent % everyone.length]!;
+        await owner.ownerCh.send(`@${who} step ${sent}: run the tests`, { kind: "msg", to: [who] });
+        sent++;
+        await Bun.sleep(Math.min(10_000, Math.max(2_000, workEnd - Date.now())));
+      }
+      clearInterval(sampler);
+      clearInterval(diskSampler);
+      await sample();
+      const replied = readEvents(events).filter((e) => e.ev === "replied" && e.code === 0).length;
+      measured["work.replies_missing_pct"] = sent ? Math.round(((sent - Math.min(sent, replied)) / sent) * 100) : 0;
+      measured["procs.kiwi_per_agent"] = Math.round(((measured["procs.kiwi_peak"]! - measured["procs.daemons_peak"]!) / agents) * 100) / 100;
+      measured["rss.kiwi_total_mb"] = Math.round(peakRss / 1024);
+      measured["rss.daemon_mb"] = Math.round((roleRss["daemon"] ?? 0) / 1024);
+      measured["rss.runner_mb"] = Math.round((roleRss["runner"] ?? 0) / 1024);
+      sections.push("### Processes at the busiest moment", "", "```", "    pid   rss       kind    role", table(peak), "```", "");
 
-    await kiwi(["run", "--stop"], asLead);
+      await Bun.sleep(20_000);
+      const before = new Map((await snap()).map((p) => [p.pid, p]));
+      const idleMs = 30_000;
+      await Bun.sleep(idleMs);
+      const after = await snap();
+      const cpu = (kind: Proc["kind"], role?: string): number => {
+        let ticks = 0;
+        for (const p of after) {
+          if (p.kind !== kind || (role && p.role !== role)) continue;
+          ticks += p.ticks - (before.get(p.pid)?.ticks ?? p.ticks);
+        }
+        return Math.round(((ticks / TICK) * 1000 * 1000) / idleMs) / 10;
+      };
+      measured["cpu.idle_kiwi_pct"] = cpu("kiwi");
+      measured["cpu.idle_daemon_pct"] = cpu("kiwi", "daemon");
+      if (app) measured["cpu.idle_app_pct"] = cpu("app");
+
+      for (const h of workers) {
+        const ended = await kiwi(["end", h, "footprint run: the work is done"], asLead);
+        if (ended.code !== 0) notes.push(`\`kiwi end ${h}\` failed: ${(ended.err || ended.out).trim().slice(0, 300)}`);
+      }
+      await until(
+        async () => {
+          const procs = await snap();
+          return workers.every((h) => !procs.some((p) => p.role === "runner" && p.argv.join(" ").includes(h)));
+        },
+        "ended workers' runners to stop",
+        90_000,
+      ).catch((e: Error) => notes.push(e.message));
+      await Bun.sleep(5_000);
+      const afterEnd = await snap();
+      measured["procs.kiwi_after_end"] = afterEnd.filter((p) => p.kind === "kiwi").length;
+      measured["rss.app_after_end_mb"] = Math.round(afterEnd.filter((p) => p.kind === "app").reduce((s, p) => s + p.rssKb, 0) / 1024);
+      measured["procs.harness_after_end"] = afterEnd.filter((p) => p.kind === "harness").length;
+      const agentDirs = path.join(kiwiHome, "agents");
+      const leftWorktrees = workers.filter((h) => biggest(agentDirs, 3).some((r) => path.basename(r.path) === h));
+      measured["disk.worktrees_left"] = leftWorktrees.length;
+      if (leftWorktrees.length) notes.push(`Ended agents left their worktrees on disk: ${leftWorktrees.join(", ")}.`);
+      measured["disk.kiwi_state_mb"] = mb(stateBytes(kiwiHome));
+      measured["disk.home_mb"] = mb(diskBytes(home, [...skip, path.join(home, "Applications")]));
+      const copies = kiwiBinaries(home, skip);
+      measured["install.kiwi_copies"] = copies.length;
+      measured["install.kiwi_copies_mb"] = mb(copies.reduce((s, f) => s + fs.statSync(f).size, 0));
+      if (copies.length > 1)
+        notes.push(`${copies.length} copies of the kiwi binary on disk (${measured["install.kiwi_copies_mb"]} MB): ${copies.map((c) => `\`${c.replace(home, "~")}\``).join(", ")}.`);
+      const broken = brokenLaunchers([path.join(kiwiHome, "bin"), path.join(kiwiHome, "agents", "bin")]);
+      measured["install.broken_launchers"] = broken.length;
+      for (const b of broken) notes.push(`Dangling launcher: ${b.replaceAll(home, "~")}.`);
+      const lines = pathLines(home);
+      if (process.platform !== "win32") measured["install.path_lines"] = Math.max(0, ...Object.values(lines));
+      if ((measured["install.path_lines"] ?? 0) > 1) notes.push(`The shell profile adds ~/.kiwi/bin to PATH more than once: ${JSON.stringify(lines)}.`);
+      sections.push(
+        "### Biggest things on disk after the agents ended",
+        "",
+        "```",
+        ...biggest(home, 4, [...skip, path.join(home, "Applications")])
+          .slice(0, 15)
+          .map((r) => `${String(mb(r.bytes)).padStart(8)} MB  ${r.path.replace(home, "~")}`),
+        "```",
+        "",
+        "### Processes after the workers ended (the coordinator stays)",
+        "",
+        "```",
+        table(afterEnd),
+        "```",
+        "",
+      );
+      measured["work.agents_failed"] = 0;
+    } catch (e) {
+      measured["work.agents_failed"] = 1;
+      notes.push(`The agents never ran, so nothing past the install was measured: ${(e as Error).message.slice(0, 1500)}`);
+    }
+
+    if (asLead) await kiwi(["run", "--stop"], asLead);
     if (app?.pid) {
       const mains = (await snap()).filter((x) => x.kind === "app" && x.role === "app main");
       if (process.platform === "win32") for (const p of mains) spawnSync("taskkill", ["/PID", String(p.pid)]);
@@ -775,7 +783,7 @@ async function main(): Promise<void> {
     fs.writeFileSync(path.join(values.out, "footprint.json"), JSON.stringify({ version: VERSION, measured, findings, notes }, null, 2));
   }
   if (process.env["GITHUB_STEP_SUMMARY"]) fs.appendFileSync(process.env["GITHUB_STEP_SUMMARY"], text + "\n");
-  if (findings.some((f) => f.over)) process.exit(1);
+  process.exit(findings.some((f) => f.over) ? 1 : 0);
 }
 
 if (import.meta.main) await main();
