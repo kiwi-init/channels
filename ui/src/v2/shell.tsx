@@ -41,6 +41,7 @@ import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
 import { askedTiles, coordinatorOf, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
+import { walkRows } from "~/v2/arrows"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
 
 const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
@@ -659,7 +660,7 @@ function Home() {
               {t("v2.channels")}
               <span className="num">{listed}</span>
             </h1>
-            <ol className="v2-index-list">
+            <ol className="v2-index-list" onKeyDown={walkRows(".v2-index-row")}>
               {cards.map((card) => (
                 <li key={card.code}>
                   <button type="button" className="v2-index-row" onClick={() => go({ to: "channel", code: card.code })}>
