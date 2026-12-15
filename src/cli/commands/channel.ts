@@ -49,6 +49,7 @@ export const channelCommands: Record<string, Command> = {
       const keys = yield* Keystore;
       const cfg = yield* keys.config;
       const here = seatsFor(process.cwd(), { claim: false });
+      if (!Object.keys(cfg.channels).length) return out("no channels on this computer yet: kiwi join <code> joins one");
       for (const [alias, c] of Object.entries(cfg.channels)) {
         const agents = (yield* keys.identitiesIn(c.roomId)).filter((n) => n !== c.owner && n !== c.person);
         out(
