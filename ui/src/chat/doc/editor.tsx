@@ -907,6 +907,12 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
             post: (text, block, reply, media) =>
               actions.send(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, { block, ...(reply ? { replyTo: reply.re } : {}), ...(media ? { media } : {}) }),
             posted: (block) => known.current.has(block),
+            waits: (text, block, reply, media) =>
+              actions.holdLine?.(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, {
+                block: { th: "", id: block },
+                ...(reply ? { replyTo: reply.re } : {}),
+                ...(media ? { media } : {}),
+              }) ?? (() => {}),
           },
           () => actions.findDoc(code, thread)
         )

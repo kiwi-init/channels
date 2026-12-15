@@ -21,6 +21,7 @@ export interface Run {
   requests: readonly JoinRequest[]
   send: (body: string, opts: SendOptions) => Promise<number>
   post: (where: Where, text: string, opts: SendExtras) => Promise<number>
+  hold?: (where: Where, text: string, opts: SendExtras) => () => void
   retry: (key: number) => Promise<number>
   discard: (key: number) => void
   refreshRequests: () => Promise<void>

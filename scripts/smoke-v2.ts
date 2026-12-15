@@ -139,7 +139,7 @@ try {
   await said.waitFor({ timeout: 15000 });
   if (await box.inputValue()) throw new Error(`the message box still holds "${await box.inputValue()}" after sending`);
   await page.reload();
-  await said.waitFor({ timeout: 15000 });
+  await page.locator(".v2-main .msg:not(.is-pending):not(.is-failed)").getByText(SAID, { exact: true }).waitFor({ timeout: 15000 });
   step(at);
 
   at = "Home lists the channel";

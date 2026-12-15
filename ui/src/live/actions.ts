@@ -71,6 +71,7 @@ export function makeActions(): Actions {
       }
       return true
     },
+    holdLine: (code, where, text, opts) => openedRun(code)?.hold?.(where, text, opts) ?? (() => {}),
     retry: (code, seq) =>
       attempt(t("live.actions.not.sent"), async () => {
         const run = need(code)
