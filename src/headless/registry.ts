@@ -3,7 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, r
 import { dirname, join } from "node:path";
 import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { loadConfig } from "../config.ts";
-import type { Config } from "../config/file.ts";
+import { withLock, type Config } from "../config/file.ts";
 import { home, writePrivate } from "../config/paths.ts";
 import { holderGone } from "../hold.ts";
 import { selfArgv } from "../hooks/self.ts";
@@ -62,7 +62,8 @@ function writeRunners(all: RunnerEntry[]): void {
 }
 
 function change(edit: (all: RunnerEntry[]) => RunnerEntry[]): void {
-  writeRunners(edit(readRunners()));
+  mkdirSync(dirname(file()), { recursive: true });
+  withLock(`${file()}.lock`, () => writeRunners(edit(readRunners())));
 }
 
 export function keepRunner(entry: Omit<RunnerEntry, "at" | "session">): void {
