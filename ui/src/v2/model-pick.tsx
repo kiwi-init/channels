@@ -107,6 +107,7 @@ function EffortSlider({ label, value, options, onChange }: { label: string; valu
         className={cx("v2-effort-track", drag !== null && "is-held")}
         style={{ "--at": shown < 0 ? 0 : shown / last } as CSSProperties}
         onPointerDown={(e) => {
+          if (e.button !== 0) return
           holdStill(e)
           const i = stop(e)
           if (i !== shown) haptic("alignment")
