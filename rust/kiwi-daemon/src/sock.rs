@@ -1,0 +1,358 @@
+//! The local socket: newline JSON on `daemon.sock` (a named pipe on Windows), the
+//! same wire and verbs as the TypeScript daemon (src/daemon/server.ts), plus `cmd`
+//! and `hook` from kiwi-ipc.
+
+use crate::Shared;
+use crate::agent::Ctl;
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
+
+/// Longest request line accepted.
+const MAX_LINE: usize = 4 << 20;
+/// Lines queued for a slow reader before its connection is dropped.
+const MAX_QUEUED: usize = 4096;
+
+static CONN_IDS: AtomicU64 = AtomicU64::new(1);
+
+/// A line for one connection, and whether that connection still reads.
+#[derive(Clone)]
+pub struct Out(mpsc::Sender<String>);
+
+impl Out {
+    pub fn send(&self, v: Value) -> bool {
+        self.0.try_send(v.to_string()).is_ok()
+    }
+    pub fn closed(&self) -> bool {
+        self.0.is_closed()
+    }
+}
+
+pub fn ok(id: u64, mut rest: Map<String, Value>) -> Value {
+    rest.insert("id".into(), id.into());
+    rest.insert("ok".into(), true.into());
+    Value::Object(rest)
+}
+
+pub fn fail(id: u64, error: impl Into<String>, fix: Option<String>) -> Value {
+    let mut v = json!({ "id": id, "ok": false, "error": error.into() });
+    if let Some(f) = fix {
+        v["fix"] = f.into();
+    }
+    v
+}
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Serve one client connection until it closes.
+pub async fn serve<S>(shared: Arc<Shared>, stream: S)
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let conn = CONN_IDS.fetch_add(1, Ordering::Relaxed);
+    let (r, mut w) = tokio::io::split(stream);
+    let (tx, mut rx) = mpsc::channel::<String>(MAX_QUEUED);
+    let writer = tokio::spawn(async move {
+        while let Some(mut line) = rx.recv().await {
+            line.push('\n');
+            if w.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+    });
+    let out = Out(tx);
+    let mut r = BufReader::new(r);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match (&mut r).take(MAX_LINE as u64).read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if buf.last() != Some(&b'\n') && buf.len() >= MAX_LINE {
+            break;
+        }
+        if out.closed() {
+            break;
+        }
+        let Ok(req) = serde_json::from_slice::<Value>(&buf) else { continue };
+        let (Some(id), Some(verb)) = (req.get("id").and_then(Value::as_u64), req.get("verb").and_then(Value::as_str)) else { continue };
+        let token = req.get("token").and_then(Value::as_str).unwrap_or("");
+        if !same(token.as_bytes(), shared.token.as_bytes()) {
+            out.send(fail(id, "this daemon answers only a caller holding its token", None));
+            continue;
+        }
+        let verb = verb.to_string();
+        let reply = handle(&shared, conn, &out, id, &verb, &req).await;
+        if let Some(v) = reply {
+            out.send(v);
+        }
+    }
+    shared.held.lock().unwrap().retain(|(c, _)| *c != conn);
+    drop(out);
+    let _ = writer.await;
+}
+
+fn text<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
+    p.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+async fn handle(shared: &Arc<Shared>, conn: u64, out: &Out, id: u64, verb: &str, p: &Value) -> Option<Value> {
+    let r = match verb {
+        "hello" => Ok(hello(shared)),
+        "stop" => {
+            shared.stop();
+            Ok(Map::new())
+        }
+        "listen" => return listen(shared, out, id, p),
+        "listening" => {
+            let subs: Vec<Value> = shared.agents.lock().unwrap().values().map(|a| seat_info(a)).collect();
+            Ok(obj(json!({ "subscriptions": subs })))
+        }
+        "listeners" => {
+            let l: Vec<Value> = shared.held.lock().unwrap().iter().map(|(_, v)| v.clone()).collect();
+            Ok(obj(json!({ "listeners": l })))
+        }
+        "hold" => hold(shared, conn, p),
+        "read" => match (text(p, "channel"), text(p, "as")) {
+            (Some(c), Some(a)) => {
+                if let Some(h) = shared.agent(c, a) {
+                    h.tell(Ctl::Read);
+                }
+                Ok(Map::new())
+            }
+            _ => Err(r#"read needs {"channel", "as", "session"?}"#.to_string()),
+        },
+        "mark" => match (text(p, "channel"), text(p, "as"), p.get("seq").and_then(Value::as_u64)) {
+            (Some(c), Some(a), Some(seq)) => match shared.agent(c, a) {
+                Some(h) => {
+                    let mut s = h.state.lock().unwrap();
+                    s.mark = s.mark.max(seq);
+                    Ok(Map::new())
+                }
+                None => Err(format!("this daemon holds no seat for \"{a}\" in \"{c}\"")),
+            },
+            _ => Err(r#"mark needs {"channel", "as", "seq"}"#.to_string()),
+        },
+        "activity" => match (text(p, "channel"), text(p, "as"), p.get("activity")) {
+            (Some(c), Some(a), Some(act)) if act.is_object() => match shared.agent(c, a) {
+                Some(h) => {
+                    h.state.lock().unwrap().activity = Some(act.clone());
+                    Ok(Map::new())
+                }
+                None => Err(format!("this daemon holds no seat for \"{a}\" in \"{c}\"")),
+            },
+            _ => Err(r#"activity needs {"channel", "as", "activity"}"#.to_string()),
+        },
+        "unarmed" => match (text(p, "channel"), text(p, "as"), text(p, "why")) {
+            (Some(c), Some(a), Some(why)) => {
+                if let Some(h) = shared.agent(c, a) {
+                    let why: String = why.chars().take(300).collect();
+                    let mut s = h.state.lock().unwrap();
+                    let since = s.unarmed.as_ref().and_then(|u| u.get("since").cloned()).unwrap_or(crate::store::now_ms().into());
+                    s.unarmed = Some(json!({ "since": since, "why": why }));
+                }
+                Ok(Map::new())
+            }
+            _ => Err(r#"unarmed needs {"channel", "as", "why"}"#.to_string()),
+        },
+        "presence" => Ok(match text(p, "channel").zip(text(p, "as")).and_then(|(c, a)| shared.agent(c, a)) {
+            Some(h) if h.state.lock().unwrap().link == "open" => obj(json!({ "live": true, "since": shared.started_ms, "presence": [] })),
+            _ => obj(json!({ "live": false })),
+        }),
+        "peek" => Ok(obj(json!({ "live": false }))),
+        "hosting" => hosting(shared, p),
+        "harnesses" => Ok(obj(json!({ "harnesses": shared.plugins.harness.inventory() }))),
+        "cmd" => return Some(cmd(shared, id, p).await),
+        "hook" => {
+            let params = serde_json::from_value::<kiwi_ipc::HookParams>(p.clone()).map_err(|e| format!("hook: {e}"));
+            match (params, shared.plugins.commands.as_ref()) {
+                (Err(e), _) => Err(e),
+                (Ok(h), Some(c)) => return Some(reply_of(id, c.hook(h).map(|r| serde_json::to_value(r).unwrap_or_default()))),
+                (Ok(_), None) => Err(not_yet(verb)),
+            }
+        }
+        _ => Err(not_yet(verb)),
+    };
+    Some(match r {
+        Ok(rest) => ok(id, rest),
+        Err(e) => fail(id, e, None),
+    })
+}
+
+fn not_yet(verb: &str) -> String {
+    format!("\"{verb}\" isn't in the Rust daemon yet; the TypeScript daemon still answers it")
+}
+
+fn obj(v: Value) -> Map<String, Value> {
+    match v {
+        Value::Object(m) => m,
+        _ => Map::new(),
+    }
+}
+
+fn reply_of(id: u64, r: Result<Value, crate::Failure>) -> Value {
+    match r {
+        Ok(v) => ok(id, obj(v)),
+        Err(f) => fail(id, f.error, f.fix),
+    }
+}
+
+/// `hello`, shaped as today: the machine's keys and pairing come from machine.json.
+fn hello(shared: &Shared) -> Map<String, Value> {
+    let m: Value = std::fs::read_to_string(shared.home.join("machine.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    let id = &m["identity"];
+    let person = if m["person"].is_object() { m["person"].clone() } else { m["device"]["person"].clone() };
+    let certified = m["cert"].is_object() || m["device"]["links"].as_array().is_some_and(|l| !l.is_empty());
+    obj(json!({
+        "version": crate::VERSION,
+        "protocol": kiwi_ipc::DAEMON_PROTOCOL,
+        "pid": std::process::id(),
+        "machine": id["pk"],
+        "mxpk": id["xpk"],
+        "label": m["label"],
+        "relay": m["relay"],
+        "person": person,
+        "certified": certified,
+        "runtime": "rust",
+    }))
+}
+
+fn seat_info(h: &crate::agent::AgentHandle) -> Value {
+    let s = h.state.lock().unwrap();
+    json!({
+        "channel": h.spec.channel, "agent": h.spec.agent, "subscribers": h.feed.receiver_count(),
+        "read": s.read_at.map(|at| json!({ "at": at, "session": h.spec.session })),
+        "wake": { "on": true, "path": { "kind": "command", "via": h.spec.harness }, "last": s.last_wake },
+        "reach": if s.link == "open" { Value::from("running") } else { Value::Null },
+        "activity": s.activity, "unarmed": s.unarmed, "untaken": Value::Null,
+    })
+}
+
+fn hold(shared: &Shared, conn: u64, p: &Value) -> Result<Map<String, Value>, String> {
+    let kind = text(p, "kind");
+    let (Some(channel), Some(agent), Some(kind)) = (text(p, "channel"), text(p, "agent").or(text(p, "as")), kind) else {
+        return Err(r#"hold needs {"channel", "as", "kind": "listen" or "hook", "cwd"?, "harness"?, "session"?, "pid"?}"#.into());
+    };
+    if !matches!(kind, "listen" | "hook" | "session" | "runner") {
+        return Err(r#"hold needs {"channel", "as", "kind": "listen" or "hook", "cwd"?, "harness"?, "session"?, "pid"?}"#.into());
+    }
+    let pick = |k: &str| text(p, k).map(Value::from).unwrap_or(Value::Null);
+    let l = json!({
+        "channel": channel, "agent": agent, "kind": kind, "cwd": pick("cwd"), "harness": pick("harness"),
+        "session": pick("session"), "pid": p.get("pid").and_then(Value::as_u64).filter(|n| *n > 0),
+        "proc": p.get("proc").filter(|v| v.is_object()), "marks": p.get("marks").and_then(Value::as_bool),
+        "at": crate::store::now_ms(),
+    });
+    let mut held = shared.held.lock().unwrap();
+    let holder = (kind == "hook")
+        .then(|| {
+            held.iter().find(|(c, h)| {
+                *c != conn && h["kind"] == "hook" && h["channel"] == channel && h["agent"] == agent && h["session"] == l["session"]
+            })
+        })
+        .flatten()
+        .map(|(_, h)| json!({ "session": h["session"], "pid": h["pid"], "harness": h["harness"], "proc": h["proc"] }));
+    match holder {
+        Some(h) => Ok(obj(json!({ "held": false, "holder": h }))),
+        None => {
+            held.push((conn, l));
+            Ok(obj(json!({ "held": true })))
+        }
+    }
+}
+
+fn hosting(shared: &Shared, p: &Value) -> Result<Map<String, Value>, String> {
+    let (Some(channel), Some(agents)) = (text(p, "channel"), p.get("agents").and_then(Value::as_array)) else {
+        return Err("hosting needs a channel and agent names".into());
+    };
+    let notes: Vec<Value> = agents
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|a| {
+            let note = match shared.agent(channel, a) {
+                Some(h) => match h.state.lock().unwrap().link {
+                    "open" => Value::Null,
+                    "none" => "the agent has no relay seat in the Rust daemon".into(),
+                    _ => "the daemon is opening its relay stream".into(),
+                },
+                None => "the daemon hasn't picked up its local key yet".into(),
+            };
+            json!([a, note])
+        })
+        .collect();
+    Ok(obj(json!({ "notes": notes })))
+}
+
+/// `listen`: reply, replay what the agent's inbox holds past `cursor`, then push each
+/// new message as `{id, message}` until the connection closes.
+fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> {
+    let (Some(channel), Some(agent)) = (text(p, "channel"), text(p, "as")) else {
+        return Some(fail(id, r#"listen needs {"channel", "as", cursor}"#, None));
+    };
+    let Some(mut cursor) = p.get("cursor").and_then(Value::as_u64) else {
+        return Some(fail(id, "listen needs a cursor: the last sequence number this subscriber saw (0 for everything)", None));
+    };
+    let Some(h) = shared.agent(channel, agent) else {
+        return Some(fail(
+            id,
+            format!("this daemon hosts no agent \"{agent}\" in \"{channel}\""),
+            Some(format!("kiwi agent spawn {agent} --channel {channel}")),
+        ));
+    };
+    let mut feed = h.feed.subscribe();
+    out.send(ok(id, obj(json!({ "stream": true, "head": h.head(), "channel": channel, "agent": agent }))));
+    for m in h.after(cursor) {
+        cursor = cursor.max(m["seq"].as_u64().unwrap_or(0));
+        if !out.send(json!({ "id": id, "message": m })) {
+            return None;
+        }
+    }
+    let out = out.clone();
+    tokio::spawn(async move {
+        loop {
+            let m = tokio::select! {
+                m = feed.recv() => m,
+                _ = out.0.closed() => return,
+            };
+            match m {
+                Ok(m) => {
+                    let seq = m["seq"].as_u64().unwrap_or(0);
+                    if seq != 0 && seq <= cursor {
+                        continue;
+                    }
+                    cursor = cursor.max(seq);
+                    if !out.send(json!({ "id": id, "message": m })) {
+                        return;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                    out.send(json!({ "id": id, "status": format!("skipped {n} messages: read them with kiwi msg") }));
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    None
+}
+
+async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
+    let c = match serde_json::from_value::<kiwi_ipc::CmdParams>(p.clone()) {
+        Ok(c) => c,
+        Err(e) => return fail(id, format!("cmd: {e}"), None),
+    };
+    if let Some(r) = crate::builtin::cmd(shared, &c).await {
+        return reply_of(id, r);
+    }
+    match shared.plugins.commands.as_ref() {
+        Some(h) => reply_of(id, h.cmd(c).map(|r| serde_json::to_value(r).unwrap_or_default())),
+        None => fail(id, format!("\"kiwi {}\" isn't in the Rust daemon yet", c.path.join(" ")), None),
+    }
+}

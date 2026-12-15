@@ -1,0 +1,311 @@
+//! Every agent is a task inside the daemon: it owns the agent's seat, inbox, brief
+//! and wakes. No process per agent; a harness process runs only while the agent has
+//! work, started through [`Harness`].
+
+use crate::relay::{Dialer, LinkEvent, RelayHub, SeatKey};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{broadcast, mpsc};
+
+/// Messages kept in memory per agent, for `listen` catch-up.
+pub const INBOX_KEEP: usize = 500;
+/// A wake waits this long for more messages to arrive (WAKE_DELAY_MS).
+pub const WAKE_DELAY: Duration = Duration::from_secs(2);
+/// And no sooner than this after the last one (WAKE_GAP_MS).
+pub const WAKE_GAP: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AgentSpec {
+    pub channel: String,
+    pub agent: String,
+    pub harness: String,
+    pub dir: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seat: Option<SeatSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SeatSpec {
+    pub relay: String,
+    pub room: String,
+}
+
+/// What a harness is asked to do when an agent has work.
+#[derive(Clone, Debug, Serialize)]
+pub struct WakeAsk {
+    pub channel: String,
+    pub agent: String,
+    pub harness: String,
+    pub dir: PathBuf,
+    pub session: Option<String>,
+    pub brief: Option<String>,
+    pub unread: usize,
+    pub why: String,
+}
+
+/// Starts or resumes the harness for an agent that has work, and parks it when idle.
+/// kiwi-harness implements it; the default only records the ask.
+pub trait Harness: Send + Sync + 'static {
+    fn wake(&self, ask: WakeAsk) -> Result<(), String>;
+    fn park(&self, _channel: &str, _agent: &str) {}
+    /// The `harnesses` verb's rows (HarnessRow in packages/core/src/harnesses.ts).
+    fn inventory(&self) -> Vec<Value> {
+        Vec::new()
+    }
+}
+
+#[derive(Default)]
+pub struct NoHarness;
+impl Harness for NoHarness {
+    fn wake(&self, _ask: WakeAsk) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct AgentState {
+    pub link: &'static str,
+    pub head: u64,
+    pub unread: usize,
+    pub read_at: Option<i64>,
+    pub mark: u64,
+    pub activity: Option<Value>,
+    pub unarmed: Option<Value>,
+    pub wakes: u64,
+    pub last_wake: Option<Value>,
+    pub last_close: Option<String>,
+}
+
+pub enum Ctl {
+    /// A schedule came due: wake the agent with this text.
+    Due(String),
+    /// Someone read the inbox.
+    Read,
+    Stop,
+}
+
+/// What the socket server and the clock hold for one agent.
+#[derive(Clone)]
+pub struct AgentHandle {
+    pub spec: Arc<AgentSpec>,
+    pub state: Arc<Mutex<AgentState>>,
+    inbox: Arc<Mutex<VecDeque<Value>>>,
+    pub feed: broadcast::Sender<Value>,
+    ctl: mpsc::UnboundedSender<Ctl>,
+    since: Arc<AtomicU64>,
+}
+
+impl AgentHandle {
+    pub fn tell(&self, c: Ctl) -> bool {
+        self.ctl.send(c).is_ok()
+    }
+
+    /// Messages after `cursor`, oldest first.
+    pub fn after(&self, cursor: u64) -> Vec<Value> {
+        self.inbox.lock().unwrap().iter().filter(|m| seq_of(m) > cursor).cloned().collect()
+    }
+
+    pub fn head(&self) -> u64 {
+        self.since.load(Ordering::Relaxed)
+    }
+
+    pub fn view(&self) -> Value {
+        let s = self.state.lock().unwrap().clone();
+        json!({ "channel": self.spec.channel, "agent": self.spec.agent, "harness": self.spec.harness,
+                "dir": self.spec.dir, "worktree": self.spec.worktree, "session": self.spec.session,
+                "seat": self.spec.seat, "state": s })
+    }
+}
+
+fn seq_of(m: &Value) -> u64 {
+    m.get("seq").and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// Start an agent's task.
+pub fn start(spec: AgentSpec, hub: &RelayHub, dialer: Arc<dyn Dialer>, harness: Arc<dyn Harness>) -> AgentHandle {
+    let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
+    let (feed, _) = broadcast::channel(256);
+    let since = Arc::new(AtomicU64::new(0));
+    let h = AgentHandle {
+        spec: Arc::new(spec),
+        state: Arc::new(Mutex::new(AgentState { link: "none", ..Default::default() })),
+        inbox: Arc::new(Mutex::new(VecDeque::new())),
+        feed,
+        ctl: ctl_tx,
+        since: since.clone(),
+    };
+    let (ev_tx, ev_rx) = mpsc::channel(64);
+    let seat = h.spec.seat.as_ref().map(|s| SeatKey { relay: s.relay.clone(), room: s.room.clone(), agent: h.spec.agent.clone() });
+    if let Some(seat) = &seat {
+        h.state.lock().unwrap().link = "opening";
+        hub.host(seat.clone(), dialer.clone(), ev_tx, since);
+    }
+    tokio::spawn(run(h.clone(), seat, hub.clone(), dialer, harness, ev_rx, ctl_rx));
+    h
+}
+
+async fn run(
+    h: AgentHandle,
+    seat: Option<SeatKey>,
+    hub: RelayHub,
+    dialer: Arc<dyn Dialer>,
+    harness: Arc<dyn Harness>,
+    mut events: mpsc::Receiver<LinkEvent>,
+    mut ctl: mpsc::UnboundedReceiver<Ctl>,
+) {
+    let mut wake_at: Option<tokio::time::Instant> = None;
+    let mut wake_why = String::new();
+    let mut last_wake: Option<tokio::time::Instant> = None;
+    // No seat, or the link gave up for good: stop reading link events.
+    let mut linked = seat.is_some();
+    if !linked {
+        h.state.lock().unwrap().link = "none";
+    }
+    loop {
+        let sleep = async {
+            match wake_at {
+                Some(t) => tokio::time::sleep_until(t).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            e = events.recv(), if linked => match e {
+                Some(LinkEvent::Open) => h.state.lock().unwrap().link = "open",
+                Some(LinkEvent::Closed { code, reason }) => {
+                    let mut s = h.state.lock().unwrap();
+                    s.link = "retrying";
+                    s.last_close = Some(format!("{code} {reason}").trim().to_string());
+                }
+                Some(LinkEvent::Frame(f)) => {
+                    if f.get("t").and_then(Value::as_str) != Some("msg") { continue }
+                    let Some(seat) = &seat else { continue };
+                    let Some(m) = dialer.open(seat, &f) else { continue };
+                    if !take(&h, m) { continue }
+                    let due = tokio::time::Instant::now() + WAKE_DELAY;
+                    let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
+                    wake_at.get_or_insert(due.max(gap));
+                    wake_why = "unread messages".into();
+                }
+                None => {
+                    // The link gave up (seat removed or room closed): keep the agent, offline.
+                    h.state.lock().unwrap().link = "gone";
+                    linked = false;
+                }
+            },
+            c = ctl.recv() => match c {
+                Some(Ctl::Due(text)) => {
+                    wake_at = Some(tokio::time::Instant::now());
+                    wake_why = text;
+                }
+                Some(Ctl::Read) => {
+                    let mut s = h.state.lock().unwrap();
+                    s.unread = 0;
+                    s.read_at = Some(crate::store::now_ms());
+                    wake_at = None;
+                }
+                Some(Ctl::Stop) | None => break,
+            },
+            _ = sleep => {
+                wake_at = None;
+                last_wake = Some(tokio::time::Instant::now());
+                let ask = {
+                    let s = h.state.lock().unwrap();
+                    WakeAsk { channel: h.spec.channel.clone(), agent: h.spec.agent.clone(), harness: h.spec.harness.clone(),
+                              dir: h.spec.dir.clone(), session: h.spec.session.clone(), brief: h.spec.brief.clone(),
+                              unread: s.unread, why: std::mem::take(&mut wake_why) }
+                };
+                let ok = harness.wake(ask.clone());
+                let mut s = h.state.lock().unwrap();
+                s.wakes += 1;
+                s.last_wake = Some(json!({ "at": crate::store::now_ms(), "why": ask.why, "unread": ask.unread, "ok": ok.is_ok(),
+                                           "error": ok.err() }));
+            }
+        }
+    }
+    if let Some(seat) = &seat {
+        hub.drop_seat(seat);
+    }
+    harness.park(&h.spec.channel, &h.spec.agent);
+}
+
+/// Keep a message in the inbox and push it to listeners. False for one already seen.
+fn take(h: &AgentHandle, m: Value) -> bool {
+    let seq = seq_of(&m);
+    if seq != 0 && seq <= h.since.load(Ordering::Relaxed) {
+        return false;
+    }
+    if seq > 0 {
+        h.since.store(seq, Ordering::Relaxed);
+    }
+    {
+        let mut inbox = h.inbox.lock().unwrap();
+        inbox.push_back(m.clone());
+        while inbox.len() > INBOX_KEEP {
+            inbox.pop_front();
+        }
+    }
+    {
+        let mut s = h.state.lock().unwrap();
+        s.head = s.head.max(seq);
+        s.unread += 1;
+    }
+    let _ = h.feed.send(m);
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn push_for_test(h: &AgentHandle, m: Value) -> bool {
+    take(h, m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Rec(Mutex<Vec<WakeAsk>>);
+    impl Harness for Rec {
+        fn wake(&self, ask: WakeAsk) -> Result<(), String> {
+            self.0.lock().unwrap().push(ask);
+            Ok(())
+        }
+    }
+    struct Nil;
+    impl Dialer for Nil {
+        fn dial(&self, _: &SeatKey, _: u64) -> Result<crate::relay::Dial, String> {
+            Err("offline".into())
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn schedule_wakes_and_inbox_dedupes() {
+        let rec = Arc::new(Rec(Mutex::new(vec![])));
+        let spec = AgentSpec { channel: "main".into(), agent: "wren".into(), harness: "claude".into(), dir: "/w".into(),
+                               seat: None, session: Some("s1".into()), worktree: None, brief: Some("you review".into()) };
+        let h = start(spec, &RelayHub::default(), Arc::new(Nil), rec.clone());
+        assert!(push_for_test(&h, json!({"seq": 1, "text": "a"})));
+        assert!(!push_for_test(&h, json!({"seq": 1, "text": "a"})));
+        assert!(push_for_test(&h, json!({"seq": 2, "text": "b"})));
+        assert_eq!(h.after(1).len(), 1);
+        h.tell(Ctl::Due("standup".into()));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let w = rec.0.lock().unwrap().clone();
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].why, "standup");
+        assert_eq!(w[0].unread, 2);
+        assert_eq!(w[0].brief.as_deref(), Some("you review"));
+        h.tell(Ctl::Read);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(h.state.lock().unwrap().unread, 0);
+    }
+}
