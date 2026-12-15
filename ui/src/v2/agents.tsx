@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { endedKey, endedNow } from "@kiwi/core/finished.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
-import { NO_AREA, suggest, type Rewire, type Score } from "@kiwi/core/outcomes.ts"
-import { prefFor, ROLE_FACT, ROLE_NAMES, rolePrefText, rolesOf } from "@kiwi/core/roles.ts"
+import { NO_AREA, type Score } from "@kiwi/core/outcomes.ts"
+import { prefFor, ROLE_NAMES, rolesOf } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { taskId } from "@kiwi/core/state.ts"
@@ -359,77 +359,6 @@ export function scoreLine(scores: readonly Score[], harness: string): string {
     .join(" · ")
 }
 
-export function ScoreLine({ scores, harness }: { scores: readonly Score[]; harness: string | null }) {
-  const line = harness ? scoreLine(scores, harness) : ""
-  if (!line) return null
-  return (
-    <p className="v2-role-score" title={t("v2.rewire.score.note")}>
-      {line}
-    </p>
-  )
-}
-
-export function Rewires({ channel }: { channel: Channel }) {
-  const { app } = useApp()
-  const roles = rolesOf(new Map((channel.facts ?? []).map((f) => [f.key, { value: f.value }])))
-  const found = suggest(channel.scores ?? [], roles).filter((r): r is Rewire & { role: RoleName } => (ROLE_NAMES as readonly string[]).includes(r.role))
-  if (!found.length || !channel.youOwn) return null
-  return (
-    <div className="v2-rewires">
-      {found.map((r) => (
-        <div key={r.role} className="v2-rewire">
-          <p>
-            {t("v2.rewire.why", {
-              to: harnessName(r.to as SpawnHarness),
-              better: pct(r.better),
-              area: r.area,
-              from: harnessName(r.from as SpawnHarness),
-              worse: pct(r.worse),
-            })}
-          </p>
-          <button
-            type="button"
-            className="v2-new-go"
-            onClick={() => {
-              const was = roles.get(r.role)
-              app.actions.setFact(
-                channel.code,
-                `${ROLE_FACT}${r.role}`,
-                rolePrefText({ ...(was && was.harness === r.to ? was : {}), harness: r.to as SpawnHarness, ...(was?.needs ? { needs: was.needs } : {}), ...(was?.more ? { more: was.more } : {}) })
-              )
-            }}
-          >
-            {t("v2.rewire.apply", { role: ROLE_WORDS[r.role](), to: harnessName(r.to as SpawnHarness) })}
-          </button>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-export function NeedsField({ who, needs, onChange }: { who: string; needs: readonly string[]; onChange: (needs: string[]) => void }) {
-  const [text, setText] = useState(needs.join(", "))
-  const commit = () => {
-    const next = cleanNeeds(text)
-    if (next.join(",") !== needs.join(",")) onChange(next)
-  }
-  return (
-    <input
-      className="v2-role-pick v2-model-field"
-      aria-label={t("v2.agents.needs", { role: who })}
-      placeholder={t("v2.agents.needs.free")}
-      spellCheck={false}
-      autoComplete="off"
-      value={text}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") commit()
-      }}
-    />
-  )
-}
-
 export function gateOf(needs: readonly string[], agents: readonly Pick<Person, "name" | "has">[]): { fit: string[]; missing: string[] } {
   const fit = agents.filter((a) => fits({ tools: a.has ?? [] }, needs).ok).map((a) => a.name)
   return { fit, missing: fit.length ? [] : missingAcross(needs, agents) }
@@ -440,13 +369,4 @@ function missingAcross(needs: readonly string[], agents: readonly Pick<Person, "
     const { missing } = fits({ tools: a.has ?? [] }, needs)
     return missing.length < best.length ? missing : best
   }, cleanNeeds(needs))
-}
-
-export function Gate({ needs, agents }: { needs: readonly string[]; agents: readonly Person[] }) {
-  const { fit, missing } = gateOf(needs, agents)
-  return (
-    <p className={cx("v2-role-gate", !fit.length && "is-shut")} title={fit.length ? fit.join(", ") : undefined}>
-      {fit.length ? t("v2.agents.gate.open", { needs: needs.join(", "), fit: fit.length, all: agents.length }) : t("v2.agents.gate.shut", { missing: missing.join(", ") })}
-    </p>
-  )
 }

@@ -92,7 +92,6 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
             <div className="v2-sheet-body set-body" key={section}>
               <header className="set-head">
                 <h2 className="set-title">{t(sections.find(([id]) => id === section)![1])}</h2>
-                {section === "routing" && <p className="set-lede">{t("v2.route.note")}</p>}
                 {section === "memory" && <p className="set-lede">{t("v2.memory.note")}</p>}
                 {section === "schedules" && <p className="set-lede">{t("v2.sched.note")}</p>}
               </header>
