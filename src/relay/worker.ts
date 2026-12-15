@@ -7,7 +7,8 @@
 
 import { DurableObject } from "cloudflare:workers";
 import * as Layer from "effect/Layer";
-import { CLOSE_CLOSED, CLOSE_REMOVED, GONE_WORDS, PING, PONG } from "@kiwi/core/protocol.ts";
+import { CLOSE_CLOSED, CLOSE_REMOVED, GONE_WORDS, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
+import { MUX_PATH, muxSession, refusedCode, type DialRoom } from "./mux.ts";
 import { NotFound, Refused, TooMany, UpdateRequired } from "./failures.ts";
 import { githubHumanAuth, Human, NO_ONE, type HumanAuth } from "./human.ts";
 import { isAdminPath, onAdminHttp, type PeopleAdmin } from "./admin.ts";
@@ -844,9 +845,49 @@ function close(ws: WebSocket, code: number, reason: string): void {
   }
 }
 
-export default {
+/**
+ * `/v1/mux`: one client socket carrying many room sockets. Each room is opened through this
+ * same handler with the client's own path, query and token, so it passes every check a
+ * direct room socket does, then its socket is piped to the client.
+ */
+function muxSocket(req: Request, env: Env): Response {
+  if (req.headers.get("upgrade") !== "websocket") return withCors(errorResponse(new UpdateRequired({ message: "expected websocket" })));
+  const origin = new URL(req.url).origin;
+  const ip = req.headers.get("cf-connecting-ip");
+  const dial: DialRoom = async (room, query, auth, on) => {
+    const headers = new Headers({ upgrade: "websocket", "sec-websocket-protocol": `${WS_PROTOCOL}, ${auth}` });
+    if (ip) headers.set("cf-connecting-ip", ip);
+    const res = await relayWorker.fetch(new Request(`${origin}/v1/rooms/${room}/ws${query ? `?${query}` : ""}`, { headers }), env);
+    const ws = res.webSocket;
+    if (!ws) {
+      const why = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? `refused (${res.status})`;
+      throw Object.assign(new Error(why), { code: refusedCode(res.status) });
+    }
+    ws.accept();
+    ws.addEventListener("message", (e) => on.frame(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer)));
+    ws.addEventListener("close", (e) => on.closed(e.code, e.reason));
+    ws.addEventListener("error", () => on.closed(1006, "the room socket failed"));
+    return { send: (f) => ws.send(f), close: (code, reason) => ws.close(code, reason) };
+  };
+  const { 0: client, 1: server } = new WebSocketPair();
+  server.accept();
+  const session = muxSession((f) => {
+    try {
+      server.send(f);
+    } catch {
+      // The client is gone; close() below tidies up.
+    }
+  }, dial);
+  server.addEventListener("message", (e) => session.message(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer)));
+  server.addEventListener("close", () => session.close());
+  server.addEventListener("error", () => session.close());
+  return new Response(null, { status: 101, webSocket: client, headers: req.headers.get("sec-websocket-protocol")?.includes(WS_PROTOCOL) ? { "sec-websocket-protocol": WS_PROTOCOL } : {} });
+}
+
+const relayWorker = {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
+    if (url.pathname === MUX_PATH) return muxSocket(req, env);
     if (url.pathname === "/v1/config") return withCors(relayConfig(human(env), env.GITHUB_APP_CLIENT_ID));
     // The desktop app's renderer isn't served by the relay: /v1/* answers any origin.
     if (req.method === "OPTIONS" && url.pathname.startsWith("/v1/")) return corsPreflight();
@@ -918,7 +959,9 @@ export default {
     if (PAGE_PATH.test(route.rest)) return withCors(await edgePage(req, route.roomId, route.rest, pageSecret(env.KIWI_PAGE_KEY), edgeCache, () => toRoom(env, route.roomId, req), Date.now()));
     return toRoom(env, route.roomId, req);
   },
-} satisfies ExportedHandler<Env>;
+} satisfies ExportedHandler<Env> & { fetch(req: Request, env: Env): Promise<Response> };
+
+export default relayWorker;
 
 /**
  * Forward a request to its room's Durable Object. The platform can refuse one
