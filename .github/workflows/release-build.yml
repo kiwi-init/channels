@@ -443,9 +443,11 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  # Windows stays on Electrobun under either shell for now: the kiwi.exe the Electron app bundles prints nothing on
+  # Windows (el-release-check, Dec 15), and the Electrobun app runs kiwi.js on its own bun.exe instead.
   desktop-windows-eb:
     needs: version
-    if: needs.version.outputs.shell == 'eb'
+    if: needs.version.outputs.shell == 'eb' || needs.version.outputs.shell == 'el'
     runs-on: depot-windows-2025
     timeout-minutes: 60
     defaults:
@@ -528,7 +530,6 @@ jobs:
           - { os: depot-macos-26, platform: mac, arch: arm64 }
           - { os: depot-ubuntu-24.04, platform: linux, arch: x64 }
           - { os: depot-ubuntu-24.04-arm, platform: linux, arch: arm64 }
-          - { os: depot-windows-2025, platform: win, arch: x64 }
     defaults:
       run:
         shell: bash
