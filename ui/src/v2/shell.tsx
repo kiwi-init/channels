@@ -15,7 +15,7 @@ import { holdStill } from "~/kit/hold-still"
 import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
-import { ago } from "~/kit/time"
+import { ago, useNow } from "~/kit/time"
 import type { Channel, Task } from "~/model"
 import { openAsks } from "~/needs/open"
 import { useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
@@ -62,6 +62,7 @@ const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
 const BASE_TITLE = "Channels"
+const AGES_TICK_MS = 30_000
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
 const COLUMN_KEY = "kiwi:v2:column"
@@ -635,6 +636,7 @@ function Home() {
   const cards = projectCards(app.channels, app.home)
   const asked = askedTiles(app.channels)
   const listed = cards.length + asked.length
+  const now = useNow(listed > 0 ? AGES_TICK_MS : null)
   return (
     <main className="v2-home">
       <div className="v2-index">
@@ -672,7 +674,7 @@ function Home() {
                       {card.needsYou > 0 && <span className="is-needs">{t("v2.channel.needs", { count: card.needsYou })}</span>}
                       {card.working > 0 && <span>{t("v2.channel.working", { count: card.working })}</span>}
                     </span>
-                    <span className="v2-index-time num">{ago(card.last)}</span>
+                    <span className="v2-index-time num">{ago(card.last, now)}</span>
                   </button>
                 </li>
               ))}
@@ -681,7 +683,7 @@ function Home() {
                   <button type="button" className="v2-index-row is-asked" onClick={() => go({ to: "channel", code: tile.code })}>
                     <span className="v2-index-name">{tile.title}</span>
                     <span className="v2-index-who">{t("v2.join.home.waiting")}</span>
-                    <span className="v2-index-time num">{ago(tile.last)}</span>
+                    <span className="v2-index-time num">{ago(tile.last, now)}</span>
                   </button>
                 </li>
               ))}
