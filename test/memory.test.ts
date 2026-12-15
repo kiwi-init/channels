@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isMemoryKey, isSettingKey, isTopic, memoryIndex, memoryOf, MEMORY_RULE, nearTopics, readsAsMemory, SETTING_KEYS, SETTING_PREFIXES, summaryOf, topicOf } from "@kiwi/core/memory.ts";
+import { isMemoryKey, isSettingKey, isTopic, memoryIndex, memoryOf, MEMORY_RULE, nearTopics, summaryOf, topicOf } from "@kiwi/core/memory.ts";
 import { endedKey } from "@kiwi/core/finished.ts";
 import { AREA_FACT, ROLE_FACT, ROUTE_FACT } from "@kiwi/core/roles.ts";
 import { RAN_FACT, SCHEDULE_FACT } from "@kiwi/core/schedules.ts";
@@ -23,8 +23,6 @@ describe("project memory", () => {
     expect(isMemoryKey("memory.prefs")).toBe(true);
     expect(isMemoryKey("staging")).toBe(false);
     expect(isMemoryKey("memory.Bad Topic")).toBe(false);
-    expect(readsAsMemory("staging")).toBe(true);
-    expect(readsAsMemory("role.reviewer")).toBe(false);
   });
 
   test("an older plain note reads under its key as a topic, and a memory note on that topic wins", () => {
@@ -34,7 +32,7 @@ describe("project memory", () => {
       ["Prefs", { value: "old", by: "maya", ts: 1 }],
     ]);
     expect(memoryOf(old)).toEqual([
-      { topic: "release-date", key: "release.date", text: "Friday", by: "win", ts: 5, expires: 99 },
+      { topic: "release-date", key: "release.date", text: "Friday", by: "win", ts: 5 },
       { topic: "prefs", key: "memory.prefs", text: "new", by: "maya", ts: 2 },
     ]);
   });
@@ -42,8 +40,7 @@ describe("project memory", () => {
   test("the setting keys kept out of memory match the keys the app writes", () => {
     for (const key of [`${ROLE_FACT}x`, `${ROUTE_FACT}x`, `${AREA_FACT}x`, `${SCHEDULE_FACT}x`, `${RAN_FACT}x`, endedKey("x"), leadCheckpointKey("x"), "answering #3", "flow", "next"])
       expect(isSettingKey(key)).toBe(true);
-    expect(SETTING_PREFIXES.length + SETTING_KEYS.length).toBe(10);
-    expect(isSettingKey("staging")).toBe(false);
+    for (const key of ["staging", "flow.x", "nextjs", "roles", "memory.x"]) expect(isSettingKey(key)).toBe(false);
   });
 
   test("a topic is typed loosely and stored as a short slug", () => {

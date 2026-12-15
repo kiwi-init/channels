@@ -1,10 +1,11 @@
 import * as Effect from "effect/Effect";
 import { parseDuration } from "@kiwi/core/format.ts";
-import { isTopic, MEMORY_MAX, memoryIndex, memoryKey, memoryNote, memoryOf, nearTopics, topicOf } from "@kiwi/core/memory.ts";
+import { isTopic, MEMORY_MAX, memoryIndex, memoryNote, memoryOf, nearTopics, topicOf } from "@kiwi/core/memory.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, out, readSession, session } from "../context.ts";
 import { text } from "../input.ts";
 
+const memoryKey = (topic: string): string => `memory.${topic}`;
 const USAGE = 'usage: kiwi memory [TOPIC [TEXT | --file note.md | --append "…" | --clear] [--ttl 7d]]';
 
 export const memoryList = Effect.gen(function* () {
