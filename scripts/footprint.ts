@@ -60,13 +60,14 @@ export function judge(measured: Record<string, number>, budgets: Budgets, platfo
 export function classify(exe: string, argv: readonly string[], stubDir: string): Pick<Proc, "kind" | "role"> {
   const cmd = argv.join(" ");
   if (stubDir && cmd.includes(stubDir)) return { kind: "harness", role: "harness" };
-  const base = path.basename(exe.replace(/ \(deleted\)$/, ""));
-  const first = path.basename(argv[0] ?? "");
-  if (base.startsWith("kiwi") || first.startsWith("kiwi")) {
+  const leaf = (file: string): string => file.split(/[\\/]/).pop() ?? "";
+  const base = leaf(exe.replace(/ \(deleted\)$/, ""));
+  const first = leaf(argv[0] ?? "");
+  if (/^kiwi/i.test(base) || /^kiwi/i.test(first)) {
     const verb = argv.slice(1).find((a) => !a.startsWith("-")) ?? "cli";
     return { kind: "kiwi", role: verb === "daemon" ? "daemon" : verb === "run" ? "runner" : verb === "hook" ? "hook" : verb === "listen" ? "listen" : verb };
   }
-  if (base === "channels" || base === "chrome_crashpad_handler" || cmd.includes("Channels.app/Contents/") || /\.AppImage$/.test(base) || /\.AppImage$/.test(first)) {
+  if (/^(channels|channels\.exe|chrome_crashpad_handler)$/i.test(base || first) || cmd.includes("Channels.app/Contents/") || /\.AppImage$/.test(base) || /\.AppImage$/.test(first)) {
     const type = /--type=(\S+)/.exec(cmd)?.[1];
     return { kind: "app", role: type ? `app ${type}` : "app main" };
   }
@@ -127,7 +128,58 @@ export function parsePs(out: string, root: string, stubDir: string): Map<number,
   return all;
 }
 
-export function scan(home: string, stubDir: string, root: string = path.dirname(home)): Proc[] {
+interface WinRow {
+  ProcessId: number;
+  ParentProcessId: number;
+  CommandLine: string | null;
+  ExecutablePath: string | null;
+  WorkingSetSize: number;
+  KernelModeTime: number;
+  UserModeTime: number;
+  CreationDate: string | null;
+}
+
+export function parseWin(json: string, root: string, stubDir: string, now: number = Date.now()): Map<number, Seen> {
+  const all = new Map<number, Seen>();
+  const parsed = JSON.parse(json || "[]") as WinRow | WinRow[];
+  const lower = root.toLowerCase();
+  for (const row of Array.isArray(parsed) ? parsed : [parsed]) {
+    if (row.ProcessId === process.pid) continue;
+    const exe = row.ExecutablePath ?? "";
+    const command = row.CommandLine ?? exe;
+    const rest = command.startsWith('"') ? command.slice(command.indexOf('"', 1) + 1) : command.slice(command.split(" ")[0]!.length);
+    const argv = [exe || command.split(" ")[0]!.replaceAll('"', ""), ...rest.trim().split(/\s+/).filter(Boolean)];
+    const { kind, role } = classify(exe, argv, stubDir);
+    const born = /\/Date\((\d+)\)\//.exec(row.CreationDate ?? "")?.[1];
+    all.set(row.ProcessId, {
+      pid: row.ProcessId,
+      ppid: row.ParentProcessId,
+      exe,
+      argv,
+      rssKb: Math.round(row.WorkingSetSize / 1024),
+      ticks: Math.round(((row.KernelModeTime + row.UserModeTime) / 1e7) * TICK),
+      ageS: born ? Math.round((now - Number(born)) / 1000) : 0,
+      kind,
+      role,
+      mine: command.toLowerCase().includes(lower) || exe.toLowerCase().includes(lower),
+    });
+  }
+  return all;
+}
+
+export async function scan(home: string, stubDir: string, root: string = path.dirname(home)): Promise<Proc[]> {
+  if (process.platform === "win32") {
+    const ps = Bun.spawn(
+      [
+        "powershell",
+        "-NoProfile",
+        "-Command",
+        "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine,ExecutablePath,WorkingSetSize,KernelModeTime,UserModeTime,CreationDate | ConvertTo-Json -Compress",
+      ],
+      { stdout: "pipe", stderr: "ignore" },
+    );
+    return theirs(parseWin(await new Response(ps.stdout).text(), root, stubDir));
+  }
   if (process.platform === "darwin") {
     const ps = spawnSync("ps", ["-axww", "-o", "pid=,ppid=,rss=,time=,etime=,command="], { encoding: "utf8" });
     return theirs(parsePs(ps.stdout ?? "", root, stubDir));
@@ -222,7 +274,7 @@ export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[
       const st = fs.lstatSync(full, { throwIfNoEntry: false });
       if (!st || skip.includes(full)) continue;
       if (st.isDirectory()) walk(full);
-      else if (st.isFile() && /^kiwi/.test(name) && st.size > MB && st.mode & 0o111) found.push(full);
+      else if (st.isFile() && /^kiwi/.test(name) && st.size > MB && (process.platform === "win32" ? name.endsWith(".exe") : st.mode & 0o111)) found.push(full);
     }
   };
   walk(dir);
@@ -403,6 +455,7 @@ async function main(): Promise<void> {
   const claudeDir = path.join(root, "claude");
   for (const d of [home, project, stubDir, claudeDir]) fs.mkdirSync(d, { recursive: true });
   stubHarness(path.join(stubDir, "claude"), events, Number(values.blob));
+  if (process.platform === "win32") fs.writeFileSync(path.join(stubDir, "claude.cmd"), `@bun "%~dp0claude" %*\r\n`);
   fs.writeFileSync(path.join(project, ".gitignore"), "node_modules/\n");
   fs.writeFileSync(path.join(project, "README.md"), "# project\n");
   git(project, "init", "-q", "-b", "main");
@@ -412,14 +465,24 @@ async function main(): Promise<void> {
   const relay = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: path.join(root, "relay"), devNoRateLimits: true });
   const relayUrl = relay.url.origin;
   const kiwiHome = path.join(home, ".kiwi");
-  const kiwiBin = path.join(kiwiHome, "bin", "kiwi");
+  const kiwiBin = path.join(kiwiHome, "bin", process.platform === "win32" ? "kiwi.exe" : "kiwi");
   const userEnv: Record<string, string> = {
     HOME: home,
+    USERPROFILE: home,
+    ...(process.platform === "win32"
+      ? {
+          SystemRoot: process.env["SystemRoot"] ?? "C:\\Windows",
+          TEMP: os.tmpdir(),
+          TMP: os.tmpdir(),
+          APPDATA: path.join(home, "AppData", "Roaming"),
+          LOCALAPPDATA: path.join(home, "AppData", "Local"),
+        }
+      : {}),
     USER: os.userInfo().username,
     SHELL: "/bin/bash",
     LANG: "C.UTF-8",
     TMPDIR: os.tmpdir(),
-    PATH: `${stubDir}:${path.dirname(kiwiBin)}:${process.env["PATH"] ?? "/usr/bin:/bin"}`,
+    PATH: [stubDir, path.dirname(kiwiBin), process.env["PATH"] ?? "/usr/bin:/bin"].join(path.delimiter),
     CLAUDE_CONFIG_DIR: claudeDir,
     KIWI_NO_HOOKS: "1",
     KIWI_RELAY: relayUrl,
@@ -431,7 +494,7 @@ async function main(): Promise<void> {
   const sections: string[] = [];
   const skip = [project];
   let app: ChildProcess | null = null;
-  const snap = (): Proc[] => scan(home, stubDir, root);
+  const snap = (): Promise<Proc[]> => scan(home, stubDir, root);
 
   const kiwi = async (args: string[], env: Record<string, string> = {}, cwd = project): Promise<{ code: number; out: string; err: string }> => {
     const p = Bun.spawn([kiwiBin, ...args], { cwd, env: { ...userEnv, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 120_000 });
@@ -439,8 +502,8 @@ async function main(): Promise<void> {
     return { code, out, err };
   };
 
-  const cleanup = (): void => {
-    for (const p of snap()) {
+  const cleanup = async (): Promise<void> => {
+    for (const p of await snap()) {
       try {
         process.kill(p.pid, "SIGKILL");
       } catch {
@@ -448,16 +511,20 @@ async function main(): Promise<void> {
       }
     }
     relay.stop(true);
-    if (!values.keep) fs.rmSync(root, { recursive: true, force: true });
+    if (!values.keep) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 1_000 });
   };
 
   try {
     const t0 = Date.now();
     if (values.app) {
       const bundle = values.app.replace(/\/$/, "").endsWith(".app");
-      const image = path.join(home, "Applications", bundle ? "Channels.app" : "Channels.AppImage");
+      const installer = values.app.toLowerCase().endsWith(".exe");
+      const image = installer ? path.join(home, "AppData", "Local", "Programs", "Channels") : path.join(home, "Applications", bundle ? "Channels.app" : "Channels.AppImage");
       fs.mkdirSync(path.dirname(image), { recursive: true });
-      if (bundle) {
+      if (installer) {
+        const setup = spawnSync(values.app, ["/S", `/D=${image}`], { env: { ...process.env, ...userEnv } });
+        if (setup.status !== 0) throw new Error(`footprint: the installer exited ${setup.status}: ${setup.stderr}`);
+      } else if (bundle) {
         const copied = spawnSync("ditto", [values.app, image]);
         if (copied.status !== 0) throw new Error(`footprint: ditto ${values.app}: ${copied.stderr}`);
       } else {
@@ -465,17 +532,18 @@ async function main(): Promise<void> {
         fs.chmodSync(image, 0o755);
       }
       measured["install.app_mb"] = mb(diskBytes(image));
-      skip.push(path.dirname(image));
+      skip.push(installer ? image : path.dirname(image));
       const display = process.platform !== "linux" || process.env["DISPLAY"] ? [] : ["xvfb-run", "-a", "-s", "-screen 0 1280x800x24"];
-      const cmd = [...display, bundle ? path.join(image, "Contents", "MacOS", "Channels") : image, ...(bundle ? [] : ["--no-sandbox"])];
+      const start = installer ? path.join(image, "Channels.exe") : bundle ? path.join(image, "Contents", "MacOS", "Channels") : image;
+      const cmd = [...display, start, ...(bundle || installer ? [] : ["--no-sandbox"])];
       const log = fs.openSync(path.join(root, "app.log"), "a");
       app = spawn(cmd[0]!, cmd.slice(1), {
         cwd: home,
         env: { ...userEnv, APPIMAGE_EXTRACT_AND_RUN: "1", ...(bundle ? { CFFIXED_USER_HOME: home } : {}), ...(process.env["DISPLAY"] ? { DISPLAY: process.env["DISPLAY"] } : {}) },
         stdio: ["ignore", log, log],
-        detached: true,
+        detached: process.platform !== "win32",
       });
-      await until(() => fs.existsSync(kiwiBin) && snap().some((p) => p.role === "daemon"), "the app to place kiwi and start its daemon", 120_000);
+      await until(async () => fs.existsSync(kiwiBin) && (await snap()).some((p) => p.role === "daemon"), "the app to place kiwi and start its daemon", 120_000);
     } else {
       fs.mkdirSync(path.dirname(kiwiBin), { recursive: true });
       fs.copyFileSync(values.cli!, kiwiBin);
@@ -551,8 +619,8 @@ async function main(): Promise<void> {
     let peak: Proc[] = [];
     let peakRss = 0;
     const roleRss: Record<string, number> = {};
-    const sample = (): void => {
-      const procs = snap();
+    const sample = async (): Promise<void> => {
+      const procs = await snap();
       const kiwis = procs.filter((p) => p.kind === "kiwi" && p.ageS >= 10);
       const rss = kiwis.reduce((s, p) => s + p.rssKb, 0);
       if (kiwis.length > peak.filter((p) => p.kind === "kiwi").length || rss > peakRss) peak = procs;
@@ -563,7 +631,7 @@ async function main(): Promise<void> {
       for (const p of procs) roleRss[p.kind === "app" ? "app" : p.role] = Math.max(roleRss[p.kind === "app" ? "app" : p.role] ?? 0, p.rssKb);
       measured["rss.app_total_mb"] = Math.max(measured["rss.app_total_mb"] ?? 0, Math.round(procs.filter((p) => p.kind === "app").reduce((s, p) => s + p.rssKb, 0) / 1024));
     };
-    const sampler = setInterval(sample, 2_000);
+    const sampler = setInterval(() => void sample(), 2_000);
     measured["disk.kiwi_state_peak_mb"] = 0;
     const diskSampler = setInterval(() => {
       measured["disk.kiwi_state_peak_mb"] = Math.max(measured["disk.kiwi_state_peak_mb"]!, mb(stateBytes(kiwiHome)));
@@ -579,7 +647,7 @@ async function main(): Promise<void> {
     }
     clearInterval(sampler);
     clearInterval(diskSampler);
-    sample();
+    await sample();
     const replied = readEvents(events).filter((e) => e.ev === "replied" && e.code === 0).length;
     measured["work.replies_missing_pct"] = sent ? Math.round(((sent - Math.min(sent, replied)) / sent) * 100) : 0;
     measured["procs.kiwi_per_agent"] = Math.round(((measured["procs.kiwi_peak"]! - measured["procs.daemons_peak"]!) / agents) * 100) / 100;
@@ -589,10 +657,10 @@ async function main(): Promise<void> {
     sections.push("### Processes at the busiest moment", "", "```", "    pid   rss       kind    role", table(peak), "```", "");
 
     await Bun.sleep(20_000);
-    const before = new Map(snap().map((p) => [p.pid, p]));
+    const before = new Map((await snap()).map((p) => [p.pid, p]));
     const idleMs = 30_000;
     await Bun.sleep(idleMs);
-    const after = snap();
+    const after = await snap();
     const cpu = (kind: Proc["kind"], role?: string): number => {
       let ticks = 0;
       for (const p of after) {
@@ -609,11 +677,16 @@ async function main(): Promise<void> {
       const ended = await kiwi(["end", h, "footprint run: the work is done"], asLead);
       if (ended.code !== 0) notes.push(`\`kiwi end ${h}\` failed: ${(ended.err || ended.out).trim().slice(0, 300)}`);
     }
-    await until(() => workers.every((h) => !snap().some((p) => p.role === "runner" && p.argv.join(" ").includes(h))), "ended workers' runners to stop", 90_000).catch((e: Error) =>
-      notes.push(e.message),
-    );
+    await until(
+      async () => {
+        const procs = await snap();
+        return workers.every((h) => !procs.some((p) => p.role === "runner" && p.argv.join(" ").includes(h)));
+      },
+      "ended workers' runners to stop",
+      90_000,
+    ).catch((e: Error) => notes.push(e.message));
     await Bun.sleep(5_000);
-    const afterEnd = snap();
+    const afterEnd = await snap();
     measured["procs.kiwi_after_end"] = afterEnd.filter((p) => p.kind === "kiwi").length;
     measured["rss.app_after_end_mb"] = Math.round(afterEnd.filter((p) => p.kind === "app").reduce((s, p) => s + p.rssKb, 0) / 1024);
     measured["procs.harness_after_end"] = afterEnd.filter((p) => p.kind === "harness").length;
@@ -631,8 +704,8 @@ async function main(): Promise<void> {
     measured["install.broken_launchers"] = broken.length;
     for (const b of broken) notes.push(`Dangling launcher: ${b.replaceAll(home, "~")}.`);
     const lines = pathLines(home);
-    measured["install.path_lines"] = Math.max(0, ...Object.values(lines));
-    if (measured["install.path_lines"] > 1) notes.push(`The shell profile adds ~/.kiwi/bin to PATH more than once: ${JSON.stringify(lines)}.`);
+    if (process.platform !== "win32") measured["install.path_lines"] = Math.max(0, ...Object.values(lines));
+    if ((measured["install.path_lines"] ?? 0) > 1) notes.push(`The shell profile adds ~/.kiwi/bin to PATH more than once: ${JSON.stringify(lines)}.`);
     sections.push(
       "### Biggest things on disk after the agents ended",
       "",
@@ -652,20 +725,24 @@ async function main(): Promise<void> {
 
     await kiwi(["run", "--stop"], asLead);
     if (app?.pid) {
-      try {
-        process.kill(-app.pid, "SIGTERM");
-      } catch {
-        // The app already quit.
+      const mains = (await snap()).filter((x) => x.kind === "app" && x.role === "app main");
+      if (process.platform === "win32") for (const p of mains) spawnSync("taskkill", ["/PID", String(p.pid)]);
+      else {
+        try {
+          process.kill(-app.pid, "SIGTERM");
+        } catch {
+          // The app already quit.
+        }
+        for (const p of mains) process.kill(p.pid, "SIGTERM");
       }
-      for (const p of snap().filter((x) => x.kind === "app" && x.role === "app main")) process.kill(p.pid, "SIGTERM");
     }
     await Bun.sleep(10_000);
-    const left = snap();
+    const left = await snap();
     measured["procs.left_after_quit"] = left.filter((p) => p.kind !== "harness" && p.role !== "daemon").length;
     measured["procs.daemon_after_quit"] = left.filter((p) => p.role === "daemon").length;
     if (left.length) sections.push("### Still running after the app quit and every agent stopped", "", "```", table(left), "```", "");
   } finally {
-    cleanup();
+    await cleanup();
   }
 
   const findings = judge(measured, budgets);

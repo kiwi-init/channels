@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { brokenLaunchers, classify, judge, kiwiBinaries, launcherTargets, parsePs, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
+import { brokenLaunchers, classify, judge, kiwiBinaries, launcherTargets, parsePs, parseWin, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
 
 const made: string[] = [];
 const scratch = (): string => {
@@ -118,4 +118,50 @@ test("a budget can hold a different ceiling on one platform", () => {
   const budgets = { budgets: { rss: { max: 100, platform: { darwin: 150 }, unit: "MB", what: "rss" } } };
   expect(judge({ rss: 120 }, budgets, "linux")[0]!.over).toBe(true);
   expect(judge({ rss: 120 }, budgets, "darwin")[0]!.over).toBe(false);
+});
+
+test("Windows process rows become processes: the quoted program, its CPU time in 100 ns units, and whose they are", () => {
+  const root = "C:\\Users\\runner\\AppData\\Local\\Temp\\kiwi-footprint-x";
+  const rows = [
+    {
+      ProcessId: 10,
+      ParentProcessId: 1,
+      CommandLine: `"${root}\\home\\.kiwi\\bin\\kiwi.exe" daemon`,
+      ExecutablePath: `${root}\\home\\.kiwi\\bin\\kiwi.exe`,
+      WorkingSetSize: 80 * 1024 * 1024,
+      KernelModeTime: 5_000_000,
+      UserModeTime: 5_000_000,
+      CreationDate: "/Date(1000000)/",
+    },
+    {
+      ProcessId: 11,
+      ParentProcessId: 12,
+      CommandLine: `"C:\\Program Files\\Git\\cmd\\git.exe" worktree add`,
+      ExecutablePath: "C:\\Program Files\\Git\\cmd\\git.exe",
+      WorkingSetSize: 1024,
+      KernelModeTime: 0,
+      UserModeTime: 0,
+      CreationDate: null,
+    },
+    {
+      ProcessId: 12,
+      ParentProcessId: 1,
+      CommandLine: `"${root.toUpperCase()}\\HOME\\APPDATA\\LOCAL\\PROGRAMS\\CHANNELS\\CHANNELS.EXE" --type=renderer`,
+      ExecutablePath: null,
+      WorkingSetSize: 2048,
+      KernelModeTime: 0,
+      UserModeTime: 0,
+      CreationDate: null,
+    },
+  ];
+  const all = parseWin(JSON.stringify(rows), root, `${root}\\harness-bin`, 61_000_000);
+  expect([...all.values()].map((p) => [p.pid, p.kind, p.role, p.mine])).toEqual([
+    [10, "kiwi", "daemon", true],
+    [11, "other", "git.exe", false],
+    [12, "app", "app renderer", true],
+  ]);
+  expect(all.get(10)!.ticks).toBe(100);
+  expect(all.get(10)!.ageS).toBe(60_000);
+  expect(all.get(10)!.rssKb).toBe(80 * 1024);
+  expect(parseWin(JSON.stringify(rows[0]), root, "").size).toBe(1);
 });
