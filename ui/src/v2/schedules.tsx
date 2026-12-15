@@ -166,6 +166,12 @@ function ScheduleForm({ initial, taken, onCancel, onSave, onRemove }: { initial?
         e.preventDefault()
         if (ready) onSave({ name: slug, when: when!, prompt: prompt.trim(), ...(initial?.off ? { off: true as const } : {}) })
       }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return
+        e.preventDefault()
+        e.stopPropagation()
+        onCancel()
+      }}
     >
       <label className="v2-sched-field">
         <span>{t("v2.sched.name")}</span>
