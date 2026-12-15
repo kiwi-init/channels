@@ -12,6 +12,7 @@ import { kitOf, spawnChoices } from "~/live/harness-rows"
 import type { Actions, Channel } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
 import { FolderPick, folderName, noteFolder, usableFolder } from "~/v2/folder-pick"
+import { useNow } from "~/kit/time"
 import { tally } from "~/v2/lead-state"
 import { ModelPick } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
@@ -311,18 +312,9 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
   )
 }
 
-function useTick(): number {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const tick = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(tick)
-  }, [])
-  return now
-}
-
 function StartingCard({ channel, at }: { channel: Channel; at: number | undefined }) {
   const actions = useActions()
-  const now = useTick()
+  const now = useNow(1000)
   const [opened] = useState(Date.now)
   const from = at ?? opened
   const asked = useSyncExternalStore(firstAsks.subscribe, firstAsks.get).get(channel.code)
