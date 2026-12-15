@@ -1,0 +1,1504 @@
+//! Port of the parts of src/seats.ts, src/hold.ts and src/tmux-pane.ts a hook uses: which seats
+//! a session works as from a directory, and the bookkeeping that keeps them its own.
+//! Rules are the TypeScript's, in the same order; see that file for the why of each.
+
+use super::config::{
+    self as cfgf, Binding, Config, agent, alias, n, omit, s, same_seat, seats_at, store,
+};
+use super::here::Here;
+use super::procs::{self, Env, Tree};
+use serde_json::{Map, Value, json};
+use sha2::Digest;
+use std::path::{Component, Path, PathBuf};
+
+/// A live process listening for an agent, and the session that started it when its harness says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listener {
+    pub alias: String,
+    pub agent: String,
+    pub harness: Option<String>,
+    pub session: Option<String>,
+    pub pid: Option<u32>,
+    pub cwd: Option<String>,
+}
+
+/// Everything a seat lookup reads besides config.json.
+pub struct Ctx<'a> {
+    pub home: &'a Path,
+    pub env: &'a Env,
+    pub tree: &'a Tree<'a>,
+    /// The hook's working directory: relative paths resolve against it.
+    pub cwd: &'a Path,
+    pub listeners: Vec<Listener>,
+    pub now: i64,
+}
+
+const STALE_MS: i64 = 12 * 3_600_000;
+const SEEN_EVERY_MS: i64 = 10 * 60_000;
+const KEPT_MS: i64 = 7 * 86_400_000;
+
+const SEAT_TOKEN: &str = "KIWI_SEAT_TOKEN";
+
+fn var<'a>(env: &'a Env, k: &str) -> Option<&'a str> {
+    env.get(k).map(String::as_str).filter(|v| !v.is_empty())
+}
+
+/// sha256 hex of a seat token (TS keyOf).
+pub fn key_of(token: &str) -> String {
+    sha2::Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The `kiwi up` launch this process belongs to (TS upLaunch).
+pub fn up_launch(env: &Env) -> Option<String> {
+    let token = var(env, SEAT_TOKEN)?;
+    (env.get("KIWI_UP").map(String::as_str) == Some("1")).then(|| key_of(token))
+}
+
+pub fn in_headless(env: &Env) -> bool {
+    env.get("KIWI_HEADLESS").map(String::as_str) == Some("1") && var(env, SEAT_TOKEN).is_some()
+}
+
+fn pid_of(b: &Map<String, Value>) -> Option<u32> {
+    n(b, "pid")
+        .filter(|p| *p > 0)
+        .and_then(|p| u32::try_from(p).ok())
+}
+
+pub fn holds_seat(b: &Binding, env: &Env) -> bool {
+    let Some(hold) = b.get("hold").and_then(Value::as_object) else {
+        return false;
+    };
+    var(env, SEAT_TOKEN).is_some_and(|t| s(hold, "key") == Some(key_of(t).as_str()))
+}
+
+fn holder_gone(hold: &Map<String, Value>, ctx: &Ctx) -> bool {
+    let Some(holder) = hold.get("holder").and_then(Value::as_object) else {
+        return false;
+    };
+    let Some(pid) = pid_of(holder) else {
+        return true;
+    };
+    if !ctx.tree.procs.alive(pid) {
+        return true;
+    }
+    match ctx.tree.procs.start(pid) {
+        Some(started) => Some(started.as_str()) != s(holder, "started"),
+        None => false,
+    }
+}
+
+fn held_away(b: &Binding, ctx: &Ctx) -> bool {
+    match b.get("hold").and_then(Value::as_object) {
+        Some(hold) => !holds_seat(b, ctx.env) && !holder_gone(hold, ctx),
+        None => false,
+    }
+}
+
+fn records_of(cfg: &Config, al: &str, ag: &str) -> Vec<Binding> {
+    let Some(b) = cfg.get("bindings").and_then(Value::as_object) else {
+        return vec![];
+    };
+    b.values()
+        .flat_map(|v| match v {
+            Value::Array(a) => a.iter().filter_map(Value::as_object).cloned().collect(),
+            Value::Object(o) => vec![o.clone()],
+            _ => vec![],
+        })
+        .filter(|b| alias(b) == al && agent(b) == ag)
+        .collect()
+}
+
+pub fn seat_held_away(cfg: &Config, al: &str, ag: &str, ctx: &Ctx) -> bool {
+    records_of(cfg, al, ag).iter().any(|b| held_away(b, ctx))
+}
+
+pub fn seat_holds(cfg: &Config, al: &str, ag: &str) -> i64 {
+    records_of(cfg, al, ag)
+        .iter()
+        .map(|b| n(b, "holds").unwrap_or(0))
+        .fold(0, i64::max)
+}
+
+fn has_channel(cfg: &Config, al: &str) -> bool {
+    cfgf::channel(cfg, al).is_some()
+}
+
+// ---- paths ---------------------------------------------------------------------------------
+
+fn lexical(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// TS path.resolve against the hook's directory.
+fn resolve(ctx: &Ctx, p: &str) -> String {
+    lexical(&ctx.cwd.join(p)).to_string_lossy().into_owned()
+}
+
+fn real(ctx: &Ctx, p: &str) -> String {
+    match std::fs::canonicalize(p) {
+        Ok(r) => r.to_string_lossy().into_owned(),
+        Err(_) => resolve(ctx, p),
+    }
+}
+
+fn dirname(d: &str) -> String {
+    Path::new(d)
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| d.to_string())
+}
+
+fn home_dir(ctx: &Ctx) -> Option<String> {
+    var(ctx.env, "HOME")
+        .or_else(|| var(ctx.env, "USERPROFILE"))
+        .map(str::to_string)
+        .or_else(|| std::env::var("HOME").ok())
+}
+
+/// The home folder and the filesystem root are too broad to bind.
+pub fn too_broad(ctx: &Ctx, dir: &str) -> bool {
+    let d = real(ctx, dir);
+    home_dir(ctx).is_some_and(|h| real(ctx, &h) == d) || dirname(&d) == d
+}
+
+fn within(ctx: &Ctx, path: &str, dir: &str) -> bool {
+    let p = real(ctx, path);
+    let d = real(ctx, dir);
+    let sep = std::path::MAIN_SEPARATOR;
+    p == d
+        || p.starts_with(&if d.ends_with(sep) {
+            d.clone()
+        } else {
+            format!("{d}{sep}")
+        })
+}
+
+/// Each directory from `dir` up, stopping before a too-broad one.
+fn upward(ctx: &Ctx, dir: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut d = resolve(ctx, dir);
+    while !too_broad(ctx, &d) {
+        let up = dirname(&d);
+        out.push(std::mem::replace(&mut d, up));
+        if out.last() == Some(&d) {
+            break;
+        }
+    }
+    out
+}
+
+fn main_checkout(ctx: &Ctx, dir: &str) -> Option<String> {
+    let mut d = resolve(ctx, dir);
+    while dirname(&d) != d {
+        let dot = Path::new(&d).join(".git");
+        match std::fs::metadata(&dot) {
+            Ok(m) if m.is_dir() => return None,
+            Ok(_) => {
+                let text = std::fs::read_to_string(&dot).ok()?;
+                let gitdir = text
+                    .lines()
+                    .find_map(|l| l.strip_prefix("gitdir:"))
+                    .map(str::trim)
+                    .filter(|g| !g.is_empty())?;
+                let at = lexical(&Path::new(&d).join(gitdir));
+                let common = std::fs::read_to_string(at.join("commondir")).ok()?;
+                let common = lexical(&at.join(common.trim()));
+                return (common.file_name() == Some(std::ffi::OsStr::new(".git")))
+                    .then(|| common.parent().map(|p| p.to_string_lossy().into_owned()))
+                    .flatten();
+            }
+            Err(_) => d = dirname(&d),
+        }
+    }
+    None
+}
+
+fn seated_up(ctx: &Ctx, cfg: &Config, dir: &str) -> bool {
+    upward(ctx, dir)
+        .iter()
+        .any(|d| seats_at(cfg, d).iter().any(|b| has_channel(cfg, alias(b))))
+}
+
+/// Where to look for `dir`'s seats: `dir`, or its main checkout when no seat is up from it.
+fn seat_home(ctx: &Ctx, cfg: &Config, dir: &str) -> String {
+    if seated_up(ctx, cfg, dir) {
+        return dir.to_string();
+    }
+    let Some(main) = main_checkout(ctx, dir) else {
+        return dir.to_string();
+    };
+    let real_main = real(ctx, &main);
+    let bound = cfgf::binding_dirs(cfg)
+        .into_iter()
+        .find(|d| real(ctx, d) == real_main)
+        .unwrap_or(main);
+    if seated_up(ctx, cfg, &bound) {
+        bound
+    } else {
+        dir.to_string()
+    }
+}
+
+// ---- processes -----------------------------------------------------------------------------
+
+fn start_of(ctx: &Ctx, pid: Option<u32>) -> Option<String> {
+    pid.and_then(|p| ctx.tree.procs.start(p))
+}
+
+fn same_process(ctx: &Ctx, b: &Binding, who: &Here) -> bool {
+    let Some(pid) = who.pid else {
+        return false;
+    };
+    if pid_of(b) != Some(pid) {
+        return false;
+    }
+    match s(b, "started") {
+        Some(st) if !st.is_empty() => ctx.tree.procs.start(pid).as_deref() == Some(st),
+        _ => false,
+    }
+}
+
+/// Some(true) gone, Some(false) runs, None can't tell.
+fn process_gone(ctx: &Ctx, b: &Binding) -> Option<bool> {
+    let pid = pid_of(b)?;
+    if !ctx.tree.procs.alive(pid) {
+        return Some(true);
+    }
+    s(b, "started")
+        .filter(|x| !x.is_empty())
+        .map(|st| ctx.tree.procs.start(pid).as_deref() != Some(st))
+}
+
+fn process_running(ctx: &Ctx, b: &Binding) -> bool {
+    pid_of(b).is_some() && process_gone(ctx, b) != Some(true)
+}
+
+fn is_pid_session(s: &str) -> bool {
+    super::here::is_pid_session(s)
+}
+
+fn same_agent(ctx: &Ctx, b: &Binding, who: &Here, launch: Option<&str>) -> bool {
+    let bs = s(b, "session").filter(|x| !x.is_empty());
+    if launch.is_some()
+        || (bs.is_some() && bs == who.session.as_deref() && !is_pid_session(bs.unwrap_or("")))
+    {
+        return true;
+    }
+    same_process(ctx, b, who)
+}
+
+fn held_elsewhere(ctx: &Ctx, b: &Binding, who: &Here) -> bool {
+    let Some(bs) = s(b, "session").filter(|x| !x.is_empty()) else {
+        return false;
+    };
+    if Some(bs) == who.session.as_deref() {
+        return false;
+    }
+    if let Some(pid) = pid_of(b) {
+        return Some(pid) != who.pid && process_running(ctx, b);
+    }
+    listening(ctx, alias(b), agent(b))
+        || ctx.now - n(b, "seen").or_else(|| n(b, "at")).unwrap_or(0) < STALE_MS
+}
+
+fn listening(ctx: &Ctx, al: &str, ag: &str) -> bool {
+    ctx.listeners.iter().any(|l| l.alias == al && l.agent == ag)
+}
+
+fn model_key(m: &str) -> String {
+    let m = m.trim().to_lowercase();
+    if m.ends_with(']') {
+        if let Some(at) = m.rfind('[') {
+            if !m[at + 1..m.len() - 1].contains(']') {
+                return m[..at].to_string();
+            }
+        }
+    }
+    m
+}
+
+fn same_model(seat: Option<&str>, session: Option<&str>) -> bool {
+    match (
+        seat.filter(|x| !x.is_empty()),
+        session.filter(|x| !x.is_empty()),
+    ) {
+        (Some(a), Some(b)) => model_key(a) == model_key(b),
+        _ => true,
+    }
+}
+
+// ---- tmux place ----------------------------------------------------------------------------
+
+fn tmux_place_from(env: &Env) -> Option<(String, String)> {
+    let socket = env.get("TMUX")?.split(',').next()?.to_string();
+    let pane = env.get("TMUX_PANE")?.trim().to_string();
+    let socket_ok = socket.starts_with('/')
+        && (2..=1024).contains(&socket.len())
+        && socket.bytes().all(|b| (0x20..=0x7e).contains(&b));
+    let pane_ok = pane.len() >= 2
+        && pane.len() <= 11
+        && pane.starts_with('%')
+        && pane[1..].bytes().all(|b| b.is_ascii_digit());
+    (socket_ok && pane_ok).then_some((socket, pane))
+}
+
+fn run_now(argv: &[String], ms: u64) -> Option<String> {
+    let mut child = std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => {
+                let mut out = String::new();
+                use std::io::Read;
+                child.stdout.take()?.read_to_string(&mut out).ok()?;
+                return st.success().then_some(out);
+            }
+            Ok(None) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// The tmux pane this hook runs in, checked against the pane's own process (TS truePlace).
+pub fn true_place(ctx: &Ctx) -> Option<Value> {
+    let (socket, pane) = tmux_place_from(ctx.env)?;
+    let bin = var(ctx.env, "KIWI_TMUX").unwrap_or("tmux").to_string();
+    let argv: Vec<String> = [
+        bin.as_str(),
+        "-u",
+        "-S",
+        &socket,
+        "display-message",
+        "-p",
+        "-t",
+        &pane,
+        "#{pane_pid}\t#{start_time}\t#{session_name}:#{window_index}.#{pane_index}",
+    ]
+    .iter()
+    .map(|x| x.to_string())
+    .collect();
+    let line = run_now(&argv, 5_000).unwrap_or_default();
+    let parts: Vec<&str> = line.trim().split('\t').collect();
+    let pid: u32 = parts.first()?.parse().ok()?;
+    if pid <= 1 || !procs::descends_from(pid, ctx.tree) {
+        return None;
+    }
+    let mut place = json!({ "socket": socket, "pane": pane });
+    if let (Some(server), Some(address)) = (parts.get(1), parts.get(2)) {
+        let server_ok =
+            !server.is_empty() && server.len() <= 20 && server.bytes().all(|b| b.is_ascii_digit());
+        if server_ok && address_ok(address) {
+            place["where"] = json!({ "server": server, "address": address });
+        }
+    }
+    Some(place)
+}
+
+/// `^[^\t\n:]{1,256}:\d{1,6}\.\d{1,6}$`
+fn address_ok(a: &str) -> bool {
+    let Some((name, rest)) = a.rsplit_once(':') else {
+        return false;
+    };
+    let Some((w, p)) = rest.split_once('.') else {
+        return false;
+    };
+    let digits = |x: &str| (1..=6).contains(&x.len()) && x.bytes().all(|b| b.is_ascii_digit());
+    !name.is_empty()
+        && name.chars().count() <= 256
+        && !name.contains(['\t', '\n', ':'])
+        && digits(w)
+        && digits(p)
+}
+
+fn place_fields(place: Option<&Value>) -> Map<String, Value> {
+    let mut m = Map::new();
+    if let Some(p) = place {
+        m.insert("tmux".into(), p.clone());
+    }
+    m
+}
+
+fn extend(b: &mut Binding, more: Map<String, Value>) {
+    for (k, v) in more {
+        b.insert(k, v);
+    }
+}
+
+// ---- notes kept in config.json ---------------------------------------------------------------
+
+fn note_list(c: &mut Config, key: &str, keep: impl Fn(&Map<String, Value>) -> bool, add: Value) {
+    let mut list: Vec<Value> = c
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter(|o| o.as_object().is_some_and(&keep))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    list.push(add);
+    c.insert(key.into(), Value::Array(list));
+}
+
+fn note_taken(c: &mut Config, al: &str, ag: &str, from: &str, dir: &str, at: i64) {
+    note_list(
+        c,
+        "taken",
+        |o| {
+            at - n(o, "at").unwrap_or(0) < KEPT_MS
+                && !(s(o, "from") == Some(from)
+                    && s(o, "alias") == Some(al)
+                    && s(o, "as") == Some(ag))
+        },
+        json!({ "alias": al, "as": ag, "from": from, "dir": dir, "at": at }),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn note_took(
+    c: &mut Config,
+    al: &str,
+    ag: &str,
+    from: &str,
+    to: &str,
+    dir: &str,
+    quiet: i64,
+    at: i64,
+) {
+    note_list(
+        c,
+        "took",
+        |o| {
+            at - n(o, "at").unwrap_or(0) < KEPT_MS
+                && !(s(o, "to") == Some(to)
+                    && s(o, "from") == Some(from)
+                    && s(o, "alias") == Some(al)
+                    && s(o, "as") == Some(ag))
+        },
+        json!({ "alias": al, "as": ag, "from": from, "to": to, "dir": dir, "quiet": quiet, "at": at }),
+    );
+}
+
+fn seen_or_at(b: &Binding, now: i64) -> i64 {
+    n(b, "seen").or_else(|| n(b, "at")).unwrap_or(now)
+}
+
+// ---- seatsFor ------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Claim {
+    #[default]
+    Yes,
+    No,
+    Own,
+}
+
+#[derive(Default)]
+pub struct SeatOptions {
+    pub alias: Option<String>,
+    pub room: Option<String>,
+    pub claim: Claim,
+    pub proven: bool,
+}
+
+/// A seat passed over (TS opts.passed): there, free, but nothing proves this session is it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Passed {
+    pub seat: Binding,
+    pub dir: String,
+}
+
+fn keep_seen(
+    ctx: &Ctx,
+    dir: &str,
+    mine: Vec<Binding>,
+    who: &Here,
+    seen_only: bool,
+) -> Vec<Binding> {
+    let moved = |m: &Binding| !seen_only && who.pid.is_some() && pid_of(m) != who.pid;
+    let unstarted = |m: &Binding| {
+        !seen_only
+            && who.pid.is_some()
+            && pid_of(m) == who.pid
+            && s(m, "started").is_none_or(str::is_empty)
+    };
+    let stale: Vec<bool> = mine
+        .iter()
+        .map(|m| {
+            moved(m)
+                || unstarted(m)
+                || (pid_of(m).is_none()
+                    && ctx.now - n(m, "seen").or_else(|| n(m, "at")).unwrap_or(0) > SEEN_EVERY_MS)
+        })
+        .collect();
+    if !stale.iter().any(|x| *x) {
+        return mine;
+    }
+    let now = ctx.now;
+    let fresh = |b: &Binding| -> Binding {
+        if moved(b) || unstarted(b) {
+            let mut f = omit(b, &["started"]);
+            if let Some(p) = who.pid {
+                f.insert("pid".into(), p.into());
+            }
+            if let Some(st) = start_of(ctx, who.pid) {
+                f.insert("started".into(), st.into());
+            }
+            f.insert("seen".into(), now.into());
+            f
+        } else {
+            let mut f = b.clone();
+            f.insert("seen".into(), now.into());
+            f
+        }
+    };
+    let stale_seats: Vec<&Binding> = mine
+        .iter()
+        .zip(&stale)
+        .filter(|(_, s)| **s)
+        .map(|(m, _)| m)
+        .collect();
+    let _ = cfgf::update(ctx.home, |c| {
+        let next = seats_at(c, dir)
+            .into_iter()
+            .map(|b| {
+                if stale_seats
+                    .iter()
+                    .any(|m| same_seat(&b, m) && s(m, "session") == s(&b, "session"))
+                {
+                    fresh(&b)
+                } else {
+                    b
+                }
+            })
+            .collect();
+        store(c, dir, next);
+    });
+    mine.iter()
+        .zip(&stale)
+        .map(|(m, st)| if *st { fresh(m) } else { m.clone() })
+        .collect()
+}
+
+fn rebind(ctx: &Ctx, dir: &str, seats: &[Binding], who: &Here) -> Vec<Binding> {
+    let Some(session) = who.session.clone() else {
+        return vec![];
+    };
+    let now = ctx.now;
+    let place = true_place(ctx);
+    cfgf::update(ctx.home, |c| {
+        let from: Vec<Binding> = seats_at(c, dir)
+            .into_iter()
+            .filter(|b| {
+                seats
+                    .iter()
+                    .any(|x| same_seat(x, b) && s(x, "session") == s(b, "session"))
+                    && same_process(ctx, b, who)
+                    && !seat_held_away(c, alias(b), agent(b), ctx)
+            })
+            .collect();
+        let moved: Vec<Binding> = from
+            .iter()
+            .map(|b| {
+                let mut m = omit(b, &["model"]);
+                m.insert("session".into(), session.clone().into());
+                if let Some(model) = &who.model {
+                    m.insert("model".into(), model.clone().into());
+                }
+                extend(&mut m, place_fields(place.as_ref()));
+                m.insert("seen".into(), now.into());
+                m
+            })
+            .collect();
+        let next = seats_at(c, dir)
+            .into_iter()
+            .map(|b| {
+                moved
+                    .iter()
+                    .find(|m| same_seat(m, &b))
+                    .cloned()
+                    .unwrap_or(b)
+            })
+            .collect();
+        store(c, dir, next);
+        for b in from
+            .iter()
+            .filter(|x| s(x, "session").is_some_and(|v| !v.is_empty() && v != session))
+        {
+            let was = s(b, "session").unwrap_or("").to_string();
+            note_taken(c, alias(b), agent(b), &was, dir, now);
+            note_took(
+                c,
+                alias(b),
+                agent(b),
+                &was,
+                &session,
+                dir,
+                now - seen_or_at(b, now),
+                now,
+            );
+        }
+        moved
+    })
+    .unwrap_or_default()
+}
+
+fn seated_anywhere(ctx: &Ctx, cfg: &Config, who: &Here) -> bool {
+    cfgf::binding_dirs(cfg).iter().any(|d| {
+        seats_at(cfg, d).iter().any(|b| {
+            s(b, "session") == who.session.as_deref()
+                && has_channel(cfg, alias(b))
+                && !seat_held_away(cfg, alias(b), agent(b), ctx)
+        })
+    })
+}
+
+/// TS seatsHeldAnywhere: every seat this session holds, wherever it was joined.
+pub fn seats_held_anywhere(ctx: &Ctx, who: &Here, claim: Claim) -> Vec<Binding> {
+    let Some(session) = who.session.as_deref() else {
+        return vec![];
+    };
+    let Ok(cfg) = cfgf::load(ctx.home) else {
+        return vec![];
+    };
+    let launch = up_launch(ctx.env);
+    let mut out = vec![];
+    for d in cfgf::binding_dirs(&cfg) {
+        let mine: Vec<Binding> = seats_at(&cfg, &d)
+            .into_iter()
+            .filter(|b| {
+                s(b, "session") == Some(session)
+                    && has_channel(&cfg, alias(b))
+                    && !seat_held_away(&cfg, alias(b), agent(b), ctx)
+                    && (launch.is_none() || s(b, "upKey") == launch.as_deref())
+            })
+            .collect();
+        out.extend(if claim != Claim::No {
+            keep_seen(ctx, &d, mine, who, claim == Claim::Own)
+        } else {
+            mine
+        });
+    }
+    out
+}
+
+fn dedupe(seats: Vec<Binding>) -> Vec<Binding> {
+    let mut out: Vec<Binding> = vec![];
+    for b in seats {
+        if !out.iter().any(|o| same_seat(o, &b)) {
+            out.push(b);
+        }
+    }
+    out
+}
+
+/// TS seatsFor.
+pub fn seats_for(
+    ctx: &Ctx,
+    from: &str,
+    who: &Here,
+    opts: &SeatOptions,
+    passed: &mut Vec<Passed>,
+) -> Vec<Binding> {
+    let Ok(cfg) = cfgf::load(ctx.home) else {
+        return vec![];
+    };
+    let dir = seat_home(ctx, &cfg, from);
+    let launch = up_launch(ctx.env);
+    let takes = opts.claim == Claim::Yes;
+    let live = &ctx.listeners;
+    let ours = |l: &Listener| {
+        (who.session.is_some() && l.session == who.session)
+            || (who.pid.is_some() && l.pid == who.pid)
+    };
+    let heard_mine = |l: &Listener| match &who.session {
+        Some(_) => l.session == who.session,
+        None => !opts.proven && who.pid.is_some() && l.pid == who.pid,
+    };
+    let room_ok = |al: &str| {
+        opts.room
+            .as_deref()
+            .is_none_or(|r| cfgf::channel(&cfg, al).and_then(|c| s(c, "roomId")) == Some(r))
+    };
+    let above: Vec<Binding> = upward(ctx, &dir)
+        .iter()
+        .flat_map(|d| {
+            seats_at(&cfg, d)
+                .into_iter()
+                .filter(|b| has_channel(&cfg, alias(b)))
+        })
+        .collect();
+    let everywhere: Vec<Binding> = cfgf::binding_dirs(&cfg)
+        .iter()
+        .flat_map(|d| seats_at(&cfg, d))
+        .collect();
+    let heard_ok = |l: &Listener| {
+        !above
+            .iter()
+            .any(|b| who.session.is_some() && s(b, "session") == who.session.as_deref())
+            && !seat_held_away(&cfg, &l.alias, &l.agent, ctx)
+            && !everywhere.iter().any(|b| {
+                alias(b) == l.alias
+                    && agent(b) == l.agent
+                    && s(b, "session").is_some_and(|x| !x.is_empty())
+                    && held_elsewhere(ctx, b, who)
+            })
+            && !above.iter().any(|b| {
+                alias(b) == l.alias
+                    && agent(b) == l.agent
+                    && (b.get("plain").is_some_and(truthy)
+                        || s(b, "session").is_none_or(str::is_empty)
+                        || held_elsewhere(ctx, b, who))
+            })
+            && !live
+                .iter()
+                .any(|o| o.alias == l.alias && o.agent == l.agent && !ours(o))
+    };
+    for d in upward(ctx, &dir) {
+        let at_dir: Vec<Binding> = seats_at(&cfg, &d)
+            .into_iter()
+            .filter(|b| {
+                has_channel(&cfg, alias(b))
+                    && opts.alias.as_deref().is_none_or(|a| alias(b) == a)
+                    && room_ok(alias(b))
+            })
+            .collect();
+        let looped: Vec<Binding> = at_dir
+            .iter()
+            .filter(|b| holds_seat(b, ctx.env))
+            .cloned()
+            .collect();
+        if !looped.is_empty() {
+            return looped;
+        }
+        let seats: Vec<Binding> = at_dir
+            .into_iter()
+            .filter(|b| {
+                !seat_held_away(&cfg, alias(b), agent(b), ctx)
+                    && (launch.is_none() || s(b, "upKey") == launch.as_deref())
+            })
+            .collect();
+        let mine: Vec<Binding> = match &who.session {
+            Some(sess) => seats
+                .iter()
+                .filter(|b| s(b, "session") == Some(sess.as_str()))
+                .cloned()
+                .collect(),
+            None => vec![],
+        };
+        if !mine.is_empty() {
+            return if opts.claim != Claim::No {
+                keep_seen(ctx, &d, mine, who, opts.claim == Claim::Own)
+            } else {
+                mine
+            };
+        }
+        let same_proc: Vec<Binding> =
+            if takes && who.session.is_some() && !seated_anywhere(ctx, &cfg, who) {
+                seats
+                    .iter()
+                    .filter(|b| {
+                        same_process(ctx, b, who) && same_model(s(b, "model"), who.model.as_deref())
+                    })
+                    .cloned()
+                    .collect()
+            } else {
+                vec![]
+            };
+        if !same_proc.is_empty() {
+            return rebind(ctx, &d, &same_proc, who);
+        }
+        let heard = if launch.is_some() {
+            None
+        } else {
+            live.iter().find(|l| {
+                heard_mine(l)
+                    && l.cwd
+                        .as_deref()
+                        .is_some_and(|c| !c.is_empty() && within(ctx, c, &d))
+                    && has_channel(&cfg, &l.alias)
+                    && opts.alias.as_deref().is_none_or(|a| l.alias == a)
+                    && room_ok(&l.alias)
+                    && heard_ok(l)
+            })
+        };
+        if let Some(heard) = heard {
+            let mut seat = Map::new();
+            seat.insert("alias".into(), heard.alias.clone().into());
+            seat.insert("as".into(), heard.agent.clone().into());
+            if let Some(h) = &who.harness {
+                seat.insert("harness".into(), h.clone().into());
+            }
+            if let Some(x) = &who.session {
+                seat.insert("session".into(), x.clone().into());
+            }
+            if let Some(p) = who.pid {
+                seat.insert("pid".into(), p.into());
+            }
+            seat.insert("at".into(), ctx.now.into());
+            seat.insert("seen".into(), ctx.now.into());
+            let mut held = false;
+            if takes {
+                let _ = cfgf::update(ctx.home, |c| {
+                    held = seat_held_away(c, &heard.alias, &heard.agent, ctx);
+                    let holds = seat_holds(c, &heard.alias, &heard.agent);
+                    if !held {
+                        let mut next: Vec<Binding> = seats_at(c, &d)
+                            .into_iter()
+                            .filter(|b| !(alias(b) == heard.alias && agent(b) == heard.agent))
+                            .collect();
+                        let mut s2 = seat.clone();
+                        if holds > 0 {
+                            s2.insert("holds".into(), holds.into());
+                        }
+                        next.push(s2);
+                        store(c, &d, next);
+                    }
+                });
+            }
+            return if held { vec![] } else { vec![seat] };
+        }
+        if seats.is_empty() {
+            continue;
+        }
+        if opts.proven && who.session.is_none() {
+            let own: Vec<Binding> = if who.harness.as_deref() == Some("grok-bot") {
+                seats
+                    .iter()
+                    .filter(|b| {
+                        s(b, "harness") == Some("grok-bot") && !b.get("plain").is_some_and(truthy)
+                    })
+                    .cloned()
+                    .collect()
+            } else {
+                vec![]
+            };
+            if own.len() == 1 {
+                return own;
+            }
+            continue;
+        }
+        if who.session.is_none() && who.harness.is_none() && seats.len() == 1 {
+            return vec![seats[0].clone()];
+        }
+        let listened_elsewhere = |b: &Binding| {
+            live.iter()
+                .any(|l| l.alias == alias(b) && l.agent == agent(b) && !ours(l))
+        };
+        let free: Vec<&Binding> = seats
+            .iter()
+            .filter(|b| {
+                let bh = s(b, "harness").filter(|x| !x.is_empty());
+                !held_elsewhere(ctx, b, who)
+                    && !(who.session.is_some()
+                        && s(b, "session").is_none_or(str::is_empty)
+                        && listened_elsewhere(b))
+                    && !(b.get("plain").is_some_and(truthy) && who.session.is_some())
+                    && (bh.is_none() || who.harness.is_none() || bh == who.harness.as_deref())
+                    && same_model(s(b, "model"), who.model.as_deref())
+            })
+            .collect();
+        let of_mine: Vec<&&Binding> = free
+            .iter()
+            .filter(|b| who.harness.is_some() && s(b, "harness") == who.harness.as_deref())
+            .collect();
+        let pick: Option<Binding> = if free.len() == 1 {
+            Some(free[0].clone())
+        } else if who.session.is_some() && of_mine.len() == 1 {
+            Some((*of_mine[0]).clone())
+        } else {
+            None
+        };
+        let Some(pick) = pick else {
+            return vec![];
+        };
+        let pick_session = s(&pick, "session").filter(|x| !x.is_empty());
+        if takes
+            && who.session.is_some()
+            && (pick_session != who.session.as_deref()
+                || (who.pid.is_some() && pid_of(&pick) != who.pid))
+        {
+            if pick_session != who.session.as_deref() && seated_anywhere(ctx, &cfg, who) {
+                continue;
+            }
+            if !same_agent(ctx, &pick, who, launch.as_deref()) {
+                passed.push(Passed {
+                    seat: pick.clone(),
+                    dir: d.clone(),
+                });
+                continue;
+            }
+            let mut taken = omit(
+                &pick,
+                &[
+                    "pid",
+                    "model",
+                    "harnessSession",
+                    "mcode",
+                    "loop",
+                    "started",
+                    "upKey",
+                    "tmux",
+                ],
+            );
+            let taker = who.session.clone().unwrap_or_default();
+            taken.insert("session".into(), taker.clone().into());
+            if let Some(p) = who.pid {
+                taken.insert("pid".into(), p.into());
+                if let Some(st) = start_of(ctx, Some(p)) {
+                    taken.insert("started".into(), st.into());
+                }
+            }
+            if let Some(m) = &who.model {
+                taken.insert("model".into(), m.clone().into());
+            }
+            if let (Some(h), None) = (&who.harness, s(&pick, "harness").filter(|x| !x.is_empty())) {
+                taken.insert("harness".into(), h.clone().into());
+            }
+            extend(&mut taken, place_fields(true_place(ctx).as_ref()));
+            taken.insert("at".into(), ctx.now.into());
+            taken.insert("seen".into(), ctx.now.into());
+            let mut held = false;
+            let now = ctx.now;
+            let _ = cfgf::update(ctx.home, |c| {
+                held = seat_held_away(c, alias(&pick), agent(&pick), ctx);
+                if held {
+                    return;
+                }
+                let next = seats_at(c, &d)
+                    .into_iter()
+                    .map(|b| {
+                        if same_seat(&b, &pick) {
+                            taken.clone()
+                        } else {
+                            b
+                        }
+                    })
+                    .collect();
+                store(c, &d, next);
+                if let Some(ps) = pick_session.filter(|p| *p != taker) {
+                    note_taken(c, alias(&pick), agent(&pick), ps, &d, now);
+                    note_took(
+                        c,
+                        alias(&pick),
+                        agent(&pick),
+                        ps,
+                        &taker,
+                        &d,
+                        now - seen_or_at(&pick, now),
+                        now,
+                    );
+                }
+            });
+            return if held { vec![] } else { vec![taken] };
+        }
+        return vec![pick];
+    }
+    dedupe(
+        seats_held_anywhere(ctx, who, opts.claim)
+            .into_iter()
+            .filter(|b| opts.alias.as_deref().is_none_or(|a| alias(b) == a))
+            .collect(),
+    )
+}
+
+fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::Null => false,
+        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
+/// The seats a hook serves: those of the project, else of its cwd, plus those held anywhere.
+pub fn seats_served(
+    ctx: &Ctx,
+    project: Option<&str>,
+    cwd: &str,
+    who: &Here,
+    passed: &mut Vec<Passed>,
+) -> Vec<Binding> {
+    let opts = SeatOptions {
+        proven: true,
+        ..SeatOptions::default()
+    };
+    let mut near = seats_for(ctx, project.unwrap_or(cwd), who, &opts, passed);
+    if near.is_empty() {
+        near = seats_for(ctx, cwd, who, &opts, passed);
+    }
+    near.extend(seats_held_anywhere(ctx, who, Claim::Yes));
+    dedupe(near)
+}
+
+// ---- notes after a lookup -----------------------------------------------------------------
+
+/// TS claimTaken: seats another session took from this one, once.
+pub fn claim_taken(ctx: &Ctx, session: Option<&str>, still: &[Binding]) -> Vec<Map<String, Value>> {
+    let Some(session) = session else {
+        return vec![];
+    };
+    let has = cfgf::load(ctx.home)
+        .ok()
+        .and_then(|c| c.get("taken").and_then(Value::as_array).cloned())
+        .is_some_and(|t| {
+            t.iter()
+                .any(|o| o.get("from").and_then(Value::as_str) == Some(session))
+        });
+    if !has {
+        return vec![];
+    }
+    cfgf::update(ctx.home, |c| {
+        let all: Vec<Map<String, Value>> = c
+            .get("taken")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_object).cloned().collect())
+            .unwrap_or_default();
+        let lost = all
+            .iter()
+            .filter(|t| s(t, "from") == Some(session) && !still.iter().any(|b| same_seat(b, t)))
+            .cloned()
+            .collect();
+        let left: Vec<Value> = all
+            .into_iter()
+            .filter(|t| s(t, "from") != Some(session))
+            .map(Value::Object)
+            .collect();
+        if left.is_empty() {
+            c.shift_remove("taken");
+        } else {
+            c.insert("taken".into(), Value::Array(left));
+        }
+        lost
+    })
+    .unwrap_or_default()
+}
+
+/// TS offerOnce: each passed seat is offered to a session once a week.
+pub fn offer_once(ctx: &Ctx, session: Option<&str>, passed: &[Passed]) -> Vec<Map<String, Value>> {
+    let Some(session) = session else {
+        return vec![];
+    };
+    if passed.is_empty() {
+        return vec![];
+    }
+    let now = ctx.now;
+    cfgf::update(ctx.home, |c| {
+        let kept: Vec<Map<String, Value>> = c
+            .get("offered")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_object)
+                    .filter(|o| now - n(o, "at").unwrap_or(0) < KEPT_MS)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let fresh: Vec<Map<String, Value>> = passed
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| {
+                passed.iter().position(|q| same_seat(&q.seat, &p.seat)) == Some(*i)
+                    && !kept.iter().any(|o| s(o, "session") == Some(session) && same_seat(o, &p.seat))
+            })
+            .map(|(_, p)| {
+                json!({ "alias": alias(&p.seat), "as": agent(&p.seat), "session": session, "dir": p.dir, "at": now })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .collect();
+        let all: Vec<Value> = kept.into_iter().chain(fresh.iter().cloned()).map(Value::Object).collect();
+        if all.is_empty() {
+            c.shift_remove("offered");
+        } else {
+            c.insert("offered".into(), Value::Array(all));
+        }
+        fresh
+    })
+    .unwrap_or_default()
+}
+
+/// A seat this process holds that this hook doesn't serve, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unserved {
+    pub alias: String,
+    pub agent: String,
+    pub why: &'static str,
+}
+
+/// TS ownSeatsUnserved.
+pub fn own_seats_unserved(ctx: &Ctx, who: &Here, served: &[Binding]) -> Vec<Unserved> {
+    if who.pid.is_none() {
+        return vec![];
+    }
+    let Ok(cfg) = cfgf::load(ctx.home) else {
+        return vec![];
+    };
+    let launch = up_launch(ctx.env);
+    let all: Vec<Binding> = cfgf::binding_dirs(&cfg)
+        .iter()
+        .flat_map(|d| seats_at(&cfg, d))
+        .collect();
+    all.iter()
+        .enumerate()
+        .filter(|(i, b)| {
+            same_process(ctx, b, who)
+                && !served.iter().any(|x| same_seat(x, b))
+                && all.iter().position(|o| same_seat(o, b)) == Some(*i)
+        })
+        .map(|(_, b)| Unserved {
+            alias: alias(b).into(),
+            agent: agent(b).into(),
+            why: if !has_channel(&cfg, alias(b)) {
+                "this computer no longer has that channel"
+            } else if seat_held_away(&cfg, alias(b), agent(b), ctx) {
+                "another start holds the seat (its loop or kiwi up)"
+            } else if launch.is_some() && s(b, "upKey") != launch.as_deref() {
+                "the seat belongs to another kiwi up start"
+            } else {
+                "it is recorded in a folder this session doesn't work from, or for another model"
+            },
+        })
+        .collect()
+}
+
+fn rewrite_same(ctx: &Ctx, seats: &[Binding], f: impl Fn(&Binding) -> Binding) {
+    let _ = cfgf::update(ctx.home, |c| {
+        for dir in cfgf::binding_dirs(c) {
+            let at = seats_at(c, &dir);
+            if !at.iter().any(|b| seats.iter().any(|x| same_seat(x, b))) {
+                continue;
+            }
+            let next = at
+                .into_iter()
+                .map(|b| {
+                    if seats.iter().any(|x| same_seat(x, &b)) {
+                        f(&b)
+                    } else {
+                        b
+                    }
+                })
+                .collect();
+            store(c, &dir, next);
+        }
+    });
+}
+
+/// TS notePlace: remember the tmux pane each seat's session runs in.
+pub fn note_place(ctx: &Ctx, seats: &[Binding]) {
+    if seats.is_empty() {
+        return;
+    }
+    let tmux = true_place(ctx);
+    let tmux_v = tmux.clone().unwrap_or(Value::Null);
+    if seats
+        .iter()
+        .all(|b| b.get("tmux").cloned().unwrap_or(Value::Null) == tmux_v)
+    {
+        return;
+    }
+    rewrite_same(ctx, seats, |b| {
+        let mut m = omit(b, &["tmux"]);
+        if let Some(t) = &tmux {
+            m.insert("tmux".into(), t.clone());
+        }
+        m
+    });
+}
+
+/// TS noteLaunch.
+pub fn note_launch(ctx: &Ctx, seats: &[Binding], launch: &Value) {
+    if seats.is_empty() || seats.iter().all(|b| b.get("launch") == Some(launch)) {
+        return;
+    }
+    rewrite_same(ctx, seats, |b| {
+        let mut m = b.clone();
+        m.insert("launch".into(), launch.clone());
+        m
+    });
+}
+
+/// TS noteHarnessSession (Kimi's own session id behind its process-made one).
+pub fn note_harness_session(ctx: &Ctx, seats: &[Binding], id: &str) {
+    let stale: Vec<&Binding> = seats
+        .iter()
+        .filter(|x| s(x, "harnessSession") != Some(id))
+        .collect();
+    if stale.is_empty() {
+        return;
+    }
+    let _ = cfgf::update(ctx.home, |c| {
+        for dir in cfgf::binding_dirs(c) {
+            let at = seats_at(c, &dir);
+            let ours = |b: &Binding| {
+                stale
+                    .iter()
+                    .any(|x| same_seat(x, b) && s(x, "session") == s(b, "session"))
+            };
+            if at.iter().any(ours) {
+                let next = at
+                    .into_iter()
+                    .map(|b| {
+                        if ours(&b) {
+                            let mut m = b.clone();
+                            m.insert("harnessSession".into(), id.into());
+                            m
+                        } else {
+                            b
+                        }
+                    })
+                    .collect();
+                store(c, &dir, next);
+            }
+        }
+    });
+}
+
+/// TS noteLaunchSeen: tell `kiwi up` which session took its seats.
+pub fn note_launch_seen(ctx: &Ctx, seats: &[Binding], session: Option<&str>) {
+    let (Some(key), Some(session)) = (up_launch(ctx.env), session) else {
+        return;
+    };
+    if seats.is_empty() {
+        return;
+    }
+    let body = json!({
+        "session": session,
+        "seats": seats.iter().map(|b| json!({ "alias": alias(b), "as": agent(b) })).collect::<Vec<_>>(),
+    });
+    let _ = crate::paths::write_private(
+        &ctx.home.join("up").join(format!("{key}.seen")),
+        body.to_string().as_bytes(),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::procs::fake::FakeProcs;
+    use super::*;
+
+    struct T {
+        home: tempfile::TempDir,
+        work: tempfile::TempDir,
+        procs: FakeProcs,
+        env: Env,
+    }
+
+    impl T {
+        fn new(cfg: Value) -> T {
+            let home = tempfile::tempdir().unwrap();
+            let work = tempfile::tempdir().unwrap();
+            let w = work.path().canonicalize().unwrap();
+            let text = cfg
+                .to_string()
+                .replace("$W", &w.to_string_lossy().replace('\\', "\\\\"));
+            std::fs::write(home.path().join("config.json"), text).unwrap();
+            T {
+                home,
+                work,
+                procs: FakeProcs::default()
+                    .with(100, 1, "claude")
+                    .with(200, 100, "channels"),
+                env: Env::new(),
+            }
+        }
+        fn w(&self) -> String {
+            self.work
+                .path()
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        }
+        fn run<R>(&self, now: i64, listeners: Vec<Listener>, f: impl FnOnce(&Ctx) -> R) -> R {
+            let tree = Tree {
+                procs: &self.procs,
+                pid: Some(200),
+            };
+            let cwd = self.work.path().to_path_buf();
+            let ctx = Ctx {
+                home: self.home.path(),
+                env: &self.env,
+                tree: &tree,
+                cwd: &cwd,
+                listeners,
+                now,
+            };
+            f(&ctx)
+        }
+        fn cfg(&self) -> Config {
+            cfgf::load(self.home.path()).unwrap()
+        }
+    }
+
+    fn claude(session: &str) -> Here {
+        Here {
+            harness: Some("claude".into()),
+            session: Some(session.into()),
+            pid: Some(100),
+            model: None,
+        }
+    }
+
+    #[test]
+    fn a_session_finds_its_own_seat_and_marks_it_seen() {
+        let t = T::new(json!({
+            "channels": {"main": {"code": "c"}},
+            "bindings": {"$W": {"alias": "main", "as": "wren", "harness": "codex", "session": "s1", "at": 1, "seen": 1}}
+        }));
+        let mut passed = vec![];
+        let got = t.run(1_000_000_000, vec![], |c| {
+            seats_served(c, None, &t.w(), &claude("s1"), &mut passed)
+        });
+        assert_eq!(got.len(), 1);
+        assert_eq!(agent(&got[0]), "wren");
+        let cfg = t.cfg();
+        let seats = seats_at(&cfg, &t.w());
+        assert_eq!(
+            n(&seats[0], "seen"),
+            Some(1_000_000_000),
+            "seen refreshed after 10 minutes"
+        );
+    }
+
+    #[test]
+    fn a_new_session_of_the_same_claude_process_rebinds() {
+        let t = T::new(json!({
+            "channels": {"main": {"code": "c"}},
+            "bindings": {"$W": {"alias": "main", "as": "wren", "harness": "claude", "session": "old", "pid": 100, "started": "s100", "at": 1}}
+        }));
+        let mut passed = vec![];
+        let got = t.run(5_000, vec![], |c| {
+            seats_served(c, None, &t.w(), &claude("new"), &mut passed)
+        });
+        assert_eq!(got.len(), 1);
+        assert_eq!(s(&got[0], "session"), Some("new"));
+        let cfg = t.cfg();
+        assert_eq!(cfg["taken"][0]["from"], "old");
+        assert_eq!(cfg["took"][0]["to"], "new");
+        // The old session hears once that its seat went.
+        let lost = t.run(6_000, vec![], |c| claim_taken(c, Some("old"), &[]));
+        assert_eq!(lost.len(), 1);
+        assert!(t.cfg().get("taken").is_none());
+    }
+
+    #[test]
+    fn another_live_process_keeps_its_seat_and_a_stranger_is_offered_it() {
+        // Held by process 300, which runs: not ours to take.
+        let mut t = T::new(json!({
+            "channels": {"main": {"code": "c"}},
+            "bindings": {"$W": {"alias": "main", "as": "wren", "harness": "claude", "session": "other", "pid": 300, "started": "s300", "at": 1}}
+        }));
+        t.procs = FakeProcs::default()
+            .with(100, 1, "claude")
+            .with(200, 100, "channels")
+            .with(300, 1, "claude");
+        let mut passed = vec![];
+        let got = t.run(5_000, vec![], |c| {
+            seats_served(c, None, &t.w(), &claude("me"), &mut passed)
+        });
+        assert!(got.is_empty());
+        assert!(passed.is_empty());
+        // Once 300 is gone the seat is free, but nothing proves "me" is wren: offered, not taken.
+        t.procs = FakeProcs::default()
+            .with(100, 1, "claude")
+            .with(200, 100, "channels");
+        let got = t.run(5_000, vec![], |c| {
+            seats_served(c, None, &t.w(), &claude("me"), &mut passed)
+        });
+        assert!(got.is_empty());
+        // Both lookups (the project's folder, then the hook's) pass it; it's offered once.
+        assert_eq!(passed.len(), 2);
+        let offered = t.run(5_000, vec![], |c| offer_once(c, Some("me"), &passed));
+        assert_eq!(offered.len(), 1);
+        let again = t.run(6_000, vec![], |c| offer_once(c, Some("me"), &passed));
+        assert!(again.is_empty(), "offered once");
+    }
+
+    #[test]
+    fn a_listener_this_session_started_names_its_seat() {
+        let t = T::new(json!({ "channels": {"main": {"code": "c"}}, "bindings": {} }));
+        let l = Listener {
+            alias: "main".into(),
+            agent: "kit".into(),
+            session: Some("s9".into()),
+            cwd: Some(t.w()),
+            ..Listener::default()
+        };
+        let mut passed = vec![];
+        let got = t.run(5_000, vec![l], |c| {
+            seats_for(
+                c,
+                &t.w(),
+                &claude("s9"),
+                &SeatOptions::default(),
+                &mut passed,
+            )
+        });
+        assert_eq!(got.len(), 1);
+        assert_eq!(agent(&got[0]), "kit");
+        assert_eq!(agent(&seats_at(&t.cfg(), &t.w())[0]), "kit");
+    }
+
+    #[test]
+    fn unserved_seats_of_this_process() {
+        let t = T::new(json!({
+            "channels": {},
+            "bindings": {"/elsewhere": {"alias": "gone", "as": "wren", "pid": 100, "started": "s100"}}
+        }));
+        let u = t.run(5_000, vec![], |c| own_seats_unserved(c, &claude("s1"), &[]));
+        assert_eq!(
+            u,
+            vec![Unserved {
+                alias: "gone".into(),
+                agent: "wren".into(),
+                why: "this computer no longer has that channel"
+            }]
+        );
+    }
+
+    #[test]
+    fn keys_and_launches() {
+        assert_eq!(
+            key_of("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let mut env = Env::new();
+        assert_eq!(up_launch(&env), None);
+        env.insert("KIWI_SEAT_TOKEN".into(), "abc".into());
+        env.insert("KIWI_UP".into(), "1".into());
+        assert_eq!(up_launch(&env).as_deref(), Some(key_of("abc").as_str()));
+        assert!(address_ok("main:0.1"));
+        assert!(!address_ok("main:x.1"));
+        assert_eq!(model_key(" Opus[1m] "), "opus");
+    }
+}

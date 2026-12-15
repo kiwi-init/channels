@@ -49,7 +49,7 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// Serve one client connection until it closes.
-pub async fn serve<S>(shared: Arc<Shared>, stream: S)
+pub async fn serve<S>(shared: Arc<Shared>, stream: S, peer: Option<u32>)
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
@@ -102,7 +102,7 @@ where
             continue;
         }
         let verb = verb.to_string();
-        let reply = handle(&shared, conn, &out, id, &verb, &req).await;
+        let reply = handle(&shared, conn, peer, &out, id, &verb, &req).await;
         if let Some(v) = reply {
             out.send(v);
         }
@@ -119,6 +119,7 @@ fn text<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
 async fn handle(
     shared: &Arc<Shared>,
     conn: u64,
+    peer: Option<u32>,
     out: &Out,
     id: u64,
     verb: &str,
@@ -231,7 +232,13 @@ async fn handle(
                             .map(|r| serde_json::to_value(r).unwrap_or_default()),
                     ));
                 }
-                (Ok(_), None) => Err(not_yet(verb)),
+                (Ok(h), None) => {
+                    let r = crate::hooks::answer(shared, h, peer).await;
+                    return Some(reply_of(
+                        id,
+                        Ok(serde_json::to_value(r).unwrap_or_default()),
+                    ));
+                }
             }
         }
         _ => Err(not_yet(verb)),

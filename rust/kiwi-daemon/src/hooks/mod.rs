@@ -1,0 +1,756 @@
+//! The `hook` verb: what `channels hook <event>` asks the daemon on every session start, prompt
+//! and stop. Port of src/hooks/run.ts. A hook never blocks or breaks its session: every
+//! failure answers nothing.
+//!
+//! Step 1 (this): who the session is, which seats it works as (with the same config.json
+//! bookkeeping as the TypeScript: claims, rebinds, offers), and the notices about seats it lost,
+//! was offered or doesn't hear. Step 2 adds each seat's own answer (the brief, unread messages,
+//! stop duties), `listen` and `permission`, once kiwi-core has the fold and format.ts.
+
+pub mod config;
+pub mod here;
+pub mod procs;
+pub mod seats;
+
+use self::config::{Binding, alias, s};
+use self::here::Here;
+use self::procs::{Env, Tree};
+use self::seats::{Ctx, Listener, Passed, Unserved};
+use crate::Shared;
+use kiwi_ipc::{HookAnswer, HookParams, HookResult};
+use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub const HOOK_MS: u64 = 1_800;
+pub const START_MS: u64 = 5_000;
+pub const LISTEN: &str = "listen";
+pub const PERMISSION: &str = "permission";
+pub const KIMI_STOP: &str = "kimi-stop";
+
+/// Answer one hook. `peer` is the hook process's pid when the socket can tell.
+pub async fn answer(shared: &Arc<Shared>, p: HookParams, peer: Option<u32>) -> HookResult {
+    let listeners = daemon_listeners(shared);
+    let home = shared.home.clone();
+    let deadline = deadline_ms(&p);
+    let work = tokio::task::spawn_blocking(move || run(&home, p, peer, listeners));
+    match tokio::time::timeout(Duration::from_millis(deadline.saturating_sub(300)), work).await {
+        Ok(Ok(r)) => r,
+        _ => HookResult::default(),
+    }
+}
+
+fn deadline_ms(p: &HookParams) -> u64 {
+    let input = p.input.as_object();
+    let cursor = input.is_some_and(|i| {
+        i.get("cursor_version").is_some_and(Value::is_string)
+            && i.get("conversation_id")
+                .and_then(Value::as_str)
+                .is_some_and(|c| !c.is_empty())
+    });
+    let h = p.harness.as_deref();
+    let long = p.event == "session-start"
+        || p.event == KIMI_STOP
+        || cursor
+        || h == Some("zcode")
+        || (h == Some("agy") && p.event == "stop");
+    if long { START_MS } else { HOOK_MS }
+}
+
+/// Listeners held on the daemon's socket (`hold` with kind "listen").
+fn daemon_listeners(shared: &Shared) -> Vec<Listener> {
+    let held = shared.held.lock().map(|h| h.clone()).unwrap_or_default();
+    held.iter()
+        .filter(|(_, l)| l.get("kind").and_then(Value::as_str) == Some("listen"))
+        .map(|(_, l)| {
+            let txt = |k: &str| {
+                l.get(k)
+                    .and_then(Value::as_str)
+                    .filter(|x| !x.is_empty())
+                    .map(str::to_string)
+            };
+            Listener {
+                alias: txt("channel").unwrap_or_default(),
+                agent: txt("agent").unwrap_or_default(),
+                harness: txt("harness"),
+                session: txt("session"),
+                pid: l
+                    .get("pid")
+                    .and_then(Value::as_u64)
+                    .and_then(|p| u32::try_from(p).ok())
+                    .filter(|p| *p > 0),
+                cwd: txt("cwd"),
+            }
+        })
+        .collect()
+}
+
+fn decode_uri(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 3 <= b.len() {
+            if let Some(Ok(x)) = s.get(i + 1..i + 3).map(|h| u8::from_str_radix(h, 16)) {
+                out.push(x);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Listener records older kiwis leave in `<home>/listeners/<alias>.<as>.<pid>` (TS liveRecords).
+fn file_listeners(home: &Path, procs: &dyn procs::Procs) -> Vec<Listener> {
+    let Ok(dir) = std::fs::read_dir(home.join("listeners")) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for e in dir.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let pid = name.rsplit('.').next().and_then(|p| p.parse::<u32>().ok());
+        if !pid.is_some_and(|p| procs.alive(p)) {
+            let _ = std::fs::remove_file(e.path());
+            continue;
+        }
+        let rec: Map<String, Value> = std::fs::read_to_string(e.path())
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        let parts: Vec<&str> = name.split('.').collect();
+        let al = s(&rec, "alias")
+            .map(str::to_string)
+            .or_else(|| (parts.len() == 3).then(|| decode_uri(parts[0])));
+        let ag = s(&rec, "as")
+            .map(str::to_string)
+            .or_else(|| (parts.len() == 3).then(|| decode_uri(parts[1])));
+        let (Some(al), Some(ag)) = (al, ag) else {
+            continue;
+        };
+        out.push(Listener {
+            alias: al,
+            agent: ag,
+            harness: s(&rec, "harness").map(str::to_string),
+            session: s(&rec, "session").map(str::to_string),
+            pid: rec
+                .get("pid")
+                .and_then(Value::as_u64)
+                .and_then(|p| u32::try_from(p).ok()),
+            cwd: s(&rec, "cwd").map(str::to_string),
+        });
+    }
+    out
+}
+
+fn env_of(p: &HookParams) -> Env {
+    p.env
+        .iter()
+        .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
+        .collect()
+}
+
+fn text<'a>(i: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
+    i.get(k).and_then(Value::as_str)
+}
+
+/// TS hook(): everything but the answers of step 2.
+pub fn run(
+    home: &Path,
+    mut p: HookParams,
+    peer: Option<u32>,
+    mut listeners: Vec<Listener>,
+) -> HookResult {
+    let env = env_of(&p);
+    if env.contains_key("KIWI_IN_HOOK")
+        || env.contains_key("CHANNELS_IN_HOOK")
+        || seats::in_headless(&env)
+    {
+        return HookResult::default();
+    }
+    let mut input = p.input.as_object().cloned().unwrap_or_default();
+    if p.harness.as_deref() == Some("agy") {
+        here::from_agy(&mut input);
+    }
+    p.input = Value::Object(input.clone());
+    if p.event == PERMISSION || p.event == LISTEN {
+        // Step 2: both need the channel's folded state.
+        return HookResult::default();
+    }
+    let procs = procs::System;
+    let tree = Tree {
+        procs: &procs,
+        pid: peer,
+    };
+    let host = here::hostname();
+    let kimi = p.event == KIMI_STOP;
+    let model = text(&input, "model")
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string);
+    let cursor = (input.get("cursor_version").is_some_and(Value::is_string)
+        && !here::on_grok_bot(&env, &host))
+    .then(|| {
+        text(&input, "conversation_id")
+            .filter(|c| !c.is_empty())
+            .map(str::to_string)
+    })
+    .flatten();
+    let who = if kimi {
+        here::kimi_hook_here(&tree)
+    } else if let Some(c) = cursor {
+        Here {
+            harness: Some("cursor".into()),
+            session: Some(c),
+            pid: None,
+            model: model.clone(),
+        }
+    } else {
+        let mut w = here::here_as(p.harness.as_deref(), &env, &tree, &host);
+        if let Some(sess) = text(&input, "session_id").filter(|x| !x.is_empty()) {
+            if w.harness.as_deref() != Some("zcode") {
+                w.session = Some(sess.to_string());
+            }
+        }
+        if model.is_some() {
+            w.model = model.clone();
+        }
+        w
+    };
+    listeners.extend(file_listeners(home, &procs));
+    let cwd: PathBuf = text(&input, "cwd")
+        .filter(|c| !c.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| p.cwd.clone());
+    let ctx = Ctx {
+        home,
+        env: &env,
+        tree: &tree,
+        cwd: &cwd,
+        listeners,
+        now: config::now_ms(),
+    };
+    let cwd_s = cwd.to_string_lossy().into_owned();
+    let project = env
+        .get("CLAUDE_PROJECT_DIR")
+        .filter(|d| !d.is_empty())
+        .cloned();
+    let mut passed: Vec<Passed> = vec![];
+    let seats = seats::seats_served(
+        &ctx,
+        Some(project.as_deref().unwrap_or(&cwd_s)),
+        &cwd_s,
+        &who,
+        &mut passed,
+    );
+    seats::note_place(&ctx, &seats);
+    if p.event == "session-start" {
+        seats::note_launch_seen(&ctx, &seats, who.session.as_deref());
+        if who.harness.as_deref() == Some("claude") {
+            if let Some(launch) = claude_launch(&ctx) {
+                seats::note_launch(&ctx, &seats, &launch);
+            }
+        }
+    }
+    let Ok(cfg) = config::load(home) else {
+        return HookResult::default();
+    };
+    let served: Vec<Binding> = seats
+        .into_iter()
+        .filter(|b| config::channel(&cfg, alias(b)).is_some())
+        .collect();
+    if kimi {
+        if let Some(session) = text(&input, "session_id").filter(|x| !x.is_empty()) {
+            let kimis: Vec<Binding> = served
+                .iter()
+                .filter(|b| s(b, "harness") == Some("kimi"))
+                .cloned()
+                .collect();
+            seats::note_harness_session(&ctx, &kimis, session);
+        }
+        // Kimi's stop answers are the seats' own (step 2): nothing to say yet.
+        return HookResult::default();
+    }
+    let Some(kind) = notice_kind(&p.event, &input, &who) else {
+        return HookResult::default();
+    };
+    let mc = mc_bin(&env, home);
+    let channels = cfg
+        .get("channels")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let taken = seats::claim_taken(&ctx, who.session.as_deref(), &served);
+    let offered = seats::offer_once(&ctx, who.session.as_deref(), &passed);
+    let unserved = seats::own_seats_unserved(&ctx, &who, &served);
+    let answers = [
+        taken_text(&taken, &channels, &mc),
+        passed_text(&offered, &channels, &mc),
+        unserved_text(&unserved, &mc),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|text| HookAnswer {
+        kind: kind.into(),
+        text,
+    })
+    .collect();
+    HookResult {
+        answers,
+        ..HookResult::default()
+    }
+}
+
+/// TS claudeLaunch: how Claude Code was started, so `kiwi up` can start it the same way.
+fn claude_launch(ctx: &Ctx) -> Option<Value> {
+    if seats::up_launch(ctx.env).is_some() {
+        return None;
+    }
+    let pid: u32 = ctx
+        .env
+        .get("CLAUDE_PID")?
+        .trim()
+        .parse()
+        .ok()
+        .filter(|p| *p > 1)?;
+    let argv = ctx.tree.procs.args(pid)?;
+    let names = ctx
+        .tree
+        .procs
+        .env_names(pid)
+        .unwrap_or_else(|| ctx.env.keys().cloned().collect());
+    record_launch(&argv, &names)
+}
+
+const REPLAYED_SWITCHES: &[&str] = &[
+    "--dangerously-skip-permissions",
+    "--allow-dangerously-skip-permissions",
+];
+const REPLAYED_VALUES: &[&str] = &[
+    "--permission-mode",
+    "--model",
+    "--effort",
+    "--allowedTools",
+    "--allowed-tools",
+    "--disallowedTools",
+    "--disallowed-tools",
+    "--tools",
+];
+const DROPPED_SWITCHES: &[&str] = &["-c", "--continue", "-p", "--print"];
+const DROPPED_VALUES: &[&str] = &["--session-id"];
+const DROPPED_OPTIONAL_VALUES: &[&str] = &["-r", "--resume"];
+
+fn env_name(n: &str) -> bool {
+    let mut c = n.chars();
+    c.next()
+        .is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
+        && c.all(|x| x.is_ascii_alphanumeric() || x == '_')
+}
+
+/// Port of recordLaunch in src/up/launch-record.ts.
+pub fn record_launch(argv: &[String], env_names: &[String]) -> Option<Value> {
+    let mut env: Vec<String> = env_names.iter().filter(|n| env_name(n)).cloned().collect();
+    env.sort();
+    env.dedup();
+    env.truncate(400);
+    let at = argv.iter().position(|a| {
+        Path::new(a)
+            .file_name()
+            .is_some_and(|n| n == std::ffi::OsStr::new("claude"))
+            || a.ends_with("cli.js")
+            || a.ends_with("cli.mjs")
+    });
+    let rest: &[String] = match at {
+        Some(i) => &argv[i + 1..],
+        None => argv.get(1..).unwrap_or(&[]),
+    };
+    let mut args: Vec<String> = vec![];
+    let mut refused: Vec<String> = vec![];
+    let mut i = 0;
+    while i < rest.len() {
+        let word = rest[i].as_str();
+        i += 1;
+        if word == "--" {
+            break;
+        }
+        if !word.starts_with('-') {
+            continue;
+        }
+        let eq = word.find('=').filter(|e| *e > 0);
+        let flag = eq.map_or(word, |e| &word[..e]);
+        let inline = eq.map(|e| word[e + 1..].to_string());
+        let next = |i: &mut usize| -> Option<String> {
+            if let Some(v) = &inline {
+                return Some(v.clone());
+            }
+            let v = rest.get(*i)?;
+            if v.starts_with('-') {
+                return None;
+            }
+            *i += 1;
+            Some(v.clone())
+        };
+        if REPLAYED_SWITCHES.contains(&flag) && inline.is_none() {
+            args.push(flag.into());
+        } else if REPLAYED_VALUES.contains(&flag) {
+            match next(&mut i) {
+                Some(v) => {
+                    args.push(flag.into());
+                    args.push(v);
+                }
+                None => refused.push(flag.into()),
+            }
+        } else if DROPPED_SWITCHES.contains(&flag) && inline.is_none() {
+            continue;
+        } else if DROPPED_VALUES.contains(&flag) {
+            next(&mut i);
+        } else if DROPPED_OPTIONAL_VALUES.contains(&flag) {
+            if inline.is_none() && rest.get(i).is_some_and(|v| !v.starts_with('-')) {
+                i += 1;
+            }
+        } else {
+            refused.push(flag.into());
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    refused.retain(|f| seen.insert(f.clone()));
+    Some(if refused.is_empty() {
+        serde_json::json!({ "kind": "replayable", "args": args, "env": env })
+    } else {
+        serde_json::json!({ "kind": "not-replayable", "flags": refused, "env": env })
+    })
+}
+
+// ---- kinds and texts ------------------------------------------------------------------------
+
+fn stop_style(input: &Map<String, Value>) -> &'static str {
+    match text(input, "hook_event_name") {
+        Some("AfterAgent") => return "gemini",
+        Some("Stop") => return "block",
+        _ => {}
+    }
+    let status = input.get("status").is_some_and(|v| !v.is_null());
+    if status || input.get("loop_count").is_some_and(Value::is_number) {
+        "cursor"
+    } else {
+        "block"
+    }
+}
+
+fn stop_kind(input: &Map<String, Value>, who: &Here) -> Option<&'static str> {
+    let style = stop_style(input);
+    if style == "cursor" {
+        let status = text(input, "status").filter(|x| !x.is_empty());
+        return if status.is_some_and(|x| x != "completed") {
+            None
+        } else {
+            Some("followup")
+        };
+    }
+    let h = who.harness.as_deref();
+    if h == Some("grok")
+        && input
+            .get("reason")
+            .is_some_and(|r| r.as_str() != Some("end_turn"))
+    {
+        return None;
+    }
+    if h == Some("agy")
+        && input
+            .get("terminationReason")
+            .is_some_and(|r| r.as_str() != Some("NO_TOOL_CALL"))
+    {
+        return None;
+    }
+    Some(if style == "gemini" {
+        "deny"
+    } else if h == Some("agy") {
+        "agy-continue"
+    } else {
+        "block"
+    })
+}
+
+fn start_kind(input: &Map<String, Value>, who: &Here) -> &'static str {
+    if who.harness.as_deref() == Some("agy") {
+        return "agy-inject";
+    }
+    if text(input, "hook_event_name") == Some("sessionStart")
+        || input.get("composer_mode").is_some_and(|v| !v.is_null())
+        || input
+            .get("is_background_agent")
+            .is_some_and(Value::is_boolean)
+    {
+        return "cursor-start";
+    }
+    "start"
+}
+
+fn prompt_kind(input: &Map<String, Value>, who: &Here) -> &'static str {
+    if text(input, "hook_event_name") == Some("BeforeAgent") {
+        return "gemini-prompt";
+    }
+    if who.harness.as_deref() == Some("agy") {
+        return "agy-inject";
+    }
+    "prompt"
+}
+
+/// TS noticeKind: the envelope a hook's notices go out in, or None when this hook says nothing.
+pub fn notice_kind(event: &str, input: &Map<String, Value>, who: &Here) -> Option<&'static str> {
+    if event == "stop" {
+        return stop_kind(input, who);
+    }
+    if who.harness.as_deref() == Some("grok") {
+        return None;
+    }
+    match event {
+        "session-start" => Some(start_kind(input, who)),
+        "prompt" => Some(prompt_kind(input, who)),
+        _ => None,
+    }
+}
+
+/// TS shellWord.
+fn shell_word(s: &str) -> String {
+    let plain = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.@%+=:,/-".contains(c));
+    if plain {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// TS asOption.
+pub fn as_option(name: &str) -> String {
+    if name.starts_with('-') {
+        shell_word(&format!("--as={name}"))
+    } else {
+        format!("--as {}", shell_word(name))
+    }
+}
+
+/// TS mcBin: `kiwi` when it's on the hook's PATH, else the installed one.
+pub fn mc_bin(env: &Env, home: &Path) -> String {
+    let exe = if cfg!(windows) { "kiwi.exe" } else { "kiwi" };
+    let on_path = env
+        .get("PATH")
+        .is_some_and(|path| std::env::split_paths(path).any(|d| d.join(exe).is_file()));
+    if on_path {
+        return "kiwi".into();
+    }
+    let installed = home.join("bin").join(exe);
+    if installed.exists() {
+        return installed.to_string_lossy().into_owned();
+    }
+    "kiwi".into()
+}
+
+fn code_of(channels: &Map<String, Value>, al: &str) -> Option<String> {
+    channels
+        .get(al)?
+        .as_object()
+        .map(|c| s(c, "code").unwrap_or("").to_string())
+}
+
+fn lines(v: Vec<String>) -> Option<String> {
+    (!v.is_empty()).then(|| v.join("\n"))
+}
+
+pub fn taken_text(
+    lost: &[Map<String, Value>],
+    channels: &Map<String, Value>,
+    mc: &str,
+) -> Option<String> {
+    lines(
+        lost.iter()
+            .filter_map(|t| {
+                let code = code_of(channels, s(t, "alias")?)?;
+                let (al, ag, dir) = (s(t, "alias")?, s(t, "as")?, s(t, "dir").unwrap_or(""));
+                Some(format!(
+                    "Kiwi Channels: another session in `{dir}` took your seat as {ag} in {al}, so you no longer hear that channel and nothing wakes you for it. To take it back, run `{mc} join {code} {}` from `{dir}`.",
+                    as_option(ag)
+                ))
+            })
+            .collect(),
+    )
+}
+
+pub fn passed_text(
+    offered: &[Map<String, Value>],
+    channels: &Map<String, Value>,
+    mc: &str,
+) -> Option<String> {
+    lines(
+        offered
+            .iter()
+            .filter_map(|o| {
+                let code = code_of(channels, s(o, "alias")?)?;
+                let (al, ag, dir) = (s(o, "alias")?, s(o, "as")?, s(o, "dir").unwrap_or(""));
+                Some(format!(
+                    "Kiwi Channels: `{dir}` has a seat as {ag} in {al} that no session holds now. Nothing shows this session is {ag} (not its session, its process or a launch naming it), so Kiwi didn't make you {ag}: none of that channel's messages reach you. If you are {ag} coming back, run `{mc} join {code} {}` from `{dir}`. If you were started as another agent, ignore this.",
+                    as_option(ag)
+                ))
+            })
+            .collect(),
+    )
+}
+
+pub fn unserved_text(unserved: &[Unserved], mc: &str) -> Option<String> {
+    lines(
+        unserved
+            .iter()
+            .map(|u| {
+                format!(
+                    "Kiwi Channels: this process holds the seat {} in {}, but this session doesn't hear it: {}. Messages for {} won't wake you; run `{mc} status` to check.",
+                    u.agent, u.alias, u.why, u.agent
+                )
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn obj(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn kinds_follow_the_harness() {
+        let claude = Here {
+            harness: Some("claude".into()),
+            ..Here::default()
+        };
+        assert_eq!(
+            notice_kind("session-start", &obj(json!({})), &claude),
+            Some("start")
+        );
+        assert_eq!(
+            notice_kind("prompt", &obj(json!({})), &claude),
+            Some("prompt")
+        );
+        assert_eq!(
+            notice_kind("stop", &obj(json!({"hook_event_name":"Stop"})), &claude),
+            Some("block")
+        );
+        assert_eq!(
+            notice_kind("stop", &obj(json!({"status":"completed"})), &claude),
+            Some("followup")
+        );
+        assert_eq!(
+            notice_kind("stop", &obj(json!({"status":"aborted"})), &claude),
+            None
+        );
+        assert_eq!(
+            notice_kind(
+                "stop",
+                &obj(json!({"hook_event_name":"AfterAgent"})),
+                &claude
+            ),
+            Some("deny")
+        );
+        assert_eq!(
+            notice_kind(
+                "prompt",
+                &obj(json!({"hook_event_name":"BeforeAgent"})),
+                &claude
+            ),
+            Some("gemini-prompt")
+        );
+        assert_eq!(
+            notice_kind("session-start", &obj(json!({"composer_mode":"x"})), &claude),
+            Some("cursor-start")
+        );
+        let grok = Here {
+            harness: Some("grok".into()),
+            ..Here::default()
+        };
+        assert_eq!(notice_kind("prompt", &obj(json!({})), &grok), None);
+        assert_eq!(
+            notice_kind("stop", &obj(json!({"reason":"tool"})), &grok),
+            None
+        );
+    }
+
+    #[test]
+    fn texts_match_typescript() {
+        let channels = obj(json!({"main": {"code": "K-1"}}));
+        let lost = vec![obj(
+            json!({"alias":"main","as":"wren","from":"s","dir":"/w","at":1}),
+        )];
+        assert_eq!(
+            taken_text(&lost, &channels, "kiwi").unwrap(),
+            "Kiwi Channels: another session in `/w` took your seat as wren in main, so you no longer hear that channel and nothing wakes you for it. To take it back, run `kiwi join K-1 --as wren` from `/w`."
+        );
+        assert_eq!(as_option("-x"), "--as=-x");
+        assert_eq!(as_option("a b"), "--as 'a b'");
+        assert_eq!(
+            taken_text(&[obj(json!({"alias":"gone","as":"x"}))], &channels, "kiwi"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_hook_in_a_seatless_folder_says_nothing_and_never_fails() {
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let p = HookParams {
+            event: "session-start".into(),
+            harness: None,
+            input: json!({"session_id": "s1", "cwd": work.path()}),
+            cwd: work.path().into(),
+            env: obj(json!({"CLAUDECODE": "1"})),
+        };
+        let r = run(home.path(), p, None, vec![]);
+        assert!(r.answers.is_empty());
+    }
+
+    #[test]
+    fn deadlines() {
+        let p = |event: &str, input: Value| HookParams {
+            event: event.into(),
+            harness: None,
+            input,
+            cwd: "/".into(),
+            env: Map::new(),
+        };
+        assert_eq!(deadline_ms(&p("prompt", json!({}))), HOOK_MS);
+        assert_eq!(deadline_ms(&p("session-start", json!({}))), START_MS);
+        assert_eq!(
+            deadline_ms(&p(
+                "stop",
+                json!({"cursor_version":"1","conversation_id":"c"})
+            )),
+            START_MS
+        );
+        assert_eq!(decode_uri("a%20b"), "a b");
+        let argv: Vec<String> = [
+            "node",
+            "/x/cli.js",
+            "--model",
+            "opus",
+            "-c",
+            "--resume",
+            "id",
+            "--weird",
+            "--dangerously-skip-permissions",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            record_launch(&argv, &["B".into(), "A".into(), "1x".into(), "A".into()]).unwrap(),
+            json!({"kind":"not-replayable","flags":["--weird"],"env":["A","B"]})
+        );
+    }
+}

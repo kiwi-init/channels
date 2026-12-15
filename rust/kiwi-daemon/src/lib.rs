@@ -9,6 +9,7 @@ pub mod agent;
 mod builtin;
 mod clock;
 mod home;
+pub mod hooks;
 pub mod keys;
 pub mod lock;
 mod mux;
@@ -389,7 +390,12 @@ fn listen(shared: Arc<Shared>, sock: &Path) -> std::io::Result<()> {
     }
     tokio::spawn(async move {
         while let Ok((s, _)) = l.accept().await {
-            tokio::spawn(sock::serve(shared.clone(), s));
+            let peer = s
+                .peer_cred()
+                .ok()
+                .and_then(|c| c.pid())
+                .and_then(|p| u32::try_from(p).ok());
+            tokio::spawn(sock::serve(shared.clone(), s, peer));
         }
     });
     Ok(())
@@ -412,7 +418,7 @@ fn listen(shared: Arc<Shared>, sock: &Path) -> std::io::Result<()> {
                 Err(_) => return,
             };
             let conn = std::mem::replace(&mut server, next);
-            tokio::spawn(sock::serve(shared.clone(), conn));
+            tokio::spawn(sock::serve(shared.clone(), conn, None));
         }
     });
     Ok(())

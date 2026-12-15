@@ -821,6 +821,7 @@ dependencies = [
  "rustix 0.38.44",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
