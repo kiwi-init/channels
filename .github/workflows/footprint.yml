@@ -39,9 +39,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - uses: ./.github/actions/own-tools
-        with:
-          arch: x64
       - name: Xvfb and the secret store a desktop has
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends xvfb xauth libsecret-tools gnome-keyring dbus-x11
       - run: bun run ui:build
@@ -58,6 +55,29 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: footprint-linux
+          path: ${{ runner.temp }}/footprint
+          if-no-files-found: ignore
+          retention-days: 30
+
+  mac:
+    name: footprint / real user, mac
+    runs-on: depot-macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: bun run ui:build
+      - name: The app a user downloads, from this commit
+        run: bun desktop/scripts/el-pack.ts --platform mac --arch arm64 --kind test
+      - name: Install it in a fresh home, run a channel of agents, end them, quit, and hold every budget
+        env:
+          AGENTS: ${{ inputs.agents || '4' }}
+          MINUTES: ${{ inputs.minutes || '3' }}
+        run: bun scripts/footprint.ts --app desktop/release-el/out/mac-arm64/Channels.app --agents "$AGENTS" --minutes "$MINUTES" --out "$RUNNER_TEMP/footprint"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: footprint-mac
           path: ${{ runner.temp }}/footprint
           if-no-files-found: ignore
           retention-days: 30

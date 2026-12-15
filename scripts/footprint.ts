@@ -64,7 +64,7 @@ export function classify(exe: string, argv: readonly string[], stubDir: string):
     const verb = argv.slice(1).find((a) => !a.startsWith("-")) ?? "cli";
     return { kind: "kiwi", role: verb === "daemon" ? "daemon" : verb === "run" ? "runner" : verb === "hook" ? "hook" : verb === "listen" ? "listen" : verb };
   }
-  if (base === "channels" || base === "chrome_crashpad_handler" || /\.AppImage$/.test(base) || /\.AppImage$/.test(first)) {
+  if (base === "channels" || base === "chrome_crashpad_handler" || cmd.includes("Channels.app/Contents/") || /\.AppImage$/.test(base) || /\.AppImage$/.test(first)) {
     const type = /--type=(\S+)/.exec(cmd)?.[1];
     return { kind: "app", role: type ? `app ${type}` : "app main" };
   }
@@ -80,10 +80,59 @@ function readText(file: string): string {
   }
 }
 
-export function scan(home: string, stubDir: string): Proc[] {
+type Seen = Proc & { mine: boolean };
+
+function theirs(all: Map<number, Seen>): Proc[] {
+  const mine = (p: Seen, depth = 0): boolean => {
+    if (p.mine) return true;
+    const parent = all.get(p.ppid);
+    return !!parent && depth < 32 && mine(parent, depth + 1);
+  };
+  return [...all.values()]
+    .filter((p) => mine(p) && !(p.kind === "other" && /^(Xvfb|xvfb-run|xauth|dbus-daemon|dbus-run-session|gnome-keyring-d)/.test(p.role)))
+    .map((p) => (p.kind === "other" && all.get(p.ppid)?.kind === "app" ? { ...p, kind: "app" as const, role: `app ${p.role}` } : p));
+}
+
+export function psSeconds(text: string): number {
+  const [days, rest] = text.includes("-") ? [Number(text.split("-")[0]), text.split("-")[1]!] : [0, text];
+  return days * 86_400 + rest.split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
+}
+
+export function parsePs(out: string, root: string, stubDir: string): Map<number, Seen> {
+  const all = new Map<number, Seen>();
+  for (const line of out.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(.*)$/.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    if (pid === process.pid) continue;
+    const command = m[6]!;
+    const app = /^(.*?\.app\/Contents\/[^ ]*(?: [^-][^ ]*)*?)(?: --|$)/.exec(command)?.[1];
+    const argv = app ? [app, ...command.slice(app.length).trim().split(/\s+/).filter(Boolean)] : command.split(/\s+/);
+    const { kind, role } = classify(argv[0] ?? "", argv, stubDir);
+    all.set(pid, {
+      pid,
+      ppid: Number(m[2]),
+      exe: argv[0] ?? "",
+      argv,
+      rssKb: Number(m[3]),
+      ticks: Math.round(psSeconds(m[4]!) * TICK),
+      ageS: Math.round(psSeconds(m[5]!)),
+      kind,
+      role,
+      mine: command.includes(root),
+    });
+  }
+  return all;
+}
+
+export function scan(home: string, stubDir: string, root: string = path.dirname(home)): Proc[] {
+  if (process.platform === "darwin") {
+    const ps = spawnSync("ps", ["-axww", "-o", "pid=,ppid=,rss=,time=,etime=,command="], { encoding: "utf8" });
+    return theirs(parsePs(ps.stdout ?? "", root, stubDir));
+  }
   const mark = `HOME=${home}\0`;
   const boot = Number(readText("/proc/uptime").split(" ")[0]) * TICK;
-  const all = new Map<number, Proc & { mine: boolean }>();
+  const all = new Map<number, Seen>();
   for (const name of fs.readdirSync("/proc")) {
     if (!/^\d+$/.test(name)) continue;
     const pid = Number(name);
@@ -113,14 +162,7 @@ export function scan(home: string, stubDir: string): Proc[] {
       mine: `${readText(`/proc/${pid}/environ`)}\0`.includes(mark),
     });
   }
-  const mine = (p: Proc & { mine: boolean }, depth = 0): boolean => {
-    if (p.mine) return true;
-    const parent = all.get(p.ppid);
-    return !!parent && depth < 32 && mine(parent, depth + 1);
-  };
-  return [...all.values()]
-    .filter((p) => mine(p) && !(p.kind === "other" && /^(Xvfb|xvfb-run|xauth|dbus-daemon|dbus-run-session|gnome-keyring-d)/.test(p.role)))
-    .map((p) => (p.kind === "other" && all.get(p.ppid)?.kind === "app" ? { ...p, kind: "app" as const, role: `app ${p.role}` } : p));
+  return theirs(all);
 }
 
 function names(dir: string): string[] {
@@ -383,7 +425,7 @@ async function main(): Promise<void> {
   const sections: string[] = [];
   const skip = [project];
   let app: ChildProcess | null = null;
-  const snap = (): Proc[] => scan(home, stubDir);
+  const snap = (): Proc[] => scan(home, stubDir, root);
 
   const kiwi = async (args: string[], env: Record<string, string> = {}, cwd = project): Promise<{ code: number; out: string; err: string }> => {
     const p = Bun.spawn([kiwiBin, ...args], { cwd, env: { ...userEnv, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 120_000 });
@@ -406,17 +448,25 @@ async function main(): Promise<void> {
   try {
     const t0 = Date.now();
     if (values.app) {
-      const image = path.join(home, "Applications", "Channels.AppImage");
+      const bundle = values.app.replace(/\/$/, "").endsWith(".app");
+      const image = path.join(home, "Applications", bundle ? "Channels.app" : "Channels.AppImage");
       fs.mkdirSync(path.dirname(image), { recursive: true });
-      fs.copyFileSync(values.app, image);
-      fs.chmodSync(image, 0o755);
-      measured["install.app_mb"] = mb(fs.statSync(image).size);
-      const display = process.env["DISPLAY"] ? [] : ["xvfb-run", "-a", "-s", "-screen 0 1280x800x24"];
-      const cmd = [...display, image, "--no-sandbox"];
+      if (bundle) {
+        const copied = spawnSync("ditto", [values.app, image]);
+        if (copied.status !== 0) throw new Error(`footprint: ditto ${values.app}: ${copied.stderr}`);
+      } else {
+        fs.copyFileSync(values.app, image);
+        fs.chmodSync(image, 0o755);
+      }
+      measured["install.app_mb"] = mb(diskBytes(image));
+      skip.push(path.dirname(image));
+      const display = process.platform !== "linux" || process.env["DISPLAY"] ? [] : ["xvfb-run", "-a", "-s", "-screen 0 1280x800x24"];
+      const cmd = [...display, bundle ? path.join(image, "Contents", "MacOS", "Channels") : image, ...(bundle ? [] : ["--no-sandbox"])];
+      const log = fs.openSync(path.join(root, "app.log"), "a");
       app = spawn(cmd[0]!, cmd.slice(1), {
         cwd: home,
-        env: { ...userEnv, APPIMAGE_EXTRACT_AND_RUN: "1", ...(process.env["DISPLAY"] ? { DISPLAY: process.env["DISPLAY"] } : {}) },
-        stdio: ["ignore", fs.openSync(path.join(root, "app.log"), "a"), fs.openSync(path.join(root, "app.log"), "a")],
+        env: { ...userEnv, APPIMAGE_EXTRACT_AND_RUN: "1", ...(bundle ? { CFFIXED_USER_HOME: home } : {}), ...(process.env["DISPLAY"] ? { DISPLAY: process.env["DISPLAY"] } : {}) },
+        stdio: ["ignore", log, log],
         detached: true,
       });
       await until(() => fs.existsSync(kiwiBin) && snap().some((p) => p.role === "daemon"), "the app to place kiwi and start its daemon", 120_000);

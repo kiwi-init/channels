@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { brokenLaunchers, classify, judge, kiwiBinaries, launcherTargets, pathLines, report } from "../scripts/footprint.ts";
+import { brokenLaunchers, classify, judge, kiwiBinaries, launcherTargets, parsePs, pathLines, psSeconds, report } from "../scripts/footprint.ts";
 
 const made: string[] = [];
 const scratch = (): string => {
@@ -78,4 +78,26 @@ test("PATH lines for ~/.kiwi/bin are counted per profile, comments aside", () =>
   fs.writeFileSync(path.join(home, ".bashrc"), '# Added by the Channels app: it keeps ~/.kiwi/bin current.\nexport PATH="$HOME/.kiwi/bin:$PATH"\nexport PATH="$HOME/.kiwi/bin:$PATH"\n');
   fs.writeFileSync(path.join(home, ".profile"), "export EDITOR=vi\n");
   expect(pathLines(home)).toEqual({ ".bashrc": 2 });
+});
+
+test("macOS ps rows become processes: CPU time, age, app helpers with spaces in their names, and whose they are", () => {
+  expect([psSeconds("0:01.50"), psSeconds("01:02:03"), psSeconds("2-00:00:10")]).toEqual([1.5, 3723, 172_810]);
+  const root = "/tmp/kiwi-footprint-x";
+  const out = [
+    `  101     1  90000   0:02.00    05:00 ${root}/home/Applications/Channels.app/Contents/MacOS/Channels`,
+    `  102   101  120000   0:01.00    04:59 ${root}/home/Applications/Channels.app/Contents/Frameworks/Channels Helper (Renderer).app/Contents/MacOS/Channels Helper (Renderer) --type=renderer --lang=en`,
+    `  103     1  80000   0:00.50    04:58 ${root}/home/.kiwi/bin/kiwi daemon`,
+    `  104   103  1000   0:00.01    00:01 /usr/bin/git worktree add`,
+    `  105     1  5000   0:09.00    10:00 /usr/bin/someone-else`,
+  ].join("\n");
+  const all = parsePs(out, root, `${root}/harness-bin`);
+  expect([...all.values()].map((p) => [p.pid, p.kind, p.role, p.mine])).toEqual([
+    [101, "app", "app main", true],
+    [102, "app", "app renderer", true],
+    [103, "kiwi", "daemon", true],
+    [104, "other", "git", false],
+    [105, "other", "someone-else", false],
+  ]);
+  expect(all.get(103)!.ticks).toBe(50);
+  expect(all.get(102)!.ageS).toBe(299);
 });
