@@ -7565,3 +7565,126 @@
 :root[data-motion="reduced"] .v2-rail-meta.is-live {
   animation: none;
 }
+
+.v2-rail-top {
+  gap: 4px;
+}
+
+.v2 .v2-rail-needs:not(.v2-rail-gh) {
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--decide) 28%, transparent);
+  border-radius: var(--r-card);
+  background: var(--decide-wash);
+  color: var(--ink);
+  font: 600 var(--t-ui) / 1.4 var(--ui);
+}
+
+.v2 .v2-rail-needs:not(.v2-rail-gh):hover,
+.v2 .v2-rail-needs.is-current:not(.v2-rail-gh) {
+  border-color: color-mix(in srgb, var(--decide) 50%, transparent);
+  background: color-mix(in srgb, var(--decide) 18%, transparent);
+}
+
+.v2-needs-count {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: var(--ctl);
+  height: var(--ctl);
+  padding: 0 8px;
+  border-radius: var(--r-ctl);
+  background: var(--decide);
+  color: var(--on-ink);
+  font: 700 var(--t-body) / 1 var(--ui);
+}
+
+.v2-rail-needs > svg {
+  flex: none;
+  margin-left: auto;
+  color: var(--decide);
+}
+
+.v2-rail-section:has(.v2-agent-row) > .v2-rail-list {
+  gap: 2px;
+}
+
+.v2 .v2-agent-row {
+  border-radius: var(--r-row);
+}
+
+.v2 .v2-agent-open {
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+}
+
+.v2 .v2-agent-row .v2-rail-logo {
+  position: relative;
+  width: var(--ctl);
+  height: var(--ctl);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+}
+
+.v2 .v2-agent-row .v2-rail-logo::after {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--ground);
+  border-radius: 999px;
+  background: var(--faint);
+  content: "";
+}
+
+.v2 .v2-agent-row[data-state="working"] .v2-rail-logo::after {
+  background: var(--live);
+}
+
+.v2 .v2-agent-row[data-state="needs"] .v2-rail-logo::after {
+  background: var(--decide);
+}
+
+.v2 .v2-agent-row[data-state="off"] .v2-rail-logo::after,
+.v2 .v2-agent-row[data-state="held"] .v2-rail-logo::after {
+  display: none;
+}
+
+.v2 .v2-agent-row[data-state="working"] .v2-rail-logo {
+  border-color: color-mix(in srgb, var(--live) 70%, transparent);
+  background: color-mix(in srgb, var(--live) 14%, transparent);
+  color: var(--ink);
+}
+
+.v2 .v2-agent-row .v2-rail-name {
+  font-weight: 600;
+}
+
+.v2 .v2-agent-row[data-state="needs"] .v2-rail-logo {
+  border-color: color-mix(in srgb, var(--decide) 45%, transparent);
+  background: var(--decide-wash);
+}
+
+.v2 .v2-agent-row.is-lead {
+  margin-bottom: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-card);
+  background: var(--g-tile);
+}
+
+.v2 .v2-agent-row.is-lead > .v2-agent-open {
+  padding: 12px;
+}
+
+.v2 .v2-agent-row.is-lead .v2-rail-name {
+  font-size: var(--t-body);
+}
+
+.v2 .v2-agent-row.is-lead .v2-rail-meta {
+  color: var(--ink-2);
+  font-weight: 500;
+}

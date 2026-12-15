@@ -163,7 +163,11 @@ function AgentRow({
   const current = !!where && nav.tab === "chat" && sameWhere(nav.where, where)
   const unread = channel.directs.find((d) => d.with === seatRoot(channel, person.name))?.unread ?? 0
   return (
-    <div className={cx("v2-rail-row v2-agent-row", current && "is-current", held && "is-held")} style={held ? holdStyle : undefined}>
+    <div
+      className={cx("v2-rail-row v2-agent-row", current && "is-current", held && "is-held", lead && "is-lead")}
+      data-state={held ? "held" : off ? "off" : limit || health?.loud ? "needs" : working ? "working" : "idle"}
+      style={held ? holdStyle : undefined}
+    >
       <button
         type="button"
         className="v2-agent-open"

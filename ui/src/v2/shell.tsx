@@ -540,9 +540,9 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
             aria-expanded={needsOpen}
             onClick={() => leave(toggleNeeds)}
           >
-            <span className="v2-dot is-needs" />
+            <span className="v2-needs-count num">{asks}</span>
             <span className="v2-rail-name">{t("v2.state.needs")}</span>
-            <span className="v2-rail-count num is-needs">{asks}</span>
+            <Icon name="chevron" size={12} />
           </button>
         )}
         <GithubRow channel={channel} onPick={leave} />
