@@ -739,7 +739,13 @@ async function main(): Promise<void> {
         } catch {
           // The app already quit.
         }
-        for (const p of mains) process.kill(p.pid, "SIGTERM");
+        for (const p of mains) {
+          try {
+            process.kill(p.pid, "SIGTERM");
+          } catch {
+            // It quit with its process group.
+          }
+        }
       }
     }
     await Bun.sleep(10_000);
