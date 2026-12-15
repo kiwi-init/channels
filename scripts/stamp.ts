@@ -9,7 +9,7 @@ const ROOT = resolve(import.meta.dir, "..");
 const VERSION_RE = String.raw`\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?`;
 const DATE_RE = String.raw`20\d\d\.(?:[1-9]|1[0-2])\.(?:0|[1-9]\d*)`;
 
-export const FILES = ["src/version.ts", "package.json", "desktop/package.json", "site/app.js", "site/README.md"] as const;
+export const FILES = ["src/version.ts", "package.json", "desktop/package.json", "bun.lock", "site/app.js", "site/README.md"] as const;
 export type Stamped = (typeof FILES)[number];
 
 export function versionOf(tag: string): string {
@@ -38,6 +38,8 @@ function replaced(file: Stamped, text: string, version: string): string {
     case "package.json":
     case "desktop/package.json":
       return text.replace(/^(\s*"version":\s*)"[^"]*"/m, `$1"${version}"`);
+    case "bun.lock":
+      return text.replace(/("name": "kiwi-desktop",\s*"version": )"[^"]*"/, `$1"${version}"`);
     case "site/app.js":
       return text.replace(NAMES, `Channels-${version}-`);
     case "site/README.md":
@@ -47,7 +49,7 @@ function replaced(file: Stamped, text: string, version: string): string {
 
 export function stampText(file: Stamped, text: string, version: string): string {
   const out = replaced(file, text, version);
-  const mark = file === "src/version.ts" || file.endsWith("package.json") ? `"${version}"` : `Channels-${version}-`;
+  const mark = file === "src/version.ts" || file === "bun.lock" || file.endsWith("package.json") ? `"${version}"` : `Channels-${version}-`;
   if (!out.includes(mark)) throw new Error(`${file}: found no version to stamp; scripts/stamp.ts needs to learn its new shape`);
   return out;
 }

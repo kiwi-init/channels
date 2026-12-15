@@ -30,7 +30,7 @@
     },
     "desktop": {
       "name": "kiwi-desktop",
-      "version": "2026.12.6",
+      "version": "2026.12.7",
       "dependencies": {
         "@kiwi/core": "workspace:*",
         "@napi-rs/keyring": "2.1.2",
