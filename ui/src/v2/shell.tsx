@@ -421,12 +421,13 @@ function useMenuKeys(side: { open: boolean; set: (open: boolean) => void }) {
   })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!isSideKey(e)) return
+      if (!isSideKey(e) || dialogOpen()) return
       e.preventDefault()
       keyRan("sidebar")
       toggle()
     }
     const stop = onCommand((c) => {
+      if (dialogOpen()) return
       const n = channelOf(c)
       if (n) pick(n)
       else if (c === "sidebar") toggle()

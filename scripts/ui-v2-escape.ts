@@ -72,6 +72,13 @@ try {
   await page.keyboard.press("Escape");
   expect(await closed(sheet), "Escape closes Channel settings");
   expect(await page.locator(".v2-bar").isVisible(), "the channel stays open under Channel settings");
+  await open(page, "channel-settings");
+  await sheet.waitFor({ timeout: 5000 });
+  const sideBefore = await page.getByRole("navigation", { name: "Channels" }).isVisible();
+  await page.keyboard.press(`${mod}+Backslash`);
+  await page.waitForTimeout(300);
+  expect((await page.getByRole("navigation", { name: "Channels" }).isVisible()) === sideBefore, "the sidebar key does nothing behind Channel settings");
+  expect(await sheet.isVisible(), "Channel settings stays open after the sidebar key");
 
   await open(page, "settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
