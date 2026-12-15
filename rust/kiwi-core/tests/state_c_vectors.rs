@@ -848,6 +848,7 @@ fn task_facts(st: &ChannelState, now: i64, t: &Task, want: &Value, d: &mut Diffs
                     wait: Some(StepWaitSpec {
                         reason: "r".into(),
                         ms: 5000,
+                        until: None,
                     }),
                     run: None,
                 },

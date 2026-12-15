@@ -1258,3 +1258,395 @@ pub fn power_name(p: Power) -> &'static str {
         Power::ManagesAgents => "managesAgents",
     }
 }
+
+// ---- fold inputs and the base a fold resumes from (state/types.ts) ----
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaterScopes {
+    pub scopes: Vec<Scope>,
+    pub since: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaterRole {
+    pub role: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub about: Option<Option<String>>,
+    pub since: i64,
+}
+
+/// One entry of `Roster`: a member's signed record as the fold reads it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RosterMember {
+    pub name: String,
+    pub pk: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    pub owner: bool,
+    pub at: i64,
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<MemberKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sponsor: Option<Sponsor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<Scope>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<LaterScopes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later_role: Option<LaterRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs: Option<Runs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<Persona>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adds_agents: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers_decisions: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manages_agents: Option<bool>,
+}
+
+impl RosterMember {
+    /// The power flag a record carries (`r[power]`).
+    pub fn power(&self, p: Power) -> bool {
+        match p {
+            Power::AddsAgents => self.adds_agents,
+            Power::AnswersDecisions => self.answers_decisions,
+            Power::ManagesAgents => self.manages_agents,
+        }
+        .unwrap_or(false)
+    }
+}
+
+pub type Roster = Vec<RosterMember>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FloorRoom {
+    pub id: String,
+    pub name: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomsFloor {
+    pub list: Vec<FloorRoom>,
+    pub since: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharterFloor {
+    pub text: Option<String>,
+    pub since: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldFloor {
+    pub on: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub since: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReposFloor {
+    pub list: Vec<Value>,
+    pub since: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuardFloor {
+    pub charter: Option<CharterFloor>,
+    pub hold: Option<HoldFloor>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub repos: Option<Option<ReposFloor>>,
+}
+
+/// Whether a member leads by its persona: true, false, or "roster" (as its record says).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PersonaLead {
+    Is(bool),
+    Roster,
+}
+
+impl Serialize for PersonaLead {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            PersonaLead::Is(b) => s.serialize_bool(*b),
+            PersonaLead::Roster => s.serialize_str("roster"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for PersonaLead {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match Value::deserialize(d)? {
+            Value::Bool(b) => Ok(PersonaLead::Is(b)),
+            Value::String(s) if s == "roster" => Ok(PersonaLead::Roster),
+            _ => Err(serde::de::Error::custom("persona lead")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseMember {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<MemberPicture>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<HeldCard>,
+    pub last_seen: i64,
+    pub messages: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ops: Option<OMapStr<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<ResetMark>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseGithub {
+    pub prs: Vec<GithubPr>,
+    pub checks: Vec<(String, Vec<GithubCheck>)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issues: Option<Vec<GithubIssue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<GithubRules>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub releases: Option<Vec<GithubRelease>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs: Option<Vec<GithubRun>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub runs_since: Option<Option<i64>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub runs_forgotten: Option<Option<i64>>,
+}
+
+/// A task as a base keeps it; an older base may still carry `then` and `landed`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BaseTask {
+    #[serde(flatten)]
+    pub task: Task,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<Landing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landed: Option<Value>,
+}
+
+/// `[id, seq]` from an older base, or `[id, seq, ts, key index]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentMark {
+    pub id: String,
+    pub seq: i64,
+    pub ts: Option<i64>,
+    pub key: Option<i64>,
+}
+
+impl Serialize for SentMark {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match (self.ts, self.key) {
+            (Some(ts), Some(k)) => (&self.id, self.seq, ts, k).serialize(s),
+            _ => (&self.id, self.seq).serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SentMark {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v: Vec<Value> = Vec::deserialize(d)?;
+        let bad = || serde::de::Error::custom("sent mark");
+        Ok(SentMark {
+            id: v
+                .first()
+                .and_then(Value::as_str)
+                .ok_or_else(bad)?
+                .to_owned(),
+            seq: v.get(1).and_then(Value::as_i64).ok_or_else(bad)?,
+            ts: v.get(2).and_then(Value::as_i64),
+            key: v.get(3).and_then(Value::as_i64),
+        })
+    }
+}
+
+/// `{ names, runs }`: chat authors packed as runs of sequence numbers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Authors {
+    pub names: Vec<String>,
+    pub runs: Vec<i64>,
+}
+
+/// What a fold keeps so the next one resumes after `n` instead of from the start.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoldBase {
+    pub n: i64,
+    pub members: Vec<BaseMember>,
+    pub lead: Option<String>,
+    pub charter: Option<Charter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repos: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<BaseGithub>,
+    pub hold: Option<Hold>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub github_write: Option<Option<i64>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub branch_prefix: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_reset: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap_to_answer: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_lead_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_daily: Option<CheckpointDaily>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_asks: Option<Vec<CheckpointAsk>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub landing: Option<Option<Landing>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub landing_steps: Option<Option<Vec<StepSpec>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed_asks: Option<Vec<(i64, String)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_questions: Option<Vec<StepQuestion>>,
+    pub compact: Option<Compact>,
+    pub compact_proposal: Option<Compact>,
+    pub scopes_by_key: Vec<(String, Vec<Scope>)>,
+    pub scope_sets: Vec<(String, ScopeSet)>,
+    pub role_sets: Vec<(String, RoleSet)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<Vec<(String, i64)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nicknames: Option<Vec<(String, Nickname)>>,
+    pub tasks: Vec<BaseTask>,
+    pub facts: Vec<Fact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docs: Option<Vec<(String, String)>>,
+    pub leases: Vec<Lease>,
+    pub reactions: Vec<(i64, Vec<(String, Reaction)>)>,
+    pub react_seqs: Vec<i64>,
+    pub chat_by: Vec<(i64, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authors: Option<Value>,
+    pub edits: Vec<(i64, Edit)>,
+    pub deleted: Vec<(i64, i64)>,
+    pub trust: Vec<(i64, Trust)>,
+    pub rejected: Vec<(i64, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<Vec<SentMark>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_sent: Option<Vec<(i64, i64)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_keys: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_floors: Option<Vec<(String, i64)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hw: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places_before: Option<Vec<(Place, i64, i64)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona_leads: Option<Vec<(String, PersonaLead)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub powers: Option<Vec<(String, PowerFlags)>>,
+    pub asks: Vec<Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_heads: Option<Vec<AskHead>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specs: Option<Vec<Spec>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub specs_only: Option<Option<i64>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub duty: Option<Option<Duty>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub checkpoint: Option<Option<LeadCheckpoint>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "double_option"
+    )]
+    pub off_duty: Option<Option<OffDuty>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standbys: Option<Vec<(String, Standby)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_asks: Option<Vec<(i64, LeadAsk)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_owned: Option<Vec<(i64, LeadOwned)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Vec<CheckState>>,
+    pub answered: Vec<(i64, Vec<String>)>,
+    pub thread_of: Vec<(i64, i64)>,
+    pub thread_people: Vec<(i64, Vec<String>)>,
+    pub rooms: Vec<Room>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<Vec<(String, SecretRoom)>>,
+    pub room_of: Vec<(i64, String)>,
+    pub place_of: Vec<(i64, Place)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folded: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<bool>,
+}

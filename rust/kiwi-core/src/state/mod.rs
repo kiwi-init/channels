@@ -25,6 +25,7 @@ pub mod reset;
 pub mod rooms;
 pub mod same;
 pub mod shims_c;
+pub mod shims_d;
 pub mod specs;
 pub mod tasks;
 #[cfg(test)]
