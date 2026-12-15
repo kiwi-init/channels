@@ -79,40 +79,42 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
           )}
         </nav>
         <div className="v2-sheet-detail">
-          <button type="button" className="v2-glyph-btn v2-sheet-close" aria-label={t("settings.settings.back")} title={t("settings.settings.back")} onClick={onClose}>
-            <Icon name="close" size={15} />
-          </button>
-          <div className="v2-sheet-body set-body" key={section}>
-            <header className="set-head">
-              <h2 className="set-title">{t(sections.find(([id]) => id === section)![1])}</h2>
-              {section === "routing" && <p className="set-lede">{t("v2.route.note")}</p>}
-              {section === "memory" && <p className="set-lede">{t("v2.memory.note")}</p>}
-            </header>
-            {section === "general" ? (
-              <General channel={channel} onEnd={() => setEnding(true)} />
-            ) : section === "routing" ? (
-              <RoutingPage channel={channel} />
-            ) : section === "memory" ? (
-              <MemoryPage channel={channel} />
-            ) : section === "rooms" ? (
-              <SheetRooms channel={channel} />
-            ) : section === "tasks" ? (
-              <Tasks
-                channel={channel}
-                quiet={
-                  <QuietSlider
-                    code={channel.code}
-                    minutes={channel.quietMinutes ?? QUIET_MINUTES}
-                    can={own || !!channel.youTrusted}
-                    onSet={(minutes) => app.actions.setQuiet(channel.code, String(minutes))}
-                  />
-                }
-              />
-            ) : section === "github" ? (
-              <GitHub channel={channel} undo />
-            ) : (
-              <Facts channel={{ ...channel, facts: (channel.facts ?? []).filter((f) => !hiddenNote(f.key)) }} undo />
-            )}
+          <div className="v2-sheet-scroll">
+            <button type="button" className="v2-glyph-btn v2-sheet-close" aria-label={t("settings.settings.back")} title={t("settings.settings.back")} onClick={onClose}>
+              <Icon name="close" size={15} />
+            </button>
+            <div className="v2-sheet-body set-body" key={section}>
+              <header className="set-head">
+                <h2 className="set-title">{t(sections.find(([id]) => id === section)![1])}</h2>
+                {section === "routing" && <p className="set-lede">{t("v2.route.note")}</p>}
+                {section === "memory" && <p className="set-lede">{t("v2.memory.note")}</p>}
+              </header>
+              {section === "general" ? (
+                <General channel={channel} onEnd={() => setEnding(true)} />
+              ) : section === "routing" ? (
+                <RoutingPage channel={channel} />
+              ) : section === "memory" ? (
+                <MemoryPage channel={channel} />
+              ) : section === "rooms" ? (
+                <SheetRooms channel={channel} />
+              ) : section === "tasks" ? (
+                <Tasks
+                  channel={channel}
+                  quiet={
+                    <QuietSlider
+                      code={channel.code}
+                      minutes={channel.quietMinutes ?? QUIET_MINUTES}
+                      can={own || !!channel.youTrusted}
+                      onSet={(minutes) => app.actions.setQuiet(channel.code, String(minutes))}
+                    />
+                  }
+                />
+              ) : section === "github" ? (
+                <GitHub channel={channel} undo />
+              ) : (
+                <Facts channel={{ ...channel, facts: (channel.facts ?? []).filter((f) => !hiddenNote(f.key)) }} undo />
+              )}
+            </div>
           </div>
         </div>
       </div>
