@@ -1,6 +1,6 @@
 import "~/i18n/en/shell-later"
 
-import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react"
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 
 import { liveOf } from "~/doing"
@@ -18,6 +18,7 @@ import { personGo } from "~/person-go"
 import { shownAgents } from "~/v2/agents"
 import { projectCards, roomsOf, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
 import { earlierOf, humansOf, presenceWord } from "~/v2/people"
+import { ranked } from "~/v2/palette-rank"
 import { heldKey, hold, undoHeld, useHeld, type Held } from "~/v2/held"
 import { useTrap } from "~/v2/trap"
 import { wordsPlain } from "~/words"
@@ -51,20 +52,6 @@ interface PaletteItem {
   lead?: ReactNode
   acts?: PaletteAct[]
   run: () => void
-}
-
-function fuzzy(text: string, query: string): number | null {
-  const hay = text.toLowerCase()
-  const q = query.toLowerCase()
-  const at = hay.indexOf(q)
-  if (at >= 0) return 1000 - at
-  let from = 0
-  for (const ch of q) {
-    const i = hay.indexOf(ch, from)
-    if (i < 0) return null
-    from = i + 1
-  }
-  return 100 - from
 }
 
 type Answers = Pick<ReturnType<typeof useApp>["app"]["actions"], "answerQuestion" | "answerPermission" | "approveTask" | "approveSpec">
@@ -317,17 +304,13 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   const [leaving, setLeaving] = useState<ReadonlyMap<string, number>>(new Map())
   const list = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
+  const ids = useId()
+  const rowId = (i: number) => `${ids}-row-${i}`
   const held = useHeld()
   const away = new Set(held.map((h) => h.id))
   const all = usePaletteItems(channel, close).filter((item) => !away.has(item.key))
   const q = query.trim()
-  const shownItems = q
-    ? all
-        .map((item, i) => ({ item, i, score: fuzzy(`${item.text} ${item.note ?? ""}`, q) }))
-        .filter((x): x is { item: PaletteItem; i: number; score: number } => x.score !== null)
-        .sort((a, b) => (a.item.group === b.item.group ? b.score - a.score || a.i - b.i : a.i - b.i))
-        .map((x) => x.item)
-    : all
+  const shownItems = q ? ranked(all, q) : all
   const search: PaletteItem | null =
     q && channel && onSearch
       ? {
@@ -391,7 +374,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
     const slot = <span className="v2-palette-slot">{item.lead ?? (item.icon ? <Icon name={item.icon} size={14} /> : <span className={cx("v2-dot", item.dot && `is-${item.dot}`)} />)}</span>
     if (item.acts)
       return (
-        <div role="option" aria-selected={i === at} data-row={i} className={cx("v2-palette-row is-ask", i === at && "is-on", going && "is-leaving")} onMouseMove={() => setPick(i)}>
+        <div role="option" id={rowId(i)} aria-selected={i === at} data-row={i} className={cx("v2-palette-row is-ask", i === at && "is-on", going && "is-leaving")} onMouseMove={() => setPick(i)}>
           <button type="button" className="v2-palette-open" onClick={item.run}>
             {slot}
             <span className="v2-grow v2-palette-ask">{item.title}</span>
@@ -410,7 +393,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
         </div>
       )
     return (
-      <button type="button" role="option" aria-selected={i === at} data-row={i} className={cx("v2-palette-row", i === at && "is-on")} onMouseMove={() => setPick(i)} onClick={item.run}>
+      <button type="button" role="option" id={rowId(i)} aria-selected={i === at} data-row={i} className={cx("v2-palette-row", i === at && "is-on")} onMouseMove={() => setPick(i)} onClick={item.run}>
         {slot}
         <span className="v2-grow">{item.title}</span>
         {item.note && <span className="v2-palette-note num">{item.note}</span>}
@@ -429,6 +412,11 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
             value={query}
             placeholder={t("v2.palette.search")}
             aria-label={t("v2.palette.search")}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={rows.length > 0}
+            aria-controls={shownItems.length ? `${ids}-list` : search ? `${ids}-foot` : undefined}
+            aria-activedescendant={rows.length ? rowId(at) : undefined}
             onChange={(e) => {
               setQuery(e.target.value)
               setPick(0)
@@ -436,9 +424,13 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
             onKeyDown={keys}
           />
         </label>
-        {rows.length === 0 && <p className="v2-palette-none">{t("v2.palette.none")}</p>}
+        {rows.length === 0 && (
+          <p className="v2-palette-none" role="status">
+            {t("v2.palette.none")}
+          </p>
+        )}
         {shownItems.length > 0 && (
-          <div className="v2-palette-list" ref={list} role="listbox" style={{ "--rows": Math.min(rows.length, PALETTE_ROWS) } as CSSProperties}>
+          <div className="v2-palette-list" ref={list} id={`${ids}-list`} role="listbox" aria-label={t("v2.palette.open")} style={{ "--rows": Math.min(rows.length, PALETTE_ROWS) } as CSSProperties}>
             {shownItems.map((item, i) => {
               const head = i === 0 || shownItems[i - 1]?.group !== item.group ? GROUP_WORDS[item.group]() : null
               return (
@@ -459,7 +451,11 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
             })}
           </div>
         )}
-        {search && <div className="v2-palette-foot">{row(search, rows.length - 1)}</div>}
+        {search && (
+          <div className="v2-palette-foot" id={`${ids}-foot`} role="listbox" aria-label={t("v2.palette.actions")}>
+            {row(search, rows.length - 1)}
+          </div>
+        )}
         {last && <HeldBar key={last.id} held={last} more={held.length - 1} undo={undo} />}
       </div>
     </div>

@@ -39,7 +39,7 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
-import { askedTiles, coordinatorOf, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
+import { askedTiles, coordinatorOf, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
 
@@ -345,10 +345,12 @@ function ColumnGrip({ width, onWidth, onFold }: { width: number; onWidth: (w: nu
       onPointerCancel={() => setHeld(null)}
       onDoubleClick={() => keep(COLUMN.start)}
       onKeyDown={(e) => {
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-          e.preventDefault()
-          keep(width + (e.key === "ArrowLeft" ? COLUMN.step : -COLUMN.step))
-        }
+        const next = gripKey(e.key, width, COLUMN)
+        if (next === null) return
+        e.preventDefault()
+        if (next !== "fold") return keep(next)
+        onFold()
+        requestAnimationFrame(() => document.querySelector<HTMLElement>(`.v2-bar [aria-controls="${RAIL_ID}"]`)?.focus())
       }}
     />
   )

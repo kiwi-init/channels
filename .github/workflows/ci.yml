@@ -217,11 +217,17 @@ jobs:
           printf '{"hooks":{"sentinel":[]}}\n' > "$sentinel/codex/hooks.json"
           SMOKE_HOOK_SENTINELS="$sentinel/codex/hooks.json:$sentinel/codex-home/hooks.json:$sentinel/claude/settings.json:$sentinel/gemini/settings.json" \
             KIWI_CODEX_DIR="$sentinel/codex" CODEX_HOME="$sentinel/codex-home" CLAUDE_CONFIG_DIR="$sentinel/claude" KIWI_GEMINI_DIR="$sentinel/gemini" bun scripts/smoke-app.ts
+      - name: v2 smoke
+        if: ${{ !cancelled() && matrix.part == 'app' }}
+        timeout-minutes: 3
+        run: bun scripts/smoke-v2.ts
       - if: failure() && matrix.part == 'app'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-smoke-failure
-          path: /tmp/kiwi-app-smoke-failure.png
+          path: |
+            /tmp/kiwi-app-smoke-failure.png
+            /tmp/kiwi-v2-smoke-failure.png
           if-no-files-found: ignore
           overwrite: true
       - name: cli build, cli smoke and relay worker
