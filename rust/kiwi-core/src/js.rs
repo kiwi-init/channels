@@ -61,6 +61,35 @@ pub fn lower(s: &str) -> String {
     s.to_lowercase()
 }
 
+/// The order `localeCompare` (ICU root collation) gives printable ASCII, punctuation first.
+const ICU_ASCII: &str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ";
+
+/// A character's primary weight (case folded) and whether it is upper case.
+fn collation_key(c: char) -> (u32, bool) {
+    // Letters share their lower case's place; case only breaks ties.
+    match ICU_ASCII.find(c.to_ascii_lowercase()) {
+        Some(i) => (i as u32 + 1, c.is_ascii_uppercase()),
+        // Control characters are ignorable; anything else sorts after ASCII by code point.
+        None if c.is_ascii_control() => (0, false),
+        None => (1000 + c as u32, false),
+    }
+}
+
+/// `a.localeCompare(b)` for the ids and paths kiwi compares: ICU root order on ASCII
+/// (punctuation, then digits, then letters case-blind, lower case first on a tie);
+/// other characters by code point after ASCII.
+pub fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
+    let keys = |s: &str| -> Vec<(u32, bool)> {
+        s.chars()
+            .map(collation_key)
+            .filter(|k| k.0 != 0 || k.1)
+            .collect()
+    };
+    let (ka, kb) = (keys(a), keys(b));
+    let primary = ka.iter().map(|k| k.0).cmp(kb.iter().map(|k| k.0));
+    primary.then_with(|| ka.iter().map(|k| k.1).cmp(kb.iter().map(|k| k.1)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,5 +101,19 @@ mod tests {
         assert_eq!(len("a😀"), 3);
         assert_eq!(slice_to("ab😀c", 3), "ab");
         assert_eq!(slice_to("ab😀c", 4), "ab😀");
+    }
+
+    #[test]
+    fn locale_compare_sorts_like_icu() {
+        let mut v = vec![
+            "a-b", "ab", "a_b", "a.b", "a/b", "A", "a", "B", "b", "aB", "Ab", "a1", "a-",
+        ];
+        v.sort_by(|x, y| locale_compare(x, y));
+        assert_eq!(
+            v,
+            [
+                "a", "A", "a_b", "a-", "a-b", "a.b", "a/b", "a1", "ab", "aB", "Ab", "b", "B"
+            ]
+        );
     }
 }
