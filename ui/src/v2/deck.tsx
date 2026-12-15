@@ -12,7 +12,8 @@ import type { Channel, Person, QuestionAsk } from "~/model"
 import { useActions } from "~/nav"
 import { shown } from "~/names"
 import { wordsPlain, wordsRaw } from "~/words"
-import { coordinatorOf, leadPulse, openDecisions, optionParts, type Pulse } from "~/v2/parts"
+import { altHint, dialogOpen } from "~/kit/keys"
+import { answerKey, coordinatorOf, leadPulse, openDecisions, optionParts, type Pulse } from "~/v2/parts"
 
 const DOT: Record<Pulse, string> = { working: "is-working", listening: "is-current", asleep: "is-todo", unsure: "is-todo", off: "is-needs" }
 
@@ -92,6 +93,23 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
     haptic("alignment")
     setHeld(null)
   }
+  const options = ask.options.map((o, i) => ({ raw: wordsRaw(o), ...optionParts(wordsPlain(o, channel.nicknames), i) }))
+  const latest = useRef({ options, pick })
+  latest.current = { options, pick }
+  const waiting = held !== null
+  const count = options.length
+  useEffect(() => {
+    if (waiting) return
+    const onKey = (e: KeyboardEvent) => {
+      const i = answerKey(e, count)
+      const o = i === null ? undefined : latest.current.options[i]
+      if (!o || e.defaultPrevented || dialogOpen()) return
+      e.preventDefault()
+      latest.current.pick(o.raw, `${o.letter} · ${o.label}`)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [waiting, count])
   const typed = draft.text.trim()
   if (held)
     return (
@@ -127,10 +145,17 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
         )}
       </div>
       <div className="v2-decide-row">
-        {ask.options.map((o, i) => {
-          const { letter, label } = optionParts(wordsPlain(o, channel.nicknames), i)
+        {options.map(({ raw, letter, label }) => {
           return (
-            <button key={wordsRaw(o)} type="button" className="v2-chip" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(wordsRaw(o), `${letter} · ${label}`)}>
+            <button
+              key={raw}
+              type="button"
+              className="v2-chip"
+              title={altHint(letter)}
+              aria-keyshortcuts={`Alt+${letter}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pick(raw, `${letter} · ${label}`)}
+            >
               <span className="v2-chip-letter">{letter}</span>
               <span className="v2-chip-label">{label}</span>
             </button>

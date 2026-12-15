@@ -23,6 +23,7 @@ export default {
   "shell.channel.needs.you": "Precisa de você",
   "shell.channel.paused": "pausado",
   "shell.channel.search": "Buscar neste canal ({keys})",
+  "shell.keys.alt": "Alt",
   "shell.keys.ctrl": "Ctrl",
   "shell.keys.enter": "Enter",
   "shell.keys.shift": "Shift",

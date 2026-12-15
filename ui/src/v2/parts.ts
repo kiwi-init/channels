@@ -45,6 +45,13 @@ export const optionParts = (option: string, i: number): { letter: string; label:
   return { letter, label }
 }
 
+export const answerKey = (e: Pick<KeyboardEvent, "code" | "altKey" | "metaKey" | "ctrlKey" | "shiftKey" | "isComposing">, options: number): number | null => {
+  if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.isComposing) return null
+  const at = /^Key([A-Z])$/.exec(e.code)?.[1]
+  const i = at ? at.charCodeAt(0) - 65 : -1
+  return i >= 0 && i < options ? i : null
+}
+
 export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: Pick<Message, "from" | "system">) => boolean) => {
   if (!channel.lead) return () => true
   const agents = new Set(channel.people.filter((p) => p.kind === "agent" && p.name !== channel.lead).map((p) => p.name))
