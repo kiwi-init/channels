@@ -33,10 +33,10 @@ if (process.argv.includes("--help")) {
 opened in Chromium and checked, and every broken rule is listed with the shots and elements that break it. Exits 1 when any
 shot breaks one.
 
-  bun scripts/ui-axe.ts [--dist ui/dist] [--only channel,palette] [--rules aria-allowed-role,label] [--v2] [--theme dark|light] [--json out.json]
+  bun scripts/ui-axe.ts [--dist ui/dist] [--only channel,palette] [--rules aria-allowed-role,label] [--skip region] [--v2] [--theme dark|light] [--json out.json]
 
 Without --dist it builds ui/ into a temporary folder first. --v2 checks the v2 look (?v2=1). --rules keeps only those rule
-ids. SMOKE_CHROMIUM=<path> runs on that Chromium instead of Playwright's own. Shots: ${SHOTS.join(", ")}.`);
+ids; --skip checks every rule but those (CI skips the ones still open, so a new break fails the build). SMOKE_CHROMIUM=<path> runs on that Chromium instead of Playwright's own. Shots: ${SHOTS.join(", ")}.`);
   process.exit(0);
 }
 
@@ -52,6 +52,7 @@ const list = (name: string): string[] | undefined =>
     .filter(Boolean);
 const shots = list("--only") ?? SHOTS;
 const rules = list("--rules");
+const skip = list("--skip") ?? [];
 const theme = flag("--theme") ?? "dark";
 const look = process.argv.includes("--v2") ? "&v2=1" : "";
 
@@ -90,12 +91,19 @@ try {
     await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&theme=${theme}${look}`, { waitUntil: "networkidle" });
     await page.waitForTimeout(800);
     await page.addScriptTag({ content: AXE });
-    const found = await page.evaluate(async (only) => {
-      const axe = (window as unknown as { axe: { run: (on: Document, o: object) => Promise<{ violations: { id: string; help: string; impact: string | null; nodes: { target: unknown[] }[] }[] }> } })
-        .axe;
-      const r = await axe.run(document, { resultTypes: ["violations"], ...(only ? { runOnly: { type: "rule", values: only } } : {}) });
-      return r.violations.map((v) => ({ rule: v.id, help: v.help, impact: v.impact ?? "", targets: v.nodes.map((n) => n.target.map(String).join(" ")) }));
-    }, rules ?? null);
+    const found = await page.evaluate(
+      async ({ only, off }) => {
+        const axe = (window as unknown as { axe: { run: (on: Document, o: object) => Promise<{ violations: { id: string; help: string; impact: string | null; nodes: { target: unknown[] }[] }[] }> } })
+          .axe;
+        const r = await axe.run(document, {
+          resultTypes: ["violations"],
+          ...(only ? { runOnly: { type: "rule", values: only } } : {}),
+          rules: Object.fromEntries(off.map((id) => [id, { enabled: false }])),
+        });
+        return r.violations.map((v) => ({ rule: v.id, help: v.help, impact: v.impact ?? "", targets: v.nodes.map((n) => n.target.map(String).join(" ")) }));
+      },
+      { only: rules ?? null, off: skip },
+    );
     for (const f of found) broken.push({ ...f, shot });
     await page.close();
   }
