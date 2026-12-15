@@ -15,5 +15,8 @@ serde_json.workspace = true
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 indexmap = { version = "2", features = ["serde"] }
 
+[dev-dependencies]
+flate2 = "1"
+
 [lints]
 workspace = true
