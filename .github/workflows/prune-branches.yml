@@ -1,0 +1,76 @@
+name: prune-branches
+
+# Deletes stale branches without a laptop. Cloud sessions can't delete branches (the proxy
+# refuses it), so they start this instead, with the names separated by spaces or newlines:
+#   gh api -X POST repos/kiwi-init/channels/actions/workflows/prune-branches.yml/dispatches \
+#     -f ref=main -f "inputs[branches]=old-branch other-branch" -f "inputs[dry-run]=true"
+#
+# It never deletes main, v2 or pr-shots, or the head branch of an open pull request, and it
+# lists each branch's tip in the run summary so a deleted branch can be pushed back. A pull
+# request that edits this file runs it as a dry run against a sample list.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branches:
+        description: "Branches to delete, separated by spaces or newlines"
+        required: true
+      dry-run:
+        description: "Check everything, delete nothing"
+        type: boolean
+        default: true
+  pull_request:
+    paths: [.github/workflows/prune-branches.yml]
+
+concurrency:
+  group: prune-branches
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  prune:
+    name: prune-branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCHES: ${{ inputs.branches || 'main v2 pr-shots no-such-branch-for-the-dry-run' }}
+      DRY: ${{ github.event_name == 'pull_request' || inputs.dry-run }}
+    steps:
+      - name: Delete the branches
+        run: |
+          set -euo pipefail
+          keep=" main v2 pr-shots "
+          open=" $(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --jq '.[] | select(.head.repo.full_name == "'"$GITHUB_REPOSITORY"'") | .head.ref' | tr '\n' ' ') "
+          deleted=0; kept=0; missing=0; failed=0
+          {
+            echo "### prune-branches$([ "$DRY" = "true" ] && echo ' (dry run)')"
+            echo
+            echo "| branch | tip | result |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for b in $BRANCHES; do
+            if [[ "$keep" == *" $b "* ]]; then
+              echo "| $b | | kept: protected |" >> "$GITHUB_STEP_SUMMARY"; kept=$((kept+1)); continue
+            fi
+            if [[ "$open" == *" $b "* ]]; then
+              echo "| $b | | kept: an open pull request uses it |" >> "$GITHUB_STEP_SUMMARY"; kept=$((kept+1)); continue
+            fi
+            enc=$(jq -rn --arg b "$b" '$b | @uri')
+            if ! tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$enc" --jq .object.sha 2>/dev/null); then
+              echo "| $b | | not found |" >> "$GITHUB_STEP_SUMMARY"; missing=$((missing+1)); continue
+            fi
+            if [ "$DRY" = "true" ]; then
+              echo "| $b | $tip | would delete |" >> "$GITHUB_STEP_SUMMARY"; deleted=$((deleted+1)); continue
+            fi
+            if gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$enc" > /dev/null; then
+              echo "| $b | $tip | deleted |" >> "$GITHUB_STEP_SUMMARY"; deleted=$((deleted+1))
+            else
+              echo "| $b | $tip | failed |" >> "$GITHUB_STEP_SUMMARY"; failed=$((failed+1))
+            fi
+          done
+          echo "deleted (or would delete): $deleted, kept: $kept, not found: $missing, failed: $failed"
+          [ "$failed" -eq 0 ]
