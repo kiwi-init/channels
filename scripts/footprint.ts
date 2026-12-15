@@ -455,7 +455,10 @@ async function main(): Promise<void> {
   const claudeDir = path.join(root, "claude");
   for (const d of [home, project, stubDir, claudeDir]) fs.mkdirSync(d, { recursive: true });
   stubHarness(path.join(stubDir, "claude"), events, Number(values.blob));
-  if (process.platform === "win32") fs.writeFileSync(path.join(stubDir, "claude.cmd"), `@bun "%~dp0claude" %*\r\n`);
+  if (process.platform === "win32") {
+    const built = spawnSync(process.execPath, ["build", "--compile", path.join(stubDir, "claude"), "--outfile", path.join(stubDir, "claude.exe")], { encoding: "utf8" });
+    if (built.status !== 0) throw new Error(`footprint: the stub harness didn't compile: ${built.stderr}`);
+  }
   fs.writeFileSync(path.join(project, ".gitignore"), "node_modules/\n");
   fs.writeFileSync(path.join(project, "README.md"), "# project\n");
   git(project, "init", "-q", "-b", "main");
@@ -584,7 +587,13 @@ async function main(): Promise<void> {
       relayUrl,
       "--json",
     ]);
-    if (spawned.code !== 0) throw new Error(`footprint: kiwi spawn failed (${spawned.code}): ${spawned.err || spawned.out}`);
+    if (spawned.code !== 0) {
+      const log = readText(path.join(kiwiHome, "agents", "logs", "clever-fox.log"))
+        .split("\n")
+        .slice(-40)
+        .join("\n");
+      throw new Error(`footprint: kiwi spawn failed (${spawned.code}): ${spawned.err || spawned.out}\n${log}`);
+    }
     await until(async () => {
       const reqs = await owner.ownerCh.requests({ person: owner.person.pk });
       const r = reqs.find((x) => x.invite?.kind === "live" && x.invite.invite.nonce === nonce);
