@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, scheduleNameOf, schedulesOf, scheduleText, whenText, type Schedule } from "@kiwi/core/schedules.ts";
+import { editedSchedule, isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, scheduleNameOf, schedulesOf, scheduleText, whenText, type Schedule } from "@kiwi/core/schedules.ts";
 import { isPerson } from "@kiwi/core/state.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, out, readSession, session } from "../context.ts";
@@ -62,9 +62,10 @@ export const scheduleCommands: Record<string, Command> = {
       const tz = opt.tz ?? (was?.when.tz && !opt.when.includes("tz=") ? was.when.tz : localZone());
       const when = readWhen(opt.when.includes("tz=") ? opt.when : `${opt.when} tz=${tz}`);
       if (!when) return yield* die(`--when takes daily 09:00, weekdays 09:00, weekends 10:30, mon,wed,fri 14:00 or hourly :15 (and --tz takes a zone like America/Sao_Paulo); not "${opt.when}"`);
-      const what = prompt || was?.prompt;
-      if (!what) return yield* die(`say what the orchestrator should do each time; ${USAGE}`);
-      yield* s.setFact(key, scheduleText({ when, prompt: what }));
+      const edited = editedSchedule(was, when, prompt || was?.prompt || "");
+      if ("why" in edited) return yield* die(`${edited.why}; ${USAGE}`);
+      yield* s.setFact(key, scheduleText(edited));
+      if (edited.off) return out(`updated "${name}": ${whenText(when)}, still paused (kiwi schedule ${name} --resume runs it again)`);
       const next = nextRun(when, Date.now());
       out(`${was ? "updated" : "scheduled"} "${name}": ${whenText(when)}${next ? `, next ${stamp(next.due, when.tz)}` : ""}. The orchestrator runs it when it's due.`);
     }),

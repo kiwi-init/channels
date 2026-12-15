@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { dueSchedules, lastRun, nextRun, readSchedule, readWhen, scheduleText, whenText } from "@kiwi/core/schedules.ts";
+import { dueSchedules, editedSchedule, lastRun, nextRun, readSchedule, readWhen, SCHEDULE_PROMPT_MAX, scheduleText, whenText } from "@kiwi/core/schedules.ts";
 import { nudge, scheduledRun } from "../src/headless/brief.ts";
 
 const SP = "America/Sao_Paulo";
@@ -32,6 +32,24 @@ describe("when a scheduled task runs", () => {
     expect(nextRun(w, friEvening)).toEqual({ id: "2026-12-14T09:00", due: at("2026-12-14T12:00:00Z") });
     const h = readWhen("hourly :15 tz=UTC")!;
     expect(nextRun(h, at("2026-12-14T10:20:00Z"))?.due).toBe(at("2026-12-14T11:15:00Z"));
+  });
+});
+
+describe("editing a scheduled task", () => {
+  const when = readWhen(`weekdays 10:00 tz=${SP}`)!;
+  test("a paused task stays paused when its time or words change", () => {
+    expect(editedSchedule({ off: true }, when, "Triage")).toEqual({ when, prompt: "Triage", off: true });
+    expect(editedSchedule({}, when, "Triage")).toEqual({ when, prompt: "Triage" });
+    expect(editedSchedule(undefined, when, "  Triage  ")).toEqual({ when, prompt: "Triage" });
+  });
+  test("a task too long to read back is refused instead of saved and lost", () => {
+    const long = "x".repeat(SCHEDULE_PROMPT_MAX + 1);
+    expect(readSchedule("t", `daily 09:00 | ${long}`)).toBeNull();
+    expect(editedSchedule(undefined, when, long)).toHaveProperty("why");
+    expect(editedSchedule(undefined, when, "   ")).toHaveProperty("why");
+    const fits = editedSchedule(undefined, when, "x".repeat(SCHEDULE_PROMPT_MAX));
+    if ("why" in fits) throw new Error(fits.why);
+    expect(readSchedule("t", scheduleText(fits))?.prompt.length).toBe(SCHEDULE_PROMPT_MAX);
   });
 });
 
