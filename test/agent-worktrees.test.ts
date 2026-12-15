@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentWorktrees, removeWorktree, SWEEP_IDLE_MS, sweepWorktrees, underAgents } from "../src/headless/worktrees.ts";
@@ -91,4 +91,19 @@ test("the sweep removes idle worktrees no runner uses and leaves running, recent
   expect(r.kept.map((k) => k.dir)).toEqual([dirty]);
   expect(existsSync(ended)).toBe(false);
   for (const d of [running, fresh, dirty]) expect(existsSync(d)).toBe(true);
+});
+
+test("a kiwi home reached through a link: running agents' worktrees are kept, ended ones removed", () => {
+  const linked = join(root, "linked-home");
+  symlinkSync(root, linked);
+  const viaLink = join(linked, "agents");
+  const running = tree("ch", "quick-wren");
+  const ended = tree("ch", "ended-agent");
+  for (const d of [running, ended]) age(d, SWEEP_IDLE_MS + 60_000);
+  // A runner notes its folder as its process's cwd: the real path, not the linked one.
+  const runners = [{ alias: "ch", as: "quick-wren", dir: realpathSync(running), harness: "claude" as const, at: 0 }];
+  const r = sweepWorktrees(Date.now(), viaLink, runners);
+  expect(r.removed.map((d) => d.split("/").at(-1))).toEqual(["ended-agent"]);
+  expect(existsSync(running)).toBe(true);
+  expect(underAgents(realpathSync(running), viaLink)).toBe(true);
 });
