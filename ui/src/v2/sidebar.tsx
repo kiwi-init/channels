@@ -224,6 +224,19 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   )
 }
 
+const monogram = (title: string): string => [...(title.trim().replace(/^[#@]/, "") || "?")][0]!.toUpperCase()
+
+const sideSub = (card: ProjectCard): string =>
+  card.needsYou > 0
+    ? t("v2.channel.needs", { count: card.needsYou })
+    : card.working > 0
+      ? t("v2.side.sub.working", { count: card.working })
+      : card.lead === "off"
+        ? t("v2.side.sub.off")
+        : card.coordinator
+          ? t("v2.side.sub.lead", { name: card.coordinator })
+          : t("v2.side.sub.quiet")
+
 function ChannelRow({
   card,
   keys,
@@ -255,8 +268,14 @@ function ChannelRow({
           onMenu(menuAt(e.currentTarget.getBoundingClientRect(), { x: e.clientX, y: e.clientY }))
         }}
       >
-        <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" title={state === "off" && card.coordinator ? t("v2.lead.side.off", { name: card.coordinator }) : undefined} />
-        <span className="v2-side-name">{card.title}</span>
+        <span className={cx("v2-side-mono", state && `is-${state}`)} aria-hidden="true" title={state === "off" && card.coordinator ? t("v2.lead.side.off", { name: card.coordinator }) : undefined}>
+          {monogram(card.title)}
+          <span className={cx("v2-dot", state && `is-${state}`)} />
+        </span>
+        <span className="v2-side-text">
+          <span className="v2-side-name">{card.title}</span>
+          <span className="v2-side-sub">{sideSub(card)}</span>
+        </span>
         {keys?.shown ? (
           <kbd className="v2-side-num" aria-hidden="true">
             {keys.hint}
