@@ -9,6 +9,7 @@ import { pageErrors } from "./page-errors.ts";
 
 const DIST = harnessDist(process.argv[2]);
 const NAME = "smoke-v2";
+const RENAMED = "smoke-v2-renamed";
 const FAILED_SHOT = join(tmpdir(), "kiwi-v2-smoke-failure.png");
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-v2-smoke-"));
@@ -75,9 +76,23 @@ try {
   await sidebar.waitFor({ timeout: 5000 });
   step(at);
 
+  at = "Channel settings renames the channel through the relay, and Escape closes it";
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  const sheet = page.getByRole("dialog", { name: "Channel settings" });
+  await sheet.getByRole("button", { name: "Rename" }).click();
+  const rename = sheet.getByRole("textbox", { name: "Channel name" });
+  await rename.fill(RENAMED);
+  await rename.press("Enter");
+  await sheet.getByRole("heading", { name: RENAMED }).waitFor({ timeout: 15000 });
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached", timeout: 5000 });
+  await page.locator(".v2-bar-title", { hasText: RENAMED }).waitFor({ timeout: 5000 });
+  await sidebar.getByRole("button", { name: new RegExp(`^${RENAMED}`) }).waitFor({ timeout: 5000 });
+  step(at);
+
   at = "Home lists the channel";
   await page.locator(".v2-brand").click();
-  await page.locator(".v2-index-row", { hasText: NAME }).waitFor({ timeout: 5000 });
+  await page.locator(".v2-index-row", { hasText: RENAMED }).waitFor({ timeout: 5000 });
   step(at);
 } catch (e) {
   errors.push(`${at}: ${e instanceof Error ? e.message.split("\n").slice(0, 6).join(" | ") : String(e)}`);
