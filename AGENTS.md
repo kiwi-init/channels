@@ -19,7 +19,7 @@ Everything below runs headless, so an agent in a cloud container can see and dri
 
 - Look at it: `bun run ui:dev`, then open `http://localhost:5175/?demo&v2=1` (a demo channel with agents, rooms and asks, no relay needed) or `/?shot=<name>&v2=1` for one prepared screen (names in `ui/src/demo/shots.ts`).
 - Shoot it: `bun run ui:build && bun run shots:ui -- --v2 --only <name> <folder>` writes a PNG per shot into `<folder>` (keep it outside the repo).
-- Drive it for real: `bun run ui:build && bun run smoke:v2` starts a local relay, names you, creates a channel and walks the palette, sidebar and Home. Add a step to `scripts/smoke-v2.ts` when you change one of those flows.
+- Drive it for real: `bun run ui:build && bun run smoke:v2` starts a local relay, names you, creates a channel, walks the palette, sidebar and Home, and sends a message in a new room. Add a step to `scripts/smoke-v2.ts` when you change one of those flows.
 - These use Playwright's own Chromium. Where it isn't installed and can't be (a cloud container with a preinstalled browser), point them at any Chromium with `SMOKE_CHROMIUM=<path to chromium>`.
 
 ## Branches and CI
