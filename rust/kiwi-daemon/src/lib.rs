@@ -8,6 +8,7 @@
 pub mod agent;
 mod builtin;
 mod clock;
+mod home;
 pub mod lock;
 mod mux;
 pub mod paths;
@@ -146,6 +147,15 @@ impl Daemon {
     /// Take the home's lock, open the store (importing the JSON files once), sweep stale
     /// worktrees, bring back stored agents, and listen on the socket.
     pub async fn start(home: &Path, plugins: Plugins) -> std::io::Result<Daemon> {
+        Self::start_folding(home, None, plugins).await
+    }
+
+    /// As [`Daemon::start`], first folding the TypeScript kiwi's home `old` into `home`.
+    pub async fn start_folding(
+        home: &Path,
+        old: Option<PathBuf>,
+        plugins: Plugins,
+    ) -> std::io::Result<Daemon> {
         std::fs::create_dir_all(home)?;
         #[cfg(unix)]
         {
@@ -153,6 +163,9 @@ impl Daemon {
             let _ = std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700));
         }
         let lock = Arc::new(lock::DaemonLock::take(&paths::daemon_lock(home))?);
+        if let Some(old) = old.filter(|o| home::pending(o)) {
+            fold_old_home(&old, home).await;
+        }
         let io = |e: rusqlite::Error| std::io::Error::other(e.to_string());
         let store = Store::open(&paths::store_path(home)).map_err(io)?;
         if let Some(r) = store.import_once(home).map_err(io)? {
@@ -246,6 +259,43 @@ impl Daemon {
     }
 }
 
+/// Fold `~/.kiwi` into `~/.channels` with no daemon on either: stop one answering on the
+/// old home, take its lock, move, link back. Anything in the way leaves it for next start.
+async fn fold_old_home(old: &Path, new: &Path) {
+    home::stop_old_daemon(old).await;
+    let old_lock = match lock::DaemonLock::take(&paths::daemon_lock(old)) {
+        Ok(l) => l,
+        Err(e) => return log(format!("left {} as it is for now: {e}", old.display())),
+    };
+    // The fold removes the old lock file and links the old home here, where the lock path
+    // names this daemon's own lock: dropping the guard would delete that one.
+    std::mem::forget(old_lock);
+    match home::fold(old, new) {
+        Ok(m) => {
+            log(format!(
+                "moved {} entries from {} into {}",
+                m.moved.len(),
+                old.display(),
+                new.display()
+            ));
+            for r in m.replaced {
+                log(format!(
+                    "name clash, other copy kept in {}: {r}",
+                    home::REPLACED
+                ));
+            }
+            if !m.linked {
+                log(format!(
+                    "couldn't link {} to {}: the TypeScript kiwi won't find its files",
+                    old.display(),
+                    new.display()
+                ));
+            }
+        }
+        Err(e) => log(format!("moving {} stopped part way: {e}", old.display())),
+    }
+}
+
 #[cfg(unix)]
 fn listen(shared: Arc<Shared>, sock: &Path) -> std::io::Result<()> {
     let _ = std::fs::remove_file(sock);
@@ -296,13 +346,24 @@ pub fn rss_kb() -> Option<u64> {
 /// Run the daemon in the foreground until it's asked to stop. Returns the exit code.
 /// `kiwi daemon run [--home DIR]`.
 pub fn run(args: &[String]) -> i32 {
-    let mut home = paths::kiwi_home();
+    let (mut home, mut old) = paths::resolve_home();
+    if let Some(o) = old.as_ref().filter(|o| home::pending(o)) {
+        // Where a folder link can't be made (Windows without rights), ~/.kiwi stays the home.
+        let _ = std::fs::create_dir_all(&home);
+        if !home::can_link(&home) {
+            home = o.clone();
+            old = None;
+        }
+    }
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "run" => {}
             "--home" => match it.next() {
-                Some(h) => home = PathBuf::from(h),
+                Some(h) => {
+                    home = PathBuf::from(h);
+                    old = None;
+                }
                 None => {
                     eprintln!("kiwi daemon: --home needs a folder");
                     return 2;
@@ -325,7 +386,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     rt.block_on(async {
-        match Daemon::start(&home, Plugins::default()).await {
+        match Daemon::start_folding(&home, old, Plugins::default()).await {
             Ok(d) => {
                 log(format!("{} listening on {}", VERSION, d.sock.display()));
                 d.wait().await;
