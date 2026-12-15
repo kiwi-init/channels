@@ -8,7 +8,6 @@ import { memberOf, type Channel, type Where } from "~/model"
 import { between, nickname, shown } from "~/names"
 import { useActions } from "~/nav"
 
-const ProjectStart = lazy(() => import("~/v2/project-strip").then((m) => ({ default: m.ProjectStart })))
 const AddAgentCard = lazy(() => import("~/modals/add-agent").then((m) => ({ default: m.AddAgentCard })))
 
 export function HoldBanner({ channel, hold }: { channel: Channel; hold: NonNullable<Channel["hold"]> }) {
@@ -35,9 +34,9 @@ export function Start({ channel, where }: { channel: Channel; where: Where }) {
   const look = useLook()
   if (look === "logos" && where.kind === "room" && where.room === GENERAL_ROOM)
     return (
-      <Suspense fallback={<div className="feed-start" />}>
-        <ProjectStart channel={channel} />
-      </Suspense>
+      <div className="feed-start">
+        <p className="feed-start-title">{t("v2.feed.start")}</p>
+      </div>
     )
   if (where.kind === "room" && !channel.people.some((p) => p.kind === "agent"))
     return (
