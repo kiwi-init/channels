@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { rolesOf } from "@kiwi/core/roles.ts";
-import { carried, chosenPref, loadOf, pickModel, routedFor, spawnScript } from "../src/cli/commands/spawn.ts";
+import { carried, chosenPref, fullModels, loadOf, pickModel, pickModels, routedFor, spawnScript } from "../src/cli/commands/spawn.ts";
 
 const roles = rolesOf(
   new Map([
@@ -61,6 +61,27 @@ describe("kiwi spawn balances a role's models", () => {
         () => 0,
       ),
     ).toEqual({ harness: "claude" });
+  });
+});
+
+describe("kiwi spawn falls over to the next model and respects caps", () => {
+  const capped = rolesOf(new Map([["role.coder", { value: "claude opus max=1 | codex gpt-6 | claude sonnet p=2" }]]));
+  const member = (name: string, harness: string, model: string) => [name, { name, active: true, kind: "agent", owner: false, runs: { harness, model } }] as const;
+  const pref = chosenPref(capped, "coder", {}) as Exclude<ReturnType<typeof chosenPref>, string>;
+
+  test("every usable model comes back in the order spawn tries them, so a failed start moves on to the next", () => {
+    const idle = { lead: "lead", members: new Map() } as never;
+    expect(pickModels(pref, () => true, loadOf(idle)).map((m) => m.model)).toEqual(["opus", "gpt-6", "sonnet"]);
+    expect(pickModels(pref, (h) => h === "claude", loadOf(idle)).map((m) => m.model)).toEqual(["opus", "sonnet"]);
+  });
+
+  test("a model at its cap is left out, and when all are full spawn says which", () => {
+    const busy = { lead: "lead", members: new Map([member("a", "claude-code", "opus")]) } as never;
+    expect(pickModels(pref, () => true, loadOf(busy)).map((m) => m.model)).toEqual(["gpt-6", "sonnet"]);
+    const one = chosenPref(rolesOf(new Map([["role.coder", { value: "claude opus max=1" }]])), "coder", {}) as Exclude<ReturnType<typeof chosenPref>, string>;
+    expect(one.max).toBe(1);
+    expect(pickModels(one, () => true, loadOf(busy))).toEqual([]);
+    expect(fullModels(one, () => true, loadOf(busy))).toEqual(["Claude Code opus (1 of 1 running)"]);
   });
 });
 

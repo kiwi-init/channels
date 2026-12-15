@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { balanced, isRoleName, prefFor, readRoute, roleModels, rolesOf, ROUTE_FACT, type RoleModel, type RolePref } from "@kiwi/core/roles.ts";
+import { isFull, isRoleName, prefFor, ranked, readRoute, roleModels, rolesOf, ROUTE_FACT, type RoleModel, type RolePref } from "@kiwi/core/roles.ts";
 import { harnessId } from "@kiwi/core/outcomes.ts";
 import { detectCard } from "../../card.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
@@ -92,8 +92,8 @@ export function chosenPref(roles: ReturnType<typeof rolesOf>, role: string | und
     ...((given.effort ?? (given.harness ? undefined : base.effort)) ? { effort: given.effort ?? base.effort } : {}),
   };
   const withNeeds = set?.needs?.length ? { ...pref, needs: set.needs } : pref;
-  if (given.harness || given.model || given.effort || !set?.more?.length) return withNeeds;
-  return { ...withNeeds, ...(set.priority ? { priority: set.priority } : {}), more: set.more };
+  if (given.harness || given.model || given.effort || !set) return withNeeds;
+  return { ...withNeeds, ...(set.priority ? { priority: set.priority } : {}), ...(set.max ? { max: set.max } : {}), ...(set.more?.length ? { more: set.more } : {}) };
 }
 
 export function loadOf(state: Pick<ChannelState, "members" | "lead">): (m: RoleModel) => number {
@@ -103,12 +103,27 @@ export function loadOf(state: Pick<ChannelState, "members" | "lead">): (m: RoleM
   return (m) => running.filter((r) => r.harness === m.harness && (!m.model || r.model === m.model)).length;
 }
 
-export function pickModel(pref: RolePref, installed: (h: SpawnHarness) => boolean, load: (m: RoleModel) => number): RolePref | null {
+const asPref = (m: RoleModel, needs?: readonly string[]): RolePref => ({
+  harness: m.harness,
+  ...(m.model ? { model: m.model } : {}),
+  ...(m.effort ? { effort: m.effort } : {}),
+  ...(needs?.length ? { needs: [...needs] } : {}),
+});
+
+export function pickModels(pref: RolePref, installed: (h: SpawnHarness) => boolean, load: (m: RoleModel) => number): RolePref[] {
   const models = roleModels(pref);
-  if (models.length === 1) return installed(pref.harness) ? pref : null;
-  const m = balanced(models, (x) => installed(x.harness), load);
-  if (!m) return null;
-  return { harness: m.harness, ...(m.model ? { model: m.model } : {}), ...(m.effort ? { effort: m.effort } : {}), ...(pref.needs?.length ? { needs: pref.needs } : {}) };
+  if (models.length === 1 && !models[0]!.max) return installed(pref.harness) ? [asPref(pref, pref.needs)] : [];
+  return ranked(models, (x) => installed(x.harness), load).map((m) => asPref(m, pref.needs));
+}
+
+export const pickModel = (pref: RolePref, installed: (h: SpawnHarness) => boolean, load: (m: RoleModel) => number): RolePref | null => pickModels(pref, installed, load)[0] ?? null;
+
+const modelWords = (m: RoleModel): string => `${PROVIDERS[m.harness].label}${m.model ? ` ${m.model}` : ""}`;
+
+export function fullModels(pref: RolePref, installed: (h: SpawnHarness) => boolean, load: (m: RoleModel) => number): string[] {
+  return roleModels(pref)
+    .filter((m) => installed(m.harness) && isFull(m, load(m)))
+    .map((m) => `${modelWords(m)} (${load(m)} of ${m.max} running)`);
 }
 
 export function routedFor(state: Pick<ChannelState, "facts" | "members" | "tasks" | "lead">, role: string): { free?: string; busy: string[] } {
@@ -176,15 +191,9 @@ interface Launch {
   load?: (m: RoleModel) => number;
 }
 
-const launch = (asked: Launch) =>
+const launchOne = (asked: Launch, chosen: RolePref, bin: string) =>
   Effect.gen(function* () {
-    const bins = new Map<SpawnHarness, string | null>();
-    for (const m of roleModels(asked.pref)) if (!bins.has(m.harness)) bins.set(m.harness, yield* found(m.harness));
-    const chosen = pickModel(asked.pref, (h) => !!bins.get(h), asked.load ?? (() => 0));
-    const named = [...bins.keys()].map((h) => PROVIDERS[h].programs.join(" or "));
-    if (!chosen) return yield* die(named.length === 1 ? `${named[0]} isn't installed on this computer` : `none of ${named.join(", ")} is installed on this computer`);
     const { label } = PROVIDERS[chosen.harness];
-    const bin = bins.get(chosen.harness)!;
     const kit = yield* Effect.promise(() => kitFor(chosen.harness, bin));
     const { picked, note } = pickFrom(kit, label, chosen);
     const l: Launch = { ...asked, pref: { harness: chosen.harness, ...picked } };
@@ -215,10 +224,37 @@ const launch = (asked: Launch) =>
       },
       (code) => (ended = code),
     );
-    if (pid === null) return yield* die(`couldn't start ${l.handle}: see ${log}`);
+    if (pid === null) return { failed: `couldn't start ${l.handle}: see ${log}`, l };
     yield* sleep(EARLY_MS);
-    if (ended !== undefined) return yield* die(earlyEnd(l.handle, log));
+    if (ended !== undefined) return { failed: earlyEnd(l.handle, log), l };
     return { log, l, ...(note ? { note } : {}) };
+  });
+
+const launch = (asked: Launch) =>
+  Effect.gen(function* () {
+    const bins = new Map<SpawnHarness, string | null>();
+    for (const m of roleModels(asked.pref)) if (!bins.has(m.harness)) bins.set(m.harness, yield* found(m.harness));
+    const installed = (h: SpawnHarness) => !!bins.get(h);
+    const load = asked.load ?? (() => 0);
+    const order = pickModels(asked.pref, installed, load);
+    const named = [...bins.keys()].map((h) => PROVIDERS[h].programs.join(" or "));
+    if (!order.length) {
+      const full = fullModels(asked.pref, installed, load);
+      if (full.length) return yield* die(`every model for this role is at its limit: ${listed(full)}. Raise a max= in the role, or wait for one to finish`);
+      return yield* die(named.length === 1 ? `${named[0]} isn't installed on this computer` : `none of ${named.join(", ")} is installed on this computer`);
+    }
+    const skipped: string[] = [];
+    for (const [i, chosen] of order.entries()) {
+      const tried = yield* launchOne(asked, chosen, bins.get(chosen.harness)!);
+      if (tried.failed === undefined) {
+        const fell = skipped.length ? `${listed(skipped)} stopped as soon as ${skipped.length === 1 ? "it" : "they"} started, so ${modelWords(chosen)} took over` : undefined;
+        const note = [fell, tried.note].filter(Boolean).join("\n");
+        return { log: tried.log, l: tried.l, ...(note ? { note } : {}) };
+      }
+      if (i === order.length - 1) return yield* die(skipped.length ? `${listed(skipped)} and then ${modelWords(chosen)} stopped as soon as they started. ${tried.failed}` : tried.failed);
+      skipped.push(modelWords(chosen));
+    }
+    return yield* die(`couldn't start ${asked.handle}`);
   });
 
 const said = (l: Launch, place: string | null): string =>

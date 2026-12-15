@@ -8,6 +8,7 @@ export interface RoleModel {
   model?: string;
   effort?: string;
   priority?: number;
+  max?: number;
 }
 export interface RolePref extends RoleModel {
   needs?: string[];
@@ -16,6 +17,8 @@ export interface RolePref extends RoleModel {
 
 const NEEDS = "needs=";
 const PRIORITY = "p=";
+const MAX = "max=";
+const MAX_CAP = 99;
 const SPLIT = "|";
 const MAX_PRIORITY = 99;
 
@@ -24,15 +27,28 @@ const ROLE = /^[a-z][a-z0-9-]{0,31}$/;
 
 export const isRoleName = (v: string): boolean => ROLE.test(v);
 
-function readModel(words: string[]): RoleModel | null {
-  const tagged = words.filter((w) => w.startsWith(PRIORITY));
+function numberAfter(words: readonly string[], tag: string, top: number): number | null | undefined {
+  const tagged = words.filter((w) => w.startsWith(tag));
+  if (!tagged.length) return undefined;
   if (tagged.length > 1) return null;
-  const priority = tagged.length ? Number(tagged[0]!.slice(PRIORITY.length)) : 1;
-  if (!Number.isInteger(priority) || priority < 1 || priority > MAX_PRIORITY) return null;
-  const [harness, model, effort, ...rest] = words.filter((w) => !w.startsWith(PRIORITY));
+  const n = Number(tagged[0]!.slice(tag.length));
+  return Number.isInteger(n) && n >= 1 && n <= top ? n : null;
+}
+
+function readModel(words: string[]): RoleModel | null {
+  const priority = numberAfter(words, PRIORITY, MAX_PRIORITY);
+  const max = numberAfter(words, MAX, MAX_CAP);
+  if (priority === null || max === null) return null;
+  const [harness, model, effort, ...rest] = words.filter((w) => !w.startsWith(PRIORITY) && !w.startsWith(MAX));
   if (!harness || !isSpawnHarness(harness) || rest.length) return null;
   if ((model !== undefined && model !== "-" && !WORD.test(model)) || (effort !== undefined && !WORD.test(effort))) return null;
-  return { harness, ...(model && model !== "-" ? { model } : {}), ...(effort ? { effort } : {}), ...(priority !== 1 ? { priority } : {}) };
+  return {
+    harness,
+    ...(model && model !== "-" ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(priority && priority !== 1 ? { priority } : {}),
+    ...(max ? { max } : {}),
+  };
 }
 
 export function readRolePref(value: string): RolePref | null {
@@ -53,7 +69,9 @@ export function readRolePref(value: string): RolePref | null {
 }
 
 const modelText = (m: RoleModel): string =>
-  [m.harness, m.model ?? (m.effort ? "-" : undefined), m.effort, m.priority && m.priority !== 1 ? `${PRIORITY}${m.priority}` : undefined].filter((w): w is string => !!w).join(" ");
+  [m.harness, m.model ?? (m.effort ? "-" : undefined), m.effort, m.priority && m.priority !== 1 ? `${PRIORITY}${m.priority}` : undefined, m.max ? `${MAX}${m.max}` : undefined]
+    .filter((w): w is string => !!w)
+    .join(" ");
 
 export function rolePrefText(pref: RolePref): string {
   const head = [modelText(pref), pref.needs?.length ? `${NEEDS}${pref.needs.join(",")}` : undefined].filter((w): w is string => !!w).join(" ");
@@ -65,6 +83,7 @@ const bare = (m: RoleModel): RoleModel => ({
   ...(m.model ? { model: m.model } : {}),
   ...(m.effort ? { effort: m.effort } : {}),
   ...(m.priority && m.priority !== 1 ? { priority: m.priority } : {}),
+  ...(m.max ? { max: m.max } : {}),
 });
 
 export const roleModels = (pref: RolePref): RoleModel[] => [bare(pref), ...(pref.more ?? []).map(bare)];
@@ -77,10 +96,18 @@ export function withModels(models: readonly RoleModel[], needs?: readonly string
 
 export const priorityOf = (m: RoleModel): number => m.priority ?? 1;
 
+export const isFull = (m: RoleModel, load: number): boolean => m.max !== undefined && load >= m.max;
+
+export function ranked(models: readonly RoleModel[], usable: (m: RoleModel) => boolean, load: (m: RoleModel) => number): RoleModel[] {
+  return models
+    .map((m, i) => ({ m, i, n: load(m) }))
+    .filter((x) => usable(x.m) && !isFull(x.m, x.n))
+    .sort((a, b) => priorityOf(a.m) - priorityOf(b.m) || a.n - b.n || a.i - b.i)
+    .map((x) => x.m);
+}
+
 export function balanced(models: readonly RoleModel[], usable: (m: RoleModel) => boolean, load: (m: RoleModel) => number): RoleModel | null {
-  const ranked = models.map((m, i) => ({ m, i, n: usable(m) ? load(m) : Number.POSITIVE_INFINITY })).filter((x) => x.n !== Number.POSITIVE_INFINITY);
-  ranked.sort((a, b) => priorityOf(a.m) - priorityOf(b.m) || a.n - b.n || a.i - b.i);
-  return ranked[0]?.m ?? null;
+  return ranked(models, usable, load)[0] ?? null;
 }
 
 export function rolesOf(facts: ReadonlyMap<string, { value: string }>): Map<string, RolePref> {

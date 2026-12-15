@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { balanced, prefFor, readRolePref, readRoute, roleModels, rolePrefText, rolesOf, routeText, withModels } from "@kiwi/core/roles.ts";
+import { balanced, prefFor, ranked, readRolePref, readRoute, roleModels, rolePrefText, rolesOf, routeText, withModels } from "@kiwi/core/roles.ts";
 
 describe("role preferences", () => {
   test("a preference reads harness, model and effort, and writes back the same", () => {
@@ -86,5 +86,25 @@ describe("role routes", () => {
     expect(routeText(["@sumi", "flint", "sumi"])).toBe("sumi flint");
     expect(routeText([])).toBe("");
     expect(readRoute(routeText(["flint", "sumi"]))).toEqual(["flint", "sumi"]);
+  });
+});
+
+describe("a model can cap how many of it run at once", () => {
+  test("max=N reads and writes back, and a bad cap spoils the role", () => {
+    const text = "claude opus max=2 | codex gpt-6 p=2 max=4";
+    expect(readRolePref(text)).toEqual({ harness: "claude", model: "opus", max: 2, more: [{ harness: "codex", model: "gpt-6", priority: 2, max: 4 }] });
+    expect(rolePrefText(readRolePref(text)!)).toBe(text);
+    expect(readRolePref("claude max=0")).toBeNull();
+    expect(readRolePref("claude max=1 max=2")).toBeNull();
+    expect(readRolePref("claude max=lots")).toBeNull();
+  });
+
+  test("a model at its cap is skipped, so the work overflows to the next priority", () => {
+    const models = roleModels(readRolePref("claude opus max=2 | codex gpt-6 p=2")!);
+    const load = (busy: Record<string, number>) => (m: { model?: string }) => busy[m.model ?? ""] ?? 0;
+    expect(balanced(models, () => true, load({ opus: 1 }))?.model).toBe("opus");
+    expect(balanced(models, () => true, load({ opus: 2 }))?.model).toBe("gpt-6");
+    expect(ranked(models, () => true, load({})).map((m) => m.model)).toEqual(["opus", "gpt-6"]);
+    expect(ranked(roleModels(readRolePref("claude opus max=1")!), () => true, load({ opus: 1 }))).toEqual([]);
   });
 });
