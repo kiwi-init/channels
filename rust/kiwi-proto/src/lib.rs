@@ -20,8 +20,10 @@ pub mod b64;
 pub mod crypto;
 #[cfg(feature = "doc")]
 pub mod doc;
+pub mod event;
 pub mod identity;
 pub mod json;
+pub mod message;
 pub mod sas;
 pub mod wire;
 

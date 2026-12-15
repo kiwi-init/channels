@@ -58,7 +58,7 @@
     "to": "ann",
     "info": "mc/key\n0123456789abcdef0123456789abcdef\n2",
     "data": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU",
-    "box": "c7LYt2qptTZgAyvI9di-46OuTjs6f9Sa3oH3NHo0qmg.DAwMDAwMDAwMDAwM.asZbRyFpHJLlPU2CX69Px478XJDleGE7vRS5R9QAXe-1MXNKKM1zf2rrDtqI1QIHiWaccRUDOTIbHb0"
+    "box": "c7LYt2qptTZgAyvI9di-46OuTjs6f9Sa3oH3NHo0qmg.DAwMDAwMDAwMDAwM.kRdGv_ca1WD4quImT2iMj1lY2z68cucMlyOOBPc8nZdb9bfv06WbvsTb6dAo8mCO1r4yYiI9h6yym-k"
   },
   "blob": {
     "raw": "cnVzdCBibG9iIGJ5dGVz",
@@ -93,8 +93,8 @@
     "owner": "ann",
     "nonce": "7DzqKWaXBx4Qh8r5Z93wH8yVivErnF-IeDK6iP_mim8",
     "commit": "UIAk55vd6e7tsYo1Rba4VYb2BywlErWBJjQ055F7MY0",
-    "ownerNonce": "Sz7OJgGgoDrV79h4lxTVq1h1bQlcavCBxNnJ2wcbH0fRfzMA-6FgJacv87VFogYA4nMbt3JMO2S31BaW_kv2DQ",
-    "code": "127-272"
+    "ownerNonce": "rUE9jsHZlI2S3lfXN1WMJSzbKzdf6axw641mNEUcNcPZyH2f8b0NCcEpKPWJFujZlPmoFj5j5a0Il4VkDbMPCA",
+    "code": "581-221"
   },
   "joinCode": "mc2-ASNFZ4mrze8BI0VniavN7w-_oEsEvOrTOasXbaa",
   "doc": {
