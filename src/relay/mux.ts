@@ -20,7 +20,7 @@
 import { PING, PONG } from "@kiwi/core/protocol.ts";
 
 export const MUX_PATH = "/v1/mux";
-export const MUX_MAX_ROOMS = 256;
+const MUX_MAX_ROOMS = 256;
 const ROOM_RE = /^[0-9a-f]{32}$/;
 const QUERY_RE = /^[A-Za-z0-9=&._%-]{0,512}$/;
 
@@ -30,7 +30,7 @@ export interface RoomLink {
   close(code?: number, reason?: string): void;
 }
 
-export interface RoomEvents {
+interface RoomEvents {
   frame(f: string): void;
   closed(code: number, reason: string): void;
 }

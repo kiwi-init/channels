@@ -51,7 +51,10 @@ const inner = (f: Frame): Frame => JSON.parse(String(f.f)) as Frame;
 test("one socket carries two rooms, each checked like its own socket", async () => {
   const [a, b] = await Promise.all([setupChannel(relay), setupChannel(relay)]);
   const { ws, next } = await mux();
-  for (const [ch, s] of [[1, a], [2, b]] as const) {
+  for (const [ch, s] of [
+    [1, a],
+    [2, b],
+  ] as const) {
     const query = "since=0";
     ws.send(JSON.stringify({ t: "open", ch, room: s.roomId, query, auth: await signRequest(s.owner, s.roomId, "GET", `/ws?${query}`) }));
   }
