@@ -1,0 +1,66 @@
+name: rust
+
+# The Rust rewrite in rust/: format, lint, build and test on every OS kiwi ships for.
+on:
+  push:
+    branches: [main, v2]
+    paths: ["rust/**", ".github/workflows/rust.yml"]
+  pull_request:
+    paths: ["rust/**", ".github/workflows/rust.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: rust-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    name: rust / ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: depot-ubuntu-24.04 }
+          - { name: mac, os: depot-macos-26 }
+          - { name: windows, os: depot-windows-2025 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustc --version
+      - name: fmt
+        if: matrix.name == 'linux'
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: test
+        run: cargo test --workspace --locked
+      - name: release binary size
+        run: |
+          cargo build --release --locked -p kiwi
+          f=target/release/kiwi; [ -f "$f.exe" ] && f="$f.exe"
+          ls -l "$f"
+          echo "kiwi binary: $(wc -c < "$f") bytes" >> "$GITHUB_STEP_SUMMARY"
+
+  rust-ok:
+    name: rust-ok
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-latest
+    steps:
+      - run: '[ "${{ needs.check.result }}" = success ]'

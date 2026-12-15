@@ -1,0 +1,15 @@
+[package]
+name = "kiwi-cli"
+description = "The kiwi command line: arguments, output, completions, the socket client."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kiwi-ipc.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
