@@ -10,7 +10,6 @@ import { pageErrors } from "./page-errors.ts";
 const DIST = harnessDist(process.argv[2]);
 const NAME = "smoke-v2";
 const RENAMED = "smoke-v2-renamed";
-const NOTE = { topic: "smoke-prefs", text: "Keep replies short." };
 const FAILED_SHOT = join(tmpdir(), "kiwi-v2-smoke-failure.png");
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-v2-smoke-"));
@@ -71,6 +70,7 @@ try {
   step(at);
 
   at = "a memory note saved in Channel settings goes through the relay and is still there after a reload";
+  const NOTE = { topic: "smoke-prefs", text: "Keep replies short." };
   const settings = page.getByRole("dialog", { name: "Channel settings" });
   const memory = async () => {
     await page.getByRole("button", { name: "Channel settings" }).click();
