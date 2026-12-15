@@ -10,6 +10,7 @@ import { pageErrors } from "./page-errors.ts";
 const DIST = harnessDist(process.argv[2]);
 const NAME = "smoke-v2";
 const RENAMED = "smoke-v2-renamed";
+const NOTE = { topic: "smoke-prefs", text: "Keep replies short." };
 const FAILED_SHOT = join(tmpdir(), "kiwi-v2-smoke-failure.png");
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-v2-smoke-"));
@@ -67,6 +68,28 @@ try {
     .waitFor({ timeout: 5000 });
   await page.keyboard.press("Escape");
   await palette.waitFor({ state: "detached", timeout: 5000 });
+  step(at);
+
+  at = "a memory note saved in Channel settings goes through the relay and is still there after a reload";
+  const settings = page.getByRole("dialog", { name: "Channel settings" });
+  const memory = async () => {
+    await page.getByRole("button", { name: "Channel settings" }).click();
+    await settings.getByRole("button", { name: "Memory", exact: true }).click();
+  };
+  await memory();
+  await settings.getByRole("button", { name: "New note" }).click();
+  await settings.getByRole("textbox", { name: "Topic" }).fill(NOTE.topic);
+  await settings.getByRole("textbox", { name: "Note", exact: true }).fill(NOTE.text);
+  await settings.getByRole("button", { name: "Save" }).click();
+  const saved = settings.getByRole("textbox", { name: `Edit ${NOTE.topic}` });
+  await saved.waitFor({ timeout: 15000 });
+  await page.reload();
+  await page.locator(".v2").waitFor({ timeout: 15000 });
+  await memory();
+  await settings.getByRole("button", { name: new RegExp(`^${NOTE.topic}`) }).click();
+  if ((await saved.inputValue()) !== NOTE.text) throw new Error(`the note reads "${await saved.inputValue()}" after a reload, not "${NOTE.text}"`);
+  await settings.getByRole("button", { name: "Back (Esc)" }).click();
+  await settings.waitFor({ state: "detached", timeout: 5000 });
   step(at);
 
   at = "the sidebar folds away and comes back with its key";
