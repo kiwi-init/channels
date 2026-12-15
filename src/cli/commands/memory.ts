@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { isTopic, MEMORY_FACT, MEMORY_MAX, memoryIndex, memoryOf, topicOf } from "@kiwi/core/memory.ts";
+import { isTopic, MEMORY_FACT, MEMORY_MAX, memoryIndex, memoryOf, nearTopics, topicOf } from "@kiwi/core/memory.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, out, readSession, session } from "../context.ts";
 import { text } from "../input.ts";
@@ -16,8 +16,15 @@ const list = Effect.gen(function* () {
 const read = (topic: string) =>
   Effect.gen(function* () {
     const s = yield* readSession();
-    const f = (yield* s.state()).state.facts.get(`${MEMORY_FACT}${topic}`);
-    if (!f) return yield* die(`no memory note "${topic}" yet: kiwi memory lists them`, 2);
+    const facts = (yield* s.state()).state.facts;
+    const f = facts.get(`${MEMORY_FACT}${topic}`);
+    if (!f) {
+      const near = nearTopics(
+        topic,
+        memoryOf(facts).map((n) => n.topic),
+      );
+      return yield* die(`no memory note "${topic}" yet${near.length ? `; did you mean ${near.join(", ")}?` : ""}: kiwi memory lists them`, 2);
+    }
     out(f.value);
   });
 
