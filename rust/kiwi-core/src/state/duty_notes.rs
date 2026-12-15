@@ -1,0 +1,66 @@
+//! Port of packages/core/src/state/duty-notes.ts.
+
+use indexmap::IndexSet;
+
+use crate::js;
+use crate::serde_util::OMap;
+use crate::state::types::{DutyNote, OffDuty};
+
+pub const DUTY_SAID_MAX: usize = 160;
+
+/// `/^\s*- \[[xX]\]/`: the rest of the line after the box, if the line starts with one.
+fn after_box(line: &str) -> Option<&str> {
+    let rest = js::trim_start(line).strip_prefix("- [")?;
+    let rest = rest.strip_prefix('x').or_else(|| rest.strip_prefix('X'))?;
+    rest.strip_prefix(']')
+}
+
+fn ticked_boxes(text: &str) -> IndexSet<&str> {
+    text.split('\n')
+        .filter_map(after_box)
+        // `.replace(/^\s*- \[[xX]\]\s*/, "").trim()`
+        .map(js::trim)
+        .collect()
+}
+
+pub fn newly_ticked(before: &str, after: &str) -> usize {
+    let was = ticked_boxes(before);
+    ticked_boxes(after)
+        .into_iter()
+        .filter(|b| !was.contains(b))
+        .count()
+}
+
+fn note_seq(n: &DutyNote) -> i64 {
+    match n {
+        DutyNote::Answer { seq, .. }
+        | DutyNote::Hold { seq, .. }
+        | DutyNote::Unhold { seq, .. }
+        | DutyNote::Ticked { seq, .. }
+        | DutyNote::Closed { seq, .. } => *seq,
+    }
+}
+
+pub fn kept_off_duty(left: &OMap<String, i64>, notes: &[DutyNote]) -> Option<OffDuty> {
+    let floor = left.values().copied().min()?;
+    Some(OffDuty {
+        left: left.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+        notes: notes
+            .iter()
+            .filter(|n| note_seq(n) > floor)
+            .cloned()
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_boxes_ticked_since() {
+        let before = "- [ ] one\n- [x] two\n";
+        let after = "- [x] one\n  - [X]   two  \n- [x] three\n- [x] three\n-[x] four";
+        assert_eq!(newly_ticked(before, after), 2);
+    }
+}
