@@ -1,5 +1,5 @@
 import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
-import { useState, type Ref } from "react"
+import { useId, useState, type Ref } from "react"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
@@ -82,6 +82,7 @@ export const usableFolder = (folder: string): boolean => !!folder.trim() && !who
 export function FolderPick({ label, note, value, onChange, focus }: { label: string; note: string; value: string; onChange: (folder: string) => void; focus?: Ref<HTMLElement> }) {
   const [picker] = useState(folderPicker)
   const [open, setOpen] = useState(false)
+  const id = useId()
   if (!picker)
     return (
       <label className="v2-new-field">
@@ -114,12 +115,13 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
   const chosen = value.trim()
   return (
     <div className="v2-new-field">
-      <span>{label}</span>
+      <span id={`${id}-label`}>{label}</span>
       <button
         ref={focus as Ref<HTMLButtonElement>}
+        id={id}
         type="button"
         className={cx("v2-folder-pick", !chosen && "is-empty", wholeFolder(chosen) && "is-wrong")}
-        aria-label={chosen ? `${label}: ${chosen}` : t("v2.new.folder.choose")}
+        aria-labelledby={`${id}-label ${id}`}
         title={chosen || undefined}
         aria-disabled={open || undefined}
         onClick={() => void choose()}
