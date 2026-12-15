@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium, webkit } from "playwright-core";
+import { serveDist } from "./serve-dist.ts";
 
 const flag = (name: string): string | undefined => {
   const at = process.argv.indexOf(name);
@@ -12,15 +13,7 @@ const engine = flag("--browser") ?? "webkit";
 if (engine !== "webkit" && engine !== "chromium") throw new Error(`unknown browser ${engine}`);
 const shots = flag("--shots");
 if (shots) mkdirSync(shots, { recursive: true });
-const server = Bun.serve({
-  port: 0,
-  hostname: "127.0.0.1",
-  async fetch(req) {
-    const path = decodeURIComponent(new URL(req.url).pathname);
-    const file = Bun.file(join(dist, path === "/" || !path.includes(".") ? "index.html" : path));
-    return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
-  },
-});
+const server = serveDist(dist);
 const browserType = engine === "webkit" ? webkit : chromium;
 const browser = process.env.PW_WS ? await browserType.connect({ wsEndpoint: process.env.PW_WS, exposeNetwork: "<loopback>" }) : await browserType.launch();
 const fails: string[] = [];

@@ -295,7 +295,7 @@ export function GithubRow({ channel, onPick }: { channel: Channel; onPick: (then
       type="button"
       className={cx("v2-rail-row v2-rail-needs v2-rail-gh", nav.tab === "github" && "is-current")}
       title={line}
-      aria-label={`${t("shell.channel.github")}: ${line}`}
+      aria-label={`${t("shell.channel.github")}${prs.length > 0 ? ` ${prs.length}` : ""}: ${line}`}
       onClick={() => onPick(() => go({ to: "tab", tab: "github" }))}
     >
       <span className={cx("v2-dot", red && "is-needs")} aria-hidden="true" />

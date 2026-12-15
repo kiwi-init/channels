@@ -347,6 +347,54 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     live.destroy()
   })
 
+  test("a line said before its new doc opens is kept for a reload until it posts, or until it comes back", async () => {
+    const take: ((e: DocEvent) => void)[] = []
+    const held: string[] = []
+    const posts: string[] = []
+    const back: string[] = []
+    const live = new LiveDoc(
+      (_th, on) => {
+        take.push(on)
+        return heldPipe().pipe
+      },
+      undefined,
+      () => {},
+      {
+        me: "jow",
+        post: (text) => {
+          posts.push(text)
+          return Promise.resolve(true)
+        },
+        waits: (text) => {
+          held.push(text)
+          return () => void held.splice(held.indexOf(text), 1)
+        },
+      }
+    )
+    live.say("first in a new room", null, (t) => back.push(t))
+    await wait(5)
+    expect([held, posts]).toEqual([["first in a new room"], []])
+    take.at(-1)?.({ _tag: "Open", th: "th1" })
+    expect([held, posts]).toEqual([[], ["first in a new room"]])
+    live.destroy()
+
+    const shut = new LiveDoc(
+      (_th, on) => {
+        take.push(on)
+        return heldPipe().pipe
+      },
+      undefined,
+      () => {},
+      { me: "jow", post: () => Promise.resolve(true), waits: (text) => (held.push(text), () => void held.splice(held.indexOf(text), 1)) }
+    )
+    shut.say("into a doc that won't open", null, (t) => back.push(t))
+    await wait(5)
+    expect(held).toEqual(["into a doc that won't open"])
+    take.at(-1)?.({ _tag: "Failed", error: { kind: "relay", status: 403, message: "read-only", tag: "ReadOnly" } })
+    expect([held, back]).toEqual([[], ["into a doc that won't open"]])
+    shut.destroy()
+  })
+
   test("a doc a newer app writes takes no line from this one", async () => {
     const { live, posts, open } = liveFor("jow")
     raiseWriterFloor(live.doc, DOC_LEVEL + 1)

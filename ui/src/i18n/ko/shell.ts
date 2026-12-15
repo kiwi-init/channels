@@ -23,6 +23,7 @@ export default {
   "shell.channel.needs.you": "내 확인 필요",
   "shell.channel.paused": "일시 중지됨",
   "shell.channel.search": "이 채널 검색({keys})",
+  "shell.keys.alt": "Alt",
   "shell.keys.ctrl": "Ctrl",
   "shell.keys.enter": "Enter",
   "shell.keys.shift": "Shift",

@@ -851,6 +851,7 @@ export interface Folder {
 export interface Actions {
   keepDocLines(code: string, thread: string, lines: readonly DocLine[]): void
   send(code: string, where: Where, text: string, opts?: SendExtras): Promise<boolean>
+  holdLine?(code: string, where: Where, text: string, opts: SendExtras): () => void
   retry(code: string, seq: number): void
   loadImage(code: string, spot: string): void
   discard(code: string, seq: number): void

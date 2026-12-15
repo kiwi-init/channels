@@ -8,11 +8,13 @@ import { UNDO_HOLD_MS } from "~/kit/hold"
 import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
 import { liveOf } from "~/doing"
+import { pulseWords } from "~/v2/pulse"
 import type { Channel, Person, QuestionAsk } from "~/model"
 import { useActions } from "~/nav"
 import { shown } from "~/names"
 import { wordsPlain, wordsRaw } from "~/words"
-import { coordinatorOf, leadPulse, openDecisions, optionParts, type Pulse } from "~/v2/parts"
+import { altHint, dialogOpen } from "~/kit/keys"
+import { answerKey, coordinatorOf, leadPulse, openDecisions, optionParts, type Pulse } from "~/v2/parts"
 
 const DOT: Record<Pulse, string> = { working: "is-working", listening: "is-current", asleep: "is-todo", unsure: "is-todo", off: "is-needs" }
 
@@ -20,23 +22,18 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const actions = useActions()
   const pulse = leadPulse(lead)
   const name = shown(lead)
-  const [restarting, setRestarting] = useState(false)
-  const text =
-    pulse === "working"
-      ? `${name} · ${liveOf(lead)?.text ?? t("v2.pulse.working")}`
-      : pulse === "listening"
-        ? t("v2.pulse.listening", { name })
-        : pulse === "asleep"
-          ? t("v2.pulse.asleep", { name })
-          : pulse === "unsure"
-            ? t("v2.pulse.unsure", { name })
-            : t("v2.pulse.off", { name })
+  const [asked, setAsked] = useState<number | null>(null)
+  const words = pulseWords(pulse, name, liveOf(lead)?.text)
   const harness = isSpawnHarness(lead.harness) ? lead.harness : null
   const canRestart = pulse === "off" && channel.youOwn && harness !== null
+  const restarting = asked === lead.lastSeen
   return (
-    <p className={cx("v2-pulse", `is-${pulse}`)} role="status" aria-live="polite">
+    <p className={cx("v2-pulse", `is-${pulse}`)}>
+      <span className="sr" role="status">
+        {words.spoken}
+      </span>
       <span className={cx("v2-indicator", DOT[pulse])} aria-hidden="true" />
-      <span className="v2-pulse-text">{text}</span>
+      <span className="v2-pulse-text">{words.shown}</span>
       {canRestart && harness && (
         <button
           type="button"
@@ -45,7 +42,7 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             haptic("generic")
-            setRestarting(true)
+            setAsked(lead.lastSeen)
             actions.switchAgent(channel.code, lead.name, harness)
           }}
         >
@@ -92,6 +89,25 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
     haptic("alignment")
     setHeld(null)
   }
+  const options = ask.options.map((o, i) => ({ raw: wordsRaw(o), ...optionParts(wordsPlain(o, channel.nicknames), i) }))
+  const latest = useRef({ options, pick })
+  useEffect(() => {
+    latest.current = { options, pick }
+  })
+  const waiting = held !== null
+  const count = options.length
+  useEffect(() => {
+    if (waiting) return
+    const onKey = (e: KeyboardEvent) => {
+      const i = answerKey(e, count)
+      const o = i === null ? undefined : latest.current.options[i]
+      if (!o || e.defaultPrevented || dialogOpen()) return
+      e.preventDefault()
+      latest.current.pick(o.raw, `${o.letter} · ${o.label}`)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [waiting, count])
   const typed = draft.text.trim()
   if (held)
     return (
@@ -113,7 +129,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
           <button
             type="button"
             className="v2-decide-count num"
-            aria-label={t("v2.decide.next")}
+            aria-label={t("v2.decide.next.at", { at: place.at, of: place.of })}
             title={t("v2.decide.next")}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
@@ -127,10 +143,17 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
         )}
       </div>
       <div className="v2-decide-row">
-        {ask.options.map((o, i) => {
-          const { letter, label } = optionParts(wordsPlain(o, channel.nicknames), i)
+        {options.map(({ raw, letter, label }) => {
           return (
-            <button key={wordsRaw(o)} type="button" className="v2-chip" onMouseDown={(e) => e.preventDefault()} onClick={() => pick(wordsRaw(o), `${letter} · ${label}`)}>
+            <button
+              key={raw}
+              type="button"
+              className="v2-chip"
+              title={altHint(letter)}
+              aria-keyshortcuts={`Alt+${letter}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pick(raw, `${letter} · ${label}`)}
+            >
               <span className="v2-chip-letter">{letter}</span>
               <span className="v2-chip-label">{label}</span>
             </button>

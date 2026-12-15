@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, webkit } from "playwright-core";
 import { pageErrors } from "./page-errors.ts";
+import { serveDist } from "./serve-dist.ts";
 
 const SHOTS = [
   "channel",
@@ -72,15 +73,7 @@ if (!dist) {
 }
 if (!existsSync(join(dist, "index.html"))) throw new Error(`no index.html in ${dist}`);
 
-const server = Bun.serve({
-  port: 0,
-  hostname: "127.0.0.1",
-  async fetch(req) {
-    const path = decodeURIComponent(new URL(req.url).pathname);
-    const file = Bun.file(join(dist, path === "/" || !path.includes(".") ? "index.html" : path));
-    return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
-  },
-});
+const server = serveDist(dist);
 
 interface Found {
   shot: string;

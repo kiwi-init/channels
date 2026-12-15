@@ -55,6 +55,7 @@ const claudeDir = mkdtempSync(join(tmpdir(), "mc-claude-"));
 
 /** Whether these args act as the owner's person seat: a person at a terminal, not an agent's harness. */
 const asPerson = (args: string[]) => args.some((a, i) => a === "--as" && args[i + 1] === "human");
+const NO_CHANNELS = "no channels on this computer yet: kiwi join <code> joins one\n";
 
 function mc(home: string, ...args: string[]) {
   return spawnOwned(kiwiCmd(args), {
@@ -305,6 +306,15 @@ describe("agents coordinating through the CLI", () => {
     expect((await run(lead, "note", "nope")).code).toBe(2);
   });
 
+  test("clearing a note says so, and a note that isn't there is refused instead of posting an unset", async () => {
+    await ok(mac, "note", "build.cache", "warm");
+    expect(await ok(win, "note", "build.cache", "--clear")).toBe("cleared build.cache\n");
+    expect((await run(lead, "note", "build.cache")).code).toBe(2);
+    const again = await run(win, "note", "build.cache", "--clear");
+    expect(again.code).toBe(2);
+    expect(again.err).toContain('no note "build.cache" to clear');
+  });
+
   test("role addressing and the status snapshot", async () => {
     await ok(lead, "send", "--ask", "--to", "role:windows", "status of the v2 client?");
     const status = await ok(win, "status");
@@ -334,7 +344,7 @@ describe("leaving, removal and closing through the CLI", () => {
 
     // alice leaves: she's out and forgets the channel; the owner's next command rotates the key.
     expect(await ok(a, "leave")).toContain("left");
-    expect(await ok(a, "channels")).toBe("");
+    expect(await ok(a, "channels")).toBe(NO_CHANNELS);
     // Her keys for this channel are destroyed with it, so no backup of the relay can ever be opened with them.
     expect(readdirSync(join(a, "identities"))).toEqual([]);
     expect(await ok(owner, "status", "--all")).toMatch(/left or removed: .*alice/);
@@ -347,13 +357,13 @@ describe("leaving, removal and closing through the CLI", () => {
     expect(after.code).toBe(4);
     expect(after.err).toContain("the owner removed you from this channel (x); forgot bob's key on this machine");
     expect(after.err).toContain("kiwi join CODE --as bob");
-    expect(await ok(b, "channels")).toBe("");
+    expect(await ok(b, "channels")).toBe(NO_CHANNELS);
     expect(readdirSync(join(b, "identities"))).toEqual([]);
 
     // The owner closes it: deleted at the relay, nothing left locally.
     expect((await run(owner, "--as", "human", "close")).err).toContain("go-ahead");
     expect(await ok(owner, "--as", "human", "close", "--yes")).toContain("closed");
-    expect(await ok(owner, "channels")).toBe("");
+    expect(await ok(owner, "channels")).toBe(NO_CHANNELS);
     expect(readdirSync(join(owner, "identities"))).toEqual([]);
     expect(readdirSync(join(owner, "cache"))).toEqual([]);
     if (!external) expect(readdirSync(dataDir).filter((f) => f.endsWith(".sqlite")).length).toBeGreaterThan(0);

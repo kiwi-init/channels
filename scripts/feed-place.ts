@@ -82,14 +82,3 @@ export async function wheelUp(page: Page, by: number): Promise<void> {
 }
 
 export const px = (n: number): string => (Number.isNaN(n) ? "nowhere" : `${Math.round(n * 10) / 10}px`);
-
-export const serveDist = (dist: string) =>
-  Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    async fetch(req) {
-      const path = decodeURIComponent(new URL(req.url).pathname);
-      const file = Bun.file(`${dist}/${path === "/" || !path.includes(".") ? "index.html" : path}`);
-      return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
-    },
-  });

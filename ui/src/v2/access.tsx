@@ -50,10 +50,18 @@ const WORDS: Record<Access, () => string> = {
   trusted: () => t("v2.people.access.trusted"),
 }
 
+export function stepOf(key: string, at: number, count: number): number {
+  if (key === "Home") return 0
+  if (key === "End") return count - 1
+  const by = key === "ArrowRight" || key === "ArrowDown" ? 1 : key === "ArrowLeft" || key === "ArrowUp" ? -1 : 0
+  return Math.min(count - 1, Math.max(0, at + by))
+}
+
 export const accessWord = (a: Access): string => WORDS[a]()
 
 export function AccessSlider({ name, value, onPick }: { name: string; value: Access; onPick: (a: Access) => void }) {
   const track = useRef<HTMLDivElement>(null)
+  const stops = useRef(new Map<Access, HTMLButtonElement>())
   const [drag, setDrag] = useState<Access | null>(null)
   const shown = drag ?? value
   const at = (e: ReactPointerEvent): Access => {
@@ -99,15 +107,19 @@ export function AccessSlider({ name, value, onPick }: { name: string; value: Acc
           type="button"
           role="radio"
           aria-checked={a === value}
+          tabIndex={a === value ? 0 : -1}
+          ref={(el) => {
+            if (el) stops.current.set(a, el)
+            else stops.current.delete(a)
+          }}
           className={cx("v2-access-stop", a === shown && "is-on")}
           onClick={(e) => e.detail === 0 && pick(a)}
           onKeyDown={(e) => {
-            const i = ACCESS.indexOf(value) + (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0)
-            const next = ACCESS[i]
-            if (next && next !== value) {
-              e.preventDefault()
-              pick(next)
-            }
+            const next = ACCESS[stepOf(e.key, ACCESS.indexOf(value), ACCESS.length)]
+            if (!next || next === value) return
+            e.preventDefault()
+            pick(next)
+            stops.current.get(next)?.focus()
           }}
         >
           {accessWord(a)}

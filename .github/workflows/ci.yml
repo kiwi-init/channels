@@ -221,6 +221,10 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'app' }}
         timeout-minutes: 3
         run: bun scripts/smoke-v2.ts
+      - name: v2 join smoke
+        if: ${{ !cancelled() && matrix.part == 'app' }}
+        timeout-minutes: 4
+        run: bun scripts/smoke-v2-join.ts
       - if: failure() && matrix.part == 'app'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -228,6 +232,7 @@ jobs:
           path: |
             /tmp/kiwi-app-smoke-failure.png
             /tmp/kiwi-v2-smoke-failure.png
+            /tmp/kiwi-v2-join-smoke-failure.png
           if-no-files-found: ignore
           overwrite: true
       - name: cli build, cli smoke and relay worker
@@ -266,12 +271,14 @@ jobs:
           bun scripts/ui-mute-room.ts --dist ui/dist
           bun scripts/ui-copy-recovers.ts --dist ui/dist
           bun scripts/ui-modal.ts --dist ui/dist
+          bun scripts/ui-v2-find-key.ts --dist ui/dist
           bun scripts/ui-back-picker.ts --dist ui/dist --browser chromium
           bun scripts/ui-dismiss.ts --dist ui/dist --browser chromium
           bun scripts/ui-sheet-parse.ts --dist ui/dist --browser chromium
           bun scripts/ui-room-members.ts --chromium
           bun scripts/ui-departed-dms.ts --dist ui/dist --browser chromium
           bun scripts/ui-departed-reviewer.ts --dist ui/dist --browser chromium
+          bun scripts/ui-v2-escape.ts --dist ui/dist
           EOF
       - name: ui checks, part b (layout rules, handles, bubbles, jumps, undo and archive)
         if: ${{ !cancelled() && matrix.part == 'ui-b' }}

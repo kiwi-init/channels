@@ -5,6 +5,7 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 import { GENERAL_ROOM, QUIET_MINUTES, reviewCheckOf, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { turnsOf } from "@kiwi/core/turns.ts"
 import { reviewStillRequired } from "@kiwi/core/prs.ts"
+import { docThread } from "@kiwi/core/doc/threads.ts"
 import { dmPlace, fullyTrusted, placeKey, wireRoom, type ChannelState } from "@kiwi/core/state.ts"
 import { channelTitle, loadRecent, saveRecent } from "@kiwi/channel/recent.ts"
 import { useChannel } from "@kiwi/channel/use-channel.ts"
@@ -19,7 +20,7 @@ import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { leadStarts, pendingSince } from "~/live/lead-start"
 import { withReach } from "~/live/reach"
-import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, resendDue, retryUnsent, unsentBlock, unsentIn } from "~/live/unsent"
+import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, retryUnsent, unsentBlock, unsentIn } from "~/live/unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useBoard, useStable } from "~/live/board"
@@ -95,6 +96,13 @@ export function sendOptions(state: ChannelState, messages: readonly Wire[], me: 
   if (where.room === GENERAL_ROOM) return base
   const wire = wireRoom(state, where.room)
   return wire.spec !== undefined ? { ...base, ...(re === undefined ? { re: [wire.spec] } : {}) } : { ...base, room: where.room }
+}
+
+function inDoc(state: Pick<ChannelState, "docs">, me: string, where: Exclude<Where, { kind: "theirs" }>, opts: SendExtras): SendExtras {
+  if (!opts.block || opts.block.th) return opts
+  const { block, ...rest } = opts
+  const th = state.docs.get(docThread(where.kind === "dm" ? dmPlace(me, where.with) : where))
+  return th ? { ...rest, block: { th, id: block.id } } : rest
 }
 
 function useShown(): boolean {
@@ -174,7 +182,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const nicknames = useMemo(() => nicknamesOf(nicknameKey ? nicknameKey.split("\n").map((line) => ({ name: line.split("\u0000")[0] ?? "", display: line.split("\u0000")[1] })) : []), [nicknameKey])
   const pins = usePinsHere(requests)
   const asks = useMemo(() => asksOf(state, messages, me, isOwner, requests, roster, pins), [state, messages, me, isOwner, requests, roster, pins])
-  const mine = useMemo(() => new Set(pending.some((p) => p.failed !== undefined && p.id) ? messages.flatMap((m) => (m.from === me ? [m.id] : [])) : []), [pending, messages, me])
+  const mine = useMemo(() => new Set(pending.some((p) => owedAgain(p) && p.id) ? messages.flatMap((m) => (m.from === me ? [m.id] : [])) : []), [pending, messages, me])
   const unsent = useMemo(() => landedOut(pending, mine), [pending, mine])
   const [cache] = useState(rowCache)
   const rows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
@@ -300,6 +308,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     [
       code,
       title,
+      docLines,
       icon,
       isOwner,
       me,
@@ -359,8 +368,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   )
 
   const post = useCallback(
-    async (where: Where, text: string, opts: SendExtras): Promise<number> => {
+    async (where: Where, text: string, extras: SendExtras): Promise<number> => {
       if (where.kind === "theirs") throw new Error(t("live.channel.theirs"))
+      const opts = inDoc(state, me, where, extras)
       const key = nextUnsentKey()
       const body = text.trim()
       const imgs = opts.images?.length ? { imgs: opts.images } : {}
@@ -443,6 +453,14 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   )
 
   const discard = useCallback((key: number) => setPending((list) => list.filter((p) => p.key !== key)), [setPending])
+  const holdLine = useCallback(
+    (where: Where, text: string, opts: SendExtras): (() => void) => {
+      const key = nextUnsentKey()
+      setPending((list) => [...list, { ...opts, key, where, text: text.trim(), at: Date.now(), id: newSendId() }])
+      return () => discard(key)
+    },
+    [setPending, discard]
+  )
   const toDraft = useCallback(
     (key: number) => {
       const block = unsentBlock(pending, key)
@@ -464,7 +482,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     [pending, discard, post]
   )
   const resend = useEffectEvent(() => void resendDue(roomId, Date.now(), retry, mine))
-  const owed = connection === "live" && pending.some((p) => p.failed !== undefined)
+  const owed = connection === "live" && pending.some(owedAgain)
   useEffect(() => {
     if (!owed) return
     resend()
@@ -473,8 +491,28 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [owed])
 
   const run = useMemo(
-    (): Run => ({ code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, discard: toDraft, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
-    [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, toDraft, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    (): Run => ({
+      code,
+      roomId,
+      me,
+      isOwner,
+      ch,
+      state,
+      messages,
+      roster,
+      requests,
+      send,
+      post,
+      hold: holdLine,
+      retry,
+      discard: toDraft,
+      refreshRequests,
+      refreshRoster,
+      foldFrom,
+      older,
+      keepDocLines,
+    }),
+    [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, holdLine, retry, toDraft, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
   useLayoutEffect(() => {

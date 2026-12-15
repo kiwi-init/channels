@@ -1,7 +1,7 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
 import type { ChannelTile, HomeChannel, Person, Spec, Task } from "~/model"
-import { gripKey, mainChatKeeps, menuAt, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
+import { answerKey, gripKey, mainChatKeeps, menuAt, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -159,6 +159,13 @@ describe("the panel's edge answers the keys of a window splitter", () => {
     expect(gripKey("ArrowLeft", 436, column)).toBe(440)
     expect(gripKey("ArrowRight", 124, column)).toBe(120)
   })
+  test("with a panel open its floor is the panel's narrowest, so the arrows stop there instead of sticking below it", () => {
+    const panel = { ...column, min: 360 }
+    expect(gripKey("ArrowRight", 360, panel)).toBe(360)
+    expect(gripKey("ArrowRight", 368, panel)).toBe(360)
+    expect(gripKey("Home", 400, panel)).toBe(360)
+    expect(gripKey("ArrowLeft", 360, panel)).toBe(368)
+  })
   test("Home and End jump to its narrowest and widest", () => {
     expect(gripKey("Home", 232, column)).toBe(120)
     expect(gripKey("End", 232, column)).toBe(440)
@@ -169,5 +176,35 @@ describe("the panel's edge answers the keys of a window splitter", () => {
   test("other keys pass through", () => {
     expect(gripKey("a", 232, column)).toBeNull()
     expect(gripKey("Tab", 232, column)).toBeNull()
+  })
+})
+
+describe("answerKey", () => {
+  const key = (code: string, mods: Partial<Record<"altKey" | "metaKey" | "ctrlKey" | "shiftKey" | "isComposing", boolean>> = {}) => ({
+    code,
+    altKey: true,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    isComposing: false,
+    ...mods,
+  })
+  test("Alt and a letter pick that option", () => {
+    expect(answerKey(key("KeyA"), 2)).toBe(0)
+    expect(answerKey(key("KeyB"), 2)).toBe(1)
+  })
+  test("reads the physical key, so ⌥A on a Mac still means A", () => {
+    expect(answerKey(key("KeyC"), 3)).toBe(2)
+  })
+  test("a letter past the last option, or a non-letter, does nothing", () => {
+    expect(answerKey(key("KeyC"), 2)).toBeNull()
+    expect(answerKey(key("Digit1"), 2)).toBeNull()
+  })
+  test("only Alt alone counts", () => {
+    expect(answerKey(key("KeyA", { altKey: false }), 2)).toBeNull()
+    expect(answerKey(key("KeyA", { metaKey: true }), 2)).toBeNull()
+    expect(answerKey(key("KeyA", { ctrlKey: true }), 2)).toBeNull()
+    expect(answerKey(key("KeyA", { shiftKey: true }), 2)).toBeNull()
+    expect(answerKey(key("KeyA", { isComposing: true }), 2)).toBeNull()
   })
 })

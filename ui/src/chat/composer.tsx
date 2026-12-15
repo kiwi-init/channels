@@ -105,9 +105,16 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     openMenu.set({ x: at.left, y: at.top, label: t("chat.composer.add.to.message"), groups: [gifsReady ? [image, gif] : [image]], above: true })
   }
 
+  const sized = useRef<string | null>(null)
   useLayoutEffect(() => {
     const el = area.current
     if (!el) return
+    const was = sized.current
+    sized.current = text
+    if (was !== null && text.length > was.length && text.startsWith(was)) {
+      if (el.scrollHeight > el.clientHeight) el.style.height = `${el.scrollHeight}px`
+      return
+    }
     el.style.height = "0px"
     el.style.height = `${el.scrollHeight}px`
   }, [text])
@@ -145,6 +152,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const listed = s.quiet ? [] : matchCommands(commands, text)
   const running = files.length ? null : parseCommand(commands, text)
   const options = s.count || listed.length
+  const list = listId(s) ?? (listed.length > 0 ? `${key}-commands` : undefined)
 
   function update(value: string, at = value.length) {
     setText(value)
@@ -235,7 +243,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       {listed.length > 0 && (
         <ul className="mentions" role="listbox" aria-label={t("chat.composer.commands")} id={`${key}-commands`}>
           {listed.map((c, i) => (
-            <li key={c.name} role="option" aria-selected={i === s.pick}>
+            <li key={c.name} id={`${key}-commands-${i}`} role="option" aria-selected={i === s.pick}>
               <button type="button" tabIndex={-1} className={cx("mention-row task-row", i === s.pick && "is-on")} onMouseDown={(e) => e.preventDefault()} onClick={() => s.insert(`/${c.name} `)}>
                 <span className="command-name">/{c.name}</span>
                 {c.args && <span className="task-row-id">{c.args}</span>}
@@ -347,8 +355,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
             value={text}
             aria-label={t("chat.composer.message")}
             aria-autocomplete="list"
-            aria-expanded={options > 0}
-            aria-controls={listId(s) ?? (listed.length > 0 ? `${key}-commands` : undefined)}
+            aria-controls={list}
+            aria-activedescendant={list && options > 0 && s.pick >= 0 && s.pick < options ? `${list}-${s.pick}` : undefined}
             placeholder={excerpt ? t("chat.composer.say.about.it") : replyTo ? t("chat.composer.reply.to", { name: nickname(channel, replyTo.from) }) : placeholder}
             onChange={(e) => {
               setCue(null)

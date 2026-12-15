@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isMemoryKey, isTopic, memoryIndex, memoryOf, MEMORY_RULE, summaryOf, topicOf } from "@kiwi/core/memory.ts";
+import { isMemoryKey, isTopic, memoryIndex, memoryOf, MEMORY_RULE, nearTopics, summaryOf, topicOf } from "@kiwi/core/memory.ts";
 import { briefText } from "../src/brief.ts";
 
 const facts = new Map([
@@ -32,6 +32,16 @@ describe("project memory", () => {
     expect(index[0]).toContain("project memory (2 notes;");
     expect(index[2]).toBe("  release-flow: Release flow (atlas)");
     expect(memoryIndex([])).toEqual([]);
+  });
+
+  test("a topic that isn't there points at the notes that share a word with it, closest first", () => {
+    const topics = ["release-flow", "release-notes-flow", "prefs", "deploy"];
+    expect(nearTopics("release", topics)).toEqual(["release-flow", "release-notes-flow"]);
+    expect(nearTopics("notes-flow", topics)).toEqual(["release-notes-flow", "release-flow"]);
+    expect(nearTopics("pref", topics)).toEqual(["prefs"]);
+    expect(nearTopics("staging", topics)).toEqual([]);
+    expect(nearTopics("release-flow", ["release-flow"])).toEqual([]);
+    expect(nearTopics("a", ["a-1", "a-2", "a-3", "a-4"])).toHaveLength(3);
   });
 
   test("every agent that can post is told to read and save memory", () => {

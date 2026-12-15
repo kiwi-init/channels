@@ -71,7 +71,7 @@
   transition: scale var(--quick);
 }
 
-.v2 :is(button, a, input, select, textarea):focus-visible {
+.v2 :is(button, a, input, select, textarea, .v2-hand-row):focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
@@ -1598,6 +1598,10 @@
   animation: v2-pop var(--quick);
 }
 
+.v2-new-form {
+  display: contents;
+}
+
 .v2-new.is-inline {
   background: var(--bg-2);
   box-shadow: none;
@@ -1657,11 +1661,11 @@
   transition: background var(--quick);
 }
 
-.v2-folder-pick:hover:not(:disabled) {
+.v2-folder-pick:hover:not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--bg-3) 85%, var(--ink));
 }
 
-.v2-folder-pick:disabled {
+.v2-folder-pick[aria-disabled="true"] {
   cursor: progress;
 }
 
@@ -7426,6 +7430,7 @@
 }
 
 .v2-hand-row:hover .v2-hand-x,
+.v2-hand-row:focus-visible .v2-hand-x,
 .v2-hand-x:focus-visible {
   opacity: 1;
 }

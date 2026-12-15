@@ -271,4 +271,22 @@ describe("the daemon socket", () => {
       rmSync(bg, { recursive: true, force: true });
     }
   });
+
+  test("ensureDaemon on a fresh computer makes Kiwi's home first instead of crashing on a spawn into a missing folder", async () => {
+    const parent = mkdtempSync(join(tmpdir(), "kiwi-daemon-fresh-"));
+    const fresh = join(parent, ".kiwi");
+    const sock = daemonSock(fresh);
+    try {
+      const hello = await ensureDaemon(fresh, [process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "daemon"]);
+      expect(hello.version).toBe(VERSION);
+      expect(statSync(fresh).mode & 0o777).toBe(0o700);
+      await stopDaemon(sock);
+      await untilDown(sock);
+    } finally {
+      // The background daemon is detached (no handle): stopping it is the only cleanup.
+      await stopDaemon(sock).catch(() => {});
+      await untilDown(sock).catch(() => {});
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
 });
