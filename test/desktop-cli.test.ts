@@ -83,7 +83,8 @@ test("a kiwi.js that doesn't build leaves nothing in the install folder", async 
   writeFileSync(bundle, 'import "./missing-module.js";\n');
   process.env["KIWI_INSTALL"] = join(dir, "bin");
   await expect(keepCli(bundle, "9.9.9", [])).rejects.toThrow("didn't build");
-  expect(readdirSync(join(dir, "bin"))).toEqual([]);
+  expect(existsSync(join(dir, "bin", "kiwi"))).toBe(false);
+  expect(existsSync(join(dir, "versions", "9.9.9"))).toBe(false);
 }, 30_000);
 
 test("a kiwi.js with a macro doesn't build: the compile refuses macros, so none runs in the app or in the compile", async () => {
@@ -95,7 +96,7 @@ test("a kiwi.js with a macro doesn't build: the compile refuses macros, so none 
   process.env["KIWI_INSTALL"] = join(dir, "bin");
   await expect(keepCli(bundle, "9.9.9", [])).rejects.toThrow("didn't build");
   expect(existsSync(seen)).toBe(false);
-  expect(readdirSync(join(dir, "bin"))).toEqual([]);
+  expect(existsSync(join(dir, "bin", "kiwi"))).toBe(false);
 }, 30_000);
 
 test.skipIf(process.platform === "win32")(
@@ -155,7 +156,7 @@ test.skipIf(process.platform === "win32")(
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l) as { pid: number; args: string[]; fd3: number | null; env: string[] });
-    expect(seen.map((r) => r.args.join(" ")).sort()).toEqual(["--version", "--version", "cleanup --quiet"]);
+    expect(seen.map((r) => r.args.join(" ")).sort()).toEqual(["--version", "--version", "--version", "cleanup --quiet"]);
     expect(seen.filter((r) => r.fd3 === keyIno || r.env.length > 0)).toEqual([]);
     const preloads = readFileSync(preloaded, "utf8").trim().split("\n").map(Number);
     expect(preloads.length).toBeGreaterThan(0);
@@ -233,4 +234,40 @@ test("only an app at a lasting place lends its Bun: never Windows, an AppImage, 
   expect(appBun("/tmp/.mount_abc/Channels/bin/bun", "linux", { APPIMAGE: "/home/a/Channels.AppImage" })).toBeNull();
   expect(appBun("/private/var/folders/x/T/AppTranslocation/1234/d/Channels.app/Contents/MacOS/bun", "darwin", {})).toBeNull();
   expect(appBun("/Volumes/Channels/Channels.app/Contents/MacOS/bun", "darwin", {})).toBeNull();
+});
+
+test.skipIf(process.platform === "win32")(
+  "installs are versioned: bin/kiwi links to versions/<v>/kiwi, the link moves only to a kiwi that runs, and the version before stays",
+  async () => {
+    const dir = folder();
+    process.env["KIWI_INSTALL"] = join(dir, "bin");
+    const dest = join(dir, "bin", "kiwi");
+    const bundleOf = (v: string, body = `if (process.argv.includes("--version")) console.log("kiwi ${v}");\n`) => {
+      const f = join(dir, `kiwi-${v}.js`);
+      writeFileSync(f, body);
+      return f;
+    };
+    for (const v of ["9.9.1", "9.9.2", "9.9.3"]) await keepCli(bundleOf(v), v, []);
+    expect(realpathSync(dest)).toBe(realpathSync(join(dir, "versions", "9.9.3", "kiwi")));
+    expect(readdirSync(join(dir, "versions")).sort()).toEqual(["9.9.2", "9.9.3"]);
+    expect(readdirSync(join(dir, "bin"))).toEqual(["kiwi"]);
+    // A kiwi that doesn't say its version never gets the link; the one before keeps it.
+    await expect(keepCli(bundleOf("9.9.4", "process.exit(3);\n"), "9.9.4", [])).rejects.toThrow();
+    expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("kiwi 9.9.3");
+    expect(readdirSync(join(dir, "bin"))).toEqual(["kiwi"]);
+  },
+  60_000,
+);
+
+test.skipIf(process.platform === "win32")("a newer kiwi installed on its own is folded into the versions folder, so the computer has one install", async () => {
+  const dir = folder();
+  process.env["KIWI_INSTALL"] = join(dir, "bin");
+  mkdirSync(join(dir, "bin"));
+  const dest = join(dir, "bin", "kiwi");
+  writeFileSync(dest, "#!/bin/sh\necho kiwi 99.0.0\n", { mode: 0o755 });
+  const bundle = join(dir, "kiwi.js");
+  writeFileSync(bundle, 'if (process.argv.includes("--version")) console.log("kiwi 9.9.9");\n');
+  expect(await keepCli(bundle, "9.9.9", [])).toEqual({ path: dest, version: "99.0.0", updated: false, homebrew: false });
+  expect(realpathSync(dest)).toBe(realpathSync(join(dir, "versions", "99.0.0", "kiwi")));
+  expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("kiwi 99.0.0");
 });

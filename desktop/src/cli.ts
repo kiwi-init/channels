@@ -2,6 +2,12 @@
 // should have to install or update it by hand. On every start the app puts the kiwi it ships with
 // where the install script does (~/.kiwi/bin/kiwi), whenever that one is missing or older (never a
 // downgrade: a newer one someone installed stays), and makes sure a shell finds it as plain `kiwi`.
+//
+// Installs are versioned: each kiwi lives at ~/.kiwi/versions/<version>/kiwi and ~/.kiwi/bin/kiwi is a
+// link to one of them. A new version is unpacked into its own folder and must run and say its version
+// there before the link moves to it, and the version the link pointed at stays until a later one
+// replaces it, so a daemon or agent started from it keeps a file to restart from. (Windows, where a
+// link needs developer mode, gets a copy of the checked binary instead.)
 
 import { execFile, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -81,18 +87,124 @@ export async function keepCli(bundled: string, bundledVersion: string, prefixes:
   const dest = cliPath();
   const was = fs.existsSync(dest) && !agentShim(dest) ? await versionOf(dest, probeMs) : null;
   if (was === SLOW) return { path: dest, version: bundledVersion, updated: false, homebrew: false, unsure: true };
-  if (was && compareVersions(was, bundledVersion) >= 0) return { path: dest, version: was, updated: false, homebrew: false };
-  await place(bundled, dest, bun);
+  if (was && compareVersions(was, bundledVersion) >= 0) {
+    // One install per computer: a newer kiwi installed on its own is folded into the versions folder.
+    if (!linked(dest)) await adopt(dest, was).catch(() => undefined);
+    return { path: dest, version: was, updated: false, homebrew: false };
+  }
+  await installVersion(bundled, bundledVersion, dest, bun);
   void tidy(dest);
   return { path: dest, version: bundledVersion, updated: true, homebrew: false };
 }
 
+/** The versions folder beside the CLI's folder: ~/.kiwi/versions for ~/.kiwi/bin. */
+function versionsDir(bin: string = path.dirname(cliPath())): string {
+  return path.join(path.dirname(bin), "versions");
+}
+
+/** A version as a folder name: a release's own (2026.12.12-rc.4), never a path. */
+function versionFolder(version: string): string {
+  if (!/^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/.test(version)) throw new Error(`kiwi version "${version}" can't name a folder`);
+  return version;
+}
+
+const VERIFY_MS = 30_000;
+
+/** The kiwi at bin runs and says it is version, or this throws (one slow to start gets a longer wait). */
+async function verify(bin: string, version: string, probeMs: number = PROBE_MS): Promise<void> {
+  let said = await versionOf(bin, probeMs);
+  if (said === SLOW) said = await versionOf(bin, VERIFY_MS);
+  if (said === SLOW) throw new Error(`the kiwi at ${bin} didn't say its version within ${VERIFY_MS / 1000} s`);
+  if (said === null) throw new Error(`the kiwi at ${bin} doesn't run`);
+  // An app may know its version without the -rc.N its kiwi prints (or the other way round).
+  if (said !== version && !said.startsWith(`${version}-`) && !version.startsWith(`${said}-`)) throw new Error(`the kiwi at ${bin} says it is ${said}, not ${version}`);
+}
+
+/** Where the link points now, as a full path, or null when dest is a plain file or missing. */
+function linked(dest: string): string | null {
+  try {
+    return path.resolve(path.dirname(dest), fs.readlinkSync(dest));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Puts version into ~/.kiwi/versions/<version>/, checks it runs and says that version there, and only
+ * then points dest at it, in one rename (a link on macOS and Linux, a copy on Windows). The version
+ * dest pointed at before stays; older ones go. Anything that fails leaves dest as it was.
+ */
+async function installVersion(bundled: string, version: string, dest: string, bun: string | null = null): Promise<string> {
+  const root = versionsDir(path.dirname(dest));
+  const folder = path.join(root, versionFolder(version));
+  const exe = path.join(folder, path.basename(dest));
+  const ready =
+    fs.existsSync(exe) &&
+    (await verify(exe, version).then(
+      () => true,
+      () => false,
+    ));
+  if (!ready) {
+    try {
+      await place(bundled, exe, bun, dest);
+      await verify(exe, version);
+    } catch (e) {
+      await fs.promises.rm(folder, { recursive: true, force: true });
+      throw e;
+    }
+  }
+  const was = linked(dest);
+  if (path.resolve(was ?? "") !== path.resolve(exe)) await point(exe, dest);
+  await prune(root, [folder, was ? path.dirname(was) : null]);
+  return exe;
+}
+
+/** A kiwi installed as a plain file at dest moves into versions/<version>/ and dest becomes its link. */
+async function adopt(dest: string, version: string): Promise<void> {
+  if (process.platform === "win32") return;
+  const folder = path.join(versionsDir(path.dirname(dest)), versionFolder(version));
+  const exe = path.join(folder, path.basename(dest));
+  await fs.promises.mkdir(folder, { recursive: true });
+  await fs.promises.copyFile(dest, exe);
+  await fs.promises.chmod(exe, 0o755);
+  await verify(exe, version);
+  await point(exe, dest);
+}
+
+async function point(exe: string, dest: string): Promise<void> {
+  await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+  const tmp = `${dest}.link-${process.pid}-${randomUUID()}`;
+  try {
+    if (process.platform === "win32") await fs.promises.copyFile(exe, tmp);
+    else await fs.promises.symlink(exe, tmp);
+    await fs.promises.rename(tmp, dest);
+  } catch (e) {
+    await fs.promises.rm(tmp, { force: true });
+    throw e;
+  }
+}
+
+/** Removes every version folder but the ones kept (the one installed and the one it replaced). */
+async function prune(root: string, keep: readonly (string | null)[]): Promise<void> {
+  const kept = new Set(keep.filter((k): k is string => !!k).map((k) => path.resolve(k)));
+  let names: string[];
+  try {
+    names = await fs.promises.readdir(root);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const dir = path.join(root, name);
+    if (!kept.has(path.resolve(dir))) await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 const placing = new Map<string, Promise<void>>();
 
-export function place(bundled: string, dest: string, bun: string | null = null): Promise<void> {
+export function place(bundled: string, dest: string, bun: string | null = null, self: string = dest): Promise<void> {
   const busy = placing.get(dest);
   if (busy) return busy;
-  const done = unpack(bundled, dest, bun).finally(() => placing.delete(dest));
+  const done = unpack(bundled, dest, bun, self).finally(() => placing.delete(dest));
   placing.set(dest, done);
   return done;
 }
@@ -177,19 +289,19 @@ function same(a: string, b: string): boolean {
   }
 }
 
-async function launch(bun: string, bundled: string, out: string, dest: string): Promise<void> {
-  if (same(bun, dest) || same(bundled, dest)) throw new Error(`the kiwi launcher at ${dest} would start itself (its Bun is ${bun}, its CLI ${bundled})`);
-  await fs.promises.writeFile(out, launcherScript(bun, path.resolve(bundled), dest), { mode: 0o755 });
+async function launch(bun: string, bundled: string, out: string, dest: string, self: string): Promise<void> {
+  if (same(bun, dest) || same(bundled, dest) || same(bun, self) || same(bundled, self)) throw new Error(`the kiwi launcher at ${dest} would start itself (its Bun is ${bun}, its CLI ${bundled})`);
+  await fs.promises.writeFile(out, launcherScript(bun, path.resolve(bundled), self), { mode: 0o755 });
   await run(out, ["--version"], "the kiwi CLI on the app's Bun doesn't run");
 }
 
-async function unpack(bundled: string, dest: string, bun: string | null): Promise<void> {
+async function unpack(bundled: string, dest: string, bun: string | null, self: string): Promise<void> {
   if (quitting) throw new Error("Channels is quitting");
   await fs.promises.mkdir(path.dirname(dest), { recursive: true });
   const tmp = `${dest}.new-${process.pid}-${randomUUID()}`;
   unfinished.add(tmp);
   try {
-    if (bundled.endsWith(".js")) await (bun ? launch(bun, bundled, tmp, dest) : compile(bundled, tmp));
+    if (bundled.endsWith(".js")) await (bun ? launch(bun, bundled, tmp, dest, self) : compile(bundled, tmp));
     else if (bundled.endsWith(".zst")) await pipeline(fs.createReadStream(bundled), zlib.createZstdDecompress(), fs.createWriteStream(tmp));
     else await fs.promises.copyFile(bundled, tmp);
     if (process.platform !== "win32") await fs.promises.chmod(tmp, 0o755);

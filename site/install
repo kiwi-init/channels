@@ -10,7 +10,8 @@
 #      also carries, with the public key pinned in this script (minisign when
 #      installed, else a self-contained python3 check of the same signature),
 #      then the download's SHA-256 against those checksums, before installing
-#   4. puts it at ~/.kiwi/bin/kiwi (nothing outside your home folder, no sudo)
+#   4. puts it at ~/.kiwi/versions/<version>/kiwi, checks it runs there, then points the
+#      link ~/.kiwi/bin/kiwi at it (nothing outside your home folder, no sudo)
 #   5. adds that folder to PATH in your shell's profile, once (KIWI_NO_MODIFY_PATH=1 skips it)
 # The signature is the real gate: SHA256SUMS travels with the binary, so a
 # checksum alone would pass a release swapped for another. Without minisign or
@@ -240,9 +241,29 @@ if [ -z "${KIWI_INSTALL:-}" ]; then
     chmod 700 "$HOME/.kiwi"
   fi
 fi
+# Versioned: the binary goes to <DIR>/../versions/<version>/kiwi and must run and say its version there
+# before $DIR/kiwi, a link, moves to it in one rename. The version it pointed at stays (a daemon or agent
+# started from it can still start again); older ones go. The Channels app keeps the same layout.
+chmod 755 "$tmp/kiwi"
+said=$("$tmp/kiwi" --version 2>/dev/null | awk '{ print $NF }') || said=""
+case "$said" in
+  [0-9]*) ;;
+  *) echo "kiwi: the downloaded kiwi doesn't run here (it said \"$said\"); nothing was installed" >&2; exit 1 ;;
+esac
 mkdir -p "$DIR"
-mv "$tmp/kiwi" "$DIR/kiwi"
-chmod 755 "$DIR/kiwi"
+versions="$(cd "$DIR/.." && pwd)/versions"
+was=$(readlink "$DIR/kiwi" 2>/dev/null || true)
+mkdir -p "$versions/$said"
+mv "$tmp/kiwi" "$versions/$said/kiwi"
+"$versions/$said/kiwi" --version >/dev/null 2>&1 || { echo "kiwi: kiwi $said doesn't run from $versions/$said; $DIR/kiwi is unchanged" >&2; rm -rf "${versions:?}/$said"; exit 1; }
+ln -s "$versions/$said/kiwi" "$DIR/kiwi.link.$$"
+mv -f "$DIR/kiwi.link.$$" "$DIR/kiwi"
+for old in "$versions"/*; do
+  [ -d "$old" ] || continue
+  [ "$old" = "$versions/$said" ] && continue
+  [ -n "$was" ] && [ "$old" = "$(dirname "$was")" ] && continue
+  rm -rf "$old"
+done
 echo "Installed kiwi $("$DIR/kiwi" --version) at $DIR/kiwi (checksum verified)"
 "$DIR/kiwi" cleanup --quiet </dev/null || true
 # New terminals find plain `kiwi`: unless this shell's profile already names $DIR, one marked
