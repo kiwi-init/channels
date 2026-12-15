@@ -272,6 +272,7 @@ export default {
   "v2.room.in": "{names} 加入",
   "v2.room.out": "{names} 移出",
   "v2.decide.next": "下一个决定",
+  "v2.decide.next.at": "{at} / {of}，下一个决定",
   "v2.decide.typed": "把我输入的内容作为回答发送",
   "v2.lead.off": "离线",
   "v2.lead.label": "{name}：{state}",
