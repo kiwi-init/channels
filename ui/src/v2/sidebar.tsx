@@ -151,10 +151,6 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
       <div className="v2-side-strip">
         <SideToggle open onToggle={onToggle} />
       </div>
-      <button type="button" className="v2-brand" onClick={() => after(() => go({ to: "home" }))}>
-        <span className="v2-brand-mark" aria-hidden="true" />
-        <span className="v2-brand-name">{t("v2.brand")}</span>
-      </button>
       <div className="v2-side-acts">
         <button type="button" className="v2-side-row" onClick={() => after(() => go({ to: "dialog", dialog: "new-channel" }))}>
           <Icon name="plus" size={14} />
@@ -224,6 +220,19 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   )
 }
 
+const monogram = (title: string): string => [...(title.trim().replace(/^[#@]/, "") || "?")][0]!.toUpperCase()
+
+const sideSub = (card: ProjectCard): string =>
+  card.needsYou > 0
+    ? t("v2.channel.needs", { count: card.needsYou })
+    : card.working > 0
+      ? t("v2.side.sub.working", { count: card.working })
+      : card.lead === "off"
+        ? t("v2.side.sub.off")
+        : card.coordinator
+          ? t("v2.side.sub.lead", { name: card.coordinator })
+          : t("v2.side.sub.quiet")
+
 function ChannelRow({
   card,
   keys,
@@ -255,8 +264,14 @@ function ChannelRow({
           onMenu(menuAt(e.currentTarget.getBoundingClientRect(), { x: e.clientX, y: e.clientY }))
         }}
       >
-        <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" title={state === "off" && card.coordinator ? t("v2.lead.side.off", { name: card.coordinator }) : undefined} />
-        <span className="v2-side-name">{card.title}</span>
+        <span className={cx("v2-side-mono", state && `is-${state}`)} aria-hidden="true" title={state === "off" && card.coordinator ? t("v2.lead.side.off", { name: card.coordinator }) : undefined}>
+          {monogram(card.title)}
+          <span className={cx("v2-dot", state && `is-${state}`)} />
+        </span>
+        <span className="v2-side-text">
+          <span className="v2-side-name">{card.title}</span>
+          <span className="v2-side-sub">{sideSub(card)}</span>
+        </span>
         {keys?.shown ? (
           <kbd className="v2-side-num" aria-hidden="true">
             {keys.hint}

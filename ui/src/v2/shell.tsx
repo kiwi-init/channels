@@ -33,6 +33,7 @@ import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
 import { PALETTE_TOGGLE, V2_PALETTE } from "~/v2/flag"
 import { LeadChip } from "~/v2/lead-chip"
+import { BarGoal, BarProject } from "~/v2/project-strip"
 import { NeedsDrawer } from "~/v2/needs-drawer"
 import { useFirstAsk } from "~/v2/first-ask"
 import { SpecsSection } from "~/v2/specs"
@@ -484,6 +485,7 @@ function TopBar({
           </div>
         )}
         {channel && crumb && <LeadChip channel={channel} />}
+        {channel && live && !crumb && <BarGoal channel={channel} />}
       </div>
       <div className="v2-bar-tools">
         {channel && find?.searching && (
@@ -494,6 +496,7 @@ function TopBar({
           </div>
         )}
         {task && <Steps task={task} />}
+        {channel && live && !crumb && !find?.searching && <BarProject channel={channel} />}
         {channel && !railOpen && needsYou > 0 && (
           <button type="button" className={cx("v2-needs-chip", needsOpen && "is-active")} data-needs-opener aria-expanded={needsOpen} onClick={toggleNeeds}>
             <span className="v2-dot is-needs" aria-hidden="true" />

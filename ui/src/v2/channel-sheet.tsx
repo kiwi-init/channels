@@ -17,6 +17,7 @@ import type { Channel } from "~/model"
 import { type ChannelTab, useApp } from "~/nav"
 import { QuietSlider } from "~/v2/quiet-slider"
 import { MemoryPage } from "~/v2/memory"
+import { Overview } from "~/v2/overview"
 import { RoutingPage } from "~/v2/routing"
 import { SheetRooms } from "~/v2/sheet-rooms"
 import { useTrap } from "~/v2/trap"
@@ -26,6 +27,7 @@ import { SchedulesPage } from "~/v2/schedules"
 const hiddenNote = (key: string): boolean => isMemoryKey(key) || [ROLE_FACT, ROUTE_FACT, AREA_FACT, SCHEDULE_FACT, RAN_FACT].some((prefix) => key.startsWith(prefix))
 
 const SECTIONS: readonly (readonly [ChannelTab, Key, IconName])[] = [
+  ["overview", "v2.ov.title", "home"],
   ["general", "modals.channel.settings.tab.general", "gear"],
   ["routing", "v2.route.title", "route"],
   ["memory", "v2.memory.title", "spec"],
@@ -41,8 +43,8 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
   const own = channel.youOwn
   const [ending, setEnding] = useState(!!end)
   const sections = SECTIONS.filter(([id]) => id !== "notes" || (channel.facts ?? []).some((f) => !hiddenNote(f.key)))
-  const [picked, setPicked] = useState<ChannelTab>(tab ?? "general")
-  const section = sections.some(([id]) => id === picked) ? picked : "general"
+  const [picked, setPicked] = useState<ChannelTab>(tab ?? "overview")
+  const section = sections.some(([id]) => id === picked) ? picked : "overview"
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
   useEffect(() => {
@@ -94,7 +96,9 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
                 {section === "memory" && <p className="set-lede">{t("v2.memory.note")}</p>}
                 {section === "schedules" && <p className="set-lede">{t("v2.sched.note")}</p>}
               </header>
-              {section === "general" ? (
+              {section === "overview" ? (
+                <Overview channel={channel} onOpen={setPicked} />
+              ) : section === "general" ? (
                 <General channel={channel} onEnd={() => setEnding(true)} />
               ) : section === "routing" ? (
                 <RoutingPage channel={channel} />

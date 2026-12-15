@@ -76,7 +76,7 @@ try {
   step(at);
 
   at = "Home lists the channel";
-  await page.locator(".v2-brand").click();
+  await page.locator(".v2-side-head").click();
   await page.locator(".v2-index-row", { hasText: NAME }).waitFor({ timeout: 5000 });
   step(at);
 } catch (e) {
