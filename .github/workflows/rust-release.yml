@@ -86,9 +86,11 @@ jobs:
           # Windows: the C runtime linked in, so kiwi.exe needs no Visual C++ redistributable.
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: |
-          cargo build --release --locked -p kiwi --target ${{ matrix.target }}
+          # The bin crate is channels (rust/channels); before that rename it was kiwi.
+          bin=channels; [ -d channels ] || bin=kiwi
+          cargo build --release --locked -p "$bin" --target ${{ matrix.target }}
           mkdir -p ../dist
-          cp "target/${{ matrix.target }}/release/kiwi${{ matrix.exe }}" "../dist/channels-${{ matrix.name }}${{ matrix.exe }}"
+          cp "target/${{ matrix.target }}/release/$bin${{ matrix.exe }}" "../dist/channels-${{ matrix.name }}${{ matrix.exe }}"
 
       - if: runner.os == 'macOS'
         uses: ./.github/actions/mac-keychain

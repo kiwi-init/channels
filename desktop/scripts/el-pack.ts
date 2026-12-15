@@ -119,9 +119,11 @@ function buildRustKiwi(out: string): void {
   const triple = RUST_TARGET[target][arch];
   const rust = path.join(root, "rust");
   const env = { ...process.env, KIWI_VERSION: version, ...(target === "win" ? { RUSTFLAGS: "-C target-feature=+crt-static" } : {}) };
-  const r = spawnSync("cargo", ["build", "--release", "--locked", "-p", "kiwi", "--target", triple], { cwd: rust, env, encoding: "utf8", stdio: ["ignore", "inherit", "inherit"] });
+  // The bin crate is channels (rust/channels); before that rename it was kiwi.
+  const bin = fs.existsSync(path.join(rust, "channels")) ? "channels" : "kiwi";
+  const r = spawnSync("cargo", ["build", "--release", "--locked", "-p", bin, "--target", triple], { cwd: rust, env, encoding: "utf8", stdio: ["ignore", "inherit", "inherit"] });
   if (r.status !== 0) throw new Error(`el-pack: building the Rust kiwi for ${triple} failed (cargo exited ${r.status}): rustup target add ${triple}`);
-  fs.copyFileSync(path.join(rust, "target", triple, "release", exe), out);
+  fs.copyFileSync(path.join(rust, "target", triple, "release", target === "win" ? `${bin}.exe` : bin), out);
   console.log(`el-pack: the Rust kiwi for ${triple}, ${mb(fs.statSync(out).size)}`);
 }
 
