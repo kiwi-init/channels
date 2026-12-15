@@ -121,6 +121,7 @@ export default {
   "v2.join.note": "받은 링크나 코드를 붙여 넣으세요.",
   "v2.join.new.instead": "대신 새 채널",
   "v2.join.waiting": "대기 중",
+  "v2.join.home.waiting": "참여를 요청했습니다. 수락을 기다리는 중",
   "v2.join.in": "{name}에 들어왔습니다",
   "v2.new.start.late.log": "3분이 지나도 참여하지 않았습니다. 로그에 이유가 있습니다: {log}",
   "v2.palette.open": "검색",

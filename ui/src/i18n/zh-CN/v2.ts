@@ -121,6 +121,7 @@ export default {
   "v2.join.note": "粘贴别人发给你的链接或代码。",
   "v2.join.new.instead": "改为新建频道",
   "v2.join.waiting": "等待中",
+  "v2.join.home.waiting": "已申请加入，等待对方同意",
   "v2.join.in": "你已加入 {name}",
   "v2.new.start.late.log": "3 分钟后仍未加入。日志会显示原因：{log}",
   "v2.palette.open": "搜索",
