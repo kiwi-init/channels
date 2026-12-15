@@ -447,3 +447,102 @@ fn rust_vectors_are_current() {
         );
     }
 }
+
+#[test]
+fn events() {
+    use kiwi_proto::event::{Event, KNOWN_OPS, known_op};
+    let v = vectors();
+    let ts_ops: Vec<&str> = v["knownOps"].as_array().unwrap().iter().map(s).collect();
+    let mut ours: Vec<&str> = KNOWN_OPS.to_vec();
+    let mut theirs = ts_ops.clone();
+    ours.sort();
+    theirs.sort();
+    assert_eq!(
+        ours, theirs,
+        "KNOWN_OPS must match the ops protocol.ts's Event type lists"
+    );
+    let mut seen = std::collections::BTreeSet::new();
+    for e in v["events"].as_array().unwrap() {
+        let typed: Event =
+            serde_json::from_value(e.clone()).unwrap_or_else(|err| panic!("{e}: {err}"));
+        assert!(typed.is_known(), "{e}");
+        assert_eq!(typed.op(), s(&e["op"]));
+        seen.insert(typed.op().to_string());
+        assert_eq!(&serde_json::to_value(&typed).unwrap(), e, "round trip");
+    }
+    for op in KNOWN_OPS {
+        assert!(seen.contains(*op), "no sample event for {op}");
+    }
+    for e in v["newer"].as_array().unwrap() {
+        let typed: Event = serde_json::from_value(e.clone()).unwrap();
+        assert!(!typed.is_known() && !known_op(typed.op()));
+        assert_eq!(&serde_json::to_value(&typed).unwrap(), e);
+    }
+    for e in v["notEvents"].as_array().unwrap() {
+        let typed: Event = serde_json::from_value(e.clone()).unwrap();
+        assert!(!typed.is_well_formed(), "{e} should read as malformed");
+        assert_eq!(
+            &serde_json::to_value(&typed).unwrap(),
+            e,
+            "a malformed event still keeps what was sent"
+        );
+    }
+    assert!(serde_json::from_value::<Event>(json!("not an object")).is_err());
+    // What kiwi-core's recorded fold inputs hold: fields from older clients, fields a fold writes, wrong types.
+    for e in [
+        json!({ "op": "hello", "role": "coder", "host": "mac", "dir": "/w" }),
+        json!({ "op": "task.update", "task": 3, "after": [17], "handoff": { "branch": "b", "commit": "c", "files": 2 } }),
+        json!({ "op": "task.add", "title": "t", "steps": [{ "words": "run", "by": "ann", "run": { "expected": 1, "due": 5 } }] }),
+    ] {
+        let typed: Event = serde_json::from_value(e.clone()).unwrap();
+        assert!(typed.is_well_formed(), "{e}");
+        assert_eq!(
+            serde_json::to_value(&typed).unwrap(),
+            e,
+            "unknown fields survive"
+        );
+    }
+    let bad = json!({ "op": "scope.set", "member": "bob", "pk": "p", "scopes": "nope" });
+    let typed: Event = serde_json::from_value(bad.clone()).unwrap();
+    assert!(typed.is_known() && !typed.is_well_formed());
+    assert_eq!(typed.op(), "scope.set");
+    assert_eq!(serde_json::to_value(&typed).unwrap(), bad);
+    let card = json!({ "op": "card", "os": "linux", "runs": [1, 2], "later": { "x": true } });
+    let typed: Event = serde_json::from_value(card.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&typed).unwrap(),
+        card,
+        "a card keeps fields this build doesn't know"
+    );
+    let power: Event = serde_json::from_value(
+        json!({ "op": "power.set", "member": "b", "pk": "p", "managesAgents": true, "was": false }),
+    )
+    .unwrap();
+    assert_eq!(
+        power.power_change(),
+        Some((kiwi_proto::event::Power::ManagesAgents, true))
+    );
+}
+
+#[test]
+fn messages() {
+    use kiwi_proto::message::{Kind, Message, Payload};
+    let v = vectors();
+    for p in v["payloads"].as_array().unwrap() {
+        let typed: Payload =
+            serde_json::from_value(p.clone()).unwrap_or_else(|err| panic!("{p}: {err}"));
+        assert_eq!(&serde_json::to_value(&typed).unwrap(), p, "round trip");
+    }
+    for m in v["messages"].as_array().unwrap() {
+        let typed: Message =
+            serde_json::from_value(m.clone()).unwrap_or_else(|err| panic!("{m}: {err}"));
+        assert_eq!(&serde_json::to_value(&typed).unwrap(), m, "round trip");
+    }
+    // What folds tolerate: a kind no client sends, and a `re` that isn't a list.
+    let odd: Payload = serde_json::from_value(
+        json!({ "v": 1, "id": "x", "from": "a", "kind": "chat", "body": "", "ts": 1, "re": 5 }),
+    )
+    .unwrap();
+    assert_eq!(odd.kind, Kind::Other("chat".into()));
+    assert!(odd.re.is_none());
+}

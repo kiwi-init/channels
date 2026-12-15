@@ -3,17 +3,17 @@
   "identities": [
     {
       "name": "ann",
-      "pk": "_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As",
-      "sk": "MC4CAQAwBQYDK2VwBCIEIPfa_PN72ChM7giQObIDXwPeZqYWDoCsDVi4FVF_WwEp",
-      "xpk": "JCnF-Rrf0UMvn4RnsaZBmqljNOAjT2WVWCHXpSwh6GE",
-      "xsk": "MC4CAQAwBQYDK2VuBCIEIK9apxMmlrEUIi9Tz-iWRKlkiKF3_se_oJBwnSBAEMa0"
+      "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+      "sk": "MC4CAQAwBQYDK2VwBCIEIPvIXJmjBg91hIAkdWi2YnQLRT0x6f6OOvzAepytYxRV",
+      "xpk": "VeFifiAuH2xpOHPtPDVNr_U31O1bKCJjUsMrufCsfA0",
+      "xsk": "MC4CAQAwBQYDK2VuBCIEID_Qlyoc_JtIEiW_KtzcUrijKQjpoUWrgH-KqdsdT6KB"
     },
     {
       "name": "bob",
-      "pk": "taAd2p5Ks8yBYEllkMhFwEBWxOWEYUW9T_65Relm4gI",
-      "sk": "MC4CAQAwBQYDK2VwBCIEIHGrHeNHHYItS4fMTw6wNtogMAaeJ73q39bJb-du3sIl",
-      "xpk": "hdY7Byh1rE3tFdFOWeCb1wPFretWzhjvnVF0xaY_UQc",
-      "xsk": "MC4CAQAwBQYDK2VuBCIEIOcCbP20nWjlpkjJBx7Y97pI5v_Ko7_JKr90uMuxygS1"
+      "pk": "-JEex2jhhpL7eOvzNcMFvZJX-dhK-f_B_rwbI80xFiw",
+      "sk": "MC4CAQAwBQYDK2VwBCIEIHer68veqns-QOVC37KdbNqHn7Jl-3DDrPotN7njvtT5",
+      "xpk": "XOCJKWFz0ZxtsJhe1foNN0u8LVmJPytiscAEHLt9Ems",
+      "xsk": "MC4CAQAwBQYDK2VuBCIEIO_73k5N_bd0bHfmutNSiBQuSJvMrns85iFZ0LkSOYmq"
     }
   ],
   "b64": [
@@ -38,14 +38,14 @@
       "base64": "AQID"
     },
     {
-      "hex": "99dfc4bc4cd8aa2a87451f7748441ebc3b5774e32b21c43360ac04b6fad5e7",
-      "b64url": "md_EvEzYqiqHRR93SEQevDtXdOMrIcQzYKwEtvrV5w",
-      "base64": "md/EvEzYqiqHRR93SEQevDtXdOMrIcQzYKwEtvrV5w=="
+      "hex": "264c09acd76a74a76be9460485a82c8bdbf143cee11693622af6b0f0656fee",
+      "b64url": "JkwJrNdqdKdr6UYEhagsi9vxQ87hFpNiKvaw8GVv7g",
+      "base64": "JkwJrNdqdKdr6UYEhagsi9vxQ87hFpNiKvaw8GVv7g=="
     },
     {
-      "hex": "6ef7224729635372cb9b8b9ca2bfea134ac3129ef2077dde42f785938f40431bb2fb3c5dcc3d4669f15b8a0625a7a86f1f5d667b1c3a0f93be41507cf8280ce7",
-      "b64url": "bvciRyljU3LLm4ucor_qE0rDEp7yB33eQveFk49AQxuy-zxdzD1GafFbigYlp6hvH11mexw6D5O-QVB8-CgM5w",
-      "base64": "bvciRyljU3LLm4ucor/qE0rDEp7yB33eQveFk49AQxuy+zxdzD1GafFbigYlp6hvH11mexw6D5O+QVB8+CgM5w=="
+      "hex": "25b233c5875716fff7f79fc1a16def2b9b484977eff929eb547c01b0e8e5c3a83c9e1300856568d769fdc326234739d84c49a332d22240f1e3dd5f74fbf5f39f",
+      "b64url": "JbIzxYdXFv_395_BoW3vK5tISXfv-SnrVHwBsOjlw6g8nhMAhWVo12n9wyYjRznYTEmjMtIiQPHj3V90-_Xznw",
+      "base64": "JbIzxYdXFv/395/BoW3vK5tISXfv+SnrVHwBsOjlw6g8nhMAhWVo12n9wyYjRznYTEmjMtIiQPHj3V90+/Xznw=="
     }
   ],
   "json": [
@@ -77,8 +77,8 @@
   ],
   "seal": [
     {
-      "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "room": "f261c00a332387ee4888fc404f06f094",
+      "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "room": "1dc2bda9983de5aa4de6f39f04ac3763",
       "payload": {
         "v": 1,
         "id": "m1",
@@ -88,12 +88,12 @@
         "ts": 1700000000000
       },
       "pack": false,
-      "iv": "BWo6D-d5NQvZGrnK",
-      "ct": "URWve3IaN4dDqZa-_fn-0t1umGkSIKf-zPnsgoH5cncknWwkVERu6gih9iIV6VaBX8ESc_hphIkIbfHoQql59WzCvSpTh8jPdO5p8PK5neclDENC1GwiaywXzRUH"
+      "iv": "s-7pwe7yE8-T09e9",
+      "ct": "YgAh1B7ntAMVNH20HyoEYGcefvfCtkd-dH0S8cUOtJ7MvYcnFnRt6LW85RwtrejvqpbUskIhCNM3Uie8JNfmVn-719Htry6axvexQRaJ92vIHinPx3zYGu86GWMf"
     },
     {
-      "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "room": "f261c00a332387ee4888fc404f06f094",
+      "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "room": "1dc2bda9983de5aa4de6f39f04ac3763",
       "payload": {
         "v": 1,
         "id": "m1",
@@ -103,12 +103,12 @@
         "ts": 1700000000000
       },
       "pack": true,
-      "iv": "u2uExgxX50EeVSyE",
-      "ct": "OHhBCdO-uiWmf4iZCYyUm0xPvJ1qJ-wo1J5NpYRicKL6ehuw2t0nr4vrSOEk6Ntnd4HjpcVAP3XXhPetkjoFdI71BwQfTUARrtxwr8ny6EB7Maq5EXg4Z_C8XmH6"
+      "iv": "CNM2rGVHPgXIBgwi",
+      "ct": "N21goMU6kj5k8JEwvJlsEy4sYv6gMMp17NgKsvMqqLI3XctEb_M8AizuR8sEtczbRmToBDTkZxXQ_g_a6uEvWB_psyeXvID3zklV1CaGPxM5CVxAaIJyJTTovia9"
     },
     {
-      "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "room": "f261c00a332387ee4888fc404f06f094",
+      "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "room": "1dc2bda9983de5aa4de6f39f04ac3763",
       "payload": {
         "v": 1,
         "id": "m2",
@@ -118,12 +118,12 @@
         "ts": 1700000000001
       },
       "pack": false,
-      "iv": "OyseSyTOdyiOLmof",
-      "ct": "e9Bz93Fk75vqxY3eGnHzVbuBHXcKWcTTFgn-5H1cZLmAW6hCzLJIrWLs_JUEZoX1puy4HqUDMmb8kENsieNhUROQIBXl-TRjyV9u3SjZfffZ-tYyyePB9pF6QZfe3xEAw6hj40JSkkz2cWaXgLqw92VDqPAE7NGwYVvLAwRXU1t86CKkHG_OQo1RIPPFwUNaJOSu5jgQAFgYxCCC--DS2RUd_R-YDiKr-XHbDdeT4hDQ-hUA3tMj-eoieXqzTFUG47V1CBazs4Z6KPFJc4vEOyZMrQmwveQw5CjQW-umGynNqmYUuTzyGnRkie4po2fXVAl1FoDbw_dr0W0rqJAUkTgBu9t83WGMg8oVXvQ_wIChgacu4jzGP4AykFoPuAnTa_pXJKvk-e96clugErjhkZgr0q7HjIaWpJxufUb9Mr87zNVJY5ILM-YGUIFCBJQdXuy0kXM5_Cj9nxq-k6iwFAuZLaavnVU13C496miyMqUjKjFXXTkLxDJkArUBdsMulsB6yUJFd4ZTUB_uPEAgiEa6P0DhW637gso7VF_0oVfQZvioC5rbbzw2YrSA3tF2vcqjGYfy4YyhgtT3aX9pDjPYS1Ahfnk0751RJ8gK9O7C6tOH6Lvb9pxMr3l46RIHD7hBXKsXbS4JA2-VKh5fULSqvpU6b7TzST-70HMCdmGB0xX4wUPg5obagNiiskrPZW2q9I2PR1ZnQpY2mIGxrIzkDik38xVUEBZRAX-t3S8U4X8Iw-xzUb30sK2mmfg9l4ziUxtfPLt8F2lUP0jKvZ8R87aNIVBfhElUuzF0FFHK09wLCDeH8nBW8BCQd7lORVuB8giS89QzWSWb8wkDEHMNKxOVSGuySnbFYbtusuNUq-PFLTD3Ad_jOF-RfGfnKbDwdrzhMGvxQl62C4LP0ckBLcmVCf9XR2nfdeS0YLZeHaIVGN7ge3EiMDbeG0i8GI40RAE4_aTiunfieSbuNMjStf_KAb9uaDLnY-uoMomF_mTc4rhGozVGm2_fAV8xf0gOcr_Uxj7TML_To5QMU1RHnzBWFVvPP69_E6NSiJxuY1o2dECbk-n5GnDyyld0w1_GHPHlGlHM3FiWmVYjz3lqz0FcZed22CayuH4lW_6UJ8bLCtYb5GrKb1IujCLf6ziAdmdYecbo5QzRkNW_t20m41wqY5Rw5-EScBwXqVzYOabKRYZTASsZNMISEeKuQ3v-K8YYY-df6N5MQNdb1wSLyWPstTzrvnLj8WqF0kMP3LaqKFvuejXF-yWOzbU9p6BK3nAQMr1mFgBIOwAZ57WEGGvaVNL8tw112bzSjt-SxR7pbNIGGK22LT6W21aG3TzKSVtBqD6VM0Udc01svGzlHktedGi6tQlWcTY2QkcoYjmfBS8QAS-cPipF-q5NjElDTqPz-8qKbAX1CK6Rs32YW3T1lf59jBplr3Y3UBf9rqp5nHK1JtMvgaI8-0rC2JF5KfY6ureFxKIHSGxHuadfhtvZJOLFv99rdORPstvv9UGKD69sfz8mErkd6SdE6I5EYM6znXKBpoSWXA5pDcdm-_1oA1HSFaFyWzeReTBnms710_2WpsJg729dKUCKpe-jwaMS2SNxdxegDF6-9GGoST08kQZUV1J9HYenEHuStM0gUfVkGD9sNyah6hcqD2XwJ_IzVO42S_5gs6mntsbFdFe1onkyJkTN4MzRBTl1m4j3U56_cue34gBT3aAGB179v6c81VwwF57gmomqBPrHsv5nfoYn8xsdeIeHgxHi7n_fYwI7d9Qc6uBgO93w2Un02ikRRiCKvyeyJCCgXsMAiRXUWO17-GlSmT8aDXLQcydIWMxreatHTL4-4Raul-0tFHt6pCLb0AClXM3jmdikaIKKVBQ6YMs3myGdygFF7Gn00sjyuJmCQQ9Rp-PrgVZd7WB0D2C87vUyza4cSOyHa63CSwFHOA3Psv2I3Jk_DcfM77GwsgTLLfcn33MxpblFMnzKKRl7me_DhgYW-k3LgLufCNVqbtFMPpi5PQjr9r-oKDGNPYjqU86EW7C3r98z2QKbimfaS9LfGAdH1HpCY-Ch3x5o00Qm0hdHxRGrrdV-LtwALE3AHFHx4Mg6jOt2qg5wfhgSeLYMk8I5HS232Q0rSsGS32DAYSb5x1UkRUDdr1_t5Up8vxp-dx4TPqPB9zDaBpPGNuroO3EIfay-lzUxV1q9xTgOxZRbJtZC7sjwW9O0GpnSi-PWMUF1L_27GuRySmQ19Xtb9o0S2dtrak1SwOMPkYj2CPrUdAgTUwktZINkoohvxyYXiyaU7ttnnq7vTDPkyhHHXIaCNa1GQ8MvECt6ZBQfEWmFkL16wHkDnljbzHxkTng5_cP_uiCUIdHQInpAajC_9DqupNhGwbwFLDcfqACiaz4h0J3NsEwL0uxzxkV258ZUXgXAtf4GpcNC61EDuOPZknYv479rFh6ki5EDRHaCvEOy-W-FT4TfBf8aHWXXgA4QxbLRCqKAIGP-MCjTbnq-4r9C0QBtJmJwIdq4oxwmpbcVID06GzHaZXns0Vja6BkCo4sjXVbjB-2qqpmyo-KZPjMFb8HD6Cz9U7FYS_hzMN3Y2oglatcVjz1Q98q0JLQf7VesU6EetluchdkstOm03F_X39yZGXpTFhvtY1c445liPJ3Gc0VgwtYGrIZSkb80jACD9FDQJmQ9hOqWwQoFuscDOQ5-4ZHAkJ_W_YlfqDXL47qTCxAwkz4eawcvTImFJv3OhpXZtpot2BM4Xb-b0EHE4Ri0NoY7uKLtma46QyJueaAJYWCCA78ptrB3TmOdq4dzrtcL2CoRcGr9Yo1MZHLGv5xgCJymxuqH4kCGAzQ2oJjVjLSb6M5GFOlZVfR7finSz4voIatcDNf_mskDotY1o_eCiofVIpt_6EZ3wgtwssT5J_fpRIjB1yTOpwLATLMcO_uGnCdPOLYXFUFduVKiCcRy-NLlTXRDsZorDZ5mzmqEsBcsB-wrXfUjdR6GMIu8NAR5_E9tJL4plzTivl6wy3VqoERfqjUU4HwbrHnDChHqqmlDJ3A7Se3-d3JgYhMiNjvjfphIj6rkpbwDof1HKvUfGLMp0uJj9HIXyW1542kFSsHZnt088oy3tl8Dnm-pEVJabRvUlAjFPBpapyAzd46hEMczKHnSJP5DOLGeixHqLMFmy3lqsahaW7q4ltw7JdTXz8L5F33_znFGWJ2SbuYG4aesaJNAm42z5gXY0XnRqiuGrt-gBljduK_8Ynpmc3RemL7N8Q3h0C8v3TX7XVSCZ2R8oRiQK34B8cS_tiuZByQ2Wl_A2w"
+      "iv": "Jzl--kyHtFh9GF7z",
+      "ct": "2YmVNed7GhuD7yhsCJ0SS23mKQT70jOCuwOTCk6wyJ-ihpe3VHOx6uzCCnKPKDSETPKl_HXqietKveP29EvY4O5v3t9vTiRGE-oEeAZsOQZABBil8TD6KQ9wuQ44I9UCk8CL2LL5YreKpKajj_vUSs9_zUQohBZF-raDWatDcA9cIFC4ycpSLjDBXmq_MH8X4R58zhUsplokMvlW13QlMsgJ_odNBPpGaPz2koCZJ6S9Xo7DXTlI2OYFJFoyHDeAMePzKFOHXukg5eQ2Aofab3JnEa5JO-6Nacp7tUKM4AgcAQ_-lnNUCWzUJWZSLSK02e7pP_Bsh5tlogXvvyQ42RjTuPxZzVRjBvC51AiYK-ikLkVZaVA4mJHg2DzedZOeY9BOmQ-smYyoL0pMO2ZgPLBRoL-x6Qe0SIGkn8aGIas7q80cys_OIUSpgN_lPv1k5Lp0WpEZoj49OPmH61Bk1lEryYTA4k2vcNz1U55LjcFQh2QWUD2z2PumRZYFFEfDcYd4qUcRSn298vDwVIvWgTYJ0NtYGQv5_vKsRf6ySuqpRzbbDQI85F8u92iWkHs7uFSu-N56XvaP8dxV0lwerEVud9yLJixqxd6SrunplLB0V6xbOWy-3vZalpEj6BxxbqVeMNSt3sSLNniHf40BVOwy_f4i28l1jJi4DyMW5j_dP24Oe_8epSCOEB4BmqTngouQawq7HqwrrH5xxBG4yZaR4G8wvTmhixuwbY5QnTkqzFrxhEKKPH891T-nsAHkJVsplioR1xZiaHA_UrwSak87z8sNn55E0mcnpqf9wpzBoITeLevsbYPgrBLv-uI9VS8jRKTVm_lJ880p1h3I2AyKKB7awylm62dK1sosbb5dtKBuHHVxwwsJU8f5UmsV5xtikBP2_TA1n6juoV-bmnBjhFaiZpdCVEUGTvIcMfWDZQdBsGn47dCzD-iESzri70pKZlkoCODKKX8sotT_M87RK4gNT7XTL8r3KAudMXG21aN153O2Q91PmWKNIaSM-ByqFvVIx12JNW7eHeGynEx9BrJy9F91wK8GAsDSHnVxEwo5fy7ryI-wDp18A51EizhTSyEDSF-XaONrC-8vic0PQp1o_GzWz_K4dWeN_TalaRJEngpWt5YpArqkk8E7s0ffCcPI0YHmuIX9wB2ylzfLLh6F4r-yhgs2c0yj2QFDibsN4TDDYkkmI0h6lnM0kmg7FM-9Is_MrvIhtiW_rPaFruY7q-_cC_PinQsDDvo6ym554OWZpqP1gRernkXptx6q1FbEujoytsvYHBBQWg2h1dXpvOy8vI7kDaDRmXN_qL4_LeCtUuOb0FeW458KVAklxCsUAqLtQNmyctUcGT8hLBmv9Kula1FcVBCPZg-Ijc-6UlVKuIeoUTpTKvl5vvpS__HxfD-gpnLbUH6tVTkGpdsgKhWq_FSHYtjZI7SZk8opyOV2VLaNDiF5Ofw5L3zNXaOYp8ut-tF5LMLIRbYQ1dvzw-zfNQQnEheW7XGtP1AJXFKlQm_hfchRjvPoUqe3OUwFaGtZFGuGOWxK3APfiB4jpqvHp9VkbPxNWVq2Qss3xj2StNpcuNzHlKJOj4t_cCfjUg6-qo5A-5zK4hc4uP_cN3O9Rc3oV4QiY-z8WUDJy99L4NX8wA_FAeLINFGk5c7D0SKJkE5vp4i2jZVIKrzc5gzryI8D-igujMu9eQIBtXTG4KNRd630Ozx4yesqEJW0vOgflRp4JF4xUtsHLDlzKgKEEw9nivNZMmKFgT3xFRd-3sdSjEinQATp3eLA2iWRXnYYmOUQ5rMXVnBgLofsLa1zriih5laUBZlQbI0-JWm6ChlApZlCWbDdWlWZiSHnwsenqBgQZFYjRd4bzjJ9ojoLYcAxY23R9iiQfho0-rBgvJ1ImMhmkri6kFEJJ2s4D13x_qPE4m0eQv2QB41qVbLpB0d9pLKOBQPCSYwsszUnUY2FPIFIp6L55aHyyXNmPde6kT5QW12M8Lwq1PrK19pxNCwb_RhRQ_F2rzTL_JE8t_sMxkmwKh-sOMF7aazatV2xYNfk5zd02FH5aNd3t9NvWURiO12H9wIkgvPdCOwoJdpcBJZOO5wc5iQWww71JMZYD0_qIsh3g8rxMKu2AaDX891inAMJnthLS6Kl_bzgGrsIaKUtiGpEeMcNZqAChLSPmpFU98ywMf4asCUneisz2HY-nxzGBBjVk3Cvosi9WDSqPnzfOpGaeRL9m2sYoxG3XoPanXyU7ATphGLvJBxSxCBsTOLS0f-95OJnXOu5fQGJW62LfTPGgLlW3QSe6uly1sArSytJhznOkDTJw1WJPibWSH33lWjTXzpzQGdRcf4N5S_YlAWdt7HmrzlbIpLDrsU-v8DHBSW096AFSBODNCm4-i-lOsPGI4wXI4rJYCgkL86eTEIcJY5F2k7GB9rVIBbnCddvnUF_85Yh8WHmT-pyX3e03o5ZPg_f-qO1m35Q65GDjf7OgPLfemNPSsdBBJoE5SUETLXkdtD7kR9qMdP0yw6d-AZ-qEqMvJ04a2aPB52wOA1zXp2qxew8Wq5pd3aYXodiM9nX2LAt7aGuQ8h5W8YD23h7GDo2qWkzkcR6tABtfojW8ixLVaNeFNVIt84f23JEf-KH_dEE8zSBoZtnSN4_35pE2r2OwwqqEslxdTJFibhkT7jn3f0KcRn3fSJG-l4GK0ls9k6VHuuJZ6QXFlflXNpu8C7ztT84zJXmAITikytgAP0nfwPNH9zLFJynM4iPEyFfs6JwK0FlodYN0Z7jHRMVp1TeZG_OCfuiK9i_Lg59zNQCmKuGnux7EfWgoUnUlcdQmErF6PkQoYfu-6ih8PzDowG0glNPXLHiK8b3qoT8rpo0haKqkEmjqqPwGvII_vXBj_k_KiRiu-x_ExbIk7uca62KC4o8BJqKP9b67XiaBLIP9nxzzEZ3gTu7pXn5bj60uLDwGjNUUrqvq0n0lbQs04JHzKptlf-cdM5qlndh6A-E9bP6vgxmx7_ymJuljQgL3H7eVY3TCpGj8Dx6wEiZO9pp_nRV-kMXQNw0tDO3_iTqnh_6lQ9fiuK1k4glqE-RRnYc_lYPvk6q5ytty5p6xYGAoBQ_pTELwO0n_x45jWvw3XvjU60rGlQZvmM3He3ajHUr6XEtJFWZTTJlMVtjFgIFOqh8bbLq400bZfPxECiBCSmR5K5mnpMr6Ei9d0bpjITIRMdOw8b-YRD2J03rkQw3DRi3jIxGQY6yRjM9zPlP0lESJQLORcU8H0qwXDtuxnALaIoD3ePHKHfXF2aA6A3ee2uh0w"
     },
     {
-      "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "room": "f261c00a332387ee4888fc404f06f094",
+      "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "room": "1dc2bda9983de5aa4de6f39f04ac3763",
       "payload": {
         "v": 1,
         "id": "m2",
@@ -133,122 +133,122 @@
         "ts": 1700000000001
       },
       "pack": true,
-      "iv": "L5Lwu9RtthCwzfwR",
-      "ct": "0VkNh0Qlr7Xu2uvZQFhLlHMcq1INHJVlBgyBgGWTvni73_4NznouFNGBAuZhGt-he9OpR3LYph0-WOqXTmU9drj-jRtEfXRo1epudHEtVd8Bl3kBXLn4ONgLrtqF2o31U1C2NAesMkjdNC57XTqgfDLUwOf2ig"
+      "iv": "iZC6Wfn3wfU9Isaa",
+      "ct": "8ysYHhQH00mB8BV9OoqTFlJoOzuQ0wkHcetgjRZ49fmsKzmDhqxUAB8pDjHMG14vL9N0n4XMhZFqw7Et92TTM7fNmVHuB2XEgFyBtoX6q3pUSMEKKX6dyRbig82rS7pcVIDn2prqdazGspEQ_n0h2ehAbVy62w"
     }
   ],
   "sealBytes": [
     {
-      "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "ad": "kiwi-doc\nf261c00a332387ee4888fc404f06f094\nthread",
+      "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "ad": "kiwi-doc\n1dc2bda9983de5aa4de6f39f04ac3763\nthread",
       "data": "cmF3IGJ5dGVz",
-      "iv": "JvZUV061t0SU-rGj",
-      "ct": "PRlrjGLKvdXZi3ENQoycqvcZg7vZtBlUHg"
+      "iv": "a-t5xYoLrijjSwRS",
+      "ct": "seVZkKsdkR6ADMCviNmFrwCETsyXbHU8Jg"
     },
     {
-      "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "ad": "kiwi-doc\nf261c00a332387ee4888fc404f06f094\nthread",
-      "data": "is0x21AnEdXq8omZbFiPVhsnlPDTXtRD3cfz6Pk2v2aqq-ZKOAoM2BnQzqm39zuxPITyr_vWICre5GFAhWZPut9Y1E1K3tboOPt7KLDYjxCxgzkxP3EDmD7f8O99eJwDGEJRkg",
-      "iv": "76yRDl-Aehcixpcq",
-      "ct": "5baRDTF5hVA_AQoIr2Kmzx8F4mdlHHdFnc94riQ2gjcjBs_SG-qZ5Dlk8LAPx4tPu4rfjmIjCpPzMJItRK71cTBrY1qQo_dVDUAaYGUuRjnCjw2sKHCawN3lLgQMiZJuix_BSWJSzSqXianhA4cKTfqqXMc"
+      "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "ad": "kiwi-doc\n1dc2bda9983de5aa4de6f39f04ac3763\nthread",
+      "data": "3uwJOe2L4_tiGr1t9g1SnIL7Nxm5MRoAu9J3RRwcyFgFToGn0RL0nR8SKZEn4vvvo7k20R_8VpPBzUgddpXBtfYxa44xBvSi0wXLezFtYAxcl3TsTIJcFo5l2zVsebMJ-64cEA",
+      "iv": "W7bLhEq1x3lzFwTC",
+      "ct": "ZD0ndCD-V_yvpkuYeKEnRlLZfvvJ903k4m5j_HTC3V1eqPRgYIjQ6Hr5_dv7AtDemUeFRoMxK7i0sA_8bwTs1Mdm30MlYf5PmMh7XDRTBKiLNQcpRXECj62dJMWhGPMH5hZCHjqdu-1LfRnOLWmAywQzDBs"
     }
   ],
   "sealWith": [
     {
-      "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "ad": "mc/member\nf261c00a332387ee4888fc404f06f094",
+      "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "ad": "mc/member\n1dc2bda9983de5aa4de6f39f04ac3763",
       "data": "member record",
-      "box": "U77nvCC8IXM34fjp.MrgiZGza71TxwP60IgEKiUueyi9J6hL96W325n4"
+      "box": "NCtDTSnJy-RCnnwU.Vt_9Psh6leJQlIhhoHf1Iq1ut4ThU0fCakeBGYc"
     },
     {
-      "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "ad": "mc/member\nf261c00a332387ee4888fc404f06f094",
+      "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "ad": "mc/member\n1dc2bda9983de5aa4de6f39f04ac3763",
       "data": "{\"name\":\"ann\",\"n\":1}",
-      "box": "wSgybAvops2CWio-.0kxUoeG1aPsm1dAOH0pYJmeBPZ7gCTVTIBiNXYzGXZAuOdVF"
+      "box": "5WdHBAJxm26fzDI2.17QUf7aeKRLRyLvNALBiIpCYeOqeqD9eXIQOA-GgUarZ0adE"
     }
   ],
   "slots": [
     {
-      "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "room": "f261c00a332387ee4888fc404f06f094",
+      "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "room": "1dc2bda9983de5aa4de6f39f04ac3763",
       "name": "listen",
-      "id": "dyyZ_tM4wAxijXjRMnTIt-guL0Uas19Ke5VhoNaM2nU"
+      "id": "cRlyHoAwjtK2PRVPBS0IqL9VNb9SwB1NqlRb2rN0Qo4"
     },
     {
-      "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "room": "f261c00a332387ee4888fc404f06f094",
+      "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "room": "1dc2bda9983de5aa4de6f39f04ac3763",
       "name": "a:b",
-      "id": "8tu_TqCyTHAkByx4_MHNBdKQMm5m_HRR3Ru7F8OJGOQ"
+      "id": "b1Uk_Q2mRnmjsBYPKLbgHctEmy5D5HOQX73_iqJEtOs"
     },
     {
-      "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "room": "f261c00a332387ee4888fc404f06f094",
+      "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "room": "1dc2bda9983de5aa4de6f39f04ac3763",
       "name": "ünï",
-      "id": "hqUuVtaZi5i85O_Px8E_OYzv6U9VqSfas5cvhV7Akt0"
+      "id": "pLWJeHZP2DakWTLjhTZR7_rwp9OXOZDGKkFMV9-_VnU"
     }
   ],
   "blobs": [
     {
-      "raw": "Q43k7jXljWy76g7n74QZqgyiIttmtQKD5gDCwiQ3-kqoSKC99v-izli3-tOVaOirPqgKjzWFss2kMpcvR9fxuQ4sZgopRP1B9NyostWF_t6cIH3H6lF67uBYClq9sas-2mTg-ijFaPyBhTVZZreHh0_Qamwh1kQOb6o0_y5hzDluHySFlGlznVwsBS3gCCZ26u4gCzqnCmkcrXvQoLf5PDHVw62de2UbmoAH_x40Iw5T42oODZuGUS4jpLR5SnFs6YDq0cH2N-1T_TtjLR20A6kp_sI2oSs8O-TqfgNHeZI03kXvmD7HsnC9MK-uYc68QpUr38z9UEjMKwqlBf5T4EwOC1klE1rQcnkzyY7Ko1pYapDSZ-5to-QTKK632Y9NWlcU_4bNx_31TNKm",
-      "id": "dd158d3eb1d1f83cf111132364ee8f3531786c44f7eaca10478a16b908e6fde5",
-      "key": "ALGKe6_WODS9pSr2zpcXdFREML7o8VHhEHXSShTraf0",
-      "blob": "JEBqPZscp3w5CB947ZqmhhWdQkYCxUPOWMOwda7coBqzjzj5gVQV2Ea4W8i2JJyo0UwAXD1K6tYHaSUoEDjvU9SebyS6dMyo25yRdVpjnGKRuTIpyMPmf5pxTYMkd04ueyXFvRC2oIwYE1EI7gQUo4gCtNV2FUWt4L-6slWJhfprw5nkOdf798DvVkNQl3CVU8qFgfEaHP450Wy_9twUd121ouWfWWj9toj7-jDFtyQlLCHbWfs7D3VdKWFBdSIDz5XobFWsLjMycqEv2URANetbocF8QXoGReqX8ZBDDOOvP-WOHavLQceCuJskOwZSPoFGlVIdhKE8K3ejer-XLWaswZKMKtRKRiB4SAaQUgGvsvbN78lTQsPOxG6MqO-poDfbrznYsqm4TvYAVL9QvgjJohuAfxjkcR2pvDhDbYJQHbLapA5TRw"
+      "raw": "-565CSVCjRf9ixTqAfXR2DuaLslafWoLsh94eyAD97ljM9GsLjh4wok8dkkJJYIZX69yJHxn359_nuhdXCA_FpJQR6R6IrNW5NagSXMVMPm5ghIBcI1d9krFGHx8xfWx0OnknyBNCXLF7QHfZLsd8IU4ijTaAm2ljJk-3CJSkoepou4DfxOuhFsbBAI9fOQGnOfreafw-BcL4ysMbhQXlr0IevA2LtEWw-2RcML-eI-JC63MbsP5ka0OyrZ09c3eJjjUrz5ZZTIMi4J8f8JGk7DJFqSoYK-e7Geyq5sVXnztP16glG2Un72lxsQATAsOQX6it1Le7wQkkG7qwui5pITbAz3MolI1CQTpUUYrJqQJLZzU8CaBupQjdYkFELTgfY0a9pHHPmukbJS5",
+      "id": "981c9db29bdd9eb826edfb470d04d2457ffc7df3071a73a4e0d651a4d4328042",
+      "key": "V1ITTIy8KD7rYOll6Uonz-XHKcSosJI_XwWFc-LedfY",
+      "blob": "t0-5SmQE7AUZL4lBcYQSJeFOR7ydEgGEilpNNbyO22bUAMlqE8j8z-0xNoCaVHHgfIYV6IKA9X9-H2fgBpZFmIOmohuvOgS7rsNjKhsGoYr9TFAmXU6ODkhEhFcKXoG7q5yJ1NG-RdUYWzdT94eLVY_3YX2lgcar3Dkb1LIx3yDJdl9NQ2sqNeH6nWBSY3DjxgbMgKSMTd1fq90J4iiLcrkndd-Mh5Q09CZfEJlEmPW4Au-oyOPqJK2gTn28GWm58cHRHShz3amJbSOvaTigennLFjogv4xJx8389tQG-yu8l9IYf7yjRGXd4yzljjatZlMsk_IIOikjghIOQNL1ZXPH_qW3SHdlBsbcwmR-FBxMmBO-v3rg9VH-zp_H6y925ue_et_TXbu5FRBc_ORigtibNHvyOHYAhsv5r7mU6zs6hVDCh7xenQ"
     }
   ],
   "boxes": [
     {
       "to": "ann",
       "info": "mc/box",
-      "data": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-      "box": "0gpZai8OlIobIWeaR4aBTlIo7ymZaFreMuPzh8LDnEQ.4ioHTBqW825zGq7F.vHBW9S3R8Yl2K05QrMDTNTUWX9i1XBy4O44mHIz9mYlPN_4oZeQrOAz7oBAPnv3VYxSObK8ps43Aw2I"
+      "data": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+      "box": "Uq0H7MoxWVDAuZazWRkyoUVIu1i_v9E_K_SBNNqmAiw.2ctuE_PhUH0R2MqO.QmjIxE9Oqteys0ONMJ1B2sZKjsFe7-wq4YueGK2Ml-FFrzh0Z56LAZoZMOO50FLACLTQeDSF_VYQk3w"
     },
     {
       "to": "bob",
-      "info": "mc/key\nf261c00a332387ee4888fc404f06f094\n3",
-      "data": "LoOF5qwKqV_sNJdLPb1-Ls-xOGCmfFInhK204W54co8",
-      "box": "y2ROA9hDkN0BA6pChJvvTuGRXpdb1cxY9kXVxPHa_2A.OrNv6FSHpw3HVSqR.MIPRorICHGUo-le4fA-ByXyJJpou-9y0KW0rZty9WP7yf5LpvMMOBK4vQN9cmJKxLgZxPV1rxcafm9I"
+      "info": "mc/key\n1dc2bda9983de5aa4de6f39f04ac3763\n3",
+      "data": "9HHcmwn_g3TJ7kk-hgXXQ87T7ldnKV-bEkuU4ZNw14o",
+      "box": "jcM-_zXYQRJvqARkWzo5OkICS2XmcolkxmWegHdMt20.Rdcm2AVHNQ-y69qU.S6MzFtnqtMhPWtK0Pw0hWV8e-1Tu9BhH0VPBO8hAHSa9o4NSzeqF3-FI2E9Pb-KbjaUigUATuysLOXU"
     },
     {
       "to": "ann",
       "info": "kiwi-machine-ask",
       "data": "{\"hi\":\"there\"}",
-      "box": "O_d_kP4XeLQjefY20BrCmZCtwQXPC6xeZ0Zn_a8m5ls.syGYWDaDijjFfExn.o7uK_YMt5LnbiDlB1FD9F0CBrdTJwSZL8FojmpHO"
+      "box": "dW4hZVQRuIlKGV3Hr1VdsHcurACIDjidl-RGwz4_0ks.GJOJywRAidnN3pjG.7AyxaEOPSnOhA-BrcVi84EL-6jo4_HVmLKZ3Z6s-"
     }
   ],
   "joinCodes": [
     {
-      "roomId": "728efa26e92306b7b080ec4ec63a7d2f",
-      "ownerPk": "_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As",
-      "ownerFp": "13F85thSeuDAQXu-",
-      "code": "mc2-co76JukjBrewgOxOxjp9Lw-13F85thSeuDAQXu-"
+      "roomId": "4e883510137533caa84e65cbd2316902",
+      "ownerPk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+      "ownerFp": "NY_lX_WxW8s0S3bK",
+      "code": "mc2-Tog1EBN1M8qoTmXL0jFpAg-NY_lX_WxW8s0S3bK"
     },
     {
-      "roomId": "c74e74bf05c4e2b6bf2747db2bf4eb5c",
-      "ownerPk": "taAd2p5Ks8yBYEllkMhFwEBWxOWEYUW9T_65Relm4gI",
-      "ownerFp": "jk-ikB6PgszIaUyT",
-      "code": "mc2-x050vwXE4ra_J0fbK_TrXA-jk-ikB6PgszIaUyT"
+      "roomId": "4a1b6a892e11838c29290605f26aa9de",
+      "ownerPk": "-JEex2jhhpL7eOvzNcMFvZJX-dhK-f_B_rwbI80xFiw",
+      "ownerFp": "xW9Qntcx9nzPtF68",
+      "code": "mc2-ShtqiS4Rg4wpKQYF8mqp3g-xW9Qntcx9nzPtF68"
     }
   ],
   "texts": [
     {
       "by": "ann",
       "text": "",
-      "sig": "3YuINb4CxCWE8ZUY068enbmMSAwk3ZGMmHPMkKl_XnkkLwKTid6E7d-Kf0W24_ORrNsrnm1rwkg4j8e27F3KBg"
+      "sig": "ahVXGsIS2liNkVay3sPy-hSKMNpiabrMy4JcBcc_iLhyDBmFcbBqZpTJMVAPy4Mchu5D11yk8NK7OihSZFIpCQ"
     },
     {
       "by": "ann",
       "text": "hello",
-      "sig": "Kcx8_POVrRNR0JVdXRIOgDt2j9YdW6zJCat4K6xdkNOeLL1fOhwIfktjFu53WeMeWR4f3g44gKpmZXedCbyuBQ"
+      "sig": "Q5pLUcH3TJ9coQQy0Qu3kDCkcIu3mF6y7thyrDwJuJ6YSuITNmbx0YkIbacQg6xdi20q3YebNs27__9ZpmaRAg"
     },
     {
       "by": "ann",
-      "text": "mc-auth\nf261c00a332387ee4888fc404f06f094\nGET\n/x\n1\nabc",
-      "sig": "TGNY2epjoOuHIeQg91eLK06nMhYr1Cq1LvYxf4K3HkHg64F0b8Mw17Qx9gz5Kue1-CAloP2RZX9RMrGsKNLiCQ"
+      "text": "mc-auth\n1dc2bda9983de5aa4de6f39f04ac3763\nGET\n/x\n1\nabc",
+      "sig": "joPo0-61mHk1Ld_9uRjFrFdPNt16SwLSDGENK1p8L11o6MyeD5WWTcf3W31GVBodNkSESD2Y_QZAiAxWkDnUBQ"
     },
     {
       "by": "ann",
       "text": "ünïcödé 😀",
-      "sig": "eaMNy9bVJnjEq3Nrc5NG_QFA41neRnfW_IWfVd5hTdYaOMuQXxcuuG0U2PWpAjshiBFdLrebIZ-2qC0RFBF0Aw"
+      "sig": "a1OyspGxCjrDoNicAXESjpXIpmSq6RaDZwm2aREvo2ngTS1RrX843H0REQU6Zmt3O5TTOnpeXz6OejdLkQrxDw"
     }
   ],
   "signed": [
@@ -269,11 +269,11 @@
         "kind": "msg",
         "body": "hello",
         "ts": 1700000000000,
-        "pk": "_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As",
-        "sig": "ovP_IkLaHGkbCHllJWsQ4xCobtAonssocB_ci9Dw9bUZkDjIGvbRFFzaV6XCPWfLmrvV7kFzHSmGabDplJAFBw"
+        "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+        "sig": "KDuxnG2wZJ4fTzF4upA5qi80wyQ21FawuwUwqZUcSTxXaEeiukf7IUJIweO8h9PJ8m2jx-I2GC-WPfUBO0y6Dg"
       },
-      "canonical": "{\"body\":\"hello\",\"from\":\"ann\",\"id\":\"m1\",\"kind\":\"msg\",\"pk\":\"_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As\",\"ts\":1700000000000,\"v\":1}",
-      "json": "{\"v\":1,\"id\":\"m1\",\"from\":\"ann\",\"kind\":\"msg\",\"body\":\"hello\",\"ts\":1700000000000,\"pk\":\"_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As\",\"sig\":\"ovP_IkLaHGkbCHllJWsQ4xCobtAonssocB_ci9Dw9bUZkDjIGvbRFFzaV6XCPWfLmrvV7kFzHSmGabDplJAFBw\"}"
+      "canonical": "{\"body\":\"hello\",\"from\":\"ann\",\"id\":\"m1\",\"kind\":\"msg\",\"pk\":\"ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q\",\"ts\":1700000000000,\"v\":1}",
+      "json": "{\"v\":1,\"id\":\"m1\",\"from\":\"ann\",\"kind\":\"msg\",\"body\":\"hello\",\"ts\":1700000000000,\"pk\":\"ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q\",\"sig\":\"KDuxnG2wZJ4fTzF4upA5qi80wyQ21FawuwUwqZUcSTxXaEeiukf7IUJIweO8h9PJ8m2jx-I2GC-WPfUBO0y6Dg\"}"
     },
     {
       "by": "ann",
@@ -298,11 +298,11 @@
           }
         ],
         "a": "z",
-        "sig": "TGIJc5VnT4oI8RsSoHE7CyYlSUgGbtX6t6kQJW8jf6IUmNv_jFI7Vw0EoOqHWZC0A-APg4jD4HE_nPXrvAYXBw",
-        "pk": "_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As"
+        "sig": "jpexZUtlYGZJd9ufQm5enTAbwEwsbEsSUxlW3hXKaWA4mGyWaAKOWkJO6NxF-d1LTw_y5W7ItUAuj6PpoIvpCg",
+        "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q"
       },
-      "canonical": "{\"a\":\"z\",\"b\":[1,{\"x\":1,\"y\":2}],\"pk\":\"_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As\"}",
-      "json": "{\"b\":[1,{\"y\":2,\"x\":1}],\"a\":\"z\",\"sig\":\"TGIJc5VnT4oI8RsSoHE7CyYlSUgGbtX6t6kQJW8jf6IUmNv_jFI7Vw0EoOqHWZC0A-APg4jD4HE_nPXrvAYXBw\",\"pk\":\"_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As\"}"
+      "canonical": "{\"a\":\"z\",\"b\":[1,{\"x\":1,\"y\":2}],\"pk\":\"ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q\"}",
+      "json": "{\"b\":[1,{\"y\":2,\"x\":1}],\"a\":\"z\",\"sig\":\"jpexZUtlYGZJd9ufQm5enTAbwEwsbEsSUxlW3hXKaWA4mGyWaAKOWkJO6NxF-d1LTw_y5W7ItUAuj6PpoIvpCg\",\"pk\":\"ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q\"}"
     },
     {
       "by": "ann",
@@ -321,53 +321,53 @@
         },
         "n": 1e+21,
         "f": 0.1,
-        "pk": "_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As",
-        "sig": "LlPql4bWFieKNDpCvETeCAsDj5DxenOoje0ADkkCYKz343VoBCD9K-9DFb36vclnUZyFpS6bkFhDkkPaPIZnBg"
+        "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+        "sig": "kRW3BkgpLKlevJ0Mp8rgnHbjcwswf0cOq8tvI6JCunm9V7J1EhdPhTrn3PM4_SBDX8cjD8SjC1p2UstfSe1TCw"
       },
-      "canonical": "{\"f\":0.1,\"n\":1e+21,\"nested\":{\"😀\":1,\"\":2},\"pk\":\"_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As\"}",
-      "json": "{\"nested\":{\"😀\":1,\"\":2},\"n\":1e+21,\"f\":0.1,\"pk\":\"_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As\",\"sig\":\"LlPql4bWFieKNDpCvETeCAsDj5DxenOoje0ADkkCYKz343VoBCD9K-9DFb36vclnUZyFpS6bkFhDkkPaPIZnBg\"}"
+      "canonical": "{\"f\":0.1,\"n\":1e+21,\"nested\":{\"😀\":1,\"\":2},\"pk\":\"ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q\"}",
+      "json": "{\"nested\":{\"😀\":1,\"\":2},\"n\":1e+21,\"f\":0.1,\"pk\":\"ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q\",\"sig\":\"kRW3BkgpLKlevJ0Mp8rgnHbjcwswf0cOq8tvI6JCunm9V7J1EhdPhTrn3PM4_SBDX8cjD8SjC1p2UstfSe1TCw\"}"
     }
   ],
   "auth": [
     {
       "by": "bob",
-      "room": "f261c00a332387ee4888fc404f06f094",
+      "room": "1dc2bda9983de5aa4de6f39f04ac3763",
       "method": "GET",
       "path": "/rooms/x/ws",
       "body": "",
       "ts": 1700000000000,
-      "token": "s1.taAd2p5Ks8yBYEllkMhFwEBWxOWEYUW9T_65Relm4gI.1700000000000.tciwZwm0ant0tJhneIZqaoPh7dSmEBRZMQ1nIm93obybHfHOnuDMWkfN272P46VE31ubKeHoCTGHAuIY7CNcDA"
+      "token": "s1.-JEex2jhhpL7eOvzNcMFvZJX-dhK-f_B_rwbI80xFiw.1700000000000.Yo_gBAcofTHvplHvT_gAXFHyp25stxfFVr9EUesn1zDn9pKMv4WpbeWzvzZu_7hLosCuqUaHbKrmjfIBMJk3AA"
     },
     {
       "by": "bob",
-      "room": "f261c00a332387ee4888fc404f06f094",
+      "room": "1dc2bda9983de5aa4de6f39f04ac3763",
       "method": "post",
       "path": "/rooms/x/messages",
       "body": "{\"a\":1}",
       "ts": 1700000001234,
-      "token": "s1.taAd2p5Ks8yBYEllkMhFwEBWxOWEYUW9T_65Relm4gI.1700000001234.14jKsdBypbvMtJc6DankH4BLTTwA7wkzFeRoeJdKDVBxjYGGMs2X_j5pGpgNBeyO103x2vYBSHbfJDBkMz2oAQ"
+      "token": "s1.-JEex2jhhpL7eOvzNcMFvZJX-dhK-f_B_rwbI80xFiw.1700000001234.bbvjPut1-FZg2E3Eqq3kqLHAdiwv99kvg_n4YUUnmupIBSl8OAKMgxBLqlWRJUXGiAWzP4Rtd6nvIvUPssXwBA"
     }
   ],
   "sas": {
     "joiner": "bob",
     "owner": "ann",
-    "room": "f261c00a332387ee4888fc404f06f094",
-    "nonce": "4zUOW7BKTf1hd-SUnYzBcGPYAE3YmR3GsHpGCdEWJcI",
-    "signedNonce": "aZze6NaQ5tNkV0XcOGYR_oIaM26GW5GNbrEq1GEF-2o",
-    "commit": "d7KrnGQDXf7RJZ153zVGysAiqjGEyUmNFdu9C8oAVwY",
-    "statement": "kiwi-owner-nonce\nf261c00a332387ee4888fc404f06f094\ntaAd2p5Ks8yBYEllkMhFwEBWxOWEYUW9T_65Relm4gI\nd7KrnGQDXf7RJZ153zVGysAiqjGEyUmNFdu9C8oAVwY",
-    "ownerNonce": "YrKlm8n4XLg7ShnpuF2mT7HDCtxCw7G2CQpmTQHRoBTP1O5wbew5N6OBGR87akHfsl86c2nL_fJymtBgGVqnBQ",
-    "code": "127-664"
+    "room": "1dc2bda9983de5aa4de6f39f04ac3763",
+    "nonce": "yBsBA5dDQM00qgw0VGJB0bf2y56z9A1umSHOoqscZiw",
+    "signedNonce": "hSS5LxOAcEfchYSp8WUlZW1PDYO62fbcA1pvLi3L3O8",
+    "commit": "915_RCyBOFkdOkqCpx4KQnui9dqqedOFatWfrgNFhoE",
+    "statement": "kiwi-owner-nonce\n1dc2bda9983de5aa4de6f39f04ac3763\n-JEex2jhhpL7eOvzNcMFvZJX-dhK-f_B_rwbI80xFiw\n915_RCyBOFkdOkqCpx4KQnui9dqqedOFatWfrgNFhoE",
+    "ownerNonce": "HoQ_wN_E_XcibPomO3tgRjR8iCqKzCale1zVSEPNCo2uzbmj3bUJjEJii5ojEyoBtFocqrkB9Agd49u202s1Cw",
+    "code": "091-665"
   },
   "docs": {
     "by": "ann",
-    "key": "bdOZ20IjG-80Tx8TbR6X72FY-duAw-z07D7XXQMvz48",
-    "room": "f261c00a332387ee4888fc404f06f094",
-    "th": "pQxyLJoDWJSDIFmsv9ZRNA",
-    "update": "ASOSIQAHAQZ0aHJlYWQDBWJsb2NrBwCSIQADCXBhcmFncmFwaAcAkiEBBgQAkiECCmZpcnN0IGxpbmWHkiEBAwlwYXJhZ3JhcGgHAJIhDQYEAJIhDgtzZWNvbmQgbGluZSgAkiEAAmlkAXcWSU8zWlBLdzhfZS1SenhUclRYMkVtQSgAkiEABGtpbmQBdwR0ZXh0KACSIQAGYXV0aG9yAXcDYW5uKACSIQACYXQBdw0xNzAwMDAwMDAwMDAwh5IhAAMFYmxvY2sHAJIhHgMJcGFyYWdyYXBoKACSIR4CaWQBdxZiUlZaZkZSMmtQendDU2NjemwwOHRnKACSIR4Ea2luZAF3BWFnZW50KACSIR4GYXV0aG9yAXcDYm9iKACSIR4CYXQBdw0xNzAwMDAwMDAwNTAwBwCSIR8GBACSISQNc3RyZWFtZWQgbW9yZYeSIR8DCXBhcmFncmFwaAcAkiEyBgQAkiEzBG5leHQoAJIhAARzZW50AXcBMSgAkiEeBHNlbnQBdwExKACSIR4GcG9zdGVkAXcBMYeSIR4DBWJsb2NrBwCSITsDCXBhcmFncmFwaAcAkiE8BgQAkiE9CmdpdmVuIGJhY2soAJIhOwJpZAF3FmRsaFI0NnhLb2xNOTl2SjBNWEFTcEEoAJIhOwRraW5kAXcHY29tbWVudCgAkiE7BmF1dGhvcgF3A2FubigAkiE7AmF0AXcNMTcwMDAwMDAwMTAwMCgAkiE7BHNlbnQBdwRiYWNrKAEFcnVsZXMId3JpdGVyLjMBeAA",
+    "key": "9hWxCNkvZ8Xo73xHWk2ZrjTBdVCEfRCuVKMJ6AIxgAA",
+    "room": "1dc2bda9983de5aa4de6f39f04ac3763",
+    "th": "BVHtK5sK_JG2p1e0v4u7eg",
+    "update": "ASOSIQAHAQZ0aHJlYWQDBWJsb2NrBwCSIQADCXBhcmFncmFwaAcAkiEBBgQAkiECCmZpcnN0IGxpbmWHkiEBAwlwYXJhZ3JhcGgHAJIhDQYEAJIhDgtzZWNvbmQgbGluZSgAkiEAAmlkAXcWMWQ3ZFhJZ085VkFyY3VId2V4MnhvZygAkiEABGtpbmQBdwR0ZXh0KACSIQAGYXV0aG9yAXcDYW5uKACSIQACYXQBdw0xNzAwMDAwMDAwMDAwh5IhAAMFYmxvY2sHAJIhHgMJcGFyYWdyYXBoKACSIR4CaWQBdxY1SzlJblZUaGpIX2lkajhpczRocWRnKACSIR4Ea2luZAF3BWFnZW50KACSIR4GYXV0aG9yAXcDYm9iKACSIR4CYXQBdw0xNzAwMDAwMDAwNTAwBwCSIR8GBACSISQNc3RyZWFtZWQgbW9yZYeSIR8DCXBhcmFncmFwaAcAkiEyBgQAkiEzBG5leHQoAJIhAARzZW50AXcBMSgAkiEeBHNlbnQBdwExKACSIR4GcG9zdGVkAXcBMYeSIR4DBWJsb2NrBwCSITsDCXBhcmFncmFwaAcAkiE8BgQAkiE9CmdpdmVuIGJhY2soAJIhOwJpZAF3FldDV1R3dGJTdk1zSFh4MmtKRTkxVHcoAJIhOwRraW5kAXcHY29tbWVudCgAkiE7BmF1dGhvcgF3A2FubigAkiE7AmF0AXcNMTcwMDAwMDAwMTAwMCgAkiE7BHNlbnQBdwRiYWNrKAEFcnVsZXMId3JpdGVyLjMBeAA",
     "blocks": [
       {
-        "id": "IO3ZPKw8_e-RzxTrTX2EmA",
+        "id": "1d7dXIgO9VArcuHwex2xog",
         "kind": "text",
         "author": "ann",
         "at": 1700000000000,
@@ -375,7 +375,7 @@
         "text": "first line\nsecond line"
       },
       {
-        "id": "bRVZfFR2kPzwCScczl08tg",
+        "id": "5K9InVThjH_idj8is4hqdg",
         "kind": "agent",
         "author": "bob",
         "at": 1700000000500,
@@ -384,7 +384,7 @@
         "text": "streamed more\nnext"
       },
       {
-        "id": "dlhR46xKolM99vJ0MXASpA",
+        "id": "WCWTwtbSvMsHXx2kJE91Tw",
         "kind": "comment",
         "author": "ann",
         "at": 1700000001000,
@@ -394,16 +394,16 @@
     ],
     "writerFloor": 3,
     "signed": {
-      "th": "pQxyLJoDWJSDIFmsv9ZRNA",
-      "u": "ASOSIQAHAQZ0aHJlYWQDBWJsb2NrBwCSIQADCXBhcmFncmFwaAcAkiEBBgQAkiECCmZpcnN0IGxpbmWHkiEBAwlwYXJhZ3JhcGgHAJIhDQYEAJIhDgtzZWNvbmQgbGluZSgAkiEAAmlkAXcWSU8zWlBLdzhfZS1SenhUclRYMkVtQSgAkiEABGtpbmQBdwR0ZXh0KACSIQAGYXV0aG9yAXcDYW5uKACSIQACYXQBdw0xNzAwMDAwMDAwMDAwh5IhAAMFYmxvY2sHAJIhHgMJcGFyYWdyYXBoKACSIR4CaWQBdxZiUlZaZkZSMmtQendDU2NjemwwOHRnKACSIR4Ea2luZAF3BWFnZW50KACSIR4GYXV0aG9yAXcDYm9iKACSIR4CYXQBdw0xNzAwMDAwMDAwNTAwBwCSIR8GBACSISQNc3RyZWFtZWQgbW9yZYeSIR8DCXBhcmFncmFwaAcAkiEyBgQAkiEzBG5leHQoAJIhAARzZW50AXcBMSgAkiEeBHNlbnQBdwExKACSIR4GcG9zdGVkAXcBMYeSIR4DBWJsb2NrBwCSITsDCXBhcmFncmFwaAcAkiE8BgQAkiE9CmdpdmVuIGJhY2soAJIhOwJpZAF3FmRsaFI0NnhLb2xNOTl2SjBNWEFTcEEoAJIhOwRraW5kAXcHY29tbWVudCgAkiE7BmF1dGhvcgF3A2FubigAkiE7AmF0AXcNMTcwMDAwMDAwMTAwMCgAkiE7BHNlbnQBdwRiYWNrKAEFcnVsZXMId3JpdGVyLjMBeAA",
-      "pk": "_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As",
-      "sig": "M-NkB0Y7KGEoETI-YcAUNTLUMqFLbUmiKI-nXyBjjy-j0AY8zdi1OPU2mdKETtPkNeppydTj2IVo8W21f-jVBg"
+      "th": "BVHtK5sK_JG2p1e0v4u7eg",
+      "u": "ASOSIQAHAQZ0aHJlYWQDBWJsb2NrBwCSIQADCXBhcmFncmFwaAcAkiEBBgQAkiECCmZpcnN0IGxpbmWHkiEBAwlwYXJhZ3JhcGgHAJIhDQYEAJIhDgtzZWNvbmQgbGluZSgAkiEAAmlkAXcWMWQ3ZFhJZ085VkFyY3VId2V4MnhvZygAkiEABGtpbmQBdwR0ZXh0KACSIQAGYXV0aG9yAXcDYW5uKACSIQACYXQBdw0xNzAwMDAwMDAwMDAwh5IhAAMFYmxvY2sHAJIhHgMJcGFyYWdyYXBoKACSIR4CaWQBdxY1SzlJblZUaGpIX2lkajhpczRocWRnKACSIR4Ea2luZAF3BWFnZW50KACSIR4GYXV0aG9yAXcDYm9iKACSIR4CYXQBdw0xNzAwMDAwMDAwNTAwBwCSIR8GBACSISQNc3RyZWFtZWQgbW9yZYeSIR8DCXBhcmFncmFwaAcAkiEyBgQAkiEzBG5leHQoAJIhAARzZW50AXcBMSgAkiEeBHNlbnQBdwExKACSIR4GcG9zdGVkAXcBMYeSIR4DBWJsb2NrBwCSITsDCXBhcmFncmFwaAcAkiE8BgQAkiE9CmdpdmVuIGJhY2soAJIhOwJpZAF3FldDV1R3dGJTdk1zSFh4MmtKRTkxVHcoAJIhOwRraW5kAXcHY29tbWVudCgAkiE7BmF1dGhvcgF3A2FubigAkiE7AmF0AXcNMTcwMDAwMDAwMTAwMCgAkiE7BHNlbnQBdwRiYWNrKAEFcnVsZXMId3JpdGVyLjMBeAA",
+      "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+      "sig": "B425OBE0iQtOYCSOGor8u4e9fDKGiuH3XMI1DhNI-BSGxSoxjznw2M2ZOf7bqLfQ7cLbjcR7INyV4Anfj6fxAg"
     },
-    "iv": "Da2LAEVa5CaTDvin",
-    "ct": "lCk7aTqGterQ7iLax44KicvROXK6jTyw6_oHnV4nHexohj2Iu8KqoMsLyOpdyINrtFUb-ljTGNGD4d_ZAOoS4vl7dAHo8R98KupprhtbOta-HxAKnPupkIPS6NH3dyS0wTqJhJnXGfSfYva06FXVgW2HZKunhUBAE7bpuGZ5kAb4XkMlvBQqd3pF48Ts2xbCldRkDanS0lEQS0P4T9Jj_rJVF6VQuJtgz9O06-6THQlbYVR6QJgAEz7TTnZ-Mfrar-C1XJB_rzXZ2EW1WJzG-W4vFSgCEvr7Np9Zdyh5fXlTPyxB19HyflwWaQk2kNJjZwIoC6Pa3Q_N-23KI-1GaLAxVzZOscu2ZuiEwt0vZvu98NBlbH-JeOkxUffwem4evT49no1NtQZ8oOes2Uz5Y_ZbRHAx7Cun_RUZH8y3MWzj4Y3MQG6Hu95zFskLld0Jzh9OnS52k2i7hCM7X5qn93fJbRcWGWMbZyHb5zSpIUgwljhRmZenaUkfPmiySFwn2fXTR3bVKeaFIH7VQUAdM-oSw-7m5xNp7aiWWK1SSvTieGrvb62Kqndbhv-iZyFOMyDu_Soe7WFLPTojN9KSZx4t2wXxg0Q974GnZNk3MESREgxDzVfF2iSuEVugsxuAIUfm5iftucNltimiq_H2s1PgKsyR8PBVbNeUKJQOSAEOlIzhtYXgTtdiLiG8ckE19nBJ2HT9yM5qGnPU9EPg1bTT1jVZ22PUkJ3JPEQudpb5NtNuJFrJvsYJA2P6_-XgvrrTfuZ52LIulTDNffhSpLOFYjJ1eVzgOzCuzgGB6z3grSLBILkZNYrc1x9J02-fp4X8_LK4wZiCuUOyfsKUNaDnlYgXi7H4bq8kgNvm_-nGIa0pi1tcwIFsYIx-2WOJmKJJhTCJ_IqubcnqPD6j-P6HcQunRBlaMwhHRGxzMLNzPsA1CSVrv_Gj2JxAPIPGaNtPnPkwTUt4SRlLo_AAgVKUemAGHjnE0S1V9Zh5VFMhLhEsfaggWW0zZWavd6nOd9Df-ZsYLe01Uc10mvmJdEtc9vJUtTBaoTUPfxBmyxDpP5RfXZaClNqB6701KzMoOEWPRgGXM5fy1KJTUb6T-wc1ADvJek7B8Z2v6yXIo05LXh5My96rJACHIK2RKcetIKkYmJHjIYXiNJlY_-qIrfONn_nQKVmVPb-b9nP1Ehb53xtdHy9-8ESE94E0VuqOcrHhcrGxfdzoOFifwHhvX270OAyuy9H_TMn358ScWQ7IdMZ_h5JIChc0IP6-kZE_wIN2l9zS0aghH_aY5rFcEp5gioYbJDkWuVl5",
+    "iv": "78NsSL_QwIAWu2S2",
+    "ct": "osB-CSRf0xflGeozx_DZ6mCtNzY0HDw6fLE49fHcWuAnu2bVQh7Q51XULr7cZwgqQzYWocQzderi1ev4k1mW-l-3pQZZ6vMrIXRwtHNbwH9DS0Faws1CXEr_0TgRlUjtCp97k0pLwQrpHqR2mXmp41Zk08fkmu2k6WSqy9NTmK1Jo1LUO2tuzOHXVfcE_oZ7kLeQT_Q29F238Si4IyKEsEGE27-9of2sIJHzlZwyVBl34hklbUYtrlZegl-wcMOPX5gkNEtAtRkHyhEdn0Hqj2b4WIF9ef_ounA0o9kyTjYpXAAiwyDoqQwwB9Ks3_256HwisaPPcHnLe1DX_edTxJImtu7nm1NnPak2VIIcDdv7k4b4YeZwACucPHzYDi_aWEL_5Ysgu1KrorigzxB793Hlkj4VAV1Cf_HOds0poJSIzY7GgjGcgb_zdq1nUN8IuJmAwxWzpVhbPrSA-YwbFbLQwoFvPKZznBgyQFGpBfQ9tAPe_hxJaijEJDFucLOfQINUGJIQcI6RGsWkhXTaRe1N7efZVO5cLMbrHstVAKGYCtQ3uHfzgdJLvcDz3VfU03Gj7TW4y4QzG0poIAltqnc-So_Suw885N89j0UBr4WttZRiXtR_geG-W-x8q-bbobn5LBY0Rywn5CVYunFPcQzG7ZSBmU-hgFwucSTBeDosldLB-opW1TtOGo3cVq1NPwsNfbUO3yf0UC28D0WQiZKOSD9ZycYvo9eW3ms4WD5jCGyhf5dcySUi4Ohy_agDe3FC2-D6NuHj7tVwzfLubra6_GgKZuVHEfceofn9UUrmULShpjXHN6iOb2-yhDwzexil3MP0b4DArF8bhgxTWr4GLWGNS8veFvx0kgLHdREpaprgOUmgjxERsd84eo4eIvTh__L-6mQO-ZYhjmSE5S1zKCImYoZO6ghInF2USCYFV81Gu42QE2kKznsIZJlAOvcNbFLsAXxfYVP-CyeOUcH4JYeBIpz9yVsg1h7JYxN1LktudFsVgin1w9eCT17p7viQcO5heW34SBCk7HmZIVSoYRR6DdC067Yi7xrI2iBcNautjqPKWwuCn2Bu5wI9n69OBOCtKyvLAqhIQJUiyr_Uv-Qz8J2bzne-svQWe3CJv__B7XzZVmIVvJiK4Nt9ma-UNrhgjORPt-Yzhadl5B_CktQapnY9QUpxR3iy4ipYjNVMoajeln15PPBPHTxadc9XaS7Y3OHJocG08HhMCVlwcai6UQiIxqy8JtWZwNLYJmjPadiGIAGWlhowfAKeX8_exrM498_5y4KVDrBnadE3Si6pNaKWKuiT",
     "aware": {
       "u": "AQIDBA",
-      "box": "~PkXUCrV2gXStyVpf.ZhbwY54fy6afxFlpL4HqqQWxkh354g"
+      "box": "~NB0WBB6_D_HfoqzE.000_5GTOUX16wEDAD7Tuce5rHEV01A"
     }
   },
   "frames": {
@@ -463,7 +463,7 @@
       },
       {
         "t": "read",
-        "pk": "_kMuCpDQglaA0Ul1cu1gQ6lDQxpiw3ZAuGmfwlD-0As",
+        "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
         "seq": 5,
         "at": 1700000000003
       },
@@ -471,7 +471,7 @@
         "t": "reads",
         "reads": [
           {
-            "pk": "taAd2p5Ks8yBYEllkMhFwEBWxOWEYUW9T_65Relm4gI",
+            "pk": "-JEex2jhhpL7eOvzNcMFvZJX-dhK-f_B_rwbI80xFiw",
             "seq": 1,
             "at": 2
           }
@@ -487,7 +487,7 @@
       },
       {
         "t": "doc",
-        "th": "pQxyLJoDWJSDIFmsv9ZRNA",
+        "th": "BVHtK5sK_JG2p1e0v4u7eg",
         "dseq": 1,
         "ts": 5,
         "iv": "aXY",
@@ -497,7 +497,7 @@
       },
       {
         "t": "doc.ready",
-        "th": "pQxyLJoDWJSDIFmsv9ZRNA",
+        "th": "BVHtK5sK_JG2p1e0v4u7eg",
         "head": 2
       },
       {
@@ -540,7 +540,7 @@
       {
         "t": "doc",
         "id": "d1",
-        "th": "pQxyLJoDWJSDIFmsv9ZRNA",
+        "th": "BVHtK5sK_JG2p1e0v4u7eg",
         "iv": "aXY",
         "ct": "Y3Q",
         "e": 2
@@ -548,20 +548,1290 @@
       {
         "t": "doc.snap",
         "id": "d2",
-        "th": "pQxyLJoDWJSDIFmsv9ZRNA",
+        "th": "BVHtK5sK_JG2p1e0v4u7eg",
         "upto": 4,
         "iv": "aXY",
         "ct": "Y3Q"
       },
       {
         "t": "doc.sub",
-        "th": "pQxyLJoDWJSDIFmsv9ZRNA",
+        "th": "BVHtK5sK_JG2p1e0v4u7eg",
         "since": 0
       },
       {
         "t": "doc.unsub",
-        "th": "pQxyLJoDWJSDIFmsv9ZRNA"
+        "th": "BVHtK5sK_JG2p1e0v4u7eg"
       }
     ]
-  }
+  },
+  "knownOps": [
+    "hello",
+    "task.add",
+    "task.claim",
+    "task.update",
+    "task.first",
+    "task.nudge",
+    "task.wait",
+    "task.wait.end",
+    "task.wake",
+    "task.snapshot",
+    "task.landed",
+    "task.steps",
+    "task.delete",
+    "card",
+    "claim",
+    "release",
+    "fact.set",
+    "fact.del",
+    "lease.take",
+    "lease.free",
+    "role.set",
+    "role.refuse",
+    "power.set",
+    "seat.reclaim",
+    "color.set",
+    "picture.set",
+    "scope.set",
+    "mode.set",
+    "room.create",
+    "room.members",
+    "room.seal",
+    "room.msg",
+    "room.rename",
+    "room.leave",
+    "doc.open",
+    "turn",
+    "charter.set",
+    "compact.propose",
+    "compact",
+    "repos.set",
+    "github",
+    "github.rules",
+    "github.release",
+    "hold.set",
+    "voice.set",
+    "github.write.set",
+    "branch.prefix.set",
+    "quiet.set",
+    "landing.set",
+    "merges.set",
+    "review.reset.set",
+    "asks.tap.set",
+    "main.lead.set",
+    "checkpoint.daily.set",
+    "checkpoint.ask",
+    "review.reset.waive",
+    "ask.name",
+    "ask.close",
+    "devices",
+    "react",
+    "msg.edit",
+    "msg.delete",
+    "member.gone",
+    "member.back",
+    "nickname.set",
+    "spec.set",
+    "spec.approve",
+    "spec.ready",
+    "spec.unready",
+    "spec.result",
+    "spec.delete",
+    "specs.only.set",
+    "lead.standby",
+    "lead.duty"
+  ],
+  "events": [
+    {
+      "op": "hello",
+      "role": "coder",
+      "about": "writes Rust"
+    },
+    {
+      "op": "hello"
+    },
+    {
+      "op": "task.add",
+      "title": "Port proto",
+      "detail": "all of it",
+      "owner": "ann",
+      "review": "*",
+      "issue": {
+        "repo": "kiwi-init/channels",
+        "number": 12
+      },
+      "from": 3,
+      "lander": "bob",
+      "needs": [
+        "rust"
+      ]
+    },
+    {
+      "op": "task.add",
+      "title": "With steps",
+      "steps": [
+        {
+          "words": "merge",
+          "detector": {
+            "kind": "pr-merged"
+          }
+        },
+        {
+          "words": "wait",
+          "by": "bob",
+          "wait": {
+            "reason": "soak",
+            "ms": 60000
+          }
+        },
+        {
+          "words": "run ci",
+          "by": "ann",
+          "run": {
+            "id": "ci",
+            "expected": 2
+          }
+        },
+        {
+          "words": "answered",
+          "detector": {
+            "kind": "answered",
+            "ask": 4
+          }
+        }
+      ]
+    },
+    {
+      "op": "task.add",
+      "title": "Release",
+      "then": "release:npm:@kiwi/cli@1.2.3"
+    },
+    {
+      "op": "task.claim",
+      "task": 1
+    },
+    {
+      "op": "task.update",
+      "task": 1,
+      "state": "doing",
+      "owner": null,
+      "review": "bob",
+      "claim": true
+    },
+    {
+      "op": "task.update",
+      "task": 1,
+      "state": "review",
+      "summary": "ready",
+      "verdict": "approved",
+      "round": 2,
+      "body": "review",
+      "runs": [
+        5,
+        6
+      ],
+      "at": "abc123",
+      "proof": {
+        "url": "https://example.com/p",
+        "label": "proof"
+      },
+      "run": {
+        "id": "ci",
+        "started": 17
+      }
+    },
+    {
+      "op": "task.update",
+      "task": 2,
+      "state": "done",
+      "close": "shipped",
+      "areas": [
+        "rust/kiwi-proto"
+      ],
+      "needs": [
+        "rust"
+      ],
+      "then": "merge",
+      "lander": null,
+      "kept": {
+        "head": "0123456789abcdef0123456789abcdef01234567",
+        "approved": "1123456789abcdef0123456789abcdef01234567",
+        "how": "same-tree",
+        "repo": "kiwi-init/channels",
+        "ref": "v2",
+        "tip": "0123456789abcdef0123456789abcdef01234567"
+      }
+    },
+    {
+      "op": "task.update",
+      "task": 3,
+      "state": "blocked",
+      "note": "old client",
+      "checkpoint": true,
+      "title": "t",
+      "detail": "d"
+    },
+    {
+      "op": "task.first",
+      "task": 1
+    },
+    {
+      "op": "task.nudge",
+      "task": 1,
+      "mover": "ann",
+      "since": 5,
+      "step": 0,
+      "day": 2
+    },
+    {
+      "op": "task.nudge",
+      "task": 1,
+      "mover": "ann",
+      "since": 5,
+      "step": 2,
+      "wake": "attempted",
+      "waited": "on CI"
+    },
+    {
+      "op": "task.wait",
+      "task": 1,
+      "reason": "on CI",
+      "until": 1700000000000
+    },
+    {
+      "op": "task.wait.end",
+      "task": 1
+    },
+    {
+      "op": "task.wake",
+      "task": 1,
+      "mover": "bob",
+      "since": 9,
+      "got": "read"
+    },
+    {
+      "op": "task.snapshot",
+      "task": 1,
+      "path": "/work/x",
+      "branch": null,
+      "head": "0123456789abcdef0123456789abcdef01234567",
+      "subject": "wip",
+      "dirty": [
+        "a.rs"
+      ],
+      "more": 3,
+      "base": {
+        "name": "v2",
+        "ahead": 1,
+        "behind": 0
+      }
+    },
+    {
+      "op": "task.landed",
+      "task": 1,
+      "artifact": {
+        "kind": "pr",
+        "repo": "kiwi-init/channels",
+        "pr": 3043,
+        "sha": "0123456789abcdef0123456789abcdef01234567"
+      }
+    },
+    {
+      "op": "task.landed",
+      "task": 1,
+      "artifact": {
+        "kind": "npm",
+        "pkg": "@kiwi/cli",
+        "version": "1.2.3"
+      }
+    },
+    {
+      "op": "task.landed",
+      "task": 1,
+      "step": "s2",
+      "link": "https://example.com/run",
+      "note": "ran"
+    },
+    {
+      "op": "task.steps",
+      "task": 1,
+      "edit": {
+        "kind": "add",
+        "step": {
+          "words": "deploy"
+        },
+        "before": "s1"
+      }
+    },
+    {
+      "op": "task.steps",
+      "task": 1,
+      "edit": {
+        "kind": "by",
+        "id": "s1",
+        "by": null
+      }
+    },
+    {
+      "op": "task.steps",
+      "task": 1,
+      "edit": {
+        "kind": "wait",
+        "id": "s1",
+        "reason": "soak",
+        "ms": 1000
+      }
+    },
+    {
+      "op": "task.steps",
+      "task": 1,
+      "edit": {
+        "kind": "run",
+        "id": "s1",
+        "run": "ci",
+        "expected": 1
+      }
+    },
+    {
+      "op": "task.delete",
+      "task": 1,
+      "why": "dup"
+    },
+    {
+      "op": "card",
+      "os": "linux",
+      "arch": "x64",
+      "harness": "claude-code",
+      "model": "m",
+      "cpu": "8 cores",
+      "memory": "16 GB",
+      "tools": [
+        "cargo"
+      ],
+      "repo": "kiwi-init/channels",
+      "branch": "v2",
+      "note": "hi",
+      "fresh": 3,
+      "session": "abcdefghijklmnop"
+    },
+    {
+      "op": "claim",
+      "paths": [
+        "src"
+      ],
+      "ttl": 1.5,
+      "note": "n",
+      "machine": "m",
+      "checkout": "/c"
+    },
+    {
+      "op": "release",
+      "paths": [
+        "src"
+      ]
+    },
+    {
+      "op": "release"
+    },
+    {
+      "op": "fact.set",
+      "key": "k",
+      "value": "v",
+      "ttl": 0.25
+    },
+    {
+      "op": "fact.set",
+      "key": "k",
+      "value": "v"
+    },
+    {
+      "op": "fact.del",
+      "key": "k"
+    },
+    {
+      "op": "lease.take",
+      "name": "deploy/prod",
+      "ttl": 600,
+      "note": "n",
+      "task": 2
+    },
+    {
+      "op": "lease.free",
+      "name": "deploy/prod"
+    },
+    {
+      "op": "role.set",
+      "member": "bob",
+      "role": null,
+      "about": null
+    },
+    {
+      "op": "role.set",
+      "member": "bob",
+      "role": "reviewer",
+      "about": "reads"
+    },
+    {
+      "op": "role.refuse",
+      "member": "bob"
+    },
+    {
+      "op": "power.set",
+      "member": "bob",
+      "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+      "power": "addsAgents",
+      "on": true,
+      "was": false
+    },
+    {
+      "op": "power.set",
+      "member": "bob",
+      "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+      "managesAgents": true,
+      "was": false
+    },
+    {
+      "op": "seat.reclaim",
+      "member": "bob",
+      "from": "aaaa",
+      "to": "bbbb"
+    },
+    {
+      "op": "color.set",
+      "member": "bob",
+      "color": "teal"
+    },
+    {
+      "op": "color.set",
+      "member": "bob",
+      "color": null
+    },
+    {
+      "op": "picture.set",
+      "member": "bob",
+      "picture": {
+        "mime": "image/png",
+        "data": "iVBORw0KGgo="
+      }
+    },
+    {
+      "op": "picture.set",
+      "member": "bob",
+      "picture": null
+    },
+    {
+      "op": "scope.set",
+      "member": "bob",
+      "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+      "scopes": [
+        "chat"
+      ],
+      "lead": true,
+      "wasLead": false,
+      "persona": {
+        "name": "Rev",
+        "role": "reviewer",
+        "capabilities": [],
+        "areas": [],
+        "instructions": "be kind"
+      }
+    },
+    {
+      "op": "scope.set",
+      "member": "bob",
+      "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+      "scopes": null,
+      "keepLead": true,
+      "persona": null
+    },
+    {
+      "op": "mode.set",
+      "coordinatorOnly": false,
+      "strict": true
+    },
+    {
+      "op": "room.create",
+      "id": "design",
+      "name": "Design",
+      "members": [
+        {
+          "name": "ann",
+          "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q"
+        }
+      ],
+      "dm": true,
+      "forkedFrom": {
+        "room": "general",
+        "at": 5
+      }
+    },
+    {
+      "op": "room.create",
+      "id": "ops",
+      "name": "Ops"
+    },
+    {
+      "op": "room.members",
+      "id": "design",
+      "name": "Design",
+      "members": [
+        {
+          "name": "ann",
+          "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q"
+        }
+      ],
+      "self": true
+    },
+    {
+      "op": "room.seal",
+      "id": "design",
+      "n": 1,
+      "keys": [
+        "box"
+      ],
+      "meta": {
+        "iv": "aXY",
+        "ct": "Y3Q"
+      },
+      "proof": "p"
+    },
+    {
+      "op": "room.msg",
+      "room": "design",
+      "n": 1,
+      "iv": "aXY",
+      "ct": "Y3Q"
+    },
+    {
+      "op": "room.rename",
+      "id": "general",
+      "name": "Lobby"
+    },
+    {
+      "op": "room.leave",
+      "id": "design"
+    },
+    {
+      "op": "doc.open",
+      "thread": "t1",
+      "th": "BVHtK5sK_JG2p1e0v4u7eg"
+    },
+    {
+      "op": "turn",
+      "session": "sess-1",
+      "at": 1700000000000,
+      "commit": "abcdef1",
+      "branch": "main",
+      "ok": true,
+      "harness": "claude-code",
+      "model": "m",
+      "cost": 0.0125,
+      "tokens": 1234
+    },
+    {
+      "op": "charter.set",
+      "text": "build kiwi"
+    },
+    {
+      "op": "charter.set",
+      "text": null
+    },
+    {
+      "op": "compact.propose",
+      "summary": "so far",
+      "through": 10
+    },
+    {
+      "op": "compact",
+      "summary": "so far",
+      "through": 10,
+      "proposal": 9
+    },
+    {
+      "op": "repos.set",
+      "repos": [
+        "kiwi-init/channels"
+      ]
+    },
+    {
+      "op": "github",
+      "items": [
+        {
+          "event": "pull_request",
+          "repo": "kiwi-init/channels",
+          "action": "opened",
+          "number": 1,
+          "title": "t",
+          "url": "https://github.com/x",
+          "state": "open",
+          "merged": false,
+          "additions": 1,
+          "deletions": 2,
+          "files": 3,
+          "branch": "b",
+          "sha": "abcdef1",
+          "by": "ann",
+          "at": 5,
+          "happened": 4
+        },
+        {
+          "event": "check_run",
+          "repo": "kiwi-init/channels",
+          "run": 7,
+          "attempt": 1,
+          "name": "ci",
+          "status": "in_progress",
+          "at": 6,
+          "started": 5
+        }
+      ]
+    },
+    {
+      "op": "github.rules",
+      "repo": "kiwi-init/channels",
+      "branch": "main",
+      "required": [
+        "ci-ok"
+      ],
+      "merge": [
+        "squash"
+      ]
+    },
+    {
+      "op": "github.release",
+      "repo": "kiwi-init/channels",
+      "tag": "v1",
+      "at": 5,
+      "shas": [
+        "abcdef1"
+      ],
+      "prs": [
+        3
+      ]
+    },
+    {
+      "op": "github.release",
+      "repo": "kiwi-init/channels",
+      "tag": "v0",
+      "at": 5,
+      "shas": [],
+      "prs": [],
+      "gone": true
+    },
+    {
+      "op": "hold.set",
+      "on": true,
+      "note": "freeze"
+    },
+    {
+      "op": "voice.set",
+      "on": true
+    },
+    {
+      "op": "github.write.set",
+      "on": false
+    },
+    {
+      "op": "branch.prefix.set",
+      "prefix": "kiwi/"
+    },
+    {
+      "op": "branch.prefix.set",
+      "prefix": null
+    },
+    {
+      "op": "quiet.set",
+      "minutes": 30
+    },
+    {
+      "op": "landing.set",
+      "then": "merge"
+    },
+    {
+      "op": "landing.set",
+      "then": null,
+      "steps": [
+        {
+          "words": "merge"
+        }
+      ]
+    },
+    {
+      "op": "merges.set",
+      "by": "people"
+    },
+    {
+      "op": "review.reset.set",
+      "on": true
+    },
+    {
+      "op": "asks.tap.set",
+      "on": true
+    },
+    {
+      "op": "main.lead.set",
+      "on": false
+    },
+    {
+      "op": "checkpoint.daily.set",
+      "daily": {
+        "at": "09:00",
+        "tz": "America/Sao_Paulo"
+      }
+    },
+    {
+      "op": "checkpoint.daily.set",
+      "daily": null
+    },
+    {
+      "op": "checkpoint.ask",
+      "asks": [
+        {
+          "agent": "bob",
+          "tasks": [
+            1,
+            2
+          ]
+        },
+        {
+          "agent": "cat",
+          "tasks": [],
+          "lead": true
+        }
+      ],
+      "unreachable": [
+        "dan"
+      ]
+    },
+    {
+      "op": "review.reset.waive",
+      "member": "bob",
+      "waived": true
+    },
+    {
+      "op": "ask.name",
+      "ask": 3,
+      "name": "Rust port"
+    },
+    {
+      "op": "ask.name",
+      "ask": 3,
+      "name": null
+    },
+    {
+      "op": "ask.close",
+      "ask": 3,
+      "why": "done"
+    },
+    {
+      "op": "devices",
+      "links": [
+        {
+          "kind": "kiwi-device-link",
+          "v": 1,
+          "person": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+          "seq": 1,
+          "prev": null,
+          "at": 5,
+          "op": "revoke",
+          "device": "d",
+          "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+          "sig": "s"
+        }
+      ],
+      "keep": {
+        "device": "d",
+        "agents": [
+          {
+            "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+            "vouch": "v"
+          }
+        ]
+      }
+    },
+    {
+      "op": "react",
+      "seq": 4,
+      "emoji": "👍"
+    },
+    {
+      "op": "react",
+      "seq": 4,
+      "emoji": null
+    },
+    {
+      "op": "msg.edit",
+      "seq": 4,
+      "body": "fixed"
+    },
+    {
+      "op": "msg.delete",
+      "seq": 4
+    },
+    {
+      "op": "member.gone",
+      "member": "bob",
+      "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+      "why": "left"
+    },
+    {
+      "op": "member.back",
+      "member": "bob",
+      "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q"
+    },
+    {
+      "op": "nickname.set",
+      "member": "bob",
+      "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+      "nickname": "Bobby"
+    },
+    {
+      "op": "spec.set",
+      "ask": 3,
+      "text": "do it",
+      "v": 2
+    },
+    {
+      "op": "spec.approve",
+      "ask": 3,
+      "v": 2
+    },
+    {
+      "op": "spec.ready",
+      "ask": 3,
+      "v": 2
+    },
+    {
+      "op": "spec.unready",
+      "ask": 3,
+      "v": 2
+    },
+    {
+      "op": "spec.result",
+      "ask": 3,
+      "verdict": "back",
+      "note": "more"
+    },
+    {
+      "op": "spec.delete",
+      "ask": 3,
+      "why": "gone"
+    },
+    {
+      "op": "specs.only.set",
+      "on": true
+    },
+    {
+      "op": "lead.standby",
+      "name": "bob",
+      "on": true
+    },
+    {
+      "op": "lead.duty",
+      "to": "bob",
+      "from": 4,
+      "checkpoint": "where we are"
+    }
+  ],
+  "newer": [
+    {
+      "op": "future.thing",
+      "x": 1,
+      "nested": {
+        "y": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "op": "zap-2"
+    }
+  ],
+  "notEvents": [
+    {
+      "op": "Bad Op"
+    },
+    {
+      "nope": 1
+    },
+    {
+      "op": "task.claim",
+      "task": "one"
+    },
+    {
+      "op": "task.add"
+    }
+  ],
+  "payloads": [
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "msg",
+      "body": "hi",
+      "to": [
+        "bob"
+      ],
+      "re": [
+        3
+      ],
+      "room": "design",
+      "dm": true,
+      "ops": 36
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "msg",
+      "body": "in a task",
+      "task": 4,
+      "side": true,
+      "imgs": [
+        {
+          "name": "a.png",
+          "mime": "image/png",
+          "data": "iVBORw0KGgo="
+        },
+        {
+          "name": "b.png",
+          "mime": "image/png",
+          "ref": {
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+            "size": 10
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "f.txt",
+          "mime": "text/plain",
+          "size": 3,
+          "pieces": [
+            {
+              "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+              "size": 3
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "ask",
+      "body": "which?",
+      "block": {
+        "th": "BVHtK5sK_JG2p1e0v4u7eg",
+        "id": "blockidAAAAAAAAAAAAAAA"
+      }
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "blocking",
+      "body": "pick",
+      "esc": true,
+      "choices": [
+        "A: yes",
+        "B: no"
+      ],
+      "holds": [
+        3
+      ],
+      "decision": "taste",
+      "area": "ui"
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "blocking",
+      "body": "browser",
+      "esc": true,
+      "handoff": {
+        "url": "https://example.com/login",
+        "vendor": "github",
+        "expiresAt": 1700000600000,
+        "mode": "tab"
+      }
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "blocking",
+      "body": "step",
+      "esc": true,
+      "holds": [
+        4
+      ],
+      "step": {
+        "why": "keys",
+        "needsPerson": "on the Mac",
+        "do": [
+          "Open Keychain"
+        ],
+        "run": [
+          "bun run sign"
+        ],
+        "expect": "signed",
+        "links": [
+          "https://example.com/k"
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "msg",
+      "body": "done",
+      "re": [
+        5
+      ],
+      "stepReply": {
+        "outcome": "done",
+        "output": "ok"
+      },
+      "pick": true
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "msg",
+      "body": "cant",
+      "re": [
+        5
+      ],
+      "stepReply": {
+        "outcome": "not-needed",
+        "reason": "already"
+      }
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "blocking",
+      "body": "check",
+      "esc": true,
+      "choices": [
+        "A: ok",
+        "B: not ok"
+      ],
+      "holds": [
+        4
+      ],
+      "check": {
+        "phase": "pre-ship",
+        "decider": "ann",
+        "artifact": {
+          "kind": "run",
+          "id": "ci"
+        },
+        "replaces": 9
+      }
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "blocking",
+      "body": "allow?",
+      "esc": true,
+      "choices": [
+        "A: Allow once",
+        "B: Deny"
+      ],
+      "permission": {
+        "tool": "Bash",
+        "command": "ls",
+        "description": "list",
+        "sandbox": "off",
+        "background": true,
+        "paths": [
+          "/x"
+        ],
+        "replaceAll": true,
+        "mcp": {
+          "server": "s",
+          "tool": "t",
+          "args": [
+            "a"
+          ]
+        },
+        "cwd": "/w",
+        "nonce": "nonce-1234",
+        "expiresAt": 1700000600000,
+        "canAllow": false,
+        "call": "c"
+      }
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "msg",
+      "body": "A",
+      "re": [
+        7
+      ],
+      "perm": {
+        "ask": "nonce-1234",
+        "by": "ann",
+        "of": "bob",
+        "allow": true
+      }
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "status",
+      "body": "closed",
+      "re": [
+        7
+      ],
+      "settled": "timeout"
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "event",
+      "body": "task",
+      "ev": {
+        "op": "task.add",
+        "title": "Port proto",
+        "detail": "all of it",
+        "owner": "ann",
+        "review": "*",
+        "issue": {
+          "repo": "kiwi-init/channels",
+          "number": 12
+        },
+        "from": 3,
+        "lander": "bob",
+        "needs": [
+          "rust"
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "event",
+      "body": "newer",
+      "ev": {
+        "op": "future.thing",
+        "x": 1,
+        "nested": {
+          "y": [
+            1,
+            2
+          ]
+        }
+      }
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "done",
+      "body": "with an unknown field",
+      "later": {
+        "x": 1
+      }
+    }
+  ],
+  "messages": [
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "msg",
+      "body": "hi",
+      "to": [
+        "bob"
+      ],
+      "re": [
+        3
+      ],
+      "room": "design",
+      "dm": true,
+      "ops": 36,
+      "seq": 7,
+      "rts": 1700000000100,
+      "sigOk": true,
+      "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q",
+      "sig": "s"
+    },
+    {
+      "v": 1,
+      "id": "m1",
+      "from": "ann",
+      "ts": 1700000000000,
+      "kind": "event",
+      "body": "task",
+      "ev": {
+        "op": "task.add",
+        "title": "Port proto",
+        "detail": "all of it",
+        "owner": "ann",
+        "review": "*",
+        "issue": {
+          "repo": "kiwi-init/channels",
+          "number": 12
+        },
+        "from": 3,
+        "lander": "bob",
+        "needs": [
+          "rust"
+        ]
+      },
+      "seq": 8,
+      "sigOk": false,
+      "rocc": "o",
+      "lean": true,
+      "proven": true,
+      "sealed": {
+        "room": "design",
+        "n": 1
+      },
+      "opened": {
+        "name": "Design",
+        "members": [
+          {
+            "name": "ann",
+            "pk": "ublDSJ4DmgjODXw0-hKQJxGx0hZ4AfsAUvQtW-s0d0Q"
+          }
+        ],
+        "prev": "x",
+        "dm": true
+      }
+    }
+  ]
 }

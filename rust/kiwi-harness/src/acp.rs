@@ -1,0 +1,654 @@
+//! Harnesses that speak the Agent Client Protocol: agy, opencode, kimi, grok, cursor, mimo, mcode.
+//! Port of `src/headless/acp.ts`.
+
+use crate::kind::HarnessKind;
+use crate::protocol::{Harness, Out, Turns, obj, s, tool_summary};
+use crate::rpc::{Incoming, Rpc};
+use crate::spec::{AgentEvent, Capabilities, Permission, SessionSpec};
+use serde_json::{Map, Value, json};
+
+pub fn argv(kind: HarnessKind, bin: &str) -> Vec<String> {
+    let mut a = vec![bin.to_owned()];
+    a.extend(
+        kind.acp_args()
+            .unwrap_or(&["acp"])
+            .iter()
+            .map(|s| (*s).to_owned()),
+    );
+    a
+}
+
+/// Answers `session/request_permission` with the option the permission allows.
+pub fn permission_answer(params: &Map<String, Value>, allow: bool) -> Value {
+    let options: Vec<&Map<String, Value>> = params
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|o| o.iter().map(|v| obj(Some(v))).collect())
+        .unwrap_or_default();
+    let wanted: [&str; 2] = if allow {
+        ["allow_always", "allow_once"]
+    } else {
+        ["reject_once", "reject_always"]
+    };
+    for kind in wanted {
+        if let Some(hit) = options.iter().find(|o| {
+            o.get("kind").and_then(Value::as_str) == Some(kind) && s(o.get("optionId")).is_some()
+        }) {
+            return json!({ "outcome": { "outcome": "selected", "optionId": hit["optionId"] } });
+        }
+    }
+    json!({ "outcome": { "outcome": "cancelled" } })
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Setting {
+    pub method: &'static str,
+    pub params: Value,
+}
+
+/// The `session/set_config_option` calls that put the model and effort on a session, and what it
+/// doesn't offer.
+pub fn settings_for(
+    opened: &Map<String, Value>,
+    session_id: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> (Vec<Setting>, Vec<String>) {
+    let mut set = Vec::new();
+    let mut skipped = Vec::new();
+    let options: Vec<&Map<String, Value>> = opened
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .map(|o| o.iter().map(|v| obj(Some(v))).collect())
+        .unwrap_or_default();
+    let mut pick = |what: &str, category: &str, value: Option<&str>| {
+        let Some(value) = value.filter(|v| !v.is_empty()) else {
+            return;
+        };
+        let Some(hit) = options.iter().find(|o| {
+            o.get("category").and_then(Value::as_str) == Some(category) && s(o.get("id")).is_some()
+        }) else {
+            skipped.push(format!("it takes no {what}"));
+            return;
+        };
+        let values: Vec<&str> = hit
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|o| {
+                o.iter()
+                    .filter_map(|v| s(obj(Some(v)).get("value")))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if values.contains(&value) {
+            set.push(Setting {
+                method: "session/set_config_option",
+                params: json!({ "sessionId": session_id, "configId": hit["id"], "value": value }),
+            });
+        } else {
+            skipped.push(format!(
+                "{what} {value} isn't one it offers ({})",
+                values.join(", ")
+            ));
+        }
+    };
+    pick("model", "model", model);
+    pick("effort", "thought_level", effort);
+    (set, skipped)
+}
+
+#[derive(Debug)]
+enum Req {
+    Init,
+    Open { resumed: bool },
+    Setting,
+    Prompt,
+}
+
+pub struct Acp {
+    kind: HarnessKind,
+    spec: SessionSpec,
+    rpc: Rpc<Req>,
+    turns: Turns,
+    session: Option<String>,
+    replaying: bool,
+    said: String,
+    note: Option<String>,
+    skipped: Vec<String>,
+    settings_left: usize,
+}
+
+impl Acp {
+    pub fn new(spec: &SessionSpec) -> Self {
+        let mut turns = Turns::default();
+        turns.push(&spec.brief);
+        Acp {
+            kind: spec.kind,
+            spec: spec.clone(),
+            rpc: Rpc::new(true),
+            turns,
+            session: None,
+            replaying: spec.resume.is_some(),
+            said: String::new(),
+            note: None,
+            skipped: Vec::new(),
+            settings_left: 0,
+        }
+    }
+
+    fn base(&self) -> Value {
+        json!({ "cwd": self.spec.dir.to_string_lossy(), "mcpServers": [] })
+    }
+
+    fn flush(&mut self, out: &mut Out) {
+        if !self.said.trim().is_empty() {
+            out.event(AgentEvent::text(std::mem::take(&mut self.said)));
+        }
+        self.said.clear();
+    }
+
+    fn fail(&mut self, error: String, out: &mut Out) {
+        out.event(AgentEvent::turn_failed(error));
+        out.kill = true;
+    }
+
+    fn new_session(&mut self, out: &mut Out) {
+        let base = self.base();
+        self.rpc
+            .request("session/new", base, Req::Open { resumed: false }, out);
+    }
+
+    fn opened(&mut self, id: String, opened: &Map<String, Value>, out: &mut Out) {
+        self.session = Some(id.clone());
+        self.replaying = false;
+        let (set, skipped) = settings_for(
+            opened,
+            &id,
+            self.spec.model.as_deref(),
+            self.spec.effort.as_deref(),
+        );
+        self.skipped = skipped;
+        self.settings_left = set.len();
+        for one in set {
+            self.rpc.request(one.method, one.params, Req::Setting, out);
+        }
+        if self.settings_left == 0 {
+            self.ready(out);
+        }
+    }
+
+    fn ready(&mut self, out: &mut Out) {
+        let id = self.session.clone().unwrap_or_default();
+        let model = self
+            .spec
+            .model
+            .clone()
+            .filter(|_| !self.skipped.iter().any(|w| w.starts_with("model")));
+        out.event(AgentEvent::started(id, model));
+        if let Some(note) = self.note.take() {
+            out.event(AgentEvent::text(note));
+        }
+        for w in std::mem::take(&mut self.skipped) {
+            out.event(AgentEvent::text(format!(
+                "{}: {w}, so it keeps its own",
+                self.kind
+            )));
+        }
+        self.turns.ready();
+        self.pump(out);
+    }
+
+    fn pump(&mut self, out: &mut Out) {
+        if let Some(text) = self.turns.take() {
+            let params =
+                json!({ "sessionId": self.session, "prompt": [{ "type": "text", "text": text }] });
+            self.rpc.request("session/prompt", params, Req::Prompt, out);
+        }
+    }
+}
+
+impl Harness for Acp {
+    fn kind(&self) -> HarnessKind {
+        self.kind
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            queue: true,
+            interrupt: true,
+            resume: true,
+        }
+    }
+    fn start(&mut self, out: &mut Out) {
+        let hello = json!({ "protocolVersion": 1, "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false } });
+        self.rpc.request("initialize", hello, Req::Init, out);
+    }
+    fn send(&mut self, text: &str, out: &mut Out) {
+        self.turns.push(text);
+        self.pump(out);
+    }
+    fn interrupt(&mut self, out: &mut Out) -> bool {
+        if let Some(id) = self.session.clone() {
+            self.rpc
+                .notify("session/cancel", Some(json!({ "sessionId": id })), out);
+        }
+        true
+    }
+    fn line(&mut self, line: &str, out: &mut Out) {
+        match self.rpc.incoming(line) {
+            Incoming::Reply {
+                tag: Req::Init,
+                result: Ok(r),
+            } => {
+                let caps = obj(r.get("agentCapabilities"));
+                let how = match &self.spec.resume {
+                    None => None,
+                    Some(_)
+                        if caps
+                            .get("sessionCapabilities")
+                            .and_then(|c| c.get("resume"))
+                            .is_some_and(|v| !v.is_null() && v != &Value::Bool(false)) =>
+                    {
+                        Some("session/resume")
+                    }
+                    Some(_) if caps.get("loadSession") == Some(&Value::Bool(true)) => {
+                        Some("session/load")
+                    }
+                    Some(_) => None,
+                };
+                match (how, self.spec.resume.clone()) {
+                    (Some(how), Some(id)) => {
+                        let mut params = self.base();
+                        params["sessionId"] = json!(id);
+                        self.rpc
+                            .request(how, params, Req::Open { resumed: true }, out);
+                    }
+                    _ => self.new_session(out),
+                }
+            }
+            Incoming::Reply {
+                tag: Req::Open { resumed: true },
+                result,
+            } => match result {
+                Ok(r) => {
+                    let id = self.spec.resume.clone().unwrap_or_default();
+                    self.opened(id, obj(Some(&r)), out);
+                }
+                Err(e) => {
+                    // A session the harness no longer has: start a fresh one and say why in the log.
+                    self.note = Some(format!(
+                        "couldn't resume {} ({e}): started a fresh session",
+                        self.spec.resume.as_deref().unwrap_or("")
+                    ));
+                    self.new_session(out);
+                }
+            },
+            Incoming::Reply {
+                tag: Req::Open { resumed: false },
+                result: Ok(r),
+            } => match s(r.get("sessionId")) {
+                Some(id) => {
+                    let id = id.to_owned();
+                    self.opened(id, obj(Some(&r)), out);
+                }
+                None => self.fail("session/new started no session".into(), out),
+            },
+            Incoming::Reply {
+                tag: Req::Setting,
+                result: Ok(_),
+            } => {
+                self.settings_left = self.settings_left.saturating_sub(1);
+                if self.settings_left == 0 {
+                    self.ready(out);
+                }
+            }
+            Incoming::Reply {
+                tag: Req::Init | Req::Open { .. } | Req::Setting,
+                result: Err(e),
+            } => self.fail(e, out),
+            Incoming::Reply {
+                tag: Req::Prompt,
+                result,
+            } => {
+                let e = match result {
+                    Ok(r) => {
+                        self.flush(out);
+                        match s(r.get("stopReason")).unwrap_or("end_turn") {
+                            "end_turn" => AgentEvent::turn_ok(),
+                            stop => AgentEvent::turn_failed(stop),
+                        }
+                    }
+                    Err(e) => AgentEvent::turn_failed(e),
+                };
+                out.event(e);
+                self.turns.ended();
+                self.pump(out);
+            }
+            Incoming::Request { id, method, params } => {
+                if method == "session/request_permission" {
+                    let answer =
+                        permission_answer(&params, self.spec.permission == Permission::Bypass);
+                    self.rpc.reply(id, answer, out);
+                } else {
+                    self.rpc
+                        .reply_error(id, &format!("kiwi doesn't serve {method}"), out);
+                }
+            }
+            Incoming::Notification { method, params } => {
+                if method != "session/update" || self.replaying {
+                    return;
+                }
+                if let (Some(mine), Some(theirs)) = (&self.session, s(params.get("sessionId")))
+                    && mine != theirs
+                {
+                    return;
+                }
+                let update = obj(params.get("update"));
+                match s(update.get("sessionUpdate")) {
+                    Some("agent_message_chunk") => self
+                        .said
+                        .push_str(s(obj(update.get("content")).get("text")).unwrap_or("")),
+                    Some("tool_call") => {
+                        self.flush(out);
+                        let title = s(update.get("title")).unwrap_or("tool");
+                        out.event(AgentEvent::tool(
+                            s(update.get("toolCallId")).unwrap_or(""),
+                            s(update.get("kind")).unwrap_or("tool"),
+                            tool_summary(title, update.get("rawInput").unwrap_or(&Value::Null)),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            Incoming::Other => {}
+        }
+    }
+    fn closed(&mut self, out: &mut Out) {
+        for (_, error) in self.rpc.drain() {
+            out.event(AgentEvent::turn_failed(error));
+        }
+    }
+    fn session_id(&self) -> Option<&str> {
+        self.session.as_deref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::Peer;
+
+    fn spec(kind: HarnessKind) -> SessionSpec {
+        SessionSpec::new(kind, format!("/bin/{kind}"), "/work", "read the channel")
+    }
+
+    fn config() -> Value {
+        json!([
+            { "id": "model", "category": "model", "type": "select", "currentValue": "gemini-4-neon", "options": [{ "value": "gemini-4-neon" }, { "value": "claude-opus-5-5" }] },
+            { "id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "high", "options": [{ "value": "low" }, { "value": "high" }] },
+        ])
+    }
+
+    /// The TypeScript tests' `acpServer`: `more` may answer a row first and return true.
+    fn acp_server(mut more: impl FnMut(&Value, &mut dyn FnMut(Value)) -> bool + 'static) -> Peer {
+        let mut n = 0;
+        Peer::new(move |row, say| {
+            if more(row, say) {
+                return;
+            }
+            let id = &row["id"];
+            match row["method"].as_str() {
+                Some("initialize") => say(
+                    json!({ "jsonrpc": "2.0", "id": id, "result": { "protocolVersion": 1, "agentCapabilities": { "loadSession": true, "sessionCapabilities": { "resume": {} } } } }),
+                ),
+                Some("session/new") => say(
+                    json!({ "jsonrpc": "2.0", "id": id, "result": { "sessionId": "a-1", "configOptions": config() } }),
+                ),
+                Some("session/set_config_option") => say(
+                    json!({ "jsonrpc": "2.0", "id": id, "result": { "configOptions": config() } }),
+                ),
+                Some("session/prompt") => {
+                    n += 1;
+                    let sid = &row["params"]["sessionId"];
+                    let update = |sid: &Value, u: Value| json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": sid, "update": u } });
+                    say(update(
+                        sid,
+                        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "kiwi status", "kind": "execute" }),
+                    ));
+                    say(update(
+                        sid,
+                        json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Hel" } }),
+                    ));
+                    say(update(
+                        &json!("child"),
+                        json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "noise" } }),
+                    ));
+                    say(update(
+                        sid,
+                        json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": format!("lo {n}") } }),
+                    ));
+                    say(
+                        json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
+                    );
+                }
+                _ => {}
+            }
+        })
+    }
+
+    fn whole_turn() -> Vec<AgentEvent> {
+        vec![
+            AgentEvent::started("a-1", None),
+            AgentEvent::tool("t1", "execute", "kiwi status"),
+            AgentEvent::text("Hello 1"),
+            AgentEvent::turn_ok(),
+        ]
+    }
+
+    #[test]
+    fn each_starts_its_acp_server_the_way_its_docs_say() {
+        assert_eq!(argv(HarnessKind::Agy, "/bin/agy"), ["/bin/agy", "acp"]);
+        assert_eq!(
+            argv(HarnessKind::Grok, "/bin/grok"),
+            ["/bin/grok", "agent", "stdio"]
+        );
+        assert_eq!(
+            argv(HarnessKind::Cursor, "/bin/cursor-agent"),
+            ["/bin/cursor-agent", "acp"]
+        );
+    }
+
+    #[test]
+    fn kimi_grok_cursor_mimo_and_mcode_each_run_a_whole_acp_session() {
+        for kind in [
+            HarnessKind::Kimi,
+            HarnessKind::Grok,
+            HarnessKind::Cursor,
+            HarnessKind::Mimo,
+            HarnessKind::Mcode,
+        ] {
+            let mut peer = acp_server(|_, _| false);
+            let mut a = Acp::new(&spec(kind));
+            assert_eq!(a.kind(), kind);
+            assert_eq!(peer.run(&mut a, |a, out| a.start(out)), whole_turn());
+        }
+    }
+
+    #[test]
+    fn permission_picks_the_right_option() {
+        let p = json!({ "options": [{ "kind": "allow_once", "optionId": "a1" }, { "kind": "allow_always", "optionId": "a2" }, { "kind": "reject_once", "optionId": "r1" }] });
+        let p = p.as_object().unwrap();
+        assert_eq!(
+            permission_answer(p, true),
+            json!({ "outcome": { "outcome": "selected", "optionId": "a2" } })
+        );
+        assert_eq!(
+            permission_answer(p, false),
+            json!({ "outcome": { "outcome": "selected", "optionId": "r1" } })
+        );
+        assert_eq!(
+            permission_answer(&Map::new(), true),
+            json!({ "outcome": { "outcome": "cancelled" } })
+        );
+    }
+
+    #[test]
+    fn model_and_effort_go_on_the_session_as_the_config_options_it_offers() {
+        let opened = json!({ "configOptions": config() });
+        let opened = opened.as_object().unwrap();
+        let (set, skipped) = settings_for(opened, "a-1", Some("claude-opus-5-5"), Some("low"));
+        assert_eq!(
+            set,
+            [
+                Setting {
+                    method: "session/set_config_option",
+                    params: json!({ "sessionId": "a-1", "configId": "model", "value": "claude-opus-5-5" })
+                },
+                Setting {
+                    method: "session/set_config_option",
+                    params: json!({ "sessionId": "a-1", "configId": "thought_level", "value": "low" })
+                },
+            ]
+        );
+        assert!(skipped.is_empty());
+        assert_eq!(
+            settings_for(opened, "a-1", Some("gpt-9"), None).1,
+            ["model gpt-9 isn't one it offers (gemini-4-neon, claude-opus-5-5)"]
+        );
+        assert_eq!(
+            settings_for(&Map::new(), "a-1", None, Some("high")).1,
+            ["it takes no effort"]
+        );
+        assert_eq!(settings_for(opened, "a-1", None, None), (vec![], vec![]));
+    }
+
+    #[test]
+    fn one_session_model_set_before_the_brief_chunks_join_other_sessions_ignored() {
+        let mut peer = acp_server(|_, _| false);
+        let mut sp = spec(HarnessKind::Agy);
+        sp.model = Some("claude-opus-5-5".into());
+        sp.permission = Permission::Bypass;
+        let mut a = Acp::new(&sp);
+        let first = peer.run(&mut a, |a, out| a.start(out));
+        assert_eq!(
+            first[0],
+            AgentEvent::started("a-1", Some("claude-opus-5-5".into()))
+        );
+        assert_eq!(first[1..], whole_turn()[1..]);
+        let second = peer.run(&mut a, |a, out| a.send("again", out));
+        assert_eq!(
+            second,
+            [
+                AgentEvent::tool("t1", "execute", "kiwi status"),
+                AgentEvent::text("Hello 2"),
+                AgentEvent::turn_ok()
+            ]
+        );
+        let methods = peer.methods();
+        let at = |m: &str| methods.iter().position(|x| x == m).unwrap();
+        assert!(at("session/set_config_option") < at("session/prompt"));
+        assert_eq!(methods.iter().filter(|m| *m == "session/new").count(), 1);
+        assert!(peer.seen.iter().all(|r| r["jsonrpc"] == "2.0"));
+        assert_eq!(a.session_id(), Some("a-1"));
+    }
+
+    #[test]
+    fn a_model_it_doesnt_offer_is_said_in_the_log_and_the_session_keeps_its_own() {
+        let mut peer = acp_server(|_, _| false);
+        let mut sp = spec(HarnessKind::Opencode);
+        sp.model = Some("gpt-9".into());
+        let mut a = Acp::new(&sp);
+        let got = peer.run(&mut a, |a, out| a.start(out));
+        assert_eq!(got[0], AgentEvent::started("a-1", None));
+        assert_eq!(
+            got[1],
+            AgentEvent::text(
+                "opencode: model gpt-9 isn't one it offers (gemini-4-neon, claude-opus-5-5), so it keeps its own"
+            )
+        );
+        assert!(
+            !peer
+                .methods()
+                .contains(&"session/set_config_option".to_owned())
+        );
+    }
+
+    #[test]
+    fn resume_reopens_the_session_without_replaying_it() {
+        let mut peer = acp_server(|row, say| {
+            if row["method"] != "session/resume" {
+                return false;
+            }
+            say(
+                json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "a-old", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "old history" } } } }),
+            );
+            say(json!({ "jsonrpc": "2.0", "id": row["id"], "result": {} }));
+            true
+        });
+        let mut sp = spec(HarnessKind::Agy);
+        sp.resume = Some("a-old".into());
+        let mut a = Acp::new(&sp);
+        let got = peer.run(&mut a, |a, out| a.start(out));
+        assert_eq!(got[0], AgentEvent::started("a-old", None));
+        assert_eq!(
+            got.iter()
+                .filter(|e| matches!(e, AgentEvent::Text { .. }))
+                .collect::<Vec<_>>(),
+            [&AgentEvent::text("Hello 1")]
+        );
+        assert!(!peer.methods().contains(&"session/new".to_owned()));
+    }
+
+    #[test]
+    fn a_session_that_cant_be_resumed_starts_fresh_and_says_so() {
+        let mut peer = acp_server(|row, say| {
+            if row["method"] != "session/resume" {
+                return false;
+            }
+            say(
+                json!({ "jsonrpc": "2.0", "id": row["id"], "error": { "code": -32002, "message": "session not found" } }),
+            );
+            true
+        });
+        let mut sp = spec(HarnessKind::Opencode);
+        sp.resume = Some("a-gone".into());
+        let mut a = Acp::new(&sp);
+        let got = peer.run(&mut a, |a, out| a.start(out));
+        assert_eq!(got[0], AgentEvent::started("a-1", None));
+        assert_eq!(
+            got[1],
+            AgentEvent::text(
+                "couldn't resume a-gone (session/resume: session not found): started a fresh session"
+            )
+        );
+    }
+
+    #[test]
+    fn a_failed_handshake_ends_the_turn_with_the_error_and_ends_the_process() {
+        let mut peer = Peer::new(|row, say| {
+            if row["method"] == "initialize" {
+                say(
+                    json!({ "jsonrpc": "2.0", "id": row["id"], "error": { "code": -32000, "message": "not signed in" } }),
+                );
+            }
+        });
+        let mut a = Acp::new(&spec(HarnessKind::Agy));
+        assert_eq!(
+            peer.run(&mut a, |a, out| a.start(out)),
+            [AgentEvent::turn_failed("initialize: not signed in")]
+        );
+        assert!(peer.killed);
+    }
+
+    #[test]
+    fn interrupt_cancels_the_session() {
+        let mut peer = acp_server(|_, _| false);
+        let mut a = Acp::new(&spec(HarnessKind::Agy));
+        peer.run(&mut a, |a, out| a.start(out));
+        let mut out = Out::default();
+        assert!(a.interrupt(&mut out));
+        assert_eq!(
+            serde_json::from_str::<Value>(&out.writes[0]).unwrap(),
+            json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": "a-1" } })
+        );
+    }
+}
