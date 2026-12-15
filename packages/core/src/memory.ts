@@ -52,4 +52,4 @@ export function memoryIndex(notes: readonly MemoryNote[], mc = "kiwi"): string[]
 }
 
 export const MEMORY_RULE = (mc = "kiwi") =>
-  `The project keeps a shared memory that outlives every session and every harness: \`${mc} memory\` lists its notes, \`${mc} memory TOPIC\` reads one. Read the notes that bear on your work before you start. When you learn something a later agent would otherwise have to ask a person again (a decision, a preference, how a system works, a trap), save it in the same turn with \`${mc} memory TOPIC --file note.md\` (or \`--append "…"\`), one note per subject, updating the note rather than starting a second one. Don't save what the repository already records.`;
+  `Project memory outlives sessions: read the notes in \`${mc} memory\` that bear on your work first, and save what a later agent would otherwise ask a person (a decision, a preference, a trap) with \`${mc} memory TOPIC --append "…"\`, one note per subject.`;

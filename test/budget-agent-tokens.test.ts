@@ -12,7 +12,8 @@ interface Step {
 }
 
 const BUDGET = {
-  brief: 3_700,
+  // 3,700 before the project memory rule (#2927) joined the brief
+  brief: 3_950,
   shortHelp: 1_250,
   oneCommandHelp: 1_700,
   wrappingPerMessage: 40,
