@@ -24,7 +24,7 @@ export function JoinSheet() {
   const [mine] = useState(() => joinName(app.account?.name))
   const [name, setName] = useState(mine.name)
   const [naming, setNaming] = useState(mine.asks)
-  const box = useRef<HTMLFormElement>(null)
+  const box = useRef<HTMLDivElement>(null)
   useTrap(box)
   const close = () => !busy && go({ to: "dialog", dialog: null })
   const code = inviteCode(text)
@@ -85,101 +85,105 @@ export function JoinSheet() {
   const heading = !invite ? t("v2.join.title") : owner ? t("v2.join.invited.by", { owner }) : t("v2.join.invited")
   return (
     <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && !text.trim() && close()}>
-      <form
-        ref={box}
-        className="v2-new"
-        role="dialog"
-        aria-modal="true"
-        aria-label={heading}
-        onSubmit={(e) => {
-          e.preventDefault()
-          void submit()
-        }}
-      >
-        <header className="v2-new-head">
-          <h1>{heading}</h1>
-          <button type="button" className="v2-glyph-btn" aria-label={t("v2.new.close")} title={t("v2.new.close")} onClick={close}>
-            <Icon name="close" size={15} />
-          </button>
-        </header>
-        {invite ? (
-          <>
-            <p className="v2-new-note">{owner ? t("start.join.sub.named", { owner }) : t("start.join.sub")}</p>
-            {naming || nameProblem ? (
-              <label className="v2-new-field">
-                <span>{t("v2.join.your.name")}</span>
-                <input
-                  key="name"
-                  ref={focusNow}
-                  className="v2-new-mono"
-                  autoComplete="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  aria-invalid={nameProblem ? true : undefined}
-                />
-                {nameProblem && <small className="is-alert">{nameProblem}</small>}
-              </label>
-            ) : (
-              <p className="v2-join-as">
-                <span>{tr("start.join.as", { name: <b className="v2-join-name">{name.trim()}</b> })}</span>
-                <button type="button" className="v2-join-change" onClick={() => setNaming(true)}>
-                  {t("start.join.change")}
-                </button>
-              </p>
-            )}
-          </>
-        ) : (
-          <label className="v2-new-field">
-            <span>{t("start.join.invite.label")}</span>
-            <input
-              key="code"
-              ref={autofocus}
-              className="v2-new-mono"
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              placeholder={t("start.join.placeholder")}
-              value={text}
-              onChange={(e) => {
-                setText(e.target.value)
-                setFailed(null)
-              }}
-              onPaste={(e) => {
-                const pasted = inviteCode(e.clipboardData.getData("text"))
-                if (!pasted || busy) return
-                e.preventDefault()
-                setText(e.clipboardData.getData("text").trim())
-                setBusy(true)
-                setFailed(null)
-                void inspect(pasted)
-              }}
-              aria-invalid={bad ? true : undefined}
-            />
-            <small className={bad ? "is-alert" : undefined}>{bad ? t("start.join.not.invite") : t("v2.join.note")}</small>
-          </label>
-        )}
-        {failed && (
-          <p className="v2-new-failed" role="alert">
-            {failed}
-          </p>
-        )}
-        <footer className="v2-new-foot">
+      <div ref={box} className="v2-new" role="dialog" aria-modal="true" aria-label={heading}>
+        <form
+          className="v2-new-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void submit()
+          }}
+        >
+          <header className="v2-new-head">
+            <h1>{heading}</h1>
+            <button type="button" className="v2-glyph-btn" aria-label={t("v2.new.close")} title={t("v2.new.close")} onClick={close}>
+              <Icon name="close" size={15} />
+            </button>
+          </header>
           {invite ? (
-            <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => (setInvite(null), setFailed(null), setNaming(mine.asks))}>
-              {t("start.join.back")}
-            </button>
+            <>
+              <p className="v2-new-note">{owner ? t("start.join.sub.named", { owner }) : t("start.join.sub")}</p>
+              {naming || nameProblem ? (
+                <label className="v2-new-field">
+                  <span>{t("v2.join.your.name")}</span>
+                  <input
+                    key="name"
+                    ref={focusNow}
+                    className="v2-new-mono"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    aria-invalid={nameProblem ? true : undefined}
+                  />
+                  {nameProblem && <small className="is-alert">{nameProblem}</small>}
+                </label>
+              ) : (
+                <p className="v2-join-as">
+                  <span>{tr("start.join.as", { name: <b className="v2-join-name">{name.trim()}</b> })}</span>
+                  <button type="button" className="v2-join-change" onClick={() => setNaming(true)}>
+                    {t("start.join.change")}
+                  </button>
+                </p>
+              )}
+            </>
           ) : (
-            <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => go({ to: "dialog", dialog: "new-channel" })}>
-              {t("v2.join.new.instead")}
-            </button>
+            <label className="v2-new-field">
+              <span>{t("start.join.invite.label")}</span>
+              <input
+                key="code"
+                ref={autofocus}
+                className="v2-new-mono"
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                placeholder={t("start.join.placeholder")}
+                value={text}
+                onChange={(e) => {
+                  setText(e.target.value)
+                  setFailed(null)
+                }}
+                onPaste={(e) => {
+                  const pasted = inviteCode(e.clipboardData.getData("text"))
+                  if (!pasted || busy) return
+                  e.preventDefault()
+                  setText(e.clipboardData.getData("text").trim())
+                  setBusy(true)
+                  setFailed(null)
+                  void inspect(pasted)
+                }}
+                aria-invalid={bad ? true : undefined}
+              />
+              <small className={bad ? "is-alert" : undefined}>{bad ? t("start.join.not.invite") : t("v2.join.note")}</small>
+            </label>
           )}
-          <button key={invite ? "ask" : "check"} ref={invite && !naming && !nameProblem ? focusNow : undefined} type="submit" className="v2-new-go" disabled={busy || (invite ? !!nameProblem : !code)}>
-            {invite ? (busy ? t("start.join.asking") : t("start.join.ask")) : busy ? t("start.join.checking") : t("start.join.continue")}
-          </button>
-        </footer>
-      </form>
+          {failed && (
+            <p className="v2-new-failed" role="alert">
+              {failed}
+            </p>
+          )}
+          <footer className="v2-new-foot">
+            {invite ? (
+              <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => (setInvite(null), setFailed(null), setNaming(mine.asks))}>
+                {t("start.join.back")}
+              </button>
+            ) : (
+              <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => go({ to: "dialog", dialog: "new-channel" })}>
+                {t("v2.join.new.instead")}
+              </button>
+            )}
+            <button
+              key={invite ? "ask" : "check"}
+              ref={invite && !naming && !nameProblem ? focusNow : undefined}
+              type="submit"
+              className="v2-new-go"
+              disabled={busy || (invite ? !!nameProblem : !code)}
+            >
+              {invite ? (busy ? t("start.join.asking") : t("start.join.ask")) : busy ? t("start.join.checking") : t("start.join.continue")}
+            </button>
+          </footer>
+        </form>
+      </div>
     </div>
   )
 }

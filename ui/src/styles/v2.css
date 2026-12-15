@@ -1598,6 +1598,10 @@
   animation: v2-pop var(--quick);
 }
 
+.v2-new-form {
+  display: contents;
+}
+
 .v2-new.is-inline {
   background: var(--bg-2);
   box-shadow: none;
