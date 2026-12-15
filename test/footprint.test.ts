@@ -113,3 +113,9 @@ test("kiwi's own state leaves out its binaries, wherever the versioned install k
   expect(state).toBeGreaterThanOrEqual(64 * 1024);
   expect(state).toBeLessThan(1024 * 1024);
 });
+
+test("a budget can hold a different ceiling on one platform", () => {
+  const budgets = { budgets: { rss: { max: 100, platform: { darwin: 150 }, unit: "MB", what: "rss" } } };
+  expect(judge({ rss: 120 }, budgets, "linux")[0]!.over).toBe(true);
+  expect(judge({ rss: 120 }, budgets, "darwin")[0]!.over).toBe(false);
+});

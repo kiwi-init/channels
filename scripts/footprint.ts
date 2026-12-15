@@ -14,6 +14,7 @@ import { setupChannel } from "../test/owner.ts";
 export interface Budget {
   min?: number;
   max: number;
+  platform?: Partial<Record<NodeJS.Platform, number>>;
   target?: number;
   unit: string;
   what: string;
@@ -47,10 +48,11 @@ export interface Proc {
 const MB = 1024 * 1024;
 const TICK = 100;
 
-export function judge(measured: Record<string, number>, budgets: Budgets): Finding[] {
-  return Object.entries(budgets.budgets).flatMap(([metric, budget]) => {
+export function judge(measured: Record<string, number>, budgets: Budgets, platform: NodeJS.Platform = process.platform): Finding[] {
+  return Object.entries(budgets.budgets).flatMap(([metric, base]) => {
     const value = measured[metric];
     if (value === undefined) return [];
+    const budget = { ...base, max: base.platform?.[platform] ?? base.max };
     return [{ metric, value, budget, over: value > budget.max || (budget.min !== undefined && value < budget.min), offTarget: budget.target !== undefined && value > budget.target }];
   });
 }
@@ -393,7 +395,7 @@ async function main(): Promise<void> {
   const agents = Math.max(2, Number(values.agents));
   const workMs = Number(values.minutes) * 60_000;
   const budgets = JSON.parse(fs.readFileSync(values.budgets, "utf8")) as Budgets;
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-footprint-"));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-footprint-")));
   const home = path.join(root, "home");
   const project = path.join(home, "code", "project");
   const stubDir = path.join(root, "harness-bin");
