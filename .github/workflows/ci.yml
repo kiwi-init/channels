@@ -272,6 +272,7 @@ jobs:
           bun scripts/ui-room-members.ts --chromium
           bun scripts/ui-departed-dms.ts --dist ui/dist --browser chromium
           bun scripts/ui-departed-reviewer.ts --dist ui/dist --browser chromium
+          bun scripts/ui-v2-escape.ts --dist ui/dist
           EOF
       - name: ui checks, part b (layout rules, handles, bubbles, jumps, undo and archive)
         if: ${{ !cancelled() && matrix.part == 'ui-b' }}
