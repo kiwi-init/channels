@@ -2,7 +2,7 @@
   "budgets": {
     "install.seconds": { "max": 90, "unit": "s", "what": "from opening the app to kiwi on PATH with its daemon up" },
     "install.app_mb": { "max": 160, "unit": "MB", "what": "the downloaded app" },
-    "install.kiwi_copies": { "max": 2, "target": 1, "unit": "copies", "what": "kiwi binaries on disk outside the app", "owner": "Rust rewrite" },
+    "install.kiwi_copies": { "max": 2, "target": 1, "unit": "copies", "what": "kiwi binaries on disk outside the app (the app also unpacks its own copy into its data folder)", "owner": "app + Rust rewrite" },
     "install.kiwi_copies_mb": { "max": 250, "target": 10, "unit": "MB", "what": "disk those kiwi binaries take", "owner": "Rust rewrite" },
     "install.stale_cli": { "max": 0, "unit": "", "what": "`kiwi` on PATH is not the app's version" },
     "install.broken_launchers": { "max": 0, "unit": "", "what": "launchers or shims in ~/.kiwi that start a file that is gone" },
