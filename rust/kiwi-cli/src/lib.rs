@@ -5,21 +5,421 @@
 //!
 //! Owner: the cli thread. Contract: see rust/README.md.
 
+pub mod aliases;
+pub mod client;
+pub mod daemon;
+pub mod hook;
+pub mod output;
+pub mod request;
+pub mod tree;
+
+use clap::{CommandFactory, Parser};
+use output::Style;
+use serde_json::{Map, Value};
+use std::io::{IsTerminal, Write};
+
+/// The release build stamps KIWI_VERSION; the installer checks the last word of `--version`.
+pub const VERSION: &str = match option_env!("KIWI_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+/// The name help, completions and every `fix:` line use. `chn` is the same binary.
+pub const NAME: &str = "channels";
+
 /// Run one command line (without the program name). Returns the exit code.
 pub fn run(args: &[String]) -> i32 {
-    match args.first().map(String::as_str) {
-        Some("--version" | "version") => {
-            // The release stamps KIWI_VERSION (2026.12.12-rc.5); installs check the last word of this
-            // line before moving ~/.kiwi/bin/kiwi to a new binary.
-            println!(
-                "kiwi {}",
-                option_env!("KIWI_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    run_as(NAME, args)
+}
+
+/// What the binary was started as (`channels`, `chn` or the old `kiwi`), from argv0.
+pub fn invoked_as(argv0: &str) -> &str {
+    let file = argv0.rsplit(['/', '\\']).next().unwrap_or(argv0);
+    file.strip_suffix(".exe").unwrap_or(file)
+}
+
+/// Run one command line started under `name`. Returns the exit code.
+pub fn run_as(name: &str, args: &[String]) -> i32 {
+    // The hook fast path: no argument parser, no allocation it doesn't need.
+    if args.first().map(String::as_str) == Some("hook") {
+        return hook::run(&args[1..]);
+    }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("version" | "--version" | "-V")
+    ) {
+        println!("{NAME} {VERSION}");
+        return 0;
+    }
+    let no_color = args.iter().any(|a| a == "--no-color");
+    let mut argv: Vec<String> = args.to_vec();
+    if let Some((new, spelling)) = aliases::rewrite(args) {
+        let s = Style::stderr(no_color);
+        let old = &args[aliases::command_index(args).unwrap_or(0)];
+        let _ = writeln!(
+            std::io::stderr(),
+            "{} `{name} {old}` is now `{}`",
+            s.dim("channels:"),
+            s.bold(&spelling)
+        );
+        argv = new;
+    } else if name == "kiwi" && std::io::stderr().is_terminal() {
+        // Run as the old name: one line, on a terminal only (never in hooks or pipes).
+        let s = Style::stderr(no_color);
+        let _ = writeln!(
+            std::io::stderr(),
+            "{} `kiwi` is now `channels` (or `chn`); the kiwi name goes away next release",
+            s.dim("channels:")
+        );
+    }
+    let shown = if name == "chn" { "chn" } else { NAME };
+    let mut cli = match tree::Cli::try_parse_from(
+        std::iter::once(shown.to_string()).chain(argv.iter().cloned()),
+    ) {
+        Ok(cli) => cli,
+        Err(e) => return usage(e, &argv),
+    };
+    cli.global.fill_from_env();
+    if cli.version {
+        println!("{NAME} {VERSION}");
+        return 0;
+    }
+    if let Some(tree::Noun::Completions(c)) = &cli.noun {
+        let mut buf = Vec::new();
+        clap_complete::generate(c.shell, &mut tree::Cli::command(), shown, &mut buf);
+        let _ = std::io::stdout().write_all(&buf);
+        return 0;
+    }
+    let style = Style::detect(cli.global.no_color);
+    if let Some(tree::Noun::Daemon(d)) = &cli.noun
+        && let Some(code) = daemon_here(style, cli.global.json, d)
+    {
+        return code;
+    }
+    let params = request::of(&cli);
+    let json = params.json;
+    let stream = params.stream;
+    let listening = params.path.first().map(String::as_str) == Some("listen");
+    let body = match serde_json::to_value(&params) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    let reply = client::Conn::open(None)
+        .and_then(|mut c| c.stream("cmd", &body, |f| frame(style, json, stream, listening, f)));
+    match reply {
+        Ok(r) => print_reply(style, json, &r),
+        Err(e) => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": false, "error": e.line(), "fix": e.fix() })
+                );
+            }
+            output::error(
+                Style::stderr(cli.global.no_color),
+                &e.line(),
+                e.fix().as_deref(),
             );
+            e.exit()
+        }
+    }
+}
+
+/// `kiwi daemon start|restart` run here; everything else asks the daemon.
+fn daemon_here(style: Style, json: bool, d: &tree::Daemon) -> Option<i32> {
+    let restart = matches!(d.cmd, Some(tree::DaemonCmd::Restart));
+    if !restart && !matches!(d.cmd, Some(tree::DaemonCmd::Start)) {
+        return None;
+    }
+    let done = (if restart { daemon::stop() } else { Ok(()) }).and_then(|_| daemon::start());
+    Some(match done {
+        Ok(started) => {
+            let said = if started || restart {
+                "the channels daemon is running"
+            } else {
+                "the channels daemon was already running"
+            };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "running": true, "started": started })
+                );
+            } else {
+                println!("{}", output::paint_text(style, said));
+            }
             0
         }
-        _ => {
-            eprintln!("kiwi: the Rust CLI isn't built yet; use the TypeScript kiwi");
-            2
+        Err(e) => {
+            output::error(Style::stderr(false), &e.line(), e.fix().as_deref());
+            e.exit()
         }
+    })
+}
+
+/// One stream line: a dashboard redraw, a listened message, a status line.
+fn frame(style: Style, json: bool, redraw: bool, listening: bool, f: &Map<String, Value>) {
+    let mut out = std::io::stdout().lock();
+    if let Some(m) = f.get("message") {
+        if json || !m.is_object() {
+            let _ = writeln!(out, "{}", serde_json::to_string(m).unwrap_or_default());
+        } else {
+            let line = m
+                .get("line")
+                .or_else(|| m.get("text"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| m.to_string());
+            let _ = writeln!(out, "{}", output::paint_text(style, &line));
+        }
+    } else if let Some(s) = f.get("status").and_then(Value::as_str) {
+        if redraw && style.tty {
+            // Clear and draw from the top, so the dashboard stays in place.
+            let _ = writeln!(out, "\x1b[H\x1b[2J{}", output::paint_text(style, s));
+        } else if json && !listening {
+            let _ = writeln!(out, "{}", serde_json::json!({ "status": s }));
+        } else {
+            let _ = writeln!(out, "{}", output::paint_text(style, s));
+            if redraw {
+                let _ = writeln!(out);
+            }
+        }
+    } else if let Some(e) = f.get("event") {
+        if json {
+            let _ = writeln!(out, "{}", serde_json::json!({ "event": e }));
+        }
+    }
+    let _ = out.flush();
+}
+
+fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
+    let exit = r
+        .get("exit")
+        .and_then(Value::as_i64)
+        .map(|e| e as i32)
+        .unwrap_or(0);
+    let text = r.get("text").and_then(Value::as_str);
+    let data = r.get("data").filter(|d| !d.is_null());
+    let mut out = std::io::stdout().lock();
+    if json {
+        let v = match (data, text) {
+            (Some(d), _) => d.clone(),
+            (None, Some(t)) => serde_json::json!({ "text": t }),
+            (None, None) => serde_json::json!({}),
+        };
+        let _ = writeln!(out, "{}", output::json(style, &v));
+    } else if let Some(t) = text {
+        if !t.is_empty() {
+            let t = output::paint_text(style, t);
+            let _ = if t.ends_with('\n') {
+                write!(out, "{t}")
+            } else {
+                writeln!(out, "{t}")
+            };
+        }
+    } else if let Some(d) = data {
+        let shown = output::render(style, d);
+        if !shown.is_empty() {
+            let _ = writeln!(out, "{shown}");
+        }
+    }
+    exit
+}
+
+/// A usage mistake: clap's message, then the command that shows how.
+fn usage(e: clap::Error, argv: &[String]) -> i32 {
+    use clap::error::ErrorKind;
+    if matches!(
+        e.kind(),
+        ErrorKind::DisplayHelp
+            | ErrorKind::DisplayVersion
+            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    ) {
+        let _ = e.print();
+        return 0;
+    }
+    let _ = e.print();
+    let s = Style::stderr(false);
+    // "did you mean": the same line with the word fixed.
+    if let Some(clap::error::ContextValue::Strings(meant)) =
+        e.get(clap::error::ContextKind::SuggestedSubcommand)
+        && let Some(meant) = meant.first()
+    {
+        if let Some(clap::error::ContextValue::String(wrong)) =
+            e.get(clap::error::ContextKind::InvalidSubcommand)
+        {
+            let fixed: Vec<&str> = argv
+                .iter()
+                .map(|a| {
+                    if a == wrong {
+                        meant.as_str()
+                    } else {
+                        a.as_str()
+                    }
+                })
+                .collect();
+            let _ = writeln!(
+                std::io::stderr(),
+                "  {} {}",
+                s.dim("fix:"),
+                s.bold(&format!("{NAME} {}", fixed.join(" ")))
+            );
+            return 2;
+        }
+    }
+    let mut path = vec![NAME.to_string(), "help".to_string()];
+    let mut cmd = tree::Cli::command();
+    let mut i = aliases::command_index(argv).unwrap_or(argv.len());
+    while i < argv.len() {
+        let Some(sub) = cmd.find_subcommand(&argv[i]).cloned() else {
+            break;
+        };
+        path.push(argv[i].clone());
+        cmd = sub;
+        i += 1;
+        while i < argv.len() && argv[i].starts_with('-') {
+            i += 1;
+        }
+    }
+    let s = Style::stderr(false);
+    let _ = writeln!(
+        std::io::stderr(),
+        "  {} {}",
+        s.dim("fix:"),
+        s.bold(&path.join(" "))
+    );
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tree_is_valid() {
+        tree::Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn fourteen_nouns_are_visible() {
+        let cmd = tree::Cli::command();
+        let shown: Vec<&str> = cmd
+            .get_subcommands()
+            .filter(|c| !c.is_hide_set())
+            .map(|c| c.get_name())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "send", "reply", "react", "listen", "task", "memory", "agent", "msg", "lock",
+                "schedule", "channel", "admin", "me", "hooks", "doctor", "daemon", "update"
+            ]
+        );
+    }
+
+    #[test]
+    fn every_old_name_parses_after_rewrite() {
+        let olds = [
+            "status",
+            "since 24h",
+            "rooms",
+            "channels",
+            "ask-human q",
+            "edit 3 x",
+            "delete 3",
+            "show 3",
+            "log",
+            "query sel",
+            "goal 3 g",
+            "gate ci --task T7",
+            "specs",
+            "spec show 3",
+            "note",
+            "note k v",
+            "note k --clear",
+            "compact",
+            "spawn",
+            "end bob",
+            "fork bob",
+            "invite",
+            "runner --once",
+            "seat hold",
+            "hold",
+            "loop",
+            "harnesses",
+            "lock b",
+            "unlock b",
+            "create",
+            "quick",
+            "join abc",
+            "leave",
+            "use x",
+            "up",
+            "icon",
+            "requests",
+            "check bob",
+            "approve bob",
+            "deny bob",
+            "kick bob",
+            "close",
+            "role bob lead",
+            "scope bob",
+            "mode",
+            "room r",
+            "lead",
+            "color red",
+            "card",
+            "hello",
+            "prompt",
+            "login",
+            "unpair",
+            "setup",
+            "cleanup",
+            "upgrade",
+            "answering 3",
+            "context-line on",
+            "wake on",
+            "demo",
+            "tail",
+            "wait",
+            "read",
+            "watch u",
+            "ask q",
+            "escalate q",
+            "thread 3",
+            "members",
+            "who",
+            "facts",
+            "set k v",
+            "get k",
+            "unset k",
+            "tasks",
+            "t",
+            "s",
+        ];
+        for old in olds {
+            let args: Vec<String> = old.split_whitespace().map(String::from).collect();
+            let (new, _) =
+                aliases::rewrite(&args).unwrap_or_else(|| panic!("{old} has no rewrite"));
+            let parsed = tree::Cli::try_parse_from(
+                std::iter::once(NAME.to_string()).chain(new.iter().cloned()),
+            );
+            assert!(
+                parsed.is_ok(),
+                "{old} -> {new:?}: {}",
+                parsed.err().map(|e| e.to_string()).unwrap_or_default()
+            );
+        }
+    }
+
+    #[test]
+    fn names_from_argv0() {
+        assert_eq!(invoked_as("/home/x/.channels/bin/chn"), "chn");
+        assert_eq!(invoked_as("kiwi"), "kiwi");
+        assert_eq!(invoked_as(r"C:\\x\\channels.exe"), "channels");
+    }
+
+    #[test]
+    fn version_is_stamped_or_the_crates() {
+        assert!(!VERSION.is_empty());
     }
 }

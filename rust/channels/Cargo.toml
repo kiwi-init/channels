@@ -1,6 +1,6 @@
 [package]
-name = "kiwi"
-description = "The kiwi binary: the CLI, the daemon and the hook entry point in one file."
+name = "channels"
+description = "The channels binary (also chn, and kiwi for one release): the CLI, the daemon and the hook entry point in one file."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "kiwi"
+name = "channels"
 path = "src/main.rs"
 
 [dependencies]
