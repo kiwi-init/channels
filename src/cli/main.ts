@@ -11,7 +11,6 @@ import { launcher } from "../launcher.ts";
 import * as Exit from "effect/Exit";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import { AgentLive } from "../agent.ts";
-import { writeSync } from "node:fs";
 import { VERSION } from "../version.ts";
 import { refreshListeners } from "../hooks.ts";
 import { forgetSecretCopies } from "../config/wipe.ts";
@@ -55,8 +54,7 @@ async function main(): Promise<void> {
   }
   const cmd = opt.version ? "version" : args[0];
   if (cmd === "version") {
-    // Written synchronously: on Windows a piped stdout write is still queued when process.exit runs, and the line is lost.
-    writeSync(1, `${VERSION}\n`);
+    out(VERSION);
     process.exit(0);
   }
   if (!cmd || opt.help || cmd === "help") {
