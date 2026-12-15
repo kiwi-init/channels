@@ -93,7 +93,12 @@ async function main(): Promise<void> {
   }
 }
 
-if (import.meta.main) {
+// import.meta.main is false in a Windows kiwi.exe: Bun.main is the bundle's B:\~BUN\root path, which it doesn't
+// match against the module's own, so the CLI ran nothing and exited 0. A compiled kiwi is always the entry.
+const slashes = (p: string): string => p.replaceAll("\\", "/").toLowerCase();
+const entry = import.meta.main || slashes(Bun.main) === slashes(import.meta.path) || /^(?:\/\$bunfs\/|[a-z]:\/~bun\/)/.test(slashes(Bun.main));
+
+if (entry) {
   main().catch((error: unknown) => {
     console.error(error);
     process.exit(1);
