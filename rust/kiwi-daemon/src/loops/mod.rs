@@ -404,6 +404,7 @@ pub mod claude;
 pub mod codex;
 pub mod driver;
 pub mod files;
+pub mod gemini;
 pub mod recipe;
 
 #[cfg(test)]
