@@ -37,7 +37,7 @@ import { elKeySources, keyService } from "./keys-el.ts";
 import { answerKeys } from "./keys-host.ts";
 import type { FromWorker } from "./keys-shim.ts";
 import { catchMainErrors, logMainError } from "./main-log.ts";
-import { linuxTrayHost, makeTray, setMenu, type ElTray } from "./menus-el.ts";
+import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store } from "./store.ts";
@@ -339,7 +339,7 @@ else {
     createWindow();
     const link = linkIn(process.argv);
     if (link) handleDeepLink(link);
-    let tray: ElTray | null = null;
+    let tray: ReturnType<typeof makeTray> | null = null;
     try {
       tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());
     } catch (e) {
