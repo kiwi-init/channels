@@ -272,7 +272,6 @@ jobs:
           bun scripts/ui-copy-recovers.ts --dist ui/dist
           bun scripts/ui-modal.ts --dist ui/dist
           bun scripts/ui-v2-find-key.ts --dist ui/dist
-          bun scripts/ui-v2-grip.ts --dist ui/dist
           bun scripts/ui-back-picker.ts --dist ui/dist --browser chromium
           bun scripts/ui-dismiss.ts --dist ui/dist --browser chromium
           bun scripts/ui-sheet-parse.ts --dist ui/dist --browser chromium
@@ -308,6 +307,7 @@ jobs:
           bun scripts/ui-people-you.ts --dist ui/dist
           bun scripts/ui-edit-delete.ts --dist ui/dist
           bun scripts/ui-drag-regions.ts --dist ui/dist
+          bun scripts/ui-v2-grip.ts --dist ui/dist
           bun scripts/ui-undo.ts --dist ui/dist --browser chromium
           bun scripts/ui-person-click.ts --dist ui/dist --browser chromium
           bun scripts/ui-own-tools.ts --dist ui/dist --browser chromium
