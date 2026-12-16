@@ -88,6 +88,7 @@ pub fn recipe_for(
         "grok" => Some(Arc::new(super::grok::Grok::new(env, dir))),
         "mimo" => Some(Arc::new(super::mimo::Mimo::new(env, dir))),
         "kimi" => Some(Arc::new(super::kimi::Kimi::new(env, dir))),
+        "zcode" => Some(Arc::new(super::zcode::Zcode::new(env, dir))),
         _ => None,
     }
 }

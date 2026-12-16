@@ -409,6 +409,7 @@ pub mod grok;
 pub mod kimi;
 pub mod mimo;
 pub mod recipe;
+pub mod zcode;
 
 #[cfg(test)]
 mod tests;
