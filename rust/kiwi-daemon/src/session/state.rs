@@ -468,6 +468,13 @@ impl Session {
         })
     }
 
+    /// state.ts unreadCount: how many messages this seat hasn't read and wants, with no
+    /// delivery narrowing; nothing moves.
+    pub async fn unread_count(&mut self, store: &Store, now: i64) -> Result<usize, Refusal> {
+        let all = kiwi_core::agent_state::Delivery::default();
+        Ok(self.unread(store, now, &all).await?.messages.len())
+    }
+
     /// The commit of an unread look: the cursor moves past what was shown (up to
     /// `shown_to`, or everything), never past a message held back for another delivery;
     /// shown messages beyond it are marked seen; the relay hears the last one read.
@@ -667,6 +674,33 @@ mod tests {
         );
         let again = s.unread(&store, 5_000, &d).await.unwrap();
         assert!(again.messages.is_empty());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn unread_count_is_what_this_seat_wants() {
+        let ash = kiwi_proto::Identity::generate("ash");
+        let wren = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+        let envs = vec![
+            envelope(&ash, &key, 1, "@wren look"),
+            envelope(&wren, &key, 2, "on it @ash"),
+        ];
+        let (url, server) = relay_with(envs, members).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        let access = Access {
+            relay: url,
+            room: "ROOM".into(),
+            owner_pk: ash.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id: wren,
+        };
+        let mut s = Session::new("ch", dir.path().to_path_buf(), access);
+        store.cursor_write(dir.path(), "ch", "wren", 0).unwrap();
+        assert_eq!(s.unread_count(&store, 5_000).await.unwrap(), 1);
         server.abort();
     }
 

@@ -5,6 +5,10 @@ use super::{Out, arg, done, fail, pos};
 use crate::session::seat_for;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
+use kiwi_core::query::{
+    Cell, Checked, MAX_ROWS, QUERY_MS, Tables, USAGE as QUERY_USAGE, query_tables, read_only_sql,
+    schema_text,
+};
 use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::wire::ignored;
@@ -63,6 +67,12 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["react"] => Some(react(shared, c).await),
         ["since"] => Some(since(shared, c).await),
         ["msg", "show"] => Some(show(shared, c).await),
+        ["msg", "query"] => Some(query(shared, c).await),
+        // Agents don't edit or delete their own messages: the Rust daemon refuses both, and
+        // never ports them (Jonatas, Dec 16).
+        ["msg", "edit"] | ["msg", "delete"] => Some(Err(fail(
+            "agents can't edit or delete their messages: a message stays as it was sent (send a new one or kiwi reply)",
+        ))),
         _ => None,
     }
 }
@@ -260,4 +270,150 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     );
     let data = serde_json::to_value(&said).map_err(|e| fail(e.to_string()))?;
     done(text, data)
+}
+
+fn to_sql(c: &Cell) -> rusqlite::types::Value {
+    use rusqlite::types::Value as V;
+    match c {
+        Cell::Null => V::Null,
+        Cell::Int(n) => V::Integer(*n),
+        Cell::Text(t) => V::Text(t.clone()),
+    }
+}
+
+fn from_sql(v: rusqlite::types::ValueRef<'_>) -> Value {
+    use rusqlite::types::ValueRef as R;
+    match v {
+        R::Null | R::Blob(_) => Value::Null,
+        R::Integer(n) => json!(n),
+        R::Real(f) => json!(f),
+        R::Text(t) => json!(String::from_utf8_lossy(t)),
+    }
+}
+
+/// `msg query 'SQL'` (or `--schema`): one read-only statement over the channel's tables, in an
+/// in-memory SQLite the daemon already links. It stops after QUERY_MS, and prints at most
+/// MAX_ROWS rows (the TypeScript runs it in a worker process; here it is a thread with a
+/// progress deadline).
+async fn query(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if c.args.get("schema").and_then(Value::as_bool) == Some(true) {
+        return done(schema_text().trim_end().to_string(), json!(null));
+    }
+    let input = arg(c, "sql")
+        .or_else(|| pos(c, 0))
+        .or_else(|| arg(c, "stdin"))
+        .unwrap_or("")
+        .to_string();
+    let sql = match read_only_sql(&input) {
+        Checked::Usage => return Err(fail(QUERY_USAGE)),
+        Checked::Refused(m) => return Err(fail(m.trim_end())),
+        Checked::Sql(s) => s,
+    };
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let tables: Tables = {
+        let mut s = seat.lock().await;
+        s.look_again();
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        query_tables(&view.state, &view.messages, s.me())
+    };
+    tokio::task::spawn_blocking(move || run_query(&sql, &tables))
+        .await
+        .map_err(|e| fail(e.to_string()))?
+}
+
+pub fn run_query(sql: &str, tables: &Tables) -> Out {
+    let stopped = || {
+        fail(format!(
+            "query: stopped after {} s; narrow it (a join of big tables, or a huge value)",
+            QUERY_MS / 1000
+        ))
+    };
+    let db = rusqlite::Connection::open_in_memory().map_err(|e| fail(format!("query: {e}")))?;
+    for (name, t) in tables {
+        db.execute_batch(&format!("create table {name} ({})", t.columns.join(", ")))
+            .map_err(|e| fail(format!("query: {e}")))?;
+        let mut ins = db
+            .prepare(&format!(
+                "insert into {name} values ({})",
+                vec!["?"; t.columns.len()].join(", ")
+            ))
+            .map_err(|e| fail(format!("query: {e}")))?;
+        for row in &t.rows {
+            ins.execute(rusqlite::params_from_iter(row.iter().map(to_sql)))
+                .map_err(|e| fail(format!("query: {e}")))?;
+        }
+    }
+    db.execute_batch("pragma query_only = on")
+        .map_err(|e| fail(format!("query: {e}")))?;
+    let started = std::time::Instant::now();
+    let limit = std::time::Duration::from_millis(QUERY_MS);
+    // A watchdog interrupts the query once its time is up, unless the query has already finished.
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let interrupt = db.get_interrupt_handle();
+    std::thread::spawn(move || {
+        if done_rx.recv_timeout(limit).is_err() {
+            interrupt.interrupt();
+        }
+    });
+    let run = || -> Result<(Vec<Value>, bool), rusqlite::Error> {
+        let mut stmt = db.prepare(sql)?;
+        let names: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
+        let mut seen: std::collections::HashMap<String, usize> = Default::default();
+        let keys: Vec<String> = names
+            .iter()
+            .map(|n| {
+                let k = seen.entry(n.clone()).or_insert(0);
+                *k += 1;
+                if *k == 1 {
+                    n.clone()
+                } else {
+                    format!("{n}_{k}")
+                }
+            })
+            .collect();
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            if out.len() == MAX_ROWS {
+                return Ok((out, true));
+            }
+            let mut obj = serde_json::Map::new();
+            for (i, k) in keys.iter().enumerate() {
+                obj.insert(k.clone(), from_sql(row.get_ref(i)?));
+            }
+            out.push(Value::Object(obj));
+        }
+        Ok((out, false))
+    };
+    let result = run();
+    let _ = done_tx.send(());
+    match result {
+        Ok((rows, cut)) => {
+            let mut lines: Vec<String> = rows.iter().map(Value::to_string).collect();
+            if cut {
+                lines.push(format!(
+                    "query: output cut at {MAX_ROWS} rows; narrow the query"
+                ));
+            }
+            done(lines.join("\n"), Value::Array(rows))
+        }
+        Err(_) if started.elapsed() > limit => Err(stopped()),
+        Err(e) => Err(fail(format!("query: {}", sqlite_message(&e)))),
+    }
+}
+
+/// SQLite's own message for an error (`no such column: nope`), without rusqlite's statement
+/// context, which the TypeScript CLI never printed.
+fn sqlite_message(e: &rusqlite::Error) -> String {
+    match e {
+        rusqlite::Error::SqliteFailure(_, Some(m)) => m.clone(),
+        rusqlite::Error::SqlInputError { msg, .. } => msg.clone(),
+        other => other.to_string(),
+    }
 }
