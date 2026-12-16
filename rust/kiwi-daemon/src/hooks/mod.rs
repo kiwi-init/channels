@@ -6,12 +6,13 @@
 //! TypeScript: claims, rebinds, offers), and the notices about seats it lost, was offered or
 //! doesn't hear; then each seat's own answer from its session: the brief at session start,
 //! unread messages on a prompt, and at a stop the unread messages and the reminder to start
-//! the listener again. Not yet here: `listen`, `permission`, Kimi's stop, card refreshes,
-//! the persona, context and checkpoint nudges, and doc wakes.
+//! the listener again, with the context, checkpoint and persona nudges; the seat's card kept
+//! current. Not yet here: `listen`, `permission`, Kimi's stop and doc wakes.
 
 pub mod answer;
 pub mod config;
 pub mod here;
+pub mod marks;
 pub mod procs;
 pub mod reach;
 pub mod seats;
@@ -72,6 +73,10 @@ pub struct Plan {
     pub place: Option<crate::session::card::Where>,
     /// The harness session the hook runs in, when it has a real one.
     pub real: Option<String>,
+    /// The harness's transcript, for how full the context is.
+    pub transcript: Option<String>,
+    /// The stop hook already blocked once this turn.
+    pub stop_active: bool,
 }
 
 /// One seat a hook serves, with what its answer reads from the computer.
@@ -132,6 +137,14 @@ async fn read_answers(shared: &Arc<Shared>, plan: &Plan) -> Vec<HookAnswer> {
             let _ = s.refresh_session(store, real).await;
         }
         let now = crate::store::now_ms();
+        let turn = answer::Turn {
+            home: &plan.home,
+            session: plan.who.session.as_deref(),
+            harness: plan.who.harness.as_deref(),
+            transcript: plan.transcript.as_deref(),
+            stop_active: plan.stop_active,
+            context_line: plan.context_line,
+        };
         let text = match event {
             "session-start" => {
                 let facts = answer::StartFacts {
@@ -141,16 +154,18 @@ async fn read_answers(shared: &Arc<Shared>, plan: &Plan) -> Vec<HookAnswer> {
                     context_line: plan.context_line,
                     fresh: plan.fresh,
                 };
-                answer::start(&mut s, store, &facts, budget, now).await
+                answer::start(&mut s, store, &turn, &facts, budget, now).await
             }
-            "prompt" => answer::prompt(&mut s, store, &mc, budget, &plan.delivery, now).await,
+            "prompt" => {
+                answer::prompt(&mut s, store, &turn, &mc, budget, &plan.delivery, now).await
+            }
             _ => {
                 let facts = answer::StopFacts {
                     mc: &mc,
                     followup: plan.followup,
                     rearm: rearm.as_ref(),
                 };
-                answer::stop(&mut s, store, &facts, budget, &plan.delivery, now).await
+                answer::stop(&mut s, store, &turn, &facts, budget, &plan.delivery, now).await
             }
         };
         if let Some(text) = text {
@@ -524,6 +539,10 @@ pub fn run_planned(
         context_line: reach::context_line_on(&cfg),
         place: None,
         real: here::real_session(&who).map(str::to_string),
+        transcript: text(&input, "transcript_path")
+            .filter(|t| !t.is_empty())
+            .map(str::to_string),
+        stop_active: input.get("stop_hook_active") == Some(&Value::Bool(true)),
     };
     let fresh_start = p.event == "session-start" && plan.fresh.is_some();
     let plan = Plan {

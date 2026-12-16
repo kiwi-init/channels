@@ -68,8 +68,14 @@ const again = await hook();
 const quiet = await hook("stop");
 await ch.ownerCh.send("one more: ship it today?", { to: ["wren"] });
 const stop = await hook("stop");
+// A context past the line, with a task of wren's open: the next stop asks for its checkpoint, once.
+await ch.ownerCh.send("task: the tab bar", { kind: "event", ev: { op: "task.add", title: "the tab bar", owner: "wren" } });
+const transcript = join(data, "t.jsonl");
+writeFileSync(transcript, `${JSON.stringify({ type: "assistant", message: { usage: { input_tokens: 10, cache_read_input_tokens: 260_000 } } })}\n`);
+const full = await hook("stop", { transcript_path: transcript });
+const fullAgain = await hook("stop", { transcript_path: transcript });
 const cards = (await ch.ownerCh.history(0)).messages.filter((m) => m.from === "wren" && m.kind === "event").map((m) => ({ seq: m.seq, body: m.body, ev: (m as { ev?: unknown }).ev }));
-console.log(JSON.stringify({ start, before, first, again, quiet, stop, cards }, null, 2));
+console.log(JSON.stringify({ start, before, first, again, quiet, stop, full, fullAgain, cards }, null, 2));
 proc.kill();
 server.stop(true);
 rmSync(data, { recursive: true, force: true });
