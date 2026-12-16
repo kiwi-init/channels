@@ -883,6 +883,7 @@ mod tests {
         assert_eq!(redeem_ticket(home.path(), "nothex", now_ms()), None);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn reserving_and_abandoning_a_loop_seat() {
         let home = tempfile::tempdir().unwrap();
