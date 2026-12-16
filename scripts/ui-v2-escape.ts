@@ -80,6 +80,28 @@ try {
   expect((await page.getByRole("navigation", { name: "Channels" }).isVisible()) === sideBefore, "the sidebar key does nothing behind Channel settings");
   expect(await sheet.isVisible(), "Channel settings stays open after the sidebar key");
 
+  await open(page, "channel-settings-schedules");
+  await sheet.waitFor({ timeout: 5000 });
+  await sheet.getByRole("button", { name: "New scheduled task" }).click();
+  const schedName = sheet.locator(".v2-sched-input").first();
+  await schedName.waitFor({ timeout: 5000 });
+  await schedName.fill("triage");
+  await page.keyboard.press("Escape");
+  expect(await closed(schedName), "Escape in a new schedule cancels it");
+  expect(await sheet.isVisible(), "Channel settings stays open after Escape cancels a schedule");
+  await page.keyboard.press("Escape");
+  expect(await closed(sheet), "a second Escape closes Channel settings");
+
+  await open(page, "channel-settings-routing");
+  await sheet.waitFor({ timeout: 5000 });
+  await sheet.getByRole("button", { name: "Add a role" }).first().click();
+  const role = sheet.getByRole("textbox", { name: "What this role is for" });
+  await role.waitFor({ timeout: 5000 });
+  await role.fill("checks the docs");
+  await page.keyboard.press("Escape");
+  expect(await closed(role), "Escape in a new role closes it");
+  expect(await sheet.isVisible(), "Channel settings stays open after Escape closes a new role");
+
   await open(page, "settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.waitFor({ timeout: 5000 });
