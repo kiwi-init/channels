@@ -86,6 +86,7 @@ pub fn streams(c: &CmdParams) -> bool {
         || super::talk_stream::streams(c)
         || super::join::streams(c)
         || super::review::streams(c)
+        || super::runner::streams(c)
 }
 
 /// Answer a streaming path; None when no group streams it.
@@ -101,6 +102,9 @@ pub async fn cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out>
         return Some(r);
     }
     if let Some(r) = super::review::stream_cmd(shared, f, c).await {
+        return Some(r);
+    }
+    if let Some(r) = super::runner::cmd(shared, f, c).await {
         return Some(r);
     }
     super::talk_stream::cmd(shared, f, c).await
