@@ -765,8 +765,17 @@ async function main(): Promise<void> {
         }
       }
     }
-    await Bun.sleep(10_000);
-    const left = await snap();
+    // A quit can take a few seconds (macOS runners are slow to tear Electron down), so wait for the app to be gone
+    // rather than for a fixed time, and say how long it took.
+    const quitAt = Date.now();
+    let left = await snap();
+    while (Date.now() - quitAt < 30_000 && left.some((p) => p.kind === "app")) {
+      await Bun.sleep(1_000);
+      left = await snap();
+    }
+    if (app?.pid) notes.push(`The app took ${((Date.now() - quitAt) / 1000).toFixed(0)} s to quit${left.some((p) => p.kind === "app") ? " and was still running after 30 s" : ""}.`);
+    await Bun.sleep(5_000);
+    left = await snap();
     measured["procs.left_after_quit"] = left.filter((p) => p.kind !== "harness" && p.role !== "daemon").length;
     measured["procs.daemon_after_quit"] = left.filter((p) => p.role === "daemon").length;
     if (left.length) sections.push("### Still running after the app quit and every agent stopped", "", "```", table(left), "```", "");
