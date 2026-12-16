@@ -183,7 +183,7 @@ fn some_text(s: Option<&str>) -> Option<&str> {
     s.filter(|x| !x.is_empty())
 }
 
-fn issue_link_text(state: &ChannelState) -> &'static str {
+pub fn issue_link_text(state: &ChannelState) -> &'static str {
     if state.github_write.is_none() {
         "the issue closing on GitHub closes the task; Kiwi never writes to the issue while Write to GitHub is off"
     } else {
