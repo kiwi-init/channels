@@ -16,7 +16,9 @@ pub mod admin;
 pub mod ops;
 pub mod people;
 pub mod review;
+pub mod stream;
 pub mod talk;
+pub mod talk_stream;
 pub mod tools;
 pub mod work;
 

@@ -65,6 +65,7 @@ where
         }
     });
     let out = Out(tx);
+    let (gone_tx, gone) = tokio::sync::watch::channel(false);
     let mut r = BufReader::new(r);
     let mut buf = Vec::new();
     loop {
@@ -102,12 +103,33 @@ where
             continue;
         }
         let verb = verb.to_string();
+        if verb == "cmd"
+            && let Ok(c) = serde_json::from_value::<kiwi_ipc::CmdParams>(req.clone())
+            && crate::cmds::stream::streams(&c)
+        {
+            let f = crate::cmds::stream::Frames {
+                out: out.clone(),
+                id,
+                conn,
+                gone: gone.clone(),
+            };
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                let r = match crate::cmds::stream::cmd(&shared, &f, &c).await {
+                    Some(r) => reply_of(id, r),
+                    None => fail(id, not_yet(&c.path.join(" ")), None),
+                };
+                f.out.send(r);
+            });
+            continue;
+        }
         let reply = handle(&shared, conn, peer, &out, id, &verb, &req).await;
         if let Some(v) = reply {
             out.send(v);
         }
     }
     shared.held.lock().unwrap().retain(|(c, _)| *c != conn);
+    let _ = gone_tx.send(true);
     drop(out);
     let _ = writer.await;
 }
