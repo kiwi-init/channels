@@ -463,9 +463,12 @@ async function main(): Promise<void> {
   const events = path.join(root, "harness-events.jsonl");
   const claudeDir = path.join(root, "claude");
   for (const d of [home, project, stubDir, claudeDir]) fs.mkdirSync(d, { recursive: true });
-  stubHarness(path.join(stubDir, "claude"), events, Number(values.blob));
+  // Windows runs the stub as a compiled claude.exe. Its source needs a .ts name: bun build took an
+  // extensionless "claude" for a file to embed, and the exe it made ran nothing and exited 0.
+  const stubSource = process.platform === "win32" ? path.join(root, "claude-stub.ts") : path.join(stubDir, "claude");
+  stubHarness(stubSource, events, Number(values.blob));
   if (process.platform === "win32") {
-    const built = spawnSync(process.execPath, ["build", "--compile", path.join(stubDir, "claude"), "--outfile", path.join(stubDir, "claude.exe")], { encoding: "utf8" });
+    const built = spawnSync(process.execPath, ["build", "--compile", stubSource, "--outfile", path.join(stubDir, "claude.exe")], { encoding: "utf8" });
     if (built.status !== 0) throw new Error(`footprint: the stub harness didn't compile: ${built.stderr}`);
   }
   fs.writeFileSync(path.join(project, ".gitignore"), "node_modules/\n");
