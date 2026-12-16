@@ -3,6 +3,7 @@
 
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
+use crate::session::doc_write::doc_place_of;
 use crate::session::post::Placed;
 use crate::session::seat_for;
 use crate::store::now_ms;
@@ -73,6 +74,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["since"] => Some(since(shared, c).await),
         ["msg", "show"] => Some(show(shared, c).await),
         [] => Some(dashboard(shared, c).await),
+        ["msg"] => Some(log(shared, c).await),
         ["send"] => Some(send(shared, c).await),
         ["reply"] => Some(reply(shared, c).await),
         ["msg", "query"] => Some(query(shared, c).await),
@@ -368,10 +370,25 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
     let mut s = seat.lock().await;
     s.look_again();
-    let seq = s
-        .post_msg(&shared.store, &body, opts)
-        .await
-        .map_err(|e| fail(e.text()))?;
+    // A message to a thread with a shared doc also goes into that doc (messaging.ts sendToDoc).
+    let doc = {
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let re = opts.re.as_ref().and_then(|r| r.first().copied());
+        let plain = opts.kind.as_deref().is_none_or(|k| k == "msg");
+        if plain {
+            doc_place_of(&view.state, opts.task, opts.dm, opts.room.as_deref(), re)
+        } else {
+            None
+        }
+    };
+    let seq = match doc {
+        Some(place) => s.send_to_doc(&shared.store, &body, &place, opts).await,
+        None => s.post_msg(&shared.store, &body, opts).await,
+    }
+    .map_err(|e| fail(e.text()))?;
     done(format!("sent #{seq}"), json!({ "seq": seq }))
 }
 
@@ -596,4 +613,68 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return done(data.to_string(), data);
     }
     done(format_status(&snap), json!(null))
+}
+
+/// `log`: the last messages here, oldest first, as they read (messageCommands.log). `-n N`
+/// (30 by default), `--task T`, `--room NAME`, `--json`. Compaction is not ported yet, so
+/// the whole history is read.
+async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let count: usize = arg(c, "n")
+        .or_else(|| pos(c, 0))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(30);
+    let task = match arg(c, "task") {
+        None => None,
+        Some(t) => Some(
+            t.trim_start_matches(['T', 't'])
+                .parse::<i64>()
+                .map_err(|_| fail(format!("\"{t}\" isn't a task id (like T12)")))?,
+        ),
+    };
+    let room = arg(c, "room").map(str::to_owned);
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let view = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let me = s.me().to_string();
+    let state = &view.state;
+    let shown: Vec<&kiwi_core::wire::Message> = view
+        .messages
+        .iter()
+        .filter(|m| !ignored(state.trust.get(&m.seq).copied()))
+        .filter(|m| task.is_none_or(|t| m.task == Some(t)))
+        .filter(|m| {
+            room.as_deref().is_none_or(|r| {
+                m.room
+                    .as_deref()
+                    .and_then(|id| state.rooms.get(id))
+                    .is_some_and(|rm| rm.name.eq_ignore_ascii_case(r) || rm.id == r)
+            })
+        })
+        .collect();
+    let start = shown.len().saturating_sub(count);
+    let last = &shown[start..];
+    let text = last
+        .iter()
+        .map(|m| {
+            kiwi_core::format::format_message(
+                m,
+                state.trust.get(&m.seq).copied(),
+                Some(state),
+                Some(&me),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let data = serde_json::to_value(last).map_err(|e| fail(e.to_string()))?;
+    if c.json {
+        return done(data.to_string(), data);
+    }
+    done(text, data)
 }
