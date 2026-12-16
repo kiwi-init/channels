@@ -14,7 +14,7 @@
 //! agy, mcode, grok), and the model read from harnesses other than Claude Code.
 
 use super::stream::Frames;
-use super::{Out, arg, fail, pos};
+use super::{Out, arg, done, fail, pos};
 use crate::Shared;
 use crate::hooks::config::{self, Binding, Config, s};
 use crate::hooks::here::{self, Here};
@@ -56,6 +56,81 @@ pub fn streams(c: &CmdParams) -> bool {
 /// The paths here that answer at once.
 pub fn plain(c: &CmdParams) -> Option<Out> {
     (c.path == ["channel", "create"]).then(|| Err(fail(ADMIN_GONE)))
+}
+
+/// `kiwi channel use ALIAS --as NAME` (channel.ts use): this folder's seat becomes NAME in
+/// ALIAS. The agent's name comes from --as (or KIWI_AS); the TypeScript default is not ported.
+pub fn use_channel(home: &Path, c: &CmdParams) -> Out {
+    let usage = "usage: kiwi channel use <alias> --as NAME";
+    let alias = pos(c, 0).ok_or_else(|| fail(usage))?;
+    let cfg = config::load(home).map_err(fail)?;
+    let room = cfg
+        .get("channels")
+        .and_then(|m| m.get(alias))
+        .and_then(|ch| ch.get("roomId"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| fail(format!("unknown channel \"{alias}\"")))?
+        .to_string();
+    let name = arg(c, "as")
+        .map(str::to_owned)
+        .or_else(|| std::env::var("KIWI_AS").ok().filter(|v| !v.is_empty()))
+        .ok_or_else(|| fail(usage))?;
+    if !crate::session::people::identities_in(home, &room).contains(&name) {
+        return Err(fail(format!(
+            "{name} has no key in \"{alias}\" on this machine"
+        )));
+    }
+    let env = env_of(c);
+    let system = procs::System;
+    let tree = Tree {
+        procs: &system,
+        pid: caller_pid(&env),
+    };
+    let host = here::hostname();
+    let who = declared_here(arg(c, "harness"), &env, &tree, &host);
+    let w = Who {
+        env,
+        who,
+        tree,
+        host,
+    };
+    let cwd = c.cwd.clone();
+    let x = ctx(home, &w, &cwd);
+    let dir = cwd.to_string_lossy().into_owned();
+    if seats::seat_held_away(&cfg, alias, &name, &x) {
+        return Err(fail(format!(
+            "{name} in {alias} is held by its loop on this computer"
+        )));
+    }
+    let mut b = Binding::new();
+    b.insert("alias".into(), json!(alias));
+    b.insert("as".into(), json!(name));
+    match &w.who.harness {
+        Some(h) => {
+            b.insert("harness".into(), json!(h));
+        }
+        None => {
+            b.insert("plain".into(), json!(true));
+        }
+    }
+    if let Some(sess) = &w.who.session {
+        b.insert("session".into(), json!(sess));
+    }
+    if let Some(pid) = w.who.pid {
+        b.insert("pid".into(), json!(pid));
+    }
+    if !seats::bind_directory(&x, &dir, b, None) {
+        return Err(fail(if seats::too_broad(&x, &dir) {
+            "won't bind your home folder or the filesystem root; cd into a project first"
+                .to_string()
+        } else {
+            format!("{name} in {alias} was handed on; not binding {dir}")
+        }));
+    }
+    done(
+        format!("kiwi in {dir} now acts as {name} in \"{alias}\""),
+        json!({ "alias": alias, "as": name, "dir": dir }),
+    )
 }
 
 pub async fn cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out> {

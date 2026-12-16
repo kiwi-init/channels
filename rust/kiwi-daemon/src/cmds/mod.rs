@@ -89,6 +89,9 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     if let Some(r) = join::plain(c) {
         return Some(r);
     }
+    if c.path == ["channel", "use"] {
+        return Some(join::use_channel(&shared.home, c));
+    }
     if let Some(r) = up::cmd(shared, c).await {
         return Some(r);
     }
