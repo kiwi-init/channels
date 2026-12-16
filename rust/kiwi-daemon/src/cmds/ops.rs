@@ -33,6 +33,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["seat", "hold"] => Some(seat_hold(shared, c)),
         ["seat", "release"] => Some(seat_release(shared, c)),
         ["seat", "bind"] => Some(seat_bind(shared, c)),
+        ["hooks", "status"] => Some(super::tools::status(shared, c)),
         ["agent", "invite"] => Some(invite(shared, c).await),
         _ => None,
     }

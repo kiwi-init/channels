@@ -131,7 +131,7 @@ pub fn state_at(path: &Path, version: Option<[u64; 3]>) -> Result<State, String>
     Ok(ch::state(&read_settings(path)?, version))
 }
 
-fn status(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+pub fn status(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let path = settings_path(&c.env).map_err(fail)?;
     let st = state_at(&path, version_of(&c.env)).map_err(fail)?;
     // TS hooksRows: hooks turned off in config.json, with none installed, read as "off".
