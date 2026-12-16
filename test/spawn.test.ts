@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { rolesOf } from "@kiwi/core/roles.ts";
-import { carried, chosenPref, fullModels, loadOf, pickModel, pickModels, routedFor, spawnScript } from "../src/cli/commands/spawn.ts";
+import { carried, chosenPref, fullModels, loadOf, pickModel, pickModels, routedFor, spawnArgv, spawnEnv, spawnScript } from "../src/cli/commands/spawn.ts";
 
 const roles = rolesOf(
   new Map([
@@ -99,6 +99,33 @@ describe("the agent joins, then runs headless", () => {
     expect(line).toContain("kiwi join mc2-abc-def --as lead --harness claude --timeout 10m --invite tok_1 --model default &&");
     expect(line).toContain("kiwi run --harness claude --code mc2-abc-def --as lead");
     expect(line).not.toContain(" -c ");
+  });
+});
+
+describe("Windows has no /bin/sh", () => {
+  const plan = { alias: "app", code: "mc2-abc-def", handle: "ivy", nick: "Code reviewer", pref: { harness: "codex" as const, model: "gpt-6", effort: "high" } };
+
+  test("POSIX keeps the sh script", () => {
+    const { argv, verbatim } = spawnArgv(["/usr/bin/kiwi"], plan, "linux");
+    expect(argv.slice(0, 2)).toEqual(["/bin/sh", "-c"]);
+    expect(argv[2]).toBe(spawnScript(["/usr/bin/kiwi"], plan));
+    expect(verbatim).toBe(false);
+  });
+
+  test("Windows runs join then run through cmd.exe, quoted for cmd", () => {
+    const { argv, verbatim } = spawnArgv(["C:\\Users\\Jo Ann\\.kiwi\\bin\\kiwi.exe"], plan, "win32");
+    expect(argv.slice(0, 4)).toEqual(["cmd.exe", "/d", "/s", "/c"]);
+    expect(verbatim).toBe(true);
+    expect(argv[4]).toBe(
+      '""C:\\Users\\Jo Ann\\.kiwi\\bin\\kiwi.exe" join mc2-abc-def --as ivy --harness codex --timeout 10m --nick "Code reviewer" --model gpt-6 && "C:\\Users\\Jo Ann\\.kiwi\\bin\\kiwi.exe" run --harness codex -c app --as ivy --model gpt-6 --effort high"',
+    );
+    expect(argv[4]).not.toContain("env -u");
+  });
+
+  test("Windows drops the coordinator's session markers from the environment, any case", () => {
+    const env = spawnEnv({ CLAUDECODE: "1", claude_pid: "7", KIWI_HEADLESS: "1", KIWI_AS: "ivy", Path: "C:\\old", PATH: "C:\\bin;C:\\old" }, "win32");
+    expect(env).toEqual({ KIWI_AS: "ivy", PATH: "C:\\bin;C:\\old" });
+    expect(spawnEnv({ CLAUDECODE: "1" }, "darwin")).toEqual({ CLAUDECODE: "1" });
   });
 });
 

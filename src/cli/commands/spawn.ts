@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { areasOfRoles, isFull, isRoleName, roleForAreas, prefFor, ranked, readRoute, roleModels, rolesOf, ROUTE_FACT, type RoleModel, type RolePref } from "@kiwi/core/roles.ts";
 import { harnessId } from "@kiwi/core/outcomes.ts";
 import { detectCard } from "../../card.ts";
@@ -51,37 +51,69 @@ export interface SpawnPlan {
   pref: RolePref;
 }
 
-export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
-  const self = kiwi.map(word).join(" ");
+/** The two steps a spawned agent runs: join its seat, then run in it. Plain words, not quoted. */
+function spawnSteps(kiwi: readonly string[], p: SpawnPlan): { join: string[]; run: string[] } {
   const join = [
-    self,
+    ...kiwi,
     "join",
-    word(p.code),
+    p.code,
     "--as",
-    word(p.handle),
+    p.handle,
     "--harness",
     p.pref.harness,
     "--timeout",
     "10m",
-    ...(p.invite ? ["--invite", word(p.invite)] : []),
-    ...(p.relay ? ["--relay", word(p.relay)] : []),
-    ...(p.nick ? ["--nick", word(p.nick)] : []),
+    ...(p.invite ? ["--invite", p.invite] : []),
+    ...(p.relay ? ["--relay", p.relay] : []),
+    ...(p.nick ? ["--nick", p.nick] : []),
     "--model",
-    word(p.pref.model ?? UNPINNED_MODEL),
+    p.pref.model ?? UNPINNED_MODEL,
   ];
   const run = [
-    self,
+    ...kiwi,
     "run",
     "--harness",
     p.pref.harness,
-    ...(p.alias ? ["-c", word(p.alias)] : ["--code", word(p.code)]),
+    ...(p.alias ? ["-c", p.alias] : ["--code", p.code]),
     "--as",
-    word(p.handle),
-    ...(p.pref.model ? ["--model", word(p.pref.model)] : []),
-    ...(p.pref.effort ? ["--effort", word(p.pref.effort)] : []),
+    p.handle,
+    ...(p.pref.model ? ["--model", p.pref.model] : []),
+    ...(p.pref.effort ? ["--effort", p.pref.effort] : []),
   ];
-  const clean = SESSION_MARKERS.filter((k) => !k.startsWith("KIWI_") || k === HEADLESS).flatMap((k) => ["-u", k]);
-  return `env ${clean.join(" ")} ${join.join(" ")} && exec env ${clean.join(" ")} ${run.join(" ")}`;
+  return { join, run };
+}
+
+/** The session markers a spawned agent must not inherit from the coordinator's session. */
+const UNSET = SESSION_MARKERS.filter((k) => !k.startsWith("KIWI_") || k === HEADLESS);
+
+export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
+  const { join, run } = spawnSteps(kiwi, p);
+  const clean = UNSET.flatMap((k) => ["-u", k]);
+  return `env ${clean.join(" ")} ${join.map(word).join(" ")} && exec env ${clean.join(" ")} ${run.map(word).join(" ")}`;
+}
+
+/** A word for cmd.exe: quoted when it holds anything but plain characters. */
+function winWord(s: string): string {
+  return /^[A-Za-z0-9_\-.:\\/=@+,]+$/.test(s) ? s : `"${s.replace(/"/g, '""')}"`;
+}
+
+/**
+ * What to start for a spawned agent. POSIX: /bin/sh runs the join, then execs the run.
+ * Windows has no /bin/sh: cmd.exe runs the same two steps (its arguments verbatim, so its
+ * own quoting holds), and the markers are taken out of the environment instead of `env -u`.
+ */
+export function spawnArgv(kiwi: readonly string[], p: SpawnPlan, platform: NodeJS.Platform = process.platform): { argv: string[]; verbatim: boolean } {
+  if (platform !== "win32") return { argv: ["/bin/sh", "-c", spawnScript(kiwi, p)], verbatim: false };
+  const { join, run } = spawnSteps(kiwi, p);
+  return { argv: ["cmd.exe", "/d", "/s", "/c", `"${join.map(winWord).join(" ")} && ${run.map(winWord).join(" ")}"`], verbatim: true };
+}
+
+/** The spawned agent's environment: on Windows the markers come out here. */
+export function spawnEnv(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform): Record<string, string | undefined> {
+  if (platform !== "win32") return env;
+  const lower = new Set(UNSET.map((k) => k.toLowerCase()));
+  // Windows names are case-blind: the inherited "Path" would shadow the PATH set here.
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !lower.has(k.toLowerCase()) && (k === "PATH" || k.toLowerCase() !== "path")));
 }
 
 export function chosenPref(roles: ReturnType<typeof rolesOf>, role: string | undefined, given: { harness?: string; model?: string; effort?: string }): RolePref | string {
@@ -201,7 +233,7 @@ const launchOne = (asked: Launch, chosen: RolePref, bin: string) =>
     const { picked, note } = pickFrom(kit, label, chosen);
     const l: Launch = { ...asked, pref: { harness: chosen.harness, ...picked } };
     mkdirSync(l.dir, { recursive: true });
-    const script = spawnScript(selfArgv(), {
+    const how = spawnArgv(selfArgv(), {
       ...(l.alias ? { alias: l.alias } : {}),
       code: l.code,
       handle: l.handle,
@@ -214,19 +246,20 @@ const launchOne = (asked: Launch, chosen: RolePref, bin: string) =>
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== SEAT_TOKEN && k !== HEADLESS && k !== "KIWI_CHANNEL" && k !== "KIWI_AS"));
     let ended: number | null | undefined;
     const pid = detach(
-      ["/bin/sh", "-c", script],
+      how.argv,
       l.dir,
       log,
-      {
+      spawnEnv({
         ...inherited,
         ...carried(process.env),
-        PATH: [process.env.PATH, yield* Effect.promise(() => loginPath())].filter(Boolean).join(":"),
+        PATH: [process.env.PATH, yield* Effect.promise(() => loginPath())].filter(Boolean).join(delimiter),
         KIWI_AS: l.handle,
         KIWI_ROLE: l.role ?? "",
         ...(l.alias ? { KIWI_CHANNEL: l.alias } : {}),
         KIWI_HARNESS: "",
-      },
+      }),
       (code) => (ended = code),
+      how.verbatim,
     );
     if (pid === null) return { failed: `couldn't start ${l.handle}: see ${log}`, l };
     yield* sleep(EARLY_MS);
