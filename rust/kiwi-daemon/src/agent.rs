@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 
 /// Messages kept in memory per agent, for `listen` catch-up.
 pub const INBOX_KEEP: usize = 500;
@@ -90,6 +90,8 @@ pub struct AgentState {
 pub enum Ctl {
     /// A schedule came due: wake the agent with this text.
     Due(String),
+    /// Someone wrote to the agent in a shared doc (a doc wake was queued).
+    DocWake,
     /// Someone read the inbox.
     Read,
     Stop,
@@ -102,6 +104,11 @@ pub struct AgentHandle {
     pub state: Arc<Mutex<AgentState>>,
     inbox: Arc<Mutex<VecDeque<Value>>>,
     pub feed: broadcast::Sender<Value>,
+    /// The seat's doc frames (`doc`, `doc.ready`, a doc's `err`), and `{"t":"open"}` each
+    /// time its socket opens, for the doc follower.
+    pub docs: broadcast::Sender<Value>,
+    /// Turns true when the agent's task ends.
+    pub done: watch::Receiver<bool>,
     ctl: mpsc::UnboundedSender<Ctl>,
     since: Arc<AtomicU64>,
 }
@@ -147,6 +154,8 @@ pub fn start(
 ) -> AgentHandle {
     let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
     let (feed, _) = broadcast::channel(256);
+    let (docs, _) = broadcast::channel(1024);
+    let (done_tx, done) = watch::channel(false);
     let since = Arc::new(AtomicU64::new(0));
     let h = AgentHandle {
         spec: Arc::new(spec),
@@ -156,6 +165,8 @@ pub fn start(
         })),
         inbox: Arc::new(Mutex::new(VecDeque::new())),
         feed,
+        docs,
+        done,
         ctl: ctl_tx,
         since: since.clone(),
     };
@@ -177,10 +188,21 @@ pub fn start(
         harness,
         ev_rx,
         ctl_rx,
+        done_tx,
     ));
     h
 }
 
+/// A frame the doc follower reads.
+fn doc_frame(f: &Value) -> bool {
+    match f.get("t").and_then(Value::as_str) {
+        Some("doc" | "doc.ready") => true,
+        Some("err") => f.get("id").is_none() && f.get("th").is_some(),
+        _ => false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run(
     h: AgentHandle,
     seat: Option<SeatKey>,
@@ -189,6 +211,7 @@ async fn run(
     harness: Arc<dyn Harness>,
     mut events: mpsc::Receiver<LinkEvent>,
     mut ctl: mpsc::UnboundedReceiver<Ctl>,
+    done: watch::Sender<bool>,
 ) {
     let mut wake_at: Option<tokio::time::Instant> = None;
     let mut wake_why = String::new();
@@ -207,13 +230,20 @@ async fn run(
         };
         tokio::select! {
             e = events.recv(), if linked => match e {
-                Some(LinkEvent::Open) => h.state.lock().unwrap().link = "open",
+                Some(LinkEvent::Open) => {
+                    h.state.lock().unwrap().link = "open";
+                    let _ = h.docs.send(json!({ "t": "open" }));
+                }
                 Some(LinkEvent::Closed { code, reason }) => {
                     let mut s = h.state.lock().unwrap();
                     s.link = "retrying";
                     s.last_close = Some(format!("{code} {reason}").trim().to_string());
                 }
                 Some(LinkEvent::Frame(f)) => {
+                    if doc_frame(&f) {
+                        let _ = h.docs.send(f);
+                        continue;
+                    }
                     if f.get("t").and_then(Value::as_str) != Some("msg") { continue }
                     let Some(seat) = &seat else { continue };
                     let Some(m) = dialer.open(seat, &f) else { continue };
@@ -233,6 +263,14 @@ async fn run(
                 Some(Ctl::Due(text)) => {
                     wake_at = Some(tokio::time::Instant::now());
                     wake_why = text;
+                }
+                Some(Ctl::DocWake) => {
+                    let due = tokio::time::Instant::now() + WAKE_DELAY;
+                    let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
+                    wake_at.get_or_insert(due.max(gap));
+                    if wake_why.is_empty() {
+                        wake_why = "someone wrote to you in a shared doc".into();
+                    }
                 }
                 Some(Ctl::Read) => {
                     let mut s = h.state.lock().unwrap();
@@ -263,6 +301,7 @@ async fn run(
         hub.drop_seat(seat);
     }
     harness.park(&h.spec.channel, &h.spec.agent);
+    let _ = done.send(true);
 }
 
 /// Keep a message in the inbox and push it to listeners. False for one already seen.
