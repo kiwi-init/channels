@@ -449,11 +449,13 @@ pub fn plan(ctx: &Ctx, env: &Env, input: &Map<String, Value>) -> Option<Ask> {
     })
 }
 
-/// What the app would show of the prompt, or None when it can't be shown safely. Waits on
-/// kiwi-core's permissionShown port; until it lands no prompt goes to the app and Claude
-/// Code asks in the terminal as before.
-fn shown_of(_input: &Value, _nonce: &str, _expires_at: i64) -> Option<Value> {
-    None
+/// What the app would show of the prompt (`permissionShown`), or None when it can't be
+/// shown safely: then Claude Code asks in the terminal as before.
+fn shown_of(input: &Value, nonce: &str, expires_at: i64) -> Option<Value> {
+    serde_json::to_value(kiwi_core::permission::permission_shown(
+        input, nonce, expires_at,
+    )?)
+    .ok()
 }
 
 /// Whether the feed brought anything since the last look; it is emptied.
@@ -488,16 +490,17 @@ pub async fn run(shared: &Arc<Shared>, ask: Ask, peer: Option<u32>) -> HookResul
         return HookResult::default();
     };
     let expires_at = crate::store::now_ms() + ask.wait_ms as i64;
-    let mut cut = ask.input.clone();
-    if let Some(o) = cut.as_object_mut() {
-        o.insert(
-            "cwd".into(),
-            shown_cwd(
-                o.get("cwd").unwrap_or(&Value::Null),
-                ask.home_dir.as_deref(),
-            ),
-        );
+    // Only what permission.ts hands permissionShown.
+    let mut cut = serde_json::Map::new();
+    for k in ["tool_name", "tool_input", "mcp_server"] {
+        if let Some(v) = ask.input.get(k) {
+            cut.insert(k.into(), v.clone());
+        }
     }
+    if let Some(cwd) = ask.input.get("cwd") {
+        cut.insert("cwd".into(), shown_cwd(cwd, ask.home_dir.as_deref()));
+    }
+    let cut = Value::Object(cut);
     let nonce = crate::session::send::random_b64(18);
     let Some(mut shown) = shown_of(&cut, &nonce, expires_at) else {
         return HookResult::default();
