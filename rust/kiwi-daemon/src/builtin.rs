@@ -388,6 +388,14 @@ async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
     };
+    end_agent(shared, &channel, &agent).await
+}
+
+/// End `agent` in `channel` as `kiwi agent end` does: stop its task, forget it in kiwi.db,
+/// and remove its worktree unless it holds uncommitted work. The answer is the command's
+/// `{text, data}` (`data.ended`, and `removed` or `kept` with `why`).
+pub async fn end_agent(shared: &Arc<Shared>, channel: &str, agent: &str) -> Result<Value, Failure> {
+    let (channel, agent) = (channel.to_string(), agent.to_string());
     let h = shared
         .agents
         .lock()

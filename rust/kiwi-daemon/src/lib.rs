@@ -7,7 +7,7 @@
 
 pub mod agent;
 mod builtin;
-pub use builtin::{Launch, Tree, launch};
+pub use builtin::{Launch, Tree, end_agent, launch};
 mod clock;
 pub mod cmds;
 pub mod doc_follow;
