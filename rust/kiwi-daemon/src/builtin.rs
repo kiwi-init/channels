@@ -1,7 +1,7 @@
 //! The `cmd` paths the daemon answers itself: agents, schedules, leases, the daemon.
 //! Anything else goes to the registered [`crate::Commands`] (kiwi-core's handlers).
 
-use crate::agent::{self, AgentSpec, SeatSpec};
+use crate::agent::{self, AgentHandle, AgentSpec, SeatSpec};
 use crate::store::{AgentRow, now_ms};
 use crate::worktree;
 use crate::{Failure, Shared};
@@ -118,49 +118,128 @@ async fn start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let channel = arg(c, "channel")
         .ok_or_else(|| fail("say which channel: --channel <channel>"))?
         .to_string();
+    let no_tree = c
+        .args
+        .get("no-worktree")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let repo = arg(c, "repo")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| c.cwd.clone());
+    let spec = Launch {
+        dir: repo,
+        worktree: (!no_tree).then(|| Tree {
+            branch: arg(c, "branch").map(str::to_owned),
+            base: arg(c, "base").map(str::to_owned),
+        }),
+        harness: arg(c, "harness").map(str::to_owned),
+        model: arg(c, "model").map(str::to_owned),
+        effort: arg(c, "effort").map(str::to_owned),
+        session: arg(c, "session").map(str::to_owned),
+        relay: arg(c, "relay").map(str::to_owned),
+        room: arg(c, "room").map(str::to_owned),
+        brief: arg(c, "brief").map(str::to_owned),
+        ..Launch::new(&channel, &agent)
+    };
+    let (h, row) = launch(shared, spec).await?;
+    done(
+        format!("started {agent} in {channel} at {}", row.dir),
+        h.view(),
+    )
+}
+
+/// What [`launch`] starts: one agent hosted by this daemon.
+#[derive(Clone, Debug, Default)]
+pub struct Launch {
+    pub channel: String,
+    pub agent: String,
+    /// The folder it works in, or the repository its worktree is cut from.
+    pub dir: PathBuf,
+    /// Cut a worktree from `dir`'s repository; `None` works in `dir` itself.
+    pub worktree: Option<Tree>,
+    /// Defaults to claude.
+    pub harness: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub session: Option<String>,
+    /// The seat's relay and room; both or neither.
+    pub relay: Option<String>,
+    pub room: Option<String>,
+    pub brief: Option<String>,
+}
+
+/// Where a launched agent's worktree goes.
+#[derive(Clone, Debug, Default)]
+pub struct Tree {
+    /// Defaults to `kiwi/<agent>`.
+    pub branch: Option<String>,
+    /// Defaults to the repository's HEAD.
+    pub base: Option<String>,
+}
+
+impl Launch {
+    pub fn new(channel: &str, agent: &str) -> Self {
+        Launch {
+            channel: channel.into(),
+            agent: agent.into(),
+            ..Default::default()
+        }
+    }
+}
+
+/// Start an agent from a spec, the way `kiwi agent start` does: cut its worktree when
+/// asked, record it in kiwi.db (so it comes back after a restart), then host it.
+/// Refuses an agent already running in that channel.
+pub async fn launch(
+    shared: &Arc<Shared>,
+    spec: Launch,
+) -> Result<(AgentHandle, AgentRow), Failure> {
+    let Launch {
+        channel,
+        agent,
+        dir,
+        worktree: tree,
+        harness,
+        model,
+        effort,
+        session,
+        relay,
+        room,
+        brief,
+    } = spec;
     if shared.agent(&channel, &agent).is_some() {
         return Err(Failure {
             error: format!("{agent} is already running in {channel}"),
             fix: Some(format!("kiwi agent end {agent} --channel {channel}")),
         });
     }
-    let repo = arg(c, "repo")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| c.cwd.clone());
-    let no_tree = c
-        .args
-        .get("no-worktree")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let (dir, tree) = if no_tree {
-        (repo, None)
-    } else {
-        let root = crate::paths::agents_dir(&shared.home);
-        let branch = arg(c, "branch")
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("kiwi/{agent}"));
-        let base = arg(c, "base").map(str::to_owned);
-        let (ch, ag) = (channel.clone(), agent.clone());
-        let made = tokio::task::spawn_blocking(move || {
-            worktree::create(&repo, &root, &ch, &ag, &branch, base.as_deref())
-        })
-        .await
-        .map_err(|e| fail(e.to_string()))?
-        .map_err(|e| fail(format!("couldn't make {agent}'s worktree: {e}")))?;
-        (made.clone(), Some(made))
+    let (dir, made) = match tree {
+        None => (dir, None),
+        Some(Tree { branch, base }) => {
+            let root = crate::paths::agents_dir(&shared.home);
+            let branch = branch.unwrap_or_else(|| format!("kiwi/{agent}"));
+            let (ch, ag) = (channel.clone(), agent.clone());
+            let made = tokio::task::spawn_blocking(move || {
+                worktree::create(&dir, &root, &ch, &ag, &branch, base.as_deref())
+            })
+            .await
+            .map_err(|e| fail(e.to_string()))?
+            .map_err(|e| fail(format!("couldn't make {agent}'s worktree: {e}")))?;
+            (made.clone(), Some(made))
+        }
     };
     let row = AgentRow {
-        channel: channel.clone(),
-        agent: agent.clone(),
+        channel,
+        agent,
         dir: dir.to_string_lossy().into_owned(),
-        harness: arg(c, "harness").unwrap_or("claude").to_string(),
-        model: arg(c, "model").map(str::to_owned),
-        effort: arg(c, "effort").map(str::to_owned),
-        session: arg(c, "session").map(str::to_owned),
-        worktree: tree.as_ref().map(|t| t.to_string_lossy().into_owned()),
-        relay: arg(c, "relay").map(str::to_owned),
-        room: arg(c, "room").map(str::to_owned),
-        brief: arg(c, "brief").map(str::to_owned),
+        harness: harness.unwrap_or_else(|| "claude".into()),
+        model,
+        effort,
+        session,
+        worktree: made.as_ref().map(|t| t.to_string_lossy().into_owned()),
+        relay,
+        room,
+        brief,
         at: now_ms(),
     };
     shared
@@ -168,10 +247,7 @@ async fn start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .put_agent(&row)
         .map_err(|e| fail(e.to_string()))?;
     let h = shared.host(&row);
-    done(
-        format!("started {agent} in {channel} at {}", dir.display()),
-        h.view(),
-    )
+    Ok((h, row))
 }
 
 /// `kiwi agent end <agent> --channel C`: stop its task, then remove its worktree unless
