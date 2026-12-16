@@ -1,11 +1,12 @@
 //! The `admin` group of commands: see the table in `cmds/mod.rs`. Ports admin.ts: every
 //! admin subcommand is gone (the owner does these in the Channels app), so each one fails with
-//! the same text the TypeScript CLI prints. `admin lead standby` (lead.ts) is ported here;
-//! `admin lead hand` is not yet: its output needs the clock's nudges (clock.ts nudgesDue).
+//! the same text the TypeScript CLI prints. `admin lead` (lead.ts), with `standby` and `hand`,
+//! is ported here.
 
-use super::{Out, done, fail, pos};
+use super::{Out, arg, done, fail, pos};
 use crate::session::seat_for;
 use crate::{SeatSession, Shared};
+use kiwi_core::duty::hand_lines;
 use kiwi_core::lead_lines::duty_lines;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
@@ -43,13 +44,46 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     }
 }
 
-/// lead.ts `lead`: `standby` and the bare view are ported; `hand` falls through.
+/// lead.ts `lead`: the bare view, `standby` and `hand` are ported.
 async fn lead(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     match pos(c, 0) {
         None => Some(view(shared, c).await),
         Some("standby") => Some(standby(shared, c).await),
+        Some("hand") => Some(hand(shared, c).await),
         _ => None,
     }
+}
+
+/// `kiwi lead hand NAME [--file checkpoint.md]`: hand the lead on duty to NAME, then print the take-over.
+async fn hand(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let to = pos(c, 1)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| fail(LEAD_USAGE))?;
+    let checkpoint = match arg(c, "file") {
+        Some(path) => {
+            let p = std::path::Path::new(path);
+            let full = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                c.cwd.join(p)
+            };
+            Some(std::fs::read_to_string(full).map_err(|e| fail(e.to_string()))?)
+        }
+        None => None,
+    };
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let (after, seq) = s
+        .hand_lead(&shared.store, to, checkpoint.as_deref())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let lines = hand_lines(&after, to, seq, crate::store::now_ms());
+    done(lines.join("\n"), json!(lines))
 }
 
 /// lead.ts holdLines: the holds on delivery, oldest first, as `T7 step “x”: held by …`.
