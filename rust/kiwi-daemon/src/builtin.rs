@@ -45,7 +45,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["agent", "start"] => start(shared, c).await,
         ["agent", "spawn"] => crate::cmds::spawn::cmd(shared, c).await,
         ["agent", "end"] => end(shared, c).await,
-        ["schedule"] => schedules(shared),
+        ["schedule"] => crate::cmds::work::schedule(shared, c).await,
         ["schedule", "add"] => schedule_add(shared, c),
         ["schedule", "drop"] => schedule_drop(shared, c),
         ["lock"] => locks(shared),
@@ -436,7 +436,7 @@ pub async fn end_agent(shared: &Arc<Shared>, channel: &str, agent: &str) -> Resu
     }
 }
 
-fn schedules(shared: &Shared) -> Out {
+pub(crate) fn schedules(shared: &Shared) -> Out {
     let rows = shared.store.schedules().map_err(|e| fail(e.to_string()))?;
     let text = if rows.is_empty() {
         "no schedules".into()
