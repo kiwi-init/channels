@@ -2,7 +2,7 @@
 //! Memory is ported here (packages/core/src/memory.ts, src/cli/commands/memory.ts); task commands
 //! follow in later changes.
 
-use super::{Out, arg, done, fail, pos};
+use super::{Out, arg, done, fail, fail_exit, pos};
 use crate::session::seat_for;
 use crate::session::send::Post;
 use crate::session::state::View;
@@ -169,11 +169,28 @@ async fn memory_set(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return save(shared, &seat, &topic, &value, verb, had, c).await;
     }
 
-    let value = pos(c, 1).or_else(|| arg(c, "value")).unwrap_or("").trim();
+    // The text: --file, else the words after the topic, else stdin (a note keeps its lines).
+    let words: Vec<&str> = (1..).map_while(|i| pos(c, i)).collect();
+    let file = arg(c, "file");
+    if file.is_some() && !words.is_empty() {
+        return Err(fail(format!(
+            "give the note's text as words or as --file, not both; {USAGE}"
+        )));
+    }
+    let text = match file {
+        Some(file) => std::fs::read_to_string(c.cwd.join(file))
+            .map_err(|e| fail(format!("can't read {file}: {e}")))?,
+        None if !words.is_empty() => words.join(" "),
+        None => arg(c, "value")
+            .or_else(|| arg(c, "stdin"))
+            .unwrap_or("")
+            .to_string(),
+    };
+    let value = text.trim();
     if !value.is_empty() {
         return save(shared, &seat, &topic, value, "saved", had, c).await;
     }
-    if let Some(file) = arg(c, "file") {
+    if let Some(file) = file {
         return Err(fail(format!(
             "{file} is empty: nothing to save in \"{topic}\""
         )));
@@ -232,9 +249,10 @@ fn read_note(view: &View, topic: &str) -> Out {
     } else {
         format!("; did you mean {}?", near.join(", "))
     };
-    Err(fail(format!(
-        "no memory note \"{topic}\" yet{hint}: kiwi memory lists them"
-    )))
+    Err(fail_exit(
+        format!("no memory note \"{topic}\" yet{hint}: kiwi memory lists them"),
+        2,
+    ))
 }
 
 /// Write `memory.TOPIC`, dropping the note's old key when it was saved under one.

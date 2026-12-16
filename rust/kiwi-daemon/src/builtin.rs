@@ -31,6 +31,7 @@ fn fail(e: impl Into<String>) -> Failure {
     Failure {
         error: e.into(),
         fix: None,
+        exit: None,
     }
 }
 
@@ -224,6 +225,7 @@ pub async fn launch(
         return Err(Failure {
             error: format!("{agent} is already running in {channel}"),
             fix: Some(format!("kiwi agent end {agent} --channel {channel}")),
+            exit: None,
         });
     }
     let (relay, room) = match invite {
@@ -499,6 +501,7 @@ fn schedule_drop(shared: &Shared, c: &CmdParams) -> Out {
         return Err(Failure {
             error: format!("no schedule #{id}"),
             fix: Some("kiwi schedule".into()),
+            exit: None,
         });
     }
     shared.clock.notify_one();
@@ -546,6 +549,7 @@ fn lock_take(shared: &Shared, c: &CmdParams) -> Out {
         return Err(Failure {
             error: format!("{} holds {name}", row.holder),
             fix: Some(format!("kiwi send @{} \"can I have {name}?\"", row.holder)),
+            exit: None,
         });
     }
     done(format!("{holder} holds {name}"), json!(row))

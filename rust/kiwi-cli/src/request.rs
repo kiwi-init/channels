@@ -77,6 +77,7 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
     let field = match p.as_slice() {
         ["send"] | ["reply"] => "text",
         ["memory", "set"] => "value",
+        ["memory"] if args.get("key").is_some_and(|v| !v.is_null()) => "value",
         ["msg", "query"] => "sql",
         ["task", "spec", "write" | "set"] => "text",
         ["task", "add"] => {

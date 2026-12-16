@@ -50,6 +50,8 @@ pub const VERSION: &str = match option_env!("KIWI_VERSION") {
 pub struct Failure {
     pub error: String,
     pub fix: Option<String>,
+    /// The exit code, when it isn't the usual 1.
+    pub exit: Option<i32>,
 }
 
 /// The `cmd` and `hook` verbs beyond what the daemon answers itself (kiwi-core's).

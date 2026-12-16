@@ -784,14 +784,15 @@ pub enum MemoryCmd {
     /// Set a shared note (the value from --file or stdin when left out)
     Set {
         key: String,
-        value: Option<String>,
+        /// The text, as several words if need be (joined with spaces)
+        value: Vec<String>,
         #[arg(long, value_name = "PATH")]
         file: Option<String>,
         #[arg(long, value_name = "DURATION")]
         ttl: Option<String>,
     },
     /// Remove a note
-    Clear { key: String },
+    Clear { key: Option<String> },
     /// The compacted history; with --file, propose folding history behind it
     Compact {
         #[arg(long, value_name = "PATH")]
