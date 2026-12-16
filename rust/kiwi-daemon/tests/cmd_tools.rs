@@ -104,3 +104,103 @@ fn a_versioned_install_is_named_by_its_link() {
     let plain = home.join("channels");
     assert_eq!(stable_bin(&plain), plain);
 }
+
+// ---- doctor (TS test/doctor.test.ts, the install and hooks checks) ----
+
+use kiwi_core::doctor::Finding;
+use kiwi_daemon::cmds::tools::doctor_findings;
+
+fn env_of(pairs: &[(&str, &str)]) -> Map<String, Value> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), json!(v)))
+        .collect()
+}
+
+#[test]
+fn says_kiwi_is_not_on_path_with_the_fix() {
+    let home = tempfile::tempdir().unwrap();
+    let env = env_of(&[
+        ("HOME", home.path().to_str().unwrap()),
+        ("PATH", ""),
+        (
+            "CLAUDE_CONFIG_DIR",
+            home.path().join("nope").to_str().unwrap(),
+        ),
+    ]);
+    let found = doctor_findings(home.path(), &env, Path::new("/nonexistent/channels"));
+    assert!(matches!(&found[0], Finding::Ok { what } if what.starts_with("version  ")));
+    match &found[1] {
+        Finding::Fix { what, how } => {
+            assert_eq!(what, "`kiwi` is not on PATH.");
+            assert!(how.contains("export PATH=\""));
+        }
+        other => panic!("expected a fix, got {other:?}"),
+    }
+}
+
+#[test]
+fn hooks_say_not_installed_when_settings_exist_without_them() {
+    let home = tempfile::tempdir().unwrap();
+    let claude = home.path().join("claude");
+    std::fs::create_dir_all(&claude).unwrap();
+    std::fs::write(claude.join("settings.json"), "{}").unwrap();
+    let env = env_of(&[
+        ("HOME", home.path().to_str().unwrap()),
+        ("PATH", ""),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+    ]);
+    let found = doctor_findings(home.path(), &env, Path::new("/nonexistent/channels"));
+    let last = found.last().unwrap();
+    assert_eq!(
+        last,
+        &Finding::fix(
+            "Claude Code hooks are not installed.",
+            "Run kiwi hooks install."
+        )
+    );
+}
+
+#[test]
+fn hooks_are_ok_once_installed() {
+    let home = tempfile::tempdir().unwrap();
+    let claude = home.path().join("claude");
+    std::fs::create_dir_all(&claude).unwrap();
+    let path = claude.join("settings.json");
+    install_settings(&path, "/opt/channels", false, None).unwrap();
+    let env = env_of(&[
+        ("HOME", home.path().to_str().unwrap()),
+        ("PATH", ""),
+        ("CLAUDE_CONFIG_DIR", claude.to_str().unwrap()),
+    ]);
+    let found = doctor_findings(home.path(), &env, Path::new("/nonexistent/channels"));
+    assert_eq!(
+        found.last().unwrap(),
+        &Finding::ok("hooks    Claude Code hooks are installed")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_different_kiwi_on_path_is_reported_with_its_version() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let bins = home.path().join("bins");
+    std::fs::create_dir_all(&bins).unwrap();
+    let kiwi = bins.join("kiwi");
+    std::fs::write(&kiwi, "#!/bin/sh\necho 'kiwi 0.0.1'\n").unwrap();
+    std::fs::set_permissions(&kiwi, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let env = env_of(&[
+        ("HOME", home.path().to_str().unwrap()),
+        ("PATH", bins.to_str().unwrap()),
+        (
+            "CLAUDE_CONFIG_DIR",
+            home.path().join("nope").to_str().unwrap(),
+        ),
+    ]);
+    let found = doctor_findings(home.path(), &env, Path::new("/nonexistent/channels"));
+    let mismatch = found.iter().find(
+        |f| matches!(f, Finding::Fix { what, .. } if what.starts_with("the kiwi on PATH is 0.0.1")),
+    );
+    assert!(mismatch.is_some(), "expected a version mismatch: {found:?}");
+}

@@ -18,6 +18,7 @@ pub mod claude_hooks;
 pub mod client;
 pub mod clock;
 pub mod delegation;
+pub mod doctor;
 pub mod duration;
 pub mod duty;
 pub mod event_words;

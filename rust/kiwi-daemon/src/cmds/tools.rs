@@ -10,6 +10,7 @@ use super::{Out, arg, done, fail};
 use crate::Shared;
 use crate::hooks::config;
 use kiwi_core::claude_hooks::{self as ch, Settings, State};
+use kiwi_core::doctor::{self as dr, Finding, PathBin};
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["hooks"] => Some(status(shared, c)),
         ["hooks", "install"] => Some(install(shared, c)),
         ["hooks", "uninstall"] => Some(uninstall(shared, c)),
+        ["doctor"] => Some(doctor(shared, c)),
         _ => None,
     }
 }
@@ -181,4 +183,220 @@ fn uninstall(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         format!("removed hooks from {}", path.display()),
         json!({ "path": path.display().to_string() }),
     )
+}
+
+/// The directories on a PATH value that are absolute, in order (TS checks each).
+fn path_dirs(path: &str) -> Vec<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|d| d.is_absolute())
+        .collect()
+}
+
+/// A file that can be run: a regular file with an execute bit (unix) or present (elsewhere).
+fn runnable(p: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(p) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Every runnable `kiwi` on PATH, first first, each real file once (TS kiwisOnPath).
+pub fn kiwis_on_path(path: &str) -> Vec<PathBin> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for dir in path_dirs(path) {
+        let bin = dir.join("kiwi");
+        if !runnable(&bin) {
+            continue;
+        }
+        let Ok(real) = std::fs::canonicalize(&bin) else {
+            continue;
+        };
+        let real = real.to_string_lossy().into_owned();
+        if seen.insert(real.clone()) {
+            out.push(PathBin {
+                path: bin.to_string_lossy().into_owned(),
+                real,
+            });
+        }
+    }
+    out
+}
+
+/// What `<bin> version` prints (its first line), or None if it fails or takes over 5 s (TS binVersion).
+pub fn version_of_bin(bin: &str) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(bin)
+        .arg("version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
+    out.trim()
+        .lines()
+        .next()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+}
+
+/// The last word of a `kiwi version` line: its version.
+fn last_word(line: &str) -> &str {
+    line.rsplit(' ').next().unwrap_or(line)
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// The findings the doctor makes here (TS checkInstall, checkShadowed, checkHooks), in TS order.
+/// `exe` is the running binary, `home` the kiwi home.
+pub fn doctor_findings(home: &Path, env: &Map<String, Value>, exe: &Path) -> Vec<Finding> {
+    let path = env_str(env, "PATH").unwrap_or("");
+    let mut found = vec![Finding::ok(format!("version  {}", crate::VERSION))];
+    let bins = kiwis_on_path(path);
+    match bins.first() {
+        None => found.push(Finding::fix(
+            "`kiwi` is not on PATH.",
+            format!(
+                "Add this to your shell profile: export PATH=\"{}:$PATH\"",
+                home.join("bin").display()
+            ),
+        )),
+        Some(first) => {
+            found.push(Finding::ok(format!("PATH     {}", first.path)));
+            if !same_file(Path::new(&first.path), exe) {
+                match version_of_bin(&first.path) {
+                    None => found.push(Finding::fix(
+                        "the kiwi on PATH did not print a version.",
+                        "Reinstall kiwi so `kiwi version` works.",
+                    )),
+                    Some(line) if last_word(&line) != crate::VERSION => found.push(Finding::fix(
+                        format!(
+                            "the kiwi on PATH is {}; this command is {}.",
+                            last_word(&line),
+                            crate::VERSION
+                        ),
+                        "Reinstall so the shell and this checkout are the same version.",
+                    )),
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    if let Some(finding) = shadowed_finding(&bins, env) {
+        found.push(finding);
+    }
+    found.push(hooks_finding(env, home));
+    found
+}
+
+/// TS checkShadowed: versions are asked for only when Homebrew's kiwi is behind another one.
+fn shadowed_finding(bins: &[PathBin], env: &Map<String, Value>) -> Option<Finding> {
+    let brew_at = bins.iter().position(|b| b.real.contains("/Cellar/kiwi/"))?;
+    if brew_at == 0 {
+        return None;
+    }
+    let old = version_of_bin(&bins[0].path);
+    let brew = version_of_bin(&bins[brew_at].path);
+    let home_str = home_dir(env)?.to_string_lossy().into_owned();
+    let profiles = marked_profiles(env);
+    dr::shadowed(bins, &home_str, old.as_deref(), brew.as_deref(), &profiles)
+}
+
+const PATH_MARKS: [&str; 2] = [
+    "# Added by the Channels app",
+    "# Added by the kiwi installer",
+];
+
+/// The shell profiles that carry a PATH line Kiwi's installers added (TS markedProfiles).
+fn marked_profiles(env: &Map<String, Value>) -> Vec<String> {
+    let Some(home) = home_dir(env) else {
+        return Vec::new();
+    };
+    let zsh = env_str(env, "ZDOTDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.clone());
+    let files = [
+        zsh.join(".zshrc"),
+        zsh.join(".zprofile"),
+        home.join(".bash_profile"),
+        home.join(".bashrc"),
+        home.join(".profile"),
+        home.join(".config").join("fish").join("config.fish"),
+    ];
+    files
+        .iter()
+        .filter(|f| {
+            std::fs::read_to_string(f)
+                .map(|t| PATH_MARKS.iter().any(|m| t.contains(m)))
+                .unwrap_or(false)
+        })
+        .map(|f| f.to_string_lossy().into_owned())
+        .collect()
+}
+
+fn home_dir(env: &Map<String, Value>) -> Option<PathBuf> {
+    env_str(env, "HOME").map(PathBuf::from)
+}
+
+/// TS checkHooks: Claude Code's hooks, unless there is no Claude Code here.
+fn hooks_finding(env: &Map<String, Value>, home: &Path) -> Finding {
+    let dir = env_str(env, "CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| home_dir(env).map(|h| h.join(".claude")));
+    let claude_dir_exists = dir.as_ref().is_some_and(|d| d.exists());
+    let (unreadable, installed) =
+        match settings_path(env).and_then(|p| state_at(&p, version_of(env))) {
+            Ok(st) => (false, ch::installed(st)),
+            Err(_) => (true, false),
+        };
+    let config_off = config::load(home)
+        .map(|cfg| cfg.get("claudeHooks").and_then(Value::as_str) == Some("off"))
+        .unwrap_or(false);
+    dr::hooks(claude_dir_exists, unreadable, installed, config_off)
+}
+
+fn doctor(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if c.args.get("fix").and_then(Value::as_bool).unwrap_or(false) {
+        return Err(fail(
+            "doctor --fix isn't in the Rust daemon yet; use the TypeScript kiwi for it",
+        ));
+    }
+    let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
+    let findings = doctor_findings(&shared.home, &c.env, &exe);
+    done(dr::render(&findings), dr::to_json(&findings))
 }
