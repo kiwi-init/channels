@@ -47,8 +47,16 @@ const ENV_NEVER: &[&str] = &["KEY", "TOKEN", "SECRET", "PASSWORD"];
 /// (same user, private socket) tells a headless or launched session by it.
 const ENV_SEAT: &[&str] = &["KIWI_SEAT_TOKEN", "CHANNELS_SEAT_TOKEN"];
 
+/// The CLI's own pid, sent as `CHANNELS_CALLER_PID`. The daemon walks up from it to find the
+/// harness that ran this command (`here()` in the TypeScript CLI read the same chain).
+pub const CALLER_PID: &str = "CHANNELS_CALLER_PID";
+
 pub fn env() -> Map<String, Value> {
     let mut m = Map::new();
+    m.insert(
+        CALLER_PID.into(),
+        Value::String(std::process::id().to_string()),
+    );
     for (k, v) in std::env::vars_os() {
         let (Some(k), Some(v)) = (k.to_str(), v.to_str()) else {
             continue;
