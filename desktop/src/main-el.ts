@@ -214,6 +214,8 @@ function showWindow(): void {
   else host.showWindow();
 }
 
+const linuxIcon = (): string | undefined => [path.join(process.resourcesPath, "icon.png"), path.join(app.getAppPath(), "icon.png")].find((f) => fs.existsSync(f));
+
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     title: "Channels",
@@ -223,7 +225,7 @@ function createWindow(): BrowserWindow {
     minHeight: WINDOW_SIZE.minHeight,
     show: false,
     backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
-    ...(mac ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: TRAFFIC_LIGHTS } : process.platform === "linux" ? { frame: false } : { autoHideMenuBar: true }),
+    ...(mac ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: TRAFFIC_LIGHTS } : process.platform === "linux" ? { frame: false, icon: linuxIcon() } : { autoHideMenuBar: true }),
     webPreferences: {
       preload: path.join(app.getAppPath(), "preload.cjs"),
       sandbox: true,
