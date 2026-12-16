@@ -36,7 +36,7 @@ permissions:
 env:
   # Which CLI the app under test carries: ts (the TypeScript kiwi) or rust (rust/, `channels`).
   # Kept in step with RUST_KIWI in release-build.yml: rust once the release ships the Rust CLI.
-  APP_CLI: ts
+  APP_CLI: rust
 
 jobs:
   linux:
