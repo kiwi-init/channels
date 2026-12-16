@@ -58,6 +58,8 @@ pub struct Session {
     roster_checked_at: i64,
     /// What this seat has seen signed (`seenSettingsAt`), so a relay can't serve older settings.
     pub seen_marks: serde_json::Map<String, Value>,
+    /// The owner's settings ask for packed (deflated) payloads.
+    pub(crate) packs: bool,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -97,6 +99,7 @@ impl Session {
             rooms_checked_at: 0,
             roster_checked_at: 0,
             seen_marks: serde_json::Map::new(),
+            packs: false,
         }
     }
 
@@ -107,6 +110,22 @@ impl Session {
     /// The relay took a message of ours at `seq`: the next sync fetches up to it.
     pub fn owe(&mut self, seq: i64) {
         self.owed = self.owed.max(seq);
+    }
+
+    /// ch.onSent: a message of ours the relay took at `seq`. When it is the next one, it
+    /// joins the log as it will read back; otherwise the next sync fetches up to it.
+    pub(crate) fn sent(&mut self, store: &Store, seq: i64, opened: Option<history::Opened>) {
+        let _ = store;
+        let log = self.log.get_or_insert_with(Vec::new);
+        let next = last_seq(log) + 1 == seq;
+        let m = opened
+            .filter(|_| next)
+            .and_then(|o| self.reader.message(&o))
+            .map(|m| self.reader.settle(&m));
+        match m {
+            Some(m) => self.log.get_or_insert_with(Vec::new).push(m),
+            None => self.owe(seq),
+        }
     }
 
     /// A new look: the next sync asks the relay again.
@@ -353,6 +372,11 @@ impl Session {
         };
         let settings = super::info::settings(&mut self.access, &info, &mut self.seen_marks).await;
         let o = settings.map(Value::Object);
+        self.packs = o
+            .as_ref()
+            .and_then(|o| o.get("compress"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         if again || self.rooms_floor.is_none() {
             self.rooms_floor = Some(o.as_ref().and_then(kiwi_core::settings::rooms));
         }
@@ -520,26 +544,54 @@ mod tests {
     async fn relay_with(envs: Vec<Value>, members: Value) -> (String, tokio::task::JoinHandle<()>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
+        let mut envs = envs;
         let h = tokio::spawn(async move {
             loop {
                 let Ok((mut s, _)) = l.accept().await else {
                     return;
                 };
-                let mut buf = vec![0u8; 8192];
-                let n = s.read(&mut buf).await.unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]).to_string();
-                let since: i64 = req
-                    .split("since=")
-                    .nth(1)
-                    .and_then(|r| r.split(['&', ' ']).next())
-                    .and_then(|x| x.parse().ok())
-                    .unwrap_or(0);
-                let list: Vec<&Value> = envs
-                    .iter()
-                    .filter(|e| e["seq"].as_i64().unwrap() > since)
-                    .collect();
-                let body =
-                    json!({"messages": list, "head": envs.len(), "members": members}).to_string();
+                let mut buf = Vec::new();
+                let mut chunk = vec![0u8; 8192];
+                loop {
+                    let n = s.read(&mut chunk).await.unwrap_or(0);
+                    buf.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    let Some(end) = text.find("\r\n\r\n") else {
+                        if n == 0 { break } else { continue }
+                    };
+                    let len: usize = text[..end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse().unwrap_or(0))
+                        })
+                        .unwrap_or(0);
+                    if n == 0 || buf.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+                let req = String::from_utf8_lossy(&buf).to_string();
+                let body = if req.starts_with("POST /v1/rooms/ROOM/messages") {
+                    let sent: Value =
+                        serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("{}"))
+                            .unwrap_or_default();
+                    let seq = envs.len() as i64 + 1;
+                    envs.push(json!({"seq": seq, "ts": 2000 + seq, "e": sent["e"], "iv": sent["iv"], "ct": sent["ct"]}));
+                    json!({"seq": seq, "ts": 2000 + seq}).to_string()
+                } else {
+                    let since: i64 = req
+                        .split("since=")
+                        .nth(1)
+                        .and_then(|r| r.split(['&', ' ']).next())
+                        .and_then(|x| x.parse().ok())
+                        .unwrap_or(0);
+                    let list: Vec<&Value> = envs
+                        .iter()
+                        .filter(|e| e["seq"].as_i64().unwrap() > since)
+                        .collect();
+                    json!({"messages": list, "head": envs.len(), "members": members}).to_string()
+                };
                 let res = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
@@ -615,6 +667,54 @@ mod tests {
         );
         let again = s.unread(&store, 5_000, &d).await.unwrap();
         assert!(again.messages.is_empty());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_fact_set_reads_back() {
+        let ash = kiwi_proto::Identity::generate("ash");
+        let wren = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+        let (url, server) = relay_with(vec![envelope(&ash, &key, 1, "hi")], members).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        let access = Access {
+            relay: url,
+            room: "ROOM".into(),
+            owner_pk: ash.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id: wren,
+        };
+        let mut s = Session::new("ch", dir.path().to_path_buf(), access.clone());
+        s.state(&store, 5_000).await.unwrap();
+        let seq = s.set_fact(&store, "deploy", "frozen", None).await.unwrap();
+        assert_eq!(seq, 2);
+        let state = s.confirm(&store, seq).await.unwrap();
+        assert!(
+            serde_json::to_string(&state.facts)
+                .unwrap()
+                .contains("frozen")
+        );
+
+        // Another session reads it from the relay.
+        let other_dir = tempfile::tempdir().unwrap();
+        let other_store = Store::memory().unwrap();
+        let mut other = Session::new("ch", other_dir.path().to_path_buf(), access);
+        let view = other.state(&other_store, 6_000).await.unwrap();
+        assert!(
+            serde_json::to_string(&view.state.facts)
+                .unwrap()
+                .contains("frozen")
+        );
+        let del = s.del_fact(&store, "deploy").await.unwrap();
+        let state = s.confirm(&store, del).await.unwrap();
+        assert!(
+            !serde_json::to_string(&state.facts)
+                .unwrap()
+                .contains("frozen")
+        );
         server.abort();
     }
 
