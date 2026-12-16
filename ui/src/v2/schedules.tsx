@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, SCHEDULE_PROMPT_MAX, scheduleNameOf, schedulesOf, scheduleText, type Day, type Schedule, type When } from "@kiwi/core/schedules.ts"
+import { isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, SCHEDULE_PROMPT_MAX, scheduleFacts, scheduleNameOf, schedulesOf, scheduleText, type Day, type Schedule, type When } from "@kiwi/core/schedules.ts"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
@@ -52,14 +52,13 @@ export function SchedulesPage({ channel }: { channel: Channel }) {
   const can = channel.youOwn || !!channel.youTrusted
   const save = (s: Schedule, was?: string) => {
     haptic("generic")
-    if (was && was !== s.name) app.actions.clearFact(channel.code, `${SCHEDULE_FACT}${was}`)
+    if (was && was !== s.name) for (const key of scheduleFacts(was, facts)) app.actions.clearFact(channel.code, key)
     app.actions.setFact(channel.code, `${SCHEDULE_FACT}${s.name}`, scheduleText(s))
     setEditing(null)
   }
   const remove = (name: string) => {
     haptic("levelChange")
-    app.actions.clearFact(channel.code, `${SCHEDULE_FACT}${name}`)
-    if (facts.has(`${RAN_FACT}${name}`)) app.actions.clearFact(channel.code, `${RAN_FACT}${name}`)
+    for (const key of scheduleFacts(name, facts)) app.actions.clearFact(channel.code, key)
     setEditing(null)
   }
   const now = useNow(60_000)
