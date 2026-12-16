@@ -689,6 +689,14 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if body.trim().is_empty() {
         return Err(fail(ASK_USAGE));
     }
+    if c.args
+        .get("handoff")
+        .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
+    {
+        return Err(fail(
+            "--handoff isn't in the Rust daemon yet: nothing was sent",
+        ));
+    }
     let opts = send_opts(c)?;
     let task = opts.task;
     let re = opts.re.as_ref().and_then(|r| r.first().copied());
@@ -825,7 +833,7 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         };
         crate::session::post::EscalateAsk {
             task,
-            holds: Some(holds),
+            holds: Some(holds.clone()),
             step: Some(step),
             ..Default::default()
         }
@@ -857,9 +865,9 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         crate::session::post::EscalateAsk {
             choices: (!choices.is_empty()).then_some(choices),
             task,
-            holds: (!holds.is_empty()).then_some(holds),
-            decision,
-            area,
+            holds: (!holds.is_empty()).then_some(holds.clone()),
+            decision: decision.clone(),
+            area: area.clone(),
             ..Default::default()
         }
     };
@@ -873,6 +881,45 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     };
     let mut s = seat.lock().await;
     s.look_again();
+    let also_flag = c.args.get("also").and_then(Value::as_bool) == Some(true);
+    let mut ids: Vec<i64> = Vec::new();
+    for id in task.into_iter().chain(holds.iter().copied()) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if !ids.is_empty()
+        && !also_flag
+        && area.is_none()
+        && !is_step
+        && decision.as_deref() != Some("irreversible")
+    {
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let open = kiwi_core::state::asks::open_asks_on_work(&view.state, &ids)
+            .into_iter()
+            .find(|a| Some(a.seq) != re);
+        if let Some(open) = open {
+            let line = format!(
+                "already open on {}: #{} {} → {}: {}",
+                on_work_names(&view.state, &ids, open),
+                open.seq,
+                open.from,
+                open.to.as_deref().unwrap_or(&[]).join(", "),
+                first_line(&open.body)
+            );
+            return Ok(json!({
+                "text": line,
+                "stderr": format!(
+                    "channels: one open decision per task: if it's the same question, wait for #{}'s answer; if it's another one on the same work, send it again with --also and it joins #{}'s card in Needs you",
+                    open.seq, open.seq
+                ),
+                "exit": 1,
+            }));
+        }
+    }
     let esc = s
         .escalate(&shared.store, &body, re, ask)
         .await
@@ -891,20 +938,43 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 "decides it or asks a person",
             )
         };
-        return done(
-            format!(
-                "sent #{seq} to {lead}, the Lead{carries}{held_text}: your personality doesn't ask people, so the Lead {next}; {hint}"
-            ),
-            json!({ "seq": seq }),
+        let mut text = format!(
+            "sent #{seq} to {lead}, the Lead{carries}{held_text}: your personality doesn't ask people, so the Lead {next}; {hint}"
         );
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let decided = decided_lines(&view.state, &view.messages, &ids);
+        if !decided.is_empty() {
+            text = format!("{text}\n{}", decided.join("\n"));
+        }
+        return done(text, json!({ "seq": seq }));
     }
     let to = esc.to.join(" and ");
-    let text = if is_step {
+    let mut text = if is_step {
         format!("escalated #{seq} to {to} with a step{held_text}{also}; {hint}")
     } else {
         let with = choice_count.map_or(String::new(), |n| format!(" with {n} options"));
         format!("escalated #{seq} to {to}{with}{held_text}{also}; {hint}")
     };
+    if !ids.is_empty() {
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let lines = same_work_lines(
+            &view.state,
+            &view.messages,
+            &s.me().to_string(),
+            &esc.to,
+            &ids,
+            seq,
+        );
+        if !lines.is_empty() {
+            text = format!("{text}\n{}", lines.join("\n"));
+        }
+    }
     let data = json!({ "seq": seq, "to": esc.to, "also": esc.also });
     if named.is_empty() {
         return Ok(json!({
@@ -914,6 +984,79 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         }));
     }
     done(text, data)
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or("")
+}
+
+fn on_work_names(
+    state: &kiwi_core::state::ChannelState,
+    ids: &[i64],
+    m: &kiwi_core::wire::Message,
+) -> String {
+    ids.iter()
+        .filter(|id| m.task == Some(**id) || m.holds.iter().flatten().any(|h| h == *id))
+        .map(|id| {
+            if state.tasks.contains_key(id) {
+                kiwi_core::state::tasks::task_id(*id)
+            } else {
+                format!("#{id}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn decided_lines(
+    state: &kiwi_core::state::ChannelState,
+    messages: &[kiwi_core::wire::Message],
+    ids: &[i64],
+) -> Vec<String> {
+    kiwi_core::state::asks::decided_on_work(state, messages, ids, 3)
+        .into_iter()
+        .map(|d| {
+            format!(
+                "decided before on this work: #{} {}: {} → {}: {}",
+                d.ask.seq,
+                d.ask.from,
+                first_line(&d.ask.body),
+                d.answer.from,
+                first_line(&d.answer.body)
+            )
+        })
+        .collect()
+}
+
+/// messaging.ts sameWork: what was decided before on this work, then the other open asks to the
+/// same people on it, each with the line that closes a duplicate.
+fn same_work_lines(
+    state: &kiwi_core::state::ChannelState,
+    messages: &[kiwi_core::wire::Message],
+    me: &str,
+    to: &[String],
+    ids: &[i64],
+    seq: i64,
+) -> Vec<String> {
+    let mut lines = decided_lines(state, messages, ids);
+    for a in kiwi_core::state::asks::asks_on_same_work(state, me, to, ids)
+        .into_iter()
+        .filter(|a| a.seq != seq)
+    {
+        lines.push(format!(
+            "also open on {}: #{} {} → {}: {}",
+            on_work_names(state, ids, a),
+            a.seq,
+            a.from,
+            a.to.as_deref().unwrap_or(&[]).join(", "),
+            first_line(&a.body)
+        ));
+        lines.push(format!(
+            "  if it's the same decision, close yours: channels ask-human --close {seq} \"same as #{}\"",
+            a.seq
+        ));
+    }
+    lines
 }
 
 async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
