@@ -65,6 +65,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["memory"] => memory(shared, c).await,
         ["memory", "set"] => memory_set(shared, c).await,
         ["memory", "clear"] => memory_clear(shared, c).await,
+        ["note"] => note(shared, c).await,
         ["compact"] => compact(shared, c).await,
         ["task"] | ["task", "list"] => task_list(shared, c).await,
         ["task", "outcomes"] => task_outcomes(shared, c).await,
@@ -204,6 +205,60 @@ async fn memory_set(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 }
 
 /// `memory clear TOPIC`: forget a note.
+/// `note KEY [VALUE]` (facts.ts `note`): a setting (flow, role.*, route.*) is kept under its key
+/// as it is; any other key is a memory note.
+async fn note(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let Some(key) = pos(c, 0) else {
+        return Err(fail("usage: channels note KEY [VALUE] [--ttl 7d] [--clear]"));
+    };
+    let clear = c.args.get("clear").and_then(Value::as_bool) == Some(true);
+    if !kiwi_core::memory::is_setting_key(key) {
+        return if clear {
+            memory_clear(shared, c).await
+        } else {
+            memory_set(shared, c).await
+        };
+    }
+    let seat = seat(shared, c)?;
+    if clear {
+        let view = view_of(shared, &seat).await?;
+        if !view.state.facts.contains_key(key) {
+            return Err(fail_exit(format!("no setting \"{key}\" to clear"), 2));
+        }
+        let mut s = seat.lock().await;
+        s.del_fact(&shared.store, key)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        return done(format!("cleared {key}"), Value::Null);
+    }
+    let value = pos(c, 1).unwrap_or("").to_owned();
+    if !value.trim().is_empty() {
+        let ttl_raw = arg(c, "ttl");
+        let ttl = ttl_raw
+            .map(|raw| parse_duration(raw).map_err(fail))
+            .transpose()?;
+        let mut s = seat.lock().await;
+        s.set_fact(&shared.store, key, &value, ttl)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let shown = match ttl_raw {
+            Some(t) => format!("{key} = {value} (for {t})"),
+            None => format!("{key} = {value}"),
+        };
+        return done(shown, Value::Null);
+    }
+    if arg(c, "ttl").is_some() {
+        return Err(fail(
+            "usage: kiwi note KEY VALUE --ttl 7d (a value to keep for that long)",
+        ));
+    }
+    let view = view_of(shared, &seat).await?;
+    match view.state.facts.get(key) {
+        Some(f) => done(f.value.clone(), Value::Null),
+        None => Err(fail_exit(format!("no setting \"{key}\""), 2)),
+    }
+}
+
 async fn memory_clear(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let Some(raw) = pos(c, 0) else {
         return Err(fail(USAGE));
