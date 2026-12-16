@@ -2,8 +2,7 @@
 //! words are TS's, and the rules that pick a finding are here. The daemon's tools group reads
 //! the PATH, the files and the binaries, and hands them to these functions.
 //!
-//! Not ported yet (in TS doctor.ts): the relay check (DNS, /v1/config and the clock against it),
-//! the login check (the machine key file), and `doctor --fix`.
+//! Every check of TS doctor.ts is here; the daemon reads the files and asks the relay.
 
 use serde_json::{Value, json};
 
@@ -152,6 +151,91 @@ pub fn hooks(
     )
 }
 
+/// The clock check (TS clockAgainst). `relay_now` is the relay's time in Unix milliseconds, as
+/// it answered; `here` is this computer's time, measured around that answer.
+pub fn clock(relay_now: Option<f64>, here: f64) -> Finding {
+    const AFTER_SKEW_MS: f64 = 10_000.0;
+    let Some(relay_now) = relay_now.filter(|n| n.is_finite()) else {
+        return Finding::fix(
+            "The relay doesn't say what time it is, so it takes no quiet-task marks.",
+            "Update the relay.",
+        );
+    };
+    let off = relay_now - here;
+    let secs = format!("{:.1}", off.abs() / 1000.0);
+    let side = if off > 0.0 { "behind" } else { "ahead of" };
+    if off.abs() <= AFTER_SKEW_MS / 2.0 {
+        return Finding::ok(format!("clock    {secs}s {side} the relay's"));
+    }
+    Finding::fix(
+        format!(
+            "This computer's clock is {secs}s {side} the relay's, and quiet-task marks are held when the two differ by more than {}s.",
+            AFTER_SKEW_MS / 1000.0
+        ),
+        "Turn on network time on this computer (timedatectl set-ntp true, or its date and time settings), then run kiwi doctor again.",
+    )
+}
+
+/// What this computer's key file says (TS checkPaired, after machine.ts's loadMachine).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Login {
+    /// The key file exists but can't be read, and there is no good backup.
+    Unreadable(String),
+    /// Paired: a person's cert or device list is on the computer. `name` is the person's, when known.
+    Device { name: Option<String>, label: String },
+    /// No pairing: agents here ask to join and wait for the owner.
+    NotPaired,
+}
+
+/// The login finding (TS checkPaired). Never a failure for a computer that isn't paired.
+pub fn login(state: &Login) -> Finding {
+    match state {
+        Login::Unreadable(err) => {
+            Finding::fix("This computer's key file can't be read.", err.clone())
+        }
+        Login::Device { name, label } => Finding::ok(format!(
+            "login    one of {}'s devices ({label}): its agents get in on their own",
+            name.as_deref().unwrap_or("your")
+        )),
+        Login::NotPaired => Finding::ok(
+            "login    no: agents here ask to join and wait for the owner (kiwi login adds this computer to your devices)",
+        ),
+    }
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+
+    #[test]
+    fn login_findings_follow_ts_words() {
+        assert_eq!(
+            login(&Login::NotPaired),
+            Finding::ok(
+                "login    no: agents here ask to join and wait for the owner (kiwi login adds this computer to your devices)"
+            )
+        );
+        assert_eq!(
+            login(&Login::Device {
+                name: Some("Ana".into()),
+                label: "laptop".into()
+            }),
+            Finding::ok("login    one of Ana's devices (laptop): its agents get in on their own")
+        );
+        assert_eq!(
+            login(&Login::Device {
+                name: None,
+                label: "laptop".into()
+            }),
+            Finding::ok("login    one of your's devices (laptop): its agents get in on their own")
+        );
+        assert!(matches!(
+            login(&Login::Unreadable("x".into())),
+            Finding::Fix { .. }
+        ));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +331,31 @@ mod tests {
             hooks(true, false, false, false),
             Finding::Fix { .. }
         ));
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn clock_within_half_the_skew_is_ok_and_reports_the_side() {
+        assert_eq!(
+            clock(Some(1_000_000.0), 1_000_000.0),
+            Finding::ok("clock    0.0s ahead of the relay's")
+        );
+        assert_eq!(
+            clock(Some(1_002_500.0), 1_000_000.0),
+            Finding::ok("clock    2.5s behind the relay's")
+        );
+    }
+
+    #[test]
+    fn clock_far_off_is_a_fix_and_a_missing_time_is_too() {
+        assert!(matches!(
+            clock(Some(1_030_000.0), 1_000_000.0),
+            Finding::Fix { .. }
+        ));
+        assert!(matches!(clock(None, 1.0), Finding::Fix { .. }));
     }
 }

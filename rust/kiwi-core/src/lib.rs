@@ -15,6 +15,7 @@ pub mod changes;
 pub mod checkpoint_schedule;
 pub mod checks;
 pub mod claude_hooks;
+pub mod cleanup;
 pub mod client;
 pub mod clock;
 pub mod delegation;
