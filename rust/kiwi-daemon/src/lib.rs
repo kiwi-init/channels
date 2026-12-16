@@ -19,6 +19,7 @@ pub mod lock;
 pub mod minisign;
 mod mux;
 pub mod paths;
+pub mod presence;
 pub mod relay;
 pub mod session;
 pub mod sock;
