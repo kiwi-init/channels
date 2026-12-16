@@ -16,6 +16,7 @@ pub mod receive;
 pub mod relay_api;
 pub mod send;
 pub mod state;
+pub mod tasks;
 
 use serde_json::{Map, Value};
 use std::path::Path;
