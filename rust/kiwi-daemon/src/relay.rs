@@ -51,6 +51,20 @@ pub trait Dialer: Send + Sync + 'static {
     fn open(&self, _seat: &SeatKey, frame: &Value) -> Option<Value> {
         Some(frame.clone())
     }
+    /// Open an `eph` frame (a presence beacon) with the channel's current key: the beacon
+    /// without its epoch, and whether its signature checks out. None when it can't.
+    fn open_eph(&self, _seat: &SeatKey, _frame: &Value) -> Option<(Value, bool)> {
+        None
+    }
+    /// This seat's presence beacon with `fields` (`client`, `ts` and the rest), signed by
+    /// the seat's key and sealed with the current epoch's: the `eph` frame to send.
+    fn seal_eph(
+        &self,
+        _seat: &SeatKey,
+        _fields: &serde_json::Map<String, Value>,
+    ) -> Option<String> {
+        None
+    }
 }
 
 /// What a link tells the seat's owner.

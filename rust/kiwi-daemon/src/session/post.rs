@@ -128,6 +128,34 @@ pub struct Placed {
     pub under: Option<(i64, String)>,
 }
 
+/// protocol.ts HANDOFF_MAX_SECONDS: the longest a browser handoff link lasts.
+pub const HANDOFF_MAX_SECONDS: i64 = 3600;
+
+/// What an escalation asks besides its text (messaging.ts escalate's `ask`, `handoff`).
+#[derive(Debug, Clone, Default)]
+pub struct EscalateAsk {
+    pub choices: Option<Vec<String>>,
+    pub task: Option<i64>,
+    pub holds: Option<Vec<i64>>,
+    pub decision: Option<String>,
+    pub area: Option<String>,
+    pub step: Option<kiwi_core::wire::Step>,
+    pub id: Option<String>,
+    pub permission: Option<serde_json::Value>,
+    /// A browser handoff (`{url, vendor, expiresAt, …}`).
+    pub handoff: Option<serde_json::Value>,
+}
+
+/// Where an escalation went: its seq, whom it went to, the other deciders who see it,
+/// and the Lead when it was handed to the Lead instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Escalated {
+    pub seq: i64,
+    pub to: Vec<String>,
+    pub also: Vec<String>,
+    pub lead: Option<String>,
+}
+
 impl Session {
     /// Whether this seat's reader knows room `id` (client send.ts `known`).
     fn knows_room(&self, id: &str) -> bool {
@@ -429,6 +457,175 @@ impl Session {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// messaging.ts escalate: ask the channel's people (or, while a Lead leads, the Lead)
+    /// to decide or do something, optionally in answer to `re`.
+    pub async fn escalate(
+        &mut self,
+        store: &Store,
+        body: &str,
+        re: Option<i64>,
+        ask: EscalateAsk,
+    ) -> Result<Escalated, SendError> {
+        use kiwi_core::state::asks::{HandedOver, direct_thread_start, handed_over, lead_for_ask};
+        if body.trim().is_empty() {
+            let what = if ask.step.is_some() {
+                "doing"
+            } else {
+                "deciding"
+            };
+            return Err(rejected(format!(
+                "say what needs {what}: the text is empty"
+            )));
+        }
+        let view = self.state(store, crate::store::now_ms()).await?;
+        let (messages, state) = (view.messages, view.state);
+        let me = self.me().to_string();
+        if state.members.get(&me).is_some_and(is_person) {
+            return Err(rejected(
+                "escalating is for agents: you're a person, so you decide",
+            ));
+        }
+        if let Some(h) = &ask.handoff {
+            let exp = h
+                .get("expiresAt")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            if exp - crate::store::now_ms() > HANDOFF_MAX_SECONDS * 1000 + 5000 {
+                return Err(rejected(format!(
+                    "a browser handoff link lasts at most {} minutes",
+                    HANDOFF_MAX_SECONDS / 60
+                )));
+            }
+        }
+        if let Some(r) = re
+            && !messages.iter().any(|m| m.seq == r)
+        {
+            return Err(rejected(format!("no message #{r}")));
+        }
+        let to = kiwi_core::state::people::escalation_targets(&state.members, &me);
+        if to.is_empty() {
+            return Err(rejected("there's no person in this channel to escalate to"));
+        }
+        if ask.choices.is_some() && ask.handoff.is_some() {
+            return Err(rejected(
+                "a browser handoff has its own Done and Couldn't answers; leave out the options",
+            ));
+        }
+        if let Some(unknown) = ask
+            .holds
+            .iter()
+            .flatten()
+            .find(|id| !state.tasks.contains_key(*id) && !state.ask_heads.contains_key(*id))
+        {
+            return Err(rejected(format!(
+                "{unknown} is neither a task nor a person's message here: --holds names tasks like T7 and asks like #18"
+            )));
+        }
+        if let (Some(task), Some(r)) = (ask.task, re) {
+            let place = state.place_of.get(&r);
+            if !matches!(place, Some(Place::Task { task: t }) if *t == task) {
+                let tid = kiwi_core::state::tasks::task_id;
+                let where_ = match place {
+                    Some(Place::Task { task: t }) => format!("in {}'s thread", tid(*t)),
+                    Some(Place::Dm { .. }) => "in a direct thread".into(),
+                    _ => "in the main conversation".into(),
+                };
+                return Err(rejected(format!(
+                    "#{r} is {where_}, and an answer to it goes there, not in {}'s thread: leave out the task or the message it answers",
+                    tid(task)
+                )));
+            }
+        }
+        let lead = if ask.handoff.is_some()
+            || ask.permission.is_some()
+            || ask.decision.as_deref() == Some("irreversible")
+        {
+            None
+        } else {
+            lead_for_ask(&state, &me)
+        };
+        let opener_person = lead.is_some()
+            && re
+                .and_then(|r| direct_thread_start(&state, r))
+                .and_then(|start| messages.iter().find(|m| m.seq == start))
+                .and_then(|m| state.members.get(&m.from))
+                .is_some_and(is_person);
+        if let Some(lead) = lead.filter(|_| !opener_person) {
+            let holds: Option<Vec<String>> = ask.holds.as_ref().map(|hs| {
+                hs.iter()
+                    .map(|id| {
+                        if state.tasks.contains_key(id) {
+                            kiwi_core::state::tasks::task_id(*id)
+                        } else {
+                            format!("#{id}")
+                        }
+                    })
+                    .collect()
+            });
+            let text = handed_over(
+                &me,
+                body,
+                &HandedOver {
+                    choices: ask.choices.as_deref(),
+                    holds: holds.as_deref().filter(|h| !h.is_empty()),
+                    decision: ask.decision.as_deref(),
+                    area: ask.area.as_deref(),
+                    step: ask.step.as_ref(),
+                },
+            );
+            let opts = SendOptions {
+                to: Some(vec![lead.clone()]),
+                kind: Some("blocking".into()),
+                task: ask.task,
+                re: re.map(|r| vec![r]),
+                ..SendOptions::default()
+            };
+            let seq = self.post_msg(store, &text, opts).await?;
+            self.confirm(store, seq).await?;
+            return Ok(Escalated {
+                seq,
+                to: vec![lead.clone()],
+                also: Vec::new(),
+                lead: Some(lead),
+            });
+        }
+        let quiet = ask.handoff.is_some() || ask.permission.is_some() || ask.step.is_some();
+        let opts = SendOptions {
+            to: Some(to.clone()),
+            kind: Some("blocking".into()),
+            esc: true,
+            handoff: ask.handoff,
+            choices: ask.choices,
+            task: ask.task,
+            holds: ask.holds.filter(|h| !h.is_empty()),
+            decision: ask.decision,
+            area: ask.area,
+            step: ask.step.as_ref().and_then(|s| serde_json::to_value(s).ok()),
+            id: ask.id,
+            permission: ask.permission,
+            re: re.map(|r| vec![r]),
+            ..SendOptions::default()
+        };
+        let seq = self.post_msg(store, body, opts).await?;
+        self.confirm(store, seq).await?;
+        let also = if quiet {
+            Vec::new()
+        } else {
+            state
+                .members
+                .values()
+                .filter(|x| answers_decisions(&state.members, &x.name) && !to.contains(&x.name))
+                .map(|x| x.name.clone())
+                .collect()
+        };
+        Ok(Escalated {
+            seq,
+            to,
+            also,
+            lead: None,
+        })
     }
 }
 
