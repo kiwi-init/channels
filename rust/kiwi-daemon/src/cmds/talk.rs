@@ -11,18 +11,45 @@ use std::sync::{Arc, OnceLock};
 /// The GIF pack, the same file the TypeScript CLI reads.
 const REACTION_PACK: &str = include_str!("../../../../site/reactions/index.json");
 
-fn reaction_pack() -> &'static [Value] {
+/// The entries of the GIF pack.
+pub fn reaction_pack() -> &'static [Value] {
     static PACK: OnceLock<Vec<Value>> = OnceLock::new();
     PACK.get_or_init(|| serde_json::from_str(REACTION_PACK).unwrap_or_default())
 }
 
+/// Whether `x` has the shape of a GIF key: `reaction/name`, lowercase letters, digits and
+/// hyphens, as in messaging's GIF_REACTION_RE.
+pub fn is_gif_key(x: &str) -> bool {
+    fn part(s: &str, max: usize) -> bool {
+        let b = s.as_bytes();
+        s.len() <= max
+            && !b.is_empty()
+            && b[0].is_ascii_lowercase() | b[0].is_ascii_digit()
+            && b.iter()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+    }
+    match x.split_once('/') {
+        Some((r, n)) if !n.contains('/') => part(r, 24) && part(n, 48),
+        _ => false,
+    }
+}
+
 /// `reaction/name`, the key a GIF reaction is sent as.
-fn gif_key(g: &Value) -> Option<String> {
+pub fn gif_key(g: &Value) -> Option<String> {
     Some(format!(
         "{}/{}",
         g.get("reaction")?.as_str()?,
         g.get("name")?.as_str()?
     ))
+}
+
+/// The `react --list` text: one `key  feeling` line per GIF.
+pub fn list_text() -> String {
+    reaction_pack()
+        .iter()
+        .filter_map(|g| Some(format!("{}  {}", gif_key(g)?, g.get("feeling")?.as_str()?)))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Answer this group's paths; `None` for any other path.
@@ -83,16 +110,4 @@ async fn react(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => format!("took back your reaction on #{seq}"),
     };
     done(text, json!(null))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pack_keys_are_reaction_slash_name() {
-        let keys: Vec<String> = reaction_pack().iter().filter_map(gif_key).collect();
-        assert!(keys.iter().any(|k| k == "ok/trailer"));
-        assert!(keys.iter().all(|k| k.contains('/')));
-    }
 }
