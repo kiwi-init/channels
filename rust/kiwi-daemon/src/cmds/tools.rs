@@ -25,6 +25,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["hooks", "install"] => Some(install(shared, c)),
         ["hooks", "uninstall"] => Some(uninstall(shared, c)),
         ["doctor"] => Some(doctor(shared, c).await),
+        ["update"] => Some(update(shared, c).await),
         _ => None,
     }
 }
@@ -829,4 +830,280 @@ fn now_ms_f64() -> f64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as f64)
         .unwrap_or(0.0)
+}
+
+/// The release's minisign public key (src/cli/release-key.ts).
+const RELEASE_KEY: &str = "RWT9dHgjaqvLBIY4G1i7/a8YdkXuiKOLfV/f+hr6I3ZpeYsVBVI3hw++";
+const HEADERS: [(&str, &str); 1] = [("user-agent", "channels")];
+
+fn platform_arch() -> Option<(&'static str, &'static str)> {
+    let os = match std::env::consts::OS {
+        "linux" => "linux",
+        "macos" => "darwin",
+        _ => return None,
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    Some((os, arch))
+}
+
+/// Run `<bin> --version` and return its stdout, if it exits 0 within `limit`. Err(true) means it
+/// was too slow; Err(false) that it failed.
+fn run_version(bin: &Path, limit: std::time::Duration) -> Result<String, bool> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(bin)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| false)?;
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(true);
+            }
+            Err(_) => return Err(false),
+        }
+    };
+    if !status.success() {
+        return Err(false);
+    }
+    let mut out = String::new();
+    child
+        .stdout
+        .take()
+        .and_then(|mut s| std::io::Read::read_to_string(&mut s, &mut out).ok())
+        .ok_or(false)?;
+    Ok(out)
+}
+
+/// The version check: 5 s, retried once at 30 s when the first run is only slow.
+fn check_version(bin: &Path, version: &str) -> bool {
+    let answer = match run_version(bin, std::time::Duration::from_secs(5)) {
+        Err(true) => run_version(bin, std::time::Duration::from_secs(30)),
+        other => other,
+    };
+    answer.is_ok_and(|out| kiwi_core::update::reports_version(&out, version))
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The version folder a link points into (`…/versions/<v>/channels`), if it does.
+fn version_of_link(link: &Path, versions: &Path) -> Option<String> {
+    let target = std::fs::read_link(link).ok()?;
+    let target = if target.is_absolute() {
+        target
+    } else {
+        link.parent()?.join(target)
+    };
+    let rest = target.strip_prefix(versions).ok()?;
+    rest.components()
+        .next()
+        .and_then(|c| c.as_os_str().to_str())
+        .map(str::to_string)
+}
+
+/// `update`: fetch the latest stable release, check it, and link it in, keeping the one before
+/// (the versioned layout of the release plan). Never downgrades; Homebrew and the desktop app
+/// keep their own updates.
+async fn update(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let _ = c;
+    let root = shared.home.clone();
+    let exe = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .map_err(|e| fail(e.to_string()))?;
+    let shown = exe.to_string_lossy().into_owned();
+    if shown.contains("/Cellar/kiwi/") {
+        return Err(fail(
+            "this Kiwi is managed by Homebrew; run brew upgrade kiwi",
+        ));
+    }
+    if shown.contains(".app/Contents/") {
+        return Err(fail(
+            "this Kiwi belongs to the desktop app; update Channels instead",
+        ));
+    }
+    let versions = root.join("versions");
+    if !exe.starts_with(&versions) {
+        return Err(fail(format!(
+            "this channels isn't in {}, so update can't replace it; reinstall with the installer",
+            versions.display()
+        )));
+    }
+    let (platform, arch) = platform_arch().ok_or_else(|| {
+        fail(format!(
+            "no channels upgrade for {}-{}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ))
+    })?;
+    if !cfg!(unix) {
+        return Err(fail("update on Windows isn't in the Rust daemon yet"));
+    }
+    let installed = crate::VERSION;
+    let stable = |e: String| fail(e);
+
+    let latest_res =
+        kiwi_daemon_http_request(&format!("{}/latest", kiwi_core::update::RELEASES), 30)
+            .await
+            .map_err(|_| {
+                stable("GitHub did not return a stable Kiwi release; try again later".into())
+            })?;
+    let version = latest_res
+        .header("location")
+        .and_then(kiwi_core::update::version_from_location)
+        .filter(|_| (300..400).contains(&latest_res.status))
+        .ok_or_else(|| {
+            stable("GitHub did not return a stable Kiwi release; try again later".into())
+        })?;
+    if !kiwi_core::update::update_due(installed, &version) {
+        return done(
+            format!("channels {installed} is already up to date (latest stable: {version})."),
+            json!({ "from": installed, "to": version, "updated": false }),
+        );
+    }
+
+    let base = format!("{}/download/v{version}", kiwi_core::update::RELEASES);
+    let sums = kiwi_daemon_http_request(&format!("{base}/SHA256SUMS"), 120)
+        .await
+        .map_err(|e| fail(format!("could not download SHA256SUMS ({})", e.why)))?;
+    if !(200..300).contains(&sums.status) {
+        return Err(fail(format!(
+            "could not download SHA256SUMS (HTTP {})",
+            sums.status
+        )));
+    }
+    let sig = kiwi_daemon_http_request(&format!("{base}/SHA256SUMS.minisig"), 120)
+        .await
+        .map_err(|_| {
+            fail("the release carries no SHA256SUMS.minisig; your installed channels was kept")
+        })?;
+    if !(200..300).contains(&sig.status) {
+        return Err(fail(format!(
+            "the release carries no SHA256SUMS.minisig (HTTP {}); your installed channels was kept",
+            sig.status
+        )));
+    }
+    let sig_text = String::from_utf8_lossy(&sig.body).into_owned();
+    if !crate::minisign::minisign_verifies(&sums.body, &sig_text, RELEASE_KEY) {
+        return Err(fail(
+            "the release's signature doesn't match the key this channels pins; your installed channels was kept",
+        ));
+    }
+    let sums_text = String::from_utf8_lossy(&sums.body).into_owned();
+    let asset = kiwi_core::update::asset_name(platform, arch).unwrap_or_default();
+    let gz_name = format!("{asset}.gz");
+    let want = kiwi_core::update::checksum_for(&sums_text, &gz_name).ok_or_else(|| {
+        fail(format!(
+            "SHA256SUMS does not contain one valid checksum for {gz_name}"
+        ))
+    })?;
+    let packed = kiwi_daemon_http_request(&format!("{base}/{gz_name}"), 120)
+        .await
+        .map_err(|e| fail(format!("could not download {gz_name} ({})", e.why)))?;
+    if !(200..300).contains(&packed.status) {
+        return Err(fail(format!(
+            "could not download {gz_name} (HTTP {})",
+            packed.status
+        )));
+    }
+    if sha256_hex(&packed.body) != want {
+        return Err(fail(
+            "download checksum does not match; your installed channels was kept",
+        ));
+    }
+    let binary = kiwi_core::update::gunzip(&packed.body, 256 * 1024 * 1024).map_err(fail)?;
+
+    let stage_dir = versions.join(&version);
+    let staged = stage_dir.join("channels");
+    std::fs::create_dir_all(&stage_dir).map_err(|e| fail(e.to_string()))?;
+    std::fs::write(&staged, &binary).map_err(|e| fail(e.to_string()))?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| fail(e.to_string()))?;
+    }
+    if !check_version(&staged, &version) {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        return Err(fail(
+            "downloaded channels did not report the expected version; your installed channels was kept",
+        ));
+    }
+
+    // Move the links only now that the new version checks out. The one they pointed at stays.
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).map_err(|e| fail(e.to_string()))?;
+    let previous = version_of_link(&bin.join("channels"), &versions);
+    for name in ["channels", "chn", "kiwi"] {
+        let link = bin.join(name);
+        let tmp = bin.join(format!(
+            "{name}.link-{}-{}",
+            std::process::id(),
+            now_nanos()
+        ));
+        std::os::unix::fs::symlink(&staged, &tmp).map_err(|e| fail(e.to_string()))?;
+        std::fs::rename(&tmp, &link).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            fail(e.to_string())
+        })?;
+    }
+
+    // Prune: only the new folder and the one the links pointed at before remain.
+    let mut pruned = Vec::new();
+    for entry in entries(&versions) {
+        let keep = entry == version || previous.as_deref() == Some(entry.as_str());
+        if !keep && std::fs::remove_dir_all(versions.join(&entry)).is_ok() {
+            pruned.push(entry);
+        }
+    }
+    done(
+        format!(
+            "upgraded channels {installed} → {version} at {}.",
+            link_path(&bin).display()
+        ),
+        json!({ "from": installed, "to": version, "updated": true, "pruned": pruned }),
+    )
+}
+
+fn link_path(bin: &Path) -> PathBuf {
+    bin.join("channels")
+}
+
+fn now_nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+/// One GET with the update's headers and a timeout; redirects are not followed.
+async fn kiwi_daemon_http_request(
+    url: &str,
+    secs: u64,
+) -> Result<crate::session::http::Response, crate::session::http::Unreachable> {
+    crate::session::http::request(
+        url,
+        "GET",
+        &HEADERS,
+        None,
+        std::time::Duration::from_secs(secs),
+    )
+    .await
 }
