@@ -110,7 +110,7 @@ pub struct Ask<'a> {
     pub owner_fp: &'a str,
     pub name: &'a str,
     pub nick: Option<&'a str>,
-    pub invite: &'a str,
+    pub invite: Option<&'a str>,
     /// `{harness, model}` when both are known.
     pub runs: Option<Value>,
     /// The computer's card (os, arch, cpu, memory, tools, harness, model).
@@ -319,13 +319,16 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
     let Some(xpk) = id.xpk.clone() else {
         return Err("the seat's key has no exchange key".into());
     };
-    let peeked = peek_invite(invite)
-        .filter(|i| i.room == room)
-        .ok_or_else(|| "that invite isn't for this channel: ask for a fresh one".to_string())?;
+    let peeked = match invite {
+        Some(tok) => Some(peek_invite(tok).filter(|i| i.room == room).ok_or_else(|| {
+            "that invite isn't for this channel: ask for a fresh one".to_string()
+        })?),
+        None => None,
+    };
     let mut info = Map::new();
     info.insert("name".into(), json!(name));
     if let Some(n) = nick
-        .or(peeked.nick.as_deref())
+        .or_else(|| peeked.as_ref().and_then(|p| p.nick.as_deref()))
         .filter(|n| !n.trim().is_empty())
     {
         info.insert(
@@ -340,7 +343,9 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
     let mut sealed = info;
     sealed.extend(claims);
     sealed.insert("card".into(), card);
-    sealed.insert("invite".into(), json!(invite));
+    if let Some(tok) = invite {
+        sealed.insert("invite".into(), json!(tok));
+    }
     let sealed = Value::Object(sealed).to_string();
     let rinfo = request_info(room);
     let boxed = seal_to(&pinned.owner_xpk, &sealed, &rinfo).ok_or("couldn't seal the request")?;
@@ -364,11 +369,13 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
             }
         }
     }
-    let isig = id
-        .sign_text(&format!("kiwi-invite:{room}:{}:{}", id.pk, peeked.nonce))
-        .ok_or("couldn't sign the invite")?;
-    body.insert("invite".into(), json!(peeked.nonce));
-    body.insert("isig".into(), json!(isig));
+    if let Some(peeked) = &peeked {
+        let isig = id
+            .sign_text(&format!("kiwi-invite:{room}:{}:{}", id.pk, peeked.nonce))
+            .ok_or("couldn't sign the invite")?;
+        body.insert("invite".into(), json!(peeked.nonce));
+        body.insert("isig".into(), json!(isig));
+    }
     let body = Value::Object(body).to_string();
     let made = relay_api::call(
         relay,
@@ -724,7 +731,7 @@ mod tests {
                 owner_fp: &fp,
                 name: "fork-1",
                 nick: None,
-                invite: &token,
+                invite: Some(&token),
                 runs: Some(json!({"harness": "claude", "model": "m"})),
                 card: json!({"os": "linux"}),
                 wait: Duration::from_secs(10),

@@ -1,0 +1,1496 @@
+use super::join::{
+    canonical_harness, channel_title, channels_of, env_of, join_slack_ms, joined_alias_for,
+    room_of, seen_before, var,
+};
+use super::{Out, arg, done, fail, pos};
+use crate::Shared;
+use crate::agent::{AgentSpec, Ctl, SeatSpec};
+use crate::hooks::config;
+use crate::hooks::procs::{Env, Procs, System};
+use crate::hooks::seats;
+use crate::session::join as j;
+use crate::store::{AgentRow, now_ms};
+use kiwi_core::fork_names::fork_branch;
+use kiwi_core::needs::fits;
+use kiwi_core::roles::{
+    ROUTE_FACT, RoleModel, RolePref, areas_of_roles, is_full, is_role_name, ranked, read_route,
+    role_for_areas, role_models, roles_of,
+};
+use kiwi_core::routing::task_areas;
+use kiwi_core::serde_util::OMap;
+use kiwi_core::spawn_harnesses::spawn_harness_flag;
+use kiwi_core::spawn_pref::{Given, chosen_pref};
+use kiwi_core::state::people::is_person;
+use kiwi_core::state::specs::free_agents;
+use kiwi_core::state::tasks::{parse_task_id, task_id};
+use kiwi_core::state::types::MemberKind;
+use kiwi_harness::HarnessKind;
+use kiwi_ipc::CmdParams;
+use serde_json::{Map, Value, json};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::Duration;
+
+const DEFAULT_RELAY: &str = "https://channels.kiwiinit.com";
+const JOIN_WAIT: Duration = Duration::from_secs(600);
+const WAIT_MS: u64 = 90_000;
+const POLL_MS: u64 = 1_500;
+const AGENT_LOG_KEEP_BYTES: u64 = 1_000_000;
+
+fn usage() -> String {
+    format!(
+        "usage: kiwi spawn [--role ROLE [--new] | --task T7] [--harness {}] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--timeout 90s] [--json] · from the app: kiwi spawn --code CODE --as HANDLE --folder DIR [--at COMMIT] [--invite TOKEN] [--harness H] [--model ID] [--nick NAME] [--json]",
+        spawn_harness_flag()
+    )
+}
+
+fn whole_folder(dir: &str) -> String {
+    format!(
+        "{dir} is too broad for an agent to work in (the home folder or the disk's root): pick the project's own folder"
+    )
+}
+
+fn is_commit_lower(s: &str) -> bool {
+    (7..=40).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn listed(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
+}
+
+fn random_index(n: usize) -> usize {
+    let n32 = n as u32;
+    let limit = (u32::MAX / n32) * n32;
+    loop {
+        let mut buf = [0u8; 4];
+        if getrandom::getrandom(&mut buf).is_err() {
+            return 0;
+        }
+        let v = u32::from_le_bytes(buf);
+        if v < limit {
+            return (v % n32) as usize;
+        }
+    }
+}
+
+fn new_token() -> Result<String, String> {
+    let mut buf = [0u8; 32];
+    getrandom::getrandom(&mut buf).map_err(|e| format!("no randomness for a seat token: {e}"))?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn caller_home(env: &Env) -> Option<String> {
+    #[cfg(windows)]
+    let keys = ["USERPROFILE", "HOME"];
+    #[cfg(not(windows))]
+    let keys = ["HOME", "USERPROFILE"];
+    var(env, &keys).map(str::to_string).or_else(|| {
+        keys.iter()
+            .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+    })
+}
+
+fn lexical(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn expand_tilde(raw: &str, env: &Env) -> PathBuf {
+    if raw == "~" {
+        if let Some(h) = caller_home(env) {
+            return PathBuf::from(h);
+        }
+    } else if let Some(rest) = raw.strip_prefix("~/") {
+        if let Some(h) = caller_home(env) {
+            return PathBuf::from(h).join(rest);
+        }
+    } else if cfg!(windows) {
+        if let Some(rest) = raw.strip_prefix("~\\") {
+            if let Some(h) = caller_home(env) {
+                return PathBuf::from(h).join(rest);
+            }
+        }
+    }
+    PathBuf::from(raw)
+}
+
+fn resolve_path(raw: &Path, cwd: &Path) -> PathBuf {
+    let joined = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        cwd.join(raw)
+    };
+    lexical(&joined)
+}
+
+fn canonical_or_lexical(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| lexical(p))
+}
+
+fn is_too_broad(dir: &Path, env: &Env) -> bool {
+    let d = canonical_or_lexical(dir);
+    if d.parent().is_none() {
+        return true;
+    }
+    caller_home(env).is_some_and(|h| canonical_or_lexical(Path::new(&h)) == d)
+}
+
+fn find_harness(kind: HarnessKind, env: &Env) -> Option<PathBuf> {
+    let caller_path = env.get("PATH").map(String::as_str).unwrap_or("");
+    let daemon_path = std::env::var("PATH").unwrap_or_default();
+    let mut paths = Vec::new();
+    if !caller_path.is_empty() {
+        paths.push(caller_path);
+    }
+    if !daemon_path.is_empty() {
+        paths.push(daemon_path.as_str());
+    }
+    kind.which(&paths)
+}
+
+enum WorktreeOutcome {
+    Created(PathBuf),
+    NotRepo,
+    Failed(String),
+}
+
+fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> WorktreeOutcome {
+    let top = match Command::new("git")
+        .arg("-C")
+        .arg(from)
+        .args(["rev-parse", "--show-toplevel"])
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+        _ => return WorktreeOutcome::NotRepo,
+    };
+    if top.is_empty() {
+        return WorktreeOutcome::NotRepo;
+    }
+    if let Some(parent) = dir.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let dir_str = dir.to_string_lossy().into_owned();
+    let mut args = vec!["worktree", "add", "-b", branch, &dir_str];
+    if let Some(b) = base {
+        args.push(b);
+    }
+    match Command::new("git")
+        .arg("-C")
+        .arg(&top)
+        .args(&args)
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(o) if o.status.success() => WorktreeOutcome::Created(dir.to_path_buf()),
+        Ok(o) => {
+            let said: String = String::from_utf8_lossy(&o.stderr)
+                .trim()
+                .lines()
+                .map(|l| l.strip_prefix("fatal: ").unwrap_or(l))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let suffix = if said.is_empty() {
+                String::new()
+            } else {
+                format!(": {said}")
+            };
+            WorktreeOutcome::Failed(format!(
+                "git couldn't make {branch}'s worktree in {dir_str}{suffix}"
+            ))
+        }
+        Err(e) => WorktreeOutcome::Failed(format!(
+            "git couldn't make {branch}'s worktree in {dir_str}: {e}"
+        )),
+    }
+}
+
+fn agent_log_path(home: &Path, handle: &str) -> PathBuf {
+    home.join("agents")
+        .join("logs")
+        .join(format!("{handle}.log"))
+}
+
+fn rotate_log(log: &Path) {
+    if std::fs::metadata(log).is_ok_and(|m| m.len() > AGENT_LOG_KEEP_BYTES) {
+        let backup = PathBuf::from(format!("{}.1", log.to_string_lossy()));
+        let _ = std::fs::rename(log, backup);
+    }
+}
+
+fn append_log(log: &Path, line: &str) {
+    use std::io::Write;
+    if let Some(parent) = log.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+    {
+        let _ = writeln!(f, "{} kiwi run: {line}", now_ms());
+    }
+}
+
+fn said(
+    handle: &str,
+    nick: Option<&str>,
+    label: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    dir: &str,
+    place: &str,
+) -> String {
+    let nick_part = nick.map(|n| format!(" ({n})")).unwrap_or_default();
+    let model_part = model.map(|m| format!(" {m}")).unwrap_or_default();
+    let effort_part = effort.map(|e| format!(", {e} effort")).unwrap_or_default();
+    format!(
+        "starting {handle}{nick_part}: {label}{model_part}{effort_part}, in {dir}; its log is {place}"
+    )
+}
+
+fn relay_of(c: &CmdParams, env: &Env) -> String {
+    arg(c, "relay")
+        .or_else(|| var(env, &["CHANNELS_RELAY", "KIWI_RELAY"]))
+        .unwrap_or(DEFAULT_RELAY)
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn given_of(c: &CmdParams) -> Given {
+    Given {
+        harness: arg(c, "harness").map(str::to_owned),
+        model: arg(c, "model").map(str::to_owned),
+        effort: arg(c, "effort").map(str::to_owned),
+    }
+}
+
+fn forwarded_extra_env(env: &Env) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for key in [
+        "CLAUDE_CONFIG_DIR",
+        "KIWI_NO_HOOKS",
+        "CHANNELS_NO_HOOKS",
+        "KIWI_JOIN_SLACK_MS",
+    ] {
+        if let Some(v) = env.get(key).filter(|v| !v.is_empty()) {
+            out.push((key.to_string(), v.clone()));
+        }
+    }
+    out
+}
+
+struct SpawnTask {
+    code: String,
+    room_id: String,
+    owner_fp: String,
+    relay: String,
+    alias: Option<String>,
+    handle: String,
+    nick: Option<String>,
+    role: Option<String>,
+    invite: Option<String>,
+    dir: PathBuf,
+    worktree: Option<PathBuf>,
+    harness: String,
+    model: Option<String>,
+    effort: Option<String>,
+    log_path: PathBuf,
+    caller_env: Env,
+}
+
+fn write_runner_entry(home: &Path, alias: &str, task: &SpawnTask) {
+    let path = home.join("agents").join("runners.json");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut list: Vec<Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let existing_session = list.iter().find_map(|v| {
+        let o = v.as_object()?;
+        if o.get("alias")?.as_str()? == alias
+            && o.get("as")?.as_str()? == task.handle
+            && o.get("harness")?.as_str()? == task.harness
+            && o.get("dir")?.as_str()? == task.dir.to_string_lossy()
+        {
+            o.get("session")?.as_str().map(str::to_string)
+        } else {
+            None
+        }
+    });
+    list.retain(|v| {
+        v.as_object().is_none_or(|o| {
+            !(o.get("alias").and_then(Value::as_str) == Some(alias)
+                && o.get("as").and_then(Value::as_str) == Some(task.handle.as_str()))
+        })
+    });
+    let mut entry = Map::new();
+    entry.insert("alias".into(), json!(alias));
+    entry.insert("as".into(), json!(task.handle));
+    entry.insert("dir".into(), json!(task.dir.to_string_lossy()));
+    entry.insert("harness".into(), json!(task.harness));
+    if let Some(m) = task
+        .model
+        .as_deref()
+        .filter(|m| !m.is_empty() && *m != "default")
+    {
+        entry.insert("model".into(), json!(m));
+    }
+    if let Some(e) = task.effort.as_deref().filter(|e| !e.is_empty()) {
+        entry.insert("effort".into(), json!(e));
+    }
+    if let Some(s) = existing_session {
+        entry.insert("session".into(), json!(s));
+    }
+    entry.insert("at".into(), json!(now_ms()));
+    list.push(Value::Object(entry));
+    if let Ok(text) = serde_json::to_string_pretty(&list) {
+        let _ = crate::paths::write_private(&path, format!("{text}\n").as_bytes());
+    }
+}
+
+fn bind_seat_hold(home: &Path, alias: &str, task: &SpawnTask, token: &str) {
+    let dir_str = task.dir.to_string_lossy().into_owned();
+    let key = seats::key_of(token);
+    let now = now_ms();
+    let pid = std::process::id();
+    let started = System.start(pid);
+    let mut holder = Map::new();
+    holder.insert("pid".into(), json!(pid));
+    if let Some(st) = started {
+        holder.insert("started".into(), json!(st));
+    }
+    let hold = json!({
+        "key": key,
+        "at": now,
+        "holder": Value::Object(holder),
+    });
+    let _ = config::update(home, |cfg| {
+        let mut at = config::seats_at(cfg, &dir_str);
+        at.retain(|b| !(config::alias(b) == alias && config::agent(b) == task.handle));
+        let mut seat = Map::new();
+        seat.insert("alias".into(), json!(alias));
+        seat.insert("as".into(), json!(task.handle));
+        seat.insert("harness".into(), json!(task.harness));
+        if let Some(m) = task.model.as_deref().filter(|m| !m.is_empty()) {
+            seat.insert("model".into(), json!(m));
+        }
+        seat.insert("runner".into(), json!(true));
+        seat.insert("hold".into(), hold);
+        seat.insert("at".into(), json!(now));
+        seat.insert("seen".into(), json!(now));
+        at.push(seat);
+        config::store(cfg, &dir_str, at);
+    });
+}
+
+fn note_spawned(home: &Path, alias: &str, handle: &str, by: &str) {
+    let path = home.join("agents").join("spawned.json");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut list: Vec<Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    list.retain(|v| {
+        v.as_object().is_none_or(|o| {
+            !(o.get("alias").and_then(Value::as_str) == Some(alias)
+                && o.get("as").and_then(Value::as_str) == Some(handle))
+        })
+    });
+    list.push(json!({
+        "alias": alias,
+        "as": handle,
+        "by": by,
+        "at": now_ms(),
+    }));
+    if let Ok(text) = serde_json::to_string_pretty(&list) {
+        let _ = crate::paths::write_private(&path, format!("{text}\n").as_bytes());
+    }
+}
+
+async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
+    rotate_log(&task.log_path);
+    let started_at = now_ms();
+    append_log(
+        &task.log_path,
+        &format!("joining {} as {}", task.room_id, task.handle),
+    );
+    let canon = canonical_harness(Some(&task.harness));
+    let facts = crate::host::host_facts(&task.caller_env);
+    let where_info = crate::session::card::detect_where(&task.dir, &task.caller_env);
+    let detected = kiwi_core::wire::Card {
+        os: Some(facts.os),
+        arch: Some(facts.arch),
+        cpu: Some(facts.cpu),
+        memory: Some(facts.memory),
+        harness: canon.clone(),
+        tools: (!facts.tools.is_empty()).then_some(facts.tools),
+        repo: where_info.repo,
+        branch: where_info.branch,
+        ..Default::default()
+    };
+    let clean_model = task
+        .model
+        .as_deref()
+        .filter(|m| !m.is_empty() && *m != "default")
+        .map(str::to_string);
+    let given_card = kiwi_core::card::Given {
+        model: clean_model.clone(),
+        ..Default::default()
+    };
+    let card = kiwi_core::card::merge_card(&detected, None, &given_card);
+    let card_v = serde_json::to_value(&card).unwrap_or(json!({}));
+    let runs = clean_model.as_deref().and_then(|m| {
+        canon.as_deref().map(|h| {
+            json!({
+                "harness": h.chars().take(40).collect::<String>(),
+                "model": m.chars().take(60).collect::<String>(),
+            })
+        })
+    });
+    let joined = match j::join(
+        &shared.home,
+        j::Ask {
+            relay: &task.relay,
+            room: &task.room_id,
+            owner_fp: &task.owner_fp,
+            name: &task.handle,
+            nick: task.nick.as_deref(),
+            invite: task.invite.as_deref(),
+            runs,
+            card: card_v,
+            wait: JOIN_WAIT,
+            store: Some(&shared.store),
+        },
+    )
+    .await
+    {
+        Ok(j) => j,
+        Err(e) => {
+            append_log(&task.log_path, &format!("join failed: {e}"));
+            return;
+        }
+    };
+
+    let mut probe = crate::session::history::Access::from_channel(
+        json!({
+            "relay": task.relay,
+            "roomId": task.room_id,
+            "ownerPk": joined.owner_pk,
+            "epoch": joined.epoch,
+            "keys": joined.keys,
+        })
+        .as_object()
+        .unwrap(),
+        joined.id.clone(),
+    );
+    let title = match probe.as_mut() {
+        Some(p) => channel_title(p).await,
+        None => None,
+    };
+    let cfg = config::load(&shared.home).unwrap_or_default();
+    let channels = channels_of(&cfg);
+    let existing = channels
+        .iter()
+        .find(|(_, ch)| ch.get("roomId").and_then(Value::as_str) == Some(task.room_id.as_str()))
+        .map(|(a, _)| a.clone());
+    let alias = match (&task.alias, &existing) {
+        (Some(a), _) => a.clone(),
+        (None, Some(e)) => e.clone(),
+        (None, None) => match joined_alias_for(&channels, &task.room_id, None, title.as_deref()) {
+            Ok(a) => a,
+            Err(e) => {
+                append_log(&task.log_path, &format!("alias failed: {e}"));
+                return;
+            }
+        },
+    };
+    let fresh = room_of(&channels, &alias) != Some(task.room_id.as_str());
+    if let Err(e) = j::keep(&shared.home, &alias, &task.relay, &task.room_id, &joined) {
+        append_log(&task.log_path, &format!("couldn't keep keys: {e}"));
+        return;
+    }
+    let _ = config::update(&shared.home, |cfg| {
+        let Some(ch) = cfg
+            .get_mut("channels")
+            .and_then(Value::as_object_mut)
+            .and_then(|c| c.get_mut(&alias))
+            .and_then(Value::as_object_mut)
+        else {
+            return;
+        };
+        if fresh {
+            ch.insert("code".into(), json!(task.code));
+            ch.insert("relay".into(), json!(task.relay));
+            ch.insert("as".into(), json!(task.handle));
+        } else {
+            if !ch.contains_key("code") {
+                ch.insert("code".into(), json!(task.code));
+            }
+            if !ch.contains_key("as") {
+                ch.insert("as".into(), json!(task.handle));
+            }
+        }
+        if let Some(t) = &title {
+            ch.insert("title".into(), json!(t));
+        }
+    });
+    shared
+        .sessions
+        .lock()
+        .unwrap()
+        .remove(&(alias.clone(), task.handle.clone()));
+
+    let token = match new_token() {
+        Ok(t) => t,
+        Err(e) => {
+            append_log(&task.log_path, &e);
+            return;
+        }
+    };
+    bind_seat_hold(&shared.home, &alias, &task, &token);
+    append_log(
+        &task.log_path,
+        &format!("holding {} in {alias}", task.handle),
+    );
+    write_runner_entry(&shared.home, &alias, &task);
+
+    let (head, lead, brief) = match shared.session(&alias, &task.handle) {
+        Some(seat) => {
+            let mut s = seat.lock().await;
+            s.look_again();
+            let now = now_ms();
+            let view = s.state(&shared.store, now).await;
+            let head = crate::session::info::head(&s.access).await.unwrap_or(0);
+            match view {
+                Ok(v) => {
+                    let scopes = v
+                        .state
+                        .members
+                        .get(&task.handle)
+                        .map(|m| m.scopes.clone())
+                        .unwrap_or_else(|| kiwi_core::scopes::SCOPES.to_vec());
+                    let may_post = kiwi_core::scopes::can_post(&scopes);
+                    if joined.resumed {
+                        if let Ok(None) =
+                            shared.store.cursor_read(&shared.home, &alias, &task.handle)
+                        {
+                            let _ =
+                                shared
+                                    .store
+                                    .cursor_write(&shared.home, &alias, &task.handle, head);
+                        }
+                    } else {
+                        let at = seen_before(
+                            &v.messages,
+                            head,
+                            started_at - join_slack_ms(&task.caller_env),
+                            &task.handle,
+                        );
+                        let _ = shared
+                            .store
+                            .cursor_write(&shared.home, &alias, &task.handle, at);
+                        if may_post {
+                            let _ = s
+                                .event(
+                                    &shared.store,
+                                    json!({ "op": "hello" }),
+                                    "joined",
+                                    &[],
+                                    None,
+                                    &crate::session::send::Post::default(),
+                                )
+                                .await;
+                        }
+                    }
+                    if may_post {
+                        let _ = s
+                            .refresh_card(&shared.store, &detected, &given_card, None)
+                            .await;
+                    }
+                    s.look_again();
+                    let state = s
+                        .state(&shared.store, now_ms())
+                        .await
+                        .map(|next| next.state)
+                        .unwrap_or(v.state);
+                    let lead = state.lead.as_deref() == Some(task.handle.as_str());
+                    let brief = kiwi_core::brief::brief_text(
+                        &state,
+                        &task.handle,
+                        &alias,
+                        None,
+                        now_ms(),
+                        "kiwi",
+                        task.role.as_deref(),
+                    );
+                    let latest_head = crate::session::info::head(&s.access).await.unwrap_or(head);
+                    (latest_head.max(0) as u64, lead, brief)
+                }
+                Err(_) => (
+                    head.max(0) as u64,
+                    false,
+                    format!(
+                        "You're {} in \"{alias}\". Check `kiwi listen --now`.",
+                        task.handle
+                    ),
+                ),
+            }
+        }
+        None => (
+            0,
+            false,
+            format!(
+                "You're {} in \"{alias}\". Check `kiwi listen --now`.",
+                task.handle
+            ),
+        ),
+    };
+
+    let row = AgentRow {
+        channel: alias.clone(),
+        agent: task.handle.clone(),
+        dir: task.dir.to_string_lossy().into_owned(),
+        harness: task.harness.clone(),
+        model: clean_model.clone(),
+        effort: task.effort.clone(),
+        session: None,
+        worktree: task
+            .worktree
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        relay: Some(task.relay.clone()),
+        room: Some(task.room_id.clone()),
+        brief: Some(brief.clone()),
+        at: now_ms(),
+    };
+    let _ = shared.store.put_agent(&row);
+    let spec = AgentSpec {
+        channel: alias,
+        agent: task.handle.clone(),
+        harness: task.harness.clone(),
+        dir: task.dir.clone(),
+        model: clean_model,
+        effort: task.effort.clone(),
+        seat: Some(SeatSpec {
+            relay: task.relay.clone(),
+            room: task.room_id.clone(),
+        }),
+        session: None,
+        worktree: task.worktree.clone(),
+        brief: Some(brief.clone()),
+        token: Some(token),
+        path: task.caller_env.get("PATH").cloned(),
+        extra_env: forwarded_extra_env(&task.caller_env),
+        headless: true,
+        lead,
+        initial_since: head,
+    };
+    let h = shared.host_spec(&row, spec);
+    h.tell(Ctl::Due(brief));
+}
+
+async fn from_app(shared: &Arc<Shared>, c: &CmdParams, raw_code: &str) -> Out {
+    let code = raw_code.trim();
+    let jc = kiwi_proto::crypto::decode_join_code(code)
+        .ok_or_else(|| fail("--code takes the project's join code (mc2-…)"))?;
+    let handle = arg(c, "as")
+        .filter(|h| kiwi_core::member_record::name_ok(h))
+        .ok_or_else(|| fail(format!("--as takes the agent's handle; {}", usage())))?
+        .to_string();
+    let raw_folder = arg(c, "folder")
+        .ok_or_else(|| fail(format!("--folder takes where the agent works; {}", usage())))?;
+    let pref = chosen_pref(&OMap::new(), None, &given_of(c)).map_err(fail)?;
+    let caller_env = env_of(c);
+    let folder = resolve_path(&expand_tilde(raw_folder, &caller_env), &c.cwd);
+    let folder_str = folder.to_string_lossy().into_owned();
+    if is_too_broad(&folder, &caller_env) {
+        return Err(fail(whole_folder(&folder_str)));
+    }
+    let (dir, fork_wt, branch) = match c.args.get("at").and_then(Value::as_str) {
+        None => (folder, None, None),
+        Some(commit) => {
+            if !is_commit_lower(commit) {
+                return Err(fail(
+                    "--at takes the commit to fork from (7 to 40 hex characters)",
+                ));
+            }
+            let branch = fork_branch(&handle);
+            let target = shared.home.join("agents").join("forks").join(&handle);
+            let folder_for_git = folder.clone();
+            let target_for_git = target.clone();
+            let branch_for_git = branch.clone();
+            let commit_owned = commit.to_string();
+            let made = tokio::task::spawn_blocking(move || {
+                git_worktree(
+                    &folder_for_git,
+                    &target_for_git,
+                    &branch_for_git,
+                    Some(&commit_owned),
+                )
+            })
+            .await
+            .map_err(|e| fail(e.to_string()))?;
+            match made {
+                WorktreeOutcome::Created(d) => (d.clone(), Some(d), Some(branch)),
+                WorktreeOutcome::NotRepo => {
+                    return Err(fail(format!(
+                        "{folder_str} isn't in a git repository, so there's no commit to fork from"
+                    )));
+                }
+                WorktreeOutcome::Failed(why) => return Err(fail(why)),
+            }
+        }
+    };
+    let kind = HarnessKind::from_str(&pref.model.harness).map_err(fail)?;
+    if find_harness(kind, &caller_env).is_none() {
+        return Err(fail(format!(
+            "{} isn't installed on this computer",
+            kind.programs().join(" or ")
+        )));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
+    let log_path = agent_log_path(&shared.home, &handle);
+    let dir_str = dir.to_string_lossy().into_owned();
+    let log_str = log_path.to_string_lossy().into_owned();
+    let nick = arg(c, "nick")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let relay = relay_of(c, &caller_env);
+    let invite = arg(c, "invite").map(str::to_owned);
+
+    let text = said(
+        &handle,
+        nick.as_deref(),
+        kind.label(),
+        pref.model.model.as_deref(),
+        pref.model.effort.as_deref(),
+        &dir_str,
+        &log_str,
+    );
+    let mut data = Map::new();
+    data.insert("handle".into(), json!(handle));
+    data.insert("dir".into(), json!(dir_str));
+    data.insert("place".into(), json!(log_str));
+    if let Some(b) = &branch {
+        data.insert("branch".into(), json!(b));
+    }
+
+    let task = SpawnTask {
+        code: code.to_string(),
+        room_id: jc.room_id,
+        owner_fp: jc.owner_fp,
+        relay,
+        alias: None,
+        handle,
+        nick,
+        role: None,
+        invite,
+        dir,
+        worktree: fork_wt,
+        harness: pref.model.harness,
+        model: pref.model.model,
+        effort: pref.model.effort,
+        log_path,
+        caller_env,
+    };
+    tokio::spawn(run_spawned(shared.clone(), task));
+
+    done(text, Value::Object(data))
+}
+
+fn harness_id_of(raw: &str) -> &str {
+    match raw {
+        "claude-code" => "claude",
+        "kimi-code" => "kimi",
+        "mimocode" => "mimo",
+        "antigravity" => "agy",
+        "minimax-code" => "mcode",
+        other => other,
+    }
+}
+
+fn load_of(state: &kiwi_core::state::ChannelState, m: &RoleModel) -> i64 {
+    state
+        .members
+        .values()
+        .filter(|x| {
+            x.active
+                && !is_person(x)
+                && x.kind != Some(MemberKind::Computer)
+                && state.lead.as_deref() != Some(x.name.as_str())
+        })
+        .filter(|x| {
+            let h = x
+                .runs
+                .as_ref()
+                .map(|r| r.harness.as_str())
+                .or_else(|| x.card.as_ref().and_then(|c| c.card.harness.as_deref()))
+                .unwrap_or("");
+            let model = x
+                .runs
+                .as_ref()
+                .map(|r| r.model.as_str())
+                .filter(|m| !m.is_empty())
+                .or_else(|| x.card.as_ref().and_then(|c| c.card.model.as_deref()));
+            harness_id_of(h) == m.harness
+                && m.model.as_deref().is_none_or(|want| model == Some(want))
+        })
+        .count() as i64
+}
+
+fn model_words(m: &RoleModel) -> String {
+    let label = HarnessKind::from_str(&m.harness)
+        .map(|k| k.label())
+        .unwrap_or(&m.harness);
+    match m.model.as_deref() {
+        Some(model) if !model.is_empty() => format!("{label} {model}"),
+        _ => label.to_string(),
+    }
+}
+
+fn routed_for(state: &kiwi_core::state::ChannelState, role: &str) -> (Option<String>, Vec<String>) {
+    let free = free_agents(state);
+    let mut busy = Vec::new();
+    let route_val = state
+        .facts
+        .get(&format!("{ROUTE_FACT}{role}"))
+        .map(|f| f.value.as_str())
+        .unwrap_or("");
+    for name in read_route(route_val) {
+        let Some(m) = state.members.get(&name) else {
+            continue;
+        };
+        if !m.active
+            || is_person(m)
+            || m.kind == Some(MemberKind::Computer)
+            || state.lead.as_deref() == Some(name.as_str())
+        {
+            continue;
+        }
+        if free.iter().any(|f| f == &name) {
+            return (Some(name), busy);
+        }
+        busy.push(name);
+    }
+    (None, busy)
+}
+
+fn pick_model_for(
+    pref: &RolePref,
+    env: &Env,
+    state: &kiwi_core::state::ChannelState,
+) -> Result<RoleModel, String> {
+    let models = role_models(pref);
+    let installed = |h: &str| {
+        HarnessKind::from_str(h)
+            .ok()
+            .and_then(|k| find_harness(k, env))
+            .is_some()
+    };
+    let order: Vec<RoleModel> = if models.len() == 1 && models[0].max.is_none() {
+        if installed(&pref.model.harness) {
+            vec![pref.model.clone()]
+        } else {
+            vec![]
+        }
+    } else {
+        ranked(&models, |x| installed(&x.harness), |m| load_of(state, m))
+            .into_iter()
+            .cloned()
+            .collect()
+    };
+    if let Some(first) = order.into_iter().next() {
+        return Ok(first);
+    }
+    let full: Vec<String> = models
+        .iter()
+        .filter(|m| installed(&m.harness) && is_full(m, load_of(state, m)))
+        .map(|m| {
+            format!(
+                "{} ({} of {} running)",
+                model_words(m),
+                load_of(state, m),
+                m.max.unwrap_or(0)
+            )
+        })
+        .collect();
+    if !full.is_empty() {
+        return Err(format!(
+            "every model for this role is at its limit: {}. Raise a max= in the role, or wait for one to finish",
+            listed(&full)
+        ));
+    }
+    let mut seen_h = Vec::new();
+    let mut named = Vec::new();
+    for m in &models {
+        if seen_h.contains(&m.harness) {
+            continue;
+        }
+        seen_h.push(m.harness.clone());
+        let programs = HarnessKind::from_str(&m.harness)
+            .map(|k| k.programs().join(" or "))
+            .unwrap_or_else(|_| m.harness.clone());
+        named.push(programs);
+    }
+    if named.len() == 1 {
+        Err(format!("{} isn't installed on this computer", named[0]))
+    } else {
+        Err(format!(
+            "none of {} is installed on this computer",
+            named.join(", ")
+        ))
+    }
+}
+
+async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if let Some(r) = arg(c, "role") {
+        if !is_role_name(r) {
+            return Err(fail(format!(
+                "--role takes a short name like coder or reviewer; {}",
+                usage()
+            )));
+        }
+    }
+    let (alias, me) =
+        crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &me)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let (state, signer_id) = {
+        let mut s = seat.lock().await;
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        (view.state, s.access.id.clone())
+    };
+    let member = state.members.get(me.as_str());
+    let lead = state.lead.as_deref();
+    let is_lead = lead == Some(me.as_str());
+    let is_owner = member.is_some_and(|m| m.owner);
+    match member {
+        Some(m) if is_lead || is_person(m) => {}
+        _ => {
+            return Err(fail(format!(
+                "only the coordinator ({}) or a person starts agents in {alias}",
+                lead.unwrap_or("no lead yet")
+            )));
+        }
+    }
+    let task_num = match arg(c, "task") {
+        None => None,
+        Some(raw) => Some(
+            parse_task_id(raw)
+                .ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?,
+        ),
+    };
+    let task_ref = match task_num {
+        None => None,
+        Some(n) => Some(
+            state
+                .tasks
+                .get(&n)
+                .ok_or_else(|| fail(format!("no task {} in {alias}", task_id(n))))?,
+        ),
+    };
+    let by_area = if arg(c, "role").is_none() {
+        task_ref
+            .and_then(|t| role_for_areas(&areas_of_roles(&state.facts.0), &task_areas(&state, t)))
+    } else {
+        None
+    };
+    let role = arg(c, "role")
+        .map(str::to_owned)
+        .or_else(|| by_area.as_ref().map(|a| a.role.clone()));
+    let area_line = match (&by_area, task_ref) {
+        (Some(a), Some(t)) => Some(format!(
+            "{} touches {}, which the {} role takes",
+            task_id(t.id),
+            listed(&a.areas),
+            a.role
+        )),
+        _ => None,
+    };
+    let fresh = c.args.get("new").and_then(Value::as_bool) == Some(true);
+    let (routed_free, routed_busy) = match role.as_deref() {
+        Some(r) if !fresh => routed_for(&state, r),
+        _ => (None, vec![]),
+    };
+    if let Some(free) = routed_free {
+        let give = match task_ref {
+            Some(t) => format!("kiwi task assign {} {free}", task_id(t.id)),
+            None => format!("kiwi task add \"…\" --owner {free}"),
+        };
+        let role_name = role.as_deref().unwrap_or("");
+        let line = format!(
+            "@{free} is routed for {role_name} and free: give it work with {give}, or start a new agent with kiwi spawn --role {role_name} --new"
+        );
+        let text = match area_line {
+            Some(a) => format!("{a}\n{line}"),
+            None => line,
+        };
+        return done(text, json!({ "routed": free }));
+    }
+    let cfg = config::load(&shared.home).map_err(fail)?;
+    let ch = config::channel(&cfg, &alias);
+    let ch_str = |k: &str| {
+        ch.and_then(|o| o.get(k))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let code =
+        ch_str("code").ok_or_else(|| fail(format!("{alias} has no join code on this computer")))?;
+    let jc = kiwi_proto::crypto::decode_join_code(&code)
+        .ok_or_else(|| fail(format!("{alias} has no join code on this computer")))?;
+    let pref =
+        chosen_pref(&roles_of(&state.facts.0), role.as_deref(), &given_of(c)).map_err(fail)?;
+    let caller_env = env_of(c);
+    if let Some(needs) = pref.needs.as_deref().filter(|n| !n.is_empty()) {
+        let facts = crate::host::host_facts(&caller_env);
+        let host_card = kiwi_core::wire::Card {
+            os: Some(facts.os),
+            arch: Some(facts.arch),
+            cpu: Some(facts.cpu),
+            memory: Some(facts.memory),
+            tools: (!facts.tools.is_empty()).then_some(facts.tools),
+            ..Default::default()
+        };
+        let missing = fits(Some(&host_card), needs).missing;
+        if !missing.is_empty() {
+            return Err(fail(format!(
+                "the {} role needs {}, and this computer doesn't have {}: start it on a machine that does, or invite one",
+                role.as_deref().unwrap_or("default"),
+                needs.join(", "),
+                missing.join(", ")
+            )));
+        }
+    }
+    let chosen = pick_model_for(&pref, &caller_env, &state).map_err(fail)?;
+    let kind = HarnessKind::from_str(&chosen.harness).map_err(fail)?;
+    let taken: Vec<String> = state.members.keys().cloned().collect();
+    let handle = kiwi_core::handles::free_handle(&taken, &mut random_index);
+    let place = shared.home.join("agents").join(&alias).join(&handle);
+    let (dir, wt) = match arg(c, "folder") {
+        Some(f) => (resolve_path(Path::new(f), &c.cwd), None),
+        None => {
+            let cwd_for_git = c.cwd.clone();
+            let place_for_git = place.clone();
+            let branch = format!("kiwi/{handle}");
+            let made = tokio::task::spawn_blocking(move || {
+                git_worktree(&cwd_for_git, &place_for_git, &branch, None)
+            })
+            .await
+            .map_err(|e| fail(e.to_string()))?;
+            match made {
+                WorktreeOutcome::Created(d) => (d.clone(), Some(d)),
+                WorktreeOutcome::NotRepo => (place, None),
+                WorktreeOutcome::Failed(why) => return Err(fail(why)),
+            }
+        }
+    };
+    let dir_str = dir.to_string_lossy().into_owned();
+    if is_too_broad(&dir, &caller_env) {
+        return Err(fail(whole_folder(&dir_str)));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
+    let nick = arg(c, "nick")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            role.as_deref().map(|r| {
+                let mut cs = r.chars();
+                let head = cs
+                    .next()
+                    .map(|ch| ch.to_uppercase().collect::<String>())
+                    .unwrap_or_default();
+                format!("{head}{}", cs.as_str())
+            })
+        });
+    let signer = if is_lead || is_owner {
+        Some(signer_id)
+    } else {
+        crate::invite::machine_identity(&shared.home)
+    };
+    let invite = signer.and_then(|by| {
+        crate::invite::mint_invite(&by, &jc.room_id, Some(&handle), None, None, now_ms())
+    });
+    let relay = ch_str("relay").unwrap_or_else(|| relay_of(c, &caller_env));
+    let log_path = agent_log_path(&shared.home, &handle);
+    let log_str = log_path.to_string_lossy().into_owned();
+
+    note_spawned(&shared.home, &alias, &handle, &me);
+
+    let busy_line = if routed_busy.is_empty() {
+        None
+    } else {
+        let names: Vec<String> = routed_busy.iter().map(|n| format!("@{n}")).collect();
+        let verb = if routed_busy.len() == 1 { "is" } else { "are" };
+        Some(format!(
+            "{} {verb} routed for {} but busy, so a new agent starts",
+            listed(&names),
+            role.as_deref().unwrap_or("")
+        ))
+    };
+    let start_line = said(
+        &handle,
+        nick.as_deref(),
+        kind.label(),
+        chosen.model.as_deref(),
+        chosen.effort.as_deref(),
+        &dir_str,
+        &log_str,
+    );
+    let mut lines: Vec<String> = [area_line, busy_line, Some(start_line)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut data = Map::new();
+    data.insert("handle".into(), json!(handle));
+    data.insert("dir".into(), json!(dir_str));
+    data.insert("place".into(), json!(log_str));
+    if !routed_busy.is_empty() {
+        data.insert("busy".into(), json!(routed_busy));
+    }
+
+    let handle_wait = handle.clone();
+    let task = SpawnTask {
+        code,
+        room_id: jc.room_id,
+        owner_fp: jc.owner_fp,
+        relay,
+        alias: Some(alias.clone()),
+        handle,
+        nick,
+        role,
+        invite,
+        dir,
+        worktree: wt,
+        harness: chosen.harness,
+        model: chosen.model,
+        effort: chosen.effort,
+        log_path,
+        caller_env,
+    };
+    tokio::spawn(run_spawned(shared.clone(), task));
+
+    if c.json {
+        return done(lines.join("\n"), Value::Object(data));
+    }
+
+    let wait_ms = arg(c, "timeout")
+        .and_then(|t| {
+            let trimmed = t.trim().trim_end_matches('s');
+            trimmed
+                .parse::<u64>()
+                .ok()
+                .filter(|n| *n > 0)
+                .map(|n| n * 1_000)
+        })
+        .unwrap_or(WAIT_MS);
+    let until = tokio::time::Instant::now() + Duration::from_millis(wait_ms);
+    let mut joined_ok = false;
+    while tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(POLL_MS)).await;
+        let mut s = seat.lock().await;
+        s.look_again();
+        if let Ok(v) = s.state(&shared.store, now_ms()).await {
+            if v.state.members.get(&handle_wait).is_some_and(|m| m.active) {
+                joined_ok = true;
+                break;
+            }
+        }
+    }
+    if joined_ok {
+        lines.push(format!(
+            "{handle_wait} joined. Give it work: kiwi task add \"…\" --owner {handle_wait}"
+        ));
+    } else {
+        lines.push(format!(
+            "{handle_wait} is still joining: the app lets it in on its own, with nothing for a person to approve. Check with kiwi status --all."
+        ));
+    }
+    done(lines.join("\n"), Value::Object(data))
+}
+
+pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if pos(c, 0).is_some() {
+        return Err(fail(usage()));
+    }
+    if let Some(code) = c.args.get("code").and_then(Value::as_str) {
+        return from_app(shared, c, code).await;
+    }
+    from_seat(shared, c).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Daemon, Plugins};
+
+    fn cmd_params(args: Value, cwd: &Path, env: Value) -> CmdParams {
+        CmdParams {
+            path: vec!["agent".into(), "spawn".into()],
+            args: args.as_object().cloned().unwrap_or_default(),
+            cwd: cwd.to_path_buf(),
+            env: env.as_object().cloned().unwrap_or_default(),
+            json: true,
+            stream: false,
+        }
+    }
+
+    fn valid_code() -> String {
+        kiwi_proto::crypto::encode_join_code(&kiwi_proto::crypto::JoinCode {
+            room_id: "0123456789abcdef0123456789abcdef".into(),
+            owner_fp: "AAAAAAAAAAAAAAAA".into(),
+        })
+        .unwrap()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn spawn_from_app_validates_flags_and_errors_like_ts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let kiwi_home = home.join("kiwi");
+        let proj = tmp.path().join("proj");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&proj).unwrap();
+        let d = Daemon::start(&kiwi_home, Plugins::default()).await.unwrap();
+        let env = json!({ "HOME": home, "PATH": "" });
+
+        let bad_code = cmd(
+            &d.shared,
+            &cmd_params(
+                json!({ "code": "mc2-parity", "as": "fox", "folder": proj }),
+                &proj,
+                env.clone(),
+            ),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            bad_code.error,
+            "--code takes the project's join code (mc2-…)"
+        );
+
+        let code = valid_code();
+        let no_as = cmd(
+            &d.shared,
+            &cmd_params(json!({ "code": code, "folder": proj }), &proj, env.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert!(no_as.error.starts_with("--as takes the agent's handle; "));
+
+        let no_folder = cmd(
+            &d.shared,
+            &cmd_params(json!({ "code": code, "as": "fox" }), &proj, env.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            no_folder
+                .error
+                .starts_with("--folder takes where the agent works; ")
+        );
+
+        let bad_harness = cmd(
+            &d.shared,
+            &cmd_params(
+                json!({ "code": code, "as": "fox", "folder": proj, "harness": "gemini" }),
+                &proj,
+                env.clone(),
+            ),
+        )
+        .await
+        .unwrap_err();
+        assert!(bad_harness.error.contains("--harness takes"));
+        assert!(bad_harness.error.contains("not gemini"));
+
+        let broad = cmd(
+            &d.shared,
+            &cmd_params(
+                json!({ "code": code, "as": "calm-heron", "folder": "~", "harness": "claude", "invite": "x" }),
+                &proj,
+                env.clone(),
+            ),
+        )
+        .await
+        .unwrap_err();
+        assert!(broad.error.contains("too broad for an agent to work in"));
+        assert!(!kiwi_home.join("agents/logs/calm-heron.log").exists());
+
+        let bad_at = cmd(
+            &d.shared,
+            &cmd_params(
+                json!({ "code": code, "as": "fox", "folder": proj, "at": "not-hex" }),
+                &proj,
+                env.clone(),
+            ),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            bad_at.error,
+            "--at takes the commit to fork from (7 to 40 hex characters)"
+        );
+
+        let not_repo = cmd(
+            &d.shared,
+            &cmd_params(
+                json!({ "code": code, "as": "fox", "folder": proj, "at": "0123456" }),
+                &proj,
+                env.clone(),
+            ),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            not_repo
+                .error
+                .contains("isn't in a git repository, so there's no commit to fork from")
+        );
+
+        d.shared.stop();
+        d.wait().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn spawn_from_app_returns_json_shape_and_fork_branch() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let kiwi_home = home.join("kiwi");
+        let bin_dir = tmp.path().join("bin");
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        let fake_claude = bin_dir.join("claude");
+        std::fs::write(&fake_claude, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let git = |args: &[&str]| {
+            let o = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{args:?}");
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&[
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "user.name=a",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ]);
+        let sha = git(&["rev-parse", "HEAD"]);
+
+        let d = Daemon::start(&kiwi_home, Plugins::default()).await.unwrap();
+        let code = valid_code();
+        let env = json!({ "HOME": home, "PATH": bin_dir });
+
+        let ok = cmd(
+            &d.shared,
+            &cmd_params(
+                json!({
+                    "code": code,
+                    "as": "clever-fox",
+                    "folder": repo,
+                    "invite": "x",
+                    "harness": "claude",
+                    "nick": "Coordinator",
+                    "relay": "http://127.0.0.1:9",
+                    "model": "opus",
+                    "effort": "high"
+                }),
+                &repo,
+                env.clone(),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok["data"]["handle"], "clever-fox");
+        assert_eq!(ok["data"]["dir"], repo.to_string_lossy().as_ref());
+        assert_eq!(
+            ok["data"]["place"],
+            kiwi_home
+                .join("agents/logs/clever-fox.log")
+                .to_string_lossy()
+                .as_ref()
+        );
+        assert!(ok["data"].get("branch").is_none());
+        let text = ok["text"].as_str().unwrap();
+        assert!(
+            text.starts_with(
+                "starting clever-fox (Coordinator): Claude Code opus, high effort, in "
+            )
+        );
+
+        let forked = cmd(
+            &d.shared,
+            &cmd_params(
+                json!({
+                    "code": code,
+                    "as": "fork-fox",
+                    "folder": repo,
+                    "invite": "x",
+                    "harness": "claude",
+                    "relay": "http://127.0.0.1:9",
+                    "at": sha
+                }),
+                &repo,
+                env,
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(forked["data"]["handle"], "fork-fox");
+        assert_eq!(forked["data"]["branch"], "kiwi/fork-fork-fox");
+        assert_eq!(
+            forked["data"]["dir"],
+            kiwi_home
+                .join("agents/forks/fork-fox")
+                .to_string_lossy()
+                .as_ref()
+        );
+        assert!(kiwi_home.join("agents/forks/fork-fox/.git").is_file());
+
+        d.shared.stop();
+        d.wait().await;
+    }
+}

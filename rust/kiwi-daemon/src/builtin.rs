@@ -42,7 +42,8 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     Some(match path.as_slice() {
         ["agent"] => agents(shared),
-        ["agent", "start" | "spawn"] => start(shared, c).await,
+        ["agent", "start"] => start(shared, c).await,
+        ["agent", "spawn"] => crate::cmds::spawn::cmd(shared, c).await,
         ["agent", "end"] => end(shared, c).await,
         ["schedule"] => schedules(shared),
         ["schedule", "add"] => schedule_add(shared, c),
@@ -345,7 +346,7 @@ async fn redeem(
             owner_fp: &owner_fp,
             name: agent,
             nick,
-            invite: token,
+            invite: Some(token),
             runs,
             card,
             wait: JOIN_WAIT,
@@ -584,9 +585,12 @@ pub fn spec_of(row: &AgentRow) -> AgentSpec {
         agent: row.agent.clone(),
         harness: row.harness.clone(),
         dir: PathBuf::from(&row.dir),
+        model: row.model.clone(),
+        effort: row.effort.clone(),
         seat: seat_of(row),
         session: row.session.clone(),
         worktree: row.worktree.as_ref().map(PathBuf::from),
         brief: row.brief.clone(),
+        ..Default::default()
     }
 }

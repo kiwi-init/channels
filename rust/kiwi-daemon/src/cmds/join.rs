@@ -94,14 +94,14 @@ fn die_code(text: impl Into<String>, code: i32) -> Stop {
 
 // ---- who is asking -------------------------------------------------------------------------
 
-fn env_of(c: &CmdParams) -> Env {
+pub(crate) fn env_of(c: &CmdParams) -> Env {
     c.env
         .iter()
         .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
         .collect()
 }
 
-fn var<'a>(env: &'a Env, keys: &[&str]) -> Option<&'a str> {
+pub(crate) fn var<'a>(env: &'a Env, keys: &[&str]) -> Option<&'a str> {
     keys.iter()
         .find_map(|k| env.get(*k).map(String::as_str))
         .map(str::trim)
@@ -470,14 +470,14 @@ fn as_of(a: &Value) -> Option<&str> {
     a.get("as").and_then(Value::as_str)
 }
 
-fn channels_of(cfg: &Config) -> Map<String, Value> {
+pub(crate) fn channels_of(cfg: &Config) -> Map<String, Value> {
     cfg.get("channels")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default()
 }
 
-fn room_of<'a>(channels: &'a Map<String, Value>, alias: &str) -> Option<&'a str> {
+pub(crate) fn room_of<'a>(channels: &'a Map<String, Value>, alias: &str) -> Option<&'a str> {
     channels.get(alias)?.get("roomId")?.as_str()
 }
 
@@ -517,18 +517,18 @@ impl PipeUtf16 for Vec<u16> {
 }
 
 /// join.ts joinedAlias: the alias given, else one from the channel's title, else from its id.
-fn joined_alias(
+pub(crate) fn joined_alias_for(
     channels: &Map<String, Value>,
     room: &str,
     given: Option<&str>,
     title: Option<&str>,
-) -> Result<String, Stop> {
+) -> Result<String, String> {
     let free = |n: &str| channels.get(n).is_none() || room_of(channels, n) == Some(room);
     if let Some(a) = given {
         if !free(a) {
-            return Err(die(format!(
+            return Err(format!(
                 "the alias \"{a}\" is already another channel on this computer; pick a different one"
-            )));
+            ));
         }
         return Ok(a.to_string());
     }
@@ -549,6 +549,15 @@ fn joined_alias(
         .into_iter()
         .find(|n| !n.is_empty() && kiwi_core::member_record::name_ok(n) && free(n))
         .unwrap_or_else(|| format!("ch-{}", short(8))))
+}
+
+fn joined_alias(
+    channels: &Map<String, Value>,
+    room: &str,
+    given: Option<&str>,
+    title: Option<&str>,
+) -> Result<String, Stop> {
+    joined_alias_for(channels, room, given, title).map_err(die)
 }
 
 // ---- the relay -----------------------------------------------------------------------------
@@ -1625,7 +1634,7 @@ fn join_poll_ms(env: &Env) -> u64 {
         .unwrap_or(1_500)
 }
 
-fn join_slack_ms(env: &Env) -> i64 {
+pub(crate) fn join_slack_ms(env: &Env) -> i64 {
     var(env, &["KIWI_JOIN_SLACK_MS"])
         .and_then(|v| v.parse::<i64>().ok())
         .filter(|v| *v > 0)
@@ -1686,7 +1695,7 @@ fn rename_key(home: &Path, room: &str, id: &Identity, from: &str, to: &str) -> R
 }
 
 /// info.ts title: the owner-signed channel title, when the channel has one.
-async fn channel_title(a: &mut crate::session::history::Access) -> Option<String> {
+pub(crate) async fn channel_title(a: &mut crate::session::history::Access) -> Option<String> {
     let info = crate::session::info::info(a).await.ok()?;
     let t = info.get("title").filter(|t| !t.is_null())?.clone();
     let o = crate::session::info::owner_signed(a, &t, "channel-title").await?;
@@ -1696,7 +1705,12 @@ async fn channel_title(a: &mut crate::session::history::Access) -> Option<String
 
 /// join.ts seenBefore: where the joiner's cursor starts, just before the first message
 /// it hasn't seen (its own join events and anything older than `since` count as seen).
-fn seen_before(messages: &[kiwi_core::wire::Message], head: i64, since: i64, me: &str) -> i64 {
+pub(crate) fn seen_before(
+    messages: &[kiwi_core::wire::Message],
+    head: i64,
+    since: i64,
+    me: &str,
+) -> i64 {
     let mut ordered: Vec<&kiwi_core::wire::Message> = messages.iter().collect();
     ordered.sort_by_key(|m| m.seq);
     let first = ordered.first().map(|m| m.seq).unwrap_or(head + 1);
