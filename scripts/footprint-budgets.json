@@ -1,7 +1,7 @@
 {
   "budgets": {
     "install.seconds": {
-      "max": 90,
+      "max": 30,
       "unit": "s",
       "what": "from opening the app to kiwi on PATH with its daemon up"
     },
@@ -116,7 +116,7 @@
       "owner": "Rust rewrite"
     },
     "cpu.idle_app_pct": {
-      "max": 3,
+      "max": 1,
       "target": 1,
       "unit": "% of a core",
       "what": "the app while nothing happens"
