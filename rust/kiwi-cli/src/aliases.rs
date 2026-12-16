@@ -44,8 +44,6 @@ fn simple(old: &str) -> Option<&'static [&'static str]> {
         "show" | "thread" | "save" => &["msg", "show"],
         "log" => &["msg"],
         "query" => &["msg", "query"],
-        "edit" => &["msg", "edit"],
-        "delete" => &["msg", "delete"],
         // tasks
         "tasks" | "t" => &["task"],
         "goal" => &["task", "goal"],
