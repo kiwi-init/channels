@@ -15,6 +15,7 @@ mod home;
 pub mod hooks;
 pub mod keys;
 pub mod lock;
+pub mod minisign;
 mod mux;
 pub mod paths;
 pub mod relay;
