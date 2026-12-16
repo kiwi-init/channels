@@ -1488,20 +1488,11 @@ async fn join_code(
             if f.is_closed() {
                 return Ok(json!({ "text": "" }));
             }
-            if let Some(m) = machine
-                .as_ref()
-                .filter(|_| now_ms() - poked >= POKE_EVERY_MS)
-            {
+            // join.ts pokes the daemon's admitter (the `admit` verb): this computer's daemon
+            // admits the request while it waits, on its own pass.
+            if machine.is_some() && now_ms() - poked >= POKE_EVERY_MS {
                 poked = now_ms();
-                let _ = crate::session::admit::admit_own(
-                    &shared.store,
-                    home,
-                    &relay,
-                    &room,
-                    &pinned.owner_pk,
-                    m,
-                )
-                .await;
+                crate::admitter::watch(&relay, &room, &pinned.owner_pk, crate::admitter::GRACE_MS);
             }
             let until = if machine.is_some() {
                 deadline.min(poked + POKE_EVERY_MS)

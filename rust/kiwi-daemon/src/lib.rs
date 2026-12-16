@@ -8,6 +8,7 @@
 pub mod agent;
 mod builtin;
 pub use builtin::{Launch, Tree, end_agent, launch};
+mod admitter;
 mod clock;
 pub mod cmds;
 pub mod doc_follow;
@@ -414,6 +415,8 @@ impl Daemon {
         let sock = paths::daemon_sock(home);
         listen(shared.clone(), &sock)?;
         tokio::spawn(clock::run(shared.clone(), lock.clone()));
+        admitter::spawn(shared.clone());
+        admitter::spawn(shared.clone());
         Ok(Daemon {
             shared,
             sock,
