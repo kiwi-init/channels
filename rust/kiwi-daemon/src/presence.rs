@@ -23,11 +23,10 @@ pub async fn who(
     agent: &str,
     wait: Duration,
 ) -> Result<BTreeMap<String, Value>, Failure> {
-    let h = shared.agent(channel, agent).ok_or_else(|| Failure {
-        error: format!("{agent} isn't hosted by this daemon in {channel}"),
-        fix: Some(format!("kiwi agent start {agent} --channel {channel}")),
-        exit: None,
-    })?;
+    // A seat this daemon doesn't host has no socket of its own to hear beacons on: answer
+    // with no beacons heard and no self entry, the way listen.ts does when it has no daemon
+    // seat to add (instead of failing the whole status).
+    let h = shared.agent(channel, agent);
     let session = shared.session(channel, agent).ok_or_else(|| Failure {
         error: format!("no key for {agent} in {channel} on this computer"),
         fix: None,
@@ -47,6 +46,10 @@ pub async fn who(
         .map(|m| (m.name, m.pk, m.active))
         .collect();
     let now = crate::store::now_ms();
+    let mut found = BTreeMap::new();
+    let Some(h) = h else {
+        return Ok(found);
+    };
     let settled = h
         .state
         .lock()
@@ -57,7 +60,6 @@ pub async fn who(
         probe(&h, wait).await;
     }
     let since = now - (2 * BEACON_MS + BEACON_SLACK_MS);
-    let mut found = BTreeMap::new();
     for (p, at) in h.heard.lock().unwrap().values() {
         if *at >= since
             && signed(p, agent, &roster)
