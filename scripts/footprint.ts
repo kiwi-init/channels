@@ -315,6 +315,21 @@ export function pathLines(home: string): Record<string, number> {
   return out;
 }
 
+export const OLD_VERSIONS = ["2026.11.1", "2026.11.2", "2026.11.3"];
+
+/** A laptop that ran older apps: their kiwi versions on disk, ~/.kiwi/bin/kiwi linked to the newest. Each says its version and nothing else. */
+export function seedOldVersions(kiwiHome: string, versions: readonly string[] = OLD_VERSIONS): void {
+  for (const v of versions) {
+    const exe = path.join(kiwiHome, "versions", v, "kiwi");
+    fs.mkdirSync(path.dirname(exe), { recursive: true });
+    fs.writeFileSync(exe, `#!/bin/sh\necho "kiwi ${v}"\n`, { mode: 0o755 });
+  }
+  fs.mkdirSync(path.join(kiwiHome, "bin"), { recursive: true });
+  fs.symlinkSync(path.join(kiwiHome, "versions", versions.at(-1)!, "kiwi"), path.join(kiwiHome, "bin", "kiwi"));
+}
+
+export const versionFolders = (kiwiHome: string): string[] => names(path.join(kiwiHome, "versions")).sort();
+
 export function logTails(kiwiHome: string, lines = 30): string[] {
   const files = [path.join(kiwiHome, "daemon.log"), ...names(path.join(kiwiHome, "agents", "logs")).map((n) => path.join(kiwiHome, "agents", "logs", n))];
   return files.flatMap((file) => {
@@ -555,6 +570,8 @@ async function main(): Promise<void> {
   };
 
   try {
+    const upgrade = !!values.app && process.platform !== "win32";
+    if (upgrade) seedOldVersions(kiwiHome);
     const t0 = Date.now();
     if (values.app) {
       const bundle = values.app.replace(/\/$/, "").endsWith(".app");
@@ -584,7 +601,8 @@ async function main(): Promise<void> {
         stdio: ["ignore", log, log],
         detached: process.platform !== "win32",
       });
-      await until(async () => fs.existsSync(kiwiBin) && (await snap()).some((p) => p.role === "daemon"), "the app to place kiwi and start its daemon", 120_000);
+      const placed = (): boolean => fs.existsSync(kiwiBin) && !(upgrade && OLD_VERSIONS.includes(path.basename(path.dirname(fs.realpathSync(kiwiBin)))));
+      await until(async () => placed() && (await snap()).some((p) => p.role === "daemon"), "the app to place kiwi and start its daemon", 120_000);
     } else {
       fs.mkdirSync(path.dirname(kiwiBin), { recursive: true });
       fs.copyFileSync(values.cli!, kiwiBin);
@@ -754,6 +772,9 @@ async function main(): Promise<void> {
         notes.push(`${copies.length} copies of the kiwi binary on disk (${measured["install.kiwi_copies_mb"]} MB): ${copies.map((c) => `\`${c.replace(home, "~")}\``).join(", ")}.`);
       const broken = brokenLaunchers([path.join(kiwiHome, "bin"), path.join(kiwiHome, "agents", "bin")]);
       measured["install.broken_launchers"] = broken.length;
+      const versions = versionFolders(kiwiHome);
+      measured["install.kiwi_versions"] = versions.length;
+      if (versions.length > (upgrade ? 2 : 1)) notes.push(`~/.kiwi/versions keeps ${versions.join(", ")}${upgrade ? ` after an update from ${OLD_VERSIONS.join(", ")}` : ""}.`);
       for (const b of broken) notes.push(`Dangling launcher: ${b.replaceAll(home, "~")}.`);
       const lines = pathLines(home);
       if (process.platform !== "win32") measured["install.path_lines"] = Math.max(0, ...Object.values(lines));

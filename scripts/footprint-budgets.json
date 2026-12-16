@@ -37,6 +37,12 @@
       "unit": "",
       "what": "launchers or shims in ~/.kiwi that start a file that is gone"
     },
+    "install.kiwi_versions": {
+      "max": 2,
+      "target": 1,
+      "unit": "versions",
+      "what": "kiwi versions in ~/.kiwi/versions after the app updated a computer that held three older ones (on a Mac and Linux): the new one and the one it replaced"
+    },
     "install.path_lines": {
       "max": 1,
       "unit": "lines",
