@@ -1,18 +1,26 @@
-//! The talk group's streaming paths: `listen` (tail), `listen --once` and `listen
-//! --timeout`. See [`super::stream`]. `--webhook` is not ported yet and keeps answering
-//! "isn't in the Rust daemon yet" from `talk.rs`.
+//! The talk group's streaming paths: `listen` (tail, `--once`, `--timeout`, and the
+//! one-shot read a woken session gets) and `listen --webhook`. See [`super::stream`].
 //!
-//! Tail and wait poll the seat's unread messages (the same read as `listen --now`), and
-//! each delivered message is written as one line through [`Frames`]. Messages are marked
+//! Every mode polls the seat's unread messages and doc wakes (the same read as
+//! `listen --now`) and writes each as one line through [`Frames`]. Messages are marked
 //! read as they are handed on, like the TypeScript listener.
 
 use super::Out;
+use super::join::{caller_pid, env_of};
 use super::stream::Frames;
 use super::talk::parse_duration;
-use super::{arg, fail};
-use crate::Shared;
+use super::{arg, fail, fail_exit};
+use crate::doc_wakes::DocWakes;
+use crate::hooks::config;
+use crate::hooks::here;
+use crate::hooks::procs::{self, Tree};
+use crate::hooks::reach;
+use crate::session::http;
 use crate::session::seat_for;
 use crate::store::now_ms;
+use crate::{SeatSession, Shared};
+use kiwi_core::hook_text::docs::doc_wake_line;
+use kiwi_core::hook_text::reach::woken_by;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -23,82 +31,103 @@ use tokio::time::{Instant, sleep};
 const POLL: Duration = Duration::from_secs(2);
 /// After the first message, `--once` waits this long for the rest of the batch.
 const SETTLE: Duration = Duration::from_millis(400);
+/// A webhook POST gives up after this long (TS: 10 s).
+const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn flag(c: &CmdParams, k: &str) -> bool {
     c.args.get(k).and_then(Value::as_bool) == Some(true)
 }
 
-/// Which talk paths stream: plain `listen` (tail), `--once` and `--timeout`. `--now` reads
-/// once and `--webhook` is not ported, so those stay in `talk.rs`.
+/// Which talk paths stream: `listen` without `--now` (tail, `--once`, `--timeout`, the
+/// read of a woken session) and `--webhook`. `--now` stays in `talk.rs`.
 pub fn streams(c: &CmdParams) -> bool {
-    c.path == ["listen"] && !flag(c, "now") && arg(c, "webhook").is_none()
+    c.path == ["listen"] && !flag(c, "now")
 }
 
 pub async fn cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out> {
     if !streams(c) {
         return None;
     }
-    Some(listen(shared, f, c).await)
+    Some(if arg(c, "webhook").is_some() {
+        webhook(shared, f, c).await
+    } else {
+        listen(shared, f, c).await
+    })
+}
+
+/// What `listen` does for this caller (TS listen.ts): a session with no harness tails, one
+/// that is already woken reads once, and the rest wait once or stream by harness.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Read,
+    Once,
+    Stream,
 }
 
 async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
     let timeout = match arg(c, "timeout") {
         Some(t) => {
             let secs = parse_duration(t).ok_or_else(|| {
-                fail(format!(
-                    "bad duration \"{t}\" (try 30m, 2h, 1.5h, 7d, 90s)"
-                ))
+                fail(format!("bad duration \"{t}\" (try 30m, 2h, 1.5h, 7d, 90s)"))
             })?;
             Some(Duration::from_secs_f64(secs))
         }
         None => None,
     };
-    let once = flag(c, "once") || timeout.is_some();
     let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let env = env_of(c);
+    let system = procs::System;
+    let tree = Tree {
+        procs: &system,
+        pid: caller_pid(&env),
+    };
+    let who = here::here(&env, &tree, &here::hostname());
+    let cfg = config::load(&shared.home).map_err(fail)?;
+    let on = reach::wake_on(&cfg, &alias, &agent);
+    let facts = reach::reach_facts(&env, &who, reach::wake_hooked(&cfg, &alias, &agent));
+    let by = woken_by(on, &facts);
+    let mc = crate::hooks::mc_bin(&env, &shared.home);
+
+    let once_flag = flag(c, "once") || timeout.is_some();
+    let mode = if once_flag {
+        Mode::Once
+    } else if who.harness.is_none() {
+        Mode::Stream
+    } else if by.is_some() {
+        Mode::Read
+    } else {
+        match super::join::listen_mode(on, &who, &facts) {
+            super::join::Mode::Once => Mode::Once,
+            _ => Mode::Stream,
+        }
+    };
+    // `once()`: a listener of this session would take the wake's place, so refuse, unless
+    // a timeout makes this a bounded wait.
+    if let (true, None, Some(by)) = (once_flag, timeout, &by) {
+        return Err(fail_exit(
+            format!(
+                "Kiwi already wakes you in this session ({by}), and a listener of yours would take its place. Run `{mc} listen --now` to read what's waiting."
+            ),
+            2,
+        ));
+    }
+
     let started = Instant::now();
     let mut got = 0usize;
     let mut first_at: Option<Instant> = None;
-
     loop {
-        {
-            let mut s = seat.lock().await;
-            s.look_again();
-            let delivery = kiwi_core::agent_state::Delivery {
-                for_me: flag(c, "for-me"),
-                all: flag(c, "all"),
-                chat: flag(c, "chat"),
-                room: arg(c, "room").map(str::to_owned),
-                ..Default::default()
-            };
-            let u = s
-                .unread(&shared.store, now_ms(), &delivery)
-                .await
-                .map_err(|e| fail(e.text()))?;
-            let me = s.me().to_string();
-            for m in &u.messages {
-                let trust = u.state.trust.get(&m.seq).copied();
-                let line = kiwi_core::format::delivered_message(
-                    m,
-                    "channels",
-                    trust,
-                    Some(&u.state),
-                    Some(&me),
-                );
-                if !f.line(&line) {
-                    return Ok(json!({ "text": "" }));
-                }
-            }
-            if !u.messages.is_empty() {
-                got += u.messages.len();
-                first_at.get_or_insert_with(Instant::now);
-            }
-            s.commit(&shared.store, &u, None).await;
+        let n = hand(shared, &seat, &alias, &agent, &mc, c, f, None).await?;
+        if n > 0 {
+            got += n;
+            first_at.get_or_insert_with(Instant::now);
         }
-
-        if once {
+        if mode == Mode::Read {
+            return Ok(json!({ "text": "", "data": { "messages": got } }));
+        }
+        if mode == Mode::Once {
             if first_at.is_some_and(|t| t.elapsed() >= SETTLE) {
                 return Ok(json!({ "text": "", "data": { "messages": got } }));
             }
@@ -110,7 +139,6 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
                 return Ok(json!({ "text": "", "exit": 2 }));
             }
         }
-
         tokio::select! {
             _ = sleep(POLL) => {}
             _ = f.closed() => return Ok(json!({ "text": "", "data": { "messages": got } })),
@@ -119,4 +147,174 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
             return Ok(json!({ "text": "", "data": { "messages": got } }));
         }
     }
+}
+
+/// One poll: the seat's unread messages and doc wakes, written out and marked read. With
+/// `hook`, each message goes to the webhook instead of the caller's screen. Returns how many
+/// items it handed on.
+#[allow(clippy::too_many_arguments)]
+async fn hand(
+    shared: &Arc<Shared>,
+    seat: &SeatSession,
+    alias: &str,
+    agent: &str,
+    mc: &str,
+    c: &CmdParams,
+    f: &Frames,
+    hook: Option<&Hook>,
+) -> Result<usize, crate::Failure> {
+    let mut s = seat.lock().await;
+    s.look_again();
+    let delivery = kiwi_core::agent_state::Delivery {
+        for_me: flag(c, "for-me"),
+        all: flag(c, "all"),
+        chat: flag(c, "chat")
+            || (hook.is_some() && !flag(c, "for-me") && arg(c, "thread").is_none()),
+        room: arg(c, "room").map(str::to_owned),
+        ..Default::default()
+    };
+    let u = s
+        .unread(&shared.store, now_ms(), &delivery)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let me = s.me().to_string();
+    let mut n = 0;
+    for m in &u.messages {
+        n += 1;
+        match hook {
+            None => {
+                let trust = u.state.trust.get(&m.seq).copied();
+                let line = kiwi_core::format::delivered_message(
+                    m,
+                    "channels",
+                    trust,
+                    Some(&u.state),
+                    Some(&me),
+                );
+                f.line(&line);
+            }
+            Some(h) => h.post(f, alias, m, &u.state).await,
+        }
+    }
+    if hook.is_none() {
+        let wakes = DocWakes::new(&shared.home, alias, agent);
+        let docs = wakes.pending();
+        for w in &docs {
+            f.line(&doc_wake_line(w, mc));
+        }
+        if !docs.is_empty() {
+            n += docs.len();
+            let blocks: Vec<String> = docs.iter().map(|w| w.block.clone()).collect();
+            let _ = wakes.tell(&blocks);
+        }
+    }
+    s.commit(&shared.store, &u, None).await;
+    Ok(n)
+}
+
+/// `listen --webhook URL`: each message POSTed as JSON (TS toWebhook), until the caller
+/// hangs up.
+struct Hook {
+    url: String,
+    secret: Option<String>,
+}
+
+impl Hook {
+    async fn post(
+        &self,
+        f: &Frames,
+        alias: &str,
+        m: &kiwi_core::wire::Message,
+        state: &kiwi_core::state::types::ChannelState,
+    ) {
+        let body = json!({
+            "channel": alias,
+            "seq": m.seq,
+            "from": m.from,
+            "to": m.to,
+            "kind": m.kind,
+            "re": m.re,
+            "text": if m.kind == "event" {
+                kiwi_core::format::describe_event(m, Some(state)).unwrap_or_else(|| m.body.clone())
+            } else {
+                m.body.clone()
+            },
+            "images": names(m, "imgs"),
+            "files": names(m, "files"),
+            "trust": serde_json::to_value(state.trust.get(&m.seq).copied()).unwrap_or(Value::Null),
+            "ts": m.ts,
+        });
+        let bytes = body.to_string();
+        let mut headers = vec![("content-type", "application/json")];
+        if let Some(sec) = &self.secret {
+            headers.push(("x-kiwi-secret", sec.as_str()));
+        }
+        match http::request(
+            &self.url,
+            "POST",
+            &headers,
+            Some(bytes.as_bytes()),
+            HOOK_TIMEOUT,
+        )
+        .await
+        {
+            Ok(res) if res.status < 300 => {}
+            Ok(res) => {
+                f.err(&format!("kiwi: webhook {} for #{}", res.status, m.seq));
+            }
+            Err(e) => {
+                f.err(&format!("kiwi: webhook failed for #{}: {}", m.seq, e.why));
+            }
+        }
+    }
+}
+
+fn names(m: &kiwi_core::wire::Message, key: &str) -> Vec<Value> {
+    m.rest
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|i| i.get("name").cloned()).collect())
+        .unwrap_or_default()
+}
+
+async fn webhook(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
+    let url = arg(c, "webhook").unwrap_or_default().to_string();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(fail("--webhook must be an http(s) URL"));
+    }
+    let secret = arg(c, "secret")
+        .map(str::to_owned)
+        .or_else(|| {
+            c.env
+                .get("KIWI_WEBHOOK_SECRET")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            c.env
+                .get("MC_WEBHOOK_SECRET")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    f.err(&format!(
+        "kiwi: watching {alias} as {agent}, POSTing to {url}\n"
+    ));
+    let hook = Hook { url, secret };
+    let mc = crate::hooks::mc_bin(&env_of(c), &shared.home);
+    let mut got = 0usize;
+    loop {
+        got += hand(shared, &seat, &alias, &agent, &mc, c, f, Some(&hook)).await?;
+        tokio::select! {
+            _ = sleep(POLL) => {}
+            _ = f.closed() => break,
+        }
+        if f.is_closed() {
+            break;
+        }
+    }
+    Ok(json!({ "text": "", "data": { "messages": got } }))
 }

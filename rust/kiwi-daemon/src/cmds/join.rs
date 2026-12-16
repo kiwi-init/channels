@@ -109,7 +109,7 @@ pub(crate) fn var<'a>(env: &'a Env, keys: &[&str]) -> Option<&'a str> {
 }
 
 /// The CLI's own process (the kiwi-cli sends it), where the walks to its harness start.
-fn caller_pid(env: &Env) -> Option<u32> {
+pub(crate) fn caller_pid(env: &Env) -> Option<u32> {
     var(env, &["CHANNELS_CALLER_PID", "KIWI_CALLER_PID"]).and_then(|p| p.parse().ok())
 }
 
@@ -1914,14 +1914,14 @@ fn auto_install_hooks(home: &Path, env: &Env, who: &Here) -> Option<Result<Strin
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mode {
+pub(crate) enum Mode {
     Read,
     Once,
     Stream,
 }
 
 /// reach.ts listenMode: whether the join keeps listening after it gets in, and how.
-fn listen_mode(waking: bool, who: &Here, facts: &kiwi_core::hook_text::reach::ReachFacts) -> Mode {
+pub(crate) fn listen_mode(waking: bool, who: &Here, facts: &kiwi_core::hook_text::reach::ReachFacts) -> Mode {
     if !waking || reach_text::woken_by(waking, facts).is_some() {
         return Mode::Read;
     }
