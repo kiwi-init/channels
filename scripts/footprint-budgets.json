@@ -169,10 +169,22 @@
       "unit": "processes",
       "what": "anything but the daemon still running after the app quit and every agent stopped"
     },
+    "procs.crashpad_after_quit": {
+      "max": 1,
+      "target": 0,
+      "unit": "processes",
+      "what": "Electron's crash reporter still running after the app quit",
+      "owner": "app"
+    },
     "procs.daemon_after_quit": {
       "max": 1,
       "unit": "",
       "what": "daemons still running after the app quit"
+    },
+    "work.agents_failed": {
+      "max": 0,
+      "unit": "",
+      "what": "a coordinator and its workers couldn't be started with `kiwi spawn` at all"
     }
   }
 }
