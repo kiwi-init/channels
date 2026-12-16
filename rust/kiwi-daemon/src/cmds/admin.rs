@@ -1,7 +1,7 @@
 //! The `admin` group of commands: see the table in `cmds/mod.rs`. Ports admin.ts: every
 //! admin subcommand is gone (the owner does these in the Channels app), so each one fails with
 //! the same text the TypeScript CLI prints. `admin lead standby` (lead.ts) is ported here;
-//! `admin lead hand` and the bare `admin lead` view are not yet.
+//! `admin lead hand` is not yet: its output needs the clock's nudges (clock.ts nudgesDue).
 
 use super::{Out, done, fail, pos};
 use crate::session::seat_for;
@@ -43,12 +43,61 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     }
 }
 
-/// lead.ts `lead`. Only `standby` is ported; the bare view and `hand` fall through.
+/// lead.ts `lead`: `standby` and the bare view are ported; `hand` falls through.
 async fn lead(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
-    match pos(c, 0)? {
-        "standby" => Some(standby(shared, c).await),
+    match pos(c, 0) {
+        None => Some(view(shared, c).await),
+        Some("standby") => Some(standby(shared, c).await),
         _ => None,
     }
+}
+
+/// lead.ts holdLines: the holds on delivery, oldest first, as `T7 step “x”: held by …`.
+pub fn hold_lines(state: &kiwi_core::ChannelState) -> Vec<String> {
+    use kiwi_core::steps::{hold_of, step_text};
+    let mut holds: Vec<(i64, String)> = Vec::new();
+    for task in state.tasks.values() {
+        if task.state == kiwi_core::wire::TaskState::Done || task.archived == Some(true) {
+            continue;
+        }
+        for step in task.steps.iter().flatten() {
+            if let Some((reason, by, seq)) = hold_of(step) {
+                holds.push((
+                    seq,
+                    format!(
+                        "  T{} {}: held by {by} (#{seq}): {reason}",
+                        task.id,
+                        step_text(&step.id, &step.words)
+                    ),
+                ));
+            }
+        }
+    }
+    if holds.is_empty() {
+        return Vec::new();
+    }
+    holds.sort_by_key(|(seq, _)| *seq);
+    std::iter::once("holds on delivery:".to_string())
+        .chain(holds.into_iter().map(|(_, line)| line))
+        .collect()
+}
+
+/// `kiwi lead` (lead.ts, bare): the duty, then the holds on delivery. Read only.
+async fn view(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let state = s
+        .state(&shared.store, crate::store::now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?
+        .state;
+    let mut lines = duty_lines(&state);
+    lines.extend(hold_lines(&state));
+    done(lines.join("\n"), json!(lines))
 }
 
 /// `kiwi lead standby NAME [--clear]`: approve (or withdraw) a standby lead, then print the duty.
