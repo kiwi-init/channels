@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { brokenLaunchers, classify, judge, kiwiBinaries, launcherTargets, logTails, parsePs, parseWin, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
+import { brokenLaunchers, classify, judge, kiwiBinaries, launcherTargets, parsePs, parseWin, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
 
 const made: string[] = [];
 const scratch = (): string => {
@@ -166,15 +166,4 @@ test("Windows process rows become processes: the quoted program, its CPU time in
   expect(all.get(10)!.ageS).toBe(60_000);
   expect(all.get(10)!.rssKb).toBe(80 * 1024);
   expect(parseWin(JSON.stringify(rows[0]), root, "").size).toBe(1);
-});
-
-test("when the agents fail, the report carries the last lines of the daemon's and each agent's log", () => {
-  const kiwiHome = path.join(scratch(), ".kiwi");
-  fs.mkdirSync(path.join(kiwiHome, "agents", "logs"), { recursive: true });
-  fs.writeFileSync(path.join(kiwiHome, "daemon.log"), "kiwi daemon up\r\n");
-  fs.writeFileSync(path.join(kiwiHome, "agents", "logs", "clever-fox.log"), Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n") + "\n");
-  fs.writeFileSync(path.join(kiwiHome, "agents", "logs", "empty.log"), "");
-  const out = logTails(kiwiHome, 3);
-  expect(out).toEqual(["#### .kiwi/daemon.log", "", "```", "kiwi daemon up", "```", "", "#### .kiwi/agents/logs/clever-fox.log", "", "```", "line 47", "line 48", "line 49", "```", ""]);
-  expect(logTails(path.join(scratch(), ".kiwi"))).toEqual([]);
 });

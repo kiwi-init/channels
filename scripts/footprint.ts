@@ -247,15 +247,6 @@ export function diskBytes(dir: string, skip: readonly string[] = []): number {
   return total;
 }
 
-export function logTails(kiwiHome: string, lines = 30): string[] {
-  const files = [path.join(kiwiHome, "daemon.log"), ...names(path.join(kiwiHome, "agents", "logs")).map((n) => path.join(kiwiHome, "agents", "logs", n))];
-  return files.flatMap((file) => {
-    const text = readText(file).trimEnd();
-    if (!text) return [];
-    return [`#### ${path.relative(path.dirname(kiwiHome), file).replaceAll("\\", "/")}`, "", "```", ...text.split(/\r?\n/).slice(-lines), "```", ""];
-  });
-}
-
 export function stateBytes(kiwiHome: string): number {
   return Math.max(0, diskBytes(kiwiHome) - kiwiBinaries(kiwiHome).reduce((sum, file) => sum + (fs.lstatSync(file, { throwIfNoEntry: false })?.blocks ?? 0) * 512, 0));
 }
@@ -322,6 +313,15 @@ export function pathLines(home: string): Record<string, number> {
     if (n) out[name] = n;
   }
   return out;
+}
+
+export function logTails(kiwiHome: string, lines = 30): string[] {
+  const files = [path.join(kiwiHome, "daemon.log"), ...names(path.join(kiwiHome, "agents", "logs")).map((n) => path.join(kiwiHome, "agents", "logs", n))];
+  return files.flatMap((file) => {
+    const text = readText(file).trimEnd();
+    if (!text) return [];
+    return [`#### ${path.relative(path.dirname(kiwiHome), file).replaceAll("\\", "/")}`, "", "```", ...text.split(/\r?\n/).slice(-lines), "```", ""];
+  });
 }
 
 function stubHarness(file: string, events: string, blobMb: number): void {
