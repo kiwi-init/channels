@@ -121,13 +121,14 @@ fn record(x: &Value) -> Option<&Map<String, Value>> {
     x.as_object()
 }
 
-/// One line of text, not blank, at most `max` long. (TS also records the miss for
-/// `textWhy`; that bookkeeping isn't ported.)
+/// One line of text, not blank, at most `max` long. A refusal is recorded for
+/// `malformationOf` (`missed`).
 fn text(x: Option<&Value>, max: usize) -> bool {
-    match x.and_then(Value::as_str) {
+    let ok = match x.and_then(Value::as_str) {
         Some(s) => !js::trim(s).is_empty() && js::len(s) <= max && !s.contains(['\r', '\n']),
         None => false,
-    }
+    };
+    ok || crate::text_limit::missed(x, max, true)
 }
 
 fn span_of(ms: i64) -> bool {

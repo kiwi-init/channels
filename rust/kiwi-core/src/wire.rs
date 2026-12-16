@@ -1052,17 +1052,24 @@ pub fn received(
 // `eventCheck` for each op. Checks run in the TypeScript's order. `undefined` is a missing
 // key; JSON `null` is a value, as in JavaScript.
 
-const UNDEFINED: Value = Value::Null;
+/// Stands in for `undefined`; a static, so `text_limit` can tell it from a real `null`.
+pub(crate) static UNDEFINED: Value = Value::Null;
 
 /// The value at `k`, or `null` standing in for `undefined` where a TS check takes either.
 fn at<'a>(o: &'a Map<String, Value>, k: &str) -> &'a Value {
     o.get(k).unwrap_or(&UNDEFINED)
 }
 
-/// `str(x, max)`: text of at most `max` UTF-16 units.
+/// `str(x, max)`: text of at most `max` UTF-16 units. A refusal is recorded for
+/// [`malformation_of`] (`missed`).
 fn text_max(x: Option<&Value>, max: usize) -> Option<&str> {
-    x.and_then(Value::as_str)
-        .filter(|s| crate::js::len(s) <= max)
+    let ok = x
+        .and_then(Value::as_str)
+        .filter(|s| crate::js::len(s) <= max);
+    if ok.is_none() {
+        crate::text_limit::missed(x, max, false);
+    }
+    ok
 }
 
 fn str_ok(x: Option<&Value>, max: usize) -> bool {
@@ -1236,7 +1243,7 @@ const GITHUB_COUNTS: [&str; 7] = [
     "happened",
     "started",
 ];
-const MAX_BODY_LENGTH: usize = 100_000;
+pub const MAX_BODY_LENGTH: usize = 100_000;
 const TASK_BODY_MAX_LENGTH: usize = 10_000;
 const MAX_SUMMARY: usize = 8000;
 const MAX_SPEC: usize = 20_000;
@@ -1247,7 +1254,7 @@ const MAX_REQUIRED_CHECKS: usize = 50;
 const MAX_RELEASE_COMMITS: usize = 250;
 const MAX_LEASE_SECONDS: i64 = 24 * 3600;
 const MAX_QUIET_MINUTES: i64 = 24 * 60;
-const MAX_HOLDS: usize = 20;
+pub const MAX_HOLDS: usize = 20;
 const MAX_PICTURE_BYTES: usize = 24 * 1024;
 const MAX_REACTION: usize = 16;
 const DEVICE_LIST_MAX: usize = 1024;
@@ -1258,9 +1265,9 @@ const TASK_WAIT_REASON_MAX: usize = 200;
 const PROOF_URL_MAX_LENGTH: usize = 2000;
 const PROOF_LABEL_MAX_LENGTH: usize = 80;
 const HANDOFF_MAX_VENDOR: usize = 40;
-const CHOICES_MIN: usize = 2;
-const CHOICES_MAX: usize = 6;
-const CHOICE_MAX_LENGTH: usize = 200;
+pub const CHOICES_MIN: usize = 2;
+pub const CHOICES_MAX: usize = 6;
+pub const CHOICE_MAX_LENGTH: usize = 200;
 const STEP_ITEMS_MAX: usize = 20;
 const STEP_LINKS_MAX: usize = 10;
 
@@ -1943,7 +1950,7 @@ pub fn well_formed_newer(ev: &Value) -> bool {
 }
 
 /// `wellFormedHandoff`.
-fn well_formed_handoff(x: &Value) -> bool {
+pub fn well_formed_handoff(x: &Value) -> bool {
     x.as_object().is_some_and(|h| {
         h.get("url")
             .and_then(Value::as_str)
@@ -1955,7 +1962,7 @@ fn well_formed_handoff(x: &Value) -> bool {
 }
 
 /// `wellFormedHolds`.
-fn well_formed_holds(x: Option<&Value>) -> bool {
+pub fn well_formed_holds(x: Option<&Value>) -> bool {
     x.and_then(Value::as_array)
         .is_some_and(|a| !a.is_empty() && a.len() <= MAX_HOLDS && a.iter().all(|y| pos(Some(y))))
 }
@@ -2036,75 +2043,298 @@ fn ops_version(x: &Value) -> bool {
     crate::checks::safe_integer(Some(x)).is_some_and(|v| (1..=10_000).contains(&v))
 }
 
+/// `PROTOCOL_VERSION`: the only `v` a payload may carry.
+pub const PROTOCOL_VERSION: i64 = 1;
+
+/// `MAX_FILES`: files on one message.
+pub const MAX_FILES: usize = kiwi_proto::wire::MAX_FILES;
+
+/// `replied(m)`: a reply that isn't an event.
+fn replied(m: &Map<String, Value>) -> bool {
+    m.get("kind").and_then(Value::as_str) != Some("event")
+        && m.get("re")
+            .and_then(Value::as_array)
+            .is_some_and(|r| !r.is_empty())
+}
+
+fn esc_of(m: &Map<String, Value>) -> bool {
+    is_true(m.get("esc"))
+}
+
+const STEP_WHY: &str = "a step needs what it holds, why, why a person must do it, and at least one instruction, command or https link; it has no decision kind, options or browser handoff";
+
+type Clause = (&'static str, fn(&Map<String, Value>) -> bool);
+
+/// `EVENT_CLAUSE`.
+const EVENT_CLAUSE: Clause = ("its event is malformed", |m| {
+    m.get("ev")
+        .is_none_or(|ev| well_formed_event(ev) || well_formed_newer(ev))
+});
+
+/// `PAYLOAD`: the payload rule, clause by clause, in the TypeScript's order.
+const PAYLOAD: &[Clause] = &[
+    ("it was written for another protocol version", |m| {
+        m.get("v").and_then(Value::as_f64) == Some(PROTOCOL_VERSION as f64)
+    }),
+    ("its id must be text of at most 100 characters", |m| {
+        str_ok(m.get("id"), 100)
+    }),
+    ("its sender must be a name of at most 64 characters", |m| {
+        str_ok(m.get("from"), 64)
+    }),
+    ("a message body must be text", |m| {
+        str_ok(m.get("body"), MAX_BODY_LENGTH)
+    }),
+    ("its kind isn't one Kiwi knows", |m| {
+        m.get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|k| KINDS.contains(&k))
+    }),
+    ("its time must be a time", |m| time(m.get("ts"))),
+    ("its ops version must be a whole number", |m| {
+        opt(m.get("ops"), ops_version)
+    }),
+    (
+        "it names at most 50 people, each at most 512 characters",
+        |m| opt(m.get("to"), |x| strs(x, 50)),
+    ),
+    ("it answers at most 20 messages, by number", |m| {
+        opt(m.get("re"), |x| nums(x, 20))
+    }),
+    ("its room isn't a room id", |m| {
+        opt(m.get("room"), |x| room_id(Some(x)))
+    }),
+    ("its task must be a task number", |m| {
+        m.get("task").is_none() || pos(m.get("task"))
+    }),
+    ("a direct message is marked with true", |m| {
+        m.get("dm").is_none() || is_true(m.get("dm"))
+    }),
+    ("a side answer is marked with true", |m| {
+        m.get("side").is_none() || is_true(m.get("side"))
+    }),
+    ("a pick answers a question and isn't an event", |m| {
+        m.get("pick").is_none() || (is_true(m.get("pick")) && replied(m))
+    }),
+    (
+        "a block reference belongs on a message, an ask or a blocking note, and names a doc block",
+        |m| {
+            m.get("block").is_none()
+                || (matches!(
+                    m.get("kind").and_then(Value::as_str),
+                    Some("msg" | "ask" | "blocking")
+                ) && well_formed_block_ref(at(m, "block")))
+        },
+    ),
+    ("an escalation is marked with true", |m| {
+        m.get("esc").is_none() || esc_of(m)
+    }),
+    (
+        "a browser handoff belongs on an escalation and must be well formed",
+        |m| m.get("handoff").is_none() || (esc_of(m) && well_formed_handoff(at(m, "handoff"))),
+    ),
+    (
+        "options belong on an escalation without a browser handoff, 2 to 6 of them",
+        |m| {
+            m.get("choices").is_none()
+                || (esc_of(m)
+                    && m.get("handoff").is_none()
+                    && well_formed_choices(m.get("choices")))
+        },
+    ),
+    ("what an escalation holds must be tasks or messages", |m| {
+        m.get("holds").is_none() || (esc_of(m) && well_formed_holds(m.get("holds")))
+    }),
+    ("a decision kind belongs on an escalation", |m| {
+        m.get("decision").is_none()
+            || (esc_of(m) && is_decision_kind(m.get("decision").and_then(Value::as_str)))
+    }),
+    (
+        "an area belongs on a plain escalation and must be well formed",
+        |m| {
+            m.get("area").is_none()
+                || (esc_of(m)
+                    && m.get("handoff").is_none()
+                    && m.get("step").is_none()
+                    && m.get("permission").is_none()
+                    && well_formed_area(m.get("area").and_then(Value::as_str)))
+        },
+    ),
+    (STEP_WHY, |m| {
+        m.get("step").is_none()
+            || (esc_of(m)
+                && m.get("handoff").is_none()
+                && m.get("choices").is_none()
+                && m.get("decision").is_none()
+                && well_formed_holds(m.get("holds"))
+                && well_formed_step(at(m, "step")))
+    }),
+    (
+        "a check needs its options, what it holds and a well-formed check, on a plain escalation",
+        |m| {
+            m.get("check").is_none()
+                || (esc_of(m)
+                    && m.get("handoff").is_none()
+                    && m.get("step").is_none()
+                    && m.get("permission").is_none()
+                    && well_formed_choices(m.get("choices"))
+                    && well_formed_holds(m.get("holds"))
+                    && crate::checks::well_formed_check(at(m, "check")))
+        },
+    ),
+    (
+        "a step answer needs a reply target and either Done with optional output, or Can't do it or Not needed with a reason",
+        |m| {
+            m.get("stepReply").is_none()
+                || (replied(m) && well_formed_step_reply(at(m, "stepReply")))
+        },
+    ),
+    ("a permission prompt is malformed", |m| {
+        m.get("permission").is_none()
+            || (esc_of(m)
+                && crate::permission::permission_choices(at(m, "choices"))
+                && crate::permission::well_formed_permission(at(m, "permission")))
+    }),
+    ("a permission answer is malformed", |m| {
+        m.get("perm").is_none()
+            || (replied(m) && crate::permission::well_formed_perm_reply(at(m, "perm")))
+    }),
+    ("a permission close is malformed", |m| {
+        m.get("settled").is_none()
+            || (replied(m) && crate::permission::well_formed_settled(at(m, "settled")))
+    }),
+    EVENT_CLAUSE,
+    ("an event message carries an event", |m| {
+        m.get("kind").and_then(Value::as_str) != Some("event") || m.get("ev").is_some()
+    }),
+];
+
+/// `FIELD_WORDS`: how a refused text names its field.
+fn field_words(field: &str) -> Option<&'static str> {
+    Some(match field {
+        "body" => "a message",
+        "task.landed note" => "a landing note",
+        "task.landed link" => "a landing link",
+        "task.add title" | "task.update title" => "a task title",
+        "task.add detail" | "task.update detail" => "a task body",
+        "task.update note" => "a task note",
+        "task.wait reason" => "a wait reason",
+        "fact.set value" => "a note",
+        "spec.set text" => "a spec",
+        _ => return None,
+    })
+}
+
+/// `eventWhy(ev)`.
+fn event_why(ev: Option<&Value>) -> String {
+    let Some(ev) = ev.filter(|e| e.is_object() || e.is_array()) else {
+        return "an event must be an object".into();
+    };
+    let op = ev.get("op").and_then(Value::as_str);
+    let (result, misses) = crate::text_limit::watch_misses(|| event_check(ev));
+    let (Some(_), Some(op)) = (result, op) else {
+        return "its event names no op Kiwi can read".into();
+    };
+    let miss = misses.last();
+    let field = miss.and_then(|m| crate::text_limit::field_of(ev, &m.value, 3));
+    match (miss, field) {
+        (Some(miss), Some(field)) => {
+            let words = field_words(&format!("{op} {field}"))
+                .map_or_else(|| format!("the {field} of a {op} event"), str::to_owned);
+            crate::text_limit::text_why(miss, &words)
+        }
+        _ => format!("a {op} event is malformed"),
+    }
+}
+
+/// `malformationOf(p)`: why a payload breaks the rule every client decodes with, or `None`
+/// when it is [`well_formed`].
+pub fn malformation_of(p: &Value) -> Option<String> {
+    // An array is an object to JS, with none of a payload's keys.
+    let none = Map::new();
+    let m = match p {
+        Value::Object(m) => m,
+        Value::Array(_) => &none,
+        _ => return Some("a message must be an object".into()),
+    };
+    let (failed, misses) =
+        crate::text_limit::watch_misses(|| PAYLOAD.iter().position(|(_, ok)| !ok(m)));
+    let failed = failed?;
+    let (why, _) = PAYLOAD[failed];
+    if why == EVENT_CLAUSE.0 {
+        return Some(event_why(m.get("ev")));
+    }
+    let miss = misses.last();
+    let field = miss.and_then(|x| crate::text_limit::field_of(p, &x.value, 1));
+    Some(match (miss, field) {
+        (Some(miss), Some(field)) => {
+            let words = field_words(&field).map_or_else(|| format!("its {field}"), str::to_owned);
+            crate::text_limit::text_why(miss, &words)
+        }
+        _ => why.to_owned(),
+    })
+}
+
 /// `wellFormed(p)`: whether a decrypted payload has the shape every client relies on.
 /// Malformed ones are dropped.
 pub fn well_formed(p: &Value) -> bool {
-    let Some(m) = p.as_object() else {
+    p.as_object()
+        .is_some_and(|m| PAYLOAD.iter().all(|(_, ok)| ok(m)))
+}
+
+/// `SendAfter`: a send on a known head, judged at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendAfter {
+    pub head: i64,
+    pub at: i64,
+}
+
+const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
+
+/// `wellFormedAfter(x)`: head and time as whole numbers, neither negative.
+pub fn well_formed_after(x: &SendAfter) -> bool {
+    (0..=MAX_SAFE_INTEGER).contains(&x.head) && (0..=MAX_SAFE_INTEGER).contains(&x.at)
+}
+
+/// `wellFormedSendId(x)`: a slot or send id, 16 to 64 letters, digits, `-` or `_`.
+pub fn well_formed_send_id(x: &str) -> bool {
+    kiwi_proto::wire::send_id_ok(x)
+}
+
+/// `^[A-Z]\s*[:.)-]\s*` (case-insensitive) stripped from the front, as `decisionNeedsStep` does.
+fn strip_label(c: &str) -> &str {
+    let Some(first) = c.chars().next() else {
+        return c;
+    };
+    if !first.is_ascii_alphabetic() {
+        return c;
+    }
+    let rest = &c[first.len_utf8()..];
+    let rest = crate::js::trim_start(rest);
+    let Some(mark) = rest
+        .chars()
+        .next()
+        .filter(|ch| matches!(ch, ':' | '.' | ')' | '-'))
+    else {
+        return c;
+    };
+    crate::js::trim_start(&rest[mark.len_utf8()..])
+}
+
+/// `/^word(?:\s|$)/`.
+fn starts_word(s: &str, word: &str) -> bool {
+    s.strip_prefix(word)
+        .is_some_and(|rest| rest.chars().next().is_none_or(crate::js::is_space))
+}
+
+/// `decisionNeedsStep(choices)`: two options reading Done and Not yet ask a person to act,
+/// which is a step, not a decision.
+pub fn decision_needs_step(choices: Option<&[String]>) -> bool {
+    let Some([done, waiting]) = choices else {
         return false;
     };
-    let g = |k: &str| m.get(k);
-    let esc = is_true(g("esc"));
-    let kind = g("kind").and_then(Value::as_str);
-    let replied = kind != Some("event")
-        && g("re")
-            .and_then(Value::as_array)
-            .is_some_and(|r| !r.is_empty());
-    g("v").and_then(Value::as_f64) == Some(1.0)
-        && str_ok(g("id"), 100)
-        && str_ok(g("from"), 64)
-        && str_ok(g("body"), MAX_BODY_LENGTH)
-        && kind.is_some_and(|k| KINDS.contains(&k))
-        && time(g("ts"))
-        && opt(g("ops"), ops_version)
-        && opt(g("to"), |x| strs(x, 50))
-        && opt(g("re"), |x| nums(x, 20))
-        && opt(g("room"), |x| room_id(Some(x)))
-        && (g("task").is_none() || pos(g("task")))
-        && (g("dm").is_none() || is_true(g("dm")))
-        && (g("side").is_none() || is_true(g("side")))
-        && (g("pick").is_none() || (is_true(g("pick")) && replied))
-        && (g("block").is_none()
-            || (matches!(kind, Some("msg" | "ask" | "blocking"))
-                && well_formed_block_ref(at(m, "block"))))
-        && (g("esc").is_none() || esc)
-        && (g("handoff").is_none() || (esc && well_formed_handoff(at(m, "handoff"))))
-        && (g("choices").is_none()
-            || (esc && g("handoff").is_none() && well_formed_choices(g("choices"))))
-        && (g("holds").is_none() || (esc && well_formed_holds(g("holds"))))
-        && (g("decision").is_none()
-            || (esc && is_decision_kind(g("decision").and_then(Value::as_str))))
-        && (g("area").is_none()
-            || (esc
-                && g("handoff").is_none()
-                && g("step").is_none()
-                && g("permission").is_none()
-                && well_formed_area(g("area").and_then(Value::as_str))))
-        && (g("step").is_none()
-            || (esc
-                && g("handoff").is_none()
-                && g("choices").is_none()
-                && g("decision").is_none()
-                && well_formed_holds(g("holds"))
-                && well_formed_step(at(m, "step"))))
-        && (g("check").is_none()
-            || (esc
-                && g("handoff").is_none()
-                && g("step").is_none()
-                && g("permission").is_none()
-                && well_formed_choices(g("choices"))
-                && well_formed_holds(g("holds"))
-                && crate::checks::well_formed_check(at(m, "check"))))
-        && (g("stepReply").is_none() || (replied && well_formed_step_reply(at(m, "stepReply"))))
-        && (g("permission").is_none()
-            || (esc
-                && crate::permission::permission_choices(at(m, "choices"))
-                && crate::permission::well_formed_permission(at(m, "permission"))))
-        && (g("perm").is_none()
-            || (replied && crate::permission::well_formed_perm_reply(at(m, "perm"))))
-        && (g("settled").is_none()
-            || (replied && crate::permission::well_formed_settled(at(m, "settled"))))
-        && g("ev").is_none_or(|ev| well_formed_event(ev) || well_formed_newer(ev))
-        && (kind != Some("event") || g("ev").is_some())
+    let read = |c: &str| crate::js::lower(crate::js::trim(strip_label(c)));
+    starts_word(&read(done), "done") && starts_word(&read(waiting), "not yet")
 }
 
 /// `decodedWhole(page)`: a page that holds the whole log, from seq 1 to its head.
@@ -2128,4 +2358,270 @@ pub fn receive(
         return None;
     }
     received(payload.as_object()?, seq, Some(rts), sig_ok, rocc).ok()
+}
+
+#[cfg(test)]
+mod malformation_tests {
+    //! test/malformed-payloads.test.ts and the decisionNeedsStep test in test/handoff.test.ts.
+    use super::*;
+    use serde_json::json;
+
+    fn base() -> Value {
+        json!({ "v": 1, "id": "m1", "from": "dev", "body": "hi", "kind": "msg", "ts": 1_765_000_000_000_i64 })
+    }
+
+    fn with(extra: Value) -> Value {
+        let mut b = base();
+        for (k, v) in extra.as_object().unwrap() {
+            b[k.as_str()] = v.clone();
+        }
+        b
+    }
+
+    fn event(ev: Value) -> Value {
+        with(json!({ "body": "", "kind": "event", "ev": ev }))
+    }
+
+    const MALFORMED_OPS: [&str; 74] = [
+        "task.add",
+        "task.claim",
+        "task.update",
+        "task.delete",
+        "claim",
+        "fact.set",
+        "fact.del",
+        "lease.take",
+        "lease.free",
+        "role.set",
+        "role.refuse",
+        "power.set",
+        "room.seal",
+        "room.msg",
+        "seat.reclaim",
+        "color.set",
+        "picture.set",
+        "scope.set",
+        "mode.set",
+        "room.create",
+        "room.rename",
+        "room.members",
+        "charter.set",
+        "compact.propose",
+        "compact",
+        "repos.set",
+        "github",
+        "github.rules",
+        "github.release",
+        "github.write.set",
+        "branch.prefix.set",
+        "quiet.set",
+        "landing.set",
+        "merges.set",
+        "review.reset.set",
+        "asks.tap.set",
+        "main.lead.set",
+        "checkpoint.daily.set",
+        "checkpoint.ask",
+        "review.reset.waive",
+        "ask.name",
+        "ask.close",
+        "spec.set",
+        "spec.approve",
+        "spec.ready",
+        "spec.unready",
+        "spec.result",
+        "spec.delete",
+        "specs.only.set",
+        "lead.standby",
+        "lead.duty",
+        "devices",
+        "task.first",
+        "task.nudge",
+        "task.wake",
+        "task.snapshot",
+        "task.wait",
+        "task.wait.end",
+        "task.landed",
+        "task.steps",
+        "hold.set",
+        "voice.set",
+        "react",
+        "msg.edit",
+        "msg.delete",
+        "room.leave",
+        "doc.open",
+        "member.gone",
+        "member.back",
+        "nickname.set",
+        "hello",
+        "card",
+        "release",
+        "turn",
+    ];
+
+    fn malformed_events() -> Vec<Value> {
+        MALFORMED_OPS
+            .iter()
+            .map(|op| match *op {
+                "hello" => json!({ "op": "hello", "role": "x".repeat(201) }),
+                "card" => json!({ "op": "card", "model": "x".repeat(121) }),
+                "release" => json!({ "op": "release", "paths": [5] }),
+                "turn" => json!({ "op": "turn", "session": "s1", "at": 5, "commit": "not-a-sha" }),
+                op => json!({ "op": op }),
+            })
+            .map(event)
+            .collect()
+    }
+
+    fn malformed_clauses() -> Vec<Value> {
+        vec![
+            with(json!({ "v": 0 })),
+            with(json!({ "id": "x".repeat(101) })),
+            with(json!({ "from": "x".repeat(65) })),
+            with(json!({ "body": "x".repeat(MAX_BODY_LENGTH + 1) })),
+            with(json!({ "kind": "nope" })),
+            with(json!({ "ts": "soon" })),
+            with(json!({ "ops": "x" })),
+            with(json!({ "to": vec!["a"; 51] })),
+            with(json!({ "re": ["a"] })),
+            with(json!({ "room": 5 })),
+            with(json!({ "task": 0 })),
+            with(json!({ "dm": false })),
+            with(json!({ "side": false })),
+            with(json!({ "pick": true })),
+            {
+                let mut e = event(json!({ "op": "hello" }));
+                e["block"] = json!({ "th": "t1", "id": "b1" });
+                e
+            },
+            with(json!({ "esc": false })),
+            with(json!({ "handoff": {} })),
+            with(json!({ "choices": ["A", "B"] })),
+            with(json!({ "holds": [] })),
+            with(json!({ "decision": "pick" })),
+            with(json!({ "area": {} })),
+            with(json!({ "esc": true, "step": { "why": "x" } })),
+            with(json!({ "check": {} })),
+            with(json!({ "stepReply": { "done": true } })),
+            with(json!({ "permission": {} })),
+            with(json!({ "perm": {} })),
+            with(json!({ "settled": {} })),
+            event(json!({ "op": "Not An Op!" })),
+            with(json!({ "kind": "event" })),
+        ]
+    }
+
+    fn valid() -> Vec<Value> {
+        vec![
+            base(),
+            with(json!({ "re": [3], "to": ["jon"] })),
+            event(json!({ "op": "task.add", "title": "Fix the thing" })),
+            event(json!({ "op": "hello" })),
+            event(json!({ "op": "future.thing", "x": 1 })),
+            event(json!({ "op": "task.landed", "task": 1, "step": "s1", "note": "x".repeat(500) })),
+            with(json!({ "body": "x".repeat(MAX_BODY_LENGTH) })),
+        ]
+    }
+
+    #[test]
+    fn every_event_op_an_agent_can_send_malformed_is_refused_with_a_reason() {
+        for p in malformed_events() {
+            assert!(!well_formed(&p), "{p}");
+            assert!(malformation_of(&p).is_some(), "{p}");
+        }
+    }
+
+    #[test]
+    fn every_clause_of_the_payload_rule_broken_alone_is_refused_with_its_own_reason() {
+        let clauses = malformed_clauses();
+        let mut reasons = std::collections::HashSet::new();
+        for p in &clauses {
+            assert!(!well_formed(p), "{p}");
+            reasons.insert(malformation_of(p).expect("a reason"));
+        }
+        assert_eq!(reasons.len(), clauses.len());
+    }
+
+    #[test]
+    fn well_formed_is_false_exactly_when_a_reason_is_given() {
+        let mut all = malformed_events();
+        all.extend(malformed_clauses());
+        all.extend(valid());
+        all.extend([Value::Null, json!("text"), json!(5)]);
+        for p in &all {
+            assert_eq!(well_formed(p), malformation_of(p).is_none(), "{p}");
+        }
+        for p in valid() {
+            assert_eq!(malformation_of(&p), None, "{p}");
+        }
+    }
+
+    #[test]
+    fn a_text_over_its_limit_names_the_limit_and_the_length() {
+        let why = |p: Value| malformation_of(&p).unwrap();
+        assert_eq!(
+            why(event(
+                json!({ "op": "task.landed", "task": 1, "step": "s1", "note": "x".repeat(582) })
+            )),
+            "a landing note is at most 500 characters; this one is 582"
+        );
+        assert_eq!(
+            why(event(json!({ "op": "task.add", "title": "x".repeat(501) }))),
+            "a task title is at most 500 characters; this one is 501"
+        );
+        assert_eq!(
+            why(with(json!({ "body": "x".repeat(MAX_BODY_LENGTH + 2) }))),
+            format!(
+                "a message is at most {MAX_BODY_LENGTH} characters; this one is {}",
+                MAX_BODY_LENGTH + 2
+            )
+        );
+        assert_eq!(
+            why(event(json!({ "op": "hello", "role": "x".repeat(201) }))),
+            "the role of a hello event is at most 200 characters; this one is 201"
+        );
+        assert_eq!(
+            why(event(
+                json!({ "op": "task.landed", "task": 1, "step": "s1", "note": "two\nlines" })
+            )),
+            "a landing note is one line, with no line breaks"
+        );
+        assert_eq!(
+            why(event(json!({ "op": "task.add" }))),
+            "a task.add event is malformed"
+        );
+        assert_eq!(
+            why(with(json!({ "re": ["a"] }))),
+            "it answers at most 20 messages, by number"
+        );
+        assert!(
+            why(with(json!({ "esc": true, "step": { "why": "x" } })))
+                .contains("a step needs what it holds")
+        );
+    }
+
+    #[test]
+    fn done_and_not_yet_decisions_are_steps_missing_their_how() {
+        let needs = |c: &[&str]| {
+            let c: Vec<String> = c.iter().map(|s| s.to_string()).collect();
+            decision_needs_step(Some(&c))
+        };
+        assert!(needs(&["A: Done — purged", "B: Not yet — no access"]));
+        assert!(needs(&["Done", "Not yet"]));
+        assert!(!needs(&["A: keep clearing", "B: rebuild dedup"]));
+        assert!(!needs(&["Done"]));
+        assert!(!decision_needs_step(None));
+    }
+
+    #[test]
+    fn send_ids_and_heads() {
+        assert!(well_formed_send_id("abcdefghijklmnop"));
+        assert!(!well_formed_send_id("short"));
+        assert!(well_formed_after(&SendAfter { head: 0, at: 0 }));
+        assert!(!well_formed_after(&SendAfter { head: -1, at: 0 }));
+        assert!(!well_formed_after(&SendAfter {
+            head: 1 << 53,
+            at: 0
+        }));
+    }
 }
