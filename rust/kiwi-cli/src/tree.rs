@@ -928,12 +928,39 @@ pub enum ChannelCmd {
     Rooms,
     /// After a restart, bring this computer's seats back
     Up {
+        /// Show what would start, start nothing
         #[arg(long)]
         dry_run: bool,
-        #[arg(long)]
+        /// Only this channel, or CHANNEL/HANDLE (repeatable)
+        #[arg(long, value_name = "CHANNEL[/HANDLE]")]
         only: Vec<String>,
-        #[arg(long)]
+        /// Start seats used within this long (7d), not only those running at shutdown
+        #[arg(long, value_name = "WHEN")]
+        since: Option<String>,
+        /// Bring back this one seat, in this terminal
+        #[arg(long, value_name = "HANDLE")]
         seat: Option<String>,
+        /// With --seat: type the start into the seat's own tmux pane
+        #[arg(long)]
+        pane: bool,
+        /// With --seat: write how it went to this report id
+        #[arg(long, value_name = "ID")]
+        report: Option<String>,
+        /// The reports of seats started earlier: ID[,ID]... (with --json)
+        #[arg(long, value_name = "IDS")]
+        reports: Option<String>,
+        /// Seconds a started seat has to take its seat (1-3600)
+        #[arg(long, value_name = "SECONDS")]
+        bind_timeout: Option<String>,
+        /// Seconds to wait for its first answer (1-3600)
+        #[arg(long, value_name = "SECONDS")]
+        answer_wait: Option<String>,
+        /// The command a seat starts with ('' for claude again); with --seat
+        #[arg(long, value_name = "COMMAND", allow_hyphen_values = true)]
+        set_launcher: Option<String>,
+        /// Hand a typed launch its seat token
+        #[arg(long, value_name = "TICKET", hide = true)]
+        redeem: Option<String>,
     },
     /// Its icon
     Icon { path: Option<String> },

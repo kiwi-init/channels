@@ -74,6 +74,7 @@ pub mod task_list;
 pub mod task_show;
 pub mod task_snapshot;
 pub mod text_limit;
+pub mod up;
 pub mod update;
 pub mod versions;
 pub mod wake;

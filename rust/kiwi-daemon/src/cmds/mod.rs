@@ -12,6 +12,7 @@
 //! | `admin.rs` | admin (all subcommands) | admin.ts, lead.ts |
 //! | `ops.rs` | agent (show, fork, invite, log, switch, harnesses, runner, loop, seat, hold), schedule run | spawn.ts (fork, invite), run.ts, runner.ts, seat.ts, harnesses.ts, loop.ts |
 //! | `tools.rs` | hooks, doctor, update | hooks.ts, tools.ts, setup.ts (cleanup) |
+//! | `up/` | channel up (all but `--seat`, which runs in the CLI) | up.ts, src/up/ |
 
 pub mod admin;
 pub mod join;
@@ -22,6 +23,7 @@ pub mod stream;
 pub mod talk;
 pub mod talk_stream;
 pub mod tools;
+pub mod up;
 pub mod work;
 
 use crate::{Failure, Shared};
@@ -72,6 +74,9 @@ pub fn done(text: impl Into<String>, data: Value) -> Out {
 /// Ask each group in turn; `None` means no group answers this path yet.
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     if let Some(r) = join::plain(c) {
+        return Some(r);
+    }
+    if let Some(r) = up::cmd(shared, c).await {
         return Some(r);
     }
     if let Some(r) = talk::cmd(shared, c).await {
