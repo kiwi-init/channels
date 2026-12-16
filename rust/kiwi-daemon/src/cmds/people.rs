@@ -1,7 +1,7 @@
 //! The `people` group of commands: see the table in `cmds/mod.rs`. Owned by the people porting thread.
 //! Ported so far: `me color` (profile.ts).
 
-use super::{Out, done, fail, pos};
+use super::{Out, arg, done, fail, pos};
 use crate::Shared;
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
@@ -20,6 +20,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     Some(match path.as_slice() {
         ["me", "color"] => color(shared, c).await,
+        ["me", "hello"] => hello(shared, c).await,
         _ => return None,
     })
 }
@@ -90,6 +91,41 @@ async fn color(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => "cleared your colour".to_string(),
     };
     done(text, json!({ "color": color }))
+}
+
+/// `kiwi me hello`: announce this seat to the channel (profile.ts hello).
+async fn hello(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if arg(c, "role").is_some() || arg(c, "about").is_some() {
+        return Err(fail(
+            "the owner sets roles and rules: ask them in a message (kiwi send --to human \"…\")",
+        ));
+    }
+    let (alias, agent) = session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
+    let mut s = seat.lock().await;
+    let me = s.me().to_string();
+    let seq = s
+        .event(
+            &shared.store,
+            json!({ "op": "hello" }),
+            "joined",
+            &[],
+            None,
+            &Post::default(),
+        )
+        .await
+        .map_err(send_fail)?;
+    let state = s.confirm(&shared.store, seq).await.map_err(send_fail)?;
+    let persona = state
+        .members
+        .0
+        .get(&me)
+        .and_then(|m| m.persona.as_ref())
+        .map(|p| format!(" as {}", p.name))
+        .unwrap_or_default();
+    done(format!("announced {me}{persona}"), json!({ "member": me }))
 }
 
 /// Colour to the member who holds it, for active members only (TS: `m.active && m.color`).
