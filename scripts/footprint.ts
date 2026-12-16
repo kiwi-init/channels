@@ -315,6 +315,49 @@ export function pathLines(home: string): Record<string, number> {
   return out;
 }
 
+// Folders every platform keeps other apps' things in: an entry inside one is judged by its own name.
+const SHARED_PARENTS = new Set([
+  ".cache",
+  ".config",
+  ".config/fish",
+  ".config/fish/conf.d",
+  ".local",
+  ".local/share",
+  ".local/state",
+  "Library",
+  "Library/Application Support",
+  "Library/Caches",
+  "Library/HTTPStorages",
+  "Library/Logs",
+  "Library/Preferences",
+  "Library/Saved Application State",
+  "Library/WebKit",
+  "AppData",
+  "AppData/Local",
+  "AppData/LocalLow",
+  "AppData/Roaming",
+  "AppData/Local/Programs",
+]);
+// The shell profile the app puts ~/.kiwi/bin on PATH in (install.path_lines counts those lines), and the graphics
+// driver's shader cache, which every app that draws with OpenGL on Linux shares.
+const EXPECTED = new Set([".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile", ".cache/mesa_shader_cache"]);
+
+/** What the run left in the home folder under a name that doesn't say Channels or kiwi, so a user can't tell where it came from. */
+export function unnamedLeftovers(home: string, skip: readonly string[] = []): string[] {
+  const found: string[] = [];
+  const walk = (rel: string): void => {
+    for (const name of names(path.join(home, rel))) {
+      const entry = rel ? `${rel}/${name}` : name;
+      const full = path.join(home, entry);
+      if (skip.includes(full) || EXPECTED.has(entry) || /kiwi|channels/i.test(name)) continue;
+      if (SHARED_PARENTS.has(entry) && fs.lstatSync(full).isDirectory()) walk(entry);
+      else found.push(entry);
+    }
+  };
+  walk("");
+  return found.sort();
+}
+
 export function logTails(kiwiHome: string, lines = 30): string[] {
   const files = [path.join(kiwiHome, "daemon.log"), ...names(path.join(kiwiHome, "agents", "logs")).map((n) => path.join(kiwiHome, "agents", "logs", n))];
   return files.flatMap((file) => {
@@ -847,6 +890,9 @@ async function main(): Promise<void> {
     measured["procs.left_after_quit"] = left.filter((p) => p.kind !== "harness" && p.role !== "daemon" && !crashpad(p)).length;
     measured["procs.crashpad_after_quit"] = left.filter(crashpad).length;
     measured["procs.daemon_after_quit"] = left.filter((p) => p.role === "daemon").length;
+    const unnamed = unnamedLeftovers(home, [...skip, path.join(home, "code"), path.join(home, "Applications")]);
+    measured["disk.unnamed_leftovers"] = unnamed.length;
+    if (unnamed.length) notes.push(`Left in the home folder under a name that doesn't say Channels or kiwi: ${unnamed.map((u) => `\`~/${u}\``).join(", ")}.`);
     if (left.length) sections.push("### Still running after the app quit and every agent stopped", "", "```", table(left), "```", "");
   } finally {
     await cleanup();

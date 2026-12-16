@@ -181,6 +181,11 @@
       "unit": "",
       "what": "daemons still running after the app quit"
     },
+    "disk.unnamed_leftovers": {
+      "max": 0,
+      "unit": "entries",
+      "what": "files or folders left in the home folder under a name that doesn't say Channels or kiwi"
+    },
     "work.agents_failed": {
       "max": 0,
       "unit": "",
