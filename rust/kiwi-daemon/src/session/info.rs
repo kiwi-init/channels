@@ -25,11 +25,12 @@ pub async fn info(a: &Access) -> Result<Value, Refusal> {
         .map(|fp| vec![("fp", fp)])
         .unwrap_or_default();
     // /info is the relay's plain call: unsigned, not mapped to Gone.
-    super::relay_api::call(
+    super::relay_api::remembered(
         &a.relay,
         &a.room,
+        "info",
         "/info",
-        &Call {
+        Call {
             params,
             ..Call::default()
         },
@@ -96,7 +97,13 @@ pub async fn settings(
 
 /// `/members`: the relay's rows ({pk, xpk, rec, e, active, read_only?, d?}).
 pub async fn member_rows(a: &Access) -> Result<Vec<Value>, Refusal> {
-    let r = a.request("/members", Call::default()).await?;
+    let c = Call {
+        identity: Some(&a.id),
+        ..Call::default()
+    };
+    let r = super::relay_api::remembered(&a.relay, &a.room, "members", "/members", c)
+        .await
+        .map_err(super::relay_api::gone)?;
     list_in(r.get("members"), "GET /members", &a.relay)
 }
 
