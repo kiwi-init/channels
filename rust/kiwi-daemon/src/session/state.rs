@@ -552,6 +552,7 @@ mod tests {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let mut envs = envs;
+        let mut blobs: std::collections::HashMap<String, Vec<u8>> = Default::default();
         let h = tokio::spawn(async move {
             loop {
                 let Ok((mut s, _)) = l.accept().await else {
@@ -579,7 +580,36 @@ mod tests {
                     }
                 }
                 let req = String::from_utf8_lossy(&buf).to_string();
-                let body = if req.starts_with("POST /v1/rooms/ROOM/messages") {
+                let head_end = buf
+                    .windows(4)
+                    .position(|w| w == b"\r\n\r\n")
+                    .map_or(buf.len(), |e| e + 4);
+                let blob_id = req
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|p| p.strip_prefix("/v1/rooms/ROOM/blobs/"))
+                    .map(str::to_string);
+                if let Some(id) = blob_id {
+                    let (status, bytes) = if req.starts_with("PUT ") {
+                        blobs.insert(id, buf[head_end..].to_vec());
+                        ("200 OK", b"{}".to_vec())
+                    } else {
+                        match blobs.get(&id) {
+                            Some(b) => ("200 OK", b.clone()),
+                            None => ("404 Not Found", br#"{"error":"no such blob"}"#.to_vec()),
+                        }
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        bytes.len()
+                    );
+                    let _ = s.write_all(head.as_bytes()).await;
+                    let _ = s.write_all(&bytes).await;
+                    continue;
+                }
+                let body = if req.starts_with("GET /v1/rooms/ROOM/info") {
+                    json!({"blobs": true, "files": true}).to_string()
+                } else if req.starts_with("POST /v1/rooms/ROOM/messages") {
                     let sent: Value =
                         serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("{}"))
                             .unwrap_or_default();
@@ -674,6 +704,79 @@ mod tests {
         );
         let again = s.unread(&store, 5_000, &d).await.unwrap();
         assert!(again.messages.is_empty());
+        server.abort();
+    }
+
+    fn reply(id: &kiwi_proto::Identity, key: &str, seq: i64, body: &str, re: i64) -> Value {
+        let p = id
+            .sign(json!({"v": 1, "id": format!("m{seq}"), "from": id.name, "kind": "msg", "body": body, "re": [re], "ts": 1}).as_object().unwrap())
+            .unwrap();
+        let s = kiwi_proto::crypto::seal(key, "ROOM", &Value::Object(p), false).unwrap();
+        json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+    }
+
+    #[tokio::test]
+    async fn replies_are_awaited_and_asks_closed() {
+        let ash = kiwi_proto::Identity::generate("ash");
+        let wren = kiwi_proto::Identity::generate("wren");
+        let mallory = kiwi_proto::Identity::generate("ash");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+        let envs = vec![
+            {
+                let p = wren
+                    .sign(json!({"v": 1, "id": "m1", "from": "wren", "kind": "ask", "to": ["ash"], "body": "which one?", "ts": 1}).as_object().unwrap())
+                    .unwrap();
+                let sl = kiwi_proto::crypto::seal(&key, "ROOM", &Value::Object(p), false).unwrap();
+                json!({"seq": 1, "ts": 1001, "iv": sl.iv, "ct": sl.ct})
+            },
+            reply(&mallory, &key, 2, "the red one", 1),
+            reply(&ash, &key, 3, "the blue one", 1),
+        ];
+        let (url, server) = relay_with(envs, members).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        let access = Access {
+            relay: url,
+            room: "ROOM".into(),
+            owner_pk: ash.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id: wren,
+        };
+        let mut s = Session::new("ch", dir.path().to_path_buf(), access);
+        let got = s
+            .await_replies(&store, 1, 1, std::time::Duration::from_secs(3))
+            .await
+            .unwrap();
+        assert_eq!(
+            got.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(),
+            ["the blue one"]
+        );
+        assert!(
+            store
+                .seen_read(dir.path(), "ch", "wren")
+                .unwrap()
+                .contains(&3)
+        );
+        let state = s.close_ask(&store, 1, Some("settled")).await.unwrap();
+        assert!(state.head >= 4);
+        let view = s.state(&store, 6_000).await.unwrap();
+        let close = view.messages.iter().find(|m| m.seq == 4).unwrap();
+        assert_eq!(close.body, "closed #1: settled");
+
+        // An image and a file go through the relay's blob store and come back.
+        let img = s.put_image("a.png", "image/png", "aGVsbG8=").await.unwrap();
+        assert_eq!(img["ref"]["size"], 5);
+        assert_eq!(s.image(&img).await.unwrap().as_deref(), Some("aGVsbG8="));
+        let big = vec![7u8; kiwi_proto::wire::FILE_PIECE_BYTES + 10];
+        let f = s.put_file("b.bin", "", &big).await.unwrap();
+        assert_eq!(
+            (f["pieces"].as_array().unwrap().len(), f["mime"].clone()),
+            (2, json!("application/octet-stream"))
+        );
+        assert_eq!(s.file(&f).await.unwrap().unwrap(), big);
+        assert!(s.put_image("e.png", "image/png", "").await.is_err());
         server.abort();
     }
 

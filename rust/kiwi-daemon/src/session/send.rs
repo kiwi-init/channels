@@ -54,7 +54,7 @@ pub struct Post {
     pub cid: Option<String>,
 }
 
-fn random_b64(n: usize) -> String {
+pub fn random_b64(n: usize) -> String {
     let mut b = vec![0u8; n];
     let _ = getrandom::getrandom(&mut b);
     kiwi_proto::b64::b64url(&b)
