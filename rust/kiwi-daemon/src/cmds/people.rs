@@ -1,11 +1,13 @@
 //! The `people` group of commands: see the table in `cmds/mod.rs`. Owned by the people porting thread.
-//! Ported so far: `me color` (profile.ts).
+//! Ported so far: `me color` (profile.ts), `me hello`, `rooms` (channel.ts, formatRooms).
 
 use super::{Out, arg, done, fail, pos};
 use crate::Shared;
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
 use crate::store::now_ms;
+use kiwi_core::membership::inline_text;
+use kiwi_core::room_rules::sent_to;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -21,6 +23,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     Some(match path.as_slice() {
         ["me", "color"] => color(shared, c).await,
         ["me", "hello"] => hello(shared, c).await,
+        ["rooms"] => rooms(shared, c).await,
         _ => return None,
     })
 }
@@ -91,6 +94,60 @@ async fn color(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => "cleared your colour".to_string(),
     };
     done(text, json!({ "color": color }))
+}
+
+/// `kiwi rooms`: the side rooms you can post in, with their message counts (channel.ts rooms,
+/// formatRooms). Direct and self rooms are left out, as in the TypeScript.
+async fn rooms(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, agent) = session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
+    let mut s = seat.lock().await;
+    let me = s.me().to_string();
+    s.look_again();
+    let view = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|r| fail(r.text()))?;
+    let state = &view.state;
+
+    let mut count: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for id in state.room_of.0.values() {
+        *count.entry(id.as_str()).or_insert(0) += 1;
+    }
+    let mut lines = Vec::new();
+    let mut data = Vec::new();
+    for r in state.rooms.0.values() {
+        if r.dm || r.self_ || !sent_to(Some(r), &me, &state.members) {
+            continue;
+        }
+        let messages = count.get(r.id.as_str()).copied().unwrap_or(0);
+        let members: Option<Vec<String>> = r
+            .members
+            .as_ref()
+            .map(|ms| ms.iter().map(|m| m.name.clone()).collect());
+        lines.push(room_line(&r.name, &r.id, members.as_deref(), messages));
+        data.push(json!({
+            "id": r.id,
+            "name": r.name,
+            "members": members,
+            "messages": messages,
+        }));
+    }
+    done(lines.join("\n"), json!({ "rooms": data }))
+}
+
+/// One `rooms` line, as formatRooms writes it.
+pub fn room_line(name: &str, id: &str, members: Option<&[String]>, messages: usize) -> String {
+    let members = match members {
+        Some(ms) => format!(" · members only: {}", ms.join(", ")),
+        None => String::new(),
+    };
+    format!(
+        "#{} (id {id}){members} · {messages} messages",
+        inline_text(name, 40)
+    )
 }
 
 /// `kiwi me hello`: announce this seat to the channel (profile.ts hello).
@@ -167,6 +224,19 @@ fn send_fail(e: SendError) -> crate::Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn room_line_matches_format_rooms() {
+        assert_eq!(
+            room_line("standup", "r1", None, 3),
+            "#standup (id r1) · 3 messages"
+        );
+        let members = vec!["ana".to_string(), "bo".to_string()];
+        assert_eq!(
+            room_line("secret", "r2", Some(&members), 0),
+            "#secret (id r2) · members only: ana, bo · 0 messages"
+        );
+    }
 
     #[test]
     fn colour_list_matches_protocol() {
