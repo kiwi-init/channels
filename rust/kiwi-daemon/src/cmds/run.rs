@@ -1111,10 +1111,8 @@ mod tests {
         d.wait().await;
     }
 
-    #[cfg(unix)]
     #[tokio::test(flavor = "current_thread")]
     async fn stop_switch_agent_switch_and_revive_lifecycle() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let proj = tmp.path().join("proj");
@@ -1123,12 +1121,21 @@ mod tests {
         std::fs::create_dir_all(&proj).unwrap();
         std::fs::create_dir_all(&bins).unwrap();
         for name in ["claude", "codex"] {
-            let p = bins.join(name);
-            std::fs::write(&p, "#!/bin/sh\nexit 0\n").unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let p = bins.join(name);
+                std::fs::write(&p, "#!/bin/sh\nexit 0\n").unwrap();
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            #[cfg(not(unix))]
+            {
+                let p = bins.join(format!("{name}.exe"));
+                std::fs::write(&p, b"").unwrap();
+            }
         }
         let code = setup_channel(&home, "main", "ab".repeat(16).as_str(), "fox", &proj);
-        let env = json!({ "PATH": bins, "HOME": tmp.path() });
+        let env = json!({ "PATH": bins, "HOME": tmp.path(), "USERPROFILE": tmp.path(), "PATHEXT": ".CMD;.EXE" });
         let d = Daemon::start(&home, Plugins::default()).await.unwrap();
 
         let not_running = cmd(
