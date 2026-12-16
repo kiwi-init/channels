@@ -1366,12 +1366,24 @@ async fn join_code(
     let wait = arg(c, "timeout").unwrap_or("30m");
     let wait_s = super::talk::parse_duration(wait).unwrap_or(1800.0);
     let deadline = started_at + (wait_s * 1000.0) as i64;
-    let pinned = j::pinned_info(&relay, &room, &jc.owner_fp)
-        .await
-        .map_err(|e| {
+    // The whole admission is bounded by --timeout (join.ts: timeoutOption(deadline - now)).
+    let budget = || Duration::from_millis((deadline - now_ms()).max(0) as u64);
+    let not_yet = || {
+        die_code(
+            format!("the owner hasn't opened your request yet. This isn't an error: {again} to keep waiting (same request)."),
+            3,
+        )
+    };
+    let pinned = match tokio::time::timeout(budget(), j::pinned_info(&relay, &room, &jc.owner_fp)).await {
+        Ok(r) => r.map_err(|e| {
             done_asking();
             die(e)
-        })?;
+        })?,
+        Err(_) => {
+            done_asking();
+            return Err(not_yet());
+        }
+    };
     let forget_our_key = |id: &Identity, created: bool| {
         let still = crate::keys::ProtoKeys {
             home: home.to_path_buf(),
@@ -1384,7 +1396,10 @@ async fn join_code(
     };
     let mut admitted: Option<(i64, Map<String, Value>, bool)> = None;
     if had_key {
-        if let Ok(Some((epoch, keys))) = resume(&relay, &room, &pinned, &id).await {
+        if let Ok(Some((epoch, keys))) = tokio::time::timeout(budget(), resume(&relay, &room, &pinned, &id))
+            .await
+            .unwrap_or(Ok(None))
+        {
             let local_keys = channels
                 .values()
                 .find(|ch| ch.get("roomId").and_then(Value::as_str) == Some(room.as_str()))
@@ -1399,20 +1414,30 @@ async fn join_code(
     }
     let mut shown: Option<String> = None;
     if admitted.is_none() {
-        let req = match request_join(
-            home,
-            &relay,
-            &room,
-            &jc.owner_fp,
-            &pinned,
-            &id,
-            &info,
-            &card_v,
-            pin.as_deref(),
-            invite.as_deref(),
+        let asked = tokio::time::timeout(
+            budget(),
+            request_join(
+                home,
+                &relay,
+                &room,
+                &jc.owner_fp,
+                &pinned,
+                &id,
+                &info,
+                &card_v,
+                pin.as_deref(),
+                invite.as_deref(),
+            ),
         )
-        .await
-        {
+        .await;
+        let asked = match asked {
+            Err(_) => {
+                done_asking();
+                return Err(not_yet());
+            }
+            Ok(r) => r,
+        };
+        let req = match asked {
             Ok(r) => r,
             Err(e) if out_for_good(&e) => {
                 j::forget_identity(home, &room, &name);
@@ -1490,18 +1515,25 @@ async fn join_code(
             if seen.is_some() && wait_now > 0 {
                 params.push(("wait", wait_now.to_string()));
             }
-            let got = relay_api::conditional(
-                &relay,
-                &room,
-                &path,
-                &Call {
-                    identity: Some(&id),
-                    etag: seen.as_deref(),
-                    params,
-                    ..Default::default()
-                },
+            let got = match tokio::time::timeout(
+                budget(),
+                relay_api::conditional(
+                    &relay,
+                    &room,
+                    &path,
+                    &Call {
+                        identity: Some(&id),
+                        etag: seen.as_deref(),
+                        params,
+                        ..Default::default()
+                    },
+                ),
             )
-            .await;
+            .await
+            {
+                Ok(got) => got,
+                Err(_) => break,
+            };
             let fresh = match got {
                 Ok(Answer::Fresh { etag, data }) => {
                     seen = etag;
@@ -1758,6 +1790,20 @@ async fn join_code(
         } else {
             "Listening now: each message for you prints here as it arrives. If this command is your monitor, don't start another; if not, stop it and start the monitor as above."
         });
+    }
+    if mode == Mode::Stream {
+        // join.ts keeps the seat's listener running after the join (grok's monitor): each
+        // message for this seat prints as it arrives, until the caller hangs up.
+        let mc = crate::hooks::mc_bin(&w.env, home);
+        while !f.is_closed() {
+            if let Some(seat) = shared.session(&alias, &name) {
+                super::talk_stream::hand(shared, &seat, &alias, &name, &mc, c, f, None).await?;
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                _ = f.closed() => break,
+            }
+        }
     }
     Ok(json!({
         "text": "",

@@ -153,7 +153,7 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
 /// `hook`, each message goes to the webhook instead of the caller's screen. Returns how many
 /// items it handed on.
 #[allow(clippy::too_many_arguments)]
-async fn hand(
+pub(crate) async fn hand(
     shared: &Arc<Shared>,
     seat: &SeatSession,
     alias: &str,
@@ -214,7 +214,7 @@ async fn hand(
 
 /// `listen --webhook URL`: each message POSTed as JSON (TS toWebhook), until the caller
 /// hangs up.
-struct Hook {
+pub(crate) struct Hook {
     url: String,
     secret: Option<String>,
 }
