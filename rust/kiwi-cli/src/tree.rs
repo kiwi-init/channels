@@ -486,11 +486,6 @@ pub enum TaskCmd {
         #[arg(long)]
         note: Option<String>,
     },
-<<<<<<< HEAD
-    /// Back to the board
-    Drop { id: String },
-=======
->>>>>>> origin/v2
     Checkpoint {
         id: String,
         words: Vec<String>,
