@@ -247,6 +247,15 @@ export function diskBytes(dir: string, skip: readonly string[] = []): number {
   return total;
 }
 
+export function logTails(kiwiHome: string, lines = 30): string[] {
+  const files = [path.join(kiwiHome, "daemon.log"), ...names(path.join(kiwiHome, "agents", "logs")).map((n) => path.join(kiwiHome, "agents", "logs", n))];
+  return files.flatMap((file) => {
+    const text = readText(file).trimEnd();
+    if (!text) return [];
+    return [`#### ${path.relative(path.dirname(kiwiHome), file).replaceAll("\\", "/")}`, "", "```", ...text.split(/\r?\n/).slice(-lines), "```", ""];
+  });
+}
+
 export function stateBytes(kiwiHome: string): number {
   return Math.max(0, diskBytes(kiwiHome) - kiwiBinaries(kiwiHome).reduce((sum, file) => sum + (fs.lstatSync(file, { throwIfNoEntry: false })?.blocks ?? 0) * 512, 0));
 }
@@ -746,6 +755,8 @@ async function main(): Promise<void> {
     } catch (e) {
       measured["work.agents_failed"] = 1;
       notes.push(`The agents never ran, so nothing past the install was measured: ${(e as Error).message.slice(0, 1500)}`);
+      const tails = logTails(kiwiHome);
+      if (tails.length) sections.push("### What kiwi logged before the agents failed", "", ...tails);
     }
 
     if (asLead) await kiwi(["run", "--stop"], asLead);
