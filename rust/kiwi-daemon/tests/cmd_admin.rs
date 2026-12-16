@@ -32,3 +32,11 @@ fn lead_and_unknown_paths_are_not_answered_here() {
     assert_eq!(gone_text(&["nope"]), None);
     assert_eq!(gone_text(&["check", "extra"]), None);
 }
+
+#[test]
+fn the_lead_usage_is_the_typescript_usage() {
+    assert_eq!(
+        kiwi_daemon::cmds::admin::LEAD_USAGE,
+        "usage: kiwi lead · kiwi lead standby NAME [--clear] · kiwi lead hand NAME [--file checkpoint.md]"
+    );
+}
