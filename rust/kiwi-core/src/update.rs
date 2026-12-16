@@ -11,12 +11,13 @@ use std::io::Read;
 /// The GitHub releases page the stable release is read from.
 pub const RELEASES: &str = "https://github.com/kiwi-init/channels/releases";
 
-/// The release asset for a platform (`linux`/`darwin`, `x64`/`arm64`), as TS upgrade names it.
+/// The gzip release asset for a platform (`linux`/`darwin`, `x64`/`arm64`, or `windows` `x64`).
+/// The release workflow gzips each file it ships (`kiwi-linux-x64.gz`); on Windows the file
+/// keeps its `.exe` (`kiwi-windows-x64.exe.gz`, next to the `.zip` people download).
 pub fn asset_name(platform: &str, arch: &str) -> Option<String> {
     match (platform, arch) {
-        ("linux" | "darwin", "x64" | "arm64") | ("windows", "x64") => {
-            Some(format!("kiwi-{platform}-{arch}"))
-        }
+        ("linux" | "darwin", "x64" | "arm64") => Some(format!("kiwi-{platform}-{arch}")),
+        ("windows", "x64") => Some(format!("kiwi-{platform}-{arch}.exe")),
         _ => None,
     }
 }
@@ -108,7 +109,7 @@ mod tests {
         );
         assert_eq!(
             asset_name("windows", "x64").as_deref(),
-            Some("kiwi-windows-x64")
+            Some("kiwi-windows-x64.exe")
         );
         assert_eq!(asset_name("windows", "arm64"), None);
     }
