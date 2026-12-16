@@ -53,6 +53,8 @@ pub struct Session {
     marked_to: i64,
     marks_unknown: bool,
     roster: Option<Roster>,
+    /// The seq of the newest membership message the roster was read after.
+    members_at: i64,
     healed: bool,
     rooms_checked_at: i64,
     roster_checked_at: i64,
@@ -95,6 +97,7 @@ impl Session {
             marked_to: 0,
             marks_unknown: false,
             roster: None,
+            members_at: 0,
             healed: false,
             rooms_checked_at: 0,
             roster_checked_at: 0,
@@ -237,7 +240,15 @@ impl Session {
         let first = log.first().map(|m| m.seq);
         let floor = self.base.as_ref().map(|b| b.n).unwrap_or(0);
         let holed = first.is_some_and(|f| f > floor + 1);
-        if holed || !self.fetched || last_seq(&log) < self.owed {
+        // state.ts `current`: the room's head (one GET /, which no history read counts
+        // against) says the log already holds everything. Only then is the log trusted
+        // without a /messages read; otherwise every command reads history, and the relay
+        // answers "too many history reads" at 120 a minute.
+        let head = super::info::head(&self.access).await.ok();
+        let current = !holed
+            && head.is_some_and(|h| h <= last_seq(&log))
+            && last_seq(&log) >= self.owed;
+        if !current && (holed || !self.fetched || last_seq(&log) < self.owed) {
             let offered = if self.base.is_none() && first.is_none_or(|f| f > 1) {
                 self.snapshot(now).await
             } else {
@@ -391,6 +402,21 @@ impl Session {
     pub async fn state(&mut self, store: &Store, now: i64) -> Result<View, Refusal> {
         let mut messages = self.sync(store, now).await?;
         let mut roster = self.members(store, false).await?;
+        // state.ts: a membership message past the roster's read (a leave, a new member) asks the
+        // relay again for the roster and the room's info, once for each such message.
+        let moved = messages.iter().any(|m| {
+            m.seq > self.members_at
+                && m.op().is_some_and(|op| {
+                    matches!(op, "room.leave" | "room.members" | "room.create" | "room.seal")
+                })
+        });
+        if moved {
+            self.members_at = last_seq(&messages);
+            if let Ok(fresh) = self.members(store, true).await {
+                roster = fresh;
+            }
+            self.floors(true).await;
+        }
         if !self.healed
             && self
                 .base
