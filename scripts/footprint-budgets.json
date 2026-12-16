@@ -138,7 +138,7 @@
       "what": "ended agents' worktrees still on disk"
     },
     "disk.kiwi_state_mb": {
-      "max": 5,
+      "max": 2,
       "target": 2,
       "unit": "MB",
       "what": "~/.kiwi without kiwi binaries once agents ended"
