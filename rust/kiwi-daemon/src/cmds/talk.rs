@@ -2,9 +2,12 @@
 //! (`kiwi react N ok/trailer`, `--clear`, `--list`).
 
 use super::{Out, arg, done, fail, pos};
+use crate::Failure;
+use crate::session::post::Placed;
 use crate::session::seat_for;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
+use kiwi_core::send::SendOptions;
 use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::wire::ignored;
@@ -63,6 +66,8 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["react"] => Some(react(shared, c).await),
         ["since"] => Some(since(shared, c).await),
         ["msg", "show"] => Some(show(shared, c).await),
+        ["send"] => Some(send(shared, c).await),
+        ["reply"] => Some(reply(shared, c).await),
         _ => None,
     }
 }
@@ -260,4 +265,131 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     );
     let data = serde_json::to_value(&said).map_err(|e| fail(e.to_string()))?;
     done(text, data)
+}
+
+/// The words of a message: `--text`, the first positional, or stdin.
+fn body_text(c: &CmdParams, at: usize) -> Option<String> {
+    arg(c, "text")
+        .or_else(|| pos(c, at))
+        .or_else(|| arg(c, "stdin"))
+        .map(str::to_owned)
+}
+
+/// Options this port doesn't answer yet: the TypeScript does, so refuse rather than send wrong.
+fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
+    const UNPORTED: &[&str] = &[
+        "ask",
+        "wait",
+        "escalate",
+        "handoff",
+        "option",
+        "file",
+        "image",
+        "attach",
+        "as",
+        "quiet",
+        "channel",
+        "main",
+        "json-file",
+    ];
+    for k in UNPORTED {
+        let set = match c.args.get(*k) {
+            None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+            Some(_) => true,
+        };
+        if set {
+            return Err(fail(format!(
+                "--{k} isn't in the Rust daemon yet: nothing was sent"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The `to`, `room`, `re`, `task`, `dm` and `kind` a send or reply carries.
+fn send_opts(c: &CmdParams) -> Result<SendOptions, Failure> {
+    let to = arg(c, "to").map(|t| {
+        t.split(',')
+            .map(|n| n.trim().trim_start_matches('@').to_owned())
+            .filter(|n| !n.is_empty())
+            .collect::<Vec<_>>()
+    });
+    let re = arg(c, "re")
+        .map(|r| {
+            r.split(',')
+                .filter_map(|n| n.trim().trim_start_matches('#').parse::<i64>().ok())
+                .filter(|n| *n > 0)
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| !v.is_empty());
+    let task = match arg(c, "task") {
+        None => None,
+        Some(t) => Some(
+            t.trim_start_matches(['T', 't'])
+                .parse::<i64>()
+                .map_err(|_| fail(format!("\"{t}\" isn't a task id (like T12)")))?,
+        ),
+    };
+    let dm = arg(c, "dm").map(str::to_owned);
+    Ok(SendOptions {
+        to: to.filter(|v| !v.is_empty()),
+        kind: arg(c, "kind").map(str::to_owned),
+        re,
+        room: arg(c, "room").map(str::to_owned),
+        task,
+        dm: dm.is_some(),
+        ..SendOptions::default()
+    })
+}
+
+async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    refuse_unported(c)?;
+    let body = body_text(c, 0).unwrap_or_default();
+    if body.trim().is_empty() {
+        return Err(fail("empty message"));
+    }
+    let opts = send_opts(c)?;
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let seq = s
+        .post_msg(&shared.store, &body, opts)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    done(format!("sent #{seq}"), json!({ "seq": seq }))
+}
+
+async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    refuse_unported(c)?;
+    let seq: i64 = pos(c, 0)
+        .map(|s| s.trim_start_matches('#'))
+        .and_then(|s| s.parse().ok())
+        .filter(|n| *n != 0)
+        .ok_or_else(|| fail("usage: channels reply N \"text\""))?;
+    let body = body_text(c, 1).unwrap_or_default();
+    if body.trim().is_empty() {
+        return Err(fail("empty reply"));
+    }
+    let kind = arg(c, "kind").unwrap_or("msg").to_owned();
+    let extra = SendOptions::default();
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let placed: Placed = s
+        .reply_placed(&shared.store, seq, &body, &kind, extra)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let mut text = format!("sent #{}", placed.seq);
+    if let Some((answer, by)) = &placed.under {
+        text.push_str(&format!(
+            "\n{by} answered #{seq} first (#{answer}): yours went under that answer"
+        ));
+    }
+    done(text, json!({ "seq": placed.seq }))
 }
