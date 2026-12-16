@@ -337,10 +337,26 @@ const SHARED_PARENTS = new Set([
   "AppData/LocalLow",
   "AppData/Roaming",
   "AppData/Local/Programs",
+  "Desktop",
+  "Documents",
+  "Downloads",
 ]);
-// The shell profile the app puts ~/.kiwi/bin on PATH in (install.path_lines counts those lines), and the graphics
-// driver's shader cache, which every app that draws with OpenGL on Linux shares.
-const EXPECTED = new Set([".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile", ".cache/mesa_shader_cache"]);
+// The shell profile the app puts ~/.kiwi/bin on PATH in (install.path_lines counts those lines), and what the system
+// keeps for every app that draws text and pixels or checks certificates: the OpenGL shader and font caches and the NSS
+// certificate store on Linux, the Direct3D shader cache and the Microsoft folders on Windows.
+const EXPECTED = new Set([
+  ".bashrc",
+  ".bash_profile",
+  ".profile",
+  ".zshrc",
+  ".zprofile",
+  ".cache/mesa_shader_cache",
+  ".cache/fontconfig",
+  ".local/share/pki",
+  "AppData/Local/D3DSCache",
+  "AppData/Local/Microsoft",
+  "AppData/Roaming/Microsoft",
+]);
 
 /** What the run left in the home folder under a name that doesn't say Channels or kiwi, so a user can't tell where it came from. */
 export function unnamedLeftovers(home: string, skip: readonly string[] = []): string[] {
