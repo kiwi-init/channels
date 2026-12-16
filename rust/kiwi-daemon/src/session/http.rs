@@ -1,0 +1,416 @@
+//! A small HTTP/1.1 client for the relay's JSON API: one request per connection, TLS by
+//! rustls (the same stack the relay sockets use), bodies by Content-Length or chunked.
+//! The relay answers small JSON documents, so nothing here streams.
+
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+/// Most a relay answer may be (pages of 100 messages are well under it).
+const MAX_BODY: usize = 64 << 20;
+
+#[derive(Debug, Clone)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Response {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Why no answer came: the relay couldn't be reached, or broke off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreachable {
+    pub origin: String,
+    pub why: String,
+    /// The answer started but broke off (worth one retry for a GET).
+    pub broken: bool,
+}
+
+/// A parsed http(s) URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Url {
+    pub tls: bool,
+    pub host: String,
+    pub port: u16,
+    /// Path and query, starting with `/`.
+    pub target: String,
+}
+
+impl Url {
+    pub fn parse(u: &str) -> Option<Url> {
+        let (tls, rest) = if let Some(r) = u.strip_prefix("https://") {
+            (true, r)
+        } else {
+            let r = u.strip_prefix("http://")?;
+            (false, r)
+        };
+        let (auth, target) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, "/"),
+        };
+        if auth.contains('@') || auth.is_empty() {
+            return None;
+        }
+        let (host, port) = if let Some(h) = auth.strip_prefix('[') {
+            let end = h.find(']')?;
+            let port = h[end + 1..].strip_prefix(':').map(str::parse::<u16>);
+            (h[..end].to_string(), port)
+        } else {
+            match auth.rsplit_once(':') {
+                Some((h, p)) => (h.to_string(), Some(p.parse::<u16>())),
+                None => (auth.to_string(), None),
+            }
+        };
+        let port = match port {
+            Some(Ok(p)) => p,
+            Some(Err(_)) => return None,
+            None if tls => 443,
+            None => 80,
+        };
+        Some(Url {
+            tls,
+            host,
+            port,
+            target: target.to_string(),
+        })
+    }
+
+    pub fn origin(&self) -> String {
+        let scheme = if self.tls { "https" } else { "http" };
+        let default = if self.tls { 443 } else { 80 };
+        if self.port == default {
+            format!("{scheme}://{}", self.host)
+        } else {
+            format!("{scheme}://{}:{}", self.host, self.port)
+        }
+    }
+
+    fn host_header(&self) -> String {
+        let default = if self.tls { 443 } else { 80 };
+        let h = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        if self.port == default {
+            h
+        } else {
+            format!("{h}:{}", self.port)
+        }
+    }
+}
+
+fn tls_config() -> Arc<rustls::ClientConfig> {
+    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            crate::relay::tls_provider();
+            let mut roots = rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            #[allow(deprecated)]
+            let c = rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            Arc::new(c)
+        })
+        .clone()
+}
+
+/// Send one request and read the whole answer, within `timeout`.
+pub async fn request(
+    url: &str,
+    method: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<Response, Unreachable> {
+    let u = Url::parse(url).ok_or_else(|| Unreachable {
+        origin: url.to_string(),
+        why: "not an http(s) address".into(),
+        broken: false,
+    })?;
+    let origin = u.origin();
+    let fail = |why: String, broken: bool| Unreachable {
+        origin: origin.clone(),
+        why,
+        broken,
+    };
+    match tokio::time::timeout(timeout, exchange(&u, method, headers, body)).await {
+        Ok(Ok(r)) => Ok(r),
+        Ok(Err((why, broken))) => Err(fail(why, broken)),
+        Err(_) => Err(fail(format!("no answer in {}s", timeout.as_secs()), false)),
+    }
+}
+
+async fn exchange(
+    u: &Url,
+    method: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+) -> Result<Response, (String, bool)> {
+    let tcp = TcpStream::connect((u.host.as_str(), u.port))
+        .await
+        .map_err(|e| (e.to_string(), false))?;
+    let _ = tcp.set_nodelay(true);
+    if u.tls {
+        let name = rustls::pki_types::ServerName::try_from(u.host.clone())
+            .map_err(|e| (e.to_string(), false))?;
+        let tls = tokio_rustls::TlsConnector::from(tls_config())
+            .connect(name, tcp)
+            .await
+            .map_err(|e| (e.to_string(), false))?;
+        over(tls, u, method, headers, body).await
+    } else {
+        over(tcp, u, method, headers, body).await
+    }
+}
+
+async fn over<S: AsyncRead + AsyncWrite + Unpin>(
+    mut s: S,
+    u: &Url,
+    method: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+) -> Result<Response, (String, bool)> {
+    let mut head = format!(
+        "{method} {} HTTP/1.1\r\nhost: {}\r\nconnection: close\r\nuser-agent: channels\r\naccept-encoding: identity\r\n",
+        u.target,
+        u.host_header()
+    );
+    for (k, v) in headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if let Some(b) = body {
+        head.push_str(&format!("content-length: {}\r\n", b.len()));
+    }
+    head.push_str("\r\n");
+    let w = |e: std::io::Error| (e.to_string(), false);
+    s.write_all(head.as_bytes()).await.map_err(w)?;
+    if let Some(b) = body {
+        s.write_all(b).await.map_err(w)?;
+    }
+    s.flush().await.map_err(w)?;
+    let mut raw = Vec::new();
+    let broke = |_| {
+        (
+            "the relay's answer broke off before it was complete".to_string(),
+            true,
+        )
+    };
+    // Read the head, then as much body as it says.
+    let end = loop {
+        if let Some(i) = find(&raw, b"\r\n\r\n") {
+            break i;
+        }
+        if raw.len() > 64 * 1024 {
+            return Err(("the relay's answer had no end to its headers".into(), true));
+        }
+        let mut buf = [0u8; 8192];
+        let n = s.read(&mut buf).await.map_err(broke)?;
+        if n == 0 {
+            return Err((
+                "the relay's answer broke off before it was complete".into(),
+                true,
+            ));
+        }
+        raw.extend_from_slice(&buf[..n]);
+    };
+    let head_text = String::from_utf8_lossy(&raw[..end]).into_owned();
+    let mut lines = head_text.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    let status = status_line
+        .split(' ')
+        .nth(1)
+        .and_then(|c| c.parse::<u16>().ok())
+        .ok_or(("the answer wasn't HTTP".to_string(), false))?;
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect();
+    let get = |n: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(n))
+            .map(|(_, v)| v.clone())
+    };
+    let mut rest = raw.split_off(end + 4);
+    let chunked =
+        get("transfer-encoding").is_some_and(|t| t.to_ascii_lowercase().contains("chunked"));
+    let length = get("content-length").and_then(|l| l.parse::<usize>().ok());
+    let no_body =
+        method == "HEAD" || status == 204 || status == 304 || (100..200).contains(&status);
+    let body = if no_body {
+        Vec::new()
+    } else if chunked {
+        read_chunked(&mut s, rest).await?
+    } else if let Some(len) = length {
+        if len > MAX_BODY {
+            return Err(("the relay's answer was too large".into(), false));
+        }
+        while rest.len() < len {
+            let mut buf = vec![0u8; (len - rest.len()).min(64 * 1024)];
+            let n = s.read(&mut buf).await.map_err(broke)?;
+            if n == 0 {
+                return Err((
+                    "the relay's answer broke off before it was complete".into(),
+                    true,
+                ));
+            }
+            rest.extend_from_slice(&buf[..n]);
+        }
+        rest.truncate(len);
+        rest
+    } else {
+        // Until the connection closes.
+        let mut buf = [0u8; 8192];
+        loop {
+            match s.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => rest.extend_from_slice(&buf[..n]),
+                // A peer that closes without a TLS close_notify still sent the whole body.
+                Err(_) => break,
+            }
+            if rest.len() > MAX_BODY {
+                return Err(("the relay's answer was too large".into(), false));
+            }
+        }
+        rest
+    };
+    Ok(Response {
+        status,
+        headers,
+        body,
+    })
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+async fn read_chunked<S: AsyncRead + Unpin>(
+    s: &mut S,
+    mut buf: Vec<u8>,
+) -> Result<Vec<u8>, (String, bool)> {
+    let broke = || {
+        (
+            "the relay's answer broke off before it was complete".to_string(),
+            true,
+        )
+    };
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    loop {
+        // A size line.
+        let line_end = loop {
+            if let Some(i) = find(&buf[pos..], b"\r\n") {
+                break pos + i;
+            }
+            fill(s, &mut buf).await.ok_or_else(broke)?;
+        };
+        let size_text = String::from_utf8_lossy(&buf[pos..line_end]).into_owned();
+        let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("").trim(), 16)
+            .map_err(|_| ("the relay's answer had a bad chunk".to_string(), true))?;
+        pos = line_end + 2;
+        if size == 0 {
+            return Ok(out);
+        }
+        if out.len() + size > MAX_BODY {
+            return Err(("the relay's answer was too large".into(), false));
+        }
+        while buf.len() < pos + size + 2 {
+            fill(s, &mut buf).await.ok_or_else(broke)?;
+        }
+        out.extend_from_slice(&buf[pos..pos + size]);
+        pos += size + 2;
+    }
+}
+
+async fn fill<S: AsyncRead + Unpin>(s: &mut S, buf: &mut Vec<u8>) -> Option<()> {
+    let mut b = [0u8; 8192];
+    let n = s.read(&mut b).await.ok()?;
+    if n == 0 {
+        return None;
+    }
+    buf.extend_from_slice(&b[..n]);
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn urls() {
+        let u = Url::parse("https://relay.example.com/v1/rooms/r/x?since=1").unwrap();
+        assert_eq!(
+            (u.tls, u.host.as_str(), u.port, u.target.as_str()),
+            (true, "relay.example.com", 443, "/v1/rooms/r/x?since=1")
+        );
+        assert_eq!(u.origin(), "https://relay.example.com");
+        let u = Url::parse("http://127.0.0.1:8787").unwrap();
+        assert_eq!((u.port, u.target.as_str()), (8787, "/"));
+        assert_eq!(u.origin(), "http://127.0.0.1:8787");
+        assert!(Url::parse("ftp://x").is_none());
+        assert!(Url::parse("http://user@x/").is_none());
+    }
+
+    async fn serve_once(answer: &'static [u8]) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let mut got = Vec::new();
+            while find(&got, b"\r\n\r\n").is_none() {
+                let n = s.read(&mut buf).await.unwrap();
+                got.extend_from_slice(&buf[..n]);
+            }
+            s.write_all(answer).await.unwrap();
+        });
+        at
+    }
+
+    #[tokio::test]
+    async fn lengths_chunks_and_closes() {
+        let t = Duration::from_secs(5);
+        let at =
+            serve_once(b"HTTP/1.1 200 OK\r\ncontent-length: 7\r\netag: \"e\"\r\n\r\n{\"a\":1}")
+                .await;
+        let r = request(&at, "GET", &[], None, t).await.unwrap();
+        assert_eq!(
+            (r.status, r.body.as_slice(), r.header("ETag")),
+            (200, &b"{\"a\":1}"[..], Some("\"e\""))
+        );
+        let at = serve_once(b"HTTP/1.1 404 Not Found\r\ntransfer-encoding: chunked\r\n\r\n3\r\n{\"e\r\n4;x=1\r\n\":1}\r\n0\r\n\r\n").await;
+        let r = request(
+            &at,
+            "POST",
+            &[("content-type", "application/json")],
+            Some(b"{}"),
+            t,
+        )
+        .await
+        .unwrap();
+        assert_eq!((r.status, r.body.as_slice()), (404, &b"{\"e\":1}"[..]));
+        let at = serve_once(b"HTTP/1.1 200 OK\r\n\r\nuntil close").await;
+        let r = request(&at, "GET", &[], None, t).await.unwrap();
+        assert_eq!(r.body, b"until close");
+        let at = serve_once(b"HTTP/1.1 200 OK\r\ncontent-length: 50\r\n\r\nshort").await;
+        let e = request(&at, "GET", &[], None, t).await.unwrap_err();
+        assert!(e.broken);
+        let e = request("http://127.0.0.1:1/", "GET", &[], None, t)
+            .await
+            .unwrap_err();
+        assert!(!e.broken);
+    }
+}

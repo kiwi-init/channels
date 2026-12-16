@@ -31,6 +31,19 @@ CREATE TABLE IF NOT EXISTS schedules (
 CREATE TABLE IF NOT EXISTS locks (
   name TEXT PRIMARY KEY, holder TEXT NOT NULL, until INTEGER NOT NULL, at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS log (
+  room TEXT NOT NULL, seq INTEGER NOT NULL, msg TEXT NOT NULL,
+  PRIMARY KEY (room, seq)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS log_base (room TEXT PRIMARY KEY, n INTEGER NOT NULL, base TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS cursors (
+  channel TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL,
+  PRIMARY KEY (channel, agent)
+);
+CREATE TABLE IF NOT EXISTS seen (
+  channel TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL,
+  PRIMARY KEY (channel, agent, seq)
+) WITHOUT ROWID;
 "#;
 
 /// Files a TypeScript kiwi keeps under its home, relative to it. Each is copied
@@ -141,7 +154,7 @@ impl Store {
         })
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+    pub(crate) fn with<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
         let mut db = self.db.lock().unwrap_or_else(|p| p.into_inner());
         f(&mut db)
     }

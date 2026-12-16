@@ -23,6 +23,8 @@ base64 = "0.22"
 sha2 = "0.11.0"
 # tokio-tungstenite leaves the TLS crypto provider to us; without one a wss:// dial panics.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false }
+webpki-roots = "0.26"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "0.38", default-features = false, features = ["std", "process", "system"] }
