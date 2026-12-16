@@ -1,6 +1,6 @@
 import { dataDir } from "./host-eb.ts";
 import { launcherKeys } from "./launcher-channel-eb.ts";
-import { logFile, logMainError } from "./main-log.ts";
+import { logFile, logMainLine } from "./main-log.ts";
 import { messageBox } from "./message-box-eb.ts";
 import { openSealedStore, plainNote, unmarkedNote, v2Vault } from "./store-sealed.ts";
 import type { OpenStore } from "./store-v2.ts";
@@ -37,10 +37,10 @@ export function unreadable(): Unreadable | null {
 
 export function warnAboutStore(): void {
   const plain = opened ? plainNote(opened) : null;
-  if (plain) logMainError(new Error(plain));
+  if (plain) logMainLine(plain);
   const unmarked = opened ? unmarkedNote(opened) : null;
   if (unmarked) {
-    logMainError(new Error(unmarked));
+    logMainLine(unmarked);
     void messageBox({ type: "warning", message: "Channels couldn't mark its store key ready", detail: unmarked });
   }
 }
