@@ -34,7 +34,7 @@ const exeName = (name: string): string => (process.platform === "win32" ? `${nam
  * installed as versions/<version>/channels, and bin holds channels, chn and kiwi (the old name, one
  * more release) all pointing at it.
  */
-export function rustBundle(bundled: string): boolean {
+function rustBundle(bundled: string): boolean {
   return /^channels(\.exe)?(\.zst)?$/.test(path.basename(bundled));
 }
 
