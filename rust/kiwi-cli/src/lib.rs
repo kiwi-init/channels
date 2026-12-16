@@ -298,6 +298,22 @@ fn usage(e: clap::Error, argv: &[String]) -> i32 {
         let _ = e.print();
         return 0;
     }
+    if e.kind() == ErrorKind::UnknownArgument
+        && let Some(clap::error::ContextValue::String(arg)) =
+            e.get(clap::error::ContextKind::InvalidArg)
+    {
+        let flag = arg.split(' ').next().unwrap_or(arg.as_str());
+        let command = argv
+            .iter()
+            .find(|a| !a.starts_with('-'))
+            .filter(|word| tree::lean().find_subcommand(word.as_str()).is_some());
+        let help = command.map(|c| format!(" {c}")).unwrap_or_default();
+        let _ = writeln!(
+            std::io::stderr(),
+            "kiwi: unknown option {flag}; `kiwi help{help}` lists the options"
+        );
+        return 2;
+    }
     // A flag given without its value: one line, the way every other usage mistake is.
     if e.kind() == ErrorKind::InvalidValue
         && let Some(clap::error::ContextValue::String(arg)) =
