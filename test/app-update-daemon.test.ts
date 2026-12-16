@@ -106,3 +106,56 @@ describe.skipIf(process.platform === "win32")("an updated app replaces the daemo
     expect(seen.spawned).toBeNull();
   }, 30_000);
 });
+
+describe.skipIf(process.platform === "win32")("the app starts one daemon however many ask at once", () => {
+  test("two starts while none answers yet spawn one daemon, and both get its hello", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "kiwi-one-")));
+    dirs.push(dir);
+    const marker = join(dir, "spawns");
+    mkdirSync(join(dir, "resources"));
+    mkdirSync(join(dir, "home"));
+    const bundled = join(dir, "resources", "kiwi");
+    writeFileSync(bundled, `#!/bin/sh\nif [ "$1" = daemon ]; then echo spawned >> ${JSON.stringify(marker)}; else echo "kiwi 9.9.9"; fi\n`);
+    chmodSync(bundled, 0o755);
+    const root = join(import.meta.dir, "..");
+    const script = join(dir, "run.ts");
+    writeFileSync(
+      script,
+      `import { existsSync, readFileSync } from "node:fs";
+import { ensureDaemon } from ${JSON.stringify(join(root, "desktop/src/bundled-daemon.ts"))};
+import { daemonSocketPath } from ${JSON.stringify(join(root, "desktop/src/daemon-client.ts"))};
+import { useHost } from ${JSON.stringify(join(root, "desktop/src/host.ts"))};
+import { fakeHost } from ${JSON.stringify(join(root, "test/fake-host.ts"))};
+useHost(fakeHost({ packaged: true, version: "9.9.9", paths: { resources: ${JSON.stringify(join(dir, "resources"))}, data: ${JSON.stringify(join(dir, "data"))} } }).host);
+// The daemon answers a moment after its first spawn, as a real one does once it has bound its socket.
+const up = setInterval(() => {
+  if (!existsSync(${JSON.stringify(marker)})) return;
+  clearInterval(up);
+  setTimeout(() => {
+    Bun.listen({
+      unix: daemonSocketPath(),
+      socket: {
+        data(socket, data) {
+          for (const line of new TextDecoder().decode(data).split("\\n")) {
+            if (!line.trim()) continue;
+            const req = JSON.parse(line) as { id: number };
+            socket.write(JSON.stringify({ id: req.id, ok: true, version: "9.9.9", machine: "m", mxpk: "x", certified: false, person: null }) + "\\n");
+          }
+        },
+      },
+    });
+  }, 400);
+}, 20);
+const hellos = await Promise.all([ensureDaemon(), ensureDaemon()]);
+console.log(JSON.stringify({ spawns: readFileSync(${JSON.stringify(marker)}, "utf8").trim().split("\\n").length, answered: hellos.map((h) => h?.version ?? null) }));
+process.exit(0);
+`,
+    );
+    const r = spawnOwnedSync(["bun", script], {
+      cwd: dir,
+      env: { PATH: process.env["PATH"] ?? "", HOME: join(dir, "home"), TMPDIR: process.env["TMPDIR"] ?? "/tmp", KIWI_HOME: join(dir, "home") },
+    });
+    expect(r.exitCode, r.stderr.toString()).toBe(0);
+    expect(JSON.parse(r.stdout.toString())).toEqual({ spawns: 1, answered: ["9.9.9", "9.9.9"] });
+  }, 30_000);
+});
