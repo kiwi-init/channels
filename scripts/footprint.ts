@@ -281,7 +281,6 @@ export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[
   return found;
 }
 
-/** Files under ~/.kiwi named after an ended agent (its log, identity, read cursors): each spawn leaves more of them. */
 export function endedAgentFiles(kiwiHome: string, handles: readonly string[]): string[] {
   if (!handles.length) return [];
   const found: string[] = [];
