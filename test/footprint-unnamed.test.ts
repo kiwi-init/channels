@@ -39,6 +39,7 @@ test("names only what the app left in the home folder under a name a user can't 
     ".cache/fontconfig/x.cache-9",
     ".local/share/pki/nssdb/cert9.db",
     "Desktop/Channels.lnk",
+    "Desktop/desktop.ini",
     "Documents/report.txt",
   ])
     touch(home, rel);

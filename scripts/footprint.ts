@@ -358,6 +358,9 @@ const EXPECTED = new Set([
   "AppData/Roaming/Microsoft",
 ]);
 
+// The files Windows Explorer and the macOS Finder keep in any folder they show.
+const FOLDER_SETTINGS = new Set(["desktop.ini", ".DS_Store"]);
+
 /** What the run left in the home folder under a name that doesn't say Channels or kiwi, so a user can't tell where it came from. */
 export function unnamedLeftovers(home: string, skip: readonly string[] = []): string[] {
   const found: string[] = [];
@@ -365,7 +368,7 @@ export function unnamedLeftovers(home: string, skip: readonly string[] = []): st
     for (const name of names(path.join(home, rel))) {
       const entry = rel ? `${rel}/${name}` : name;
       const full = path.join(home, entry);
-      if (skip.includes(full) || EXPECTED.has(entry) || /kiwi|channels/i.test(name)) continue;
+      if (skip.includes(full) || EXPECTED.has(entry) || FOLDER_SETTINGS.has(name) || /kiwi|channels/i.test(name)) continue;
       if (SHARED_PARENTS.has(entry) && fs.lstatSync(full).isDirectory()) walk(entry);
       else found.push(entry);
     }
