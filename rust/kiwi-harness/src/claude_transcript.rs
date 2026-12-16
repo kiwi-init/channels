@@ -32,7 +32,10 @@ fn entry_text(content: &Value) -> String {
             .iter()
             .map(|c| {
                 if c.get("type").and_then(Value::as_str) == Some("text") {
-                    c.get("text").and_then(Value::as_str).unwrap_or("").to_string()
+                    c.get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string()
                 } else {
                     String::new()
                 }
@@ -105,7 +108,9 @@ pub fn answer_in(lines: &str, prompt: &str) -> Answer {
 fn latest(config_dir: &Path, session_id: &str) -> Option<(PathBuf, u64, u128)> {
     let ok_id = !session_id.is_empty()
         && session_id.len() <= 128
-        && session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        && session_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     if !ok_id {
         return None;
     }
@@ -166,7 +171,9 @@ mod tests {
     }
 
     fn assistant(model: &str, text: &str) -> String {
-        format!(r#"{{"type":"assistant","message":{{"model":"{model}","content":[{{"type":"text","text":"{text}"}}]}}}}"#)
+        format!(
+            r#"{{"type":"assistant","message":{{"model":"{model}","content":[{{"type":"text","text":"{text}"}}]}}}}"#
+        )
     }
 
     #[test]
@@ -191,14 +198,21 @@ mod tests {
 
     #[test]
     fn an_interruption_and_an_api_error_are_reported() {
-        let interrupted = format!("{}\n{}", user(PROMPT), user("[Request interrupted by user]"));
+        let interrupted = format!(
+            "{}\n{}",
+            user(PROMPT),
+            user("[Request interrupted by user]")
+        );
         assert_eq!(answer_in(&interrupted, PROMPT), Answer::Interrupted);
         let err = format!(
             "{}\n{}",
             user(PROMPT),
             r#"{"type":"assistant","isApiErrorMessage":true,"message":{"content":"rate limited\nmore"}}"#
         );
-        assert_eq!(answer_in(&err, PROMPT), Answer::Error("rate limited".into()));
+        assert_eq!(
+            answer_in(&err, PROMPT),
+            Answer::Error("rate limited".into())
+        );
     }
 
     #[test]

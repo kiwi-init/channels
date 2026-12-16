@@ -176,7 +176,12 @@ const NOUNS: &[Lazy] = &[
         "Plumbing that agents and the app call; not for people",
         hide
     ),
-    lazy!("note", Note, "A setting (flow, role.*, route.*) or a memory note by key", hide),
+    lazy!(
+        "note",
+        Note,
+        "A setting (flow, role.*, route.*) or a memory note by key",
+        hide
+    ),
     lazy!(
         "run",
         Run,
