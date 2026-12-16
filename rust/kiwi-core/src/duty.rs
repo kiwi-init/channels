@@ -1,6 +1,7 @@
 //! Port of packages/core/src/duty.ts: who is off duty as lead (`offDutyLeads`), who wrote a
 //! reply's parent (`parentAuthor`), and whether a message names an off-duty lead
-//! (`namesOffDutyLead`). The hand-over and status lines in that file are not ported yet.
+//! (`namesOffDutyLead`), and the lead hand-over and standby events (`handEvent`,
+//! `standbyEvent`, `standbyRefusal`). The status lines in that file are not ported yet.
 
 use std::collections::HashSet;
 
@@ -65,6 +66,50 @@ pub fn names_off_duty_lead(state: &ChannelState, m: &Message) -> bool {
     off_duty_leads(state)
         .iter()
         .any(|name| named.contains(&js::lower(name)))
+}
+
+/// `handEvent`: hand the lead to `to`, from the duty that holds now.
+pub fn hand_event(
+    state: &ChannelState,
+    to: &str,
+    checkpoint: Option<&str>,
+) -> (serde_json::Value, String) {
+    let mut ev = serde_json::json!({
+        "op": "lead.duty",
+        "to": to,
+        "from": state.duty.as_ref().map_or(0, |d| d.since),
+    });
+    if let Some(c) = checkpoint.filter(|c| !c.is_empty()) {
+        ev["checkpoint"] = serde_json::json!(c);
+    }
+    (ev, format!("handed the lead to {to}"))
+}
+
+pub const STANDBY_FROM_APP: &str =
+    "the owner approves a standby lead from the agent's profile in the app (Standby lead)";
+
+/// `standbyEvent`.
+pub fn standby_event(name: &str, on: bool) -> (serde_json::Value, String) {
+    let body = if on {
+        format!("approved {name} as a standby lead")
+    } else {
+        format!("withdrew {name}'s standby lead approval")
+    };
+    (
+        serde_json::json!({ "op": "lead.standby", "name": name, "on": on }),
+        body,
+    )
+}
+
+/// `standbyRefusal`: only the owner or a fully trusted person approves a standby lead.
+pub fn standby_refusal(state: &ChannelState, me: &str) -> Option<String> {
+    let member = state.members.get(me);
+    if member.is_some_and(|m| m.owner) || crate::state::people::fully_trusted(member) {
+        return None;
+    }
+    Some(format!(
+        "only the owner or a person the owner trusts approves a standby lead: {STANDBY_FROM_APP}; nothing was sent"
+    ))
 }
 
 #[cfg(test)]
@@ -142,5 +187,25 @@ mod tests {
         assert!(!named(
             json!({ "from": "ann", "seq": 5, "kind": "event", "body": "@lead" })
         ));
+    }
+
+    #[test]
+    fn lead_events() {
+        let state = ChannelState::default();
+        let (ev, body) = hand_event(&state, "wren", Some("T4 is half done"));
+        assert_eq!(
+            ev,
+            serde_json::json!({"op": "lead.duty", "to": "wren", "from": 0, "checkpoint": "T4 is half done"})
+        );
+        assert_eq!(body, "handed the lead to wren");
+        assert_eq!(
+            standby_event("wren", false).1,
+            "withdrew wren's standby lead approval"
+        );
+        assert!(
+            standby_refusal(&state, "wren")
+                .unwrap()
+                .starts_with("only the owner")
+        );
     }
 }
