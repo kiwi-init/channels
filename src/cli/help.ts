@@ -223,6 +223,7 @@ This computer
   kiwi upgrade                                   install the latest stable CLI release (alias: kiwi update)
   kiwi cleanup [--quiet]                         remove what older installs and updates left behind (the installer runs it)
   kiwi daemon                                    this computer's hub: key, cert, and every agent's seat (starts on its own)
+     daemon stop                                 stop it (the app or the next kiwi command starts it again)
   kiwi context-line on|off|status                past 250k tokens, the Stop hook asks a seat for its checkpoints (on by default)
   kiwi seat hold · bind --harness H --session ID [--pid PID] · release   a loop holds a seat between sessions with
                                                  KIWI_SEAT_TOKEN (hold prints a new one): nothing else reads for it until bind

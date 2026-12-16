@@ -9,8 +9,8 @@ import { VERSION } from "../../version.ts";
 import { hooksInstalled, installHooks, writeHooks } from "../../hooks.ts";
 import { binDir, ensureOnPath, profileFor } from "@kiwi/core/node/shell-path.ts";
 import { compareVersions } from "@kiwi/core/versions.ts";
-import { opt } from "../args.ts";
-import { type Command, out, Quit, relayUrl } from "../context.ts";
+import { args, opt } from "../args.ts";
+import { type Command, die, out, Quit, relayUrl } from "../context.ts";
 import { confirm } from "../input.ts";
 
 const plainKey = (key: string) => key.replace(/\s+/g, "").toLowerCase();
@@ -104,6 +104,14 @@ export const setupCommands: Record<string, Command> = {
 
   daemon: () =>
     Effect.gen(function* () {
+      const asked = args.slice(1);
+      if (asked.length === 1 && asked[0] === "stop") {
+        const running = yield* Effect.promise(() => daemonHello().catch(() => null));
+        if (!running) return out("no kiwi daemon is running");
+        yield* Effect.promise(() => stopDaemon());
+        return out(`stopped the kiwi ${running.version} daemon (pid ${running.pid}); the app or the next kiwi command starts it again`);
+      }
+      if (asked.length) return yield* die(`kiwi daemon takes no "${asked.join(" ")}": kiwi daemon starts it, kiwi daemon stop stops it`, 2);
       const { runDaemonForeground, PairError } = yield* Effect.promise(() => import("../../daemon.ts"));
       yield* Effect.tryPromise({
         try: () => runDaemonForeground(),
