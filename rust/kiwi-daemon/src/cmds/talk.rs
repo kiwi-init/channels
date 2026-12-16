@@ -2,13 +2,19 @@
 //! (`kiwi react N ok/trailer`, `--clear`, `--list`).
 
 use super::{Out, arg, done, fail, pos};
+use crate::Failure;
+use crate::session::doc_write::doc_place_of;
+use crate::session::post::Placed;
 use crate::session::seat_for;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
+use kiwi_core::format::{Online, Snapshot, format_status, status_json};
 use kiwi_core::query::{
     Cell, Checked, MAX_ROWS, QUERY_MS, Tables, USAGE as QUERY_USAGE, query_tables, read_only_sql,
     schema_text,
 };
+use kiwi_core::send::SendOptions;
+use kiwi_core::serde_util::OMap;
 use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::wire::ignored;
@@ -67,8 +73,12 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["react"] => Some(react(shared, c).await),
         ["since"] => Some(since(shared, c).await),
         ["msg", "show"] => Some(show(shared, c).await),
-        ["msg", "query"] => Some(query(shared, c).await),
+        [] => Some(dashboard(shared, c).await),
         ["listen"] => Some(listen(shared, c).await),
+        ["msg"] => Some(log(shared, c).await),
+        ["send"] => Some(send(shared, c).await),
+        ["reply"] => Some(reply(shared, c).await),
+        ["msg", "query"] => Some(query(shared, c).await),
         // Agents don't edit or delete their own messages: the Rust daemon refuses both, and
         // never ports them (Jonatas, Dec 16).
         ["msg", "edit"] | ["msg", "delete"] => Some(Err(fail(
@@ -273,6 +283,148 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(text, data)
 }
 
+/// The words of a message: `--text`, the first positional, or stdin.
+fn body_text(c: &CmdParams, at: usize) -> Option<String> {
+    arg(c, "text")
+        .or_else(|| pos(c, at))
+        .or_else(|| arg(c, "stdin"))
+        .map(str::to_owned)
+}
+
+/// Options this port doesn't answer yet: the TypeScript does, so refuse rather than send wrong.
+fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
+    const UNPORTED: &[&str] = &[
+        "ask",
+        "wait",
+        "escalate",
+        "handoff",
+        "option",
+        "file",
+        "image",
+        "attach",
+        "as",
+        "quiet",
+        "channel",
+        "main",
+        "json-file",
+    ];
+    for k in UNPORTED {
+        let set = match c.args.get(*k) {
+            None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+            Some(_) => true,
+        };
+        if set {
+            return Err(fail(format!(
+                "--{k} isn't in the Rust daemon yet: nothing was sent"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The `to`, `room`, `re`, `task`, `dm` and `kind` a send or reply carries.
+fn send_opts(c: &CmdParams) -> Result<SendOptions, Failure> {
+    let to = arg(c, "to").map(|t| {
+        t.split(',')
+            .map(|n| n.trim().trim_start_matches('@').to_owned())
+            .filter(|n| !n.is_empty())
+            .collect::<Vec<_>>()
+    });
+    let re = arg(c, "re")
+        .map(|r| {
+            r.split(',')
+                .filter_map(|n| n.trim().trim_start_matches('#').parse::<i64>().ok())
+                .filter(|n| *n > 0)
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| !v.is_empty());
+    let task = match arg(c, "task") {
+        None => None,
+        Some(t) => Some(
+            t.trim_start_matches(['T', 't'])
+                .parse::<i64>()
+                .map_err(|_| fail(format!("\"{t}\" isn't a task id (like T12)")))?,
+        ),
+    };
+    let dm = arg(c, "dm").map(str::to_owned);
+    Ok(SendOptions {
+        to: to.filter(|v| !v.is_empty()),
+        kind: arg(c, "kind").map(str::to_owned),
+        re,
+        room: arg(c, "room").map(str::to_owned),
+        task,
+        dm: dm.is_some(),
+        ..SendOptions::default()
+    })
+}
+
+async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    refuse_unported(c)?;
+    let body = body_text(c, 0).unwrap_or_default();
+    if body.trim().is_empty() {
+        return Err(fail("empty message"));
+    }
+    let opts = send_opts(c)?;
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    // A message to a thread with a shared doc also goes into that doc (messaging.ts sendToDoc).
+    let doc = {
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let re = opts.re.as_ref().and_then(|r| r.first().copied());
+        let plain = opts.kind.as_deref().is_none_or(|k| k == "msg");
+        if plain {
+            doc_place_of(&view.state, opts.task, opts.dm, opts.room.as_deref(), re)
+        } else {
+            None
+        }
+    };
+    let seq = match doc {
+        Some(place) => s.send_to_doc(&shared.store, &body, &place, opts).await,
+        None => s.post_msg(&shared.store, &body, opts).await,
+    }
+    .map_err(|e| fail(e.text()))?;
+    done(format!("sent #{seq}"), json!({ "seq": seq }))
+}
+
+async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    refuse_unported(c)?;
+    let seq: i64 = pos(c, 0)
+        .map(|s| s.trim_start_matches('#'))
+        .and_then(|s| s.parse().ok())
+        .filter(|n| *n != 0)
+        .ok_or_else(|| fail("usage: channels reply N \"text\""))?;
+    let body = body_text(c, 1).unwrap_or_default();
+    if body.trim().is_empty() {
+        return Err(fail("empty reply"));
+    }
+    let kind = arg(c, "kind").unwrap_or("msg").to_owned();
+    let extra = SendOptions::default();
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let placed: Placed = s
+        .reply_placed(&shared.store, seq, &body, &kind, extra)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let mut text = format!("sent #{}", placed.seq);
+    if let Some((answer, by)) = &placed.under {
+        text.push_str(&format!(
+            "\n{by} answered #{seq} first (#{answer}): yours went under that answer"
+        ));
+    }
+    done(text, json!({ "seq": placed.seq }))
+}
+
 fn to_sql(c: &Cell) -> rusqlite::types::Value {
     use rusqlite::types::Value as V;
     match c {
@@ -417,6 +569,115 @@ fn sqlite_message(e: &rusqlite::Error) -> String {
         rusqlite::Error::SqlInputError { msg, .. } => msg.clone(),
         other => other.to_string(),
     }
+}
+
+/// The bare `channels` dashboard: the channel's status, the seats here and their presence, and
+/// what is unread (channel.ts status, through formatStatus / statusJson).
+async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let beacons = crate::presence::who(shared, &alias, &agent, crate::presence::PROBE_WAIT).await?;
+    let online: OMap<String, Online> = beacons
+        .into_iter()
+        .filter_map(|(name, v)| serde_json::from_value::<Online>(v).ok().map(|o| (name, o)))
+        .collect();
+    let now = now_ms();
+    let (view, unread, room, me) = {
+        let mut s = seat.lock().await;
+        s.look_again();
+        let view = s
+            .state(&shared.store, now)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let unread = s
+            .unread_count(&shared.store, now)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        (view, unread, s.access.room.clone(), s.me().to_string())
+    };
+    let check = kiwi_proto::message::review_check_of(&room);
+    let snap = Snapshot {
+        alias: &alias,
+        check: &check,
+        me: &me,
+        state: &view.state,
+        online: &online,
+        local_seat_notes: None,
+        unread: unread as i64,
+        now,
+        all: c.args.get("all").and_then(Value::as_bool) == Some(true),
+    };
+    if c.json {
+        let data = status_json(&alias, &me, &view.state, &online, unread as i64, now);
+        return done(data.to_string(), data);
+    }
+    done(format_status(&snap), json!(null))
+}
+
+/// `log`: the last messages here, oldest first, as they read (messageCommands.log). `-n N`
+/// (30 by default), `--task T`, `--room NAME`, `--json`. Compaction is not ported yet, so
+/// the whole history is read.
+async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let count: usize = arg(c, "n")
+        .or_else(|| pos(c, 0))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(30);
+    let task = match arg(c, "task") {
+        None => None,
+        Some(t) => Some(
+            t.trim_start_matches(['T', 't'])
+                .parse::<i64>()
+                .map_err(|_| fail(format!("\"{t}\" isn't a task id (like T12)")))?,
+        ),
+    };
+    let room = arg(c, "room").map(str::to_owned);
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let view = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let me = s.me().to_string();
+    let state = &view.state;
+    let shown: Vec<&kiwi_core::wire::Message> = view
+        .messages
+        .iter()
+        .filter(|m| !ignored(state.trust.get(&m.seq).copied()))
+        .filter(|m| task.is_none_or(|t| m.task == Some(t)))
+        .filter(|m| {
+            room.as_deref().is_none_or(|r| {
+                m.room
+                    .as_deref()
+                    .and_then(|id| state.rooms.get(id))
+                    .is_some_and(|rm| rm.name.eq_ignore_ascii_case(r) || rm.id == r)
+            })
+        })
+        .collect();
+    let start = shown.len().saturating_sub(count);
+    let last = &shown[start..];
+    let text = last
+        .iter()
+        .map(|m| {
+            kiwi_core::format::format_message(
+                m,
+                state.trust.get(&m.seq).copied(),
+                Some(state),
+                Some(&me),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let data = serde_json::to_value(last).map_err(|e| fail(e.to_string()))?;
+    if c.json {
+        return done(data.to_string(), data);
+    }
+    done(text, data)
 }
 
 /// `listen --now`: every unread message, rendered as delivered, then marked read. Only the
