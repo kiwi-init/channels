@@ -228,7 +228,15 @@ function names(dir: string): string[] {
   }
 }
 
-export function diskBytes(dir: string, skip: readonly string[] = []): number {
+function linkedAgain(st: fs.Stats, seen: Set<string>): boolean {
+  if (st.nlink < 2) return false;
+  const key = `${st.dev}:${st.ino}`;
+  if (seen.has(key)) return true;
+  seen.add(key);
+  return false;
+}
+
+export function diskBytes(dir: string, skip: readonly string[] = [], seen: Set<string> = new Set()): number {
   let total = 0;
   let st: fs.Stats;
   try {
@@ -237,12 +245,12 @@ export function diskBytes(dir: string, skip: readonly string[] = []): number {
     // Gone while walking: it holds nothing.
     return 0;
   }
-  if (!st.isDirectory()) return st.blocks * 512;
+  if (!st.isDirectory()) return linkedAgain(st, seen) ? 0 : st.blocks * 512;
   total += st.blocks * 512;
   for (const name of names(dir)) {
     const full = path.join(dir, name);
     if (skip.includes(full)) continue;
-    total += diskBytes(full, skip);
+    total += diskBytes(full, skip, seen);
   }
   return total;
 }
@@ -268,13 +276,14 @@ export function biggest(dir: string, depth: number, skip: readonly string[] = []
 
 export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[] {
   const found: string[] = [];
+  const seen = new Set<string>();
   const walk = (d: string): void => {
     for (const name of names(d)) {
       const full = path.join(d, name);
       const st = fs.lstatSync(full, { throwIfNoEntry: false });
       if (!st || skip.includes(full)) continue;
       if (st.isDirectory()) walk(full);
-      else if (st.isFile() && /^kiwi/.test(name) && st.size > MB && (process.platform === "win32" ? name.endsWith(".exe") : st.mode & 0o111)) found.push(full);
+      else if (st.isFile() && /^kiwi/.test(name) && st.size > MB && (process.platform === "win32" ? name.endsWith(".exe") : st.mode & 0o111) && !linkedAgain(st, seen)) found.push(full);
     }
   };
   walk(dir);
