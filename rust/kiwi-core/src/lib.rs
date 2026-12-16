@@ -25,6 +25,8 @@ pub mod format;
 pub mod harness_inventory;
 pub mod hook_text;
 pub mod js;
+pub mod js_regex;
+pub mod js_url;
 pub mod lead_lines;
 pub mod load;
 pub mod member_record;
