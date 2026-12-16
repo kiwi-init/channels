@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 
 import { KeyNotRenewed, NotRemoved, RelayError, StillListed } from "@kiwi/core/client.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
@@ -38,7 +38,16 @@ async function toastOf(remove: () => Promise<void>): Promise<{ text: string; ton
   return said
 }
 
-afterEach(() => publish(null))
+let logged: ReturnType<typeof spyOn<Console, "error">>
+
+beforeEach(() => {
+  logged = spyOn(console, "error").mockImplementation(() => {})
+})
+
+afterEach(() => {
+  logged.mockRestore()
+  publish(null)
+})
 
 const RAW = /undefined is not an object|NotRemoved|KeyNotRenewed|StillListed|TypeError|ECONNRESET|relay's answer/
 
@@ -48,6 +57,7 @@ describe("removing a member: every toast is words a person can act on, never a r
     expect(said.tone).toBe("error")
     expect(said.text).toStartWith(t("live.actions.remove.member.failed", { name: "tidy-ibis" }))
     expect(said.text).not.toMatch(RAW)
+    expect(logged).toHaveBeenCalledWith(t("live.actions.remove.member.failed", { name: "tidy-ibis" }), expect.any(TypeError))
   })
 
   test("a remove that stopped before the relay dropped them says nothing was changed", async () => {
