@@ -52,6 +52,7 @@ pub mod status;
 pub mod steps;
 pub mod task_snapshot;
 pub mod text_limit;
+pub mod versions;
 pub mod wake;
 pub mod wire;
 

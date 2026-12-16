@@ -66,7 +66,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
                 json!(s),
             )
         }
-        _ => return None,
+        _ => return crate::cmds::cmd(shared, c).await,
     })
 }
 

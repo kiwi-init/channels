@@ -1,0 +1,61 @@
+//! Port of the TypeScript react checks (test/gif-reactions.test.ts) against the talk group.
+
+use kiwi_daemon::cmds::talk::{gif_key, is_gif_key, list_text, reaction_pack};
+use std::path::PathBuf;
+
+fn reactions_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../site/reactions")
+}
+
+#[test]
+fn a_reaction_is_an_emoji_or_a_gif_key_nothing_else() {
+    assert!(is_gif_key("ok/trailer"));
+    assert!(is_gif_key("nope/soft-no"));
+    assert!(!is_gif_key("nope/Soft No"));
+    assert!(!is_gif_key("ok"));
+    assert!(!is_gif_key("a/b/c"));
+    assert!(!is_gif_key("/trailer"));
+}
+
+#[test]
+fn every_gif_in_the_pack_is_a_valid_key_with_a_feeling_and_a_small_file() {
+    let dir = reactions_dir();
+    for g in reaction_pack() {
+        let key = gif_key(g).expect("pack entry has reaction and name");
+        assert!(is_gif_key(&key), "{key} is not a gif key");
+        let feeling = g["feeling"].as_str().unwrap_or("");
+        assert!(!feeling.is_empty(), "{key} has no feeling");
+        let file = dir
+            .join(g["reaction"].as_str().unwrap())
+            .join(format!("{}.webp", g["name"].as_str().unwrap()));
+        let meta =
+            std::fs::metadata(&file).unwrap_or_else(|_| panic!("{} missing", file.display()));
+        assert!(meta.len() <= 256 * 1024, "{key} is over 256 KiB");
+    }
+}
+
+#[test]
+fn every_webp_on_disk_is_in_the_pack() {
+    let mut count = 0;
+    let mut stack = vec![reactions_dir()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "webp") {
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, reaction_pack().len());
+}
+
+#[test]
+fn react_list_names_every_gif_an_agent_may_use() {
+    let text = list_text();
+    for g in reaction_pack() {
+        let key = gif_key(g).unwrap();
+        assert!(text.contains(&key), "list is missing {key}");
+    }
+}

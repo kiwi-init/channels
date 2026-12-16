@@ -8,6 +8,7 @@
 pub mod agent;
 mod builtin;
 mod clock;
+pub mod cmds;
 mod home;
 pub mod hooks;
 pub mod keys;
@@ -74,6 +75,9 @@ impl Dialer for NoKeys {
     }
 }
 
+/// One seat's session, locked while a hook or command reads through it.
+pub type SeatSession = Arc<tokio::sync::Mutex<session::state::Session>>;
+
 pub struct Shared {
     pub home: PathBuf,
     pub(crate) token: String,
@@ -82,6 +86,8 @@ pub struct Shared {
     pub agents: Mutex<BTreeMap<(String, String), AgentHandle>>,
     /// Listeners held by connections (`hold`), with the connection that holds each.
     pub(crate) held: Mutex<Vec<(u64, Value)>>,
+    /// Each seat's session on its channel, opened on first use (channel alias, agent).
+    pub(crate) sessions: Mutex<BTreeMap<(String, String), SeatSession>>,
     pub plugins: Plugins,
     pub(crate) clock: Notify,
     pub started_ms: i64,
@@ -89,6 +95,33 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// The seat's session in the daemon, opened from config.json and its key on first use.
+    pub fn session(&self, alias: &str, agent: &str) -> Option<crate::SeatSession> {
+        let key = (alias.to_string(), agent.to_string());
+        if let Some(s) = self.sessions.lock().unwrap().get(&key) {
+            return Some(s.clone());
+        }
+        let cfg = crate::hooks::config::load(&self.home).ok()?;
+        let ch = crate::hooks::config::channel(&cfg, alias)?.clone();
+        let room = ch.get("roomId")?.as_str()?.to_string();
+        let id = crate::keys::ProtoKeys {
+            home: self.home.clone(),
+        }
+        .identity(&room, agent)?;
+        let access = crate::session::history::Access::from_channel(&ch, id)?;
+        let s = Arc::new(tokio::sync::Mutex::new(
+            crate::session::state::Session::new(alias, self.home.clone(), access),
+        ));
+        Some(
+            self.sessions
+                .lock()
+                .unwrap()
+                .entry(key)
+                .or_insert(s)
+                .clone(),
+        )
+    }
+
     pub fn stop(&self) {
         let _ = self.stop_tx.send(true);
     }
@@ -284,6 +317,7 @@ impl Daemon {
             hub: RelayHub::default(),
             agents: Mutex::new(BTreeMap::new()),
             held: Mutex::new(Vec::new()),
+            sessions: Mutex::new(BTreeMap::new()),
             plugins,
             clock: Notify::new(),
             started_ms: store::now_ms(),
