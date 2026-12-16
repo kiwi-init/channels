@@ -300,6 +300,12 @@ pub struct Send {
     /// Where it goes: #general, #room, T7, @name, #123 or names, role:x, all
     #[arg(long, value_name = "WHERE")]
     pub to: Option<String>,
+    /// In a thread: the message number it answers (#N, or several: 4,9)
+    #[arg(long, value_name = "N")]
+    pub re: Option<String>,
+    /// In a room, by its name
+    #[arg(long, value_name = "ROOM")]
+    pub room: Option<String>,
     /// The text from a file
     #[arg(long, value_name = "PATH")]
     pub file: Option<String>,
