@@ -7,6 +7,7 @@ pub mod fork;
 pub mod history;
 pub mod http;
 pub mod info;
+pub mod join;
 pub mod keys;
 pub mod lead;
 pub mod lease;

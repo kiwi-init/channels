@@ -139,6 +139,8 @@ async fn start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         relay: arg(c, "relay").map(str::to_owned),
         room: arg(c, "room").map(str::to_owned),
         brief: arg(c, "brief").map(str::to_owned),
+        invite: arg(c, "invite").map(str::to_owned),
+        nick: arg(c, "nick").map(str::to_owned),
         ..Launch::new(&channel, &agent)
     };
     let (h, row) = launch(shared, spec).await?;
@@ -166,7 +168,15 @@ pub struct Launch {
     pub relay: Option<String>,
     pub room: Option<String>,
     pub brief: Option<String>,
+    /// A signed invite (`kiwi run --invite`): the agent asks to join the channel with it
+    /// before it starts, under a new key, and starts once the owner's side lets it in.
+    pub invite: Option<String>,
+    /// The name people see for it (`--nick`); sent with the join request.
+    pub nick: Option<String>,
 }
+
+/// How long `launch` waits for the owner's side to let an invited agent in.
+pub const JOIN_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Where a launched agent's worktree goes.
 #[derive(Clone, Debug, Default)]
@@ -206,6 +216,8 @@ pub async fn launch(
         relay,
         room,
         brief,
+        invite,
+        nick,
     } = spec;
     if shared.agent(&channel, &agent).is_some() {
         return Err(Failure {
@@ -213,6 +225,23 @@ pub async fn launch(
             fix: Some(format!("kiwi agent end {agent} --channel {channel}")),
         });
     }
+    let (relay, room) = match invite {
+        None => (relay, room),
+        Some(token) => {
+            let (r, m) = redeem(
+                shared,
+                &channel,
+                &agent,
+                relay.as_deref(),
+                &token,
+                nick.as_deref(),
+                harness.as_deref(),
+                model.as_deref(),
+            )
+            .await?;
+            (Some(r), Some(m))
+        }
+    };
     let (dir, made) = match tree {
         None => (dir, None),
         Some(Tree { branch, base }) => {
@@ -248,6 +277,84 @@ pub async fn launch(
         .map_err(|e| fail(e.to_string()))?;
     let h = shared.host(&row);
     Ok((h, row))
+}
+
+/// Join `channel` as `agent` with an invite, keep the keys in config.json, and return the
+/// seat's relay and room.
+#[allow(clippy::too_many_arguments)]
+async fn redeem(
+    shared: &Arc<Shared>,
+    channel: &str,
+    agent: &str,
+    relay: Option<&str>,
+    token: &str,
+    nick: Option<&str>,
+    harness: Option<&str>,
+    model: Option<&str>,
+) -> Result<(String, String), Failure> {
+    use crate::session::join;
+    let invite = join::peek_invite(token)
+        .ok_or_else(|| fail("that isn't an invite: ask for a fresh one"))?;
+    if invite.handle.as_deref().is_some_and(|h| h != agent) {
+        return Err(fail(format!(
+            "the invite is for {}, not {agent}",
+            invite.handle.as_deref().unwrap_or_default()
+        )));
+    }
+    let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
+    let ch = crate::hooks::config::channel(&cfg, channel)
+        .filter(|c| c.get("roomId").and_then(Value::as_str) == Some(invite.room.as_str()));
+    let s = |k: &str| ch.and_then(|c| c.get(k)).and_then(Value::as_str);
+    let relay = relay
+        .or(s("relay"))
+        .ok_or_else(|| {
+            fail(format!(
+                "no channel {channel} on this computer for that invite"
+            ))
+        })?
+        .to_string();
+    let owner_fp = s("ownerPk")
+        .and_then(crate::session::info::owner_fingerprint)
+        .or_else(|| {
+            s("code")
+                .and_then(kiwi_proto::crypto::decode_join_code)
+                .map(|j| j.owner_fp)
+        })
+        .ok_or_else(|| {
+            fail(format!(
+                "{channel} on this computer has no owner key or join code"
+            ))
+        })?;
+    let env: crate::hooks::procs::Env = std::env::vars().collect();
+    let facts = crate::host::host_facts(&env);
+    let mut card = json!({
+        "os": facts.os, "arch": facts.arch, "cpu": facts.cpu,
+        "memory": facts.memory, "tools": facts.tools,
+    });
+    let harness = harness.unwrap_or("claude");
+    card["harness"] = json!(harness);
+    if let Some(m) = model {
+        card["model"] = json!(m);
+    }
+    let runs = model.map(|m| json!({"harness": harness, "model": m}));
+    let joined = join::join(
+        &shared.home,
+        join::Ask {
+            relay: &relay,
+            room: &invite.room,
+            owner_fp: &owner_fp,
+            name: agent,
+            nick,
+            invite: token,
+            runs,
+            card,
+            wait: JOIN_WAIT,
+        },
+    )
+    .await
+    .map_err(fail)?;
+    join::keep(&shared.home, channel, &relay, &invite.room, &joined).map_err(fail)?;
+    Ok((relay, invite.room))
 }
 
 /// `kiwi agent end <agent> --channel C`: stop its task, then remove its worktree unless
