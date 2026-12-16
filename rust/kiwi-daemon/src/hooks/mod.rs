@@ -7,6 +7,7 @@
 //! was offered or doesn't hear. Step 2 adds each seat's own answer (the brief, unread messages,
 //! stop duties), `listen` and `permission`, once kiwi-core has the fold and format.ts.
 
+pub mod answer;
 pub mod config;
 pub mod here;
 pub mod procs;
@@ -34,11 +35,98 @@ pub async fn answer(shared: &Arc<Shared>, p: HookParams, peer: Option<u32>) -> H
     let listeners = daemon_listeners(shared);
     let home = shared.home.clone();
     let deadline = deadline_ms(&p);
-    let work = tokio::task::spawn_blocking(move || run(&home, p, peer, listeners));
-    match tokio::time::timeout(Duration::from_millis(deadline.saturating_sub(300)), work).await {
-        Ok(Ok(r)) => r,
-        _ => HookResult::default(),
+    let shared = shared.clone();
+    let work = async move {
+        let (mut r, plan) =
+            tokio::task::spawn_blocking(move || run_planned(&home, p, peer, listeners))
+                .await
+                .unwrap_or_default();
+        if let Some(plan) = plan {
+            r.answers.extend(read_answers(&shared, &plan).await);
+        }
+        r
+    };
+    tokio::time::timeout(Duration::from_millis(deadline.saturating_sub(300)), work)
+        .await
+        .unwrap_or_default()
+}
+
+/// What a hook still has to say from the channel itself, once the seats are known.
+pub struct Plan {
+    pub event: String,
+    pub kind: String,
+    /// The seats served: (channel alias, agent).
+    pub seats: Vec<(String, String)>,
+    pub mc: String,
+    pub delivery: kiwi_core::agent_state::Delivery,
+}
+
+/// TS channelOption.
+pub fn channel_option(alias: &str) -> String {
+    if alias.starts_with('-') {
+        shell_word(&format!("--channel={alias}"))
+    } else {
+        format!("-c {}", shell_word(alias))
     }
+}
+
+/// The seat's session in the daemon, opened from config.json and its key on first use.
+fn session_for(shared: &Shared, alias: &str, agent: &str) -> Option<crate::SeatSession> {
+    let key = (alias.to_string(), agent.to_string());
+    if let Some(s) = shared.sessions.lock().unwrap().get(&key) {
+        return Some(s.clone());
+    }
+    let cfg = config::load(&shared.home).ok()?;
+    let ch = config::channel(&cfg, alias)?.clone();
+    let room = ch.get("roomId")?.as_str()?.to_string();
+    let id = crate::keys::ProtoKeys {
+        home: shared.home.clone(),
+    }
+    .identity(&room, agent)?;
+    let access = crate::session::history::Access::from_channel(&ch, id)?;
+    let s = Arc::new(tokio::sync::Mutex::new(
+        crate::session::state::Session::new(alias, shared.home.clone(), access),
+    ));
+    Some(
+        shared
+            .sessions
+            .lock()
+            .unwrap()
+            .entry(key)
+            .or_insert(s)
+            .clone(),
+    )
+}
+
+/// The answers that read the channel: for now the prompt hook's unread messages.
+async fn read_answers(shared: &Shared, plan: &Plan) -> Vec<HookAnswer> {
+    if plan.event != "prompt" || plan.kind == "deny" {
+        return vec![];
+    }
+    let budget = answer::seat_budget(plan.seats.len());
+    let mut out = vec![];
+    for (alias, agent) in &plan.seats {
+        let Some(s) = session_for(shared, alias, agent) else {
+            continue;
+        };
+        let mc = if plan.seats.len() == 1 {
+            plan.mc.clone()
+        } else {
+            format!("{} {} {}", plan.mc, channel_option(alias), as_option(agent))
+        };
+        let mut s = s.lock().await;
+        s.look_again();
+        let now = crate::store::now_ms();
+        if let Some(text) =
+            answer::prompt(&mut s, &shared.store, &mc, budget, &plan.delivery, now).await
+        {
+            out.push(HookAnswer {
+                kind: plan.kind.clone(),
+                text,
+            });
+        }
+    }
+    out
 }
 
 fn deadline_ms(p: &HookParams) -> u64 {
@@ -159,18 +247,23 @@ fn text<'a>(i: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
 }
 
 /// TS hook(): everything but the answers of step 2.
-pub fn run(
+pub fn run(home: &Path, p: HookParams, peer: Option<u32>, listeners: Vec<Listener>) -> HookResult {
+    run_planned(home, p, peer, listeners).0
+}
+
+/// run, and what is left to answer from the channel.
+pub fn run_planned(
     home: &Path,
     mut p: HookParams,
     peer: Option<u32>,
     mut listeners: Vec<Listener>,
-) -> HookResult {
+) -> (HookResult, Option<Plan>) {
     let env = env_of(&p);
     if env.contains_key("KIWI_IN_HOOK")
         || env.contains_key("CHANNELS_IN_HOOK")
         || seats::in_headless(&env)
     {
-        return HookResult::default();
+        return (HookResult::default(), None);
     }
     let mut input = p.input.as_object().cloned().unwrap_or_default();
     if p.harness.as_deref() == Some("agy") {
@@ -179,7 +272,7 @@ pub fn run(
     p.input = Value::Object(input.clone());
     if p.event == PERMISSION || p.event == LISTEN {
         // Step 2: both need the channel's folded state.
-        return HookResult::default();
+        return (HookResult::default(), None);
     }
     let procs = procs::System;
     let tree = Tree {
@@ -257,7 +350,7 @@ pub fn run(
         }
     }
     let Ok(cfg) = config::load(home) else {
-        return HookResult::default();
+        return (HookResult::default(), None);
     };
     let served: Vec<Binding> = seats
         .into_iter()
@@ -273,10 +366,10 @@ pub fn run(
             seats::note_harness_session(&ctx, &kimis, session);
         }
         // Kimi's stop answers are the seats' own (step 2): nothing to say yet.
-        return HookResult::default();
+        return (HookResult::default(), None);
     }
     let Some(kind) = notice_kind(&p.event, &input, &who) else {
-        return HookResult::default();
+        return (HookResult::default(), None);
     };
     let mc = mc_bin(&env, home);
     let channels = cfg
@@ -299,10 +392,23 @@ pub fn run(
         text,
     })
     .collect();
-    HookResult {
-        answers,
-        ..HookResult::default()
-    }
+    let plan = Plan {
+        event: p.event.clone(),
+        kind: kind.to_string(),
+        seats: served
+            .iter()
+            .filter_map(|b| Some((alias(b).to_string(), s(b, "as")?.to_string())))
+            .collect(),
+        mc: mc.clone(),
+        delivery: answer::loop_delivery(&env),
+    };
+    (
+        HookResult {
+            answers,
+            ..HookResult::default()
+        },
+        Some(plan),
+    )
 }
 
 /// TS claudeLaunch: how Claude Code was started, so `kiwi up` can start it the same way.
