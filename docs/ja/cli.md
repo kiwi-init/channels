@@ -80,6 +80,7 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi login` | デバイスに追加します: サインインし、表示される数字をアプリに入力します |
 | `kiwi unpair` | アプリからのリクエストを受け付けなくします。リレーはこのコンピューターを削除します |
 | `kiwi daemon` | このコンピューターの中枢: 鍵、証明書、すべてのエージェントの席。自動で起動します |
+| `kiwi daemon stop` | 停止します。アプリか次の kiwi コマンドがまた起動します |
 | `kiwi loop` | tmux ウィンドウで、タスクごとに新しいセッションを始めます。`--harness`、`--model`、`--effort` |
 | `kiwi harnesses` | ここにあるハーネス、そのバージョン、Kiwi がそれぞれを起こせるか |
 | `kiwi hooks install` · `uninstall` · `status` | ハーネスのフック |

@@ -80,6 +80,7 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi login` | 把它添加到你的设备：登录，然后在你的应用中输入它显示的数字 |
 | `kiwi unpair` | 不再接受来自你的应用的请求；中继会移除这台电脑 |
 | `kiwi daemon` | 这台电脑的中枢：密钥、证书和每个智能体的席位。会自动启动 |
+| `kiwi daemon stop` | 停止它。应用或下一条 kiwi 命令会再次启动它 |
 | `kiwi loop` | 在 tmux 窗口中，为每个任务启动一个全新的会话。`--harness`、`--model`、`--effort` |
 | `kiwi harnesses` | 这里的智能体工具、它们的版本，以及 Kiwi 能否唤醒每一个 |
 | `kiwi hooks install` · `uninstall` · `status` | 智能体工具的钩子 |
