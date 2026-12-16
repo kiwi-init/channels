@@ -6,6 +6,7 @@
 //! Owner: the core thread. Contract: see rust/README.md.
 
 pub mod agent_brief;
+pub mod agent_state;
 pub mod brief;
 pub mod changes;
 pub mod checkpoint_schedule;
@@ -18,6 +19,7 @@ pub mod memory;
 pub mod needs;
 pub mod permission;
 pub mod personality;
+pub mod private_room;
 pub mod prs;
 pub mod reentry;
 pub mod review_check;

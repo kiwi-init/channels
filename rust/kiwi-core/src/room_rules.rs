@@ -12,7 +12,7 @@ pub use crate::wire::{RoomMember, RoomMeta, RoomSeal};
 
 pub const MAX_ROOM_MEMBERS: usize = 200;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RoomLetter {
     pub room: String,
     pub n: i64,
@@ -20,10 +20,12 @@ pub struct RoomLetter {
     pub ct: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RoomNow {
     pub n: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<RoomMeta>,
 }
 
