@@ -38,7 +38,12 @@ use std::sync::{Arc, Mutex};
 use store::{AgentRow, Store};
 use tokio::sync::{Notify, watch};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The release build stamps KIWI_VERSION (as the CLI does): the app compares it with its own
+/// version, and replaces a daemon that says it is older (0.0.0 would be replaced forever).
+pub const VERSION: &str = match option_env!("KIWI_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// A refusal the CLI prints, with a command to paste when there is one.
 #[derive(Debug, Clone)]

@@ -27,6 +27,27 @@ function cliPath(): string {
 
 const PROBE_MS = 5_000;
 
+const exeName = (name: string): string => (process.platform === "win32" ? `${name}.exe` : name);
+
+/**
+ * The app carries the Rust CLI (resources/channels[.exe].zst) instead of the TypeScript kiwi: it is
+ * installed as versions/<version>/channels, and bin holds channels, chn and kiwi (the old name, one
+ * more release) all pointing at it.
+ */
+export function rustBundle(bundled: string): boolean {
+  return /^channels(\.exe)?(\.zst)?$/.test(path.basename(bundled));
+}
+
+/** The Rust CLI's other names beside bin/kiwi: bin/channels and bin/chn. */
+function otherNames(dest: string): string[] {
+  return ["channels", "chn"].map((n) => path.join(path.dirname(dest), exeName(n)));
+}
+
+/** bin/channels and bin/chn point where bin/kiwi does (a Rust CLI installed before them, or by an older app). */
+async function linkOtherNames(exe: string, dest: string): Promise<void> {
+  for (const other of otherNames(dest)) if (path.resolve(linked(other) ?? "") !== path.resolve(exe) || process.platform === "win32") await point(exe, other);
+}
+
 const SLOW = Symbol("slow");
 
 /** What a kiwi binary says it is, null when it won't run, or SLOW when it was ended before it answered. */
@@ -90,6 +111,8 @@ export async function keepCli(bundled: string, bundledVersion: string, prefixes:
   if (was && compareVersions(was, bundledVersion) >= 0) {
     // One install per computer: a newer kiwi installed on its own is folded into the versions folder.
     if (!linked(dest)) await adopt(dest, was).catch(() => undefined);
+    const at = linked(dest);
+    if (rustBundle(bundled) && at && rustBundle(at) && process.platform !== "win32") await linkOtherNames(at, dest).catch(() => undefined);
     return { path: dest, version: was, updated: false, homebrew: false };
   }
   await installVersion(bundled, bundledVersion, dest, bun);
@@ -140,6 +163,7 @@ async function installVersion(bundled: string, version: string, dest: string, bu
   const folder = path.dirname(exe);
   const was = linked(dest);
   if (path.resolve(was ?? "") !== path.resolve(exe)) await point(exe, dest);
+  if (rustBundle(bundled)) await linkOtherNames(exe, dest);
   await prune(root, [folder, was ? path.dirname(was) : null]);
   return exe;
 }
@@ -163,7 +187,7 @@ async function adopt(dest: string, version: string): Promise<void> {
  */
 export async function versioned(bundled: string, version: string, dest: string = cliPath(), bun: string | null = null): Promise<string> {
   const folder = path.join(versionsDir(path.dirname(dest)), versionFolder(version));
-  const exe = path.join(folder, path.basename(dest));
+  const exe = path.join(folder, rustBundle(bundled) ? exeName("channels") : path.basename(dest));
   if (
     fs.existsSync(exe) &&
     (await verify(exe, version).then(

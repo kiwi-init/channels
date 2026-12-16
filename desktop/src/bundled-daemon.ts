@@ -16,7 +16,9 @@ import { requirePerson, store, upsertComputer } from "./store.ts";
 
 function bundledKiwi(): string {
   const exe = process.platform === "win32" ? "kiwi.exe" : "kiwi";
-  for (const name of [`${exe}.zst`, "kiwi.js", exe]) {
+  // The Rust CLI (channels[.exe].zst) when the app carries it, else the TypeScript kiwi.
+  const rust = process.platform === "win32" ? "channels.exe" : "channels";
+  for (const name of [`${rust}.zst`, `${exe}.zst`, "kiwi.js", exe]) {
     const fromPkg = path.join(host().app.path("resources"), name);
     if (host().app.packaged() && fs.existsSync(fromPkg)) return fromPkg;
   }
