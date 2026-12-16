@@ -6,6 +6,7 @@
 //! between taking and giving back the hold is `drive`.
 
 use crate::cmds::run::resolve_seat;
+use crate::cmds::stream::Frames;
 use crate::cmds::{Out, arg, done, fail};
 use crate::hooks::config;
 use crate::hooks::procs::{Procs, System};
@@ -237,8 +238,10 @@ pub(crate) fn hold_again(home: &Path, seat: &LoopSeat) -> Result<(), Failure> {
 }
 
 /// Where a loop's lines go: `<home>/loops/<alias>--<handle>.log`, as `kiwi loop: <line>`.
+/// A caller following the loop in the foreground (`kiwi loop`) gets each line too.
 pub struct Said {
     path: PathBuf,
+    tell: tokio::sync::broadcast::Sender<String>,
 }
 
 impl Said {
@@ -247,7 +250,13 @@ impl Said {
             path: home
                 .join("loops")
                 .join(format!("{}--{}.log", seat.alias, seat.me)),
+            tell: tokio::sync::broadcast::channel(256).0,
         }
+    }
+
+    /// The lines said from now on; closes when the loop ends.
+    pub fn follow(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.tell.subscribe()
     }
 
     pub fn say(&self, line: &str) {
@@ -263,6 +272,7 @@ impl Said {
         {
             let _ = writeln!(f, "{stamp} kiwi loop: {line}");
         }
+        let _ = self.tell.send(format!("kiwi loop: {line}"));
     }
 
     pub fn path(&self) -> &Path {
@@ -272,7 +282,7 @@ impl Said {
 
 /// Starts the loop for a seat: takes the hold now (so a refusal is the caller's), then runs the
 /// loop in the background. The hold is given back when the loop ends, however it ends.
-pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<(Arc<Stop>, PathBuf), Failure> {
+pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
     let key = (seat.alias.clone(), seat.me.clone());
     let stop = Arc::new(Stop::default());
     {
@@ -295,6 +305,7 @@ pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<(Arc<Stop>, PathBuf
     }
     let said = Said::new(&shared.home, &seat);
     let log = said.path().to_path_buf();
+    let lines = said.follow();
     said.say(&format!(
         "holding {} in {}; waiting for work",
         seat.me, seat.alias
@@ -312,7 +323,14 @@ pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<(Arc<Stop>, PathBuf
         });
         sh.loops.running.lock().unwrap().remove(&key);
     });
-    Ok((stop, log))
+    Ok(Begun { stop, log, lines })
+}
+
+/// A loop just started: how to stop it, where its lines go, and the lines themselves.
+pub struct Begun {
+    pub stop: Arc<Stop>,
+    pub log: PathBuf,
+    pub lines: tokio::sync::broadcast::Receiver<String>,
 }
 
 /// What a loop does while it holds the seat: cycles of waiting for work and running a session.
@@ -340,8 +358,9 @@ fn flag(c: &CmdParams, k: &str) -> bool {
     c.args.get(k).and_then(Value::as_bool) == Some(true)
 }
 
-/// `kiwi loop`: start this seat's loop here, in the daemon; `--stop` ends it.
-pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+/// `kiwi loop --stop`, and the checks and seat of a `kiwi loop` that starts one: `Err` is the
+/// refusal, `Ok(Err(out))` the answer to `--stop`, `Ok(Ok(seat))` the loop to start.
+async fn prepare(shared: &Arc<Shared>, c: &CmdParams) -> Result<Result<LoopSeat, Value>, Failure> {
     if c.args
         .get("_")
         .and_then(Value::as_array)
@@ -358,41 +377,150 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let (alias, me) = resolve_seat(shared, c, None, "")?;
     if flag(c, "stop") {
-        return if shared.loops.stop(&alias, &me) {
-            done(
-                format!("asked {me} in {alias} to stop looping"),
-                json!({ "handle": me, "alias": alias, "stopping": true }),
-            )
+        return Ok(Err(if shared.loops.stop(&alias, &me) {
+            json!({ "text": format!("asked {me} in {alias} to stop looping"), "data": { "handle": me, "alias": alias, "stopping": true } })
         } else {
-            done(
-                format!("{me} in {alias} isn't looping"),
-                json!({ "handle": me, "alias": alias, "stopping": false }),
-            )
-        };
+            json!({ "text": format!("{me} in {alias} isn't looping"), "data": { "handle": me, "alias": alias, "stopping": false } })
+        }));
+    }
+    let env = env_of(c);
+    let recipe = recipe::recipe_for(harness, &env, &c.cwd)
+        .ok_or_else(|| fail(format!("the loop doesn't start {harness} yet")))?;
+    if recipe.screen("").is_some() {
+        let version = tmux_version(&env);
+        if !kiwi_core::loop_recipes::tmux_pastes_flag(&version) {
+            let shown = if version.is_empty() {
+                "unknown"
+            } else {
+                version.as_str()
+            };
+            return Err(fail(format!(
+                "{}'s first prompt needs tmux 3.7 or newer, to know when it can paste; this tmux is {shown}",
+                recipe.label()
+            )));
+        }
+    }
+    if arg(c, "effort").is_some() && !recipe.takes_effort() {
+        return Err(fail(format!(
+            "{} keeps its effort per model in its own settings: drop --effort",
+            recipe.label()
+        )));
+    }
+    if arg(c, "model").is_some() && !recipe.takes_model() {
+        return Err(fail(format!(
+            "{} takes its model from its own settings (/model in a session): drop --model",
+            recipe.label()
+        )));
+    }
+    if driver::which(recipe.as_ref(), &env).is_none() {
+        return Err(fail(format!(
+            "{} isn't on your login shell's PATH",
+            recipe.program()
+        )));
     }
     let model = arg(c, "model")
         .filter(|m| *m != "default")
         .map(str::to_string);
     let effort = arg(c, "effort").map(str::to_string);
-    let token = new_token()?;
-    let seat = LoopSeat {
-        alias: alias.clone(),
-        me: me.clone(),
+    Ok(Ok(LoopSeat {
+        alias,
+        me,
         dir: c.cwd.clone(),
         harness: harness.to_string(),
         model,
         effort,
-        token,
-        env: env_of(c),
+        token: new_token()?,
+        env,
+    }))
+}
+
+/// The tmux a typed first prompt goes through: `tmux -V`, else what a running server reports.
+fn tmux_version(env: &BTreeMap<String, String>) -> String {
+    let run = |args: &[&str]| -> String {
+        let mut cmd = std::process::Command::new("tmux");
+        if let Some(p) = env.get("PATH") {
+            cmd.env("PATH", p);
+        }
+        cmd.args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
     };
-    let (_, log) = start(shared, seat)?;
+    let v = run(&["-V"]);
+    let v = v.strip_prefix("tmux ").unwrap_or(&v).trim().to_string();
+    if !v.is_empty() {
+        return v;
+    }
+    run(&["display-message", "-p", "#{version}"])
+}
+
+fn answer(v: Value) -> Out {
+    done(
+        v["text"].as_str().unwrap_or_default().to_string(),
+        v["data"].clone(),
+    )
+}
+
+/// `kiwi loop` with no caller to follow it (`--stop`, and the daemon's own tests): starts the
+/// seat's loop in the daemon and answers at once.
+pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let seat = match prepare(shared, c).await? {
+        Err(v) => return answer(v),
+        Ok(seat) => seat,
+    };
+    let (me, alias, harness) = (seat.me.clone(), seat.alias.clone(), seat.harness.clone());
+    let begun = start(shared, seat)?;
     done(
         format!(
             "{me} in {alias} loops on {harness}; its lines are in {}",
-            log.display()
+            begun.log.display()
         ),
-        json!({ "handle": me, "alias": alias, "harness": harness, "log": log }),
+        json!({ "handle": me, "alias": alias, "harness": harness, "log": begun.log }),
     )
+}
+
+/// Whether `c` is a `kiwi loop` that runs in the foreground: every one but `--stop`.
+pub fn streams(c: &CmdParams) -> bool {
+    c.path == ["agent", "loop"] && !flag(c, "stop")
+}
+
+/// `kiwi loop` (`run.ts` with its caller in the foreground): starts the seat's loop, prints its
+/// lines on the caller's stderr, and stops it when the caller goes (Ctrl-C, SIGTERM, a closed
+/// terminal). The seat is given back once the loop is over.
+pub async fn stream_cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out> {
+    if !streams(c) {
+        return None;
+    }
+    let seat = match prepare(shared, c).await {
+        Err(e) => return Some(Err(e)),
+        Ok(Err(v)) => return Some(answer(v)),
+        Ok(Ok(seat)) => seat,
+    };
+    let mut begun = match start(shared, seat) {
+        Ok(b) => b,
+        Err(e) => return Some(Err(e)),
+    };
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        tokio::select! {
+            line = begun.lines.recv() => match line {
+                Ok(line) => {
+                    f.err(&line);
+                }
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
+            },
+            _ = f.closed() => {
+                begun.stop.ask();
+                break;
+            }
+        }
+    }
+    Some(done(String::new(), json!({})))
 }
 
 /// The loops running here, for `daemon` status.

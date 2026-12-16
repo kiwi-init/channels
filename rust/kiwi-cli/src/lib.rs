@@ -138,6 +138,12 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
+    #[cfg(unix)]
+    if params.path.as_slice() == ["agent", "loop"]
+        && params.args.get("stop").and_then(Value::as_bool) != Some(true)
+    {
+        stop_loop_on_signal(&body);
+    }
     let mut reply = client::Conn::open(None)
         .and_then(|mut c| c.stream("cmd", &body, |f| frame(style, json, stream, listening, f)));
     if let Err(client::Error::Refused { ref error, .. }) = reply
@@ -165,6 +171,32 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
             e.exit()
         }
     }
+}
+
+/// A foreground `kiwi loop` (TS run.ts) takes SIGTERM, SIGINT and SIGHUP as "stop": the loop
+/// finishes what it is doing, says so, and gives the seat back, and this process prints those last
+/// lines before it exits. A second signal exits at once.
+#[cfg(unix)]
+fn stop_loop_on_signal(body: &Map<String, Value>) {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGTERM, SIGINT, SIGHUP]) else {
+        return;
+    };
+    let mut stop = body.clone();
+    if let Some(Value::Object(args)) = stop.get_mut("args") {
+        args.insert("stop".into(), Value::Bool(true));
+    }
+    stop.insert("stream".into(), Value::Bool(false));
+    std::thread::spawn(move || {
+        let mut asked = false;
+        for sig in signals.forever() {
+            if asked {
+                std::process::exit(128 + sig);
+            }
+            asked = true;
+            let _ = client::Conn::open(None).and_then(|mut c| c.call("cmd", &stop));
+        }
+    });
 }
 
 /// `kiwi daemon start|restart` run here; everything else asks the daemon.

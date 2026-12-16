@@ -163,12 +163,15 @@ async fn look(
         for_me: true,
         ..Default::default()
     };
-    let u = session
-        .lock()
-        .await
-        .unread(&shared.store, now_ms(), &d)
-        .await
-        .map_err(|e| fail(e.text()))?;
+    let u = {
+        let mut s = session.lock().await;
+        // Each look asks the relay again, as a listener's poll does: the loop holds no live
+        // subscription of its own.
+        s.look_again();
+        s.unread(&shared.store, now_ms(), &d)
+            .await
+            .map_err(|e| fail(e.text()))?
+    };
     let wakes = DocWakes::new(&shared.home, &seat.alias, &seat.me)
         .pending()
         .len() as i64;
@@ -700,7 +703,10 @@ async fn run_session(
 }
 
 /// Finds the harness program: the caller's PATH, then the daemon's.
-fn which(recipe: &dyn Recipe, env: &std::collections::BTreeMap<String, String>) -> Option<String> {
+pub(crate) fn which(
+    recipe: &dyn Recipe,
+    env: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
     let kind = <kiwi_harness::HarnessKind as std::str::FromStr>::from_str(recipe.harness()).ok();
     let caller = env.get("PATH").cloned().unwrap_or_default();
     let daemon = std::env::var("PATH").unwrap_or_default();
