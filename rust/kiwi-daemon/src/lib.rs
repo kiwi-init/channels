@@ -94,6 +94,33 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// The seat's session in the daemon, opened from config.json and its key on first use.
+    pub fn session(&self, alias: &str, agent: &str) -> Option<crate::SeatSession> {
+        let key = (alias.to_string(), agent.to_string());
+        if let Some(s) = self.sessions.lock().unwrap().get(&key) {
+            return Some(s.clone());
+        }
+        let cfg = crate::hooks::config::load(&self.home).ok()?;
+        let ch = crate::hooks::config::channel(&cfg, alias)?.clone();
+        let room = ch.get("roomId")?.as_str()?.to_string();
+        let id = crate::keys::ProtoKeys {
+            home: self.home.clone(),
+        }
+        .identity(&room, agent)?;
+        let access = crate::session::history::Access::from_channel(&ch, id)?;
+        let s = Arc::new(tokio::sync::Mutex::new(
+            crate::session::state::Session::new(alias, self.home.clone(), access),
+        ));
+        Some(
+            self.sessions
+                .lock()
+                .unwrap()
+                .entry(key)
+                .or_insert(s)
+                .clone(),
+        )
+    }
+
     pub fn stop(&self) {
         let _ = self.stop_tx.send(true);
     }

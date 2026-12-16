@@ -70,34 +70,6 @@ pub fn channel_option(alias: &str) -> String {
     }
 }
 
-/// The seat's session in the daemon, opened from config.json and its key on first use.
-fn session_for(shared: &Shared, alias: &str, agent: &str) -> Option<crate::SeatSession> {
-    let key = (alias.to_string(), agent.to_string());
-    if let Some(s) = shared.sessions.lock().unwrap().get(&key) {
-        return Some(s.clone());
-    }
-    let cfg = config::load(&shared.home).ok()?;
-    let ch = config::channel(&cfg, alias)?.clone();
-    let room = ch.get("roomId")?.as_str()?.to_string();
-    let id = crate::keys::ProtoKeys {
-        home: shared.home.clone(),
-    }
-    .identity(&room, agent)?;
-    let access = crate::session::history::Access::from_channel(&ch, id)?;
-    let s = Arc::new(tokio::sync::Mutex::new(
-        crate::session::state::Session::new(alias, shared.home.clone(), access),
-    ));
-    Some(
-        shared
-            .sessions
-            .lock()
-            .unwrap()
-            .entry(key)
-            .or_insert(s)
-            .clone(),
-    )
-}
-
 /// The answers that read the channel: for now the prompt hook's unread messages.
 async fn read_answers(shared: &Shared, plan: &Plan) -> Vec<HookAnswer> {
     if plan.event != "prompt" || plan.kind == "deny" {
@@ -106,7 +78,7 @@ async fn read_answers(shared: &Shared, plan: &Plan) -> Vec<HookAnswer> {
     let budget = answer::seat_budget(plan.seats.len());
     let mut out = vec![];
     for (alias, agent) in &plan.seats {
-        let Some(s) = session_for(shared, alias, agent) else {
+        let Some(s) = shared.session(alias, agent) else {
             continue;
         };
         let mc = if plan.seats.len() == 1 {
