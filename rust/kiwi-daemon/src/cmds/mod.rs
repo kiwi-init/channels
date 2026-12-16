@@ -1,17 +1,23 @@
-//! The rest of the `cmd` paths, ported from the TypeScript CLI in four groups. Each group owns
+//! The rest of the `cmd` paths, ported from the TypeScript CLI in seven groups. Each group owns
 //! one file here and one test file (`rust/kiwi-daemon/tests/cmd_<group>.rs`), so groups never
 //! edit the same file. [`crate::builtin`] answers agents, schedules, locks and the daemon first.
 //!
 //! | file | nouns | TypeScript it ports |
 //! |---|---|---|
 //! | `talk.rs` | bare dashboard, send, reply, react, listen, msg | messages.ts, listen.ts, channel.ts (status, since, waiting) |
-//! | `work.rs` | task (all subcommands), memory | tasks.ts, task-steps.ts, specs.ts, gate.ts, memory.ts, facts.ts, compact.ts |
-//! | `people.rs` | channel, admin, me | admin.ts, join.ts, channel.ts (rooms, leave, use, icon), lead.ts, profile.ts, setup.ts (login, unpair), up.ts |
-//! | `ops.rs` | agent (show, fork, invite, log, switch, harnesses, runner, loop, seat, hold), schedule run, hooks, doctor, update | spawn.ts (fork, invite), run.ts, runner.ts, seat.ts, harnesses.ts, loop.ts, hooks.ts, tools.ts, setup.ts (cleanup) |
+//! | `work.rs` | task (list, show, add, start, done, note, who, assign, drop, edit, steps, close, cancel, delete, goal), memory | tasks.ts, task-steps.ts, memory.ts, facts.ts, compact.ts |
+//! | `review.rs` | task review, approve, reject, checkpoint, wait, proof, kept, landed, gate, spec (all) | tasks.ts (review side), specs.ts, gate.ts |
+//! | `people.rs` | channel, me | join.ts, channel.ts (rooms, leave, use, icon), profile.ts, setup.ts (login, unpair), up.ts |
+//! | `admin.rs` | admin (all subcommands) | admin.ts, lead.ts |
+//! | `ops.rs` | agent (show, fork, invite, log, switch, harnesses, runner, loop, seat, hold), schedule run | spawn.ts (fork, invite), run.ts, runner.ts, seat.ts, harnesses.ts, loop.ts |
+//! | `tools.rs` | hooks, doctor, update | hooks.ts, tools.ts, setup.ts (cleanup) |
 
+pub mod admin;
 pub mod ops;
 pub mod people;
+pub mod review;
 pub mod talk;
+pub mod tools;
 pub mod work;
 
 use crate::{Failure, Shared};
@@ -67,8 +73,17 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     if let Some(r) = work::cmd(shared, c).await {
         return Some(r);
     }
+    if let Some(r) = review::cmd(shared, c).await {
+        return Some(r);
+    }
     if let Some(r) = people::cmd(shared, c).await {
         return Some(r);
     }
-    ops::cmd(shared, c).await
+    if let Some(r) = admin::cmd(shared, c).await {
+        return Some(r);
+    }
+    if let Some(r) = ops::cmd(shared, c).await {
+        return Some(r);
+    }
+    tools::cmd(shared, c).await
 }
