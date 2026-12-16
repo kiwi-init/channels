@@ -130,6 +130,34 @@ pub fn hold(
     Change::Changed(paths.len())
 }
 
+/// `holdSeat` with a pid: as [`hold`], and the hold records the process that took it, so a
+/// seat whose holder died can be freed (`holderGone`).
+pub fn hold_by(
+    cfg: &mut Map<String, Value>,
+    alias: &str,
+    name: &str,
+    key: &str,
+    now: i64,
+    holder: (u64, &str),
+    gone: impl Fn(&Record) -> bool,
+) -> Change {
+    let change = hold(cfg, alias, name, key, now, gone);
+    if let Change::Changed(_) = change {
+        for p in seats(cfg, alias, name) {
+            if let Some(h) = record_mut(cfg, &p)
+                .and_then(|b| b.get_mut("hold"))
+                .and_then(Value::as_object_mut)
+            {
+                h.insert(
+                    "holder".into(),
+                    serde_json::json!({ "pid": holder.0, "started": holder.1 }),
+                );
+            }
+        }
+    }
+    change
+}
+
 /// `releaseSeat`: drop the hold this token took. Not held by this token is `NotHeld`.
 pub fn release(
     cfg: &mut Map<String, Value>,
