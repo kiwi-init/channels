@@ -593,7 +593,7 @@ mod tests {
                 owner_fp: &fp,
                 name: "fork-1",
                 nick: Some("Fork"),
-                invite: &token,
+                invite: Some(&token),
                 runs: None,
                 card: json!({}),
                 wait: Duration::from_secs(15),

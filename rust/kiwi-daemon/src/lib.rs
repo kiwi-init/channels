@@ -149,8 +149,12 @@ impl Shared {
 
     /// Start an agent's task from its stored row.
     pub fn host(&self, row: &AgentRow) -> AgentHandle {
+        self.host_spec(row, builtin::spec_of(row))
+    }
+
+    pub fn host_spec(&self, row: &AgentRow, spec: agent::AgentSpec) -> AgentHandle {
         let h = agent::start(
-            builtin::spec_of(row),
+            spec,
             &self.hub,
             self.plugins.dialer.clone(),
             self.plugins.harness.clone(),

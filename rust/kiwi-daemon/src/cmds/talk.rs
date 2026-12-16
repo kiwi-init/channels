@@ -302,9 +302,7 @@ fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
         "file",
         "image",
         "attach",
-        "as",
         "quiet",
-        "channel",
         "main",
         "json-file",
     ];
@@ -697,12 +695,15 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut s = seat.lock().await;
     s.look_again();
     let now = now_ms();
+    let delivery = kiwi_core::agent_state::Delivery {
+        for_me: c.args.get("for-me").and_then(Value::as_bool) == Some(true),
+        all: c.args.get("all").and_then(Value::as_bool) == Some(true),
+        chat: c.args.get("chat").and_then(Value::as_bool) == Some(true),
+        room: arg(c, "room").map(str::to_owned),
+        ..Default::default()
+    };
     let u = s
-        .unread(
-            &shared.store,
-            now,
-            &kiwi_core::agent_state::Delivery::default(),
-        )
+        .unread(&shared.store, now, &delivery)
         .await
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();

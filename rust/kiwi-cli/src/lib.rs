@@ -390,6 +390,7 @@ mod tests {
             "note k --clear",
             "compact",
             "spawn",
+            "spawn --code mc2-x --as fox --folder /proj --invite tok --harness claude --nick Coord --relay http://127.0.0.1:9 --model opus --effort high --at 0123456 --json",
             "end bob",
             "fork bob",
             "invite",

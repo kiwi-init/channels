@@ -23,12 +23,16 @@ pub const BEACON_MS: i64 = 60_000;
 /// It answers a presence query no more often than this (PROBE_ANSWER_GAP_MS).
 const PROBE_ANSWER_GAP_MS: i64 = 500;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct AgentSpec {
     pub channel: String,
     pub agent: String,
     pub harness: String,
     pub dir: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seat: Option<SeatSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -37,6 +41,18 @@ pub struct AgentSpec {
     pub worktree: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brief: Option<String>,
+    #[serde(skip)]
+    pub token: Option<String>,
+    #[serde(skip)]
+    pub path: Option<String>,
+    #[serde(skip)]
+    pub extra_env: Vec<(String, String)>,
+    #[serde(skip)]
+    pub headless: bool,
+    #[serde(skip)]
+    pub lead: bool,
+    #[serde(skip)]
+    pub initial_since: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -46,16 +62,32 @@ pub struct SeatSpec {
 }
 
 /// What a harness is asked to do when an agent has work.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct WakeAsk {
     pub channel: String,
     pub agent: String,
     pub harness: String,
     pub dir: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub session: Option<String>,
     pub brief: Option<String>,
     pub unread: usize,
     pub why: String,
+    #[serde(skip)]
+    pub token: Option<String>,
+    #[serde(skip)]
+    pub path: Option<String>,
+    #[serde(skip)]
+    pub relay: Option<String>,
+    #[serde(skip)]
+    pub extra_env: Vec<(String, String)>,
+    #[serde(skip)]
+    pub headless: bool,
+    #[serde(skip)]
+    pub lead: bool,
 }
 
 /// Starts or resumes the harness for an agent that has work, and parks it when idle.
@@ -173,7 +205,7 @@ pub fn start(
     let (docs, _) = broadcast::channel(1024);
     let (presence, _) = broadcast::channel(64);
     let (done_tx, done) = watch::channel(false);
-    let since = Arc::new(AtomicU64::new(0));
+    let since = Arc::new(AtomicU64::new(spec.initial_since));
     let reach = if spec.harness == "none" {
         "unreachable"
     } else {
@@ -307,10 +339,22 @@ async fn run(
                     if f.get("t").and_then(Value::as_str) != Some("msg") { continue }
                     let Some(seat) = &seat else { continue };
                     let Some(m) = dialer.open(seat, &f) else { continue };
+                    let wake = should_wake(&h.spec, &m);
                     if !take(&h, m) { continue }
-                    let due = tokio::time::Instant::now() + WAKE_DELAY;
-                    let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
-                    wake_at.get_or_insert(due.max(gap));
+                    if !wake { continue }
+                    let due = tokio::time::Instant::now()
+                        + if h.spec.headless {
+                            Duration::from_millis(500)
+                        } else {
+                            WAKE_DELAY
+                        };
+                    let target = if h.spec.headless {
+                        due
+                    } else {
+                        let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
+                        due.max(gap)
+                    };
+                    wake_at.get_or_insert(target);
                     wake_why = "unread messages".into();
                 }
                 None => {
@@ -361,9 +405,24 @@ async fn run(
                 last_wake = Some(tokio::time::Instant::now());
                 let ask = {
                     let s = h.state.lock().unwrap();
-                    WakeAsk { channel: h.spec.channel.clone(), agent: h.spec.agent.clone(), harness: h.spec.harness.clone(),
-                              dir: h.spec.dir.clone(), session: h.spec.session.clone(), brief: h.spec.brief.clone(),
-                              unread: s.unread, why: std::mem::take(&mut wake_why) }
+                    WakeAsk {
+                        channel: h.spec.channel.clone(),
+                        agent: h.spec.agent.clone(),
+                        harness: h.spec.harness.clone(),
+                        dir: h.spec.dir.clone(),
+                        model: h.spec.model.clone(),
+                        effort: h.spec.effort.clone(),
+                        session: h.spec.session.clone(),
+                        brief: h.spec.brief.clone(),
+                        unread: s.unread,
+                        why: std::mem::take(&mut wake_why),
+                        token: h.spec.token.clone(),
+                        path: h.spec.path.clone(),
+                        relay: h.spec.seat.as_ref().map(|seat| seat.relay.clone()),
+                        extra_env: h.spec.extra_env.clone(),
+                        headless: h.spec.headless,
+                        lead: h.spec.lead,
+                    }
                 };
                 let ok = harness.wake(ask.clone());
                 let mut s = h.state.lock().unwrap();
@@ -416,6 +475,33 @@ fn announce(h: &AgentHandle, seat: &SeatKey, hub: &RelayHub, dialer: &dyn Dialer
     if let Some(frame) = dialer.seal_eph(seat, &f) {
         hub.send(seat, frame);
     }
+}
+
+fn should_wake(spec: &AgentSpec, m: &Value) -> bool {
+    if !spec.headless {
+        return true;
+    }
+    if m.get("from").and_then(Value::as_str) == Some(spec.agent.as_str()) {
+        return false;
+    }
+    if m.get("kind").and_then(Value::as_str) == Some("event") {
+        let op = m
+            .get("ev")
+            .and_then(|e| e.get("op"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if matches!(op, "hello" | "card" | "turn" | "member") {
+            return false;
+        }
+    }
+    if !spec.lead {
+        if let Some(to) = m.get("to").and_then(Value::as_array) {
+            if !to.is_empty() && !to.iter().any(|t| t.as_str() == Some(spec.agent.as_str())) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Keep a message in the inbox and push it to listeners. False for one already seen.
@@ -478,6 +564,7 @@ mod tests {
             session: Some("s1".into()),
             worktree: None,
             brief: Some("you review".into()),
+            ..Default::default()
         };
         let h = start(spec, &RelayHub::default(), Arc::new(Nil), rec.clone());
         assert!(push_for_test(&h, json!({"seq": 1, "text": "a"})));

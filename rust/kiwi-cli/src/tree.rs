@@ -356,6 +356,8 @@ pub struct Listen {
     /// Every event
     #[arg(long)]
     pub all: bool,
+    #[arg(long)]
+    pub for_me: bool,
     #[arg(long, value_name = "N")]
     pub thread: Option<String>,
     #[arg(long, value_name = "ROOM")]
@@ -698,6 +700,14 @@ pub enum AgentCmd {
     /// Start an agent
     Spawn {
         #[arg(long)]
+        code: Option<String>,
+        #[arg(long)]
+        folder: Option<String>,
+        #[arg(long, value_name = "TOKEN")]
+        invite: Option<String>,
+        #[arg(long)]
+        nick: Option<String>,
+        #[arg(long)]
         role: Option<String>,
         #[arg(long)]
         task: Option<String>,
@@ -705,6 +715,12 @@ pub enum AgentCmd {
         harness: Option<String>,
         #[arg(long)]
         model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long, value_name = "COMMIT")]
+        at: Option<String>,
+        #[arg(long, value_name = "DURATION")]
+        timeout: Option<String>,
         #[arg(long)]
         new: bool,
     },

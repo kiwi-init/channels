@@ -19,6 +19,7 @@ pub mod join;
 pub mod ops;
 pub mod people;
 pub mod review;
+pub mod spawn;
 pub mod stream;
 pub mod talk;
 pub mod talk_stream;

@@ -322,4 +322,23 @@ mod tests {
         let m = env();
         assert!(m.keys().all(|k| !k.contains("TOKEN") && !k.contains("KEY")));
     }
+
+    #[test]
+    fn spawn_from_app_flags_round_trip() {
+        let r = req(
+            "agent spawn --code mc2-abc --as fox --folder /proj --invite tok --harness claude --nick Coordinator --relay http://127.0.0.1:9 --model opus --effort high --at 0123456 --json",
+        );
+        assert_eq!(r.path, ["agent", "spawn"]);
+        assert!(r.json);
+        assert_eq!(r.args["code"], "mc2-abc");
+        assert_eq!(r.args["as"], "fox");
+        assert_eq!(r.args["folder"], "/proj");
+        assert_eq!(r.args["invite"], "tok");
+        assert_eq!(r.args["harness"], "claude");
+        assert_eq!(r.args["nick"], "Coordinator");
+        assert_eq!(r.args["relay"], "http://127.0.0.1:9");
+        assert_eq!(r.args["model"], "opus");
+        assert_eq!(r.args["effort"], "high");
+        assert_eq!(r.args["at"], "0123456");
+    }
 }
