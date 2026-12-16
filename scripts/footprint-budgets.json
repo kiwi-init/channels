@@ -14,14 +14,14 @@
       }
     },
     "install.kiwi_copies": {
-      "max": 2,
+      "max": 1,
       "target": 1,
       "unit": "copies",
-      "what": "kiwi binaries on disk outside the app (the app also unpacks its own copy into its data folder)",
+      "what": "kiwi binaries on disk outside the app (an older app also kept one per version in its data folder)",
       "owner": "app + Rust rewrite"
     },
     "install.kiwi_copies_mb": {
-      "max": 250,
+      "max": 150,
       "target": 10,
       "unit": "MB",
       "what": "disk those kiwi binaries take",
@@ -144,7 +144,7 @@
       "what": "~/.kiwi without kiwi binaries once agents ended"
     },
     "disk.home_mb": {
-      "max": 260,
+      "max": 160,
       "target": 30,
       "unit": "MB",
       "what": "everything the app and kiwi wrote in the home folder, once agents ended",
