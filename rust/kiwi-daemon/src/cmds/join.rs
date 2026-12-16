@@ -58,6 +58,57 @@ pub fn plain(c: &CmdParams) -> Option<Out> {
     (c.path == ["channel", "create"]).then(|| Err(fail(ADMIN_GONE)))
 }
 
+/// `NAME_RE` in membership.ts: 1 to 32 letters, digits, `_`, `.` or `-`.
+fn name_ok(name: &str) -> bool {
+    let n = name.chars().count();
+    (1..=32).contains(&n)
+        && name
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '.' | '-'))
+}
+
+/// `agentName` in context.ts with no --as: this folder's seat in the channel when it has
+/// one, else the one agent on this computer in the channel, else the channel's `as`, else
+/// the user's name. Not ported: the held-seat and answered-message checks.
+fn default_name(
+    home: &Path,
+    c: &CmdParams,
+    alias: &str,
+    room: &str,
+    cfg: &crate::hooks::config::Config,
+) -> Result<String, crate::Failure> {
+    let mut args = c.args.clone();
+    args.insert("channel".into(), json!(alias));
+    if let Ok((a, me)) = crate::session::seat_for(home, &args, &c.env, &c.cwd) {
+        if a == alias {
+            return Ok(me);
+        }
+    }
+    let ch = cfg.get("channels").and_then(|m| m.get(alias));
+    let owner = ch.and_then(|ch| ch.get("owner")).and_then(Value::as_str);
+    let person = ch.and_then(|ch| ch.get("person")).and_then(Value::as_str);
+    let mine: Vec<String> = crate::session::people::identities_in(home, room)
+        .into_iter()
+        .filter(|n| Some(n.as_str()) != owner && Some(n.as_str()) != person)
+        .collect();
+    match mine.len() {
+        0 => {}
+        1 => return Ok(mine[0].clone()),
+        _ => {
+            return Err(fail(format!(
+                "several agents on this machine are in this channel ({}); pass --as NAME",
+                mine.join(", ")
+            )));
+        }
+    }
+    if let Some(a) = ch.and_then(|ch| ch.get("as")).and_then(Value::as_str) {
+        return Ok(a.to_string());
+    }
+    Ok(std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "human".into()))
+}
+
 /// `kiwi channel use ALIAS --as NAME` (channel.ts use): this folder's seat becomes NAME in
 /// ALIAS. The agent's name comes from --as (or KIWI_AS); the TypeScript default is not ported.
 pub fn use_channel(home: &Path, c: &CmdParams) -> Out {
@@ -71,10 +122,22 @@ pub fn use_channel(home: &Path, c: &CmdParams) -> Out {
         .and_then(Value::as_str)
         .ok_or_else(|| fail(format!("unknown channel \"{alias}\"")))?
         .to_string();
-    let name = arg(c, "as")
+    let name = match arg(c, "as")
         .map(str::to_owned)
         .or_else(|| std::env::var("KIWI_AS").ok().filter(|v| !v.is_empty()))
-        .ok_or_else(|| fail(usage))?;
+    {
+        Some(n) => n,
+        None => default_name(home, c, alias, &room, &cfg)?,
+    };
+    let name = match name.trim() {
+        "" => "human".to_string(),
+        t => t.to_string(),
+    };
+    if !name_ok(&name) {
+        return Err(fail(format!(
+            "agent name \"{name}\" is invalid (1-32 letters, digits, _ . or -); pass --as NAME"
+        )));
+    }
     if !crate::session::people::identities_in(home, &room).contains(&name) {
         return Err(fail(format!(
             "{name} has no key in \"{alias}\" on this machine"
