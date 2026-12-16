@@ -318,6 +318,13 @@ async fn run(
                         let _ = h.docs.send(f);
                         continue;
                     }
+                    // live.ts onRequest: the relay says a join request was made here, so this
+                    // computer's admitter looks at the room now (seat.ts: watch with no grace).
+                    if f.get("t").and_then(Value::as_str) == Some("request") {
+                        if let Some(seat) = &seat {
+                            crate::admitter::watch_room(&seat.relay, &seat.room, 0);
+                        }
+                    }
                     if f.get("t").and_then(Value::as_str) == Some("eph") {
                         let Some(seat) = &seat else { continue };
                         let now = crate::store::now_ms();

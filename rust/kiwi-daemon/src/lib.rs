@@ -416,7 +416,6 @@ impl Daemon {
         listen(shared.clone(), &sock)?;
         tokio::spawn(clock::run(shared.clone(), lock.clone()));
         admitter::spawn(shared.clone());
-        admitter::spawn(shared.clone());
         Ok(Daemon {
             shared,
             sock,
