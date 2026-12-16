@@ -7,7 +7,7 @@
 //! doesn't hear; then each seat's own answer from its session: the brief at session start,
 //! unread messages on a prompt, and at a stop the unread messages and the reminder to start
 //! the listener again, with the context, checkpoint and persona nudges; the seat's card kept
-//! current. Not yet here: `listen`, `permission`, Kimi's stop and doc wakes.
+//! current. Not yet here: `listen`, `permission` and doc wakes.
 
 pub mod answer;
 pub mod config;
@@ -447,10 +447,10 @@ pub fn run_planned(
                 .collect();
             seats::note_harness_session(&ctx, &kimis, session);
         }
-        // Kimi's stop answers are the seats' own (step 2): nothing to say yet.
-        return (HookResult::default(), None);
     }
-    let Some(kind) = notice_kind(&p.event, &input, &who) else {
+    // Kimi's stop is the stop answer alone, which the CLI prints to stderr with exit 2.
+    let event = if kimi { "stop" } else { p.event.as_str() };
+    let Some(kind) = notice_kind(event, &input, &who) else {
         return (HookResult::default(), None);
     };
     let mc = mc_bin(&env, home);
@@ -462,18 +462,22 @@ pub fn run_planned(
     let taken = seats::claim_taken(&ctx, who.session.as_deref(), &served);
     let offered = seats::offer_once(&ctx, who.session.as_deref(), &passed);
     let unserved = seats::own_seats_unserved(&ctx, &who, &served);
-    let answers = [
-        taken_text(&taken, &channels, &mc),
-        passed_text(&offered, &channels, &mc),
-        unserved_text(&unserved, &mc),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|text| HookAnswer {
-        kind: kind.into(),
-        text,
-    })
-    .collect();
+    let answers = if kimi {
+        vec![]
+    } else {
+        [
+            taken_text(&taken, &channels, &mc),
+            passed_text(&offered, &channels, &mc),
+            unserved_text(&unserved, &mc),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|text| HookAnswer {
+            kind: kind.into(),
+            text,
+        })
+        .collect()
+    };
     let input_v = Value::Object(input.clone());
     let mc_full = mc_bin(&env, home);
     let many = served.len() > 1;
@@ -487,7 +491,7 @@ pub fn run_planned(
             } else {
                 mc.clone()
             };
-            let listen = if p.event == "session-start" {
+            let listen = if event == "session-start" {
                 let facts = reach::reach_facts(&env, &who, reach::wake_hooked(&cfg, &al, &ag));
                 kiwi_core::hook_text::reach::how_messages_reach_you(
                     &mc,
@@ -498,7 +502,7 @@ pub fn run_planned(
             } else {
                 String::new()
             };
-            let (rearm, check) = if p.event == "stop" && waking {
+            let (rearm, check) = if event == "stop" && waking {
                 let check = reach::listen_check(&input_v, &env, &who, &al, &ag, &mc, &mc_full);
                 let heard = reach::listens(&check, &ctx.listeners, &who, &al, &ag);
                 let rearm = (!heard)
@@ -525,14 +529,14 @@ pub fn run_planned(
         })
         .collect();
     let plan = Plan {
-        event: p.event.clone(),
+        event: event.to_string(),
         kind: kind.to_string(),
         seats,
         mc: mc.clone(),
         delivery: answer::loop_delivery(&env),
         who: who.clone(),
         home: home.to_path_buf(),
-        fresh: (p.event == "session-start")
+        fresh: (event == "session-start")
             .then(|| kiwi_core::hook_text::answer::fresh_at(&input_v, ctx.now))
             .flatten(),
         followup: kind == "followup",
@@ -544,9 +548,9 @@ pub fn run_planned(
             .map(str::to_string),
         stop_active: input.get("stop_hook_active") == Some(&Value::Bool(true)),
     };
-    let fresh_start = p.event == "session-start" && plan.fresh.is_some();
+    let fresh_start = event == "session-start" && plan.fresh.is_some();
     let plan = Plan {
-        place: (fresh_start || p.event == "prompt" || p.event == "stop")
+        place: (fresh_start || event == "prompt" || event == "stop")
             .then(|| crate::session::card::detect_where(&cwd, &env)),
         ..plan
     };
