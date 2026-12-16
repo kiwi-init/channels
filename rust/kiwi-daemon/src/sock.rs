@@ -65,6 +65,7 @@ where
         }
     });
     let out = Out(tx);
+    let (gone_tx, gone) = tokio::sync::watch::channel(false);
     let mut r = BufReader::new(r);
     let mut buf = Vec::new();
     loop {
@@ -102,12 +103,33 @@ where
             continue;
         }
         let verb = verb.to_string();
+        if verb == "cmd"
+            && let Ok(c) = serde_json::from_value::<kiwi_ipc::CmdParams>(req.clone())
+            && crate::cmds::stream::streams(&c)
+        {
+            let f = crate::cmds::stream::Frames {
+                out: out.clone(),
+                id,
+                conn,
+                gone: gone.clone(),
+            };
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                let r = match crate::cmds::stream::cmd(&shared, &f, &c).await {
+                    Some(r) => reply_of(id, r),
+                    None => fail(id, not_yet(&c.path.join(" ")), None),
+                };
+                f.out.send(r);
+            });
+            continue;
+        }
         let reply = handle(&shared, conn, peer, &out, id, &verb, &req).await;
         if let Some(v) = reply {
             out.send(v);
         }
     }
     shared.held.lock().unwrap().retain(|(c, _)| *c != conn);
+    let _ = gone_tx.send(true);
     drop(out);
     let _ = writer.await;
 }
@@ -209,12 +231,38 @@ async fn handle(
                 .and_then(|(c, a)| shared.agent(c, a))
             {
                 Some(h) if h.state.lock().unwrap().link == "open" => {
-                    obj(json!({ "live": true, "since": shared.started_ms, "presence": [] }))
+                    let since = h.state.lock().unwrap().opened_at;
+                    let heard: Vec<Value> = h
+                        .heard
+                        .lock()
+                        .unwrap()
+                        .values()
+                        .map(|(p, at)| json!({ "presence": p, "at": at }))
+                        .collect();
+                    obj(
+                        json!({ "live": true, "since": since.unwrap_or(shared.started_ms),
+                                "beaconMs": crate::agent::BEACON_MS, "presence": heard }),
+                    )
                 }
                 _ => obj(json!({ "live": false })),
             },
         ),
         "peek" => Ok(obj(json!({ "live": false }))),
+        "who" => {
+            let (Some(c), Some(a)) = (text(p, "channel"), text(p, "as")) else {
+                return Some(fail(id, r#"who needs {"channel", "as"}"#, None));
+            };
+            let wait = p.get("waitMs").and_then(Value::as_u64).map_or(
+                crate::presence::PROBE_WAIT,
+                std::time::Duration::from_millis,
+            );
+            return Some(reply_of(
+                id,
+                crate::presence::who(shared, c, a, wait)
+                    .await
+                    .map(|found| json!({ "presence": found })),
+            ));
+        }
         "hosting" => hosting(shared, p),
         "harnesses" => Ok(obj(
             json!({ "harnesses": shared.plugins.harness.inventory() }),

@@ -1,0 +1,92 @@
+//! `cmd` paths that answer with more than one line: `kiwi listen` (tail, `--once`,
+//! `--webhook`) and `kiwi -w`. Such a path runs in its own task, sends lines through
+//! [`Frames`] while the caller reads, and ends with one [`Out`] like any other path. The
+//! caller hanging up shows as [`Frames::closed`], and any listener it registered with
+//! [`Frames::hold`] goes with its connection.
+//!
+//! Groups add their streaming paths in `talk_stream.rs` (talk) and say which paths
+//! stream in [`streams`].
+
+use super::Out;
+use crate::Shared;
+use crate::sock::Out as Line;
+use kiwi_ipc::CmdParams;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio::sync::watch;
+
+/// Where a streaming path writes: the caller's connection, under its request id.
+pub struct Frames {
+    pub(crate) out: Line,
+    pub id: u64,
+    /// The connection, which a listener's hold is tied to.
+    pub conn: u64,
+    pub(crate) gone: watch::Receiver<bool>,
+}
+
+impl Frames {
+    /// One output line, printed as is (`{id, message: {line}}`). False once the caller
+    /// stopped reading.
+    pub fn line(&self, text: &str) -> bool {
+        self.out
+            .send(json!({ "id": self.id, "message": { "line": text } }))
+    }
+
+    /// One `--json` value, printed as one JSON line.
+    pub fn json(&self, v: Value) -> bool {
+        self.out.send(json!({ "id": self.id, "message": v }))
+    }
+
+    /// A status line (`kiwi -w` redraws the screen with each).
+    pub fn status(&self, text: &str) -> bool {
+        self.out.send(json!({ "id": self.id, "status": text }))
+    }
+
+    /// Whether the caller hung up.
+    pub fn is_closed(&self) -> bool {
+        *self.gone.borrow() || self.out.closed()
+    }
+
+    /// Resolves when the caller hangs up.
+    pub async fn closed(&self) {
+        let mut gone = self.gone.clone();
+        let _ = gone.wait_for(|g| *g).await;
+    }
+
+    /// Register a listener for `agent` in `channel` (the `hold` verb's record, so `kiwi
+    /// agent show`, the hooks and the seat rules see it). It goes when the caller hangs
+    /// up. `marks`: this listener marks what it hands on as read.
+    pub fn hold(
+        &self,
+        shared: &Shared,
+        channel: &str,
+        agent: &str,
+        kind: &str,
+        c: &CmdParams,
+        marks: bool,
+    ) {
+        let l = json!({
+            "channel": channel, "agent": agent, "kind": kind, "cwd": c.cwd,
+            "harness": c.env.get("KIWI_HARNESS"), "session": Value::Null, "pid": Value::Null,
+            "marks": marks, "at": crate::store::now_ms(),
+        });
+        shared.held.lock().unwrap().push((self.conn, l));
+    }
+}
+
+/// Whether `c` is a path that streams (runs in its own task).
+pub fn streams(c: &CmdParams) -> bool {
+    (cfg!(test) && c.path == ["test", "stream"]) || super::talk_stream::streams(c)
+}
+
+/// Answer a streaming path; None when no group streams it.
+pub async fn cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out> {
+    if cfg!(test) && c.path == ["test", "stream"] {
+        f.line("one");
+        f.status("two");
+        f.hold(shared, "main", "wren", "listen", c, true);
+        let held = shared.held.lock().unwrap().len();
+        return Some(super::done("three", json!({ "held": held })));
+    }
+    super::talk_stream::cmd(shared, f, c).await
+}

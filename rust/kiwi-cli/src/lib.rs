@@ -352,8 +352,6 @@ mod tests {
             "rooms",
             "channels",
             "ask-human q",
-            "edit 3 x",
-            "delete 3",
             "show 3",
             "log",
             "query sel",

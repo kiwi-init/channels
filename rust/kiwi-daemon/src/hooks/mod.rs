@@ -15,6 +15,7 @@ pub mod config;
 pub mod here;
 pub mod listen;
 pub mod marks;
+pub mod permission;
 pub mod procs;
 pub mod reach;
 pub mod seats;
@@ -42,6 +43,16 @@ pub async fn answer(shared: &Arc<Shared>, p: HookParams, peer: Option<u32>) -> H
     let home = shared.home.clone();
     let deadline = deadline_ms(&p);
     let shared = shared.clone();
+    if p.event == PERMISSION {
+        let ask = tokio::task::spawn_blocking(move || plan_permission(&home, p, peer, listeners))
+            .await
+            .ok()
+            .flatten();
+        return match ask {
+            Some(ask) => permission::run(&shared, ask, peer).await,
+            None => HookResult::default(),
+        };
+    }
     if p.event == LISTEN {
         let (r, plan) = tokio::task::spawn_blocking(move || run_planned(&home, p, peer, listeners))
             .await
@@ -365,10 +376,6 @@ pub fn run_planned(
         here::from_agy(&mut input);
     }
     p.input = Value::Object(input.clone());
-    if p.event == PERMISSION {
-        // Not yet: it needs the decision flow.
-        return (HookResult::default(), None);
-    }
     let procs = procs::System;
     let tree = Tree {
         procs: &procs,
@@ -578,6 +585,39 @@ pub fn run_planned(
         },
         Some(plan),
     )
+}
+
+/// The permission hook's checks, on the blocking side: which seat and call it is about.
+fn plan_permission(
+    home: &Path,
+    p: HookParams,
+    peer: Option<u32>,
+    mut listeners: Vec<Listener>,
+) -> Option<permission::Ask> {
+    let env = env_of(&p);
+    if env.contains_key("KIWI_IN_HOOK") || env.contains_key("CHANNELS_IN_HOOK") {
+        return None;
+    }
+    let input = p.input.as_object()?.clone();
+    let procs = procs::System;
+    let tree = Tree {
+        procs: &procs,
+        pid: peer,
+    };
+    listeners.extend(file_listeners(home, &procs));
+    let cwd: PathBuf = text(&input, "cwd")
+        .filter(|c| !c.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| p.cwd.clone());
+    let ctx = Ctx {
+        home,
+        env: &env,
+        tree: &tree,
+        cwd: &cwd,
+        listeners,
+        now: config::now_ms(),
+    };
+    permission::plan(&ctx, &env, &input)
 }
 
 /// TS claudeLaunch: how Claude Code was started, so `kiwi up` can start it the same way.

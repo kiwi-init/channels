@@ -38,6 +38,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["memory", "clear"] => memory_clear(shared, c).await,
         ["compact"] => compact(shared, c).await,
         ["task"] | ["task", "list"] => task_list(shared, c).await,
+        ["task", "show"] => task_show(shared, c).await,
         ["task", sub @ ("start" | "done" | "note" | "cancel")] => task_move(shared, c, sub).await,
         _ => return None,
     })
@@ -484,4 +485,20 @@ async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
         lines.push(format!("folders it changed (for kiwi task who): {areas}"));
     }
     done(lines.join("\n"), Value::Null)
+}
+
+/// `kiwi task show T<id>`: one task in full. Text is formatTask's; data is the task as TS --json.
+async fn task_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let raw = pos(c, 0).ok_or_else(|| fail("usage: kiwi task show T<id>"))?;
+    let id = kiwi_core::state::tasks::parse_task_id(raw)
+        .ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
+    let seat = seat(shared, c)?;
+    let view = view_of(shared, &seat).await?;
+    let task = view
+        .state
+        .tasks
+        .get(&id)
+        .ok_or_else(|| fail(format!("no task {}", kiwi_core::state::tasks::task_id(id))))?;
+    let text = kiwi_core::task_show::format_task(&view.state, task, now_ms(), &view.messages);
+    done(text, serde_json::to_value(task).unwrap_or(Value::Null))
 }

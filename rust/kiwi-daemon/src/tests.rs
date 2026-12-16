@@ -149,6 +149,38 @@ async fn socket_verbs_agents_schedules_leases() {
         json!({"channels": {}})
     );
 
+    // A streaming path sends its lines, then its answer; its hold goes with its caller.
+    let mut sc = Client::new(h).await;
+    let sid = sc
+        .send(
+            "cmd",
+            json!({ "path": ["test", "stream"], "args": {}, "cwd": "/", "env": {}, "json": false }),
+        )
+        .await;
+    let one = sc.line().await;
+    assert_eq!(
+        (one["id"].as_u64(), one["message"]["line"].clone()),
+        (Some(sid), json!("one"))
+    );
+    assert_eq!(sc.line().await["status"], "two");
+    let end = sc.line().await;
+    assert_eq!(
+        (
+            end["ok"].clone(),
+            end["text"].clone(),
+            end["data"]["held"].clone()
+        ),
+        (json!(true), json!("three"), json!(1))
+    );
+    drop(sc);
+    for _ in 0..100 {
+        if shared.held.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(shared.held.lock().unwrap().is_empty());
+
     // An agent starts with its own worktree.
     let r = repo();
     let started = c
