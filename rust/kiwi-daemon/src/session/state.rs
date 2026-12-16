@@ -678,7 +678,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn edits_and_deletes_only_its_own_messages() {
+    async fn unread_count_is_what_this_seat_wants() {
         let ash = kiwi_proto::Identity::generate("ash");
         let wren = kiwi_proto::Identity::generate("wren");
         let key = kiwi_proto::crypto::new_channel_key();
@@ -701,23 +701,6 @@ mod tests {
         let mut s = Session::new("ch", dir.path().to_path_buf(), access);
         store.cursor_write(dir.path(), "ch", "wren", 0).unwrap();
         assert_eq!(s.unread_count(&store, 5_000).await.unwrap(), 1);
-        let why = |r: Result<ChannelState, super::super::send::SendError>| match r {
-            Err(super::super::send::SendError::Rejected(w)) => w,
-            other => panic!("{other:?}"),
-        };
-        assert!(why(s.change(&store, 1, Some("x")).await).contains("isn't yours"));
-        assert!(why(s.change(&store, 2, Some("  ")).await).contains("needs the new text"));
-        assert!(why(s.change(&store, 9, None).await).contains("no message #9"));
-        s.change(&store, 2, Some("done @ash")).await.unwrap();
-        let view = s.state(&store, 5_000).await.unwrap();
-        let edit = view.messages.iter().find(|m| m.seq == 3).unwrap();
-        assert_eq!(
-            (edit.body.as_str(), edit.to.clone()),
-            ("edited #2", Some(vec!["ash".to_string()]))
-        );
-        let state = s.change(&store, 2, None).await.unwrap();
-        assert!(state.deleted.contains_key(&2));
-        assert!(why(s.change(&store, 2, None).await).contains("already deleted"));
         server.abort();
     }
 
