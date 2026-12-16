@@ -1340,6 +1340,90 @@ impl RosterMember {
 
 pub type Roster = Vec<RosterMember>;
 
+/// A member record as the client holds it once opened (`Member` in membership.ts, which
+/// types.ts imports as `MemberRecord`): what `rosterOf` reads. Fields it doesn't read
+/// (`person`, `from`, `device`, `readOnly`, `signedBy`…) ride in `rest`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberRecord {
+    pub name: String,
+    pub pk: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xpk: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    pub owner: bool,
+    pub at: i64,
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<MemberKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sponsor: Option<Sponsor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<Scope>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<LaterScopes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later_role: Option<LaterRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs: Option<Runs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<Persona>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adds_agents: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers_decisions: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manages_agents: Option<bool>,
+    /// The relay lists this key as a member, but there's no record the owner signed for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverified: Option<bool>,
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, Value>,
+}
+
+/// `toRoster(m)`: a record as the fold reads it. Powers are kept only when given.
+pub fn to_roster(m: &MemberRecord) -> RosterMember {
+    let power = |p: Option<bool>| p.unwrap_or(false).then_some(true);
+    RosterMember {
+        name: m.name.clone(),
+        pk: m.pk.clone(),
+        role: m.role.clone(),
+        about: m.about.clone(),
+        owner: m.owner,
+        at: m.at,
+        active: m.active,
+        kind: m.kind,
+        display: m.display.clone(),
+        sponsor: m.sponsor.clone(),
+        color: m.color.clone(),
+        scopes: m.scopes.clone(),
+        later: m.later.clone(),
+        later_role: m.later_role.clone(),
+        runs: m.runs.clone(),
+        persona: m.persona.clone(),
+        adds_agents: power(m.adds_agents),
+        answers_decisions: power(m.answers_decisions),
+        manages_agents: power(m.manages_agents),
+    }
+}
+
+/// `rosterOf(members)`: the roster a fold checks signatures against, from the records the
+/// owner signed. A key the relay lists without a signed record (`unverified`) is left out.
+pub fn roster_of(members: &[MemberRecord]) -> Roster {
+    members
+        .iter()
+        .filter(|m| !m.unverified.unwrap_or(false))
+        .map(to_roster)
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FloorRoom {
     pub id: String,
