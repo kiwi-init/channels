@@ -251,6 +251,14 @@ export function stateBytes(kiwiHome: string): number {
   return Math.max(0, diskBytes(kiwiHome) - kiwiBinaries(kiwiHome).reduce((sum, file) => sum + (fs.lstatSync(file, { throwIfNoEntry: false })?.blocks ?? 0) * 512, 0));
 }
 
+export function daemonLogErrors(kiwiHome: string): string[] {
+  return ["daemon.log.1", "daemon.log"].flatMap((name) =>
+    readText(path.join(kiwiHome, name))
+      .split("\n")
+      .filter((l) => l.startsWith("kiwi: ")),
+  );
+}
+
 export function biggest(dir: string, depth: number, skip: readonly string[] = []): { path: string; bytes: number }[] {
   const rows: { path: string; bytes: number }[] = [];
   const walk = (d: string, left: number): void => {
@@ -279,14 +287,6 @@ export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[
   };
   walk(dir);
   return found;
-}
-
-export function daemonLogErrors(kiwiHome: string): string[] {
-  return ["daemon.log.1", "daemon.log"].flatMap((name) =>
-    readText(path.join(kiwiHome, name))
-      .split("\n")
-      .filter((l) => l.startsWith("kiwi: ")),
-  );
 }
 
 export function launcherTargets(text: string): string[] {
