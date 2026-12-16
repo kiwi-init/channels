@@ -35,6 +35,7 @@ pub mod js_regex;
 pub mod js_url;
 pub mod lead_lines;
 pub mod load;
+pub mod loop_recipes;
 pub mod member_record;
 pub mod membership;
 pub mod memory;
