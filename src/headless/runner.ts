@@ -228,7 +228,8 @@ interface TurnEnded {
 
 function gitLine(...args: string[]): string | undefined {
   try {
-    const out = Bun.spawnSync(["git", ...args], { cwd: process.cwd(), stdout: "pipe", stderr: "ignore" });
+    // Bounded: this runs on the runner's loop, and a git that hangs must not freeze the runner (it then can't stop).
+    const out = Bun.spawnSync(["git", ...args], { cwd: process.cwd(), stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5_000 });
     const line = out.exitCode === 0 ? out.stdout.toString().trim() : "";
     return line || undefined;
   } catch {

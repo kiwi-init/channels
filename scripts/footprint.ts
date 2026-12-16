@@ -324,12 +324,26 @@ export function logTails(kiwiHome: string, lines = 30): string[] {
   });
 }
 
+/** Git for Windows' bash, as Claude Code finds it to run commands; null elsewhere. */
+function gitBash(): string | null {
+  if (process.platform !== "win32") return null;
+  const git = Bun.which("git");
+  for (let dir = git ? path.dirname(git) : ""; dir && path.dirname(dir) !== dir; dir = path.dirname(dir)) {
+    const bash = path.join(dir, "bin", "bash.exe");
+    if (fs.existsSync(bash)) return bash;
+  }
+  return fs.existsSync("C:\\Program Files\\Git\\bin\\bash.exe") ? "C:\\Program Files\\Git\\bin\\bash.exe" : null;
+}
+
 function stubHarness(file: string, events: string, blobMb: number): void {
   fs.writeFileSync(
     file,
     `#!/usr/bin/env bun
 import { appendFileSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
 const note = (row) => appendFileSync(${JSON.stringify(events)}, JSON.stringify({ ...row, pid: process.pid, as: process.env.KIWI_AS ?? "" }) + "\\n");
+// Claude Code runs its commands in a shell: Git Bash on Windows, which runs the agent's sh shim.
+const BASH = ${JSON.stringify(gitBash())};
+const viaShell = (words) => (BASH ? [BASH, "-c", words.map((w) => "'" + w + "'").join(" ")] : words);
 const sid = process.argv.includes("--resume") ? process.argv[process.argv.indexOf("--resume") + 1] : "sess-" + process.pid + "-" + Date.now();
 note({ ev: "spawn", sid, token: process.env.KIWI_SEAT_TOKEN, cwd: process.cwd() });
 process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "claude-opus-4-6" }) + "\\n");
@@ -358,12 +372,12 @@ for await (const chunk of Bun.stdin.stream()) {
     }
     if (content.includes("listen --now")) {
       const cmd = content.includes("--for-me") ? ["kiwi", "listen", "--now", "--for-me"] : ["kiwi", "listen", "--now"];
-      const r = Bun.spawnSync(cmd, { env: process.env, stdout: "pipe", stderr: "pipe" });
+      const r = Bun.spawnSync(viaShell(cmd), { env: process.env, stdout: "pipe", stderr: "pipe" });
       const out = r.stdout.toString();
       const hit = /^#(\\d+)\\s/m.exec(out);
       if (!hit) note({ ev: "listened", code: r.exitCode, out: out.slice(0, 200), err: r.stderr.toString().slice(0, 300), which: Bun.which("kiwi"), path: (process.env.PATH ?? "").split(";").slice(0, 4) });
       if (hit) {
-        const sent = Bun.spawnSync(["kiwi", "reply", hit[1], "done with #" + hit[1]], { env: process.env, stdout: "pipe", stderr: "pipe" });
+        const sent = Bun.spawnSync(viaShell(["kiwi", "reply", hit[1], "done with #" + hit[1]]), { env: process.env, stdout: "pipe", stderr: "pipe" });
         note({ ev: "replied", code: sent.exitCode, err: sent.stderr.toString().slice(0, 300) });
       }
     }

@@ -64,7 +64,7 @@ export function oneCase(env: Record<string, string | undefined>, platform: NodeJ
 }
 
 export const bunSpawner: Spawner = (argv, cwd, env) => {
-  const child = Bun.spawn(argv, { cwd, env: oneCase(env), stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
+  const child = Bun.spawn(argv, { cwd, env: oneCase(env), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   let tail = "";
   void (async () => {
     const decoder = new TextDecoder();
