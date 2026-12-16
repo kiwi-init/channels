@@ -84,7 +84,7 @@ fn step_lines(m: &Message, out: &mut Vec<String>) {
 }
 
 /// `new Date(ms).toISOString()` for a handoff's expiry.
-fn iso_ms(ms: i64) -> Option<String> {
+pub fn iso_ms(ms: i64) -> Option<String> {
     jiff::Timestamp::from_millisecond(ms)
         .ok()
         .map(|t| t.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
