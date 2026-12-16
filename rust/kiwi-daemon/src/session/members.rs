@@ -1,0 +1,198 @@
+//! A channel's members as this seat reads them: the I/O shell of info.ts members().
+//! Each `/members` row's record is opened with its epoch's key and read by kiwi-core
+//! (owner-signed, or a delegate's under a delegation that covers it). The newest record
+//! seen per key is remembered in kiwi.db, so a relay can't roll a member back.
+
+use super::history::Access;
+use super::relay_api::Refusal;
+use crate::keys::safe;
+use crate::store::{Result, Store};
+use kiwi_core::member_record::{self, RecordMember};
+use serde_json::Value;
+use std::path::Path;
+
+fn ns(room: &str) -> String {
+    format!("records:{room}")
+}
+
+impl Store {
+    /// cache.ts fileRecordMemory.get: the newest record this machine saw for `pk`.
+    pub fn record_get(&self, home: &Path, room: &str, pk: &str) -> Result<Option<RecordMember>> {
+        self.import_records(home, room)?;
+        Ok(self
+            .doc(&ns(room), pk)?
+            .and_then(|v| serde_json::from_value(v).ok()))
+    }
+
+    /// fileRecordMemory.set.
+    pub fn record_set(&self, room: &str, pk: &str, m: &RecordMember) -> Result<()> {
+        let v = serde_json::to_value(m).unwrap_or(Value::Null);
+        self.put_doc(&ns(room), pk, &v)
+    }
+
+    /// What the TypeScript kiwi remembered in `records/<room>.json`, once.
+    fn import_records(&self, home: &Path, room: &str) -> Result<()> {
+        let k = format!("imported:records:{room}");
+        if self.meta(&k)?.is_some() {
+            return Ok(());
+        }
+        self.set_meta(&k, "1")?;
+        let path = home.join("records").join(format!("{}.json", safe(room)));
+        let Some(all) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Map<String, Value>>(&t).ok())
+        else {
+            return Ok(());
+        };
+        for (pk, m) in all {
+            if self.doc(&ns(room), &pk)?.is_none() {
+                self.put_doc(&ns(room), &pk, &m)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn truthy(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0),
+        _ => false,
+    }
+}
+
+/// info.ts members: every row read into a member, newest record first; an active key
+/// with no readable record is listed as `unverified-<pk>`.
+///
+/// `keeps_gone` is info.ts keepsGone for the reader: only an owner remembers departures.
+pub async fn members(
+    a: &mut Access,
+    store: &Store,
+    home: &Path,
+    rows: &[Value],
+    is_owner: bool,
+) -> Vec<RecordMember> {
+    let room = a.room.clone();
+    let mut out = Vec::new();
+    for row in rows {
+        let s = |k: &str| row.get(k).and_then(Value::as_str).unwrap_or_default();
+        let (pk, xpk, rec) = (s("pk").to_string(), s("xpk").to_string(), s("rec"));
+        let e = row.get("e").and_then(Value::as_i64).unwrap_or(0);
+        let active = truthy(row.get("active"));
+        if a.key(e).is_none() {
+            let _ = a.refresh_keys(crate::store::now_ms()).await;
+        }
+        let keeps_gone = is_owner && pk != a.owner_pk;
+        let read = a.key(e).and_then(|key| {
+            let raw = kiwi_proto::crypto::open_with(key, rec, &member_record::record_ad(&room))?;
+            member_record::read_record(&raw, &room, &pk, &a.owner_pk, kiwi_proto::identity::verify)
+        });
+        let opened = read.and_then(|r| {
+            if r.signer == a.owner_pk {
+                return Some(r.member);
+            }
+            let d = row.get("d").and_then(|d| {
+                kiwi_core::delegation::read_delegation(
+                    d,
+                    &room,
+                    &a.owner_pk,
+                    kiwi_proto::identity::verify,
+                )
+            });
+            member_record::delegated_record(&r, d.as_ref())
+        });
+        let seen = store.record_get(home, &room, &pk).ok().flatten();
+        if let Some(served) = opened {
+            let newest =
+                member_record::newest_record(seen.as_ref(), &served, !active && keeps_gone);
+            if let Some(remember) = &newest.remember {
+                let _ = store.record_set(&room, &pk, remember);
+            }
+            out.push(RecordMember {
+                active: active && newest.member.active,
+                read_only: truthy(row.get("read_only")),
+                ..newest.member
+            });
+        } else if active && !seen.as_ref().is_some_and(|s| !s.active) {
+            out.push(unverified(&pk, &xpk));
+        }
+    }
+    out
+}
+
+fn unverified(pk: &str, xpk: &str) -> RecordMember {
+    let short: String = pk.chars().take(6).collect();
+    serde_json::from_value(serde_json::json!({
+        "name": format!("unverified-{short}"),
+        "pk": pk,
+        "xpk": xpk,
+        "owner": false,
+        "at": 0,
+        "active": true,
+        "unverified": true,
+    }))
+    .expect("an unverified member reads")
+}
+
+/// `/members` fetched and read.
+pub async fn fetch(
+    a: &mut Access,
+    store: &Store,
+    home: &Path,
+    is_owner: bool,
+) -> std::result::Result<Vec<RecordMember>, Refusal> {
+    let rows = super::info::member_rows(a).await?;
+    Ok(members(a, store, home, &rows, is_owner).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiwi_proto::Identity;
+    use serde_json::json;
+
+    fn sealed_record(owner: &Identity, key: &str, room: &str, who: &Identity, at: i64) -> String {
+        let rec = json!({
+            "room": room, "member": who.pk, "mxpk": who.xpk, "name": who.name,
+            "kind": "agent", "at": at,
+        });
+        let signed = owner.sign(rec.as_object().unwrap()).unwrap();
+        let text = Value::Object(signed).to_string();
+        kiwi_proto::crypto::seal_with(key, &text, &member_record::record_ad(room)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn reads_records_and_keeps_the_newest() {
+        let owner = Identity::generate("owner");
+        let wren = Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let mut a = Access {
+            relay: "http://127.0.0.1:9".into(),
+            room: "ROOM".into(),
+            owner_pk: owner.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id: wren.clone(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::memory().unwrap();
+        let row = |at| json!({"pk": wren.pk, "xpk": wren.xpk, "rec": sealed_record(&owner, &key, "ROOM", &wren, at), "e": 0, "active": 1});
+        let got = members(&mut a, &store, dir.path(), &[row(10)], false).await;
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            (got[0].name.as_str(), got[0].at, got[0].active),
+            ("wren", 10, true)
+        );
+
+        // The relay serves an older record: the remembered one stands.
+        let got = members(&mut a, &store, dir.path(), &[row(5)], false).await;
+        assert_eq!(got[0].at, 10);
+
+        // A record nobody can read, still active: listed as unverified.
+        let stranger = Identity::generate("x");
+        let bad =
+            json!({"pk": stranger.pk, "xpk": stranger.xpk, "rec": "garbage", "e": 0, "active": 1});
+        let got = members(&mut a, &store, dir.path(), &[bad], false).await;
+        assert!(got[0].unverified && got[0].name.starts_with("unverified-"));
+    }
+}

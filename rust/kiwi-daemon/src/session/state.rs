@@ -108,7 +108,7 @@ impl Session {
             .base_read(&self.home, &room)
             .ok()
             .flatten()
-            .and_then(|b| serde_json::from_value(b).ok());
+            .and_then(|b| kiwi_core::base_wire::base_from_wire(&b));
         if outgrown_cache(&cached, base.as_ref()) {
             let _ = store.log_replace(&room, &[]);
             let _ = store.base_drop(&room);
@@ -132,6 +132,27 @@ impl Session {
             .collect();
         self.log = Some(settled);
         Ok(())
+    }
+
+    /// history.ts openRooms: a base's rooms learned, and its private rooms opened for us.
+    fn open_rooms(&mut self, base: &FoldBase) -> FoldBase {
+        self.reader.learn_base(&base.rooms);
+        if self.reader.rooms.xsk.is_none() || base.secret.as_ref().is_none_or(Vec::is_empty) {
+            return base.clone();
+        }
+        kiwi_core::private_room::open_base_rooms(&mut self.reader.rooms, base)
+    }
+
+    /// snapshots.ts snapshot: the owner's sealed snapshot, opened, with its rooms.
+    async fn snapshot(&mut self, now: i64) -> Option<FoldBase> {
+        let sealed = super::info::sealed_snapshot(&self.access).await.ok()??;
+        let e = sealed.get("e").and_then(Value::as_i64).unwrap_or(0);
+        if self.access.key(e).is_none() {
+            let _ = self.access.refresh_keys(now).await;
+        }
+        let a = &self.access;
+        let base = kiwi_core::snapshot::open_snapshot(&a.room, &a.owner_pk, &a.keys, &sealed)?;
+        Some(self.open_rooms(&base))
     }
 
     /// Opened envelopes as messages, settled into the room cache.
@@ -173,21 +194,47 @@ impl Session {
         let floor = self.base.as_ref().map(|b| b.n).unwrap_or(0);
         let holed = first.is_some_and(|f| f > floor + 1);
         if holed || !self.fetched || last_seq(&log) < self.owed {
-            // The relay's snapshot is offered by kiwi-core's snapshot reader once it lands;
-            // until then a seat with no base reads the log from its cache floor.
-            let hole = holed;
+            let offered = if self.base.is_none() && first.is_none_or(|f| f > 1) {
+                self.snapshot(now).await
+            } else {
+                None
+            };
+            let whole = match &offered {
+                Some(o) if older_rules(o.rules) => self.whole_log(now).await,
+                _ => None,
+            };
+            let fetched = if whole.is_some() { None } else { offered };
+            let floor = self
+                .base
+                .as_ref()
+                .or(fetched.as_ref())
+                .map(|b| b.n)
+                .unwrap_or(0);
+            let hole = first.is_some_and(|f| f > floor + 1);
             let from = if hole {
                 floor
             } else {
                 last_seq(&log).max(floor)
             };
-            let page = history::history(&mut self.access, from, now).await?;
-            let fresh_msgs = self.read_page(&page);
-            let gap = page.first.is_some_and(|f| f > from + 1);
+            let page = match whole {
+                Some(w) if from == 0 => (w, None),
+                _ => {
+                    let p = history::history(&mut self.access, from, now).await?;
+                    let first = p.first;
+                    (self.read_page(&p), first)
+                }
+            };
+            let (fresh_msgs, page_first) = page;
+            let gap = page_first.is_some_and(|f| f > from + 1);
             if gap {
                 self.partial = true;
                 self.base = None;
                 let _ = store.base_drop(&room);
+            } else if let Some(f) = fetched {
+                let _ = store.base_keep(&room, &kiwi_core::base_wire::to_wire(&f));
+                if self.base.is_none() {
+                    self.base = Some(f);
+                }
             }
             let mut next = log;
             if hole {
