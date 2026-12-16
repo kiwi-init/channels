@@ -21,6 +21,7 @@ pub mod people;
 pub mod review;
 pub mod runner;
 pub mod saved;
+pub mod shrink;
 pub mod run;
 pub mod spawn;
 pub mod stream;

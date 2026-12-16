@@ -393,19 +393,28 @@ fn load_attachments(c: &CmdParams) -> Result<(Vec<Value>, Vec<LocalFile>), Failu
         let mime = image_mime(p)
             .ok_or_else(|| fail(format!("{p}: image must be png, jpg, gif or webp")))?;
         let raw = std::fs::read(&at).map_err(|e| fail(format!("{p}: {e}")))?;
-        if raw.len() > MAX_IMAGE_BYTES {
-            return Err(fail(format!(
-                "{p} is {} KB; an image is at most {} KB, and this CLI doesn't shrink images yet: nothing was sent",
-                raw.len().div_ceil(1024),
-                MAX_IMAGE_BYTES / 1024
-            )));
-        }
-        let name = at
+        let file_name = at
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or(p)
             .to_owned();
-        imgs.push(json!({ "name": name, "mime": mime, "data": to_base64(&raw) }));
+        if raw.len() > MAX_IMAGE_BYTES {
+            // loadImages: an image over the limit is compressed to WebP to fit it, not refused.
+            let webp = super::shrink::shrink_to_webp(&raw, MAX_IMAGE_BYTES)
+                .ok_or_else(|| fail(format!("{p} couldn't be read as an image")))?;
+            let stem = std::path::Path::new(&file_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("image")
+                .to_owned();
+            imgs.push(json!({
+                "name": format!("{stem}.webp"),
+                "mime": "image/webp",
+                "data": to_base64(&webp),
+            }));
+            continue;
+        }
+        imgs.push(json!({ "name": file_name, "mime": mime, "data": to_base64(&raw) }));
     }
     let file_paths = paths(c, "attach");
     if file_paths.len() > MAX_FILES {
