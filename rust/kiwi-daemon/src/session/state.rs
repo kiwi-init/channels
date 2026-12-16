@@ -52,6 +52,26 @@ pub struct Session {
     pub guard_floor: Option<Option<GuardFloor>>,
     marked_to: i64,
     marks_unknown: bool,
+    roster: Option<Roster>,
+    healed: bool,
+    rooms_checked_at: i64,
+    roster_checked_at: i64,
+    /// What this seat has seen signed (`seenSettingsAt`), so a relay can't serve older settings.
+    pub seen_marks: serde_json::Map<String, Value>,
+}
+
+/// A look at the channel: the log as held and the state folded from it.
+pub struct View {
+    pub messages: Vec<Message>,
+    pub state: ChannelState,
+}
+
+/// What `unread` found, and what to commit once it has been shown.
+pub struct Unread {
+    pub messages: Vec<Message>,
+    pub state: ChannelState,
+    since: i64,
+    held: Option<i64>,
 }
 
 impl Session {
@@ -72,6 +92,11 @@ impl Session {
             guard_floor: None,
             marked_to: 0,
             marks_unknown: false,
+            roster: None,
+            healed: false,
+            rooms_checked_at: 0,
+            roster_checked_at: 0,
+            seen_marks: serde_json::Map::new(),
         }
     }
 
@@ -108,7 +133,7 @@ impl Session {
             .base_read(&self.home, &room)
             .ok()
             .flatten()
-            .and_then(|b| serde_json::from_value(b).ok());
+            .and_then(|b| kiwi_core::base_wire::base_from_wire(&b));
         if outgrown_cache(&cached, base.as_ref()) {
             let _ = store.log_replace(&room, &[]);
             let _ = store.base_drop(&room);
@@ -132,6 +157,27 @@ impl Session {
             .collect();
         self.log = Some(settled);
         Ok(())
+    }
+
+    /// history.ts openRooms: a base's rooms learned, and its private rooms opened for us.
+    fn open_rooms(&mut self, base: &FoldBase) -> FoldBase {
+        self.reader.learn_base(&base.rooms);
+        if self.reader.rooms.xsk.is_none() || base.secret.as_ref().is_none_or(Vec::is_empty) {
+            return base.clone();
+        }
+        kiwi_core::private_room::open_base_rooms(&mut self.reader.rooms, base)
+    }
+
+    /// snapshots.ts snapshot: the owner's sealed snapshot, opened, with its rooms.
+    async fn snapshot(&mut self, now: i64) -> Option<FoldBase> {
+        let sealed = super::info::sealed_snapshot(&self.access).await.ok()??;
+        let e = sealed.get("e").and_then(Value::as_i64).unwrap_or(0);
+        if self.access.key(e).is_none() {
+            let _ = self.access.refresh_keys(now).await;
+        }
+        let a = &self.access;
+        let base = kiwi_core::snapshot::open_snapshot(&a.room, &a.owner_pk, &a.keys, &sealed)?;
+        Some(self.open_rooms(&base))
     }
 
     /// Opened envelopes as messages, settled into the room cache.
@@ -173,21 +219,47 @@ impl Session {
         let floor = self.base.as_ref().map(|b| b.n).unwrap_or(0);
         let holed = first.is_some_and(|f| f > floor + 1);
         if holed || !self.fetched || last_seq(&log) < self.owed {
-            // The relay's snapshot is offered by kiwi-core's snapshot reader once it lands;
-            // until then a seat with no base reads the log from its cache floor.
-            let hole = holed;
+            let offered = if self.base.is_none() && first.is_none_or(|f| f > 1) {
+                self.snapshot(now).await
+            } else {
+                None
+            };
+            let whole = match &offered {
+                Some(o) if older_rules(o.rules) => self.whole_log(now).await,
+                _ => None,
+            };
+            let fetched = if whole.is_some() { None } else { offered };
+            let floor = self
+                .base
+                .as_ref()
+                .or(fetched.as_ref())
+                .map(|b| b.n)
+                .unwrap_or(0);
+            let hole = first.is_some_and(|f| f > floor + 1);
             let from = if hole {
                 floor
             } else {
                 last_seq(&log).max(floor)
             };
-            let page = history::history(&mut self.access, from, now).await?;
-            let fresh_msgs = self.read_page(&page);
-            let gap = page.first.is_some_and(|f| f > from + 1);
+            let page = match whole {
+                Some(w) if from == 0 => (w, None),
+                _ => {
+                    let p = history::history(&mut self.access, from, now).await?;
+                    let first = p.first;
+                    (self.read_page(&p), first)
+                }
+            };
+            let (fresh_msgs, page_first) = page;
+            let gap = page_first.is_some_and(|f| f > from + 1);
             if gap {
                 self.partial = true;
                 self.base = None;
                 let _ = store.base_drop(&room);
+            } else if let Some(f) = fetched {
+                let _ = store.base_keep(&room, &kiwi_core::base_wire::to_wire(&f));
+                if self.base.is_none() {
+                    self.base = Some(f);
+                }
             }
             let mut next = log;
             if hole {
@@ -254,6 +326,150 @@ impl Session {
         }
     }
 
+    fn is_owner(&self) -> bool {
+        !self.access.owner_pk.is_empty() && self.access.id.pk == self.access.owner_pk
+    }
+
+    /// state.ts members: the roster, read once and again on `refresh`.
+    pub async fn members(&mut self, store: &Store, refresh: bool) -> Result<Roster, Refusal> {
+        if let (Some(r), false) = (&self.roster, refresh) {
+            return Ok(r.clone());
+        }
+        let owner = self.is_owner();
+        let records = super::members::fetch(&mut self.access, store, &self.home, owner).await?;
+        let roster = kiwi_core::member_record::roster_of_records(&records);
+        self.roster = Some(roster.clone());
+        Ok(roster)
+    }
+
+    /// settings.ts rooms() and guard(), from one `/info`. A floor the relay can't give
+    /// stays unknown (None) and is asked for again next time.
+    async fn floors(&mut self, again: bool) {
+        if !again && self.rooms_floor.is_some() && self.guard_floor.is_some() {
+            return;
+        }
+        let Ok(info) = super::info::info(&self.access).await else {
+            return;
+        };
+        let settings = super::info::settings(&mut self.access, &info, &mut self.seen_marks).await;
+        let o = settings.map(Value::Object);
+        if again || self.rooms_floor.is_none() {
+            self.rooms_floor = Some(o.as_ref().and_then(kiwi_core::settings::rooms));
+        }
+        if self.guard_floor.is_none() {
+            self.guard_floor = Some(o.as_ref().and_then(kiwi_core::settings::guard));
+        }
+    }
+
+    /// state.ts state: synced, with the roster and the floors, folded. A base that a
+    /// newer roster shows was poisoned is dropped once and the log read again; a fold that
+    /// meets rooms or members it doesn't know asks the relay again and folds once more.
+    pub async fn state(&mut self, store: &Store, now: i64) -> Result<View, Refusal> {
+        let mut messages = self.sync(store, now).await?;
+        let mut roster = self.members(store, false).await?;
+        if !self.healed
+            && self
+                .base
+                .as_ref()
+                .is_some_and(|b| kiwi_core::agent_state::poisoned(b, &roster))
+        {
+            self.healed = true;
+            let _ = store.base_drop(&self.room());
+            self.base = None;
+            self.look_again();
+            messages = self.sync(store, now).await?;
+        }
+        self.floors(false).await;
+        let since = self.base.as_ref().map(|b| b.n).unwrap_or(0);
+        let mut state = self.fold(&messages, &roster, now);
+        let unknown_room = state
+            .rejected
+            .iter()
+            .any(|(seq, why)| *seq > self.rooms_checked_at && why.starts_with("no room "));
+        if unknown_room {
+            self.rooms_checked_at = state.head;
+            self.floors(true).await;
+            state = self.fold(&messages, &roster, now);
+        }
+        if kiwi_core::agent_state::strangers(
+            state.rejected.iter().map(|(s, w)| (*s, w.as_str())),
+            since.max(self.roster_checked_at),
+        ) {
+            self.roster_checked_at = state.head;
+            if let Ok(fresh) = self.members(store, true).await {
+                roster = fresh;
+                state = self.fold(&messages, &roster, now);
+            }
+        }
+        Ok(View { messages, state })
+    }
+
+    /// state.ts unread: what this seat hasn't read and wants, past its cursor and seen set.
+    /// Nothing moves until `commit`.
+    pub async fn unread(
+        &mut self,
+        store: &Store,
+        now: i64,
+        d: &kiwi_core::agent_state::Delivery,
+    ) -> Result<Unread, Refusal> {
+        use kiwi_core::agent_state::{narrows, wants};
+        let since = self.cursor(store).await?;
+        let View { messages, state } = self.state(store, now).await?;
+        let me = self.me().to_string();
+        let seen = store
+            .seen_read(&self.home, &self.alias, &me)
+            .unwrap_or_default();
+        let fresh = |m: &&Message| m.seq > since && !seen.contains(&m.seq);
+        let unread: Vec<Message> = messages
+            .iter()
+            .filter(fresh)
+            .filter(|m| wants(&me, m, Some(&state), d))
+            .cloned()
+            .collect();
+        let all = kiwi_core::agent_state::Delivery::default();
+        let held = if narrows(d) {
+            messages
+                .iter()
+                .filter(fresh)
+                .find(|m| wants(&me, m, Some(&state), &all) && !wants(&me, m, Some(&state), d))
+                .map(|m| m.seq)
+        } else {
+            None
+        };
+        Ok(Unread {
+            messages: unread,
+            state,
+            since,
+            held,
+        })
+    }
+
+    /// The commit of an unread look: the cursor moves past what was shown (up to
+    /// `shown_to`, or everything), never past a message held back for another delivery;
+    /// shown messages beyond it are marked seen; the relay hears the last one read.
+    pub async fn commit(&mut self, store: &Store, u: &Unread, shown_to: Option<i64>) {
+        let shown: Vec<&Message> = u
+            .messages
+            .iter()
+            .filter(|m| shown_to.is_none_or(|t| m.seq <= t))
+            .collect();
+        let last = shown.last().map(|m| m.seq);
+        let reach = shown_to.unwrap_or(u.state.head);
+        let up_to = u.since.max(match u.held {
+            Some(h) => reach.min(h - 1),
+            None => reach,
+        });
+        let ahead: Vec<i64> = shown.iter().map(|m| m.seq).filter(|s| *s > up_to).collect();
+        let me = self.me().to_string();
+        let _ = store.cursor_write(&self.home, &self.alias, &me, up_to);
+        if !ahead.is_empty() {
+            let _ = store.seen_mark(&self.home, &self.alias, &me, &ahead);
+        }
+        if let Some(l) = last {
+            self.mark_read(l).await;
+        }
+    }
+
     /// Whether this session's view lost older messages to a gap the relay couldn't fill.
     pub fn partial(&self) -> bool {
         self.partial
@@ -282,6 +498,26 @@ mod tests {
 
     /// A relay stand-in answering `/messages` with seqs above `since`, up to `head`.
     async fn relay(envs: Vec<Value>) -> (String, tokio::task::JoinHandle<()>) {
+        relay_with(envs, json!([])).await
+    }
+
+    fn record(owner: &kiwi_proto::Identity, key: &str, who: &kiwi_proto::Identity) -> Value {
+        let mut rec = json!({"room": "ROOM", "member": who.pk, "mxpk": who.xpk, "name": who.name, "kind": "agent", "at": 1});
+        if who.pk == owner.pk {
+            rec["owner"] = json!(true);
+            rec["kind"] = json!("human");
+        }
+        let signed = Value::Object(owner.sign(rec.as_object().unwrap()).unwrap()).to_string();
+        let sealed = kiwi_proto::crypto::seal_with(
+            key,
+            &signed,
+            &kiwi_core::member_record::record_ad("ROOM"),
+        )
+        .unwrap();
+        json!({"pk": who.pk, "xpk": who.xpk, "rec": sealed, "e": 0, "active": 1})
+    }
+
+    async fn relay_with(envs: Vec<Value>, members: Value) -> (String, tokio::task::JoinHandle<()>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let h = tokio::spawn(async move {
@@ -302,7 +538,8 @@ mod tests {
                     .iter()
                     .filter(|e| e["seq"].as_i64().unwrap() > since)
                     .collect();
-                let body = json!({"messages": list, "head": envs.len()}).to_string();
+                let body =
+                    json!({"messages": list, "head": envs.len(), "members": members}).to_string();
                 let res = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
@@ -342,6 +579,42 @@ mod tests {
         assert_eq!(log.len(), 3);
         let state = again.fold(&log, &Roster::default(), 5_000);
         assert_eq!(state.head, 3);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn unread_then_commit_moves_the_cursor() {
+        let ash = kiwi_proto::Identity::generate("ash");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let envs: Vec<Value> = (1..=3)
+            .map(|s| envelope(&ash, &key, s, &format!("@wren look {s}")))
+            .collect();
+        let wren = kiwi_proto::Identity::generate("wren");
+        let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+        let (url, server) = relay_with(envs, members).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        let access = Access {
+            relay: url,
+            room: "ROOM".into(),
+            owner_pk: ash.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id: wren,
+        };
+        let mut s = Session::new("ch", dir.path().to_path_buf(), access);
+        store.cursor_write(dir.path(), "ch", "wren", 1).unwrap();
+        let d = kiwi_core::agent_state::Delivery::default();
+        let u = s.unread(&store, 5_000, &d).await.unwrap();
+        let seqs: Vec<i64> = u.messages.iter().map(|m| m.seq).collect();
+        assert_eq!(seqs, vec![2, 3]);
+        s.commit(&store, &u, None).await;
+        assert_eq!(
+            store.cursor_read(dir.path(), "ch", "wren").unwrap(),
+            Some(u.state.head.max(1))
+        );
+        let again = s.unread(&store, 5_000, &d).await.unwrap();
+        assert!(again.messages.is_empty());
         server.abort();
     }
 
