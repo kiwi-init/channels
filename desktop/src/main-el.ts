@@ -54,6 +54,7 @@ declare const KIWI_EL_TEST: boolean;
 const IDENTIFIER = KIWI_EL_IDENTIFIER;
 const MAX_DROPPED = 20;
 const mac = process.platform === "darwin";
+const UNUSED_WEB_FEATURES = ["DIPS", "CompressionDictionaryTransport"];
 
 const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.env[name] || undefined : undefined);
 
@@ -65,6 +66,7 @@ app.setName("Channels");
 app.setPath("userData", path.join(dataDir, "web"));
 app.setAppLogsPath(path.join(dataDir, "logs"));
 app.setPath("crashDumps", path.join(dataDir, "crashes"));
+app.commandLine.appendSwitch("disable-features", UNUSED_WEB_FEATURES.join(","));
 crashReporter.start({ uploadToServer: false });
 
 protocol.registerSchemesAsPrivileged([{ scheme: PAGE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
