@@ -1,8 +1,10 @@
 //! The `people` group of commands: see the table in `cmds/mod.rs`. Owned by the people porting thread.
-//! Ported so far: `me color` (profile.ts), `me hello`, `rooms` (channel.ts, formatRooms).
+//! Ported so far: `me color` (profile.ts), `me hello`, `rooms` (channel.ts, formatRooms),
+//! `leave` (channel.ts). `icon` waits on a Session room accessor.
 
 use super::{Out, arg, done, fail, pos};
 use crate::Shared;
+use crate::session::people::OWNER_CANT_LEAVE;
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
 use crate::store::now_ms;
@@ -24,6 +26,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["me", "color"] => color(shared, c).await,
         ["me", "hello"] => hello(shared, c).await,
         ["rooms"] => rooms(shared, c).await,
+        ["leave"] => leave(shared, c).await,
         _ => return None,
     })
 }
@@ -94,6 +97,43 @@ async fn color(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => "cleared your colour".to_string(),
     };
     done(text, json!({ "color": color }))
+}
+
+/// `kiwi leave`: this seat leaves the channel and its key is forgotten here (channel.ts leave).
+async fn leave(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, agent) = session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
+    let mut s = seat.lock().await;
+    let me = s.me().to_string();
+    let (back, failed) = s
+        .leave(&shared.store, &shared.home)
+        .await
+        .map_err(|e| match e {
+            crate::session::send::SendError::Rejected(m) if m == OWNER_CANT_LEAVE => fail(m),
+            other => fail(other.text()),
+        })?;
+    let mut lines = Vec::new();
+    if !back.is_empty() {
+        let ids: Vec<String> = back.iter().map(|id| format!("T{id}")).collect();
+        lines.push(format!(
+            "back on the board, the lead told: {}",
+            ids.join(", ")
+        ));
+    }
+    lines.push(format!(
+        "{me} left \"{alias}\"; its key is gone from this machine"
+    ));
+    done(
+        lines.join("\n"),
+        json!({
+            "left": alias,
+            "member": me,
+            "handedBack": back,
+            "handBackError": failed,
+        }),
+    )
 }
 
 /// `kiwi rooms`: the side rooms you can post in, with their message counts (channel.ts rooms,
