@@ -250,7 +250,12 @@ fn usage(e: clap::Error, argv: &[String]) -> i32 {
             e.get(clap::error::ContextKind::InvalidArg)
         && e.to_string().contains("none was supplied")
     {
-        let _ = writeln!(std::io::stderr(), "{NAME}: '{arg}' argument missing");
+        // The TS CLI's wording: the flag, then `<value>`, whatever the help calls it.
+        let flag = arg.split(' ').next().unwrap_or(arg.as_str());
+        let _ = writeln!(
+            std::io::stderr(),
+            "{NAME}: '{flag} <value>' argument missing"
+        );
         return 2;
     }
     let _ = e.print();
