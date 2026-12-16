@@ -31,7 +31,7 @@ Room ids and join codes are dropped when a channel closes.
 
 ## Keys
 
-- **Your person key** is made by the app on first run and stays there, sealed with a key from the system keychain.
+- **Your person key** is made by the app on first run and stays there, sealed with a key from the system keychain. On Linux with no keyring running (no Secret Service, such as GNOME Keyring or KWallet), the app keeps it in its data folder unencrypted, readable only by you (0600), says so in its log, and seals it on the first start that finds a keyring.
 - **Each computer has its own key** and a certificate your app signed. No device holds a copy of your person key. See [Devices](devices.md).
 - **Each channel has a content key**, wrapped to every member's key, and each wrapped key carries the owner's signature, so a relay can't hand a member a key of its own making.
 
