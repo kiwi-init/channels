@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { isTopic, MEMORY_MAX, memoryOf, summaryOf, topicOf, type MemoryNote } from "@kiwi/core/memory.ts"
 
 import { t } from "~/i18n/i18n"
@@ -17,6 +17,8 @@ export const notesShown = (notes: readonly MemoryNote[], query: string): readonl
   return q ? notes.filter((n) => `${n.topic}\n${n.text}`.toLowerCase().includes(q)) : notes
 }
 
+type Refocus = { kind: "new" } | { kind: "note"; topic: string } | { kind: "gone"; topic: string; index: number }
+
 const whoOf = (channel: Channel, name: string): string => shown(channel.people.find((p) => p.name === name) ?? { name })
 
 export function MemoryPage({ channel }: { channel: Channel }) {
@@ -27,6 +29,31 @@ export function MemoryPage({ channel }: { channel: Channel }) {
   const [query, setQuery] = useState("")
   const can = channel.youOwn || !!channel.youTrusted
   const shown = notesShown(notes, query)
+  const root = useRef<HTMLDivElement>(null)
+  const refocus = useRef<Refocus | null>(null)
+  useEffect(() => {
+    const want = refocus.current
+    if (!want) return
+    const at = document.activeElement
+    if (at && at !== document.body && !root.current?.contains(at)) return void (refocus.current = null)
+    const heads = [...(root.current?.querySelectorAll<HTMLElement>(".v2-mem-head") ?? [])]
+    const add = root.current?.querySelector<HTMLElement>(".v2-mem-new") ?? null
+    const index = (topic: string): number => shown.findIndex((n) => n.topic === topic)
+    if (want.kind === "new") {
+      if (!add) return
+      add.focus()
+    } else if (want.kind === "note") {
+      const head = heads[index(want.topic)]
+      if (!head) return
+      head.focus()
+    } else {
+      const still = index(want.topic)
+      if (still >= 0) return void heads[still]?.focus()
+      const next = heads[want.index] ?? heads[want.index - 1] ?? add
+      next?.focus()
+    }
+    refocus.current = null
+  })
   // A note kept under an older plain key moves to memory.TOPIC when it's saved.
   const save = (topic: string, text: string, was = "") => {
     haptic("generic")
@@ -36,11 +63,12 @@ export function MemoryPage({ channel }: { channel: Channel }) {
   }
   const forget = (note: MemoryNote) => {
     haptic("levelChange")
+    refocus.current = { kind: "gone", topic: note.topic, index: shown.indexOf(note) }
     app.actions.clearFact(channel.code, note.key)
     setOpen(null)
   }
   return (
-    <div className="v2-mem">
+    <div className="v2-mem" ref={root}>
       <div className="v2-mem-bar">
         {notes.length >= SEARCH_FROM && (
           <label className="v2-mem-search">
@@ -58,9 +86,13 @@ export function MemoryPage({ channel }: { channel: Channel }) {
       {adding && (
         <NoteEditor
           taken={notes.map((n) => n.topic)}
-          onCancel={() => setAdding(false)}
+          onCancel={() => {
+            refocus.current = { kind: "new" }
+            setAdding(false)
+          }}
           onSave={(topic, text) => {
             save(topic, text)
+            refocus.current = { kind: "note", topic }
             setAdding(false)
             setOpen(topic)
           }}
