@@ -64,6 +64,7 @@ pub mod steps;
 pub mod task_list;
 pub mod task_snapshot;
 pub mod text_limit;
+pub mod update;
 pub mod versions;
 pub mod wake;
 pub mod wire;
