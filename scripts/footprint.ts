@@ -349,7 +349,7 @@ for await (const chunk of Bun.stdin.stream()) {
       content = JSON.parse(line)?.message?.content ?? line;
     } catch {}
     if (typeof content !== "string") content = JSON.stringify(content);
-    note({ ev: "input" });
+    note({ ev: "input", asks: content.includes("listen --now") });
     if (!installed && ${blobMb} > 0) {
       installed = true;
       const dir = "node_modules/.footprint";
@@ -361,6 +361,7 @@ for await (const chunk of Bun.stdin.stream()) {
       const r = Bun.spawnSync(cmd, { env: process.env, stdout: "pipe", stderr: "pipe" });
       const out = r.stdout.toString();
       const hit = /^#(\\d+)\\s/m.exec(out);
+      if (!hit) note({ ev: "listened", code: r.exitCode, out: out.slice(0, 200), err: r.stderr.toString().slice(0, 300) });
       if (hit) {
         const sent = Bun.spawnSync(["kiwi", "reply", hit[1], "done with #" + hit[1]], { env: process.env, stdout: "pipe", stderr: "pipe" });
         note({ ev: "replied", code: sent.exitCode, err: sent.stderr.toString().slice(0, 300) });
@@ -708,6 +709,7 @@ async function main(): Promise<void> {
       for (const h of workers) {
         const ended = await kiwi(["end", h, "footprint run: the work is done"], asLead);
         if (ended.code !== 0) notes.push(`\`kiwi end ${h}\` failed: ${(ended.err || ended.out).trim().slice(0, 300)}`);
+        else if (!/^ended @/m.test(ended.out)) notes.push(`\`kiwi end ${h}\` said: ${ended.out.trim().slice(0, 300)}`);
       }
       await until(
         async () => {
