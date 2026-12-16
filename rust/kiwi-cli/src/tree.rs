@@ -375,6 +375,15 @@ pub struct Send {
     /// A direct message to one other member, by name
     #[arg(long, value_name = "NAME")]
     pub dm: Option<String>,
+    /// With --human: a browser link a person finishes, https with no user name or password
+    #[arg(long, value_name = "URL")]
+    pub handoff: Option<String>,
+    /// With --handoff: the site's name (the link's host when missing)
+    #[arg(long, value_name = "NAME")]
+    pub vendor: Option<String>,
+    /// With --handoff: how long the link stays open (10m when missing, 60m at most)
+    #[arg(long, value_name = "DURATION")]
+    pub expires: Option<String>,
     /// An image to attach
     #[arg(long, value_name = "PATH")]
     pub image: Vec<String>,
