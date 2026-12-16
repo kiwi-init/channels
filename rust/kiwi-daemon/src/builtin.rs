@@ -45,6 +45,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["agent"] => agents(shared),
         ["agent", "start"] => start(shared, c).await,
         ["agent", "spawn"] => crate::cmds::spawn::cmd(shared, c).await,
+        ["agent", "fork"] => crate::cmds::spawn::fork(shared, c).await,
         ["agent", "end"] => end(shared, c).await,
         ["schedule"] => crate::cmds::work::schedule(shared, c).await,
         ["schedule", "add"] => schedule_add(shared, c),

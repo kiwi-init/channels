@@ -1238,6 +1238,313 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(lines.join("\n"), Value::Object(data))
 }
 
+const FORK_USAGE: &str = "usage: kiwi fork ROOM [--at TIME] [--commit SHA] [--harness H] [--model ID] [--effort LEVEL] [--folder DIR] [--json] (ROOM: spec:12, 12 for spec #12, or a room's name)";
+
+fn parse_when(s: &str) -> Option<i64> {
+    if let Ok(t) = s.parse::<jiff::Timestamp>() {
+        return Some(t.as_millisecond());
+    }
+    if let Ok(d) = s.parse::<jiff::civil::Date>() {
+        return d
+            .at(0, 0, 0, 0)
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .ok()
+            .map(|z| z.timestamp().as_millisecond());
+    }
+    s.parse::<jiff::civil::DateTime>()
+        .ok()?
+        .to_zoned(jiff::tz::TimeZone::system())
+        .ok()
+        .map(|z| z.timestamp().as_millisecond())
+}
+
+fn fork_time(given: Option<&str>, now: i64) -> Option<i64> {
+    let Some(g) = given else {
+        return Some(now);
+    };
+    let n = if !g.is_empty() && g.bytes().all(|b| b.is_ascii_digit()) {
+        g.parse::<i64>().ok()?
+    } else {
+        parse_when(g)?
+    };
+    (n >= 0 && n <= now).then_some(n)
+}
+
+fn spec_of_room(id: &str) -> Option<i64> {
+    let digits = id.strip_prefix("spec:")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+fn iso_utc(ms: i64) -> Option<(String, String)> {
+    let z = jiff::Timestamp::from_millisecond(ms)
+        .ok()?
+        .to_zoned(jiff::tz::TimeZone::UTC);
+    Some((
+        z.strftime("%Y-%m-%d %H:%M").to_string(),
+        z.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    ))
+}
+
+pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let target = match (pos(c, 0), pos(c, 1)) {
+        (Some(t), None) if !t.is_empty() => t.to_string(),
+        _ => return Err(fail(FORK_USAGE)),
+    };
+    let (alias, me) =
+        crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &me)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let (state, messages, signer_id) = {
+        let mut s = seat.lock().await;
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        (view.state, view.messages, s.access.id.clone())
+    };
+    let member = state.members.get(me.as_str());
+    let is_owner = member.is_some_and(|m| m.owner);
+    if !is_owner && !kiwi_core::state::people::fully_trusted(member) {
+        return Err(fail(format!(
+            "only the owner or a person they fully trust makes rooms in {alias}, so only they fork one: ask them, or use Fork from here on the spec's timeline in the app"
+        )));
+    }
+    let room = match target.bytes().all(|b| b.is_ascii_digit()) {
+        true => target
+            .parse::<i64>()
+            .ok()
+            .and_then(|n| state.rooms.get(&kiwi_core::state::rooms::spec_room_id(n))),
+        false => kiwi_core::state::rooms::find_room(&state, &target),
+    }
+    .ok_or_else(|| fail(format!("no room {target} in {alias}")))?;
+    let now = now_ms();
+    let at = fork_time(arg(c, "at"), now).ok_or_else(|| {
+        fail(format!(
+            "--at takes a time that has passed, like 2026-12-09T14:30 or a ms timestamp; {FORK_USAGE}"
+        ))
+    })?;
+    let ask = spec_of_room(&room.id);
+    let point_commit = ask.and_then(|ask| {
+        let owners: Vec<Option<&str>> = kiwi_core::state::specs::spec_tasks(&state.tasks, ask)
+            .iter()
+            .map(|t| t.owner.as_deref())
+            .collect();
+        let seats = kiwi_core::fork_point::fork_seats(owners, state.lead.as_deref());
+        let turns: Vec<kiwi_core::fork_point::ForkTurn> =
+            kiwi_core::outcomes::turns_of(&messages, None, None, None)
+                .into_iter()
+                .map(|t| kiwi_core::fork_point::ForkTurn {
+                    at: t.at,
+                    seat: t.seat,
+                    commit: t.commit,
+                })
+                .collect();
+        kiwi_core::fork_point::fork_point(&turns, &seats, at).and_then(|t| t.commit.clone())
+    });
+    let commit = match arg(c, "commit") {
+        Some(sha) => sha.to_string(),
+        None => point_commit.ok_or_else(|| {
+            fail(format!(
+                "no commit was recorded in #{} before then: pass --commit SHA",
+                room.name
+            ))
+        })?,
+    };
+    if !kiwi_core::fork_names::is_commit(&commit) {
+        return Err(fail("--commit takes a commit hash (7 to 40 hex characters)"));
+    }
+    let cfg = config::load(&shared.home).map_err(fail)?;
+    let ch = config::channel(&cfg, &alias);
+    let ch_str = |k: &str| {
+        ch.and_then(|o| o.get(k))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let code =
+        ch_str("code").ok_or_else(|| fail(format!("{alias} has no join code on this computer")))?;
+    let jc = kiwi_proto::crypto::decode_join_code(&code)
+        .ok_or_else(|| fail(format!("{alias} has no join code on this computer")))?;
+    let pref = chosen_pref(&roles_of(&state.facts.0), None, &given_of(c)).map_err(fail)?;
+    let caller_env = env_of(c);
+    if let Some(needs) = pref.needs.as_deref().filter(|n| !n.is_empty()) {
+        let facts = crate::host::host_facts(&caller_env);
+        let host_card = kiwi_core::wire::Card {
+            os: Some(facts.os),
+            arch: Some(facts.arch),
+            cpu: Some(facts.cpu),
+            memory: Some(facts.memory),
+            tools: (!facts.tools.is_empty()).then_some(facts.tools),
+            ..Default::default()
+        };
+        let missing = fits(Some(&host_card), needs).missing;
+        if !missing.is_empty() {
+            return Err(fail(format!(
+                "this computer doesn't have {}: start the fork on a machine that does",
+                missing.join(", ")
+            )));
+        }
+    }
+    let chosen = pick_model_for(&pref, &caller_env, &state).map_err(fail)?;
+    let taken: Vec<String> = state.members.keys().cloned().collect();
+    let handle = kiwi_core::handles::free_handle(&taken, &mut random_index);
+    let branch = fork_branch(&handle);
+    let folder = match arg(c, "folder") {
+        Some(f) => resolve_path(&expand_tilde(f, &caller_env), &c.cwd),
+        None => c.cwd.clone(),
+    };
+    let folder_str = folder.to_string_lossy().into_owned();
+    let target_dir = shared.home.join("agents").join("forks").join(&handle);
+    let (f, t, b, cm) = (
+        folder.clone(),
+        target_dir.clone(),
+        branch.clone(),
+        commit.clone(),
+    );
+    let made = tokio::task::spawn_blocking(move || git_worktree(&f, &t, &b, Some(&cm)))
+        .await
+        .map_err(|e| fail(e.to_string()))?;
+    let dir = match made {
+        WorktreeOutcome::Created(d) => d,
+        WorktreeOutcome::NotRepo => {
+            return Err(fail(format!(
+                "{folder_str} isn't in a git repository: run kiwi fork from the repo, or pass --folder"
+            )));
+        }
+        WorktreeOutcome::Failed(why) => return Err(fail(why)),
+    };
+    let dir_str = dir.to_string_lossy().into_owned();
+    std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
+
+    let made_id = kiwi_proto::crypto::new_room_id();
+    let made_name = kiwi_core::fork_names::fork_name(
+        state.rooms.values().map(|r| r.name.as_str()),
+        &room.name,
+    );
+    let is_lead = state.lead.as_deref() == Some(me.as_str());
+    {
+        let mut s = seat.lock().await;
+        s.fork_room(
+            &shared.store,
+            &made_id,
+            &made_name,
+            json!({ "room": room.id, "at": at }),
+            &room.name,
+        )
+        .await
+        .map_err(|e| fail(e.text()))?;
+    }
+    let signer = if is_lead || is_owner {
+        Some(signer_id)
+    } else {
+        crate::invite::machine_identity(&shared.home)
+    };
+    let invite = signer.and_then(|by| {
+        crate::invite::mint_invite(&by, &jc.room_id, Some(&handle), None, None, now_ms())
+    });
+    let relay = ch_str("relay").unwrap_or_else(|| relay_of(c, &caller_env));
+    let log_path = agent_log_path(&shared.home, &handle);
+    let log_str = log_path.to_string_lossy().into_owned();
+    note_spawned(&shared.home, &alias, &handle, &me);
+
+    let start_line = said(
+        &handle,
+        Some("Fork"),
+        chosen.harness.as_str(),
+        chosen.model.as_deref(),
+        chosen.effort.as_deref(),
+        &dir_str,
+        &log_str,
+    );
+    let mut data = Map::new();
+    data.insert("room".into(), json!(made_id));
+    data.insert("name".into(), json!(made_name));
+    data.insert("handle".into(), json!(handle));
+    data.insert("commit".into(), json!(commit));
+    data.insert("branch".into(), json!(branch));
+    data.insert("dir".into(), json!(dir_str));
+    data.insert("place".into(), json!(log_str));
+
+    let task = SpawnTask {
+        code,
+        room_id: jc.room_id,
+        owner_fp: jc.owner_fp,
+        relay,
+        alias: Some(alias.clone()),
+        handle: handle.clone(),
+        nick: Some("Fork".to_string()),
+        role: None,
+        invite,
+        dir: dir.clone(),
+        worktree: Some(dir),
+        harness: chosen.harness,
+        model: chosen.model,
+        effort: chosen.effort,
+        log_path,
+        caller_env,
+    };
+    tokio::spawn(run_spawned(shared.clone(), task));
+
+    {
+        let mut s = seat.lock().await;
+        let body = kiwi_core::fork_names::fork_kickoff(&kiwi_core::fork_names::Kickoff {
+            handle: &handle,
+            room: &room.name,
+            at_text: &iso_utc(at).map(|(a, _)| a).unwrap_or_default(),
+            commit: &commit,
+            branch: &branch,
+            ask,
+        });
+        s.post_msg(
+            &shared.store,
+            &body,
+            kiwi_core::send::SendOptions {
+                room: Some(made_id.clone()),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|e| fail(e.text()))?;
+    }
+
+    let when = iso_utc(at).map(|(_, iso)| iso).unwrap_or_default();
+    let short: String = commit.chars().take(12).collect();
+    let mut lines = vec![
+        format!("#{made_name} forks #{} at {when}, from {short}.", room.name),
+        start_line,
+    ];
+    if c.json {
+        return done(lines.join("\n"), Value::Object(data));
+    }
+    let until = tokio::time::Instant::now() + Duration::from_millis(WAIT_MS);
+    let mut joined_ok = false;
+    while tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(POLL_MS)).await;
+        let mut s = seat.lock().await;
+        s.look_again();
+        if let Ok(v) = s.state(&shared.store, now_ms()).await {
+            if v.state.members.get(&handle).is_some_and(|m| m.active) {
+                joined_ok = true;
+                break;
+            }
+        }
+    }
+    if joined_ok {
+        lines.push(format!(
+            "{handle} joined. Give it work: kiwi task add \"…\" --owner {handle}"
+        ));
+    } else {
+        lines.push(format!(
+            "{handle} is still joining: the app lets it in on its own, with nothing for a person to approve. Check with kiwi status --all."
+        ));
+    }
+    done(lines.join("\n"), Value::Object(data))
+}
+
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if pos(c, 0).is_some() {
         return Err(fail(usage()));

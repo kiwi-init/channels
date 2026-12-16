@@ -858,8 +858,22 @@ pub enum AgentCmd {
         #[arg(long)]
         force: bool,
     },
-    /// A new agent from this one's context
-    Fork { name: String },
+    /// A room forked from a past point, with a new agent in its own worktree
+    Fork {
+        room: String,
+        #[arg(long)]
+        at: Option<String>,
+        #[arg(long, value_name = "SHA")]
+        commit: Option<String>,
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long)]
+        folder: Option<String>,
+    },
     /// An invite code for a new agent
     Invite {
         #[arg(long)]
