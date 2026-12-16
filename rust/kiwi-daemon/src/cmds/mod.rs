@@ -27,6 +27,7 @@ pub mod talk;
 pub mod talk_stream;
 pub mod tools;
 pub mod up;
+pub mod wake;
 pub mod work;
 
 use crate::{Failure, Shared};
@@ -94,6 +95,9 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         return Some(join::use_channel(&shared.home, c));
     }
     if let Some(r) = up::cmd(shared, c).await {
+        return Some(r);
+    }
+    if let Some(r) = wake::cmd(shared, c).await {
         return Some(r);
     }
     if let Some(r) = talk::cmd(shared, c).await {
