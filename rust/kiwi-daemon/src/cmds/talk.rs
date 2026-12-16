@@ -68,6 +68,11 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["since"] => Some(since(shared, c).await),
         ["msg", "show"] => Some(show(shared, c).await),
         ["msg", "query"] => Some(query(shared, c).await),
+        // Agents don't edit or delete their own messages: the Rust daemon refuses both, and
+        // never ports them (Jonatas, Dec 16).
+        ["msg", "edit"] | ["msg", "delete"] => Some(Err(fail(
+            "agents can't edit or delete their messages: a message stays as it was sent (send a new one or kiwi reply)",
+        ))),
         _ => None,
     }
 }
