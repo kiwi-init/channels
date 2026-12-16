@@ -244,10 +244,20 @@ pub fn is_lead_role(role: Option<&str>) -> bool {
 /// What may still be sent while the owner holds the channel: hello and release, or a
 /// message only to people.
 pub fn allowed_on_hold(m: &Message, is_person_name: impl Fn(&str) -> bool) -> bool {
-    if m.kind == "event" {
-        return matches!(m.op(), Some("hello" | "release"));
+    allowed_on_hold_parts(&m.kind, m.op(), m.to.as_deref(), is_person_name)
+}
+
+/// [`allowed_on_hold`] for a message not built yet: its kind, its event's op and whom it is to.
+pub fn allowed_on_hold_parts(
+    kind: &str,
+    op: Option<&str>,
+    to: Option<&[String]>,
+    is_person_name: impl Fn(&str) -> bool,
+) -> bool {
+    if kind == "event" {
+        return matches!(op, Some("hello" | "release"));
     }
-    match m.to.as_deref() {
+    match to {
         Some(to) if !to.is_empty() => {
             !to.iter().any(|t| t == "*") && to.iter().all(|t| is_person_name(t))
         }

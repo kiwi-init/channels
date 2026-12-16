@@ -1,6 +1,7 @@
 //! Port of packages/core/src/format.ts: the pure text helpers reentry, routing and the
 //! brief need (`ago`, `markedText`, `taskStateWord`, `describeEvent` and what they call).
-//! The status and task views (formatStatus, heldLine, handedLines) stay in TS for now.
+//! Also the status view (`formatStatus`, `statusJson` and what they call). The task views
+//! (formatTasks, formatTask) stay in TS for now.
 //!
 //! Events are raw JSON (`Message.ev`) until kiwi-proto's typed events land, so this reads
 //! them the way the TS reads its typed events: a field that is missing is `undefined`.
@@ -139,6 +140,16 @@ fn inline_of(ev: &Value, k: &str, max: i64) -> String {
     inline_opt(str_of(ev, k), max)
 }
 
+/// `Number(x.toFixed(1))`. Rust's `{:.1}` rounds an exact tie (1.25) to even; `toFixed`
+/// picks the larger neighbour (1.3). Ties are exactly the odd multiples of 0.25.
+fn to_fixed_1(x: f64) -> f64 {
+    let q = x * 4.0;
+    if q.is_finite() && q.fract() == 0.0 && q.rem_euclid(2.0) == 1.0 {
+        return ((x * 10.0).floor() + 1.0) / 10.0;
+    }
+    format!("{x:.1}").parse().unwrap_or(x)
+}
+
 pub fn tokens_word(n: f64) -> String {
     let k = js_round(n / 1_000.0);
     if k < 1.0 {
@@ -148,9 +159,7 @@ pub fn tokens_word(n: f64) -> String {
         return format!("{}k", num_text(k));
     }
     let m = n / 1_000_000.0;
-    // `Number(x.toFixed(1))`
-    let fixed: f64 = format!("{m:.1}").parse().unwrap_or(m);
-    format!("{}M", num_text(fixed))
+    format!("{}M", num_text(to_fixed_1(m)))
 }
 
 pub fn ago(ts: i64, now: i64) -> String {
@@ -2013,6 +2022,1000 @@ pub fn handed_note(
 
 // ---- end of format port G ----
 
+// ---- added by status port M: `kiwi status` and `kiwi status --json` ----
+
+use std::collections::HashMap;
+
+use indexmap::IndexSet;
+use serde::{Deserialize, Serialize};
+
+use crate::serde_util::OMap;
+
+/// "review by mac" / "review by anyone who hasn't worked on it".
+fn review_phrase(review: &str) -> String {
+    if review == "*" {
+        "review by anyone who hasn't worked on it".to_owned()
+    } else {
+        format!("review by {}", inline_text(review, 40))
+    }
+}
+
+/// `runsStatus`: what the owner signed as running an agent.
+pub fn runs_status(runs: &crate::state::types::Runs) -> String {
+    format!(
+        "runs {} (owner-signed)",
+        crate::membership::runs_line(Some(runs))
+    )
+}
+
+/// `droppedCount`: how many messages every view leaves out: forged, or against what the
+/// owner allows.
+pub fn dropped_count(state: &ChannelState) -> usize {
+    state
+        .trust
+        .values()
+        .filter(|t| crate::wire::ignored(Some(**t)))
+        .count()
+}
+
+/// `s.padEnd(n)`, counting UTF-16 units.
+fn pad_end(s: &str, n: usize) -> String {
+    let len = js::len(s);
+    if len >= n {
+        s.to_owned()
+    } else {
+        format!("{s}{}", " ".repeat(n - len))
+    }
+}
+
+/// `taskLine`: one task as status lists it.
+fn task_line(state: &ChannelState, t: &Task, now: i64) -> String {
+    let owner = match (
+        t.owner.as_deref().filter(|o| !o.is_empty()),
+        t.left_by.as_deref().filter(|l| !l.is_empty()),
+    ) {
+        (Some(o), _) => format!(" @{}", inline_text(o, 40)),
+        (None, Some(l)) => format!(" ({} left)", inline_text(l, 40)),
+        _ => String::new(),
+    };
+    let review = match t.review.as_deref().filter(|r| !r.is_empty()) {
+        Some(r) if t.state != TaskState::Done && t.state != TaskState::Landing => {
+            format!(" [{}]", review_phrase(r))
+        }
+        _ => String::new(),
+    };
+    let stage = crate::stage::stage_of(state, t);
+    let evidence = if stage.pr.is_some() || stage.declared {
+        format!(" · {}", crate::stage::stage_text(state, &stage))
+    } else {
+        String::new()
+    };
+    let waits = crate::prs::landing_waits(t)
+        .filter(|w| !w.is_empty())
+        .map(|w| format!(" · {w}"))
+        .unwrap_or_default();
+    let status = crate::status::status_of(state, t);
+    let word = crate::status::status_word(status.status, status.release.as_deref());
+    let mover = crate::mover::mover_of(state, t, now);
+    format!(
+        "  {} {}{owner} {}{review}{evidence}{waits}{}{}",
+        pad_end(&task_id(t.id), 5),
+        pad_end(&word, 9),
+        inline_text(&t.title, 200),
+        crate::mover::mover_tag(t.owner.as_deref(), mover.as_ref()),
+        quiet_tag(state, t, now)
+    )
+}
+
+fn quiet_tag(state: &ChannelState, t: &Task, now: i64) -> String {
+    crate::clock::clock_of(state, t, now)
+        .and_then(|c| crate::clock::quiet_text(&c, state.quiet_ms))
+        .map(|q| format!(" · {q}"))
+        .unwrap_or_default()
+}
+
+/// `reviewRuleWarning`: repos that still require the retired review check `check`.
+pub fn review_rule_warning(state: &ChannelState, check: &str) -> Option<String> {
+    let repos = crate::prs::review_still_required(state, check);
+    if repos.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "warning: {} still require{} {check}, which Kiwi has retired: it answers every pull request there green until the requirement is gone (an owner step: remove it from the repo's ruleset)",
+        repos.join(", "),
+        if repos.len() == 1 { "s" } else { "" }
+    ))
+}
+
+/// `askLine`: the ask a group of tasks serves, or "unfiled".
+pub fn ask_line(head: Option<&crate::state::types::AskHead>) -> String {
+    let Some(head) = head else {
+        return "unfiled (no person's message holds these)".to_owned();
+    };
+    let goal = head.goal.as_deref().filter(|g| !g.is_empty());
+    let words = inline_text(&head.words, if goal.is_some() { 60 } else { 120 });
+    let said = format!(
+        "#{} {}: {}",
+        head.id,
+        inline_text(&head.by, 40),
+        if words.is_empty() {
+            "(no text)".to_owned()
+        } else {
+            format!("“{words}”")
+        }
+    );
+    match goal {
+        Some(g) => format!("{} (from {said})", inline_text(g, 80)),
+        None => said,
+    }
+}
+
+fn grouped_lines(state: &ChannelState, tasks: &[&Task], indent: &str, now: i64) -> Vec<String> {
+    crate::state::asks::ask_groups(state, tasks)
+        .into_iter()
+        .flat_map(|g| {
+            std::iter::once(format!("{indent}{}", ask_line(g.head))).chain(
+                g.tasks
+                    .into_iter()
+                    .map(|t| format!("{indent}{}", task_line(state, t, now)))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect()
+}
+
+/// `leaseLine`: `build.cmd: you, 5h left: note · next: win`.
+pub fn lease_line(l: &crate::state::types::Lease, me: &str, now: i64) -> String {
+    let who = |n: &str| {
+        if n == me {
+            "you".to_owned()
+        } else {
+            inline_text(n, 40)
+        }
+    };
+    let held = match l.holder.as_deref().filter(|h| !h.is_empty()) {
+        Some(h) => format!(
+            "{}, {}{}",
+            who(h),
+            left(l.until, now),
+            l.note
+                .as_deref()
+                .filter(|n| !n.is_empty())
+                .map(|n| format!(": {}", inline_text(n, 120)))
+                .unwrap_or_default()
+        ),
+        None => "free".to_owned(),
+    };
+    let next = if l.queue.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " · next: {}",
+            l.queue
+                .iter()
+                .map(|q| who(&q.name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    format!("{}: {held}{next}", l.name)
+}
+
+/// A seat that is online, as its presence says (`Snapshot["online"]`'s values, with the
+/// `unarmed` and `untaken` marks `presenceWords` reads).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Online {
+    pub client: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<crate::wire::Reach>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unarmed: Option<crate::wire::Unarmed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untaken: Option<crate::wire::Unarmed>,
+}
+
+fn wake_via(wake: Option<&str>) -> Option<crate::wake::WakeVia> {
+    wake.and_then(crate::wake::WakeVia::parse)
+}
+
+/// `presenceAnswers`: whether a seat online answers what is sent to it.
+pub fn presence_answers(on: &Online) -> bool {
+    on.client != "daemon"
+        || on.reach != Some(crate::wire::Reach::Unreachable)
+        || (wake_via(on.wake.as_deref()).is_some()
+            && !crate::wake::wakes_in_session(on.wake.as_deref()))
+}
+
+/// `presenceWords`: how a seat online is reached, as status says it.
+pub fn presence_words(on: &Online, now: i64) -> String {
+    if on.client != "daemon" {
+        return format!("online ({})", inline_text(&on.client, 40));
+    }
+    let wake = match wake_via(on.wake.as_deref()) {
+        Some(via) => format!("wakes via {}", crate::wake::wake_words(via)),
+        None if on.reach == Some(crate::wire::Reach::Running) => {
+            "working; reads its messages when this turn ends".to_owned()
+        }
+        None => "can't be woken".to_owned(),
+    };
+    let for_ = |since: i64| {
+        let a = ago(since, now);
+        a.strip_suffix(" ago").map(str::to_owned).unwrap_or(a)
+    };
+    let unarmed = match crate::wire::unarmed_alert(on.unarmed.as_ref(), now) {
+        Some(alert) => format!(
+            " · listener not armed for {}: {}",
+            for_(on.unarmed.as_ref().map_or(now, |u| u.since)),
+            inline_text(alert, 200)
+        ),
+        None => String::new(),
+    };
+    let untaken = match &on.untaken {
+        Some(u) => format!(
+            " · wake not taken for {}: {}",
+            for_(u.since),
+            inline_text(&u.why, 300)
+        ),
+        None => String::new(),
+    };
+    format!(
+        "{} · {wake} · {}{unarmed}{untaken}",
+        if presence_answers(on) {
+            "reachable"
+        } else {
+            "not listening"
+        },
+        match on.read_at {
+            None => "not read yet".to_owned(),
+            Some(at) => format!("read {}", ago(at, now)),
+        }
+    )
+}
+
+/// `Snapshot`: what `kiwi status` renders. `online` and `local_seat_notes` come from the
+/// caller (presence from the relay, and the seats on this computer that aren't
+/// listening); `now` is the clock (TS defaults it to `Date.now()`).
+#[derive(Clone, Copy, Debug)]
+pub struct Snapshot<'a> {
+    pub alias: &'a str,
+    pub check: &'a str,
+    pub me: &'a str,
+    pub state: &'a ChannelState,
+    pub online: &'a OMap<String, Online>,
+    pub local_seat_notes: Option<&'a OMap<String, String>>,
+    pub unread: i64,
+    pub now: i64,
+    pub all: bool,
+}
+
+/// `memberJson`: one member as `kiwi status --json` gives it.
+pub fn member_json(state: &ChannelState, name: &str, online: &OMap<String, Online>) -> Value {
+    let m = state.members.get(name);
+    let on = online.get(name);
+    let persona = m.and_then(|m| m.persona.as_ref());
+    let about = inline_text(persona.map_or("", |p| p.instructions.as_str()), 200);
+    let kind = match m.and_then(|m| m.kind) {
+        Some(k) => k.as_str(),
+        None if m.is_some_and(|m| m.owner) => "human",
+        None => "agent",
+    };
+    let sponsor = m.and_then(|m| m.sponsor.as_ref()).map_or(Value::Null, |s| {
+        let h = inline_text(s.handle.as_deref().unwrap_or(&s.name), 80);
+        if h.is_empty() {
+            Value::Null
+        } else {
+            Value::String(h)
+        }
+    });
+    let to = |x: Result<Value, serde_json::Error>| x.unwrap_or(Value::Null);
+    serde_json::json!({
+        "name": name,
+        "role": persona.map(|p| p.name.clone()),
+        "about": if about.is_empty() { None } else { Some(about) },
+        "kind": kind,
+        "owner": m.is_some_and(|m| m.owner),
+        "sponsor": sponsor,
+        "color": crate::state::people::color_of(state, name),
+        "scopes": m.map(|m| to(serde_json::to_value(&m.scopes))),
+        "online": on.is_some_and(presence_answers),
+        "reach": on.and_then(|o| o.reach),
+        "readAt": on.and_then(|o| o.read_at),
+        "lastSeen": m.map(|m| m.last_seen),
+        "load": crate::load::load_json(&crate::load::member_load(state, name)),
+        "card": m.and_then(|m| m.card.as_ref()).map(|c| to(serde_json::to_value(c))),
+        "runs": m.and_then(|m| m.runs.as_ref()).map(|r| to(serde_json::to_value(r))),
+        "persona": persona.map(|p| serde_json::json!({
+            "name": p.name,
+            "role": to(serde_json::to_value(p.role)),
+            "capabilities": to(serde_json::to_value(&p.capabilities)),
+            "askPeople": crate::personality::asks_people(p),
+            "areas": p.areas,
+        })),
+    })
+}
+
+/// `kiwi status --json`: the members a lead routes work between, by role and load.
+/// `online` is presence from the relay; `now` is the clock the agents' states and the
+/// unplaced tasks are read at (TS reads `Date.now()`).
+pub fn status_json(
+    alias: &str,
+    me: &str,
+    state: &ChannelState,
+    online: &OMap<String, Online>,
+    unread: i64,
+    now: i64,
+) -> Value {
+    let mut names: Vec<&str> = state
+        .members
+        .values()
+        .filter(|m| m.active)
+        .map(|m| m.name.as_str())
+        .collect();
+    names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    let mut standbys: Vec<&String> = state.standbys.keys().collect();
+    standbys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    let leases: Vec<Value> = state
+        .leases
+        .values()
+        .map(|l| {
+            let held = l.holder.as_deref().is_some_and(|h| !h.is_empty());
+            serde_json::json!({
+                "name": l.name,
+                "holder": l.holder,
+                "until": if held { Some(l.until) } else { None },
+                "note": l.note,
+                "queue": l.queue.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let hold = state.hold.as_ref().map(|h| {
+        serde_json::json!({
+            "by": h.by,
+            "at": if h.at != 0 { Some(h.at) } else { None },
+            "note": h.note,
+        })
+    });
+    let agents = crate::agent_states::agent_states(state, |n| online.contains_key(n), now);
+    serde_json::json!({
+        "channel": alias,
+        "me": me,
+        "head": state.head,
+        "unread": unread,
+        "lead": state.lead,
+        "homeLead": state.home_lead,
+        "standbys": standbys,
+        "charter": state.charter.as_ref().map(|c| c.text.as_str()),
+        "repos": state.repos,
+        "leases": leases,
+        "hold": hold,
+        "human": crate::state::people::human_of(&state.members, me),
+        "members": names.iter().map(|n| member_json(state, n, online)).collect::<Vec<_>>(),
+        "agents": agents.iter().map(crate::agent_states::agent_json).collect::<Vec<_>>(),
+        "unplaced": crate::agent_states::unplaced_tasks(state, now).into_iter().map(task_id).collect::<Vec<_>>(),
+    })
+}
+
+/// `heldLine`: an open ask's kind and the work it holds.
+fn held_line(state: &ChannelState, a: &Message) -> String {
+    let held: Vec<String> = crate::state::asks::held_by(state, a.task, a.holds.as_deref())
+        .into_iter()
+        .map(|id| {
+            if state.tasks.contains_key(&id) {
+                task_id(id)
+            } else {
+                format!("#{id}")
+            }
+        })
+        .collect();
+    let kind = if a.has_extra("step") {
+        " [step]".to_owned()
+    } else {
+        match a.decision.as_deref().filter(|d| !d.is_empty()) {
+            Some(d) => format!(" [{d}]"),
+            None => String::new(),
+        }
+    };
+    format!(
+        "{kind}{}",
+        if held.is_empty() {
+            String::new()
+        } else {
+            format!(" · holds {}", held.join(", "))
+        }
+    )
+}
+
+/// `HELD`: `^(T\d+|#\d+)$`.
+fn held_ref(h: &str) -> bool {
+    let digits = h.strip_prefix('T').or_else(|| h.strip_prefix('#'));
+    digits.is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `handedLines`: a decision handed to `me`, as status lists it.
+fn handed_lines(h: &crate::state::asks::HandedAsk, now: i64) -> Vec<String> {
+    let (ask, handed) = (h.ask, &h.handed);
+    let kind = if handed.step.is_some() {
+        " [step]".to_owned()
+    } else {
+        match handed.decision.as_deref().filter(|d| !d.is_empty()) {
+            Some(d) => format!(" [{d}]"),
+            None => String::new(),
+        }
+    };
+    let held: Vec<&str> = handed
+        .holds
+        .iter()
+        .map(String::as_str)
+        .filter(|h| held_ref(h))
+        .collect();
+    let under = match &handed.step {
+        Some(step) => format!(
+            "a step for a person: {} · why an agent can't: {}",
+            inline_text(&step.why, 140),
+            inline_text(&step.needs_person, 140)
+        ),
+        None => handed
+            .choices
+            .iter()
+            .map(|c| inline_text(c, 80))
+            .collect::<Vec<_>>()
+            .join(" · "),
+    };
+    let area = match handed.area.as_deref().filter(|a| !a.is_empty()) {
+        Some(a) => format!(" · area {}", serde_json::to_string(a).unwrap_or_default()),
+        None => String::new(),
+    };
+    let mut lines = vec![format!(
+        "  #{} {}, {}{kind}{area}{}: {}",
+        ask.seq,
+        inline_text(&ask.from, 40),
+        ago(ask.rts.unwrap_or(ask.ts), now),
+        if held.is_empty() {
+            String::new()
+        } else {
+            format!(" · holds {}", held.join(", "))
+        },
+        inline_text(&handed.question, 140)
+    )];
+    if !under.is_empty() {
+        lines.push(format!("      {under}"));
+    }
+    lines
+}
+
+/// `kiwi status`: everything an agent needs before deciding what to do next.
+pub fn format_status(snap: &Snapshot) -> String {
+    let Snapshot {
+        alias,
+        check,
+        me,
+        state,
+        online,
+        local_seat_notes,
+        unread,
+        now,
+        all,
+    } = *snap;
+    let utf16 = |a: &&str, b: &&str| a.encode_utf16().cmp(b.encode_utf16());
+    let mut out: Vec<String> = Vec::new();
+    let me_m = state.members.get(me);
+    out.push(format!(
+        "channel {alias} · you are {me}{} · head #{}{}",
+        me_m.and_then(|m| m.persona.as_ref())
+            .map(|p| format!(" ({})", inline_text(&p.name, 80)))
+            .unwrap_or_default(),
+        state.head,
+        if unread != 0 {
+            format!(" · {unread} unread")
+        } else {
+            String::new()
+        }
+    ));
+    if let Some(hold) = hold_line(state, now) {
+        out.push(hold);
+    }
+    if let Some(c) = &state.compact {
+        out.push(format!(
+            "history compacted through #{} by {}: {} (kiwi compact shows it all)",
+            c.through,
+            inline_text(&c.by, 40),
+            inline_text(&c.summary, 400)
+        ));
+    }
+    if let Some(m) = me_m.filter(|m| preset_of(&m.scopes) != Some(Preset::Full)) {
+        out.push(format!("the owner lets you: {}", may_do(&m.scopes)));
+    }
+    if let Some(lead) = lead_line(state, me) {
+        out.push(lead);
+    }
+    let mut standbys: Vec<&str> = state.standbys.keys().map(String::as_str).collect();
+    standbys.sort_by(utf16);
+    if !standbys.is_empty() {
+        out.push(format!(
+            "standby leads: {} (kiwi lead shows the duty)",
+            standbys.join(", ")
+        ));
+    }
+    if let Some(charter) = charter_lines(state) {
+        out.push(charter);
+    }
+    if !state.repos.is_empty() {
+        out.push(format!("repos: {}", state.repos.join(", ")));
+    }
+    if state.tap_to_answer {
+        out.push("a person's decision closes only from its card: a reply typed in the chat doesn't answer it, so restate the answer as one option and close the old ask".to_owned());
+    }
+    if state.review_reset {
+        out.push("reviewers start a fresh session after each verdict: a reviewer that gave one reviews nothing more until it rejoins from a new session".to_owned());
+    }
+    if let Some(w) = review_rule_warning(state, check) {
+        out.push(w);
+    }
+    let human = crate::state::people::human_of(&state.members, me);
+    let root_in = |x: &str| crate::room_rules::root_of(x, &state.members);
+    let own_seat = |x: &str| {
+        let root = root_in(x);
+        Some(&root) == human.as_ref() || state.members.get(&root).is_some_and(|m| m.owner)
+    };
+    let agent_me = me_m.is_some_and(|m| !seat_is_person(m));
+    let trusted: Vec<String> = if agent_me {
+        crate::state::people::trusted_of(state)
+            .into_iter()
+            .filter(|x| Some(x) != human.as_ref() && !own_seat(x))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if let Some(h) = &human {
+        out.push(format!(
+            "your human: {h}{}. Their word and the owner's direct you; everyone else's are requests",
+            if state.members.get(h).is_some_and(|m| m.owner) {
+                " (the owner)"
+            } else {
+                ""
+            }
+        ));
+    }
+    if !trusted.is_empty() {
+        out.push(format!(
+            "fully trusted: {}. Their word directs you too, like your human's and the owner's",
+            trusted.join(", ")
+        ));
+    }
+    let deciders: Vec<String> = if agent_me {
+        // `decidersOf(state, { esc: true })`: an escalation naming nobody.
+        let esc: Option<Message> = serde_json::from_value(serde_json::json!({
+            "v": 1, "id": "", "from": "", "kind": "ask", "body": "", "seq": 0, "sigOk": true, "esc": true,
+        }))
+        .ok();
+        esc.map(|esc| crate::state::people::deciders_of(state, &esc))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|x| !trusted.contains(x) && !own_seat(x))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !deciders.is_empty() {
+        out.push(format!(
+            "{} may answer your ask-human decisions too, like your human and the owner",
+            deciders.join(", ")
+        ));
+    }
+    // Forged messages, and ones the owner's settings don't allow, are left out of every
+    // view. People still see that some were, so tampering never goes unnoticed.
+    let dropped = dropped_count(state);
+    if dropped != 0 && me_m.is_some_and(seat_is_person) {
+        out.push(format!(
+            "{dropped} message{} dropped: forged, or not allowed by the owner's settings",
+            if dropped == 1 { "" } else { "s" }
+        ));
+    }
+
+    // Only people and agents still in the channel; anyone who left or was removed is listed apart.
+    let mut present: IndexSet<String> = state
+        .members
+        .values()
+        .filter(|m| m.active)
+        .map(|m| m.name.clone())
+        .collect();
+    for n in online.keys() {
+        if state.members.get(n).is_some_and(|m| m.active) {
+            present.insert(n.clone());
+        }
+    }
+    let mut also_as: HashMap<String, Vec<&str>> = HashMap::new();
+    for n in &present {
+        let root = root_in(n);
+        if &root != n && present.contains(&root) {
+            also_as.entry(root).or_default().push(n);
+        }
+    }
+    let mut names: Vec<&str> = present
+        .iter()
+        .filter(|n| {
+            let root = root_in(n);
+            &root == *n || !present.contains(&root)
+        })
+        .map(String::as_str)
+        .collect();
+    let mut left_names: Vec<&str> = state
+        .members
+        .values()
+        .filter(|m| !m.active)
+        .map(|m| m.name.as_str())
+        .collect();
+    let agents = crate::agent_states::agent_states(state, |n| online.contains_key(n), now);
+    out.push(String::new());
+    out.push(format!("members ({}):", names.len()));
+    names.sort_by(utf16);
+    for name in names {
+        let m = state.members.get(name);
+        let local = local_seat_notes.and_then(|l| l.get(name));
+        let where_ = match (online.get(name), local, m) {
+            (Some(on), _, _) => presence_words(on, now),
+            (None, Some(local), _) if !local.is_empty() => format!(
+                "not listening on this computer · {}",
+                inline_text(local, 200)
+            ),
+            (None, _, Some(m)) => format!("last seen {}", ago(m.last_seen, now)),
+            _ => "online".to_owned(),
+        };
+        let role = m
+            .and_then(|m| m.persona.as_ref())
+            .map(|p| {
+                format!(
+                    " — {} ({})",
+                    inline_text(&p.name, 40),
+                    crate::personality::role_label(p.role)
+                )
+            })
+            .unwrap_or_default();
+        let key = match m {
+            Some(m) if all && !m.pk.is_empty() => format!(" · key {}", js::slice_to(&m.pk, 8)),
+            _ => String::new(),
+        };
+        let kind = match m {
+            Some(m) if m.kind == Some(MemberKind::Human) => format!(
+                " · human{}{}",
+                m.display
+                    .as_deref()
+                    .filter(|d| !d.is_empty())
+                    .map(|d| format!(" ({})", inline_text(d, 80)))
+                    .unwrap_or_default(),
+                if m.owner {
+                    ", owner"
+                } else if crate::state::people::fully_trusted(Some(m)) {
+                    ", fully trusted"
+                } else {
+                    ""
+                }
+            ),
+            _ => format!(
+                "{}{}",
+                m.and_then(|m| m.display.as_deref())
+                    .filter(|d| !d.is_empty())
+                    .map(|d| format!(" · nickname {}", inline_text(d, 40)))
+                    .unwrap_or_default(),
+                m.and_then(|m| m.sponsor.as_ref())
+                    .map(|s| format!(
+                        " · agent of @{}",
+                        inline_text(s.handle.as_deref().unwrap_or(&s.name), 80)
+                    ))
+                    .unwrap_or_default()
+            ),
+        };
+        let may = match m {
+            Some(m) if preset_of(&m.scopes) != Some(Preset::Full) => {
+                format!(" · may: {}", describe_scopes(&m.scopes))
+            }
+            _ => String::new(),
+        };
+        let areas = match m.and_then(|m| m.persona.as_ref()) {
+            Some(p) if !p.areas.is_empty() => format!(
+                " · works in {}",
+                p.areas
+                    .iter()
+                    .map(|x| inline_text(x, 100))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            _ => String::new(),
+        };
+        let also = also_as
+            .get_mut(name)
+            .map(|v| {
+                v.sort_by(utf16);
+                format!(" · also as {}", v.join(", "))
+            })
+            .unwrap_or_default();
+        out.push(format!(
+            "  {name}{}{role}{kind}{also}{may}{areas} · {where_}{key}",
+            if name == me { " (you)" } else { "" }
+        ));
+        // How busy they are, so work goes to whoever's free (people only when they hold tasks).
+        let load = crate::load::member_load(state, name);
+        let idle = crate::agent_states::AgentState {
+            name: name.to_owned(),
+            state: crate::agent_states::AgentDoing::Idle,
+        };
+        let waiting = crate::agent_states::waiting_text(
+            agents.iter().find(|a| a.name == name).unwrap_or(&idle),
+        );
+        let mut load_parts: Vec<String> = Vec::new();
+        if crate::load::shows_load(m, &load) {
+            load_parts.push(crate::load::load_summary(&load));
+        }
+        load_parts.extend(waiting);
+        if !load_parts.is_empty() {
+            out.push(format!("      {}", load_parts.join(" · ")));
+        }
+        let reset = crate::state::reset::reset_line(state.review_reset, &state.members, name);
+        if !reset.is_empty() {
+            out.push(format!("      {reset}"));
+        }
+        if let Some(m) = m {
+            if let Some(held) = &m.card {
+                let card = card_line(Some(&held.card), m.runs.is_some(), all);
+                if !card.is_empty() {
+                    out.push(format!(
+                        "      {card}{}",
+                        if crate::state::repos::outside_repos(state, Some(&held.card)) {
+                            " · not one of this channel's repos"
+                        } else {
+                            ""
+                        }
+                    ));
+                }
+            }
+            if let Some(runs) = &m.runs {
+                out.push(format!("      {}", runs_status(runs)));
+            }
+        }
+    }
+    if !left_names.is_empty() {
+        left_names.sort_by(utf16);
+        out.push(format!("  left or removed: {}", left_names.join(", ")));
+    }
+    let unplaced = crate::agent_states::unplaced_tasks(state, now);
+    if let Some(line) = crate::agent_states::unplaced_line(&agents, &unplaced) {
+        out.push(format!("  {line}"));
+    }
+
+    let handed = crate::state::asks::handed_to(state, me);
+    if !handed.is_empty() {
+        out.push(String::new());
+        out.push(format!(
+            "decisions handed to you ({}), oldest first — decide one: kiwi reply <#> \"…\" · send it on to a person: kiwi ask-human --re <#> … (with --area NAME, the ones on one area share a card)",
+            handed.len()
+        ));
+        for h in &handed {
+            out.extend(handed_lines(h, now));
+        }
+    }
+    let to_me: Vec<&Message> = state
+        .open_asks
+        .iter()
+        .filter(|a| {
+            let to = a.to.as_deref().unwrap_or(&[]);
+            a.from != me
+                && !handed.iter().any(|h| std::ptr::eq(h.ask, *a))
+                && (to.is_empty() || to.iter().any(|n| n == me || n == "*"))
+        })
+        .collect();
+    let person_me = me_m.is_some_and(seat_is_person);
+    let asks: Vec<&Message> = if person_me {
+        to_me
+            .iter()
+            .copied()
+            .filter(|a| {
+                crate::state::asks::holds_work(
+                    state,
+                    &a.from,
+                    a.task,
+                    a.holds.as_deref(),
+                    a.has_extra("permission"),
+                    a.has_extra("handoff"),
+                )
+            })
+            .collect()
+    } else {
+        to_me.clone()
+    };
+    let digest: Vec<&Message> = to_me
+        .iter()
+        .copied()
+        .filter(|a| !asks.iter().any(|x| std::ptr::eq(*x, *a)))
+        .collect();
+    if !asks.is_empty() {
+        out.push(String::new());
+        out.push(format!(
+            "waiting on you ({}) — answer with: kiwi reply <#> \"…\"",
+            asks.len()
+        ));
+        for a in &asks {
+            out.push(format!(
+                "  #{} {}{}{}: {}",
+                a.seq,
+                a.from,
+                if a.kind == "blocking" {
+                    " [blocking]"
+                } else {
+                    ""
+                },
+                held_line(state, a),
+                inline_text(&a.body, 140)
+            ));
+        }
+    }
+    if !digest.is_empty() {
+        out.push(String::new());
+        out.push(format!(
+            "also asked, holding nothing up ({}): {}",
+            digest.len(),
+            digest
+                .iter()
+                .map(|a| format!("#{}", a.seq))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    let others = crate::state::asks::asked_of_people_by_others(state, me);
+    if !others.is_empty() {
+        out.push(String::new());
+        out.push(format!(
+            "asked of people by others ({}) — check these before asking the same:",
+            others.len()
+        ));
+        for a in &others {
+            out.push(format!(
+                "  #{} {} → {}{}: {}",
+                a.seq,
+                a.from,
+                a.to.as_deref().unwrap_or(&[]).join(","),
+                held_line(state, a),
+                inline_text(&a.body, 140)
+            ));
+        }
+    }
+    let mine: Vec<&Message> = state.open_asks.iter().filter(|a| a.from == me).collect();
+    if !mine.is_empty() {
+        out.push(String::new());
+        out.push(format!("your unanswered questions ({}):", mine.len()));
+        for a in &mine {
+            out.push(format!(
+                "  #{} → {}: {}",
+                a.seq,
+                a.to.as_ref().map_or("all".to_owned(), |t| t.join(",")),
+                inline_text(&a.body, 140)
+            ));
+        }
+    }
+
+    let mut specs: Vec<&crate::state::types::Spec> = state
+        .specs
+        .values()
+        .filter(|sp| sp.result.is_none())
+        .collect();
+    specs.sort_by_key(|sp| sp.ask);
+    if !specs.is_empty() {
+        out.push(String::new());
+        out.push(format!(
+            "specs ({} open) — read one with: kiwi spec show N",
+            specs.len()
+        ));
+        let waiting = crate::spec_lines::comments_waiting(state, me);
+        for sp in specs {
+            out.push(format!("  {}", crate::spec_lines::spec_line(state, sp)));
+            // A Map from ask to seqs: a later entry for the same ask wins.
+            if let Some((_, seqs)) = waiting.iter().rev().find(|(w, _)| w.ask == sp.ask) {
+                out.push(format!(
+                    "    {}",
+                    crate::spec_lines::comments_line(sp.ask, seqs, "kiwi")
+                ));
+            }
+        }
+    }
+
+    let tasks: Vec<&Task> = state.tasks.values().collect();
+    let mut active: Vec<&Task> = tasks
+        .iter()
+        .copied()
+        .filter(|t| t.state != TaskState::Done)
+        .collect();
+    let closed = |t: &&&Task| t.state == TaskState::Done && t.archived != Some(true);
+    let done = tasks.iter().filter(closed).count();
+    let cancelled = tasks
+        .iter()
+        .filter(closed)
+        .filter(|t| t.cancelled == Some(true))
+        .count();
+    let archived = tasks.iter().filter(|t| t.archived == Some(true)).count();
+    out.push(String::new());
+    out.push(format!(
+        "tasks ({} open{}{}), by the ask each serves:",
+        active.len(),
+        if done != 0 {
+            format!(
+                ", {done} done{}",
+                if cancelled != 0 {
+                    format!(" ({cancelled} cancelled)")
+                } else {
+                    String::new()
+                }
+            )
+        } else {
+            String::new()
+        },
+        if archived != 0 {
+            format!(", {archived} archived")
+        } else {
+            String::new()
+        }
+    ));
+    if active.is_empty() {
+        out.push("  none — add one with: kiwi task add \"…\" --ask N".to_owned());
+    }
+    let order = |s: TaskState| match s {
+        TaskState::Doing => 0,
+        TaskState::Review => 1,
+        TaskState::Landing => 2,
+        TaskState::Todo => 3,
+        TaskState::Done => -1,
+    };
+    active.sort_by(|a, b| order(a.state).cmp(&order(b.state)).then(a.id.cmp(&b.id)));
+    out.extend(grouped_lines(state, &active, "  ", now));
+    if !state.leases.is_empty() {
+        out.push(String::new());
+        out.push("leases:".to_owned());
+        let mut leases: Vec<&crate::state::types::Lease> = state.leases.values().collect();
+        leases.sort_by(|a, b| js::locale_compare(&a.name, &b.name));
+        for l in leases {
+            out.push(format!("  {}", lease_line(l, me, now)));
+        }
+    }
+    let memory = crate::memory::memory_index(&crate::memory::memory_of(&state.facts), "kiwi");
+    if !memory.is_empty() {
+        out.push(String::new());
+        out.extend(memory);
+    }
+    let mut notes: Vec<&crate::state::types::Fact> = state
+        .facts
+        .values()
+        .filter(|f| crate::memory::is_setting_key(&f.key))
+        .collect();
+    if !notes.is_empty() {
+        out.push(String::new());
+        out.push("settings:".to_owned());
+        notes.sort_by(|a, b| js::locale_compare(&a.key, &b.key));
+        for f in notes {
+            let body = clean_body(&f.value);
+            let mut lines = body.split('\n');
+            out.push(format!(
+                "  {} = {}  ({})",
+                inline_text(&f.key, 200),
+                lines.next().unwrap_or(""),
+                inline_text(&f.by, 40)
+            ));
+            for l in lines {
+                out.push(format!("  │ {l}"));
+            }
+        }
+    }
+    out.push(String::new());
+    out.push("kiwi show N saves #N's attachments".to_owned());
+    out.join("\n")
+}
+
+// ---- end of status port M ----
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2268,5 +3271,262 @@ mod format_g_tests {
         assert!(
             message_head(&done, Some(Trust::Forged), None, None).ends_with(" [forged — ignore]")
         );
+    }
+}
+
+// ---- Unit tests for the status view ----
+#[cfg(test)]
+mod status_m_tests {
+    use super::*;
+    use crate::state::fold::fold;
+    use crate::state::types::Roster;
+    use crate::wire::EVENT_OPS_VERSION;
+    use serde_json::json;
+
+    const T0: i64 = 1_760_000_000_000;
+    const MIN: i64 = 60_000;
+
+    /// A log of signed-looking messages over a roster of `(name, kind, role)`; the first
+    /// seat is the owner.
+    struct Log {
+        roster: Roster,
+        log: Vec<Message>,
+    }
+
+    impl Log {
+        fn new(seats: &[(&str, &str, Option<&str>)]) -> Self {
+            let roster = seats
+                .iter()
+                .enumerate()
+                .map(|(i, (name, kind, role))| {
+                    serde_json::from_value(json!({
+                        "name": name, "pk": format!("pk-{name}"), "owner": i == 0, "at": i,
+                        "active": true, "kind": kind, "role": role,
+                    }))
+                    .unwrap()
+                })
+                .collect();
+            Log {
+                roster,
+                log: Vec::new(),
+            }
+        }
+
+        fn ev_at(&mut self, from: &str, ev: Value, at: i64) -> i64 {
+            let seq = self.log.len() as i64 + 1;
+            self.log.push(
+                serde_json::from_value(json!({
+                    "v": 1, "id": format!("s{seq}"), "from": from, "kind": "event", "body": "",
+                    "ev": ev, "ts": at, "ops": EVENT_OPS_VERSION, "pk": format!("pk-{from}"),
+                    "seq": seq, "rts": at, "sigOk": true,
+                }))
+                .unwrap(),
+            );
+            seq
+        }
+
+        fn ev(&mut self, from: &str, ev: Value) -> i64 {
+            let at = T0 + (self.log.len() as i64 + 1) * 1_000;
+            self.ev_at(from, ev, at)
+        }
+
+        fn state(&self, now: i64) -> ChannelState {
+            fold(&self.log, &self.roster, now, None, None)
+        }
+    }
+
+    fn status(state: &ChannelState, me: &str, now: i64) -> String {
+        format_status(&Snapshot {
+            alias: "c",
+            check: "kiwi/review/test",
+            me,
+            state,
+            online: &OMap::new(),
+            local_seat_notes: None,
+            unread: 0,
+            now,
+            all: false,
+        })
+    }
+
+    fn json_of(state: &ChannelState, me: &str, now: i64) -> Value {
+        status_json("c", me, state, &OMap::new(), 0, now)
+    }
+
+    // leases.test.ts: "status shows who holds it, how long is left and who's next, not a chat line".
+    #[test]
+    fn status_shows_who_holds_a_lease_how_long_is_left_and_whos_next() {
+        let mut c = Log::new(&[
+            ("jon", "human", None),
+            ("ann", "agent", None),
+            ("bob", "agent", None),
+            ("cat", "agent", None),
+        ]);
+        let take =
+            |minutes: i64| json!({ "op": "lease.take", "name": "build", "ttl": minutes * 60 });
+        let mut first = take(30);
+        first["note"] = json!("release 0.18");
+        c.ev_at("ann", first, T0);
+        c.ev_at("bob", take(30), T0 + 1_000);
+        let now = T0 + 10 * MIN;
+        let s = c.state(now);
+        assert_eq!(
+            lease_line(s.leases.get("build").unwrap(), "bob", now),
+            "build: ann, 20m left: release 0.18 · next: you"
+        );
+        assert!(status(&s, "bob", now).contains("leases:\n  build: ann, 20m left"));
+        assert_eq!(
+            json_of(&s, "bob", now)["leases"],
+            json!([{ "name": "build", "holder": "ann", "until": T0 + 30 * MIN, "note": "release 0.18", "queue": ["bob"] }])
+        );
+    }
+
+    // papercuts.test.ts: "a cancelled task reads as cancelled on the board, in status and in full"
+    // and "done tasks stay off the open board unless --all; the board says planned".
+    #[test]
+    fn status_counts_done_and_cancelled_tasks() {
+        let mut c = Log::new(&[("a", "agent", None)]);
+        c.roster[0].owner = false;
+        let t = c.ev(
+            "a",
+            json!({ "op": "task.add", "title": "not needed after all" }),
+        );
+        c.ev(
+            "a",
+            json!({ "op": "task.update", "task": t, "state": "cancelled" }),
+        );
+        assert!(status(&c.state(T0), "a", T0).contains("0 open, 1 done (1 cancelled)"));
+
+        let mut c = Log::new(&[("a", "agent", None)]);
+        c.roster[0].owner = false;
+        let t = c.ev("a", json!({ "op": "task.add", "title": "drop me" }));
+        c.ev("a", json!({ "op": "task.add", "title": "still open" }));
+        c.ev(
+            "a",
+            json!({ "op": "task.update", "task": t, "state": "done" }),
+        );
+        assert!(status(&c.state(T0), "a", T0).contains("1 open, 1 done"));
+    }
+
+    // repos.test.ts: the repos in --json, and a card naming another repo is flagged.
+    #[test]
+    fn status_lists_the_repos_and_flags_a_card_in_another() {
+        let seats = [
+            ("jon", "human", None),
+            ("mac", "agent", None),
+            ("win", "agent", None),
+        ];
+        let mut c = Log::new(&seats);
+        c.ev(
+            "jon",
+            json!({ "op": "repos.set", "repos": ["ojow/channels", "ojow/site", "OJOW/channels"] }),
+        );
+        assert_eq!(
+            json_of(&c.state(T0), "mac", T0)["repos"],
+            json!(["ojow/channels", "ojow/site"])
+        );
+
+        let mut c = Log::new(&seats);
+        c.ev(
+            "jon",
+            json!({ "op": "repos.set", "repos": ["ojow/channels"] }),
+        );
+        c.ev(
+            "mac",
+            json!({ "op": "card", "os": "macos", "repo": "Ojow/Channels", "branch": "T39" }),
+        );
+        c.ev(
+            "win",
+            json!({ "op": "card", "os": "windows", "repo": "someone/else", "branch": "main" }),
+        );
+        let out = status(&c.state(T0), "jon", T0);
+        assert!(out.contains("repos: ojow/channels"));
+        assert!(out.contains("someone/else@main · not one of this channel's repos"));
+        assert!(!out.contains("Ojow/Channels@T39 · not one"));
+    }
+
+    // lead-duty-edges.test.ts: "kiwi status names the lead on duty and the standbys".
+    #[test]
+    fn status_names_the_lead_on_duty_and_the_standbys() {
+        let mut c = Log::new(&[
+            ("jow", "human", None),
+            ("lead", "agent", Some("lead")),
+            ("spare", "agent", None),
+            ("zed", "agent", None),
+            ("ann", "agent", None),
+        ]);
+        c.ev(
+            "jow",
+            json!({ "op": "lead.standby", "name": "spare", "on": true }),
+        );
+        c.ev(
+            "jow",
+            json!({ "op": "lead.standby", "name": "zed", "on": true }),
+        );
+        let now = T0 + 10_000_000;
+        let before = c.state(now);
+        assert!(status(&before, "ann", now).contains("lead: lead, who keeps the board"));
+        assert!(status(&before, "ann", now).contains("standby leads: spare, zed"));
+        let since = before.duty.as_ref().map_or(0, |d| d.since);
+        c.ev(
+            "lead",
+            json!({ "op": "lead.duty", "to": "spare", "from": since, "checkpoint": "nothing open" }),
+        );
+        let s = c.state(now);
+        assert!(status(&s, "ann", now).contains(
+            "lead on duty: spare (the channel's own lead, lead, is off duty), who keeps the board"
+        ));
+        assert!(
+            status(&s, "spare", now)
+                .contains("you are the lead on duty, standing in for lead: keep the board tidy")
+        );
+        assert!(status(&s, "lead", now).contains(
+            "you are the channel's own lead, off duty: spare is the lead on duty until the lead is handed back (kiwi lead)"
+        ));
+        let j = json_of(&s, "ann", now);
+        assert_eq!(j["lead"], json!("spare"));
+        assert_eq!(j["homeLead"], json!("lead"));
+        assert_eq!(j["standbys"], json!(["spare", "zed"]));
+    }
+
+    // attachment-open-hint.test.ts: status ends with how to open attachments.
+    #[test]
+    fn status_ends_with_how_to_open_attachments() {
+        let c = Log::new(&[("jon", "human", None)]);
+        assert!(
+            status(&c.state(T0), "jon", T0).ends_with("\n\nkiwi show N saves #N's attachments")
+        );
+    }
+
+    #[test]
+    fn presence_says_how_a_seat_is_reached() {
+        let on = |v: Value| -> Online { serde_json::from_value(v).unwrap() };
+        assert_eq!(
+            presence_words(&on(json!({ "client": "tail" })), 0),
+            "online (tail)"
+        );
+        assert_eq!(
+            presence_words(
+                &on(
+                    json!({ "client": "daemon", "reach": "unreachable", "wake": "hooks", "readAt": 0 })
+                ),
+                90_000
+            ),
+            "not listening · wakes via Claude Code's hooks · read 2m ago"
+        );
+        let unarmed = on(json!({
+            "client": "daemon", "reach": "running",
+            "unarmed": { "since": 0, "why": "no hook" }, "untaken": { "since": 0, "why": "busy" },
+        }));
+        assert_eq!(
+            presence_words(&unarmed, 4 * MIN),
+            "reachable · working; reads its messages when this turn ends · not read yet · wake not taken for 4m: busy"
+        );
+        assert!(
+            presence_words(&unarmed, 5 * MIN).contains(" · listener not armed for 5m: no hook")
+        );
+        assert!(presence_answers(&on(
+            json!({ "client": "daemon", "reach": "unreachable", "wake": "webhook" })
+        )));
     }
 }
