@@ -9,7 +9,9 @@
 use super::{Out, arg, done, fail};
 use crate::Shared;
 use crate::hooks::config;
+use crate::session::http as kiwi_daemon_http;
 use kiwi_core::claude_hooks::{self as ch, Settings, State};
+use kiwi_core::doctor::{self as dr, Finding, PathBin};
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -22,6 +24,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["hooks"] => Some(status(shared, c)),
         ["hooks", "install"] => Some(install(shared, c)),
         ["hooks", "uninstall"] => Some(uninstall(shared, c)),
+        ["doctor"] => Some(doctor(shared, c).await),
         _ => None,
     }
 }
@@ -181,4 +184,649 @@ fn uninstall(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         format!("removed hooks from {}", path.display()),
         json!({ "path": path.display().to_string() }),
     )
+}
+
+/// The directories on a PATH value that are absolute, in order (TS checks each).
+fn path_dirs(path: &str) -> Vec<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|d| d.is_absolute())
+        .collect()
+}
+
+/// A file that can be run: a regular file with an execute bit (unix) or present (elsewhere).
+fn runnable(p: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(p) else {
+        return false;
+    };
+    meta.is_file() && runnable_mode(&meta)
+}
+
+#[cfg(unix)]
+fn runnable_mode(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn runnable_mode(_meta: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// Every runnable `kiwi` on PATH, first first, each real file once (TS kiwisOnPath).
+pub fn kiwis_on_path(path: &str) -> Vec<PathBin> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for dir in path_dirs(path) {
+        let bin = dir.join("kiwi");
+        if !runnable(&bin) {
+            continue;
+        }
+        let Ok(real) = std::fs::canonicalize(&bin) else {
+            continue;
+        };
+        let real = real.to_string_lossy().into_owned();
+        if seen.insert(real.clone()) {
+            out.push(PathBin {
+                path: bin.to_string_lossy().into_owned(),
+                real,
+            });
+        }
+    }
+    out
+}
+
+/// What `<bin> version` prints (its first line), or None if it fails or takes over 5 s (TS binVersion).
+pub fn version_of_bin(bin: &str) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(bin)
+        .arg("version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
+    out.trim()
+        .lines()
+        .next()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+}
+
+/// The last word of a `kiwi version` line: its version.
+fn last_word(line: &str) -> &str {
+    line.rsplit(' ').next().unwrap_or(line)
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// The findings the doctor makes here (TS checkInstall, checkShadowed, checkHooks), in TS order.
+/// `exe` is the running binary, `home` the kiwi home.
+pub fn doctor_findings(
+    home: &Path,
+    env: &Map<String, Value>,
+    exe: &Path,
+    relay: &[Finding],
+) -> Vec<Finding> {
+    let path = env_str(env, "PATH").unwrap_or("");
+    let mut found = vec![Finding::ok(format!("version  {}", crate::VERSION))];
+    let bins = kiwis_on_path(path);
+    match bins.first() {
+        None => found.push(Finding::fix(
+            "`kiwi` is not on PATH.",
+            format!(
+                "Add this to your shell profile: export PATH=\"{}:$PATH\"",
+                home.join("bin").display()
+            ),
+        )),
+        Some(first) => {
+            found.push(Finding::ok(format!("PATH     {}", first.path)));
+            if !same_file(Path::new(&first.path), exe) {
+                match version_of_bin(&first.path) {
+                    None => found.push(Finding::fix(
+                        "the kiwi on PATH did not print a version.",
+                        "Reinstall kiwi so `kiwi version` works.",
+                    )),
+                    Some(line) if last_word(&line) != crate::VERSION => found.push(Finding::fix(
+                        format!(
+                            "the kiwi on PATH is {}; this command is {}.",
+                            last_word(&line),
+                            crate::VERSION
+                        ),
+                        "Reinstall so the shell and this checkout are the same version.",
+                    )),
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    if let Some(finding) = shadowed_finding(&bins, env) {
+        found.push(finding);
+    }
+    found.extend(relay.iter().cloned());
+    found.push(dr::login(&login_state(home)));
+    found.push(hooks_finding(env, home));
+    found
+}
+
+/// TS checkShadowed: versions are asked for only when Homebrew's kiwi is behind another one.
+fn shadowed_finding(bins: &[PathBin], env: &Map<String, Value>) -> Option<Finding> {
+    let brew_at = bins.iter().position(|b| b.real.contains("/Cellar/kiwi/"))?;
+    if brew_at == 0 {
+        return None;
+    }
+    let old = version_of_bin(&bins[0].path);
+    let brew = version_of_bin(&bins[brew_at].path);
+    let home_str = home_dir(env)?.to_string_lossy().into_owned();
+    let profiles = marked_profiles(env);
+    dr::shadowed(bins, &home_str, old.as_deref(), brew.as_deref(), &profiles)
+}
+
+const PATH_MARKS: [&str; 2] = [
+    "# Added by the Channels app",
+    "# Added by the kiwi installer",
+];
+
+/// The shell profiles that carry a PATH line Kiwi's installers added (TS markedProfiles).
+fn marked_profiles(env: &Map<String, Value>) -> Vec<String> {
+    let Some(home) = home_dir(env) else {
+        return Vec::new();
+    };
+    let zsh = env_str(env, "ZDOTDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.clone());
+    let files = [
+        zsh.join(".zshrc"),
+        zsh.join(".zprofile"),
+        home.join(".bash_profile"),
+        home.join(".bashrc"),
+        home.join(".profile"),
+        home.join(".config").join("fish").join("config.fish"),
+    ];
+    files
+        .iter()
+        .filter(|f| {
+            std::fs::read_to_string(f)
+                .map(|t| PATH_MARKS.iter().any(|m| t.contains(m)))
+                .unwrap_or(false)
+        })
+        .map(|f| f.to_string_lossy().into_owned())
+        .collect()
+}
+
+fn home_dir(env: &Map<String, Value>) -> Option<PathBuf> {
+    env_str(env, "HOME").map(PathBuf::from)
+}
+
+/// TS checkHooks: Claude Code's hooks, unless there is no Claude Code here.
+fn hooks_finding(env: &Map<String, Value>, home: &Path) -> Finding {
+    let dir = env_str(env, "CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| home_dir(env).map(|h| h.join(".claude")));
+    let claude_dir_exists = dir.as_ref().is_some_and(|d| d.exists());
+    let (unreadable, installed) =
+        match settings_path(env).and_then(|p| state_at(&p, version_of(env))) {
+            Ok(st) => (false, ch::installed(st)),
+            Err(_) => (true, false),
+        };
+    let config_off = config::load(home)
+        .map(|cfg| cfg.get("claudeHooks").and_then(Value::as_str) == Some("off"))
+        .unwrap_or(false);
+    dr::hooks(claude_dir_exists, unreadable, installed, config_off)
+}
+
+async fn doctor(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if c.args.get("fix").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(cleanup_reply(shared, c));
+    }
+    let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
+    let relay = relay_findings(&shared.home, &c.env).await;
+    let findings = doctor_findings(&shared.home, &c.env, &exe, &relay);
+    // TS exits 1 when a finding needs fixing; the CLI takes the exit code from `exit`.
+    let exit = dr::exit_code(&findings);
+    Ok(json!({
+        "text": dr::render(&findings),
+        "data": dr::to_json(&findings),
+        "exit": exit,
+    }))
+}
+
+/// This computer's key file (TS loadMachine, read only): machine.json, else its backup. A file
+/// that is there but unreadable, with no good backup, is the fix (TS throws there).
+fn login_state(home: &Path) -> dr::Login {
+    let main = home.join("machine.json");
+    let backup = home.join("machine.json.bak");
+    let valid = |p: &Path| -> Option<Value> {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+        let id = v.get("identity")?;
+        (id.get("pk")?.is_string() && id.get("sk")?.is_string()).then_some(v)
+    };
+    let machine = match valid(&main) {
+        Some(m) => m,
+        None => match valid(&backup) {
+            Some(m) => m,
+            None if main.exists() => {
+                return dr::Login::Unreadable(format!(
+                    "{} is unreadable and there is no backup of it: move it aside to make this computer a new key, and pair it again",
+                    main.display()
+                ));
+            }
+            None => return dr::Login::NotPaired,
+        },
+    };
+    let cert = machine.get("cert");
+    let device = machine.get("device");
+    if cert.is_none() && device.is_none() {
+        return dr::Login::NotPaired;
+    }
+    let name = cert
+        .and_then(|c| c.get("name"))
+        .or_else(|| {
+            device
+                .and_then(|d| d.get("person"))
+                .and_then(|p| p.get("name"))
+        })
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let label = machine
+        .get("label")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    dr::Login::Device { name, label }
+}
+
+/// What `cleanup` took away and what it only warns about (TS Cleaned).
+#[derive(Default, Debug)]
+pub struct Cleaned {
+    pub removed: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Where cleanup looks, as the caller's environment names them.
+pub struct Places {
+    pub home: PathBuf,
+    pub bin: PathBuf,
+    pub apps: PathBuf,
+    pub tmp: PathBuf,
+    pub bun: PathBuf,
+    pub path: String,
+    pub now_ms: i64,
+}
+
+impl Places {
+    pub fn from_env(home: &Path, env: &Map<String, Value>) -> Places {
+        let home_dir = home_dir(env).unwrap_or_else(|| PathBuf::from("/"));
+        let apps = if cfg!(target_os = "macos") {
+            home_dir.join("Library").join("Application Support")
+        } else if cfg!(windows) {
+            env_str(env, "LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home_dir.join("AppData").join("Local"))
+        } else {
+            env_str(env, "XDG_DATA_HOME")
+                .filter(|p| Path::new(p).is_absolute())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home_dir.join(".local").join("share"))
+        };
+        Places {
+            home: home.to_path_buf(),
+            bin: home.join("bin"),
+            apps,
+            tmp: env_str(env, "TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/tmp")),
+            bun: env_str(env, "BUN_INSTALL")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home_dir.join(".bun")),
+            path: env_str(env, "PATH").unwrap_or("").to_string(),
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0),
+        }
+    }
+}
+
+const OLD_PACKAGES: [&str; 3] = ["kiwi", "channel-one", "modelchannel"];
+const OLD_COMMANDS: [&str; 4] = ["mc", "kiwi", "mc.exe", "kiwi.exe"];
+const DAY_MS: i64 = 86_400_000;
+
+fn entries(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn alive(pid: u32) -> bool {
+    crate::lock::running(pid)
+}
+
+fn remove(path: &Path, out: &mut Cleaned) {
+    let res = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
+        Err(e) => Err(e),
+    };
+    match res {
+        Ok(()) => out.removed.push(path.display().to_string()),
+        Err(e) => out
+            .warnings
+            .push(format!("couldn't remove {}: {e}", path.display())),
+    }
+}
+
+fn half_made(dir: &Path, app_copy: bool, out: &mut Cleaned) {
+    for f in entries(dir) {
+        if let Some(pid) = kiwi_core::cleanup::half_made_pid(&f, app_copy) {
+            if !alive(pid) {
+                remove(&dir.join(&f), out);
+            }
+        }
+    }
+}
+
+fn update_debris(bin: &Path, out: &mut Cleaned) {
+    for f in entries(bin) {
+        let stale_upgrade =
+            kiwi_core::cleanup::upgrade_stage_pid(&f).is_some_and(|pid| !alive(pid));
+        if kiwi_core::cleanup::plain_new_name(&f) || stale_upgrade {
+            remove(&bin.join(&f), out);
+        }
+    }
+    half_made(bin, false, out);
+}
+
+fn app_debris(apps: &Path, out: &mut Cleaned) {
+    for id in entries(apps) {
+        if !kiwi_core::cleanup::app_id(&id) {
+            continue;
+        }
+        for channel in entries(&apps.join(&id)) {
+            half_made(&apps.join(&id).join(&channel).join("bin"), true, out);
+        }
+    }
+}
+
+/// The pid a listener or hook file names, read the way TS does: a number, or 0 (dead) when none.
+fn pid_in(text: &str) -> u32 {
+    text.trim().parse().unwrap_or(0)
+}
+
+fn dead_listener_files(home: &Path, out: &mut Cleaned) {
+    let listeners = home.join("listeners");
+    for f in entries(&listeners) {
+        // TS takes the text after the last dot; a name with no dot names no pid.
+        let pid = f
+            .rsplit('.')
+            .next()
+            .and_then(|t| t.parse().ok())
+            .filter(|_| f.contains('.'))
+            .unwrap_or(0u32);
+        if !alive(pid) {
+            remove(&listeners.join(&f), out);
+        }
+    }
+    let hooks = home.join("listen-hooks");
+    for f in entries(&hooks) {
+        if f.ends_with(".delivered") {
+            continue;
+        }
+        let pid = std::fs::read_to_string(hooks.join(&f))
+            .map(|t| pid_in(&t))
+            .unwrap_or(0);
+        if !alive(pid) {
+            remove(&hooks.join(&f), out);
+        }
+    }
+    for dir in [&listeners, &hooks] {
+        if dir.exists() && entries(dir).is_empty() {
+            remove(dir, out);
+        }
+    }
+}
+
+fn old_updates(tmp: &Path, now_ms: i64, out: &mut Cleaned) {
+    for f in entries(tmp) {
+        if !f.starts_with("kiwi-update-") {
+            continue;
+        }
+        let p = tmp.join(&f);
+        let Ok(modified) = std::fs::metadata(&p).and_then(|m| m.modified()) else {
+            continue;
+        };
+        let age = std::time::SystemTime::now()
+            .duration_since(modified)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        if age > DAY_MS && now_ms > 0 {
+            remove(&p, out);
+        }
+    }
+}
+
+fn package_name(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    v.get("name").and_then(Value::as_str).map(str::to_string)
+}
+
+/// Shims of an old Bun install of kiwi: removed, with a note on the package left behind.
+fn bun_shims(bun: &Path, out: &mut Cleaned) {
+    let globals = bun.join("install").join("global").join("node_modules");
+    let Ok(real_globals) = std::fs::canonicalize(&globals) else {
+        return;
+    };
+    for name in OLD_COMMANDS {
+        let shim = bun.join("bin").join(name);
+        let Ok(meta) = std::fs::symlink_metadata(&shim) else {
+            continue;
+        };
+        if !meta.file_type().is_symlink() {
+            continue;
+        }
+        let Ok(target) = std::fs::canonicalize(&shim) else {
+            continue;
+        };
+        let Ok(rel) = target.strip_prefix(&real_globals) else {
+            continue;
+        };
+        let Some(first) = rel.components().next() else {
+            continue;
+        };
+        let pkg = globals.join(first.as_os_str());
+        if let Some(named) = package_name(&pkg) {
+            if OLD_PACKAGES.contains(&named.as_str()) {
+                remove(&shim, out);
+                out.warnings.push(format!(
+                    "an old Bun install of kiwi stays in {}: `bun remove -g {named}` removes it",
+                    pkg.display()
+                ));
+            }
+        }
+    }
+}
+
+/// A `kiwi` earlier on PATH than this one's bin folder runs instead of it: warned about.
+fn shadowing(bin: &Path, path: &str, out: &mut Cleaned) {
+    let names: &[&str] = if cfg!(windows) {
+        &["kiwi.exe", "kiwi.cmd"]
+    } else {
+        &["kiwi"]
+    };
+    for dir in std::env::split_paths(path) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        if dir == bin {
+            return;
+        }
+        for name in names {
+            let p = dir.join(name);
+            let ours = bin.join(name);
+            if p.exists() && !same_file(&p, &ours) {
+                out.warnings.push(format!(
+                    "{} comes before {} on your PATH, so plain `kiwi` runs that one: remove it",
+                    p.display(),
+                    ours.display()
+                ));
+            }
+        }
+    }
+}
+
+/// Remove what is safe to remove and warn about the rest (TS cleanup).
+pub fn cleanup_at(places: &Places) -> Cleaned {
+    let mut out = Cleaned::default();
+    update_debris(&places.bin, &mut out);
+    app_debris(&places.apps, &mut out);
+    dead_listener_files(&places.home, &mut out);
+    old_updates(&places.tmp, places.now_ms, &mut out);
+    bun_shims(&places.bun, &mut out);
+    shadowing(&places.bin, &places.path, &mut out);
+    out
+}
+
+/// `doctor --fix`: the cleanup, reported line by line as TS cleanup does. `quiet` drops the
+/// "nothing to clean up" line.
+fn cleanup_reply(shared: &Arc<Shared>, c: &CmdParams) -> Value {
+    let places = Places::from_env(&shared.home, &c.env);
+    let done = cleanup_at(&places);
+    let quiet = c
+        .args
+        .get("quiet")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut lines: Vec<String> = done
+        .removed
+        .iter()
+        .map(|r| format!("removed {r}"))
+        .collect();
+    lines.extend(done.warnings.iter().map(|w| format!("note: {w}")));
+    if lines.is_empty() && !quiet {
+        lines.push("nothing to clean up".to_string());
+    }
+    json!({
+        "text": lines.join("\n"),
+        "data": { "removed": done.removed, "warnings": done.warnings },
+        "exit": 0,
+    })
+}
+
+/// The relay this computer asks: KIWI_RELAY, else the machine's own, else the default (TS doctor checks).
+fn relay_address(home: &Path, env: &Map<String, Value>) -> String {
+    let machine_relay = ["machine.json", "machine.json.bak"].iter().find_map(|f| {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(home.join(f)).ok()?).ok()?;
+        v.get("relay").and_then(Value::as_str).map(str::to_string)
+    });
+    env_str(env, "KIWI_RELAY")
+        .map(str::to_string)
+        .or(machine_relay)
+        .unwrap_or_else(|| "https://channels.kiwiinit.com".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// TS checkRelay and clockAgainst: the relay resolves, answers /v1/config as a Kiwi relay, and
+/// its clock is close to this one's.
+async fn relay_findings(home: &Path, env: &Map<String, Value>) -> Vec<Finding> {
+    use kiwi_daemon_http as http;
+    let relay = relay_address(home, env);
+    let Some(url) = http::Url::parse(&relay) else {
+        return vec![Finding::fix(
+            format!("{relay} is not a URL."),
+            "Set KIWI_RELAY to the relay's https address.",
+        )];
+    };
+    let resolved = tokio::net::lookup_host((url.host.as_str(), url.port)).await;
+    if resolved.map(|mut it| it.next().is_none()).unwrap_or(true) {
+        return vec![Finding::fix(
+            format!("DNS for {} did not resolve.", url.host),
+            "Check the name, or the network, then run kiwi doctor again.",
+        )];
+    }
+    let sent = now_ms_f64();
+    let answer = http::request(
+        &format!("{relay}/v1/config"),
+        "GET",
+        &[("user-agent", "channels")],
+        None,
+        std::time::Duration::from_secs(8),
+    )
+    .await;
+    let back = now_ms_f64();
+    let res = match answer {
+        Ok(r) => r,
+        Err(e) => {
+            return vec![Finding::fix(
+                format!("could not reach {relay} ({}).", e.why),
+                "Start the relay, or fix KIWI_RELAY, then run kiwi doctor again.",
+            )];
+        }
+    };
+    if !(200..300).contains(&res.status) {
+        return vec![Finding::fix(
+            format!("{relay}/v1/config returned {}.", res.status),
+            "The relay is up but not answering. Check that Kiwi is the thing listening there.",
+        )];
+    }
+    let body: Option<Value> = serde_json::from_slice(&res.body).ok();
+    let Some(body) = body.as_ref().and_then(Value::as_object) else {
+        return vec![Finding::fix(
+            format!("{relay}/v1/config answered, but not as a Kiwi relay."),
+            "Point KIWI_RELAY at your Kiwi relay.",
+        )];
+    };
+    let sign_in = body.get("githubSignIn").and_then(Value::as_bool);
+    if sign_in.is_none() && body.get("workosClientId").and_then(Value::as_str).is_some() {
+        return vec![Finding::fix(
+            format!("{relay} is an older Kiwi relay without GitHub sign-in."),
+            "Update the relay and give it your GitHub App's client id and secret.",
+        )];
+    }
+    if sign_in.is_none() {
+        return vec![Finding::fix(
+            format!("{relay}/v1/config answered, but not as a Kiwi relay."),
+            "Point KIWI_RELAY at your Kiwi relay.",
+        )];
+    }
+    let relay_now = body.get("now").and_then(Value::as_f64);
+    vec![
+        Finding::ok(format!("relay    {relay}  /v1/config answered")),
+        dr::clock(relay_now, (sent + back) / 2.0),
+    ]
+}
+
+fn now_ms_f64() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(0.0)
 }

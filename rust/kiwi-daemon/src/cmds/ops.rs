@@ -27,6 +27,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["agent", "harnesses"] => Some(harnesses().await),
         ["agent", "show"] => Some(show(shared, c)),
         ["agent", "log"] => Some(log(shared, c)),
+        ["schedule", "run"] => Some(schedule_run(shared, c)),
         _ => None,
     }
 }
@@ -183,4 +184,25 @@ fn version_text(path: &Path, dirs: &[PathBuf]) -> Option<String> {
         String::from_utf8_lossy(&out.stderr)
     );
     Some(text.trim().to_string())
+}
+
+/// `schedule run <id>`: wake the agent for a schedule now, as the daemon's clock does when it's due.
+/// The schedule itself keeps its next time.
+fn schedule_run(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let id = pos(c, 0)
+        .and_then(|s| s.trim_start_matches('#').parse::<i64>().ok())
+        .ok_or_else(|| fail_fix("name the schedule: schedule run <id>", "kiwi schedule"))?;
+    let rows = shared.store.schedules().map_err(|e| fail(e.to_string()))?;
+    let row = rows
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| fail(format!("no schedule #{id}")))?;
+    let agent = shared
+        .agent(&row.channel, &row.agent)
+        .ok_or_else(|| fail(format!("{} isn't running in {}", row.agent, row.channel)))?;
+    agent.tell(crate::agent::Ctl::Due(row.text.clone()));
+    done(
+        format!("ran schedule #{id} for {}", row.agent),
+        serde_json::json!({ "id": id, "agent": row.agent, "channel": row.channel, "text": row.text }),
+    )
 }
