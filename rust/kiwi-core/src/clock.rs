@@ -119,7 +119,11 @@ pub struct NudgeDue {
 
 fn leader_here(state: &ChannelState) -> Option<String> {
     let lead = state.lead.as_ref()?;
-    state.members.get(lead).is_some_and(|m| m.active).then(|| lead.clone())
+    state
+        .members
+        .get(lead)
+        .is_some_and(|m| m.active)
+        .then(|| lead.clone())
 }
 
 fn nudge_target(state: &ChannelState, mover: &str, step: u8) -> Option<String> {

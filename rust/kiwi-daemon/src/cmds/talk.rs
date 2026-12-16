@@ -476,13 +476,7 @@ async fn store_attachments(
 
 /// Options this port doesn't answer yet: the TypeScript does, so refuse rather than send wrong.
 fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
-    const UNPORTED: &[&str] = &[
-        "escalate",
-        "handoff",
-        "quiet",
-        "main",
-        "json-file",
-    ];
+    const UNPORTED: &[&str] = &["escalate", "handoff", "quiet", "main", "json-file"];
     for k in UNPORTED {
         let set = match c.args.get(*k) {
             None | Some(Value::Null) | Some(Value::Bool(false)) => false,
@@ -796,13 +790,21 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         }
         let needs_person = arg(c, "needs-person").map(str::trim).unwrap_or("");
         if needs_person.is_empty() {
-            return Err(fail("a step needs --needs-person: why an agent can't do it"));
+            return Err(fail(
+                "a step needs --needs-person: why an agent can't do it",
+            ));
         }
         let instructions = item_list(c, "do");
         let commands = item_list(c, "run");
         let links = item_list(c, "link");
-        if instructions.iter().chain(commands.iter()).any(|i| i.is_empty()) {
-            return Err(fail("--do and --run take non-empty instructions and commands"));
+        if instructions
+            .iter()
+            .chain(commands.iter())
+            .any(|i| i.is_empty())
+        {
+            return Err(fail(
+                "--do and --run take non-empty instructions and commands",
+            ));
         }
         if instructions.is_empty() && commands.is_empty() && links.is_empty() {
             return Err(fail("a step needs how: at least one --do, --run or --link"));
@@ -843,7 +845,10 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             || choices
                 .iter()
                 .any(|x| x.is_empty() || x.chars().count() > 200 || x.contains(['\r', '\n']))
-            || choices.iter().enumerate().any(|(i, x)| choices[..i].contains(x));
+            || choices
+                .iter()
+                .enumerate()
+                .any(|(i, x)| choices[..i].contains(x));
         if !choices.is_empty() && bad_choices {
             return Err(fail(
                 "--option takes 2 to 6 different answers, one line of up to 200 characters each",

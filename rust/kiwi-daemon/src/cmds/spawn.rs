@@ -1355,7 +1355,9 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         })?,
     };
     if !kiwi_core::fork_names::is_commit(&commit) {
-        return Err(fail("--commit takes a commit hash (7 to 40 hex characters)"));
+        return Err(fail(
+            "--commit takes a commit hash (7 to 40 hex characters)",
+        ));
     }
     let cfg = config::load(&shared.home).map_err(fail)?;
     let ch = config::channel(&cfg, &alias);
@@ -1421,10 +1423,8 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
 
     let made_id = kiwi_proto::crypto::new_room_id();
-    let made_name = kiwi_core::fork_names::fork_name(
-        state.rooms.values().map(|r| r.name.as_str()),
-        &room.name,
-    );
+    let made_name =
+        kiwi_core::fork_names::fork_name(state.rooms.values().map(|r| r.name.as_str()), &room.name);
     let is_lead = state.lead.as_deref() == Some(me.as_str());
     {
         let mut s = seat.lock().await;

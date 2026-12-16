@@ -402,12 +402,7 @@ pub fn off_duty_lines(state: &ChannelState, since: i64, until: i64) -> Vec<Strin
     let mut ticked: Vec<(i64, i64)> = Vec::new();
     for n in &notes {
         match n {
-            DutyNote::Answer {
-                ask,
-                by,
-                seq,
-                said,
-            } => answered.push(format!(
+            DutyNote::Answer { ask, by, seq, said } => answered.push(format!(
                 "#{ask}, answered by {} (#{seq}){}",
                 inline_text(by, 40),
                 if said.is_empty() {
@@ -443,10 +438,12 @@ pub fn off_duty_lines(state: &ChannelState, since: i64, until: i64) -> Vec<Strin
                     None => closed.push((*task, text)),
                 }
             }
-            DutyNote::Ticked { ask, boxes, .. } => match ticked.iter_mut().find(|(a, _)| a == ask) {
-                Some(slot) => slot.1 += boxes,
-                None => ticked.push((*ask, *boxes)),
-            },
+            DutyNote::Ticked { ask, boxes, .. } => {
+                match ticked.iter_mut().find(|(a, _)| a == ask) {
+                    Some(slot) => slot.1 += boxes,
+                    None => ticked.push((*ask, *boxes)),
+                }
+            }
             DutyNote::Answer { .. } => {}
         }
     }
@@ -473,10 +470,12 @@ pub fn hand_lines(after: &ChannelState, name: &str, seq: i64, now: i64) -> Vec<S
     let mut lines = duty_lines(after);
     let lead = after.lead.as_deref().unwrap_or(name);
     lines.extend(taken_over_lines(after, lead, now));
-    let left = after
-        .off_duty
-        .as_ref()
-        .and_then(|o| o.left.iter().find(|(who, _)| who == name).map(|(_, at)| *at));
+    let left = after.off_duty.as_ref().and_then(|o| {
+        o.left
+            .iter()
+            .find(|(who, _)| who == name)
+            .map(|(_, at)| *at)
+    });
     if let Some(left) = left.filter(|l| *l < seq) {
         lines.extend(off_duty_lines(after, left, seq));
     }

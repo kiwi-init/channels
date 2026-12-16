@@ -2059,7 +2059,11 @@ pub(crate) enum Mode {
 }
 
 /// reach.ts listenMode: whether the join keeps listening after it gets in, and how.
-pub(crate) fn listen_mode(waking: bool, who: &Here, facts: &kiwi_core::hook_text::reach::ReachFacts) -> Mode {
+pub(crate) fn listen_mode(
+    waking: bool,
+    who: &Here,
+    facts: &kiwi_core::hook_text::reach::ReachFacts,
+) -> Mode {
     if !waking || reach_text::woken_by(waking, facts).is_some() {
         return Mode::Read;
     }
