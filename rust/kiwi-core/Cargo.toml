@@ -14,8 +14,7 @@ serde_json.workspace = true
 # Bundled tz data on every OS, so a schedule falls due at the same instant everywhere.
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 indexmap = { version = "2", features = ["serde"] }
-
-[dev-dependencies]
+# Raw deflate, to open the channel snapshots TypeScript seals (snapshot.rs).
 flate2 = "1"
 
 [lints]
