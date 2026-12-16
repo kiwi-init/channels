@@ -19,6 +19,7 @@ export function wipeChannel(alias: string): void {
     for (const suffix of ["", ".seq", ".base"]) rmSync(cachePath(c.roomId) + suffix, { force: true });
     rmSync(join(home(), "downloads", c.roomId), { recursive: true, force: true });
     rmSync(join(home(), "answers", safe(c.roomId)), { recursive: true, force: true });
+    rmSync(join(home(), "records", `${safe(c.roomId)}.json`), { force: true });
     rmSync(blobDir(c.roomId), { recursive: true, force: true });
     rmSync(docsDir(c.roomId), { recursive: true, force: true });
   }
