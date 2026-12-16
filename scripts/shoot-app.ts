@@ -114,7 +114,13 @@ try {
   const isReaction = reactionsOn(base);
   const shoot = async (name: string, theme: string, moving: boolean): Promise<boolean> => {
     const at = `${name}-${theme}${forced ? "-forced" : ""}`;
-    const page = await browser.newPage({ viewport: { width: size[0] ?? 1440, height: size[1] ?? 900 }, deviceScaleFactor: 2, timezoneId: "UTC", locale: "en-US", forcedColors: forced ? "active" : "none" });
+    const page = await browser.newPage({
+      viewport: { width: size[0] ?? 1440, height: size[1] ?? 900 },
+      deviceScaleFactor: 2,
+      timezoneId: "UTC",
+      locale: "en-US",
+      forcedColors: forced ? "active" : "none",
+    });
     await page.addInitScript(seedRandom);
     if (moving) await page.clock.install({ time: SHOT_TIME });
     else await page.clock.setFixedTime(SHOT_TIME);
