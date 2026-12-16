@@ -152,13 +152,9 @@ pub fn rewrite(args: &[String]) -> Option<(Vec<String>, String)> {
         // note · note KEY · note KEY VALUE · note KEY --clear
         let clear = rest.iter().any(|a| a == "--clear");
         let words = rest.iter().filter(|a| !a.starts_with('-')).count();
-        if clear {
-            let mut v: Vec<String> = vec!["memory".into(), "clear".into()];
-            v.extend(rest.iter().filter(|a| *a != "--clear").cloned());
-            return Some(finish(args, at, v, rest.len()));
-        }
-        if words >= 2 || rest.iter().any(|a| a == "--file" || a == "--ttl") {
-            vec!["memory".into(), "set".into()]
+        // The daemon sorts a setting (flow, role.*) from a memory note by its key.
+        if clear || words >= 2 || rest.iter().any(|a| a == "--file" || a == "--ttl") {
+            vec!["note".into()]
         } else {
             vec!["memory".into()]
         }
@@ -239,8 +235,8 @@ mod tests {
         assert_eq!(re("unlock build").as_deref(), Some("lock release build"));
         assert_eq!(re("note").as_deref(), Some("memory"));
         assert_eq!(re("note k").as_deref(), Some("memory k"));
-        assert_eq!(re("note k v").as_deref(), Some("memory set k v"));
-        assert_eq!(re("note k --clear").as_deref(), Some("memory clear k"));
+        assert_eq!(re("note k v").as_deref(), Some("note k v"));
+        assert_eq!(re("note k --clear").as_deref(), Some("note k --clear"));
     }
 
     #[test]

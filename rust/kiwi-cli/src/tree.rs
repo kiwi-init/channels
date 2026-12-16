@@ -176,6 +176,7 @@ const NOUNS: &[Lazy] = &[
         "Plumbing that agents and the app call; not for people",
         hide
     ),
+    lazy!("note", Note, "A setting (flow, role.*, route.*) or a memory note by key", hide),
     lazy!(
         "run",
         Run,
@@ -281,6 +282,9 @@ pub enum Noun {
     /// Plumbing that agents and the app call; not for people
     #[command(hide = true)]
     Internal(Internal),
+    /// A setting (flow, role.*, route.*) or a memory note by key
+    #[command(hide = true)]
+    Note(Note),
     #[command(hide = true, about = "Run, stop, switch or revive a headless agent")]
     Run(Run),
     #[command(hide = true)]
@@ -357,12 +361,36 @@ pub struct Send {
     /// With --step: an https link to open (repeat)
     #[arg(long, value_name = "URL")]
     pub link: Vec<String>,
+    /// With --human: post it as one more answer to an open decision on the same work
+    #[arg(long)]
+    pub also: bool,
+    /// Post to the main conversation, not a task's or a room's thread
+    #[arg(long)]
+    pub main: bool,
     /// An image to attach
     #[arg(long, value_name = "PATH")]
     pub image: Vec<String>,
     /// Any file to attach (25 MB)
     #[arg(long, value_name = "PATH")]
     pub attach: Vec<String>,
+}
+
+/// `note KEY [VALUE]`: a setting is kept under its key as it is; any other key is a memory note.
+#[derive(Args, Serialize, Debug)]
+pub struct Note {
+    /// The key
+    pub key: Option<String>,
+    /// The value (stdin when left out)
+    pub value: Option<String>,
+    /// Forget it
+    #[arg(long)]
+    pub clear: bool,
+    /// Keep it this long (30m, 7d)
+    #[arg(long, value_name = "DURATION")]
+    pub ttl: Option<String>,
+    /// The value from a file
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<String>,
 }
 
 #[derive(Args, Serialize, Debug)]
@@ -908,6 +936,18 @@ pub enum AgentCmd {
     Invite {
         #[arg(long)]
         persona: Option<String>,
+        /// What the agent's machine needs, like xcode,gpu
+        #[arg(long, value_name = "NEEDS")]
+        needs: Option<String>,
+        /// With --needs: the task the agent is for, like T7
+        #[arg(long, value_name = "T")]
+        task: Option<String>,
+        /// The agent's nickname
+        #[arg(long)]
+        nick: Option<String>,
+        /// Invite one more even if an agent already has those needs
+        #[arg(long)]
+        force: bool,
     },
     /// Its log
     Log {
