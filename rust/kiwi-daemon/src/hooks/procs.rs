@@ -13,7 +13,7 @@ pub struct ProcInfo {
 }
 
 /// How the walks read processes; tests give their own.
-pub trait Procs {
+pub trait Procs: Sync {
     fn info(&self, pid: u32) -> Option<ProcInfo>;
     fn args(&self, pid: u32) -> Option<Vec<String>>;
     fn start(&self, pid: u32) -> Option<String>;

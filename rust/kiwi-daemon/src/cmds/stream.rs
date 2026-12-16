@@ -32,6 +32,12 @@ impl Frames {
             .send(json!({ "id": self.id, "message": { "line": text } }))
     }
 
+    /// A note printed as is on the caller's stderr (TS `process.stderr.write`), in --json too.
+    pub fn err(&self, text: &str) -> bool {
+        self.out
+            .send(json!({ "id": self.id, "message": { "err": text } }))
+    }
+
     /// One `--json` value, printed as one JSON line.
     pub fn json(&self, v: Value) -> bool {
         self.out.send(json!({ "id": self.id, "message": v }))
@@ -76,7 +82,9 @@ impl Frames {
 
 /// Whether `c` is a path that streams (runs in its own task).
 pub fn streams(c: &CmdParams) -> bool {
-    (cfg!(test) && c.path == ["test", "stream"]) || super::talk_stream::streams(c)
+    (cfg!(test) && c.path == ["test", "stream"])
+        || super::talk_stream::streams(c)
+        || super::join::streams(c)
 }
 
 /// Answer a streaming path; None when no group streams it.
@@ -87,6 +95,9 @@ pub async fn cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out>
         f.hold(shared, "main", "wren", "listen", c, true);
         let held = shared.held.lock().unwrap().len();
         return Some(super::done("three", json!({ "held": held })));
+    }
+    if let Some(r) = super::join::cmd(shared, f, c).await {
+        return Some(r);
     }
     super::talk_stream::cmd(shared, f, c).await
 }

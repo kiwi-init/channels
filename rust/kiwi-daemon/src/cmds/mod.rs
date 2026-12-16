@@ -7,12 +7,14 @@
 //! | `talk.rs` | bare dashboard, send, reply, react, listen, msg | messages.ts, listen.ts, channel.ts (status, since, waiting) |
 //! | `work.rs` | task (list, show, add, start, done, note, who, assign, drop, edit, steps, close, cancel, delete, goal), memory | tasks.ts, task-steps.ts, memory.ts, facts.ts, compact.ts |
 //! | `review.rs` | task review, approve, reject, checkpoint, wait, proof, kept, landed, gate, spec (all) | tasks.ts (review side), specs.ts, gate.ts |
-//! | `people.rs` | channel, me | join.ts, channel.ts (rooms, leave, use, icon), profile.ts, setup.ts (login, unpair), up.ts |
+//! | `join.rs` | channel join, channel create | join.ts, admin.ts (create is the app's now) |
+//! | `people.rs` | channel, me | channel.ts (rooms, leave, use, icon), profile.ts, setup.ts (login, unpair), up.ts |
 //! | `admin.rs` | admin (all subcommands) | admin.ts, lead.ts |
 //! | `ops.rs` | agent (show, fork, invite, log, switch, harnesses, runner, loop, seat, hold), schedule run | spawn.ts (fork, invite), run.ts, runner.ts, seat.ts, harnesses.ts, loop.ts |
 //! | `tools.rs` | hooks, doctor, update | hooks.ts, tools.ts, setup.ts (cleanup) |
 
 pub mod admin;
+pub mod join;
 pub mod ops;
 pub mod people;
 pub mod review;
@@ -69,6 +71,9 @@ pub fn done(text: impl Into<String>, data: Value) -> Out {
 
 /// Ask each group in turn; `None` means no group answers this path yet.
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
+    if let Some(r) = join::plain(c) {
+        return Some(r);
+    }
     if let Some(r) = talk::cmd(shared, c).await {
         return Some(r);
     }

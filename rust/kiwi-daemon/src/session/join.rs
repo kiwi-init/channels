@@ -134,14 +134,14 @@ pub struct Joined {
     pub resumed: bool,
 }
 
-fn identity_path(home: &Path, room: &str, name: &str) -> PathBuf {
+pub fn identity_path(home: &Path, room: &str, name: &str) -> PathBuf {
     home.join("identities")
         .join(crate::keys::safe(room))
         .join(format!("{}.json", crate::keys::safe(name)))
 }
 
 /// identities.ts loadIdentity: the seat's key, made and saved when it has none.
-fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, bool), String> {
+pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, bool), String> {
     let keys = crate::keys::ProtoKeys {
         home: home.to_path_buf(),
     };
@@ -158,24 +158,24 @@ fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, bool)
     Ok((id, false))
 }
 
-fn save_identity(home: &Path, room: &str, id: &Identity) -> Result<(), String> {
+pub fn save_identity(home: &Path, room: &str, id: &Identity) -> Result<(), String> {
     let text = serde_json::to_string_pretty(id).map_err(|e| e.to_string())? + "\n";
     crate::paths::write_private(&identity_path(home, room, &id.name), text.as_bytes())
         .map_err(|e| format!("couldn't save {}'s key: {e}", id.name))
 }
 
-fn forget_identity(home: &Path, room: &str, name: &str) {
+pub fn forget_identity(home: &Path, room: &str, name: &str) {
     let _ = std::fs::remove_file(identity_path(home, room, name));
 }
 
-struct Pinned {
-    owner_pk: String,
-    owner_xpk: String,
-    signed_keys: bool,
+pub struct Pinned {
+    pub owner_pk: String,
+    pub owner_xpk: String,
+    pub signed_keys: bool,
 }
 
 /// join.ts pinnedInfo: `/info` for the owner the join code names, with signed keys.
-async fn pinned_info(relay: &str, room: &str, owner_fp: &str) -> Result<Pinned, String> {
+pub async fn pinned_info(relay: &str, room: &str, owner_fp: &str) -> Result<Pinned, String> {
     let info = relay_api::call(
         relay,
         room,
@@ -211,7 +211,7 @@ async fn pinned_info(relay: &str, room: &str, owner_fp: &str) -> Result<Pinned, 
 
 /// machine.ts computerClaimFor, and the computer a delegated owner reaches (join.ts
 /// computerOf): this computer's cert or device claim for the agent's key.
-fn computer_claims(
+pub fn computer_claims(
     home: &Path,
     room: &str,
     agent_pk: &str,
@@ -482,7 +482,7 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
 }
 
 /// statusOf: the nonce whose commitment the owner (or its live delegate) signed.
-fn reveal_nonce(
+pub fn reveal_nonce(
     id: &Identity,
     room: &str,
     owner_pk: &str,

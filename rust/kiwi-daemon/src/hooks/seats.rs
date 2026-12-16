@@ -252,6 +252,25 @@ fn seat_home(ctx: &Ctx, cfg: &Config, dir: &str) -> String {
     }
 }
 
+/// TS seatsNear: the seats in `from` or its nearest folder above that has any, whoever
+/// holds them.
+pub fn seats_near(ctx: &Ctx, from: &str) -> Vec<Binding> {
+    let Ok(cfg) = cfgf::load(ctx.home) else {
+        return vec![];
+    };
+    let home = seat_home(ctx, &cfg, from);
+    for d in upward(ctx, &home) {
+        let seats: Vec<Binding> = seats_at(&cfg, &d)
+            .into_iter()
+            .filter(|b| has_channel(&cfg, alias(b)))
+            .collect();
+        if !seats.is_empty() {
+            return seats;
+        }
+    }
+    vec![]
+}
+
 // ---- processes -----------------------------------------------------------------------------
 
 fn start_of(ctx: &Ctx, pid: Option<u32>) -> Option<String> {
@@ -298,6 +317,14 @@ fn same_agent(ctx: &Ctx, b: &Binding, who: &Here, launch: Option<&str>) -> bool 
         return true;
     }
     same_process(ctx, b, who)
+}
+
+/// TS provenSeat: something shows `who` is the seat `b` (its launch, session or process).
+pub fn proven_seat(ctx: &Ctx, b: &Binding, who: &Here) -> bool {
+    match up_launch(ctx.env) {
+        Some(launch) => s(b, "upKey") == Some(launch.as_str()),
+        None => same_agent(ctx, b, who, None),
+    }
 }
 
 fn held_elsewhere(ctx: &Ctx, b: &Binding, who: &Here) -> bool {
