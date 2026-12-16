@@ -768,10 +768,18 @@ async function main(): Promise<void> {
     // A quit can take a few seconds (macOS runners are slow to tear Electron down), so wait for the app to be gone
     // rather than for a fixed time, and say how long it took.
     const quitAt = Date.now();
+    let forced = false;
     let left = await snap();
     while (Date.now() - quitAt < 30_000 && left.some((p) => p.kind === "app")) {
       await Bun.sleep(1_000);
       left = await snap();
+      // On Windows a close only sends the app to the tray, and a user quits from the tray menu, which this run can't
+      // click. So after 10 s end the main process the hard way and count what outlives it.
+      if (process.platform === "win32" && Date.now() - quitAt > 10_000 && !forced) {
+        forced = true;
+        for (const p of left.filter((x) => x.kind === "app" && x.role === "app main")) spawnSync("taskkill", ["/F", "/PID", String(p.pid)]);
+        notes.push("Windows: the app went to the tray on close, so its main process was ended with taskkill /F after 10 s.");
+      }
     }
     if (app?.pid) notes.push(`The app took ${((Date.now() - quitAt) / 1000).toFixed(0)} s to quit${left.some((p) => p.kind === "app") ? " and was still running after 30 s" : ""}.`);
     await Bun.sleep(5_000);
