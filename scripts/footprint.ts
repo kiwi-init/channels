@@ -281,6 +281,30 @@ export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[
   return found;
 }
 
+export function launcherTargets(text: string): string[] {
+  if (!text.startsWith("#!")) return [];
+  const found = new Set<string>();
+  for (const m of text.matchAll(/(?:^|\s)(?:exec|bun=|cli=)\s*'?"?(\/[^'"\s]+)/gm)) found.add(m[1]!);
+  return [...found];
+}
+
+export function brokenLaunchers(dirs: readonly string[]): string[] {
+  const problems: string[] = [];
+  for (const dir of dirs) {
+    for (const name of names(dir)) {
+      const file = path.join(dir, name);
+      const link = fs.lstatSync(file);
+      if (link.isSymbolicLink() && !fs.existsSync(file)) {
+        problems.push(`${file} links to ${fs.readlinkSync(file)}, which is gone`);
+        continue;
+      }
+      if (!fs.statSync(file).isFile() || fs.statSync(file).size > 64 * 1024) continue;
+      for (const target of launcherTargets(fs.readFileSync(file, "utf8"))) if (!fs.existsSync(target)) problems.push(`${file} starts ${target}, which is gone`);
+    }
+  }
+  return problems;
+}
+
 export function listeningPorts(table: string): Map<string, number> {
   const ports = new Map<string, number>();
   for (const line of table.split("\n").slice(1)) {
@@ -320,30 +344,6 @@ export function tcpListeners(pids: readonly number[]): string[] | null {
     }
   }
   return found;
-}
-
-export function launcherTargets(text: string): string[] {
-  if (!text.startsWith("#!")) return [];
-  const found = new Set<string>();
-  for (const m of text.matchAll(/(?:^|\s)(?:exec|bun=|cli=)\s*'?"?(\/[^'"\s]+)/gm)) found.add(m[1]!);
-  return [...found];
-}
-
-export function brokenLaunchers(dirs: readonly string[]): string[] {
-  const problems: string[] = [];
-  for (const dir of dirs) {
-    for (const name of names(dir)) {
-      const file = path.join(dir, name);
-      const link = fs.lstatSync(file);
-      if (link.isSymbolicLink() && !fs.existsSync(file)) {
-        problems.push(`${file} links to ${fs.readlinkSync(file)}, which is gone`);
-        continue;
-      }
-      if (!fs.statSync(file).isFile() || fs.statSync(file).size > 64 * 1024) continue;
-      for (const target of launcherTargets(fs.readFileSync(file, "utf8"))) if (!fs.existsSync(target)) problems.push(`${file} starts ${target}, which is gone`);
-    }
-  }
-  return problems;
 }
 
 export function pathLines(home: string): Record<string, number> {
