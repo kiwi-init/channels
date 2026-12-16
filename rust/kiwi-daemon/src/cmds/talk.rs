@@ -20,6 +20,7 @@ use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::wire::ignored;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 /// The GIF pack, the same file the TypeScript CLI reads.
@@ -254,17 +255,38 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if c.args.get("raw").and_then(Value::as_bool) == Some(true) {
         return done(said.body.clone(), json!(said.body));
     }
-    let has_media = ["imgs", "files"].iter().any(|k| {
+    let media = |k: &str| {
         said.rest
-            .get(*k)
+            .get(k)
             .and_then(Value::as_array)
-            .is_some_and(|a| !a.is_empty())
-    });
-    if has_media {
-        return Err(fail(format!(
-            "#{seq} has images or files: saving them isn't in the Rust daemon yet"
-        )));
-    }
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (imgs, files) = (media("imgs"), media("files"));
+    // The folder the media goes to: the one named, else downloads/<channel> (show.ts).
+    let shown_dir = match pos(c, 1) {
+        Some(d) => d.to_string(),
+        None => shared
+            .home
+            .join("downloads")
+            .join(&s.access.room)
+            .to_string_lossy()
+            .into_owned(),
+    };
+    let saved = if imgs.is_empty() && files.is_empty() {
+        super::saved::Saved::default()
+    } else {
+        super::saved::save_message(
+            &s,
+            seq,
+            &imgs,
+            &files,
+            Path::new(&shown_dir),
+            &c.cwd.join(&shown_dir),
+        )
+        .await
+        .map_err(fail)?
+    };
     let reveal = c.args.get("reveal").and_then(Value::as_bool) == Some(true)
         && said
             .to
@@ -274,13 +296,20 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         &said,
         &view.messages,
         &view.state,
-        &[],
+        &saved.images,
         Some(s.me()),
         reveal,
-        &Files::default(),
+        &Files {
+            saved: saved.files,
+            markdown: Vec::new(),
+        },
     );
     let data = serde_json::to_value(&said).map_err(|e| fail(e.to_string()))?;
-    done(text, data)
+    let mut out = json!({ "text": text, "data": data });
+    if let Some(w) = saved.missing {
+        out["stderr"] = json!(format!("channels: {w}\n"));
+    }
+    Ok(out)
 }
 
 /// The words of a message: `--text`, the first positional, or stdin.
@@ -441,7 +470,6 @@ fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
     const UNPORTED: &[&str] = &[
         "escalate",
         "handoff",
-        "file",
         "quiet",
         "main",
         "json-file",
@@ -496,12 +524,27 @@ fn send_opts(c: &CmdParams) -> Result<SendOptions, Failure> {
     })
 }
 
+/// The text of a send: the words, `--text`, stdin, or `--file`'s contents read where the CLI runs
+/// (input.ts text and readText): one trailing newline dropped, and not both words and a file.
+fn send_text(c: &CmdParams) -> Result<String, Failure> {
+    let file = match arg(c, "file") {
+        Some(f) if f != "-" => f,
+        _ => return Ok(body_text(c, 0).unwrap_or_default()),
+    };
+    if pos(c, 0).is_some() || arg(c, "text").is_some() {
+        return Err(fail("give the text as words or with --file, not both"));
+    }
+    let raw = std::fs::read_to_string(c.cwd.join(file))
+        .map_err(|e| fail(format!("can't read {file}: {e}")))?;
+    Ok(raw.strip_suffix('\n').unwrap_or(&raw).to_string())
+}
+
 async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if c.args.get("human").and_then(Value::as_bool) == Some(true) {
         return ask_human(shared, c).await;
     }
     refuse_unported(c)?;
-    let body = body_text(c, 0).unwrap_or_default();
+    let body = send_text(c)?;
     if body.trim().is_empty() {
         return Err(fail("empty message"));
     }
