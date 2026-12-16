@@ -10,6 +10,7 @@ import { PRESETS } from "@kiwi/core/presets.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { VERSION } from "../src/version.ts";
 import { setupChannel } from "../test/owner.ts";
+import { logFiles } from "./footprint-logs.ts";
 
 export interface Budget {
   min?: number;
@@ -718,6 +719,10 @@ async function main(): Promise<void> {
       const copies = kiwiBinaries(home, skip);
       measured["install.kiwi_copies"] = copies.length;
       measured["install.kiwi_copies_mb"] = mb(copies.reduce((s, f) => s + fs.statSync(f).size, 0));
+      const logs = logFiles(home, [...skip, path.join(home, "Applications")]);
+      measured["disk.logs_kb"] = Math.round(logs.reduce((s, l) => s + l.bytes, 0) / 1024);
+      const loudest = logs[0];
+      if (loudest) notes.push(`Logs: ${logs.length} files, ${measured["disk.logs_kb"]} KB; the biggest is \`${loudest.path.replace(home, "~")}\` (${Math.round(loudest.bytes / 1024)} KB).`);
       if (copies.length > 1)
         notes.push(`${copies.length} copies of the kiwi binary on disk (${measured["install.kiwi_copies_mb"]} MB): ${copies.map((c) => `\`${c.replace(home, "~")}\``).join(", ")}.`);
       const broken = brokenLaunchers([path.join(kiwiHome, "bin"), path.join(kiwiHome, "agents", "bin")]);

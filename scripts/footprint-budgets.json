@@ -42,6 +42,12 @@
       "unit": "lines",
       "what": "times one shell profile adds ~/.kiwi/bin to PATH"
     },
+    "disk.logs_kb": {
+      "max": 200,
+      "target": 50,
+      "unit": "KB",
+      "what": "log files the app and kiwi wrote in the home folder, once agents ended"
+    },
     "procs.daemons_peak": {
       "max": 1,
       "unit": "",
