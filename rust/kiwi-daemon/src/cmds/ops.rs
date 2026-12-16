@@ -32,6 +32,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["schedule", "run"] => Some(schedule_run(shared, c)),
         ["seat", "hold"] => Some(seat_hold(shared, c)),
         ["seat", "release"] => Some(seat_release(shared, c)),
+        ["seat", "bind"] => Some(seat_bind(shared, c)),
         ["agent", "invite"] => Some(invite(shared, c).await),
         _ => None,
     }
@@ -472,15 +473,13 @@ fn seat_hold(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 fn seat_release(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     use crate::hooks::config;
     use kiwi_core::seat_hold::Change;
+    let (alias, name) = seat_of(c)?;
     if c.args
         .get("stale")
         .is_some_and(|v| v.as_bool() == Some(true))
     {
-        return Err(fail(
-            "seat release --stale isn't ported to the Rust daemon yet",
-        ));
+        return seat_release_stale(shared, c, &alias, &name);
     }
-    let (alias, name) = seat_of(c)?;
     let token = given_token(c).ok_or_else(|| fail("seat release needs KIWI_SEAT_TOKEN"))?;
     let key = crate::hooks::seats::key_of(&token);
     let change = config::update(&shared.home, |cfg| {
@@ -499,6 +498,121 @@ fn seat_release(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "{name} in {alias} is held with another KIWI_SEAT_TOKEN"
         ))),
         Change::NotHeld => Err(fail(format!("{name} in {alias} isn't held"))),
+    }
+}
+
+/// `seat release --stale [--force]`: free a seat whose loop is gone (no token needed).
+fn seat_release_stale(shared: &Arc<Shared>, c: &CmdParams, alias: &str, name: &str) -> Out {
+    use crate::hooks::config;
+    use kiwi_core::seat_hold::StaleChange;
+    let force = c
+        .args
+        .get("force")
+        .is_some_and(|v| v.as_bool() == Some(true));
+    let change = config::update(&shared.home, |cfg| {
+        kiwi_core::seat_hold::release_stale(cfg, alias, name, force, holder_gone)
+    })
+    .map_err(fail)?;
+    match change {
+        StaleChange::Changed(_) => done(
+            format!("{name} in {alias} is released: its loop is gone"),
+            json!({ "alias": alias, "as": name, "released": true }),
+        ),
+        StaleChange::NoSeat => Err(fail(format!(
+            "{name} has no seat in {alias} on this computer"
+        ))),
+        StaleChange::NotHeld => Err(fail(format!("{name} in {alias} isn't held"))),
+        StaleChange::Alive(pid) => Err(fail(format!(
+            "{name} in {alias} is held by its loop, still running as pid {pid}: stop it with a plain kill {pid} (not -9), and it releases the seat itself"
+        ))),
+        StaleChange::Unknown => Err(fail(format!(
+            "{name} in {alias} is held by a loop from an older Kiwi, which records no process. Check that no kiwi loop for {name} runs on this computer, then run seat release --stale --force"
+        ))),
+    }
+}
+
+/// `seat bind --harness H (--session ID [--pid PID] | --pid PID for kimi)`: point the held seat
+/// at a harness session. The token comes from the env (the one `seat hold` gave).
+fn seat_bind(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    use crate::hooks::config;
+    use kiwi_core::seat_hold::{Bound, Change, SEAT_HARNESSES};
+    let usage =
+        "usage: seat bind --harness HARNESS (--session ID [--pid PID] | --pid PID for kimi)";
+    let (alias, name) = seat_of(c)?;
+    let token =
+        given_token(c).ok_or_else(|| fail(format!("{usage}: KIWI_SEAT_TOKEN isn't set")))?;
+    let harness = arg(c, "harness").ok_or_else(|| fail(usage))?;
+    if !SEAT_HARNESSES.contains(&harness) {
+        return Err(fail(usage));
+    }
+    let pid = match arg(c, "pid") {
+        Some(p) => Some(
+            p.parse::<u64>()
+                .ok()
+                .filter(|p| *p > 0)
+                .ok_or_else(|| fail(usage))?,
+        ),
+        None => None,
+    };
+    let session = arg(c, "session").map(str::to_string);
+    let to = match harness {
+        "grok-bot" => {
+            return Err(fail(
+                "a Grok Bot has no session to bind: its routine's webhook wakes it",
+            ));
+        }
+        "kimi" => {
+            if pid.is_none() {
+                return Err(fail(
+                    "Kimi Code's seat is its process: pass --pid PID (and --session ID for a session kimi web serves)",
+                ));
+            }
+            Bound {
+                harness: harness.into(),
+                session: None,
+                pid,
+                served: session,
+            }
+        }
+        _ => {
+            if session.is_none() {
+                return Err(fail(usage));
+            }
+            Bound {
+                harness: harness.into(),
+                session,
+                pid,
+                served: None,
+            }
+        }
+    };
+    let key = crate::hooks::seats::key_of(&token);
+    let now = config::now_ms();
+    let change = config::update(&shared.home, |cfg| {
+        kiwi_core::seat_hold::bind(cfg, &alias, &name, &key, &to, now, holder_gone)
+    })
+    .map_err(fail)?;
+    match change {
+        Change::Changed(_) => {
+            let target = if harness == "kimi" {
+                format!("process {}", pid.unwrap_or(0))
+            } else {
+                format!("session {}", to.session.clone().unwrap_or_default())
+            };
+            done(
+                format!("{name} in {alias} is bound to {harness} {target}"),
+                json!({ "alias": alias, "as": name, "harness": harness }),
+            )
+        }
+        Change::NoSeat => Err(fail(format!(
+            "{name} has no seat in {alias} on this computer: join from its folder first"
+        ))),
+        Change::NotHeld => Err(fail(format!(
+            "{name} in {alias} isn't held: seat hold first"
+        ))),
+        Change::OtherHolder => Err(fail(format!(
+            "{name} in {alias} is held with another KIWI_SEAT_TOKEN"
+        ))),
     }
 }
 
