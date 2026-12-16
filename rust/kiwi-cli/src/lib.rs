@@ -122,6 +122,18 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
     let json = params.json;
     let stream = params.stream;
     let listening = params.path.first().map(String::as_str) == Some("listen");
+    #[cfg(unix)]
+    if params.path.as_slice() == ["task", "gate"] && !std::io::stdout().is_terminal() {
+        let ppid = std::os::unix::process::parent_id();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                if std::os::unix::process::parent_id() != ppid {
+                    std::process::exit(143);
+                }
+            }
+        });
+    }
     let body = match serde_json::to_value(&params) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
