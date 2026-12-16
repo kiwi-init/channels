@@ -337,6 +337,13 @@ function tidy(bin: string): Promise<void> {
  * install script or the person put it there), one marked line is added to it, once. Returns the file
  * it changed, if any. Shared with the install script's logic and `kiwi setup` (src/shell-path.ts).
  */
-export function ensureOnPath(): string | null {
-  return ensureShellPath({ dir: path.dirname(cliPath()), mark: "# Added by the Channels app: it keeps the kiwi CLI in ~/.kiwi/bin current." });
+export function ensureOnPath(note: (line: string) => void): string | null {
+  const dir = path.dirname(cliPath());
+  try {
+    return ensureShellPath({ dir, mark: "# Added by the Channels app: it keeps the kiwi CLI in ~/.kiwi/bin current." });
+  } catch (e) {
+    // A profile the app can't write (read-only, or linked into a store another tool manages) is the person's to edit: kiwi stays in its folder either way.
+    note(`${dir} wasn't added to PATH in your shell profile (${(e as Error).message}); add it there yourself to run kiwi from a terminal`);
+    return null;
+  }
 }

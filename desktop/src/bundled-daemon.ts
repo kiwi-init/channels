@@ -109,7 +109,7 @@ export async function adoptDaemon(listComputer: ListComputer): Promise<ComputerV
 
 async function keepOwnCli(): Promise<KeptCli> {
   const kept = await keepCli(bundledKiwi(), host().app.version(), undefined, undefined, host().app.packaged() ? appBun() : null);
-  if (!kept.homebrew) ensureOnPath();
+  if (!kept.homebrew) ensureOnPath((line) => noteDaemon(line));
   kiwiBin = !kept.unsure && (!kept.homebrew || compareVersions(kept.version, host().app.version()) >= 0) ? kept : { path: await runnableKiwi(), version: host().app.version() };
   return kept;
 }
