@@ -4,13 +4,18 @@
 
 use super::{Out, arg, done, fail, pos};
 use crate::session::seat_for;
+use crate::session::send::Post;
 use crate::session::state::View;
 use crate::store::now_ms;
 use crate::{Failure, SeatSession, Shared};
 use kiwi_core::duration::parse_duration;
+use kiwi_core::membership::inline_text;
 use kiwi_core::memory::{
     MEMORY_MAX, MemoryNote, is_topic, memory_index, memory_note, memory_of, near_topics, topic_of,
 };
+use kiwi_core::state::compact::{unnamed_asks, unnamed_tasks};
+use kiwi_core::state::people::owner_of;
+use kiwi_core::state::types::Compact;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -26,6 +31,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["memory"] => memory(shared, c).await,
         ["memory", "set"] => memory_set(shared, c).await,
         ["memory", "clear"] => memory_clear(shared, c).await,
+        ["compact"] => compact(shared, c).await,
         _ => return None,
     })
 }
@@ -231,4 +237,127 @@ async fn save(
         format!("{verb} memory note \"{topic}\" ({chars} characters{for_part})"),
         json!({ "topic": topic, "key": key, "characters": chars, "ttl": ttl }),
     )
+}
+
+/// wire.rs MAX_SUMMARY: the longest summary a compaction proposal may carry, in characters.
+const MAX_SUMMARY: usize = 8000;
+
+/// The text `kiwi compact` shows when no summary is given: the folded compaction, the pending
+/// proposal, or how to propose one. Like TypeScript's compact command, with a blank line
+/// between the two parts.
+pub fn compact_status(compact: Option<&Compact>, proposal: Option<&Compact>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(c) = compact {
+        parts.push(format!(
+            "compacted through #{} by {}:\n{}",
+            c.through, c.by, c.summary
+        ));
+    }
+    if let Some(p) = proposal {
+        let lead = if compact.is_some() { "\n" } else { "" };
+        parts.push(format!(
+            "{lead}proposed by {}, through #{}, waiting on the owner:\n{}",
+            p.by, p.through, p.summary
+        ));
+    }
+    if parts.is_empty() {
+        return "not compacted: kiwi compact --file summary.md proposes a summary for the owner to approve".into();
+    }
+    parts.join("\n")
+}
+
+/// Why a summary is refused, or `None` when it may be proposed: it must be filled, within
+/// MAX_SUMMARY characters, and name every open task (`T7`) and open question (`#123`).
+pub fn summary_refusal(
+    summary: &str,
+    unnamed_tasks: &[i64],
+    unnamed_asks: &[i64],
+) -> Option<String> {
+    if summary.trim().is_empty() {
+        return Some("write the summary: what happened, what's decided, and every open task (T7) and open question (#123) by its id".into());
+    }
+    if summary.trim().encode_utf16().count() > MAX_SUMMARY {
+        return Some(format!("a summary is at most {MAX_SUMMARY} characters"));
+    }
+    if unnamed_tasks.is_empty() && unnamed_asks.is_empty() {
+        return None;
+    }
+    let left: Vec<String> = unnamed_tasks
+        .iter()
+        .map(|id| format!("T{id}"))
+        .chain(unnamed_asks.iter().map(|seq| format!("#{seq}")))
+        .collect();
+    Some(format!(
+        "the summary must name everything still open; it leaves out {}",
+        left.join(", ")
+    ))
+}
+
+/// `kiwi compact [--file summary.md | SUMMARY]`: show the compaction, or propose one for the
+/// owner to approve (the owner's approval is an event of its own).
+async fn compact(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let text = match arg(c, "file") {
+        Some(f) => {
+            let path = c.cwd.join(f);
+            std::fs::read_to_string(&path).map_err(|_| fail(format!("no file {f}")))?
+        }
+        None => c
+            .args
+            .get("_")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default(),
+    };
+    let seat = seat(shared, c)?;
+    if text.trim().is_empty() {
+        let view = view_of(shared, &seat).await?;
+        let st = &view.state;
+        let data = json!({
+            "compact": st.compact.as_ref().map(compact_json),
+            "compactProposal": st.compact_proposal.as_ref().map(compact_json),
+        });
+        return done(
+            compact_status(st.compact.as_ref(), st.compact_proposal.as_ref()),
+            data,
+        );
+    }
+    let summary = text.trim();
+    let mut s = seat.lock().await;
+    s.look_again();
+    let view = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let tasks = unnamed_tasks(summary, view.state.tasks.values(), None);
+    let asks = unnamed_asks(summary, view.state.open_asks.iter().map(|m| m.seq));
+    if let Some(why) = summary_refusal(summary, &tasks, &asks) {
+        return Err(fail(why));
+    }
+    let through = view.state.head;
+    let to: Vec<String> = owner_of(&view.state.members).into_iter().collect();
+    let ev = json!({ "op": "compact.propose", "summary": summary, "through": through });
+    let body = format!("proposed compacting the history through #{through}");
+    let seq = s
+        .event(&shared.store, ev, &body, &to, None, &Post::default())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    s.confirm(&shared.store, seq)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    done(
+        format!(
+            "proposed #{seq}: folds the history through #{through} once the owner approves it ({})",
+            inline_text(&text, 80)
+        ),
+        json!({ "seq": seq, "through": through }),
+    )
+}
+
+fn compact_json(c: &Compact) -> Value {
+    json!({ "summary": c.summary, "through": c.through, "by": c.by, "at": c.at, "seq": c.seq })
 }
