@@ -1,5 +1,19 @@
 import { useMemo, useState } from "react"
-import { isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, SCHEDULE_PROMPT_MAX, scheduleFacts, scheduleNameOf, schedulesOf, scheduleText, type Day, type Schedule, type When } from "@kiwi/core/schedules.ts"
+import {
+  isScheduleName,
+  nextRun,
+  RAN_FACT,
+  readWhen,
+  SCHEDULE_FACT,
+  SCHEDULE_PROMPT_MAX,
+  scheduleFacts,
+  scheduleNameOf,
+  schedulesOf,
+  scheduleText,
+  type Day,
+  type Schedule,
+  type When,
+} from "@kiwi/core/schedules.ts"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
