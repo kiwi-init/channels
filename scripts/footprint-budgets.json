@@ -181,6 +181,13 @@
       "unit": "",
       "what": "daemons still running after the app quit"
     },
+    "net.outside_hosts": {
+      "max": 1,
+      "target": 0,
+      "unit": "hosts",
+      "what": "hosts other than the relay that the app or kiwi try to reach (Linux; the run refuses them)",
+      "owner": "app"
+    },
     "work.agents_failed": {
       "max": 0,
       "unit": "",

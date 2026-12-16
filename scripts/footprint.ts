@@ -399,6 +399,30 @@ async function until<T>(fn: () => T | null | undefined | false | Promise<T | nul
   }
 }
 
+export function proxiedHost(head: string): string | null {
+  const line = head.split("\r\n", 1)[0] ?? "";
+  const tunnel = /^CONNECT\s+(\[[^\]]+\]|[^\s:]+)(?::\d+)?\s/i.exec(line);
+  if (tunnel) return tunnel[1]!.toLowerCase();
+  const plain = /^[A-Z]+\s+[a-z][a-z0-9+.-]*:\/\/(\[[^\]]+\]|[^/\s:?#]+)/i.exec(line);
+  return plain ? plain[1]!.toLowerCase() : null;
+}
+
+function refusingProxy(): { url: string; hosts: Set<string>; stop: () => void } {
+  const hosts = new Set<string>();
+  const server = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      data(socket, data) {
+        const host = proxiedHost(new TextDecoder().decode(data));
+        if (host) hosts.add(host);
+        socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      },
+    },
+  });
+  return { url: `http://127.0.0.1:${server.port}`, hosts, stop: () => server.stop(true) };
+}
+
 function git(cwd: string, ...args: string[]): void {
   const r = spawnSync("git", args, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: "u", GIT_AUTHOR_EMAIL: "u@example.com", GIT_COMMITTER_NAME: "u", GIT_COMMITTER_EMAIL: "u@example.com" } });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
@@ -492,6 +516,10 @@ async function main(): Promise<void> {
     KIWI_EL_RELAY: relayUrl,
     ...(process.env["DBUS_SESSION_BUS_ADDRESS"] ? { DBUS_SESSION_BUS_ADDRESS: process.env["DBUS_SESSION_BUS_ADDRESS"] } : {}),
   };
+  const proxy = process.platform === "linux" ? refusingProxy() : null;
+  const proxyEnv: Record<string, string> = proxy
+    ? { http_proxy: proxy.url, https_proxy: proxy.url, HTTP_PROXY: proxy.url, HTTPS_PROXY: proxy.url, no_proxy: "127.0.0.1,localhost", NO_PROXY: "127.0.0.1,localhost" }
+    : {};
   const measured: Record<string, number> = {};
   const notes: string[] = [];
   const sections: string[] = [];
@@ -550,7 +578,7 @@ async function main(): Promise<void> {
       const log = fs.openSync(path.join(root, "app.log"), "a");
       app = spawn(cmd[0]!, cmd.slice(1), {
         cwd: home,
-        env: { ...userEnv, APPIMAGE_EXTRACT_AND_RUN: "1", ...(bundle ? { CFFIXED_USER_HOME: home } : {}), ...(process.env["DISPLAY"] ? { DISPLAY: process.env["DISPLAY"] } : {}) },
+        env: { ...userEnv, ...proxyEnv, APPIMAGE_EXTRACT_AND_RUN: "1", ...(bundle ? { CFFIXED_USER_HOME: home } : {}), ...(process.env["DISPLAY"] ? { DISPLAY: process.env["DISPLAY"] } : {}) },
         stdio: ["ignore", log, log],
         detached: process.platform !== "win32",
       });
@@ -812,7 +840,18 @@ async function main(): Promise<void> {
     measured["procs.crashpad_after_quit"] = left.filter(crashpad).length;
     measured["procs.daemon_after_quit"] = left.filter((p) => p.role === "daemon").length;
     if (left.length) sections.push("### Still running after the app quit and every agent stopped", "", "```", table(left), "```", "");
+    if (proxy && app) {
+      measured["net.outside_hosts"] = proxy.hosts.size;
+      if (proxy.hosts.size)
+        notes.push(
+          `The app or kiwi tried to reach ${[...proxy.hosts]
+            .sort()
+            .map((h) => `\`${h}\``)
+            .join(", ")} (refused here), besides the relay.`,
+        );
+    }
   } finally {
+    proxy?.stop();
     await cleanup();
   }
 
