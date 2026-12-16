@@ -50,6 +50,8 @@ pub struct Session {
     fetched: bool,
     pub rooms_floor: Option<Option<RoomsFloor>>,
     pub guard_floor: Option<Option<GuardFloor>>,
+    marked_to: i64,
+    marks_unknown: bool,
 }
 
 impl Session {
@@ -68,6 +70,8 @@ impl Session {
             fetched: false,
             rooms_floor: None,
             guard_floor: None,
+            marked_to: 0,
+            marks_unknown: false,
         }
     }
 
@@ -222,6 +226,32 @@ impl Session {
             self.base.as_ref(),
             None,
         )
+    }
+
+    /// state.ts cursor: where this seat has read to; a seat with none starts at the head.
+    pub async fn cursor(&mut self, store: &Store) -> Result<i64, Refusal> {
+        let me = self.me().to_string();
+        if let Ok(Some(c)) = store.cursor_read(&self.home, &self.alias, &me) {
+            return Ok(c);
+        }
+        let head = super::info::head(&self.access).await?;
+        let _ = store.cursor_write(&self.home, &self.alias, &me, head);
+        Ok(head)
+    }
+
+    /// history.ts markRead: tell the relay this seat read up to `seq`, once per new high
+    /// mark. A relay without `/read` is asked no more.
+    pub async fn mark_read(&mut self, seq: i64) {
+        if self.marks_unknown || seq <= self.marked_to || seq.unsigned_abs() >= 1u64 << 53 {
+            return;
+        }
+        match super::info::mark_read(&self.access, seq).await {
+            Ok(()) => self.marked_to = seq,
+            Err(e) if e.text().to_ascii_lowercase().contains("not found") => {
+                self.marks_unknown = true
+            }
+            Err(_) => {}
+        }
     }
 
     /// Whether this session's view lost older messages to a gap the relay couldn't fill.
