@@ -27,6 +27,7 @@ import { SpecNeedCard } from "~/specs/card"
 import { heldKey, hold, undoHeld, useHeld } from "~/v2/held"
 import { authored, esc, face, type Stranger } from "~/panes/engine"
 import { card, join, link, main, maker, newTag, PageFrame, PageText, prTail, steps, taskRow, type Maker } from "~/panes/page"
+import { cutText } from "~/kit/cut-text"
 
 export function NeedsYou({ channel }: { channel: Channel }) {
   const go = useGo()
@@ -141,7 +142,7 @@ const heldRow = (channel: Channel, id: number, heads: readonly (HeldHead | undef
   const head = heads.find((h) => h?.id === id)
   if (!head) return []
   const start = wordsPlain(wrote(head.words), channel.nicknames).replace(/\s+/g, " ").trim()
-  return [`- ${link(nickname(channel, head.by), face(head.by))} · ${link(start.length > HELD_WORDS ? `${start.slice(0, HELD_WORDS)}…` : start, `kiwi-msg:${id}`)}`]
+  return [`- ${link(nickname(channel, head.by), face(head.by))} · ${link(start.length > HELD_WORDS ? `${cutText(start, HELD_WORDS)}…` : start, `kiwi-msg:${id}`)}`]
 }
 
 const holds = (channel: Channel, ids: readonly number[], asks: readonly Ask[]): string => {
