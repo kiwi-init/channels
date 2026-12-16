@@ -14,7 +14,8 @@ const TAGS: &[&str] = &["noun", "sub", "spec"];
 const ENV_PREFIXES: &[&str] = &[
     "CHANNELS_",
     "KIWI_",
-    "CLAUDE_",
+    // CLAUDECODE has no underscore.
+    "CLAUDE",
     "CODEX_",
     "GEMINI_",
     "CURSOR_",
@@ -24,10 +25,27 @@ const ENV_PREFIXES: &[&str] = &[
     "ZCODE_",
     "PI_",
     "AGY_",
+    "ANTIGRAVITY_",
+    "MIMOCODE",
+    "OPENCODE_",
 ];
-const ENV_NAMES: &[&str] = &["TMUX", "TMUX_PANE", "TERM_PROGRAM", "SSH_CONNECTION"];
+const ENV_NAMES: &[&str] = &[
+    "TMUX",
+    "TMUX_PANE",
+    "TERM",
+    "TERM_PROGRAM",
+    "SSH_CONNECTION",
+    "AI_AGENT",
+    "NO_COLOR",
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+];
 /// Never sent: secrets that happen to share a prefix.
 const ENV_NEVER: &[&str] = &["KEY", "TOKEN", "SECRET", "PASSWORD"];
+/// Sent despite ENV_NEVER: the seat a `kiwi run` or `kiwi up` agent holds. The daemon
+/// (same user, private socket) tells a headless or launched session by it.
+const ENV_SEAT: &[&str] = &["KIWI_SEAT_TOKEN", "CHANNELS_SEAT_TOKEN"];
 
 pub fn env() -> Map<String, Value> {
     let mut m = Map::new();
@@ -36,7 +54,7 @@ pub fn env() -> Map<String, Value> {
             continue;
         };
         let wanted = ENV_NAMES.contains(&k) || ENV_PREFIXES.iter().any(|p| k.starts_with(p));
-        if wanted && !ENV_NEVER.iter().any(|n| k.contains(n)) {
+        if ENV_SEAT.contains(&k) || (wanted && !ENV_NEVER.iter().any(|n| k.contains(n))) {
             m.insert(k.to_string(), Value::String(v.to_string()));
         }
     }

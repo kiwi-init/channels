@@ -2,15 +2,18 @@
 //! and stop. Port of src/hooks/run.ts. A hook never blocks or breaks its session: every
 //! failure answers nothing.
 //!
-//! Step 1 (this): who the session is, which seats it works as (with the same config.json
-//! bookkeeping as the TypeScript: claims, rebinds, offers), and the notices about seats it lost,
-//! was offered or doesn't hear. Step 2 adds each seat's own answer (the brief, unread messages,
-//! stop duties), `listen` and `permission`, once kiwi-core has the fold and format.ts.
+//! Who the session is, which seats it works as (with the same config.json bookkeeping as the
+//! TypeScript: claims, rebinds, offers), and the notices about seats it lost, was offered or
+//! doesn't hear; then each seat's own answer from its session: the brief at session start,
+//! unread messages on a prompt, and at a stop the unread messages and the reminder to start
+//! the listener again. Not yet here: `listen`, `permission`, Kimi's stop, card refreshes,
+//! the persona, context and checkpoint nudges, and doc wakes.
 
 pub mod answer;
 pub mod config;
 pub mod here;
 pub mod procs;
+pub mod reach;
 pub mod seats;
 
 use self::config::{Binding, alias, s};
@@ -55,10 +58,30 @@ pub async fn answer(shared: &Arc<Shared>, p: HookParams, peer: Option<u32>) -> H
 pub struct Plan {
     pub event: String,
     pub kind: String,
-    /// The seats served: (channel alias, agent).
-    pub seats: Vec<(String, String)>,
+    pub seats: Vec<SeatPlan>,
     pub mc: String,
     pub delivery: kiwi_core::agent_state::Delivery,
+    pub who: Here,
+    pub home: PathBuf,
+    /// When a fresh session started (session start only).
+    pub fresh: Option<i64>,
+    /// A Cursor stop: the follow-up nudge, not a block.
+    pub followup: bool,
+    pub context_line: bool,
+}
+
+/// One seat a hook serves, with what its answer reads from the computer.
+pub struct SeatPlan {
+    pub alias: String,
+    pub agent: String,
+    /// The command as this seat types it.
+    pub mc: String,
+    /// The brief's line on how messages reach it (session start).
+    pub listen: String,
+    /// The stop's re-arm reminder, when no listener of the seat's was found.
+    pub rearm: Option<kiwi_core::hook_text::answer::Reminder>,
+    /// How to look again for the listener before reminding.
+    pub check: reach::ListenCheck,
 }
 
 /// TS channelOption.
@@ -70,28 +93,56 @@ pub fn channel_option(alias: &str) -> String {
     }
 }
 
-/// The answers that read the channel: for now the prompt hook's unread messages.
-async fn read_answers(shared: &Shared, plan: &Plan) -> Vec<HookAnswer> {
-    if plan.event != "prompt" || plan.kind == "deny" {
+const LISTENER_SETTLE_MS: u64 = 1_500;
+
+/// The answers that read the channel: the session start's brief, the prompt's and the
+/// stop's unread messages and the stop's re-arm reminder.
+async fn read_answers(shared: &Arc<Shared>, plan: &Plan) -> Vec<HookAnswer> {
+    let event = plan.event.as_str();
+    if !matches!(event, "session-start" | "prompt" | "stop")
+        || (event == "prompt" && plan.kind == "deny")
+    {
         return vec![];
     }
+    let rearms = if event == "stop" {
+        settled_rearms(shared, plan).await
+    } else {
+        plan.seats.iter().map(|_| None).collect()
+    };
     let budget = answer::seat_budget(plan.seats.len());
     let mut out = vec![];
-    for (alias, agent) in &plan.seats {
+    for (seat, rearm) in plan.seats.iter().zip(rearms) {
+        let (alias, agent) = (&seat.alias, &seat.agent);
         let Some(s) = shared.session(alias, agent) else {
             continue;
         };
-        let mc = if plan.seats.len() == 1 {
-            plan.mc.clone()
-        } else {
-            format!("{} {} {}", plan.mc, channel_option(alias), as_option(agent))
-        };
+        let mc = seat.mc.clone();
         let mut s = s.lock().await;
         s.look_again();
         let now = crate::store::now_ms();
-        if let Some(text) =
-            answer::prompt(&mut s, &shared.store, &mc, budget, &plan.delivery, now).await
-        {
+        let store = &shared.store;
+        let text = match event {
+            "session-start" => {
+                let facts = answer::StartFacts {
+                    agent,
+                    mc: &mc,
+                    listen: seat.listen.clone(),
+                    context_line: plan.context_line,
+                    fresh: plan.fresh,
+                };
+                answer::start(&mut s, store, &facts, budget, now).await
+            }
+            "prompt" => answer::prompt(&mut s, store, &mc, budget, &plan.delivery, now).await,
+            _ => {
+                let facts = answer::StopFacts {
+                    mc: &mc,
+                    followup: plan.followup,
+                    rearm: rearm.as_ref(),
+                };
+                answer::stop(&mut s, store, &facts, budget, &plan.delivery, now).await
+            }
+        };
+        if let Some(text) = text {
             out.push(HookAnswer {
                 kind: plan.kind.clone(),
                 text,
@@ -99,6 +150,39 @@ async fn read_answers(shared: &Shared, plan: &Plan) -> Vec<HookAnswer> {
         }
     }
     out
+}
+
+/// Each seat's re-arm reminder, after looking once more for listeners that were starting
+/// (TS listenCheck's settle: a listener started this turn registers within a moment).
+async fn settled_rearms(
+    shared: &Arc<Shared>,
+    plan: &Plan,
+) -> Vec<Option<kiwi_core::hook_text::answer::Reminder>> {
+    let settles = plan.seats.iter().any(|s| {
+        s.rearm.is_some() && matches!(s.check, reach::ListenCheck::Live { settles: true })
+    });
+    if !settles {
+        return plan.seats.iter().map(|s| s.rearm.clone()).collect();
+    }
+    tokio::time::sleep(Duration::from_millis(LISTENER_SETTLE_MS)).await;
+    let mut listeners = daemon_listeners(shared);
+    let home = plan.home.clone();
+    listeners.extend(
+        tokio::task::spawn_blocking(move || file_listeners(&home, &procs::System))
+            .await
+            .unwrap_or_default(),
+    );
+    plan.seats
+        .iter()
+        .map(|s| {
+            let again = matches!(s.check, reach::ListenCheck::Live { settles: true });
+            if again && reach::listens(&s.check, &listeners, &plan.who, &s.alias, &s.agent) {
+                None
+            } else {
+                s.rearm.clone()
+            }
+        })
+        .collect()
 }
 
 fn deadline_ms(p: &HookParams) -> u64 {
@@ -364,15 +448,69 @@ pub fn run_planned(
         text,
     })
     .collect();
+    let input_v = Value::Object(input.clone());
+    let mc_full = mc_bin(&env, home);
+    let many = served.len() > 1;
+    let seats = served
+        .iter()
+        .filter_map(|b| {
+            let (al, ag) = (alias(b).to_string(), s(b, "as")?.to_string());
+            let waking = reach::wake_on(&cfg, &al, &ag);
+            let mc = if many {
+                format!("{mc} {} {}", channel_option(&al), as_option(&ag))
+            } else {
+                mc.clone()
+            };
+            let listen = if p.event == "session-start" {
+                let facts = reach::reach_facts(&env, &who, reach::wake_hooked(&cfg, &al, &ag));
+                kiwi_core::hook_text::reach::how_messages_reach_you(
+                    &mc,
+                    waking,
+                    reach::harness_of(&who),
+                    &facts,
+                )
+            } else {
+                String::new()
+            };
+            let (rearm, check) = if p.event == "stop" && waking {
+                let check = reach::listen_check(&input_v, &env, &who, &al, &ag, &mc, &mc_full);
+                let heard = reach::listens(&check, &ctx.listeners, &who, &al, &ag);
+                let rearm = (!heard)
+                    .then(|| {
+                        kiwi_core::hook_text::answer::rearm_reminder(
+                            &al,
+                            &mc,
+                            reach::harness_of(&who),
+                        )
+                    })
+                    .flatten();
+                (rearm, check)
+            } else {
+                (None, reach::ListenCheck::Skip)
+            };
+            Some(SeatPlan {
+                alias: al,
+                agent: ag,
+                mc,
+                listen,
+                rearm,
+                check,
+            })
+        })
+        .collect();
     let plan = Plan {
         event: p.event.clone(),
         kind: kind.to_string(),
-        seats: served
-            .iter()
-            .filter_map(|b| Some((alias(b).to_string(), s(b, "as")?.to_string())))
-            .collect(),
+        seats,
         mc: mc.clone(),
         delivery: answer::loop_delivery(&env),
+        who: who.clone(),
+        home: home.to_path_buf(),
+        fresh: (p.event == "session-start")
+            .then(|| kiwi_core::hook_text::answer::fresh_at(&input_v, ctx.now))
+            .flatten(),
+        followup: kind == "followup",
+        context_line: reach::context_line_on(&cfg),
     };
     (
         HookResult {

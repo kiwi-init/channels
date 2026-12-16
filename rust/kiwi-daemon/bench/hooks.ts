@@ -1,8 +1,9 @@
-// End to end check of the prompt hook against a real relay: a local bun relay, one
-// channel, an agent seated in a folder, the Rust daemon answering `channels hook prompt`.
-// The owner sends the agent two messages; the hook must show them once and then nothing.
+// End to end check of the hooks against a real relay: a local bun relay, one channel, an
+// agent seated in a folder, the Rust daemon answering `channels hook <event>`. The session
+// start shows the brief; the owner sends the agent two messages, which the prompt hook shows
+// once and then nothing; a third one, the stop hook blocks on.
 //
-//   bun rust/kiwi-daemon/bench/hook-prompt.ts <path to the channels binary>
+//   bun rust/kiwi-daemon/bench/hooks.ts <path to the channels binary>
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,6 +30,11 @@ writeFileSync(
   JSON.stringify({ channels: { main: { ...access, relay, code: ch.code } }, bindings: { [work]: { alias: "main", as: "wren", harness: "claude", session: "s1" } } }),
 );
 
+// Claude Code with Kiwi's listening hooks installed: the brief says messages arrive on their own.
+const listenHook = [{ hooks: [{ type: "command", command: "kiwi hook listen # kiwi", asyncRewake: true, timeout: 7 * 24 * 3600 + 1 }] }];
+mkdirSync(join(data, "claude"), { recursive: true });
+writeFileSync(join(data, "claude", "settings.json"), JSON.stringify({ hooks: { SessionStart: listenHook, UserPromptSubmit: listenHook, Stop: listenHook } }));
+
 const proc = Bun.spawn([bin, "daemon", "run", "--home", home], { stderr: "inherit" });
 for (let i = 0; i < 100; i++) {
   try {
@@ -38,21 +44,25 @@ for (let i = 0; i < 100; i++) {
     await Bun.sleep(50);
   }
 }
-const env = { ...process.env, CHANNELS_HOME: home, KIWI_HOME: home };
-const hook = async () => {
+const env = { ...process.env, CHANNELS_HOME: home, KIWI_HOME: home, CLAUDECODE: "1", AI_AGENT: "claude-code_2-1-300_cli", CLAUDE_CONFIG_DIR: join(data, "claude") };
+const hook = async (event = "prompt", input: object = {}) => {
   const t = performance.now();
-  const p = Bun.spawn([bin, "hook", "prompt", "--harness=claude"], { cwd: work, env, stdin: new Blob([JSON.stringify({ session_id: "s1", cwd: work })]), stdout: "pipe" });
+  const p = Bun.spawn([bin, "hook", event, "--harness=claude"], { cwd: work, env, stdin: new Blob([JSON.stringify({ session_id: "s1", cwd: work, ...input })]), stdout: "pipe" });
   const out = await new Response(p.stdout).text();
   await p.exited;
   return { out, ms: Math.round(performance.now() - t) };
 };
 
+const start = await hook("session-start", { source: "startup" });
 const before = await hook();
 await ch.ownerCh.send("wren, how is the tab bar going?", { to: ["wren"] });
 await ch.ownerCh.send("and the icons?", { to: ["wren"] });
 const first = await hook();
 const again = await hook();
-console.log(JSON.stringify({ before, first, again }, null, 2));
+const quiet = await hook("stop");
+await ch.ownerCh.send("one more: ship it today?", { to: ["wren"] });
+const stop = await hook("stop");
+console.log(JSON.stringify({ start, before, first, again, quiet, stop }, null, 2));
 proc.kill();
 server.stop(true);
 rmSync(data, { recursive: true, force: true });
