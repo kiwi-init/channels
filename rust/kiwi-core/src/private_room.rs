@@ -301,6 +301,9 @@ pub struct MemberRoom {
     pub dm: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "self")]
     pub self_: Option<bool>,
+    /// The seq that first listed the room (kept across `room.members`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq: Option<i64>,
 }
 
 /// `RoomCache`: what a session knows of its channel's private rooms. `member_rooms` and
@@ -439,6 +442,7 @@ pub fn open_base_rooms(c: &mut RoomCache, base: &FoldBase) -> FoldBase {
                     members: members.clone(),
                     dm: r.dm.then_some(true),
                     self_: r.self_.then_some(true),
+                    seq: None,
                 },
             );
         }
@@ -578,5 +582,150 @@ mod tests {
             })
         );
         assert!(m(serde_json::json!(["ops"])).is_none());
+    }
+}
+
+fn ev_members(ev: &Value) -> Option<Vec<RoomMember>> {
+    let m = ev.get("members")?;
+    if !crate::wire::truthy(Some(m)) {
+        return None;
+    }
+    serde_json::from_value(m.clone()).ok()
+}
+
+/// `ChannelCore.learnRoom(m)`: note what a room message says about which rooms
+/// are public and which are members-only, and who is in them. `me` is our name.
+pub fn learn_room(
+    public_rooms: &mut OSet<String>,
+    member_rooms: &mut OMap<String, MemberRoom>,
+    me: &str,
+    m: &Message,
+) {
+    let Some(ev) = m.ev.as_ref() else { return };
+    let op = ev.get("op").and_then(Value::as_str);
+    let Some(id) = ev.get("id").and_then(Value::as_str) else {
+        return;
+    };
+    let members = ev_members(ev);
+    let has_members = ev
+        .get("members")
+        .is_some_and(|v| crate::wire::truthy(Some(v)));
+    if op == Some("room.create") && !has_members {
+        public_rooms.insert(id.to_owned());
+    } else if (op == Some("room.create") || op == Some("room.members")) && has_members {
+        let Some(members) = members else { return };
+        let had = member_rooms.get(id).cloned();
+        let was = if op == Some("room.members") {
+            had.as_ref()
+        } else {
+            None
+        };
+        let flag = |k: &str| crate::wire::truthy(ev.get(k));
+        let (dm, self_) = match was {
+            Some(w) => (w.dm == Some(true), w.self_ == Some(true)),
+            None => (flag("dm"), flag("self")),
+        };
+        let room = MemberRoom {
+            members,
+            dm: dm.then_some(true),
+            self_: self_.then_some(true),
+            seq: Some(had.and_then(|h| h.seq).unwrap_or(m.seq)),
+        };
+        member_rooms.insert(id.to_owned(), room);
+    } else if op == Some("room.leave") && m.from == me {
+        member_rooms.delete(id);
+    }
+}
+
+/// `ChannelCore.learnBase(rooms)`: the rooms a fold base lists, without
+/// overwriting members-only rooms already known.
+pub fn learn_base(
+    public_rooms: &mut OSet<String>,
+    member_rooms: &mut OMap<String, MemberRoom>,
+    rooms: &[Room],
+) {
+    for r in rooms {
+        match &r.members {
+            None => {
+                public_rooms.insert(r.id.clone());
+            }
+            Some(members) => {
+                if !member_rooms.contains_key(&r.id) {
+                    member_rooms.insert(
+                        r.id.clone(),
+                        MemberRoom {
+                            members: members.clone(),
+                            dm: r.dm.then_some(true),
+                            self_: r.self_.then_some(true),
+                            seq: None,
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod learn_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn msg(seq: i64, from: &str, ev: Value) -> Message {
+        serde_json::from_value(
+            json!({"v": 1, "id": "x", "kind": "msg", "sigOk": true, "seq": seq, "from": from, "ts": 1, "body": "", "ev": ev}),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn learn_room_keeps_first_seq_and_kind() {
+        let mut public = OSet::default();
+        let mut rooms = OMap::new();
+        let a = json!([{"name": "ana", "pk": "p1"}]);
+        let b = json!([{"name": "ana", "pk": "p1"}, {"name": "bo", "pk": "p2"}]);
+        learn_room(
+            &mut public,
+            &mut rooms,
+            "ana",
+            &msg(3, "ana", json!({"op": "room.create", "id": "lobby"})),
+        );
+        learn_room(
+            &mut public,
+            &mut rooms,
+            "ana",
+            &msg(
+                4,
+                "ana",
+                json!({"op": "room.create", "id": "r1", "members": a, "dm": true}),
+            ),
+        );
+        learn_room(
+            &mut public,
+            &mut rooms,
+            "ana",
+            &msg(
+                9,
+                "bo",
+                json!({"op": "room.members", "id": "r1", "members": b, "dm": false}),
+            ),
+        );
+        assert!(public.contains("lobby"));
+        let r = &rooms["r1"];
+        assert_eq!((r.members.len(), r.dm, r.seq), (2, Some(true), Some(4)));
+        learn_room(
+            &mut public,
+            &mut rooms,
+            "ana",
+            &msg(10, "bo", json!({"op": "room.leave", "id": "r1"})),
+        );
+        assert!(rooms.contains_key("r1"));
+        learn_room(
+            &mut public,
+            &mut rooms,
+            "ana",
+            &msg(11, "ana", json!({"op": "room.leave", "id": "r1"})),
+        );
+        assert!(!rooms.contains_key("r1"));
     }
 }
