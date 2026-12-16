@@ -74,6 +74,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["since"] => Some(since(shared, c).await),
         ["msg", "show"] => Some(show(shared, c).await),
         [] => Some(dashboard(shared, c).await),
+        ["listen"] => Some(listen(shared, c).await),
         ["msg"] => Some(log(shared, c).await),
         ["send"] => Some(send(shared, c).await),
         ["reply"] => Some(reply(shared, c).await),
@@ -677,4 +678,43 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return done(data.to_string(), data);
     }
     done(text, data)
+}
+
+/// `listen --now`: every unread message, rendered as delivered, then marked read. Only the
+/// non-waiting form is ported; `listen` alone, `--once` and `--timeout` stream or wait, and
+/// need the daemon's stream frames first.
+async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let now_only = c.args.get("now").and_then(Value::as_bool) == Some(true);
+    if !now_only {
+        return Err(fail(
+            "listen without --now isn't in the Rust daemon yet (it streams); use listen --now",
+        ));
+    }
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let now = now_ms();
+    let u = s
+        .unread(
+            &shared.store,
+            now,
+            &kiwi_core::agent_state::Delivery::default(),
+        )
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let me = s.me().to_string();
+    let lines: Vec<String> = u
+        .messages
+        .iter()
+        .map(|m| {
+            let trust = u.state.trust.get(&m.seq).copied();
+            kiwi_core::format::delivered_message(m, "channels", trust, Some(&u.state), Some(&me))
+        })
+        .collect();
+    let data = serde_json::to_value(&u.messages).map_err(|e| fail(e.to_string()))?;
+    s.commit(&shared.store, &u, None).await;
+    done(lines.join("\n"), data)
 }

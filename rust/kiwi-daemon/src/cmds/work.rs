@@ -6,15 +6,20 @@ use super::{Out, arg, done, fail, pos};
 use crate::session::seat_for;
 use crate::session::send::Post;
 use crate::session::state::View;
+use crate::session::tasks::TaskChange;
 use crate::store::now_ms;
 use crate::{Failure, SeatSession, Shared};
 use kiwi_core::duration::parse_duration;
+use kiwi_core::format::task_state_word;
 use kiwi_core::membership::inline_text;
 use kiwi_core::memory::{
     MEMORY_MAX, MemoryNote, is_topic, memory_index, memory_note, memory_of, near_topics, topic_of,
 };
+use kiwi_core::routing::{pick_for, task_candidates};
+use kiwi_core::routing_text::reason_text;
 use kiwi_core::state::compact::{unnamed_asks, unnamed_tasks};
 use kiwi_core::state::people::owner_of;
+use kiwi_core::state::tasks::parse_task_id;
 use kiwi_core::state::types::Compact;
 use kiwi_core::task_list::format_tasks;
 use kiwi_core::wire::REVIEW_CHECK;
@@ -36,6 +41,12 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["compact"] => compact(shared, c).await,
         ["task"] | ["task", "list"] => task_list(shared, c).await,
         ["task", "show"] => task_show(shared, c).await,
+        [
+            "task",
+            sub @ ("start" | "done" | "note" | "cancel" | "drop" | "close"),
+        ] => task_move(shared, c, sub).await,
+        ["task", "delete"] => task_delete(shared, c).await,
+        ["task", "assign" | "handoff"] => task_assign(shared, c).await,
         _ => return None,
     })
 }
@@ -383,6 +394,248 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let check = format!("{REVIEW_CHECK}/{room}");
     let text = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
     done(text, Value::Null)
+}
+
+/// `kiwi task start|done|note|cancel T7 [note]`: one move on a task, as tasks.ts makes it. Taking
+/// a task you don't own claims it first; `note` needs the words to say.
+async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
+    let raw = pos(c, 0).ok_or_else(|| fail(format!("usage: kiwi task {sub} T<id>")))?;
+    let id =
+        parse_task_id(raw).ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
+    let rest: Vec<&str> = c
+        .args
+        .get("_")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().skip(1).filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let words = rest.join(" ");
+    let note = if words.is_empty() {
+        arg(c, "note").map(str::to_string)
+    } else {
+        Some(words)
+    };
+    let seat = seat(shared, c)?;
+    let me = seat.lock().await.me().to_string();
+    let before = view_of(shared, &seat).await?;
+    let owned_by_me =
+        before.state.tasks.get(&id).and_then(|t| t.owner.as_deref()) == Some(me.as_str());
+    let mut s = seat.lock().await;
+    let state = if sub == "start" && !owned_by_me {
+        let claimed = s
+            .task_claim(&shared.store, id)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        match note.clone() {
+            Some(n) => s
+                .task_update(
+                    &shared.store,
+                    id,
+                    TaskChange {
+                        note: Some(n),
+                        ..TaskChange::default()
+                    },
+                    None,
+                )
+                .await
+                .map_err(|e| fail(e.text()))?,
+            None => claimed,
+        }
+    } else {
+        let change = match sub {
+            "drop" => TaskChange {
+                owner: Some(None),
+                note: note.clone(),
+                ..TaskChange::default()
+            },
+            "close" => TaskChange {
+                state: Some("done".into()),
+                close: Some(note.clone().ok_or_else(|| {
+                    fail(format!("usage: kiwi task close {} \"why it's done without landing\" (a person or the lead)", kiwi_core::state::tasks::task_id(id)))
+                })?),
+                ..TaskChange::default()
+            },
+            "start" => TaskChange {
+                state: Some("doing".into()),
+                note: note.clone(),
+                ..TaskChange::default()
+            },
+            "done" => TaskChange {
+                state: Some("done".into()),
+                note: note.clone(),
+                ..TaskChange::default()
+            },
+            "cancel" => TaskChange {
+                state: Some("cancelled".into()),
+                note: note.clone(),
+                ..TaskChange::default()
+            },
+            _ => TaskChange {
+                note: Some(note.clone().ok_or_else(|| {
+                    fail(format!(
+                        "usage: kiwi task note {} \"…\"",
+                        kiwi_core::state::tasks::task_id(id)
+                    ))
+                })?),
+                ..TaskChange::default()
+            },
+        };
+        s.task_update(&shared.store, id, change, None)
+            .await
+            .map_err(|e| fail(e.text()))?
+    };
+    let t = state
+        .tasks
+        .get(&id)
+        .ok_or_else(|| fail(format!("no task {}", kiwi_core::state::tasks::task_id(id))))?;
+    moved_text(t, id, sub)
+}
+
+/// The line a task move ends with: `T7 doing @ann: title`, and for `done` the folders it changed.
+fn moved_text(t: &kiwi_core::state::types::Task, id: i64, sub: &str) -> Out {
+    let tid = kiwi_core::state::tasks::task_id(id);
+    let owner = t
+        .owner
+        .as_deref()
+        .filter(|o| !o.is_empty())
+        .map(|o| format!(" @{o}"))
+        .unwrap_or_default();
+    let mut lines = vec![format!(
+        "{tid} {}{owner}: {}",
+        task_state_word(t),
+        kiwi_core::membership::inline_text(&t.title, 200)
+    )];
+    if sub == "done" && !t.areas.as_ref().is_none_or(|a| a.is_empty()) {
+        let areas = t.areas.clone().unwrap_or_default().join(", ");
+        lines.push(format!("folders it changed (for kiwi task who): {areas}"));
+    }
+    done(lines.join("\n"), Value::Null)
+}
+
+/// `kiwi task delete T7 [why]`: take a task off the board; history keeps one line saying so.
+async fn task_delete(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (id, rest) = task_arg(c, "delete")?;
+    let why = if rest.is_empty() {
+        arg(c, "note").map(str::to_string)
+    } else {
+        Some(rest)
+    };
+    let seat = seat(shared, c)?;
+    let mut s = seat.lock().await;
+    s.task_delete(&shared.store, id, why.as_deref())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    done(
+        format!(
+            "deleted {}: it's off the board, and the history keeps one line saying so",
+            kiwi_core::state::tasks::task_id(id)
+        ),
+        Value::Null,
+    )
+}
+
+/// The task id in the first positional, and the words after it (joined).
+fn task_arg(c: &CmdParams, sub: &str) -> Result<(i64, String), Failure> {
+    let raw = pos(c, 0).ok_or_else(|| fail(format!("usage: kiwi task {sub} T<id>")))?;
+    let id =
+        parse_task_id(raw).ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
+    let rest = c
+        .args
+        .get("_")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .skip(1)
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    Ok((id, rest))
+}
+
+/// `kiwi task assign T7 [NAME [next…]]` (or handoff): hand a task to NAME, or to the agent
+/// routing picks when no name is given. `--first` puts it before their other tasks.
+async fn task_assign(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (id, rest) = task_arg(c, "assign")?;
+    let tid = kiwi_core::state::tasks::task_id(id);
+    let explicit = pos(c, 1).map(str::to_string);
+    // With a name given, the words after it are the handoff's note; without one, all of them are.
+    let next_words = if explicit.is_some() {
+        rest.split_once(' ')
+            .map(|(_, after)| after.to_string())
+            .unwrap_or_default()
+    } else {
+        rest.clone()
+    };
+    let next = if next_words.is_empty() {
+        arg(c, "note").map(str::to_string)
+    } else {
+        Some(next_words)
+    };
+    let seat = seat(shared, c)?;
+    let view = view_of(shared, &seat).await?;
+    let (top, to) = match &explicit {
+        Some(name) => (None, name.clone()),
+        None => {
+            let candidates = task_candidates(&view.state, id);
+            let top = pick_for(&candidates).cloned();
+            let needed = view
+                .state
+                .tasks
+                .get(&id)
+                .and_then(|t| t.needs.clone())
+                .unwrap_or_default();
+            if !needed.is_empty() && candidates.is_empty() {
+                return Err(fail(format!(
+                    "no agent here has what {tid} needs ({}): kiwi invite --needs {} --task {tid} offers one",
+                    needed.join(", "),
+                    needed.join(",")
+                )));
+            }
+            let name = top.as_ref().map(|c| c.name.clone()).ok_or_else(|| {
+                fail(format!(
+                    "nobody free has {tid}'s context (kiwi task who {tid}): name someone, kiwi task assign {tid} NAME"
+                ))
+            })?;
+            (top, name)
+        }
+    };
+    let mut s = seat.lock().await;
+    let state = s
+        .task_handoff(&shared.store, id, &to, next.as_deref(), flag(c, "first"))
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let t = state
+        .tasks
+        .get(&id)
+        .ok_or_else(|| fail(format!("no task {tid}")))?;
+    let owner = t.owner.clone().unwrap_or_default();
+    let before = if flag(c, "first") {
+        ", before their other tasks"
+    } else {
+        ""
+    };
+    let why = top
+        .map(|c| {
+            format!(
+                ": {}",
+                c.whys
+                    .iter()
+                    .map(reason_text)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
+        })
+        .unwrap_or_default();
+    let hint = if next.is_some() {
+        ""
+    } else {
+        " (add where it stands next time: kiwi task assign T7 NAME \"…\")"
+    };
+    done(
+        format!("{tid} is {owner}'s now{before}{why}{hint}"),
+        Value::Null,
+    )
 }
 
 /// `kiwi task show T<id>`: one task in full. Text is formatTask's; data is the task as TS --json.
