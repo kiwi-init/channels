@@ -526,16 +526,7 @@ fn entries(dir: &Path) -> Vec<String> {
 }
 
 fn alive(pid: u32) -> bool {
-    // Off unix there is no cheap check here, so a file is kept rather than guessed dead.
-    #[cfg(unix)]
-    {
-        crate::lock::running(pid)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        true
-    }
+    crate::lock::running(pid)
 }
 
 fn remove(path: &Path, out: &mut Cleaned) {
