@@ -420,15 +420,16 @@ pub enum TaskCmd {
     },
     /// Back to the board
     Drop { id: String },
-    /// Where your work on it stands, for a fresh session
     Checkpoint {
         id: String,
+        words: Vec<String>,
         #[arg(long, value_name = "PATH")]
         file: Option<String>,
         #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
         fresh: bool,
     },
-    /// Nobody has a move until something happens
     Wait {
         id: String,
         what: Option<String>,
@@ -437,7 +438,6 @@ pub enum TaskCmd {
         #[arg(long)]
         end: bool,
     },
-    /// Evidence: a preview, a recording, a run
     Proof {
         id: String,
         url: Option<String>,
@@ -446,9 +446,10 @@ pub enum TaskCmd {
         #[arg(long)]
         note: Option<String>,
         #[arg(long = "run", value_name = "ID")]
-        run: Option<String>,
+        run: Vec<String>,
+        #[arg(long)]
+        started: Option<String>,
     },
-    /// After a new commit on an approved task: check it's still the approved code
     Kept {
         id: String,
         #[arg(long)]
@@ -456,14 +457,15 @@ pub enum TaskCmd {
         #[arg(long)]
         onto: Option<String>,
     },
-    /// The current landing step is done
     Landed {
         id: String,
-        note: Option<String>,
+        words: Vec<String>,
         #[arg(long)]
         step: Option<String>,
         #[arg(long)]
-        link: Option<String>,
+        link: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
     },
     /// Its steps; the lead or a person changes them
     Steps {
@@ -546,28 +548,43 @@ pub struct TaskAdd {
 #[derive(Args, Serialize, Debug)]
 pub struct TaskReview {
     pub id: String,
-    pub summary: Option<String>,
+    pub summary: Vec<String>,
     #[arg(long)]
     pub at: Option<String>,
     #[arg(long = "run", value_name = "ID")]
-    pub run: Option<String>,
+    pub run: Vec<String>,
     #[arg(long, value_name = "PATH")]
     pub file: Option<String>,
+    #[arg(long)]
+    pub review: Option<String>,
+    #[arg(long)]
+    pub note: Option<String>,
+    #[arg(long)]
+    pub round: Option<String>,
+    #[arg(long, value_name = "IDS")]
+    pub runs: Option<String>,
+    #[arg(long)]
+    pub started: Option<String>,
 }
 
 #[derive(Args, Serialize, Debug)]
 pub struct TaskVerdict {
     pub id: String,
-    pub note: Option<String>,
+    pub words: Vec<String>,
     #[arg(long)]
     pub round: Option<String>,
     #[arg(long)]
     pub at: Option<String>,
-    /// The CI runs the verdict relies on
+    #[arg(long = "run", value_name = "ID")]
+    pub run: Vec<String>,
     #[arg(long, value_name = "IDS")]
     pub runs: Option<String>,
     #[arg(long, value_name = "PATH")]
     pub file: Option<String>,
+    #[arg(long)]
+    pub note: Option<String>,
+    #[arg(long)]
+    pub started: Option<String>,
 }
 
 #[derive(Args, Serialize, Debug)]
@@ -575,16 +592,13 @@ pub struct TaskGate {
     pub name: String,
     #[arg(long)]
     pub task: Option<String>,
-    /// Run this here: exit 0 passes
     #[arg(long = "run", value_name = "COMMAND")]
-    pub run: Option<String>,
-    /// Check a page answers
+    pub run: Vec<String>,
     #[arg(long)]
-    pub link: Option<String>,
-    /// pass|fail, from any tool or CI
+    pub link: Vec<String>,
     #[arg(long)]
     pub result: Option<String>,
-    pub detail: Option<String>,
+    pub detail: Vec<String>,
     #[arg(long)]
     pub timeout: Option<String>,
 }
@@ -637,7 +651,7 @@ pub enum SpecCmd {
     },
     Comment {
         n: String,
-        text: String,
+        text: Vec<String>,
         #[arg(long)]
         on: Option<String>,
     },

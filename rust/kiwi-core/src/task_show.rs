@@ -225,7 +225,7 @@ fn pad_end(s: &str, n: usize) -> String {
 
 /// `stepLines`: the landing steps, with their state, who has each, and what they wait on.
 /// Empty when the task has no steps.
-fn step_lines(state: &ChannelState, t: &Task, now: i64) -> Vec<String> {
+pub fn step_lines(state: &ChannelState, t: &Task, now: i64) -> Vec<String> {
     let Some(steps) = t.steps.as_deref().filter(|s| !s.is_empty()) else {
         return Vec::new();
     };

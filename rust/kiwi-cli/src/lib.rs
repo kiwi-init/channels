@@ -107,12 +107,32 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
     let json = params.json;
     let stream = params.stream;
     let listening = params.path.first().map(String::as_str) == Some("listen");
+    #[cfg(unix)]
+    if params.path.as_slice() == ["task", "gate"] && !std::io::stdout().is_terminal() {
+        let ppid = std::os::unix::process::parent_id();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                if std::os::unix::process::parent_id() != ppid {
+                    std::process::exit(143);
+                }
+            }
+        });
+    }
     let body = match serde_json::to_value(&params) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
-    let reply = client::Conn::open(None)
+    let mut reply = client::Conn::open(None)
         .and_then(|mut c| c.stream("cmd", &body, |f| frame(style, json, stream, listening, f)));
+    if let Err(client::Error::Refused { ref error, .. }) = reply
+        && error.starts_with("unknown verb \"cmd\"")
+        && daemon::stop_legacy().is_ok()
+        && daemon::start().is_ok()
+    {
+        reply = client::Conn::open(None)
+            .and_then(|mut c| c.stream("cmd", &body, |f| frame(style, json, stream, listening, f)));
+    }
     match reply {
         Ok(r) => print_reply(style, json, &r),
         Err(e) => {
