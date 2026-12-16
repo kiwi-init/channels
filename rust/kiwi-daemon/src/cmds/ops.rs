@@ -6,11 +6,13 @@
 //! Not yet: the login-shell PATH (this uses the daemon's own PATH) and the on-demand kit lookup.
 
 use super::{Out, arg, done, fail, fail_fix, pos};
+use crate::Failure;
 use crate::Shared;
 use kiwi_core::harness_inventory::{
     KNOWN_HARNESSES, Row, binaries, inventory_text, row_json, version_in, vouched, wake_of,
 };
 use kiwi_ipc::CmdParams;
+use serde_json::Map;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -28,6 +30,8 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["agent", "show"] => Some(show(shared, c)),
         ["agent", "log"] => Some(log(shared, c)),
         ["schedule", "run"] => Some(schedule_run(shared, c)),
+        ["seat", "hold"] => Some(seat_hold(shared, c)),
+        ["seat", "release"] => Some(seat_release(shared, c)),
         ["agent", "invite"] => Some(invite(shared, c).await),
         _ => None,
     }
@@ -377,6 +381,125 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         text,
         json!({ "handle": handle, "nick": nick, "needs": wanted, "join": join }),
     )
+}
+
+/// The seat a `seat` command names: `--channel` (or `-c`) and `--as`.
+fn seat_of(c: &CmdParams) -> Result<(String, String), Failure> {
+    let alias = arg(c, "channel")
+        .or(arg(c, "c"))
+        .ok_or_else(|| fail("say which channel: --channel <channel>"))?;
+    let name = arg(c, "as").ok_or_else(|| fail("say which seat: --as <agent>"))?;
+    Ok((alias.to_string(), name.to_string()))
+}
+
+/// The seat token this command was given, from its env (`KIWI_SEAT_TOKEN` or `CHANNELS_SEAT_TOKEN`).
+fn given_token(c: &CmdParams) -> Option<String> {
+    ["CHANNELS_SEAT_TOKEN", "KIWI_SEAT_TOKEN"]
+        .iter()
+        .find_map(|k| c.env.get(*k).and_then(Value::as_str))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// A fresh seat token: 32 random bytes, hex. Only its hash is stored (`keyOf`).
+fn new_token() -> Result<String, Failure> {
+    let mut buf = [0u8; 32];
+    getrandom::getrandom(&mut buf)
+        .map_err(|e| fail(format!("no randomness for a seat token: {e}")))?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Whether a seat's holder process is gone (`holderGone`): a dead pid, or one whose start time changed.
+fn holder_gone(b: &Map<String, Value>) -> bool {
+    use crate::hooks::procs::{Procs, System};
+    let Some(holder) = b
+        .get("hold")
+        .and_then(|h| h.get("holder"))
+        .and_then(Value::as_object)
+    else {
+        return false;
+    };
+    let Some(pid) = holder.get("pid").and_then(Value::as_u64) else {
+        return true;
+    };
+    let pid = pid as u32;
+    if !System.alive(pid) {
+        return true;
+    }
+    match System.start(pid) {
+        Some(started) => Some(started.as_str()) != holder.get("started").and_then(Value::as_str),
+        None => false,
+    }
+}
+
+/// `seat hold`: take the seat for this agent. A token from the env holds it under that token;
+/// without one, a new token is made and printed, as the TypeScript does.
+fn seat_hold(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    use crate::hooks::config;
+    use kiwi_core::seat_hold::Change;
+    let (alias, name) = seat_of(c)?;
+    let given = given_token(c);
+    let token = match &given {
+        Some(t) => t.clone(),
+        None => new_token()?,
+    };
+    let key = crate::hooks::seats::key_of(&token);
+    let now = config::now_ms();
+    let change = config::update(&shared.home, |cfg| {
+        kiwi_core::seat_hold::hold(cfg, &alias, &name, &key, now, holder_gone)
+    })
+    .map_err(fail)?;
+    match change {
+        Change::Changed(_) => {
+            let text = if given.is_some() {
+                format!("{name} in {alias} is held")
+            } else {
+                token
+            };
+            done(text, json!({ "alias": alias, "as": name, "held": true }))
+        }
+        Change::NoSeat => Err(fail(format!(
+            "{name} has no seat in {alias} on this computer: join from its folder first"
+        ))),
+        Change::OtherHolder => Err(fail(format!(
+            "{name} in {alias} is held with another KIWI_SEAT_TOKEN"
+        ))),
+        Change::NotHeld => Err(fail(format!("{name} in {alias} isn't held"))),
+    }
+}
+
+/// `seat release` (not `--stale`): give back the seat this token holds.
+fn seat_release(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    use crate::hooks::config;
+    use kiwi_core::seat_hold::Change;
+    if c.args
+        .get("stale")
+        .is_some_and(|v| v.as_bool() == Some(true))
+    {
+        return Err(fail(
+            "seat release --stale isn't ported to the Rust daemon yet",
+        ));
+    }
+    let (alias, name) = seat_of(c)?;
+    let token = given_token(c).ok_or_else(|| fail("seat release needs KIWI_SEAT_TOKEN"))?;
+    let key = crate::hooks::seats::key_of(&token);
+    let change = config::update(&shared.home, |cfg| {
+        kiwi_core::seat_hold::release(cfg, &alias, &name, &key, holder_gone)
+    })
+    .map_err(fail)?;
+    match change {
+        Change::Changed(_) => done(
+            format!("{name} in {alias} is released"),
+            json!({ "alias": alias, "as": name, "released": true }),
+        ),
+        Change::NoSeat => Err(fail(format!(
+            "{name} has no seat in {alias} on this computer"
+        ))),
+        Change::OtherHolder => Err(fail(format!(
+            "{name} in {alias} is held with another KIWI_SEAT_TOKEN"
+        ))),
+        Change::NotHeld => Err(fail(format!("{name} in {alias} isn't held"))),
+    }
 }
 
 #[cfg(test)]

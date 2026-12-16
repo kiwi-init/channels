@@ -54,6 +54,7 @@ pub mod routing;
 pub mod routing_text;
 pub mod schedules;
 pub mod scopes;
+pub mod seat_hold;
 pub mod send;
 pub mod serde_util;
 pub mod settings;
