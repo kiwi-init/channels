@@ -68,7 +68,7 @@ export function classify(exe: string, argv: readonly string[], stubDir: string):
     return { kind: "kiwi", role: verb === "daemon" ? "daemon" : verb === "run" ? "runner" : verb === "hook" ? "hook" : verb === "listen" ? "listen" : verb };
   }
   if (/^(channels|channels\.exe|chrome_crashpad_handler)$/i.test(base || first) || cmd.includes("Channels.app/Contents/") || /\.AppImage$/.test(base) || /\.AppImage$/.test(first)) {
-    const type = /--type=(\S+)/.exec(cmd)?.[1];
+    const type = /--type=(\S+)/.exec(cmd)?.[1] ?? (/chrome_crashpad_handler/i.test(`${exe} ${cmd}`) ? "crashpad-handler" : undefined);
     return { kind: "app", role: type ? `app ${type}` : "app main" };
   }
   return { kind: "other", role: base || first };
@@ -802,7 +802,11 @@ async function main(): Promise<void> {
     if (app?.pid) notes.push(`The app took ${((Date.now() - quitAt) / 1000).toFixed(0)} s to quit${left.some((p) => p.kind === "app") ? " and was still running after 30 s" : ""}.`);
     await Bun.sleep(5_000);
     left = await snap();
-    measured["procs.left_after_quit"] = left.filter((p) => p.kind !== "harness" && p.role !== "daemon").length;
+    // Chromium's crash reporter sometimes outlives the app on macOS for a while: count it on its own so a stray app or
+    // kiwi process still fails the run.
+    const crashpad = (p: Proc): boolean => p.role === "app crashpad-handler";
+    measured["procs.left_after_quit"] = left.filter((p) => p.kind !== "harness" && p.role !== "daemon" && !crashpad(p)).length;
+    measured["procs.crashpad_after_quit"] = left.filter(crashpad).length;
     measured["procs.daemon_after_quit"] = left.filter((p) => p.role === "daemon").length;
     if (left.length) sections.push("### Still running after the app quit and every agent stopped", "", "```", table(left), "```", "");
   } finally {

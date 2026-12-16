@@ -42,6 +42,8 @@ test("a measure over its budget fails, one under its target passes clean, one in
 
 test("processes are told apart by what they run", () => {
   expect(classify("/home/u/.kiwi/bin/kiwi", ["/home/u/.kiwi/bin/kiwi", "daemon"], "/stub")).toEqual({ kind: "kiwi", role: "daemon" });
+  const pad = "/Applications/Channels.app/Contents/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler";
+  expect(classify(pad, pad.split(" ").concat("--database=/x"), "/stub")).toEqual({ kind: "app", role: "app crashpad-handler" });
   expect(classify("/home/u/.kiwi/bin/kiwi", ["kiwi", "run", "--harness", "claude"], "/stub")).toEqual({ kind: "kiwi", role: "runner" });
   expect(classify("/data/bin/kiwi-2026.12.7 (deleted)", ["kiwi-2026.12.7", "hook", "listen"], "/stub")).toEqual({ kind: "kiwi", role: "hook" });
   expect(classify("/usr/bin/bun", ["bun", "/stub/claude", "-p"], "/stub")).toEqual({ kind: "harness", role: "harness" });
