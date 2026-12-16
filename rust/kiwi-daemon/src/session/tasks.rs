@@ -4,25 +4,30 @@
 //! builds the `task.*` event and confirms it was folded.
 
 use super::post::resolve_to;
-use super::relay_api::Refusal;
+use super::relay_api::{Call, Refusal};
 use super::send::{Post, SendError};
 use super::state::Session;
 use crate::store::Store;
 use kiwi_core::ChannelState;
 use kiwi_core::membership::inline_text;
+use kiwi_core::prs::{parse_issue_ref, task_of_branch, task_of_issue};
 use kiwi_core::room_rules::is_person;
+use kiwi_core::routing::areas_of;
 use kiwi_core::state::tasks::{
     FromWho, LandingChange, landing_refusal, open_round, review_claim_refusal, review_move_refusal,
     review_ways_out, reviewer_title, revised_out, task_id,
 };
 use kiwi_core::state::types::{ReviewRound, Task};
-use kiwi_core::wire::TaskState;
-use kiwi_core::wire::Verdict;
+use kiwi_core::steps::StepSpec;
+use kiwi_core::wire::{IssueRef, TaskState, Verdict, ignored};
 use kiwi_proto::message::{
     CHECKPOINT_MAX_LENGTH, PROOF_LABEL_MAX_LENGTH, PROOF_URL_MAX_LENGTH, REVIEW_SUMMARY_MAX_LENGTH,
     TASK_BODY_MAX_LENGTH, TASK_TITLE_LIMIT,
 };
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 /// tasks.ts CLAIM_TTL: how long `task:N` is held by a claim, in milliseconds.
 pub const CLAIM_TTL: i64 = 120_000;
@@ -147,6 +152,136 @@ pub fn hand_back_text(
     lines.join("\n")
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct TaskAddOpts {
+    pub detail: Option<String>,
+    pub owner: Option<String>,
+    pub review: Option<String>,
+    pub re: Option<i64>,
+    pub issue: Option<IssueRef>,
+    pub from: Option<i64>,
+    pub steps: Option<Vec<StepSpec>>,
+    pub no_steps: bool,
+    pub lander: Option<String>,
+    pub needs: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GithubIssueInfo {
+    pub repo: String,
+    pub number: i64,
+    pub title: String,
+    pub body: String,
+    pub url: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct IssueTaskAdded {
+    pub id: i64,
+    pub title: String,
+    pub issue: String,
+}
+
+fn short_title(title: &str) -> String {
+    let flat = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if js_len(&flat) <= TASK_TITLE_LIMIT {
+        return flat;
+    }
+    let cut = kiwi_core::js::slice_to(&flat, TASK_TITLE_LIMIT - 1);
+    let picked = match cut.rfind(' ') {
+        Some(pos) if js_len(&cut[..pos]) > TASK_TITLE_LIMIT / 2 => &cut[..pos],
+        _ => cut,
+    };
+    format!("{}…", picked.trim_end())
+}
+
+fn git_out(args: &[&str], cwd: &Path) -> Option<String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+pub fn branch_areas(task: i64, prefix: Option<&str>, cwd: &Path) -> Option<Vec<String>> {
+    let is_default = |name: &str| matches!(name, "main" | "master" | "trunk" | "HEAD");
+    let head = git_out(&["rev-parse", "--abbrev-ref", "HEAD"], cwd);
+    let here = head
+        .as_deref()
+        .is_some_and(|h| !is_default(h) && task_of_branch(Some(h), prefix) == Some(task));
+    let branch = if here {
+        "HEAD".to_string()
+    } else {
+        let p = prefix?;
+        let refs = git_out(
+            &[
+                "for-each-ref",
+                "--sort=-committerdate",
+                "--format=%(refname:short)",
+                "refs/heads",
+                "refs/remotes/origin",
+            ],
+            cwd,
+        )?;
+        refs.lines()
+            .filter(|l| !l.is_empty())
+            .find(|r| {
+                let name = r.strip_prefix("origin/").unwrap_or(r);
+                !is_default(name) && task_of_branch(Some(name), Some(p)) == Some(task)
+            })?
+            .to_string()
+    };
+    let remote = "refs/remotes/origin/";
+    let bases: Vec<String> = git_out(&["for-each-ref", "--format=%(refname)", remote], cwd)?
+        .lines()
+        .filter(|l| !l.is_empty())
+        .filter(|r| {
+            let short = r.strip_prefix(remote).unwrap_or(r);
+            task_of_branch(Some(short), prefix).is_none()
+        })
+        .map(str::to_string)
+        .collect();
+    if bases.is_empty() {
+        return None;
+    }
+    let mut log_args = vec![
+        "log",
+        "--no-merges",
+        "--name-only",
+        "--format=",
+        branch.as_str(),
+        "--not",
+    ];
+    for b in &bases {
+        log_args.push(b.as_str());
+    }
+    let committed = git_out(&log_args, cwd)?;
+    let mut seen = HashSet::new();
+    let mut files = Vec::new();
+    for f in committed.lines().filter(|l| !l.is_empty()) {
+        if seen.insert(f.to_string()) {
+            files.push(f.to_string());
+        }
+    }
+    if here && let Some(dirty) = git_out(&["diff", "--name-only", "HEAD"], cwd) {
+        for f in dirty.lines().filter(|l| !l.is_empty()) {
+            if seen.insert(f.to_string()) {
+                files.push(f.to_string());
+            }
+        }
+    }
+    let areas = areas_of(&files);
+    (!areas.is_empty()).then_some(areas)
+}
+
 /// The `change` taskUpdate takes. `owner`, `review` and `lander` are `Some(None)` to
 /// clear them; `state` may also be `"cancelled"`. `areas` is what the caller found in its
 /// folder's branch for this task (tasks.ts areasHere), sent when it differs.
@@ -232,11 +367,9 @@ fn proof_ok(url: &str) -> bool {
 }
 
 impl Session {
-    /// messaging.ts taken: a `Taken` refusal from the relay as the Rejected text `what`
-    /// makes of who holds the slot.
-    fn taken(
-        &self,
-        messages: &[kiwi_core::wire::Message],
+    async fn taken(
+        &mut self,
+        store: &Store,
         e: SendError,
         what: impl Fn(&str) -> String,
     ) -> SendError {
@@ -254,12 +387,16 @@ impl Session {
                             .ok()
                     })
                     .unwrap_or(0);
-                let who = messages
-                    .iter()
-                    .find(|m| at > 0 && m.seq == at)
-                    .map(|m| m.from.as_str())
-                    .unwrap_or("someone else");
-                rejected(what(who))
+                let who = if at > 0 {
+                    self.look_again();
+                    self.state(store, crate::store::now_ms())
+                        .await
+                        .ok()
+                        .and_then(|v| v.messages.into_iter().find(|m| m.seq == at).map(|m| m.from))
+                } else {
+                    None
+                };
+                rejected(what(who.as_deref().unwrap_or("someone else")))
             }
             _ => e,
         }
@@ -283,6 +420,228 @@ impl Session {
             .map_err(SendError::Rejected)?
             .and_then(|v| v.into_iter().next())
             .unwrap_or_else(|| name.to_string()))
+    }
+
+    fn resolve_step_specs(
+        state: &ChannelState,
+        specs: &[StepSpec],
+    ) -> Result<Vec<StepSpec>, SendError> {
+        let mut out = Vec::with_capacity(specs.len());
+        for spec in specs {
+            let mut next = spec.clone();
+            if let Some(by) = next.by.clone() {
+                next.by = Some(Self::one_name(state, &by)?);
+            }
+            out.push(next);
+        }
+        Ok(out)
+    }
+
+    pub async fn task_add(
+        &mut self,
+        store: &Store,
+        title: &str,
+        opts: TaskAddOpts,
+    ) -> Result<i64, SendError> {
+        if let Some(why) = title_refusal(title) {
+            return Err(rejected(why));
+        }
+        if let Some(d) = opts.detail.as_deref()
+            && js_len(d) > TASK_BODY_MAX_LENGTH
+        {
+            return Err(rejected(format!(
+                "the body is {} characters, the most a task's body takes is {TASK_BODY_MAX_LENGTH}: link the rest (a doc, an issue) instead",
+                js_len(d)
+            )));
+        }
+        let view = self.state(store, crate::store::now_ms()).await?;
+        let state = view.state;
+        if let Some(re) = opts.re
+            && (!state.place_of.contains_key(&re) || ignored(state.trust.get(&re).copied()))
+        {
+            return Err(rejected(format!("no message #{re}")));
+        }
+        if let Some(from) = opts.from
+            && !state.tasks.contains_key(&from)
+        {
+            return Err(rejected(format!("no task {} to come from", task_id(from))));
+        }
+        let owner = match opts.owner.as_deref().filter(|o| !o.is_empty()) {
+            Some(o) => Some(Self::one_name(&state, o)?),
+            None => None,
+        };
+        if let Some(o) = owner.as_deref()
+            && o != self.me()
+            && let Some(lead) = kiwi_core::state::asks::lead_holds_for(&state, self.me())
+        {
+            return Err(rejected(format!(
+                "the Lead gives out work while {lead} leads: file it without --owner and ask @{lead} to assign it to {o}"
+            )));
+        }
+        let review = match opts.review.as_deref() {
+            Some(r) => Some(Self::reviewer(&state, r)?),
+            None => None,
+        };
+        let lander = match opts.lander.as_deref().filter(|l| !l.is_empty()) {
+            Some(l) => Some(Self::one_name(&state, l)?),
+            None => None,
+        };
+        let steps = match opts.steps.as_deref() {
+            Some(specs) => Some(Self::resolve_step_specs(&state, specs)?),
+            None => None,
+        };
+        let mut ev = Map::new();
+        ev.insert("op".into(), json!("task.add"));
+        ev.insert("title".into(), json!(title));
+        if let Some(d) = opts.detail.as_deref().filter(|d| !d.is_empty()) {
+            ev.insert("detail".into(), json!(d));
+        }
+        if let Some(o) = &owner {
+            ev.insert("owner".into(), json!(o));
+        }
+        if let Some(r) = &review {
+            ev.insert("review".into(), json!(r));
+        }
+        if let Some(issue) = &opts.issue {
+            ev.insert(
+                "issue".into(),
+                serde_json::to_value(issue).unwrap_or(Value::Null),
+            );
+        }
+        if let Some(from) = opts.from {
+            ev.insert("from".into(), json!(from));
+        }
+        if let Some(steps) = &steps {
+            ev.insert(
+                "steps".into(),
+                serde_json::to_value(steps).unwrap_or(Value::Null),
+            );
+        } else if opts.no_steps {
+            ev.insert("then".into(), json!("none"));
+        } else if opts.issue.is_some() && state.landing.is_none() && state.landing_steps.is_none() {
+            ev.insert("then".into(), json!("merge"));
+        }
+        if let Some(l) = &lander {
+            ev.insert("lander".into(), json!(l));
+        }
+        if !opts.needs.is_empty() {
+            ev.insert("needs".into(), json!(opts.needs));
+        }
+        let mut to: Vec<String> = Vec::new();
+        if let Some(o) = &owner {
+            to.push(o.clone());
+        }
+        if let Some(r) = review.as_deref().filter(|r| *r != "*") {
+            to.push(r.to_string());
+        }
+        let seq = self
+            .event(
+                store,
+                Value::Object(ev),
+                &format!("task: {title}"),
+                &to,
+                opts.re,
+                &Post::default(),
+            )
+            .await?;
+        self.confirm(store, seq).await?;
+        Ok(seq)
+    }
+
+    pub async fn github_issue(
+        &self,
+        repo: &str,
+        number: i64,
+    ) -> Result<GithubIssueInfo, SendError> {
+        let num = number.to_string();
+        let v = self
+            .access
+            .request(
+                "/github/issue",
+                Call {
+                    params: vec![("repo", repo.to_string()), ("number", num)],
+                    ..Call::default()
+                },
+            )
+            .await
+            .map_err(SendError::Refused)?;
+        let str_f = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        Ok(GithubIssueInfo {
+            repo: v
+                .get("repo")
+                .and_then(Value::as_str)
+                .unwrap_or(repo)
+                .to_string(),
+            number: v.get("number").and_then(Value::as_i64).unwrap_or(number),
+            title: str_f("title"),
+            body: str_f("body"),
+            url: str_f("url"),
+            state: str_f("state"),
+        })
+    }
+
+    pub async fn task_from_issue(
+        &mut self,
+        store: &Store,
+        ref_str: &str,
+        title_opt: Option<&str>,
+        mut opts: TaskAddOpts,
+    ) -> Result<IssueTaskAdded, SendError> {
+        let view = self.state(store, crate::store::now_ms()).await?;
+        let state = view.state;
+        let issue = parse_issue_ref(ref_str, &state.repos).map_err(rejected)?;
+        let name = format!("{}#{}", issue.repo, issue.number);
+        if let Some(already) = task_of_issue(&state, &issue) {
+            return Err(rejected(format!(
+                "{name} is already {}: {}",
+                task_id(already.id),
+                inline_text(&already.title, 80)
+            )));
+        }
+        let found = self.github_issue(&issue.repo, issue.number).await?;
+        if found.state == "closed" {
+            return Err(rejected(format!(
+                "{name} is closed on GitHub: reopen it first, or add the task without --issue"
+            )));
+        }
+        let explicit = title_opt.map(str::trim).filter(|s| !s.is_empty());
+        let full = explicit
+            .or_else(|| {
+                let t = found.title.trim();
+                (!t.is_empty()).then_some(t)
+            })
+            .unwrap_or(name.as_str())
+            .to_string();
+        let title = if explicit.is_some() {
+            full.clone()
+        } else {
+            short_title(&full)
+        };
+        let flat_full = full.split_whitespace().collect::<Vec<_>>().join(" ");
+        let cut = title != flat_full;
+        if opts.detail.is_none() {
+            let mut parts: Vec<&str> = Vec::new();
+            if cut {
+                parts.push(full.as_str());
+            }
+            let fb = found.body.trim();
+            if !fb.is_empty() {
+                parts.push(fb);
+            }
+            if !found.url.is_empty() {
+                parts.push(found.url.as_str());
+            }
+            let joined = parts.join("\n\n");
+            let sliced = kiwi_core::js::slice_to(&joined, TASK_BODY_MAX_LENGTH).to_string();
+            opts.detail = Some(sliced);
+        }
+        opts.issue = Some(issue);
+        let id = self.task_add(store, &title, opts).await?;
+        Ok(IssueTaskAdded {
+            id,
+            title,
+            issue: name,
+        })
     }
 
     /// tasks.ts taskClaim: take an open task, holding `task:N` for [`CLAIM_TTL`].
@@ -315,7 +674,9 @@ impl Session {
         {
             Ok(s) => s,
             Err(e) => {
-                return Err(self.taken(&view.messages, e, |who| format!("{tid} is taken by {who}")));
+                return Err(self
+                    .taken(store, e, |who| format!("{tid} is taken by {who}"))
+                    .await);
             }
         };
         self.confirm(store, seq).await

@@ -182,6 +182,9 @@ const NOUNS: &[Lazy] = &[
         "Run, stop, switch or revive a headless agent",
         hide
     ),
+    lazy!("claim", ClaimsGone, "", hide),
+    lazy!("release", ClaimsGone, "", hide),
+    lazy!("claims", ClaimsGone, "", hide),
 ];
 
 /// The command tree for parsing one command line. Every noun's own options and
@@ -280,6 +283,12 @@ pub enum Noun {
     Internal(Internal),
     #[command(hide = true, about = "Run, stop, switch or revive a headless agent")]
     Run(Run),
+    #[command(hide = true)]
+    Claim(ClaimsGone),
+    #[command(hide = true)]
+    Release(ClaimsGone),
+    #[command(hide = true)]
+    Claims(ClaimsGone),
 }
 
 // ---------- talking ----------
@@ -377,9 +386,14 @@ pub struct Listen {
 #[derive(Args, Serialize, Debug)]
 #[command(args_conflicts_with_subcommands = true)]
 pub struct Task {
-    /// Include finished tasks
     #[arg(long)]
     pub all: bool,
+    #[arg(long)]
+    pub owner: Option<String>,
+    #[arg(long)]
+    pub mine: bool,
+    #[arg(long)]
+    pub global: bool,
     #[command(subcommand)]
     #[serde(flatten)]
     pub cmd: Option<TaskCmd>,
@@ -388,39 +402,90 @@ pub struct Task {
 #[derive(Subcommand, Serialize, Debug)]
 #[serde(tag = "sub", rename_all = "kebab-case")]
 pub enum TaskCmd {
-    /// One task in full
-    Show { id: String },
-    /// A task, filed under the person's message it serves
-    Add(TaskAdd),
-    /// Take it if nobody has it, and start it
-    Start { id: String },
-    /// Finish it
-    Done {
+    List {
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        owner: Option<String>,
+        #[arg(long)]
+        mine: bool,
+        #[arg(long)]
+        global: bool,
+    },
+    Outcomes,
+    Show {
         id: String,
-        /// What was done
+    },
+    Add(Box<TaskAdd>),
+    Start {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
         note: Option<String>,
     },
-    /// A note on the task's thread
-    Note { id: String, text: String },
-    /// Open a review round
+    Claim {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Done {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Note {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    First {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Block {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    #[command(hide = true)]
+    Match {
+        id: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
+    },
+    #[command(hide = true)]
+    After {
+        id: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
+    },
     Review(TaskReview),
-    /// Approve the open round
     Approve(TaskVerdict),
-    /// Ask for changes in the open round
     Reject(TaskVerdict),
-    /// Who has its context
-    Who { id: String },
-    /// Give it to NAME (or the top of task who)
+    Who {
+        id: String,
+    },
+    #[command(visible_alias = "handoff")]
     Assign {
         id: String,
-        name: Option<String>,
-        next: Option<String>,
+        words: Vec<String>,
         #[arg(long)]
         first: bool,
+        #[arg(long)]
+        note: Option<String>,
     },
-    /// Back to the board
-    Drop { id: String },
-    /// Where your work on it stands, for a fresh session
+    Drop {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
     Checkpoint {
         id: String,
         #[arg(long, value_name = "PATH")]
@@ -428,7 +493,6 @@ pub enum TaskCmd {
         #[arg(long)]
         fresh: bool,
     },
-    /// Nobody has a move until something happens
     Wait {
         id: String,
         what: Option<String>,
@@ -437,7 +501,6 @@ pub enum TaskCmd {
         #[arg(long)]
         end: bool,
     },
-    /// Evidence: a preview, a recording, a run
     Proof {
         id: String,
         url: Option<String>,
@@ -448,7 +511,6 @@ pub enum TaskCmd {
         #[arg(long = "run", value_name = "ID")]
         run: Option<String>,
     },
-    /// After a new commit on an approved task: check it's still the approved code
     Kept {
         id: String,
         #[arg(long)]
@@ -456,7 +518,6 @@ pub enum TaskCmd {
         #[arg(long)]
         onto: Option<String>,
     },
-    /// The current landing step is done
     Landed {
         id: String,
         note: Option<String>,
@@ -465,13 +526,22 @@ pub enum TaskCmd {
         #[arg(long)]
         link: Option<String>,
     },
-    /// Its steps; the lead or a person changes them
     Steps {
         id: String,
-        /// add "words" | remove ID | move ID | by ID NAME | skip ID "why" | wait ID 24h "why" | hold | unhold | run
         words: Vec<String>,
+        #[arg(long)]
+        by: Vec<String>,
+        #[arg(long)]
+        wait: Option<String>,
+        #[arg(long = "run", value_name = "ID")]
+        run: Vec<String>,
+        #[arg(long)]
+        expect: Option<String>,
+        #[arg(long)]
+        answered: Vec<String>,
+        #[arg(long)]
+        before: Option<String>,
     },
-    /// Change title, body, owner, lander, reviewer or goal
     Edit {
         id: String,
         #[arg(long)]
@@ -487,60 +557,83 @@ pub enum TaskCmd {
         #[arg(long)]
         review: Option<String>,
         #[arg(long)]
+        needs: Option<String>,
+        #[arg(long)]
         goal: Option<String>,
+        #[arg(long)]
+        then: Vec<String>,
     },
-    /// Done without its landing step, with the reason
-    Close { id: String, why: String },
-    /// Close it, marked cancelled
-    Cancel { id: String, why: String },
-    /// Filed by mistake: off the board
-    Delete { id: String, why: Option<String> },
-    /// Name the goal of the person's message #N (was kiwi goal)
+    Close {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Cancel {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Delete {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
     Goal {
-        n: String,
-        goal: Option<String>,
+        n: Option<String>,
+        goal: Vec<String>,
         #[arg(long)]
         clear: bool,
     },
-    /// A check the task waits on (was kiwi gate)
     Gate(TaskGate),
-    /// Specs: alone, the open ones (was kiwi specs / spec)
     Spec(TaskSpec),
 }
 
 #[derive(Args, Serialize, Debug)]
 pub struct TaskAdd {
-    /// Short title, 60 characters at most
-    pub title: Option<String>,
-    /// The person's message #N it serves
-    #[arg(long, value_name = "N")]
+    pub title: Vec<String>,
+    #[arg(long, visible_alias = "re", value_name = "N")]
     pub ask: Option<String>,
     #[arg(long)]
     pub owner: Option<String>,
-    /// The spec: what to do, where, why
     #[arg(long)]
     pub body: Option<String>,
+    #[arg(long)]
+    pub detail: Option<String>,
     #[arg(long, value_name = "PATH")]
     pub file: Option<String>,
-    /// Take it and start it now
     #[arg(long)]
     pub start: bool,
     #[arg(long)]
     pub goal: Option<String>,
-    /// Where it comes from: T72
     #[arg(long, value_name = "ID")]
     pub from: Option<String>,
-    /// From a GitHub issue: 12 or owner/repo#12
     #[arg(long)]
     pub issue: Option<String>,
-    /// NAME or any
     #[arg(long)]
     pub review: Option<String>,
-    /// Steps after approval: merge, release:tag, run, none or words (repeat)
     #[arg(long)]
     pub then: Vec<String>,
     #[arg(long)]
+    pub by: Vec<String>,
+    #[arg(long)]
+    pub wait: Vec<String>,
+    #[arg(long = "run", value_name = "ID")]
+    pub run: Vec<String>,
+    #[arg(long)]
+    pub expect: Vec<String>,
+    #[arg(long)]
+    pub answered: Vec<String>,
+    #[arg(long)]
     pub lander: Option<String>,
+    #[arg(long)]
+    pub needs: Option<String>,
+    #[arg(long)]
+    pub after: Option<String>,
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Args, Serialize, Debug)]
@@ -1187,6 +1280,12 @@ pub struct Run {
     pub effort: Option<String>,
     #[arg(hide = true)]
     pub extra: Vec<String>,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct ClaimsGone {
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub rest: Vec<String>,
 }
 
 impl Global {

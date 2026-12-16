@@ -43,6 +43,7 @@ pub mod membership;
 pub mod memory;
 pub mod mover;
 pub mod needs;
+pub mod outcomes;
 pub mod permission;
 pub mod personality;
 pub mod presence;
