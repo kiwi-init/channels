@@ -351,7 +351,7 @@ for await (const chunk of Bun.stdin.stream()) {
       const cmd = content.includes("--for-me") ? ["kiwi", "listen", "--now", "--for-me"] : ["kiwi", "listen", "--now"];
       const r = Bun.spawnSync(cmd, { env: process.env, stdout: "pipe", stderr: "pipe" });
       const out = r.stdout.toString();
-      const hit = /^#(\\d+)\\s/m.exec(out);
+      const hit = /^#(\\d+)\\s.*step \\d+: run the tests/m.exec(out);
       if (hit) {
         const sent = Bun.spawnSync(["kiwi", "reply", hit[1], "done with #" + hit[1]], { env: process.env, stdout: "pipe", stderr: "pipe" });
         note({ ev: "replied", code: sent.exitCode, err: sent.stderr.toString().slice(0, 300) });
