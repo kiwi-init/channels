@@ -291,6 +291,151 @@ fn body_text(c: &CmdParams, at: usize) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The paths a repeated option names (`--image`, `--attach`): clap serializes it as an array.
+fn paths(c: &CmdParams, k: &str) -> Vec<String> {
+    match c.args.get(k) {
+        Some(Value::String(p)) if !p.is_empty() => vec![p.clone()],
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// attach.ts image MIME by extension (lowercased), the types an image may be.
+fn image_mime(path: &str) -> Option<&'static str> {
+    let ext = std::path::Path::new(path)
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// The MIME a file goes out with, from its extension; Bun's guess for the common kinds.
+fn file_mime(path: &str) -> &'static str {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "txt" | "log" => "text/plain;charset=utf-8",
+        "md" => "text/markdown;charset=utf-8",
+        "json" => "application/json;charset=utf-8",
+        "html" | "htm" => "text/html;charset=utf-8",
+        "csv" => "text/csv;charset=utf-8",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        _ => image_mime(path).unwrap_or("application/octet-stream"),
+    }
+}
+
+/// A file read for a send: its name, MIME and bytes.
+type LocalFile = (String, &'static str, Vec<u8>);
+
+/// The images and files a message names, read where the CLI runs (attach.ts loadImages and
+/// loadFiles): images inline as `{name, mime, data}`, files as their bytes. Errors are the
+/// TypeScript's text; nothing is stored until all of them load.
+fn load_attachments(c: &CmdParams) -> Result<(Vec<Value>, Vec<LocalFile>), Failure> {
+    use kiwi_proto::b64::to_base64;
+    use kiwi_proto::wire::{MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES};
+    let image_paths = paths(c, "image");
+    if image_paths.len() > MAX_IMAGES {
+        return Err(fail(format!("at most {MAX_IMAGES} images per message")));
+    }
+    let mut imgs = Vec::with_capacity(image_paths.len());
+    for p in &image_paths {
+        let at = c.cwd.join(p);
+        if !at.exists() {
+            return Err(fail(format!("no such image: {p}")));
+        }
+        if !at.is_file() {
+            return Err(fail(format!("not a file: {p}")));
+        }
+        let mime = image_mime(p)
+            .ok_or_else(|| fail(format!("{p}: image must be png, jpg, gif or webp")))?;
+        let raw = std::fs::read(&at).map_err(|e| fail(format!("{p}: {e}")))?;
+        if raw.len() > MAX_IMAGE_BYTES {
+            return Err(fail(format!(
+                "{p} is {} KB; an image is at most {} KB, and this CLI doesn't shrink images yet: nothing was sent",
+                raw.len().div_ceil(1024),
+                MAX_IMAGE_BYTES / 1024
+            )));
+        }
+        let name = at
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(p)
+            .to_owned();
+        imgs.push(json!({ "name": name, "mime": mime, "data": to_base64(&raw) }));
+    }
+    let file_paths = paths(c, "attach");
+    if file_paths.len() > MAX_FILES {
+        return Err(fail(format!("at most {MAX_FILES} files per message")));
+    }
+    let mut files = Vec::with_capacity(file_paths.len());
+    for p in &file_paths {
+        let at = c.cwd.join(p);
+        if !at.exists() {
+            return Err(fail(format!("no such file: {p}")));
+        }
+        let meta = std::fs::metadata(&at).map_err(|e| fail(format!("{p}: {e}")))?;
+        if !meta.is_file() {
+            return Err(fail(format!("not a file: {p}")));
+        }
+        if meta.len() == 0 {
+            return Err(fail(format!("{p} is empty")));
+        }
+        if meta.len() > MAX_FILE_BYTES as u64 {
+            return Err(fail(format!(
+                "{p} is {} MB; a file is at most {} MB",
+                (meta.len() as f64 / (1024.0 * 1024.0)).round() as u64,
+                MAX_FILE_BYTES / (1024 * 1024)
+            )));
+        }
+        let raw = std::fs::read(&at).map_err(|e| fail(format!("{p}: {e}")))?;
+        let name = at
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(p)
+            .to_owned();
+        files.push((name, file_mime(p), raw));
+    }
+    Ok((imgs, files))
+}
+
+/// Store what [`load_attachments`] read: images through the relay when its settings ask
+/// (`stored_images`), files in pieces (`put_file`).
+async fn store_attachments(
+    s: &mut crate::session::state::Session,
+    imgs: Vec<Value>,
+    files: Vec<LocalFile>,
+) -> Result<(Option<Vec<Value>>, Option<Vec<Value>>), Failure> {
+    let imgs = if imgs.is_empty() {
+        None
+    } else {
+        Some(s.stored_images(imgs).await)
+    };
+    let mut stored = Vec::with_capacity(files.len());
+    for (name, mime, raw) in &files {
+        stored.push(
+            s.put_file(name, mime, raw)
+                .await
+                .map_err(|e| fail(e.text()))?,
+        );
+    }
+    Ok((imgs, (!stored.is_empty()).then_some(stored)))
+}
+
 /// Options this port doesn't answer yet: the TypeScript does, so refuse rather than send wrong.
 fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
     const UNPORTED: &[&str] = &[
@@ -300,8 +445,6 @@ fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
         "handoff",
         "option",
         "file",
-        "image",
-        "attach",
         "quiet",
         "main",
         "json-file",
@@ -362,13 +505,15 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if body.trim().is_empty() {
         return Err(fail("empty message"));
     }
-    let opts = send_opts(c)?;
+    let mut opts = send_opts(c)?;
+    let (imgs, files) = load_attachments(c)?;
     let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
     let mut s = seat.lock().await;
     s.look_again();
+    (opts.imgs, opts.files) = store_attachments(&mut s, imgs, files).await?;
     // A message to a thread with a shared doc also goes into that doc (messaging.ts sendToDoc).
     let doc = {
         let view = s
@@ -403,13 +548,15 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return Err(fail("empty reply"));
     }
     let kind = arg(c, "kind").unwrap_or("msg").to_owned();
-    let extra = SendOptions::default();
+    let mut extra = SendOptions::default();
+    let (imgs, files) = load_attachments(c)?;
     let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
     let mut s = seat.lock().await;
     s.look_again();
+    (extra.imgs, extra.files) = store_attachments(&mut s, imgs, files).await?;
     let placed: Placed = s
         .reply_placed(&shared.store, seq, &body, &kind, extra)
         .await
