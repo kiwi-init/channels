@@ -3,7 +3,9 @@
 
 use super::{Out, arg, done, fail, pos};
 use crate::session::seat_for;
+use crate::store::now_ms;
 use crate::{SeatSession, Shared};
+use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
@@ -57,8 +59,91 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     match path.as_slice() {
         ["react"] => Some(react(shared, c).await),
+        ["since"] => Some(since(shared, c).await),
         _ => None,
     }
+}
+
+/// TypeScript's parseDuration: `90`, `30m`, `1.5h`, `2d 4h`, `90s`. Seconds, or `None`.
+pub fn parse_duration(s: &str) -> Option<f64> {
+    let t = s.trim();
+    if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) {
+        return t.parse().ok();
+    }
+    let mut total = 0.0;
+    let mut rest = t;
+    while !rest.is_empty() {
+        let digits = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(rest.len());
+        let n: f64 = rest[..digits].parse().ok()?;
+        let after = rest[digits..].trim_start();
+        let unit = after.chars().next()?.to_ascii_lowercase();
+        let mult = match unit {
+            'd' => 86400.0,
+            'h' => 3600.0,
+            'm' => 60.0,
+            's' => 1.0,
+            _ => return None,
+        };
+        total += n * mult;
+        rest = after[1..].trim_start();
+    }
+    (total > 0.0).then_some(total.round())
+}
+
+const SINCE_USAGE: &str = "usage: kiwi since [24h | #N] [--json]";
+
+async fn since(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let said = arg(c, "since")
+        .or_else(|| pos(c, 0))
+        .unwrap_or("24h")
+        .to_string();
+    let digits = said.strip_prefix('#').unwrap_or(&said);
+    let named: Option<i64> = if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        digits.parse().ok()
+    } else {
+        None
+    };
+    let seconds = if named.is_some() {
+        0.0
+    } else {
+        parse_duration(&said).ok_or_else(|| {
+            fail(format!(
+                "bad duration \"{said}\" (try 30m, 2h, 1.5h, 7d, 90s)"
+            ))
+        })?
+    };
+    if named.is_none() && seconds <= 0.0 {
+        return Err(fail(SINCE_USAGE));
+    }
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let now = now_ms();
+    let view = s
+        .state(&shared.store, now)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let from = match named {
+        Some(n) => n,
+        None => seq_at(&view.messages, now - (seconds as i64) * 1000),
+    };
+    let got = since_of(&view.state, &view.messages, from, now);
+    let label = match named {
+        Some(_) => format!("#{from}"),
+        None => said,
+    };
+    let text = if c.json {
+        serde_json::to_string(&got).map_err(|e| fail(e.to_string()))?
+    } else {
+        since_lines(&got, &label).join("\n")
+    };
+    let data = serde_json::to_value(&got).map_err(|e| fail(e.to_string()))?;
+    done(text, data)
 }
 
 const USAGE: &str = "usage: kiwi react N ok/trailer (kiwi react --list shows the GIFs), or an emoji; --clear takes it back";

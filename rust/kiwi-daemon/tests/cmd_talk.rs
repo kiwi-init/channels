@@ -59,3 +59,16 @@ fn react_list_names_every_gif_an_agent_may_use() {
         assert!(text.contains(&key), "list is missing {key}");
     }
 }
+
+#[test]
+fn since_reads_durations_like_the_typescript_cli() {
+    use kiwi_daemon::cmds::talk::parse_duration;
+    assert_eq!(parse_duration("90"), Some(90.0));
+    assert_eq!(parse_duration("30m"), Some(1800.0));
+    assert_eq!(parse_duration("1.5h"), Some(5400.0));
+    assert_eq!(parse_duration("2d 4h"), Some(187200.0));
+    assert_eq!(parse_duration("90s"), Some(90.0));
+    assert_eq!(parse_duration("0"), Some(0.0));
+    assert_eq!(parse_duration("bad"), None);
+    assert_eq!(parse_duration(""), None);
+}
