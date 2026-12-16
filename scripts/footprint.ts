@@ -831,8 +831,11 @@ async function main(): Promise<void> {
     measured["procs.crashpad_after_quit"] = left.filter(crashpad).length;
     measured["procs.daemon_after_quit"] = left.filter((p) => p.role === "daemon").length;
     if (app) {
-      const logged = appLogErrors(home, [...skip, path.join(home, ".kiwi"), path.join(home, "Applications")]);
+      const all = appLogErrors(home, [...skip, path.join(home, ".kiwi"), path.join(home, "Applications")]);
+      const unsignedTestBuild = all.filter((e) => /isn't signed like this app/.test(e));
+      const logged = all.filter((e) => !unsignedTestBuild.includes(e));
       measured["app.log_errors"] = logged.length;
+      if (unsignedTestBuild.length) notes.push(`Not counted: this unsigned test build refused a signed release from the update feed (${unsignedTestBuild.length}×), which a released app doesn't.`);
       for (const e of logged.slice(0, 5)) notes.push(`The app logged an error: \`${e.slice(0, 300)}\``);
     }
     if (left.length) sections.push("### Still running after the app quit and every agent stopped", "", "```", table(left), "```", "");
