@@ -126,7 +126,7 @@ const NOUNS: &[Lazy] = &[
     lazy!(
         "msg",
         Msg,
-        "Old messages: alone, recent history; show, query, edit, delete"
+        "Old messages: alone, recent history; show, query"
     ),
     lazy!("lock", Lock, "Leases on a build, a release or a file"),
     lazy!("schedule", Schedule, "Timed runs"),
@@ -242,7 +242,7 @@ pub enum Noun {
     Memory(Memory),
     /// Agents: alone, every agent and its state; spawn, end, fork…
     Agent(Agent),
-    /// Old messages: alone, recent history; show, query, edit, delete
+    /// Old messages: alone, recent history; show, query
     Msg(Msg),
     /// Leases on a build, a release or a file
     Lock(Lock),
@@ -817,10 +817,6 @@ pub enum MsgCmd {
         #[arg(long, value_name = "PATH")]
         file: Option<String>,
     },
-    /// Change your own message #N
-    Edit { n: String, text: Option<String> },
-    /// Remove your own message #N
-    Delete { n: String },
 }
 
 // ---------- lock ----------

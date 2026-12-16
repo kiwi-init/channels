@@ -65,7 +65,7 @@ pub fn env() -> Map<String, Value> {
 fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
     let p: Vec<&str> = path.iter().map(String::as_str).collect();
     let field = match p.as_slice() {
-        ["send"] | ["reply"] | ["msg", "edit"] => "text",
+        ["send"] | ["reply"] => "text",
         ["memory", "set"] => "value",
         ["msg", "query"] => "sql",
         _ => return false,
