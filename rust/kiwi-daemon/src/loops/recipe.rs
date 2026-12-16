@@ -85,6 +85,7 @@ pub fn recipe_for(
     match harness {
         "claude" => Some(Arc::new(super::claude::Claude::new(env))),
         "codex" => Some(Arc::new(super::codex::Codex::new(env))),
+        "gemini" => Some(Arc::new(super::gemini::Gemini::new(env))),
         _ => None,
     }
 }

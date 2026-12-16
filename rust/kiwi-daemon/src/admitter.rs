@@ -63,12 +63,16 @@ pub fn room_of(p: &Value) -> Option<(String, String, String)> {
     let room = p.get("room")?.as_str()?;
     let owner = p.get("owner")?.as_str()?;
     let ok_relay = relay.starts_with("https://") || relay.starts_with("http://");
-    let ok_room = room.len() == 32 && room.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+    let ok_room = room.len() == 32
+        && room
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
     let ok_owner = owner.len() == 43
         && owner
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    (ok_relay && ok_room && ok_owner).then(|| (relay.to_string(), room.to_string(), owner.to_string()))
+    (ok_relay && ok_room && ok_owner)
+        .then(|| (relay.to_string(), room.to_string(), owner.to_string()))
 }
 
 /// Watch every channel in config, then run the admitter until the process ends.
@@ -76,7 +80,10 @@ pub fn spawn(shared: Arc<Shared>) {
     if let Ok(cfg) = crate::hooks::config::load(&shared.home) {
         if let Some(chans) = cfg.get("channels").and_then(Value::as_object) {
             for ch in chans.values() {
-                let relay = ch.get("relay").and_then(Value::as_str).unwrap_or(DEFAULT_RELAY);
+                let relay = ch
+                    .get("relay")
+                    .and_then(Value::as_str)
+                    .unwrap_or(DEFAULT_RELAY);
                 let room = ch.get("roomId").and_then(Value::as_str);
                 let owner = ch.get("ownerPk").and_then(Value::as_str);
                 if let (Some(room), Some(owner)) = (room, owner) {
