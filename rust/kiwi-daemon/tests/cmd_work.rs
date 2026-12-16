@@ -220,3 +220,56 @@ fn a_summary_must_be_filled_short_enough_and_name_every_open_item() {
     );
     assert_eq!(summary_refusal("Open: T7, #123.", &[], &[]), None);
 }
+
+// test/task-*.test.ts: the board's empty text and the owner and done filters.
+
+use kiwi_core::state::types::ChannelState;
+use kiwi_core::task_list::format_tasks;
+
+fn task_json(id: i64, owner: Option<&str>, state: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "title": format!("task {id}"),
+        "state": state,
+        "owner": owner,
+        "createdBy": "jon",
+        "createdAt": 0,
+        "updatedAt": 0,
+        "notes": [],
+        "workedBy": [],
+        "rounds": [],
+    })
+}
+
+#[test]
+fn an_empty_board_says_no_tasks() {
+    let state = ChannelState::default();
+    assert_eq!(
+        format_tasks(&state, "kiwi/review/room", false, None, 0),
+        "no tasks"
+    );
+    assert_eq!(
+        format_tasks(&state, "kiwi/review/room", true, None, 0),
+        "no tasks"
+    );
+}
+
+#[test]
+fn the_board_leaves_done_tasks_out_unless_asked() {
+    let mut state = ChannelState::default();
+    let open: kiwi_core::state::types::Task =
+        serde_json::from_value(task_json(7, Some("ann"), "doing")).expect("a task");
+    let done: kiwi_core::state::types::Task =
+        serde_json::from_value(task_json(8, Some("ann"), "done")).expect("a task");
+    state.tasks.insert(7, open);
+    state.tasks.insert(8, done);
+    let board = format_tasks(&state, "kiwi/review/room", false, None, 0);
+    assert!(board.contains("T7"), "{board}");
+    assert!(!board.contains("T8"), "{board}");
+    let all = format_tasks(&state, "kiwi/review/room", true, None, 0);
+    assert!(all.contains("T8"), "{all}");
+    assert_eq!(
+        format_tasks(&state, "kiwi/review/room", false, Some("bob"), 0),
+        "no tasks"
+    );
+}
