@@ -17,6 +17,7 @@ use kiwi_core::send::SendOptions;
 use kiwi_core::serde_util::OMap;
 use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
+use kiwi_core::state::places::{ThreadAsk, choose_thread, went_to};
 use kiwi_core::wire::ignored;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
@@ -476,8 +477,11 @@ async fn store_attachments(
 
 /// Options this port doesn't answer yet: the TypeScript does, so refuse rather than send wrong.
 fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
-    const UNPORTED: &[&str] = &["escalate", "handoff", "quiet", "main", "json-file"];
-    for k in UNPORTED {
+    refuse_these(c, &["escalate", "handoff", "quiet", "main", "json-file"])
+}
+
+fn refuse_these(c: &CmdParams, unported: &[&str]) -> Result<(), Failure> {
+    for k in unported {
         let set = match c.args.get(*k) {
             None | Some(Value::Null) | Some(Value::Bool(false)) => false,
             Some(_) => true,
@@ -489,6 +493,71 @@ fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// `--to` (where.ts parseWhere): #general or #main, a reply's #N, a room's #name, a task's T7,
+/// a direct thread's @name, or plain names.
+#[derive(Default)]
+struct Where {
+    main: bool,
+    re: Vec<i64>,
+    room: Option<String>,
+    task: Option<i64>,
+    dm: Option<String>,
+    to: Vec<String>,
+}
+
+fn parse_where(raw: Option<&str>) -> Result<Where, String> {
+    let mut w = Where::default();
+    let Some(raw) = raw else {
+        return Ok(w);
+    };
+    let mut places: Vec<&str> = Vec::new();
+    for word in raw.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+        let lower = word.to_lowercase();
+        let is_task = word.len() > 1
+            && word[..1].eq_ignore_ascii_case("t")
+            && word[1..].chars().all(|c| c.is_ascii_digit());
+        if lower == "#general" || lower == "#main" {
+            w.main = true;
+            places.push(word);
+        } else if let Some(n) = word
+            .strip_prefix('#')
+            .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        {
+            w.re.push(
+                n.parse()
+                    .map_err(|_| format!("\"{word}\" isn't a message number"))?,
+            );
+            places.push(word);
+        } else if let Some(name) = word.strip_prefix('#').filter(|n| !n.is_empty()) {
+            w.room = Some(name.to_owned());
+            places.push(word);
+        } else if is_task && kiwi_core::state::tasks::parse_task_id(word).is_some() {
+            w.task = kiwi_core::state::tasks::parse_task_id(word);
+            places.push(word);
+        } else if let Some(name) = word.strip_prefix('@').filter(|n| !n.is_empty()) {
+            w.dm = Some(name.to_owned());
+            places.push(word);
+        } else {
+            w.to.push(word.to_owned());
+        }
+    }
+    if places.len() > 1 {
+        return Err(format!(
+            "--to names one place ({} are two): #general, #room, T7, @name or #123",
+            places.join(" and ")
+        ));
+    }
+    if let Some(name) = &w.dm
+        && !w.to.is_empty()
+    {
+        return Err(format!(
+            "@{name} is a direct thread with them alone; leave out {}",
+            w.to.join(", ")
+        ));
+    }
+    Ok(w)
 }
 
 /// The `to`, `room`, `re`, `task`, `dm` and `kind` a send or reply carries.
@@ -516,8 +585,12 @@ fn send_opts(c: &CmdParams) -> Result<SendOptions, Failure> {
         ),
     };
     let dm = arg(c, "dm").map(str::to_owned);
+    let to = match &dm {
+        Some(name) => Some(vec![name.trim_start_matches('@').to_owned()]),
+        None => to.filter(|v| !v.is_empty()),
+    };
     Ok(SendOptions {
-        to: to.filter(|v| !v.is_empty()),
+        to,
         kind: arg(c, "kind").map(str::to_owned),
         re,
         room: arg(c, "room").map(str::to_owned),
@@ -546,12 +619,43 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if c.args.get("human").and_then(Value::as_bool) == Some(true) {
         return ask_human(shared, c).await;
     }
-    refuse_unported(c)?;
+    refuse_these(c, &["escalate", "handoff", "quiet", "json-file"])?;
     let body = send_text(c)?;
     if body.trim().is_empty() {
         return Err(fail("empty message"));
     }
     let mut opts = send_opts(c)?;
+    let raw_to = arg(c, "to");
+    if arg(c, "dm").is_some() && raw_to.is_some() {
+        return Err(fail(
+            "--dm NAME already says where it goes; leave out --to (or use --to @name alone)",
+        ));
+    }
+    let parsed = parse_where(raw_to).map_err(fail)?;
+    if let Some(task) = parsed.task
+        && opts.task.is_none()
+    {
+        opts.task = Some(task);
+    }
+    if !parsed.re.is_empty() {
+        opts.re = Some(
+            opts.re
+                .take()
+                .unwrap_or_default()
+                .into_iter()
+                .chain(parsed.re.iter().copied())
+                .collect(),
+        );
+    }
+    if opts.room.is_none() {
+        opts.room = parsed.room.clone();
+    }
+    let dm_name = arg(c, "dm")
+        .map(str::to_owned)
+        .or_else(|| parsed.dm.clone());
+    if !parsed.to.is_empty() {
+        opts.to = Some(parsed.to.clone());
+    }
     let asking =
         c.args.get("ask").and_then(Value::as_bool) == Some(true) || arg(c, "wait").is_some();
     // `--wait` is read before anything is sent, so a bad duration sends nothing.
@@ -573,6 +677,54 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut s = seat.lock().await;
     s.look_again();
     (opts.imgs, opts.files) = store_attachments(&mut s, imgs, files).await?;
+    // Where a message with no place named goes (places.ts chooseThread): a task's thread while
+    // the agent is doing one, the Lead's brief, or the main conversation with --main.
+    let thread = {
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        if let Some(re) = opts.re.as_ref().and_then(|r| r.first().copied())
+            && let Some(asked) = opts
+                .room
+                .as_deref()
+                .and_then(|r| kiwi_core::state::rooms::find_room(&view.state, r))
+            && let Some(parent) = view.state.room_of.get(&re)
+            && *parent != asked.id
+        {
+            let parent_name = view
+                .state
+                .rooms
+                .get(parent)
+                .map_or(parent.as_str(), |r| r.name.as_str());
+            return Err(fail(format!(
+                "#{re} is in #{parent_name}, and a reply stays in its message's room: leave out --to '#{}' to answer there; nothing was sent",
+                asked.name
+            )));
+        }
+        let me = s.me().to_string();
+        choose_thread(
+            &view.state,
+            &me,
+            &ThreadAsk {
+                task: opts.task,
+                main: parsed.main || c.args.get("main").and_then(Value::as_bool) == Some(true),
+                room: opts.room.as_deref(),
+                dm: dm_name.as_deref(),
+                reply: opts.re.is_some(),
+                body: Some(&body),
+            },
+        )
+        .map_err(fail)?
+    };
+    if opts.task.is_none() {
+        opts.task = thread.task;
+    }
+    if let Some(to) = &thread.to {
+        opts.to = Some(to.clone());
+    }
+    opts.dm = thread.dm;
+    let went = went_to(&thread);
     // The channel's head before the send: the replies to it come after this.
     let head = match wait {
         Some(_) => {
@@ -605,7 +757,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     .map_err(|e| fail(e.text()))?;
     let Some((wait_text, secs)) = wait else {
         let said = if asking { "asked" } else { "sent" };
-        return done(format!("{said} #{seq}"), json!({ "seq": seq }));
+        return done(format!("{said} #{seq}{went}"), json!({ "seq": seq }));
     };
     // messaging.ts awaitReplies: the answers, printed as `render` prints them (no state).
     let replies = s
