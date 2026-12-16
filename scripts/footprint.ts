@@ -497,6 +497,7 @@ async function main(): Promise<void> {
   const sections: string[] = [];
   const skip = [project];
   let app: ChildProcess | null = null;
+  let macBundle = "";
   const snap = (): Promise<Proc[]> => scan(home, stubDir, root);
 
   const kiwi = async (args: string[], env: Record<string, string> = {}, cwd = project): Promise<{ code: number; out: string; err: string }> => {
@@ -536,6 +537,7 @@ async function main(): Promise<void> {
       } else if (bundle) {
         const copied = spawnSync("ditto", [values.app, image]);
         if (copied.status !== 0) throw new Error(`footprint: ditto ${values.app}: ${copied.stderr}`);
+        macBundle = image;
       } else {
         fs.copyFileSync(values.app, image);
         fs.chmodSync(image, 0o755);
@@ -749,8 +751,24 @@ async function main(): Promise<void> {
     if (asLead) await kiwi(["run", "--stop"], asLead);
     if (app?.pid) {
       const mains = (await snap()).filter((x) => x.kind === "app" && x.role === "app main");
+      // Quit the way a user would where the platform lets us: Cmd+Q on a Mac is an Apple Event quit. A group SIGTERM
+      // kills the helpers before the app can stop them, and on macOS that sometimes leaves the app respawning them.
+      const asked = macBundle ? spawnSync("osascript", ["-e", `tell application ${JSON.stringify(macBundle)} to quit`], { timeout: 20_000 }) : null;
+      if (asked)
+        notes.push(
+          asked.status === 0 ? "Mac: quit the app with an Apple Event, as Cmd+Q does." : `Mac: the Apple Event quit failed (${String(asked.stderr).trim().slice(0, 200)}), so the app got a SIGTERM.`,
+        );
       if (process.platform === "win32") for (const p of mains) spawnSync("taskkill", ["/PID", String(p.pid)]);
-      else {
+      else if (asked) {
+        if (asked.status !== 0)
+          for (const p of mains) {
+            try {
+              process.kill(p.pid, "SIGTERM");
+            } catch {
+              // It already quit.
+            }
+          }
+      } else {
         try {
           process.kill(-app.pid, "SIGTERM");
         } catch {
