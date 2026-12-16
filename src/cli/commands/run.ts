@@ -5,7 +5,7 @@ import { home } from "../../config.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
 import { HEADLESS, newSeatToken, SEAT_TOKEN } from "../../hold.ts";
-import { forgetRunner, keepRunner, readRunners, revive, stopRunner } from "../../headless/registry.ts";
+import { clearStop, forgetRunner, keepRunner, readRunners, revive, stopAsked, stopRunner } from "../../headless/registry.ts";
 import { runHeadless, type Stop } from "../../headless/runner.ts";
 import { loginPath } from "../../login-shell.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
@@ -145,6 +145,17 @@ export const runCommands: Record<string, Command> = {
       // Windows has no SIGUSR2 to listen for.
       if (process.platform !== "win32") process.on("SIGUSR2", () => void (stop.afterTurn = true));
       process.on("SIGINT", () => void ((stop.asked = true), forget()));
+      // Windows: a stop comes as a file (askStop), read every second.
+      clearStop(alias, name);
+      const asking =
+        process.platform === "win32"
+          ? setInterval(() => {
+              const how = stopAsked(alias, name);
+              if (how === "now") stop.asked = true;
+              if (how === "after-turn") stop.afterTurn = true;
+            }, 1_000)
+          : null;
+      asking?.unref();
       const model = opt.model && opt.model !== "default" ? opt.model : undefined;
       const token = process.env[SEAT_TOKEN] || newSeatToken();
       step("noting the runner");
@@ -162,6 +173,13 @@ export const runCommands: Record<string, Command> = {
           ...(opt.effort ? { effort: opt.effort } : {}),
         },
         stop,
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (asking) clearInterval(asking);
+            clearStop(alias, name);
+          }),
+        ),
       );
     }),
 };

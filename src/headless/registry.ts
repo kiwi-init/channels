@@ -121,17 +121,55 @@ function runnerPid(cfg: Config, alias: string, as: string): number | null {
 
 const STOP_WAIT_MS = 15_000;
 
-export async function stopRunner(cfg: Config, alias: string, as: string, waitMs = STOP_WAIT_MS, afterTurn = false): Promise<"stopped" | "stopping" | "not-running"> {
+const stopFile = (alias: string, as: string) => join(home(), "agents", "stop", `${alias}--${as}`);
+
+export type StopAsk = "now" | "after-turn";
+
+/**
+ * Windows has no SIGTERM a process can catch, and no SIGUSR2 at all: a kill there ends the runner
+ * at once, leaving its harness running and its seat held. So on Windows a stop is asked in a file
+ * the runner reads every second.
+ */
+export function askStop(alias: string, as: string, how: StopAsk): void {
+  const path = stopFile(alias, as);
+  mkdirSync(dirname(path), { recursive: true });
+  writePrivate(path, how);
+}
+
+export function stopAsked(alias: string, as: string): StopAsk | null {
+  try {
+    const how = readFileSync(stopFile(alias, as), "utf8").trim();
+    return how === "now" || how === "after-turn" ? how : null;
+  } catch {
+    // No file: nobody asked.
+    return null;
+  }
+}
+
+export function clearStop(alias: string, as: string): void {
+  rmSync(stopFile(alias, as), { force: true });
+}
+
+export async function stopRunner(
+  cfg: Config,
+  alias: string,
+  as: string,
+  waitMs = STOP_WAIT_MS,
+  afterTurn = false,
+  platform: NodeJS.Platform = process.platform,
+): Promise<"stopped" | "stopping" | "not-running"> {
   forgetRunner(alias, as);
   clearClaim(alias, as);
   const pid = runnerPid(cfg, alias, as);
   if (pid === null) return "not-running";
-  try {
-    process.kill(pid, afterTurn ? "SIGUSR2" : "SIGTERM");
-  } catch {
-    // It ended between the look and the signal: it's stopped all the same.
-    return "stopped";
-  }
+  if (platform === "win32") askStop(alias, as, afterTurn ? "after-turn" : "now");
+  else
+    try {
+      process.kill(pid, afterTurn ? "SIGUSR2" : "SIGTERM");
+    } catch {
+      // It ended between the look and the signal: it's stopped all the same.
+      return "stopped";
+    }
   const until = Date.now() + waitMs;
   while (pidAlive(pid) && Date.now() < until) await Bun.sleep(100);
   return pidAlive(pid) ? "stopping" : "stopped";
