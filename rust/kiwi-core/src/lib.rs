@@ -7,13 +7,16 @@
 
 pub mod agent_brief;
 pub mod agent_state;
+pub mod base_wire;
 pub mod brief;
 pub mod changes;
 pub mod checkpoint_schedule;
 pub mod checks;
+pub mod delegation;
 pub mod event_words;
 pub mod format;
 pub mod js;
+pub mod member_record;
 pub mod membership;
 pub mod memory;
 pub mod needs;
@@ -30,6 +33,8 @@ pub mod routing_text;
 pub mod schedules;
 pub mod scopes;
 pub mod serde_util;
+pub mod settings;
+pub mod snapshot;
 pub mod spawn_harnesses;
 pub mod spec_lines;
 pub mod stage;
