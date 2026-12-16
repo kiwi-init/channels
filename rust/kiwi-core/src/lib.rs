@@ -19,6 +19,7 @@ pub mod delegation;
 pub mod duty;
 pub mod event_words;
 pub mod format;
+pub mod harness_inventory;
 pub mod hook_text;
 pub mod js;
 pub mod load;
