@@ -90,29 +90,33 @@ describe("v2 headless lifecycle e2e harness", () => {
     env = await createHeadlessE2e();
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });
     const first = env.events(coord.handle).find((e) => e.ev === "spawn")!;
-    const oldRunner = env.runnerPid(coord.handle);
+    const oldRunner = env.seatHolder(coord.handle);
     expect(oldRunner).not.toBeNull();
 
     await env.stopDaemon();
     env.killRunner(coord.handle, "SIGKILL");
     env.killAgent(coord.handle, "SIGKILL");
-    await env.until(() => env!.liveAgents(coord.handle).length === 0 && env!.runnerPid(coord.handle) === null, "runner and agent dead");
+    await env.until(() => env!.liveAgents(coord.handle).length === 0 && env!.seatHolder(coord.handle) === null, "runner and agent dead");
 
     await env.revive();
 
     const back = await env.until(() => env!.events(coord.handle).find((e) => e.ev === "spawn" && e.pid !== first.pid), "revived agent spawned");
     expect(back.isResume).toBe(true);
     expect(back.sid).toBe(first.sid);
-    expect(env.runnerPid(coord.handle)).not.toBeNull();
+    expect(env.seatHolder(coord.handle)).not.toBeNull();
   });
 
-  test("a SIGTERM, as at shutdown, keeps the agent, and revive brings it back on its session", async () => {
+  test("a shutdown of the daemon, as at SIGTERM, keeps the agent, and revive brings it back on its session", async () => {
     env = await createHeadlessE2e();
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });
     const first = env.events(coord.handle).find((e) => e.ev === "spawn")!;
+    expect(env.daemonPid()).not.toBeNull();
     await env.stopDaemon();
-    expect(env.killRunner(coord.handle, "SIGTERM")).not.toBeNull();
-    await env.until(() => env!.liveAgents(coord.handle).length === 0 && env!.runnerPid(coord.handle) === null, "runner and agent stopped");
+    // In TypeScript each agent has its own runner process, which the daemon's stop doesn't end;
+    // the Rust daemon hosts the agent itself, so there is no separate runner to signal.
+    const runner = env.seatHolder(coord.handle);
+    if (runner !== null) process.kill(runner, "SIGTERM");
+    await env.until(() => env!.liveAgents(coord.handle).length === 0 && env!.seatHolder(coord.handle) === null, "runner and agent stopped");
     expect(env.readRunners().some((r) => r.as === coord.handle)).toBe(true);
 
     await env.revive();
@@ -120,11 +124,13 @@ describe("v2 headless lifecycle e2e harness", () => {
     expect([back.isResume, back.sid]).toEqual([true, first.sid]);
   });
 
-  test("Ctrl-C on kiwi run forgets the agent, so it isn't started again", async () => {
+  test("stopping an agent's kiwi run forgets the agent, so it isn't started again", async () => {
     env = await createHeadlessE2e();
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });
-    expect(env.killRunner(coord.handle, "SIGINT")).not.toBeNull();
-    await env.until(() => env!.liveAgents(coord.handle).length === 0 && env!.runnerPid(coord.handle) === null, "runner and agent stopped");
+    const alias = Object.keys(env.readConfig().channels)[0]!;
+    const stopped = await env.kiwi(["run", "--stop", "-c", alias, "--as", coord.handle]);
+    expect(stopped.code).toBe(0);
+    await env.until(() => env!.liveAgents(coord.handle).length === 0 && env!.seatHolder(coord.handle) === null, "runner and agent stopped");
 
     expect(env.readRunners().some((r) => r.as === coord.handle)).toBe(false);
     expect((await env.revive()).started).toEqual([]);
@@ -138,7 +144,7 @@ describe("v2 headless lifecycle e2e harness", () => {
     const stopped = await env.kiwi(["run", "--stop", "-c", alias, "--as", coord.handle]);
     expect([stopped.code, stopped.stderr]).toEqual([0, ""]);
     expect(stopped.stdout).toContain("stopped clever-fox");
-    expect(env.runnerPid(coord.handle)).toBeNull();
+    expect(env.seatHolder(coord.handle)).toBeNull();
     await env.until(() => env!.liveAgents(coord.handle).length === 0, "agent stopped");
     expect(env.readRunners().some((r) => r.as === coord.handle)).toBe(false);
     expect((await env.revive()).started).toEqual([]);
@@ -203,7 +209,7 @@ describe("v2 headless lifecycle e2e harness", () => {
     const dirty = await env.kiwi(["end", worker.handle, "T1 is done"], { env: asLead });
     expect(dirty.code).not.toBe(0);
     expect(dirty.stderr).toContain("ask it to push first");
-    expect(env.runnerPid(worker.handle)).not.toBeNull();
+    expect(env.seatHolder(worker.handle)).not.toBeNull();
     rmSync(join_(worker.dir, "notes.md"));
 
     const stranger = await env.kiwi(["end", coord.handle, "nothing left"], { env: asLead });
@@ -211,10 +217,10 @@ describe("v2 headless lifecycle e2e harness", () => {
 
     const ended = await env.kiwi(["end", worker.handle, "T1 is done, nothing left for it in the spec"], { env: asLead });
     expect([ended.code, ended.stderr]).toEqual([0, ""]);
-    await env.until(() => env!.runnerPid(worker.handle) === null && env!.liveAgents(worker.handle).length === 0, "worker stopped");
+    await env.until(() => env!.seatHolder(worker.handle) === null && env!.liveAgents(worker.handle).length === 0, "worker stopped");
     expect(env.readRunners().some((r) => r.as === worker.handle)).toBe(false);
     expect((await env.revive()).started).not.toContain(worker.handle);
-    expect(env.runnerPid(worker.handle)).toBeNull();
+    expect(env.seatHolder(worker.handle)).toBeNull();
 
     const { messages } = await env.owner.ownerCh.history(0);
     expect(messages.some((m) => m.from === coord.handle && m.body === `Ended @${worker.handle}: T1 is done, nothing left for it in the spec`)).toBe(true);
@@ -237,12 +243,12 @@ describe("v2 headless lifecycle e2e harness", () => {
 
     const ended = await env.kiwi(["end", worker.handle, "the coordinator moved the work elsewhere"], { env: asLead });
     expect([ended.code, ended.stdout.trim()]).toEqual([0, `@${worker.handle} ends as soon as its turn does: the coordinator moved the work elsewhere`]);
-    const runner = env.runnerPid(worker.handle);
+    const runner = env.seatHolder(worker.handle);
     expect(runner).not.toBeNull();
     expect(env.liveAgents(worker.handle).length).toBeGreaterThan(0);
 
     env.killAgent(worker.handle);
-    await env.until(() => env!.runnerPid(worker.handle) === null, "worker stops once its turn ends");
+    await env.until(() => env!.seatHolder(worker.handle) === null, "worker stops once its turn ends");
     expect(env.liveAgents(worker.handle)).toEqual([]);
     expect((await env.revive()).started).not.toContain(worker.handle);
   });
