@@ -137,6 +137,13 @@
       "unit": "",
       "what": "ended agents' worktrees still on disk"
     },
+    "disk.ended_agent_files": {
+      "max": 12,
+      "target": 0,
+      "unit": "files",
+      "what": "files in ~/.kiwi named after the 3 ended workers (logs, identities, read cursors), which pile up with every agent ever spawned",
+      "owner": "Rust rewrite"
+    },
     "disk.kiwi_state_mb": {
       "max": 5,
       "target": 2,

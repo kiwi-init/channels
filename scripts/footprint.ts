@@ -281,6 +281,26 @@ export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[
   return found;
 }
 
+/** Files under ~/.kiwi named after an ended agent (its log, identity, read cursors): each spawn leaves more of them. */
+export function endedAgentFiles(kiwiHome: string, handles: readonly string[]): string[] {
+  if (!handles.length) return [];
+  const found: string[] = [];
+  const ours = (name: string): boolean => handles.some((h) => name === h || name.startsWith(`${h}.`));
+  const walk = (d: string): void => {
+    for (const name of names(d)) {
+      const full = path.join(d, name);
+      const st = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (!st) continue;
+      if (st.isDirectory()) {
+        if (ours(name)) found.push(full);
+        else walk(full);
+      } else if (ours(name)) found.push(full);
+    }
+  };
+  walk(kiwiHome);
+  return found.sort();
+}
+
 export function launcherTargets(text: string): string[] {
   if (!text.startsWith("#!")) return [];
   const found = new Set<string>();
@@ -713,6 +733,9 @@ async function main(): Promise<void> {
       const leftWorktrees = workers.filter((h) => biggest(agentDirs, 3).some((r) => path.basename(r.path) === h));
       measured["disk.worktrees_left"] = leftWorktrees.length;
       if (leftWorktrees.length) notes.push(`Ended agents left their worktrees on disk: ${leftWorktrees.join(", ")}.`);
+      const leftovers = endedAgentFiles(kiwiHome, workers);
+      measured["disk.ended_agent_files"] = leftovers.length;
+      if (leftovers.length) notes.push(`Ended agents left ${leftovers.length} files in ~/.kiwi: ${leftovers.map((f) => `\`${f.replace(home, "~")}\``).join(", ")}.`);
       measured["disk.kiwi_state_mb"] = mb(stateBytes(kiwiHome));
       measured["disk.home_mb"] = mb(diskBytes(home, [...skip, path.join(home, "Applications")]));
       const copies = kiwiBinaries(home, skip);
