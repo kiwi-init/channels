@@ -38,8 +38,10 @@ const ENV_NAMES: &[&str] = &[
     "AI_AGENT",
     "NO_COLOR",
     "PATH",
+    "PATHEXT",
     "HOME",
     "USERPROFILE",
+    "XDG_CONFIG_HOME",
 ];
 /// Never sent: secrets that happen to share a prefix.
 const ENV_NEVER: &[&str] = &["KEY", "TOKEN", "SECRET", "PASSWORD"];
@@ -348,5 +350,44 @@ mod tests {
         assert_eq!(r.args["model"], "opus");
         assert_eq!(r.args["effort"], "high");
         assert_eq!(r.args["at"], "0123456");
+    }
+
+    #[test]
+    fn run_switch_and_hooks_status_round_trip() {
+        let r = req("run --stop --code mc2-parity --as parity-fox --json");
+        assert_eq!(r.path, ["run"]);
+        assert!(r.json);
+        assert_eq!(r.args["stop"], true);
+        assert_eq!(r.args["code"], "mc2-parity");
+        assert_eq!(r.args["as"], "parity-fox");
+
+        let r = req("run --switch codex --code mc2-parity --as parity-fox --model gpt-5 --json");
+        assert_eq!(r.path, ["run"]);
+        assert!(r.json);
+        assert_eq!(r.args["switch"], "codex");
+        assert_eq!(r.args["code"], "mc2-parity");
+        assert_eq!(r.args["as"], "parity-fox");
+        assert_eq!(r.args["model"], "gpt-5");
+
+        let r = req("run --revive --json");
+        assert_eq!(r.path, ["run"]);
+        assert!(r.json);
+        assert_eq!(r.args["revive"], true);
+
+        let r = req("agent switch fox --harness codex --model gpt-5 --effort high");
+        assert_eq!(r.path, ["agent", "switch"]);
+        assert_eq!(r.args["_"], serde_json::json!(["fox"]));
+        assert_eq!(r.args["harness"], "codex");
+        assert_eq!(r.args["model"], "gpt-5");
+        assert_eq!(r.args["effort"], "high");
+
+        let r = req("hooks status");
+        assert_eq!(r.path, ["hooks", "status"]);
+        assert!(r.args.is_empty());
+
+        let r = req("hooks status agy --json");
+        assert_eq!(r.path, ["hooks", "status"]);
+        assert!(r.json);
+        assert_eq!(r.args["_"], serde_json::json!(["agy"]));
     }
 }
