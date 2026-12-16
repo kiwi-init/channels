@@ -1,7 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { appendFileSync, chmodSync, mkdirSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { binDir } from "@kiwi/core/node/shell-path.ts";
 import { reason } from "@kiwi/core/client.ts";
@@ -64,16 +64,6 @@ export interface HeadlessSeat {
   effort?: string;
 }
 
-// TEMPORARY (Windows footprint leg): see trace in src/cli/commands/run.ts.
-function traceRun(line: string): void {
-  if (process.platform !== "win32") return;
-  try {
-    appendFileSync(join(home(), "agents", "logs", `run-${process.pid}.trace`), `${new Date().toISOString()} ${line}\n`);
-  } catch {
-    // Nowhere to write: the trace goes unsaid.
-  }
-}
-
 const say = (line: string) =>
   Effect.sync(() => {
     // Written at once, not queued: a runner whose loop then blocks has still said where it was.
@@ -82,7 +72,6 @@ const say = (line: string) =>
     } catch {
       // No stderr to write to: the line goes unsaid.
     }
-    traceRun(line);
   });
 
 function heldOrDie(change: HoldChange, seat: HeadlessSeat): Effect.Effect<void, SeatHoldError> {
@@ -275,7 +264,6 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
   void (async () => {
     for await (const e of agent.events) {
       process.stderr.write(`${new Date().toISOString()} ${agent.provider}: ${logEvent(e)}\n`);
-      traceRun(`${agent.provider}: ${logEvent(e)}`);
       live.lastAt = Date.now();
       if (e.type === "tool") {
         live.tools++;
