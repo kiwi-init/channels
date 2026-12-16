@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { windowsBootTime } from "./windows-process.ts";
 
 export function pidAlive(pid: number): boolean {
   try {
@@ -39,7 +40,7 @@ function macBoot(): number | null {
 
 export function bootTime(platform: NodeJS.Platform = process.platform): number | null {
   try {
-    return platform === "linux" ? linuxBoot() : platform === "darwin" ? macBoot() : null;
+    return platform === "linux" ? linuxBoot() : platform === "darwin" ? macBoot() : platform === "win32" ? windowsBootTime() : null;
   } catch {
     // No /proc/stat or no sysctl to ask: when this computer started is unknown.
     return null;
@@ -47,6 +48,7 @@ export function bootTime(platform: NodeJS.Platform = process.platform): number |
 }
 
 export function bootId(platform: NodeJS.Platform = process.platform): string | null {
+  if (platform === "win32") return null;
   if (platform !== "linux") {
     const at = bootTime(platform);
     return at === null ? null : `boot-${at}`;
