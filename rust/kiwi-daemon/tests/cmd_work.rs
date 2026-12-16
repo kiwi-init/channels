@@ -160,3 +160,63 @@ fn a_missing_topic_points_at_notes_that_share_a_word() {
     assert!(near_topics("release-flow", &["release-flow"], 3).is_empty());
     assert_eq!(near_topics("a", &["a-1", "a-2", "a-3", "a-4"], 3).len(), 3);
 }
+
+// test/compact.test.ts: the status text and the refusals of a proposed summary.
+
+use kiwi_core::state::types::Compact;
+use kiwi_daemon::cmds::work::{compact_status, summary_refusal};
+
+fn compaction(by: &str, through: i64, summary: &str) -> Compact {
+    Compact {
+        summary: summary.to_string(),
+        through,
+        by: by.to_string(),
+        at: 0,
+        seq: 0,
+    }
+}
+
+#[test]
+fn compact_status_says_how_to_propose_when_nothing_is_compacted() {
+    assert_eq!(
+        compact_status(None, None),
+        "not compacted: kiwi compact --file summary.md proposes a summary for the owner to approve"
+    );
+}
+
+#[test]
+fn compact_status_shows_a_proposal_and_a_compaction_with_a_blank_line_between() {
+    let p = compaction("ann", 9, "Build fixed. Open: T7.");
+    assert_eq!(
+        compact_status(None, Some(&p)),
+        "proposed by ann, through #9, waiting on the owner:\nBuild fixed. Open: T7."
+    );
+    let c = compaction("jon", 9, "Open: T7.");
+    assert_eq!(
+        compact_status(Some(&c), Some(&p)),
+        "compacted through #9 by jon:\nOpen: T7.\n\nproposed by ann, through #9, waiting on the owner:\nBuild fixed. Open: T7."
+    );
+    assert_eq!(
+        compact_status(Some(&c), None),
+        "compacted through #9 by jon:\nOpen: T7."
+    );
+}
+
+#[test]
+fn a_summary_must_be_filled_short_enough_and_name_every_open_item() {
+    assert!(
+        summary_refusal("   ", &[], &[])
+            .unwrap()
+            .starts_with("write the summary")
+    );
+    let long = "x".repeat(8001);
+    assert_eq!(
+        summary_refusal(&long, &[], &[]).unwrap(),
+        "a summary is at most 8000 characters"
+    );
+    assert_eq!(
+        summary_refusal("All good.", &[7, 70], &[123]).unwrap(),
+        "the summary must name everything still open; it leaves out T7, T70, #123"
+    );
+    assert_eq!(summary_refusal("Open: T7, #123.", &[], &[]), None);
+}
