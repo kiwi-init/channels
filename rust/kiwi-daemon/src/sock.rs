@@ -37,9 +37,17 @@ pub fn ok(id: u64, mut rest: Map<String, Value>) -> Value {
 }
 
 pub fn fail(id: u64, error: impl Into<String>, fix: Option<String>) -> Value {
+    fail_code(id, error, fix, None)
+}
+
+/// An error frame that exits with `exit` when it's set (the usual exit 1 otherwise).
+pub fn fail_code(id: u64, error: impl Into<String>, fix: Option<String>, exit: Option<i32>) -> Value {
     let mut v = json!({ "id": id, "ok": false, "error": error.into() });
     if let Some(f) = fix {
         v["fix"] = f.into();
+    }
+    if let Some(code) = exit {
+        v["exit"] = code.into();
     }
     v
 }
@@ -311,7 +319,7 @@ fn obj(v: Value) -> Map<String, Value> {
 fn reply_of(id: u64, r: Result<Value, crate::Failure>) -> Value {
     match r {
         Ok(v) => ok(id, obj(v)),
-        Err(f) => fail(id, f.error, f.fix),
+        Err(f) => fail_code(id, f.error, f.fix, f.exit),
     }
 }
 

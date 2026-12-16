@@ -26,10 +26,12 @@ pub async fn who(
     let h = shared.agent(channel, agent).ok_or_else(|| Failure {
         error: format!("{agent} isn't hosted by this daemon in {channel}"),
         fix: Some(format!("kiwi agent start {agent} --channel {channel}")),
+        exit: None,
     })?;
     let session = shared.session(channel, agent).ok_or_else(|| Failure {
         error: format!("no key for {agent} in {channel} on this computer"),
         fix: None,
+        exit: None,
     })?;
     let roster: Vec<(String, String, bool)> = session
         .lock()
@@ -39,6 +41,7 @@ pub async fn who(
         .map_err(|e| Failure {
             error: e.text(),
             fix: None,
+            exit: None,
         })?
         .into_iter()
         .map(|m| (m.name, m.pk, m.active))

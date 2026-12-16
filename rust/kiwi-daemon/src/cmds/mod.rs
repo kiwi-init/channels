@@ -57,6 +57,16 @@ pub fn fail(e: impl Into<String>) -> Failure {
     Failure {
         error: e.into(),
         fix: None,
+        exit: None,
+    }
+}
+
+/// A failure that exits with `code` (2 for "not there", as the TypeScript CLI does).
+pub fn fail_exit(e: impl Into<String>, code: i32) -> Failure {
+    Failure {
+        error: e.into(),
+        fix: None,
+        exit: Some(code),
     }
 }
 
@@ -65,6 +75,7 @@ pub fn fail_fix(e: impl Into<String>, fix: impl Into<String>) -> Failure {
     Failure {
         error: e.into(),
         fix: Some(fix.into()),
+        exit: None,
     }
 }
 
