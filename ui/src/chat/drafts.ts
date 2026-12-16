@@ -233,7 +233,10 @@ export type KeptAttached = Map<string, Upload[]> & { settled: () => Promise<void
 
 export const keptAttached = (on: FileShelf | null, onLoad: () => void = () => {}): KeptAttached => new Attached(on, onLoad)
 
-const ofChannel = (code: string) => (key: string): boolean => key.startsWith(`${code}:`)
+const ofChannel =
+  (code: string) =>
+  (key: string): boolean =>
+    key.startsWith(`${code}:`)
 
 export function forgetChannelDrafts(code: string, kept: KeptDrafts = drafts, files: KeptAttached = attached): Promise<void> {
   const mine = ofChannel(code)
