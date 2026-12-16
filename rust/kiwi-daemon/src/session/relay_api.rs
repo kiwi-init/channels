@@ -112,7 +112,7 @@ impl Refusal {
         matches!(self, Refusal::Unreachable(u) if u.broken)
     }
 
-    fn expired(&self) -> bool {
+    pub(crate) fn expired(&self) -> bool {
         matches!(self, Refusal::Relay(e) if e.status == 401 && e.message == EXPIRED_SIGNATURE)
     }
 }
@@ -171,7 +171,12 @@ fn origin_of(relay: &str) -> String {
 }
 
 /// `/v1/rooms/<room><path>` on the relay, with its query (as `new URL(path, relay)` makes it).
-fn target(relay: &str, room: &str, path: &str, params: &[(&str, String)]) -> (String, String) {
+pub(crate) fn target(
+    relay: &str,
+    room: &str,
+    path: &str,
+    params: &[(&str, String)],
+) -> (String, String) {
     let search = if params.is_empty() {
         String::new()
     } else {

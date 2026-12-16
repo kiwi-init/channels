@@ -1,6 +1,7 @@
 //! One agent's view of one channel, hosted by the daemon (port of src/agent/* and the read
 //! side of packages/core/src/client.ts). Pure rules live in kiwi-core; this is the I/O.
 
+pub mod blobs;
 pub mod cache;
 pub mod card;
 pub mod fork;
@@ -14,6 +15,7 @@ pub mod members;
 pub mod permission;
 pub mod receive;
 pub mod relay_api;
+pub mod replies;
 pub mod send;
 pub mod state;
 
