@@ -439,8 +439,6 @@ async fn store_attachments(
 /// Options this port doesn't answer yet: the TypeScript does, so refuse rather than send wrong.
 fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
     const UNPORTED: &[&str] = &[
-        "ask",
-        "wait",
         "escalate",
         "handoff",
         "option",
@@ -506,6 +504,19 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return Err(fail("empty message"));
     }
     let mut opts = send_opts(c)?;
+    let asking =
+        c.args.get("ask").and_then(Value::as_bool) == Some(true) || arg(c, "wait").is_some();
+    // `--wait` is read before anything is sent, so a bad duration sends nothing.
+    let wait = arg(c, "wait")
+        .map(|w| {
+            kiwi_core::duration::parse_duration(w)
+                .map(|secs| (w, secs))
+                .map_err(fail)
+        })
+        .transpose()?;
+    if asking && opts.kind.is_none() {
+        opts.kind = Some("ask".into());
+    }
     let (imgs, files) = load_attachments(c)?;
     let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
     let seat: SeatSession = shared
@@ -514,6 +525,17 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut s = seat.lock().await;
     s.look_again();
     (opts.imgs, opts.files) = store_attachments(&mut s, imgs, files).await?;
+    // The channel's head before the send: the replies to it come after this.
+    let head = match wait {
+        Some(_) => {
+            s.state(&shared.store, now_ms())
+                .await
+                .map_err(|e| fail(e.text()))?
+                .state
+                .head
+        }
+        None => 0,
+    };
     // A message to a thread with a shared doc also goes into that doc (messaging.ts sendToDoc).
     let doc = {
         let view = s
@@ -533,7 +555,34 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => s.post_msg(&shared.store, &body, opts).await,
     }
     .map_err(|e| fail(e.text()))?;
-    done(format!("sent #{seq}"), json!({ "seq": seq }))
+    let Some((wait_text, secs)) = wait else {
+        let said = if asking { "asked" } else { "sent" };
+        return done(format!("{said} #{seq}"), json!({ "seq": seq }));
+    };
+    // messaging.ts awaitReplies: the answers, printed as `render` prints them (no state).
+    let replies = s
+        .await_replies(
+            &shared.store,
+            seq,
+            head,
+            std::time::Duration::from_secs(secs as u64),
+        )
+        .await
+        .map_err(|e| fail(e.text()))?;
+    if replies.is_empty() {
+        return Ok(json!({
+            "text": "",
+            "stderr": format!("channels: no answer to #{seq} within {wait_text}; replies will still arrive when you listen"),
+            "exit": 2,
+        }));
+    }
+    let me = s.me().to_string();
+    let lines: Vec<String> = replies
+        .iter()
+        .map(|r| kiwi_core::format::format_message(r, None, None, Some(&me)))
+        .collect();
+    let data = serde_json::to_value(&replies).map_err(|e| fail(e.to_string()))?;
+    done(lines.join("\n"), data)
 }
 
 async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {

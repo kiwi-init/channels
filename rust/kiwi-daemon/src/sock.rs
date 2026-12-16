@@ -41,7 +41,12 @@ pub fn fail(id: u64, error: impl Into<String>, fix: Option<String>) -> Value {
 }
 
 /// An error frame that exits with `exit` when it's set (the usual exit 1 otherwise).
-pub fn fail_code(id: u64, error: impl Into<String>, fix: Option<String>, exit: Option<i32>) -> Value {
+pub fn fail_code(
+    id: u64,
+    error: impl Into<String>,
+    fix: Option<String>,
+    exit: Option<i32>,
+) -> Value {
     let mut v = json!({ "id": id, "ok": false, "error": error.into() });
     if let Some(f) = fix {
         v["fix"] = f.into();

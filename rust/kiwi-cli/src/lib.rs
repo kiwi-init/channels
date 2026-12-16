@@ -248,6 +248,10 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
         .and_then(Value::as_i64)
         .map(|e| e as i32)
         .unwrap_or(0);
+    // A line for stderr with its own exit code (TS die(text, code)).
+    if let Some(err) = r.get("stderr").and_then(Value::as_str) {
+        eprintln!("{err}");
+    }
     let text = r.get("text").and_then(Value::as_str);
     let data = r.get("data").filter(|d| !d.is_null());
     let mut out = std::io::stdout().lock();
