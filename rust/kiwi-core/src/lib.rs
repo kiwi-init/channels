@@ -27,6 +27,7 @@ pub mod flow;
 pub mod fork_names;
 pub mod fork_point;
 pub mod format;
+pub mod gate_text;
 pub mod handles;
 pub mod harness_inventory;
 pub mod hook_text;
