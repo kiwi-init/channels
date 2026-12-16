@@ -840,6 +840,8 @@ jobs:
           want=$(bun -p 'require("./package.json").version' | tr -d '\r')
           got=$(./dist/kiwi-windows-x64.exe --version | tr -d '\r')
           [ "$got" = "$want" ] || { echo "kiwi-windows-x64.exe --version printed '$got', not $want"; exit 1; }
+      - name: kiwi tells a live session's process on Windows
+        run: bun scripts/windows-liveness.ts
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.hutch
