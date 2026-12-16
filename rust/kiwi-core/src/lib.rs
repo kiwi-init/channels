@@ -44,6 +44,7 @@ pub mod scopes;
 pub mod send;
 pub mod serde_util;
 pub mod settings;
+pub mod shown;
 pub mod since;
 pub mod snapshot;
 pub mod spawn_harnesses;
