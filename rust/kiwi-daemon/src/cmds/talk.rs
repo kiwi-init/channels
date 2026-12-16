@@ -7,11 +7,13 @@ use crate::session::post::Placed;
 use crate::session::seat_for;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
+use kiwi_core::format::{Online, Snapshot, format_status, status_json};
 use kiwi_core::query::{
     Cell, Checked, MAX_ROWS, QUERY_MS, Tables, USAGE as QUERY_USAGE, query_tables, read_only_sql,
     schema_text,
 };
 use kiwi_core::send::SendOptions;
+use kiwi_core::serde_util::OMap;
 use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::wire::ignored;
@@ -70,6 +72,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["react"] => Some(react(shared, c).await),
         ["since"] => Some(since(shared, c).await),
         ["msg", "show"] => Some(show(shared, c).await),
+        [] => Some(dashboard(shared, c).await),
         ["send"] => Some(send(shared, c).await),
         ["reply"] => Some(reply(shared, c).await),
         ["msg", "query"] => Some(query(shared, c).await),
@@ -548,4 +551,49 @@ fn sqlite_message(e: &rusqlite::Error) -> String {
         rusqlite::Error::SqlInputError { msg, .. } => msg.clone(),
         other => other.to_string(),
     }
+}
+
+/// The bare `channels` dashboard: the channel's status, the seats here and their presence, and
+/// what is unread (channel.ts status, through formatStatus / statusJson).
+async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let beacons = crate::presence::who(shared, &alias, &agent, crate::presence::PROBE_WAIT).await?;
+    let online: OMap<String, Online> = beacons
+        .into_iter()
+        .filter_map(|(name, v)| serde_json::from_value::<Online>(v).ok().map(|o| (name, o)))
+        .collect();
+    let now = now_ms();
+    let (view, unread, room, me) = {
+        let mut s = seat.lock().await;
+        s.look_again();
+        let view = s
+            .state(&shared.store, now)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let unread = s
+            .unread_count(&shared.store, now)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        (view, unread, s.access.room.clone(), s.me().to_string())
+    };
+    let check = kiwi_proto::message::review_check_of(&room);
+    let snap = Snapshot {
+        alias: &alias,
+        check: &check,
+        me: &me,
+        state: &view.state,
+        online: &online,
+        local_seat_notes: None,
+        unread: unread as i64,
+        now,
+        all: c.args.get("all").and_then(Value::as_bool) == Some(true),
+    };
+    if c.json {
+        let data = status_json(&alias, &me, &view.state, &online, unread as i64, now);
+        return done(data.to_string(), data);
+    }
+    done(format_status(&snap), json!(null))
 }
