@@ -19,6 +19,10 @@ import type { Channel, Person, Room } from "~/model"
 import { useApp } from "~/nav"
 import { nickname, roomPeople, shown } from "~/names"
 
+import { radioKeys } from "./radio-keys"
+
+const SCOPES: readonly boolean[] = [false, true]
+
 export const roomName = (typed: string): string => typed.trim().replace(/^#/, "").trim().toLowerCase().replace(/\s+/g, "-")
 
 export function membersAfter(now: readonly string[], flips: ReadonlyMap<string, boolean>): string[] {
@@ -199,13 +203,22 @@ function NewRoomRow({ channel }: { channel: Channel }) {
           onChange={(e) => setTyped(e.target.value)}
         />
         {canPick && (
-          <span className="v2-room-scope" role="radiogroup" aria-label={t("shell.new.room.who")}>
-            {[false, true].map((v) => (
+          <span
+            className="v2-room-scope"
+            role="radiogroup"
+            aria-label={t("shell.new.room.who")}
+            onKeyDown={radioKeys(SCOPES, only, (v) => {
+              haptic("alignment")
+              setOnly(v)
+            })}
+          >
+            {SCOPES.map((v) => (
               <button
                 key={String(v)}
                 type="button"
                 role="radio"
                 aria-checked={only === v}
+                tabIndex={only === v ? 0 : -1}
                 className={cx("v2-room-scope-opt", only === v && "is-on")}
                 onClick={() => {
                   haptic("alignment")

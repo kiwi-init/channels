@@ -33,6 +33,7 @@ import { holdStill } from "~/kit/hold-still"
 import { clock } from "~/kit/time"
 import type { Person, Upload } from "~/model"
 import { useAct } from "~/nav"
+import { radioKeys } from "~/v2/radio-keys"
 
 type Face = Pick<Person, "name" | "kind" | "harness" | "presence" | "color">
 
@@ -520,13 +521,14 @@ export default function Annotator({ image, sender, face, at, onSend, onClose }: 
             </button>
           ))}
           <span className="annot-sep" aria-hidden="true" />
-          <div role="radiogroup" aria-label={t("chat.annotator.color")} className="annot-inks">
+          <div role="radiogroup" aria-label={t("chat.annotator.color")} className="annot-inks" onKeyDown={radioKeys(INKS, ink, setInk)}>
             {INKS.map((k) => (
               <button
                 key={k}
                 type="button"
                 role="radio"
                 aria-checked={ink === k}
+                tabIndex={ink === k ? 0 : -1}
                 aria-label={t(INK_NAMES[k])}
                 title={t(INK_NAMES[k])}
                 className="annot-ink"
