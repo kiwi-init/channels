@@ -13,6 +13,7 @@ pub mod doc_follow;
 pub mod doc_wakes;
 mod home;
 pub mod hooks;
+pub mod invite;
 pub mod keys;
 pub mod lock;
 mod mux;
