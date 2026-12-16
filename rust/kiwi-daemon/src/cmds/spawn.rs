@@ -81,7 +81,7 @@ fn random_index(n: usize) -> usize {
     }
 }
 
-fn new_token() -> Result<String, String> {
+pub(crate) fn new_token() -> Result<String, String> {
     let mut buf = [0u8; 32];
     getrandom::getrandom(&mut buf).map_err(|e| format!("no randomness for a seat token: {e}"))?;
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
@@ -152,7 +152,7 @@ fn is_too_broad(dir: &Path, env: &Env) -> bool {
     caller_home(env).is_some_and(|h| canonical_or_lexical(Path::new(&h)) == d)
 }
 
-fn find_harness(kind: HarnessKind, env: &Env) -> Option<PathBuf> {
+pub(crate) fn find_harness(kind: HarnessKind, env: &Env) -> Option<PathBuf> {
     let caller_path = env.get("PATH").map(String::as_str).unwrap_or("");
     let daemon_path = std::env::var("PATH").unwrap_or_default();
     let mut paths = Vec::new();
@@ -283,7 +283,7 @@ fn given_of(c: &CmdParams) -> Given {
     }
 }
 
-fn forwarded_extra_env(env: &Env) -> Vec<(String, String)> {
+pub(crate) fn forwarded_extra_env(env: &Env) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for key in [
         "CLAUDE_CONFIG_DIR",

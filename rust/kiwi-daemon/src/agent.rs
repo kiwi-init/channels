@@ -95,7 +95,12 @@ pub struct WakeAsk {
 pub trait Harness: Send + Sync + 'static {
     fn wake(&self, ask: WakeAsk) -> Result<(), String>;
     fn park(&self, _channel: &str, _agent: &str) {}
-    /// The `harnesses` verb's rows (HarnessRow in packages/core/src/harnesses.ts).
+    fn is_live(&self, _channel: &str, _agent: &str) -> bool {
+        false
+    }
+    fn ended_notify(&self) -> Option<Arc<tokio::sync::Notify>> {
+        None
+    }
     fn inventory(&self) -> Vec<Value> {
         Vec::new()
     }

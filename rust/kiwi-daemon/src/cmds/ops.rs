@@ -35,6 +35,8 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["seat", "bind"] => Some(seat_bind(shared, c)),
         ["hooks", "status"] => Some(super::tools::status(shared, c)),
         ["agent", "invite"] => Some(invite(shared, c).await),
+        ["agent", "switch"] => Some(super::run::agent_switch(shared, c).await),
+        ["run"] => Some(super::run::cmd(shared, c).await),
         _ => None,
     }
 }

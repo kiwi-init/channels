@@ -176,6 +176,12 @@ const NOUNS: &[Lazy] = &[
         "Plumbing that agents and the app call; not for people",
         hide
     ),
+    lazy!(
+        "run",
+        Run,
+        "Run, stop, switch or revive a headless agent",
+        hide
+    ),
 ];
 
 /// The command tree for parsing one command line. Every noun's own options and
@@ -272,6 +278,8 @@ pub enum Noun {
     /// Plumbing that agents and the app call; not for people
     #[command(hide = true)]
     Internal(Internal),
+    #[command(hide = true, about = "Run, stop, switch or revive a headless agent")]
+    Run(Run),
 }
 
 // ---------- talking ----------
@@ -746,9 +754,15 @@ pub enum AgentCmd {
     },
     /// Run it on another harness
     Switch {
-        name: String,
+        name: Option<String>,
         #[arg(long)]
         harness: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long)]
+        code: Option<String>,
     },
     /// The harnesses on this computer, and whether Kiwi can wake each
     Harnesses,
@@ -1090,6 +1104,8 @@ pub enum HooksCmd {
     },
     /// Remove hooks
     Uninstall { harness: Option<String> },
+    #[command(about = "Show hook status")]
+    Status { harness: Option<String> },
 }
 
 #[derive(Args, Serialize, Debug)]
@@ -1151,6 +1167,26 @@ pub struct Internal {
     pub verb: String,
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     pub rest: Vec<String>,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct Run {
+    #[arg(long)]
+    pub stop: bool,
+    #[arg(long, value_name = "HARNESS")]
+    pub switch: Option<String>,
+    #[arg(long)]
+    pub revive: bool,
+    #[arg(long, value_name = "CODE")]
+    pub code: Option<String>,
+    #[arg(long)]
+    pub harness: Option<String>,
+    #[arg(long)]
+    pub model: Option<String>,
+    #[arg(long)]
+    pub effort: Option<String>,
+    #[arg(hide = true)]
+    pub extra: Vec<String>,
 }
 
 impl Global {
