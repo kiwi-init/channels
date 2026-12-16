@@ -3,6 +3,7 @@
 
 pub mod cache;
 pub mod card;
+pub mod doc_write;
 pub mod fork;
 pub mod history;
 pub mod http;
