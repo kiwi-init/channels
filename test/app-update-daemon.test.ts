@@ -127,7 +127,6 @@ import { daemonSocketPath } from ${JSON.stringify(join(root, "desktop/src/daemon
 import { useHost } from ${JSON.stringify(join(root, "desktop/src/host.ts"))};
 import { fakeHost } from ${JSON.stringify(join(root, "test/fake-host.ts"))};
 useHost(fakeHost({ packaged: true, version: "9.9.9", paths: { resources: ${JSON.stringify(join(dir, "resources"))}, data: ${JSON.stringify(join(dir, "data"))} } }).host);
-// The daemon answers a moment after its first spawn, as a real one does once it has bound its socket.
 const up = setInterval(() => {
   if (!existsSync(${JSON.stringify(marker)})) return;
   clearInterval(up);

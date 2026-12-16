@@ -59,10 +59,6 @@ const outdated = (hello: HelloResult): boolean => !!kiwiBin && compareVersions(h
 
 let starting: Promise<HelloResult | null> | null = null;
 
-/**
- * One start at a time: the app's own start and a pairing from the page (or the keeper's retry) used to both find no
- * daemon while the first was still coming up, and each spawned one; the second only said "already running" and quit.
- */
 export function ensureDaemon(): Promise<HelloResult | null> {
   starting ??= startDaemon().finally(() => {
     starting = null;
