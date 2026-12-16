@@ -25,8 +25,8 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     Some(match path.as_slice() {
         ["me", "color"] => color(shared, c).await,
         ["me", "hello"] => hello(shared, c).await,
-        ["rooms"] => rooms(shared, c).await,
-        ["leave"] => leave(shared, c).await,
+        ["rooms"] | ["channel", "rooms"] => rooms(shared, c).await,
+        ["leave"] | ["channel", "leave"] => leave(shared, c).await,
         _ => return None,
     })
 }
