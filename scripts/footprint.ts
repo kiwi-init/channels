@@ -281,26 +281,6 @@ export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[
   return found;
 }
 
-function fileBytes(dir: string): number {
-  const st = fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (!st) return 0;
-  if (!st.isDirectory()) return st.blocks * 512;
-  return names(dir).reduce((sum, name) => sum + fileBytes(path.join(dir, name)), 0);
-}
-
-export function leftAfterUninstall(home: string): { path: string; bytes: number }[] {
-  const rows: { path: string; bytes: number }[] = [];
-  for (const side of ["Local", "Roaming"]) {
-    const dir = path.join(home, "AppData", side);
-    for (const name of names(dir)) {
-      if (name === "Temp" || name.startsWith("com.kiwiinit.")) continue;
-      const full = path.join(dir, name);
-      rows.push({ path: full, bytes: fileBytes(full) });
-    }
-  }
-  return rows.filter((r) => r.bytes > 0).sort((a, b) => b.bytes - a.bytes);
-}
-
 export function launcherTargets(text: string): string[] {
   if (!text.startsWith("#!")) return [];
   const found = new Set<string>();
@@ -454,6 +434,26 @@ function table(procs: Proc[]): string {
   return procs.map((p) => `${String(p.pid).padStart(7)} ${String(Math.round(p.rssKb / 1024)).padStart(5)} MB  ${p.kind.padEnd(7)} ${p.role.padEnd(16)} ${p.argv.join(" ").slice(0, 140)}`).join("\n");
 }
 
+function fileBytes(dir: string): number {
+  const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (!st) return 0;
+  if (!st.isDirectory()) return st.blocks * 512;
+  return names(dir).reduce((sum, name) => sum + fileBytes(path.join(dir, name)), 0);
+}
+
+export function leftAfterUninstall(home: string): { path: string; bytes: number }[] {
+  const rows: { path: string; bytes: number }[] = [];
+  for (const side of ["Local", "Roaming"]) {
+    const dir = path.join(home, "AppData", side);
+    for (const name of names(dir)) {
+      if (name === "Temp" || name.startsWith("com.kiwiinit.")) continue;
+      const full = path.join(dir, name);
+      rows.push({ path: full, bytes: fileBytes(full) });
+    }
+  }
+  return rows.filter((r) => r.bytes > 0).sort((a, b) => b.bytes - a.bytes);
+}
+
 export function report(findings: Finding[], notes: string[], extra: string): string {
   const over = findings.filter((f) => f.over);
   const off = findings.filter((f) => !f.over && f.offTarget);
@@ -557,6 +557,16 @@ async function main(): Promise<void> {
   };
 
   const cleanup = async (): Promise<void> => {
+    const uninstaller = path.join(home, "AppData", "Local", "Programs", "Channels", "Uninstall Channels.exe");
+    if (process.platform === "win32" && fs.existsSync(uninstaller) && !(await snap()).some((p) => p.kind === "app" && p.role !== "app crashpad-handler")) {
+      spawnSync(uninstaller, ["/S"], { env: { ...process.env, ...userEnv } });
+      const asked = Date.now();
+      while (fs.existsSync(uninstaller) && Date.now() - asked < 60_000) await Bun.sleep(1_000);
+      if (fs.existsSync(uninstaller)) notes.push("Windows: the uninstaller was still there 60 s after `Uninstall Channels.exe /S`.");
+      const kept = leftAfterUninstall(home);
+      measured["install.left_after_uninstall_mb"] = mb(kept.reduce((sum, r) => sum + r.bytes, 0));
+      for (const r of kept) notes.push(`Uninstalling left ${mb(r.bytes)} MB in \`${r.path.replace(home, "~")}\`.`);
+    }
     for (const p of await snap()) {
       try {
         process.kill(p.pid, "SIGKILL");
@@ -868,16 +878,6 @@ async function main(): Promise<void> {
     measured["procs.crashpad_after_quit"] = left.filter(crashpad).length;
     measured["procs.daemon_after_quit"] = left.filter((p) => p.role === "daemon").length;
     if (left.length) sections.push("### Still running after the app quit and every agent stopped", "", "```", table(left), "```", "");
-    const uninstaller = path.join(home, "AppData", "Local", "Programs", "Channels", "Uninstall Channels.exe");
-    if (process.platform === "win32" && fs.existsSync(uninstaller)) {
-      spawnSync(uninstaller, ["/S"], { env: { ...process.env, ...userEnv } });
-      const asked = Date.now();
-      while (fs.existsSync(uninstaller) && Date.now() - asked < 60_000) await Bun.sleep(1_000);
-      if (fs.existsSync(uninstaller)) notes.push("Windows: the uninstaller was still there 60 s after `Uninstall Channels.exe /S`.");
-      const kept = leftAfterUninstall(home);
-      measured["install.left_after_uninstall_mb"] = mb(kept.reduce((sum, r) => sum + r.bytes, 0));
-      for (const r of kept) notes.push(`Uninstalling left ${mb(r.bytes)} MB in \`${r.path.replace(home, "~")}\`.`);
-    }
   } finally {
     await cleanup();
   }
