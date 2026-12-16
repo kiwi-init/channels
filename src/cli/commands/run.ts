@@ -14,6 +14,9 @@ import { seatNamed } from "./seat.ts";
 
 const USAGE = `usage: kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] (from the seat's folder) · kiwi run --revive · kiwi run --stop · kiwi run --switch HARNESS [--model ID]`;
 
+/** A line in the runner's log for each step before it holds its seat, so a runner stuck early says where. */
+const step = (line: string): void => void process.stderr.write(`${new Date().toISOString()} kiwi run: ${line}\n`);
+
 const joinedAlias = (code: string) =>
   Effect.gen(function* () {
     const roomId = roomOf(code);
@@ -80,10 +83,13 @@ export const runCommands: Record<string, Command> = {
       const path = yield* Effect.promise(() => loginPath());
       const bin = whichProgram(harness, [process.env.PATH ?? "", path]);
       if (!bin) return yield* die(`${PROVIDERS[harness].programs.join(" or ")} isn't on your login shell's PATH`);
+      step(`found ${harness} at ${bin}`);
       const { alias, name } = opt.code && opt.as ? { alias: yield* joinedAlias(opt.code), name: opt.as } : yield* seatNamed;
       const cfg = (yield* config).channels[alias];
       if (!cfg) return yield* die(`unknown channel "${alias}" (see: kiwi channels)`);
+      step(`${name} in ${alias}: waiting for the daemon`);
       yield* keepDaemon;
+      step("the daemon is up");
       const stop: Stop = { asked: false };
       const forget = () => {
         try {

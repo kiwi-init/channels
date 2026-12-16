@@ -295,12 +295,14 @@ export interface Stop {
 export const runHeadless = (seat: HeadlessSeat, stop: Stop): Effect.Effect<void, unknown, Agent> =>
   Effect.gen(function* () {
     process.env[SEAT_TOKEN] = seat.token;
+    yield* say(`taking ${seat.me}'s seat in ${seat.alias}`);
     yield* hold(seat);
     clearClaim(seat.alias, seat.me);
     yield* say(`holding ${seat.me} in ${seat.alias}; starting ${seat.provider}`);
     const daemon = yield* Effect.promise(() =>
       holdListener({ channel: seat.alias, agent: seat.me, kind: "runner", cwd: process.cwd(), harness: seat.provider, session: null, pid: process.pid, proc: null, marks: null }),
     );
+    yield* say("told the daemon; opening the channel");
     yield* Effect.ensuring(
       serve(seat, stop, daemon),
       Effect.andThen(

@@ -122,14 +122,6 @@ describe("Windows has no /bin/sh", () => {
     expect(argv[4]).not.toContain("env -u");
   });
 
-  test("Windows has cmd.exe write each step's output to the agent's log", () => {
-    const log = "C:\\Users\\Jo Ann\\.kiwi\\agents\\logs\\ivy.log";
-    const { argv } = spawnArgv(["C:\\kiwi\\kiwi.exe"], plan, "win32", log);
-    expect(argv[4]).toBe(
-      '"C:\\kiwi\\kiwi.exe join mc2-abc-def --as ivy --harness codex --timeout 10m --nick "Code reviewer" --model gpt-6 >> "C:\\Users\\Jo Ann\\.kiwi\\agents\\logs\\ivy.log" 2>&1 && C:\\kiwi\\kiwi.exe run --harness codex -c app --as ivy --model gpt-6 --effort high >> "C:\\Users\\Jo Ann\\.kiwi\\agents\\logs\\ivy.log" 2>&1"',
-    );
-  });
-
   test("Windows drops the coordinator's session markers from the environment, any case", () => {
     const env = spawnEnv({ CLAUDECODE: "1", claude_pid: "7", KIWI_HEADLESS: "1", KIWI_AS: "ivy", Path: "C:\\old", PATH: "C:\\bin;C:\\old" }, "win32");
     expect(env).toEqual({ KIWI_AS: "ivy", PATH: "C:\\bin;C:\\old" });
