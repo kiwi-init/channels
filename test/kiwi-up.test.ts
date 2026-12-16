@@ -433,12 +433,14 @@ test("liveness: a recorded start must match; without one, a session from before 
   expect(sessionLiveness(seat({ pid: undefined, session: undefined }), probe())).toEqual({ kind: "dead" });
 });
 
-test("liveness on Windows: a live process that started before the seat was taken is the seat's session; a later one only reuses its number", () => {
+test("liveness on Windows: a live process that started before the seat last saw it is the seat's session; a later one only reuses its number", () => {
   const probe = (over: Partial<Probe> = {}): Probe => ({ platform: "win32", alive: () => true, start: () => null, boot: () => 1_000, created: () => 1_500, ...over });
   const seat = (over: Partial<SeatRecord>): SeatRecord => ({ alias: "ch", as: "x", harness: "claude", session: "s", pid: 42, ...over });
   expect(sessionLiveness(seat({ at: 2_000, seen: 9_000 }), probe())).toEqual({ kind: "alive" });
   expect(sessionLiveness(seat({ at: 1_500 }), probe())).toEqual({ kind: "alive" });
-  expect(sessionLiveness(seat({ at: 2_000, seen: 9_000 }), probe({ created: () => 5_000 }))).toEqual({ kind: "dead" });
+  expect(sessionLiveness(seat({ at: 2_000, seen: 9_000 }), probe({ created: () => 5_000 }))).toEqual({ kind: "alive" });
+  expect(sessionLiveness(seat({ at: 9_000, seen: 2_000 }), probe({ created: () => 5_000 }))).toEqual({ kind: "alive" });
+  expect(sessionLiveness(seat({ at: 2_000, seen: 3_000 }), probe({ created: () => 5_000 }))).toEqual({ kind: "dead" });
   expect(sessionLiveness(seat({ seen: 2_000 }), probe({ created: () => 5_000 }))).toEqual({ kind: "dead" });
   expect(sessionLiveness(seat({ at: 2_000 }), probe({ alive: () => false }))).toEqual({ kind: "dead" });
   expect(sessionLiveness(seat({ at: 500 }), probe())).toEqual({ kind: "dead" });

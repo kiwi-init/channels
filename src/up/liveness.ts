@@ -24,7 +24,7 @@ export function sessionLiveness(b: SeatRecord, probe: Probe = HOST_PROBE): Liven
   const boot = probe.boot();
   if (boot === null) return { kind: "unknown", why: "this computer didn't say when it started, so a session from before a restart can't be told apart" };
   if ((b.seen ?? b.at ?? 0) < boot) return DEAD;
-  if (b.pid && windows) return windowsLiveness(b.pid, b.at ?? b.seen ?? 0, probe);
+  if (b.pid && windows) return windowsLiveness(b.pid, Math.max(b.at ?? 0, b.seen ?? 0), probe);
   if (b.pid) return probe.alive(b.pid) ? ALIVE : DEAD;
   return { kind: "unknown", why: "its session records no process to check" };
 }

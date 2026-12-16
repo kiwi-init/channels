@@ -21,7 +21,8 @@ check(windowsProcessCreated(child.pid) === null, `an ended process (${child.pid}
 
 const seat = { alias: "ch", as: "x", harness: "claude" as const, session: "s", pid: process.pid };
 check(sessionLiveness({ ...seat, at: Date.now() }).kind === "alive", "a seat taken by this live process is alive");
-check(created !== null && sessionLiveness({ ...seat, at: created - 1, seen: Date.now() }).kind === "dead", "a seat taken before this process started is another session's");
+check(created !== null && sessionLiveness({ ...seat, at: created - 2, seen: created - 1 }).kind === "dead", "a seat last seen before this process started belonged to an earlier process with its number");
+check(created !== null && sessionLiveness({ ...seat, at: created - 2, seen: Date.now() }).kind === "alive", "a seat taken before this process started and seen with it since is a resumed session");
 check(sessionLiveness({ ...seat, pid: child.pid, at: Date.now() }).kind === "dead", "a seat whose process ended is dead");
 
 if (problems.length) {
