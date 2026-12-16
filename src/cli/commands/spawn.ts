@@ -33,6 +33,7 @@ import { word } from "../../up/launch.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, NAME_RE, out, session } from "../context.ts";
 import { newHandle } from "./join.ts";
+import { JOIN_FIRST } from "./run.ts";
 import { tooBroad } from "../../seats.ts";
 import { UNPINNED_MODEL } from "../../card.ts";
 
@@ -92,20 +93,16 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
   return `env ${clean.join(" ")} ${join.map(word).join(" ")} && exec env ${clean.join(" ")} ${run.map(word).join(" ")}`;
 }
 
-/** A word for cmd.exe: quoted when it holds anything but plain characters. */
-function winWord(s: string): string {
-  return /^[A-Za-z0-9_\-.:\\/=@+,]+$/.test(s) ? s : `"${s.replace(/"/g, '""')}"`;
-}
-
 /**
  * What to start for a spawned agent. POSIX: /bin/sh runs the join, then execs the run.
- * Windows has no /bin/sh: cmd.exe runs the same two steps (its arguments verbatim, so its
- * own quoting holds), and the markers are taken out of the environment instead of `env -u`.
+ * Windows starts `kiwi run` itself, with no shell between: a cmd.exe there left kiwi on a
+ * console of its own, where its output never reached the log. The run does the join first
+ * (JOIN_FIRST), and the markers are taken out of the environment instead of `env -u`.
  */
-export function spawnArgv(kiwi: readonly string[], p: SpawnPlan, platform: NodeJS.Platform = process.platform): { argv: string[]; verbatim: boolean } {
-  if (platform !== "win32") return { argv: ["/bin/sh", "-c", spawnScript(kiwi, p)], verbatim: false };
+export function spawnArgv(kiwi: readonly string[], p: SpawnPlan, platform: NodeJS.Platform = process.platform): { argv: string[]; env: Record<string, string> } {
+  if (platform !== "win32") return { argv: ["/bin/sh", "-c", spawnScript(kiwi, p)], env: {} };
   const { join, run } = spawnSteps(kiwi, p);
-  return { argv: ["cmd.exe", "/d", "/s", "/c", `"${join.map(winWord).join(" ")} && ${run.map(winWord).join(" ")}"`], verbatim: true };
+  return { argv: run, env: { [JOIN_FIRST]: JSON.stringify(join) } };
 }
 
 /** The spawned agent's environment: on Windows the markers come out here. */
@@ -257,9 +254,9 @@ const launchOne = (asked: Launch, chosen: RolePref, bin: string) =>
         KIWI_ROLE: l.role ?? "",
         ...(l.alias ? { KIWI_CHANNEL: l.alias } : {}),
         KIWI_HARNESS: "",
+        ...how.env,
       }),
       (code) => (ended = code),
-      how.verbatim,
     );
     if (pid === null) return { failed: `couldn't start ${l.handle}: see ${log}`, l };
     yield* sleep(EARLY_MS);

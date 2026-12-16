@@ -151,12 +151,12 @@ function rotate(log: string): void {
   }
 }
 
-export function detach(argv: readonly string[], dir: string, log: string, env: Record<string, string | undefined>, ended?: (code: number | null) => void, verbatim = false): number | null {
+export function detach(argv: readonly string[], dir: string, log: string, env: Record<string, string | undefined>, ended?: (code: number | null) => void): number | null {
   mkdirSync(dirname(log), { recursive: true });
   rotate(log);
   const fd = openSync(log, "a");
   try {
-    const child = spawnChild(argv[0]!, argv.slice(1), { cwd: dir, detached: true, stdio: ["ignore", fd, fd], env, windowsHide: true, windowsVerbatimArguments: verbatim });
+    const child = spawnChild(argv[0]!, argv.slice(1), { cwd: dir, detached: true, stdio: ["ignore", fd, fd], env, windowsHide: true });
     if (ended) child.once("exit", (code) => ended(code));
     child.unref();
     return child.pid ?? null;

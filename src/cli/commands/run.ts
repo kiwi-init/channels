@@ -31,6 +31,20 @@ const trace = (line: string): void => {
 };
 trace(`kiwi run loaded: ${process.argv.slice(2).join(" ")}`);
 
+/** Where a Windows `kiwi run` started by `kiwi spawn` finds the join to run before it starts: the argv, as JSON. */
+export const JOIN_FIRST = "KIWI_JOIN_FIRST";
+
+/** Runs the join `kiwi spawn` handed over, as /bin/sh runs it before the run elsewhere. Its exit code, or null when there was none. */
+export function joinFirst(env: Record<string, string | undefined> = process.env): number | null {
+  const raw = env[JOIN_FIRST];
+  delete env[JOIN_FIRST];
+  if (!raw) return null;
+  const argv = JSON.parse(raw) as unknown;
+  if (!Array.isArray(argv) || !argv.length || !argv.every((w) => typeof w === "string")) return 2;
+  const r = Bun.spawnSync(argv, { stdio: ["ignore", "inherit", "inherit"], env, windowsHide: true });
+  return r.exitCode ?? 1;
+}
+
 const step = (line: string): void => {
   trace(line);
   // Written at once: a runner that blocks after this line must still have said it.
@@ -99,6 +113,9 @@ export const runCommands: Record<string, Command> = {
     Effect.gen(function* () {
       trace("kiwi run started its command");
       if (args[1] !== undefined) return yield* die(USAGE);
+      const joined = joinFirst();
+      if (joined !== null) step(`kiwi join exited ${joined}`);
+      if (joined !== null && joined !== 0) return yield* die(`kiwi join failed (exit ${joined}), so ${opt.as ?? "the agent"} can't run`);
       if (opt.revive) return yield* reviveAll;
       if (opt.stop) return yield* stopOne;
       if (opt.switch !== undefined) return yield* switchOne;

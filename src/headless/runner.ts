@@ -274,6 +274,7 @@ function watch(agent: StartedAgent, live: Live, seat: HeadlessSeat): void {
   void (async () => {
     for await (const e of agent.events) {
       process.stderr.write(`${new Date().toISOString()} ${agent.provider}: ${logEvent(e)}\n`);
+      traceRun(`${agent.provider}: ${logEvent(e)}`);
       live.lastAt = Date.now();
       if (e.type === "tool") {
         live.tools++;
