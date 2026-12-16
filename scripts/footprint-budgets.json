@@ -10,7 +10,8 @@
       "unit": "MB",
       "what": "the downloaded app",
       "platform": {
-        "darwin": 310
+        "darwin": 310,
+        "win32": 400
       }
     },
     "install.kiwi_copies": {
@@ -148,7 +149,10 @@
       "target": 30,
       "unit": "MB",
       "what": "everything the app and kiwi wrote in the home folder, once agents ended",
-      "owner": "Rust rewrite"
+      "owner": "Rust rewrite",
+      "platform": {
+        "win32": 440
+      }
     },
     "procs.kiwi_after_end": {
       "max": 2,
