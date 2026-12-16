@@ -170,7 +170,7 @@
       "what": "anything but the daemon still running after the app quit and every agent stopped"
     },
     "procs.crashpad_after_quit": {
-      "max": 1,
+      "max": 0,
       "target": 0,
       "unit": "processes",
       "what": "Electron's crash reporter still running after the app quit",
