@@ -1,0 +1,1981 @@
+//! `channel join` and `channel create`: port of src/cli/commands/join.ts (and of the
+//! `create` verb admin.ts keeps only to say it moved to the app). Owned by the join port.
+//!
+//! `channel join CODE [ALIAS]` asks the owner to let this seat in and waits (up to
+//! `--timeout`, 30m): it shows the verification code once the owner opens the request,
+//! lets this computer's own admitter answer when the request reaches it as the owner's
+//! delegate, and once in keeps the channel's keys, binds this folder to the seat,
+//! installs Claude Code's hooks, says hello, sends the card and prints the brief. A key
+//! already a member resumes. `channel join` with no code reads what's waiting.
+//!
+//! Not ported yet: the legacy-seat upgrade and the session rebind on a code-less join
+//! (seats.ts rejoinSeat, upgradeLegacySeat), the extra harnesses' hook install, the
+//! once/stream listener after a join for harnesses that keep one (kimi, cursor, zcode,
+//! agy, mcode, grok), and the model read from harnesses other than Claude Code.
+
+use super::stream::Frames;
+use super::{Out, arg, fail, pos};
+use crate::Shared;
+use crate::hooks::config::{self, Binding, Config, s};
+use crate::hooks::here::{self, Here};
+use crate::hooks::procs::{self, Env, Tree};
+use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
+use crate::session::join as j;
+use crate::session::relay_api::{self, Answer, Call, Refusal};
+use crate::store::now_ms;
+use kiwi_core::hook_text::reach as reach_text;
+use kiwi_core::wake::{as_option, channel_option};
+use kiwi_ipc::CmdParams;
+use kiwi_proto::Identity;
+use kiwi_proto::crypto::{request_info, seal_to};
+use kiwi_proto::sas;
+use serde_json::{Map, Value, json};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// admin.ts ADMIN_GONE.
+pub const ADMIN_GONE: &str =
+    "that's the owner's to do, in the Channels app: the kiwi command is for agents since 0.11";
+const DEFAULT_RELAY: &str = "https://channels.kiwiinit.com";
+const OWNER_NAME: &str = "human";
+const MAX_INVITE: usize = 1_500;
+const MAX_PIN: usize = 800;
+const REPAIR_BUDGET: Duration = Duration::from_secs(10);
+const JOIN_WAIT_S: i64 = 20;
+const POKE_EVERY_MS: i64 = 60_000;
+const MODEL_WAIT_MS: i64 = 5_000;
+const ASKING_KEEP_MS: i64 = 7 * 86_400_000;
+const B64URL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Whether `c` is the join (it streams: it waits and prints as it goes).
+pub fn streams(c: &CmdParams) -> bool {
+    c.path == ["channel", "join"]
+}
+
+/// The paths here that answer at once.
+pub fn plain(c: &CmdParams) -> Option<Out> {
+    (c.path == ["channel", "create"]).then(|| Err(fail(ADMIN_GONE)))
+}
+
+pub async fn cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out> {
+    if !streams(c) {
+        return None;
+    }
+    Some(match run(shared, f, c).await {
+        Ok(v) => Ok(v),
+        Err(Stop::Fail(e)) => Err(e),
+        Err(Stop::Code(text, code)) => {
+            f.err(&format!("channels: {text}"));
+            Ok(json!({ "text": "", "exit": code }))
+        }
+    })
+}
+
+/// How a join ends early: a plain failure (exit 1), or one with its own exit code.
+enum Stop {
+    Fail(crate::Failure),
+    Code(String, i32),
+}
+
+impl From<crate::Failure> for Stop {
+    fn from(f: crate::Failure) -> Stop {
+        Stop::Fail(f)
+    }
+}
+
+fn die(text: impl Into<String>) -> Stop {
+    Stop::Fail(fail(text))
+}
+
+fn die_code(text: impl Into<String>, code: i32) -> Stop {
+    Stop::Code(text.into(), code)
+}
+
+// ---- who is asking -------------------------------------------------------------------------
+
+fn env_of(c: &CmdParams) -> Env {
+    c.env
+        .iter()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+        .collect()
+}
+
+fn var<'a>(env: &'a Env, keys: &[&str]) -> Option<&'a str> {
+    keys.iter()
+        .find_map(|k| env.get(*k).map(String::as_str))
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+}
+
+/// The CLI's own process (the kiwi-cli sends it), where the walks to its harness start.
+fn caller_pid(env: &Env) -> Option<u32> {
+    var(env, &["CHANNELS_CALLER_PID", "KIWI_CALLER_PID"]).and_then(|p| p.parse().ok())
+}
+
+/// context.ts declaredHere: `--harness deepcode|mcode` names it, else `here()`.
+fn declared_here(given: Option<&str>, env: &Env, tree: &Tree, host: &str) -> Here {
+    match given.map(|h| h.trim().to_lowercase()).as_deref() {
+        Some("deepcode") => here::here_as(Some("deepcode"), env, tree, host),
+        Some("mcode" | "minimax-code") => here::here_as(Some("mcode"), env, tree, host),
+        _ => here::here(env, tree, host),
+    }
+}
+
+/// seats.ts canonicalHarness: the card and `runs` name for a seat harness.
+pub fn canonical_harness(h: Option<&str>) -> Option<String> {
+    let h = h.filter(|h| !h.is_empty())?;
+    Some(
+        match h {
+            "claude" => "claude-code",
+            "kimi" => "kimi-code",
+            "mimo" => "mimocode",
+            "grokbot" => "grok-bot",
+            "agy" => "antigravity",
+            "mcode" => "minimax-code",
+            other => other,
+        }
+        .to_string(),
+    )
+}
+
+/// card.ts detectHarness, from the markers each harness sets (and the process walks
+/// `here` already made for the ones that set none).
+fn detect_harness(env: &Env, who: &Here, host: &str) -> Option<String> {
+    let has = |k: &str| var(env, &[k]).is_some();
+    match who.harness.as_deref() {
+        Some("pi") => return Some("pi".into()),
+        Some("mimo") => return Some("mimocode".into()),
+        Some("kimi") => return Some("kimi-code".into()),
+        Some("zcode") => return Some("zcode".into()),
+        Some("agy") => return Some("antigravity".into()),
+        Some("mcode") => return Some("mcode".into()),
+        _ => {}
+    }
+    if has("GROK_SESSION_ID") {
+        Some("grok".into())
+    } else if has("CLAUDECODE") {
+        Some("claude-code".into())
+    } else if has("CODEX_THREAD_ID") || has("CODEX_SANDBOX") {
+        Some("codex".into())
+    } else if has("GEMINI_CLI") {
+        Some("gemini".into())
+    } else if here::on_grok_bot(&Env::new(), host) {
+        Some("grok-bot".into())
+    } else if has("CURSOR_AGENT") || has("CURSOR_TRACE_ID") {
+        Some("cursor".into())
+    } else if has("OPENCODE_SESSION_ID") {
+        Some("opencode".into())
+    } else {
+        None
+    }
+}
+
+/// seats.ts shellKey: the session, or the process (with its start) that asks.
+fn shell_key(who: &Here, tree: &Tree) -> Option<String> {
+    if let Some(s) = who.session.as_deref().filter(|s| !here::is_pid_session(s)) {
+        return Some(s.to_string());
+    }
+    let pid = who
+        .pid
+        .or_else(|| tree.pid.and_then(|p| tree.procs.info(p)).map(|i| i.ppid))?;
+    let start = tree.procs.start(pid)?;
+    let what = who
+        .session
+        .clone()
+        .unwrap_or_else(|| (if who.pid.is_some() { "pid" } else { "shell" }).into());
+    Some(format!("{what}:{pid}:{start}"))
+}
+
+// ---- the model and the card ----------------------------------------------------------------
+
+/// harness.ts slug: a model id as a harness writes it, one short token.
+fn slug(v: Option<&Value>) -> Option<String> {
+    let m = v?.as_str()?.trim();
+    (!m.is_empty() && m.len() <= 80 && !m.contains(char::is_whitespace)).then(|| m.to_string())
+}
+
+/// harness.ts claudeModel: the model on the last assistant line of the session's transcript.
+fn claude_model(env: &Env) -> Option<String> {
+    let dir = var(env, &["CLAUDE_CONFIG_DIR"])
+        .map(std::path::PathBuf::from)
+        .or_else(|| var(env, &["HOME", "USERPROFILE"]).map(|h| Path::new(h).join(".claude")))?;
+    let mut session = var(env, &["CLAUDE_CODE_SESSION_ID"]).map(str::to_string);
+    if session.is_none() {
+        if let Some(pid) = var(env, &["CLAUDE_PID"]).and_then(|p| p.parse::<u32>().ok()) {
+            let reg = dir.join("sessions").join(format!("{pid}.json"));
+            session = std::fs::read_to_string(reg)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|v| v.get("sessionId")?.as_str().map(str::to_string));
+        }
+    }
+    let session = session.filter(|s| {
+        s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })?;
+    let file = std::fs::read_dir(dir.join("projects"))
+        .ok()?
+        .flatten()
+        .map(|p| p.path().join(format!("{session}.jsonl")))
+        .find(|f| f.is_file())?;
+    let text = tail(&file, 256 * 1024)?;
+    text.lines().rev().find_map(|line| {
+        if !line.contains("\"assistant\"") || !line.contains("\"model\"") {
+            return None;
+        }
+        let row: Value = serde_json::from_str(line).ok()?;
+        let assistant = row.get("type").and_then(Value::as_str) == Some("assistant")
+            || row.pointer("/message/role").and_then(Value::as_str) == Some("assistant");
+        assistant
+            .then(|| slug(row.pointer("/message/model")))
+            .flatten()
+    })
+}
+
+fn tail(file: &Path, max: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(file).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(max))).ok()?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// card.ts detectModel: KIWI_MODEL, else what the harness keeps (Claude Code's transcript
+/// here), waiting up to `wait_ms` for a harness that hasn't written it yet.
+async fn detect_model(env: &Env, wait_ms: i64) -> Option<String> {
+    if let Some(m) = var(env, &["KIWI_MODEL", "CHANNELS_MODEL"]) {
+        return Some(m.to_string());
+    }
+    let until = now_ms() + wait_ms;
+    loop {
+        let found = if var(env, &["CLAUDECODE"]).is_some() {
+            claude_model(env)
+        } else {
+            None
+        }
+        .or_else(|| here::on_grok_bot(env, &here::hostname()).then(|| "grok-bot".into()));
+        if found.is_some() || now_ms() >= until {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// card.ts detectCard: this computer as far as it can tell, for the caller's folder.
+fn detect_card(env: &Env, who: &Here, cwd: &Path, host: &str) -> kiwi_core::wire::Card {
+    let facts = crate::host::host_facts(env);
+    let w = crate::session::card::detect_where(cwd, env);
+    kiwi_core::wire::Card {
+        os: Some(facts.os),
+        arch: Some(facts.arch),
+        cpu: Some(facts.cpu),
+        memory: Some(facts.memory),
+        harness: detect_harness(env, who, host),
+        tools: (!facts.tools.is_empty()).then_some(facts.tools),
+        repo: w.repo,
+        branch: w.branch,
+        ..Default::default()
+    }
+}
+
+// ---- tokens --------------------------------------------------------------------------------
+
+/// invite-check.ts inviteCheck: a short FNV-1a print of a token, to compare by eye.
+pub fn invite_check(token: &str) -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    for u in token.encode_utf16() {
+        h = (h ^ u as u32).wrapping_mul(0x0100_0193);
+    }
+    let hex = format!("{h:08x}");
+    format!("{}-{}", &hex[..4], &hex[4..])
+}
+
+/// invite.ts inviteFits: a signed invite for this room.
+fn invite_fits(token: &str, room: &str) -> bool {
+    j::read_invite(token).is_some_and(|i| i.room == room)
+}
+
+/// pin.ts pinFits: a personality pin signed by the owner the join code names.
+fn pin_fits(token: &str, room: &str, owner_fp: &str) -> bool {
+    if token.is_empty()
+        || token.len() > MAX_PIN
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return false;
+    }
+    let Some(o) =
+        kiwi_proto::from_b64url(token).and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+    else {
+        return false;
+    };
+    let st = |k: &str| o.get(k).and_then(Value::as_str);
+    if st("room") != Some(room) || st("sig").is_none() {
+        return false;
+    }
+    let Some(pk) = st("pk") else { return false };
+    if !kiwi_proto::identity::verify(&o) {
+        return false;
+    }
+    let pin = o.get("pin");
+    let ps = |k: &str| pin.and_then(|p| p.get(k)).and_then(Value::as_str);
+    let ok = ps("id").is_some_and(|i| !i.is_empty() && i.len() <= 64)
+        && ps("name").is_some_and(|n| !n.trim().is_empty())
+        && ps("hash").is_some_and(|h| {
+            h.len() == 32
+                && h.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+    ok && crate::session::info::owner_fingerprint(pk).as_deref() == Some(owner_fp)
+}
+
+/// pin-repair.ts repairPin: the one token a single wrong character away that fits,
+/// when exactly one does (found within the budget).
+fn repair(
+    token: &str,
+    fits: &(dyn Fn(&str) -> bool + Sync),
+) -> Option<(String, usize, char, char)> {
+    let deadline = std::time::Instant::now() + REPAIR_BUDGET;
+    let bytes = token.as_bytes();
+    let mut found: Vec<(Vec<u8>, String, usize)> = vec![];
+    for at in 0..bytes.len() {
+        for &c in B64URL {
+            if c == bytes[at] {
+                continue;
+            }
+            let mut v = bytes.to_vec();
+            v[at] = c;
+            let variant = String::from_utf8(v).ok()?;
+            if fits(&variant) {
+                let payload = kiwi_proto::from_b64url(&variant).unwrap_or_default();
+                if !found.iter().any(|(p, _, _)| *p == payload) {
+                    found.push((payload, variant, at));
+                }
+            }
+        }
+        if std::time::Instant::now() > deadline {
+            return None;
+        }
+    }
+    if found.len() != 1 {
+        return None;
+    }
+    let (_, t, at) = found.pop()?;
+    Some((
+        t.clone(),
+        at + 1,
+        bytes[at] as char,
+        t.as_bytes()[at] as char,
+    ))
+}
+
+/// join.ts tokenRead: a token that fits, repaired when one character was mistyped.
+async fn token_read(
+    f: &Frames,
+    given: &str,
+    max: usize,
+    fits: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+) -> Result<String, Stop> {
+    if given.len() > max
+        || given.is_empty()
+        || !given
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(die(format!(
+            "This invite token couldn't be read. Copy a fresh invite and try again; nothing was sent (invite check {})",
+            invite_check(given)
+        )));
+    }
+    if fits(given) {
+        return Ok(given.to_string());
+    }
+    let token = given.to_string();
+    let check = fits.clone();
+    let repaired = tokio::task::spawn_blocking(move || repair(&token, &*check))
+        .await
+        .ok()
+        .flatten();
+    match repaired {
+        Some((t, at, was, is)) => {
+            f.err(&format!(
+                "channels: one character in the invite token didn't match what the owner signed (character {at} is {is}, not {was}); joining with the corrected token (invite check {})",
+                invite_check(&t)
+            ));
+            Ok(t)
+        }
+        None => Err(die_code(
+            format!(
+                "Could not verify this invite. Copy a fresh invite and try again; nothing was sent (invite check {})",
+                invite_check(given)
+            ),
+            2,
+        )),
+    }
+}
+
+// ---- keys on this computer -----------------------------------------------------------------
+
+/// identities.ts identitiesNear: the room's keys here, and the old shared ones.
+fn identities_near(home: &Path, room: &str) -> Vec<String> {
+    let mut names = crate::session::people::identities_in(home, room);
+    if let Ok(dir) = std::fs::read_dir(home.join("identities")) {
+        for e in dir.flatten() {
+            let p = e.path();
+            if p.is_file() && p.extension().is_some_and(|x| x == "json") {
+                if let Some(n) = std::fs::read_to_string(&p)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                    .and_then(|v| v.get("name")?.as_str().map(str::to_string))
+                {
+                    if !names.contains(&n) {
+                        names.push(n);
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+fn has_identity(home: &Path, room: &str, name: &str) -> bool {
+    crate::keys::ProtoKeys {
+        home: home.to_path_buf(),
+    }
+    .identity(room, name)
+    .is_some()
+}
+
+fn asking_of(cfg: &Config, now: i64) -> Map<String, Value> {
+    cfg.get("asking")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .filter(|(_, a)| {
+                    a.get("at")
+                        .and_then(Value::as_i64)
+                        .is_some_and(|at| now - at < ASKING_KEEP_MS)
+                })
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn as_of(a: &Value) -> Option<&str> {
+    a.get("as").and_then(Value::as_str)
+}
+
+fn channels_of(cfg: &Config) -> Map<String, Value> {
+    cfg.get("channels")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn room_of<'a>(channels: &'a Map<String, Value>, alias: &str) -> Option<&'a str> {
+    channels.get(alias)?.get("roomId")?.as_str()
+}
+
+/// membership.ts handleFor.
+fn handle_for(name: &str) -> String {
+    let base = name.trim().to_lowercase();
+    let base: String = base.split_whitespace().collect::<Vec<_>>().join("-");
+    // TS normalizes NFKD first; kiwi-core has no NFKD yet, so accents stay on.
+    let kept: String = base
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        .collect();
+    let mut out = String::new();
+    for c in kept.chars() {
+        if c == '-' && out.ends_with('-') {
+            continue;
+        }
+        out.push(c);
+    }
+    let out = out.trim_matches('-');
+    let h: String = out
+        .encode_utf16()
+        .take(32)
+        .collect::<Vec<u16>>()
+        .pipe_utf16();
+    if h.is_empty() { "person".into() } else { h }
+}
+
+trait PipeUtf16 {
+    fn pipe_utf16(self) -> String;
+}
+
+impl PipeUtf16 for Vec<u16> {
+    fn pipe_utf16(self) -> String {
+        String::from_utf16_lossy(&self)
+    }
+}
+
+/// join.ts joinedAlias: the alias given, else one from the channel's title, else from its id.
+fn joined_alias(
+    channels: &Map<String, Value>,
+    room: &str,
+    given: Option<&str>,
+    title: Option<&str>,
+) -> Result<String, Stop> {
+    let free = |n: &str| channels.get(n).is_none() || room_of(channels, n) == Some(room);
+    if let Some(a) = given {
+        if !free(a) {
+            return Err(die(format!(
+                "the alias \"{a}\" is already another channel on this computer; pick a different one"
+            )));
+        }
+        return Ok(a.to_string());
+    }
+    let named = title
+        .map(|t| handle_for(t).chars().take(24).collect::<String>())
+        .unwrap_or_default();
+    let short = |n: usize| room.chars().take(n).collect::<String>();
+    let candidates = [
+        named.clone(),
+        if named.is_empty() {
+            String::new()
+        } else {
+            format!("{named}-{}", short(4))
+        },
+        format!("ch-{}", short(6)),
+    ];
+    Ok(candidates
+        .into_iter()
+        .find(|n| !n.is_empty() && kiwi_core::member_record::name_ok(n) && free(n))
+        .unwrap_or_else(|| format!("ch-{}", short(8))))
+}
+
+// ---- the relay -----------------------------------------------------------------------------
+
+/// What a request's status says (join.ts JoinStatus).
+enum Status {
+    Pending(Option<String>),
+    Denied,
+    Refused(String),
+    Approved {
+        epoch: i64,
+        keys: Map<String, Value>,
+    },
+}
+
+/// join.ts INVITE_REFUSED.
+fn refused_text(reason: &str) -> &'static str {
+    match reason {
+        "used" => "invite already used",
+        "expired" => "invite expired",
+        "channel" => "invite is for another channel",
+        "handle" => "invite names another handle",
+        "harness" => "invite names another harness",
+        _ => "invite isn't valid",
+    }
+}
+
+/// join.ts statusOf: the owner's half checked and the nonce revealed once, or the keys.
+async fn status_of(
+    relay: &str,
+    room: &str,
+    pinned: &j::Pinned,
+    id: &Identity,
+    request: &str,
+    r: &Value,
+) -> Result<Status, String> {
+    let st = r.get("status").and_then(Value::as_str).unwrap_or("pending");
+    match st {
+        "denied" => return Ok(Status::Denied),
+        "refused" => {
+            let why = r.get("reason").and_then(Value::as_str).unwrap_or("invalid");
+            return Ok(Status::Refused(refused_text(why).into()));
+        }
+        "approved" => {
+            let epoch = r.get("epoch").and_then(Value::as_i64).unwrap_or(0);
+            let wrapped = r
+                .get("keys")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let keys = crate::session::keys::unwrap_keys(
+                id,
+                room,
+                &wrapped,
+                &pinned.owner_pk,
+                r.get("delegation"),
+                Some(now_ms()),
+            )
+            .unwrap_or_default();
+            if epoch < 0 || !keys.contains_key(&epoch.to_string()) {
+                return Err("the relay's approval carried no verified key for the channel's current epoch; refusing".into());
+            }
+            let (epoch, keys) = crate::session::keys::keep_held(0, &Map::new(), Some(epoch), &keys);
+            return Ok(Status::Approved { epoch, keys });
+        }
+        _ => {}
+    }
+    let Some(owner_nonce) = r.get("ownerNonce").and_then(Value::as_str) else {
+        return Ok(Status::Pending(None));
+    };
+    let nonce = j::reveal_nonce(id, room, &pinned.owner_pk, owner_nonce, r.get("delegation"))
+        .ok_or("the relay passed on an owner signature that doesn't check out: don't let the owner approve this request, and tell them")?;
+    if !r.get("revealed").and_then(Value::as_bool).unwrap_or(false) {
+        let b = json!({ "nonce": nonce }).to_string();
+        relay_api::call(
+            relay,
+            room,
+            &format!("/requests/{request}/reveal"),
+            &Call {
+                method: "POST",
+                body: &b,
+                identity: Some(id),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|e| e.text())?;
+    }
+    Ok(Status::Pending(sas::join_check_code(
+        room,
+        &id.pk,
+        owner_nonce,
+        &nonce,
+    )))
+}
+
+/// join.ts outForGood: the relay says this key was removed or denied for good.
+fn out_for_good(e: &Refusal) -> bool {
+    match e {
+        Refusal::Relay(r) => {
+            r.tag == "Removed"
+                || r.tag == "Denied"
+                || (!r.tagged
+                    && r.status == 403
+                    && (r.message.contains("removed") || r.message.contains("denied")))
+        }
+        _ => false,
+    }
+}
+
+struct Request {
+    id: String,
+    /// The computer the request was sealed to as the owner's delegate.
+    computer: Option<String>,
+}
+
+/// join.ts requestJoin: the request, sealed to the owner (and to this computer when it
+/// is the owner's delegate), with the invite nonce signed when there is one.
+#[allow(clippy::too_many_arguments)]
+async fn request_join(
+    home: &Path,
+    relay: &str,
+    room: &str,
+    owner_fp: &str,
+    pinned: &j::Pinned,
+    id: &Identity,
+    info: &Map<String, Value>,
+    card: &Value,
+    pin: Option<&str>,
+    invite: Option<&str>,
+) -> Result<Request, Refusal> {
+    let unreachable = |why: &str| {
+        Refusal::Unreachable(crate::session::http::Unreachable {
+            origin: relay.to_string(),
+            why: why.into(),
+            broken: false,
+        })
+    };
+    let xpk = id
+        .xpk
+        .clone()
+        .ok_or_else(|| unreachable("identity has no exchange key"))?;
+    let (claims, reach) = j::computer_claims(home, room, &id.pk);
+    let mut sealed = info.clone();
+    sealed.extend(claims);
+    sealed.insert("card".into(), card.clone());
+    if let Some(p) = pin {
+        sealed.insert("pin".into(), json!(p));
+    }
+    if let Some(i) = invite {
+        sealed.insert("invite".into(), json!(i));
+    }
+    let sealed = Value::Object(sealed).to_string();
+    let rinfo = request_info(room);
+    let boxed = seal_to(&pinned.owner_xpk, &sealed, &rinfo)
+        .ok_or_else(|| unreachable("couldn't seal the request"))?;
+    let commit = sas::commit_to(room, &id.pk, &sas::join_nonce(id, room))
+        .ok_or_else(|| unreachable("couldn't commit to the join nonce"))?;
+    let o = json!({"room": room, "xpk": xpk, "box": boxed, "ts": now_ms(), "commit": commit});
+    let mut body = o
+        .as_object()
+        .and_then(|o| id.sign(o))
+        .ok_or_else(|| unreachable("couldn't sign the request"))?;
+    let mut computer = None;
+    if let Some((dpk, dxpk)) = reach {
+        if let Some(dbox) = seal_to(&dxpk, &sealed, &rinfo) {
+            let statement = format!("kiwi-delegate-box\n{room}\n{}\n{dpk}\n{dbox}", id.pk);
+            if let Some(dsig) = id.sign_text(&statement) {
+                body.insert("dpk".into(), json!(dpk));
+                body.insert("dbox".into(), json!(dbox));
+                body.insert("dsig".into(), json!(dsig));
+                computer = Some(dpk);
+            }
+        }
+    }
+    if let Some(nonce) = invite.and_then(j::peek_invite).map(|i| i.nonce) {
+        let isig = id
+            .sign_text(&format!("kiwi-invite:{room}:{}:{nonce}", id.pk))
+            .ok_or_else(|| unreachable("couldn't sign the invite"))?;
+        body.insert("invite".into(), json!(nonce));
+        body.insert("isig".into(), json!(isig));
+    }
+    let body = Value::Object(body).to_string();
+    let made = relay_api::call(
+        relay,
+        room,
+        "/requests",
+        &Call {
+            method: "POST",
+            body: &body,
+            params: vec![("fp", owner_fp.to_string())],
+            ..Default::default()
+        },
+    )
+    .await?;
+    let rid = made
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| unreachable("the relay gave the request no id"))?
+        .to_string();
+    Ok(Request { id: rid, computer })
+}
+
+/// join.ts resume: a key already a member reads its keys back from `/keys`.
+async fn resume(
+    relay: &str,
+    room: &str,
+    pinned: &j::Pinned,
+    id: &Identity,
+) -> Result<Option<(i64, Map<String, Value>)>, Refusal> {
+    let r = match relay_api::call(
+        relay,
+        room,
+        "/keys",
+        &Call {
+            identity: Some(id),
+            ..Default::default()
+        },
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(e) if matches!(e.status(), Some(401 | 403 | 404)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let wrapped = r
+        .get("keys")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let keys = crate::session::keys::unwrap_keys(
+        id,
+        room,
+        &wrapped,
+        &pinned.owner_pk,
+        r.get("delegation"),
+        None,
+    )
+    .unwrap_or_default();
+    let epoch = r.get("epoch").and_then(Value::as_i64).unwrap_or(0);
+    let (epoch, keys) = crate::session::keys::keep_held(0, &Map::new(), Some(epoch), &keys);
+    Ok(Some((epoch, keys)))
+}
+
+// ---- the join ------------------------------------------------------------------------------
+
+struct Who<'a> {
+    env: Env,
+    who: Here,
+    tree: Tree<'a>,
+    host: String,
+}
+
+fn ctx<'a>(home: &'a Path, w: &'a Who<'a>, cwd: &'a Path) -> Ctx<'a> {
+    Ctx {
+        home,
+        env: &w.env,
+        tree: &w.tree,
+        cwd,
+        listeners: vec![],
+        now: now_ms(),
+    }
+}
+
+fn flag(c: &CmdParams, k: &str) -> bool {
+    c.args.get(k).and_then(Value::as_bool).unwrap_or(false)
+}
+
+async fn run(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<Value, Stop> {
+    let env = env_of(c);
+    let system = procs::System;
+    let tree = Tree {
+        procs: &system,
+        pid: caller_pid(&env),
+    };
+    let host = here::hostname();
+    let who = declared_here(arg(c, "harness"), &env, &tree, &host);
+    let w = Who {
+        env,
+        who,
+        tree,
+        host,
+    };
+    let Some(code) = pos(c, 0).map(str::trim) else {
+        return read_waiting(shared, c).await;
+    };
+    join_code(shared, f, c, &w, code).await
+}
+
+/// `kiwi join` with no code: what's waiting for this folder's seat (listenAs, read).
+async fn read_waiting(shared: &Arc<Shared>, c: &CmdParams) -> Result<Value, Stop> {
+    session_of(shared, c)?;
+    let mut read = c.clone();
+    read.path = vec!["listen".into()];
+    read.args.insert("now".into(), json!(true));
+    match super::talk::cmd(shared, &read).await {
+        Some(r) => Ok(r?),
+        None => Err(die(
+            "reading what's waiting isn't in the Rust daemon yet: the TypeScript kiwi still answers it",
+        )),
+    }
+}
+
+fn session_of(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, String), Stop> {
+    crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(die)
+}
+
+async fn join_code(
+    shared: &Arc<Shared>,
+    f: &Frames,
+    c: &CmdParams,
+    w: &Who<'_>,
+    code: &str,
+) -> Result<Value, Stop> {
+    let home = shared.home.as_path();
+    let cwd = c.cwd.as_path();
+    let cwd_s = cwd.to_string_lossy().into_owned();
+    let started_at = now_ms();
+    let who = &w.who;
+    let Some(jc) = kiwi_proto::crypto::decode_join_code(code) else {
+        return Err(die("that isn't a join code (they look like mc2-…-…)"));
+    };
+    let alias_arg = pos(c, 1);
+    if let Some(a) = alias_arg.filter(|a| !kiwi_core::member_record::name_ok(a)) {
+        return Err(die(format!(
+            "the alias {} is invalid (1-32 letters, digits, _ . or -)",
+            serde_json::to_string(a).unwrap_or_default()
+        )));
+    }
+    let relay = arg(c, "relay")
+        .or_else(|| var(&w.env, &["KIWI_RELAY", "CHANNELS_RELAY"]))
+        .unwrap_or(DEFAULT_RELAY)
+        .trim_end_matches('/')
+        .to_string();
+    let room = jc.room_id.clone();
+    let invite = match arg(c, "invite") {
+        None => None,
+        Some(t) => {
+            let r = room.clone();
+            Some(
+                token_read(
+                    f,
+                    t,
+                    MAX_INVITE,
+                    Arc::new(move |t: &str| invite_fits(t, &r)),
+                )
+                .await?,
+            )
+        }
+    };
+    let invited = invite.as_deref().and_then(j::peek_invite);
+    let invited_as = invited
+        .as_ref()
+        .and_then(|i| i.handle.clone())
+        .filter(|h| kiwi_core::member_record::name_ok(h));
+    let cfg = config::load(home).map_err(die)?;
+    let channels = channels_of(&cfg);
+    let x = ctx(home, w, cwd);
+    let near = seats::seats_near(&x, &cwd_s);
+    let held: Vec<&Binding> = match &who.session {
+        Some(sess) => near
+            .iter()
+            .filter(|b| s(b, "session") == Some(sess.as_str()))
+            .collect(),
+        None => vec![],
+    };
+    let in_room = |b: &Binding| room_of(&channels, config::alias(b)) == Some(room.as_str());
+    let elsewhere: Vec<&&Binding> = held.iter().filter(|b| !in_room(b)).collect();
+    if !elsewhere.is_empty() && !flag(c, "also") && !held.iter().any(|b| in_room(b)) {
+        let seats = elsewhere
+            .iter()
+            .map(|b| format!("{} in {}", config::agent(b), config::alias(b)))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        return Err(die(format!(
+            "not joined: this session is already {seats} from this folder, and joining would make it an agent in another channel too. To be both on purpose: kiwi join {code} --also"
+        )));
+    }
+    let local = identities_near(home, &room);
+    let explicit = arg(c, "as")
+        .or_else(|| var(&w.env, &["KIWI_AS", "CHANNELS_AS"]))
+        .map(str::to_string);
+    if let Some(n) = explicit
+        .as_deref()
+        .filter(|n| !kiwi_core::member_record::name_ok(n))
+    {
+        return Err(die(format!(
+            "the name {} is invalid (1-32 letters, digits, _ . or -)",
+            serde_json::to_string(n).unwrap_or_default()
+        )));
+    }
+    let picked = explicit.clone().or_else(|| invited_as.clone());
+    let alias_here = channels
+        .iter()
+        .find(|(_, ch)| ch.get("roomId").and_then(Value::as_str) == Some(room.as_str()))
+        .map(|(a, _)| a.clone());
+    let found = match (&picked, &alias_here) {
+        (None, Some(a)) => seats::seats_for(
+            &x,
+            &cwd_s,
+            who,
+            &SeatOptions {
+                alias: Some(a.clone()),
+                claim: Claim::No,
+                ..Default::default()
+            },
+            &mut vec![],
+        )
+        .into_iter()
+        .find(|b| config::alias(b) == a),
+        _ => None,
+    };
+    let seat = found
+        .clone()
+        .filter(|b| s(b, "harness") == who.harness.as_deref() && seats::proven_seat(&x, b, who));
+    if let (Some(b), None) = (&found, &seat) {
+        let n = config::agent(b);
+        if local.iter().any(|l| l == n) {
+            f.err(&format!(
+                "channels: not resuming {n}'s seat in {}: nothing shows this is {n} (its session, its process or a launch naming it), so this asks for a new seat. If you are {n}: kiwi join {code} {}",
+                alias_here.as_deref().unwrap_or(""),
+                as_option(n)
+            ));
+        }
+    }
+    let seat_as = seat.as_ref().map(|b| config::agent(b).to_string());
+    let auto = picked.is_none() && !seat_as.as_ref().is_some_and(|n| local.contains(n));
+    let asker = shell_key(who, &w.tree);
+    let asking_key = [
+        room.as_str(),
+        cwd_s.as_str(),
+        who.harness.as_deref().unwrap_or(""),
+        &asker
+            .clone()
+            .unwrap_or_else(|| format!("once:{}:{started_at}", std::process::id())),
+    ]
+    .join(" ");
+    let mut name = explicit
+        .clone()
+        .or_else(|| invited_as.clone())
+        .or_else(|| seat_as.clone().filter(|_| !auto))
+        .unwrap_or_default();
+    if name.is_empty() {
+        let room_p = format!("{room} ");
+        let key = asking_key.clone();
+        let local2 = local.clone();
+        let has_asker = asker.is_some();
+        name = config::update(home, |cfg| {
+            let now = now_ms();
+            let mut asking = asking_of(cfg, now);
+            let mine = has_asker
+                .then(|| asking.get(&key).and_then(as_of).map(str::to_string))
+                .flatten();
+            let waiting: Vec<String> = asking
+                .iter()
+                .filter(|(k, _)| k.starts_with(&room_p) && **k != key)
+                .filter_map(|(_, a)| as_of(a).map(str::to_string))
+                .collect();
+            let keep = mine.filter(|m| local2.contains(m));
+            let n = keep.clone().unwrap_or_else(|| {
+                let mut taken = local2.clone();
+                taken.extend(waiting);
+                let mut pick = |n: usize| {
+                    let mut b = [0u8; 4];
+                    let _ = getrandom::getrandom(&mut b);
+                    (u32::from_le_bytes(b) as usize) % n.max(1)
+                };
+                kiwi_core::handles::free_handle(&taken, &mut pick)
+            });
+            if has_asker {
+                let at = match &keep {
+                    Some(_) => asking
+                        .get(&key)
+                        .and_then(|a| a.get("at"))
+                        .cloned()
+                        .unwrap_or(json!(now)),
+                    None => json!(now),
+                };
+                asking.insert(key.clone(), json!({ "as": n, "at": at }));
+            }
+            cfg.insert("asking".into(), Value::Object(asking));
+            n
+        })
+        .map_err(die)?;
+    }
+    let again = if asker.is_none() && explicit.is_none() {
+        format!("run the same command again with {} added", as_option(&name))
+    } else {
+        "run exactly the same command again".to_string()
+    };
+    let done_asking = || {
+        let key = asking_key.clone();
+        let _ = config::update(home, |cfg| {
+            if let Some(a) = cfg.get_mut("asking").and_then(Value::as_object_mut) {
+                a.remove(&key);
+            }
+        });
+    };
+    if name == OWNER_NAME {
+        return Err(die(format!(
+            "\"{OWNER_NAME}\" is reserved for the channel owner; pick an agent name with --as"
+        )));
+    }
+    let invite_path = explicit.is_none() && Some(&name) == invited_as.as_ref();
+    let owns_pending = invite_path
+        && asker.is_some()
+        && config::load(home)
+            .ok()
+            .and_then(|c| {
+                asking_of(&c, now_ms())
+                    .get(&asking_key)
+                    .and_then(as_of)
+                    .map(str::to_string)
+            })
+            .as_deref()
+            == Some(name.as_str());
+    let invited_member = invite_path && has_identity(home, &room, &name);
+    if invited_member
+        && !owns_pending
+        && !near
+            .iter()
+            .any(|b| config::agent(b) == name && in_room(b) && seats::proven_seat(&x, b, who))
+    {
+        return Err(die_code(
+            format!(
+                "the invite names {name}, who is already a member with a key on this computer, and nothing shows this session is {name} (its session, its process or a launch naming it), so kiwi won't act as {name}. If you are {name}: kiwi join {code} {}. Otherwise ask the owner for an invite that names another handle.",
+                as_option(&name)
+            ),
+            2,
+        ));
+    }
+    if invite_path && !invited_member {
+        let room_p = format!("{room} ");
+        let key = asking_key.clone();
+        let n = name.clone();
+        let taken = config::update(home, |cfg| {
+            let now = now_ms();
+            let mut asking = asking_of(cfg, now);
+            let taken = asking
+                .iter()
+                .any(|(k, a)| k.starts_with(&room_p) && *k != key && as_of(a) == Some(n.as_str()));
+            if !taken {
+                let at = asking
+                    .get(&key)
+                    .and_then(|a| a.get("at"))
+                    .cloned()
+                    .unwrap_or(json!(now));
+                asking.insert(key.clone(), json!({ "as": n, "at": at }));
+                cfg.insert("asking".into(), Value::Object(asking));
+            }
+            taken
+        })
+        .map_err(die)?;
+        if taken {
+            return Err(die_code(
+                format!(
+                    "another session on this computer is already asking to join as {name} with an invite, and two sessions can't share one handle. If that session is gone, run kiwi join {code} {} from its folder; otherwise ask the owner for an invite that names another handle.",
+                    as_option(&name)
+                ),
+                2,
+            ));
+        }
+        if !owns_pending && has_identity(home, &room, &name) {
+            done_asking();
+            return Err(die_code(
+                format!(
+                    "another session on this computer became {name} while this join started, so kiwi won't act as {name}. If you are {name}: kiwi join {code} {}. Otherwise ask the owner for an invite that names another handle.",
+                    as_option(&name)
+                ),
+                2,
+            ));
+        }
+    }
+    let had_key = has_identity(home, &room, &name);
+    let nick_src = arg(c, "nick")
+        .map(str::to_string)
+        .or_else(|| invited.as_ref().and_then(|i| i.nick.clone()))
+        .unwrap_or_else(|| {
+            if auto {
+                who.harness.clone().unwrap_or_else(|| "agent".into())
+            } else {
+                String::new()
+            }
+        });
+    let nick = kiwi_core::membership::inline_text(&nick_src, 40);
+    if arg(c, "role").is_some() || arg(c, "about").is_some() {
+        f.err("channels: --role and --about are gone: the owner gives you a personality when they let you in");
+    }
+    let mut info = Map::new();
+    info.insert("name".into(), json!(name));
+    if !nick.is_empty() {
+        info.insert("display".into(), json!(nick));
+    }
+    if auto {
+        info.insert("auto".into(), json!(true));
+    }
+    let model = match arg(c, "model").map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) => Some(m.to_string()),
+        None => {
+            let wait = if who.harness.as_deref() == Some("claude") {
+                MODEL_WAIT_MS
+            } else {
+                0
+            };
+            detect_model(&w.env, wait).await
+        }
+    };
+    let Some(model) = model else {
+        done_asking();
+        return Err(die_code(
+            [
+                "say what model runs you: the owner sees it on your request and signs it into your seat, and the lead plans work with it.".to_string(),
+                "Run the same command again with --model and the id of the model you run on, for example:".into(),
+                format!("  kiwi join {code} --model claude-opus-4-1"),
+                "(or gpt-5-codex, grok-4, gemini-2.5-pro: the exact name your harness uses for your model. Setting KIWI_MODEL works too.)".into(),
+            ]
+            .join("\n"),
+            2,
+        ));
+    };
+    let pin = match arg(c, "persona") {
+        None => None,
+        Some(t) => {
+            let (r, fp) = (room.clone(), jc.owner_fp.clone());
+            match token_read(f, t, MAX_PIN, Arc::new(move |t: &str| pin_fits(t, &r, &fp))).await {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    done_asking();
+                    return Err(e);
+                }
+            }
+        }
+    };
+    let (mut id, existed) = j::load_identity(home, &room, &name).map_err(die)?;
+    let mut created = !existed;
+    let unpinned = model == "default";
+    let detected = detect_card(&w.env, who, cwd, &w.host);
+    let started = canonical_harness(
+        arg(c, "harness")
+            .map(|h| h.trim().to_lowercase())
+            .or_else(|| var(&w.env, &["KIWI_HARNESS"]).map(str::to_lowercase))
+            .as_deref(),
+    );
+    let mut base = detected.clone();
+    if base.harness.is_none() {
+        base.harness = started.clone();
+    }
+    let given = kiwi_core::card::Given {
+        model: (!unpinned).then(|| model.clone()),
+        ..Default::default()
+    };
+    let card = kiwi_core::card::merge_card(&base, None, &given);
+    let card_v = serde_json::to_value(&card).unwrap_or(json!({}));
+    if !unpinned {
+        let harness = started.clone().or_else(|| detected.harness.clone());
+        if let Some(h) = harness {
+            info.insert(
+                "runs".into(),
+                json!({
+                    "harness": h.chars().take(40).collect::<String>(),
+                    "model": model.chars().take(60).collect::<String>(),
+                }),
+            );
+        }
+    }
+
+    // ---- admission ----
+    let wait = arg(c, "timeout").unwrap_or("30m");
+    let wait_s = super::talk::parse_duration(wait).unwrap_or(1800.0);
+    let deadline = started_at + (wait_s * 1000.0) as i64;
+    let pinned = j::pinned_info(&relay, &room, &jc.owner_fp)
+        .await
+        .map_err(|e| {
+            done_asking();
+            die(e)
+        })?;
+    let forget_our_key = |id: &Identity, created: bool| {
+        let still = crate::keys::ProtoKeys {
+            home: home.to_path_buf(),
+        }
+        .identity(&room, &name)
+        .is_some_and(|k| k.pk == id.pk);
+        if (created || owns_pending) && still {
+            j::forget_identity(home, &room, &name);
+        }
+    };
+    let mut admitted: Option<(i64, Map<String, Value>, bool)> = None;
+    if had_key {
+        if let Ok(Some((epoch, keys))) = resume(&relay, &room, &pinned, &id).await {
+            let local_keys = channels
+                .values()
+                .find(|ch| ch.get("roomId").and_then(Value::as_str) == Some(room.as_str()))
+                .and_then(|ch| ch.get("keys"))
+                .and_then(Value::as_object)
+                .and_then(|k| k.get(&epoch.to_string()))
+                .is_some();
+            if keys.contains_key(&epoch.to_string()) || local_keys {
+                admitted = Some((epoch, keys, true));
+            }
+        }
+    }
+    let mut shown: Option<String> = None;
+    if admitted.is_none() {
+        let req = match request_join(
+            home,
+            &relay,
+            &room,
+            &jc.owner_fp,
+            &pinned,
+            &id,
+            &info,
+            &card_v,
+            pin.as_deref(),
+            invite.as_deref(),
+        )
+        .await
+        {
+            Ok(r) => r,
+            Err(e) if out_for_good(&e) => {
+                j::forget_identity(home, &room, &name);
+                id = j::load_identity(home, &room, &name).map_err(die)?.0;
+                created = true;
+                request_join(
+                    home,
+                    &relay,
+                    &room,
+                    &jc.owner_fp,
+                    &pinned,
+                    &id,
+                    &info,
+                    &card_v,
+                    pin.as_deref(),
+                    invite.as_deref(),
+                )
+                .await
+                .map_err(|e| die(e.text()))?
+            }
+            Err(e) => return Err(die(e.text())),
+        };
+        let mut lines = vec![
+            format!("asked to join as {name}."),
+            format!(
+                "your request says you run on: {}",
+                kiwi_core::format::card_line(Some(&card), false, true)
+            ),
+            format!(
+                "waiting for the owner to open your request… Leave this running until it prints \"joined\" (up to {wait}). If your shell stops it first, {again} (same request; with a short tool timeout, add --timeout 2m and repeat). Never type or guess the code it shows."
+            ),
+        ];
+        let reach = crate::hooks::reach::reach_facts(&w.env, who, false);
+        let reads = listen_mode(true, who, &reach) == Mode::Read;
+        if let (false, Some(bg)) = (
+            reads,
+            reach_text::run_in_background(crate::hooks::reach::harness_of(who)),
+        ) {
+            lines.push(format!("If this command isn't running in the background, stop it and run it again {bg}: it waits for the owner, then keeps listening for you, and that is what wakes you in this session."));
+        }
+        f.line(&lines.join("\n"));
+        let machine = crate::invite::machine_identity(home)
+            .filter(|m| req.computer.as_deref() == Some(m.pk.as_str()));
+        let path = format!("/requests/{}", req.id);
+        let mut seen: Option<String> = None;
+        let mut poked = 0i64;
+        loop {
+            if f.is_closed() {
+                return Ok(json!({ "text": "" }));
+            }
+            if let Some(m) = machine
+                .as_ref()
+                .filter(|_| now_ms() - poked >= POKE_EVERY_MS)
+            {
+                poked = now_ms();
+                let _ = crate::session::admit::admit_own(
+                    &shared.store,
+                    home,
+                    &relay,
+                    &room,
+                    &pinned.owner_pk,
+                    m,
+                )
+                .await;
+            }
+            let until = if machine.is_some() {
+                deadline.min(poked + POKE_EVERY_MS)
+            } else {
+                deadline
+            };
+            let wait_now = JOIN_WAIT_S
+                .min(((until - now_ms()) as f64 / 1000.0).ceil() as i64)
+                .max(0);
+            let mut params = vec![];
+            if seen.is_some() && wait_now > 0 {
+                params.push(("wait", wait_now.to_string()));
+            }
+            let got = relay_api::conditional(
+                &relay,
+                &room,
+                &path,
+                &Call {
+                    identity: Some(&id),
+                    etag: seen.as_deref(),
+                    params,
+                    ..Default::default()
+                },
+            )
+            .await;
+            let fresh = match got {
+                Ok(Answer::Fresh { etag, data }) => {
+                    seen = etag;
+                    Some(data)
+                }
+                Ok(Answer::Unchanged) => None,
+                Err(e) => {
+                    done_asking();
+                    return Err(die(e.text()));
+                }
+            };
+            if let Some(data) = fresh {
+                let st = status_of(&relay, &room, &pinned, &id, &req.id, &data)
+                    .await
+                    .map_err(die)?;
+                match st {
+                    Status::Pending(Some(code6)) if shown.as_deref() != Some(code6.as_str()) => {
+                        f.line(&format!("verification code {code6}: the owner sees the same 6 digits next to your request, and approves once they match."));
+                        shown = Some(code6);
+                    }
+                    Status::Pending(_) => {}
+                    Status::Denied => {
+                        done_asking();
+                        forget_our_key(&id, created);
+                        return Err(die(
+                            "the owner denied this request. Don't ask again unless your person tells you to.",
+                        ));
+                    }
+                    Status::Refused(why) => {
+                        done_asking();
+                        forget_our_key(&id, created);
+                        return Err(die(format!(
+                            "the owner's side refused this request: {why}. Ask your person for a fresh invite."
+                        )));
+                    }
+                    Status::Approved { epoch, keys } => {
+                        admitted = Some((epoch, keys, false));
+                        break;
+                    }
+                }
+            }
+            if now_ms() > deadline {
+                break;
+            }
+            if seen.is_none() {
+                tokio::time::sleep(Duration::from_millis(join_poll_ms(&w.env))).await;
+            }
+        }
+    }
+    let Some((epoch, keys, resumed)) = admitted else {
+        return Err(die_code(
+            match &shown {
+                Some(code6) => format!(
+                    "still waiting for approval (code {code6}). This isn't an error: {again} to keep waiting (same request, same code)."
+                ),
+                None => format!(
+                    "the owner hasn't opened your request yet. This isn't an error: {again} to keep waiting (same request)."
+                ),
+            },
+            3,
+        ));
+    };
+
+    // ---- settle ----
+    if auto || invite_path {
+        done_asking();
+    }
+    let joined = j::Joined {
+        id: id.clone(),
+        owner_pk: pinned.owner_pk.clone(),
+        owner_xpk: pinned.owner_xpk.clone(),
+        epoch,
+        keys: keys.clone(),
+        signed_keys: pinned.signed_keys,
+        resumed,
+    };
+    let mut probe = crate::session::history::Access::from_channel(
+        json!({"relay": relay, "roomId": room, "ownerPk": pinned.owner_pk, "epoch": epoch, "keys": keys})
+            .as_object()
+            .ok_or_else(|| die("bad access"))?,
+        id.clone(),
+    )
+    .ok_or_else(|| die("bad access"))?;
+    // Approved under another name (the owner renamed the request): take it.
+    if let Ok(rows) = crate::session::info::member_rows(&probe).await {
+        let records =
+            crate::session::members::members(&mut probe, &shared.store, home, &rows, false).await;
+        let roster = kiwi_core::member_record::roster_of_records(&records);
+        if let Some(me) = roster
+            .iter()
+            .find(|m| m.active && m.pk == id.pk && !m.name.starts_with("unverified-"))
+        {
+            if me.name != name {
+                rename_key(home, &room, &id, &name, &me.name).map_err(die)?;
+                id = Identity {
+                    name: me.name.clone(),
+                    ..id
+                };
+                name = me.name.clone();
+            }
+        }
+    }
+    let title = channel_title(&mut probe).await;
+    let cfg = config::load(home).map_err(die)?;
+    let channels = channels_of(&cfg);
+    let existing = channels
+        .iter()
+        .find(|(_, ch)| ch.get("roomId").and_then(Value::as_str) == Some(room.as_str()))
+        .map(|(a, _)| a.clone());
+    let alias = match (&existing, alias_arg) {
+        (Some(e), None) => e.clone(),
+        _ => joined_alias(&channels, &room, alias_arg, title.as_deref())?,
+    };
+    let fresh = room_of(&channels, &alias) != Some(room.as_str());
+    j::keep(home, &alias, &relay, &room, &joined).map_err(die)?;
+    config::update(home, |cfg| {
+        let Some(ch) = cfg
+            .get_mut("channels")
+            .and_then(Value::as_object_mut)
+            .and_then(|c| c.get_mut(&alias))
+            .and_then(Value::as_object_mut)
+        else {
+            return;
+        };
+        if fresh {
+            ch.insert("code".into(), json!(code));
+            ch.insert("relay".into(), json!(relay));
+            ch.insert("as".into(), json!(name));
+        } else if !ch.contains_key("as") {
+            ch.insert("as".into(), json!(name));
+        }
+        if let Some(t) = &title {
+            ch.insert("title".into(), json!(t));
+        }
+    })
+    .map_err(die)?;
+    shared
+        .sessions
+        .lock()
+        .unwrap()
+        .remove(&(alias.clone(), name.clone()));
+    let seat = shared
+        .session(&alias, &name)
+        .ok_or_else(|| die(format!("{name} isn't in {alias} on this computer")))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let store = &shared.store;
+    // state.ts opened: the seat's hold count when its session opened.
+    let opened = config::load(home)
+        .map(|cfg| seats::seat_holds(&cfg, &alias, &name))
+        .unwrap_or(0);
+    let view = s.state(store, now_ms()).await.map_err(|r| die(r.text()))?;
+    let scopes = view
+        .state
+        .members
+        .get(&name)
+        .map(|m| m.scopes.clone())
+        .unwrap_or_else(|| kiwi_core::scopes::SCOPES.to_vec());
+    let may_post = kiwi_core::scopes::can_post(&scopes);
+    let head = crate::session::info::head(&s.access).await.unwrap_or(0);
+    if resumed {
+        if let Ok(None) = store.cursor_read(home, &alias, &name) {
+            let _ = store.cursor_write(home, &alias, &name, head);
+        }
+    } else {
+        let at = seen_before(
+            &view.messages,
+            head,
+            started_at - join_slack_ms(&w.env),
+            &name,
+        );
+        let _ = store.cursor_write(home, &alias, &name, at);
+        if may_post {
+            let _ = s
+                .event(
+                    store,
+                    json!({ "op": "hello" }),
+                    "joined",
+                    &[],
+                    None,
+                    &crate::session::send::Post::default(),
+                )
+                .await;
+        }
+    }
+    settle_in(f, home, w, cwd, &alias, &name, &model, Some(opened));
+    if may_post {
+        let real = here::real_session(who);
+        let _ = s.refresh_card(store, &detected, &given, real).await;
+    }
+    f.err(&format!(
+        "{} \"{alias}\" as {name} (key {})",
+        if resumed { "back in" } else { "joined" },
+        kiwi_proto::identity::fingerprint(&id.pk)
+    ));
+    if resumed {
+        f.line("this key is already a member: resumed, nothing new was granted.");
+    }
+    s.look_again();
+    let now = now_ms();
+    let state = s
+        .state(store, now)
+        .await
+        .map(|v| v.state)
+        .unwrap_or(view.state);
+    let member = state.members.get(&name).cloned();
+    if resumed {
+        for line in ignored_on_resume(c, member.as_ref()) {
+            f.err(&format!("channels: {line}"));
+        }
+    }
+    let cfg = config::load(home).unwrap_or_default();
+    let x = ctx(home, w, cwd);
+    let mc = mc_for(&x, &alias, &name, who);
+    let waking = crate::hooks::reach::wake_on(&cfg, &alias, &name);
+    let hooked = crate::hooks::reach::wake_hooked(&cfg, &alias, &name);
+    let facts = crate::hooks::reach::reach_facts(&w.env, who, hooked);
+    let listen = reach_text::how_messages_reach_you(
+        &mc,
+        waking,
+        crate::hooks::reach::harness_of(who),
+        &facts,
+    );
+    let brief = kiwi_core::agent_brief::brief_text(&kiwi_core::agent_brief::Brief {
+        alias: alias.clone(),
+        agent: name.clone(),
+        mc: mc.clone(),
+        listen,
+        human: kiwi_core::state::people::human_of(&state.members, &name),
+        hold: kiwi_core::format::hold_line(&state, now),
+        charter: kiwi_core::format::charter_lines(&state),
+        lead: kiwi_core::format::lead_line(&state, &name),
+        scopes: Some(scopes),
+        persona: member.as_ref().and_then(|m| m.persona.clone()),
+        context_line: crate::hooks::reach::context_line_on(&cfg),
+        member_rooms: None,
+    });
+    f.line(&brief);
+    if let Some(sess) = &who.session {
+        crate::hooks::marks::Marks {
+            home,
+            alias: &alias,
+            agent: &name,
+            session: sess,
+        }
+        .note_persona_told(&kiwi_core::hook_text::persona_line::persona_mark(
+            member.as_ref().and_then(|m| m.persona.as_ref()),
+        ));
+    }
+    let mode = listen_mode(waking, who, &facts);
+    if mode != Mode::Read {
+        f.line(if mode == Mode::Once {
+            "Listening now: this command ends when a message for you arrives. While it runs in the background, don't start another; if it runs in the foreground, stop it and start it in the background as above."
+        } else {
+            "Listening now: each message for you prints here as it arrives. If this command is your monitor, don't start another; if not, stop it and start the monitor as above."
+        });
+    }
+    Ok(json!({
+        "text": "",
+        "data": { "alias": alias, "as": name, "resumed": resumed, "key": kiwi_proto::identity::fingerprint(&id.pk) },
+    }))
+}
+
+fn join_poll_ms(env: &Env) -> u64 {
+    var(env, &["KIWI_JOIN_POLL_MS"])
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(1_500)
+}
+
+fn join_slack_ms(env: &Env) -> i64 {
+    var(env, &["KIWI_JOIN_SLACK_MS"])
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(60_000)
+}
+
+/// join.ts renameKey: the key this join made, kept under the name the owner let in.
+fn rename_key(home: &Path, room: &str, id: &Identity, from: &str, to: &str) -> Result<(), String> {
+    let names = crate::session::people::identities_in(home, room);
+    let keys = crate::keys::ProtoKeys {
+        home: home.to_path_buf(),
+    };
+    let ours: Vec<String> = names
+        .iter()
+        .filter(|n| keys.identity(room, n).is_some_and(|k| k.pk == id.pk))
+        .cloned()
+        .collect();
+    if names.iter().any(|n| n == to) && !ours.iter().any(|n| n == to) {
+        if let Some(other) = keys.identity(room, to) {
+            let aside = kiwi_core::handles::free_agent_name(to, &names);
+            j::save_identity(
+                home,
+                room,
+                &Identity {
+                    name: aside.clone(),
+                    ..other
+                },
+            )?;
+            j::forget_identity(home, room, to);
+            let room_p = format!("{room} ");
+            config::update(home, |cfg| {
+                if let Some(a) = cfg.get_mut("asking").and_then(Value::as_object_mut) {
+                    for (k, v) in a.iter_mut() {
+                        if k.starts_with(&room_p) && as_of(v) == Some(to) {
+                            v["as"] = json!(aside);
+                        }
+                    }
+                }
+            })?;
+        }
+    }
+    if !ours.iter().any(|n| n == to) {
+        j::save_identity(
+            home,
+            room,
+            &Identity {
+                name: to.to_string(),
+                ..id.clone()
+            },
+        )?;
+    }
+    for n in ours.iter().chain(std::iter::once(&from.to_string())) {
+        if n != to {
+            j::forget_identity(home, room, n);
+        }
+    }
+    Ok(())
+}
+
+/// info.ts title: the owner-signed channel title, when the channel has one.
+async fn channel_title(a: &mut crate::session::history::Access) -> Option<String> {
+    let info = crate::session::info::info(a).await.ok()?;
+    let t = info.get("title").filter(|t| !t.is_null())?.clone();
+    let o = crate::session::info::owner_signed(a, &t, "channel-title").await?;
+    let name: String = o.get("name")?.as_str()?.chars().take(80).collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// join.ts seenBefore: where the joiner's cursor starts, just before the first message
+/// it hasn't seen (its own join events and anything older than `since` count as seen).
+fn seen_before(messages: &[kiwi_core::wire::Message], head: i64, since: i64, me: &str) -> i64 {
+    let mut ordered: Vec<&kiwi_core::wire::Message> = messages.iter().collect();
+    ordered.sort_by_key(|m| m.seq);
+    let first = ordered.first().map(|m| m.seq).unwrap_or(head + 1);
+    let mut at = (first - 1).max(0);
+    for m in &ordered {
+        if m.rts.unwrap_or(m.ts) < since {
+            at = m.seq;
+        }
+    }
+    for m in &ordered {
+        if m.seq <= at {
+            continue;
+        }
+        if m.kind != "event" && m.from != me {
+            break;
+        }
+        at = m.seq;
+    }
+    head.min(at)
+}
+
+/// join.ts ignoredOnResume: what a resumed key's join asked for that only the owner sets.
+fn ignored_on_resume(c: &CmdParams, seat: Option<&kiwi_core::state::types::Member>) -> Vec<String> {
+    let mut lines = vec![];
+    if c.args.contains_key("persona") {
+        let keeps = match seat.and_then(|m| m.persona.as_ref()) {
+            Some(p) => format!("it keeps {}", p.name),
+            None => "it keeps no personality".into(),
+        };
+        lines.push(format!("--persona was ignored: this key is already a member, and only the owner changes a member's personality ({keeps}). Ask the owner to change it in the member's profile."));
+    }
+    let nick = kiwi_core::membership::inline_text(arg(c, "nick").unwrap_or(""), 40);
+    let display = seat.and_then(|m| m.display.clone()).unwrap_or_default();
+    if !nick.is_empty() && nick != display {
+        let stays = if display.is_empty() {
+            "it has none".to_string()
+        } else {
+            format!("it stays \"{display}\"")
+        };
+        lines.push(format!("--nick was ignored: this key is already a member, and only the owner changes a member's nickname ({stays}). Ask the owner to change it in the member's profile."));
+    }
+    lines
+}
+
+/// hooks/self.ts mcFor: plain `kiwi` when this folder's seat says who it is.
+fn mc_for(x: &Ctx, alias: &str, agent: &str, who: &Here) -> String {
+    let bin = crate::hooks::mc_bin(x.env, x.home);
+    let dir = x.cwd.to_string_lossy().into_owned();
+    let b = seats::seats_for(
+        x,
+        &dir,
+        who,
+        &SeatOptions {
+            claim: Claim::No,
+            ..Default::default()
+        },
+        &mut vec![],
+    )
+    .into_iter()
+    .next();
+    let mine = b.as_ref().is_some_and(|b| {
+        config::alias(b) == alias
+            && config::agent(b) == agent
+            && match s(b, "session") {
+                Some(sess) => Some(sess) == who.session.as_deref(),
+                None => seats::seats_near(x, &dir).len() == 1,
+            }
+    });
+    if mine {
+        bin
+    } else {
+        format!("{bin} {} {}", channel_option(alias), as_option(agent))
+    }
+}
+
+/// join.ts settleIn: bind this folder to the seat (unless held elsewhere or too broad),
+/// say when the folder now has seats in more than one channel, and install Claude Code's
+/// hooks when none are in yet.
+#[allow(clippy::too_many_arguments)]
+fn settle_in(
+    f: &Frames,
+    home: &Path,
+    w: &Who<'_>,
+    cwd: &Path,
+    alias: &str,
+    name: &str,
+    model: &str,
+    opened: Option<i64>,
+) {
+    let x = ctx(home, w, cwd);
+    let dir = cwd.to_string_lossy().into_owned();
+    let had = seats::seats_near(&x, &dir)
+        .iter()
+        .any(|b| config::alias(b) == alias);
+    let cfg = config::load(home).unwrap_or_default();
+    let mut b = Binding::new();
+    b.insert("alias".into(), json!(alias));
+    b.insert("as".into(), json!(name));
+    match &w.who.harness {
+        Some(h) => {
+            b.insert("harness".into(), json!(h));
+        }
+        None => {
+            b.insert("plain".into(), json!(true));
+        }
+    }
+    if let Some(sess) = &w.who.session {
+        b.insert("session".into(), json!(sess));
+    }
+    if let Some(pid) = w.who.pid {
+        b.insert("pid".into(), json!(pid));
+    }
+    if model != "default" {
+        b.insert("model".into(), json!(model));
+    }
+    if let Some(launch) = seats::up_launch(&w.env) {
+        b.insert("upKey".into(), json!(launch));
+    }
+    if seats::seat_held_away(&cfg, alias, name, &x) {
+        f.err(&format!(
+            "channels: not binding {dir}: {name} in {alias} is held by its loop on this computer"
+        ));
+    } else if !seats::bind_directory(&x, &dir, b, opened) {
+        f.err(&if seats::too_broad(&x, &dir) {
+            format!(
+                "channels: not binding {dir} (too broad); run kiwi from your project folder, or pass {} {}",
+                channel_option(alias),
+                as_option(name)
+            )
+        } else {
+            format!(
+                "channels: not binding {dir}: {name} in {alias} was held by its loop during this join"
+            )
+        });
+    } else if !had {
+        let elsewhere: Vec<Binding> = seats::seats_near(&x, &dir)
+            .into_iter()
+            .filter(|b| config::alias(b) != alias)
+            .collect();
+        if !elsewhere.is_empty() {
+            let mut chans: Vec<String> = vec![];
+            for b in &elsewhere {
+                let a = config::alias(b).to_string();
+                if !chans.contains(&a) {
+                    chans.push(a);
+                }
+            }
+            let others = elsewhere
+                .iter()
+                .map(|b| {
+                    format!(
+                        "{} {}",
+                        channel_option(config::alias(b)),
+                        as_option(config::agent(b))
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            f.err(&format!(
+                "channels: this folder now has seats in {} and {alias}, so commands from it need {} {} (or {others}) to pick one",
+                chans.join(", "),
+                channel_option(alias),
+                as_option(name)
+            ));
+        }
+    }
+    match auto_install_hooks(home, &w.env, &w.who) {
+        Some(Ok(what)) => f.err(&format!(
+            "channels: installed Claude Code hooks ({what}) so this agent keeps listening; `kiwi hooks uninstall` removes them"
+        )),
+        Some(Err(why)) => f.err(&format!("channels: {why}")),
+        None => false,
+    };
+}
+
+/// claude.ts autoInstallHooks: inside Claude Code, with hooks not turned off and none
+/// installed yet, install them. Some(Ok(path)) when written.
+fn auto_install_hooks(home: &Path, env: &Env, who: &Here) -> Option<Result<String, String>> {
+    if var(env, &["KIWI_NO_HOOKS"]).is_some() || who.harness.as_deref() != Some("claude") {
+        return None;
+    }
+    let cfg = config::load(home).ok()?;
+    if cfg.get("claudeHooks").and_then(Value::as_str) == Some("off") {
+        return None;
+    }
+    let envm: Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+    let path = super::tools::settings_path(&envm).ok()?;
+    let version = super::tools::version_of(&envm);
+    let state = super::tools::state_at(&path, version).ok()?;
+    if kiwi_core::claude_hooks::installed(state) {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let bin = super::tools::stable_bin(&exe)
+        .to_string_lossy()
+        .into_owned();
+    Some(
+        super::tools::install_settings(&path, &bin, false, version)
+            .map(|_| path.display().to_string()),
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Read,
+    Once,
+    Stream,
+}
+
+/// reach.ts listenMode: whether the join keeps listening after it gets in, and how.
+fn listen_mode(waking: bool, who: &Here, facts: &kiwi_core::hook_text::reach::ReachFacts) -> Mode {
+    if !waking || reach_text::woken_by(waking, facts).is_some() {
+        return Mode::Read;
+    }
+    match who.harness.as_deref() {
+        Some("grok") => Mode::Stream,
+        Some("kimi" | "cursor" | "zcode" | "agy" | "mcode") => Mode::Once,
+        _ => Mode::Read,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invite_check_matches_ts() {
+        // inviteCheck("") in TS: FNV-1a offset basis.
+        assert_eq!(invite_check(""), "811c-9dc5");
+        assert_eq!(invite_check("a"), "e40c-292c");
+    }
+
+    #[test]
+    fn handles_for_titles() {
+        assert_eq!(handle_for("My  Project!"), "my-project");
+        assert_eq!(handle_for("  "), "person");
+    }
+
+    #[test]
+    fn aliases_from_titles_and_ids() {
+        let room = "0123456789abcdefghijkl";
+        let mut ch = Map::new();
+        assert_eq!(
+            joined_alias(&ch, room, None, Some("Proj")).ok(),
+            Some("proj".into())
+        );
+        ch.insert("proj".into(), json!({"roomId": "other"}));
+        assert_eq!(
+            joined_alias(&ch, room, None, Some("Proj")).ok(),
+            Some("proj-0123".into())
+        );
+        assert_eq!(
+            joined_alias(&ch, room, None, None).ok(),
+            Some("ch-012345".into())
+        );
+        assert!(joined_alias(&ch, room, Some("proj"), None).is_err());
+    }
+
+    #[test]
+    fn harness_names_for_cards() {
+        assert_eq!(
+            canonical_harness(Some("claude")).as_deref(),
+            Some("claude-code")
+        );
+        assert_eq!(canonical_harness(Some("codex")).as_deref(), Some("codex"));
+        assert_eq!(canonical_harness(None), None);
+    }
+
+    #[test]
+    fn repairs_one_wrong_character() {
+        let owner = Identity::generate("owner");
+        let token =
+            crate::invite::mint_invite(&owner, "room1", Some("dev"), None, None, 1).unwrap();
+        let mut bad = token.clone().into_bytes();
+        bad[10] = if bad[10] == b'A' { b'B' } else { b'A' };
+        let bad = String::from_utf8(bad).unwrap();
+        assert!(!invite_fits(&bad, "room1"));
+        let (fixed, at, _, _) = repair(&bad, &|t: &str| invite_fits(t, "room1")).unwrap();
+        assert_eq!(fixed, token);
+        assert_eq!(at, 11);
+    }
+}

@@ -163,7 +163,16 @@ fn daemon_here(style: Style, json: bool, d: &tree::Daemon) -> Option<i32> {
 /// One stream line: a dashboard redraw, a listened message, a status line.
 fn frame(style: Style, json: bool, redraw: bool, listening: bool, f: &Map<String, Value>) {
     let mut out = std::io::stdout().lock();
-    if let Some(m) = f.get("message") {
+    if let Some(e) = f
+        .get("message")
+        .and_then(|m| m.get("err"))
+        .and_then(Value::as_str)
+    {
+        // A note for the person (TS wrote these to stderr): never part of stdout or --json.
+        let mut err = std::io::stderr().lock();
+        let _ = writeln!(err, "{e}");
+        let _ = err.flush();
+    } else if let Some(m) = f.get("message") {
         if json || !m.is_object() {
             let _ = writeln!(out, "{}", serde_json::to_string(m).unwrap_or_default());
         } else {

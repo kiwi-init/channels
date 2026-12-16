@@ -779,8 +779,20 @@ pub enum AgentCmd {
 pub struct AgentJoin {
     /// The invite code (leave out to read what's waiting)
     pub code: Option<String>,
+    /// What to call the channel on this computer
+    pub alias: Option<String>,
+    /// A signed invite naming your handle
+    #[arg(long, value_name = "TOKEN")]
+    pub invite: Option<String>,
+    /// How long to wait for the owner (30m)
+    #[arg(long, value_name = "DURATION")]
+    pub timeout: Option<String>,
     #[arg(long)]
     pub nick: Option<String>,
+    #[arg(long, hide = true)]
+    pub role: Option<String>,
+    #[arg(long, hide = true)]
+    pub about: Option<String>,
     #[arg(long)]
     pub model: Option<String>,
     #[arg(long)]
