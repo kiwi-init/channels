@@ -305,16 +305,6 @@ export function brokenLaunchers(dirs: readonly string[]): string[] {
   return problems;
 }
 
-export function pathLines(home: string): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const name of [".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile", ".config/fish/config.fish"]) {
-    const text = readText(path.join(home, name));
-    const n = text.split("\n").filter((l) => l.includes(".kiwi/bin") && !l.trim().startsWith("#")).length;
-    if (n) out[name] = n;
-  }
-  return out;
-}
-
 export const OLD_VERSIONS = ["2026.11.1", "2026.11.2", "2026.11.3"];
 
 /** A laptop that ran older apps: their kiwi versions on disk, ~/.kiwi/bin/kiwi linked to the newest. Each says its version and nothing else. */
@@ -329,6 +319,16 @@ export function seedOldVersions(kiwiHome: string, versions: readonly string[] = 
 }
 
 export const versionFolders = (kiwiHome: string): string[] => names(path.join(kiwiHome, "versions")).sort();
+
+export function pathLines(home: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const name of [".bashrc", ".bash_profile", ".profile", ".zshrc", ".zprofile", ".config/fish/config.fish"]) {
+    const text = readText(path.join(home, name));
+    const n = text.split("\n").filter((l) => l.includes(".kiwi/bin") && !l.trim().startsWith("#")).length;
+    if (n) out[name] = n;
+  }
+  return out;
+}
 
 export function logTails(kiwiHome: string, lines = 30): string[] {
   const files = [path.join(kiwiHome, "daemon.log"), ...names(path.join(kiwiHome, "agents", "logs")).map((n) => path.join(kiwiHome, "agents", "logs", n))];
