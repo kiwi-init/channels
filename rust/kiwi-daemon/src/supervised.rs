@@ -9,12 +9,14 @@ use kiwi_harness::{AgentEvent, HarnessKind, SessionSpec};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::Mutex;
-use tokio::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use tokio::sync::{Notify, mpsc};
 
 pub struct Supervised {
     sup: Supervisor,
     added: Mutex<HashSet<String>>,
+    active: Arc<Mutex<HashSet<String>>>,
+    ended: Arc<Notify>,
     home: PathBuf,
 }
 
@@ -133,13 +135,22 @@ fn sync_runner_session(home: &std::path::Path, channel: &str, agent: &str, sessi
 }
 
 impl Supervised {
-    /// Start the supervisor, and a task that keeps each agent's session id in the store.
     pub fn start(home: PathBuf, store: Store) -> Supervised {
         let (sup, events) = Supervisor::start(Knobs::default());
-        tokio::spawn(keep_sessions(home.clone(), store, events));
+        let active = Arc::new(Mutex::new(HashSet::new()));
+        let ended = Arc::new(Notify::new());
+        tokio::spawn(keep_sessions(
+            home.clone(),
+            store,
+            events,
+            active.clone(),
+            ended.clone(),
+        ));
         Supervised {
             sup,
             added: Mutex::new(HashSet::new()),
+            active,
+            ended,
             home,
         }
     }
@@ -209,12 +220,14 @@ impl Harness for Supervised {
         let kind = HarnessKind::from_str(&ask.harness)?;
         let id = agent_id(&ask.channel, &ask.agent);
         if self.added.lock().unwrap().insert(id.clone()) {
+            self.active.lock().unwrap().insert(id.clone());
             match self.spec(&ask, kind) {
                 Ok(spec) => self
                     .sup
                     .add(id.clone(), Launch::Headless(spec), ask.session.clone()),
                 Err(e) => {
                     self.added.lock().unwrap().remove(&id);
+                    self.active.lock().unwrap().remove(&id);
                     return Err(e);
                 }
             }
@@ -229,10 +242,30 @@ impl Harness for Supervised {
             self.sup.end(id);
         }
     }
+
+    fn is_live(&self, channel: &str, agent: &str) -> bool {
+        let id = agent_id(channel, agent);
+        self.active.lock().unwrap().contains(&id)
+    }
+
+    fn ended_notify(&self) -> Option<Arc<Notify>> {
+        Some(self.ended.clone())
+    }
 }
 
-async fn keep_sessions(home: PathBuf, store: Store, mut events: mpsc::UnboundedReceiver<SupEvent>) {
+async fn keep_sessions(
+    home: PathBuf,
+    store: Store,
+    mut events: mpsc::UnboundedReceiver<SupEvent>,
+    active: Arc<Mutex<HashSet<String>>>,
+    ended: Arc<Notify>,
+) {
     while let Some(e) = events.recv().await {
+        if let SupEvent::Ended { agent } = &e {
+            active.lock().unwrap().remove(agent);
+            ended.notify_waiters();
+            continue;
+        }
         match &e {
             SupEvent::Agent { agent, event } => {
                 if let Some((_, name)) = split(agent) {
