@@ -291,6 +291,52 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
 }
 
 /// A usage mistake: clap's message, then the command that shows how.
+fn typos(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            d[i][j] = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+fn near_command(word: &str, names: &[String]) -> Option<String> {
+    let w = word.to_lowercase();
+    let most = if w.chars().count() <= 4 { 1 } else { 2 };
+    let mut best: Option<&String> = None;
+    let mut best_at = most + 1;
+    let mut tied = false;
+    for name in names {
+        if name.chars().count() < 3 {
+            continue;
+        }
+        let at = typos(&w, name);
+        if at < best_at {
+            best = Some(name);
+            best_at = at;
+            tied = false;
+        } else if at == best_at {
+            tied = true;
+        }
+    }
+    if tied { None } else { best.cloned() }
+}
+
 fn usage(e: clap::Error, argv: &[String]) -> i32 {
     use clap::error::ErrorKind;
     if matches!(
@@ -301,6 +347,24 @@ fn usage(e: clap::Error, argv: &[String]) -> i32 {
     ) {
         let _ = e.print();
         return 0;
+    }
+    if e.kind() == ErrorKind::InvalidSubcommand
+        && let Some(clap::error::ContextValue::String(wrong)) =
+            e.get(clap::error::ContextKind::InvalidSubcommand)
+        && argv.iter().find(|a| !a.starts_with('-')) == Some(wrong)
+    {
+        let names: Vec<String> = tree::lean()
+            .get_subcommands()
+            .map(|c| c.get_name().to_owned())
+            .collect();
+        let line = match near_command(wrong, &names) {
+            Some(near) => format!(
+                "kiwi: unknown command \"{wrong}\": did you mean kiwi {near}? (see: kiwi help)"
+            ),
+            None => format!("kiwi: unknown command \"{wrong}\" (see: kiwi help)"),
+        };
+        let _ = writeln!(std::io::stderr(), "{line}");
+        return 1;
     }
     if e.kind() == ErrorKind::UnknownArgument
         && let Some(clap::error::ContextValue::String(arg)) =
