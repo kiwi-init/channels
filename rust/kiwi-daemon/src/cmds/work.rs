@@ -1218,6 +1218,7 @@ async fn task_goal(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     };
     let seat = seat(shared, c)?;
     let mut s = seat.lock().await;
+    s.look_again();
     let head = s
         .name_goal(&shared.store, ask, name.as_deref())
         .await
@@ -1415,6 +1416,7 @@ async fn task_steps(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let edit = step_edit_from_args(c).map_err(fail)?;
     let mut s = seat.lock().await;
+    s.look_again();
     let state = s
         .task_steps(&shared.store, id, edit)
         .await
@@ -1590,6 +1592,7 @@ async fn task_delete(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     };
     let seat = seat(shared, c)?;
     let mut s = seat.lock().await;
+    s.look_again();
     s.task_delete(&shared.store, id, why.as_deref())
         .await
         .map_err(|e| fail(e.text()))?;
