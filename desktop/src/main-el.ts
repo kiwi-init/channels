@@ -4,7 +4,6 @@ import path from "node:path";
 import {
   app,
   BrowserWindow,
-  crashReporter,
   dialog,
   ipcMain,
   nativeTheme,
@@ -64,8 +63,8 @@ const search = (): string => (v2Offered(trackOf(store.track, app.getVersion()), 
 app.setName("Channels");
 app.setPath("userData", path.join(dataDir, "web"));
 app.setAppLogsPath(path.join(dataDir, "logs"));
-app.setPath("crashDumps", path.join(dataDir, "crashes"));
-crashReporter.start({ uploadToServer: false });
+// No crash reporter: its handler process outlived the app on Linux and macOS, and the minidumps it kept were never
+// read or sent. Main-process errors go to main.log and a crashed page is handled in page-crash.ts.
 
 protocol.registerSchemesAsPrivileged([{ scheme: PAGE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
 
@@ -322,6 +321,8 @@ else {
   });
   void app.whenReady().then(async () => {
     fs.mkdirSync(dataDir, { recursive: true });
+    // Minidumps an older app's crash reporter kept: nothing reads them.
+    void fs.promises.rm(path.join(dataDir, "crashes"), { recursive: true, force: true }).catch(() => undefined);
     await openTheStore();
     const relay = normalizeRelay(fromEnv("KIWI_EL_RELAY") ?? "");
     if (relay && !brokenStore()) mutate((s) => void (s.relayUrl = relay));
