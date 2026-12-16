@@ -323,7 +323,7 @@ async fn drive(
     said: &Said,
 ) -> Result<(), Failure> {
     let launcher = driver::TmuxLauncher::new(shared);
-    match recipe::recipe_for(&seat.harness, &seat.env) {
+    match recipe::recipe_for(&seat.harness, &seat.env, &seat.dir) {
         Some(recipe) => driver::cycles(shared, seat, stop, said, recipe.as_ref(), &launcher).await,
         None => Err(fail(format!("the loop doesn't start {} yet", seat.harness))),
     }
@@ -401,7 +401,9 @@ pub fn running(shared: &Shared) -> Vec<Value> {
 }
 
 pub mod claude;
+pub mod codex;
 pub mod driver;
+pub mod files;
 pub mod recipe;
 
 #[cfg(test)]

@@ -1370,20 +1370,23 @@ async fn join_code(
     let budget = || Duration::from_millis((deadline - now_ms()).max(0) as u64);
     let not_yet = || {
         die_code(
-            format!("the owner hasn't opened your request yet. This isn't an error: {again} to keep waiting (same request)."),
+            format!(
+                "the owner hasn't opened your request yet. This isn't an error: {again} to keep waiting (same request)."
+            ),
             3,
         )
     };
-    let pinned = match tokio::time::timeout(budget(), j::pinned_info(&relay, &room, &jc.owner_fp)).await {
-        Ok(r) => r.map_err(|e| {
-            done_asking();
-            die(e)
-        })?,
-        Err(_) => {
-            done_asking();
-            return Err(not_yet());
-        }
-    };
+    let pinned =
+        match tokio::time::timeout(budget(), j::pinned_info(&relay, &room, &jc.owner_fp)).await {
+            Ok(r) => r.map_err(|e| {
+                done_asking();
+                die(e)
+            })?,
+            Err(_) => {
+                done_asking();
+                return Err(not_yet());
+            }
+        };
     let forget_our_key = |id: &Identity, created: bool| {
         let still = crate::keys::ProtoKeys {
             home: home.to_path_buf(),
@@ -1396,9 +1399,10 @@ async fn join_code(
     };
     let mut admitted: Option<(i64, Map<String, Value>, bool)> = None;
     if had_key {
-        if let Ok(Some((epoch, keys))) = tokio::time::timeout(budget(), resume(&relay, &room, &pinned, &id))
-            .await
-            .unwrap_or(Ok(None))
+        if let Ok(Some((epoch, keys))) =
+            tokio::time::timeout(budget(), resume(&relay, &room, &pinned, &id))
+                .await
+                .unwrap_or(Ok(None))
         {
             let local_keys = channels
                 .values()
@@ -2105,7 +2109,11 @@ pub(crate) enum Mode {
 }
 
 /// reach.ts listenMode: whether the join keeps listening after it gets in, and how.
-pub(crate) fn listen_mode(waking: bool, who: &Here, facts: &kiwi_core::hook_text::reach::ReachFacts) -> Mode {
+pub(crate) fn listen_mode(
+    waking: bool,
+    who: &Here,
+    facts: &kiwi_core::hook_text::reach::ReachFacts,
+) -> Mode {
     if !waking || reach_text::woken_by(waking, facts).is_some() {
         return Mode::Read;
     }

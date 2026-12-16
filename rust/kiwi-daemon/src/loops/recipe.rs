@@ -74,13 +74,17 @@ pub trait Recipe: Send + Sync {
 }
 
 /// The recipe for a loop harness, once it has one. `env` is the environment of the command that
-/// started the loop: where a harness keeps its files can follow it.
+/// started the loop: where a harness keeps its files can follow it. `dir` is the seat's folder,
+/// where its sessions start.
 pub fn recipe_for(
     harness: &str,
     env: &std::collections::BTreeMap<String, String>,
+    dir: &Path,
 ) -> Option<Arc<dyn Recipe>> {
+    let _ = dir;
     match harness {
         "claude" => Some(Arc::new(super::claude::Claude::new(env))),
+        "codex" => Some(Arc::new(super::codex::Codex::new(env))),
         _ => None,
     }
 }

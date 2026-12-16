@@ -209,7 +209,9 @@ async fn memory_set(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 /// as it is; any other key is a memory note.
 async fn note(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let Some(key) = pos(c, 0) else {
-        return Err(fail("usage: channels note KEY [VALUE] [--ttl 7d] [--clear]"));
+        return Err(fail(
+            "usage: channels note KEY [VALUE] [--ttl 7d] [--clear]",
+        ));
     };
     let clear = c.args.get("clear").and_then(Value::as_bool) == Some(true);
     if !kiwi_core::memory::is_setting_key(key) {

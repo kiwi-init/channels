@@ -511,7 +511,7 @@ fn mimo_installed(path: &Path) -> bool {
     false
 }
 
-fn extra_installed(h: &str, env: &Map<String, Value>) -> bool {
+pub(crate) fn extra_installed(h: &str, env: &Map<String, Value>) -> bool {
     let Some(path) = harness_path(h, env) else {
         return false;
     };
