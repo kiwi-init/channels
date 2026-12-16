@@ -4,7 +4,7 @@
 //! (`T7`) and every open question (`#123`).
 
 use crate::state::types::Task;
-use crate::wire_tmp::TaskState;
+use crate::wire::TaskState;
 
 const OPEN: &[TaskState] = &[TaskState::Todo, TaskState::Doing, TaskState::Review];
 pub const HANDOVER_OPEN: &[TaskState] = &[

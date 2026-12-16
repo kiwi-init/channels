@@ -13,6 +13,9 @@ pub mod clocks;
 pub mod compact;
 pub mod duty_notes;
 pub mod expiry;
+pub mod fold;
+pub mod fold_events;
+pub mod fold_on;
 pub mod github;
 pub mod landing_steps;
 pub mod lead;
@@ -24,7 +27,6 @@ pub mod repos;
 pub mod reset;
 pub mod rooms;
 pub mod same;
-pub mod shims_c;
 pub mod specs;
 pub mod tasks;
 #[cfg(test)]

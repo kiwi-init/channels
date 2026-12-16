@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::js;
 use crate::state::types::ChannelState;
-use crate::wire_tmp::{Card, MAX_REPOS, repo_re};
+use crate::wire::{Card, MAX_REPOS, repo_re};
 
 /// The repos in a `repos.set` list: well-formed ones, each once whatever its case, at most
 /// `MAX_REPOS`.

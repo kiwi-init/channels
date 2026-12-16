@@ -1,23 +1,14 @@
-//! TEMPORARY: the protocol types kiwi-core reads, mirrored from
-//! `packages/core/src/protocol.ts` until kiwi-proto's `wire::{Message, Event}`
-//! land. Names match what kiwi-proto announced, so switching is an import change.
+//! The protocol types kiwi-core reads, mirrored from `packages/core/src/protocol.ts`.
+//!
+//! [`Message`] is the fold's view of a message: the event stays raw JSON (`ev`) because the
+//! fold reads events field by field the way TypeScript does, malformed ones included. Callers
+//! holding kiwi-proto's typed [`kiwi_proto::message::Message`] convert with `TryFrom`, which
+//! keeps every field as sent. Types kiwi-proto already shares exactly ([`Trust`]) come from it.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// How far to trust who a message says it's from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Trust {
-    Verified,
-    Forged,
-    Refused,
-}
-
-/// Whether a message is one to leave out: forged, or against what the owner allows.
-pub fn ignored(trust: Option<Trust>) -> bool {
-    matches!(trust, Some(Trust::Forged | Trust::Refused))
-}
+pub use kiwi_proto::message::{Trust, ignored};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -266,6 +257,17 @@ fn lenient_seqs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<i64
     let v = Value::deserialize(d)?;
     Ok(v.as_array()
         .map(|a| a.iter().filter_map(Value::as_i64).collect()))
+}
+
+/// A message kiwi-proto read, as the fold reads it. The event goes back to the JSON it came
+/// from (kiwi-proto keeps unknown and malformed events whole), so nothing is lost; this fails
+/// only on values the fold's integer fields can't hold (a fractional `ts`, a seq past `i64`).
+impl TryFrom<&kiwi_proto::message::Message> for Message {
+    type Error = serde_json::Error;
+
+    fn try_from(m: &kiwi_proto::message::Message) -> Result<Self, Self::Error> {
+        serde_json::from_value(serde_json::to_value(m)?)
+    }
 }
 
 impl Message {
@@ -754,4 +756,114 @@ impl Message {
     pub fn is_pick(&self) -> bool {
         self.pick == Some(true)
     }
+}
+
+// ---- added by fold port D ----
+// Protocol helpers and constants the fold reads, copied from `packages/core/src/protocol.ts`.
+
+pub const MAX_GOAL_NAME: usize = 80;
+/// `MAX_AREAS`: how many areas a route may name.
+pub const MAX_AREAS: usize = 20;
+pub const MAX_ROOMS: usize = 50;
+pub const MAX_CHARTER: usize = 2000;
+pub const MAX_NICKNAME: usize = 40;
+pub const MAX_TAGS: usize = 40;
+pub const PROOF_MAX: usize = 50;
+pub const TASK_TITLE_MAX_LENGTH: usize = 200;
+pub const HANDOVER_CHECKPOINT_OPS: i64 = 34;
+pub const EVENT_OPS_VERSION: i64 = 36;
+pub const FOLD_RULES: i64 = 36;
+
+/// `olderRules(base)`: a base folded under rules older than these.
+pub fn older_rules(rules: Option<i64>) -> bool {
+    rules.unwrap_or(0) < FOLD_RULES
+}
+
+/// `isOverlay(m)`: a reaction, an edit or a delete.
+pub fn is_overlay(m: &Message) -> bool {
+    m.kind == "event"
+        && matches!(
+            m.ev.as_ref()
+                .and_then(|e| e.get("op"))
+                .and_then(Value::as_str),
+            Some("react" | "msg.edit" | "msg.delete")
+        )
+}
+
+/// `editable(m)`: a plain chat message its author may edit or delete.
+pub fn editable(m: &Message) -> bool {
+    let set = |k: &str| truthy(m.rest.get(k));
+    (m.kind == "msg" || m.kind == "done")
+        && m.ev.as_ref().is_none_or(Value::is_null)
+        && !m.esc.unwrap_or(false)
+        && m.choices.is_none()
+        && !set("step")
+        && !set("stepReply")
+        && !set("permission")
+        && !set("perm")
+        && !set("settled")
+        && !set("handoff")
+}
+
+/// `powerChange(ev)`: which power a power.set names, and whether it gives it.
+pub fn power_change(ev: &Value) -> (Power, bool) {
+    let power = match ev.get("power").and_then(Value::as_str) {
+        Some("addsAgents") => Power::AddsAgents,
+        Some("answersDecisions") => Power::AnswersDecisions,
+        _ => Power::ManagesAgents,
+    };
+    let on = match ev.get("on") {
+        Some(Value::Bool(b)) => *b,
+        Some(v) if !v.is_null() => truthy(Some(v)),
+        _ => truthy(ev.get("managesAgents")),
+    };
+    (power, on)
+}
+
+/// `ROOM_ID_RE`: `^[a-z0-9][a-z0-9-]{0,31}$`.
+pub fn room_id_ok(id: &str) -> bool {
+    let b = id.as_bytes();
+    !b.is_empty()
+        && b.len() <= 32
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b[1..]
+            .iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// `hasLanding(then)`.
+pub fn has_landing(then: Option<&str>) -> bool {
+    then.is_some_and(|t| t != "none")
+}
+
+/// `cleanForkedFrom(x)`: a fork mark, kept only when well formed.
+pub fn clean_forked_from(x: Option<&Value>) -> Option<ForkedFrom> {
+    let f = x?.as_object()?;
+    let room = f.get("room")?.as_str()?;
+    if room.is_empty()
+        || crate::js::len(room) > 64
+        || room.chars().any(|c| (c as u32) <= 0x1f || c == '\u{7f}')
+    {
+        return None;
+    }
+    let at = f.get("at")?;
+    let at = at
+        .as_i64()
+        .filter(|a| *a >= 0 && *a <= 9_007_199_254_740_991)?;
+    Some(ForkedFrom {
+        room: room.to_owned(),
+        at,
+    })
+}
+
+/// Evidence that an approval holds at a new head.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptEvidence {
+    pub head: String,
+    pub approved: String,
+    pub how: KeptHow,
+    pub repo: String,
+    #[serde(rename = "ref")]
+    pub ref_: String,
+    pub tip: String,
 }

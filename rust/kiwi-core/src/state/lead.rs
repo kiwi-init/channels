@@ -3,7 +3,7 @@
 use crate::js;
 use crate::state::compact::{HANDOVER_OPEN, unnamed_asks, unnamed_tasks};
 use crate::state::types::{ChannelState, Task};
-use crate::wire_tmp::{CHECKPOINT_MAX_LENGTH, TaskState};
+use crate::wire::{CHECKPOINT_MAX_LENGTH, TaskState};
 
 const PREFIX: &str = "lead checkpoint/";
 
@@ -73,7 +73,7 @@ pub fn lead_checkpoint_key_refusal(key: &str, from: &str, ttl: Option<i64>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire_tmp::Message;
+    use crate::wire::Message;
     use serde_json::json;
 
     fn task(id: i64, state: &str) -> Task {

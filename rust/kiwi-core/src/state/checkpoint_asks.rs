@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::checkpoint_schedule::{CheckpointDaily, within_window};
 use crate::serde_util::OMap;
-use crate::state::shims_c::{is_person, lead_checkpoint_key};
+use crate::state::lead::lead_checkpoint_key;
+use crate::state::people::is_person;
 use crate::state::types::{ChannelState, CheckpointAsk, Fact, Member, MemberKind, Task};
-use crate::wire_tmp::{CheckpointOwed, TaskState};
+use crate::wire::{CheckpointOwed, TaskState};
 
 const CHECKPOINT_ASKS_KEPT: usize = 20;
 pub const CHECKPOINT_ASK_TTL_MS: i64 = 86_400_000;

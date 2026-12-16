@@ -67,8 +67,11 @@ pub fn timed_of(step: &LandingStep) -> Option<(&str, i64, Option<i64>)> {
     }
 }
 
-/// An edit to a task's steps, as `steps.edit` carries it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// An edit to a task's steps, as `steps.edit` carries it. Its serde form is the wire's
+/// (`kind`-tagged); reading it that way checks only the fields it holds, as the fold's
+/// `ev.edit as StepEdit` does.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
 pub enum StepEdit {
     Add {
         step: StepSpec,
@@ -359,6 +362,13 @@ pub fn then_changed(steps: Option<&[LandingStep]>, then: &str) -> bool {
     have.len() != want.len() || have.iter().zip(&want).any(|(h, w)| *h != w.words)
 }
 
+/// The index of the first step still open (`currentStep`, for callers that change it).
+pub fn current_step_index(steps: Option<&[LandingStep]>) -> Option<usize> {
+    steps?
+        .iter()
+        .position(|s| matches!(s.progress, StepProgress::Open { .. }))
+}
+
 /// The first step still open.
 pub fn current_step(steps: Option<&[LandingStep]>) -> Option<&LandingStep> {
     steps?
@@ -382,15 +392,16 @@ pub fn mint_steps(step_count: &mut Option<i64>, specs: &[StepSpec]) -> Vec<Landi
                 words: spec.words.clone(),
                 by: spec.by.clone(),
                 detector: spec.detector.clone(),
+                // TS spreads the spec, so a spec that carries `until` or `due` keeps it.
                 wait: spec.wait.as_ref().map(|w| StepWait::Timed {
                     reason: w.reason.clone(),
                     ms: w.ms,
-                    until: None,
+                    until: w.until,
                 }),
                 run: spec.run.as_ref().map(|r| StepRun {
                     id: r.id.clone(),
                     expected: r.expected,
-                    due: None,
+                    due: r.due,
                 }),
                 hold: None,
                 from: None,
@@ -577,27 +588,30 @@ pub fn parse_span(said: &str) -> Option<i64> {
     span_of(ms).then_some(ms)
 }
 
-/// `Math.round`: halves go up.
-fn js_round(x: f64) -> f64 {
-    let f = x.floor();
-    if x - f >= 0.5 { f + 1.0 } else { f }
-}
-
 /// A span as short text: `2d`, `6h`, `90m`.
 pub fn span_text(ms: i64) -> String {
-    if ms % UNIT_D == 0 {
-        return format!("{}d", ms / UNIT_D);
+    span_text_of(ms as f64)
+}
+
+/// `spanText(ms)` over any JavaScript number (an event's raw `ms` may be fractional or NaN).
+pub fn span_text_of(ms: f64) -> String {
+    use crate::format::{js_round, num_text};
+    let d = UNIT_D as f64;
+    let h = UNIT_H as f64;
+    let m = UNIT_M as f64;
+    if ms % d == 0.0 {
+        return format!("{}d", num_text(ms / d));
     }
-    if ms % UNIT_H == 0 {
-        return format!("{}h", ms / UNIT_H);
+    if ms % h == 0.0 {
+        return format!("{}h", num_text(ms / h));
     }
-    if ms >= 2 * UNIT_D {
-        return format!("{}d", js_round(ms as f64 / UNIT_D as f64));
+    if ms >= 2.0 * d {
+        return format!("{}d", num_text(js_round(ms / d)));
     }
-    if ms >= 2 * UNIT_H {
-        return format!("{}h", js_round(ms as f64 / UNIT_H as f64));
+    if ms >= 2.0 * h {
+        return format!("{}h", num_text(js_round(ms / h)));
     }
-    format!("{}m", js_round(ms as f64 / UNIT_M as f64).max(1.0))
+    format!("{}m", num_text(js_round(ms / m).max(1.0)))
 }
 
 #[cfg(test)]

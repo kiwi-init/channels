@@ -8,7 +8,7 @@ use indexmap::IndexSet;
 use crate::js;
 use crate::state::people::is_person;
 use crate::state::types::{ChannelState, MemberKind};
-use crate::wire_tmp::Card;
+use crate::wire::Card;
 
 const TAG_MAX: usize = 40;
 

@@ -3,9 +3,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::js;
-use crate::shims_e::{MAX_AREAS, fits, is_person};
+use crate::needs::fits;
+use crate::state::people::is_person;
 use crate::state::{ChannelState, Task};
-use crate::wire_tmp::TaskState;
+use crate::wire::MAX_AREAS;
+use crate::wire::TaskState;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -245,7 +247,7 @@ pub fn task_candidates(state: &ChannelState, id: i64) -> Vec<Candidate> {
         .filter(|m| {
             m.active
                 && !is_person(m)
-                && (needs.is_empty() || fits(m.card.as_ref().map(|c| &c.card), needs).0)
+                && (needs.is_empty() || fits(m.card.as_ref().map(|c| &c.card), needs).ok)
         })
         .map(|m| {
             let mut hits: Vec<(&Task, Why, i64)> = Vec::new();

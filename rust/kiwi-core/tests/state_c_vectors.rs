@@ -7,16 +7,19 @@ use std::cell::RefCell;
 use std::io::Read;
 
 use kiwi_core::ChannelState;
+use kiwi_core::checks::CheckArtifact;
 use kiwi_core::js;
+use kiwi_core::prs::pr_of_task;
 use kiwi_core::serde_util::OMap;
 use kiwi_core::state::asks::{
-    Anchors, Handed, ask_groups, ask_of_message, ask_refusal, decided_on_work, direct_thread_start,
-    handed_to, held_by, lead_for_ask, lead_holds_for, open_asks_on_work, read_handed_over,
+    Anchors, AskLookup, Handed, ask_groups, ask_of_message, ask_refusal, decided_on_work,
+    direct_thread_start, handed_to, held_by, lead_for_ask, lead_holds_for, open_asks_on_work,
+    read_handed_over,
 };
 use kiwi_core::state::checkpoint_asks::{checkpoint_ask_for, checkpoint_ask_status, owed_by};
 use kiwi_core::state::clocks::{
-    Mark, Nudge, NudgeWho, TickMark, Wake, nudge, party_of_key, rolled, tick, timed_step,
-    wait_active, wait_ended_by, wake_got,
+    ClockView, Mark, Nudge, NudgeWho, TickMark, Wake, nudge, party_of_key, rolled, tick,
+    timed_step, wait_active, wait_ended_by, wake_got,
 };
 use kiwi_core::state::landing_steps::{
     Editor, Pause, StepMark, StepView, edit_steps, held_step, landed_refusal, migrate_checks,
@@ -29,7 +32,6 @@ use kiwi_core::state::places::{
 };
 use kiwi_core::state::reset::{ResetEv, no_reviewer, reset_line, reset_refusal};
 use kiwi_core::state::rooms::{find_room, room_name, spec_room};
-use kiwi_core::state::shims_c::{CheckArtifact, StepEdit, pr_of_task};
 use kiwi_core::state::specs::{
     changed_since_approval, closes_on_its_own, done_when, free_agents, on_spec, spec_queue,
     spec_stage, spec_title, spec_title_of, task_spec_refusal, tick_done_when, unanswered_comments,
@@ -42,8 +44,9 @@ use kiwi_core::state::tasks::{
 use kiwi_core::state::types::{
     AskHead, MemberKind, Place, Room, Spec, SpecApproved, SpecMark, StepSpec, StepWaitSpec, Task,
 };
+use kiwi_core::steps::StepEdit;
 use kiwi_core::task_snapshot::{SnapshotFacts, snapshot_lines, well_formed_snapshot};
-use kiwi_core::wire_tmp::{Verdict, WakeGot, WakeSeen};
+use kiwi_core::wire::{Verdict, WakeGot, WakeSeen};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -419,14 +422,19 @@ fn task_facts(st: &ChannelState, now: i64, t: &Task, want: &Value, d: &mut Diffs
 
     eq(
         "rolled",
-        json!([now, now + 3 * QUIET, t.created_at].map(|x| j(rolled(st, t, x, None)))),
+        json!([now, now + 3 * QUIET, t.created_at].map(|x| j(rolled(
+            &ClockView::of(st),
+            t,
+            x,
+            None
+        )))),
     );
     eq(
         "tick",
         json!([None, owner, lead, t.review.as_deref()].map(|by| {
             let mut c = t.clone();
             tick(
-                st,
+                &ClockView::of(st),
                 &mut c,
                 TickMark {
                     seq: head,
@@ -445,7 +453,7 @@ fn task_facts(st: &ChannelState, now: i64, t: &Task, want: &Value, d: &mut Diffs
     eq(
         "waitEnded",
         json!([owner, lead, Some("nobody")].map(|by| wait_ended_by(
-            st,
+            &ClockView::of(st),
             t,
             by.unwrap_or("x"),
             now,
@@ -462,7 +470,7 @@ fn task_facts(st: &ChannelState, now: i64, t: &Task, want: &Value, d: &mut Diffs
         j(t.steps
             .iter()
             .flatten()
-            .map(|s| run_sight(&st.github, t, s))
+            .map(|s| format!("{:?}", run_sight(&st.github, t, s)).to_lowercase())
             .collect::<Vec<_>>()),
     );
     eq(
@@ -691,7 +699,7 @@ fn task_facts(st: &ChannelState, now: i64, t: &Task, want: &Value, d: &mut Diffs
         ]),
     );
 
-    if let Some(clock) = rolled(st, t, now, None) {
+    if let Some(clock) = rolled(&ClockView::of(st), t, now, None) {
         let party = party_of_key(&clock.key);
         let agent_queue = |n: &str| {
             st.members
@@ -728,12 +736,18 @@ fn task_facts(st: &ChannelState, now: i64, t: &Task, want: &Value, d: &mut Diffs
                         day: Some(if k > 40 { 1 } else { 0 }),
                         wake: (k == 2).then_some(WakeSeen::None),
                     };
-                    let why = nudge(st, &mut c, &ev, Mark { seq: head, at, by }, &who);
+                    let why = nudge(
+                        &ClockView::of(st),
+                        &mut c,
+                        &ev,
+                        Mark { seq: head, at, by },
+                        &who,
+                    );
                     nudges.push(json!([step, k, by, why, j(&c.clock)]));
                     if why.is_none() && step == 1 {
                         let mut w = c.clone();
                         let got = wake_got(
-                            st,
+                            &ClockView::of(st),
                             &mut w,
                             Wake {
                                 mover: &party,
@@ -760,7 +774,7 @@ fn task_facts(st: &ChannelState, now: i64, t: &Task, want: &Value, d: &mut Diffs
             wake: None,
         };
         let why = nudge(
-            st,
+            &ClockView::of(st),
             &mut c,
             &ev,
             Mark {
@@ -848,6 +862,7 @@ fn task_facts(st: &ChannelState, now: i64, t: &Task, want: &Value, d: &mut Diffs
                     wait: Some(StepWaitSpec {
                         reason: "r".into(),
                         ms: 5000,
+                        until: None,
                     }),
                     run: None,
                 },
@@ -966,7 +981,7 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
                     "ask": sp.ask,
                     "stage": spec_stage(&st.tasks, sp),
                     "on": on_spec(st, sp.ask),
-                    "closes": closes_on_its_own(st, sp),
+                    "closes": closes_on_its_own(&st.tasks, sp),
                     "unanswered": names.iter().map(|n| unanswered_comments(sp, n)).collect::<Vec<_>>(),
                 }))
                 .collect::<Vec<_>>()
@@ -983,7 +998,7 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
         "askOf",
         json!(
             seqs.iter()
-                .map(|q| ask_of_message(st, *q))
+                .map(|q| ask_of_message(&AskLookup::of(st), *q))
                 .collect::<Vec<_>>()
         ),
     );

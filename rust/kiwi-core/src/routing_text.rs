@@ -1,7 +1,10 @@
 //! Port of packages/core/src/routing-text.ts: who has a task's context, in words.
 
+use crate::membership::inline_text;
+use crate::needs::missing_for;
 use crate::routing::{BUSY_QUEUE, Candidate, Reason, Why, pick_for};
-use crate::shims_e::{inline_text, is_person, missing_for, task_id};
+use crate::state::people::is_person;
+use crate::state::tasks::task_id;
 use crate::state::{ChannelState, MemberKind, Task};
 
 fn why_text(w: &Why) -> String {

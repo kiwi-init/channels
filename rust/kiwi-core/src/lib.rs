@@ -28,13 +28,12 @@ pub mod routing_text;
 pub mod schedules;
 pub mod scopes;
 pub mod serde_util;
-pub mod shims_e;
 pub mod spawn_harnesses;
 pub mod spec_lines;
 pub mod stage;
 pub mod state;
 pub mod steps;
 pub mod task_snapshot;
-pub mod wire_tmp;
+pub mod wire;
 
 pub use state::ChannelState;

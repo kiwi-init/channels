@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::js;
 pub use crate::state::types::{SCOPES, Scope};
-use crate::wire_tmp::{Kind, Message};
+use crate::wire::{Kind, Message};
 
 impl Scope {
     /// The scope's name on the wire.

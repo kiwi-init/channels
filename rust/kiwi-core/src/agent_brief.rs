@@ -3,7 +3,9 @@
 //! brief (src/headless/brief.ts); both are `brief.ts` in TS.
 
 use crate::format::may_do;
-use crate::shims_e::{can_post, memory_rule, persona_lines, preset_of};
+use crate::memory::memory_rule;
+use crate::personality::persona_lines;
+use crate::scopes::{Preset, can_post, preset_of};
 use crate::state::{Persona, Scope};
 
 /// The commands the brief names, as `mc` (the command this agent types) plus each one.
@@ -99,7 +101,7 @@ pub fn brief_text(b: &Brief) -> String {
     let limited = b
         .scopes
         .as_deref()
-        .is_some_and(|s| preset_of(s) != Some("full"));
+        .is_some_and(|s| preset_of(s) != Some(Preset::Full));
     let scopes: &[Scope] = b.scopes.as_deref().unwrap_or(&[]);
     let some = |s: &Option<String>| s.clone().filter(|x| !x.is_empty());
     let mut parts: Vec<Option<String>> = vec![

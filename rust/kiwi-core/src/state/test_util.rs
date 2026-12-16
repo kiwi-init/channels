@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use crate::state::types::{Member, Task};
-use crate::wire_tmp::Message;
+use crate::wire::Message;
 
 /// An active member of the given kind ("human", "agent" or "computer").
 pub fn member(name: &str, kind: &str) -> Member {
