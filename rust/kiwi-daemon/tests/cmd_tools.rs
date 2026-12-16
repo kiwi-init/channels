@@ -204,3 +204,10 @@ fn a_different_kiwi_on_path_is_reported_with_its_version() {
     );
     assert!(mismatch.is_some(), "expected a version mismatch: {found:?}");
 }
+
+#[test]
+fn doctor_exit_code_is_one_only_when_a_finding_needs_fixing() {
+    use kiwi_core::doctor::exit_code;
+    assert_eq!(exit_code(&[Finding::ok("a")]), 0);
+    assert_eq!(exit_code(&[Finding::ok("a"), Finding::fix("b", "c")]), 1);
+}

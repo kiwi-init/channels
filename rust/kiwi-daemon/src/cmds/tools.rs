@@ -398,5 +398,11 @@ fn doctor(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
     let findings = doctor_findings(&shared.home, &c.env, &exe);
-    done(dr::render(&findings), dr::to_json(&findings))
+    // TS exits 1 when a finding needs fixing; the CLI takes the exit code from `exit`.
+    let exit = dr::exit_code(&findings);
+    Ok(json!({
+        "text": dr::render(&findings),
+        "data": dr::to_json(&findings),
+        "exit": exit,
+    }))
 }
