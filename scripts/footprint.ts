@@ -788,7 +788,7 @@ async function main(): Promise<void> {
     const quitAt = Date.now();
     let forced = false;
     let left = await snap();
-    while (Date.now() - quitAt < 30_000 && left.some((p) => p.kind === "app")) {
+    while (Date.now() - quitAt < 30_000 && left.some((p) => p.kind === "app" && p.role !== "app crashpad-handler")) {
       await Bun.sleep(1_000);
       left = await snap();
       // On Windows a close only sends the app to the tray, and a user quits from the tray menu, which this run can't
@@ -799,7 +799,10 @@ async function main(): Promise<void> {
         notes.push("Windows: the app went to the tray on close, so its main process was ended with taskkill /F after 10 s.");
       }
     }
-    if (app?.pid) notes.push(`The app took ${((Date.now() - quitAt) / 1000).toFixed(0)} s to quit${left.some((p) => p.kind === "app") ? " and was still running after 30 s" : ""}.`);
+    if (app?.pid)
+      notes.push(
+        `The app took ${((Date.now() - quitAt) / 1000).toFixed(0)} s to quit${left.some((p) => p.kind === "app" && p.role !== "app crashpad-handler") ? " and was still running after 30 s" : ""}.`,
+      );
     await Bun.sleep(5_000);
     left = await snap();
     // Chromium's crash reporter sometimes outlives the app on macOS for a while: count it on its own so a stray app or
