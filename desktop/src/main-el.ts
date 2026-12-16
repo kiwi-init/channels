@@ -37,7 +37,7 @@ import { elKeySources, keyService } from "./keys-el.ts";
 import { answerKeys } from "./keys-host.ts";
 import type { FromWorker } from "./keys-shim.ts";
 import { catchMainErrors, logMainError } from "./main-log.ts";
-import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
+import { linuxTrayHost, makeTray, setMenu, type ElTray } from "./menus-el.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store } from "./store.ts";
@@ -339,13 +339,19 @@ else {
     createWindow();
     const link = linkIn(process.argv);
     if (link) handleDeepLink(link);
-    const tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());
+    let tray: ElTray | null = null;
+    try {
+      tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());
+    } catch (e) {
+      // Without a tray the app still checks for updates, and closing the window quits it instead of hiding it out of reach.
+      logMainError(e);
+    }
     startUpdates((u) => {
       host.push("update", u);
-      tray.refresh(u);
+      tray?.refresh(u);
     });
-    attachTrayUnread((count) => tray.unread(count));
-    if (process.platform === "linux") hideOnClose = closeAction(await linuxTrayHost(), process.env) === "hide";
-    else hideOnClose = true;
+    attachTrayUnread((count) => tray?.unread(count));
+    if (process.platform === "linux") hideOnClose = tray !== null && closeAction(await linuxTrayHost(), process.env) === "hide";
+    else hideOnClose = mac || tray !== null;
   });
 }
