@@ -198,18 +198,18 @@ fn runnable(p: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(p) else {
         return false;
     };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    meta.is_file() && runnable_mode(&meta)
+}
+
+#[cfg(unix)]
+fn runnable_mode(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn runnable_mode(_meta: &std::fs::Metadata) -> bool {
+    true
 }
 
 /// Every runnable `kiwi` on PATH, first first, each real file once (TS kiwisOnPath).
