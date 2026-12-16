@@ -86,6 +86,33 @@ pub fn seat_for(
             }
         }
     }
+    if let Some(a) = &given_as {
+        let mut dir = Some(cwd);
+        while let Some(d) = dir {
+            let channels: Vec<String> = {
+                let mut v: Vec<String> = crate::hooks::config::seats_at(&cfg, &d.to_string_lossy())
+                    .iter()
+                    .filter_map(|b| b.get("alias")?.as_str().map(str::to_string))
+                    .collect();
+                v.sort();
+                v.dedup();
+                v
+            };
+            if channels.len() == 1 {
+                return Ok((channels[0].clone(), a.clone()));
+            }
+            if channels.len() > 1 {
+                break;
+            }
+            dir = d.parent();
+        }
+        if let Some(ch_map) = cfg.get("channels").and_then(Value::as_object)
+            && ch_map.len() == 1
+            && let Some((only, _)) = ch_map.iter().next()
+        {
+            return Ok((only.clone(), a.clone()));
+        }
+    }
     Err(
         "no seat here: join a channel from this folder, or say which with -c <channel> --as <name>"
             .into(),

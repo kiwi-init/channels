@@ -79,10 +79,13 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
     let shown = if name == "chn" { "chn" } else { NAME };
     // One tree, built once: parsing, then the request's positionals, both read it.
     let mut command = tree::lean();
-    let parsed = command
+    let matches = match command
         .try_get_matches_from_mut(std::iter::once(shown.to_string()).chain(argv.iter().cloned()))
-        .and_then(|m| <tree::Cli as clap::FromArgMatches>::from_arg_matches(&m));
-    let mut cli = match parsed {
+    {
+        Ok(m) => m,
+        Err(e) => return usage(e.format(&mut command), &argv),
+    };
+    let mut cli = match <tree::Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(e) => return usage(e.format(&mut command), &argv),
     };
@@ -98,12 +101,24 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         return 0;
     }
     let style = Style::detect(cli.global.no_color);
+    if matches!(
+        cli.noun,
+        Some(tree::Noun::Claim(_) | tree::Noun::Release(_) | tree::Noun::Claims(_))
+    ) {
+        let msg = "claims are gone: say what you're working on in the task, or post it";
+        if cli.global.json {
+            println!("{}", serde_json::json!({ "text": msg }));
+        } else {
+            println!("{msg}");
+        }
+        return 0;
+    }
     if let Some(tree::Noun::Daemon(d)) = &cli.noun
         && let Some(code) = daemon_here(style, cli.global.json, d)
     {
         return code;
     }
-    let params = request::of_in(&cli, &command);
+    let params = request::of_in_matches(&cli, &command, Some(&matches));
     let json = params.json;
     let stream = params.stream;
     let listening = params.path.first().map(String::as_str) == Some("listen");
@@ -111,8 +126,16 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
-    let reply = client::Conn::open(None)
+    let mut reply = client::Conn::open(None)
         .and_then(|mut c| c.stream("cmd", &body, |f| frame(style, json, stream, listening, f)));
+    if let Err(client::Error::Refused { ref error, .. }) = reply
+        && error.starts_with("unknown verb \"cmd\"")
+        && daemon::stop_legacy().is_ok()
+        && daemon::start().is_ok()
+    {
+        reply = client::Conn::open(None)
+            .and_then(|mut c| c.stream("cmd", &body, |f| frame(style, json, stream, listening, f)));
+    }
     match reply {
         Ok(r) => print_reply(style, json, &r),
         Err(e) => {
@@ -237,6 +260,16 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
         if !shown.is_empty() {
             let _ = writeln!(out, "{shown}");
         }
+    }
+    if let Some(err) = r.get("stderr").and_then(Value::as_str)
+        && !err.is_empty()
+    {
+        let mut e = std::io::stderr().lock();
+        let _ = if err.ends_with('\n') {
+            write!(e, "{err}")
+        } else {
+            writeln!(e, "{err}")
+        };
     }
     exit
 }

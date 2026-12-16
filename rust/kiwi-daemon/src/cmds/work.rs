@@ -6,24 +6,39 @@ use super::{Out, arg, done, fail, pos};
 use crate::session::seat_for;
 use crate::session::send::Post;
 use crate::session::state::View;
-use crate::session::tasks::TaskChange;
+use crate::session::tasks::{TaskAddOpts, TaskChange, branch_areas};
 use crate::store::now_ms;
 use crate::{Failure, SeatSession, Shared};
+use kiwi_core::checks::well_formed_run_id;
 use kiwi_core::duration::parse_duration;
-use kiwi_core::format::task_state_word;
+use kiwi_core::format::{looks_like_line, task_state_word};
 use kiwi_core::membership::inline_text;
 use kiwi_core::memory::{
     MEMORY_MAX, MemoryNote, is_topic, memory_index, memory_note, memory_of, near_topics, topic_of,
 };
-use kiwi_core::routing::{pick_for, task_candidates};
-use kiwi_core::routing_text::reason_text;
+use kiwi_core::needs::{clean_needs_text, fits};
+use kiwi_core::outcomes::{outcomes_line, outcomes_of, scores_of, scores_text};
+use kiwi_core::routing::{pick_for, task_areas, task_candidates};
+use kiwi_core::routing_text::{format_candidates, reason_text};
+use kiwi_core::state::asks::{Anchors, ask_refusal, may_name_goal};
 use kiwi_core::state::compact::{unnamed_asks, unnamed_tasks};
 use kiwi_core::state::people::owner_of;
-use kiwi_core::state::tasks::parse_task_id;
-use kiwi_core::state::types::Compact;
+use kiwi_core::state::reset::no_reviewer;
+use kiwi_core::state::specs::task_spec_refusal;
+use kiwi_core::state::tasks::{open_round, parse_task_id, similar_open_tasks, task_id};
+use kiwi_core::state::types::{
+    ChannelState, Compact, Member, StepDetector, StepRunSpec, StepSpec, StepWaitSpec, Task,
+};
+use kiwi_core::steps::{
+    STEP_WORDS_MAX, STEPS_MAX, StepEdit, parse_span, steps_of_then, well_formed_step_id,
+    well_formed_step_spec,
+};
 use kiwi_core::task_list::format_tasks;
+use kiwi_core::task_show::{issue_link_text, step_lines};
 use kiwi_core::wire::REVIEW_CHECK;
+use kiwi_core::wire::TaskState;
 use kiwi_ipc::CmdParams;
+use kiwi_proto::event::is_landing;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -31,7 +46,12 @@ const USAGE: &str =
     "usage: kiwi memory [TOPIC [TEXT | --file note.md | --append \"…\"] [--ttl 7d]]";
 const NO_MEMORY: &str = "no project memory yet: save the first note with kiwi memory TOPIC --file note.md (or kiwi memory TOPIC \"…\")";
 
-/// Answer this group's paths; `None` for any other path.
+const EDIT_THEN_GONE: &str = "task edit no longer takes --then: a task lands by its steps, and the lead or a person changes them with kiwi task steps T7 (add, remove, move, by, skip)";
+const ANCHORS: &str = "--ask N (the person's message #N it answers), --from T… (the task it comes from) or --issue N (a GitHub issue)";
+const STEPS_USAGE: &str = "--then takes merge, release:tag, release:npm:PKG@RANGE, run or none, or the words of a step: repeat it for a list, each with its own --by NAME, --wait \"24h why\", --run ID --expect 2h or --answered N (the number of a question)";
+const GOAL_USAGE: &str = "usage: kiwi goal N \"the goal in plain words\" (the person's message #N its tasks are filed under) · kiwi goal N --clear";
+const STEPS_EDIT_USAGE: &str = "usage: kiwi task steps T7                                  its steps, with their ids\n       kiwi task steps T7 add \"words\" [--by NAME] [--wait \"24h why\"] [--run ID --expect 2h] [--answered N] [--before ID]\n       kiwi task steps T7 remove ID\n       kiwi task steps T7 move ID [--before ID]            to the end when --before is left out\n       kiwi task steps T7 by ID NAME|none                  who moves it (none: the task's lander)\n       kiwi task steps T7 skip ID \"why\"\n       kiwi task steps T7 wait ID 24h \"why\"\n       kiwi task steps T7 hold ID \"until X\"                 nothing delivers it until the hold is lifted\n       kiwi task steps T7 unhold ID                        lift the hold (the lead on duty or a person)\n       kiwi task steps T7 run ID RUN [--expect 2h]         the run it waits on\na person or the lead changes steps; a step's own mover may set its wait or its run";
+
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     Some(match path.as_slice() {
@@ -40,10 +60,17 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["memory", "clear"] => memory_clear(shared, c).await,
         ["compact"] => compact(shared, c).await,
         ["task"] | ["task", "list"] => task_list(shared, c).await,
+        ["task", "outcomes"] => task_outcomes(shared, c).await,
         ["task", "show"] => task_show(shared, c).await,
+        ["task", "add"] => task_add(shared, c).await,
+        ["task", "who"] => task_who(shared, c).await,
+        ["task", "edit"] => task_edit(shared, c).await,
+        ["task", "goal"] => task_goal(shared, c).await,
+        ["task", "steps"] => task_steps(shared, c).await,
         [
             "task",
-            sub @ ("start" | "done" | "note" | "cancel" | "drop" | "close"),
+            sub @ ("start" | "claim" | "done" | "note" | "cancel" | "drop" | "close" | "first"
+            | "block" | "match" | "after"),
         ] => task_move(shared, c, sub).await,
         ["task", "delete"] => task_delete(shared, c).await,
         ["task", "assign" | "handoff"] => task_assign(shared, c).await,
@@ -376,11 +403,82 @@ fn compact_json(c: &Compact) -> Value {
     json!({ "summary": c.summary, "through": c.through, "by": c.by, "at": c.at, "seq": c.seq })
 }
 
-/// `kiwi task` and `kiwi task list`: the board of open tasks (`--all` for done ones too,
-/// `--owner NAME` or `--mine` to narrow it). Text only, as the TypeScript command prints it.
 async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if flag(c, "global") {
-        return Err(fail("kiwi task --global isn't in the Rust daemon yet"));
+        let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
+        let mut aliases: Vec<String> = cfg
+            .get("channels")
+            .and_then(Value::as_object)
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        aliases.sort();
+        if aliases.is_empty() {
+            return Err(fail("no channels yet (see: kiwi join)"));
+        }
+        let named = arg(c, "as")
+            .or_else(|| c.env.get("CHANNELS_AS").and_then(Value::as_str))
+            .or_else(|| c.env.get("KIWI_AS").and_then(Value::as_str))
+            .filter(|s| !s.is_empty());
+        let mut seated: Vec<(String, String)> = Vec::new();
+        for alias in &aliases {
+            let me = named.map(str::to_string).or_else(|| {
+                let mut dir = Some(c.cwd.as_path());
+                while let Some(d) = dir {
+                    let here: Vec<String> =
+                        crate::hooks::config::seats_at(&cfg, &d.to_string_lossy())
+                            .iter()
+                            .filter(|b| {
+                                b.get("alias").and_then(Value::as_str) == Some(alias.as_str())
+                            })
+                            .filter_map(|b| b.get("as").and_then(Value::as_str).map(str::to_string))
+                            .collect();
+                    if here.len() == 1 {
+                        return Some(here[0].clone());
+                    }
+                    if !here.is_empty() {
+                        return None;
+                    }
+                    dir = d.parent();
+                }
+                None
+            });
+            if let Some(m) = me {
+                seated.push((alias.clone(), m));
+            }
+        }
+        if seated.is_empty() {
+            return Err(fail(
+                "--global needs to know who you are: pass --as NAME, or run it from your bound folder",
+            ));
+        }
+        let mut out: Vec<String> = Vec::new();
+        for (alias, me) in seated {
+            let Some(seat) = shared.session(&alias, &me) else {
+                continue;
+            };
+            let room = seat.lock().await.access.room.clone();
+            let view = view_of(shared, &seat).await?;
+            let owner = if flag(c, "mine") {
+                Some(me.as_str())
+            } else {
+                arg(c, "owner")
+            };
+            let check = format!("{REVIEW_CHECK}/{room}");
+            let lines = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+            if lines == "no tasks" {
+                out.push(format!("## {alias} — no tasks"));
+            } else {
+                out.push(format!("## {alias}"));
+                out.push(
+                    lines
+                        .split('\n')
+                        .map(|l| format!("  {l}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+            }
+        }
+        return done(out.join("\n"), Value::Null);
     }
     let seat = seat(shared, c)?;
     let me = seat.lock().await.me().to_string();
@@ -396,9 +494,942 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(text, Value::Null)
 }
 
-/// `kiwi task start|done|note|cancel T7 [note]`: one move on a task, as tasks.ts makes it. Taking
-/// a task you don't own claims it first; `note` needs the words to say.
+async fn task_outcomes(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let seat = seat(shared, c)?;
+    let view = view_of(shared, &seat).await?;
+    let outcomes = outcomes_of(&view.state, &view.messages);
+    let scores = scores_of(&outcomes);
+    done(
+        scores_text(&scores),
+        json!({ "outcomes": outcomes, "scores": scores }),
+    )
+}
+
+fn read_text_file(cwd: &std::path::Path, file: &str) -> Result<String, Failure> {
+    let path = cwd.join(file);
+    std::fs::read_to_string(&path)
+        .map(|s| s.strip_suffix('\n').unwrap_or(&s).to_string())
+        .map_err(|e| fail(format!("can't read {file}: {e}")))
+}
+
+fn no_reviewer_warning(
+    members: &kiwi_core::serde_util::OMap<String, Member>,
+    task: &Task,
+) -> Option<String> {
+    let none = if task.review.as_deref() == Some("*") {
+        no_reviewer(members, task)
+    } else {
+        None
+    };
+    none.map(|w| {
+        format!(
+            "warning: {w}; the lead gives {} a reviewer, or one of them starts a new session",
+            task_id(task.id)
+        )
+    })
+}
+
+#[derive(Default)]
+struct StepGroup {
+    words: String,
+    by: Option<String>,
+    wait: Option<String>,
+    run: Option<String>,
+    expect: Option<String>,
+    answered: Option<String>,
+}
+
+enum LandedOpt {
+    Default,
+    None,
+    Steps(Vec<StepSpec>),
+}
+
+fn parse_wait_arg(raw: &str) -> Option<(i64, String)> {
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && i < 4 && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == 0 || i >= bytes.len() || !matches!(bytes[i], b'm' | b'h' | b'd') {
+        return None;
+    }
+    let span_str = &trimmed[..=i];
+    let rest = &trimmed[i + 1..];
+    let mut sep_end = 0;
+    for (idx, ch) in rest.char_indices() {
+        if ch.is_whitespace() || ch == ':' || ch == ',' {
+            sep_end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if sep_end == 0 {
+        return None;
+    }
+    let reason = rest[sep_end..].trim();
+    if reason.is_empty() {
+        return None;
+    }
+    let ms = parse_span(span_str)?;
+    Some((ms, reason.to_string()))
+}
+
+fn parse_ask_ref(raw: &str) -> Option<i64> {
+    let s = raw.strip_prefix('#').unwrap_or(raw);
+    if s.is_empty() || s.len() > 15 {
+        return None;
+    }
+    let mut chars = s.bytes();
+    if !matches!(chars.next(), Some(b'1'..=b'9')) || !chars.all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+fn spec_of(g: &StepGroup) -> Result<Vec<StepSpec>, String> {
+    let plain = g.by.is_none()
+        && g.wait.is_none()
+        && g.run.is_none()
+        && g.expect.is_none()
+        && g.answered.is_none();
+    if g.words == "none" {
+        return Err(
+            "--then none stands alone: it means no steps, so approval finishes the task".into(),
+        );
+    }
+    if plain && is_landing(&g.words) {
+        return Ok(steps_of_then(&g.words));
+    }
+    if g.words.encode_utf16().count() > STEP_WORDS_MAX {
+        return Err(format!(
+            "a step's words are at most {STEP_WORDS_MAX} characters"
+        ));
+    }
+    let waited = match g.wait.as_deref() {
+        None => None,
+        Some(w) => match parse_wait_arg(w) {
+            Some(pair) => Some(pair),
+            None => {
+                return Err(
+                    "--wait takes how long and why: --wait \"24h soak in hml\" (m, h or d)".into(),
+                );
+            }
+        },
+    };
+    if g.run.is_some() && g.expect.is_none() {
+        return Err("a step that waits on a run says how long it should take: --expect 2h".into());
+    }
+    let expected = match g.expect.as_deref() {
+        None => None,
+        Some(e) => match parse_span(e) {
+            Some(ms) => Some(ms),
+            None => return Err("--expect takes how long the run should take: 30m, 2h or 1d".into()),
+        },
+    };
+    if g.expect.is_some() && g.by.is_none() {
+        return Err("a step that waits on a run names who is behind it: --by NAME".into());
+    }
+    if let Some(r) = g.run.as_deref()
+        && !well_formed_run_id(&json!(r))
+    {
+        return Err(format!(
+            "\"{r}\" isn't a run id: letters, digits and . _ : / @ + -, at most 200"
+        ));
+    }
+    let ask = match g.answered.as_deref() {
+        None => None,
+        Some(a) => match parse_ask_ref(a) {
+            Some(n) => Some(n),
+            None => {
+                return Err(
+                    "--answered takes a question's number: the step ends when it is answered with its first option"
+                        .into(),
+                );
+            }
+        },
+    };
+    if ask.is_some() && g.words == "merge" {
+        return Err(
+            "a merge step ends when its PR merges: put --answered on a step of its own".into(),
+        );
+    }
+    let detector = if g.words == "merge" {
+        Some(StepDetector::PrMerged)
+    } else {
+        ask.map(|a| StepDetector::Answered { ask: a })
+    };
+    let spec = StepSpec {
+        words: g.words.clone(),
+        by: g.by.clone(),
+        detector,
+        wait: waited.map(|(ms, reason)| StepWaitSpec {
+            reason,
+            ms,
+            until: None,
+        }),
+        run: expected.map(|exp| StepRunSpec {
+            id: g.run.clone(),
+            expected: exp,
+            due: None,
+        }),
+    };
+    let val = serde_json::to_value(&spec).unwrap_or(Value::Null);
+    if well_formed_step_spec(&val) {
+        Ok(vec![spec])
+    } else {
+        Err(format!(
+            "\"{}\" isn't a step: one line of words, a member's name for --by",
+            g.words
+        ))
+    }
+}
+
+fn landing_from_options(c: &CmdParams) -> Result<LandedOpt, String> {
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    if let Some(arr) = c.args.get("options-in-order").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(pair) = item.as_array()
+                && pair.len() == 2
+                && let (Some(k), Some(v)) = (pair[0].as_str(), pair[1].as_str())
+            {
+                pairs.push((k.to_string(), v.to_string()));
+            }
+        }
+    } else {
+        for key in ["then", "by", "wait", "run", "expect", "answered"] {
+            if let Some(arr) = c.args.get(key).and_then(Value::as_array) {
+                for v in arr {
+                    if let Some(s) = v.as_str() {
+                        pairs.push((key.to_string(), s.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    let mut groups: Vec<StepGroup> = Vec::new();
+    for (name, value) in pairs {
+        let said = value.trim().to_string();
+        if name == "then" {
+            if said.is_empty() {
+                return Err(STEPS_USAGE.into());
+            }
+            groups.push(StepGroup {
+                words: said,
+                ..StepGroup::default()
+            });
+            continue;
+        }
+        if !matches!(name.as_str(), "by" | "wait" | "run" | "expect" | "answered") {
+            continue;
+        }
+        let Some(last) = groups.last_mut() else {
+            return Err(format!("--{name} goes after the --then it belongs to"));
+        };
+        let slot = match name.as_str() {
+            "by" => &mut last.by,
+            "wait" => &mut last.wait,
+            "run" => &mut last.run,
+            "expect" => &mut last.expect,
+            _ => &mut last.answered,
+        };
+        if slot.is_some() {
+            return Err(format!("--{name} is given once per --then"));
+        }
+        *slot = Some(said);
+    }
+    if groups.is_empty() {
+        return Ok(LandedOpt::Default);
+    }
+    if groups.len() == 1
+        && groups[0].words == "none"
+        && groups[0].by.is_none()
+        && groups[0].wait.is_none()
+        && groups[0].run.is_none()
+        && groups[0].expect.is_none()
+        && groups[0].answered.is_none()
+    {
+        return Ok(LandedOpt::None);
+    }
+    let mut steps = Vec::new();
+    for g in &groups {
+        steps.extend(spec_of(g)?);
+    }
+    if steps.len() > STEPS_MAX {
+        return Err(format!("a task lands by at most {STEPS_MAX} steps"));
+    }
+    Ok(LandedOpt::Steps(steps))
+}
+
+fn opt_str<'a>(c: &'a CmdParams, k: &str) -> Option<&'a str> {
+    c.args.get(k).and_then(Value::as_str)
+}
+
+fn pos_words(c: &CmdParams, skip: usize) -> String {
+    c.args
+        .get("_")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .skip(skip)
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default()
+}
+
+fn parse_positive_seq(raw: &str) -> Option<i64> {
+    let s = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    s.parse::<i64>().ok().filter(|n| *n > 0)
+}
+
+async fn task_add(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let seat = seat(shared, c)?;
+    let me = seat.lock().await.me().to_string();
+    let raw_ask = opt_str(c, "ask").or_else(|| opt_str(c, "re"));
+    let re = match raw_ask {
+        None => None,
+        Some(r) => Some(
+            parse_positive_seq(r).ok_or_else(|| fail("--ask takes a message number: --ask 18"))?,
+        ),
+    };
+    let from = match opt_str(c, "from") {
+        None => None,
+        Some(r) => Some(parse_task_id(r).ok_or_else(|| fail("--from takes a task: --from T72"))?),
+    };
+    let issue_opt = opt_str(c, "issue");
+    let now = view_of(shared, &seat).await?.state;
+    if let Some(unfiled) = ask_refusal(
+        &now,
+        &me,
+        Anchors {
+            re,
+            from,
+            issue: issue_opt.is_some(),
+        },
+        ANCHORS,
+    ) {
+        return Err(fail(unfiled));
+    }
+    if let Some(unspecced) = task_spec_refusal(&now, re, from) {
+        return Err(fail(unspecced));
+    }
+    let start = flag(c, "start");
+    let owner_opt = opt_str(c, "owner");
+    if start && owner_opt.is_some_and(|o| o.trim() != me) {
+        return Err(fail("--start takes the task yourself: leave out --owner"));
+    }
+    let body_opt = opt_str(c, "body");
+    let file_opt = opt_str(c, "file");
+    let detail_opt = opt_str(c, "detail");
+    let given = usize::from(body_opt.is_some())
+        + usize::from(file_opt.is_some())
+        + usize::from(detail_opt.is_some());
+    if given > 1 {
+        return Err(fail(
+            "give the task's body once: --body \"…\", --file spec.md or --detail \"…\"",
+        ));
+    }
+    let body = if let Some(file) = file_opt {
+        let text = read_text_file(&c.cwd, file)?;
+        if text.trim().is_empty() {
+            return Err(fail(format!("{file} is empty")));
+        }
+        Some(text.trim().to_string())
+    } else {
+        body_opt.or(detail_opt).map(str::to_string)
+    };
+    let landed = landing_from_options(c).map_err(fail)?;
+    let (steps, no_steps) = match landed {
+        LandedOpt::Default => (None, false),
+        LandedOpt::None => (None, true),
+        LandedOpt::Steps(s) => (Some(s), false),
+    };
+    let lander = opt_str(c, "lander")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let review = opt_str(c, "review").map(str::to_string);
+    let owner = owner_opt.map(str::to_string);
+
+    if let Some(issue_ref) = issue_opt {
+        let words = pos_words(c, 0);
+        let title_opt = (!words.is_empty()).then_some(words.as_str());
+        let opts = TaskAddOpts {
+            detail: body,
+            owner,
+            review,
+            re,
+            issue: None,
+            from,
+            steps,
+            no_steps,
+            lander,
+            needs: Vec::new(),
+        };
+        let mut s = seat.lock().await;
+        let made = s
+            .task_from_issue(&shared.store, issue_ref, title_opt, opts)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let how = if start {
+            let st = s
+                .task_claim(&shared.store, made.id)
+                .await
+                .map_err(|e| fail(e.text()))?;
+            st.tasks
+                .get(&made.id)
+                .map(|t| format!(", {} @{me}", task_state_word(t)))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        s.look_again();
+        let after = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?
+            .state;
+        return done(
+            format!(
+                "added {} from {}: {}{how}\n{}",
+                task_id(made.id),
+                made.issue,
+                made.title,
+                issue_link_text(&after)
+            ),
+            Value::Null,
+        );
+    }
+
+    let words = pos_words(c, 0);
+    let title = if file_opt.is_some() || (!words.is_empty() && words != "-") {
+        words
+    } else {
+        arg(c, "stdin")
+            .map(|s| s.strip_suffix('\n').unwrap_or(s).to_string())
+            .unwrap_or_default()
+    };
+    if title.trim().is_empty() {
+        return Err(fail(
+            "usage: kiwi task add \"title\" --ask N|--from T…|--issue N [--body \"the spec\" | --file spec.md] [--owner NAME | --start] [--review NAME|any] [--then merge|release:tag|release:npm:PKG@RANGE|run|none|\"a step\" …] [--lander NAME] [--force]",
+        ));
+    }
+    let stderr_warn = opt_str(c, "after").map(|_| {
+        "kiwi: --after is gone (tasks don't wait on anything now); put it in the body (--body)\n"
+            .to_string()
+    });
+    let needs = match opt_str(c, "needs") {
+        None => Vec::new(),
+        Some(n) => clean_needs_text(n),
+    };
+    let like: Vec<i64> = similar_open_tasks(&now, &title)
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    if !like.is_empty() && !flag(c, "force") {
+        return Err(fail(format!(
+            "not added: \"{title}\" {}, still open. If it's a different task, run the same command again with --force",
+            looks_like_line(&like)
+        )));
+    }
+    let opts = TaskAddOpts {
+        detail: body,
+        owner,
+        review,
+        re,
+        issue: None,
+        from,
+        steps,
+        no_steps,
+        lander,
+        needs,
+    };
+    let mut s = seat.lock().await;
+    let id = s
+        .task_add(&shared.store, &title, opts)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let how = if start {
+        let st = s
+            .task_claim(&shared.store, id)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        st.tasks
+            .get(&id)
+            .map(|t| format!(", {} @{me}", task_state_word(t)))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut lines = vec![format!("added {}{how}", task_id(id))];
+    if !like.is_empty() {
+        lines.push(format!(
+            "added anyway (--force): {}",
+            looks_like_line(&like)
+        ));
+    }
+    s.look_again();
+    let added = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?
+        .state;
+    let filed = added.tasks.get(&id);
+    if let Some(unreviewed) = filed.and_then(|t| no_reviewer_warning(&added.members, t)) {
+        lines.push(unreviewed);
+    }
+    let ask = filed.and_then(|t| t.ask);
+    if let Some(goal_str) = opt_str(c, "goal") {
+        match ask {
+            None => lines.push(format!(
+                "no goal named: {} isn't filed under a person's message",
+                task_id(id)
+            )),
+            Some(a) => {
+                let head = s
+                    .name_goal(&shared.store, a, Some(goal_str))
+                    .await
+                    .map_err(|e| fail(e.text()))?;
+                let named = head.get("goal").and_then(Value::as_str).unwrap_or("");
+                lines.push(format!("goal of #{a}: {named}"));
+            }
+        }
+    } else if let Some(a) = ask
+        && let Some(head) = added.ask_heads.get(&a)
+        && head.goal.as_deref().is_none_or(str::is_empty)
+        && may_name_goal(&added, &me, head)
+    {
+        lines.push(format!(
+            "hint: #{a} has no goal yet. The task is added; to name a goal for the board: kiwi goal {a} \"0.27.7: …\""
+        ));
+    }
+    let mut reply = json!({ "text": lines.join("\n"), "data": Value::Null });
+    if let Some(w) = stderr_warn {
+        reply["stderr"] = json!(w);
+    }
+    Ok(reply)
+}
+
+async fn task_who(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let raw = pos(c, 0).ok_or_else(|| fail("usage: kiwi task who T<id>"))?;
+    let id =
+        parse_task_id(raw).ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
+    let seat = seat(shared, c)?;
+    let view = view_of(shared, &seat).await?;
+    let t = view
+        .state
+        .tasks
+        .get(&id)
+        .ok_or_else(|| fail(format!("no task {}", task_id(id))))?;
+    let candidates = task_candidates(&view.state, id);
+    let scores = scores_of(&outcomes_of(&view.state, &view.messages));
+    let learned = outcomes_line(&scores, &task_areas(&view.state, t));
+    let mut parts = vec![format_candidates(t, &candidates, Some(&view.state))];
+    if !learned.is_empty() {
+        parts.push(learned);
+    }
+    done(parts.join("\n"), Value::Null)
+}
+
+async fn task_edit(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let raw = pos(c, 0).ok_or_else(|| fail("usage: kiwi task edit T<id>"))?;
+    let id =
+        parse_task_id(raw).ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
+    let seat = seat(shared, c)?;
+    let now = view_of(shared, &seat).await?.state;
+    let t = now
+        .tasks
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| fail(format!("no task {}", task_id(id))))?;
+    let body_opt = opt_str(c, "body");
+    let file_opt = opt_str(c, "file");
+    if body_opt.is_some() && file_opt.is_some() {
+        return Err(fail(
+            "give the new body once: --body \"…\" or --file spec.md",
+        ));
+    }
+    let detail = if let Some(file) = file_opt {
+        let text = read_text_file(&c.cwd, file)?;
+        if text.trim().is_empty() {
+            return Err(fail(format!("{file} is empty")));
+        }
+        Some(text.trim().to_string())
+    } else {
+        body_opt.map(|b| b.trim().to_string())
+    };
+    let title = opt_str(c, "title")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if c.args
+        .get("then")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+    {
+        return Err(fail(EDIT_THEN_GONE));
+    }
+    let owner_opt = opt_str(c, "owner");
+    let lander_opt = opt_str(c, "lander");
+    let review_opt = opt_str(c, "review");
+    let needs_opt = opt_str(c, "needs");
+    let goal_opt = opt_str(c, "goal");
+
+    let stays = review_opt.and_then(|_| open_round(&t));
+    let stays_note = match stays {
+        Some(r) => match r.at.as_deref().filter(|a| !a.is_empty()) {
+            Some(a) => format!("round {} stays open at {a}", r.n),
+            None => format!("round {} stays open at no commit", r.n),
+        },
+        None => String::new(),
+    };
+    let mut has_change = false;
+    let mut change = TaskChange::default();
+    if let Some(ref tt) = title {
+        change.title = Some(tt.clone());
+        has_change = true;
+    }
+    if let Some(ref d) = detail {
+        change.detail = Some(d.clone());
+        has_change = true;
+    }
+    if let Some(o) = owner_opt {
+        let v = o.trim();
+        change.owner = Some((!v.is_empty()).then(|| v.to_string()));
+        has_change = true;
+    }
+    if let Some(l) = lander_opt {
+        let v = l.trim();
+        change.lander = Some((!v.is_empty()).then(|| v.to_string()));
+        has_change = true;
+    }
+    if let Some(r) = review_opt {
+        change.review = Some((!r.is_empty()).then(|| r.to_string()));
+        if !stays_note.is_empty() {
+            change.note = Some(stays_note.clone());
+        }
+        has_change = true;
+    }
+    if let Some(n) = needs_opt {
+        change.needs = Some(clean_needs_text(n));
+        has_change = true;
+    }
+    if !has_change && goal_opt.is_none() {
+        return Err(fail(
+            "usage: kiwi task edit T7 [--title \"…\"] [--body \"…\" | --file spec.md] [--owner NAME] [--lander NAME] [--review NAME|any] [--needs xcode,gpu] [--goal \"…\"]",
+        ));
+    }
+    let mut s = seat.lock().await;
+    let mut lines: Vec<String> = Vec::new();
+    if has_change {
+        let after_state = s
+            .task_update(&shared.store, id, change, None)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let after = after_state
+            .tasks
+            .get(&id)
+            .ok_or_else(|| fail(format!("no task {}", task_id(id))))?;
+        let mut what: Vec<String> = Vec::new();
+        if title.is_some() {
+            what.push("title".into());
+        }
+        if detail.is_some() {
+            what.push("body".into());
+        }
+        if owner_opt.is_some() {
+            what.push(format!(
+                "owner ({})",
+                after.owner.as_deref().unwrap_or("nobody")
+            ));
+        }
+        if lander_opt.is_some() {
+            what.push(format!(
+                "lander ({})",
+                after
+                    .lander
+                    .as_deref()
+                    .or(after.owner.as_deref())
+                    .unwrap_or("its owner")
+            ));
+        }
+        if needs_opt.is_some() {
+            let ns = after
+                .needs
+                .as_ref()
+                .filter(|v| !v.is_empty())
+                .map(|v| v.join(", "))
+                .unwrap_or_else(|| "none".into());
+            what.push(format!("needs ({ns})"));
+        }
+        if review_opt.is_some() {
+            let who = match after.review.as_deref() {
+                Some("*") => "anyone who hasn't worked on it",
+                Some(r) if !r.is_empty() => r,
+                _ => "nobody",
+            };
+            let suffix = if stays_note.is_empty() {
+                String::new()
+            } else {
+                format!("; {stays_note}")
+            };
+            what.push(format!("reviewer ({who}{suffix})"));
+        }
+        lines.push(format!(
+            "edited {}'s {}: {}",
+            task_id(id),
+            what.join(", "),
+            inline_text(&after.title, 200)
+        ));
+    }
+    if let Some(goal_str) = goal_opt {
+        let Some(ask) = t.ask else {
+            return Err(fail(format!(
+                "{} isn't filed under a person's message, so it has no goal to name",
+                task_id(id)
+            )));
+        };
+        let head = s
+            .name_goal(&shared.store, ask, Some(goal_str))
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let named = head.get("goal").and_then(Value::as_str).unwrap_or("");
+        lines.push(format!("goal of #{ask}: {named}"));
+    }
+    done(lines.join("\n"), Value::Null)
+}
+
+async fn task_goal(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let raw = pos(c, 0).unwrap_or("");
+    let ask = parse_positive_seq(raw).ok_or_else(|| fail(GOAL_USAGE))?;
+    let clear = flag(c, "clear");
+    let words = pos_words(c, 1);
+    let name: Option<String> = if clear {
+        None
+    } else {
+        let trimmed = words.trim();
+        if trimmed.is_empty() {
+            return Err(fail(GOAL_USAGE));
+        }
+        Some(trimmed.to_string())
+    };
+    let seat = seat(shared, c)?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let head = s
+        .name_goal(&shared.store, ask, name.as_deref())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let goal_text = head
+        .get("goal")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let text = match goal_text {
+        Some(g) => format!("#{ask}'s goal: {g}"),
+        None => format!("#{ask} is headed by its own words again"),
+    };
+    done(text, Value::Null)
+}
+
+fn shown_steps(state: &ChannelState, id: i64) -> String {
+    let t = state.tasks.get(&id);
+    let lines = t
+        .map(|task| step_lines(state, task, now_ms()))
+        .unwrap_or_default();
+    if lines.is_empty() {
+        format!(
+            "{} has no landing steps: it finishes on approval",
+            task_id(id)
+        )
+    } else {
+        let head = match t {
+            Some(task) if task.state == TaskState::Landing => {
+                format!("{} is landing", task_id(id))
+            }
+            Some(task) => format!("{} is {}", task_id(id), task.state.as_str()),
+            None => format!("{} is gone", task_id(id)),
+        };
+        let mut all = vec![head];
+        all.extend(lines);
+        all.join("\n")
+    }
+}
+
+fn first_opt_in_array<'a>(c: &'a CmdParams, key: &str) -> Option<&'a str> {
+    c.args
+        .get(key)
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .and_then(Value::as_str)
+}
+
+fn step_edit_from_args(c: &CmdParams) -> Result<StepEdit, String> {
+    let words: Vec<&str> = c
+        .args
+        .get("_")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().skip(1).filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let verb = words.first().copied().unwrap_or("");
+    let before = opt_str(c, "before").map(str::trim);
+    if let Some(b) = before
+        && !well_formed_step_id(&json!(b))
+    {
+        return Err(format!("\"{b}\" isn't a step id"));
+    }
+    if verb == "add" {
+        let w = words[1..].join(" ");
+        let w = w.trim();
+        if w.is_empty() {
+            return Err(STEPS_EDIT_USAGE.into());
+        }
+        let g = StepGroup {
+            words: w.to_string(),
+            by: first_opt_in_array(c, "by").map(|s| s.trim().to_string()),
+            wait: opt_str(c, "wait").map(str::to_string),
+            run: first_opt_in_array(c, "run").map(|s| s.trim().to_string()),
+            expect: opt_str(c, "expect").map(str::to_string),
+            answered: first_opt_in_array(c, "answered").map(|s| s.trim().to_string()),
+        };
+        let made = spec_of(&g)?;
+        if made.len() != 1 {
+            return Err(format!(
+                "\"{w}\" stands for more than one step: add them one at a time"
+            ));
+        }
+        return Ok(StepEdit::Add {
+            step: made.into_iter().next().unwrap(),
+            before: before.map(str::to_string),
+        });
+    }
+    let sid = words.get(1).map(|s| s.trim()).unwrap_or("");
+    if sid.is_empty() || !well_formed_step_id(&json!(sid)) {
+        return Err(STEPS_EDIT_USAGE.into());
+    }
+    let rest = if words.len() > 2 {
+        words[2..].join(" ").trim().to_string()
+    } else {
+        String::new()
+    };
+    match verb {
+        "remove" => Ok(StepEdit::Remove {
+            id: sid.to_string(),
+        }),
+        "move" => Ok(StepEdit::Move {
+            id: sid.to_string(),
+            before: before.map(str::to_string),
+        }),
+        "by" => {
+            if rest.is_empty() {
+                Err(STEPS_EDIT_USAGE.into())
+            } else {
+                Ok(StepEdit::By {
+                    id: sid.to_string(),
+                    by: (rest != "none").then_some(rest),
+                })
+            }
+        }
+        "skip" => {
+            if rest.is_empty() {
+                Err("a skipped step says why: kiwi task steps T7 skip ID \"why\"".into())
+            } else {
+                Ok(StepEdit::Skip {
+                    id: sid.to_string(),
+                    why: rest,
+                })
+            }
+        }
+        "wait" => {
+            let ms = words.get(2).and_then(|s| parse_span(s));
+            let reason = if words.len() > 3 {
+                words[3..].join(" ").trim().to_string()
+            } else {
+                String::new()
+            };
+            match (ms, !reason.is_empty()) {
+                (Some(ms), true) => Ok(StepEdit::Wait {
+                    id: sid.to_string(),
+                    reason,
+                    ms,
+                }),
+                _ => Err(
+                    "a wait says how long and why: kiwi task steps T7 wait ID 24h \"why\"".into(),
+                ),
+            }
+        }
+        "hold" => {
+            if rest.is_empty() {
+                Err(
+                    "a hold says until what: kiwi task steps T7 hold ID \"until the release notes are in\""
+                        .into(),
+                )
+            } else {
+                Ok(StepEdit::Hold {
+                    id: sid.to_string(),
+                    reason: rest,
+                })
+            }
+        }
+        "unhold" => Ok(StepEdit::Unhold {
+            id: sid.to_string(),
+        }),
+        "run" => {
+            let run_id = words.get(2).map(|s| s.trim()).unwrap_or("");
+            if run_id.is_empty() || !well_formed_run_id(&json!(run_id)) {
+                return Err(STEPS_EDIT_USAGE.into());
+            }
+            let expected = match opt_str(c, "expect") {
+                None => None,
+                Some(e) => match parse_span(e) {
+                    Some(ms) => Some(ms),
+                    None => {
+                        return Err(
+                            "--expect takes how long the run should take: 30m, 2h or 1d".into()
+                        );
+                    }
+                },
+            };
+            Ok(StepEdit::Run {
+                id: sid.to_string(),
+                run: run_id.to_string(),
+                expected,
+            })
+        }
+        _ => Err(STEPS_EDIT_USAGE.into()),
+    }
+}
+
+async fn task_steps(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let raw = pos(c, 0).ok_or_else(|| fail("usage: kiwi task steps T<id>"))?;
+    let id =
+        parse_task_id(raw).ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
+    let seat = seat(shared, c)?;
+    if pos(c, 1).is_none() {
+        let view = view_of(shared, &seat).await?;
+        if !view.state.tasks.contains_key(&id) {
+            return Err(fail(format!("no task {}", task_id(id))));
+        }
+        return done(shown_steps(&view.state, id), Value::Null);
+    }
+    let edit = step_edit_from_args(c).map_err(fail)?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let state = s
+        .task_steps(&shared.store, id, edit)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    done(shown_steps(&state, id), Value::Null)
+}
+
 async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
+    if matches!(sub, "match" | "after") {
+        return Err(fail(format!(
+            "kiwi task {sub} is gone: tasks don't wait on or match anything now. Pick what you can do from the board (kiwi task)"
+        )));
+    }
     let raw = pos(c, 0).ok_or_else(|| fail(format!("usage: kiwi task {sub} T<id>")))?;
     let id =
         parse_task_id(raw).ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
@@ -419,8 +1450,13 @@ async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
     let before = view_of(shared, &seat).await?;
     let owned_by_me =
         before.state.tasks.get(&id).and_then(|t| t.owner.as_deref()) == Some(me.as_str());
+    let areas = if sub == "done" {
+        branch_areas(id, before.state.branch_prefix.as_deref(), &c.cwd)
+    } else {
+        None
+    };
     let mut s = seat.lock().await;
-    let state = if sub == "start" && !owned_by_me {
+    let state = if (sub == "start" || sub == "claim") && !owned_by_me {
         let claimed = s
             .task_claim(&shared.store, id)
             .await
@@ -440,6 +1476,30 @@ async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
                 .map_err(|e| fail(e.text()))?,
             None => claimed,
         }
+    } else if sub == "claim" {
+        s.task_claim(&shared.store, id)
+            .await
+            .map_err(|e| fail(e.text()))?
+    } else if sub == "first" {
+        let first_state = s
+            .task_first(&shared.store, id)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        match note.clone() {
+            Some(n) => s
+                .task_update(
+                    &shared.store,
+                    id,
+                    TaskChange {
+                        note: Some(n),
+                        ..TaskChange::default()
+                    },
+                    None,
+                )
+                .await
+                .map_err(|e| fail(e.text()))?,
+            None => first_state,
+        }
     } else {
         let change = match sub {
             "drop" => TaskChange {
@@ -449,9 +1509,15 @@ async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
             },
             "close" => TaskChange {
                 state: Some("done".into()),
-                close: Some(note.clone().ok_or_else(|| {
-                    fail(format!("usage: kiwi task close {} \"why it's done without landing\" (a person or the lead)", kiwi_core::state::tasks::task_id(id)))
-                })?),
+                close: Some(
+                    note.clone()
+                        .filter(|n| !n.trim().is_empty())
+                        .ok_or_else(|| {
+                            fail(
+                                "usage: kiwi task close T7 \"why it's done without landing\" (a person or the lead)",
+                            )
+                        })?,
+                ),
                 ..TaskChange::default()
             },
             "start" => TaskChange {
@@ -462,6 +1528,7 @@ async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
             "done" => TaskChange {
                 state: Some("done".into()),
                 note: note.clone(),
+                areas,
                 ..TaskChange::default()
             },
             "cancel" => TaskChange {
@@ -469,12 +1536,16 @@ async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
                 note: note.clone(),
                 ..TaskChange::default()
             },
+            "block" => TaskChange {
+                note: Some(match note.as_deref() {
+                    Some(n) if !n.is_empty() => format!("blocked: {n}"),
+                    _ => "blocked".into(),
+                }),
+                ..TaskChange::default()
+            },
             _ => TaskChange {
                 note: Some(note.clone().ok_or_else(|| {
-                    fail(format!(
-                        "usage: kiwi task note {} \"…\"",
-                        kiwi_core::state::tasks::task_id(id)
-                    ))
+                    fail("usage: kiwi task note T7 \"…\"")
                 })?),
                 ..TaskChange::default()
             },
@@ -486,7 +1557,7 @@ async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
     let t = state
         .tasks
         .get(&id)
-        .ok_or_else(|| fail(format!("no task {}", kiwi_core::state::tasks::task_id(id))))?;
+        .ok_or_else(|| fail(format!("no task {}", task_id(id))))?;
     moved_text(t, id, sub)
 }
 
@@ -521,6 +1592,7 @@ async fn task_delete(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     };
     let seat = seat(shared, c)?;
     let mut s = seat.lock().await;
+    s.look_again();
     s.task_delete(&shared.store, id, why.as_deref())
         .await
         .map_err(|e| fail(e.text()))?;
@@ -600,6 +1672,22 @@ async fn task_assign(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             (top, name)
         }
     };
+    let lacks: Vec<String> = view
+        .state
+        .tasks
+        .get(&id)
+        .and_then(|t| t.needs.as_deref())
+        .filter(|n| !n.is_empty())
+        .map(|n| {
+            let card = view
+                .state
+                .members
+                .get(&to)
+                .and_then(|m| m.card.as_ref())
+                .map(|c| &c.card);
+            fits(card, n).missing
+        })
+        .unwrap_or_default();
     let mut s = seat.lock().await;
     let state = s
         .task_handoff(&shared.store, id, &to, next.as_deref(), flag(c, "first"))
@@ -632,10 +1720,17 @@ async fn task_assign(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     } else {
         " (add where it stands next time: kiwi task assign T7 NAME \"…\")"
     };
-    done(
-        format!("{tid} is {owner}'s now{before}{why}{hint}"),
-        Value::Null,
-    )
+    let mut reply = json!({
+        "text": format!("{tid} is {owner}'s now{before}{why}{hint}"),
+        "data": Value::Null
+    });
+    if !lacks.is_empty() {
+        reply["stderr"] = json!(format!(
+            "kiwi: {to}'s machine doesn't say it has {}, which {tid} needs\n",
+            lacks.join(", ")
+        ));
+    }
+    Ok(reply)
 }
 
 /// `kiwi task show T<id>`: one task in full. Text is formatTask's; data is the task as TS --json.

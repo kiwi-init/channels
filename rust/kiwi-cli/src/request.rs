@@ -79,6 +79,15 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
         ["memory", "set"] => "value",
         ["msg", "query"] => "sql",
         ["task", "spec", "write" | "set"] => "text",
+        ["task", "add"] => {
+            let has_title = args
+                .get("_")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty());
+            let has_file = args.get("file").is_some_and(|v| !v.is_null());
+            let has_issue = args.get("issue").is_some_and(|v| !v.is_null());
+            return !has_title && !has_file && !has_issue;
+        }
         _ => return false,
     };
     let given = |k: &str| {
@@ -89,12 +98,18 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
 }
 
 pub fn of(cli: &Cli) -> CmdParams {
-    of_in(cli, &Cli::command())
+    of_in_matches(cli, &Cli::command(), None)
 }
 
-/// `of`, reusing the command tree the parser already built (building it is most of a
-/// command's memory).
 pub fn of_in(cli: &Cli, tree: &clap::Command) -> CmdParams {
+    of_in_matches(cli, tree, None)
+}
+
+pub fn of_in_matches(
+    cli: &Cli,
+    tree: &clap::Command,
+    matches: Option<&clap::ArgMatches>,
+) -> CmdParams {
     let mut v = match serde_json::to_value(cli) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
@@ -143,6 +158,35 @@ pub fn of_in(cli: &Cli, tree: &clap::Command) -> CmdParams {
     // Positionals also stay readable by name for the daemon's convenience.
     if !rest.is_empty() {
         args.insert("_".into(), Value::Array(rest));
+    }
+    if let Some(m) = matches
+        && path.len() == 2
+        && path[0] == "task"
+        && path[1] == "add"
+        && let Some(sub) = m
+            .subcommand_matches("task")
+            .and_then(|t| t.subcommand_matches("add"))
+    {
+        let mut ordered: Vec<(usize, &str, String)> = Vec::new();
+        for name in ["then", "by", "wait", "run", "expect", "answered"] {
+            if let (Some(idxs), Some(vals)) = (sub.indices_of(name), sub.get_many::<String>(name)) {
+                for (i, v) in idxs.zip(vals) {
+                    ordered.push((i, name, v.clone()));
+                }
+            }
+        }
+        ordered.sort_by_key(|(i, _, _)| *i);
+        if !ordered.is_empty() {
+            args.insert(
+                "options-in-order".into(),
+                Value::Array(
+                    ordered
+                        .into_iter()
+                        .map(|(_, k, v)| serde_json::json!([k, v]))
+                        .collect(),
+                ),
+            );
+        }
     }
     if reads_stdin(&path, &named(&args, &positional)) {
         let mut stdin = std::io::stdin();
