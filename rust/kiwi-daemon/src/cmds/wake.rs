@@ -17,7 +17,8 @@ use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-const USAGE: &str = "usage: kiwi wake [on|off|webhook URL|webhook off|seats|seat ROOM_ID AGENT on|off]";
+const USAGE: &str =
+    "usage: kiwi wake [on|off|webhook URL|webhook off|seats|seat ROOM_ID AGENT on|off]";
 const SEAT_USAGE: &str = "usage: kiwi wake seat ROOM_ID AGENT on|off [--json]";
 
 /// Answer `internal wake …` (the plumbing verb behind `kiwi wake`); None for other paths.
@@ -32,7 +33,12 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
 fn wake_off(cfg: &Config) -> Vec<String> {
     cfg.get("wakeOff")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -50,8 +56,15 @@ fn wake_seats(home: &std::path::Path, cfg: &Config) -> Vec<Value> {
     let off = wake_off(cfg);
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    for (alias, ch) in cfg.get("channels").and_then(Value::as_object).into_iter().flatten() {
-        let Some(room) = ch.get("roomId").and_then(Value::as_str) else { continue };
+    for (alias, ch) in cfg
+        .get("channels")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let Some(room) = ch.get("roomId").and_then(Value::as_str) else {
+            continue;
+        };
         let owner = ch.get("owner").and_then(Value::as_str);
         let person = ch.get("person").and_then(Value::as_str);
         for agent in identities_in(home, room) {
@@ -61,7 +74,11 @@ fn wake_seats(home: &std::path::Path, cfg: &Config) -> Vec<Value> {
             if !seen.insert(format!("{room}/{agent}")) {
                 continue;
             }
-            let wake = if off.contains(&wake_key(alias, &agent)) { "off" } else { "on" };
+            let wake = if off.contains(&wake_key(alias, &agent)) {
+                "off"
+            } else {
+                "on"
+            };
             out.push(json!({ "room": room, "alias": alias, "agent": agent, "wake": wake }));
         }
     }
@@ -70,7 +87,12 @@ fn wake_seats(home: &std::path::Path, cfg: &Config) -> Vec<Value> {
 
 /// `setWake` in wake-seats.ts: turn waking on or off for an agent in every channel that
 /// has the room. False when no such seat exists on this computer.
-fn set_seat_wake(home: &std::path::Path, room: &str, agent: &str, on: bool) -> Result<bool, String> {
+fn set_seat_wake(
+    home: &std::path::Path,
+    room: &str,
+    agent: &str,
+    on: bool,
+) -> Result<bool, String> {
     config::update(home, |cfg| {
         let keys: Vec<String> = cfg
             .get("channels")
@@ -106,7 +128,10 @@ fn seat_state_text(shared: &Arc<Shared>, alias: &str, me: &str, on: bool) -> Str
     };
     let state = h.state.lock().unwrap();
     let harness = h.spec.harness.clone();
-    let via = WakeVia::parse(&harness).map(wake_words).unwrap_or(harness.as_str()).to_string();
+    let via = WakeVia::parse(&harness)
+        .map(wake_words)
+        .unwrap_or(harness.as_str())
+        .to_string();
     let now = crate::store::now_ms();
     let last = state
         .last_wake
@@ -134,7 +159,10 @@ fn seat_state_text(shared: &Arc<Shared>, alias: &str, me: &str, on: bool) -> Str
         .map(|u| {
             let since = u.get("since").and_then(Value::as_i64).unwrap_or(now);
             let why = u.get("why").and_then(Value::as_str).unwrap_or("");
-            format!(" · listener not armed for {}: {why}", ago(since, now).trim_end_matches(" ago"))
+            format!(
+                " · listener not armed for {}: {why}",
+                ago(since, now).trim_end_matches(" ago")
+            )
         })
         .unwrap_or_default();
     format!(
@@ -161,7 +189,11 @@ fn run(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let text = if text.is_empty() { "no seats on this computer".to_string() } else { text };
+        let text = if text.is_empty() {
+            "no seats on this computer".to_string()
+        } else {
+            text
+        };
         return Ok(json!({ "text": text, "data": { "seats": seats } }));
     }
     if turn == Some("seat") {
@@ -179,7 +211,13 @@ fn run(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         let text = seats
             .iter()
             .filter(|s| s["room"].as_str() == Some(room) && s["agent"].as_str() == Some(agent))
-            .map(|s| format!("{}/{agent}: {}", s["alias"].as_str().unwrap_or(""), s["wake"].as_str().unwrap_or("")))
+            .map(|s| {
+                format!(
+                    "{}/{agent}: {}",
+                    s["alias"].as_str().unwrap_or(""),
+                    s["wake"].as_str().unwrap_or("")
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n");
         return Ok(json!({ "text": text, "data": { "seats": seats } }));
@@ -190,7 +228,10 @@ fn run(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             let cfg = config::load(home).map_err(fail)?;
             let on = !wake_off(&cfg).contains(&wake_key(&alias, &me));
             let text = seat_state_text(shared, &alias, &me, on);
-            done(text.clone(), json!({ "alias": alias, "as": me, "wake": on, "text": text }))
+            done(
+                text.clone(),
+                json!({ "alias": alias, "as": me, "wake": on, "text": text }),
+            )
         }
         Some(t @ ("on" | "off")) => {
             let key = wake_key(&alias, &me);
@@ -241,7 +282,11 @@ fn webhook(shared: &Arc<Shared>, c: &CmdParams, alias: &str, me: &str) -> Out {
         ));
     }
     let piped = arg_str(c, "stdin").trim().to_string();
-    let host = url["https://".len()..].split(['/', '?', '#']).next().unwrap_or("").to_string();
+    let host = url["https://".len()..]
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_string();
     let mut entry: Map<String, Value> = Map::new();
     entry.insert("url".into(), json!(url));
     if !piped.is_empty() {

@@ -6,15 +6,15 @@
 
 use super::stream::Frames;
 use super::{Out, done, fail, fail_exit};
+use crate::Shared;
 use crate::presence::PROBE_WAIT;
 use crate::session::tasks::TaskChange;
 use crate::store::now_ms;
-use crate::Shared;
 use kiwi_core::flow::{FlowAction, FlowMode, Parsed, action_text, plan_flow, rules_of};
 use kiwi_core::mover::channel_owner;
+use kiwi_core::send::SendOptions;
 use kiwi_core::state::tasks::task_id;
 use kiwi_core::state::types::MergeMethod;
-use kiwi_core::send::SendOptions;
 use kiwi_ipc::CmdParams;
 use serde_json::json;
 use std::collections::HashSet;
@@ -80,12 +80,7 @@ async fn merge(repo: &str, number: i64, method: MergeMethod, head: &str) -> (boo
             } else {
                 String::from_utf8_lossy(&o.stderr).into_owned()
             };
-            let said = text
-                .trim()
-                .lines()
-                .last()
-                .unwrap_or("")
-                .to_string();
+            let said = text.trim().lines().last().unwrap_or("").to_string();
             (o.status.success(), said)
         }
         Ok(Err(e)) => (false, e.to_string()),
@@ -108,8 +103,8 @@ pub async fn cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out>
 }
 
 async fn run(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
-    let (alias, agent) = crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd)
-        .map_err(fail)?;
+    let (alias, agent) =
+        crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;

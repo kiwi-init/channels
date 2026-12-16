@@ -102,7 +102,11 @@ pub fn plan_names(seq: i64, items: &[Item], rule: CaseRule) -> Vec<String> {
         .iter()
         .map(|it| {
             let b = sanitize(it.name);
-            if b.is_empty() { it.fallback.to_string() } else { b }
+            if b.is_empty() {
+                it.fallback.to_string()
+            } else {
+                b
+            }
         })
         .collect();
     let mut taken = HashSet::new();
@@ -160,7 +164,11 @@ pub async fn save_message(
     for f in files {
         file_bytes.push(s.file(f).await.ok().flatten());
     }
-    if img_bytes.iter().chain(file_bytes.iter()).all(Option::is_none) {
+    if img_bytes
+        .iter()
+        .chain(file_bytes.iter())
+        .all(Option::is_none)
+    {
         return Ok(Saved {
             missing: missing_images(seq, imgs.len(), 0),
             ..Saved::default()
@@ -206,7 +214,11 @@ pub async fn save_message(
 }
 
 /// saveNamed: write each file private (0600) under `write`; return its path under `shown`.
-fn save_named(write: &Path, items: &[(&str, Vec<u8>)], shown: &Path) -> Result<Vec<String>, String> {
+fn save_named(
+    write: &Path,
+    items: &[(&str, Vec<u8>)],
+    shown: &Path,
+) -> Result<Vec<String>, String> {
     if items.is_empty() {
         return Ok(Vec::new());
     }
