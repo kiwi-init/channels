@@ -689,8 +689,11 @@ mod tests {
         };
         let mut s = Session::new("ch", dir.path().to_path_buf(), access.clone());
         s.state(&store, 5_000).await.unwrap();
+        let state = s.react(&store, 1, Some("👍")).await.unwrap();
+        assert!(serde_json::to_string(&state).unwrap().contains("👍"));
+        assert!(s.react(&store, 99, Some("👍")).await.is_err());
         let seq = s.set_fact(&store, "deploy", "frozen", None).await.unwrap();
-        assert_eq!(seq, 2);
+        assert_eq!(seq, 3);
         let state = s.confirm(&store, seq).await.unwrap();
         assert!(
             serde_json::to_string(&state.facts)

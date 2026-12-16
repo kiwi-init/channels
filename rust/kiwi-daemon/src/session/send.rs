@@ -320,6 +320,36 @@ impl Session {
         Ok(view.state)
     }
 
+    /// messaging.ts react: one emoji (or a GIF key) on message `seq`, or None to take
+    /// this seat's reaction off.
+    pub async fn react(
+        &mut self,
+        store: &Store,
+        seq: i64,
+        emoji: Option<&str>,
+    ) -> Result<ChannelState, SendError> {
+        if let Some(e) = emoji
+            && !kiwi_core::wire::well_formed_reaction(&json!(e))
+        {
+            return Err(SendError::Rejected(
+                "a reaction is one emoji, or a GIF key like ok/trailer (kiwi react --list)".into(),
+            ));
+        }
+        let view = self.state(store, crate::store::now_ms()).await?;
+        if !view.state.place_of.contains_key(&seq)
+            || kiwi_core::wire::ignored(view.state.trust.get(&seq).copied())
+        {
+            return Err(SendError::Rejected(format!(
+                "no message #{seq} to react to"
+            )));
+        }
+        let ev = json!({ "op": "react", "seq": seq, "emoji": emoji });
+        let at = self
+            .event(store, ev, "reaction", &[], None, &Post::default())
+            .await?;
+        self.confirm(store, at).await
+    }
+
     /// messaging.ts setFact: `key = value`, for `ttl_sec` seconds when given.
     pub async fn set_fact(
         &mut self,
