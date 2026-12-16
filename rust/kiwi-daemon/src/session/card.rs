@@ -1,0 +1,342 @@
+//! The seat's card kept current from its hooks: port of refreshCard, refreshSession,
+//! refreshWhere and markFresh in src/agent/messaging.ts, with detectWhere and mergeCard
+//! from src/card.ts. A card goes out only when something on it changed.
+
+use super::send::{Post, SendError};
+use super::state::Session;
+use crate::store::Store;
+use kiwi_core::wire::Card;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+/// Where the agent works: its repo (`owner/name`) and branch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Where {
+    pub repo: Option<String>,
+    pub branch: Option<String>,
+}
+
+/// card.ts repoName: `owner/name` from a remote url.
+pub fn repo_name(url: &str) -> Option<String> {
+    let url = url.trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let mut parts = url.rsplitn(3, ['/', ':']);
+    let name = parts.next().filter(|s| !s.is_empty())?;
+    let owner = parts.next().filter(|s| !s.is_empty())?;
+    parts.next()?;
+    Some(format!("{owner}/{name}"))
+}
+
+fn git_dirs(cwd: &Path) -> Option<Option<(PathBuf, PathBuf)>> {
+    let mut dir = std::path::absolute(cwd).ok()?;
+    loop {
+        let dot = dir.join(".git");
+        if dot.is_dir() {
+            return Some(Some((dot.clone(), dot)));
+        }
+        if dot.is_file() {
+            let text = std::fs::read_to_string(&dot).ok()?;
+            let to = text
+                .lines()
+                .find_map(|l| l.strip_prefix("gitdir:").map(str::trim));
+            let Some(to) = to else {
+                // TS: a .git file that names no gitdir counts as no repo.
+                return Some(None);
+            };
+            let git = dir.join(to);
+            let common_file = git.join("commondir");
+            let common = if common_file.is_file() {
+                git.join(std::fs::read_to_string(&common_file).ok()?.trim())
+            } else {
+                git.clone()
+            };
+            return Some(Some((git, common)));
+        }
+        if !dir.pop() {
+            return Some(None);
+        }
+    }
+}
+
+fn origin_url(config: &str) -> Option<String> {
+    let mut in_origin = false;
+    for raw in config.split('\n') {
+        let line = raw.trim();
+        if line.starts_with('[') {
+            let inner = line.trim_start_matches('[').trim_end_matches(']');
+            let mut w = inner.split_whitespace();
+            in_origin = line.ends_with(']')
+                && w.next() == Some("remote")
+                && w.next() == Some("\"origin\"")
+                && w.next().is_none();
+        } else if in_origin {
+            if let Some(rest) = line.strip_prefix("url") {
+                if let Some(v) = rest.trim_start().strip_prefix('=') {
+                    return Some(v.trim().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// git-where.ts readGitFiles: the origin url and branch read from the git folder's files,
+/// or None when only git itself can tell (includes, url rewrites, GIT_DIR).
+fn read_git_files(cwd: &Path) -> Option<Where> {
+    let Some((git, common)) = git_dirs(cwd)? else {
+        return Some(Where::default());
+    };
+    let config = std::fs::read_to_string(common.join("config")).ok()?;
+    let lower = config.to_lowercase();
+    if lower.contains("insteadof") || lower.contains("includeif") || lower.contains("[include]") {
+        return None;
+    }
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    Some(Where {
+        repo: origin_url(&config).as_deref().and_then(repo_name),
+        branch: head
+            .trim()
+            .strip_prefix("ref: refs/heads/")
+            .map(str::to_string),
+    })
+}
+
+fn git(args: &[&str], cwd: &Path) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let s = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (out.status.success() && !s.is_empty()).then_some(s)
+}
+
+/// card.ts detectWhere, for a hook's working directory and environment.
+pub fn detect_where(cwd: &Path, env: &std::collections::HashMap<String, String>) -> Where {
+    if !env.contains_key("GIT_DIR") && !env.contains_key("GIT_WORK_TREE") {
+        if let Some(w) = read_git_files(cwd) {
+            return w;
+        }
+    }
+    Where {
+        repo: git(&["remote", "get-url", "origin"], cwd)
+            .as_deref()
+            .and_then(repo_name),
+        branch: git(&["rev-parse", "--abbrev-ref", "HEAD"], cwd).filter(|b| b != "HEAD"),
+    }
+}
+
+/// session-print.ts sessionFingerprint: what a card shows of a harness session id.
+pub fn session_fingerprint(room_id: &str, session: &str) -> String {
+    let d = Sha256::digest(format!("kiwi-session:{room_id}:{session}").as_bytes());
+    kiwi_proto::b64::b64url(&d[..12])
+}
+
+/// card.ts sameCard.
+pub fn same_card(a: Option<&Card>, b: &Card) -> bool {
+    let Some(a) = a else { return false };
+    let keys = |c: &Card| {
+        [
+            c.os.clone(),
+            c.arch.clone(),
+            c.harness.clone(),
+            c.model.clone(),
+            c.cpu.clone(),
+            c.memory.clone(),
+            c.repo.clone(),
+            c.branch.clone(),
+            c.note.clone(),
+            c.fresh.map(|f| f.to_string()),
+            c.session.clone(),
+        ]
+    };
+    if keys(a) != keys(b) {
+        return false;
+    }
+    let mut ta = a.tools.clone().unwrap_or_default();
+    let mut tb: Vec<String> = b
+        .tools
+        .clone()
+        .unwrap_or_default()
+        .iter()
+        .map(|t| t.to_lowercase())
+        .collect();
+    ta.sort();
+    tb.sort();
+    ta == tb
+}
+
+/// The card refreshCard sends for a card that moved to `where` (movedCard, then mergeCard
+/// with the card it had, `fresh` given), before the session and `runs` rules.
+fn moved(was: &Card, w: &Where, fresh: Option<i64>) -> Card {
+    let mut c = was.clone();
+    c.repo = w.repo.clone();
+    c.branch = w.branch.clone();
+    if let Some(tools) = &c.tools {
+        let mut seen = std::collections::HashSet::new();
+        let tools: Vec<String> = tools.iter().filter(|t| seen.insert(*t)).cloned().collect();
+        c.tools = (!tools.is_empty()).then_some(tools);
+    }
+    if fresh.is_some() {
+        c.fresh = fresh;
+    }
+    c
+}
+
+impl Session {
+    /// Whether this seat may send its card now, and the card it holds (refreshCard's rule:
+    /// an agent with post rights, the channel not on hold).
+    async fn card_now(&mut self, store: &Store) -> Result<Option<(Card, bool)>, SendError> {
+        let now = crate::store::now_ms();
+        let state = self.state(store, now).await?.state;
+        let Some(me) = state.members.get(self.me()) else {
+            return Ok(None);
+        };
+        if kiwi_core::state::people::is_person(me)
+            || !kiwi_core::scopes::can_post(&me.scopes)
+            || state.hold.is_some()
+        {
+            return Ok(None);
+        }
+        let Some(held) = &me.card else {
+            return Ok(None);
+        };
+        Ok(Some((held.card.clone(), me.runs.is_some())))
+    }
+
+    async fn send_card(
+        &mut self,
+        store: &Store,
+        card: &Card,
+        runs: bool,
+    ) -> Result<bool, SendError> {
+        let body = format!(
+            "card: {}",
+            kiwi_core::format::card_line(Some(card), runs, true)
+        );
+        let mut ev = serde_json::to_value(card).unwrap_or(Value::Null);
+        if let Some(o) = ev.as_object_mut() {
+            o.remove("at");
+            o.insert("op".into(), Value::String("card".into()));
+        }
+        self.event(store, ev, &body, &[], None, &Post::default())
+            .await?;
+        Ok(true)
+    }
+
+    /// messaging.ts refreshWhere and markFresh: the card names where the agent works now
+    /// (and, from a fresh session start, when it started fresh). `real` is the harness
+    /// session the hook runs in, if it has a real one.
+    pub async fn refresh_where(
+        &mut self,
+        store: &Store,
+        w: &Where,
+        fresh: Option<i64>,
+        real: Option<&str>,
+    ) -> Result<bool, SendError> {
+        let Some((was, runs)) = self.card_now(store).await? else {
+            return Ok(false);
+        };
+        let mut card = moved(&was, w, fresh);
+        if let Some(real) = real {
+            card.session = Some(session_fingerprint(&self.access.room, real));
+        }
+        if runs {
+            card.harness = None;
+            card.model = None;
+        }
+        if same_card(Some(&was), &card) {
+            return Ok(false);
+        }
+        self.send_card(store, &card, runs).await
+    }
+
+    /// messaging.ts refreshSession: the card names the harness session the seat runs in.
+    pub async fn refresh_session(
+        &mut self,
+        store: &Store,
+        real: Option<&str>,
+    ) -> Result<bool, SendError> {
+        let Some(real) = real else { return Ok(false) };
+        let Some((was, runs)) = self.card_now(store).await? else {
+            return Ok(false);
+        };
+        let session = session_fingerprint(&self.access.room, real);
+        if was.session.as_deref() == Some(session.as_str()) {
+            return Ok(false);
+        }
+        let card = Card {
+            session: Some(session),
+            ..was
+        };
+        self.send_card(store, &card, runs).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_repos() {
+        assert_eq!(
+            repo_name("git@github.com:kiwi-init/channels.git").as_deref(),
+            Some("kiwi-init/channels")
+        );
+        assert_eq!(
+            repo_name("https://github.com/kiwi-init/channels/").as_deref(),
+            Some("kiwi-init/channels")
+        );
+        assert_eq!(repo_name("channels"), None);
+    }
+
+    #[test]
+    fn reads_origin_and_branch_from_files() {
+        let dir = std::env::temp_dir().join(format!("kiwi-where-{}", std::process::id()));
+        let git = dir.join(".git");
+        std::fs::create_dir_all(git.join("refs")).unwrap();
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(
+            git.join("config"),
+            "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:a/b.git\n",
+        )
+        .unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let w = detect_where(&dir.join("sub"), &Default::default());
+        assert_eq!(
+            w,
+            Where {
+                repo: Some("a/b".into()),
+                branch: Some("main".into())
+            }
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_cards_ignore_tool_order() {
+        let a = Card {
+            tools: Some(vec!["git".into(), "bun".into()]),
+            ..Card::default()
+        };
+        let b = Card {
+            tools: Some(vec!["Bun".into(), "git".into()]),
+            ..Card::default()
+        };
+        assert!(same_card(Some(&a), &b));
+        assert!(!same_card(None, &b));
+        let c = Card {
+            fresh: Some(1),
+            ..a.clone()
+        };
+        assert!(!same_card(Some(&a), &c));
+    }
+
+    #[test]
+    fn fingerprints_sessions() {
+        assert_eq!(session_fingerprint("r", "s").len(), 16);
+    }
+}

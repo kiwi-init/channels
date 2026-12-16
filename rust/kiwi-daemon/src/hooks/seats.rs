@@ -342,7 +342,7 @@ fn same_model(seat: Option<&str>, session: Option<&str>) -> bool {
 
 // ---- tmux place ----------------------------------------------------------------------------
 
-fn tmux_place_from(env: &Env) -> Option<(String, String)> {
+pub fn tmux_place_from(env: &Env) -> Option<(String, String)> {
     let socket = env.get("TMUX")?.split(',').next()?.to_string();
     let pane = env.get("TMUX_PANE")?.trim().to_string();
     let socket_ok = socket.starts_with('/')
