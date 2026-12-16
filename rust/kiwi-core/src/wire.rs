@@ -2360,6 +2360,31 @@ pub fn receive(
     received(payload.as_object()?, seq, Some(rts), sig_ok, rocc).ok()
 }
 
+/// `Reach`: what a seat's presence says of its listener.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reach {
+    Listening,
+    Running,
+    Unreachable,
+}
+
+/// `Unarmed`: since when a seat's listener isn't armed (or its wake isn't taken), and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unarmed {
+    pub since: i64,
+    pub why: String,
+}
+
+/// `UNARMED_ALERT_MS`: how long a listener may stay unarmed before status says so.
+pub const UNARMED_ALERT_MS: i64 = 5 * 60_000;
+
+/// `unarmedAlert`: why the listener isn't armed, once it has been so long enough to say.
+pub fn unarmed_alert(u: Option<&Unarmed>, now: i64) -> Option<&str> {
+    u.filter(|u| now - u.since >= UNARMED_ALERT_MS)
+        .map(|u| u.why.as_str())
+}
+
 #[cfg(test)]
 mod malformation_tests {
     //! test/malformed-payloads.test.ts and the decisionNeedsStep test in test/handoff.test.ts.
