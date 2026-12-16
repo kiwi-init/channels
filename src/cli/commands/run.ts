@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { delimiter } from "node:path";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
 import { HEADLESS, newSeatToken, SEAT_TOKEN } from "../../hold.ts";
@@ -92,7 +93,8 @@ export const runCommands: Record<string, Command> = {
         }
       };
       for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => void (stop.asked = true));
-      process.on("SIGUSR2", () => void (stop.afterTurn = true));
+      // Windows has no SIGUSR2 to listen for.
+      if (process.platform !== "win32") process.on("SIGUSR2", () => void (stop.afterTurn = true));
       process.on("SIGINT", () => void ((stop.asked = true), forget()));
       const model = opt.model && opt.model !== "default" ? opt.model : undefined;
       const token = process.env[SEAT_TOKEN] || newSeatToken();
@@ -105,7 +107,7 @@ export const runCommands: Record<string, Command> = {
           token,
           provider: harness,
           bin,
-          path: [process.env.PATH, path].filter(Boolean).join(":"),
+          path: [process.env.PATH, path].filter(Boolean).join(delimiter),
           ...(model ? { model } : {}),
           ...(opt.effort ? { effort: opt.effort } : {}),
         },

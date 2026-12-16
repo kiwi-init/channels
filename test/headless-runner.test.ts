@@ -127,6 +127,14 @@ describe("the runner's process plumbing", () => {
     expect(statSync(join(dir, "kiwi")).mode & 0o111).toBeTruthy();
   });
 
+  test("on Windows a kiwi.cmd sits beside the sh shim, for cmd.exe and PowerShell", () => {
+    const dir = kiwiShim(join(mkdtempSync(join(tmpdir(), "kiwi-shim-")), "agents", "bin"), ["C:\\Program Files\\kiwi\\kiwi.exe"], "C:\\Users\\me\\.kiwi\\bin\\kiwi.exe", "win32");
+    expect(readFileSync(join(dir, "kiwi.cmd"), "utf8")).toBe(
+      '@echo off\r\nif not exist "C:\\Program Files\\kiwi\\kiwi.exe" goto installed\r\n"C:\\Program Files\\kiwi\\kiwi.exe" %*\r\nexit /b %errorlevel%\r\n:installed\r\n"C:\\Users\\me\\.kiwi\\bin\\kiwi.exe" %*\r\n',
+    );
+    expect(readFileSync(join(dir, "kiwi"), "utf8")).toStartWith("#!/bin/sh\n");
+  });
+
   test("the shim never takes the installed kiwi's place", () => {
     const root = mkdtempSync(join(tmpdir(), "kiwi-shim-"));
     expect(() => kiwiShim(join(root, "bin"), ["/x/kiwi-2026.12.10-rc.1"], join(root, "bin", "kiwi"))).toThrow("installed kiwi");

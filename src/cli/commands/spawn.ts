@@ -101,11 +101,14 @@ function winWord(s: string): string {
  * What to start for a spawned agent. POSIX: /bin/sh runs the join, then execs the run.
  * Windows has no /bin/sh: cmd.exe runs the same two steps (its arguments verbatim, so its
  * own quoting holds), and the markers are taken out of the environment instead of `env -u`.
+ * Given the agent's log, cmd.exe appends each step's output to it itself: a log handed to a
+ * detached child as its stdout came out empty on Windows.
  */
-export function spawnArgv(kiwi: readonly string[], p: SpawnPlan, platform: NodeJS.Platform = process.platform): { argv: string[]; verbatim: boolean } {
+export function spawnArgv(kiwi: readonly string[], p: SpawnPlan, platform: NodeJS.Platform = process.platform, log?: string): { argv: string[]; verbatim: boolean } {
   if (platform !== "win32") return { argv: ["/bin/sh", "-c", spawnScript(kiwi, p)], verbatim: false };
   const { join, run } = spawnSteps(kiwi, p);
-  return { argv: ["cmd.exe", "/d", "/s", "/c", `"${join.map(winWord).join(" ")} && ${run.map(winWord).join(" ")}"`], verbatim: true };
+  const into = log ? ` >> ${winWord(log)} 2>&1` : "";
+  return { argv: ["cmd.exe", "/d", "/s", "/c", `"${join.map(winWord).join(" ")}${into} && ${run.map(winWord).join(" ")}${into}"`], verbatim: true };
 }
 
 /** The spawned agent's environment: on Windows the markers come out here. */
@@ -233,16 +236,21 @@ const launchOne = (asked: Launch, chosen: RolePref, bin: string) =>
     const { picked, note } = pickFrom(kit, label, chosen);
     const l: Launch = { ...asked, pref: { harness: chosen.harness, ...picked } };
     mkdirSync(l.dir, { recursive: true });
-    const how = spawnArgv(selfArgv(), {
-      ...(l.alias ? { alias: l.alias } : {}),
-      code: l.code,
-      handle: l.handle,
-      pref: l.pref,
-      ...(l.nick ? { nick: l.nick } : {}),
-      ...(l.invite ? { invite: l.invite } : {}),
-      ...(l.relay ? { relay: l.relay } : {}),
-    });
     const log = agentLog(l.handle);
+    const how = spawnArgv(
+      selfArgv(),
+      {
+        ...(l.alias ? { alias: l.alias } : {}),
+        code: l.code,
+        handle: l.handle,
+        pref: l.pref,
+        ...(l.nick ? { nick: l.nick } : {}),
+        ...(l.invite ? { invite: l.invite } : {}),
+        ...(l.relay ? { relay: l.relay } : {}),
+      },
+      process.platform,
+      log,
+    );
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== SEAT_TOKEN && k !== HEADLESS && k !== "KIWI_CHANNEL" && k !== "KIWI_AS"));
     let ended: number | null | undefined;
     const pid = detach(

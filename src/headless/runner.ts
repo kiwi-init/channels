@@ -108,17 +108,29 @@ const look = (s: ChannelSession) =>
  * the versioned binary it named left every `kiwi` on the computer broken. When this kiwi's binary is gone
  * (an update replaced it under a running agent), the shim runs the installed kiwi instead.
  */
-export function kiwiShim(dir: string, self: readonly string[], installed: string = join(binDir(), "kiwi")): string {
+export function kiwiShim(
+  dir: string,
+  self: readonly string[],
+  installed: string = join(binDir(), process.platform === "win32" ? "kiwi.exe" : "kiwi"),
+  platform: NodeJS.Platform = process.platform,
+): string {
   if (resolve(dir) === resolve(dirname(installed))) throw new Error(`the agent's kiwi shim can't go in ${dir}: that's where the installed kiwi lives`);
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, "kiwi");
   const first = self[0] ?? installed;
-  const lines = ["#!/bin/sh", `if [ -x ${word(first)} ]; then exec ${self.map(word).join(" ")} "$@"; fi`, `exec ${word(installed)} "$@"`, ""];
+  put(join(dir, "kiwi"), ["#!/bin/sh", `if [ -x ${word(first)} ]; then exec ${self.map(word).join(" ")} "$@"; fi`, `exec ${word(installed)} "$@"`, ""].join("\n"));
+  // On Windows the sh shim serves Git Bash; cmd.exe and PowerShell find kiwi.cmd through PATHEXT.
+  if (platform === "win32") {
+    const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
+    put(join(dir, "kiwi.cmd"), ["@echo off", `if not exist ${q(first)} goto installed`, `${self.map(q).join(" ")} %*`, "exit /b %errorlevel%", ":installed", `${q(installed)} %*`, ""].join("\r\n"));
+  }
+  return dir;
+}
+
+function put(file: string, text: string): void {
   const tmp = `${file}.new-${process.pid}`;
-  writeFileSync(tmp, lines.join("\n"));
+  writeFileSync(tmp, text);
   chmodSync(tmp, 0o755);
   renameSync(tmp, file);
-  return dir;
 }
 
 const HOST_SESSION = ["REX_", "CLAUDE_CODE_BRIDGE_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_STARTER_"];
