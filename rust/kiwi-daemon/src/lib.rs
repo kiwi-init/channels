@@ -8,6 +8,7 @@
 pub mod agent;
 mod builtin;
 mod clock;
+pub mod cmds;
 mod home;
 pub mod hooks;
 pub mod keys;
