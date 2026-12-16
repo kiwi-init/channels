@@ -20,6 +20,7 @@
 pub mod acp;
 pub mod claude;
 pub mod codex;
+pub mod detect;
 pub mod env;
 pub mod kind;
 pub mod mux;
@@ -35,6 +36,7 @@ pub mod tmux;
 #[cfg(test)]
 mod testkit;
 
+pub use detect::{OsTree, ProcessTree, detect_harness};
 pub use kind::{HarnessKind, Wire};
 pub use protocol::{Harness, Out};
 pub use spec::{AgentEvent, Capabilities, Permission, SessionSpec, TurnUsage};
