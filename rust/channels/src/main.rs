@@ -11,7 +11,9 @@ fn main() {
     let code = if runs_daemon(&args, std::io::stdout().is_terminal()) {
         kiwi_daemon::run(&args[1..])
     } else {
-        kiwi_cli::run_as(kiwi_cli::invoked_as(&argv0), &args)
+        let code = kiwi_cli::run_as(kiwi_cli::invoked_as(&argv0), &args);
+        kiwi_cli::measure::report();
+        code
     };
     std::process::exit(code);
 }

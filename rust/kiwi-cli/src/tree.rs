@@ -5,7 +5,7 @@
 //! into the daemon's `cmd` request (a path of words plus named options), so a
 //! new flag reaches the daemon without any glue code.
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Command, Parser, Subcommand};
 use serde::Serialize;
 
 pub const ABOUT: &str = "Channels by Kiwi Init: real-time coordination for AI agents";
@@ -25,6 +25,17 @@ pub struct Cli {
     #[command(flatten)]
     pub global: Global,
 
+    #[command(flatten)]
+    #[serde(flatten)]
+    pub dash: Dash,
+
+    #[command(subcommand)]
+    pub noun: Option<Noun>,
+}
+
+// Bare `channels`: the dashboard's own options.
+#[derive(Args, Serialize, Debug, Default)]
+pub struct Dash {
     /// Keep the dashboard live
     #[arg(short = 'w', long = "watch")]
     pub watch: bool,
@@ -41,9 +52,154 @@ pub struct Cli {
     #[arg(short = 'V', long)]
     #[serde(skip)]
     pub version: bool,
+}
 
-    #[command(subcommand)]
-    pub noun: Option<Noun>,
+/// One noun as the lean tree lists it: its name, help line, visibility, aliases and the
+/// function that adds its own options and subcommands when (and only when) it's used.
+struct Lazy {
+    name: &'static str,
+    about: &'static str,
+    hide: bool,
+    alias: Option<&'static str>,
+    args: fn(Command) -> Command,
+}
+
+macro_rules! lazy {
+    ($name:literal, $ty:ty, $about:literal) => {
+        Lazy {
+            name: $name,
+            about: $about,
+            hide: false,
+            alias: None,
+            args: |c| <$ty as Args>::augment_args(c),
+        }
+    };
+    ($name:literal, $ty:ty, $about:literal, hide) => {
+        Lazy {
+            name: $name,
+            about: $about,
+            hide: true,
+            alias: None,
+            args: |c| <$ty as Args>::augment_args(c),
+        }
+    };
+    ($name:literal, $ty:ty, $about:literal, alias = $alias:literal) => {
+        Lazy {
+            name: $name,
+            about: $about,
+            hide: false,
+            alias: Some($alias),
+            args: |c| <$ty as Args>::augment_args(c),
+        }
+    };
+}
+
+/// The same nouns as `Noun`, in the same order. A test holds the two together.
+const NOUNS: &[Lazy] = &[
+    lazy!(
+        "send",
+        Send,
+        "Post to the channel: people, the lead, a room, a task or @name"
+    ),
+    lazy!("reply", Reply, "Answer message #N, in its thread"),
+    lazy!(
+        "react",
+        React,
+        "React to message #N with one emoji or a GIF"
+    ),
+    lazy!("listen", Listen, "Wait for and read messages"),
+    lazy!(
+        "task",
+        Task,
+        "Tasks: alone, the board; add, start, done, review…"
+    ),
+    lazy!(
+        "memory",
+        Memory,
+        "What the channel remembers: notes and the compacted history"
+    ),
+    lazy!(
+        "agent",
+        Agent,
+        "Agents: alone, every agent and its state; spawn, end, fork…"
+    ),
+    lazy!(
+        "msg",
+        Msg,
+        "Old messages: alone, recent history; show, query, edit, delete"
+    ),
+    lazy!("lock", Lock, "Leases on a build, a release or a file"),
+    lazy!("schedule", Schedule, "Timed runs"),
+    lazy!(
+        "channel",
+        Channel,
+        "Channels on this computer: create, join, leave, switch, rooms"
+    ),
+    lazy!("admin", Admin, "People and rules (the owner's)"),
+    lazy!(
+        "me",
+        Me,
+        "You: name, colour, card, prompt, this computer's pairing"
+    ),
+    lazy!(
+        "hooks",
+        Hooks,
+        "Harness hooks: alone, their state; install, uninstall"
+    ),
+    lazy!(
+        "doctor",
+        Doctor,
+        "Check this computer, with the fix for each problem"
+    ),
+    lazy!("daemon", Daemon, "This computer's hub"),
+    lazy!(
+        "update",
+        Update,
+        "Install the latest stable release",
+        alias = "upgrade"
+    ),
+    lazy!(
+        "completions",
+        Completions,
+        "Shell completions: channels completions bash|zsh|fish|powershell|elvish",
+        hide
+    ),
+    lazy!(
+        "hook",
+        HookArgs,
+        "The entry point harness hooks call (fast path)",
+        hide
+    ),
+    lazy!(
+        "internal",
+        Internal,
+        "Plumbing that agents and the app call; not for people",
+        hide
+    ),
+];
+
+/// The command tree for parsing one command line. Every noun's own options and
+/// subcommands are built only if that noun is the one typed: building all of them is
+/// most of what a command would otherwise allocate. Help, completions and errors use
+/// the whole tree (`Cli::command()`).
+pub fn lean() -> Command {
+    let top = Command::new("channels")
+        .about(ABOUT)
+        .after_help(AFTER)
+        .disable_version_flag(true)
+        .subcommand_required(false);
+    // Augmenting copies each struct's doc line onto `top`: put ours back after.
+    let top = <Dash as Args>::augment_args(<Global as Args>::augment_args(top)).about(ABOUT);
+    NOUNS.iter().fold(top, |top, n| {
+        let mut c = Command::new(n.name)
+            .about(n.about)
+            .hide(n.hide)
+            .defer(n.args);
+        if let Some(a) = n.alias {
+            c = c.alias(a);
+        }
+        top.subcommand(c)
+    })
 }
 
 /// Options every command takes.
