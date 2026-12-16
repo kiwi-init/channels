@@ -263,11 +263,13 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "{INVITE_USAGE}: say what the agent's machine needs, like --needs xcode"
         )));
     }
-    if arg(c, "task").is_some() {
-        return Err(fail(
-            "kiwi invite --task isn't in the Rust daemon yet: the escalation to the lead isn't ported",
-        ));
-    }
+    let task = match arg(c, "task") {
+        None => None,
+        Some(t) => Some(
+            kiwi_core::state::tasks::parse_task_id(t)
+                .ok_or_else(|| fail(format!("\"{t}\" isn't a task id (like T12)")))?,
+        ),
+    };
     let force = c.args.get("force").and_then(Value::as_bool) == Some(true);
     let (alias, me) =
         crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
@@ -293,6 +295,14 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             )));
         }
     }
+    if let Some(t) = task {
+        if !state.tasks.contains_key(&t) {
+            return Err(fail(format!(
+                "no task {} in {alias}",
+                kiwi_core::state::tasks::task_id(t)
+            )));
+        }
+    }
     let missing = kiwi_core::needs::missing_for(state, &needs);
     if missing.is_empty() && !force {
         let who = state
@@ -308,8 +318,13 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .unwrap_or_else(|| "undefined".to_string());
         return done(
             format!(
-                "@{who} already has {} (--force invites one more anyway)",
-                listed(&needs)
+                "@{who} already has {}{} (--force invites one more anyway)",
+                listed(&needs),
+                task.map(|t| format!(
+                    ": kiwi task assign {} {who}",
+                    kiwi_core::state::tasks::task_id(t)
+                ))
+                .unwrap_or_default()
             ),
             json!({ "already": who, "needs": needs }),
         );
@@ -369,13 +384,55 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .chain(words.iter().skip(1).map(|w| shell_word(w)))
         .collect::<Vec<_>>()
         .join(" ");
-    let text = format!(
-        "Share this with someone whose machine has {}; they run it there and join as @{handle}:\n{join}",
-        listed(&wanted)
-    );
+    let person = member.is_some_and(kiwi_core::state::people::is_person);
+    let Some(t) = task.filter(|_| !person) else {
+        let text = format!(
+            "Share this with someone whose machine has {}; they run it there and join as @{handle}:\n{join}",
+            listed(&wanted)
+        );
+        return done(
+            text,
+            json!({ "handle": handle, "nick": nick, "needs": wanted, "join": join }),
+        );
+    };
+    // spawn.ts needStep: a step on the task asking a person for a machine, and the join line in it.
+    let need = format!("a machine with {}", listed(&wanted));
+    let task_name = kiwi_core::state::tasks::task_id(t);
+    let body = format!("{task_name} needs {need}, and no agent here has it");
+    let step = kiwi_core::wire::Step {
+        why: format!("{task_name} can only be done on {need}"),
+        needs_person: "only a person can reach a machine Kiwi isn't on yet".to_string(),
+        do_: Some(vec![format!(
+            "Share this command with someone whose machine has {}, or run it on one of yours. It joins an agent to this project there.",
+            listed(&wanted)
+        )]),
+        run: Some(vec![join.clone()]),
+        expect: None,
+        links: None,
+    };
+    let ask = crate::session::post::EscalateAsk {
+        choices: None,
+        task: Some(t),
+        holds: Some(vec![t]),
+        decision: None,
+        area: None,
+        step: Some(step),
+        id: None,
+        permission: None,
+        handoff: None,
+    };
+    let escalated = s
+        .escalate(&shared.store, &body, None, ask)
+        .await
+        .map_err(|e| fail(e.text()))?;
     done(
-        text,
-        json!({ "handle": handle, "nick": nick, "needs": wanted, "join": join }),
+        format!(
+            "#{} asks {} for a machine with {}, holding {task_name} in Needs you. The agent joins as @{handle}.",
+            escalated.seq,
+            escalated.to.join(" and "),
+            listed(&wanted)
+        ),
+        json!({ "seq": escalated.seq, "to": escalated.to, "handle": handle, "nick": nick, "join": join }),
     )
 }
 
