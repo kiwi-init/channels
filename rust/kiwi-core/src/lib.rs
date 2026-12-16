@@ -14,6 +14,7 @@ pub mod checkpoint_schedule;
 pub mod checks;
 pub mod client;
 pub mod delegation;
+pub mod duration;
 pub mod duty;
 pub mod event_words;
 pub mod format;
