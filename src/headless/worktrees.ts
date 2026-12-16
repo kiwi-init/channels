@@ -7,7 +7,7 @@
 // a worktree with uncommitted or untracked changes is left where it is.
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { home } from "../config/paths.ts";
 import { readRunners, type RunnerEntry } from "./registry.ts";
 
@@ -101,7 +101,11 @@ export function removeWorktree(dir: string, root = agentsRoot()): Removal {
   if (status.exitCode !== 0) return { removed: false, why: "git can't read it" };
   const dirty = status.stdout.toString().trim();
   if (dirty) return { removed: false, why: `${dirty.split("\n").length} uncommitted or untracked ${dirty.includes("\n") ? "files" : "file"}` };
-  const gone = git(dir, "worktree", "remove", dir);
+  // Run from the main repository, never from inside the worktree: Windows can't delete a folder that
+  // is a process's working directory, and `git -C <worktree> worktree remove` made git's own cwd that folder.
+  const gitDir = worktreeGitDir(dir)!;
+  const common = resolve(gitDir, readFileSync(join(gitDir, "commondir"), "utf8").trim());
+  const gone = Bun.spawnSync(["git", `--git-dir=${common}`, "worktree", "remove", dir], { cwd: dirname(common), stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   if (gone.exitCode !== 0)
     return {
       removed: false,

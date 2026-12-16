@@ -488,6 +488,9 @@ async function main(): Promise<void> {
     ...(process.platform === "win32"
       ? {
           SystemRoot: process.env["SystemRoot"] ?? "C:\\Windows",
+          // Every Windows user has these: without PATHEXT, cmd.exe can't find kiwi.cmd by the name "kiwi".
+          PATHEXT: process.env["PATHEXT"] ?? ".COM;.EXE;.BAT;.CMD",
+          ComSpec: process.env["ComSpec"] ?? "C:\\Windows\\system32\\cmd.exe",
           TEMP: os.tmpdir(),
           TMP: os.tmpdir(),
           APPDATA: path.join(home, "AppData", "Roaming"),
