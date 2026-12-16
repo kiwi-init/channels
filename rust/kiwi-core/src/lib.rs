@@ -36,6 +36,7 @@ pub mod permission;
 pub mod personality;
 pub mod private_room;
 pub mod prs;
+pub mod query;
 pub mod reentry;
 pub mod review_check;
 pub mod roles;
