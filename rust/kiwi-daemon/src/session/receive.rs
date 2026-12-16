@@ -4,7 +4,7 @@
 //! around it: the private-room cache, and the seqs that were malformed or hidden.
 
 use super::history::Opened;
-use kiwi_core::private_room::{self, MemberRoom, RoomCache};
+use kiwi_core::private_room::{self, RoomCache};
 use kiwi_core::room_rules::RoomLetter;
 use kiwi_core::wire::{self, Message, SealedMark};
 use serde_json::Value;
@@ -103,44 +103,25 @@ impl Reader {
         Some(opened)
     }
 
-    /// core.ts learnRoom: which rooms are public and which are members-only.
+    /// core.ts learnRoom, via kiwi-core.
     fn learn_room(&mut self, m: &Message) {
-        let Some(ev) = m.ev.as_ref() else { return };
-        let op = ev.get("op").and_then(Value::as_str);
-        let Some(id) = ev.get("id").and_then(Value::as_str).map(str::to_string) else {
-            return;
-        };
-        let members = ev.get("members").filter(|v| !v.is_null());
-        let member_rooms = self.rooms.member_rooms.get_or_insert_with(Default::default);
-        match (op, members) {
-            (Some("room.create"), None) => {
-                self.rooms
-                    .public_rooms
-                    .get_or_insert_with(Default::default)
-                    .insert(id);
-            }
-            (Some("room.create" | "room.members"), Some(list)) => {
-                let Ok(members) = serde_json::from_value(list.clone()) else {
-                    return;
-                };
-                let had = member_rooms.get(&id);
-                let was = if op == Some("room.members") {
-                    had
-                } else {
-                    None
-                };
-                let flag = |k: &str| ev.get(k).and_then(Value::as_bool).filter(|b| *b);
-                let (dm, self_) = match was {
-                    Some(w) => (w.dm, w.self_),
-                    None => (flag("dm"), flag("self")),
-                };
-                member_rooms.insert(id, MemberRoom { members, dm, self_ });
-            }
-            (Some("room.leave"), _) if m.from == self.me => {
-                member_rooms.shift_remove(&id);
-            }
-            _ => {}
-        }
+        let c = &mut self.rooms;
+        private_room::learn_room(
+            c.public_rooms.get_or_insert_default(),
+            c.member_rooms.get_or_insert_default(),
+            &self.me,
+            m,
+        );
+    }
+
+    /// core.ts learnBase: the rooms a kept base lists.
+    pub fn learn_base(&mut self, rooms: &[kiwi_core::state::types::Room]) {
+        let c = &mut self.rooms;
+        private_room::learn_base(
+            c.public_rooms.get_or_insert_default(),
+            c.member_rooms.get_or_insert_default(),
+            rooms,
+        );
     }
 }
 
