@@ -39,6 +39,7 @@ pub mod mover;
 pub mod needs;
 pub mod permission;
 pub mod personality;
+pub mod presence;
 pub mod private_room;
 pub mod prs;
 pub mod query;
