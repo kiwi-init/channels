@@ -139,6 +139,16 @@ fn inline_of(ev: &Value, k: &str, max: i64) -> String {
     inline_opt(str_of(ev, k), max)
 }
 
+/// `Number(x.toFixed(1))`. Rust's `{:.1}` rounds an exact tie (1.25) to even; `toFixed`
+/// picks the larger neighbour (1.3). Ties are exactly the odd multiples of 0.25.
+fn to_fixed_1(x: f64) -> f64 {
+    let q = x * 4.0;
+    if q.is_finite() && q.fract() == 0.0 && q.rem_euclid(2.0) == 1.0 {
+        return ((x * 10.0).floor() + 1.0) / 10.0;
+    }
+    format!("{x:.1}").parse().unwrap_or(x)
+}
+
 pub fn tokens_word(n: f64) -> String {
     let k = js_round(n / 1_000.0);
     if k < 1.0 {
@@ -148,9 +158,7 @@ pub fn tokens_word(n: f64) -> String {
         return format!("{}k", num_text(k));
     }
     let m = n / 1_000_000.0;
-    // `Number(x.toFixed(1))`
-    let fixed: f64 = format!("{m:.1}").parse().unwrap_or(m);
-    format!("{}M", num_text(fixed))
+    format!("{}M", num_text(to_fixed_1(m)))
 }
 
 pub fn ago(ts: i64, now: i64) -> String {
