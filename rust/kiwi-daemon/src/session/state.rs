@@ -468,6 +468,13 @@ impl Session {
         })
     }
 
+    /// state.ts unreadCount: how many messages this seat hasn't read and wants, with no
+    /// delivery narrowing; nothing moves.
+    pub async fn unread_count(&mut self, store: &Store, now: i64) -> Result<usize, Refusal> {
+        let all = kiwi_core::agent_state::Delivery::default();
+        Ok(self.unread(store, now, &all).await?.messages.len())
+    }
+
     /// The commit of an unread look: the cursor moves past what was shown (up to
     /// `shown_to`, or everything), never past a message held back for another delivery;
     /// shown messages beyond it are marked seen; the relay hears the last one read.
@@ -667,6 +674,50 @@ mod tests {
         );
         let again = s.unread(&store, 5_000, &d).await.unwrap();
         assert!(again.messages.is_empty());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn edits_and_deletes_only_its_own_messages() {
+        let ash = kiwi_proto::Identity::generate("ash");
+        let wren = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+        let envs = vec![
+            envelope(&ash, &key, 1, "@wren look"),
+            envelope(&wren, &key, 2, "on it @ash"),
+        ];
+        let (url, server) = relay_with(envs, members).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        let access = Access {
+            relay: url,
+            room: "ROOM".into(),
+            owner_pk: ash.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id: wren,
+        };
+        let mut s = Session::new("ch", dir.path().to_path_buf(), access);
+        store.cursor_write(dir.path(), "ch", "wren", 0).unwrap();
+        assert_eq!(s.unread_count(&store, 5_000).await.unwrap(), 1);
+        let why = |r: Result<ChannelState, super::super::send::SendError>| match r {
+            Err(super::super::send::SendError::Rejected(w)) => w,
+            other => panic!("{other:?}"),
+        };
+        assert!(why(s.change(&store, 1, Some("x")).await).contains("isn't yours"));
+        assert!(why(s.change(&store, 2, Some("  ")).await).contains("needs the new text"));
+        assert!(why(s.change(&store, 9, None).await).contains("no message #9"));
+        s.change(&store, 2, Some("done @ash")).await.unwrap();
+        let view = s.state(&store, 5_000).await.unwrap();
+        let edit = view.messages.iter().find(|m| m.seq == 3).unwrap();
+        assert_eq!(
+            (edit.body.as_str(), edit.to.clone()),
+            ("edited #2", Some(vec!["ash".to_string()]))
+        );
+        let state = s.change(&store, 2, None).await.unwrap();
+        assert!(state.deleted.contains_key(&2));
+        assert!(why(s.change(&store, 2, None).await).contains("already deleted"));
         server.abort();
     }
 

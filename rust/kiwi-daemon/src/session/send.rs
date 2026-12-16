@@ -350,6 +350,58 @@ impl Session {
         self.confirm(store, at).await
     }
 
+    /// messaging.ts change: edit this seat's own message `seq` to `body`, or delete it
+    /// (`None`). Sent to whom the original went to or mentioned. A message mirrored into
+    /// a shared doc keeps its doc block as it was: the daemon doesn't write to docs yet.
+    pub async fn change(
+        &mut self,
+        store: &Store,
+        seq: i64,
+        body: Option<&str>,
+    ) -> Result<ChannelState, SendError> {
+        let no = |s: String| Err(SendError::Rejected(s));
+        if body.is_some_and(|b| b.trim().is_empty()) {
+            return no("an edit needs the new text; to remove a message, delete it".into());
+        }
+        let view = self.state(store, crate::store::now_ms()).await?;
+        let Some(original) = view
+            .messages
+            .iter()
+            .find(|m| m.seq == seq)
+            .filter(|_| !kiwi_core::wire::ignored(view.state.trust.get(&seq).copied()))
+        else {
+            return no(format!("no message #{seq} here"));
+        };
+        if original.from != self.me() {
+            return no(format!(
+                "#{seq} isn't yours: only who wrote a message edits or deletes it"
+            ));
+        }
+        if !kiwi_core::wire::editable(original) {
+            return no(format!(
+                "#{seq} carries a question, a step or a decision others act on, so it can't be edited or deleted"
+            ));
+        }
+        if view.state.deleted.contains_key(&seq) {
+            return no(format!("#{seq} is already deleted"));
+        }
+        let to = kiwi_core::changes::change_to(original);
+        let (ev, said) = match body {
+            None => (
+                json!({ "op": "msg.delete", "seq": seq }),
+                format!("deleted #{seq}"),
+            ),
+            Some(b) => (
+                json!({ "op": "msg.edit", "seq": seq, "body": b }),
+                format!("edited #{seq}"),
+            ),
+        };
+        let at = self
+            .event(store, ev, &said, &to, None, &Post::default())
+            .await?;
+        self.confirm(store, at).await
+    }
+
     /// messaging.ts setFact: `key = value`, for `ttl_sec` seconds when given.
     pub async fn set_fact(
         &mut self,
