@@ -349,6 +349,7 @@ async fn redeem(
             runs,
             card,
             wait: JOIN_WAIT,
+            store: Some(&shared.store),
         },
     )
     .await

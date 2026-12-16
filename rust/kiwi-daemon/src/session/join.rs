@@ -25,6 +25,12 @@ pub struct Invite {
     pub nonce: String,
     pub handle: Option<String>,
     pub nick: Option<String>,
+    pub harness: Option<String>,
+    pub expires_at: i64,
+    /// The signer's key.
+    pub by: String,
+    /// It pins a personality.
+    pub persona: bool,
 }
 
 /// invite.ts peekInvite: the invite in a base64url token, when it is shaped like one.
@@ -55,12 +61,45 @@ pub fn peek_invite(token: &str) -> Option<Invite> {
             && n.bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
     })?;
+    let persona = match o.get("persona") {
+        None => false,
+        Some(p) => {
+            let hash = p.get("hash").and_then(Value::as_str)?;
+            let ok = p
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|i| !i.is_empty() && i.len() <= 64)
+                && p.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| !n.trim().is_empty())
+                && hash.len() == 32
+                && hash
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c));
+            if !ok {
+                return None;
+            }
+            true
+        }
+    };
     Some(Invite {
         room: s("room")?.to_string(),
         nonce: nonce.to_string(),
         handle: field("handle")?,
         nick: field("nick")?,
+        harness: field("harness")?,
+        expires_at: o.get("exp")?.as_i64()?,
+        by: s("pk")?.to_string(),
+        persona,
     })
+}
+
+/// invite.ts readInvite: the invite, when its signer's signature checks out.
+pub fn read_invite(token: &str) -> Option<Invite> {
+    let invite = peek_invite(token)?;
+    let raw = kiwi_proto::from_b64url(token)?;
+    let o: Value = serde_json::from_slice(&raw).ok()?;
+    kiwi_proto::identity::verify(&o).then_some(invite)
 }
 
 /// What a join asks with.
@@ -77,6 +116,9 @@ pub struct Ask<'a> {
     /// The computer's card (os, arch, cpu, memory, tools, harness, model).
     pub card: Value,
     pub wait: Duration,
+    /// When given, and the request reaches this computer as the owner's delegate, each
+    /// wait also runs this computer's admitter (`kiwi run` pokes the daemon's for that).
+    pub store: Option<&'a crate::store::Store>,
 }
 
 /// A seat let in: its key and the channel's access, as config.json keeps it.
@@ -229,6 +271,7 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
         runs,
         card,
         wait,
+        store,
     } = ask;
     let pinned = pinned_info(relay, room, owner_fp).await?;
     let (id, had) = load_identity(home, room, name)?;
@@ -310,6 +353,7 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
                 .ok_or("bad request")?,
         )
         .ok_or("couldn't sign the request")?;
+    let delegated_here = reach.as_ref().map(|(dpk, _)| dpk.clone());
     if let Some((dpk, dxpk)) = reach {
         if let Some(dbox) = seal_to(&dxpk, &sealed, &rinfo) {
             let statement = format!("kiwi-delegate-box\n{room}\n{}\n{dpk}\n{dbox}", id.pk);
@@ -347,7 +391,12 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
     let deadline = tokio::time::Instant::now() + wait;
     let path = format!("/requests/{request}");
     let mut revealed = false;
+    let machine = crate::invite::machine_identity(home)
+        .filter(|m| delegated_here.as_deref() == Some(m.pk.as_str()));
     loop {
+        if let (Some(store), Some(m)) = (store, &machine) {
+            let _ = super::admit::admit_own(store, home, relay, room, &pinned.owner_pk, m).await;
+        }
         let got = relay_api::call(
             relay,
             room,
@@ -679,6 +728,7 @@ mod tests {
                 runs: Some(json!({"harness": "claude", "model": "m"})),
                 card: json!({"os": "linux"}),
                 wait: Duration::from_secs(10),
+                store: None,
             },
         )
         .await
