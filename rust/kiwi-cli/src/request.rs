@@ -68,9 +68,13 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
         ["send"] | ["reply"] | ["msg", "edit"] => "text",
         ["memory", "set"] => "value",
         ["msg", "query"] => "sql",
+        ["task", "spec", "write" | "set"] => "text",
         _ => return false,
     };
-    let given = |k: &str| args.get(k).is_some_and(|v| !v.is_null());
+    let given = |k: &str| {
+        args.get(k)
+            .is_some_and(|v| !v.is_null() && !is_dash(path, v))
+    };
     !given(field) && !given("file")
 }
 
@@ -122,6 +126,10 @@ pub fn of_in(cli: &Cli, tree: &clap::Command) -> CmdParams {
         }
         args.insert(k.replace('_', "-"), val);
     }
+    // `spec write N -`: the daemon reads the words after N first, so drop the dash.
+    if rest.len() > 1 && rest.last().is_some_and(|v| is_dash(&path, v)) {
+        rest.pop();
+    }
     // Positionals also stay readable by name for the daemon's convenience.
     if !rest.is_empty() {
         args.insert("_".into(), Value::Array(rest));
@@ -141,6 +149,11 @@ pub fn of_in(cli: &Cli, tree: &clap::Command) -> CmdParams {
         json: cli.global.json,
         stream,
     }
+}
+
+/// A spec's text of `-` means "read stdin".
+fn is_dash(path: &[String], v: &Value) -> bool {
+    path.len() == 3 && path[1] == "spec" && v.as_str() == Some("-")
 }
 
 /// The positional values by their field name, for the stdin rule.
@@ -271,6 +284,37 @@ mod tests {
             r.args["_"],
             serde_json::json!(["context-line", "on", "--x"])
         );
+    }
+
+    #[test]
+    fn spec_write_and_set_take_text_or_stdin() {
+        for verb in ["write", "set"] {
+            let r = req(&format!("task spec {verb} 4 hello --file s.md"));
+            assert_eq!(r.path, ["task", "spec", verb]);
+            assert_eq!(r.args["_"], serde_json::json!(["4", "hello"]));
+            assert_eq!(r.args["file"], "s.md");
+            let path: Vec<String> = r.path.clone();
+            let args = |v: Value| {
+                let mut m = Map::new();
+                m.insert("n".into(), "4".into());
+                if !v.is_null() {
+                    m.insert("text".into(), v);
+                }
+                m
+            };
+            assert!(reads_stdin(&path, &args(Value::Null)));
+            assert!(reads_stdin(&path, &args("-".into())));
+            assert!(!reads_stdin(&path, &args("words".into())));
+            let mut with_file = args(Value::Null);
+            with_file.insert("file".into(), "s.md".into());
+            assert!(!reads_stdin(&path, &with_file));
+        }
+        // `-` is stdin, not the spec's text: the daemon sees only N.
+        assert_eq!(
+            req("task spec write 4 -").args["_"],
+            serde_json::json!(["4"])
+        );
+        assert_eq!(req("task spec set 4 -").args["_"], serde_json::json!(["4"]));
     }
 
     #[test]

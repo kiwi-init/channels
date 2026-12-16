@@ -170,6 +170,36 @@ async fn socket_verbs_agents_schedules_leases() {
         .await;
     assert_eq!(again["fix"], "kiwi agent end wren --channel main");
 
+    // The same start, from code: no worktree, in the folder itself.
+    let (_, row) = crate::launch(
+        &shared,
+        crate::Launch {
+            dir: r.path().to_path_buf(),
+            harness: Some("none".into()),
+            ..crate::Launch::new("solo", "kit")
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!((row.worktree, row.harness), (None, "none".to_string()));
+    assert!(shared.agent("solo", "kit").is_some());
+    assert!(
+        shared
+            .store
+            .agents()
+            .unwrap()
+            .iter()
+            .any(|a| a.agent == "kit")
+    );
+    let ended = c
+        .cmd(
+            &["agent", "end"],
+            json!({ "_": ["kit"], "channel": "solo" }),
+            r.path(),
+        )
+        .await;
+    assert_eq!(ended["ok"], true, "{ended}");
+
     // listen: replay past the cursor, then push.
     let a = shared.agent("main", "wren").unwrap();
     agent::push_for_test(&a, json!({ "seq": 1, "text": "one" }));

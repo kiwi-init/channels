@@ -255,11 +255,37 @@ pub fn create(
             return Err(format!("\"{part}\" can't name an agent folder"));
         }
     }
-    let dir = root.join(channel).join(agent);
+    add(repo, &root.join(channel).join(agent), branch, base)
+}
+
+/// Make a fork's worktree: `agents/forks/<handle>` on branch `fork/<handle>`, made from
+/// `commit`. An existing worktree there is reused.
+pub fn create_fork(
+    repo: &Path,
+    root: &Path,
+    handle: &str,
+    commit: &str,
+) -> Result<PathBuf, String> {
+    if handle.is_empty() || handle.contains(['/', '\\']) || handle == "." || handle == ".." {
+        return Err(format!("\"{handle}\" can't name a fork folder"));
+    }
+    add(
+        repo,
+        &root.join("forks").join(handle),
+        &format!("fork/{handle}"),
+        Some(commit),
+    )
+}
+
+/// `git worktree add` at `dir` on `branch`, made from `base` when the branch is new.
+fn add(repo: &Path, dir: &Path, branch: &str, base: Option<&str>) -> Result<PathBuf, String> {
+    let dir = dir.to_path_buf();
     if worktree_git_dir(&dir).is_some() {
         return Ok(dir);
     }
-    std::fs::create_dir_all(root.join(channel)).map_err(|e| e.to_string())?;
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
     let has_branch = git(
         repo,
         &[
@@ -335,6 +361,23 @@ mod tests {
         assert!(!under_agents(Path::new("/h/.kiwi/agents/../x"), root));
         assert!(!under_agents(Path::new("/h/.kiwi/agents"), root));
         assert!(!under_agents(Path::new("/elsewhere"), root));
+    }
+
+    #[test]
+    fn fork_worktree_from_a_commit() {
+        let r = repo();
+        let root = r.path().join("agents");
+        let dir = create_fork(r.path(), &root, "dev-2", "HEAD").unwrap();
+        assert_eq!(dir, root.join("forks").join("dev-2"));
+        let head = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), "fork/dev-2");
+        assert_eq!(create_fork(r.path(), &root, "dev-2", "HEAD").unwrap(), dir);
+        assert!(create_fork(r.path(), &root, "a/b", "HEAD").is_err());
     }
 
     #[test]

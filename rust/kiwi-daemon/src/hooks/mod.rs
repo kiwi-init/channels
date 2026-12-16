@@ -7,11 +7,13 @@
 //! doesn't hear; then each seat's own answer from its session: the brief at session start,
 //! unread messages on a prompt, and at a stop the unread messages and the reminder to start
 //! the listener again, with the context, checkpoint and persona nudges; the seat's card kept
-//! current. Not yet here: `listen`, `permission` and doc wakes.
+//! current; the `listen` hook waits for news (hooks/listen.rs). Not yet here: `permission`
+//! and doc wakes.
 
 pub mod answer;
 pub mod config;
 pub mod here;
+pub mod listen;
 pub mod marks;
 pub mod procs;
 pub mod reach;
@@ -40,6 +42,15 @@ pub async fn answer(shared: &Arc<Shared>, p: HookParams, peer: Option<u32>) -> H
     let home = shared.home.clone();
     let deadline = deadline_ms(&p);
     let shared = shared.clone();
+    if p.event == LISTEN {
+        let (r, plan) = tokio::task::spawn_blocking(move || run_planned(&home, p, peer, listeners))
+            .await
+            .unwrap_or_default();
+        return match plan {
+            Some(plan) => listen::run(&shared, &plan, peer).await,
+            None => r,
+        };
+    }
     let work = async move {
         let (mut r, plan) =
             tokio::task::spawn_blocking(move || run_planned(&home, p, peer, listeners))
@@ -91,6 +102,8 @@ pub struct SeatPlan {
     pub rearm: Option<kiwi_core::hook_text::answer::Reminder>,
     /// How to look again for the listener before reminding.
     pub check: reach::ListenCheck,
+    /// Whether waking is on for the seat (config.json `wakeOff`).
+    pub waking: bool,
 }
 
 /// TS channelOption.
@@ -229,7 +242,7 @@ fn deadline_ms(p: &HookParams) -> u64 {
 }
 
 /// Listeners held on the daemon's socket (`hold` with kind "listen").
-fn daemon_listeners(shared: &Shared) -> Vec<Listener> {
+pub(crate) fn daemon_listeners(shared: &Shared) -> Vec<Listener> {
     let held = shared.held.lock().map(|h| h.clone()).unwrap_or_default();
     held.iter()
         .filter(|(_, l)| l.get("kind").and_then(Value::as_str) == Some("listen"))
@@ -275,7 +288,7 @@ fn decode_uri(s: &str) -> String {
 }
 
 /// Listener records older kiwis leave in `<home>/listeners/<alias>.<as>.<pid>` (TS liveRecords).
-fn file_listeners(home: &Path, procs: &dyn procs::Procs) -> Vec<Listener> {
+pub(crate) fn file_listeners(home: &Path, procs: &dyn procs::Procs) -> Vec<Listener> {
     let Ok(dir) = std::fs::read_dir(home.join("listeners")) else {
         return vec![];
     };
@@ -352,8 +365,8 @@ pub fn run_planned(
         here::from_agy(&mut input);
     }
     p.input = Value::Object(input.clone());
-    if p.event == PERMISSION || p.event == LISTEN {
-        // Step 2: both need the channel's folded state.
+    if p.event == PERMISSION {
+        // Not yet: it needs the decision flow.
         return (HookResult::default(), None);
     }
     let procs = procs::System;
@@ -448,6 +461,9 @@ pub fn run_planned(
             seats::note_harness_session(&ctx, &kimis, session);
         }
     }
+    if p.event == LISTEN {
+        return listen::plan(&ctx, &cfg, &env, home, &who, &served, &input);
+    }
     // Kimi's stop is the stop answer alone, which the CLI prints to stderr with exit 2.
     let event = if kimi { "stop" } else { p.event.as_str() };
     let Some(kind) = notice_kind(event, &input, &who) else {
@@ -525,6 +541,7 @@ pub fn run_planned(
                 listen,
                 rearm,
                 check,
+                waking,
             })
         })
         .collect();

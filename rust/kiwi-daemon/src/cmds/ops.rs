@@ -5,7 +5,7 @@
 //! `kiwi_core::harness_inventory`; this file finds the programs on PATH and asks them for a version.
 //! Not yet: the login-shell PATH (this uses the daemon's own PATH) and the on-demand kit lookup.
 
-use super::{Out, done};
+use super::{Out, arg, done, fail, fail_fix, pos};
 use crate::Shared;
 use kiwi_core::harness_inventory::{
     KNOWN_HARNESSES, Row, binaries, inventory_text, row_json, version_in, vouched, wake_of,
@@ -21,12 +21,62 @@ use std::time::{Duration, Instant};
 const VERSION_LIMIT: Duration = Duration::from_secs(5);
 
 /// Answer this group's paths; `None` for any other path.
-pub async fn cmd(_shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
+pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     match path.as_slice() {
         ["agent", "harnesses"] => Some(harnesses().await),
+        ["agent", "show"] => Some(show(shared, c)),
+        ["agent", "log"] => Some(log(shared, c)),
+        ["schedule", "run"] => Some(schedule_run(shared, c)),
         _ => None,
     }
+}
+
+/// How many trailing lines `agent log` shows (`TAIL_LINES` in spawn.ts).
+const TAIL_LINES: usize = 6;
+
+/// `agent show <name> --channel C`: one running agent's state, as `agent` lists it.
+fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let name = pos(c, 0).ok_or_else(|| {
+        fail_fix(
+            "name the agent: agent show <name> --channel <channel>",
+            "kiwi agent show <name> --channel <channel>",
+        )
+    })?;
+    let channel =
+        arg(c, "channel").ok_or_else(|| fail("say which channel: --channel <channel>"))?;
+    let handle = shared
+        .agent(channel, name)
+        .ok_or_else(|| fail(format!("{name} isn't running in {channel}")))?;
+    let view = handle.view();
+    let text = format!(
+        "{}  {}  {}  {}",
+        view["agent"].as_str().unwrap_or(""),
+        view["channel"].as_str().unwrap_or(""),
+        view["harness"].as_str().unwrap_or(""),
+        view["state"]["link"].as_str().unwrap_or("")
+    );
+    done(text, view)
+}
+
+/// `agent log <name>`: the last lines of the agent's process log, `agents/logs/<name>.log`.
+fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let name = pos(c, 0)
+        .ok_or_else(|| fail_fix("name the agent: agent log <name>", "kiwi agent log <name>"))?;
+    let path = shared
+        .home
+        .join("agents")
+        .join("logs")
+        .join(format!("{name}.log"));
+    let body = std::fs::read_to_string(&path)
+        .map_err(|_| fail(format!("no log for {name} at {}", path.display())))?;
+    let lines: Vec<&str> = body.trim().lines().collect();
+    let tail: Vec<&str> = lines[lines.len().saturating_sub(TAIL_LINES)..].to_vec();
+    let text = tail.join("\n");
+    done(
+        text,
+        serde_json::json!({ "path": path.display().to_string(), "lines": tail }),
+    )
 }
 
 async fn harnesses() -> Out {
@@ -134,4 +184,25 @@ fn version_text(path: &Path, dirs: &[PathBuf]) -> Option<String> {
         String::from_utf8_lossy(&out.stderr)
     );
     Some(text.trim().to_string())
+}
+
+/// `schedule run <id>`: wake the agent for a schedule now, as the daemon's clock does when it's due.
+/// The schedule itself keeps its next time.
+fn schedule_run(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let id = pos(c, 0)
+        .and_then(|s| s.trim_start_matches('#').parse::<i64>().ok())
+        .ok_or_else(|| fail_fix("name the schedule: schedule run <id>", "kiwi schedule"))?;
+    let rows = shared.store.schedules().map_err(|e| fail(e.to_string()))?;
+    let row = rows
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| fail(format!("no schedule #{id}")))?;
+    let agent = shared
+        .agent(&row.channel, &row.agent)
+        .ok_or_else(|| fail(format!("{} isn't running in {}", row.agent, row.channel)))?;
+    agent.tell(crate::agent::Ctl::Due(row.text.clone()));
+    done(
+        format!("ran schedule #{id} for {}", row.agent),
+        serde_json::json!({ "id": id, "agent": row.agent, "channel": row.channel, "text": row.text }),
+    )
 }

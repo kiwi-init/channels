@@ -7,14 +7,21 @@
 
 pub mod agent;
 mod builtin;
+pub use builtin::{Launch, Tree, launch};
 mod clock;
 pub mod cmds;
+pub mod doc_follow;
+pub mod doc_wakes;
 mod home;
 pub mod hooks;
+pub mod host;
+pub mod invite;
 pub mod keys;
 pub mod lock;
+pub mod minisign;
 mod mux;
 pub mod paths;
+pub mod presence;
 pub mod relay;
 pub mod session;
 pub mod sock;
@@ -92,6 +99,7 @@ pub struct Shared {
     pub(crate) clock: Notify,
     pub started_ms: i64,
     stop_tx: watch::Sender<bool>,
+    me: std::sync::Weak<Shared>,
 }
 
 impl Shared {
@@ -150,7 +158,46 @@ impl Shared {
         {
             old.tell(agent::Ctl::Stop);
         }
+        self.follow_docs(row, &h);
         h
+    }
+
+    /// Follow the hosted seat's shared docs, for its doc wakes.
+    fn follow_docs(&self, row: &AgentRow, h: &AgentHandle) {
+        let Some(seat) = h.spec.seat.as_ref() else {
+            return;
+        };
+        let Some(session) = self.session(&row.channel, &row.agent) else {
+            return;
+        };
+        let key = crate::relay::SeatKey {
+            relay: seat.relay.clone(),
+            room: seat.room.clone(),
+            agent: row.agent.clone(),
+        };
+        // Docs are followed only for a seat something can wake: a harness the daemon
+        // starts, or a session's listen hook.
+        let me = self.me.clone();
+        let (alias, agent, harness) = (row.channel.clone(), row.agent.clone(), row.harness.clone());
+        let wanted = move || {
+            harness != "none"
+                || me.upgrade().is_some_and(|s| {
+                    hooks::daemon_listeners(&s)
+                        .iter()
+                        .any(|l| l.alias == alias && l.agent == agent)
+                })
+        };
+        let f = doc_follow::Follower::new(
+            self.home.clone(),
+            &row.channel,
+            &row.agent,
+            key,
+            self.hub.clone(),
+            session,
+            self.store.clone(),
+        )
+        .when(wanted);
+        tokio::spawn(doc_follow::run(f, h.clone()));
     }
 
     /// Open a seat for every agent key this computer holds in a joined channel, as the
@@ -310,7 +357,8 @@ impl Daemon {
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
         paths::write_private(&paths::daemon_token(home), token.as_bytes())?;
         let (stop_tx, stopped) = watch::channel(false);
-        let shared = Arc::new(Shared {
+        let shared = Arc::new_cyclic(|me| Shared {
+            me: me.clone(),
             home: home.to_owned(),
             token,
             store,

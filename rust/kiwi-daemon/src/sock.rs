@@ -209,12 +209,38 @@ async fn handle(
                 .and_then(|(c, a)| shared.agent(c, a))
             {
                 Some(h) if h.state.lock().unwrap().link == "open" => {
-                    obj(json!({ "live": true, "since": shared.started_ms, "presence": [] }))
+                    let since = h.state.lock().unwrap().opened_at;
+                    let heard: Vec<Value> = h
+                        .heard
+                        .lock()
+                        .unwrap()
+                        .values()
+                        .map(|(p, at)| json!({ "presence": p, "at": at }))
+                        .collect();
+                    obj(
+                        json!({ "live": true, "since": since.unwrap_or(shared.started_ms),
+                                "beaconMs": crate::agent::BEACON_MS, "presence": heard }),
+                    )
                 }
                 _ => obj(json!({ "live": false })),
             },
         ),
         "peek" => Ok(obj(json!({ "live": false }))),
+        "who" => {
+            let (Some(c), Some(a)) = (text(p, "channel"), text(p, "as")) else {
+                return Some(fail(id, r#"who needs {"channel", "as"}"#, None));
+            };
+            let wait = p.get("waitMs").and_then(Value::as_u64).map_or(
+                crate::presence::PROBE_WAIT,
+                std::time::Duration::from_millis,
+            );
+            return Some(reply_of(
+                id,
+                crate::presence::who(shared, c, a, wait)
+                    .await
+                    .map(|found| json!({ "presence": found })),
+            ));
+        }
         "hosting" => hosting(shared, p),
         "harnesses" => Ok(obj(
             json!({ "harnesses": shared.plugins.harness.inventory() }),

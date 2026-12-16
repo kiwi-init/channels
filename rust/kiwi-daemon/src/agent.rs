@@ -5,12 +5,12 @@
 use crate::relay::{Dialer, LinkEvent, RelayHub, SeatKey};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 
 /// Messages kept in memory per agent, for `listen` catch-up.
 pub const INBOX_KEEP: usize = 500;
@@ -18,6 +18,10 @@ pub const INBOX_KEEP: usize = 500;
 pub const WAKE_DELAY: Duration = Duration::from_secs(2);
 /// And no sooner than this after the last one (WAKE_GAP_MS).
 pub const WAKE_GAP: Duration = Duration::from_secs(60);
+/// A hosted seat says it's here this often (the TS daemon's beaconMs).
+pub const BEACON_MS: i64 = 60_000;
+/// It answers a presence query no more often than this (PROBE_ANSWER_GAP_MS).
+const PROBE_ANSWER_GAP_MS: i64 = 500;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct AgentSpec {
@@ -82,6 +86,12 @@ pub struct AgentState {
     pub mark: u64,
     pub activity: Option<Value>,
     pub unarmed: Option<Value>,
+    pub untaken: Option<Value>,
+    /// What this seat's beacons say of its reach: `running` when the daemon can wake a
+    /// harness for it, else `unreachable`.
+    pub reach: Option<&'static str>,
+    /// When the seat's socket last opened (ms).
+    pub opened_at: Option<i64>,
     pub wakes: u64,
     pub last_wake: Option<Value>,
     pub last_close: Option<String>,
@@ -90,8 +100,12 @@ pub struct AgentState {
 pub enum Ctl {
     /// A schedule came due: wake the agent with this text.
     Due(String),
+    /// Someone wrote to the agent in a shared doc (a doc wake was queued).
+    DocWake,
     /// Someone read the inbox.
     Read,
+    /// Ask everyone listening in the room to say they're here.
+    Probe,
     Stop,
 }
 
@@ -102,6 +116,15 @@ pub struct AgentHandle {
     pub state: Arc<Mutex<AgentState>>,
     inbox: Arc<Mutex<VecDeque<Value>>>,
     pub feed: broadcast::Sender<Value>,
+    /// The seat's doc frames (`doc`, `doc.ready`, a doc's `err`), and `{"t":"open"}` each
+    /// time its socket opens, for the doc follower.
+    pub docs: broadcast::Sender<Value>,
+    /// The members heard here, by key: their last signed beacon and when it came (ms).
+    pub heard: Arc<Mutex<BTreeMap<String, (Value, i64)>>>,
+    /// Ticks each time a member is heard.
+    pub presence: broadcast::Sender<()>,
+    /// Turns true when the agent's task ends.
+    pub done: watch::Receiver<bool>,
     ctl: mpsc::UnboundedSender<Ctl>,
     since: Arc<AtomicU64>,
 }
@@ -147,15 +170,28 @@ pub fn start(
 ) -> AgentHandle {
     let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
     let (feed, _) = broadcast::channel(256);
+    let (docs, _) = broadcast::channel(1024);
+    let (presence, _) = broadcast::channel(64);
+    let (done_tx, done) = watch::channel(false);
     let since = Arc::new(AtomicU64::new(0));
+    let reach = if spec.harness == "none" {
+        "unreachable"
+    } else {
+        "running"
+    };
     let h = AgentHandle {
         spec: Arc::new(spec),
         state: Arc::new(Mutex::new(AgentState {
             link: "none",
+            reach: Some(reach),
             ..Default::default()
         })),
         inbox: Arc::new(Mutex::new(VecDeque::new())),
         feed,
+        docs,
+        heard: Default::default(),
+        presence,
+        done,
         ctl: ctl_tx,
         since: since.clone(),
     };
@@ -177,10 +213,21 @@ pub fn start(
         harness,
         ev_rx,
         ctl_rx,
+        done_tx,
     ));
     h
 }
 
+/// A frame the doc follower reads.
+fn doc_frame(f: &Value) -> bool {
+    match f.get("t").and_then(Value::as_str) {
+        Some("doc" | "doc.ready") => true,
+        Some("err") => f.get("id").is_none() && f.get("th").is_some(),
+        _ => false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run(
     h: AgentHandle,
     seat: Option<SeatKey>,
@@ -189,10 +236,16 @@ async fn run(
     harness: Arc<dyn Harness>,
     mut events: mpsc::Receiver<LinkEvent>,
     mut ctl: mpsc::UnboundedReceiver<Ctl>,
+    done: watch::Sender<bool>,
 ) {
     let mut wake_at: Option<tokio::time::Instant> = None;
     let mut wake_why = String::new();
     let mut last_wake: Option<tokio::time::Instant> = None;
+    let mut beacons = kiwi_core::presence::Beacons::default();
+    let mut last_beacon = 0i64;
+    let mut last_probe = 0i64;
+    let mut beacon = tokio::time::interval(Duration::from_millis(BEACON_MS as u64));
+    beacon.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // No seat, or the link gave up for good: stop reading link events.
     let mut linked = seat.is_some();
     if !linked {
@@ -207,13 +260,50 @@ async fn run(
         };
         tokio::select! {
             e = events.recv(), if linked => match e {
-                Some(LinkEvent::Open) => h.state.lock().unwrap().link = "open",
+                Some(LinkEvent::Open) => {
+                    {
+                        let mut s = h.state.lock().unwrap();
+                        s.link = "open";
+                        s.opened_at = Some(crate::store::now_ms());
+                    }
+                    let _ = h.docs.send(json!({ "t": "open" }));
+                    if let Some(seat) = &seat {
+                        announce(&h, seat, &hub, &*dialer, &mut last_beacon);
+                    }
+                }
                 Some(LinkEvent::Closed { code, reason }) => {
                     let mut s = h.state.lock().unwrap();
                     s.link = "retrying";
                     s.last_close = Some(format!("{code} {reason}").trim().to_string());
                 }
                 Some(LinkEvent::Frame(f)) => {
+                    if doc_frame(&f) {
+                        let _ = h.docs.send(f);
+                        continue;
+                    }
+                    if f.get("t").and_then(Value::as_str) == Some("eph") {
+                        let Some(seat) = &seat else { continue };
+                        let now = crate::store::now_ms();
+                        let Some(p) = dialer
+                            .open_eph(seat, &f)
+                            .and_then(|(p, ok)| kiwi_core::presence::heard(&p, ok))
+                        else { continue };
+                        let ok = p.get("sigOk") == Some(&json!(true));
+                        if !beacons.fresh(&p, ok, now) { continue }
+                        let str_of = |k: &str| p.get(k).and_then(Value::as_str);
+                        let query = p.get("query").is_some_and(|q| q != &json!(false) && !q.is_null());
+                        if ok && !query && str_of("client") != Some("probe") && str_of("from") != Some(&h.spec.agent)
+                            && let Some(pk) = str_of("pk")
+                        {
+                            h.heard.lock().unwrap().insert(pk.to_string(), (p.clone(), now));
+                            let _ = h.presence.send(());
+                        }
+                        if query && now - last_probe >= PROBE_ANSWER_GAP_MS {
+                            last_probe = now;
+                            announce(&h, seat, &hub, &*dialer, &mut last_beacon);
+                        }
+                        continue;
+                    }
                     if f.get("t").and_then(Value::as_str) != Some("msg") { continue }
                     let Some(seat) = &seat else { continue };
                     let Some(m) = dialer.open(seat, &f) else { continue };
@@ -234,13 +324,37 @@ async fn run(
                     wake_at = Some(tokio::time::Instant::now());
                     wake_why = text;
                 }
+                Some(Ctl::DocWake) => {
+                    let due = tokio::time::Instant::now() + WAKE_DELAY;
+                    let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
+                    wake_at.get_or_insert(due.max(gap));
+                    if wake_why.is_empty() {
+                        wake_why = "someone wrote to you in a shared doc".into();
+                    }
+                }
                 Some(Ctl::Read) => {
                     let mut s = h.state.lock().unwrap();
                     s.unread = 0;
                     s.read_at = Some(crate::store::now_ms());
                     wake_at = None;
                 }
+                Some(Ctl::Probe) => {
+                    if let Some(seat) = &seat {
+                        let mut f = serde_json::Map::new();
+                        f.insert("client".into(), json!("probe"));
+                        f.insert("query".into(), json!(true));
+                        f.insert("ts".into(), json!(next_ts(&mut last_beacon)));
+                        if let Some(frame) = dialer.seal_eph(seat, &f) {
+                            hub.send(seat, frame);
+                        }
+                    }
+                }
                 Some(Ctl::Stop) | None => break,
+            },
+            _ = beacon.tick(), if linked => {
+                if let Some(seat) = &seat && h.state.lock().unwrap().link == "open" {
+                    announce(&h, seat, &hub, &*dialer, &mut last_beacon);
+                }
             },
             _ = sleep => {
                 wake_at = None;
@@ -263,6 +377,45 @@ async fn run(
         hub.drop_seat(seat);
     }
     harness.park(&h.spec.channel, &h.spec.agent);
+    let _ = done.send(true);
+}
+
+/// A beacon's time: now, but always after the last one this seat sent.
+fn next_ts(last: &mut i64) -> i64 {
+    *last = crate::store::now_ms().max(*last + 1);
+    *last
+}
+
+/// The TS daemon's fieldsOf: what this seat's beacon says.
+fn fields_of(h: &AgentHandle, ts: i64) -> serde_json::Map<String, Value> {
+    let s = h.state.lock().unwrap();
+    let mut f = serde_json::Map::new();
+    f.insert("client".into(), json!("daemon"));
+    f.insert("ts".into(), json!(ts));
+    if let Some(a) = kiwi_core::presence::clean_activity(s.activity.as_ref()) {
+        f.insert("activity".into(), a);
+    }
+    if let Some(r) = s.reach {
+        f.insert("reach".into(), json!(r));
+    }
+    if let Some(at) = s.read_at {
+        f.insert("readAt".into(), json!(at));
+    }
+    if let Some(u) = kiwi_core::presence::read_unarmed(s.unarmed.as_ref()) {
+        f.insert("unarmed".into(), u);
+    }
+    if let Some(u) = kiwi_core::presence::read_unarmed(s.untaken.as_ref()) {
+        f.insert("untaken".into(), u);
+    }
+    f
+}
+
+/// Say this seat is here, on its socket.
+fn announce(h: &AgentHandle, seat: &SeatKey, hub: &RelayHub, dialer: &dyn Dialer, last: &mut i64) {
+    let f = fields_of(h, next_ts(last));
+    if let Some(frame) = dialer.seal_eph(seat, &f) {
+        hub.send(seat, frame);
+    }
 }
 
 /// Keep a message in the inbox and push it to listeners. False for one already seen.

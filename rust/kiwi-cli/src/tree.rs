@@ -595,8 +595,19 @@ pub enum SpecCmd {
     Show {
         n: String,
     },
+    /// Write or rewrite the spec of message #N (--file, the text, or stdin)
     Write {
         n: String,
+        /// The spec's text (- or left out: stdin)
+        text: Option<String>,
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+    },
+    /// Same as write
+    Set {
+        n: String,
+        /// The spec's text (- or left out: stdin)
+        text: Option<String>,
         #[arg(long, value_name = "PATH")]
         file: Option<String>,
     },
