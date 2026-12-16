@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { writeSync } from "node:fs";
 import { delimiter } from "node:path";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
@@ -15,7 +16,14 @@ import { seatNamed } from "./seat.ts";
 const USAGE = `usage: kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] (from the seat's folder) · kiwi run --revive · kiwi run --stop · kiwi run --switch HARNESS [--model ID]`;
 
 /** A line in the runner's log for each step before it holds its seat, so a runner stuck early says where. */
-const step = (line: string): void => void process.stderr.write(`${new Date().toISOString()} kiwi run: ${line}\n`);
+const step = (line: string): void => {
+  // Written at once: a runner that blocks after this line must still have said it.
+  try {
+    writeSync(2, `${new Date().toISOString()} kiwi run: ${line}\n`);
+  } catch {
+    // No stderr to write to: the step goes unsaid.
+  }
+};
 
 const joinedAlias = (code: string) =>
   Effect.gen(function* () {
@@ -80,6 +88,7 @@ export const runCommands: Record<string, Command> = {
       const harness = opt.harness ?? "claude";
       if (!isSpawnHarness(harness)) return yield* die(`${USAGE}: kiwi run starts ${spawnHarnessWords()}, not ${harness}`);
       for (const key of SESSION_MARKERS) if (!key.startsWith("KIWI_") || key === HEADLESS) delete process.env[key];
+      step(`looking for ${harness}`);
       const path = yield* Effect.promise(() => loginPath());
       const bin = whichProgram(harness, [process.env.PATH ?? "", path]);
       if (!bin) return yield* die(`${PROVIDERS[harness].programs.join(" or ")} isn't on your login shell's PATH`);
@@ -104,6 +113,7 @@ export const runCommands: Record<string, Command> = {
       process.on("SIGINT", () => void ((stop.asked = true), forget()));
       const model = opt.model && opt.model !== "default" ? opt.model : undefined;
       const token = process.env[SEAT_TOKEN] || newSeatToken();
+      step("noting the runner");
       keepRunner({ alias, as: name, dir: process.cwd(), harness, ...(model ? { model } : {}), ...(opt.effort ? { effort: opt.effort } : {}) });
       yield* runHeadless(
         {

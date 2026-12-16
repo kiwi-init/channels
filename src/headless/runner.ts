@@ -1,7 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { binDir } from "@kiwi/core/node/shell-path.ts";
 import { reason } from "@kiwi/core/client.ts";
@@ -64,7 +64,15 @@ export interface HeadlessSeat {
   effort?: string;
 }
 
-const say = (line: string) => Effect.sync(() => void process.stderr.write(`${new Date().toISOString()} kiwi run: ${line}\n`));
+const say = (line: string) =>
+  Effect.sync(() => {
+    // Written at once, not queued: a runner whose loop then blocks has still said where it was.
+    try {
+      writeSync(2, `${new Date().toISOString()} kiwi run: ${line}\n`);
+    } catch {
+      // No stderr to write to: the line goes unsaid.
+    }
+  });
 
 function heldOrDie(change: HoldChange, seat: HeadlessSeat): Effect.Effect<void, SeatHoldError> {
   switch (change.kind) {
