@@ -81,11 +81,11 @@ pub fn recipe_for(
     env: &std::collections::BTreeMap<String, String>,
     dir: &Path,
 ) -> Option<Arc<dyn Recipe>> {
-    let _ = dir;
     match harness {
         "claude" => Some(Arc::new(super::claude::Claude::new(env))),
         "codex" => Some(Arc::new(super::codex::Codex::new(env))),
         "gemini" => Some(Arc::new(super::gemini::Gemini::new(env))),
+        "grok" => Some(Arc::new(super::grok::Grok::new(env, dir))),
         _ => None,
     }
 }

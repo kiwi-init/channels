@@ -40,10 +40,6 @@ fn day_dir(sessions: &Path, at: i64) -> PathBuf {
         .join(format!("{:02}", d.day()))
 }
 
-fn hex(s: &str) -> bool {
-    s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 /// The `THREAD` pattern: a rollout name ending in a v7 uuid. Gives the thread id and the ms its
 /// uuid was made at.
 fn thread_of(name: &str) -> Option<(String, i64)> {
@@ -53,18 +49,8 @@ fn thread_of(name: &str) -> Option<(String, i64)> {
     if stem.len() < 37 || !stem.is_char_boundary(stem.len() - 37) {
         return None;
     }
-    let tail = &stem[stem.len() - 37..];
-    let id = tail.strip_prefix('-')?;
-    let parts: Vec<&str> = id.split('-').collect();
-    let lens = [8, 4, 4, 4, 12];
-    if parts.len() != 5 || parts.iter().zip(lens).any(|(p, n)| p.len() != n || !hex(p)) {
-        return None;
-    }
-    if !parts[2].starts_with('7') {
-        return None;
-    }
-    let ms = i64::from_str_radix(&format!("{}{}", parts[0], parts[1]), 16).ok()?;
-    Some((id.to_string(), ms))
+    let id = stem[stem.len() - 37..].strip_prefix('-')?;
+    Some((id.to_string(), files::uuid7_ms(id)?))
 }
 
 /// `codexThread`: the rollout started since `since` that holds the nonce.

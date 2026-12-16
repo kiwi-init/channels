@@ -218,3 +218,20 @@ mod tests {
         assert_eq!(descendants_of(1, &t).len(), 3);
     }
 }
+
+/// A whole v7 uuid (`xxxxxxxx-xxxx-7xxx-xxxx-xxxxxxxxxxxx`, any case): the ms its first 48 bits
+/// hold.
+pub fn uuid7_ms(id: &str) -> Option<i64> {
+    let parts: Vec<&str> = id.split('-').collect();
+    let lens = [8, 4, 4, 4, 12];
+    if parts.len() != 5
+        || parts
+            .iter()
+            .zip(lens)
+            .any(|(p, n)| p.len() != n || !p.bytes().all(|b| b.is_ascii_hexdigit()))
+        || !parts[2].starts_with('7')
+    {
+        return None;
+    }
+    i64::from_str_radix(&format!("{}{}", parts[0], parts[1]), 16).ok()
+}
