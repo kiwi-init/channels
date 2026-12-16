@@ -3,6 +3,7 @@ import { isTopic, MEMORY_MAX, memoryOf, summaryOf, topicOf, type MemoryNote } fr
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
+import { fold } from "~/kit/fold"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import type { Channel } from "~/model"
@@ -13,8 +14,8 @@ import { ago } from "~/kit/time"
 const SEARCH_FROM = 4
 
 export const notesShown = (notes: readonly MemoryNote[], query: string): readonly MemoryNote[] => {
-  const q = notes.length >= SEARCH_FROM ? query.trim().toLowerCase() : ""
-  return q ? notes.filter((n) => `${n.topic}\n${n.text}`.toLowerCase().includes(q)) : notes
+  const q = notes.length >= SEARCH_FROM ? fold(query.trim()) : ""
+  return q ? notes.filter((n) => fold(`${n.topic}\n${n.text}`).includes(q)) : notes
 }
 
 const whoOf = (channel: Channel, name: string): string => shown(channel.people.find((p) => p.name === name) ?? { name })
