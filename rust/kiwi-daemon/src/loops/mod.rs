@@ -406,6 +406,7 @@ pub mod driver;
 pub mod files;
 pub mod gemini;
 pub mod grok;
+pub mod kimi;
 pub mod mimo;
 pub mod recipe;
 
