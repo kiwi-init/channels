@@ -175,6 +175,13 @@ export async function openStore({ dir, key, legacy, platform = process.platform 
       writePrivate(backup, raw, platform);
       writePrivate(file, raw, platform);
     };
+  const sealPrevious = (k: Buffer): void => {
+    const raw = bytes(previous);
+    if (raw === null || isSealed(raw)) return;
+    const prev = readCopy(raw, null, true);
+    if (prev.kind === "ok") writePrivate(previous, seal(JSON.stringify(prev.json), k), platform);
+    else fs.rmSync(previous, { force: true });
+  };
   const open = (json: Record<string, unknown> | null, imported: string | null, k: Buffer | null, noKeychain: string | null, unmarked: string | null): OpenStore => ({
     kind: "open",
     json,
@@ -260,7 +267,10 @@ export async function openStore({ dir, key, legacy, platform = process.platform 
         else noKeychain = "it didn't keep the store key Channels just made";
       }
     }
-    if (k && !read.sealed) saver(k)(JSON.stringify(read.json));
+    if (k && !read.sealed) {
+      saver(k)(JSON.stringify(read.json));
+      sealPrevious(k);
+    }
     return open(read.json, null, k, noKeychain, k ? await markFinished(key, k) : null);
   } catch (e) {
     return refuse(reason(e), "save");
