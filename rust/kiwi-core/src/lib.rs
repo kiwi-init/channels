@@ -63,6 +63,7 @@ pub mod state;
 pub mod status;
 pub mod steps;
 pub mod task_list;
+pub mod task_show;
 pub mod task_snapshot;
 pub mod text_limit;
 pub mod update;
