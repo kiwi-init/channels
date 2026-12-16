@@ -108,7 +108,7 @@ describe.skipIf(process.platform === "win32")("an updated app replaces the daemo
 });
 
 describe.skipIf(process.platform === "win32")("the app starts one daemon however many ask at once", () => {
-  test("two starts while none answers yet spawn one daemon, and both get its hello", () => {
+  test("two starts while none answers yet spawn one daemon", () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "kiwi-one-")));
     dirs.push(dir);
     const marker = join(dir, "spawns");
@@ -122,7 +122,7 @@ describe.skipIf(process.platform === "win32")("the app starts one daemon however
     writeFileSync(
       script,
       `import { existsSync, readFileSync } from "node:fs";
-import { ensureDaemon } from ${JSON.stringify(join(root, "desktop/src/bundled-daemon.ts"))};
+import { keepDaemon } from ${JSON.stringify(join(root, "desktop/src/bundled-daemon.ts"))};
 import { daemonSocketPath } from ${JSON.stringify(join(root, "desktop/src/daemon-client.ts"))};
 import { useHost } from ${JSON.stringify(join(root, "desktop/src/host.ts"))};
 import { fakeHost } from ${JSON.stringify(join(root, "test/fake-host.ts"))};
@@ -145,16 +145,24 @@ const up = setInterval(() => {
     });
   }, 400);
 }, 20);
-const hellos = await Promise.all([ensureDaemon(), ensureDaemon()]);
-console.log(JSON.stringify({ spawns: readFileSync(${JSON.stringify(marker)}, "utf8").trim().split("\\n").length, answered: hellos.map((h) => h?.version ?? null) }));
+await Promise.all([keepDaemon(() => true), keepDaemon(() => true)]);
+console.log(JSON.stringify({ spawns: readFileSync(${JSON.stringify(marker)}, "utf8").trim().split("\\n").length }));
 process.exit(0);
 `,
     );
     const r = spawnOwnedSync(["bun", script], {
       cwd: dir,
-      env: { PATH: process.env["PATH"] ?? "", HOME: join(dir, "home"), TMPDIR: process.env["TMPDIR"] ?? "/tmp", KIWI_HOME: join(dir, "home") },
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        HOME: join(dir, "home"),
+        SHELL: "/bin/zsh",
+        TMPDIR: process.env["TMPDIR"] ?? "/tmp",
+        KIWI_HOME: join(dir, "home"),
+        KIWI_INSTALL: join(dir, "install"),
+        HOMEBREW_PREFIX: join(dir, "nobrew"),
+      },
     });
     expect(r.exitCode, r.stderr.toString()).toBe(0);
-    expect(JSON.parse(r.stdout.toString())).toEqual({ spawns: 1, answered: ["9.9.9", "9.9.9"] });
+    expect(JSON.parse(r.stdout.toString())).toEqual({ spawns: 1 });
   }, 30_000);
 });

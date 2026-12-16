@@ -59,7 +59,7 @@ const outdated = (hello: HelloResult): boolean => !!kiwiBin && compareVersions(h
 
 let starting: Promise<HelloResult | null> | null = null;
 
-export function ensureDaemon(): Promise<HelloResult | null> {
+function ensureDaemon(): Promise<HelloResult | null> {
   starting ??= startDaemon().finally(() => {
     starting = null;
   });
