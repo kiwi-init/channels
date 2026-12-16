@@ -40,6 +40,7 @@ const size = (flag("--size") ?? "1440x900").split("x").map(Number);
 const only = flag("--only")?.split(",").filter(Boolean);
 const textScale = flag("--text-scale");
 const v2 = args.includes("--v2") ? (args.splice(args.indexOf("--v2"), 1), true) : false;
+const forced = args.includes("--forced-colors") ? (args.splice(args.indexOf("--forced-colors"), 1), true) : false;
 const [shard = 1, shards = 1] = (flag("--shard") ?? "1/1").split("/").map(Number);
 if (!(shards >= 1 && shard >= 1 && shard <= shards)) throw new Error("--shard is i/n, with 1 <= i <= n");
 const out = resolve(args[0] ?? "shots");
@@ -112,8 +113,8 @@ try {
   const errors: string[] = [];
   const isReaction = reactionsOn(base);
   const shoot = async (name: string, theme: string, moving: boolean): Promise<boolean> => {
-    const at = `${name}-${theme}`;
-    const page = await browser.newPage({ viewport: { width: size[0] ?? 1440, height: size[1] ?? 900 }, deviceScaleFactor: 2, timezoneId: "UTC", locale: "en-US" });
+    const at = `${name}-${theme}${forced ? "-forced" : ""}`;
+    const page = await browser.newPage({ viewport: { width: size[0] ?? 1440, height: size[1] ?? 900 }, deviceScaleFactor: 2, timezoneId: "UTC", locale: "en-US", forcedColors: forced ? "active" : "none" });
     await page.addInitScript(seedRandom);
     if (moving) await page.clock.install({ time: SHOT_TIME });
     else await page.clock.setFixedTime(SHOT_TIME);
@@ -144,7 +145,7 @@ try {
     }
     await reactions.settled();
     if (still) {
-      const file = join(out, `${name}-${theme}.png`);
+      const file = join(out, `${at}.png`);
       await page.screenshot({ path: file, animations: "disabled" });
       console.log(file);
     }
