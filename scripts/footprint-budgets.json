@@ -27,6 +27,11 @@
       "what": "disk those kiwi binaries take",
       "owner": "Rust rewrite"
     },
+    "install.left_after_uninstall_mb": {
+      "max": 1,
+      "unit": "MB",
+      "what": "what uninstalling the app leaves in AppData, its own data folder aside (Windows)"
+    },
     "install.stale_cli": {
       "max": 0,
       "unit": "",
