@@ -29,6 +29,7 @@ pub mod fork_point;
 pub mod format;
 pub mod gate_text;
 pub mod handles;
+pub mod harness_detect;
 pub mod harness_inventory;
 pub mod hook_text;
 pub mod js;
