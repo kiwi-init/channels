@@ -52,6 +52,12 @@
       "unit": "",
       "what": "processes still running a binary an update deleted"
     },
+    "disk.app_data_mb": {
+      "max": 10,
+      "target": 2,
+      "unit": "MB",
+      "what": "the app's own data folder after it quit: its store, logs and Chromium's caches"
+    },
     "procs.kiwi_peak": {
       "max": 5,
       "target": 1,

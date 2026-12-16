@@ -8,6 +8,7 @@ import { peekInvite } from "@kiwi/core/invite.ts";
 import { personaOf } from "@kiwi/core/personality.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 import { startRelay } from "../src/relay/bun.ts";
+import { appDataBytes, appDataDirs } from "./footprint-app-data.ts";
 import { VERSION } from "../src/version.ts";
 import { setupChannel } from "../test/owner.ts";
 
@@ -805,6 +806,16 @@ async function main(): Promise<void> {
       );
     await Bun.sleep(5_000);
     left = await snap();
+    if (app?.pid) {
+      measured["disk.app_data_mb"] = mb(appDataBytes(home));
+      notes.push(
+        `The app's data folder takes ${measured["disk.app_data_mb"]} MB: ${
+          appDataDirs(home)
+            .map((d) => `\`${d.replace(home, "~")}\``)
+            .join(", ") || "none found"
+        }.`,
+      );
+    }
     // Chromium's crash reporter sometimes outlives the app on macOS for a while: count it on its own so a stray app or
     // kiwi process still fails the run.
     const crashpad = (p: Proc): boolean => p.role === "app crashpad-handler";
