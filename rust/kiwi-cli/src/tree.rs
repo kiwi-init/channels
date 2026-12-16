@@ -176,7 +176,12 @@ const NOUNS: &[Lazy] = &[
         "Plumbing that agents and the app call; not for people",
         hide
     ),
-    lazy!("note", Note, "A setting (flow, role.*, route.*) or a memory note by key", hide),
+    lazy!(
+        "note",
+        Note,
+        "A setting (flow, role.*, route.*) or a memory note by key",
+        hide
+    ),
     lazy!(
         "run",
         Run,
@@ -367,6 +372,9 @@ pub struct Send {
     /// Post to the main conversation, not a task's or a room's thread
     #[arg(long)]
     pub main: bool,
+    /// A direct message to one other member, by name
+    #[arg(long, value_name = "NAME")]
+    pub dm: Option<String>,
     /// An image to attach
     #[arg(long, value_name = "PATH")]
     pub image: Vec<String>,
