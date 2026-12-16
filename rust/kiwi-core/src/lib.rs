@@ -25,6 +25,7 @@ pub mod duty;
 pub mod event_words;
 pub mod fork_names;
 pub mod format;
+pub mod gate_text;
 pub mod harness_inventory;
 pub mod hook_text;
 pub mod js;
