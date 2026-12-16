@@ -234,18 +234,15 @@ const launchOne = (asked: Launch, chosen: RolePref, bin: string) =>
     const l: Launch = { ...asked, pref: { harness: chosen.harness, ...picked } };
     mkdirSync(l.dir, { recursive: true });
     const log = agentLog(l.handle);
-    const how = spawnArgv(
-      selfArgv(),
-      {
-        ...(l.alias ? { alias: l.alias } : {}),
-        code: l.code,
-        handle: l.handle,
-        pref: l.pref,
-        ...(l.nick ? { nick: l.nick } : {}),
-        ...(l.invite ? { invite: l.invite } : {}),
-        ...(l.relay ? { relay: l.relay } : {}),
-      },
-    );
+    const how = spawnArgv(selfArgv(), {
+      ...(l.alias ? { alias: l.alias } : {}),
+      code: l.code,
+      handle: l.handle,
+      pref: l.pref,
+      ...(l.nick ? { nick: l.nick } : {}),
+      ...(l.invite ? { invite: l.invite } : {}),
+      ...(l.relay ? { relay: l.relay } : {}),
+    });
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== SEAT_TOKEN && k !== HEADLESS && k !== "KIWI_CHANNEL" && k !== "KIWI_AS"));
     let ended: number | null | undefined;
     const pid = detach(
