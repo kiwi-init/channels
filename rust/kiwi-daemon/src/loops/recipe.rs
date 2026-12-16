@@ -73,8 +73,14 @@ pub trait Recipe: Send + Sync {
     fn started(&self, pid: u32, since: i64, nonce: &str) -> Option<Started>;
 }
 
-/// The recipe for a loop harness, once it has one.
-pub fn recipe_for(harness: &str) -> Option<Arc<dyn Recipe>> {
-    let _ = harness;
-    None
+/// The recipe for a loop harness, once it has one. `env` is the environment of the command that
+/// started the loop: where a harness keeps its files can follow it.
+pub fn recipe_for(
+    harness: &str,
+    env: &std::collections::BTreeMap<String, String>,
+) -> Option<Arc<dyn Recipe>> {
+    match harness {
+        "claude" => Some(Arc::new(super::claude::Claude::new(env))),
+        _ => None,
+    }
 }
