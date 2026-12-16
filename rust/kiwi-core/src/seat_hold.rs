@@ -162,6 +162,144 @@ pub fn release(
     Change::Changed(touched.len())
 }
 
+/// The harnesses a seat can be bound to (`HARNESSES` in hold.ts).
+pub const SEAT_HARNESSES: [&str; 13] = [
+    "claude", "codex", "gemini", "cursor", "grok", "opencode", "kimi", "mimo", "grok-bot", "pi",
+    "zcode", "agy", "mcode",
+];
+
+/// Which session a seat is bound to: what `seat bind` was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bound {
+    pub harness: String,
+    /// The session id; for kimi, the process pid stands in (`kimi-pid-<pid>`).
+    pub session: Option<String>,
+    pub pid: Option<u64>,
+    /// Kimi's served session, kept as `harnessSession`.
+    pub served: Option<String>,
+}
+
+/// Outcome of `seat release --stale`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StaleChange {
+    Changed(usize),
+    NoSeat,
+    NotHeld,
+    /// Its holder process is still running, so nothing is released.
+    Alive(u64),
+    /// A hold with no recorded holder, from an older Kiwi; needs --force.
+    Unknown,
+}
+
+/// `releaseStale`: free a seat whose loop is gone. `force` also frees holds with no holder.
+pub fn release_stale(
+    cfg: &mut Map<String, Value>,
+    alias: &str,
+    name: &str,
+    force: bool,
+    gone: impl Fn(&Record) -> bool,
+) -> StaleChange {
+    let paths = seats(cfg, alias, name);
+    if paths.is_empty() {
+        return StaleChange::NoSeat;
+    }
+    let held: Vec<Path> = paths
+        .iter()
+        .filter(|p| record(cfg, p).is_some_and(|b| b.get("hold").is_some()))
+        .cloned()
+        .collect();
+    if held.is_empty() {
+        return StaleChange::NotHeld;
+    }
+    for p in &held {
+        let Some(b) = record(cfg, p) else { continue };
+        let holder = b
+            .get("hold")
+            .and_then(|h| h.get("holder"))
+            .and_then(|h| h.get("pid"))
+            .and_then(Value::as_u64);
+        if let Some(pid) = holder {
+            if !gone(b) {
+                return StaleChange::Alive(pid);
+            }
+        }
+    }
+    let no_holder = held.iter().any(|p| {
+        record(cfg, p).is_some_and(|b| b.get("hold").and_then(|h| h.get("holder")).is_none())
+    });
+    if !force && no_holder {
+        return StaleChange::Unknown;
+    }
+    for p in &held {
+        if let Some(b) = record_mut(cfg, p) {
+            b.remove("hold");
+            b.remove("loop");
+        }
+    }
+    StaleChange::Changed(held.len())
+}
+
+/// `bindHeldSeat` by a person: the held seat now points at this session. Not held by this token is `NotHeld`.
+pub fn bind(
+    cfg: &mut Map<String, Value>,
+    alias: &str,
+    name: &str,
+    key: &str,
+    to: &Bound,
+    now: i64,
+    gone: impl Fn(&Record) -> bool,
+) -> Change {
+    let paths = seats(cfg, alias, name);
+    if paths.is_empty() {
+        return Change::NoSeat;
+    }
+    if held_by_other(cfg, &paths, key, &gone) {
+        return Change::OtherHolder;
+    }
+    let touched: Vec<Path> = paths
+        .into_iter()
+        .filter(|p| record(cfg, p).is_some_and(|b| hold_key(b) == Some(key)))
+        .collect();
+    if touched.is_empty() {
+        return Change::NotHeld;
+    }
+    let (session, pid) = if to.harness == "kimi" {
+        let pid = to.pid.unwrap_or(0);
+        (Some(format!("kimi-pid-{pid}")), Some(pid))
+    } else {
+        (to.session.clone(), to.pid.filter(|p| *p > 0))
+    };
+    for p in &touched {
+        let Some(b) = record_mut(cfg, p) else {
+            continue;
+        };
+        for k in [
+            "hold",
+            "session",
+            "pid",
+            "harnessSession",
+            "loop",
+            "started",
+            "upKey",
+        ] {
+            b.remove(k);
+        }
+        b.insert("harness".into(), Value::from(to.harness.clone()));
+        if let Some(s) = &session {
+            b.insert("session".into(), Value::from(s.clone()));
+        }
+        if let Some(p) = pid {
+            b.insert("pid".into(), Value::from(p));
+        }
+        if let Some(served) = &to.served {
+            b.insert("harnessSession".into(), Value::from(served.clone()));
+        }
+        b.insert("at".into(), Value::from(now));
+        b.insert("seen".into(), Value::from(now));
+    }
+    Change::Changed(touched.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +373,85 @@ mod tests {
         );
         assert!(c["bindings"]["/work/a"].get("hold").is_none());
         assert_eq!(c["bindings"]["/work/a"]["holds"], json!(1));
+    }
+
+    #[test]
+    fn stale_release_frees_a_dead_loops_seat_only() {
+        let mut c = cfg();
+        hold(&mut c, "lab", "bob", "k1", 100, alive);
+        assert_eq!(
+            release_stale(&mut c, "lab", "bob", true, |_| true),
+            StaleChange::Changed(2)
+        );
+        assert!(c["bindings"]["/work/a"].get("hold").is_none());
+        assert_eq!(
+            release_stale(&mut c, "lab", "bob", false, |_| true),
+            StaleChange::NotHeld
+        );
+    }
+
+    #[test]
+    fn stale_release_refuses_a_live_loop_and_a_holder_less_hold_without_force() {
+        let mut c = cfg();
+        hold(&mut c, "lab", "bob", "k1", 100, alive);
+        c["bindings"]["/work/a"]["hold"]["holder"] = json!({ "pid": 42, "started": "x" });
+        assert_eq!(
+            release_stale(&mut c, "lab", "bob", false, |_| false),
+            StaleChange::Alive(42)
+        );
+        c["bindings"]["/work/a"]["hold"]
+            .as_object_mut()
+            .unwrap()
+            .remove("holder");
+        assert_eq!(
+            release_stale(&mut c, "lab", "bob", false, |_| false),
+            StaleChange::Unknown
+        );
+        assert_eq!(
+            release_stale(&mut c, "lab", "bob", true, |_| false),
+            StaleChange::Changed(2)
+        );
+    }
+
+    #[test]
+    fn bind_points_the_held_seat_at_a_session() {
+        let mut c = cfg();
+        hold(&mut c, "lab", "bob", "k1", 100, alive);
+        let to = Bound {
+            harness: "claude".into(),
+            session: Some("sess-1".into()),
+            pid: None,
+            served: None,
+        };
+        assert_eq!(
+            bind(&mut c, "lab", "bob", "k1", &to, 300, alive),
+            Change::Changed(2)
+        );
+        let a = &c["bindings"]["/work/a"];
+        assert!(a.get("hold").is_none());
+        assert_eq!(a["session"], json!("sess-1"));
+        assert_eq!(a["harness"], json!("claude"));
+        assert_eq!(a["at"], json!(300));
+        assert_eq!(
+            bind(&mut c, "lab", "bob", "k2", &to, 400, alive),
+            Change::NotHeld
+        );
+    }
+
+    #[test]
+    fn bind_for_kimi_uses_the_pid_as_its_session() {
+        let mut c = cfg();
+        hold(&mut c, "lab", "bob", "k1", 100, alive);
+        let to = Bound {
+            harness: "kimi".into(),
+            session: None,
+            pid: Some(77),
+            served: Some("web-9".into()),
+        };
+        bind(&mut c, "lab", "bob", "k1", &to, 300, alive);
+        let a = &c["bindings"]["/work/a"];
+        assert_eq!(a["session"], json!("kimi-pid-77"));
+        assert_eq!(a["pid"], json!(77));
+        assert_eq!(a["harnessSession"], json!("web-9"));
     }
 }
