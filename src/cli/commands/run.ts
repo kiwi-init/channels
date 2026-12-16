@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
-import { writeSync } from "node:fs";
-import { delimiter } from "node:path";
+import { appendFileSync, mkdirSync, writeSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { home } from "../../config.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
 import { HEADLESS, newSeatToken, SEAT_TOKEN } from "../../hold.ts";
@@ -16,7 +17,22 @@ import { seatNamed } from "./seat.ts";
 const USAGE = `usage: kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] (from the seat's folder) · kiwi run --revive · kiwi run --stop · kiwi run --switch HARNESS [--model ID]`;
 
 /** A line in the runner's log for each step before it holds its seat, so a runner stuck early says where. */
+// TEMPORARY (Windows footprint leg): the runner's stderr stays empty there, so each step also
+// lands in a file of its own until we know where it stops.
+const trace = (line: string): void => {
+  if (process.platform !== "win32") return;
+  try {
+    const dir = join(home(), "agents", "logs");
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, `run-${process.pid}.trace`), `${new Date().toISOString()} ${line}\n`);
+  } catch {
+    // Nowhere to write: the trace goes unsaid.
+  }
+};
+trace(`kiwi run loaded: ${process.argv.slice(2).join(" ")}`);
+
 const step = (line: string): void => {
+  trace(line);
   // Written at once: a runner that blocks after this line must still have said it.
   try {
     writeSync(2, `${new Date().toISOString()} kiwi run: ${line}\n`);
@@ -81,6 +97,7 @@ const reviveAll = Effect.gen(function* () {
 export const runCommands: Record<string, Command> = {
   run: () =>
     Effect.gen(function* () {
+      trace("kiwi run started its command");
       if (args[1] !== undefined) return yield* die(USAGE);
       if (opt.revive) return yield* reviveAll;
       if (opt.stop) return yield* stopOne;
