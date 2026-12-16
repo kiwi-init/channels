@@ -12,12 +12,12 @@ use std::io::Read;
 pub const RELEASES: &str = "https://github.com/kiwi-init/channels/releases";
 
 /// The gzip release asset for a platform (`linux`/`darwin`, `x64`/`arm64`, or `windows` `x64`).
-/// The release workflow gzips each file it ships (`kiwi-linux-x64.gz`); on Windows the file
-/// keeps its `.exe` (`kiwi-windows-x64.exe.gz`, next to the `.zip` people download).
+/// The Rust release packs each binary `channels-<os>-<arch>` (with `.exe` on Windows), then
+/// gzips it, so the asset is `channels-linux-x64.gz` or `channels-windows-x64.exe.gz`.
 pub fn asset_name(platform: &str, arch: &str) -> Option<String> {
     match (platform, arch) {
-        ("linux" | "darwin", "x64" | "arm64") => Some(format!("kiwi-{platform}-{arch}")),
-        ("windows", "x64") => Some(format!("kiwi-{platform}-{arch}.exe")),
+        ("linux" | "darwin", "x64" | "arm64") => Some(format!("channels-{platform}-{arch}")),
+        ("windows", "x64") => Some(format!("channels-{platform}-{arch}.exe")),
         _ => None,
     }
 }
@@ -101,15 +101,15 @@ mod tests {
     fn asset_names_match_the_platforms_the_release_ships() {
         assert_eq!(
             asset_name("linux", "x64").as_deref(),
-            Some("kiwi-linux-x64")
+            Some("channels-linux-x64")
         );
         assert_eq!(
             asset_name("darwin", "arm64").as_deref(),
-            Some("kiwi-darwin-arm64")
+            Some("channels-darwin-arm64")
         );
         assert_eq!(
             asset_name("windows", "x64").as_deref(),
-            Some("kiwi-windows-x64.exe")
+            Some("channels-windows-x64.exe")
         );
         assert_eq!(asset_name("windows", "arm64"), None);
     }
