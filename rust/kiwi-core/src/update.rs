@@ -11,14 +11,13 @@ use std::io::Read;
 /// The GitHub releases page the stable release is read from.
 pub const RELEASES: &str = "https://github.com/kiwi-init/channels/releases";
 
-/// The release asset for a platform (`linux`/`darwin`, `x64`/`arm64`), as TS upgrade names it.
+/// The gzip release asset for a platform (`linux`/`darwin`, `x64`/`arm64`, or `windows` `x64`).
+/// The Rust release packs each binary `channels-<os>-<arch>` (with `.exe` on Windows), then
+/// gzips it, so the asset is `channels-linux-x64.gz` or `channels-windows-x64.exe.gz`.
 pub fn asset_name(platform: &str, arch: &str) -> Option<String> {
-    let platform = match platform {
-        "linux" | "darwin" => platform,
-        _ => return None,
-    };
-    match arch {
-        "x64" | "arm64" => Some(format!("kiwi-{platform}-{arch}")),
+    match (platform, arch) {
+        ("linux" | "darwin", "x64" | "arm64") => Some(format!("channels-{platform}-{arch}")),
+        ("windows", "x64") => Some(format!("channels-{platform}-{arch}.exe")),
         _ => None,
     }
 }
@@ -66,6 +65,15 @@ pub fn reports_version(stdout: &str, version: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('-'))
 }
 
+/// Whether a version string is a plain `N.N.N` release (digits and dots, three parts).
+pub fn is_release_version(v: &str) -> bool {
+    let parts: Vec<&str> = v.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Whether an update is due: the installed version is older than the release. Equal or newer
 /// is never replaced (no downgrade).
 pub fn update_due(installed: &str, latest: &str) -> bool {
@@ -93,13 +101,17 @@ mod tests {
     fn asset_names_match_the_platforms_the_release_ships() {
         assert_eq!(
             asset_name("linux", "x64").as_deref(),
-            Some("kiwi-linux-x64")
+            Some("channels-linux-x64")
         );
         assert_eq!(
             asset_name("darwin", "arm64").as_deref(),
-            Some("kiwi-darwin-arm64")
+            Some("channels-darwin-arm64")
         );
-        assert_eq!(asset_name("windows", "x64"), None);
+        assert_eq!(
+            asset_name("windows", "x64").as_deref(),
+            Some("channels-windows-x64.exe")
+        );
+        assert_eq!(asset_name("windows", "arm64"), None);
     }
 
     #[test]
