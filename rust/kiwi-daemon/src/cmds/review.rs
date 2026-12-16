@@ -4,6 +4,7 @@
 //! gate, proof, kept, landed and wait are in another group.
 
 use super::{Failure, Out, arg, done, fail, pos};
+use crate::cmds::talk::parse_duration;
 use crate::session::seat_for;
 use crate::session::send::Post;
 use crate::session::state::Session;
@@ -11,10 +12,10 @@ use crate::store::{Store, now_ms};
 use crate::{SeatSession, Shared};
 use kiwi_core::gate_text::{gate_name_ok, gate_note, run_id_ok, wait_reason_refusal};
 use kiwi_core::membership::inline_text;
-use kiwi_core::spec_lines::{format_spec, format_specs, spec_line};
+use kiwi_core::spec_lines::{format_spec, format_specs, planning_text, spec_line};
 use kiwi_core::stage::linked_pr;
 use kiwi_core::state::ChannelState;
-use kiwi_core::state::specs::spec_tasks;
+use kiwi_core::state::specs::{SpecStage, spec_lease, spec_stage, spec_tasks};
 use kiwi_core::state::tasks::{parse_task_id, task_id};
 use kiwi_core::state::types::PrState;
 use kiwi_core::steps::{parse_span, span_text};
@@ -135,6 +136,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["task", "spec", "tick"] => Some(spec_tick(shared, c).await),
         ["task", "spec", "ready"] => Some(spec_ready(shared, c).await),
         ["task", "spec", "cancel" | "close" | "delete"] => Some(spec_end(shared, c).await),
+        ["task", "spec", "start"] => Some(spec_start(shared, c).await),
         ["task", "wait"] => Some(task_wait(shared, c).await),
         ["task", "checkpoint"] => Some(task_checkpoint(shared, c).await),
         ["task", "proof"] => Some(task_proof(shared, c).await),
@@ -843,4 +845,69 @@ async fn gate(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     } else {
         Err(fail(format!("{tid}: {note}\ngate {name} failed")))
     }
+}
+
+/// The planning window a `spec start` takes when --ttl isn't given (PLAN_TTL, 30m).
+const PLAN_TTL_SEC: f64 = 30.0 * 60.0;
+
+/// `kiwi spec start N [--ttl 30m]`: take an approved spec that waits for an agent, and plan it.
+/// Ports specs.ts `start` and agent/tasks.ts startSpec: the spec must be queued, and the spec
+/// lease must be ours once taken.
+async fn spec_start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let ask = ask_arg(c, 0, "usage: kiwi spec start N [--ttl 30m]")?;
+    let ttl = match arg(c, "ttl") {
+        Some(t) => parse_duration(t)
+            .ok_or_else(|| fail(format!("bad duration \"{t}\" (try 30m, 2h, 1.5h, 7d, 90s)")))?,
+        None => PLAN_TTL_SEC,
+    };
+    let (seat, state) = fresh_view(shared, c).await?;
+    let spec = state.specs.get(&ask).ok_or_else(|| {
+        fail(format!(
+            "#{ask} has no spec: kiwi spec write {ask} --file spec.md writes one"
+        ))
+    })?;
+    let stage = spec_stage(&state.tasks, spec);
+    let word = format!("{stage:?}").to_lowercase();
+    match stage {
+        SpecStage::Queued => {}
+        SpecStage::Draft => {
+            return Err(fail(format!(
+                "#{ask}'s spec isn't approved yet: comment on it, or wait for a person to approve it"
+            )));
+        }
+        _ => {
+            return Err(fail(format!(
+                "#{ask}'s spec is {word}, so there's nothing to start: kiwi spec show {ask}"
+            )));
+        }
+    }
+    let mut s = seat.lock().await;
+    let me = s.me().to_string();
+    let lease = s
+        .lease(
+            &shared.store,
+            &spec_lease(ask),
+            ttl,
+            Some(&format!("planning #{ask}")),
+            None,
+        )
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let holder = lease.holder.clone().unwrap_or_default();
+    if holder != me {
+        return Err(fail(format!(
+            "{holder} is already planning #{ask}: take one of its tasks once they're up (kiwi spec show {ask})"
+        )));
+    }
+    s.look_again();
+    let fresh = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?
+        .state;
+    let spec = fresh
+        .specs
+        .get(&ask)
+        .ok_or_else(|| fail(format!("#{ask} has no spec")))?;
+    done(planning_text(&fresh, spec, "kiwi"), Value::Null)
 }
