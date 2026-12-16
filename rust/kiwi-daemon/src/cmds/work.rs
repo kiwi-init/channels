@@ -6,15 +6,18 @@ use super::{Out, arg, done, fail, pos};
 use crate::session::seat_for;
 use crate::session::send::Post;
 use crate::session::state::View;
+use crate::session::tasks::TaskChange;
 use crate::store::now_ms;
 use crate::{Failure, SeatSession, Shared};
 use kiwi_core::duration::parse_duration;
+use kiwi_core::format::task_state_word;
 use kiwi_core::membership::inline_text;
 use kiwi_core::memory::{
     MEMORY_MAX, MemoryNote, is_topic, memory_index, memory_note, memory_of, near_topics, topic_of,
 };
 use kiwi_core::state::compact::{unnamed_asks, unnamed_tasks};
 use kiwi_core::state::people::owner_of;
+use kiwi_core::state::tasks::parse_task_id;
 use kiwi_core::state::types::Compact;
 use kiwi_core::task_list::format_tasks;
 use kiwi_core::wire::REVIEW_CHECK;
@@ -35,6 +38,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["memory", "clear"] => memory_clear(shared, c).await,
         ["compact"] => compact(shared, c).await,
         ["task"] | ["task", "list"] => task_list(shared, c).await,
+        ["task", sub @ ("start" | "done" | "note" | "cancel")] => task_move(shared, c, sub).await,
         _ => return None,
     })
 }
@@ -382,4 +386,102 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let check = format!("{REVIEW_CHECK}/{room}");
     let text = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
     done(text, Value::Null)
+}
+
+/// `kiwi task start|done|note|cancel T7 [note]`: one move on a task, as tasks.ts makes it. Taking
+/// a task you don't own claims it first; `note` needs the words to say.
+async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
+    let raw = pos(c, 0).ok_or_else(|| fail(format!("usage: kiwi task {sub} T<id>")))?;
+    let id =
+        parse_task_id(raw).ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
+    let rest: Vec<&str> = c
+        .args
+        .get("_")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().skip(1).filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let words = rest.join(" ");
+    let note = if words.is_empty() {
+        arg(c, "note").map(str::to_string)
+    } else {
+        Some(words)
+    };
+    let seat = seat(shared, c)?;
+    let me = seat.lock().await.me().to_string();
+    let before = view_of(shared, &seat).await?;
+    let owned_by_me =
+        before.state.tasks.get(&id).and_then(|t| t.owner.as_deref()) == Some(me.as_str());
+    let mut s = seat.lock().await;
+    let state = if sub == "start" && !owned_by_me {
+        let claimed = s
+            .task_claim(&shared.store, id)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        match note.clone() {
+            Some(n) => s
+                .task_update(
+                    &shared.store,
+                    id,
+                    TaskChange {
+                        note: Some(n),
+                        ..TaskChange::default()
+                    },
+                    None,
+                )
+                .await
+                .map_err(|e| fail(e.text()))?,
+            None => claimed,
+        }
+    } else {
+        let change = match sub {
+            "start" => TaskChange {
+                state: Some("doing".into()),
+                note: note.clone(),
+                ..TaskChange::default()
+            },
+            "done" => TaskChange {
+                state: Some("done".into()),
+                note: note.clone(),
+                ..TaskChange::default()
+            },
+            "cancel" => TaskChange {
+                state: Some("cancelled".into()),
+                note: note.clone(),
+                ..TaskChange::default()
+            },
+            _ => TaskChange {
+                note: Some(note.clone().ok_or_else(|| {
+                    fail(format!(
+                        "usage: kiwi task note {} \"…\"",
+                        kiwi_core::state::tasks::task_id(id)
+                    ))
+                })?),
+                ..TaskChange::default()
+            },
+        };
+        s.task_update(&shared.store, id, change, None)
+            .await
+            .map_err(|e| fail(e.text()))?
+    };
+    let t = state
+        .tasks
+        .get(&id)
+        .ok_or_else(|| fail(format!("no task {}", kiwi_core::state::tasks::task_id(id))))?;
+    let tid = kiwi_core::state::tasks::task_id(id);
+    let owner = t
+        .owner
+        .as_deref()
+        .filter(|o| !o.is_empty())
+        .map(|o| format!(" @{o}"))
+        .unwrap_or_default();
+    let mut lines = vec![format!(
+        "{tid} {}{owner}: {}",
+        task_state_word(t),
+        kiwi_core::membership::inline_text(&t.title, 200)
+    )];
+    if sub == "done" && !t.areas.as_ref().is_none_or(|a| a.is_empty()) {
+        let areas = t.areas.clone().unwrap_or_default().join(", ");
+        lines.push(format!("folders it changed (for kiwi task who): {areas}"));
+    }
+    done(lines.join("\n"), Value::Null)
 }
