@@ -37,6 +37,11 @@
       "unit": "",
       "what": "launchers or shims in ~/.kiwi that start a file that is gone"
     },
+    "kiwi.daemon_log_errors": {
+      "max": 0,
+      "unit": "",
+      "what": "errors in ~/.kiwi/daemon.log, such as a second daemon the app started that lost the lock"
+    },
     "install.path_lines": {
       "max": 1,
       "unit": "lines",

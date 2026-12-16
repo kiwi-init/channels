@@ -281,6 +281,14 @@ export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[
   return found;
 }
 
+export function daemonLogErrors(kiwiHome: string): string[] {
+  return ["daemon.log.1", "daemon.log"].flatMap((name) =>
+    readText(path.join(kiwiHome, name))
+      .split("\n")
+      .filter((l) => l.startsWith("kiwi: ")),
+  );
+}
+
 export function launcherTargets(text: string): string[] {
   if (!text.startsWith("#!")) return [];
   const found = new Set<string>();
@@ -723,6 +731,9 @@ async function main(): Promise<void> {
       const broken = brokenLaunchers([path.join(kiwiHome, "bin"), path.join(kiwiHome, "agents", "bin")]);
       measured["install.broken_launchers"] = broken.length;
       for (const b of broken) notes.push(`Dangling launcher: ${b.replaceAll(home, "~")}.`);
+      const daemonErrors = daemonLogErrors(kiwiHome);
+      measured["kiwi.daemon_log_errors"] = daemonErrors.length;
+      for (const e of daemonErrors.slice(0, 5)) notes.push(`daemon.log has an error: \`${e.slice(0, 300).replaceAll(home, "~")}\``);
       const lines = pathLines(home);
       if (process.platform !== "win32") measured["install.path_lines"] = Math.max(0, ...Object.values(lines));
       if ((measured["install.path_lines"] ?? 0) > 1) notes.push(`The shell profile adds ~/.kiwi/bin to PATH more than once: ${JSON.stringify(lines)}.`);
