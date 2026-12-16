@@ -5,7 +5,9 @@ use super::{Out, arg, done, fail, pos};
 use crate::session::seat_for;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
+use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
+use kiwi_core::wire::ignored;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
@@ -60,6 +62,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     match path.as_slice() {
         ["react"] => Some(react(shared, c).await),
         ["since"] => Some(since(shared, c).await),
+        ["msg", "show"] => Some(show(shared, c).await),
         _ => None,
     }
 }
@@ -195,4 +198,66 @@ async fn react(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => format!("took back your reaction on #{seq}"),
     };
     done(text, json!(null))
+}
+
+const SHOW_USAGE: &str = "usage: kiwi show N [--raw] [--reveal]";
+
+/// `msg show N`: one message in full (messageCommands.show). Shared docs (`T12`, `general`)
+/// and message links are not ported yet; neither are saved images and files, so a message that
+/// carries either is refused rather than printed as "did not load".
+async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let said_seq = pos(c, 0).unwrap_or("");
+    let seq: i64 = said_seq
+        .trim_start_matches('#')
+        .parse()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| fail(SHOW_USAGE))?;
+    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let view = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let said = view
+        .messages
+        .iter()
+        .find(|m| m.seq == seq)
+        .filter(|_| !ignored(view.state.trust.get(&seq).copied()))
+        .cloned()
+        .ok_or_else(|| fail(format!("no message #{seq}")))?;
+    if c.args.get("raw").and_then(Value::as_bool) == Some(true) {
+        return done(said.body.clone(), json!(said.body));
+    }
+    let has_media = ["imgs", "files"].iter().any(|k| {
+        said.rest
+            .get(*k)
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+    });
+    if has_media {
+        return Err(fail(format!(
+            "#{seq} has images or files: saving them isn't in the Rust daemon yet"
+        )));
+    }
+    let reveal = c.args.get("reveal").and_then(Value::as_bool) == Some(true)
+        && said
+            .to
+            .as_ref()
+            .is_some_and(|t| t.iter().any(|n| n == s.me()));
+    let text = format_shown(
+        &said,
+        &view.messages,
+        &view.state,
+        &[],
+        Some(s.me()),
+        reveal,
+        &Files::default(),
+    );
+    let data = serde_json::to_value(&said).map_err(|e| fail(e.to_string()))?;
+    done(text, data)
 }

@@ -224,4 +224,72 @@ mod tests {
             Some("2023-11-14T22:13:20.123Z")
         );
     }
+
+    fn msg(seq: i64, from: &str, body: &str, re: Option<Vec<i64>>) -> Message {
+        let mut v = serde_json::json!({
+            "v": 1, "id": format!("id-{seq}"), "from": from, "kind": "msg",
+            "body": body, "ts": seq, "seq": seq, "rts": seq, "sigOk": true,
+        });
+        if let Some(re) = re {
+            v["re"] = serde_json::json!(re);
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn show_gives_the_whole_body_what_it_answers_and_its_replies() {
+        let long = format!("line one\n{}\nlast line", "x".repeat(3000));
+        let ms = vec![
+            msg(1, "mac", "which port?", None),
+            msg(2, "win", &long, Some(vec![1])),
+            msg(3, "mac", "thanks", Some(vec![2])),
+        ];
+        let state = ChannelState::default();
+        let out = format_shown(
+            &ms[1],
+            &ms,
+            &state,
+            &["/tmp/#2-shot.png".into()],
+            None,
+            false,
+            &Files::default(),
+        );
+        assert!(out.contains("line one"), "{out}");
+        assert!(out.contains("images saved: /tmp/#2-shot.png"), "{out}");
+        assert!(out.contains("answers #1 mac: which port?"), "{out}");
+        assert!(out.contains("replies (1):\n  #3 mac: thanks"), "{out}");
+    }
+
+    #[test]
+    fn show_says_how_many_images_did_not_load() {
+        let mut m = msg(4, "mac", "two pics", None);
+        m.rest.insert(
+            "imgs".into(),
+            serde_json::json!([{"name": "a.png"}, {"name": "b.png"}]),
+        );
+        let state = ChannelState::default();
+        let one = format_shown(
+            &m,
+            std::slice::from_ref(&m),
+            &state,
+            &["/tmp/a.png".into()],
+            None,
+            false,
+            &Files::default(),
+        );
+        assert!(
+            one.contains("1 of the 2 images in #4 did not load"),
+            "{one}"
+        );
+        let both = format_shown(
+            &m,
+            std::slice::from_ref(&m),
+            &state,
+            &["/tmp/a.png".into(), "/tmp/b.png".into()],
+            None,
+            false,
+            &Files::default(),
+        );
+        assert!(!both.contains("did not load"), "{both}");
+    }
 }
