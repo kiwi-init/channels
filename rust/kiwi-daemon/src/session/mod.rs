@@ -7,6 +7,7 @@ pub mod history;
 pub mod http;
 pub mod info;
 pub mod keys;
+pub mod lease;
 pub mod members;
 pub mod receive;
 pub mod relay_api;
