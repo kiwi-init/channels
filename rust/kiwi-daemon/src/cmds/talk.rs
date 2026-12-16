@@ -441,7 +441,6 @@ fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
     const UNPORTED: &[&str] = &[
         "escalate",
         "handoff",
-        "option",
         "file",
         "quiet",
         "main",
@@ -498,6 +497,9 @@ fn send_opts(c: &CmdParams) -> Result<SendOptions, Failure> {
 }
 
 async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if c.args.get("human").and_then(Value::as_bool) == Some(true) {
+        return ask_human(shared, c).await;
+    }
     refuse_unported(c)?;
     let body = body_text(c, 0).unwrap_or_default();
     if body.trim().is_empty() {
@@ -583,6 +585,278 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .collect();
     let data = serde_json::to_value(&replies).map_err(|e| fail(e.to_string()))?;
     done(lines.join("\n"), data)
+}
+
+/// The decision kinds `--kind` takes (protocol.ts DECISION_KINDS).
+const DECISION_KINDS: &[&str] = &["intent", "taste", "irreversible", "scope", "choice"];
+const ASK_USAGE: &str = "usage: channels ask-human [--holds T7,#18] [--kind taste] [--option \"A: …\" --option \"B: …\"] [--task T7] [--re N] \"the decision you need\"; for a person to act: --step --holds T7 --why \"…\" --needs-person \"…\" (--do \"…\" | --run \"…\" | --link URL) \"the step\"";
+
+/// The values of a repeatable or comma-separated option, as one list.
+fn comma_list(c: &CmdParams, k: &str) -> Vec<String> {
+    let raw: Vec<&str> = match c.args.get(k) {
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        Some(Value::String(s)) => vec![s.as_str()],
+        _ => vec![],
+    };
+    raw.iter()
+        .flat_map(|s| s.split(','))
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// The values of a repeatable option, each taken whole (`--do`, `--run`, `--link`, `--option`).
+fn item_list(c: &CmdParams, k: &str) -> Vec<String> {
+    match c.args.get(k) {
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|s| s.trim().to_owned())
+            .collect(),
+        Some(Value::String(s)) => vec![s.trim().to_owned()],
+        _ => vec![],
+    }
+}
+
+/// protocol.ts handoffUrl, for `--link`: https, no user name or password, up to 2048 characters.
+fn https_link(x: &str) -> bool {
+    let Some(rest) = x.strip_prefix("https://") else {
+        return false;
+    };
+    x.len() <= 2048
+        && !x.contains(char::is_whitespace)
+        && rest
+            .split('/')
+            .next()
+            .is_some_and(|authority| !authority.is_empty() && !authority.contains('@'))
+}
+
+/// protocol.ts wellFormedArea: one line, trimmed, up to 40 characters.
+fn well_formed_area(a: &str) -> bool {
+    !a.is_empty() && a.chars().count() <= 40 && a.trim() == a && !a.contains(['\r', '\n'])
+}
+
+/// `ask-human` (messaging.ts `ask-human`): escalate a decision, or a step only a person can
+/// do, to the channel's people or to the Lead.
+async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let body = body_text(c, 0).unwrap_or_default();
+    if body.trim().is_empty() {
+        return Err(fail(ASK_USAGE));
+    }
+    let opts = send_opts(c)?;
+    let task = opts.task;
+    let re = opts.re.as_ref().and_then(|r| r.first().copied());
+    let is_step = c.args.get("step").and_then(Value::as_bool) == Some(true);
+
+    // --holds: tasks (T7) and asks (#18), by comma or repeat.
+    let held_raw = comma_list(c, "holds");
+    let mut holds: Vec<i64> = Vec::new();
+    for h in &held_raw {
+        let id = match h.strip_prefix('#') {
+            Some(n) => n.parse::<i64>().ok().filter(|n| *n > 0),
+            None => kiwi_core::state::tasks::parse_task_id(h),
+        };
+        match id {
+            Some(id) => holds.push(id),
+            None => {
+                return Err(fail(format!(
+                    "--holds takes tasks and asks, like T7,#18: \"{h}\" isn't one"
+                )));
+            }
+        }
+    }
+    // The names the confirmation shows: the task first, then each hold as given.
+    let mut named: Vec<String> = Vec::new();
+    if let Some(t) = task {
+        named.push(format!("T{t}"));
+    }
+    for h in &held_raw {
+        if !named.contains(h) {
+            named.push(h.clone());
+        }
+    }
+    let held_text = if named.is_empty() {
+        String::new()
+    } else {
+        format!(", holding {}", named.join(", "))
+    };
+
+    let decision = match arg(c, "kind") {
+        None => None,
+        Some(k) if DECISION_KINDS.contains(&k) => Some(k.to_owned()),
+        Some(_) => {
+            return Err(fail(format!(
+                "--kind is one of {}",
+                DECISION_KINDS.join(", ")
+            )));
+        }
+    };
+    let area = arg(c, "area").map(|a| a.trim().to_owned());
+    if let Some(a) = &area {
+        if !well_formed_area(a) {
+            return Err(fail(
+                "--area takes the area's name, one line of up to 40 characters, like --area \"Tab strip\"",
+            ));
+        }
+        if is_step {
+            return Err(fail(
+                "--area puts decisions on one area in one card; a step or a browser hand-off keeps its own card",
+            ));
+        }
+    }
+
+    // A step's flags only mean something with --step.
+    if !is_step {
+        for (flag, set) in [
+            ("do", !item_list(c, "do").is_empty()),
+            ("run", !item_list(c, "run").is_empty()),
+            ("expect", arg(c, "expect").is_some()),
+            ("link", !item_list(c, "link").is_empty()),
+            ("why", arg(c, "why").is_some()),
+            ("needs-person", arg(c, "needs-person").is_some()),
+        ] {
+            if set {
+                return Err(fail(format!("--{flag} goes with --step")));
+            }
+        }
+    }
+
+    let ask = if is_step {
+        for (flag, set) in [
+            ("kind", arg(c, "kind").is_some()),
+            ("option", !item_list(c, "option").is_empty()),
+            ("wait", arg(c, "wait").is_some()),
+        ] {
+            if set {
+                return Err(fail(format!(
+                    "--step doesn't take --{flag}: a step has its own answers"
+                )));
+            }
+        }
+        if holds.is_empty() {
+            return Err(fail(
+                "a step needs --holds T7,#18: a step that holds nothing belongs in the digest, not Needs you",
+            ));
+        }
+        let why = arg(c, "why").map(str::trim).unwrap_or("");
+        if why.is_empty() {
+            return Err(fail("a step needs --why: one line on what it unblocks"));
+        }
+        let needs_person = arg(c, "needs-person").map(str::trim).unwrap_or("");
+        if needs_person.is_empty() {
+            return Err(fail("a step needs --needs-person: why an agent can't do it"));
+        }
+        let instructions = item_list(c, "do");
+        let commands = item_list(c, "run");
+        let links = item_list(c, "link");
+        if instructions.iter().chain(commands.iter()).any(|i| i.is_empty()) {
+            return Err(fail("--do and --run take non-empty instructions and commands"));
+        }
+        if instructions.is_empty() && commands.is_empty() && links.is_empty() {
+            return Err(fail("a step needs how: at least one --do, --run or --link"));
+        }
+        if links.iter().any(|l| !https_link(l)) {
+            return Err(fail(
+                "--link takes an https URL without a user name or password, up to 2048 characters",
+            ));
+        }
+        let some_vec = |v: Vec<String>| (!v.is_empty()).then_some(v);
+        let step = kiwi_core::wire::Step {
+            why: why.to_owned(),
+            needs_person: needs_person.to_owned(),
+            do_: some_vec(instructions),
+            run: some_vec(commands),
+            expect: arg(c, "expect").map(|e| e.trim().to_owned()),
+            links: some_vec(links),
+        };
+        crate::session::post::EscalateAsk {
+            task,
+            holds: Some(holds),
+            step: Some(step),
+            ..Default::default()
+        }
+    } else {
+        for (flag, set) in [
+            ("vendor", arg(c, "vendor").is_some()),
+            ("expires", arg(c, "expires").is_some()),
+            ("wait", arg(c, "wait").is_some()),
+        ] {
+            if set {
+                return Err(fail(format!("--{flag} goes with --handoff URL")));
+            }
+        }
+        let choices = item_list(c, "option");
+        let bad_choices = choices.len() < 2
+            || choices.len() > 6
+            || choices
+                .iter()
+                .any(|x| x.is_empty() || x.chars().count() > 200 || x.contains(['\r', '\n']))
+            || choices.iter().enumerate().any(|(i, x)| choices[..i].contains(x));
+        if !choices.is_empty() && bad_choices {
+            return Err(fail(
+                "--option takes 2 to 6 different answers, one line of up to 200 characters each",
+            ));
+        }
+        crate::session::post::EscalateAsk {
+            choices: (!choices.is_empty()).then_some(choices),
+            task,
+            holds: (!holds.is_empty()).then_some(holds),
+            decision,
+            area,
+            ..Default::default()
+        }
+    };
+    let choice_count = ask.choices.as_ref().map(Vec::len);
+
+    let seat: SeatSession = {
+        let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+        shared
+            .session(&alias, &agent)
+            .ok_or_else(|| fail("no seat for this channel on this daemon"))?
+    };
+    let mut s = seat.lock().await;
+    s.look_again();
+    let esc = s
+        .escalate(&shared.store, &body, re, ask)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let seq = esc.seq;
+    let also = kiwi_core::format::also_answers(&esc.also);
+    let hint = format!(
+        "wait for their answer before acting on it (if it comes some other way, close it: channels ask-human --close {seq} \"why\")"
+    );
+    if let Some(lead) = esc.lead {
+        let (carries, next) = if is_step {
+            (", with a step".to_owned(), "passes it to a person")
+        } else {
+            (
+                choice_count.map_or(String::new(), |n| format!(", with {n} options")),
+                "decides it or asks a person",
+            )
+        };
+        return done(
+            format!(
+                "sent #{seq} to {lead}, the Lead{carries}{held_text}: your personality doesn't ask people, so the Lead {next}; {hint}"
+            ),
+            json!({ "seq": seq }),
+        );
+    }
+    let to = esc.to.join(" and ");
+    let text = if is_step {
+        format!("escalated #{seq} to {to} with a step{held_text}{also}; {hint}")
+    } else {
+        let with = choice_count.map_or(String::new(), |n| format!(" with {n} options"));
+        format!("escalated #{seq} to {to}{with}{held_text}{also}; {hint}")
+    };
+    let data = json!({ "seq": seq, "to": esc.to, "also": esc.also });
+    if named.is_empty() {
+        return Ok(json!({
+            "text": text,
+            "data": data,
+            "stderr": "kiwi: this holds nothing up, so it goes to the person's digest, not Needs you; name the task or message it holds with --holds T7,#18",
+        }));
+    }
+    done(text, data)
 }
 
 async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {

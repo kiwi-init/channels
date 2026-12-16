@@ -306,6 +306,9 @@ pub struct Send {
     /// In a room, by its name
     #[arg(long, value_name = "ROOM")]
     pub room: Option<String>,
+    /// In a task's thread (with --human: the task it is about), like T12
+    #[arg(long, value_name = "T")]
+    pub task: Option<String>,
     /// The text from a file
     #[arg(long, value_name = "PATH")]
     pub file: Option<String>,
@@ -319,14 +322,41 @@ pub struct Send {
     #[arg(long, value_name = "DURATION")]
     pub wait: Option<String>,
     /// The tasks and asks a --human question holds up: T7,#18
-    #[arg(long, value_name = "IDS")]
-    pub holds: Option<String>,
+    #[arg(long, value_name = "IDS", value_delimiter = ',')]
+    pub holds: Vec<String>,
     /// An answer to pick from with one click (repeat, 2 to 6)
     #[arg(long = "option", value_name = "TEXT")]
+    #[serde(rename = "option")]
     pub options: Vec<String>,
     /// Kind: intent, taste, irreversible, scope or choice
     #[arg(long)]
     pub kind: Option<String>,
+    /// With --human: the area of the work the decision is about (one line)
+    #[arg(long, value_name = "AREA")]
+    pub area: Option<String>,
+    /// With --human: a step only a person can do (needs --holds, --why, --needs-person, --do/--run/--link)
+    #[arg(long)]
+    pub step: bool,
+    /// With --step: one line on what it unblocks
+    #[arg(long, value_name = "WHY")]
+    pub why: Option<String>,
+    /// With --step: why an agent can't do it
+    #[arg(long = "needs-person", value_name = "WHY")]
+    #[serde(rename = "needs-person")]
+    pub needs_person: Option<String>,
+    /// With --step: an ordered instruction (repeat)
+    #[arg(long = "do", value_name = "TEXT")]
+    #[serde(rename = "do")]
+    pub do_steps: Vec<String>,
+    /// With --step: a copyable command (repeat)
+    #[arg(long, value_name = "CMD")]
+    pub run: Vec<String>,
+    /// With --step: the result that means success
+    #[arg(long, value_name = "RESULT")]
+    pub expect: Option<String>,
+    /// With --step: an https link to open (repeat)
+    #[arg(long, value_name = "URL")]
+    pub link: Vec<String>,
     /// An image to attach
     #[arg(long, value_name = "PATH")]
     pub image: Vec<String>,
