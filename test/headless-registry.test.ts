@@ -18,6 +18,16 @@ afterAll(() => {
 describe("the computer keeps a list of its headless agents, and brings them back", async () => {
   const r = await import("../src/headless/registry.ts");
 
+  test("on Windows a stop is asked in a file the runner reads, now or after its turn, and cleared", () => {
+    expect(r.stopAsked("app", "ana")).toBeNull();
+    r.askStop("app", "ana", "after-turn");
+    expect(r.stopAsked("app", "ana")).toBe("after-turn");
+    r.askStop("app", "ana", "now");
+    expect(r.stopAsked("app", "ana")).toBe("now");
+    r.clearStop("app", "ana");
+    expect(r.stopAsked("app", "ana")).toBeNull();
+  });
+
   test("an agent is kept once, keeps its session across a restart of the same harness, and is forgotten", () => {
     r.keepRunner({ alias: "app", as: "ana", dir: "/w", harness: "claude" });
     r.noteSession("app", "ana", "s-1");

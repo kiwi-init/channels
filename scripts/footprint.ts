@@ -315,12 +315,35 @@ export function pathLines(home: string): Record<string, number> {
   return out;
 }
 
+export function logTails(kiwiHome: string, lines = 30): string[] {
+  const files = [path.join(kiwiHome, "daemon.log"), ...names(path.join(kiwiHome, "agents", "logs")).map((n) => path.join(kiwiHome, "agents", "logs", n))];
+  return files.flatMap((file) => {
+    const text = readText(file).trimEnd();
+    if (!text) return [];
+    return [`#### ${path.relative(path.dirname(kiwiHome), file).replaceAll("\\", "/")}`, "", "```", ...text.split(/\r?\n/).slice(-lines), "```", ""];
+  });
+}
+
+/** Git for Windows' bash, as Claude Code finds it to run commands; null elsewhere. */
+function gitBash(): string | null {
+  if (process.platform !== "win32") return null;
+  const git = Bun.which("git");
+  for (let dir = git ? path.dirname(git) : ""; dir && path.dirname(dir) !== dir; dir = path.dirname(dir)) {
+    const bash = path.join(dir, "bin", "bash.exe");
+    if (fs.existsSync(bash)) return bash;
+  }
+  return fs.existsSync("C:\\Program Files\\Git\\bin\\bash.exe") ? "C:\\Program Files\\Git\\bin\\bash.exe" : null;
+}
+
 function stubHarness(file: string, events: string, blobMb: number): void {
   fs.writeFileSync(
     file,
     `#!/usr/bin/env bun
 import { appendFileSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
 const note = (row) => appendFileSync(${JSON.stringify(events)}, JSON.stringify({ ...row, pid: process.pid, as: process.env.KIWI_AS ?? "" }) + "\\n");
+// Claude Code runs its commands in a shell: Git Bash on Windows, which runs the agent's sh shim.
+const BASH = ${JSON.stringify(gitBash())};
+const viaShell = (words) => (BASH ? [BASH, "-c", words.map((w) => "'" + w + "'").join(" ")] : words);
 const sid = process.argv.includes("--resume") ? process.argv[process.argv.indexOf("--resume") + 1] : "sess-" + process.pid + "-" + Date.now();
 note({ ev: "spawn", sid, token: process.env.KIWI_SEAT_TOKEN, cwd: process.cwd() });
 process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: "claude-opus-4-6" }) + "\\n");
@@ -340,7 +363,7 @@ for await (const chunk of Bun.stdin.stream()) {
       content = JSON.parse(line)?.message?.content ?? line;
     } catch {}
     if (typeof content !== "string") content = JSON.stringify(content);
-    note({ ev: "input" });
+    note({ ev: "input", asks: content.includes("listen --now") });
     if (!installed && ${blobMb} > 0) {
       installed = true;
       const dir = "node_modules/.footprint";
@@ -349,11 +372,12 @@ for await (const chunk of Bun.stdin.stream()) {
     }
     if (content.includes("listen --now")) {
       const cmd = content.includes("--for-me") ? ["kiwi", "listen", "--now", "--for-me"] : ["kiwi", "listen", "--now"];
-      const r = Bun.spawnSync(cmd, { env: process.env, stdout: "pipe", stderr: "pipe" });
+      const r = Bun.spawnSync(viaShell(cmd), { env: process.env, stdout: "pipe", stderr: "pipe" });
       const out = r.stdout.toString();
       const hit = /^#(\\d+)\\s/m.exec(out);
+      if (!hit) note({ ev: "listened", code: r.exitCode, out: out.slice(0, 200), err: r.stderr.toString().slice(0, 300) });
       if (hit) {
-        const sent = Bun.spawnSync(["kiwi", "reply", hit[1], "done with #" + hit[1]], { env: process.env, stdout: "pipe", stderr: "pipe" });
+        const sent = Bun.spawnSync(viaShell(["kiwi", "reply", hit[1], "done with #" + hit[1]]), { env: process.env, stdout: "pipe", stderr: "pipe" });
         note({ ev: "replied", code: sent.exitCode, err: sent.stderr.toString().slice(0, 300) });
       }
     }
@@ -454,9 +478,12 @@ async function main(): Promise<void> {
   const events = path.join(root, "harness-events.jsonl");
   const claudeDir = path.join(root, "claude");
   for (const d of [home, project, stubDir, claudeDir]) fs.mkdirSync(d, { recursive: true });
-  stubHarness(path.join(stubDir, "claude"), events, Number(values.blob));
+  // Windows runs the stub as a compiled claude.exe. Its source needs a .ts name: bun build took an
+  // extensionless "claude" for a file to embed, and the exe it made ran nothing and exited 0.
+  const stubSource = process.platform === "win32" ? path.join(root, "claude-stub.ts") : path.join(stubDir, "claude");
+  stubHarness(stubSource, events, Number(values.blob));
   if (process.platform === "win32") {
-    const built = spawnSync(process.execPath, ["build", "--compile", path.join(stubDir, "claude"), "--outfile", path.join(stubDir, "claude.exe")], { encoding: "utf8" });
+    const built = spawnSync(process.execPath, ["build", "--compile", stubSource, "--outfile", path.join(stubDir, "claude.exe")], { encoding: "utf8" });
     if (built.status !== 0) throw new Error(`footprint: the stub harness didn't compile: ${built.stderr}`);
   }
   fs.writeFileSync(path.join(project, ".gitignore"), "node_modules/\n");
@@ -475,6 +502,9 @@ async function main(): Promise<void> {
     ...(process.platform === "win32"
       ? {
           SystemRoot: process.env["SystemRoot"] ?? "C:\\Windows",
+          // Every Windows user has these: without PATHEXT, cmd.exe can't find kiwi.cmd by the name "kiwi".
+          PATHEXT: process.env["PATHEXT"] ?? ".COM;.EXE;.BAT;.CMD",
+          ComSpec: process.env["ComSpec"] ?? "C:\\Windows\\system32\\cmd.exe",
           TEMP: os.tmpdir(),
           TMP: os.tmpdir(),
           APPDATA: path.join(home, "AppData", "Roaming"),
@@ -669,6 +699,7 @@ async function main(): Promise<void> {
       await sample();
       const replied = readEvents(events).filter((e) => e.ev === "replied" && e.code === 0).length;
       measured["work.replies_missing_pct"] = sent ? Math.round(((sent - Math.min(sent, replied)) / sent) * 100) : 0;
+      if (replied < sent) sections.push("### What the stub harness noted (replies went missing)", "", "```", ...readText(events).trimEnd().split(/\r?\n/).slice(-20), "```", "");
       measured["procs.kiwi_per_agent"] = Math.round(((measured["procs.kiwi_peak"]! - measured["procs.daemons_peak"]!) / agents) * 100) / 100;
       measured["rss.kiwi_total_mb"] = Math.round(peakRss / 1024);
       measured["rss.daemon_mb"] = Math.round((roleRss["daemon"] ?? 0) / 1024);
@@ -695,6 +726,7 @@ async function main(): Promise<void> {
       for (const h of workers) {
         const ended = await kiwi(["end", h, "footprint run: the work is done"], asLead);
         if (ended.code !== 0) notes.push(`\`kiwi end ${h}\` failed: ${(ended.err || ended.out).trim().slice(0, 300)}`);
+        else if (!/^ended @/.test(ended.out) || ended.out.includes("stays")) notes.push(`\`kiwi end ${h}\` said: ${ended.out.trim().slice(0, 300)}`);
       }
       await until(
         async () => {
@@ -746,6 +778,10 @@ async function main(): Promise<void> {
     } catch (e) {
       measured["work.agents_failed"] = 1;
       notes.push(`The agents never ran, so nothing past the install was measured: ${(e as Error).message.slice(0, 1500)}`);
+      const tails = logTails(kiwiHome);
+      if (tails.length) sections.push("### What kiwi logged before the agents failed", "", ...tails);
+      const heard = readText(events).trimEnd();
+      sections.push("### What the stub harness noted", "", "```", ...(heard ? heard.split(/\r?\n/).slice(-20) : ["(nothing: no stub harness ever started)"]), "```", "");
     }
 
     if (asLead) await kiwi(["run", "--stop"], asLead);

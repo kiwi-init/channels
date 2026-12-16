@@ -1,3 +1,4 @@
+import { dlopen, FFIType, ptr, type Pointer } from "bun:ffi";
 import { existsSync, readFileSync } from "node:fs";
 
 export function pidAlive(pid: number): boolean {
@@ -59,8 +60,37 @@ export function bootId(platform: NodeJS.Platform = process.platform): string | n
   }
 }
 
+type Kernel32 = {
+  OpenProcess: (access: number, inherit: number, pid: number) => Pointer | null;
+  GetProcessTimes: (h: Pointer, created: Pointer, exited: Pointer, kernel: Pointer, user: Pointer) => number;
+  CloseHandle: (h: Pointer) => number;
+};
+
+let kernel32: Kernel32 | null = null;
+
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+/** Windows has no ps: the process's creation time, straight from kernel32, tells a reused pid from its first owner. */
+function winStart(pid: number): string | null {
+  kernel32 ??= dlopen("kernel32.dll", {
+    OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr },
+    GetProcessTimes: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
+  }).symbols as unknown as Kernel32;
+  const h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+  if (!h) return null;
+  try {
+    const times = new BigUint64Array(4);
+    const at = (i: number) => ptr(times, i * 8);
+    return kernel32.GetProcessTimes(h, at(0), at(1), at(2), at(3)) && times[0] ? `win:${times[0]}` : null;
+  } finally {
+    kernel32.CloseHandle(h);
+  }
+}
+
 export function processStart(pid: number): string | null {
   try {
+    if (process.platform === "win32") return winStart(pid);
     return existsSync("/proc/self/stat") ? linuxStart(pid) : psStart(pid);
   } catch {
     // No such process, no /proc entry or no ps to ask: its start is unknown.
