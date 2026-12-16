@@ -162,6 +162,13 @@ async fn handle(
 ) -> Option<Value> {
     let r = match verb {
         "hello" => Ok(hello(shared)),
+        "admit" => match crate::admitter::room_of(p) {
+            Some((relay, room, owner)) => {
+                crate::admitter::watch(&relay, &room, &owner, crate::admitter::GRACE_MS);
+                Ok(Map::new())
+            }
+            None => Err(r#"admit needs {"relay", "room", "owner"}"#.to_string()),
+        },
         "stop" => {
             shared.stop();
             Ok(Map::new())
