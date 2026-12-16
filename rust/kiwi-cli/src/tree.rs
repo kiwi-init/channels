@@ -1019,6 +1019,25 @@ pub enum LockCmd {
 #[derive(Args, Serialize, Debug)]
 #[command(args_conflicts_with_subcommands = true)]
 pub struct Schedule {
+    /// A named task to set, change or read (leave out to list them)
+    pub name: Option<String>,
+    /// What to do each time (from stdin when left out)
+    pub what: Option<String>,
+    /// When: daily 09:00, weekdays 09:00, weekends 10:30, mon,wed,fri 14:00 or hourly :15
+    #[arg(long, value_name = "WHEN")]
+    pub when: Option<String>,
+    /// The zone, like America/Sao_Paulo
+    #[arg(long, value_name = "ZONE")]
+    pub tz: Option<String>,
+    /// Stop it running until --resume
+    #[arg(long)]
+    pub pause: bool,
+    /// Run it again after --pause
+    #[arg(long)]
+    pub resume: bool,
+    /// Remove it
+    #[arg(long)]
+    pub clear: bool,
     #[command(subcommand)]
     #[serde(flatten)]
     pub cmd: Option<ScheduleCmd>,

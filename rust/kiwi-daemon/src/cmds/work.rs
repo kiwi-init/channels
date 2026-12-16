@@ -9,6 +9,7 @@ use crate::session::state::View;
 use crate::session::tasks::{TaskAddOpts, TaskChange, branch_areas};
 use crate::store::now_ms;
 use crate::{Failure, SeatSession, Shared};
+use kiwi_core::brief::peoples_facts;
 use kiwi_core::checks::well_formed_run_id;
 use kiwi_core::duration::parse_duration;
 use kiwi_core::format::{looks_like_line, task_state_word};
@@ -20,12 +21,18 @@ use kiwi_core::needs::{clean_needs_text, fits};
 use kiwi_core::outcomes::{outcomes_line, outcomes_of, scores_of, scores_text};
 use kiwi_core::routing::{pick_for, task_areas, task_candidates};
 use kiwi_core::routing_text::{format_candidates, reason_text};
+use kiwi_core::schedules::{
+    RAN_FACT, SCHEDULE_FACT, Schedule, edited_schedule, is_schedule_name, next_run, read_when,
+    schedule_name_of, schedule_text, schedules_of, when_text,
+};
 use kiwi_core::state::asks::{Anchors, ask_refusal, may_name_goal};
 use kiwi_core::state::compact::{unnamed_asks, unnamed_tasks};
+use kiwi_core::state::people::is_person;
 use kiwi_core::state::people::owner_of;
 use kiwi_core::state::reset::no_reviewer;
 use kiwi_core::state::specs::task_spec_refusal;
 use kiwi_core::state::tasks::{open_round, parse_task_id, similar_open_tasks, task_id};
+use kiwi_core::state::types::Fact;
 use kiwi_core::state::types::{
     ChannelState, Compact, Member, StepDetector, StepRunSpec, StepSpec, StepWaitSpec, Task,
 };
@@ -1747,4 +1754,311 @@ async fn task_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .ok_or_else(|| fail(format!("no task {}", kiwi_core::state::tasks::task_id(id))))?;
     let text = kiwi_core::task_show::format_task(&view.state, task, now_ms(), &view.messages);
     done(text, serde_json::to_value(task).unwrap_or(Value::Null))
+}
+
+const SCHEDULE_USAGE: &str = "usage: kiwi schedule [NAME --when \"weekdays 09:00\" [--tz America/Sao_Paulo] \"what to do\" | NAME --tz ZONE | NAME --pause | NAME --resume | NAME --clear]";
+
+fn exit_with(msg: String, exit: i64) -> Out {
+    Ok(json!({ "text": "", "stderr": format!("{msg}\n"), "exit": exit }))
+}
+
+fn local_zone() -> String {
+    jiff::tz::TimeZone::system()
+        .iana_name()
+        .unwrap_or("UTC")
+        .to_owned()
+}
+
+fn stamp(t: i64, tz: &str) -> String {
+    let Ok(ts) = jiff::Timestamp::from_millisecond(t) else {
+        return String::new();
+    };
+    let Ok(zone) = jiff::tz::TimeZone::get(tz) else {
+        return String::new();
+    };
+    ts.to_zoned(zone).strftime("%a %-d %b, %H:%M").to_string()
+}
+
+fn has_zone_word(text: &str) -> bool {
+    text.split_whitespace()
+        .any(|w| w.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("tz=")))
+}
+
+fn strip_zone(text: &str) -> String {
+    match text.rfind(" tz=") {
+        Some(i) => text[..i].to_owned(),
+        None => text.to_owned(),
+    }
+}
+
+fn fact_value(fact: Option<&Fact>) -> Option<&str> {
+    fact.map(|f| f.value.as_str())
+}
+
+fn schedule_line(s: &Schedule, ran: Option<&str>, now: i64) -> String {
+    let next = if s.off { None } else { next_run(&s.when, now) };
+    let prompt: String = s
+        .prompt
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect();
+    let mut head = format!("  {}: {}", s.name, when_text(&s.when));
+    if s.off {
+        head.push_str(" (paused)");
+    } else if let Some(n) = next {
+        head.push_str(&format!(" · next {}", stamp(n.due, s.when.tz())));
+    }
+    if let Some(l) = ran {
+        head.push_str(&format!(" · last ran {l}"));
+    }
+    format!("{head}\n      {prompt}")
+}
+
+async fn write_fact(
+    shared: &Arc<Shared>,
+    seat: &SeatSession,
+    key: &str,
+    value: &str,
+) -> Result<(), Failure> {
+    let mut s = seat.lock().await;
+    let seq = s
+        .set_fact(&shared.store, key, value, None)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    s.confirm(&shared.store, seq)
+        .await
+        .map(|_| ())
+        .map_err(|e| fail(e.text()))
+}
+
+pub async fn schedule(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let Some(raw) = pos(c, 0) else {
+        if arg(c, "when").is_some() || flag(c, "clear") || flag(c, "pause") || flag(c, "resume") {
+            return Err(fail(SCHEDULE_USAGE));
+        }
+        return schedule_list(shared, c).await;
+    };
+    let name = schedule_name_of(raw);
+    if !is_schedule_name(&name) {
+        return Err(fail(format!(
+            "\"{raw}\" can't name a scheduled task: use letters, numbers and dashes; {SCHEDULE_USAGE}"
+        )));
+    }
+    let (alias, me) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &me)
+        .ok_or_else(|| fail(format!("{me} isn't in {alias}")))?;
+    let view = view_of(shared, &seat).await?;
+    let state = &view.state;
+    let allowed =
+        state.members.get(&me).is_some_and(is_person) || state.lead.as_deref() == Some(me.as_str());
+    if !allowed {
+        return Err(fail(format!(
+            "only the orchestrator ({}) or a person sets scheduled tasks",
+            state.lead.as_deref().unwrap_or("no lead yet")
+        )));
+    }
+    let key = format!("{SCHEDULE_FACT}{name}");
+    let ran_key = format!("{RAN_FACT}{name}");
+    let was = schedules_of(&state.facts.0)
+        .into_iter()
+        .find(|x| x.name == name);
+    let now = now_ms();
+
+    if flag(c, "clear") {
+        if was.is_none() {
+            return exit_with(format!("no scheduled task \"{name}\""), 2);
+        }
+        let mut s = seat.lock().await;
+        let mut seq = s
+            .del_fact(&shared.store, &key)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        if state.facts.0.contains_key(&ran_key) {
+            seq = s
+                .del_fact(&shared.store, &ran_key)
+                .await
+                .map_err(|e| fail(e.text()))?;
+        }
+        s.confirm(&shared.store, seq)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        return done(
+            format!("removed scheduled task \"{name}\""),
+            json!({ "name": name, "removed": true }),
+        );
+    }
+
+    if flag(c, "pause") || flag(c, "resume") {
+        let Some(w) = was.clone() else {
+            return exit_with(format!("no scheduled task \"{name}\""), 2);
+        };
+        let paused = flag(c, "pause");
+        let (value, text) = if paused {
+            (
+                schedule_text(&w.when, &w.prompt, true),
+                format!("paused \"{name}\""),
+            )
+        } else {
+            (
+                schedule_text(&w.when, &w.prompt, false),
+                format!("\"{name}\" runs again: {}", when_text(&w.when)),
+            )
+        };
+        write_fact(shared, &seat, &key, &value).await?;
+        return done(text, json!({ "name": name, "paused": paused }));
+    }
+
+    let prompt = pos(c, 1)
+        .or_else(|| arg(c, "stdin"))
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let tz_opt = arg(c, "tz");
+    let asked = match (arg(c, "when"), tz_opt, &was) {
+        (Some(w), _, _) => Some(w.to_owned()),
+        (None, Some(_), Some(w)) => Some(strip_zone(&when_text(&w.when))),
+        _ => None,
+    };
+    let Some(asked) = asked else {
+        return match &was {
+            Some(w) if prompt.is_empty() => done(
+                schedule_line(w, fact_value(state.facts.0.get(&ran_key)), now),
+                json!({ "name": name }),
+            ),
+            Some(_) => Err(fail(SCHEDULE_USAGE)),
+            None => exit_with(format!("no scheduled task \"{name}\": {SCHEDULE_USAGE}"), 2),
+        };
+    };
+
+    let zoned = has_zone_word(&asked);
+    if zoned && tz_opt.is_some() {
+        return Err(fail(format!(
+            "give the zone once, with --tz or with tz= in --when; {SCHEDULE_USAGE}"
+        )));
+    }
+    let tz = match (tz_opt, &was) {
+        (Some(z), _) => z.to_owned(),
+        (None, Some(w)) if !zoned && !w.when.tz().is_empty() => w.when.tz().to_owned(),
+        _ => local_zone(),
+    };
+    let spec = if zoned {
+        asked.clone()
+    } else {
+        format!("{asked} tz={tz}")
+    };
+    let Some(when) = read_when(&spec, "UTC") else {
+        let shown = if zoned {
+            asked.clone()
+        } else {
+            format!("{asked} --tz {tz}")
+        };
+        return Err(fail(format!(
+            "--when takes daily 09:00, weekdays 09:00, weekends 10:30, mon,wed,fri 14:00 or hourly :15 (and --tz takes a zone like America/Sao_Paulo); not \"{shown}\""
+        )));
+    };
+    let prompt_for = if prompt.is_empty() {
+        was.as_ref().map(|w| w.prompt.clone()).unwrap_or_default()
+    } else {
+        prompt
+    };
+    let edit = edited_schedule(was.as_ref().map(|w| w.off), when, &prompt_for)
+        .map_err(|why| fail(format!("{why}; {SCHEDULE_USAGE}")))?;
+    write_fact(
+        shared,
+        &seat,
+        &key,
+        &schedule_text(&edit.when, &edit.prompt, edit.off),
+    )
+    .await?;
+
+    let when_s = when_text(&edit.when);
+    if edit.off {
+        return done(
+            format!(
+                "updated \"{name}\": {when_s}, still paused (kiwi schedule {name} --resume runs it again)"
+            ),
+            json!({ "name": name, "when": when_s, "off": true }),
+        );
+    }
+    let next = next_run(&edit.when, now);
+    let next_part = next
+        .as_ref()
+        .map(|r| format!(", next {}", stamp(r.due, edit.when.tz())))
+        .unwrap_or_default();
+    done(
+        format!(
+            "{} \"{name}\": {when_s}{next_part}. The orchestrator runs it when it's due.",
+            if was.is_some() {
+                "updated"
+            } else {
+                "scheduled"
+            }
+        ),
+        json!({ "name": name, "when": when_s, "next_at": next.map(|r| r.due), "off": false }),
+    )
+}
+
+async fn schedule_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let seat = seat(shared, c)?;
+    let view = view_of(shared, &seat).await?;
+    let facts = &view.state.facts.0;
+    let all = schedules_of(facts);
+    let trusted_facts = peoples_facts(&view.state);
+    let trusted = schedules_of(&*trusted_facts);
+    let now = now_ms();
+    let shown: Vec<&Schedule> = all
+        .iter()
+        .filter(|x| trusted.iter().any(|t| t.name == x.name))
+        .collect();
+    let ignored: Vec<&Schedule> = all
+        .iter()
+        .filter(|x| !trusted.iter().any(|t| t.name == x.name))
+        .collect();
+    let store = crate::builtin::schedules(shared)?;
+    let store_rows = store["data"].as_array().is_some_and(|a| !a.is_empty());
+    if all.is_empty() && !store_rows {
+        return done(
+            format!(
+                "no scheduled tasks yet: add one with {}",
+                SCHEDULE_USAGE.trim_start_matches("usage: ")
+            ),
+            json!({ "tasks": [] }),
+        );
+    }
+    let mut sections: Vec<String> = Vec::new();
+    if !all.is_empty() {
+        let mut block = vec![format!(
+            "scheduled tasks ({}; the orchestrator runs each one when it's due):",
+            shown.len()
+        )];
+        block.extend(shown.iter().map(|s| {
+            schedule_line(
+                s,
+                fact_value(facts.get(&format!("{RAN_FACT}{}", s.name))),
+                now,
+            )
+        }));
+        if !ignored.is_empty() {
+            block.push("set by someone other than a person or the orchestrator, so never run (only people and the orchestrator set scheduled tasks; kiwi schedule NAME --clear removes one):".to_owned());
+            block.extend(ignored.iter().map(|x| {
+                let by = facts
+                    .get(&format!("{SCHEDULE_FACT}{}", x.name))
+                    .map(|f| f.by.as_str())
+                    .unwrap_or("?");
+                format!("  {} (by {by})", x.name)
+            }));
+        }
+        sections.push(block.join("\n"));
+    }
+    if store_rows {
+        sections.push(store["text"].as_str().unwrap_or("").to_owned());
+    }
+    done(
+        sections.join("\n"),
+        json!({ "tasks": shown.iter().map(|s| s.name.clone()).collect::<Vec<_>>() }),
+    )
 }
