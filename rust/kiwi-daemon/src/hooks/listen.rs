@@ -195,6 +195,8 @@ pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookRe
         }
         holds.hold(seat, &plan.who);
         if let Some(h) = shared.agent(&seat.alias, &seat.agent) {
+            // The seat has a listener now: its docs are worth following.
+            let _ = h.docs.send(serde_json::json!({ "t": "wanted" }));
             let mut feed = h.feed.subscribe();
             let tx = tx.clone();
             forwards.push(tokio::spawn(async move {
