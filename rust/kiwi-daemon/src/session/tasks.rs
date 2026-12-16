@@ -845,6 +845,220 @@ impl Session {
             .await?;
         self.confirm(store, seq).await
     }
+
+    /// tasks.ts taskSteps: one edit to task `id`'s landing steps (`by` names resolved),
+    /// refused by kiwi-core's stepEditRefusal.
+    pub async fn task_steps(
+        &mut self,
+        store: &Store,
+        id: i64,
+        change: kiwi_core::steps::StepEdit,
+    ) -> Result<ChannelState, SendError> {
+        use kiwi_core::steps::{StepEdit, step_by_id, step_text};
+        let view = self.state(store, crate::store::now_ms()).await?;
+        let state = view.state;
+        let me_name = self.me().to_string();
+        let tid = task_id(id);
+        let Some(t) = state.tasks.get(&id).cloned() else {
+            return Err(rejected(format!("no task {tid}")));
+        };
+        let edit = match change {
+            StepEdit::Add { mut step, before } => {
+                if let Some(b) = step.by.clone() {
+                    step.by = Some(Self::one_name(&state, &b)?);
+                }
+                StepEdit::Add { step, before }
+            }
+            StepEdit::By {
+                id: sid,
+                by: Some(b),
+            } if !b.is_empty() => StepEdit::By {
+                id: sid,
+                by: Some(Self::one_name(&state, &b)?),
+            },
+            other => other,
+        };
+        if let Some(m) = state.members.get(&me_name) {
+            let from = kiwi_core::state::landing_steps::Editor {
+                name: &me_name,
+                person: is_person(m),
+                lead: leads_now(&state, &me_name),
+            };
+            if let Some(why) = kiwi_core::state::landing_steps::step_edit_refusal(&t, &edit, from) {
+                return Err(rejected(why));
+            }
+        }
+        let steps = t.steps.as_deref();
+        let edit_v = serde_json::to_value(&edit).unwrap_or(Value::Null);
+        let kind = edit_v
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let (about, by) = match &edit {
+            StepEdit::Add { step, .. } => (step.words.clone(), step.by.clone()),
+            StepEdit::By { id: sid, by } => {
+                let words = step_by_id(steps, sid)
+                    .map(|s| s.words.clone())
+                    .unwrap_or_default();
+                (step_text(sid, &words), by.clone())
+            }
+            _ => {
+                let sid = edit_v.get("id").and_then(Value::as_str).unwrap_or("");
+                let st = step_by_id(steps, sid);
+                (
+                    step_text(sid, st.map(|s| s.words.as_str()).unwrap_or("")),
+                    st.and_then(|s| s.by.clone()),
+                )
+            }
+        };
+        let mut notify: Vec<String> = Vec::new();
+        for n in [t.owner.clone(), t.lander.clone(), by]
+            .into_iter()
+            .flatten()
+        {
+            if !n.is_empty() && !notify.contains(&n) {
+                notify.push(n);
+            }
+        }
+        let ev = json!({"op": "task.steps", "task": id, "edit": edit_v});
+        let seq = self
+            .event(
+                store,
+                ev,
+                &format!("{tid} steps: {kind} {about}"),
+                &notify,
+                None,
+                &Post::default(),
+            )
+            .await?;
+        self.confirm(store, seq).await
+    }
+
+    /// tasks.ts taskLanded: end landing step `step` (the current one when None) of task
+    /// `id`, with a link or note. The state after, and the step ended.
+    pub async fn task_landed(
+        &mut self,
+        store: &Store,
+        id: i64,
+        step: Option<&str>,
+        link: Option<&str>,
+        note: Option<&str>,
+    ) -> Result<(ChannelState, String), SendError> {
+        use kiwi_core::steps::{current_step, landed_step_refusal, step_by_id};
+        let view = self.state(store, crate::store::now_ms()).await?;
+        let tid = task_id(id);
+        let Some(t) = view.state.tasks.get(&id).cloned() else {
+            return Err(rejected(format!("no task {tid}")));
+        };
+        let steps = t.steps.as_deref().filter(|s| !s.is_empty());
+        if steps.is_none() {
+            return Err(rejected(format!(
+                "{tid} has no landing steps: it finishes on approval"
+            )));
+        }
+        let Some(step) = step
+            .map(str::to_string)
+            .or_else(|| current_step(steps).map(|s| s.id.clone()))
+        else {
+            return Err(rejected(format!("{tid} has no step left to end")));
+        };
+        if let Some(why) = landed_step_refusal(id, steps, &step) {
+            return Err(rejected(why));
+        }
+        if t.state != TaskState::Landing
+            && step_by_id(steps, &step).is_some_and(|s| {
+                matches!(
+                    s.progress,
+                    kiwi_core::state::types::StepProgress::Open { .. }
+                )
+            })
+        {
+            return Err(rejected(format!(
+                "{tid} isn't approved and landing: it's {}",
+                t.state.as_str()
+            )));
+        }
+        let mut ev = json!({"op": "task.landed", "task": id, "step": step});
+        if let Some(l) = link.filter(|l| !l.is_empty()) {
+            ev["link"] = json!(l);
+        }
+        if let Some(n) = note.map(str::trim).filter(|n| !n.is_empty()) {
+            ev["note"] = json!(n);
+        }
+        let mut notify: Vec<String> = Vec::new();
+        let bys = t.steps.iter().flatten().map(|x| x.by.clone());
+        for n in [t.owner.clone(), t.lander.clone()]
+            .into_iter()
+            .chain(bys)
+            .flatten()
+        {
+            if !n.is_empty() && !notify.contains(&n) {
+                notify.push(n);
+            }
+        }
+        let seq = self
+            .event(
+                store,
+                ev,
+                &format!("{tid} step {step} done"),
+                &notify,
+                None,
+                &Post::default(),
+            )
+            .await?;
+        Ok((self.confirm(store, seq).await?, step))
+    }
+
+    /// tasks.ts nameGoal: name (or, with None, unname) the goal of ask `ask`. The ask's
+    /// head after.
+    pub async fn name_goal(
+        &mut self,
+        store: &Store,
+        ask: i64,
+        name: Option<&str>,
+    ) -> Result<Value, SendError> {
+        use kiwi_core::wire::MAX_GOAL_NAME;
+        let goal = name.map(|n| inline_text(n, 10_000));
+        if goal.as_deref() == Some("") {
+            return Err(rejected(
+                "a goal needs a name: kiwi goal 18 \"0.27.7: the AppImage runs on Fedora\"",
+            ));
+        }
+        if let Some(g) = &goal
+            && js_len(g) > MAX_GOAL_NAME
+        {
+            return Err(rejected(format!(
+                "a goal's name is at most {MAX_GOAL_NAME} characters: say the outcome, the rest goes in the tasks"
+            )));
+        }
+        let view = self.state(store, crate::store::now_ms()).await?;
+        if !view.state.ask_heads.contains_key(&ask) {
+            return Err(rejected(format!(
+                "#{ask} isn't a person's message that tasks are filed under"
+            )));
+        }
+        let body = match &goal {
+            Some(g) => format!("goal of #{ask}: {g}"),
+            None => format!("#{ask}'s goal unnamed"),
+        };
+        let seq = self
+            .event(
+                store,
+                json!({"op": "ask.name", "ask": ask, "name": goal}),
+                &body,
+                &[],
+                None,
+                &Post::default(),
+            )
+            .await?;
+        let after = self.confirm(store, seq).await?;
+        Ok(after
+            .ask_heads
+            .get(&ask)
+            .and_then(|h| serde_json::to_value(h).ok())
+            .unwrap_or(Value::Null))
+    }
 }
 
 #[cfg(test)]
