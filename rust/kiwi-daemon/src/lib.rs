@@ -18,6 +18,7 @@ pub mod host;
 pub mod invite;
 pub mod keys;
 pub mod lock;
+pub mod loops;
 pub mod minisign;
 mod mux;
 pub mod paths;
@@ -102,6 +103,8 @@ pub struct Shared {
     pub(crate) held: Mutex<Vec<(u64, Value)>>,
     /// Each seat's session on its channel, opened on first use (channel alias, agent).
     pub(crate) sessions: Mutex<BTreeMap<(String, String), SeatSession>>,
+    /// The loops this daemon runs, one per seat.
+    pub(crate) loops: loops::LoopHost,
     pub plugins: Plugins,
     pub(crate) clock: Notify,
     pub started_ms: i64,
@@ -377,6 +380,7 @@ impl Daemon {
             agents: Mutex::new(BTreeMap::new()),
             held: Mutex::new(Vec::new()),
             sessions: Mutex::new(BTreeMap::new()),
+            loops: loops::LoopHost::default(),
             plugins,
             clock: Notify::new(),
             started_ms: store::now_ms(),

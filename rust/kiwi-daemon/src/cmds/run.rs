@@ -298,7 +298,7 @@ fn has_identity(home: &Path, room_id: &str, name: &str) -> bool {
     .is_some()
 }
 
-fn resolve_seat(
+pub(crate) fn resolve_seat(
     shared: &Arc<Shared>,
     c: &CmdParams,
     explicit_as: Option<&str>,
