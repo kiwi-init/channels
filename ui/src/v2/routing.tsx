@@ -26,6 +26,7 @@ import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
+import { motionOk } from "~/kit/motion"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
@@ -307,7 +308,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     }
     return { over: best.over, pull: best.pull }
   }
-  const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
+  const still = !motionOk()
   const step = (now: number) => {
     const g = live.current
     if (!g) return
