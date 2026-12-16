@@ -68,6 +68,10 @@ pub struct Plan {
     /// A Cursor stop: the follow-up nudge, not a block.
     pub followup: bool,
     pub context_line: bool,
+    /// Where the agent works, for its card (session start with `fresh`, prompt, stop).
+    pub place: Option<crate::session::card::Where>,
+    /// The harness session the hook runs in, when it has a real one.
+    pub real: Option<String>,
 }
 
 /// One seat a hook serves, with what its answer reads from the computer.
@@ -119,8 +123,15 @@ async fn read_answers(shared: &Arc<Shared>, plan: &Plan) -> Vec<HookAnswer> {
         let mc = seat.mc.clone();
         let mut s = s.lock().await;
         s.look_again();
-        let now = crate::store::now_ms();
         let store = &shared.store;
+        let real = plan.real.as_deref();
+        if let Some(place) = &plan.place {
+            let _ = s.refresh_where(store, place, plan.fresh, real).await;
+        }
+        if event == "session-start" {
+            let _ = s.refresh_session(store, real).await;
+        }
+        let now = crate::store::now_ms();
         let text = match event {
             "session-start" => {
                 let facts = answer::StartFacts {
@@ -511,6 +522,14 @@ pub fn run_planned(
             .flatten(),
         followup: kind == "followup",
         context_line: reach::context_line_on(&cfg),
+        place: None,
+        real: here::real_session(&who).map(str::to_string),
+    };
+    let fresh_start = p.event == "session-start" && plan.fresh.is_some();
+    let plan = Plan {
+        place: (fresh_start || p.event == "prompt" || p.event == "stop")
+            .then(|| crate::session::card::detect_where(&cwd, &env)),
+        ..plan
     };
     (
         HookResult {

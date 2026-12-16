@@ -2,6 +2,7 @@
 //! side of packages/core/src/client.ts). Pure rules live in kiwi-core; this is the I/O.
 
 pub mod cache;
+pub mod card;
 pub mod history;
 pub mod http;
 pub mod info;

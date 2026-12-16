@@ -30,6 +30,12 @@ writeFileSync(
   JSON.stringify({ channels: { main: { ...access, relay, code: ch.code } }, bindings: { [work]: { alias: "main", as: "wren", harness: "claude", session: "s1" } } }),
 );
 
+// The agent has a card, and works in a git checkout: the hooks keep the card's repo and branch.
+await a.ch.send("card: linux", { kind: "event", ev: { op: "card", os: "linux" } });
+mkdirSync(join(work, ".git"), { recursive: true });
+writeFileSync(join(work, ".git", "config"), '[remote "origin"]\n\turl = git@github.com:kiwi-init/channels.git\n');
+writeFileSync(join(work, ".git", "HEAD"), "ref: refs/heads/tab-bar\n");
+
 // Claude Code with Kiwi's listening hooks installed: the brief says messages arrive on their own.
 const listenHook = [{ hooks: [{ type: "command", command: "kiwi hook listen # kiwi", asyncRewake: true, timeout: 7 * 24 * 3600 + 1 }] }];
 mkdirSync(join(data, "claude"), { recursive: true });
@@ -62,7 +68,8 @@ const again = await hook();
 const quiet = await hook("stop");
 await ch.ownerCh.send("one more: ship it today?", { to: ["wren"] });
 const stop = await hook("stop");
-console.log(JSON.stringify({ start, before, first, again, quiet, stop }, null, 2));
+const cards = (await ch.ownerCh.history(0)).messages.filter((m) => m.from === "wren" && m.kind === "event").map((m) => ({ seq: m.seq, body: m.body, ev: (m as { ev?: unknown }).ev }));
+console.log(JSON.stringify({ start, before, first, again, quiet, stop, cards }, null, 2));
 proc.kill();
 server.stop(true);
 rmSync(data, { recursive: true, force: true });
