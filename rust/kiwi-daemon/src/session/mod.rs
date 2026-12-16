@@ -2,8 +2,10 @@
 //! side of packages/core/src/client.ts). Pure rules live in kiwi-core; this is the I/O.
 
 pub mod admit;
+pub mod blobs;
 pub mod cache;
 pub mod card;
+pub mod doc_write;
 pub mod fork;
 pub mod history;
 pub mod http;
@@ -13,11 +15,15 @@ pub mod keys;
 pub mod lead;
 pub mod lease;
 pub mod members;
+pub mod people;
 pub mod permission;
+pub mod post;
 pub mod receive;
 pub mod relay_api;
+pub mod replies;
 pub mod send;
 pub mod state;
+pub mod tasks;
 
 use serde_json::{Map, Value};
 use std::path::Path;
