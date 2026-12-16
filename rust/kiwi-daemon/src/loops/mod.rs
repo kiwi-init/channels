@@ -242,7 +242,7 @@ pub struct Said {
 }
 
 impl Said {
-    fn new(home: &Path, seat: &LoopSeat) -> Said {
+    pub(crate) fn new(home: &Path, seat: &LoopSeat) -> Said {
         Said {
             path: home
                 .join("loops")
@@ -315,17 +315,18 @@ pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<(Arc<Stop>, PathBuf
     Ok((stop, log))
 }
 
-/// What a loop does while it holds the seat. Until the driver lands this waits to be stopped.
+/// What a loop does while it holds the seat: cycles of waiting for work and running a session.
 async fn drive(
-    _shared: &Arc<Shared>,
-    _seat: &LoopSeat,
+    shared: &Arc<Shared>,
+    seat: &LoopSeat,
     stop: &Arc<Stop>,
-    _said: &Said,
+    said: &Said,
 ) -> Result<(), Failure> {
-    while !stop.asked() {
-        stop.pause(std::time::Duration::from_secs(2)).await;
+    let launcher = driver::TmuxLauncher::new(shared);
+    match recipe::recipe_for(&seat.harness) {
+        Some(recipe) => driver::cycles(shared, seat, stop, said, recipe.as_ref(), &launcher).await,
+        None => Err(fail(format!("the loop doesn't start {} yet", seat.harness))),
     }
-    Ok(())
 }
 
 fn env_of(c: &CmdParams) -> BTreeMap<String, String> {
@@ -398,6 +399,9 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 pub fn running(shared: &Shared) -> Vec<Value> {
     shared.loops.list()
 }
+
+pub mod driver;
+pub mod recipe;
 
 #[cfg(test)]
 mod tests;

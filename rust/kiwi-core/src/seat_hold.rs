@@ -277,6 +277,33 @@ pub fn bind(
     now: i64,
     gone: impl Fn(&Record) -> bool,
 ) -> Change {
+    bind_with(cfg, alias, name, key, to, now, false, gone)
+}
+
+/// `bindHeldSeat` by a loop: as [`bind`], and the seat records that a loop runs it (`loop: true`).
+pub fn bind_by_loop(
+    cfg: &mut Map<String, Value>,
+    alias: &str,
+    name: &str,
+    key: &str,
+    to: &Bound,
+    now: i64,
+    gone: impl Fn(&Record) -> bool,
+) -> Change {
+    bind_with(cfg, alias, name, key, to, now, true, gone)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bind_with(
+    cfg: &mut Map<String, Value>,
+    alias: &str,
+    name: &str,
+    key: &str,
+    to: &Bound,
+    now: i64,
+    by_loop: bool,
+    gone: impl Fn(&Record) -> bool,
+) -> Change {
     let paths = seats(cfg, alias, name);
     if paths.is_empty() {
         return Change::NoSeat;
@@ -321,6 +348,9 @@ pub fn bind(
         }
         if let Some(served) = &to.served {
             b.insert("harnessSession".into(), Value::from(served.clone()));
+        }
+        if by_loop {
+            b.insert("loop".into(), Value::Bool(true));
         }
         b.insert("at".into(), Value::from(now));
         b.insert("seen".into(), Value::from(now));

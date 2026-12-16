@@ -120,3 +120,175 @@ async fn another_holder_keeps_the_seat() {
     assert_eq!(err.error, "fox in main is held by another loop");
     assert!(!d.shared.loops.is_running("main", "fox"));
 }
+
+mod driver {
+    use super::super::driver::type_first_for_test;
+    use super::super::driver::*;
+    use super::super::recipe::*;
+    use super::super::{LoopSeat, Said, Stop};
+    use kiwi_core::loop_work::Work;
+    use kiwi_harness::process::Sig;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Fake {
+        screens: Mutex<Vec<String>>,
+        bracketed: Option<bool>,
+        typed: Mutex<Vec<String>>,
+        alive: AtomicBool,
+    }
+
+    impl Child for Fake {
+        fn pid(&self) -> u32 {
+            4242
+        }
+        fn alive(&self) -> bool {
+            self.alive.load(Ordering::SeqCst)
+        }
+        fn screen(&self) -> Option<String> {
+            let mut s = self.screens.lock().unwrap();
+            Some(if s.len() > 1 {
+                s.remove(0)
+            } else {
+                s[0].clone()
+            })
+        }
+        fn bracketed(&self) -> Option<bool> {
+            self.bracketed
+        }
+        fn type_text(&self, text: &str) -> bool {
+            self.typed.lock().unwrap().push(text.to_string());
+            true
+        }
+        fn stop(&self, _sig: Sig, _grace: std::time::Duration) {
+            self.alive.store(false, Ordering::SeqCst);
+        }
+    }
+
+    struct Typed;
+    impl Recipe for Typed {
+        fn harness(&self) -> &'static str {
+            "kimi"
+        }
+        fn label(&self) -> &'static str {
+            "Typed"
+        }
+        fn program(&self) -> &'static str {
+            "typed"
+        }
+        fn takes_effort(&self) -> bool {
+            false
+        }
+        fn takes_model(&self) -> bool {
+            true
+        }
+        fn argv(&self, l: &Launch) -> Vec<String> {
+            vec![l.bin.to_string()]
+        }
+        fn screen(&self, text: &str) -> Option<Screen> {
+            Some(if text.contains("trust?") {
+                Screen::Trust
+            } else if text.contains("ready") {
+                Screen::Ready
+            } else {
+                Screen::Starting
+            })
+        }
+        fn started(&self, _: u32, _: i64, _: &str) -> Option<Started> {
+            None
+        }
+    }
+
+    fn seat() -> LoopSeat {
+        LoopSeat {
+            alias: "main".into(),
+            me: "fox".into(),
+            dir: "/w".into(),
+            harness: "claude".into(),
+            model: None,
+            effort: None,
+            token: "t".into(),
+            env: [
+                ("PATH", "/bin"),
+                ("KIWI_SEAT_TOKEN", "secret"),
+                ("KIWI_CHANNEL", "other"),
+                ("CLAUDECODE", "1"),
+                ("KIWI_HARNESS", "x"),
+                ("HOME", "/h"),
+            ]
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        }
+    }
+
+    #[test]
+    fn a_session_starts_with_the_callers_env_minus_other_sessions() {
+        let env = session_env(&seat(), &Work::Coding { task: 5 });
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("PATH"), Some("/bin"));
+        assert_eq!(get("HOME"), Some("/h"));
+        assert_eq!(
+            get("KIWI_SEAT_TOKEN"),
+            None,
+            "the token stays with the loop"
+        );
+        assert_eq!(get("CLAUDECODE"), None);
+        assert_eq!(get("KIWI_HARNESS"), None);
+        assert_eq!(get("KIWI_CHANNEL"), Some("main"));
+        assert_eq!(get("KIWI_AS"), Some("fox"));
+        assert_eq!(get("KIWI_LOOP"), Some("1"));
+        assert_eq!(get("KIWI_LOOP_TASK"), Some("5"));
+        let env = session_env(&seat(), &Work::Answering);
+        assert!(env.iter().all(|(k, _)| k != "KIWI_LOOP_TASK"));
+    }
+
+    #[test]
+    fn the_fresh_ask_is_read_from_the_same_file_as_typescript() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = fresh_file(tmp.path(), "my chan", "fox");
+        assert!(file.ends_with("fresh/my%20chan~fox.json"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"task":7,"at":1000}"#).unwrap();
+        assert_eq!(fresh_asked(tmp.path(), "my chan", "fox", 900), Some(7));
+        assert_eq!(fresh_asked(tmp.path(), "my chan", "fox", 1001), None);
+        assert_eq!(fresh_asked(tmp.path(), "other", "fox", 0), None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_typed_first_prompt_waits_for_the_ready_screen_and_a_trust_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let said = Said::new(tmp.path(), &seat());
+        let stop = std::sync::Arc::new(Stop::default());
+        let child = Fake {
+            screens: Mutex::new(vec!["loading".into(), "trust? y/n".into(), "ready".into()]),
+            bracketed: Some(true),
+            typed: Mutex::new(Vec::new()),
+            alive: AtomicBool::new(true),
+        };
+        assert!(type_first_for_test(&Typed, &child, "first prompt", &stop, &said).await);
+        assert_eq!(
+            *child.typed.lock().unwrap(),
+            vec!["first prompt".to_string()]
+        );
+        let log = std::fs::read_to_string(said.path()).unwrap();
+        assert!(
+            log.contains("waiting for you to answer the trust prompt in this window (pid 4242)")
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_typed_first_prompt_gives_up_when_the_session_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let said = Said::new(tmp.path(), &seat());
+        let stop = std::sync::Arc::new(Stop::default());
+        let child = Fake {
+            screens: Mutex::new(vec!["loading".into()]),
+            bracketed: Some(true),
+            typed: Mutex::new(Vec::new()),
+            alive: AtomicBool::new(false),
+        };
+        assert!(!type_first_for_test(&Typed, &child, "x", &stop, &said).await);
+        assert!(child.typed.lock().unwrap().is_empty());
+    }
+}
