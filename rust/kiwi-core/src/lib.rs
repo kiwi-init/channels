@@ -43,6 +43,7 @@ pub mod stage;
 pub mod state;
 pub mod steps;
 pub mod task_snapshot;
+pub mod versions;
 pub mod wire;
 
 pub use state::ChannelState;
