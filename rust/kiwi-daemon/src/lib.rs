@@ -16,6 +16,7 @@ pub mod hooks;
 pub mod invite;
 pub mod keys;
 pub mod lock;
+pub mod minisign;
 mod mux;
 pub mod paths;
 pub mod relay;
