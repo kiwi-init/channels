@@ -620,15 +620,14 @@ export function RoutingPage({ channel }: { channel: Channel }) {
               className={cx("v2-hand-card", on && "is-on", state === "off" && "is-off", target.kind === "harness" && "is-spawn", card?.id === id && !card.from && "is-lifted")}
               style={fan(i, targets.length)}
               aria-pressed={on}
-              aria-label={t("v2.route.connect", { role: roleWord(picked), target: targetName(target) })}
+              aria-description={t("v2.route.connect", { role: roleWord(picked), target: targetName(target) })}
               onPointerDown={grab(id, null)}
               onClick={(e) => {
                 if (e.detail === 0) toggle(picked, target)
               }}
             >
               <HarnessLogo harness={target.kind === "agent" ? target.person.harness : target.id} size={22} />
-              <span className="v2-hand-card-name">{targetName(target)}</span>
-              <span className={cx("v2-hand-card-meta", state === "busy" && "is-live")}>{cardMeta(target)}</span>
+              <span className="v2-hand-card-name">{targetName(target)}</span> <span className={cx("v2-hand-card-meta", state === "busy" && "is-live")}>{cardMeta(target)}</span>{" "}
               <span className="v2-hand-card-where">{where.length ? where.join(", ") : t("v2.hand.none")}</span>
             </button>
           )
