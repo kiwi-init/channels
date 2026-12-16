@@ -620,6 +620,9 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return ask_human(shared, c).await;
     }
     refuse_these(c, &["escalate", "handoff", "quiet", "json-file"])?;
+    if !item_list(c, "option").is_empty() {
+        return Err(fail("--option goes with kiwi ask-human: nothing was sent"));
+    }
     let body = send_text(c)?;
     if body.trim().is_empty() {
         return Err(fail("empty message"));
@@ -841,14 +844,9 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if body.trim().is_empty() {
         return Err(fail(ASK_USAGE));
     }
-    if c.args
-        .get("handoff")
-        .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
-    {
-        return Err(fail(
-            "--handoff isn't in the Rust daemon yet: nothing was sent",
-        ));
-    }
+    let handoff_link = arg(c, "handoff").map(str::to_owned);
+    let mut handoff_plan: Option<HandoffPlan> = None;
+    let mut stderr_notes: Vec<String> = Vec::new();
     let opts = send_opts(c)?;
     let task = opts.task;
     let re = opts.re.as_ref().and_then(|r| r.first().copied());
@@ -989,6 +987,59 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             step: Some(step),
             ..Default::default()
         }
+    } else if let Some(link) = handoff_link.clone() {
+        if !item_list(c, "option").is_empty() {
+            return Err(fail(
+                "--handoff has its own Done and Couldn't answers; leave out --option",
+            ));
+        }
+        if !https_link(&link) {
+            return Err(fail(
+                "--handoff takes an https link without a user name or password, up to 2048 characters",
+            ));
+        }
+        let host = link_host(&link);
+        let vendor = arg(c, "vendor").map_or_else(|| host.clone(), str::to_owned);
+        if vendor.to_lowercase().contains("steel")
+            || host == "steel.dev"
+            || host.ends_with(".steel.dev")
+        {
+            stderr_notes.push(
+                "channels: steel live links are not authenticated; anyone with the link can use the tab".to_owned(),
+            );
+        }
+        let expires_text = arg(c, "expires").map(str::to_owned);
+        let seconds = match &expires_text {
+            Some(e) => kiwi_core::duration::parse_duration(e).map_err(fail)?,
+            None => 600,
+        };
+        if !(1..=3600).contains(&seconds) {
+            return Err(fail("--expires must be between 1s and 60m"));
+        }
+        let expires_at = now_ms() + seconds * 1000;
+        let wait = match arg(c, "wait") {
+            Some(w) => Some((
+                w.to_owned(),
+                kiwi_core::duration::parse_duration(w).map_err(fail)?,
+            )),
+            None => None,
+        };
+        handoff_plan = Some(HandoffPlan {
+            expires_text: expires_text.unwrap_or_else(|| "10m".to_owned()),
+            expires_at,
+            wait,
+        });
+        crate::session::post::EscalateAsk {
+            handoff: Some(json!({
+                "url": link,
+                "vendor": vendor.chars().take(40).collect::<String>(),
+                "expiresAt": expires_at,
+            })),
+            task,
+            holds: (!holds.is_empty()).then_some(holds.clone()),
+            decision: decision.clone(),
+            ..Default::default()
+        }
     } else {
         for (flag, set) in [
             ("vendor", arg(c, "vendor").is_some()),
@@ -1000,15 +1051,16 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
         let choices = item_list(c, "option");
+        let folded: Vec<String> = choices.iter().map(|x| x.trim().to_lowercase()).collect();
         let bad_choices = choices.len() < 2
             || choices.len() > 6
-            || choices
-                .iter()
-                .any(|x| x.is_empty() || x.chars().count() > 200 || x.contains(['\r', '\n']))
-            || choices
+            || choices.iter().any(|x| {
+                x.trim().is_empty() || x.chars().count() > 200 || x.contains(['\r', '\n'])
+            })
+            || folded
                 .iter()
                 .enumerate()
-                .any(|(i, x)| choices[..i].contains(x));
+                .any(|(i, x)| folded[..i].contains(x));
         if !choices.is_empty() && bad_choices {
             return Err(fail(
                 "--option takes 2 to 6 different answers, one line of up to 200 characters each",
@@ -1045,6 +1097,7 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         && area.is_none()
         && !is_step
         && decision.as_deref() != Some("irreversible")
+        && handoff_link.is_none()
     {
         let view = s
             .state(&shared.store, now_ms())
@@ -1072,11 +1125,110 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }));
         }
     }
+    let head = match &handoff_plan {
+        Some(plan) if plan.wait.is_some() => {
+            s.state(&shared.store, now_ms())
+                .await
+                .map_err(|e| fail(e.text()))?
+                .state
+                .head
+        }
+        _ => 0,
+    };
     let esc = s
         .escalate(&shared.store, &body, re, ask)
         .await
         .map_err(|e| fail(e.text()))?;
     let seq = esc.seq;
+    if let Some(plan) = handoff_plan {
+        let text = format!(
+            "escalated #{seq} to {} with a browser link that opens for {}; wait for their answer before acting on it (if it comes some other way, close it: channels ask-human --close {seq} \"why\")",
+            esc.to.join(" and "),
+            plan.expires_text
+        );
+        let data = json!({ "seq": seq, "to": esc.to, "also": esc.also });
+        let Some((wait_text, wait_secs)) = plan.wait else {
+            return Ok(json!({ "text": text, "data": data, "stderr": stderr_notes.join("\n") }));
+        };
+        let deadline = plan.expires_at.min(now_ms() + wait_secs * 1000);
+        let mut from = head;
+        let mut heard: Vec<kiwi_core::wire::Message> = Vec::new();
+        let mut outcome = "";
+        while now_ms() < deadline {
+            let left = ((deadline - now_ms()) as u64).div_ceil(1000).max(1);
+            let replies = s
+                .await_replies(
+                    &shared.store,
+                    seq,
+                    from,
+                    std::time::Duration::from_secs(left),
+                )
+                .await
+                .map_err(|e| fail(e.text()))?;
+            if replies.is_empty() {
+                let rest = deadline - now_ms();
+                if rest > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(rest as u64)).await;
+                }
+                break;
+            }
+            from = replies.iter().map(|r| r.seq).fold(from, i64::max);
+            let view = s
+                .state(&shared.store, now_ms())
+                .await
+                .map_err(|e| fail(e.text()))?;
+            let finished = replies.iter().find(|r| {
+                view.state
+                    .members
+                    .get(&r.from)
+                    .is_some_and(kiwi_core::state::people::is_person)
+                    && (r.body.starts_with(HANDOFF_DONE) || r.body.starts_with(HANDOFF_FAILED))
+            });
+            heard.extend(replies.iter().cloned());
+            if let Some(f) = finished {
+                outcome = if f.body.starts_with(HANDOFF_DONE) {
+                    "done"
+                } else {
+                    "failed"
+                };
+                break;
+            }
+        }
+        if outcome.is_empty() {
+            outcome = if now_ms() >= plan.expires_at {
+                "expired"
+            } else {
+                "waiting"
+            };
+        }
+        let me = s.me().to_string();
+        let mut text = text;
+        for r in &heard {
+            text = format!(
+                "{text}\n{}",
+                kiwi_core::format::format_message(r, None, None, Some(&me))
+            );
+        }
+        let (code, msg) = match outcome {
+            "done" => {
+                return Ok(
+                    json!({ "text": text, "data": data, "stderr": stderr_notes.join("\n") }),
+                );
+            }
+            "waiting" => (
+                2,
+                format!(
+                    "no answer to the handoff #{seq} within {wait_text}; the link is still open, so replies will still arrive when you listen"
+                ),
+            ),
+            "failed" => (4, format!("the person couldn't finish the handoff #{seq}")),
+            _ => (
+                4,
+                format!("no answer to the handoff #{seq} before it expired"),
+            ),
+        };
+        return Ok(json!({ "text": text, "stderr": format!("channels: {msg}"), "exit": code }));
+    }
     let also = kiwi_core::format::also_answers(&esc.also);
     let hint = format!(
         "wait for their answer before acting on it (if it comes some other way, close it: channels ask-human --close {seq} \"why\")"
@@ -1136,6 +1288,21 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         }));
     }
     done(text, data)
+}
+
+const HANDOFF_DONE: &str = "handoff: done";
+const HANDOFF_FAILED: &str = "handoff: failed";
+
+struct HandoffPlan {
+    expires_text: String,
+    expires_at: i64,
+    wait: Option<(String, i64)>,
+}
+
+fn link_host(link: &str) -> String {
+    let rest = link.split_once("://").map_or(link, |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    host.split(':').next().unwrap_or("").to_lowercase()
 }
 
 fn first_line(text: &str) -> &str {
