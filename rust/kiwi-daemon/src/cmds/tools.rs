@@ -7,9 +7,9 @@
 //! `update`, and the `--listen`-less `hooks` JSON rows for those harnesses.
 
 use super::{Out, arg, done, fail};
-use crate::Shared;
 use crate::hooks::config;
 use crate::session::http as kiwi_daemon_http;
+use crate::{Failure, Shared};
 use kiwi_core::claude_hooks::{self as ch, Settings, State};
 use kiwi_core::doctor::{self as dr, Finding, PathBin};
 use kiwi_ipc::CmdParams;
@@ -840,6 +840,7 @@ fn platform_arch() -> Option<(&'static str, &'static str)> {
     let os = match std::env::consts::OS {
         "linux" => "linux",
         "macos" => "darwin",
+        "windows" => "windows",
         _ => return None,
     };
     let arch = match std::env::consts::ARCH {
@@ -906,6 +907,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// The version folder a link points into (`…/versions/<v>/channels`), if it does.
+#[cfg(unix)]
 fn version_of_link(link: &Path, versions: &Path) -> Option<String> {
     let target = std::fs::read_link(link).ok()?;
     let target = if target.is_absolute() {
@@ -954,12 +956,12 @@ async fn update(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             std::env::consts::ARCH
         ))
     })?;
-    if !cfg!(unix) {
-        return Err(fail("update on Windows isn't in the Rust daemon yet"));
-    }
-    let installed = crate::VERSION;
     let stable = |e: String| fail(e);
 
+    // A standalone install (a plain file where a link belongs) that is newer than this one is
+    // folded into versions/ and linked, so it is never lost; an older one is left alone.
+    let folded = fold_standalone(&root, &versions).await?;
+    let installed = folded.as_deref().unwrap_or(crate::VERSION);
     let latest_res =
         kiwi_daemon_http_request(&format!("{}/latest", kiwi_core::update::RELEASES), 30)
             .await
@@ -1032,7 +1034,7 @@ async fn update(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let binary = kiwi_core::update::gunzip(&packed.body, 256 * 1024 * 1024).map_err(fail)?;
 
     let stage_dir = versions.join(&version);
-    let staged = stage_dir.join("channels");
+    let staged = stage_dir.join(bin_file("channels"));
     std::fs::create_dir_all(&stage_dir).map_err(|e| fail(e.to_string()))?;
     std::fs::write(&staged, &binary).map_err(|e| fail(e.to_string()))?;
     make_executable(&staged).map_err(fail)?;
@@ -1046,8 +1048,10 @@ async fn update(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     // Move the links only now that the new version checks out. The one they pointed at stays.
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).map_err(|e| fail(e.to_string()))?;
-    let previous = version_of_link(&bin.join("channels"), &versions);
+    clear_old_links(&bin);
+    let previous = linked_version(&bin, &versions);
     point_links(&staged, &bin).map_err(fail)?;
+    let _ = std::fs::write(bin.join(".current"), &version);
 
     // Prune: only the new folder and the one the links pointed at before remain.
     let mut pruned = Vec::new();
@@ -1057,17 +1061,24 @@ async fn update(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             pruned.push(entry);
         }
     }
+    // The daemon was started from the old version. Stop it after this reply goes out; the next
+    // `channels` command starts the new one (TS cleanup does the same).
+    let stopper = shared.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        stopper.stop();
+    });
     done(
         format!(
-            "upgraded channels {installed} → {version} at {}.",
+            "upgraded channels {installed} → {version} at {}. The daemon restarts on the next channels command.",
             link_path(&bin).display()
         ),
-        json!({ "from": installed, "to": version, "updated": true, "pruned": pruned }),
+        json!({ "from": installed, "to": version, "updated": true, "pruned": pruned, "restart": true }),
     )
 }
 
 fn link_path(bin: &Path) -> PathBuf {
-    bin.join("channels")
+    bin.join(bin_file("channels"))
 }
 
 #[cfg(unix)]
@@ -1107,6 +1118,19 @@ fn make_executable(_path: &Path) -> Result<(), String> {
 
 /// Point channels, chn and kiwi in `bin` at the staged binary: a symlink made beside each link,
 /// then renamed over it, so a link is never missing.
+/// The file a channels name is linked as: `channels` on unix, `channels.exe` on Windows.
+fn bin_file(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+/// Point channels, chn and kiwi in `bin` at the staged binary. On unix each is a symlink made
+/// beside the link and renamed over it, so a link is never missing. On Windows a running .exe
+/// can't be overwritten, so the old link is renamed aside first and the new hard link (or a copy)
+/// renamed in; `.old-<pid>` files go on the next update.
 #[cfg(unix)]
 fn point_links(staged: &Path, bin: &Path) -> Result<(), String> {
     for name in ["channels", "chn", "kiwi"] {
@@ -1126,6 +1150,116 @@ fn point_links(staged: &Path, bin: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn point_links(_staged: &Path, _bin: &Path) -> Result<(), String> {
-    Err("update on Windows isn't in the Rust daemon yet".to_string())
+fn point_links(staged: &Path, bin: &Path) -> Result<(), String> {
+    let pid = std::process::id();
+    for name in ["channels", "chn", "kiwi"] {
+        let link = bin.join(bin_file(name));
+        let tmp = bin.join(format!("{}.new-{pid}.exe", name));
+        if std::fs::hard_link(staged, &tmp).is_err() {
+            std::fs::copy(staged, &tmp).map_err(|e| e.to_string())?;
+        }
+        let aside = bin.join(format!("{}.old-{pid}.exe", name));
+        let had = link.exists();
+        if had {
+            std::fs::rename(&link, &aside).map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                e.to_string()
+            })?;
+        }
+        if let Err(e) = std::fs::rename(&tmp, &link) {
+            if had {
+                let _ = std::fs::rename(&aside, &link);
+            }
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
+    }
+    Ok(())
+}
+
+/// The `.old-*` files a previous update left behind a running .exe. Removed when they can be.
+#[cfg(not(unix))]
+fn clear_old_links(bin: &Path) {
+    for f in entries(bin) {
+        if f.contains(".old-") && f.ends_with(".exe") {
+            let _ = std::fs::remove_file(bin.join(&f));
+        }
+    }
+}
+
+#[cfg(unix)]
+fn clear_old_links(_bin: &Path) {}
+
+/// The version the links point at now: from the link on unix, from `.current` on Windows (a hard
+/// link carries no record of which version it came from).
+fn linked_version(bin: &Path, versions: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        version_of_link(&bin.join("channels"), versions)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = versions;
+        std::fs::read_to_string(bin.join(".current"))
+            .ok()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+    }
+}
+
+/// Whether `bin/channels` is a standalone install: a plain file, not a link we made.
+fn standalone_at(bin: &Path) -> Option<PathBuf> {
+    let file = bin.join(bin_file("channels"));
+    let meta = std::fs::symlink_metadata(&file).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() > 1 {
+            return None;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if bin.join(".current").exists() {
+            return None;
+        }
+    }
+    Some(file)
+}
+
+/// Fold a newer standalone install into versions/ (copy, verify, then link). Returns the version
+/// it now is, or None when there is nothing newer to fold.
+async fn fold_standalone(root: &Path, versions: &Path) -> Result<Option<String>, Failure> {
+    let bin = root.join("bin");
+    let Some(file) = standalone_at(&bin) else {
+        return Ok(None);
+    };
+    let out = match run_version(&file, std::time::Duration::from_secs(5)) {
+        Ok(out) => out,
+        Err(_) => return Ok(None),
+    };
+    let Some(v) = out.split_whitespace().last().map(str::to_string) else {
+        return Ok(None);
+    };
+    if !kiwi_core::update::is_release_version(&v)
+        || kiwi_core::versions::compare_versions(&v, crate::VERSION) != std::cmp::Ordering::Greater
+    {
+        return Ok(None);
+    }
+    let dir = versions.join(&v);
+    let staged = dir.join(bin_file("channels"));
+    std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
+    std::fs::copy(&file, &staged).map_err(|e| fail(e.to_string()))?;
+    make_executable(&staged).map_err(fail)?;
+    if !check_version(&staged, &v) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Ok(None);
+    }
+    clear_old_links(&bin);
+    point_links(&staged, &bin).map_err(fail)?;
+    let _ = std::fs::write(bin.join(".current"), &v);
+    Ok(Some(v))
 }
