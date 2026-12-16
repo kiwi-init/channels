@@ -1,10 +1,10 @@
+import { listeningPorts, tcpListeners } from "../scripts/footprint.ts";
 import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { brokenLaunchers, classify, judge, kiwiBinaries, launcherTargets, parsePs, parseWin, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
-import { listeningPorts, tcpListeners } from "../scripts/footprint.ts";
 
 const made: string[] = [];
 const scratch = (): string => {
