@@ -1035,11 +1035,7 @@ async fn update(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let staged = stage_dir.join("channels");
     std::fs::create_dir_all(&stage_dir).map_err(|e| fail(e.to_string()))?;
     std::fs::write(&staged, &binary).map_err(|e| fail(e.to_string()))?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| fail(e.to_string()))?;
-    }
+    make_executable(&staged).map_err(fail)?;
     if !check_version(&staged, &version) {
         let _ = std::fs::remove_dir_all(&stage_dir);
         return Err(fail(
@@ -1051,19 +1047,7 @@ async fn update(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).map_err(|e| fail(e.to_string()))?;
     let previous = version_of_link(&bin.join("channels"), &versions);
-    for name in ["channels", "chn", "kiwi"] {
-        let link = bin.join(name);
-        let tmp = bin.join(format!(
-            "{name}.link-{}-{}",
-            std::process::id(),
-            now_nanos()
-        ));
-        std::os::unix::fs::symlink(&staged, &tmp).map_err(|e| fail(e.to_string()))?;
-        std::fs::rename(&tmp, &link).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            fail(e.to_string())
-        })?;
-    }
+    point_links(&staged, &bin).map_err(fail)?;
 
     // Prune: only the new folder and the one the links pointed at before remain.
     let mut pruned = Vec::new();
@@ -1106,4 +1090,41 @@ async fn kiwi_daemon_http_request(
         std::time::Duration::from_secs(secs),
     )
     .await
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(unix))]
+fn make_executable(_path: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+/// Point channels, chn and kiwi in `bin` at the staged binary: a symlink made beside each link,
+/// then renamed over it, so a link is never missing.
+#[cfg(unix)]
+fn point_links(staged: &Path, bin: &Path) -> Result<(), String> {
+    for name in ["channels", "chn", "kiwi"] {
+        let link = bin.join(name);
+        let tmp = bin.join(format!(
+            "{name}.link-{}-{}",
+            std::process::id(),
+            now_nanos()
+        ));
+        std::os::unix::fs::symlink(staged, &tmp).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &link).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn point_links(_staged: &Path, _bin: &Path) -> Result<(), String> {
+    Err("update on Windows isn't in the Rust daemon yet".to_string())
 }
