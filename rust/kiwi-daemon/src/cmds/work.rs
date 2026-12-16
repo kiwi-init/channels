@@ -238,7 +238,6 @@ async fn save(
         json!({ "topic": topic, "key": key, "characters": chars, "ttl": ttl }),
     )
 }
-
 /// wire.rs MAX_SUMMARY: the longest summary a compaction proposal may carry, in characters.
 const MAX_SUMMARY: usize = 8000;
 

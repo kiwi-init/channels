@@ -1,0 +1,357 @@
+//! The `listen` hook: port of src/hooks/listen.ts for Claude Code's async-rewake hook. It
+//! waits, for up to the hook's days, until a message for one of the session's seats comes,
+//! then prints the unread lines to stderr and exits 2, which wakes the session with them.
+//! While it waits, the seat counts as listened to (a `listen` hold on the daemon), so the stop
+//! hook doesn't remind the agent to start a listener of its own.
+//!
+//! Not here: Pi's and MiMo's extensions (their handoff tokens), and the in-process delivery
+//! marks the TypeScript keeps: the daemon owns the cursor, so it moves it as it prints.
+
+use super::config::Config;
+use super::here::Here;
+use super::procs::{self, Env, Procs};
+use super::seats::Ctx;
+use super::{Binding, Plan, SeatPlan, alias, as_option, channel_option, mc_bin, s, taken_text};
+use crate::Shared;
+use kiwi_core::hook_text::answer::{hand_over, message_unread, seat_budget, with_handed};
+use kiwi_core::js;
+use kiwi_ipc::HookResult;
+use serde_json::{Map, Value, json};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+pub const LISTEN_SECONDS: u64 = 7 * 24 * 3600;
+const SETTLE_MS: u64 = 400;
+const ALIVE_EVERY_MS: u64 = 2_000;
+/// Without the hosted agent's feed, how often to look at the relay.
+const POLL_EVERY_MS: u64 = 15_000;
+const NO_NEWS: &str =
+    "Kiwi Channels: a day with no messages for you. Nothing to do; just end your turn.\n";
+
+fn len(s: &str) -> i64 {
+    js::len(s) as i64
+}
+
+/// listen.ts listenHead.
+pub fn listen_head(alias: &str, mc: &str, share: i64, messages: bool) -> String {
+    let full = if messages {
+        format!(
+            "New Kiwi Channels messages for you ({alias}). Handle them; answer with `{mc} reply N \"…\"`:"
+        )
+    } else {
+        format!(
+            "New lines for you in Kiwi Channels ({alias}) that aren't messages. Each says what to do next:"
+        )
+    };
+    if len(&full) + 2 <= share {
+        return full;
+    }
+    let short = format!("New Kiwi Channels messages ({alias}):");
+    if len(&short) + 2 <= share {
+        short
+    } else {
+        js::slice_to(&short, (share - 2).max(0) as usize).to_string()
+    }
+}
+
+/// What run_planned hands the listen hook: the seats, or the answer it already has (the
+/// session lost a seat, or Claude Code can't be woken this way).
+pub fn plan(
+    ctx: &Ctx,
+    cfg: &Config,
+    env: &Env,
+    home: &Path,
+    who: &Here,
+    served: &[Binding],
+    input: &Map<String, Value>,
+) -> (HookResult, Option<Plan>) {
+    if !super::reach::hooks_listen(env, who) {
+        return (HookResult::default(), None);
+    }
+    let mc = mc_bin(env, home);
+    if input.get("landed").is_none() {
+        let channels = cfg
+            .get("channels")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let taken = super::seats::claim_taken(ctx, who.session.as_deref(), served);
+        if let Some(lost) = taken_text(&taken, &channels, &mc) {
+            return (
+                HookResult {
+                    stderr: Some(format!("{lost}\n")),
+                    exit: Some(2),
+                    ..HookResult::default()
+                },
+                None,
+            );
+        }
+    }
+    let many = served.len() > 1;
+    let seats = served
+        .iter()
+        .filter_map(|b| {
+            let (al, ag) = (alias(b).to_string(), s(b, "as")?.to_string());
+            let mc = if many {
+                format!("{mc} {} {}", channel_option(&al), as_option(&ag))
+            } else {
+                mc.clone()
+            };
+            Some(SeatPlan {
+                waking: super::reach::wake_on(cfg, &al, &ag),
+                alias: al,
+                agent: ag,
+                mc,
+                listen: String::new(),
+                rearm: None,
+                check: super::reach::ListenCheck::Skip,
+            })
+        })
+        .collect();
+    let plan = Plan {
+        event: super::LISTEN.into(),
+        kind: String::new(),
+        seats,
+        mc,
+        delivery: super::answer::loop_delivery(env),
+        who: who.clone(),
+        home: home.to_path_buf(),
+        fresh: None,
+        followup: false,
+        context_line: false,
+        place: None,
+        real: None,
+        transcript: None,
+        stop_active: false,
+    };
+    (HookResult::default(), Some(plan))
+}
+
+static HOLDS: AtomicU64 = AtomicU64::new(0);
+
+/// The `listen` holds this hook keeps on the daemon while it waits, dropped when it ends.
+struct Holds<'a> {
+    shared: &'a Shared,
+    ids: Vec<u64>,
+}
+
+impl Holds<'_> {
+    fn hold(&mut self, seat: &SeatPlan, who: &Here) {
+        // Ids from the top of the range, so they never meet a connection's.
+        let id = u64::MAX - HOLDS.fetch_add(1, Ordering::Relaxed);
+        let l = json!({
+            "channel": seat.alias, "agent": seat.agent, "kind": "listen", "harness": who.harness,
+            "session": who.session, "pid": who.pid, "hook": true, "at": crate::store::now_ms(),
+        });
+        self.shared.held.lock().unwrap().push((id, l));
+        self.ids.push(id);
+    }
+}
+
+impl Drop for Holds<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut held) = self.shared.held.lock() {
+            held.retain(|(c, _)| !self.ids.contains(c));
+        }
+    }
+}
+
+/// Whether the session the hook serves still runs: the harness's process when it named one,
+/// else the hook process itself.
+fn session_up(who: &Here, peer: Option<u32>) -> bool {
+    match who.pid.or(peer) {
+        Some(pid) => procs::System.alive(pid),
+        None => true,
+    }
+}
+
+/// Wait for news, then hand it over (exit 2), or end quietly when the session ends.
+pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookResult {
+    let mut listeners = super::daemon_listeners(shared);
+    let home = plan.home.clone();
+    listeners.extend(
+        tokio::task::spawn_blocking(move || super::file_listeners(&home, &procs::System))
+            .await
+            .unwrap_or_default(),
+    );
+    let mut holds = Holds {
+        shared,
+        ids: vec![],
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let mut forwards = vec![];
+    let mut armed: Vec<&SeatPlan> = vec![];
+    for seat in &plan.seats {
+        let listened = listeners
+            .iter()
+            .any(|l| l.alias == seat.alias && l.agent == seat.agent);
+        if !seat.waking || listened || shared.session(&seat.alias, &seat.agent).is_none() {
+            continue;
+        }
+        holds.hold(seat, &plan.who);
+        if let Some(h) = shared.agent(&seat.alias, &seat.agent) {
+            let mut feed = h.feed.subscribe();
+            let tx = tx.clone();
+            forwards.push(tokio::spawn(async move {
+                loop {
+                    match feed.recv().await {
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            if tx.send(()).is_err() {
+                                return;
+                            }
+                        }
+                        Err(_) => return,
+                    }
+                }
+            }));
+        }
+        armed.push(seat);
+    }
+    let polled = forwards.len() < armed.len();
+    drop(tx);
+    let result = wait_and_tell(shared, plan, &armed, peer, &mut rx, polled).await;
+    for f in forwards {
+        f.abort();
+    }
+    drop(holds);
+    result
+}
+
+async fn has_news(shared: &Shared, plan: &Plan, seats: &[&SeatPlan]) -> bool {
+    for seat in seats {
+        let Some(s) = shared.session(&seat.alias, &seat.agent) else {
+            continue;
+        };
+        let mut s = s.lock().await;
+        s.look_again();
+        let now = crate::store::now_ms();
+        if s.unread(&shared.store, now, &plan.delivery)
+            .await
+            .is_ok_and(|u| !u.messages.is_empty())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+async fn wait_and_tell(
+    shared: &Shared,
+    plan: &Plan,
+    armed: &[&SeatPlan],
+    peer: Option<u32>,
+    news: &mut tokio::sync::mpsc::UnboundedReceiver<()>,
+    polled: bool,
+) -> HookResult {
+    if armed.is_empty() {
+        return HookResult::default();
+    }
+    let day_ends = Instant::now() + Duration::from_secs(LISTEN_SECONDS);
+    let mut last_poll = Instant::now();
+    let mut look = true;
+    loop {
+        if look && has_news(shared, plan, armed).await {
+            // Let a burst land, so one wake carries all of it.
+            tokio::time::sleep(Duration::from_millis(SETTLE_MS)).await;
+            while news.try_recv().is_ok() {}
+            if has_news(shared, plan, armed).await {
+                break;
+            }
+        }
+        look = false;
+        let now = Instant::now();
+        if now >= day_ends {
+            return told(shared, plan, armed).await;
+        }
+        tokio::select! {
+            got = news.recv(), if !news.is_closed() => {
+                look = got.is_some();
+            }
+            _ = tokio::time::sleep(Duration::from_millis(ALIVE_EVERY_MS).min(day_ends - now)) => {
+                if !session_up(&plan.who, peer) {
+                    return HookResult::default();
+                }
+                if polled && last_poll.elapsed() >= Duration::from_millis(POLL_EVERY_MS) {
+                    last_poll = Instant::now();
+                    look = true;
+                }
+            }
+        }
+    }
+    if !session_up(&plan.who, peer) {
+        return HookResult::default();
+    }
+    told(shared, plan, armed).await
+}
+
+/// The unread lines of each seat with news, within its share; the cursor moves past what
+/// was shown.
+async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan]) -> HookResult {
+    let now = crate::store::now_ms();
+    let mut found = vec![];
+    for seat in armed {
+        let Some(s) = shared.session(&seat.alias, &seat.agent) else {
+            continue;
+        };
+        let mut guard = s.clone().lock_owned().await;
+        guard.look_again();
+        if let Ok(u) = guard.unread(&shared.store, now, &plan.delivery).await {
+            if !u.messages.is_empty() {
+                found.push((*seat, guard, u));
+            }
+        }
+    }
+    let share = seat_budget(found.len().max(1) as i64);
+    let mut blocks = vec![];
+    for (seat, mut s, u) in found {
+        let me = s.me().to_string();
+        let mc = seat.mc.as_str();
+        let head = listen_head(&seat.alias, mc, share, true);
+        let waits = kiwi_core::format::handed_note(&u.state, &me, mc, &[], now);
+        let items: Vec<_> = u
+            .messages
+            .iter()
+            .map(|m| message_unread(m, mc, &u.state, &me))
+            .collect();
+        let room = share - len(&head) - 2 - waits.as_deref().map_or(0, |w| len(w) + 1);
+        let hand = hand_over(&items, room.max(0), mc);
+        let shown: Vec<i64> = u.messages[..hand.count].iter().map(|m| m.seq).collect();
+        if hand.count == u.messages.len() {
+            s.commit(&shared.store, &u, None).await;
+        } else if let Some(last) = shown.last() {
+            s.commit(&shared.store, &u, Some(*last)).await;
+        }
+        let note = kiwi_core::format::handed_note(&u.state, &me, mc, &shown, now);
+        let text = with_handed(&hand.text, note.as_deref());
+        blocks.push(format!("{head}\n{text}\n"));
+    }
+    HookResult {
+        stderr: Some(if blocks.is_empty() {
+            NO_NEWS.to_string()
+        } else {
+            blocks.join("\n")
+        }),
+        exit: Some(2),
+        ..HookResult::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heads_fit_the_share() {
+        assert!(
+            listen_head("main", "kiwi", 500, true)
+                .starts_with("New Kiwi Channels messages for you (main). Handle them")
+        );
+        assert_eq!(
+            listen_head("main", "kiwi", 40, true),
+            "New Kiwi Channels messages (main):"
+        );
+        assert_eq!(listen_head("main", "kiwi", 12, true), "New Kiwi C");
+    }
+}
