@@ -16,6 +16,8 @@ use kiwi_core::memory::{
 use kiwi_core::state::compact::{unnamed_asks, unnamed_tasks};
 use kiwi_core::state::people::owner_of;
 use kiwi_core::state::types::Compact;
+use kiwi_core::task_list::format_tasks;
+use kiwi_core::wire::REVIEW_CHECK;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -32,6 +34,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["memory", "set"] => memory_set(shared, c).await,
         ["memory", "clear"] => memory_clear(shared, c).await,
         ["compact"] => compact(shared, c).await,
+        ["task"] | ["task", "list"] => task_list(shared, c).await,
         _ => return None,
     })
 }
@@ -359,4 +362,24 @@ async fn compact(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 
 fn compact_json(c: &Compact) -> Value {
     json!({ "summary": c.summary, "through": c.through, "by": c.by, "at": c.at, "seq": c.seq })
+}
+
+/// `kiwi task` and `kiwi task list`: the board of open tasks (`--all` for done ones too,
+/// `--owner NAME` or `--mine` to narrow it). Text only, as the TypeScript command prints it.
+async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if flag(c, "global") {
+        return Err(fail("kiwi task --global isn't in the Rust daemon yet"));
+    }
+    let seat = seat(shared, c)?;
+    let me = seat.lock().await.me().to_string();
+    let room = seat.lock().await.access.room.clone();
+    let view = view_of(shared, &seat).await?;
+    let owner = if flag(c, "mine") {
+        Some(me.as_str())
+    } else {
+        arg(c, "owner")
+    };
+    let check = format!("{REVIEW_CHECK}/{room}");
+    let text = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+    done(text, Value::Null)
 }
