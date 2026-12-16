@@ -476,6 +476,7 @@ const end = Effect.gen(function* () {
   out(how === "stopping" ? `@${name} ends as soon as its turn does: ${why}` : `ended @${name}: ${why}`);
   if (entry && removal && !removal.removed) out(`its folder ${entry.dir} stays (${removal.why}); the daemon's sweep removes it once it's idle`);
   else if (entry && how !== "stopping" && !removal) out(`its folder ${entry.dir} stays: it isn't under ${agentsRoot()}`);
+  else if (!entry) out(`its folder stays: this computer has no runner listed for @${name}`);
 });
 
 export const spawnCommands: Record<string, Command> = {
