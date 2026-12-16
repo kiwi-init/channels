@@ -1112,6 +1112,9 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let (view, unread, room, me) = {
         let mut s = seat.lock().await;
         s.look_again();
+        // channel.ts status reads the roster again each time (a 304 when nothing changed);
+        // an unreachable relay keeps the roster the seat already has.
+        let _ = s.members(&shared.store, true).await;
         let view = s
             .state(&shared.store, now)
             .await
