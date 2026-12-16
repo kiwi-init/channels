@@ -66,7 +66,6 @@ app.setName("Channels");
 app.setPath("userData", path.join(dataDir, "web"));
 app.setAppLogsPath(path.join(dataDir, "logs"));
 app.setPath("crashDumps", path.join(dataDir, "crashes"));
-app.commandLine.appendSwitch("disable-features", UNUSED_WEB_FEATURES.join(","));
 crashReporter.start({ uploadToServer: false });
 
 protocol.registerSchemesAsPrivileged([{ scheme: PAGE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
@@ -74,6 +73,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: PAGE_SCHEME, privileges: { stand
 const host = elHost(IDENTIFIER, dataDir);
 useHost(host);
 catchMainErrors();
+app.commandLine.appendSwitch("disable-features", UNUSED_WEB_FEATURES.join(","));
 
 const linkIn = (argv: readonly string[]): string | undefined => argv.find((a) => a.startsWith(`${JOIN_SCHEME}://`));
 
