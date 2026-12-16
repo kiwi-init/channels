@@ -323,6 +323,28 @@ pub async fn call(relay: &str, room: &str, path: &str, c: &Call<'_>) -> Result<V
     }
 }
 
+/// relay.ts callUnlessUnchanged: a GET whose answer is kept per room under `what`, with its
+/// etag. The relay answers 304 to an unchanged one, and the kept answer stands.
+pub async fn remembered(
+    relay: &str,
+    room: &str,
+    what: &str,
+    path: &str,
+    mut c: Call<'_>,
+) -> Result<Value, Refusal> {
+    let kept = super::answers::get(room, what);
+    c.etag = kept.as_ref().map(|(e, _)| e.as_str());
+    match conditional(relay, room, path, &c).await? {
+        Answer::Unchanged => Ok(kept.map(|(_, d)| d).unwrap_or(Value::Null)),
+        Answer::Fresh { etag, data } => {
+            if let Some(e) = etag {
+                super::answers::set(room, what, &e, &data);
+            }
+            Ok(data)
+        }
+    }
+}
+
 /// A member's call (ChannelCore.request): signed by the seat, refusals mapped to Gone.
 pub async fn request(
     relay: &str,
