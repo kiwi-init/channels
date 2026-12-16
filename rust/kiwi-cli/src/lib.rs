@@ -55,14 +55,17 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
     let no_color = args.iter().any(|a| a == "--no-color");
     let mut argv: Vec<String> = args.to_vec();
     if let Some((new, spelling)) = aliases::rewrite(args) {
-        let s = Style::stderr(no_color);
+        // `status`, `who`, … are spellings of the dashboard, not retired names: no notice.
         let old = &args[aliases::command_index(args).unwrap_or(0)];
-        let _ = writeln!(
-            std::io::stderr(),
-            "{} `{name} {old}` is now `{}`",
-            s.dim("channels:"),
-            s.bold(&spelling)
-        );
+        if !aliases::is_dashboard_spelling(old) {
+            let s = Style::stderr(no_color);
+            let _ = writeln!(
+                std::io::stderr(),
+                "{} `{name} {old}` is now `{}`",
+                s.dim("channels:"),
+                s.bold(&spelling)
+            );
+        }
         argv = new;
     } else if name == "kiwi" && std::io::stderr().is_terminal() {
         // Run as the old name: one line, on a terminal only (never in hooks or pipes).
@@ -240,6 +243,15 @@ fn usage(e: clap::Error, argv: &[String]) -> i32 {
     ) {
         let _ = e.print();
         return 0;
+    }
+    // A flag given without its value: one line, the way every other usage mistake is.
+    if e.kind() == ErrorKind::InvalidValue
+        && let Some(clap::error::ContextValue::String(arg)) =
+            e.get(clap::error::ContextKind::InvalidArg)
+        && e.to_string().contains("none was supplied")
+    {
+        let _ = writeln!(std::io::stderr(), "{NAME}: '{arg}' argument missing");
+        return 2;
     }
     let _ = e.print();
     let s = Style::stderr(false);

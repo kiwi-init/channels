@@ -27,6 +27,14 @@ pub fn command_index(args: &[String]) -> Option<usize> {
     None
 }
 
+/// The old names that are just another way to say the dashboard: not retired, so no notice.
+pub fn is_dashboard_spelling(old: &str) -> bool {
+    matches!(
+        old,
+        "status" | "who" | "members" | "charter" | "s" | "waiting"
+    )
+}
+
 /// A rename that only moves the word under a noun, or replaces it.
 fn simple(old: &str) -> Option<&'static [&'static str]> {
     Some(match old {
