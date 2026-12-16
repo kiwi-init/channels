@@ -3,12 +3,14 @@
 // (the Rust CLI doesn't start one on its own), and appends each call to KIWI_PARITY_LOG as a JSON line.
 import { appendFileSync } from "node:fs";
 
+import { spawnOwnedSync } from "./owned.ts";
+
 const bin = process.env["KIWI_PARITY_BIN"];
 if (!bin) throw new Error("parity-cli: KIWI_PARITY_BIN isn't set");
 const args = process.argv.slice(2);
 const stdinText = process.stdin.isTTY ? "" : await Bun.stdin.text().catch(() => "");
 
-const run = (argv: string[], input: string) => Bun.spawnSync([bin, ...argv], { env: process.env, cwd: process.cwd(), stdin: input ? Buffer.from(input) : "ignore", stdout: "pipe", stderr: "pipe" });
+const run = (argv: string[], input: string) => spawnOwnedSync([bin, ...argv], { env: process.env, cwd: process.cwd(), stdin: input ? Buffer.from(input) : "ignore", stdout: "pipe", stderr: "pipe" });
 
 let started = false;
 let r = run(args, stdinText);
