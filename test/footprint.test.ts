@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { brokenLaunchers, classify, judge, kiwiBinaries, launcherTargets, parsePs, parseWin, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
+import { brokenLaunchers, classify, listeningPorts, tcpListeners, judge, kiwiBinaries, launcherTargets, parsePs, parseWin, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
 
 const made: string[] = [];
 const scratch = (): string => {
@@ -73,6 +73,26 @@ test("copies of the kiwi binary are counted wherever they sit, small files and o
   fs.writeFileSync(path.join(home, ".kiwi/bin/kiwi.log"), "small", { mode: 0o755 });
   fs.writeFileSync(path.join(home, ".kiwi/bin/kiwi-data"), Buffer.alloc(2 * 1024 * 1024), { mode: 0o644 });
   expect(kiwiBinaries(home).sort()).toEqual([path.join(home, ".kiwi/bin/kiwi"), path.join(home, ".local/share/app/bin/kiwi-2026.12.7")]);
+});
+
+test("listening TCP sockets are read from /proc/net/tcp by inode, other states are not", () => {
+  const table = [
+    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+    "   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 4242 1 0000000000000000 100 0 0 10 0",
+    "   1: 0100007F:A1B2 0100007F:1F90 01 00000000:00000000 00:00000000 00000000     0        0 4343 1 0000000000000000 20 4 30 10 -1",
+  ].join("\n");
+  expect([...listeningPorts(table)]).toEqual([["4242", 8080]]);
+  expect(listeningPorts("")).toEqual(new Map());
+});
+
+test.skipIf(process.platform === "win32")("a process that listens on TCP is caught, and one that doesn't is not", () => {
+  expect(tcpListeners([process.pid])).toEqual([]);
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+  try {
+    expect(tcpListeners([process.pid])).toEqual([`${process.pid} ${process.platform === "darwin" ? `127.0.0.1:${server.port}` : `:${server.port}`}`]);
+  } finally {
+    server.stop(true);
+  }
 });
 
 test("PATH lines for ~/.kiwi/bin are counted per profile, comments aside", () => {

@@ -281,6 +281,47 @@ export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[
   return found;
 }
 
+export function listeningPorts(table: string): Map<string, number> {
+  const ports = new Map<string, number>();
+  for (const line of table.split("\n").slice(1)) {
+    const f = line.trim().split(/\s+/);
+    if (f.length < 10 || f[3] !== "0A") continue;
+    ports.set(f[9]!, parseInt(f[1]!.split(":").at(-1)!, 16));
+  }
+  return ports;
+}
+
+export function tcpListeners(pids: readonly number[]): string[] | null {
+  if (!pids.length) return [];
+  if (process.platform === "win32") return null;
+  if (process.platform === "darwin") {
+    const r = spawnSync("lsof", ["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", pids.join(","), "-Fpn"], { encoding: "utf8" });
+    const found: string[] = [];
+    let pid = "";
+    for (const line of (r.stdout ?? "").split("\n")) {
+      if (line.startsWith("p")) pid = line.slice(1);
+      else if (line.startsWith("n")) found.push(`${pid} ${line.slice(1)}`);
+    }
+    return found;
+  }
+  const ports = new Map([...listeningPorts(readText("/proc/net/tcp")), ...listeningPorts(readText("/proc/net/tcp6"))]);
+  const found: string[] = [];
+  for (const pid of pids) {
+    for (const fd of names(`/proc/${pid}/fd`)) {
+      let target: string;
+      try {
+        target = fs.readlinkSync(`/proc/${pid}/fd/${fd}`);
+      } catch {
+        // The descriptor closed between the listing and the read.
+        continue;
+      }
+      const inode = /^socket:\[(\d+)\]$/.exec(target)?.[1];
+      if (inode && ports.has(inode)) found.push(`${pid} :${ports.get(inode)}`);
+    }
+  }
+  return found;
+}
+
 export function launcherTargets(text: string): string[] {
   if (!text.startsWith("#!")) return [];
   const found = new Set<string>();
@@ -635,6 +676,7 @@ async function main(): Promise<void> {
         120_000,
       );
 
+      const ports: string[] = [];
       let peak: Proc[] = [];
       let peakRss = 0;
       const roleRss: Record<string, number> = {};
@@ -646,6 +688,11 @@ async function main(): Promise<void> {
         peakRss = Math.max(peakRss, rss);
         measured["procs.kiwi_peak"] = Math.max(measured["procs.kiwi_peak"] ?? 0, kiwis.length);
         measured["procs.daemons_peak"] = Math.max(measured["procs.daemons_peak"] ?? 0, kiwis.filter((p) => p.role === "daemon").length);
+        const listening = tcpListeners(procs.filter((p) => p.kind === "app" || p.kind === "kiwi").map((p) => p.pid));
+        if (listening) {
+          measured["net.tcp_listeners"] = Math.max(measured["net.tcp_listeners"] ?? 0, listening.length);
+          for (const l of listening) if (!ports.includes(l)) ports.push(l);
+        }
         measured["procs.deleted_exe"] = Math.max(measured["procs.deleted_exe"] ?? 0, procs.filter((p) => p.kind !== "other" && p.exe.endsWith(" (deleted)")).length);
         for (const p of procs) roleRss[p.kind === "app" ? "app" : p.role] = Math.max(roleRss[p.kind === "app" ? "app" : p.role] ?? 0, p.rssKb);
         measured["rss.app_total_mb"] = Math.max(measured["rss.app_total_mb"] ?? 0, Math.round(procs.filter((p) => p.kind === "app").reduce((s, p) => s + p.rssKb, 0) / 1024));
@@ -665,6 +712,7 @@ async function main(): Promise<void> {
         await Bun.sleep(Math.min(10_000, Math.max(2_000, workEnd - Date.now())));
       }
       clearInterval(sampler);
+      if (ports.length) notes.push(`The app or kiwi listened on TCP: ${ports.join(", ")}. Anything on this computer, or the network, can knock.`);
       clearInterval(diskSampler);
       await sample();
       const replied = readEvents(events).filter((e) => e.ev === "replied" && e.code === 0).length;
