@@ -9,6 +9,7 @@ pub mod agent_brief;
 pub mod agent_state;
 pub mod base_wire;
 pub mod brief;
+pub mod card;
 pub mod changes;
 pub mod checkpoint_schedule;
 pub mod checks;
