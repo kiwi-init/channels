@@ -17,6 +17,7 @@ pub mod delegation;
 pub mod duty;
 pub mod event_words;
 pub mod format;
+pub mod hook_text;
 pub mod js;
 pub mod member_record;
 pub mod membership;
@@ -43,6 +44,7 @@ pub mod stage;
 pub mod state;
 pub mod steps;
 pub mod task_snapshot;
+pub mod wake;
 pub mod wire;
 
 pub use state::ChannelState;
