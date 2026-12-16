@@ -86,6 +86,7 @@ pub fn recipe_for(
         "codex" => Some(Arc::new(super::codex::Codex::new(env))),
         "gemini" => Some(Arc::new(super::gemini::Gemini::new(env))),
         "grok" => Some(Arc::new(super::grok::Grok::new(env, dir))),
+        "mimo" => Some(Arc::new(super::mimo::Mimo::new(env, dir))),
         _ => None,
     }
 }
