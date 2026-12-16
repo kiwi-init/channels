@@ -143,7 +143,7 @@ function stageResources(): void {
     const sign = identity ? ["--options", "runtime", "--timestamp", "--entitlements", entitlements, "--sign", identity] : ["--sign", "-"];
     must("codesign", ["--force", ...sign, kiwi], "signing kiwi");
   }
-  fs.writeFileSync(path.join(resources, `${exe}.zst`), Bun.zstdCompressSync(fs.readFileSync(kiwi), { level: 15 }));
+  fs.writeFileSync(path.join(resources, `${exe}.zst`), Bun.zstdCompressSync(fs.readFileSync(kiwi), { level: kind === "release" ? 19 : 15 }));
   if (target === "win") return;
   const tools = [
     ["tmux", "bash scripts/build-tmux.sh dist/tmux"],
