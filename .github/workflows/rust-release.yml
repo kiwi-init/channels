@@ -2,7 +2,7 @@ name: rust-release
 
 # The Rust CLI (rust/), built as `channels` (installed beside `chn`, and `kiwi` for one release) for every platform kiwi ships on, the way a release ships it:
 # macOS arm64 and x64 signed with the Developer ID and notarized, Linux x64 and arm64 static
-# (musl), Windows x64 and arm64 with a static C runtime. Each binary must run and say the
+# (musl, built with cargo-zigbuild), Windows x64 and arm64 with a static C runtime. Each binary must run and say the
 # release's version (KIWI_VERSION), and stay under the size budget.
 #
 # release-build.yml calls this on every release and rehearsal while the TypeScript kiwi still
@@ -77,8 +77,11 @@ jobs:
           rustc --version
 
       - if: runner.os == 'Linux'
-        name: musl, for any C a dependency compiles
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends musl-tools
+        name: zig and cargo-zigbuild, the musl C toolchain for bundled SQLite
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install -q ziglang==0.17.1 cargo-zigbuild==0.25.0
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
 
       - name: Build
         working-directory: rust
@@ -88,7 +91,9 @@ jobs:
         run: |
           # The bin crate is channels (rust/channels); before that rename it was kiwi.
           bin=channels; [ -d channels ] || bin=kiwi
-          cargo build --release --locked -p "$bin" --target ${{ matrix.target }}
+          # Linux: static musl through zig's C toolchain (a static binary on every distro, no glibc NSS).
+          build=build; [ "${{ runner.os }}" != Linux ] || build=zigbuild
+          cargo "$build" --release --locked -p "$bin" --target ${{ matrix.target }}
           mkdir -p ../dist
           cp "target/${{ matrix.target }}/release/$bin${{ matrix.exe }}" "../dist/channels-${{ matrix.name }}${{ matrix.exe }}"
 
@@ -137,6 +142,12 @@ jobs:
             file "$f"
             ! ldd "$f" 2>/dev/null | grep -q "=>" || { echo "::error::the Linux kiwi links shared libraries"; ldd "$f"; exit 1; }
           fi
+
+      - if: runner.os != 'Windows' && hashFiles('rust/kiwi-cli/bench/measure.py') != ''
+        name: Per-command time and peak RSS (--version, a command, a hook), at most 4 MB
+        run: |
+          case "${{ matrix.name }}" in darwin-x64) arch -x86_64 /usr/bin/true 2>/dev/null || { echo "no Rosetta here: not measured"; exit 0; } ;; esac
+          python3 rust/kiwi-cli/bench/measure.py "dist/channels-${{ matrix.name }}" --runs 200 --budget-mb 4 --json "$RUNNER_TEMP/measure.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Pack and check the size budget
         working-directory: dist
