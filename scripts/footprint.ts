@@ -709,7 +709,7 @@ async function main(): Promise<void> {
       for (const h of workers) {
         const ended = await kiwi(["end", h, "footprint run: the work is done"], asLead);
         if (ended.code !== 0) notes.push(`\`kiwi end ${h}\` failed: ${(ended.err || ended.out).trim().slice(0, 300)}`);
-        else if (!/^ended @/m.test(ended.out)) notes.push(`\`kiwi end ${h}\` said: ${ended.out.trim().slice(0, 300)}`);
+        else if (!/^ended @/.test(ended.out) || ended.out.includes("stays")) notes.push(`\`kiwi end ${h}\` said: ${ended.out.trim().slice(0, 300)}`);
       }
       await until(
         async () => {

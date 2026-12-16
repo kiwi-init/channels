@@ -17,7 +17,7 @@ const OWN = new Set(["bin", "logs", "starting"]);
 /** How long a worktree must sit untouched before a sweep removes it: a new one is made before its runner is noted. */
 export const SWEEP_IDLE_MS = 30 * 60_000;
 
-const agentsRoot = (): string => join(home(), "agents");
+export const agentsRoot = (): string => join(home(), "agents");
 
 const git = (dir: string, ...args: string[]) => Bun.spawnSync(["git", "-C", dir, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
 

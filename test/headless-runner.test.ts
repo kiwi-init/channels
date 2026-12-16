@@ -8,6 +8,7 @@ import { fold, type Roster } from "@kiwi/core/state.ts";
 import { spawnOwnedSync } from "./owned.ts";
 import { briefText, nudge } from "../src/headless/brief.ts";
 import { agentEnv, backoff, kiwiShim, renudgeDelay } from "../src/headless/runner.ts";
+import { oneCase } from "../src/headless/process.ts";
 import { howMessagesReachYou, listenMode } from "../src/hooks/reach.ts";
 
 const ids: Record<string, Identity> = {};
@@ -133,6 +134,11 @@ describe("the runner's process plumbing", () => {
       '@echo off\r\nif not exist "C:\\Program Files\\kiwi\\kiwi.exe" goto installed\r\n"C:\\Program Files\\kiwi\\kiwi.exe" %*\r\nexit /b %errorlevel%\r\n:installed\r\n"C:\\Users\\me\\.kiwi\\bin\\kiwi.exe" %*\r\n',
     );
     expect(readFileSync(join(dir, "kiwi"), "utf8")).toStartWith("#!/bin/sh\n");
+  });
+
+  test("on Windows a harness gets one PATH: the agent's, not the inherited Path beside it", () => {
+    expect(oneCase({ Path: "C:\\old", HOME: "h", PATH: "C:\\shim;C:\\old" }, "win32")).toEqual({ HOME: "h", PATH: "C:\\shim;C:\\old" });
+    expect(oneCase({ Path: "a", PATH: "b" }, "linux")).toEqual({ Path: "a", PATH: "b" });
   });
 
   test("the shim never takes the installed kiwi's place", () => {
