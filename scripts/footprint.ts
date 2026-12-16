@@ -757,6 +757,8 @@ async function main(): Promise<void> {
       notes.push(`The agents never ran, so nothing past the install was measured: ${(e as Error).message.slice(0, 1500)}`);
       const tails = logTails(kiwiHome);
       if (tails.length) sections.push("### What kiwi logged before the agents failed", "", ...tails);
+      const heard = readText(events).trimEnd();
+      sections.push("### What the stub harness noted", "", "```", ...(heard ? heard.split(/\r?\n/).slice(-20) : ["(nothing: no stub harness ever started)"]), "```", "");
     }
 
     if (asLead) await kiwi(["run", "--stop"], asLead);
