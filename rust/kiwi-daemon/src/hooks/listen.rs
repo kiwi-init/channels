@@ -13,7 +13,10 @@ use super::procs::{self, Env, Procs};
 use super::seats::Ctx;
 use super::{Binding, Plan, SeatPlan, alias, as_option, channel_option, mc_bin, s, taken_text};
 use crate::Shared;
-use kiwi_core::hook_text::answer::{hand_over, message_unread, seat_budget, with_handed};
+use crate::doc_wakes::DocWakes;
+use kiwi_core::hook_text::answer::{
+    doc_unread, hand_over, message_unread, seat_budget, with_handed,
+};
 use kiwi_core::js;
 use kiwi_ipc::HookResult;
 use serde_json::{Map, Value, json};
@@ -219,7 +222,19 @@ pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookRe
     result
 }
 
+/// Someone wrote to one of these seats in a shared doc.
+fn docs_waiting(shared: &Shared, seats: &[&SeatPlan]) -> bool {
+    seats.iter().any(|seat| {
+        !DocWakes::new(&shared.home, &seat.alias, &seat.agent)
+            .pending()
+            .is_empty()
+    })
+}
+
 async fn has_news(shared: &Shared, plan: &Plan, seats: &[&SeatPlan]) -> bool {
+    if docs_waiting(shared, seats) {
+        return true;
+    }
     for seat in seats {
         let Some(s) = shared.session(&seat.alias, &seat.agent) else {
             continue;
@@ -273,6 +288,9 @@ async fn wait_and_tell(
                 if !session_up(&plan.who, peer) {
                     return HookResult::default();
                 }
+                if docs_waiting(shared, armed) {
+                    look = true;
+                }
                 if polled && last_poll.elapsed() >= Duration::from_millis(POLL_EVERY_MS) {
                     last_poll = Instant::now();
                     look = true;
@@ -297,28 +315,38 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan]) -> HookResult {
         };
         let mut guard = s.clone().lock_owned().await;
         guard.look_again();
-        if let Ok(u) = guard.unread(&shared.store, now, &plan.delivery).await {
-            if !u.messages.is_empty() {
-                found.push((*seat, guard, u));
-            }
+        let Ok(u) = guard.unread(&shared.store, now, &plan.delivery).await else {
+            continue;
+        };
+        let wakes = DocWakes::new(&shared.home, &seat.alias, &seat.agent);
+        let docs = wakes.pending();
+        if !u.messages.is_empty() || !docs.is_empty() {
+            found.push((*seat, guard, u, wakes, docs));
         }
     }
     let share = seat_budget(found.len().max(1) as i64);
     let mut blocks = vec![];
-    for (seat, mut s, u) in found {
+    for (seat, mut s, u, wakes, docs) in found {
         let me = s.me().to_string();
         let mc = seat.mc.as_str();
-        let head = listen_head(&seat.alias, mc, share, true);
+        let head = listen_head(&seat.alias, mc, share, !u.messages.is_empty());
         let waits = kiwi_core::format::handed_note(&u.state, &me, mc, &[], now);
         let items: Vec<_> = u
             .messages
             .iter()
             .map(|m| message_unread(m, mc, &u.state, &me))
+            .chain(docs.iter().map(|w| doc_unread(w, mc)))
             .collect();
         let room = share - len(&head) - 2 - waits.as_deref().map_or(0, |w| len(w) + 1);
         let hand = hand_over(&items, room.max(0), mc);
-        let shown: Vec<i64> = u.messages[..hand.count].iter().map(|m| m.seq).collect();
-        if hand.count == u.messages.len() {
+        let count = hand.count.min(u.messages.len());
+        let shown: Vec<i64> = u.messages[..count].iter().map(|m| m.seq).collect();
+        let shown_docs: Vec<String> = docs[..hand.count - count]
+            .iter()
+            .map(|w| w.block.clone())
+            .collect();
+        let _ = wakes.tell(&shown_docs);
+        if count == u.messages.len() {
             s.commit(&shared.store, &u, None).await;
         } else if let Some(last) = shown.last() {
             s.commit(&shared.store, &u, Some(*last)).await;

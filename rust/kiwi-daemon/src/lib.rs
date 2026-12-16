@@ -9,6 +9,7 @@ pub mod agent;
 mod builtin;
 mod clock;
 pub mod cmds;
+pub mod doc_wakes;
 mod home;
 pub mod hooks;
 pub mod keys;
