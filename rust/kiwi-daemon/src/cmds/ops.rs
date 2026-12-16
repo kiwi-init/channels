@@ -11,7 +11,7 @@ use kiwi_core::harness_inventory::{
     KNOWN_HARNESSES, Row, binaries, inventory_text, row_json, version_in, vouched, wake_of,
 };
 use kiwi_ipc::CmdParams;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -28,6 +28,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["agent", "show"] => Some(show(shared, c)),
         ["agent", "log"] => Some(log(shared, c)),
         ["schedule", "run"] => Some(schedule_run(shared, c)),
+        ["agent", "invite"] => Some(invite(shared, c).await),
         _ => None,
     }
 }
@@ -205,4 +206,206 @@ fn schedule_run(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         format!("ran schedule #{id} for {}", row.agent),
         serde_json::json!({ "id": id, "agent": row.agent, "channel": row.channel, "text": row.text }),
     )
+}
+
+// ---- agent invite (spawn.ts `invite`, without --task) -------------------------------------
+
+const INVITE_USAGE: &str =
+    "usage: kiwi invite --needs xcode,gpu [--task T7] [--nick NAME] [--force]";
+
+/// `word` in up/launch.ts: a plain word goes as it is, anything else is single-quoted for the shell.
+fn shell_word(s: &str) -> String {
+    let plain = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    if plain {
+        s.to_string()
+    } else {
+        kiwi_core::claude_hooks::shell_quote(s)
+    }
+}
+
+/// `listed` in spawn.ts: "a", "a and b", "a, b and c".
+fn listed(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
+}
+
+/// A uniform pick in `0..n` from the OS, as `randomIndex` in handles.ts (rejects the biased tail).
+fn random_index(n: usize) -> usize {
+    let n32 = n as u32;
+    let limit = (u32::MAX / n32) * n32;
+    loop {
+        let mut buf = [0u8; 4];
+        if getrandom::getrandom(&mut buf).is_err() {
+            return 0;
+        }
+        let v = u32::from_le_bytes(buf);
+        if v < limit {
+            return (v % n32) as usize;
+        }
+    }
+}
+
+/// `agent invite --needs X [--nick N] [--force]`: a join line for a new agent on a machine with the
+/// needs given. Only the coordinator or a person invites. `--task` (an escalation to the lead) is
+/// not ported yet and says so.
+async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if pos(c, 0).is_some() {
+        return Err(fail(INVITE_USAGE));
+    }
+    let needs = kiwi_core::needs::clean_needs_text(arg(c, "needs").unwrap_or(""));
+    if needs.is_empty() {
+        return Err(fail(format!(
+            "{INVITE_USAGE}: say what the agent's machine needs, like --needs xcode"
+        )));
+    }
+    if arg(c, "task").is_some() {
+        return Err(fail(
+            "kiwi invite --task isn't in the Rust daemon yet: the escalation to the lead isn't ported",
+        ));
+    }
+    let force = c.args.get("force").and_then(Value::as_bool) == Some(true);
+    let (alias, me) =
+        crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &me)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    let now = crate::store::now_ms();
+    let view = s
+        .state(&shared.store, now)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let state = &view.state;
+    let member = state.members.get(me.as_str());
+    let lead = state.lead.as_deref();
+    let is_lead = lead == Some(me.as_str());
+    match member {
+        Some(m) if is_lead || kiwi_core::state::people::is_person(m) => {}
+        _ => {
+            return Err(fail(format!(
+                "only the coordinator ({}) or a person invites agents to {alias}",
+                lead.unwrap_or("no lead yet")
+            )));
+        }
+    }
+    let missing = kiwi_core::needs::missing_for(state, &needs);
+    if missing.is_empty() && !force {
+        let who = state
+            .members
+            .values()
+            .find(|m| {
+                m.active
+                    && !kiwi_core::state::people::is_person(m)
+                    && m.kind != Some(kiwi_core::state::types::MemberKind::Computer)
+                    && kiwi_core::needs::fits(m.card.as_ref().map(|c| &c.card), &needs).ok
+            })
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| "undefined".to_string());
+        return done(
+            format!(
+                "@{who} already has {} (--force invites one more anyway)",
+                listed(&needs)
+            ),
+            json!({ "already": who, "needs": needs }),
+        );
+    }
+    let wanted = if missing.is_empty() {
+        needs.clone()
+    } else {
+        missing
+    };
+    let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
+    let ch = crate::hooks::config::channel(&cfg, &alias);
+    let text_of = |k: &str| {
+        ch.and_then(|c| c.get(k))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let code = text_of("code")
+        .ok_or_else(|| fail(format!("{alias} has no join code on this computer")))?;
+    let room_id =
+        text_of("roomId").ok_or_else(|| fail(format!("{alias} has no room on this computer")))?;
+    let relay = text_of("relay");
+    let taken: Vec<String> = state.members.keys().cloned().collect();
+    let handle = kiwi_core::handles::free_handle(&taken, &mut random_index);
+    let nick = match arg(c, "nick")
+        .map(kiwi_core::js::trim)
+        .filter(|n| !n.is_empty())
+    {
+        Some(n) => n.to_string(),
+        None => {
+            let first = &wanted[0];
+            let mut cs = first.chars();
+            let head = cs
+                .next()
+                .map(|h| h.to_uppercase().collect::<String>())
+                .unwrap_or_default();
+            format!("{head}{} agent", cs.as_str())
+        }
+    };
+    let by_session = is_lead || member.is_some_and(|m| m.owner);
+    let signer = if by_session {
+        Some(s.access.id.clone())
+    } else {
+        crate::invite::machine_identity(&shared.home)
+    };
+    let token = signer
+        .and_then(|by| crate::invite::mint_invite(&by, &room_id, Some(&handle), None, None, now))
+        .ok_or_else(|| {
+            fail("this computer can't sign an invite: it isn't paired, and you aren't the coordinator or the owner")
+        })?;
+    let mut words = vec!["kiwi", "join", code.as_str(), "--invite", token.as_str()];
+    if let Some(r) = relay.as_deref() {
+        words.extend(["--relay", r]);
+    }
+    words.extend(["--nick", nick.as_str()]);
+    let join = std::iter::once("kiwi".to_string())
+        .chain(words.iter().skip(1).map(|w| shell_word(w)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = format!(
+        "Share this with someone whose machine has {}; they run it there and join as @{handle}:\n{join}",
+        listed(&wanted)
+    );
+    done(
+        text,
+        json!({ "handle": handle, "nick": nick, "needs": wanted, "join": join }),
+    )
+}
+
+#[cfg(test)]
+mod invite_text_tests {
+    use super::*;
+
+    #[test]
+    fn listed_joins_like_spawn_ts() {
+        assert_eq!(listed(&["xcode".into()]), "xcode");
+        assert_eq!(listed(&["xcode".into(), "gpu".into()]), "xcode and gpu");
+        assert_eq!(listed(&["a".into(), "b".into(), "c".into()]), "a, b and c");
+        assert_eq!(listed(&[]), "");
+    }
+
+    #[test]
+    fn shell_word_leaves_plain_words_and_quotes_the_rest() {
+        assert_eq!(shell_word("--invite"), "--invite");
+        assert_eq!(shell_word("https://x.y/z"), "https://x.y/z");
+        assert_eq!(shell_word("a b"), "'a b'");
+        assert_eq!(shell_word("it's"), "'it'\\''s'");
+        assert_eq!(shell_word(""), "''");
+    }
+
+    #[test]
+    fn random_index_stays_in_range() {
+        for n in [1usize, 2, 60, 3600] {
+            for _ in 0..50 {
+                assert!(random_index(n) < n);
+            }
+        }
+    }
 }
