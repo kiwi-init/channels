@@ -154,7 +154,9 @@ pub fn rewrite(args: &[String]) -> Option<(Vec<String>, String)> {
         let words = rest.iter().filter(|a| !a.starts_with('-')).count();
         // The daemon sorts a setting (flow, role.*) from a memory note by its key.
         if clear || words >= 2 || rest.iter().any(|a| a == "--file" || a == "--ttl") {
-            vec!["note".into()]
+            return Some(finish(args, at, vec!["note".into()], 0)).map(|(argv, said)| {
+                (join_note_value(argv, at), said)
+            });
         } else {
             vec!["memory".into()]
         }
@@ -165,6 +167,45 @@ pub fn rewrite(args: &[String]) -> Option<(Vec<String>, String)> {
         simple(old)?.iter().map(|s| s.to_string()).collect()
     };
     Some(finish(args, at, new, 0))
+}
+
+/// `note KEY some words here`: the words after the key are one value, the way a
+/// shell would have quoted them. Options and their values keep their place.
+fn join_note_value(argv: Vec<String>, at: usize) -> Vec<String> {
+    const WITH_VALUE: &[&str] = &["--ttl", "--file"];
+    let (head, tail) = argv.split_at(at + 1);
+    let mut key: Option<String> = None;
+    let mut words: Vec<String> = Vec::new();
+    let mut flags: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < tail.len() {
+        let a = tail[i].as_str();
+        if WITH_VALUE.contains(&a) {
+            flags.push(a.to_string());
+            if let Some(v) = tail.get(i + 1) {
+                flags.push(v.clone());
+            }
+            i += 2;
+            continue;
+        }
+        if a.starts_with('-') {
+            flags.push(a.to_string());
+        } else if key.is_none() {
+            key = Some(a.to_string());
+        } else {
+            words.push(a.to_string());
+        }
+        i += 1;
+    }
+    let mut out: Vec<String> = head.to_vec();
+    if let Some(k) = key {
+        out.push(k);
+    }
+    if !words.is_empty() {
+        out.push(words.join(" "));
+    }
+    out.extend(flags);
+    out
 }
 
 fn finish(args: &[String], at: usize, new: Vec<String>, skip: usize) -> (Vec<String>, String) {

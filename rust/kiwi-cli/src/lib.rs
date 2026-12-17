@@ -39,6 +39,9 @@ pub fn invoked_as(argv0: &str) -> &str {
     file.strip_suffix(".exe").unwrap_or(file)
 }
 
+/// The full help (`help all`): the lines the TS CLI prints, kept in step with its help text.
+const HELP_ALL: &str = include_str!("help_all.txt");
+
 /// Run one command line started under `name`. Returns the exit code.
 pub fn run_as(name: &str, args: &[String]) -> i32 {
     // The hook fast path: no argument parser, no allocation it doesn't need.
@@ -53,7 +56,18 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         return 0;
     }
     let no_color = args.iter().any(|a| a == "--no-color");
+    // `help all`: every command in one screen, the TS CLI's full help text.
+    if let Some(at) = aliases::command_index(args)
+        && args[at] == "help"
+        && args.get(at + 1).map(String::as_str) == Some("all")
+    {
+        println!("{}", HELP_ALL.replace("{VERSION}", VERSION));
+        return 0;
+    }
     let mut argv: Vec<String> = args.to_vec();
+    if let Some(code) = refuse_gone_ask_flags(args) {
+        return code;
+    }
     if let Some((new, spelling)) = aliases::rewrite(args) {
         // `status`, `who`, … are spellings of the dashboard, not retired names: no notice.
         let old = &args[aliases::command_index(args).unwrap_or(0)];
@@ -287,7 +301,12 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
     let text = r.get("text").and_then(Value::as_str);
     let data = r.get("data").filter(|d| !d.is_null());
     let mut out = std::io::stdout().lock();
-    if json {
+    if json && r.get("lines").and_then(Value::as_bool) == Some(true) {
+        // JSON Lines: the reply's text is already one JSON value per line.
+        if let Some(t) = text.filter(|t| !t.is_empty()) {
+            let _ = writeln!(out, "{t}");
+        }
+    } else if json {
         let v = match (data, text) {
             (Some(d), _) => d.clone(),
             (None, Some(t)) => serde_json::json!({ "text": t }),
@@ -297,7 +316,8 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
     } else if let Some(t) = text {
         if !t.is_empty() {
             let t = output::paint_text(style, t);
-            let _ = if t.ends_with('\n') {
+            let raw = r.get("raw").and_then(Value::as_bool) == Some(true);
+            let _ = if raw || t.ends_with('\n') {
                 write!(out, "{t}")
             } else {
                 writeln!(out, "{t}")
@@ -367,6 +387,32 @@ fn near_command(word: &str, names: &[String]) -> Option<String> {
         }
     }
     if tied { None } else { best.cloned() }
+}
+
+/// The check flags of `ask-human` were removed (#3930 §5). Each one used in a call is
+/// refused before anything is posted, with what replaces it.
+fn refuse_gone_ask_flags(args: &[String]) -> Option<i32> {
+    const GONE: &[&str] = &["--check", "--decider", "--artifact", "--replaces"];
+    if aliases::command_index(args).map(|i| args[i].as_str()) != Some("ask-human") {
+        return None;
+    }
+    let used: Vec<&str> = GONE
+        .iter()
+        .copied()
+        .filter(|g| args.iter().any(|a| a == g))
+        .collect();
+    if used.is_empty() {
+        return None;
+    }
+    let names = used.join(", ");
+    let verb = if used.len() == 1 { "is gone" } else { "are gone" };
+    let _ = writeln!(
+        std::io::stderr(),
+        "kiwi: {names} {verb}, and nothing was posted. Kiwi no longer blocks a merge on the host. \
+         To hold a task, give it on the question with --holds T7; the lead or a person makes it a \
+         step with: kiwi task steps T7 add \"words\" --answered N --before ID"
+    );
+    Some(1)
 }
 
 fn usage(e: clap::Error, argv: &[String]) -> i32 {

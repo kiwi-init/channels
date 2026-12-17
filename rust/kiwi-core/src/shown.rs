@@ -194,6 +194,39 @@ pub fn format_shown(
             ));
         }
     }
+    // The rest of the thread: messages in its root's thread that are neither this one,
+    // what it answers, nor its replies (messageCommands.show).
+    let root = state.thread_of.get(&m.seq).copied().unwrap_or(m.seq);
+    let near: Vec<i64> = std::iter::once(m.seq)
+        .chain(m.re.iter().flatten().copied())
+        .chain(
+            messages
+                .iter()
+                .filter(|x| x.re.as_deref().is_some_and(|re| re.contains(&m.seq)))
+                .map(|x| x.seq),
+        )
+        .collect();
+    let rest: Vec<&Message> = messages
+        .iter()
+        .filter(|x| {
+            let in_thread = state.thread_of.get(&x.seq).copied().unwrap_or(x.seq) == root
+                || x.seq == root;
+            in_thread
+                && !near.contains(&x.seq)
+                && !ignored(state.trust.get(&x.seq).copied())
+        })
+        .collect();
+    if !rest.is_empty() {
+        out.push(format!("the rest of thread #{root}:"));
+        for x in rest {
+            out.push(format!(
+                "  #{} {}: {}",
+                x.seq,
+                who(&x.from, Some(state), None),
+                inline_text(&x.body, 140)
+            ));
+        }
+    }
     out.join("\n")
 }
 
