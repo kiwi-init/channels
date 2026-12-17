@@ -358,6 +358,22 @@ impl Session {
         Ok(head)
     }
 
+    /// commitDelivered (hooks/delivered.ts): the seat's cursor moves up to what its listeners
+    /// handed the session, and the relay hears it read.
+    pub async fn commit_delivered(&mut self, store: &Store, upto: i64) {
+        let me = self.me().to_string();
+        let behind = store
+            .cursor_read(&self.home, &self.alias, &me)
+            .ok()
+            .flatten()
+            .unwrap_or(0)
+            < upto;
+        if behind {
+            let _ = store.cursor_write(&self.home, &self.alias, &me, upto);
+        }
+        self.mark_read(upto).await;
+    }
+
     /// history.ts markRead: tell the relay this seat read up to `seq`, once per new high
     /// mark. A relay without `/read` is asked no more.
     pub async fn mark_read(&mut self, seq: i64) {
