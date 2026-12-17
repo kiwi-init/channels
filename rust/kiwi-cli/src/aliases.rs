@@ -150,16 +150,10 @@ pub fn rewrite(args: &[String]) -> Option<(Vec<String>, String)> {
         }
     } else if old == "note" {
         // note · note KEY · note KEY VALUE · note KEY --clear
-        let clear = rest.iter().any(|a| a == "--clear");
-        let words = rest.iter().filter(|a| !a.starts_with('-')).count();
-        // The daemon sorts a setting (flow, role.*) from a memory note by its key.
-        if clear || words >= 2 || rest.iter().any(|a| a == "--file" || a == "--ttl") {
-            return Some(finish(args, at, vec!["note".into()], 0)).map(|(argv, said)| {
-                (join_note_value(argv, at), said)
-            });
-        } else {
-            vec!["memory".into()]
-        }
+        // The daemon sorts a setting (flow, role.*) from a memory note by its key, and bare
+        // `note` lists both (facts.ts).
+        return Some(finish(args, at, vec!["note".into()], 0))
+            .map(|(argv, said)| (join_note_value(argv, at), said));
     } else if old == "daemon" && rest.is_empty() {
         // Service managers run plain `kiwi daemon`: that keeps running it.
         return None;
@@ -274,8 +268,8 @@ mod tests {
         assert_eq!(re("lock"), None);
         assert_eq!(re("lock take x"), None);
         assert_eq!(re("unlock build").as_deref(), Some("lock release build"));
-        assert_eq!(re("note").as_deref(), Some("memory"));
-        assert_eq!(re("note k").as_deref(), Some("memory k"));
+        assert_eq!(re("note").as_deref(), Some("note"));
+        assert_eq!(re("note k").as_deref(), Some("note k"));
         assert_eq!(re("note k v").as_deref(), Some("note k v"));
         assert_eq!(re("note k --clear").as_deref(), Some("note k --clear"));
     }

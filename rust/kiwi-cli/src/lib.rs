@@ -65,13 +65,25 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         return 0;
     }
     let mut argv: Vec<String> = args.to_vec();
+    // `memory KEY VALUE…` (as the TypeScript kiwi took it) is `memory set KEY VALUE…`.
+    if let Some(at) = aliases::command_index(args)
+        && args[at] == "memory"
+        && let Some(key) = args.get(at + 1)
+        && !key.starts_with('-')
+        && !matches!(key.as_str(), "set" | "clear" | "compact" | "help")
+        && args[at + 2..].iter().any(|a| !a.starts_with('-'))
+    {
+        argv.insert(at + 1, "set".into());
+    }
+    let args: &[String] = &argv.clone();
     if let Some(code) = refuse_gone_ask_flags(args) {
         return code;
     }
     if let Some((new, spelling)) = aliases::rewrite(args) {
         // `status`, `who`, … are spellings of the dashboard, not retired names: no notice.
         let old = &args[aliases::command_index(args).unwrap_or(0)];
-        if !aliases::is_dashboard_spelling(old) {
+        // `note KEY words…` only joins its words: the same command, no notice.
+        if !aliases::is_dashboard_spelling(old) && spelling.split(' ').nth(1) != Some(old.as_str()) {
             let s = Style::stderr(no_color);
             let _ = writeln!(
                 std::io::stderr(),

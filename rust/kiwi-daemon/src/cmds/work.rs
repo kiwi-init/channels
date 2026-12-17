@@ -212,12 +212,15 @@ async fn memory_set(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 /// `note KEY [VALUE]` (facts.ts `note`): a setting (flow, role.*, route.*) is kept under its key
 /// as it is; any other key is a memory note.
 async fn note(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let Some(key) = pos(c, 0) else {
-        return Err(fail(
-            "usage: channels note KEY [VALUE] [--ttl 7d] [--clear]",
-        ));
-    };
     let clear = c.args.get("clear").and_then(Value::as_bool) == Some(true);
+    let Some(key) = pos(c, 0) else {
+        if clear || arg(c, "ttl").is_some() {
+            return Err(fail(
+                "usage: kiwi note KEY --clear, or kiwi note KEY VALUE --ttl 7d",
+            ));
+        }
+        return note_all(shared, c).await;
+    };
     if !kiwi_core::memory::is_setting_key(key) {
         return if clear {
             memory_clear(shared, c).await
@@ -263,6 +266,49 @@ async fn note(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         Some(f) => done(f.value.clone(), Value::Null),
         None => Err(fail_exit(format!("no setting \"{key}\""), 2)),
     }
+}
+
+/// facts.ts `all`: the memory notes, then the settings kept under a key.
+async fn note_all(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    use kiwi_core::format::{ago, clean_body, left};
+    use kiwi_core::membership::inline_text;
+    let seat = seat(shared, c)?;
+    let view = view_of(shared, &seat).await?;
+    let now = crate::store::now_ms();
+    let mut settings: Vec<_> = view
+        .state
+        .facts
+        .values()
+        .filter(|f| kiwi_core::memory::is_setting_key(&f.key))
+        .cloned()
+        .collect();
+    settings.sort_by(|a, b| a.key.cmp(&b.key));
+    let mut out = vec![];
+    if !memory_of(&view.state.facts).is_empty() || settings.is_empty() {
+        let listed = Box::pin(memory(shared, c)).await?;
+        out.push(listed["text"].as_str().unwrap_or_default().to_string());
+    }
+    if !settings.is_empty() {
+        let mut lines = vec!["settings:".to_string()];
+        for f in &settings {
+            let remain = f.expires.map(|e| format!(", {}", left(e, now))).unwrap_or_default();
+            let body = clean_body(&f.value);
+            let mut ls = body.split('\n');
+            let head = format!(
+                "{} = {}  ({}, {}{remain})",
+                inline_text(&f.key, 200),
+                ls.next().unwrap_or(""),
+                inline_text(&f.by, 40),
+                ago(f.ts, now)
+            );
+            lines.push(format!("  {head}"));
+            for l in ls {
+                lines.push(format!("    │ {l}"));
+            }
+        }
+        out.push(lines.join("\n"));
+    }
+    done(out.join("\n"), Value::Null)
 }
 
 async fn memory_clear(shared: &Arc<Shared>, c: &CmdParams) -> Out {
