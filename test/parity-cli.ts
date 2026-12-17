@@ -30,7 +30,7 @@ const joins = args[0] === "join" || (args[0] === "channel" && args[1] === "join"
 if ((args[0] === "loop" && !args.includes("--stop")) || waits || joins) {
   // The Rust CLI doesn't start a daemon on its own, and these run inside it.
   const home = process.env["KIWI_HOME"];
-  if (joins && home && !existsSync(join(home, "daemon.sock"))) run(["daemon", "start"], "");
+  if ((joins || waits) && home && !existsSync(join(home, "daemon.sock"))) run(["daemon", "start"], "");
   const child = Bun.spawn([bin, ...args], { env: process.env, cwd: process.cwd(), stdin: "ignore", stdout: "inherit", stderr: joins ? "pipe" : "inherit" });
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => child.kill(sig));
   if (child.stderr instanceof ReadableStream) {

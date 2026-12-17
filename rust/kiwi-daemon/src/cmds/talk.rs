@@ -235,7 +235,9 @@ fn message_at(url: &str) -> Option<(String, i64)> {
     let seq = m.strip_prefix("m=")?;
     let ok_code = !code.is_empty()
         && code.len() <= 64
-        && code.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+        && code
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
     let ok_seq = !seq.is_empty()
         && seq.len() <= 15
         && !seq.starts_with('0')
@@ -259,7 +261,9 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 .and_then(Value::as_object)
                 .map(|chs| {
                     chs.iter()
-                        .filter(|(_, ch)| ch.get("code").and_then(Value::as_str) == Some(code.as_str()))
+                        .filter(|(_, ch)| {
+                            ch.get("code").and_then(Value::as_str) == Some(code.as_str())
+                        })
                         .map(|(a, _)| a.clone())
                         .collect()
                 })
@@ -1313,7 +1317,8 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             )
         };
         let mut text = format!(
-            "sent #{seq} to {lead}, the Lead{carries}{held_text}: your personality doesn't ask people, so the Lead {next}; {hint}"
+            "sent #{seq} to {lead}, the Lead{carries}{held_text}: your personality doesn't ask people, so the Lead {next}; {}",
+            hint.replacen("their answer", "the answer", 1)
         );
         let view = s
             .state(&shared.store, now_ms())
@@ -1881,7 +1886,11 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "listen without --now isn't in the Rust daemon yet (it streams); use listen --now",
         ));
     }
-    let set = |k: &str| c.args.get(k).is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+    let set = |k: &str| {
+        c.args
+            .get(k)
+            .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
+    };
     if set("once") || set("timeout") {
         return Err(fail("--now doesn't wait: leave out --once and --timeout"));
     }
@@ -1913,7 +1922,15 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             kiwi_core::format::delivered_message(m, "channels", trust, Some(&u.state), Some(&me))
         })
         .collect();
-    let data = serde_json::to_value(&u.messages).map_err(|e| fail(e.to_string()))?;
+    let mut data = serde_json::to_value(&u.messages).map_err(|e| fail(e.to_string()))?;
+    // A browser handoff's link is the person's alone: it stays out of every printed view.
+    if let Some(list) = data.as_array_mut() {
+        for m in list {
+            if let Some(h) = m.get_mut("handoff").and_then(Value::as_object_mut) {
+                h.remove("url");
+            }
+        }
+    }
     let seqs: Vec<i64> = u.messages.iter().map(|m| m.seq).collect();
     crate::session::resolve::note_heard(
         &shared.home,

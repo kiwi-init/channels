@@ -246,6 +246,13 @@ async fn note(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         let ttl = ttl_raw
             .map(|raw| parse_duration(raw).map_err(fail))
             .transpose()?;
+        if let (Some(raw), Some(secs)) = (ttl_raw, ttl) {
+            if secs <= 0 {
+                return Err(fail(format!(
+                    "--ttl {raw} would forget it at once: say how long to keep it (try 30m, 2h, 7d), or leave --ttl out to keep it"
+                )));
+            }
+        }
         let mut s = seat.lock().await;
         s.set_fact(&shared.store, key, &value, ttl)
             .await
@@ -327,7 +334,10 @@ async fn memory_clear(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let seat = seat(shared, c)?;
     let view = view_of(shared, &seat).await?;
     let Some(had) = memory_note(&view.state.facts, &topic) else {
-        return Err(fail(format!("no memory note \"{topic}\" to forget")));
+        return Err(fail_exit(
+            format!("no memory note \"{topic}\" to forget"),
+            2,
+        ));
     };
     let mut s = seat.lock().await;
     let seq = s

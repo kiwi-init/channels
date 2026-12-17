@@ -162,7 +162,7 @@ pub fn use_channel(home: &Path, c: &CmdParams) -> Out {
     let dir = cwd.to_string_lossy().into_owned();
     if seats::seat_held_away(&cfg, alias, &name, &x) {
         return Err(fail(format!(
-            "{name} in {alias} is held by its loop on this computer"
+            "{name} in {alias} is held by its loop between sessions: nothing reads its messages or moves its cursor until the loop hands it to a session"
         )));
     }
     let mut b = Binding::new();
@@ -1612,6 +1612,10 @@ async fn join_code(
     if auto || invite_path {
         done_asking();
     }
+    // identities.ts: a key kept the old way (identities/<name>.json) moves under its room.
+    if !j::identity_path(home, &room, &id.name).exists() {
+        j::save_identity(home, &room, &id).map_err(die)?;
+    }
     let joined = j::Joined {
         id: id.clone(),
         owner_pk: pinned.owner_pk.clone(),
@@ -2070,7 +2074,7 @@ fn settle_in(
     }
     if seats::seat_held_away(&cfg, alias, name, &x) {
         f.err(&format!(
-            "channels: not binding {dir}: {name} in {alias} is held by its loop on this computer"
+            "channels: not binding {dir}: {name} in {alias} is held by its loop between sessions: nothing reads its messages or moves its cursor until the loop hands it to a session"
         ));
     } else if !seats::bind_directory(&x, &dir, b, opened) {
         f.err(&if seats::too_broad(&x, &dir) {

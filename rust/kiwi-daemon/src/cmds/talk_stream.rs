@@ -140,7 +140,11 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
                 json!({ "text": "", "stderr": format!("channels: {}", refusal_text(r, &alias, &agent)), "exit": 1 }),
             );
         }
-        let n = hand(shared, &seat, &alias, &agent, &mc, c, f, None).await?;
+        // A relay that is down (or not up yet) doesn't end a listener: it keeps trying (#reconnect).
+        let n = match hand(shared, &seat, &alias, &agent, &mc, c, f, None).await {
+            Err(e) if mode != Mode::Read && e.error.starts_with("couldn't reach ") => 0,
+            r => r?,
+        };
         if n > 0 {
             got += n;
             first_at.get_or_insert_with(Instant::now);
