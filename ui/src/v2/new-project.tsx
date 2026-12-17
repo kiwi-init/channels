@@ -67,7 +67,7 @@ function keepPick(pick: Pick): void {
 }
 
 /** Where the orchestrator runs: started here by spawn, or invited from anywhere with a join command. */
-export type Where = "here" | "invite"
+type Where = "here" | "invite"
 
 interface Pick {
   folder: string
