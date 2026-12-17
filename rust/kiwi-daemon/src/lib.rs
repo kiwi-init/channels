@@ -18,6 +18,7 @@ pub mod hooks;
 pub mod host;
 pub mod invite;
 pub mod keys;
+pub mod live;
 pub mod lock;
 pub mod loops;
 pub mod minisign;
@@ -113,6 +114,45 @@ pub struct Shared {
     me: std::sync::Weak<Shared>,
 }
 
+/// A session's way to its seat's stream: the agent this daemon hosts for it, in that room.
+struct SeatPeek {
+    shared: std::sync::Weak<Shared>,
+    alias: String,
+    agent: String,
+    room: String,
+    /// When a peek that found no hosted seat last looked for new ones (ms).
+    synced_at: Mutex<i64>,
+}
+
+/// A session with no hosted seat looks for new seats at most this often.
+const SYNC_GAP_MS: i64 = 5_000;
+
+impl live::Peek for SeatPeek {
+    fn peek(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<live::Probe>> + Send + '_>> {
+        Box::pin(async move {
+            let shared = self.shared.upgrade()?;
+            let Some(h) = shared.agent(&self.alias, &self.agent) else {
+                // A seat joined since the clock last looked (sync_seats every 30 s): open it
+                // now, so the next command finds its stream. This one asks the relay.
+                let now = store::now_ms();
+                let mut at = self.synced_at.lock().unwrap();
+                if now - *at >= SYNC_GAP_MS {
+                    *at = now;
+                    drop(at);
+                    shared.sync_seats();
+                }
+                return None;
+            };
+            if h.spec.seat.as_ref()?.room != self.room {
+                return None;
+            }
+            h.peek().await
+        })
+    }
+}
+
 impl Shared {
     /// The seat's session in the daemon, opened from config.json and its key on first use.
     pub fn session(&self, alias: &str, agent: &str) -> Option<crate::SeatSession> {
@@ -128,9 +168,15 @@ impl Shared {
         }
         .identity(&room, agent)?;
         let access = crate::session::history::Access::from_channel(&ch, id)?;
-        let s = Arc::new(tokio::sync::Mutex::new(
-            crate::session::state::Session::new(alias, self.home.clone(), access),
-        ));
+        let mut session = crate::session::state::Session::new(alias, self.home.clone(), access);
+        session.live = Some(Box::new(SeatPeek {
+            shared: self.me.clone(),
+            alias: alias.to_string(),
+            agent: agent.to_string(),
+            room,
+            synced_at: Mutex::new(0),
+        }));
+        let s = Arc::new(tokio::sync::Mutex::new(session));
         Some(
             self.sessions
                 .lock()

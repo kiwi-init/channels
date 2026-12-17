@@ -314,13 +314,19 @@ async fn open_room(
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
     let mut heard = tokio::time::Instant::now();
+    // Pongs owed to this loop's own keep-alive pings: those stay here. Any other pong
+    // answers a seat's probe (live.rs), and the relay answers pings in order.
+    let mut kept = 0u32;
     loop {
         tokio::select! {
             m = rx.next() => match m {
                 Some(Ok(WsMessage::Text(t))) => {
                     heard = tokio::time::Instant::now();
                     let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
-                    if v.get("t").and_then(Value::as_str) == Some("pong") { continue }
+                    if v.get("t").and_then(Value::as_str) == Some("pong") && kept > 0 {
+                        kept -= 1;
+                        continue;
+                    }
                     if events.send(LinkEvent::Frame(v)).await.is_err() { return (1000, "seat dropped".into(), true) }
                 }
                 Some(Ok(WsMessage::Close(c))) => {
@@ -336,7 +342,9 @@ async fn open_room(
             },
             _ = ping.tick() => {
                 if heard.elapsed() > SILENT_FOR { return (4001, "silent".into(), true) }
-                let _ = tx.send(WsMessage::Text(r#"{"t":"ping"}"#.into())).await;
+                if tx.send(WsMessage::Text(crate::live::PING.into())).await.is_ok() {
+                    kept += 1;
+                }
             }
         }
     }

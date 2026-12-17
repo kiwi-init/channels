@@ -236,10 +236,10 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
                                 }
                             },
                             (None, Some(ch)) => if let (Some(r), Some(f)) = (rooms.get(&ch), v.get("f").and_then(Value::as_str)) {
+                                // A room's pong answers a seat's probe (live.rs): the
+                                // mux's own keep-alive pongs come without a channel.
                                 if let Ok(frame) = serde_json::from_str::<Value>(f) {
-                                    if frame.get("t").and_then(Value::as_str) != Some("pong") {
-                                        let _ = r.p.events.send(LinkEvent::Frame(frame)).await;
-                                    }
+                                    let _ = r.p.events.send(LinkEvent::Frame(frame)).await;
                                 }
                             },
                             _ => {}

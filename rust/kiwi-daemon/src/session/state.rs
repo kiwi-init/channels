@@ -62,6 +62,12 @@ pub struct Session {
     pub seen_marks: serde_json::Map<String, Value>,
     /// The owner's settings ask for packed (deflated) payloads.
     pub(crate) packs: bool,
+    /// The seat's live stream in this daemon, when it hosts one (state.ts daemonPeek).
+    pub live: Option<Box<dyn crate::live::Peek>>,
+    /// What the stream said at the last sync.
+    seen: Option<crate::live::Probe>,
+    /// The stream's roster/info changes this session's roster and floors were read at.
+    changes_at: Option<u64>,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -103,6 +109,9 @@ impl Session {
             roster_checked_at: 0,
             seen_marks: serde_json::Map::new(),
             packs: false,
+            live: None,
+            seen: None,
+            changes_at: None,
         }
     }
 
@@ -240,14 +249,22 @@ impl Session {
         let first = log.first().map(|m| m.seq);
         let floor = self.base.as_ref().map(|b| b.n).unwrap_or(0);
         let holed = first.is_some_and(|f| f > floor + 1);
-        // state.ts `current`: the room's head (one GET /, which no history read counts
-        // against) says the log already holds everything. Only then is the log trusted
-        // without a /messages read; otherwise every command reads history, and the relay
-        // answers "too many history reads" at 120 a minute.
-        let head = super::info::head(&self.access).await.ok();
-        let current = !holed
-            && head.is_some_and(|h| h <= last_seq(&log))
-            && last_seq(&log) >= self.owed;
+        // state.ts `current`: the room's head says the log already holds everything. Only
+        // then is the log trusted without a /messages read; otherwise every command reads
+        // history, and the relay answers "too many history reads" at 120 a minute. The
+        // seat's live stream in this daemon knows the head without asking the relay (the
+        // daemon's peek); a seat with none asks with one GET /, which no history read
+        // counts against.
+        self.seen = match &self.live {
+            Some(l) => l.peek().await,
+            None => None,
+        };
+        let head = match self.seen {
+            Some(p) => Some(p.head),
+            None => super::info::head(&self.access).await.ok(),
+        };
+        let current =
+            !holed && head.is_some_and(|h| h <= last_seq(&log)) && last_seq(&log) >= self.owed;
         if !current && (holed || !self.fetched || last_seq(&log) < self.owed) {
             let offered = if self.base.is_none() && first.is_none_or(|f| f > 1) {
                 self.snapshot(now).await
@@ -401,13 +418,34 @@ impl Session {
     /// meets rooms or members it doesn't know asks the relay again and folds once more.
     pub async fn state(&mut self, store: &Store, now: i64) -> Result<View, Refusal> {
         let mut messages = self.sync(store, now).await?;
-        let mut roster = self.members(store, false).await?;
+        // state.ts: the daemon's rows are kept while its stream heard no roster, info or
+        // epoch frame; once it has, the roster and the floors are read again.
+        let changed = match (self.seen, self.changes_at) {
+            (Some(p), Some(at)) => p.changes != at,
+            _ => false,
+        };
+        if let Some(p) = self.seen {
+            self.changes_at = Some(p.changes);
+        }
+        let mut roster = match changed {
+            true => match self.members(store, true).await {
+                Ok(r) => r,
+                Err(_) => self.members(store, false).await?,
+            },
+            false => self.members(store, false).await?,
+        };
+        if changed {
+            self.floors(true).await;
+        }
         // state.ts: a membership message past the roster's read (a leave, a new member) asks the
         // relay again for the roster and the room's info, once for each such message.
         let moved = messages.iter().any(|m| {
             m.seq > self.members_at
                 && m.op().is_some_and(|op| {
-                    matches!(op, "room.leave" | "room.members" | "room.create" | "room.seal")
+                    matches!(
+                        op,
+                        "room.leave" | "room.members" | "room.create" | "room.seal"
+                    )
                 })
         });
         if moved {

@@ -267,7 +267,22 @@ async fn handle(
                 _ => obj(json!({ "live": false })),
             },
         ),
-        "peek" => Ok(obj(json!({ "live": false }))),
+        // server.ts onPeek: the room's head from the seat's open stream, once a ping on it
+        // came back; the seat must be this daemon's, in that room.
+        "peek" => {
+            let h = text(p, "channel")
+                .zip(text(p, "as"))
+                .and_then(|(c, a)| shared.agent(c, a))
+                .filter(|h| h.spec.seat.as_ref().map(|s| s.room.as_str()) == text(p, "room"));
+            let seen = match h {
+                Some(h) => h.peek().await,
+                None => None,
+            };
+            Ok(obj(match seen {
+                Some(s) => json!({ "live": true, "head": s.head }),
+                None => json!({ "live": false }),
+            }))
+        }
         "who" => {
             let (Some(c), Some(a)) = (text(p, "channel"), text(p, "as")) else {
                 return Some(fail(id, r#"who needs {"channel", "as"}"#, None));
