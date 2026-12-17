@@ -20,6 +20,9 @@ const MARK: &str = "# kiwi";
 /// The MiMoCode plugin, with `__LISTEN_JSON__` standing for the JSON string of its listen command.
 /// Generated from `mimoPluginSource` in src/hooks/install/mimo.ts, so the bytes match TS.
 const MIMO_TEMPLATE: &str = include_str!("templates/mimo-plugin.ts.in");
+/// The Pi extension, with `__HOOKS_JSON__` standing for its hook commands object. Generated from
+/// `piExtensionSource` in src/hooks/install/pi.ts.
+const PI_TEMPLATE: &str = include_str!("templates/pi-extension.ts.in");
 /// The marker a MiMoCode plugin file carries when Kiwi wrote it.
 pub const MIMO_MARK_LINE: &str = "const MARK = \"kiwi-mimo-plugin\";";
 const KIMI_TIMEOUT: u64 = 30;
@@ -129,14 +132,36 @@ pub fn install_claude_shaped(
     harness: &str,
     events: &[(&str, &str, u64)],
 ) {
+    install_claude_shaped_matched(s, bin, harness, events, None);
+}
+
+/// As `install_claude_shaped`, with the group's `matcher` when given (TS installClaudeShaped's
+/// matcher argument, which gemini sets to "*").
+pub fn install_claude_shaped_matched(
+    s: &mut Settings,
+    bin: &str,
+    harness: &str,
+    events: &[(&str, &str, u64)],
+    matcher: Option<&str>,
+) {
     let hooks = hooks_object(s);
     for (event, arg, timeout) in events {
         let mut groups = without_ours_groups(hooks.get(*event));
-        groups.push(json!({ "hooks": [{
+        let entry = json!({ "hooks": [{
             "type": "command",
             "command": hook_command(bin, Some(harness), arg),
             "timeout": timeout,
-        }] }));
+        }] });
+        groups.push(match matcher {
+            Some(m) => {
+                let mut g = json!({ "matcher": m });
+                g.as_object_mut()
+                    .expect("object")
+                    .extend(entry.as_object().expect("object").clone());
+                g
+            }
+            None => entry,
+        });
         hooks.insert((*event).to_string(), Value::Array(groups));
     }
 }
@@ -445,6 +470,36 @@ pub fn zcode_strip(config: &Settings, was_turned_on: bool) -> Settings {
     rest
 }
 
+/// Codex's events, in TS EVENTS order, with their timeouts in seconds (installClaudeShaped).
+pub const CODEX_EVENTS: [(&str, &str, u64); 3] = [
+    ("SessionStart", "session-start", 30),
+    ("UserPromptSubmit", "prompt", 20),
+    ("Stop", "stop", 30),
+];
+/// Gemini's events with their timeouts in milliseconds, and the matcher "*" (TS GEMINI_EVENTS).
+pub const GEMINI_EVENTS: [(&str, &str, u64); 3] = [
+    ("SessionStart", "session-start", 30_000),
+    ("BeforeAgent", "prompt", 20_000),
+    ("AfterAgent", "stop", 30_000),
+];
+pub const GEMINI_MATCHER: &str = "*";
+
+/// The Pi extension's source, with the four hook commands in TS order (session-start, prompt, stop,
+/// listen) as JSON.stringify(commands, null, 2) writes them (TS piExtensionSource).
+pub fn pi_source(commands: [&str; 4]) -> String {
+    let [start, prompt, stop, listen] =
+        commands.map(|c| serde_json::to_string(c).expect("a string serialises"));
+    let block = format!(
+        "{{\n  \"session-start\": {start},\n  \"prompt\": {prompt},\n  \"stop\": {stop},\n  \"listen\": {listen}\n}}"
+    );
+    PI_TEMPLATE.replace("__HOOKS_JSON__", &block)
+}
+
+/// Whether a Pi extension file is one Kiwi wrote (TS piExtensionOurs).
+pub fn pi_ours(text: &str) -> bool {
+    text.contains("customType: \"kiwi\"")
+}
+
 /// The MiMoCode plugin source that runs `listen_command` (TS mimoPluginSource).
 pub fn mimo_source(listen_command: &str) -> String {
     let listen = serde_json::to_string(listen_command).expect("a string serialises");
@@ -560,5 +615,64 @@ mod tests {
         assert!(src.contains("const LISTEN = \"'/x/kiwi' hook listen # kiwi\";"));
         assert!(src.contains(MIMO_MARK_LINE));
         assert!(!src.contains("__LISTEN_JSON__"));
+    }
+}
+
+#[cfg(test)]
+mod pi_codex_gemini_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn pi_source_writes_the_commands_in_ts_order_as_json_stringify_does() {
+        let src = pi_source([
+            "'/x/kiwi' hook session-start # kiwi",
+            "'/x/kiwi' hook prompt # kiwi",
+            "'/x/kiwi' hook stop # kiwi",
+            "'/x/kiwi' hook listen # kiwi",
+        ]);
+        assert!(src.contains(
+            "const HOOKS: Record<Hook, string> = {\n  \"session-start\": \"'/x/kiwi' hook session-start # kiwi\",\n  \"prompt\": \"'/x/kiwi' hook prompt # kiwi\",\n  \"stop\": \"'/x/kiwi' hook stop # kiwi\",\n  \"listen\": \"'/x/kiwi' hook listen # kiwi\"\n};\n"
+        ));
+        assert!(!src.contains("__HOOKS_JSON__"));
+        assert!(pi_ours(&src));
+        assert!(!pi_ours("export default function other() {}"));
+    }
+
+    #[test]
+    fn gemini_install_puts_the_matcher_before_the_hooks() {
+        let mut s = Settings::new();
+        install_claude_shaped_matched(
+            &mut s,
+            "/new",
+            "gemini",
+            &GEMINI_EVENTS,
+            Some(GEMINI_MATCHER),
+        );
+        let before = &s["hooks"]["BeforeAgent"][0];
+        assert_eq!(before["matcher"], "*");
+        assert_eq!(before["hooks"][0]["timeout"], 20_000);
+        assert_eq!(
+            before["hooks"][0]["command"],
+            "'/new' --harness gemini hook prompt # kiwi"
+        );
+        let keys: Vec<&str> = before
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["matcher", "hooks"]);
+        assert_eq!(s["hooks"]["SessionStart"][0]["hooks"][0]["timeout"], 30_000);
+        let _ = json!(null);
+    }
+
+    #[test]
+    fn codex_install_uses_the_ts_timeouts() {
+        let mut s = Settings::new();
+        install_claude_shaped(&mut s, "/new", "codex", &CODEX_EVENTS);
+        assert_eq!(s["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"], 20);
+        assert_eq!(s["hooks"]["Stop"][0]["hooks"][0]["timeout"], 30);
+        assert!(s["hooks"]["Stop"][0].get("matcher").is_none());
     }
 }

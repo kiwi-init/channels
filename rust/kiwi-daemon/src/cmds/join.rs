@@ -1714,7 +1714,22 @@ async fn join_code(
                 .await;
         }
     }
-    settle_in(f, home, w, cwd, &alias, &name, &model, Some(opened));
+    let kimi_session = if w.who.harness.as_deref() == Some("kimi") {
+        crate::hooks::reach::kimi_session_here(&w.env, w.who.pid, cwd).await
+    } else {
+        None
+    };
+    settle_in(
+        f,
+        home,
+        w,
+        cwd,
+        &alias,
+        &name,
+        &model,
+        Some(opened),
+        kimi_session.as_deref(),
+    );
     if may_post {
         let real = here::real_session(who);
         let _ = s.refresh_card(store, &detected, &given, real).await;
@@ -1978,6 +1993,7 @@ fn settle_in(
     name: &str,
     model: &str,
     opened: Option<i64>,
+    harness_session: Option<&str>,
 ) {
     let x = ctx(home, w, cwd);
     let dir = cwd.to_string_lossy().into_owned();
@@ -1998,6 +2014,9 @@ fn settle_in(
     }
     if let Some(sess) = &w.who.session {
         b.insert("session".into(), json!(sess));
+    }
+    if let Some(hs) = harness_session {
+        b.insert("harnessSession".into(), json!(hs));
     }
     if let Some(pid) = w.who.pid {
         b.insert("pid".into(), json!(pid));
