@@ -186,6 +186,7 @@ impl RelayHub {
             dialer,
             events,
             since,
+            id: crate::mux::next_id(),
         };
         let mut muxes = self.muxes.lock().unwrap();
         let tx = muxes

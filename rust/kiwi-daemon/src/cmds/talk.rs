@@ -1603,7 +1603,59 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         let data = status_json(&alias, &me, &view.state, &online, unread as i64, now);
         return done(data.to_string(), data);
     }
-    done(format_status(&snap), json!(null))
+    let mut text = format_status(&snap);
+    if view.state.lead.as_deref() == Some(me.as_str()) {
+        let spawned = crate::cmds::spawn::spawned_here(&shared.home, &alias);
+        let finished = finished_agents(&view.state, &spawned);
+        if !finished.is_empty() {
+            text.push_str("\n\nfinished and still running (end each with kiwi end NAME \"why\"):");
+            for (name, tasks) in finished {
+                let ids: Vec<String> = tasks
+                    .iter()
+                    .map(|t| kiwi_core::state::tasks::task_id(*t))
+                    .collect();
+                text.push_str(&format!("\n  @{name}: {} done", ids.join(", ")));
+            }
+        }
+    }
+    done(text, json!(null))
+}
+
+/// finished.ts finishedAgents: agents spawned here whose every task is done (or dropped).
+fn finished_agents(
+    state: &kiwi_core::state::types::ChannelState,
+    spawned: &[String],
+) -> Vec<(String, Vec<i64>)> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for name in spawned {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let Some(m) = state.members.get(name) else {
+            continue;
+        };
+        if !m.active || m.owner || m.kind == Some(kiwi_core::state::types::MemberKind::Human) {
+            continue;
+        }
+        let owned: Vec<_> = state
+            .tasks
+            .values()
+            .filter(|t| t.owner.as_deref() == Some(name.as_str()))
+            .collect();
+        let open = owned.iter().any(|t| {
+            t.state != kiwi_core::wire::TaskState::Done
+                && t.cancelled != Some(true)
+                && t.archived != Some(true)
+        });
+        if owned.is_empty() || open {
+            continue;
+        }
+        let mut ids: Vec<i64> = owned.iter().map(|t| t.id).collect();
+        ids.sort();
+        out.push((name.clone(), ids));
+    }
+    out
 }
 
 /// `log`: the last messages here, oldest first, as they read (messageCommands.log). `-n N`

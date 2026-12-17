@@ -95,7 +95,16 @@ pub struct WakeAsk {
 pub trait Harness: Send + Sync + 'static {
     fn wake(&self, ask: WakeAsk) -> Result<(), String>;
     fn park(&self, _channel: &str, _agent: &str) {}
+    /// The agent's seat was removed (or its room closed): its harness stops and the seat's
+    /// hold is given back, as `kiwi run` exits on a fatal answer.
+    fn seat_gone(&self, channel: &str, agent: &str, _token: Option<&str>) {
+        self.park(channel, agent);
+    }
     fn is_live(&self, _channel: &str, _agent: &str) -> bool {
+        false
+    }
+    /// The agent's harness is in a turn now.
+    fn mid_turn(&self, _channel: &str, _agent: &str) -> bool {
         false
     }
     fn ended_notify(&self) -> Option<Arc<tokio::sync::Notify>> {
@@ -308,6 +317,9 @@ async fn run(
     done: watch::Sender<bool>,
 ) {
     let mut replaced = false;
+    // The last close the link reported: a final one (seat removed, room closed) before the
+    // link ends means the seat is gone; the link ending on a stop doesn't.
+    let mut last_close: Option<u16> = None;
     let mut wake_at: Option<tokio::time::Instant> = None;
     let mut wake_why = String::new();
     let mut last_wake: Option<tokio::time::Instant> = None;
@@ -343,6 +355,7 @@ async fn run(
                     }
                 }
                 Some(LinkEvent::Closed { code, reason }) => {
+                    last_close = Some(code);
                     h.wire.closed();
                     let mut s = h.state.lock().unwrap();
                     s.link = "retrying";
@@ -410,6 +423,10 @@ async fn run(
                     h.wire.closed();
                     h.state.lock().unwrap().link = "gone";
                     linked = false;
+                    if last_close.is_some_and(crate::relay::final_close) {
+                        wake_at = None;
+                        harness.seat_gone(&h.spec.channel, &h.spec.agent, h.spec.token.as_deref());
+                    }
                 }
             },
             c = ctl.recv() => match c {

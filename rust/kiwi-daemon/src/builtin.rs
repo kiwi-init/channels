@@ -366,6 +366,10 @@ async fn redeem(
 /// `kiwi agent end <agent> --channel C`: stop its task, then remove its worktree unless
 /// it holds uncommitted work. The branch and commits stay in the repository.
 async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    // `kiwi end NAME "why"`: the coordinator ends an agent it spawned (spawn.ts end).
+    if pos(c, 1).is_some() {
+        return crate::cmds::spawn::end_spawned(shared, c).await;
+    }
     let agent = pos(c, 0)
         .or(arg(c, "agent"))
         .ok_or_else(|| fail("name the agent: kiwi agent end <name>"))?

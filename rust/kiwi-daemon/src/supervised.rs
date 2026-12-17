@@ -294,6 +294,26 @@ impl Harness for Supervised {
         }
     }
 
+    fn mid_turn(&self, channel: &str, agent: &str) -> bool {
+        self.runners.busy(&agent_id(channel, agent))
+    }
+
+    fn seat_gone(&self, channel: &str, agent: &str, token: Option<&str>) {
+        self.park(channel, agent);
+        append_agent_log(
+            &self.home,
+            agent,
+            &format!("{agent} in {channel} lost its seat; stopping its harness"),
+        );
+        let Some(token) = token.filter(|t| !t.is_empty()) else {
+            return;
+        };
+        let key = crate::hooks::seats::key_of(token);
+        let _ = crate::hooks::config::update(&self.home, |cfg| {
+            kiwi_core::seat_hold::release(cfg, channel, agent, &key, |_| false)
+        });
+    }
+
     fn is_live(&self, channel: &str, agent: &str) -> bool {
         let id = agent_id(channel, agent);
         self.active.lock().unwrap().contains(&id)

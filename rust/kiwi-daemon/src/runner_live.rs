@@ -140,6 +140,11 @@ impl Runners {
         self.report(id, act);
     }
 
+    /// The agent's harness is in a turn.
+    pub fn busy(&self, id: &str) -> bool {
+        self.live.lock().unwrap().get(id).is_some_and(|l| l.busy)
+    }
+
     /// A re-nudge was handed to the harness: busy again, as for any delivery.
     pub fn renudged(&self, id: &str) {
         let known = {
