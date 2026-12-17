@@ -31,6 +31,7 @@ pub mod session;
 pub mod sock;
 pub mod store;
 pub mod supervised;
+pub mod wake_log;
 pub mod worktree;
 
 use agent::{AgentHandle, Harness, NoHarness};

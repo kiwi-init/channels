@@ -140,16 +140,84 @@ struct Holds<'a> {
     ids: Vec<u64>,
 }
 
+/// listen.ts holderWords: who holds a listen slot, for the wake log.
+fn holder_words(h: &Value) -> String {
+    if h.is_null() {
+        return "a listener the daemon didn't name".into();
+    }
+    let txt = |k: &str| h.get(k).and_then(Value::as_str).filter(|x| !x.is_empty());
+    let num = |v: Option<&Value>| v.and_then(Value::as_u64).filter(|n| *n > 0);
+    let mut parts = vec![match txt("session") {
+        Some(s) => format!("session {s}"),
+        None => "no session".into(),
+    }];
+    if let Some(pid) = num(h.get("pid")) {
+        parts.push(format!("{} pid {pid}", txt("harness").unwrap_or("harness")));
+    }
+    if let Some(pid) = num(h.get("proc").and_then(|p| p.get("pid"))) {
+        parts.push(format!("listener pid {pid}"));
+    }
+    parts.join(", ")
+}
+
+/// listeners.ts legacySlotHolder: an older kiwi's hook listener, by its slot file.
+fn legacy_holder(home: &Path, alias: &str, agent: &str, session: &str) -> Option<Value> {
+    let enc = super::marks::encode_uri_component;
+    let file = home
+        .join("listen-hooks")
+        .join(format!("{}.{}.{}", enc(alias), enc(agent), enc(session)));
+    let pid: u32 = std::fs::read_to_string(&file).ok()?.trim().parse().ok()?;
+    if pid > 0 && procs::System.alive(pid) {
+        return Some(json!({ "session": session, "pid": null, "harness": null, "proc": { "pid": pid } }));
+    }
+    let _ = std::fs::remove_file(&file);
+    None
+}
+
 impl Holds<'_> {
-    fn hold(&mut self, seat: &SeatPlan, who: &Here) {
+    /// listeners.ts takeListenSlot: this session's hook slot for the seat, or who holds it.
+    fn hold(&mut self, seat: &SeatPlan, who: &Here) -> Result<(), String> {
+        let session = who.session.clone().unwrap_or_default();
+        let taken = |h: Value| {
+            format!(
+                "the listen slot for {} in {} is held by {}",
+                seat.agent,
+                seat.alias,
+                holder_words(&h)
+            )
+        };
+        if let Some(h) = legacy_holder(&self.shared.home, &seat.alias, &seat.agent, &session) {
+            return Err(taken(h));
+        }
+        let mut held = self.shared.held.lock().unwrap();
+        if let Some((_, h)) = held.iter().find(|(_, h)| {
+            h["kind"] == "hook"
+                && h["channel"] == seat.alias.as_str()
+                && h["agent"] == seat.agent.as_str()
+                && h["session"].as_str().unwrap_or_default() == session
+        }) {
+            let h = json!({ "session": h["session"], "pid": h["pid"], "harness": h["harness"], "proc": h["proc"] });
+            return Err(taken(h));
+        }
         // Ids from the top of the range, so they never meet a connection's.
         let id = u64::MAX - HOLDS.fetch_add(1, Ordering::Relaxed);
         let l = json!({
-            "channel": seat.alias, "agent": seat.agent, "kind": "listen", "harness": who.harness,
-            "session": who.session, "pid": who.pid, "hook": true, "at": crate::store::now_ms(),
+            "channel": seat.alias, "agent": seat.agent, "kind": "hook", "harness": who.harness,
+            "session": session, "pid": who.pid, "proc": { "pid": std::process::id() },
+            "at": crate::store::now_ms(),
         });
-        self.shared.held.lock().unwrap().push((id, l));
+        held.push((id, l));
         self.ids.push(id);
+        Ok(())
+    }
+
+    /// Give the last slot taken back.
+    fn release_last(&mut self) {
+        if let Some(id) = self.ids.pop()
+            && let Ok(mut held) = self.shared.held.lock()
+        {
+            held.retain(|(c, _)| *c != id);
+        }
     }
 }
 
@@ -186,14 +254,23 @@ pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookRe
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     let mut forwards = vec![];
     let mut armed: Vec<&SeatPlan> = vec![];
+    let mut failed: Vec<(&SeatPlan, String)> = vec![];
     for seat in &plan.seats {
         let listened = listeners
             .iter()
             .any(|l| l.alias == seat.alias && l.agent == seat.agent);
-        if !seat.waking || listened || shared.session(&seat.alias, &seat.agent).is_none() {
+        if !seat.waking || listened {
             continue;
         }
-        holds.hold(seat, &plan.who);
+        if let Err(why) = holds.hold(seat, &plan.who) {
+            failed.push((seat, why));
+            continue;
+        }
+        if shared.session(&seat.alias, &seat.agent).is_none() {
+            holds.release_last();
+            failed.push((seat, format!("it couldn't open {} to listen", seat.alias)));
+            continue;
+        }
         if let Some(h) = shared.agent(&seat.alias, &seat.agent) {
             // The seat has a listener now: its docs are worth following.
             let _ = h.docs.send(serde_json::json!({ "t": "wanted" }));
@@ -213,6 +290,26 @@ pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookRe
             }));
         }
         armed.push(seat);
+    }
+    let via = match plan.who.harness.as_deref() {
+        Some("mimo") => "mimo-plugin",
+        Some("pi") => "pi-extension",
+        _ => "hooks",
+    };
+    for (seat, why) in &failed {
+        crate::wake_log::append(
+            &shared.home,
+            &crate::wake_log::WakeRow {
+                at: crate::store::now_ms(),
+                alias: &seat.alias,
+                agent: &seat.agent,
+                via,
+                unread: 0,
+                result: "failed",
+                why: Some(&format!("the hook listener didn't arm: {why}")),
+                cursor: 0,
+            },
+        );
     }
     let polled = forwards.len() < armed.len();
     drop(tx);
