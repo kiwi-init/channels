@@ -5,7 +5,7 @@ import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { LEDGER_ENV, OWNER_ENV, ownerFor } from "../scripts/ci-owned.ts";
-import { spawnOwnedSync } from "./owned.ts";
+import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 
 const bin = process.env["KIWI_PARITY_BIN"];
 if (!bin) throw new Error("parity-cli: KIWI_PARITY_BIN isn't set");
@@ -44,7 +44,7 @@ if ((args[0] === "loop" && !args.includes("--stop")) || waits || joins) {
   // The Rust CLI doesn't start a daemon on its own, and these run inside it.
   const home = process.env["KIWI_HOME"];
   if ((joins || waits) && home && !existsSync(join(home, "daemon.sock"))) run(["daemon", "start"], "");
-  const child = Bun.spawn([bin, ...args], { env: process.env, cwd: process.cwd(), stdin: "ignore", stdout: "inherit", stderr: joins ? "pipe" : "inherit" });
+  const child = spawnOwned([bin, ...args], { env: process.env, cwd: process.cwd(), stdin: "ignore", stdout: "inherit", stderr: joins ? "pipe" : "inherit", detached: false });
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => child.kill(sig));
   if (child.stderr instanceof ReadableStream) {
     // Drop the deprecation notice for the old name, as below, and pass the rest through as it comes.
