@@ -537,6 +537,47 @@ fn held_away_refusal(shared: &Arc<Shared>, c: &kiwi_ipc::CmdParams) -> Option<St
         .map(|r| super::cmds::talk_stream::refusal_text(r, &alias, &agent))
 }
 
+/// fail.ts: a command the relay answered with "you're gone" (removed, left, closed) forgets
+/// the seat's key (or the whole channel when it was closed) and exits 4 with goneText.
+fn gone_text(
+    shared: &Shared,
+    c: &kiwi_ipc::CmdParams,
+    r: Result<Value, crate::Failure>,
+) -> Result<Value, crate::Failure> {
+    let Err(f) = r else { return r };
+    let closed = f.error == "the owner closed this channel";
+    let removed = matches!(
+        f.error.as_str(),
+        "the owner removed you from this channel"
+            | "you left this channel"
+            | "you are no longer a member of this channel"
+    );
+    if !closed && !removed {
+        return Err(f);
+    }
+    let seat = crate::session::seat_for_read(&shared.home, c).ok();
+    let text = match &seat {
+        Some((alias, _)) if closed => {
+            let _ = crate::session::people::wipe_channel(&shared.home, alias);
+            format!("{}; forgot it on this machine", f.error)
+        }
+        Some((alias, name)) => {
+            let _ = crate::session::people::forget_member(&shared.home, alias, name);
+            format!(
+                "{} ({alias}); forgot {name}'s key on this machine. To come back, ask the owner for a new join code and run: kiwi join CODE {}",
+                f.error,
+                kiwi_core::wake::as_option(name)
+            )
+        }
+        None => format!("{}; forgot it on this machine", f.error),
+    };
+    Err(crate::Failure {
+        error: text,
+        fix: None,
+        exit: Some(4),
+    })
+}
+
 async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
     let c = match serde_json::from_value::<kiwi_ipc::CmdParams>(p.clone()) {
         Ok(c) => c,
@@ -546,7 +587,7 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
         return fail(id, e, None);
     }
     if let Some(r) = crate::builtin::cmd(shared, &c).await {
-        return reply_of(id, r);
+        return reply_of(id, gone_text(shared, &c, r));
     }
     match shared.plugins.commands.as_ref() {
         Some(h) => reply_of(

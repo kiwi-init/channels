@@ -78,6 +78,12 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
         ["send"] | ["reply"] => "text",
         ["memory", "set"] => "value",
         ["memory"] if args.get("key").is_some_and(|v| !v.is_null()) => "value",
+        ["note"]
+            if args.get("key").is_some_and(|v| !v.is_null())
+                && !args.get("clear").is_some_and(|v| v == &Value::Bool(true)) =>
+        {
+            "value"
+        }
         ["msg", "query"] => "sql",
         ["task", "spec", "write" | "set"] => "text",
         ["task", "add"] => {
