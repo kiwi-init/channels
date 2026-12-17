@@ -1388,6 +1388,46 @@ fn seat_refused(cfg: &Config, al: &str, ag: &str, opened: i64, ctx: &Ctx) -> boo
         || (!records.iter().any(|b| holds_seat(b, ctx.env)) && seat_holds(cfg, al, ag) != opened)
 }
 
+/// Why a running listener must stop (hold.ts seatRefusal): the seat is held away by a loop,
+/// or it was handed on after the listener opened it at `opened` holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Held,
+    Handed,
+}
+
+/// The refusal for a listener of `alias`/`agent` that opened the seat at `opened` holds, read
+/// now. None when it may keep listening (or config can't be read, which doesn't stop it).
+pub fn listen_refusal(
+    home: &Path,
+    env: &Env,
+    alias: &str,
+    agent: &str,
+    opened: i64,
+) -> Option<Refusal> {
+    let cfg = cfgf::load(home).ok()?;
+    let tree = Tree {
+        procs: &procs::System,
+        pid: None,
+    };
+    let ctx = Ctx {
+        home,
+        env,
+        tree: &tree,
+        cwd: home,
+        listeners: vec![],
+        now: cfgf::now_ms(),
+    };
+    let records = records_of(&cfg, alias, agent);
+    if records.iter().any(|b| held_away(b, &ctx)) {
+        return Some(Refusal::Held);
+    }
+    if !records.iter().any(|b| holds_seat(b, env)) && seat_holds(&cfg, alias, agent) != opened {
+        return Some(Refusal::Handed);
+    }
+    None
+}
+
 /// seats.ts bindDirectory: seat `b` in directory `dir` (resolved against the caller's
 /// directory). The seat replaces the same seat there and keeps its launcher and launch
 /// unless `b` brings its own; a codex or opencode seat gets its program pinned. A session

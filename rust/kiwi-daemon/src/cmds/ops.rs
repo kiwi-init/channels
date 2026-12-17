@@ -610,14 +610,15 @@ fn seat_bind(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if !SEAT_HARNESSES.contains(&harness) {
         return Err(fail(usage));
     }
-    let pid = match arg(c, "pid") {
-        Some(p) => Some(
-            p.parse::<u64>()
-                .ok()
+    // The CLI sends --pid as a number, the tests as text: take either.
+    let pid = match c.args.get("pid") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|p| p.parse::<u64>().ok()))
                 .filter(|p| *p > 0)
                 .ok_or_else(|| fail(usage))?,
         ),
-        None => None,
     };
     let session = arg(c, "session").map(str::to_string);
     let to = match harness {

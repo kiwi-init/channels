@@ -118,7 +118,17 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
     let started = Instant::now();
     let mut got = 0usize;
     let mut first_at: Option<Instant> = None;
+    // The holds the seat had when this listener opened it (TS seatRefusal's `opened`).
+    let opened = crate::hooks::seats::seat_holds(&cfg, &alias, &agent);
     loop {
+        if let Some(r) =
+            crate::hooks::seats::listen_refusal(&shared.home, &env, &alias, &agent, opened)
+        {
+            // The seat is taken away: say so on stderr and exit 1 (TS die(text)).
+            return Ok(
+                json!({ "text": "", "stderr": format!("channels: {}", refusal_text(r, &alias, &agent)), "exit": 1 }),
+            );
+        }
         let n = hand(shared, &seat, &alias, &agent, &mc, c, f, None).await?;
         if n > 0 {
             got += n;
@@ -146,6 +156,19 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
         if f.is_closed() {
             return Ok(json!({ "text": "", "data": { "messages": got } }));
         }
+    }
+}
+
+/// The words a listener gives when its seat is taken away (hold.ts heldText and handedText).
+pub(crate) fn refusal_text(r: crate::hooks::seats::Refusal, alias: &str, agent: &str) -> String {
+    use crate::hooks::seats::Refusal;
+    match r {
+        Refusal::Held => format!(
+            "{agent} in {alias} is held by its loop between sessions: nothing reads its messages or moves its cursor until the loop hands it to a session"
+        ),
+        Refusal::Handed => format!(
+            "{agent} in {alias} was held by its loop after this process opened it, and may be another session's now: this process reads nothing more for it"
+        ),
     }
 }
 
