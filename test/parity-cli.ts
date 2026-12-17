@@ -23,6 +23,8 @@ if ((args[0] === "loop" && !args.includes("--stop")) || waits) {
 }
 
 let started = false;
+// A hook with no daemon answers nothing and exits 0 (the TS hook needed none), so start one first.
+if (args[0] === "hook") started = run(["daemon", "start"], "").exitCode === 0;
 let r = run(args, stdinText);
 if (r.exitCode === 5 && !/^daemon\b/.test(args.join(" "))) {
   // No daemon on this home yet: start the Rust one and ask again.

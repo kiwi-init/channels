@@ -287,6 +287,13 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
     let text = r.get("text").and_then(Value::as_str);
     let data = r.get("data").filter(|d| !d.is_null());
     let mut out = std::io::stdout().lock();
+    if json && r.get("jsonl").and_then(Value::as_bool) == Some(true) {
+        // JSON Lines: one message per line.
+        for item in data.and_then(Value::as_array).into_iter().flatten() {
+            let _ = writeln!(out, "{}", serde_json::to_string(item).unwrap_or_default());
+        }
+        return exit;
+    }
     if json {
         let v = match (data, text) {
             (Some(d), _) => d.clone(),

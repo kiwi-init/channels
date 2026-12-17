@@ -191,9 +191,9 @@ pub(crate) async fn hand(
     let delivery = kiwi_core::agent_state::Delivery {
         for_me: flag(c, "for-me"),
         all: flag(c, "all"),
-        chat: flag(c, "chat")
-            || (hook.is_some() && !flag(c, "for-me") && arg(c, "thread").is_none()),
+        chat: flag(c, "chat") || (hook.is_some() && !flag(c, "for-me") && thread_arg(c)?.is_none()),
         room: arg(c, "room").map(str::to_owned),
+        thread: thread_arg(c)?,
         ..Default::default()
     };
     let u = s
@@ -202,8 +202,9 @@ pub(crate) async fn hand(
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();
     let mut n = 0;
+    let mut last_ok: Option<i64> = None;
+    let mut failed = false;
     for m in &u.messages {
-        n += 1;
         match hook {
             None => {
                 let trust = u.state.trust.get(&m.seq).copied();
@@ -216,8 +217,15 @@ pub(crate) async fn hand(
                 );
                 f.line(&line);
             }
-            Some(h) => h.post(f, alias, m, &u.state).await,
+            Some(h) => {
+                if !h.post(f, alias, m, &u.state).await {
+                    failed = true;
+                    break;
+                }
+            }
         }
+        n += 1;
+        last_ok = Some(m.seq);
     }
     if hook.is_none() {
         let wakes = DocWakes::new(&shared.home, alias, agent);
@@ -231,8 +239,25 @@ pub(crate) async fn hand(
             let _ = wakes.tell(&blocks);
         }
     }
-    s.commit(&shared.store, &u, None).await;
+    // A message the webhook didn't take stays unread, and so do those after it.
+    let shown_to = if failed {
+        Some(last_ok.unwrap_or(0))
+    } else {
+        None
+    };
+    s.commit(&shared.store, &u, shown_to).await;
     Ok(n)
+}
+
+/// `--thread N` (or `#N`): the message number a filtered listen is about (TS input.ts).
+pub(crate) fn thread_arg(c: &CmdParams) -> Result<Option<i64>, crate::Failure> {
+    match arg(c, "thread") {
+        None => Ok(None),
+        Some(t) => match t.trim_start_matches('#').parse::<i64>() {
+            Ok(n) if n != 0 => Ok(Some(n)),
+            _ => Err(fail("--thread takes a message number")),
+        },
+    }
 }
 
 /// `listen --webhook URL`: each message POSTed as JSON (TS toWebhook), until the caller
@@ -243,13 +268,14 @@ pub(crate) struct Hook {
 }
 
 impl Hook {
+    /// Whether the webhook took the message (2xx).
     async fn post(
         &self,
         f: &Frames,
         alias: &str,
         m: &kiwi_core::wire::Message,
         state: &kiwi_core::state::types::ChannelState,
-    ) {
+    ) -> bool {
         let body = json!({
             "channel": alias,
             "seq": m.seq,
@@ -281,12 +307,14 @@ impl Hook {
         )
         .await
         {
-            Ok(res) if res.status < 300 => {}
+            Ok(res) if res.status < 300 => true,
             Ok(res) => {
                 f.err(&format!("kiwi: webhook {} for #{}", res.status, m.seq));
+                false
             }
             Err(e) => {
                 f.err(&format!("kiwi: webhook failed for #{}: {}", m.seq, e.why));
+                false
             }
         }
     }
