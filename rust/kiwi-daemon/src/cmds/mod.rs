@@ -15,6 +15,7 @@
 //! | `up/` | channel up (all but `--seat`, which runs in the CLI) | up.ts, src/up/ |
 
 pub mod admin;
+pub mod channels;
 pub mod context_line;
 pub mod join;
 pub mod leases;
@@ -94,6 +95,9 @@ pub fn done(text: impl Into<String>, data: Value) -> Out {
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     if let Some(r) = join::plain(c) {
         return Some(r);
+    }
+    if c.path == ["channel"] {
+        return Some(channels::list(shared, c));
     }
     if c.path == ["channel", "use"] {
         return Some(join::use_channel(&shared.home, c));

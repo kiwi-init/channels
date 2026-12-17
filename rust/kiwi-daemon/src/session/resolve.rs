@@ -510,3 +510,31 @@ pub fn session_in(env: &Map<String, Value>) -> Option<String> {
     };
     here::here(&env, &tree, &here::hostname()).session
 }
+
+/// seats.ts seatsFor(cwd, { claim: false }) for a command: the seats its folder serves for
+/// its session, claiming none.
+pub fn seats_here(home: &Path, env: &Map<String, Value>, cwd: &Path) -> Vec<Binding> {
+    let env: Env = env
+        .iter()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+        .collect();
+    let system = procs::System;
+    let tree = Tree {
+        procs: &system,
+        pid: crate::cmds::join::caller_pid(&env),
+    };
+    let who = here::here(&env, &tree, &here::hostname());
+    let ctx = Ctx {
+        home,
+        env: &env,
+        tree: &tree,
+        cwd,
+        listeners: crate::hooks::file_listeners(home, &system),
+        now: cfgf::now_ms(),
+    };
+    let opts = SeatOptions {
+        claim: Claim::No,
+        ..SeatOptions::default()
+    };
+    seats::seats_for(&ctx, &cwd.to_string_lossy(), &who, &opts, &mut vec![])
+}
