@@ -1,6 +1,8 @@
 //! The loop's driver (src/loop/run.ts): wait for work, take what needs taking, run a harness
 //! session for it, and watch the session until its work is over, it asks for a fresh one, or
 //! it ends. The harness-specific parts are a `Recipe`; starting the process is a `Launcher`.
+// Its tmux parts are unix-only; elsewhere the helpers they use sit idle.
+#![cfg_attr(not(unix), allow(unused_imports, dead_code))]
 
 use super::recipe::{Bound, Idle, Launch, Recipe, Screen, Started};
 use super::{LoopSeat, Said, Stop, held_or_fail, hold_again};

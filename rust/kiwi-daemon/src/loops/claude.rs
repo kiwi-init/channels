@@ -1,6 +1,8 @@
 //! The Claude Code recipe (src/loop/claude.ts, and `recipeFor("claude")` in recipes.ts): Claude Code
 //! takes its first prompt as an argument, writes `<config dir>/sessions/<pid>.json` with its
 //! session id and whether it waits for input, and needs no typed first prompt.
+// Its tmux parts are unix-only; elsewhere the helpers they use sit idle.
+#![cfg_attr(not(unix), allow(unused_imports, dead_code))]
 
 use super::recipe::{Bound, Idle, Launch, Recipe, Started};
 use crate::cmds::tools;
