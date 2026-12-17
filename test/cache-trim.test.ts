@@ -1,6 +1,6 @@
 import { spawnOwned } from "./owned.ts";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
@@ -9,6 +9,7 @@ import { saveConfig, saveIdentity } from "../src/config.ts";
 import { cachePath } from "../src/config/cache.ts";
 import { daemonSock, stopDaemon } from "../src/daemon.ts";
 import { startRelay } from "../src/relay/bun.ts";
+import { cachedLog } from "./home-state.ts";
 import { kiwiCmd } from "./owner.ts";
 
 setDefaultTimeout(240_000);
@@ -69,7 +70,7 @@ async function kiwi(args: string[]): Promise<string> {
   return out;
 }
 
-const lines = () => readFileSync(cachePath(roomId), "utf8").split("\n").filter(Boolean).length;
+const lines = () => cachedLog(home, roomId, cachePath(roomId)).lines;
 
 test("a long cache is trimmed to its newest messages above a local fold base, and the channel folds the same from it", async () => {
   const tasks = await kiwi(["task", "--all"]);
@@ -77,7 +78,7 @@ test("a long cache is trimmed to its newest messages above a local fold base, an
   expect(tasks).toContain("a task from early on");
   expect(tasks).toContain("a task from late on");
   expect(charter).toBe("the charter from early on");
-  expect(existsSync(`${cachePath(roomId)}.base`)).toBe(true);
+  expect(cachedLog(home, roomId, cachePath(roomId)).base).toBe(true);
   expect(lines()).toBeLessThanOrEqual(320);
   expect(await kiwi(["task", "--all"])).toBe(tasks);
   expect((JSON.parse(await kiwi(["status", "--json"])) as { charter: unknown }).charter).toBe(charter);

@@ -14,6 +14,11 @@ use kiwi_core::wire::{Message, older_rules};
 use serde_json::Value;
 use std::path::PathBuf;
 
+/// state.ts CACHE_TRIM_AT, CACHE_KEEP, UNREAD_KEPT.
+const CACHE_TRIM_AT: usize = 800;
+const CACHE_KEEP: usize = 300;
+const UNREAD_KEPT: usize = 800;
+
 fn last_seq(log: &[Message]) -> i64 {
     log.last().map(|m| m.seq).unwrap_or(0)
 }
@@ -522,7 +527,71 @@ impl Session {
                 state = self.fold(&messages, &roster, now);
             }
         }
+        if let Some(trimmed) = self.trim(store, &messages, &roster, since, now) {
+            messages = trimmed;
+        }
         Ok(View { messages, state })
+    }
+
+    /// state.ts: a cache past CACHE_TRIM_AT messages above its base folds all but its newest
+    /// CACHE_KEEP into a local base, keeps that base, and drops what it covers (Cache.trim,
+    /// keepTail). The seat's unread messages under the new base stay in the log held here,
+    /// up to UNREAD_KEPT of them. Returns the log as held after the trim.
+    fn trim(
+        &mut self,
+        store: &Store,
+        messages: &[Message],
+        roster: &Roster,
+        since: i64,
+        now: i64,
+    ) -> Option<Vec<Message>> {
+        let above: Vec<Message> = messages.iter().filter(|m| m.seq > since).cloned().collect();
+        if above.len() <= CACHE_TRIM_AT || self.partial {
+            return None;
+        }
+        let mut older: Option<FoldBase> = None;
+        let mut keep = |b: FoldBase| older = Some(b);
+        fold_with_base(
+            &above[..above.len() - CACHE_KEEP],
+            roster,
+            now,
+            self.rooms_floor.as_ref().and_then(Option::as_ref),
+            self.guard_floor.as_ref().and_then(Option::as_ref),
+            self.base.as_ref(),
+            Some(&mut keep),
+        );
+        let older = older?;
+        if kiwi_core::agent_state::strangers(
+            older.rejected.iter().map(|(s, w)| (*s, w.as_str())),
+            since,
+        ) || older.n <= since
+        {
+            return None;
+        }
+        store
+            .log_trim(&self.room(), &kiwi_core::base_wire::to_wire(&older))
+            .ok()?;
+        let me = self.me().to_string();
+        let read_to = store
+            .cursor_read(&self.home, &self.alias, &me)
+            .ok()
+            .flatten()
+            .unwrap_or(older.n);
+        let seen = store
+            .seen_read(&self.home, &self.alias, &me)
+            .unwrap_or_default();
+        let log = self.log.take().unwrap_or_default();
+        let unread: Vec<Message> = log
+            .iter()
+            .filter(|m| m.seq > read_to && m.seq <= older.n && !seen.contains(&m.seq))
+            .cloned()
+            .collect();
+        let kept = &unread[unread.len().saturating_sub(UNREAD_KEPT)..];
+        let mut next: Vec<Message> = kept.to_vec();
+        next.extend(log.into_iter().filter(|m| m.seq > older.n));
+        self.base = Some(older);
+        self.log = Some(next.clone());
+        Some(next)
     }
 
     /// state.ts unread: what this seat hasn't read and wants, past its cursor and seen set.

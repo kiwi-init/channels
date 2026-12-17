@@ -4,6 +4,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
+import { LEDGER_ENV, OWNER_ENV, ownerFor } from "../scripts/ci-owned.ts";
 import { spawnOwnedSync } from "./owned.ts";
 
 const bin = process.env["KIWI_PARITY_BIN"];
@@ -22,6 +23,12 @@ process.env["KIWI_PARITY_MC"] = Bun.which("kiwi")
 const kiwiNamed = (line: string) => line.replace(/^channels: /, "kiwi: ");
 const stdinText = process.stdin.isTTY ? "" : await Bun.stdin.text().catch(() => "");
 
+// A test's own `kiwi daemon start` stands in for the TS daemon it runs in its own process
+// (startDaemon), which lives as long as the test file: so that daemon belongs to the file, not to the
+// test that started it (test/setup.ts stops what each test's owner started when that test ends).
+// A daemon this script starts on its own, as the TS CLI's would be, stays the test's.
+const ledger = process.env[LEDGER_ENV];
+if (args[0] === "daemon" && (args[1] === "start" || args[1] === "restart") && ledger) process.env[OWNER_ENV] = ownerFor(ledger, "file");
 const run = (argv: string[], input: string) => spawnOwnedSync([bin, ...argv], { env: process.env, cwd: process.cwd(), stdin: input ? Buffer.from(input) : "ignore", stdout: "pipe", stderr: "pipe" });
 
 // `kiwi loop` (and a waiting `kiwi listen`) runs in the foreground until it is signalled, printing its lines as they come: pass

@@ -54,7 +54,7 @@ beforeAll(async () => {
   if (process.env["KIWI_PARITY_BIN"]) {
     const started = spawnOwnedSync(kiwiCmd(["daemon", "start"]), {
       cwd: home,
-      env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, CLAUDECODE: "" },
+      env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, CLAUDECODE: "", KIWI_BEACON_MS: String(BEACON_MS) },
       stdout: "pipe",
       stderr: "pipe",
     });

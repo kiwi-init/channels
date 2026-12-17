@@ -3,7 +3,7 @@
 //! been open for a beacon period the answer is what it heard; before that it asks the
 //! room (a presence query) and listens until the answers settle.
 
-use crate::agent::{AgentHandle, BEACON_MS, Ctl};
+use crate::agent::{AgentHandle, Ctl, beacon_ms};
 use crate::{Failure, Shared};
 use kiwi_core::presence::{BEACON_SLACK_MS, kept, signed};
 use serde_json::{Value, json};
@@ -55,11 +55,11 @@ pub async fn who(
         .lock()
         .unwrap()
         .opened_at
-        .is_some_and(|at| now - at >= BEACON_MS + BEACON_SLACK_MS);
+        .is_some_and(|at| now - at >= beacon_ms() + BEACON_SLACK_MS);
     if !settled {
         probe(&h, wait).await;
     }
-    let since = now - (2 * BEACON_MS + BEACON_SLACK_MS);
+    let since = now - (2 * beacon_ms() + BEACON_SLACK_MS);
     for (p, at) in h.heard.lock().unwrap().values() {
         if *at >= since
             && signed(p, agent, &roster)
