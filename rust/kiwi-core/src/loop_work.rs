@@ -6,7 +6,7 @@ use crate::membership::inline_text;
 use crate::reentry::reentry_text;
 use crate::spec_lines::planning_text;
 use crate::state::specs::{
-    changed_since_approval, set_aside_by_spec, spec_planner, spec_queue, spec_stage, SpecStage,
+    SpecStage, changed_since_approval, set_aside_by_spec, spec_planner, spec_queue, spec_stage,
 };
 use crate::state::tasks::{lander_of, open_round, task_id};
 use crate::state::{ChannelState, Task};
@@ -64,7 +64,10 @@ fn owes_review(t: &Task, me: &str) -> bool {
 fn owed_review(state: &ChannelState, me: &str, set_aside: &[String]) -> Option<Work> {
     for t in open_tasks(state) {
         let Some(round) = open_round(t) else { continue };
-        let work = Work::Reviewing { task: t.id, round: round.n };
+        let work = Work::Reviewing {
+            task: t.id,
+            round: round.n,
+        };
         if owes_review(t, me)
             && !(t.review.as_deref() == Some("*") && set_aside.contains(&work_name(&work)))
         {
@@ -116,7 +119,7 @@ pub fn next_work(
         .copied()
         .filter(|t| t.first.is_some() && !awaiting_verdict(t))
         .collect();
-    first.sort_by(|a, b| b.first.cmp(&a.first));
+    first.sort_by_key(|t| std::cmp::Reverse(t.first));
     if let Some(t) = first.first() {
         return Some(Work::Coding { task: t.id });
     }
@@ -129,10 +132,7 @@ pub fn next_work(
     if let Some(w) = owed_review(state, me, set_aside) {
         return Some(w);
     }
-    let coding = mine
-        .iter()
-        .find(|t| !awaiting_verdict(t))
-        .or(mine.first());
+    let coding = mine.iter().find(|t| !awaiting_verdict(t)).or(mine.first());
     if let Some(t) = coding {
         return Some(Work::Coding { task: t.id });
     }
@@ -170,10 +170,12 @@ pub fn waiting_behind(
         .iter()
         .filter_map(|t| {
             let round = open_round(t)?;
-            let review = Work::Reviewing { task: t.id, round: round.n };
+            let review = Work::Reviewing {
+                task: t.id,
+                round: round.n,
+            };
             (owes_review(t, me)
-                && !(t.review.as_deref() == Some("*")
-                    && set_aside.contains(&work_name(&review))))
+                && !(t.review.as_deref() == Some("*") && set_aside.contains(&work_name(&review))))
             .then_some(review)
         })
         .collect();
@@ -302,11 +304,17 @@ pub fn step(
     };
     match work {
         Work::Answering => match took(state) {
-            Some(w) => Step::Fresh { work: w, why: FreshWhy::Took },
+            Some(w) => Step::Fresh {
+                work: w,
+                why: FreshWhy::Took,
+            },
             None => Step::Keep(work.clone()),
         },
         Work::Planning { .. } if work_over(work, state, me, set_aside) => match took(state) {
-            Some(w) => Step::Fresh { work: w, why: FreshWhy::Took },
+            Some(w) => Step::Fresh {
+                work: w,
+                why: FreshWhy::Took,
+            },
             None => Step::Over,
         },
         _ if work_over(work, state, me, set_aside) => Step::Over,
@@ -329,15 +337,21 @@ pub fn work_name(work: &Work) -> String {
 }
 
 /// waitingText: what a waiting session is told about the one it waits behind.
-pub fn waiting_text(waiting: &Work, session: &Work, minutes: i64, mc: &str, landing: bool) -> String {
+pub fn waiting_text(
+    waiting: &Work,
+    session: &Work,
+    minutes: i64,
+    mc: &str,
+    landing: bool,
+) -> String {
     let held = work_name(session);
     let free = match session {
         Work::Coding { .. } if landing => format!(
             "land it, close it with a reason, or name another lander with `{mc} task edit {held} --lander NAME` (the lead or a person)"
         ),
-        Work::Coding { .. } => format!(
-            "approve it, mark it done, or hand it on with `{mc} task assign {held} NAME`"
-        ),
+        Work::Coding { .. } => {
+            format!("approve it, mark it done, or hand it on with `{mc} task assign {held} NAME`")
+        }
         Work::Reviewing { round, .. } => {
             format!("give round {round}'s verdict or move its review to someone else")
         }
@@ -391,7 +405,9 @@ fn focus(work: &Work, state: &ChannelState, me: &str, mc: &str) -> String {
                     "When the work is ready, {send}, then wait here for the verdict: on a rejection, fix what it says and send a new round the same way. The session ends when the review approves {id}, or sooner if a review you owe comes up while you wait (a rejection then gets a fresh session).{self_reviewed}"
                 )
             } else {
-                format!("When it's finished, mark it with `{mc} task done {id}`. The session ends then.")
+                format!(
+                    "When it's finished, mark it with `{mc} task done {id}`. The session ends then."
+                )
             };
             let fresh = format!(
                 " If this session grows long, save where it stands with `{mc} task checkpoint {id} --fresh --file note.md` and end your turn: a fresh session picks {id} up from that checkpoint."
@@ -525,7 +541,10 @@ mod tests {
     #[test]
     fn work_names_read_like_the_cli() {
         assert_eq!(work_name(&Work::Coding { task: 5 }), "T5");
-        assert_eq!(work_name(&Work::Reviewing { task: 5, round: 2 }), "T5 round 2");
+        assert_eq!(
+            work_name(&Work::Reviewing { task: 5, round: 2 }),
+            "T5 round 2"
+        );
         assert_eq!(work_name(&Work::Planning { ask: 7 }), "#7's spec");
         assert_eq!(work_name(&Work::Answering), "messages");
     }

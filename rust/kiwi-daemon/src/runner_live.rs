@@ -195,7 +195,7 @@ impl Runners {
                             l.provider.clone(),
                             l.model.clone().or(l.seat_model.clone()),
                             l.dir.clone(),
-                            usage.clone(),
+                            *usage,
                         )
                     });
                     Some(activity(l, "idle", None))

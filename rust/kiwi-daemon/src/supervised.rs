@@ -338,6 +338,7 @@ impl Harness for Supervised {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn keep_sessions(
     home: PathBuf,
     store: Store,

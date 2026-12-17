@@ -1385,14 +1385,7 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .state(&shared.store, now_ms())
             .await
             .map_err(|e| fail(e.text()))?;
-        let lines = same_work_lines(
-            &view.state,
-            &view.messages,
-            &s.me().to_string(),
-            &esc.to,
-            &ids,
-            seq,
-        );
+        let lines = same_work_lines(&view.state, &view.messages, s.me(), &esc.to, &ids, seq);
         if !lines.is_empty() {
             text = format!("{text}\n{}", lines.join("\n"));
         }

@@ -209,11 +209,9 @@ pub fn format_shown(
     let rest: Vec<&Message> = messages
         .iter()
         .filter(|x| {
-            let in_thread = state.thread_of.get(&x.seq).copied().unwrap_or(x.seq) == root
-                || x.seq == root;
-            in_thread
-                && !near.contains(&x.seq)
-                && !ignored(state.trust.get(&x.seq).copied())
+            let in_thread =
+                state.thread_of.get(&x.seq).copied().unwrap_or(x.seq) == root || x.seq == root;
+            in_thread && !near.contains(&x.seq) && !ignored(state.trust.get(&x.seq).copied())
         })
         .collect();
     if !rest.is_empty() {

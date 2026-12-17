@@ -664,8 +664,12 @@ pub(crate) fn source_hooks_refused(env: &Map<String, Value>) -> Option<String> {
     }
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    let built = matches!(dir.file_name().and_then(|n| n.to_str()), Some("release" | "debug"))
-        && dir.parent().is_some_and(|t| t.join("CACHEDIR.TAG").exists());
+    let built = matches!(
+        dir.file_name().and_then(|n| n.to_str()),
+        Some("release" | "debug")
+    ) && dir
+        .parent()
+        .is_some_and(|t| t.join("CACHEDIR.TAG").exists());
     built.then(|| {
         format!(
             "wrote no hooks: this kiwi runs from source ({}), so its hooks would run this checkout and break once it moves. Install them with the installed kiwi (`kiwi hooks install`), or set KIWI_SOURCE_HOOKS=1 to write them from here",
@@ -768,7 +772,7 @@ fn install_zcode(home: &Path, path: &Path, bin: &str) -> Result<(), String> {
             path.display()
         ));
     }
-    let fresh = hooks.map_or(true, |h| !h.contains_key("enabled"));
+    let fresh = hooks.is_none_or(|h| !h.contains_key("enabled"));
     let had_ours = xh::zcode_has_ours(&config);
     write_settings(path, &xh::zcode_install(&config, bin))?;
     if !had_ours {
@@ -943,10 +947,8 @@ fn uninstall_extra_at(home: &Path, h: &str, env: &Map<String, Value>) -> Result<
         "kimi" if path.exists() => edit_kimi(&path, "", false)?,
         "zcode" => uninstall_zcode(home, &path)?,
         "agy" => uninstall_agy(&path)?,
-        "mimo" => {
-            if read_text_or_empty(&path)?.contains(xh::MIMO_MARK_LINE) {
-                remove_if_exists(&path)?;
-            }
+        "mimo" if read_text_or_empty(&path)?.contains(xh::MIMO_MARK_LINE) => {
+            remove_if_exists(&path)?;
         }
         _ => {}
     }
