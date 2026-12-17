@@ -59,6 +59,25 @@ pub fn nudge(ask: &WakeAsk) -> String {
     }
 }
 
+/// runner.ts knob: a positive whole number from the environment.
+fn knob(name: &str) -> Option<u64> {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.starts_with('0'))
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+}
+
+/// The text a running headless agent is nudged with for what it hasn't read.
+pub fn headless_nudge(unread: usize, lead: bool) -> String {
+    nudge(&WakeAsk {
+        unread,
+        lead,
+        headless: true,
+        ..Default::default()
+    })
+}
+
 fn ensure_kiwi_shim(home: &std::path::Path) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     let dir = home.join("agents").join("bin");
@@ -137,7 +156,12 @@ fn sync_runner_session(home: &std::path::Path, channel: &str, agent: &str, sessi
 
 impl Supervised {
     pub fn start(home: PathBuf, store: Store, runners: crate::runner_live::Runners) -> Supervised {
-        let (sup, events) = Supervisor::start(Knobs::default());
+        let mut knobs = Knobs::default();
+        if let Some(ms) = knob("KIWI_TURN_STALL_MS") {
+            knobs.stall = std::time::Duration::from_millis(ms);
+        }
+        let renudge_ms = knob("KIWI_RENUDGE_MS").unwrap_or(crate::runner_live::RENUDGE_MS);
+        let (sup, events) = Supervisor::start(knobs);
         let active = Arc::new(Mutex::new(HashSet::new()));
         let ended = Arc::new(Notify::new());
         tokio::spawn(keep_sessions(
@@ -147,6 +171,8 @@ impl Supervised {
             active.clone(),
             ended.clone(),
             runners.clone(),
+            sup.clone(),
+            renudge_ms,
         ));
         Supervised {
             sup,
@@ -230,12 +256,12 @@ impl Harness for Supervised {
             let (sup, runners) = (self.sup.clone(), self.runners.clone());
             tokio::spawn(async move {
                 let mut ask = ask;
-                if let Some((n, lead)) = runners.wanted(&ask.channel, &ask.agent).await {
-                    if n == 0 {
+                if let Some(w) = runners.wanted(&ask.channel, &ask.agent).await {
+                    if w.unread == 0 {
                         return;
                     }
-                    ask.unread = n;
-                    ask.lead = lead;
+                    ask.unread = w.unread;
+                    ask.lead = w.lead;
                 }
                 runners.delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
                 sup.deliver(id, nudge(&ask));
@@ -285,10 +311,52 @@ async fn keep_sessions(
     active: Arc<Mutex<HashSet<String>>>,
     ended: Arc<Notify>,
     runners: crate::runner_live::Runners,
+    sup: Supervisor,
+    renudge_ms: u64,
 ) {
     while let Some(e) = events.recv().await {
         if let SupEvent::Agent { agent, event } = &e {
             runners.event(agent, event);
+            if matches!(event, AgentEvent::TurnEnd { .. }) {
+                let (sup, id) = (sup.clone(), agent.clone());
+                let (r, home) = (runners.clone(), home.clone());
+                runners.after_turn(agent, renudge_ms, home.clone(), move |unread, lead| {
+                    let text = headless_nudge(unread, lead);
+                    if let Some((_, name)) = split(&id) {
+                        append_agent_log(&home, name, &format!("nudging {name} again: {text}"));
+                    }
+                    r.renudged(&id);
+                    sup.deliver(id.clone(), text);
+                });
+            }
+        }
+        if let SupEvent::Stalled { agent, quiet } = &e
+            && let Some((_, name)) = split(agent)
+        {
+            append_agent_log(
+                &home,
+                name,
+                &format!(
+                    "{} gave no sign of life for {}s in a turn; restarting it",
+                    runners.provider(agent),
+                    quiet.as_secs()
+                ),
+            );
+        }
+        if let SupEvent::Stuck { agent, stalls } = &e
+            && let Some((channel, name)) = split(agent)
+        {
+            let provider = runners.provider(agent);
+            let log = home.join("agents").join("logs").join(format!("{name}.log"));
+            let text = format!(
+                "**{name} is stuck.** Its {provider} hung {stalls} times on the same work, so Kiwi stopped restarting it. It starts again when something new comes in. Its log: `{}`",
+                log.display()
+            );
+            let (r, channel, name) = (runners.clone(), channel.to_string(), name.to_string());
+            tokio::spawn(async move {
+                let lead = r.wanted(&channel, &name).await.and_then(|w| w.lead_name);
+                r.tell(&channel, &name, lead, text);
+            });
         }
         if let SupEvent::Ended { agent } = &e {
             runners.forget(agent);
