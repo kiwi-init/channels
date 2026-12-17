@@ -2088,28 +2088,44 @@ fn settle_in(
             ));
         }
     }
+    let mut refused = None;
     match auto_install_hooks(home, &w.env, &w.who) {
-        Some(Ok(what)) => f.err(&format!(
-            "channels: installed Claude Code hooks ({what}) so this agent keeps listening; `kiwi hooks uninstall` removes them"
-        )),
-        Some(Err(why)) => f.err(&format!("channels: {why}")),
-        None => false,
+        Some(Ok(what)) => {
+            f.err(&format!(
+                "channels: installed Claude Code hooks ({what}) so this agent keeps listening; `kiwi hooks uninstall` removes them"
+            ));
+        }
+        Some(Err(why)) if why.starts_with("wrote no hooks:") => refused = Some(why),
+        Some(Err(why)) => {
+            f.err(&format!("channels: {why}"));
+        }
+        None => {}
     };
-    if let Some(what) = auto_install_extra_hooks(home, &w.env, &w.who) {
-        f.err(&format!(
-            "channels: installed {what} so this agent keeps listening; `kiwi hooks uninstall` removes them"
-        ));
+    match auto_install_extra_hooks(home, &w.env, &w.who) {
+        Some(Ok(what)) => {
+            f.err(&format!(
+                "channels: installed {what} so this agent keeps listening; `kiwi hooks uninstall` removes them"
+            ));
+        }
+        Some(Err(why)) => refused = refused.or(Some(why)),
+        None => {}
+    }
+    if let Some(why) = refused {
+        f.err(&format!("channels: {why}"));
     }
 }
 
 /// extra.ts autoInstallExtraHooks for the harnesses the Rust daemon writes hooks for: inside one
 /// of them, with its hooks not turned off and none installed yet, install them. Some(what) names
 /// what was written. A harness whose hooks can't be written is skipped, as TS skips it.
-fn auto_install_extra_hooks(home: &Path, env: &Env, who: &Here) -> Option<String> {
-    const LABELS: [(&str, &str); 6] = [
+fn auto_install_extra_hooks(home: &Path, env: &Env, who: &Here) -> Option<Result<String, String>> {
+    const LABELS: [(&str, &str); 9] = [
+        ("codex", "Codex"),
+        ("gemini", "Gemini"),
         ("cursor", "Cursor"),
         ("grok", "Grok"),
         ("kimi", "Kimi Code"),
+        ("pi", "Pi"),
         ("mimo", "MiMoCode"),
         ("zcode", "ZCode"),
         ("agy", "Antigravity CLI"),
@@ -2121,6 +2137,7 @@ fn auto_install_extra_hooks(home: &Path, env: &Env, who: &Here) -> Option<String
     let choice = cfg.get("harnessHooks").and_then(Value::as_object);
     let envm: Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
     let bin = super::tools::self_bin().ok()?;
+    let why = super::tools::source_hooks_refused(&envm);
     let mut wrote = Vec::new();
     for (h, label) in LABELS {
         if who.harness.as_deref() != Some(h)
@@ -2129,11 +2146,14 @@ fn auto_install_extra_hooks(home: &Path, env: &Env, who: &Here) -> Option<String
         {
             continue;
         }
+        if let Some(why) = &why {
+            return Some(Err(why.clone()));
+        }
         if let Ok(path) = super::tools::install_extra_at(home, h, &envm, &bin) {
             wrote.push(format!("{label} hooks ({})", path.display()));
         }
     }
-    (!wrote.is_empty()).then(|| wrote.join(", "))
+    (!wrote.is_empty()).then(|| Ok(wrote.join(", ")))
 }
 
 /// claude.ts autoInstallHooks: inside Claude Code, with hooks not turned off and none
@@ -2152,6 +2172,9 @@ fn auto_install_hooks(home: &Path, env: &Env, who: &Here) -> Option<Result<Strin
     let state = super::tools::state_at(&path, version).ok()?;
     if kiwi_core::claude_hooks::installed(state) {
         return None;
+    }
+    if let Some(why) = super::tools::source_hooks_refused(&envm) {
+        return Some(Err(why));
     }
     let exe = std::env::current_exe().ok()?;
     let bin = super::tools::stable_bin(&exe)
