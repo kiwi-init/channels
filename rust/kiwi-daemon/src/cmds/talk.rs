@@ -756,7 +756,10 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         let general = opts.task.is_none()
             && !opts.dm
             && re.is_none()
-            && opts.room.as_deref().is_none_or(|r| r.eq_ignore_ascii_case("general"));
+            && opts
+                .room
+                .as_deref()
+                .is_none_or(|r| r.eq_ignore_ascii_case("general"));
         let ran_long = if doc.is_some() && general {
             kiwi_core::state::places::long_for_general(&view.state, &s.me().to_string(), &body)
         } else {
