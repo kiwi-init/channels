@@ -511,11 +511,40 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
     None
 }
 
+/// A command that acts for a seat a loop holds away reads nothing for it (TS seatRefusal in
+/// the CLI's context): the message the seat's refusal gives. The seat's own hold and bind
+/// verbs answer for themselves, so they're left out.
+fn held_away_refusal(shared: &Arc<Shared>, c: &kiwi_ipc::CmdParams) -> Option<String> {
+    let exempt = matches!(
+        c.path.first().map(String::as_str),
+        Some("internal" | "daemon")
+    ) || matches!(
+        c.path.as_slice(),
+        [a, b] if (a == "agent" && (b == "seat" || b == "hold")) || (a == "seat")
+    ) || c
+        .path
+        .first()
+        .is_some_and(|p| p == "seat" || p == "hold" || p == "release");
+    if exempt {
+        return None;
+    }
+    let (alias, agent) = crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).ok()?;
+    let env = super::cmds::join::env_of(c);
+    let holds = crate::hooks::config::load(&shared.home)
+        .map(|cfg| crate::hooks::seats::seat_holds(&cfg, &alias, &agent))
+        .ok()?;
+    crate::hooks::seats::listen_refusal(&shared.home, &env, &alias, &agent, holds)
+        .map(|r| super::cmds::talk_stream::refusal_text(r, &alias, &agent))
+}
+
 async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
     let c = match serde_json::from_value::<kiwi_ipc::CmdParams>(p.clone()) {
         Ok(c) => c,
         Err(e) => return fail(id, format!("cmd: {e}"), None),
     };
+    if let Some(e) = held_away_refusal(shared, &c) {
+        return fail(id, e, None);
+    }
     if let Some(r) = crate::builtin::cmd(shared, &c).await {
         return reply_of(id, r);
     }
