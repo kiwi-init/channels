@@ -78,7 +78,19 @@ pub fn run(args: &[String]) -> i32 {
         Err(_) => "{}",
     };
 
-    if let Some(ms) = deadline(event, harness.as_deref(), input) {
+    // run.ts reads the harness from the processes above the hook; a hook installed without
+    // `--harness` gets ZCode's and Antigravity's longer budget from the variables they set,
+    // and the daemon cuts its answer at the budget of the harness it finds.
+    let guessed = harness.clone().or_else(|| {
+        [
+            ("ZCODE_RUNTIME_ENV", "zcode"),
+            ("ANTIGRAVITY_CONVERSATION_ID", "agy"),
+        ]
+        .iter()
+        .find(|(k, _)| std::env::var(k).is_ok_and(|v| !v.is_empty()))
+        .map(|(_, h)| h.to_string())
+    });
+    if let Some(ms) = deadline(event, guessed.as_deref(), input) {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(ms));
             if !WRITING.load(Ordering::SeqCst) {

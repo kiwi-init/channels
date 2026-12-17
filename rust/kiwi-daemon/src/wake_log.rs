@@ -18,7 +18,7 @@ pub struct WakeRow<'a> {
 }
 
 /// wake.ts appendRotated: past `KEEP_BYTES` the log moves to `wake.log.1` and starts again.
-fn append_rotated(file: &Path, line: &str) {
+pub(crate) fn append_rotated(file: &Path, line: &str) {
     if std::fs::metadata(file).is_ok_and(|m| m.len() > KEEP_BYTES) {
         let mut old = file.as_os_str().to_owned();
         old.push(".1");
