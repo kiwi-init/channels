@@ -26,6 +26,7 @@ mod mux;
 pub mod paths;
 pub mod presence;
 pub mod relay;
+pub mod runner_live;
 pub mod session;
 pub mod sock;
 pub mod store;
@@ -347,7 +348,7 @@ pub struct Daemon {
     _lock: Arc<lock::DaemonLock>,
 }
 
-fn log(line: impl AsRef<str>) {
+pub(crate) fn log(line: impl AsRef<str>) {
     eprintln!("{} daemon: {}", store::now_ms(), line.as_ref());
 }
 
@@ -388,10 +389,12 @@ impl Daemon {
                 log(format!("skipped {s}: not valid JSON"));
             }
         }
+        let runners = runner_live::Runners::default();
         if plugins.supervise {
             plugins.harness = Arc::new(supervised::Supervised::start(
                 home.to_owned(),
                 store.clone(),
+                runners.clone(),
             ));
         }
         let mut raw = [0u8; 32];
@@ -415,6 +418,7 @@ impl Daemon {
             started_ms: store::now_ms(),
             stop_tx,
         });
+        let _ = runners.shared.set(Arc::downgrade(&shared));
         for row in shared.store.agents().map_err(io)? {
             if Path::new(&row.dir).is_dir() {
                 shared.host(&row);
