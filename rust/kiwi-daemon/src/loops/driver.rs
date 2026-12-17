@@ -81,8 +81,10 @@ impl TmuxLauncher {
     }
 }
 
+#[cfg(unix)]
 struct Pane(kiwi_harness::tmux::Pane);
 
+#[cfg(unix)]
 impl Child for Pane {
     fn pid(&self) -> u32 {
         self.0.pid()
@@ -119,21 +121,29 @@ impl Launcher for TmuxLauncher {
         argv: Vec<String>,
         env: Vec<(String, String)>,
     ) -> Result<Box<dyn Child>, String> {
-        use kiwi_harness::tmux::{TmuxHarness, TmuxSpec, start};
-        let socket = Self::socket(&self.home);
-        if let Some(dir) = socket.parent() {
-            let _ = std::fs::create_dir_all(dir);
+        #[cfg(not(unix))]
+        {
+            let _ = (seat, argv, env);
+            Err("interactive loops run in a tmux pane, which this system doesn't have".into())
         }
-        let bin = argv.first().cloned().unwrap_or_default();
-        let mut spec = TmuxSpec::new(TmuxHarness::Other(argv), bin, &seat.dir, socket);
-        spec.env = env;
-        let (pane, _driver) = start(
-            &spec,
-            &format!("loop-{}-{}", seat.alias, seat.me),
-            String::new(),
-            None,
-        )?;
-        Ok(Box::new(Pane(pane)))
+        #[cfg(unix)]
+        {
+            use kiwi_harness::tmux::{TmuxHarness, TmuxSpec, start};
+            let socket = Self::socket(&self.home);
+            if let Some(dir) = socket.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let bin = argv.first().cloned().unwrap_or_default();
+            let mut spec = TmuxSpec::new(TmuxHarness::Other(argv), bin, &seat.dir, socket);
+            spec.env = env;
+            let (pane, _driver) = start(
+                &spec,
+                &format!("loop-{}-{}", seat.alias, seat.me),
+                String::new(),
+                None,
+            )?;
+            Ok(Box::new(Pane(pane)))
+        }
     }
 }
 

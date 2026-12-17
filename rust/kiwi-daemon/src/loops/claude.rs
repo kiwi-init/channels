@@ -6,6 +6,7 @@ use super::recipe::{Bound, Idle, Launch, Recipe, Started};
 use crate::cmds::tools;
 use crate::hooks::config;
 use kiwi_core::loop_recipes::{ClaudeStart, claude_argv};
+#[cfg(unix)]
 use kiwi_harness::tmux::claude_session;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -99,6 +100,12 @@ impl Recipe for Claude {
         })
     }
 
+    #[cfg(not(unix))]
+    fn started(&self, _pid: u32, _since: i64, _nonce: &str) -> Option<Started> {
+        None
+    }
+
+    #[cfg(unix)]
     fn started(&self, pid: u32, _since: i64, _nonce: &str) -> Option<Started> {
         let dir = self.dir();
         let found = claude_session(&dir, pid)?;
