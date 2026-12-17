@@ -95,7 +95,7 @@ fn read_runners_raw(home: &Path) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn forget_runner(home: &Path, alias: &str, name: &str) {
+pub(crate) fn forget_runner(home: &Path, alias: &str, name: &str) {
     let mut list = read_runners_raw(home);
     let before = list.len();
     list.retain(|v| {
@@ -152,7 +152,7 @@ fn keep_runner(home: &Path, entry: &RunnerEntry) {
     write_runners(home, &list);
 }
 
-fn clear_claim(home: &Path, alias: &str, name: &str) {
+pub(crate) fn clear_claim(home: &Path, alias: &str, name: &str) {
     let _ = std::fs::remove_file(claim_path(home, alias, name));
 }
 

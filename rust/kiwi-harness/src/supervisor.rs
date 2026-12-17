@@ -899,7 +899,10 @@ impl Actor {
                 return;
             }
         }
-        if slot.owed.is_empty() {
+        // runner.ts restarts a headless harness that died on its own even with nothing
+        // owed, resuming its session; an interactive pane someone closed stays parked.
+        let crashed = why.is_none() && matches!(slot.launch, Launch::Headless(_));
+        if slot.owed.is_empty() && !crashed {
             slot.state = State::Parked;
             events.push(SupEvent::Parked {
                 agent: agent.clone(),

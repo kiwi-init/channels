@@ -137,6 +137,11 @@ async fn memory(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             json!({ "notes": notes_json(&notes) }),
         );
     }
+    // `kiwi note KEY` reaches here as `memory KEY` (the CLI can't tell a setting from a
+    // topic): a setting is read as facts.ts `note` reads it.
+    if pos(c, 0).is_some_and(kiwi_core::memory::is_setting_key) {
+        return note(shared, c).await;
+    }
     memory_set(shared, c).await
 }
 
