@@ -740,18 +740,40 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => 0,
     };
     // A message to a thread with a shared doc also goes into that doc (messaging.ts sendToDoc).
+    let mut notes: Vec<String> = vec![];
     let doc = {
         let view = s
             .state(&shared.store, now_ms())
             .await
             .map_err(|e| fail(e.text()))?;
         let re = opts.re.as_ref().and_then(|r| r.first().copied());
+        // messages.ts notes: a long line in #general is told so.
+        let general = opts.task.is_none()
+            && !opts.dm
+            && opts
+                .room
+                .as_deref()
+                .is_none_or(|r| r.eq_ignore_ascii_case("general"))
+            && re.is_none_or(|r| kiwi_core::state::places::in_general(&view.state, r));
+        if general {
+            let me = s.me().to_string();
+            notes.extend(kiwi_core::state::places::long_for_general(
+                &view.state,
+                &me,
+                &body,
+            ));
+        }
         let plain = opts.kind.as_deref().is_none_or(|k| k == "msg");
         if plain {
             doc_place_of(&view.state, opts.task, opts.dm, opts.room.as_deref(), re)
         } else {
             None
         }
+    };
+    let into_doc = if doc.is_some() {
+        ", into its shared doc"
+    } else {
+        ""
     };
     let seq = match doc {
         Some(place) => s.send_to_doc(&shared.store, &body, &place, opts).await,
@@ -760,7 +782,10 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     .map_err(|e| fail(e.text()))?;
     let Some((wait_text, secs)) = wait else {
         let said = if asking { "asked" } else { "sent" };
-        return done(format!("{said} #{seq}{went}"), json!({ "seq": seq }));
+        let lines: Vec<String> = std::iter::once(format!("{said} #{seq}{went}{into_doc}"))
+            .chain(notes)
+            .collect();
+        return done(lines.join("\n"), json!({ "seq": seq }));
     };
     // messaging.ts awaitReplies: the answers, printed as `render` prints them (no state).
     let replies = s
@@ -1399,15 +1424,56 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut s = seat.lock().await;
     s.look_again();
     (extra.imgs, extra.files) = store_attachments(&mut s, imgs, files).await?;
-    let placed: Placed = s
+    // A reply in a thread with a shared doc goes into that doc too (messaging.ts replyPlaced).
+    let state = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?
+        .state;
+    let at = (kind == "msg")
+        .then(|| doc_place_of(&state, None, false, None, Some(seq)))
+        .flatten();
+    let mut block = None;
+    if let Some(at) = &at {
+        let me = s.me().to_string();
+        let agent = !state
+            .members
+            .get(&me)
+            .is_some_and(kiwi_core::room_rules::is_person);
+        let id = s
+            .write_block(state.head, at, &body, agent)
+            .await
+            .map_err(|e| {
+                fail(format!(
+                    "couldn't write to the shared doc: {e}; nothing was sent"
+                ))
+            })?;
+        extra.block = Some(json!({ "th": at.th, "id": id }));
+        block = Some((at.clone(), id));
+    }
+    let placed: Placed = match s
         .reply_placed(&shared.store, seq, &body, &kind, extra)
         .await
-        .map_err(|e| fail(e.text()))?;
+    {
+        Ok(p) => p,
+        Err(e) => {
+            if let Some((at, id)) = &block {
+                s.drop_block(state.head, at, id).await;
+            }
+            return Err(fail(e.text()));
+        }
+    };
     let mut text = format!("sent #{}", placed.seq);
     if let Some((answer, by)) = &placed.under {
         text.push_str(&format!(
             "\n{by} answered #{seq} first (#{answer}): yours went under that answer"
         ));
+    }
+    if kiwi_core::state::places::in_general(&state, seq) {
+        let me = s.me().to_string();
+        if let Some(n) = kiwi_core::state::places::long_for_general(&state, &me, &body) {
+            text.push_str(&format!("\n{n}"));
+        }
     }
     done(text, json!({ "seq": placed.seq }))
 }
