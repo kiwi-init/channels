@@ -9,6 +9,11 @@ import { spawnOwnedSync } from "./owned.ts";
 const bin = process.env["KIWI_PARITY_BIN"];
 if (!bin) throw new Error("parity-cli: KIWI_PARITY_BIN isn't set");
 const args = process.argv.slice(2);
+// `channels` is the Rust CLI's name and `kiwi` its old one: the same command. The tests were
+// written against the TS kiwi run from source, so the Rust binary names itself as that run
+// does (KIWI_PARITY_MC, read by the daemon's mc_bin) and its "channels:" notes read "kiwi:".
+process.env["KIWI_PARITY_MC"] = [process.execPath, join(import.meta.dir, "..", "src", "cli", "main.ts")].map((s) => `'${s}'`).join(" ");
+const kiwiNamed = (line: string) => line.replace(/^channels: /, "kiwi: ");
 const stdinText = process.stdin.isTTY ? "" : await Bun.stdin.text().catch(() => "");
 
 const run = (argv: string[], input: string) => spawnOwnedSync([bin, ...argv], { env: process.env, cwd: process.cwd(), stdin: input ? Buffer.from(input) : "ignore", stdout: "pipe", stderr: "pipe" });
@@ -38,10 +43,10 @@ if ((args[0] === "loop" && !args.includes("--stop")) || waits || joins) {
       while ((i = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, i);
         buf = buf.slice(i + 1);
-        if (!/^channels: `[^`]*` is now `/.test(line)) process.stderr.write(line + "\n");
+        if (!/^channels: `[^`]*` is now `/.test(line)) process.stderr.write(kiwiNamed(line) + "\n");
       }
     }
-    if (buf) process.stderr.write(buf);
+    if (buf) process.stderr.write(kiwiNamed(buf));
   }
   process.exit(await child.exited);
 }
@@ -61,6 +66,7 @@ const stderr = r.stderr
   .toString()
   .split("\n")
   .filter((l) => !/^channels: `[^`]*` is now `/.test(l))
+  .map(kiwiNamed)
   .join("\n");
 const log = process.env["KIWI_PARITY_LOG"];
 if (log)
