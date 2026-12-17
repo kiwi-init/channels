@@ -21,6 +21,8 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 rusqlite.workspace = true
 getrandom = "0.2"
 base64 = "0.22"
+# Image shrinking for `send --image` (attach.ts shrinkImage): decode png/jpeg, encode webp.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 # Release signatures (minisign): Ed25519 from the same crate kiwi-proto uses, BLAKE2b for
 # prehashed (ED) signatures.
 ed25519-dalek = { version = "3.0.0", default-features = false }

@@ -9,6 +9,7 @@ import { mintInvite } from "@kiwi/core/invite.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { memoryBudget } from "./check.ts";
 import { kiwiCmd } from "./owner.ts";
+import { markedChannels, readMarks } from "./home-state.ts";
 import { newHandle } from "../src/cli/commands/join.ts";
 import { identitiesIn, identitiesNear } from "../src/config/identities.ts";
 
@@ -73,8 +74,8 @@ async function approveAfterExpiry(ownerCh: Channel, name: string, at: number) {
 }
 
 const cursorOf = (home: string, name: string) => {
-  const [alias] = readdirSync(join(home, "cursors"));
-  return readFileSync(join(home, "cursors", alias!, name), "utf8").trim();
+  const [alias] = markedChannels(home);
+  return readMarks(home, alias!, name).cursor;
 };
 
 test("kiwi join --invite asks under the invite's handle and nickname, and the next session on that invite is refused", async () => {

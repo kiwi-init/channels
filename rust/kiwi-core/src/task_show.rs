@@ -183,7 +183,7 @@ fn some_text(s: Option<&str>) -> Option<&str> {
     s.filter(|x| !x.is_empty())
 }
 
-fn issue_link_text(state: &ChannelState) -> &'static str {
+pub fn issue_link_text(state: &ChannelState) -> &'static str {
     if state.github_write.is_none() {
         "the issue closing on GitHub closes the task; Kiwi never writes to the issue while Write to GitHub is off"
     } else {
@@ -225,7 +225,7 @@ fn pad_end(s: &str, n: usize) -> String {
 
 /// `stepLines`: the landing steps, with their state, who has each, and what they wait on.
 /// Empty when the task has no steps.
-fn step_lines(state: &ChannelState, t: &Task, now: i64) -> Vec<String> {
+pub fn step_lines(state: &ChannelState, t: &Task, now: i64) -> Vec<String> {
     let Some(steps) = t.steps.as_deref().filter(|s| !s.is_empty()) else {
         return Vec::new();
     };

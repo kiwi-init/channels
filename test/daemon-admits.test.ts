@@ -1,4 +1,4 @@
-import { spawnOwned } from "./owned.ts";
+import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -91,13 +91,23 @@ test("with the owner's app closed, kiwi join on a delegated computer is let in b
 test("a request made while the daemon was down is let in once it starts", async () => {
   const { id, requestId } = await ask("late");
   expect(await Channel.joinStatus(relay, s.code, id, requestId)).toEqual({ status: "pending", code: null });
-  daemon = await startDaemon(home);
+  if (process.env["KIWI_PARITY_BIN"]) {
+    const started = spawnOwnedSync(kiwiCmd(["daemon", "start"]), {
+      cwd: work,
+      env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_NO_HOOKS: "1", CLAUDECODE: "", CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_PROJECT_DIR: "" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (started.exitCode !== 0) throw new Error(`daemon start exited ${started.exitCode}: ${started.stderr.toString()}`);
+  } else {
+    daemon = await startDaemon(home);
+  }
   await letIn(id, requestId);
 });
 
 test("a seat's request frame alone lets the next agent of this computer in", async () => {
   await until(async () => (await daemonListening(daemonSock(home))).some((x) => x.agent === "bot"), "bot's seat in the daemon");
-  await until(async () => daemon!.admitting() === 0, "the daemon to stop looking");
+  if (daemon) await until(async () => daemon!.admitting() === 0, "the daemon to stop looking");
   const { id, requestId } = await ask("framed");
   await letIn(id, requestId);
 });

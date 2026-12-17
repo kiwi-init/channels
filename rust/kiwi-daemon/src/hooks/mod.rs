@@ -12,6 +12,7 @@
 
 pub mod answer;
 pub mod config;
+pub mod delivered;
 pub mod here;
 pub mod listen;
 pub mod marks;
@@ -19,6 +20,7 @@ pub mod permission;
 pub mod procs;
 pub mod reach;
 pub mod seats;
+pub mod snapshot;
 
 use self::config::{Binding, alias, s};
 use self::here::Here;
@@ -62,19 +64,38 @@ pub async fn answer(shared: &Arc<Shared>, p: HookParams, peer: Option<u32>) -> H
             None => r,
         };
     }
-    let work = async move {
-        let (mut r, plan) =
-            tokio::task::spawn_blocking(move || run_planned(&home, p, peer, listeners))
-                .await
-                .unwrap_or_default();
-        if let Some(plan) = plan {
-            r.answers.extend(read_answers(&shared, &plan).await);
-        }
-        r
+    // run.ts: the budget is the harness the hook found it runs for (ZCode's and Antigravity's
+    // stop take longer), not only the one its command line named.
+    let started = tokio::time::Instant::now();
+    let budget = |ms: u64| started + Duration::from_millis(ms.saturating_sub(300));
+    let planned = tokio::time::timeout_at(
+        budget(START_MS),
+        tokio::task::spawn_blocking(move || run_planned(&home, p, peer, listeners)),
+    )
+    .await;
+    let Ok(Ok((mut r, plan))) = planned else {
+        return HookResult::default();
     };
-    tokio::time::timeout(Duration::from_millis(deadline.saturating_sub(300)), work)
-        .await
-        .unwrap_or_default()
+    let Some(plan) = plan else {
+        return if started.elapsed() <= Duration::from_millis(deadline) {
+            r
+        } else {
+            HookResult::default()
+        };
+    };
+    let found = plan.who.harness.as_deref();
+    let deadline = if found == Some("zcode") || (found == Some("agy") && plan.event == "stop") {
+        deadline.max(START_MS)
+    } else {
+        deadline
+    };
+    match tokio::time::timeout_at(budget(deadline), read_answers(&shared, &plan)).await {
+        Ok(answers) => {
+            r.answers.extend(answers);
+            r
+        }
+        Err(_) => HookResult::default(),
+    }
 }
 
 /// What a hook still has to say from the channel itself, once the seats are known.
@@ -99,6 +120,11 @@ pub struct Plan {
     pub transcript: Option<String>,
     /// The stop hook already blocked once this turn.
     pub stop_active: bool,
+    /// listen.ts Handoff: a Pi extension or MiMo plugin acks each wake (`landed`), so what it
+    /// was handed counts delivered only once it says the wake landed. None: at once.
+    pub acked: Option<listen::Acked>,
+    /// The folder the hook ran in (its input's cwd): where a stop looks for task worktrees.
+    pub cwd: Option<PathBuf>,
 }
 
 /// One seat a hook serves, with what its answer reads from the computer.
@@ -153,6 +179,21 @@ async fn read_answers(shared: &Arc<Shared>, plan: &Plan) -> Vec<HookAnswer> {
         let mut s = s.lock().await;
         s.look_again();
         let store = &shared.store;
+        // commitDelivered: what the listener handed this session is read, and not handed again.
+        if let Some(session) = plan.who.session.as_deref() {
+            let pid = if plan.who.harness.as_deref() == Some("claude") {
+                plan.who.pid
+            } else {
+                None
+            };
+            let (upto, files) = delivered::handed(&plan.home, alias, agent, session, pid);
+            if upto > 0 {
+                s.commit_delivered(store, upto).await;
+                for f in files {
+                    let _ = std::fs::remove_file(f);
+                }
+            }
+        }
         let real = plan.real.as_deref();
         if let Some(place) = &plan.place {
             let _ = s.refresh_where(store, place, plan.fresh, real).await;
@@ -189,7 +230,12 @@ async fn read_answers(shared: &Arc<Shared>, plan: &Plan) -> Vec<HookAnswer> {
                     followup: plan.followup,
                     rearm: rearm.as_ref(),
                 };
-                answer::stop(&mut s, store, &turn, &facts, budget, &plan.delivery, now).await
+                let said =
+                    answer::stop(&mut s, store, &turn, &facts, budget, &plan.delivery, now).await;
+                if let Some(dir) = &plan.cwd {
+                    snapshot::after_stop(&mut s, store, dir).await;
+                }
+                said
             }
         };
         if let Some(text) = text {
@@ -469,6 +515,9 @@ pub fn run_planned(
         }
     }
     if p.event == LISTEN {
+        if who.harness.as_deref() == Some("mimo") {
+            crate::cmds::tools::migrate_mimo(home, &reach::as_map(&env));
+        }
         return listen::plan(&ctx, &cfg, &env, home, &who, &served, &input);
     }
     // Kimi's stop is the stop answer alone, which the CLI prints to stderr with exit 2.
@@ -528,6 +577,9 @@ pub fn run_planned(
             let (rearm, check) = if event == "stop" && waking {
                 let check = reach::listen_check(&input_v, &env, &who, &al, &ag, &mc, &mc_full);
                 let heard = reach::listens(&check, &ctx.listeners, &who, &al, &ag);
+                if who.harness.as_deref() == Some("grok") {
+                    note_grok_check(home, &input_v, &check, heard, &al, &ag, ctx.now);
+                }
                 let rearm = (!heard)
                     .then(|| {
                         kiwi_core::hook_text::answer::rearm_reminder(
@@ -571,6 +623,8 @@ pub fn run_planned(
             .filter(|t| !t.is_empty())
             .map(str::to_string),
         stop_active: input.get("stop_hook_active") == Some(&Value::Bool(true)),
+        acked: None,
+        cwd: Some(cwd.clone()),
     };
     let fresh_start = event == "session-start" && plan.fresh.is_some();
     let plan = Plan {
@@ -585,6 +639,54 @@ pub fn run_planned(
         },
         Some(plan),
     )
+}
+
+/// answer.ts noteGrok/noteUnheard: why a Grok stop found no listener, a line in
+/// `<home>/stop.log` (rotated like wake.log), for reading back when Grok keeps stopping.
+fn note_grok_check(
+    home: &Path,
+    input: &Value,
+    check: &reach::ListenCheck,
+    heard: bool,
+    alias: &str,
+    agent: &str,
+    now: i64,
+) {
+    const LOGGED_CHARS: usize = 300;
+    let why = match check {
+        reach::ListenCheck::Skip if input.get("stop_hook_active") == Some(&Value::Bool(true)) => {
+            "listener check skipped: stop_hook_active".to_string()
+        }
+        reach::ListenCheck::Grok { tasks: None, .. } if !heard => {
+            "no backgroundTasks; no live listener".to_string()
+        }
+        reach::ListenCheck::Grok {
+            tasks: Some(tasks),
+            commands,
+        } if !heard => {
+            let monitors: Vec<String> = tasks
+                .iter()
+                .filter(|t| t.kind == "monitor")
+                .map(|t| {
+                    let units: Vec<u16> = t.text.encode_utf16().take(LOGGED_CHARS).collect();
+                    let cut = String::from_utf16_lossy(&units);
+                    serde_json::to_string(&cut).unwrap_or_default()
+                })
+                .collect();
+            format!(
+                "no listener among {} monitors\t{}\twanted {}",
+                monitors.len(),
+                monitors.join(" "),
+                serde_json::to_string(commands).unwrap_or_default()
+            )
+        }
+        _ => return,
+    };
+    let at = kiwi_core::shown::iso_ms(now).unwrap_or_default();
+    crate::wake_log::append_rotated(
+        &home.join("stop.log"),
+        &format!("{at}\t{alias}\t{agent}\tgrok: {why}\n"),
+    );
 }
 
 /// The permission hook's checks, on the blocking side: which seat and call it is about.
@@ -853,6 +955,11 @@ pub fn as_option(name: &str) -> String {
 
 /// TS mcBin: `kiwi` when it's on the hook's PATH, else the installed one.
 pub fn mc_bin(env: &Env, home: &Path) -> String {
+    // The parity harness (test/parity-cli.ts) names the command the TypeScript kiwi would
+    // print for itself, so tests that diff the text compare behaviour, not the binary's name.
+    if let Some(mc) = env.get("KIWI_PARITY_MC").filter(|m| !m.is_empty()) {
+        return mc.clone();
+    }
     let exe = if cfg!(windows) { "kiwi.exe" } else { "kiwi" };
     let on_path = env
         .get("PATH")

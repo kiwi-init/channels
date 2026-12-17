@@ -39,11 +39,25 @@ pub fn invoked_as(argv0: &str) -> &str {
     file.strip_suffix(".exe").unwrap_or(file)
 }
 
+/// The full help (`help all`): the lines the TS CLI prints, kept in step with its help text.
+const HELP_ALL: &str = include_str!("help_all.txt");
+
 /// Run one command line started under `name`. Returns the exit code.
 pub fn run_as(name: &str, args: &[String]) -> i32 {
     // The hook fast path: no argument parser, no allocation it doesn't need.
     if args.first().map(String::as_str) == Some("hook") {
         return hook::run(&args[1..]);
+    }
+    // `--harness H hook EVENT`, the shape installed hook commands take.
+    let lead = match args.first().map(String::as_str) {
+        Some("--harness") => 2,
+        Some(a) if a.starts_with("--harness=") => 1,
+        _ => 0,
+    };
+    if lead > 0 && args.get(lead).map(String::as_str) == Some("hook") {
+        let mut rest: Vec<String> = args[lead + 1..].to_vec();
+        rest.extend_from_slice(&args[..lead]);
+        return hook::run(&rest);
     }
     if matches!(
         args.first().map(String::as_str),
@@ -53,16 +67,43 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         return 0;
     }
     let no_color = args.iter().any(|a| a == "--no-color");
+    // `help all`: every command in one screen, the TS CLI's full help text.
+    if let Some(at) = aliases::command_index(args)
+        && args[at] == "help"
+        && args.get(at + 1).map(String::as_str) == Some("all")
+    {
+        println!("{}", HELP_ALL.replace("{VERSION}", VERSION));
+        return 0;
+    }
     let mut argv: Vec<String> = args.to_vec();
+    // `memory KEY VALUE…` (as the TypeScript kiwi took it) is `memory set KEY VALUE…`.
+    if let Some(at) = aliases::command_index(args)
+        && args[at] == "memory"
+        && let Some(key) = args.get(at + 1)
+        && !key.starts_with('-')
+        && !matches!(key.as_str(), "set" | "clear" | "compact" | "help")
+        && args[at + 2..].iter().any(|a| !a.starts_with('-'))
+    {
+        argv.insert(at + 1, "set".into());
+    }
+    let args: &[String] = &argv.clone();
+    if let Some(code) = refuse_gone_ask_flags(args) {
+        return code;
+    }
     if let Some((new, spelling)) = aliases::rewrite(args) {
-        let s = Style::stderr(no_color);
+        // `status`, `who`, … are spellings of the dashboard, not retired names: no notice.
         let old = &args[aliases::command_index(args).unwrap_or(0)];
-        let _ = writeln!(
-            std::io::stderr(),
-            "{} `{name} {old}` is now `{}`",
-            s.dim("channels:"),
-            s.bold(&spelling)
-        );
+        // `note KEY words…` only joins its words: the same command, no notice.
+        if !aliases::is_dashboard_spelling(old) && spelling.split(' ').nth(1) != Some(old.as_str())
+        {
+            let s = Style::stderr(no_color);
+            let _ = writeln!(
+                std::io::stderr(),
+                "{} `{name} {old}` is now `{}`",
+                s.dim("channels:"),
+                s.bold(&spelling)
+            );
+        }
         argv = new;
     } else if name == "kiwi" && std::io::stderr().is_terminal() {
         // Run as the old name: one line, on a terminal only (never in hooks or pipes).
@@ -73,13 +114,27 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
             s.dim("channels:")
         );
     }
+    // Text that starts with a dash ("- a list\n- of notes") is a message, not an option: when
+    // nothing after it is a flag, it goes after `--` so the parser reads it as text (TS's
+    // parser took any word with a space in it as text).
+    if !argv.iter().any(|a| a == "--")
+        && let Some(i) = argv.iter().position(|a| {
+            a.starts_with('-') && a.contains(char::is_whitespace) && !a.starts_with("--")
+        })
+        && !argv[i + 1..].iter().any(|a| a.starts_with('-'))
+    {
+        argv.insert(i, "--".to_string());
+    }
     let shown = if name == "chn" { "chn" } else { NAME };
     // One tree, built once: parsing, then the request's positionals, both read it.
     let mut command = tree::lean();
-    let parsed = command
+    let matches = match command
         .try_get_matches_from_mut(std::iter::once(shown.to_string()).chain(argv.iter().cloned()))
-        .and_then(|m| <tree::Cli as clap::FromArgMatches>::from_arg_matches(&m));
-    let mut cli = match parsed {
+    {
+        Ok(m) => m,
+        Err(e) => return usage(e.format(&mut command), &argv),
+    };
+    let mut cli = match <tree::Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(e) => return usage(e.format(&mut command), &argv),
     };
@@ -95,21 +150,73 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         return 0;
     }
     let style = Style::detect(cli.global.no_color);
+    if matches!(
+        cli.noun,
+        Some(tree::Noun::Claim(_) | tree::Noun::Release(_) | tree::Noun::Claims(_))
+    ) {
+        if let Some(tree::Noun::Claim(g) | tree::Noun::Release(g) | tree::Noun::Claims(g)) =
+            &cli.noun
+            && let Some(flag) = g
+                .rest
+                .iter()
+                .map(|a| a.split('=').next().unwrap_or(a))
+                .find(|a| a.starts_with("--") && *a != "--" && !known_anywhere(&a[2..]))
+        {
+            let _ = writeln!(
+                std::io::stderr(),
+                "kiwi: unknown option {flag}; `kiwi help` lists the options"
+            );
+            return 2;
+        }
+        let msg = "claims are gone: say what you're working on in the task, or post it";
+        if cli.global.json {
+            println!("{}", serde_json::json!({ "text": msg }));
+        } else {
+            println!("{msg}");
+        }
+        return 0;
+    }
     if let Some(tree::Noun::Daemon(d)) = &cli.noun
         && let Some(code) = daemon_here(style, cli.global.json, d)
     {
         return code;
     }
-    let params = request::of_in(&cli, &command);
+    let params = request::of_in_matches(&cli, &command, Some(&matches));
     let json = params.json;
     let stream = params.stream;
     let listening = params.path.first().map(String::as_str) == Some("listen");
+    #[cfg(unix)]
+    if params.path.as_slice() == ["task", "gate"] && !std::io::stdout().is_terminal() {
+        let ppid = std::os::unix::process::parent_id();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                if std::os::unix::process::parent_id() != ppid {
+                    std::process::exit(143);
+                }
+            }
+        });
+    }
     let body = match serde_json::to_value(&params) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
-    let reply = client::Conn::open(None)
+    #[cfg(unix)]
+    if params.path.as_slice() == ["agent", "loop"]
+        && params.args.get("stop").and_then(Value::as_bool) != Some(true)
+    {
+        stop_loop_on_signal(&body);
+    }
+    let mut reply = client::Conn::open(None)
         .and_then(|mut c| c.stream("cmd", &body, |f| frame(style, json, stream, listening, f)));
+    if let Err(client::Error::Refused { ref error, .. }) = reply
+        && error.starts_with("unknown verb \"cmd\"")
+        && daemon::stop_legacy().is_ok()
+        && daemon::start().is_ok()
+    {
+        reply = client::Conn::open(None)
+            .and_then(|mut c| c.stream("cmd", &body, |f| frame(style, json, stream, listening, f)));
+    }
     match reply {
         Ok(r) => print_reply(style, json, &r),
         Err(e) => {
@@ -127,6 +234,32 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
             e.exit()
         }
     }
+}
+
+/// A foreground `kiwi loop` (TS run.ts) takes SIGTERM, SIGINT and SIGHUP as "stop": the loop
+/// finishes what it is doing, says so, and gives the seat back, and this process prints those last
+/// lines before it exits. A second signal exits at once.
+#[cfg(unix)]
+fn stop_loop_on_signal(body: &Map<String, Value>) {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGTERM, SIGINT, SIGHUP]) else {
+        return;
+    };
+    let mut stop = body.clone();
+    if let Some(Value::Object(args)) = stop.get_mut("args") {
+        args.insert("stop".into(), Value::Bool(true));
+    }
+    stop.insert("stream".into(), Value::Bool(false));
+    std::thread::spawn(move || {
+        let mut asked = false;
+        for sig in signals.forever() {
+            if asked {
+                std::process::exit(128 + sig);
+            }
+            asked = true;
+            let _ = client::Conn::open(None).and_then(|mut c| c.call("cmd", &stop));
+        }
+    });
 }
 
 /// `kiwi daemon start|restart` run here; everything else asks the daemon.
@@ -163,7 +296,16 @@ fn daemon_here(style: Style, json: bool, d: &tree::Daemon) -> Option<i32> {
 /// One stream line: a dashboard redraw, a listened message, a status line.
 fn frame(style: Style, json: bool, redraw: bool, listening: bool, f: &Map<String, Value>) {
     let mut out = std::io::stdout().lock();
-    if let Some(m) = f.get("message") {
+    if let Some(e) = f
+        .get("message")
+        .and_then(|m| m.get("err"))
+        .and_then(Value::as_str)
+    {
+        // A note for the person (TS wrote these to stderr): never part of stdout or --json.
+        let mut err = std::io::stderr().lock();
+        let _ = writeln!(err, "{e}");
+        let _ = err.flush();
+    } else if let Some(m) = f.get("message") {
         if json || !m.is_object() {
             let _ = writeln!(out, "{}", serde_json::to_string(m).unwrap_or_default());
         } else {
@@ -201,10 +343,19 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
         .and_then(Value::as_i64)
         .map(|e| e as i32)
         .unwrap_or(0);
+    // A line for stderr with its own exit code (TS die(text, code)).
+    if let Some(err) = r.get("stderr").and_then(Value::as_str) {
+        eprintln!("{err}");
+    }
     let text = r.get("text").and_then(Value::as_str);
     let data = r.get("data").filter(|d| !d.is_null());
     let mut out = std::io::stdout().lock();
-    if json {
+    if json && r.get("lines").and_then(Value::as_bool) == Some(true) {
+        // JSON Lines: the reply's text is already one JSON value per line.
+        if let Some(t) = text.filter(|t| !t.is_empty()) {
+            let _ = writeln!(out, "{t}");
+        }
+    } else if json {
         let v = match (data, text) {
             (Some(d), _) => d.clone(),
             (None, Some(t)) => serde_json::json!({ "text": t }),
@@ -214,7 +365,8 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
     } else if let Some(t) = text {
         if !t.is_empty() {
             let t = output::paint_text(style, t);
-            let _ = if t.ends_with('\n') {
+            let raw = r.get("raw").and_then(Value::as_bool) == Some(true);
+            let _ = if raw || t.ends_with('\n') {
                 write!(out, "{t}")
             } else {
                 writeln!(out, "{t}")
@@ -226,10 +378,96 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
             let _ = writeln!(out, "{shown}");
         }
     }
+    if let Some(err) = r.get("stderr").and_then(Value::as_str)
+        && !err.is_empty()
+    {
+        let mut e = std::io::stderr().lock();
+        let _ = if err.ends_with('\n') {
+            write!(e, "{err}")
+        } else {
+            writeln!(e, "{err}")
+        };
+    }
     exit
 }
 
 /// A usage mistake: clap's message, then the command that shows how.
+fn typos(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            d[i][j] = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+fn near_command(word: &str, names: &[String]) -> Option<String> {
+    let w = word.to_lowercase();
+    let most = if w.chars().count() <= 4 { 1 } else { 2 };
+    let mut best: Option<&String> = None;
+    let mut best_at = most + 1;
+    let mut tied = false;
+    for name in names {
+        if name.chars().count() < 3 {
+            continue;
+        }
+        let at = typos(&w, name);
+        if at < best_at {
+            best = Some(name);
+            best_at = at;
+            tied = false;
+        } else if at == best_at {
+            tied = true;
+        }
+    }
+    if tied { None } else { best.cloned() }
+}
+
+/// The check flags of `ask-human` were removed (#3930 §5). Each one used in a call is
+/// refused before anything is posted, with what replaces it.
+fn refuse_gone_ask_flags(args: &[String]) -> Option<i32> {
+    const GONE: &[&str] = &["--check", "--decider", "--artifact", "--replaces"];
+    if aliases::command_index(args).map(|i| args[i].as_str()) != Some("ask-human") {
+        return None;
+    }
+    let used: Vec<&str> = GONE
+        .iter()
+        .copied()
+        .filter(|g| args.iter().any(|a| a == g))
+        .collect();
+    if used.is_empty() {
+        return None;
+    }
+    let names = used.join(", ");
+    let verb = if used.len() == 1 {
+        "is gone"
+    } else {
+        "are gone"
+    };
+    let _ = writeln!(
+        std::io::stderr(),
+        "kiwi: {names} {verb}, and nothing was posted. Kiwi no longer blocks a merge on the host. \
+         To hold a task, give it on the question with --holds T7; the lead or a person makes it a \
+         step with: kiwi task steps T7 add \"words\" --answered N --before ID"
+    );
+    Some(1)
+}
+
 fn usage(e: clap::Error, argv: &[String]) -> i32 {
     use clap::error::ErrorKind;
     if matches!(
@@ -240,6 +478,62 @@ fn usage(e: clap::Error, argv: &[String]) -> i32 {
     ) {
         let _ = e.print();
         return 0;
+    }
+    if e.kind() == ErrorKind::InvalidSubcommand
+        && let Some(clap::error::ContextValue::String(wrong)) =
+            e.get(clap::error::ContextKind::InvalidSubcommand)
+        && argv.iter().find(|a| !a.starts_with('-')) == Some(wrong)
+    {
+        let names: Vec<String> = tree::lean()
+            .get_subcommands()
+            .map(|c| c.get_name().to_owned())
+            .collect();
+        let line = match near_command(wrong, &names) {
+            Some(near) => format!(
+                "kiwi: unknown command \"{wrong}\": did you mean kiwi {near}? (see: kiwi help)"
+            ),
+            None => format!("kiwi: unknown command \"{wrong}\" (see: kiwi help)"),
+        };
+        let _ = writeln!(std::io::stderr(), "{line}");
+        return 1;
+    }
+    if e.kind() == ErrorKind::UnknownArgument
+        && let Some(clap::error::ContextValue::String(arg)) =
+            e.get(clap::error::ContextKind::InvalidArg)
+    {
+        let flag = arg.split(' ').next().unwrap_or(arg.as_str());
+        let command = argv
+            .iter()
+            .find(|a| !a.starts_with('-'))
+            .filter(|word| tree::lean().find_subcommand(word.as_str()).is_some());
+        let help = command.map(|c| format!(" {c}")).unwrap_or_default();
+        // A flag that became its own verb (TS's renamed options): say where it went.
+        if command.map(String::as_str) == Some("send") && flag == "--escalate" {
+            let _ = writeln!(
+                std::io::stderr(),
+                "kiwi: send --escalate is now kiwi ask-human: nothing was sent"
+            );
+            return 1;
+        }
+        let _ = writeln!(
+            std::io::stderr(),
+            "kiwi: unknown option {flag}; `kiwi help{help}` lists the options"
+        );
+        return 2;
+    }
+    // A flag given without its value: one line, the way every other usage mistake is.
+    if e.kind() == ErrorKind::InvalidValue
+        && let Some(clap::error::ContextValue::String(arg)) =
+            e.get(clap::error::ContextKind::InvalidArg)
+        && e.to_string().contains("none was supplied")
+    {
+        // The TS CLI's wording: the flag, then `<value>`, whatever the help calls it.
+        let flag = arg.split(' ').next().unwrap_or(arg.as_str());
+        let _ = writeln!(
+            std::io::stderr(),
+            "{NAME}: '{flag} <value>' argument missing"
+        );
+        return 2;
     }
     let _ = e.print();
     let s = Style::stderr(false);
@@ -364,6 +658,7 @@ mod tests {
             "note k --clear",
             "compact",
             "spawn",
+            "spawn --code mc2-x --as fox --folder /proj --invite tok --harness claude --nick Coord --relay http://127.0.0.1:9 --model opus --effort high --at 0123456 --json",
             "end bob",
             "fork bob",
             "invite",
@@ -448,4 +743,15 @@ mod tests {
     fn version_is_stamped_or_the_crates() {
         assert!(!VERSION.is_empty());
     }
+}
+
+/// Whether any command of the tree takes `--NAME` (TS parses one option table for every verb,
+/// so an option some verb knows is never "unknown").
+fn known_anywhere(name: &str) -> bool {
+    fn walk(c: &clap::Command, name: &str) -> bool {
+        c.get_arguments().any(|a| {
+            a.get_long() == Some(name) || a.get_all_aliases().is_some_and(|al| al.contains(&name))
+        }) || c.get_subcommands().any(|s| walk(s, name))
+    }
+    walk(&tree::Cli::command(), name)
 }

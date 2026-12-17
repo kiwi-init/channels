@@ -6,11 +6,13 @@
 //! Not yet: the login-shell PATH (this uses the daemon's own PATH) and the on-demand kit lookup.
 
 use super::{Out, arg, done, fail, fail_fix, pos};
+use crate::Failure;
 use crate::Shared;
 use kiwi_core::harness_inventory::{
     KNOWN_HARNESSES, Row, binaries, inventory_text, row_json, version_in, vouched, wake_of,
 };
 use kiwi_ipc::CmdParams;
+use serde_json::Map;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -28,7 +30,22 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["agent", "show"] => Some(show(shared, c)),
         ["agent", "log"] => Some(log(shared, c)),
         ["schedule", "run"] => Some(schedule_run(shared, c)),
+        ["seat", "hold"] => Some(seat_hold(shared, c)),
+        ["seat", "release"] => Some(seat_release(shared, c)),
+        ["seat", "bind"] => Some(seat_bind(shared, c)),
+        // `agent seat hold|release|bind` is the spelling the CLI sends (`seat` aliases to it).
+        ["agent", "seat"] => Some(match super::pos(c, 0) {
+            Some("hold") => seat_hold(shared, c),
+            Some("release") => seat_release(shared, c),
+            Some("bind") => seat_bind(shared, c),
+            _ => Err(fail(
+                "usage: agent seat hold | bind --harness HARNESS (--session ID [--pid PID] | --pid PID for kimi) | release [--stale [--force]]",
+            )),
+        }),
+        ["hooks", "status"] => Some(super::tools::status(shared, c)),
         ["agent", "invite"] => Some(invite(shared, c).await),
+        ["agent", "switch"] => Some(super::run::agent_switch(shared, c).await),
+        ["run"] => Some(super::run::cmd(shared, c).await),
         _ => None,
     }
 }
@@ -263,14 +280,15 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "{INVITE_USAGE}: say what the agent's machine needs, like --needs xcode"
         )));
     }
-    if arg(c, "task").is_some() {
-        return Err(fail(
-            "kiwi invite --task isn't in the Rust daemon yet: the escalation to the lead isn't ported",
-        ));
-    }
+    let task = match arg(c, "task") {
+        None => None,
+        Some(t) => Some(
+            kiwi_core::state::tasks::parse_task_id(t)
+                .ok_or_else(|| fail(format!("\"{t}\" isn't a task id (like T12)")))?,
+        ),
+    };
     let force = c.args.get("force").and_then(Value::as_bool) == Some(true);
-    let (alias, me) =
-        crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, me) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &me)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -293,6 +311,14 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             )));
         }
     }
+    if let Some(t) = task {
+        if !state.tasks.contains_key(&t) {
+            return Err(fail(format!(
+                "no task {} in {alias}",
+                kiwi_core::state::tasks::task_id(t)
+            )));
+        }
+    }
     let missing = kiwi_core::needs::missing_for(state, &needs);
     if missing.is_empty() && !force {
         let who = state
@@ -308,8 +334,13 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .unwrap_or_else(|| "undefined".to_string());
         return done(
             format!(
-                "@{who} already has {} (--force invites one more anyway)",
-                listed(&needs)
+                "@{who} already has {}{} (--force invites one more anyway)",
+                listed(&needs),
+                task.map(|t| format!(
+                    ": kiwi task assign {} {who}",
+                    kiwi_core::state::tasks::task_id(t)
+                ))
+                .unwrap_or_default()
             ),
             json!({ "already": who, "needs": needs }),
         );
@@ -369,14 +400,285 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .chain(words.iter().skip(1).map(|w| shell_word(w)))
         .collect::<Vec<_>>()
         .join(" ");
-    let text = format!(
-        "Share this with someone whose machine has {}; they run it there and join as @{handle}:\n{join}",
-        listed(&wanted)
-    );
+    let person = member.is_some_and(kiwi_core::state::people::is_person);
+    let Some(t) = task.filter(|_| !person) else {
+        let text = format!(
+            "Share this with someone whose machine has {}; they run it there and join as @{handle}:\n{join}",
+            listed(&wanted)
+        );
+        return done(
+            text,
+            json!({ "handle": handle, "nick": nick, "needs": wanted, "join": join }),
+        );
+    };
+    // spawn.ts needStep: a step on the task asking a person for a machine, and the join line in it.
+    let need = format!("a machine with {}", listed(&wanted));
+    let task_name = kiwi_core::state::tasks::task_id(t);
+    let body = format!("{task_name} needs {need}, and no agent here has it");
+    let step = kiwi_core::wire::Step {
+        why: format!("{task_name} can only be done on {need}"),
+        needs_person: "only a person can reach a machine Kiwi isn't on yet".to_string(),
+        do_: Some(vec![format!(
+            "Share this command with someone whose machine has {}, or run it on one of yours. It joins an agent to this project there.",
+            listed(&wanted)
+        )]),
+        run: Some(vec![join.clone()]),
+        expect: None,
+        links: None,
+    };
+    let ask = crate::session::post::EscalateAsk {
+        choices: None,
+        task: Some(t),
+        holds: Some(vec![t]),
+        decision: None,
+        area: None,
+        step: Some(step),
+        id: None,
+        permission: None,
+        handoff: None,
+    };
+    let escalated = s
+        .escalate(&shared.store, &body, None, ask)
+        .await
+        .map_err(|e| fail(e.text()))?;
     done(
-        text,
-        json!({ "handle": handle, "nick": nick, "needs": wanted, "join": join }),
+        format!(
+            "#{} asks {} for a machine with {}, holding {task_name} in Needs you. The agent joins as @{handle}.",
+            escalated.seq,
+            escalated.to.join(" and "),
+            listed(&wanted)
+        ),
+        json!({ "seq": escalated.seq, "to": escalated.to, "handle": handle, "nick": nick, "join": join }),
     )
+}
+
+/// The seat a `seat` command names: `--channel` (or `-c`) and `--as`, or the one this folder has (as TS channelAlias).
+fn seat_of(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, String), Failure> {
+    crate::session::seat_for_cmd(&shared.home, c).map_err(fail)
+}
+
+/// The seat token this command was given, from its env (`KIWI_SEAT_TOKEN` or `CHANNELS_SEAT_TOKEN`).
+fn given_token(c: &CmdParams) -> Option<String> {
+    ["CHANNELS_SEAT_TOKEN", "KIWI_SEAT_TOKEN"]
+        .iter()
+        .find_map(|k| c.env.get(*k).and_then(Value::as_str))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// A fresh seat token: 32 random bytes, hex. Only its hash is stored (`keyOf`).
+fn new_token() -> Result<String, Failure> {
+    let mut buf = [0u8; 32];
+    getrandom::getrandom(&mut buf)
+        .map_err(|e| fail(format!("no randomness for a seat token: {e}")))?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Whether a seat's holder process is gone (`holderGone`): a dead pid, or one whose start time changed.
+fn holder_gone(b: &Map<String, Value>) -> bool {
+    use crate::hooks::procs::{Procs, System};
+    let Some(holder) = b
+        .get("hold")
+        .and_then(|h| h.get("holder"))
+        .and_then(Value::as_object)
+    else {
+        return false;
+    };
+    let Some(pid) = holder.get("pid").and_then(Value::as_u64) else {
+        return true;
+    };
+    let pid = pid as u32;
+    if !System.alive(pid) {
+        return true;
+    }
+    match System.start(pid) {
+        Some(started) => Some(started.as_str()) != holder.get("started").and_then(Value::as_str),
+        None => false,
+    }
+}
+
+/// `seat hold`: take the seat for this agent. A token from the env holds it under that token;
+/// without one, a new token is made and printed, as the TypeScript does.
+fn seat_hold(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    use crate::hooks::config;
+    use kiwi_core::seat_hold::Change;
+    let (alias, name) = seat_of(shared, c)?;
+    let given = given_token(c);
+    let token = match &given {
+        Some(t) => t.clone(),
+        None => new_token()?,
+    };
+    let key = crate::hooks::seats::key_of(&token);
+    let now = config::now_ms();
+    let change = config::update(&shared.home, |cfg| {
+        kiwi_core::seat_hold::hold(cfg, &alias, &name, &key, now, holder_gone)
+    })
+    .map_err(fail)?;
+    match change {
+        Change::Changed(_) => {
+            let text = if given.is_some() {
+                format!("{name} in {alias} is held")
+            } else {
+                token
+            };
+            done(text, json!({ "alias": alias, "as": name, "held": true }))
+        }
+        Change::NoSeat => Err(fail(format!(
+            "{name} has no seat in {alias} on this computer: join from its folder first"
+        ))),
+        Change::OtherHolder => Err(fail(format!(
+            "{name} in {alias} is held with another KIWI_SEAT_TOKEN"
+        ))),
+        Change::NotHeld => Err(fail(format!("{name} in {alias} isn't held"))),
+    }
+}
+
+/// `seat release` (not `--stale`): give back the seat this token holds.
+fn seat_release(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    use crate::hooks::config;
+    use kiwi_core::seat_hold::Change;
+    let (alias, name) = seat_of(shared, c)?;
+    if c.args
+        .get("stale")
+        .is_some_and(|v| v.as_bool() == Some(true))
+    {
+        return seat_release_stale(shared, c, &alias, &name);
+    }
+    let token = given_token(c).ok_or_else(|| fail("seat release needs KIWI_SEAT_TOKEN"))?;
+    let key = crate::hooks::seats::key_of(&token);
+    let change = config::update(&shared.home, |cfg| {
+        kiwi_core::seat_hold::release(cfg, &alias, &name, &key, holder_gone)
+    })
+    .map_err(fail)?;
+    match change {
+        Change::Changed(_) => done(
+            format!("{name} in {alias} is released"),
+            json!({ "alias": alias, "as": name, "released": true }),
+        ),
+        Change::NoSeat => Err(fail(format!(
+            "{name} has no seat in {alias} on this computer"
+        ))),
+        Change::OtherHolder => Err(fail(format!(
+            "{name} in {alias} is held with another KIWI_SEAT_TOKEN"
+        ))),
+        Change::NotHeld => Err(fail(format!("{name} in {alias} isn't held"))),
+    }
+}
+
+/// `seat release --stale [--force]`: free a seat whose loop is gone (no token needed).
+fn seat_release_stale(shared: &Arc<Shared>, c: &CmdParams, alias: &str, name: &str) -> Out {
+    use crate::hooks::config;
+    use kiwi_core::seat_hold::StaleChange;
+    let force = c
+        .args
+        .get("force")
+        .is_some_and(|v| v.as_bool() == Some(true));
+    let change = config::update(&shared.home, |cfg| {
+        kiwi_core::seat_hold::release_stale(cfg, alias, name, force, holder_gone)
+    })
+    .map_err(fail)?;
+    match change {
+        StaleChange::Changed(_) => done(
+            format!("{name} in {alias} is released: its loop is gone"),
+            json!({ "alias": alias, "as": name, "released": true }),
+        ),
+        StaleChange::NoSeat => Err(fail(format!(
+            "{name} has no seat in {alias} on this computer"
+        ))),
+        StaleChange::NotHeld => Err(fail(format!("{name} in {alias} isn't held"))),
+        StaleChange::Alive(pid) => Err(fail(format!(
+            "{name} in {alias} is held by its loop, still running as pid {pid}: stop it with a plain kill {pid} (not -9), and it releases the seat itself"
+        ))),
+        StaleChange::Unknown => Err(fail(format!(
+            "{name} in {alias} is held by a loop from an older Kiwi, which records no process. Check that no kiwi loop for {name} runs on this computer, then run seat release --stale --force"
+        ))),
+    }
+}
+
+/// `seat bind --harness H (--session ID [--pid PID] | --pid PID for kimi)`: point the held seat
+/// at a harness session. The token comes from the env (the one `seat hold` gave).
+fn seat_bind(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    use crate::hooks::config;
+    use kiwi_core::seat_hold::{Bound, Change, SEAT_HARNESSES};
+    let usage =
+        "usage: seat bind --harness HARNESS (--session ID [--pid PID] | --pid PID for kimi)";
+    let (alias, name) = seat_of(shared, c)?;
+    let token =
+        given_token(c).ok_or_else(|| fail(format!("{usage}: KIWI_SEAT_TOKEN isn't set")))?;
+    let harness = arg(c, "harness").ok_or_else(|| fail(usage))?;
+    if !SEAT_HARNESSES.contains(&harness) {
+        return Err(fail(usage));
+    }
+    // The CLI sends --pid as a number, the tests as text: take either.
+    let pid = match c.args.get("pid") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|p| p.parse::<u64>().ok()))
+                .filter(|p| *p > 0)
+                .ok_or_else(|| fail(usage))?,
+        ),
+    };
+    let session = arg(c, "session").map(str::to_string);
+    let to = match harness {
+        "grok-bot" => {
+            return Err(fail(
+                "a Grok Bot has no session to bind: its routine's webhook wakes it",
+            ));
+        }
+        "kimi" => {
+            if pid.is_none() {
+                return Err(fail(
+                    "Kimi Code's seat is its process: pass --pid PID (and --session ID for a session kimi web serves)",
+                ));
+            }
+            Bound {
+                harness: harness.into(),
+                session: None,
+                pid,
+                served: session,
+            }
+        }
+        _ => {
+            if session.is_none() {
+                return Err(fail(usage));
+            }
+            Bound {
+                harness: harness.into(),
+                session,
+                pid,
+                served: None,
+            }
+        }
+    };
+    let key = crate::hooks::seats::key_of(&token);
+    let now = config::now_ms();
+    let change = config::update(&shared.home, |cfg| {
+        kiwi_core::seat_hold::bind(cfg, &alias, &name, &key, &to, now, holder_gone)
+    })
+    .map_err(fail)?;
+    match change {
+        Change::Changed(_) => {
+            let target = if harness == "kimi" {
+                format!("process {}", pid.unwrap_or(0))
+            } else {
+                format!("session {}", to.session.clone().unwrap_or_default())
+            };
+            done(
+                format!("{name} in {alias} is bound to {harness} {target}"),
+                json!({ "alias": alias, "as": name, "harness": harness }),
+            )
+        }
+        Change::NoSeat => Err(fail(format!(
+            "{name} has no seat in {alias} on this computer: join from its folder first"
+        ))),
+        Change::NotHeld => Err(fail(format!(
+            "{name} in {alias} isn't held: seat hold first"
+        ))),
+        Change::OtherHolder => Err(fail(format!(
+            "{name} in {alias} is held with another KIWI_SEAT_TOKEN"
+        ))),
+    }
 }
 
 #[cfg(test)]

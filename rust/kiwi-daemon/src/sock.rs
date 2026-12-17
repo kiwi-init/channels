@@ -37,9 +37,22 @@ pub fn ok(id: u64, mut rest: Map<String, Value>) -> Value {
 }
 
 pub fn fail(id: u64, error: impl Into<String>, fix: Option<String>) -> Value {
+    fail_code(id, error, fix, None)
+}
+
+/// An error frame that exits with `exit` when it's set (the usual exit 1 otherwise).
+pub fn fail_code(
+    id: u64,
+    error: impl Into<String>,
+    fix: Option<String>,
+    exit: Option<i32>,
+) -> Value {
     let mut v = json!({ "id": id, "ok": false, "error": error.into() });
     if let Some(f) = fix {
         v["fix"] = f.into();
+    }
+    if let Some(code) = exit {
+        v["exit"] = code.into();
     }
     v
 }
@@ -102,6 +115,7 @@ where
             ));
             continue;
         }
+        shared.sync_seats_soon();
         let verb = verb.to_string();
         if verb == "cmd"
             && let Ok(c) = serde_json::from_value::<kiwi_ipc::CmdParams>(req.clone())
@@ -149,6 +163,13 @@ async fn handle(
 ) -> Option<Value> {
     let r = match verb {
         "hello" => Ok(hello(shared)),
+        "admit" => match crate::admitter::room_of(p) {
+            Some((relay, room, owner)) => {
+                crate::admitter::watch(&relay, &room, &owner, crate::admitter::GRACE_MS);
+                Ok(Map::new())
+            }
+            None => Err(r#"admit needs {"relay", "room", "owner"}"#.to_string()),
+        },
         "stop" => {
             shared.stop();
             Ok(Map::new())
@@ -241,13 +262,28 @@ async fn handle(
                         .collect();
                     obj(
                         json!({ "live": true, "since": since.unwrap_or(shared.started_ms),
-                                "beaconMs": crate::agent::BEACON_MS, "presence": heard }),
+                                "beaconMs": crate::agent::beacon_ms(), "presence": heard }),
                     )
                 }
                 _ => obj(json!({ "live": false })),
             },
         ),
-        "peek" => Ok(obj(json!({ "live": false }))),
+        // server.ts onPeek: the room's head from the seat's open stream, once a ping on it
+        // came back; the seat must be this daemon's, in that room.
+        "peek" => {
+            let h = text(p, "channel")
+                .zip(text(p, "as"))
+                .and_then(|(c, a)| shared.agent(c, a))
+                .filter(|h| h.spec.seat.as_ref().map(|s| s.room.as_str()) == text(p, "room"));
+            let seen = match h {
+                Some(h) => h.peek().await,
+                None => None,
+            };
+            Ok(obj(match seen {
+                Some(s) => json!({ "live": true, "head": s.head }),
+                None => json!({ "live": false }),
+            }))
+        }
         "who" => {
             let (Some(c), Some(a)) = (text(p, "channel"), text(p, "as")) else {
                 return Some(fail(id, r#"who needs {"channel", "as"}"#, None));
@@ -311,7 +347,7 @@ fn obj(v: Value) -> Map<String, Value> {
 fn reply_of(id: u64, r: Result<Value, crate::Failure>) -> Value {
     match r {
         Ok(v) => ok(id, obj(v)),
-        Err(f) => fail(id, f.error, f.fix),
+        Err(f) => fail_code(id, f.error, f.fix, f.exit),
     }
 }
 
@@ -475,13 +511,83 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
     None
 }
 
+/// A command that acts for a seat a loop holds away reads nothing for it (TS seatRefusal in
+/// the CLI's context): the message the seat's refusal gives. The seat's own hold and bind
+/// verbs answer for themselves, so they're left out.
+fn held_away_refusal(shared: &Arc<Shared>, c: &kiwi_ipc::CmdParams) -> Option<String> {
+    let exempt = matches!(
+        c.path.first().map(String::as_str),
+        Some("internal" | "daemon")
+    ) || matches!(
+        c.path.as_slice(),
+        [a, b] if (a == "agent" && (b == "seat" || b == "hold")) || (a == "seat")
+    ) || c
+        .path
+        .first()
+        .is_some_and(|p| p == "seat" || p == "hold" || p == "release");
+    if exempt {
+        return None;
+    }
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).ok()?;
+    let env = super::cmds::join::env_of(c);
+    let holds = crate::hooks::config::load(&shared.home)
+        .map(|cfg| crate::hooks::seats::seat_holds(&cfg, &alias, &agent))
+        .ok()?;
+    crate::hooks::seats::listen_refusal(&shared.home, &env, &alias, &agent, holds)
+        .map(|r| super::cmds::talk_stream::refusal_text(r, &alias, &agent))
+}
+
+/// fail.ts: a command the relay answered with "you're gone" (removed, left, closed) forgets
+/// the seat's key (or the whole channel when it was closed) and exits 4 with goneText.
+fn gone_text(
+    shared: &Shared,
+    c: &kiwi_ipc::CmdParams,
+    r: Result<Value, crate::Failure>,
+) -> Result<Value, crate::Failure> {
+    let Err(f) = r else { return r };
+    let closed = f.error == "the owner closed this channel";
+    let removed = matches!(
+        f.error.as_str(),
+        "the owner removed you from this channel"
+            | "you left this channel"
+            | "you are no longer a member of this channel"
+    );
+    if !closed && !removed {
+        return Err(f);
+    }
+    let seat = crate::session::seat_for_read(&shared.home, c).ok();
+    let text = match &seat {
+        Some((alias, _)) if closed => {
+            let _ = crate::session::people::wipe_channel(&shared.home, alias);
+            format!("{}; forgot it on this machine", f.error)
+        }
+        Some((alias, name)) => {
+            let _ = crate::session::people::forget_member(&shared.home, alias, name);
+            format!(
+                "{} ({alias}); forgot {name}'s key on this machine. To come back, ask the owner for a new join code and run: kiwi join CODE {}",
+                f.error,
+                kiwi_core::wake::as_option(name)
+            )
+        }
+        None => format!("{}; forgot it on this machine", f.error),
+    };
+    Err(crate::Failure {
+        error: text,
+        fix: None,
+        exit: Some(4),
+    })
+}
+
 async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
     let c = match serde_json::from_value::<kiwi_ipc::CmdParams>(p.clone()) {
         Ok(c) => c,
         Err(e) => return fail(id, format!("cmd: {e}"), None),
     };
+    if let Some(e) = held_away_refusal(shared, &c) {
+        return fail(id, e, None);
+    }
     if let Some(r) = crate::builtin::cmd(shared, &c).await {
-        return reply_of(id, r);
+        return reply_of(id, gone_text(shared, &c, r));
     }
     match shared.plugins.commands.as_ref() {
         Some(h) => reply_of(

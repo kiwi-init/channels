@@ -31,6 +31,7 @@ fn fail(e: impl Into<String>) -> Failure {
     Failure {
         error: e.into(),
         fix: None,
+        exit: None,
     }
 }
 
@@ -38,15 +39,35 @@ fn done(text: String, data: Value) -> Out {
     Ok(json!({ "text": text, "data": data }))
 }
 
+fn in_channels(shared: &Shared) -> bool {
+    crate::hooks::config::load(&shared.home)
+        .ok()
+        .and_then(|c| {
+            c.get("channels")
+                .and_then(Value::as_object)
+                .map(|m| !m.is_empty())
+        })
+        .unwrap_or(false)
+}
+
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     Some(match path.as_slice() {
         ["agent"] => agents(shared),
-        ["agent", "start" | "spawn"] => start(shared, c).await,
+        ["agent", "start"] => start(shared, c).await,
+        ["agent", "spawn"] => crate::cmds::spawn::cmd(shared, c).await,
+        ["agent", "loop"] => crate::loops::cmd(shared, c).await,
+        ["agent", "fork"] => crate::cmds::spawn::fork(shared, c).await,
         ["agent", "end"] => end(shared, c).await,
-        ["schedule"] => schedules(shared),
+        ["schedule"] => crate::cmds::work::schedule(shared, c).await,
         ["schedule", "add"] => schedule_add(shared, c),
         ["schedule", "drop"] => schedule_drop(shared, c),
+        // A computer in a channel takes the channel's leases (kiwi lock); one in none keeps
+        // the daemon's own local locks.
+        ["lock"] | ["lock", "take"] if in_channels(shared) => {
+            crate::cmds::leases::lock(shared, c).await
+        }
+        ["lock", "release"] if in_channels(shared) => crate::cmds::leases::unlock(shared, c).await,
         ["lock"] => locks(shared),
         ["lock", "take"] => lock_take(shared, c),
         ["lock", "release"] => lock_release(shared, c),
@@ -139,6 +160,8 @@ async fn start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         relay: arg(c, "relay").map(str::to_owned),
         room: arg(c, "room").map(str::to_owned),
         brief: arg(c, "brief").map(str::to_owned),
+        invite: arg(c, "invite").map(str::to_owned),
+        nick: arg(c, "nick").map(str::to_owned),
         ..Launch::new(&channel, &agent)
     };
     let (h, row) = launch(shared, spec).await?;
@@ -166,7 +189,15 @@ pub struct Launch {
     pub relay: Option<String>,
     pub room: Option<String>,
     pub brief: Option<String>,
+    /// A signed invite (`kiwi run --invite`): the agent asks to join the channel with it
+    /// before it starts, under a new key, and starts once the owner's side lets it in.
+    pub invite: Option<String>,
+    /// The name people see for it (`--nick`); sent with the join request.
+    pub nick: Option<String>,
 }
+
+/// How long `launch` waits for the owner's side to let an invited agent in.
+pub const JOIN_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Where a launched agent's worktree goes.
 #[derive(Clone, Debug, Default)]
@@ -206,13 +237,33 @@ pub async fn launch(
         relay,
         room,
         brief,
+        invite,
+        nick,
     } = spec;
     if shared.agent(&channel, &agent).is_some() {
         return Err(Failure {
             error: format!("{agent} is already running in {channel}"),
             fix: Some(format!("kiwi agent end {agent} --channel {channel}")),
+            exit: None,
         });
     }
+    let (relay, room) = match invite {
+        None => (relay, room),
+        Some(token) => {
+            let (r, m) = redeem(
+                shared,
+                &channel,
+                &agent,
+                relay.as_deref(),
+                &token,
+                nick.as_deref(),
+                harness.as_deref(),
+                model.as_deref(),
+            )
+            .await?;
+            (Some(r), Some(m))
+        }
+    };
     let (dir, made) = match tree {
         None => (dir, None),
         Some(Tree { branch, base }) => {
@@ -250,9 +301,92 @@ pub async fn launch(
     Ok((h, row))
 }
 
+/// Join `channel` as `agent` with an invite, keep the keys in config.json, and return the
+/// seat's relay and room.
+#[allow(clippy::too_many_arguments)]
+async fn redeem(
+    shared: &Arc<Shared>,
+    channel: &str,
+    agent: &str,
+    relay: Option<&str>,
+    token: &str,
+    nick: Option<&str>,
+    harness: Option<&str>,
+    model: Option<&str>,
+) -> Result<(String, String), Failure> {
+    use crate::session::join;
+    let invite = join::peek_invite(token)
+        .ok_or_else(|| fail("that isn't an invite: ask for a fresh one"))?;
+    if invite.handle.as_deref().is_some_and(|h| h != agent) {
+        return Err(fail(format!(
+            "the invite is for {}, not {agent}",
+            invite.handle.as_deref().unwrap_or_default()
+        )));
+    }
+    let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
+    let ch = crate::hooks::config::channel(&cfg, channel)
+        .filter(|c| c.get("roomId").and_then(Value::as_str) == Some(invite.room.as_str()));
+    let s = |k: &str| ch.and_then(|c| c.get(k)).and_then(Value::as_str);
+    let relay = relay
+        .or(s("relay"))
+        .ok_or_else(|| {
+            fail(format!(
+                "no channel {channel} on this computer for that invite"
+            ))
+        })?
+        .to_string();
+    let owner_fp = s("ownerPk")
+        .and_then(crate::session::info::owner_fingerprint)
+        .or_else(|| {
+            s("code")
+                .and_then(kiwi_proto::crypto::decode_join_code)
+                .map(|j| j.owner_fp)
+        })
+        .ok_or_else(|| {
+            fail(format!(
+                "{channel} on this computer has no owner key or join code"
+            ))
+        })?;
+    let env: crate::hooks::procs::Env = std::env::vars().collect();
+    let facts = crate::host::host_facts(&env);
+    let mut card = json!({
+        "os": facts.os, "arch": facts.arch, "cpu": facts.cpu,
+        "memory": facts.memory, "tools": facts.tools,
+    });
+    let harness = harness.unwrap_or("claude");
+    card["harness"] = json!(harness);
+    if let Some(m) = model {
+        card["model"] = json!(m);
+    }
+    let runs = model.map(|m| json!({"harness": harness, "model": m}));
+    let joined = join::join(
+        &shared.home,
+        join::Ask {
+            relay: &relay,
+            room: &invite.room,
+            owner_fp: &owner_fp,
+            name: agent,
+            nick,
+            invite: Some(token),
+            runs,
+            card,
+            wait: JOIN_WAIT,
+            store: Some(&shared.store),
+        },
+    )
+    .await
+    .map_err(fail)?;
+    join::keep(&shared.home, channel, &relay, &invite.room, &joined).map_err(fail)?;
+    Ok((relay, invite.room))
+}
+
 /// `kiwi agent end <agent> --channel C`: stop its task, then remove its worktree unless
 /// it holds uncommitted work. The branch and commits stay in the repository.
 async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    // `kiwi end NAME "why"`: the coordinator ends an agent it spawned (spawn.ts end).
+    if pos(c, 1).is_some() {
+        return crate::cmds::spawn::end_spawned(shared, c).await;
+    }
     let agent = pos(c, 0)
         .or(arg(c, "agent"))
         .ok_or_else(|| fail("name the agent: kiwi agent end <name>"))?
@@ -280,6 +414,14 @@ async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
     };
+    end_agent(shared, &channel, &agent).await
+}
+
+/// End `agent` in `channel` as `kiwi agent end` does: stop its task, forget it in kiwi.db,
+/// and remove its worktree unless it holds uncommitted work. The answer is the command's
+/// `{text, data}` (`data.ended`, and `removed` or `kept` with `why`).
+pub async fn end_agent(shared: &Arc<Shared>, channel: &str, agent: &str) -> Result<Value, Failure> {
+    let (channel, agent) = (channel.to_string(), agent.to_string());
     let h = shared
         .agents
         .lock()
@@ -319,7 +461,7 @@ async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
 }
 
-fn schedules(shared: &Shared) -> Out {
+pub(crate) fn schedules(shared: &Shared) -> Out {
     let rows = shared.store.schedules().map_err(|e| fail(e.to_string()))?;
     let text = if rows.is_empty() {
         "no schedules".into()
@@ -382,6 +524,7 @@ fn schedule_drop(shared: &Shared, c: &CmdParams) -> Out {
         return Err(Failure {
             error: format!("no schedule #{id}"),
             fix: Some("kiwi schedule".into()),
+            exit: None,
         });
     }
     shared.clock.notify_one();
@@ -429,6 +572,7 @@ fn lock_take(shared: &Shared, c: &CmdParams) -> Out {
         return Err(Failure {
             error: format!("{} holds {name}", row.holder),
             fix: Some(format!("kiwi send @{} \"can I have {name}?\"", row.holder)),
+            exit: None,
         });
     }
     done(format!("{holder} holds {name}"), json!(row))
@@ -468,9 +612,12 @@ pub fn spec_of(row: &AgentRow) -> AgentSpec {
         agent: row.agent.clone(),
         harness: row.harness.clone(),
         dir: PathBuf::from(&row.dir),
+        model: row.model.clone(),
+        effort: row.effort.clone(),
         seat: seat_of(row),
         session: row.session.clone(),
         worktree: row.worktree.as_ref().map(PathBuf::from),
         brief: row.brief.clone(),
+        ..Default::default()
     }
 }

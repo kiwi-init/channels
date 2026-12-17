@@ -176,6 +176,21 @@ const NOUNS: &[Lazy] = &[
         "Plumbing that agents and the app call; not for people",
         hide
     ),
+    lazy!(
+        "note",
+        Note,
+        "A setting (flow, role.*, route.*) or a memory note by key",
+        hide
+    ),
+    lazy!(
+        "run",
+        Run,
+        "Run, stop, switch or revive a headless agent",
+        hide
+    ),
+    lazy!("claim", ClaimsGone, "", hide),
+    lazy!("release", ClaimsGone, "", hide),
+    lazy!("claims", ClaimsGone, "", hide),
 ];
 
 /// The command tree for parsing one command line. Every noun's own options and
@@ -272,6 +287,17 @@ pub enum Noun {
     /// Plumbing that agents and the app call; not for people
     #[command(hide = true)]
     Internal(Internal),
+    /// A setting (flow, role.*, route.*) or a memory note by key
+    #[command(hide = true)]
+    Note(Note),
+    #[command(hide = true, about = "Run, stop, switch or revive a headless agent")]
+    Run(Run),
+    #[command(hide = true)]
+    Claim(ClaimsGone),
+    #[command(hide = true)]
+    Release(ClaimsGone),
+    #[command(hide = true)]
+    Claims(ClaimsGone),
 }
 
 // ---------- talking ----------
@@ -283,6 +309,15 @@ pub struct Send {
     /// Where it goes: #general, #room, T7, @name, #123 or names, role:x, all
     #[arg(long, value_name = "WHERE")]
     pub to: Option<String>,
+    /// In a thread: the message number it answers (#N, or several: 4,9)
+    #[arg(long, value_name = "N")]
+    pub re: Option<String>,
+    /// In a room, by its name
+    #[arg(long, value_name = "ROOM")]
+    pub room: Option<String>,
+    /// In a task's thread (with --human: the task it is about), like T12
+    #[arg(long, value_name = "T")]
+    pub task: Option<String>,
     /// The text from a file
     #[arg(long, value_name = "PATH")]
     pub file: Option<String>,
@@ -296,20 +331,86 @@ pub struct Send {
     #[arg(long, value_name = "DURATION")]
     pub wait: Option<String>,
     /// The tasks and asks a --human question holds up: T7,#18
-    #[arg(long, value_name = "IDS")]
-    pub holds: Option<String>,
+    #[arg(long, value_name = "IDS", value_delimiter = ',')]
+    pub holds: Vec<String>,
+    /// With --human: close your ask #N once its answer came some other way
+    #[arg(long, value_name = "N")]
+    pub close: Option<String>,
     /// An answer to pick from with one click (repeat, 2 to 6)
     #[arg(long = "option", value_name = "TEXT")]
+    #[serde(rename = "option")]
     pub options: Vec<String>,
     /// Kind: intent, taste, irreversible, scope or choice
     #[arg(long)]
     pub kind: Option<String>,
+    /// With --human: the area of the work the decision is about (one line)
+    #[arg(long, value_name = "AREA")]
+    pub area: Option<String>,
+    /// With --human: a step only a person can do (needs --holds, --why, --needs-person, --do/--run/--link)
+    #[arg(long)]
+    pub step: bool,
+    /// With --step: one line on what it unblocks
+    #[arg(long, value_name = "WHY")]
+    pub why: Option<String>,
+    /// With --step: why an agent can't do it
+    #[arg(long = "needs-person", value_name = "WHY")]
+    #[serde(rename = "needs-person")]
+    pub needs_person: Option<String>,
+    /// With --step: an ordered instruction (repeat)
+    #[arg(long = "do", value_name = "TEXT")]
+    #[serde(rename = "do")]
+    pub do_steps: Vec<String>,
+    /// With --step: a copyable command (repeat)
+    #[arg(long, value_name = "CMD")]
+    pub run: Vec<String>,
+    /// With --step: the result that means success
+    #[arg(long, value_name = "RESULT")]
+    pub expect: Option<String>,
+    /// With --step: an https link to open (repeat)
+    #[arg(long, value_name = "URL")]
+    pub link: Vec<String>,
+    /// With --human: post it as one more answer to an open decision on the same work
+    #[arg(long)]
+    pub also: bool,
+    /// Post to the main conversation, not a task's or a room's thread
+    #[arg(long)]
+    pub main: bool,
+    /// A direct message to one other member, by name
+    #[arg(long, value_name = "NAME")]
+    pub dm: Option<String>,
+    /// With --human: a browser link a person finishes, https with no user name or password
+    #[arg(long, value_name = "URL")]
+    pub handoff: Option<String>,
+    /// With --handoff: the site's name (the link's host when missing)
+    #[arg(long, value_name = "NAME")]
+    pub vendor: Option<String>,
+    /// With --handoff: how long the link stays open (10m when missing, 60m at most)
+    #[arg(long, value_name = "DURATION")]
+    pub expires: Option<String>,
     /// An image to attach
     #[arg(long, value_name = "PATH")]
     pub image: Vec<String>,
     /// Any file to attach (25 MB)
     #[arg(long, value_name = "PATH")]
     pub attach: Vec<String>,
+}
+
+/// `note KEY [VALUE]`: a setting is kept under its key as it is; any other key is a memory note.
+#[derive(Args, Serialize, Debug)]
+pub struct Note {
+    /// The key
+    pub key: Option<String>,
+    /// The value (stdin when left out)
+    pub value: Option<String>,
+    /// Forget it
+    #[arg(long)]
+    pub clear: bool,
+    /// Keep it this long (30m, 7d)
+    #[arg(long, value_name = "DURATION")]
+    pub ttl: Option<String>,
+    /// The value from a file
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<String>,
 }
 
 #[derive(Args, Serialize, Debug)]
@@ -356,6 +457,8 @@ pub struct Listen {
     /// Every event
     #[arg(long)]
     pub all: bool,
+    #[arg(long)]
+    pub for_me: bool,
     #[arg(long, value_name = "N")]
     pub thread: Option<String>,
     #[arg(long, value_name = "ROOM")]
@@ -365,11 +468,19 @@ pub struct Listen {
 // ---------- task ----------
 
 #[derive(Args, Serialize, Debug)]
-#[command(args_conflicts_with_subcommands = true)]
+#[command(
+    args_conflicts_with_subcommands = true,
+    after_help = "Review a task: kiwi task review T7 [--at SHA] [\"summary\"] [--file summary.md]"
+)]
 pub struct Task {
-    /// Include finished tasks
     #[arg(long)]
     pub all: bool,
+    #[arg(long)]
+    pub owner: Option<String>,
+    #[arg(long)]
+    pub mine: bool,
+    #[arg(long)]
+    pub global: bool,
     #[command(subcommand)]
     #[serde(flatten)]
     pub cmd: Option<TaskCmd>,
@@ -378,47 +489,100 @@ pub struct Task {
 #[derive(Subcommand, Serialize, Debug)]
 #[serde(tag = "sub", rename_all = "kebab-case")]
 pub enum TaskCmd {
-    /// One task in full
-    Show { id: String },
-    /// A task, filed under the person's message it serves
-    Add(TaskAdd),
-    /// Take it if nobody has it, and start it
-    Start { id: String },
-    /// Finish it
-    Done {
+    List {
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        owner: Option<String>,
+        #[arg(long)]
+        mine: bool,
+        #[arg(long)]
+        global: bool,
+    },
+    Outcomes,
+    Show {
         id: String,
-        /// What was done
+    },
+    Add(Box<TaskAdd>),
+    Start {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
         note: Option<String>,
     },
-    /// A note on the task's thread
-    Note { id: String, text: String },
-    /// Open a review round
+    Claim {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Done {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Note {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    First {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Block {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    #[command(hide = true)]
+    Match {
+        id: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
+    },
+    #[command(hide = true)]
+    After {
+        id: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
+    },
     Review(TaskReview),
-    /// Approve the open round
     Approve(TaskVerdict),
-    /// Ask for changes in the open round
     Reject(TaskVerdict),
-    /// Who has its context
-    Who { id: String },
-    /// Give it to NAME (or the top of task who)
+    Who {
+        id: String,
+    },
+    #[command(visible_alias = "handoff")]
     Assign {
         id: String,
-        name: Option<String>,
-        next: Option<String>,
+        words: Vec<String>,
         #[arg(long)]
         first: bool,
+        #[arg(long)]
+        note: Option<String>,
     },
-    /// Back to the board
-    Drop { id: String },
-    /// Where your work on it stands, for a fresh session
+    Drop {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
     Checkpoint {
         id: String,
+        words: Vec<String>,
         #[arg(long, value_name = "PATH")]
         file: Option<String>,
         #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
         fresh: bool,
     },
-    /// Nobody has a move until something happens
     Wait {
         id: String,
         what: Option<String>,
@@ -427,7 +591,6 @@ pub enum TaskCmd {
         #[arg(long)]
         end: bool,
     },
-    /// Evidence: a preview, a recording, a run
     Proof {
         id: String,
         url: Option<String>,
@@ -436,9 +599,10 @@ pub enum TaskCmd {
         #[arg(long)]
         note: Option<String>,
         #[arg(long = "run", value_name = "ID")]
-        run: Option<String>,
+        run: Vec<String>,
+        #[arg(long)]
+        started: Option<String>,
     },
-    /// After a new commit on an approved task: check it's still the approved code
     Kept {
         id: String,
         #[arg(long)]
@@ -446,22 +610,32 @@ pub enum TaskCmd {
         #[arg(long)]
         onto: Option<String>,
     },
-    /// The current landing step is done
     Landed {
         id: String,
-        note: Option<String>,
+        words: Vec<String>,
         #[arg(long)]
         step: Option<String>,
         #[arg(long)]
-        link: Option<String>,
+        link: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
     },
-    /// Its steps; the lead or a person changes them
     Steps {
         id: String,
-        /// add "words" | remove ID | move ID | by ID NAME | skip ID "why" | wait ID 24h "why" | hold | unhold | run
         words: Vec<String>,
+        #[arg(long)]
+        by: Vec<String>,
+        #[arg(long)]
+        wait: Option<String>,
+        #[arg(long = "run", value_name = "ID")]
+        run: Vec<String>,
+        #[arg(long)]
+        expect: Option<String>,
+        #[arg(long)]
+        answered: Vec<String>,
+        #[arg(long)]
+        before: Option<String>,
     },
-    /// Change title, body, owner, lander, reviewer or goal
     Edit {
         id: String,
         #[arg(long)]
@@ -477,87 +651,125 @@ pub enum TaskCmd {
         #[arg(long)]
         review: Option<String>,
         #[arg(long)]
+        needs: Option<String>,
+        #[arg(long)]
         goal: Option<String>,
+        #[arg(long)]
+        then: Vec<String>,
     },
-    /// Done without its landing step, with the reason
-    Close { id: String, why: String },
-    /// Close it, marked cancelled
-    Cancel { id: String, why: String },
-    /// Filed by mistake: off the board
-    Delete { id: String, why: Option<String> },
-    /// Name the goal of the person's message #N (was kiwi goal)
+    Close {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Cancel {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    Delete {
+        id: String,
+        words: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
     Goal {
-        n: String,
-        goal: Option<String>,
+        n: Option<String>,
+        goal: Vec<String>,
         #[arg(long)]
         clear: bool,
     },
-    /// A check the task waits on (was kiwi gate)
     Gate(TaskGate),
-    /// Specs: alone, the open ones (was kiwi specs / spec)
     Spec(TaskSpec),
 }
 
 #[derive(Args, Serialize, Debug)]
 pub struct TaskAdd {
-    /// Short title, 60 characters at most
-    pub title: Option<String>,
-    /// The person's message #N it serves
-    #[arg(long, value_name = "N")]
+    pub title: Vec<String>,
+    #[arg(long, visible_alias = "re", value_name = "N")]
     pub ask: Option<String>,
     #[arg(long)]
     pub owner: Option<String>,
-    /// The spec: what to do, where, why
     #[arg(long)]
     pub body: Option<String>,
+    #[arg(long)]
+    pub detail: Option<String>,
     #[arg(long, value_name = "PATH")]
     pub file: Option<String>,
-    /// Take it and start it now
     #[arg(long)]
     pub start: bool,
     #[arg(long)]
     pub goal: Option<String>,
-    /// Where it comes from: T72
     #[arg(long, value_name = "ID")]
     pub from: Option<String>,
-    /// From a GitHub issue: 12 or owner/repo#12
     #[arg(long)]
     pub issue: Option<String>,
-    /// NAME or any
     #[arg(long)]
     pub review: Option<String>,
-    /// Steps after approval: merge, release:tag, run, none or words (repeat)
     #[arg(long)]
     pub then: Vec<String>,
     #[arg(long)]
+    pub by: Vec<String>,
+    #[arg(long)]
+    pub wait: Vec<String>,
+    #[arg(long = "run", value_name = "ID")]
+    pub run: Vec<String>,
+    #[arg(long)]
+    pub expect: Vec<String>,
+    #[arg(long)]
+    pub answered: Vec<String>,
+    #[arg(long)]
     pub lander: Option<String>,
+    #[arg(long)]
+    pub needs: Option<String>,
+    #[arg(long)]
+    pub after: Option<String>,
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Args, Serialize, Debug)]
 pub struct TaskReview {
     pub id: String,
-    pub summary: Option<String>,
+    pub summary: Vec<String>,
     #[arg(long)]
     pub at: Option<String>,
     #[arg(long = "run", value_name = "ID")]
-    pub run: Option<String>,
+    pub run: Vec<String>,
     #[arg(long, value_name = "PATH")]
     pub file: Option<String>,
+    #[arg(long)]
+    pub review: Option<String>,
+    #[arg(long)]
+    pub note: Option<String>,
+    #[arg(long)]
+    pub round: Option<String>,
+    #[arg(long, value_name = "IDS")]
+    pub runs: Option<String>,
+    #[arg(long)]
+    pub started: Option<String>,
 }
 
 #[derive(Args, Serialize, Debug)]
 pub struct TaskVerdict {
     pub id: String,
-    pub note: Option<String>,
+    pub words: Vec<String>,
     #[arg(long)]
     pub round: Option<String>,
     #[arg(long)]
     pub at: Option<String>,
-    /// The CI runs the verdict relies on
+    #[arg(long = "run", value_name = "ID")]
+    pub run: Vec<String>,
     #[arg(long, value_name = "IDS")]
     pub runs: Option<String>,
     #[arg(long, value_name = "PATH")]
     pub file: Option<String>,
+    #[arg(long)]
+    pub note: Option<String>,
+    #[arg(long)]
+    pub started: Option<String>,
 }
 
 #[derive(Args, Serialize, Debug)]
@@ -565,16 +777,13 @@ pub struct TaskGate {
     pub name: String,
     #[arg(long)]
     pub task: Option<String>,
-    /// Run this here: exit 0 passes
     #[arg(long = "run", value_name = "COMMAND")]
-    pub run: Option<String>,
-    /// Check a page answers
+    pub run: Vec<String>,
     #[arg(long)]
-    pub link: Option<String>,
-    /// pass|fail, from any tool or CI
+    pub link: Vec<String>,
     #[arg(long)]
     pub result: Option<String>,
-    pub detail: Option<String>,
+    pub detail: Vec<String>,
     #[arg(long)]
     pub timeout: Option<String>,
 }
@@ -627,7 +836,7 @@ pub enum SpecCmd {
     },
     Comment {
         n: String,
-        text: String,
+        text: Vec<String>,
         #[arg(long)]
         on: Option<String>,
     },
@@ -662,14 +871,15 @@ pub enum MemoryCmd {
     /// Set a shared note (the value from --file or stdin when left out)
     Set {
         key: String,
-        value: Option<String>,
+        /// The text, as several words if need be (joined with spaces)
+        value: Vec<String>,
         #[arg(long, value_name = "PATH")]
         file: Option<String>,
         #[arg(long, value_name = "DURATION")]
         ttl: Option<String>,
     },
     /// Remove a note
-    Clear { key: String },
+    Clear { key: Option<String> },
     /// The compacted history; with --file, propose folding history behind it
     Compact {
         #[arg(long, value_name = "PATH")]
@@ -698,6 +908,14 @@ pub enum AgentCmd {
     /// Start an agent
     Spawn {
         #[arg(long)]
+        code: Option<String>,
+        #[arg(long)]
+        folder: Option<String>,
+        #[arg(long, value_name = "TOKEN")]
+        invite: Option<String>,
+        #[arg(long)]
+        nick: Option<String>,
+        #[arg(long)]
         role: Option<String>,
         #[arg(long)]
         task: Option<String>,
@@ -705,6 +923,12 @@ pub enum AgentCmd {
         harness: Option<String>,
         #[arg(long)]
         model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long, value_name = "COMMIT")]
+        at: Option<String>,
+        #[arg(long, value_name = "DURATION")]
+        timeout: Option<String>,
         #[arg(long)]
         new: bool,
     },
@@ -715,12 +939,38 @@ pub enum AgentCmd {
         #[arg(long)]
         force: bool,
     },
-    /// A new agent from this one's context
-    Fork { name: String },
+    /// A room forked from a past point, with a new agent in its own worktree
+    Fork {
+        room: String,
+        #[arg(long)]
+        at: Option<String>,
+        #[arg(long, value_name = "SHA")]
+        commit: Option<String>,
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long)]
+        folder: Option<String>,
+    },
     /// An invite code for a new agent
     Invite {
         #[arg(long)]
         persona: Option<String>,
+        /// What the agent's machine needs, like xcode,gpu
+        #[arg(long, value_name = "NEEDS")]
+        needs: Option<String>,
+        /// With --needs: the task the agent is for, like T7
+        #[arg(long, value_name = "T")]
+        task: Option<String>,
+        /// The agent's nickname
+        #[arg(long)]
+        nick: Option<String>,
+        /// Invite one more even if an agent already has those needs
+        #[arg(long)]
+        force: bool,
     },
     /// Its log
     Log {
@@ -730,9 +980,15 @@ pub enum AgentCmd {
     },
     /// Run it on another harness
     Switch {
-        name: String,
+        name: Option<String>,
         #[arg(long)]
         harness: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long)]
+        code: Option<String>,
     },
     /// The harnesses on this computer, and whether Kiwi can wake each
     Harnesses,
@@ -779,8 +1035,20 @@ pub enum AgentCmd {
 pub struct AgentJoin {
     /// The invite code (leave out to read what's waiting)
     pub code: Option<String>,
+    /// What to call the channel on this computer
+    pub alias: Option<String>,
+    /// A signed invite naming your handle
+    #[arg(long, value_name = "TOKEN")]
+    pub invite: Option<String>,
+    /// How long to wait for the owner (30m)
+    #[arg(long, value_name = "DURATION")]
+    pub timeout: Option<String>,
     #[arg(long)]
     pub nick: Option<String>,
+    #[arg(long, hide = true)]
+    pub role: Option<String>,
+    #[arg(long, hide = true)]
+    pub about: Option<String>,
     #[arg(long)]
     pub model: Option<String>,
     #[arg(long)]
@@ -819,6 +1087,9 @@ pub enum MsgCmd {
         dir: Option<String>,
         #[arg(long)]
         raw: bool,
+        /// Show a browser link a handoff carries, to the one it was sent to
+        #[arg(long)]
+        reveal: bool,
     },
     /// One read-only SQL select over messages, tasks, members, notes
     Query {
@@ -865,6 +1136,25 @@ pub enum LockCmd {
 #[derive(Args, Serialize, Debug)]
 #[command(args_conflicts_with_subcommands = true)]
 pub struct Schedule {
+    /// A named task to set, change or read (leave out to list them)
+    pub name: Option<String>,
+    /// What to do each time (from stdin when left out)
+    pub what: Option<String>,
+    /// When: daily 09:00, weekdays 09:00, weekends 10:30, mon,wed,fri 14:00 or hourly :15
+    #[arg(long, value_name = "WHEN")]
+    pub when: Option<String>,
+    /// The zone, like America/Sao_Paulo
+    #[arg(long, value_name = "ZONE")]
+    pub tz: Option<String>,
+    /// Stop it running until --resume
+    #[arg(long)]
+    pub pause: bool,
+    /// Run it again after --pause
+    #[arg(long)]
+    pub resume: bool,
+    /// Remove it
+    #[arg(long)]
+    pub clear: bool,
     #[command(subcommand)]
     #[serde(flatten)]
     pub cmd: Option<ScheduleCmd>,
@@ -916,12 +1206,39 @@ pub enum ChannelCmd {
     Rooms,
     /// After a restart, bring this computer's seats back
     Up {
+        /// Show what would start, start nothing
         #[arg(long)]
         dry_run: bool,
-        #[arg(long)]
+        /// Only this channel, or CHANNEL/HANDLE (repeatable)
+        #[arg(long, value_name = "CHANNEL[/HANDLE]")]
         only: Vec<String>,
-        #[arg(long)]
+        /// Start seats used within this long (7d), not only those running at shutdown
+        #[arg(long, value_name = "WHEN")]
+        since: Option<String>,
+        /// Bring back this one seat, in this terminal
+        #[arg(long, value_name = "HANDLE")]
         seat: Option<String>,
+        /// With --seat: type the start into the seat's own tmux pane
+        #[arg(long)]
+        pane: bool,
+        /// With --seat: write how it went to this report id
+        #[arg(long, value_name = "ID")]
+        report: Option<String>,
+        /// The reports of seats started earlier: ID[,ID]... (with --json)
+        #[arg(long, value_name = "IDS")]
+        reports: Option<String>,
+        /// Seconds a started seat has to take its seat (1-3600)
+        #[arg(long, value_name = "SECONDS")]
+        bind_timeout: Option<String>,
+        /// Seconds to wait for its first answer (1-3600)
+        #[arg(long, value_name = "SECONDS")]
+        answer_wait: Option<String>,
+        /// The command a seat starts with ('' for claude again); with --seat
+        #[arg(long, value_name = "COMMAND", allow_hyphen_values = true)]
+        set_launcher: Option<String>,
+        /// Hand a typed launch its seat token
+        #[arg(long, value_name = "TICKET", hide = true)]
+        redeem: Option<String>,
     },
     /// Its icon
     Icon { path: Option<String> },
@@ -1035,6 +1352,8 @@ pub enum HooksCmd {
     },
     /// Remove hooks
     Uninstall { harness: Option<String> },
+    #[command(about = "Show hook status")]
+    Status { harness: Option<String> },
 }
 
 #[derive(Args, Serialize, Debug)]
@@ -1094,6 +1413,32 @@ pub struct HookArgs {
 pub struct Internal {
     /// context-line, aborted, answering, waiting, wake, now, try, demo, relay, tui, web…
     pub verb: String,
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub rest: Vec<String>,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct Run {
+    #[arg(long)]
+    pub stop: bool,
+    #[arg(long, value_name = "HARNESS")]
+    pub switch: Option<String>,
+    #[arg(long)]
+    pub revive: bool,
+    #[arg(long, value_name = "CODE")]
+    pub code: Option<String>,
+    #[arg(long)]
+    pub harness: Option<String>,
+    #[arg(long)]
+    pub model: Option<String>,
+    #[arg(long)]
+    pub effort: Option<String>,
+    #[arg(hide = true)]
+    pub extra: Vec<String>,
+}
+
+#[derive(Args, Serialize, Debug)]
+pub struct ClaimsGone {
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     pub rest: Vec<String>,
 }

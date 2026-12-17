@@ -38,8 +38,10 @@ const ENV_NAMES: &[&str] = &[
     "AI_AGENT",
     "NO_COLOR",
     "PATH",
+    "PATHEXT",
     "HOME",
     "USERPROFILE",
+    "XDG_CONFIG_HOME",
 ];
 /// Never sent: secrets that happen to share a prefix.
 const ENV_NEVER: &[&str] = &["KEY", "TOKEN", "SECRET", "PASSWORD"];
@@ -47,8 +49,16 @@ const ENV_NEVER: &[&str] = &["KEY", "TOKEN", "SECRET", "PASSWORD"];
 /// (same user, private socket) tells a headless or launched session by it.
 const ENV_SEAT: &[&str] = &["KIWI_SEAT_TOKEN", "CHANNELS_SEAT_TOKEN"];
 
+/// The CLI's own pid, sent as `CHANNELS_CALLER_PID`. The daemon walks up from it to find the
+/// harness that ran this command (`here()` in the TypeScript CLI read the same chain).
+pub const CALLER_PID: &str = "CHANNELS_CALLER_PID";
+
 pub fn env() -> Map<String, Value> {
     let mut m = Map::new();
+    m.insert(
+        CALLER_PID.into(),
+        Value::String(std::process::id().to_string()),
+    );
     for (k, v) in std::env::vars_os() {
         let (Some(k), Some(v)) = (k.to_str(), v.to_str()) else {
             continue;
@@ -67,8 +77,24 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
     let field = match p.as_slice() {
         ["send"] | ["reply"] => "text",
         ["memory", "set"] => "value",
+        ["memory"] if args.get("key").is_some_and(|v| !v.is_null()) => "value",
+        ["note"]
+            if args.get("key").is_some_and(|v| !v.is_null())
+                && !args.get("clear").is_some_and(|v| v == &Value::Bool(true)) =>
+        {
+            "value"
+        }
         ["msg", "query"] => "sql",
         ["task", "spec", "write" | "set"] => "text",
+        ["task", "add"] => {
+            let has_title = args
+                .get("_")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty());
+            let has_file = args.get("file").is_some_and(|v| !v.is_null());
+            let has_issue = args.get("issue").is_some_and(|v| !v.is_null());
+            return !has_title && !has_file && !has_issue;
+        }
         _ => return false,
     };
     let given = |k: &str| {
@@ -79,12 +105,18 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
 }
 
 pub fn of(cli: &Cli) -> CmdParams {
-    of_in(cli, &Cli::command())
+    of_in_matches(cli, &Cli::command(), None)
 }
 
-/// `of`, reusing the command tree the parser already built (building it is most of a
-/// command's memory).
 pub fn of_in(cli: &Cli, tree: &clap::Command) -> CmdParams {
+    of_in_matches(cli, tree, None)
+}
+
+pub fn of_in_matches(
+    cli: &Cli,
+    tree: &clap::Command,
+    matches: Option<&clap::ArgMatches>,
+) -> CmdParams {
     let mut v = match serde_json::to_value(cli) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
@@ -133,6 +165,35 @@ pub fn of_in(cli: &Cli, tree: &clap::Command) -> CmdParams {
     // Positionals also stay readable by name for the daemon's convenience.
     if !rest.is_empty() {
         args.insert("_".into(), Value::Array(rest));
+    }
+    if let Some(m) = matches
+        && path.len() == 2
+        && path[0] == "task"
+        && path[1] == "add"
+        && let Some(sub) = m
+            .subcommand_matches("task")
+            .and_then(|t| t.subcommand_matches("add"))
+    {
+        let mut ordered: Vec<(usize, &str, String)> = Vec::new();
+        for name in ["then", "by", "wait", "run", "expect", "answered"] {
+            if let (Some(idxs), Some(vals)) = (sub.indices_of(name), sub.get_many::<String>(name)) {
+                for (i, v) in idxs.zip(vals) {
+                    ordered.push((i, name, v.clone()));
+                }
+            }
+        }
+        ordered.sort_by_key(|(i, _, _)| *i);
+        if !ordered.is_empty() {
+            args.insert(
+                "options-in-order".into(),
+                Value::Array(
+                    ordered
+                        .into_iter()
+                        .map(|(_, k, v)| serde_json::json!([k, v]))
+                        .collect(),
+                ),
+            );
+        }
     }
     if reads_stdin(&path, &named(&args, &positional)) {
         let mut stdin = std::io::stdin();
@@ -321,5 +382,63 @@ mod tests {
     fn env_keeps_secrets_out() {
         let m = env();
         assert!(m.keys().all(|k| !k.contains("TOKEN") && !k.contains("KEY")));
+    }
+
+    #[test]
+    fn spawn_from_app_flags_round_trip() {
+        let r = req(
+            "agent spawn --code mc2-abc --as fox --folder /proj --invite tok --harness claude --nick Coordinator --relay http://127.0.0.1:9 --model opus --effort high --at 0123456 --json",
+        );
+        assert_eq!(r.path, ["agent", "spawn"]);
+        assert!(r.json);
+        assert_eq!(r.args["code"], "mc2-abc");
+        assert_eq!(r.args["as"], "fox");
+        assert_eq!(r.args["folder"], "/proj");
+        assert_eq!(r.args["invite"], "tok");
+        assert_eq!(r.args["harness"], "claude");
+        assert_eq!(r.args["nick"], "Coordinator");
+        assert_eq!(r.args["relay"], "http://127.0.0.1:9");
+        assert_eq!(r.args["model"], "opus");
+        assert_eq!(r.args["effort"], "high");
+        assert_eq!(r.args["at"], "0123456");
+    }
+
+    #[test]
+    fn run_switch_and_hooks_status_round_trip() {
+        let r = req("run --stop --code mc2-parity --as parity-fox --json");
+        assert_eq!(r.path, ["run"]);
+        assert!(r.json);
+        assert_eq!(r.args["stop"], true);
+        assert_eq!(r.args["code"], "mc2-parity");
+        assert_eq!(r.args["as"], "parity-fox");
+
+        let r = req("run --switch codex --code mc2-parity --as parity-fox --model gpt-5 --json");
+        assert_eq!(r.path, ["run"]);
+        assert!(r.json);
+        assert_eq!(r.args["switch"], "codex");
+        assert_eq!(r.args["code"], "mc2-parity");
+        assert_eq!(r.args["as"], "parity-fox");
+        assert_eq!(r.args["model"], "gpt-5");
+
+        let r = req("run --revive --json");
+        assert_eq!(r.path, ["run"]);
+        assert!(r.json);
+        assert_eq!(r.args["revive"], true);
+
+        let r = req("agent switch fox --harness codex --model gpt-5 --effort high");
+        assert_eq!(r.path, ["agent", "switch"]);
+        assert_eq!(r.args["_"], serde_json::json!(["fox"]));
+        assert_eq!(r.args["harness"], "codex");
+        assert_eq!(r.args["model"], "gpt-5");
+        assert_eq!(r.args["effort"], "high");
+
+        let r = req("hooks status");
+        assert_eq!(r.path, ["hooks", "status"]);
+        assert!(r.args.is_empty());
+
+        let r = req("hooks status agy --json");
+        assert_eq!(r.path, ["hooks", "status"]);
+        assert!(r.json);
+        assert_eq!(r.args["_"], serde_json::json!(["agy"]));
     }
 }
