@@ -82,6 +82,10 @@ fn claude_version(env: &Env) -> Option<[u64; 3]> {
 /// names this very binary; the daemon can't tell which binary the hook runs, so it trusts the
 /// mark).
 pub fn hooks_listen(env: &Env, who: &Here) -> bool {
+    // listen.ts: Pi's extension and MiMo's plugin run the listen hook themselves.
+    if let Some(h @ ("pi" | "mimo")) = who.harness.as_deref() {
+        return crate::cmds::tools::extra_installed(h, &as_map(env));
+    }
     if who.harness.as_deref() != Some("claude") {
         return false;
     }
