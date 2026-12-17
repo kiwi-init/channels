@@ -102,6 +102,17 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
             s.dim("channels:")
         );
     }
+    // Text that starts with a dash ("- a list\n- of notes") is a message, not an option: when
+    // nothing after it is a flag, it goes after `--` so the parser reads it as text (TS's
+    // parser took any word with a space in it as text).
+    if !argv.iter().any(|a| a == "--")
+        && let Some(i) = argv
+            .iter()
+            .position(|a| a.starts_with('-') && a.contains(char::is_whitespace) && !a.starts_with("--"))
+        && !argv[i + 1..].iter().any(|a| a.starts_with('-'))
+    {
+        argv.insert(i, "--".to_string());
+    }
     let shown = if name == "chn" { "chn" } else { NAME };
     // One tree, built once: parsing, then the request's positionals, both read it.
     let mut command = tree::lean();
@@ -466,6 +477,14 @@ fn usage(e: clap::Error, argv: &[String]) -> i32 {
             .find(|a| !a.starts_with('-'))
             .filter(|word| tree::lean().find_subcommand(word.as_str()).is_some());
         let help = command.map(|c| format!(" {c}")).unwrap_or_default();
+        // A flag that became its own verb (TS's renamed options): say where it went.
+        if command.map(String::as_str) == Some("send") && flag == "--escalate" {
+            let _ = writeln!(
+                std::io::stderr(),
+                "kiwi: send --escalate is now kiwi ask-human: nothing was sent"
+            );
+            return 1;
+        }
         let _ = writeln!(
             std::io::stderr(),
             "kiwi: unknown option {flag}; `kiwi help{help}` lists the options"

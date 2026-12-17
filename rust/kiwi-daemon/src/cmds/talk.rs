@@ -227,14 +227,59 @@ const SHOW_USAGE: &str = "usage: kiwi show N [--raw] [--reveal]";
 /// `msg show N`: one message in full (messageCommands.show). Shared docs (`T12`, `general`)
 /// and message links are not ported yet; neither are saved images and files, so a message that
 /// carries either is refused rather than printed as "did not load".
+/// message-link.ts messageAt: `kiwi://join/CODE?m=N` names a message by its channel's code.
+fn message_at(url: &str) -> Option<(String, i64)> {
+    let rest = url.trim().strip_prefix("kiwi://join/")?;
+    let (code, m) = rest.split_once('?')?;
+    let code = code.strip_suffix('/').unwrap_or(code);
+    let seq = m.strip_prefix("m=")?;
+    let ok_code = !code.is_empty()
+        && code.len() <= 64
+        && code.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+    let ok_seq = !seq.is_empty()
+        && seq.len() <= 15
+        && !seq.starts_with('0')
+        && seq.chars().all(|ch| ch.is_ascii_digit());
+    if ok_code && ok_seq {
+        Some((code.to_string(), seq.parse().ok()?))
+    } else {
+        None
+    }
+}
+
 async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let said_seq = pos(c, 0).unwrap_or("");
-    let seq: i64 = said_seq
-        .trim_start_matches('#')
-        .parse()
-        .ok()
-        .filter(|n| *n > 0)
-        .ok_or_else(|| fail(SHOW_USAGE))?;
+    let mut linked = c.clone();
+    let seq: i64 = match message_at(said_seq) {
+        Some((code, seq)) => {
+            // context.ts channelAlias: the link's channel, by its join code.
+            let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
+            let aliases: Vec<String> = cfg
+                .get("channels")
+                .and_then(Value::as_object)
+                .map(|chs| {
+                    chs.iter()
+                        .filter(|(_, ch)| ch.get("code").and_then(Value::as_str) == Some(code.as_str()))
+                        .map(|(a, _)| a.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let Some(alias) = aliases.first() else {
+                return Err(fail("that link is to a channel this machine hasn't joined"));
+            };
+            if !linked.args.contains_key("channel") && !linked.args.contains_key("c") {
+                linked.args.insert("channel".into(), json!(alias));
+            }
+            seq
+        }
+        None => said_seq
+            .trim_start_matches('#')
+            .parse()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| fail(SHOW_USAGE))?,
+    };
+    let c = &linked;
     let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
@@ -1835,6 +1880,10 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return Err(fail(
             "listen without --now isn't in the Rust daemon yet (it streams); use listen --now",
         ));
+    }
+    let set = |k: &str| c.args.get(k).is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+    if set("once") || set("timeout") {
+        return Err(fail("--now doesn't wait: leave out --once and --timeout"));
     }
     let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
