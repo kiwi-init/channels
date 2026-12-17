@@ -274,7 +274,7 @@ export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[
       const st = fs.lstatSync(full, { throwIfNoEntry: false });
       if (!st || skip.includes(full)) continue;
       if (st.isDirectory()) walk(full);
-      else if (st.isFile() && /^kiwi/.test(name) && st.size > MB && (process.platform === "win32" ? name.endsWith(".exe") : st.mode & 0o111)) found.push(full);
+      else if (st.isFile() && /^(kiwi|channels|chn)/.test(name) && st.size > MB && (process.platform === "win32" ? name.endsWith(".exe") : st.mode & 0o111)) found.push(full);
     }
   };
   walk(dir);
