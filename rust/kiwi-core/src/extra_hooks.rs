@@ -492,7 +492,10 @@ pub fn pi_source(commands: [&str; 4]) -> String {
     let block = format!(
         "{{\n  \"session-start\": {start},\n  \"prompt\": {prompt},\n  \"stop\": {stop},\n  \"listen\": {listen}\n}}"
     );
-    PI_TEMPLATE.replace("__HOOKS_JSON__", &block)
+    // A Windows checkout can give the template CRLF line ends; the file Kiwi writes has LF.
+    PI_TEMPLATE
+        .replace("\r\n", "\n")
+        .replace("__HOOKS_JSON__", &block)
 }
 
 /// Whether a Pi extension file is one Kiwi wrote (TS piExtensionOurs).
