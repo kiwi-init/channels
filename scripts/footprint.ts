@@ -703,6 +703,13 @@ async function main(): Promise<void> {
         sections.push("### What the stub harness noted (replies went missing)", "", "```", ...readText(events).trimEnd().split(/\r?\n/).slice(-20), "```", "");
         const tails = logTails(kiwiHome, 60);
         if (tails.length) sections.push("### What kiwi logged while replies went missing", "", ...tails);
+        // Where a Mac's daemon spends its time when it stops answering: macOS's sampler.
+        const daemon = (await snap()).find((p) => p.role === "daemon");
+        if (daemon && process.platform === "darwin") {
+          const sampled = Bun.spawnSync(["sample", String(daemon.pid), "2"], { stdout: "pipe", stderr: "pipe" }).stdout.toString();
+          const calls = sampled.slice(sampled.indexOf("Call graph:")).split(/\r?\n/).slice(0, 120);
+          sections.push("### Where the daemon spent its time (sample)", "", "```", ...calls, "```", "");
+        }
       }
       measured["procs.kiwi_per_agent"] = Math.round(((measured["procs.kiwi_peak"]! - measured["procs.daemons_peak"]!) / agents) * 100) / 100;
       measured["rss.kiwi_total_mb"] = Math.round(peakRss / 1024);
