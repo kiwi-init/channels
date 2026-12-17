@@ -38,6 +38,8 @@ afterAll(() => {
 
 const REFUSED = "wrote no hooks: this kiwi runs from source";
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
+// What a from-source kiwi writes into hooks: src/cli/main.ts for the TS kiwi, the cargo-built binary in a parity run.
+const SOURCE_RUN = process.env["KIWI_PARITY_BIN"] ?? MAIN;
 
 function run(args: string[], env: Record<string, string | undefined>) {
   const p = spawnOwned(kiwiCmd(args), { cwd: scratch("work"), env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
@@ -93,7 +95,7 @@ describe("kiwi from source never rewrites the real agent hooks (#2736, T20697)",
     const codex = scratch("codex-opt-in");
     const joined = await joinedFromSource(insideCodex(codex, true));
     expect(joined.exit).toBe(0);
-    expect(readFileSync(join(codex, "hooks.json"), "utf8")).toContain(MAIN);
+    expect(readFileSync(join(codex, "hooks.json"), "utf8")).toContain(SOURCE_RUN);
   });
 
   test("a join from source with a default environment leaves an existing hooks file byte-identical, keeps an absent one absent, and says why", async () => {
@@ -117,7 +119,7 @@ describe("kiwi from source never rewrites the real agent hooks (#2736, T20697)",
     expect(existsSync(join(codex, "hooks.json"))).toBe(false);
     const wrote = await run(["hooks", "install", "codex"], insideCodex(codex, true));
     expect(wrote.exit).toBe(0);
-    expect(readFileSync(join(codex, "hooks.json"), "utf8")).toContain(MAIN);
+    expect(readFileSync(join(codex, "hooks.json"), "utf8")).toContain(SOURCE_RUN);
   });
 
   test("a loop recipe from source writes nothing and says why; with the opt-in it writes", () => {

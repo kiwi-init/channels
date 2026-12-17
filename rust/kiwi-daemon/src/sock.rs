@@ -262,7 +262,7 @@ async fn handle(
                         .collect();
                     obj(
                         json!({ "live": true, "since": since.unwrap_or(shared.started_ms),
-                                "beaconMs": crate::agent::BEACON_MS, "presence": heard }),
+                                "beaconMs": crate::agent::beacon_ms(), "presence": heard }),
                     )
                 }
                 _ => obj(json!({ "live": false })),

@@ -291,6 +291,7 @@ impl Shared {
             return 0;
         };
         let mut started = 0;
+        let mut seen = std::collections::HashSet::new();
         for (alias, c) in channels {
             let (Some(room), Some(relay)) = (
                 c.get("roomId").and_then(Value::as_str),
@@ -316,7 +317,16 @@ impl Shared {
                 ) else {
                     continue;
                 };
-                if pk == owner {
+                // server.ts keys a seat by room and key: two aliases of one room host it once,
+                // under the first alias (the hub has one link per room and agent).
+                if pk == owner || !seen.insert((room.to_string(), pk.to_string())) {
+                    continue;
+                }
+                if self.agents.lock().unwrap().iter().any(|((ch, ag), h)| {
+                    ch != alias
+                        && ag == name
+                        && h.spec.seat.as_ref().is_some_and(|s| s.room == room)
+                }) {
                     continue;
                 }
                 let hosted = self.agent(alias, name);
@@ -504,11 +514,12 @@ impl Daemon {
             }
             std::future::pending::<()>().await
         };
-        tokio::select! {
-            _ = self.stopped.wait_for(|s| *s) => {}
-            _ = tokio::signal::ctrl_c() => {}
-            _ = term => {}
-        }
+        let why = tokio::select! {
+            _ = self.stopped.wait_for(|s| *s) => "asked to stop",
+            _ = tokio::signal::ctrl_c() => "interrupted",
+            _ = term => "terminated",
+        };
+        log(format!("stopping: {why}"));
         self.shared.stop();
         for (_, a) in std::mem::take(&mut *self.shared.agents.lock().unwrap()) {
             a.tell(agent::Ctl::Stop);

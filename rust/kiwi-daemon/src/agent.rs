@@ -19,7 +19,20 @@ pub const WAKE_DELAY: Duration = Duration::from_secs(2);
 /// And no sooner than this after the last one (WAKE_GAP_MS).
 pub const WAKE_GAP: Duration = Duration::from_secs(60);
 /// A hosted seat says it's here this often (the TS daemon's beaconMs).
-pub const BEACON_MS: i64 = 60_000;
+pub const BEACON_DEFAULT_MS: i64 = 60_000;
+
+/// How often a hosted seat beacons: a minute, or KIWI_BEACON_MS (startDaemon's `beaconMs`,
+/// which tests shorten).
+pub fn beacon_ms() -> i64 {
+    static MS: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| {
+        std::env::var("KIWI_BEACON_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|ms| *ms > 0)
+            .unwrap_or(BEACON_DEFAULT_MS)
+    })
+}
 /// It answers a presence query no more often than this (PROBE_ANSWER_GAP_MS).
 const PROBE_ANSWER_GAP_MS: i64 = 500;
 
@@ -329,7 +342,7 @@ async fn run(
     let mut beacons = kiwi_core::presence::Beacons::default();
     let mut last_beacon = 0i64;
     let mut last_probe = 0i64;
-    let mut beacon = tokio::time::interval(Duration::from_millis(BEACON_MS as u64));
+    let mut beacon = tokio::time::interval(Duration::from_millis(beacon_ms() as u64));
     beacon.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // No seat, or the link gave up for good: stop reading link events.
     let mut linked = seat.is_some();
