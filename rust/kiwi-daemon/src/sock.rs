@@ -115,6 +115,7 @@ where
             ));
             continue;
         }
+        shared.sync_seats_soon();
         let verb = verb.to_string();
         if verb == "cmd"
             && let Ok(c) = serde_json::from_value::<kiwi_ipc::CmdParams>(req.clone())
