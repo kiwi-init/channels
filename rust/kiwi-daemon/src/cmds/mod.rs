@@ -15,6 +15,7 @@
 //! | `up/` | channel up (all but `--seat`, which runs in the CLI) | up.ts, src/up/ |
 
 pub mod admin;
+pub mod context_line;
 pub mod join;
 pub mod ops;
 pub mod people;
@@ -100,6 +101,9 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         return Some(r);
     }
     if let Some(r) = wake::cmd(shared, c).await {
+        return Some(r);
+    }
+    if let Some(r) = context_line::cmd(shared, c).await {
         return Some(r);
     }
     if let Some(r) = talk::cmd(shared, c).await {
