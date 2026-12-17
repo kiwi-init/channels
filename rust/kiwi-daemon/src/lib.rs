@@ -120,31 +120,14 @@ struct SeatPeek {
     alias: String,
     agent: String,
     room: String,
-    /// When a peek that found no hosted seat last looked for new ones (ms).
-    synced_at: Mutex<i64>,
 }
-
-/// A session with no hosted seat looks for new seats at most this often.
-const SYNC_GAP_MS: i64 = 5_000;
 
 impl live::Peek for SeatPeek {
     fn peek(
         &self,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<live::Probe>> + Send + '_>> {
         Box::pin(async move {
-            let shared = self.shared.upgrade()?;
-            let Some(h) = shared.agent(&self.alias, &self.agent) else {
-                // A seat joined since the clock last looked (sync_seats every 30 s): open it
-                // now, so the next command finds its stream. This one asks the relay.
-                let now = store::now_ms();
-                let mut at = self.synced_at.lock().unwrap();
-                if now - *at >= SYNC_GAP_MS {
-                    *at = now;
-                    drop(at);
-                    shared.sync_seats();
-                }
-                return None;
-            };
+            let h = self.shared.upgrade()?.agent(&self.alias, &self.agent)?;
             if h.spec.seat.as_ref()?.room != self.room {
                 return None;
             }
@@ -174,7 +157,6 @@ impl Shared {
             alias: alias.to_string(),
             agent: agent.to_string(),
             room,
-            synced_at: Mutex::new(0),
         }));
         let s = Arc::new(tokio::sync::Mutex::new(session));
         Some(
