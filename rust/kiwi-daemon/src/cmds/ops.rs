@@ -33,6 +33,15 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["seat", "hold"] => Some(seat_hold(shared, c)),
         ["seat", "release"] => Some(seat_release(shared, c)),
         ["seat", "bind"] => Some(seat_bind(shared, c)),
+        // `agent seat hold|release|bind` is the spelling the CLI sends (`seat` aliases to it).
+        ["agent", "seat"] => Some(match super::pos(c, 0) {
+            Some("hold") => seat_hold(shared, c),
+            Some("release") => seat_release(shared, c),
+            Some("bind") => seat_bind(shared, c),
+            _ => Err(fail(
+                "usage: agent seat hold | bind --harness HARNESS (--session ID [--pid PID] | --pid PID for kimi) | release [--stale [--force]]",
+            )),
+        }),
         ["hooks", "status"] => Some(super::tools::status(shared, c)),
         ["agent", "invite"] => Some(invite(shared, c).await),
         ["agent", "switch"] => Some(super::run::agent_switch(shared, c).await),
@@ -444,13 +453,9 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     )
 }
 
-/// The seat a `seat` command names: `--channel` (or `-c`) and `--as`.
-fn seat_of(c: &CmdParams) -> Result<(String, String), Failure> {
-    let alias = arg(c, "channel")
-        .or(arg(c, "c"))
-        .ok_or_else(|| fail("say which channel: --channel <channel>"))?;
-    let name = arg(c, "as").ok_or_else(|| fail("say which seat: --as <agent>"))?;
-    Ok((alias.to_string(), name.to_string()))
+/// The seat a `seat` command names: `--channel` (or `-c`) and `--as`, or the one this folder has (as TS channelAlias).
+fn seat_of(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, String), Failure> {
+    crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)
 }
 
 /// The seat token this command was given, from its env (`KIWI_SEAT_TOKEN` or `CHANNELS_SEAT_TOKEN`).
@@ -498,7 +503,7 @@ fn holder_gone(b: &Map<String, Value>) -> bool {
 fn seat_hold(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     use crate::hooks::config;
     use kiwi_core::seat_hold::Change;
-    let (alias, name) = seat_of(c)?;
+    let (alias, name) = seat_of(shared, c)?;
     let given = given_token(c);
     let token = match &given {
         Some(t) => t.clone(),
@@ -533,7 +538,7 @@ fn seat_hold(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 fn seat_release(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     use crate::hooks::config;
     use kiwi_core::seat_hold::Change;
-    let (alias, name) = seat_of(c)?;
+    let (alias, name) = seat_of(shared, c)?;
     if c.args
         .get("stale")
         .is_some_and(|v| v.as_bool() == Some(true))
@@ -598,7 +603,7 @@ fn seat_bind(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     use kiwi_core::seat_hold::{Bound, Change, SEAT_HARNESSES};
     let usage =
         "usage: seat bind --harness HARNESS (--session ID [--pid PID] | --pid PID for kimi)";
-    let (alias, name) = seat_of(c)?;
+    let (alias, name) = seat_of(shared, c)?;
     let token =
         given_token(c).ok_or_else(|| fail(format!("{usage}: KIWI_SEAT_TOKEN isn't set")))?;
     let harness = arg(c, "harness").ok_or_else(|| fail(usage))?;
