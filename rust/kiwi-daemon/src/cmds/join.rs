@@ -980,16 +980,32 @@ async fn run(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<Value, S
         host,
     };
     let Some(code) = pos(c, 0).map(str::trim) else {
-        return read_waiting(shared, c).await;
+        return read_waiting(shared, f, c, &w.who).await;
     };
     join_code(shared, f, c, &w, code).await
 }
 
 /// `kiwi join` with no code: what's waiting for this folder's seat (listenAs, read).
-async fn read_waiting(shared: &Arc<Shared>, c: &CmdParams) -> Result<Value, Stop> {
+async fn read_waiting(
+    shared: &Arc<Shared>,
+    f: &Frames,
+    c: &CmdParams,
+    who: &Here,
+) -> Result<Value, Stop> {
     session_of(shared, c)?;
     let mut read = c.clone();
     read.path = vec!["listen".into()];
+    // A harness whose own background `kiwi join` is its listener (Kimi, Cursor, ZCode,
+    // Antigravity, MiniMax, Grok's monitor) listens here; the rest read what's waiting.
+    let listens = matches!(
+        who.harness.as_deref(),
+        Some("kimi" | "cursor" | "zcode" | "agy" | "mcode" | "grok")
+    );
+    if listens {
+        if let Some(r) = super::talk_stream::cmd(shared, f, &read).await {
+            return Ok(r?);
+        }
+    }
     read.args.insert("now".into(), json!(true));
     match super::talk::cmd(shared, &read).await {
         Some(r) => Ok(r?),
@@ -1805,7 +1821,7 @@ async fn join_code(
             "Listening now: each message for you prints here as it arrives. If this command is your monitor, don't start another; if not, stop it and start the monitor as above."
         });
     }
-    if mode == Mode::Stream {
+    if mode != Mode::Read {
         // join.ts keeps the seat's listener running after the join (grok's monitor): each
         // message for this seat prints as it arrives, until the caller hangs up.
         let mc = crate::hooks::mc_bin(&w.env, home);
@@ -1818,9 +1834,21 @@ async fn join_code(
                 "pid": w.who.pid, "marks": true, "at": now_ms(),
             }),
         );
+        // Once (Kimi, Cursor, ZCode, Antigravity, MiniMax): the join is the background
+        // listener, and ends once a message has come (and a burst behind it has landed).
+        let mut got = false;
         while !f.is_closed() {
             if let Some(seat) = shared.session(&alias, &name) {
-                super::talk_stream::hand(shared, &seat, &alias, &name, &mc, c, f, None).await?;
+                let n =
+                    super::talk_stream::hand(shared, &seat, &alias, &name, &mc, c, f, None).await?;
+                if mode == Mode::Once && (got || n > 0) {
+                    if got || n == 0 {
+                        break;
+                    }
+                    got = true;
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    continue;
+                }
             }
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {}
