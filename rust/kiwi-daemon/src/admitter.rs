@@ -77,17 +77,11 @@ pub fn room_of(p: &Value) -> Option<(String, String, String)> {
 
 /// Watch the channel whose room is `room` on `relay`, for its owner from config.
 pub fn watch_room(relay: &str, room: &str, grace_ms: i64) {
-    let Ok(cfg) = crate::hooks::config::load(&crate::paths::kiwi_home()) else {
-        return;
-    };
+    let Ok(cfg) = crate::hooks::config::load(&crate::paths::kiwi_home()) else { return };
     let owner = cfg
         .get("channels")
         .and_then(Value::as_object)
-        .and_then(|chans| {
-            chans
-                .values()
-                .find(|ch| ch.get("roomId").and_then(Value::as_str) == Some(room))
-        })
+        .and_then(|chans| chans.values().find(|ch| ch.get("roomId").and_then(Value::as_str) == Some(room)))
         .and_then(|ch| ch.get("ownerPk").and_then(Value::as_str));
     if let Some(owner) = owner {
         watch(relay, room, owner, grace_ms);
