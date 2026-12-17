@@ -15,6 +15,7 @@ pub mod config;
 pub mod delivered;
 pub mod here;
 pub mod listen;
+pub mod snapshot;
 pub mod marks;
 pub mod permission;
 pub mod procs;
@@ -103,6 +104,8 @@ pub struct Plan {
     /// listen.ts Handoff: a Pi extension or MiMo plugin acks each wake (`landed`), so what it
     /// was handed counts delivered only once it says the wake landed. None: at once.
     pub acked: Option<listen::Acked>,
+    /// The folder the hook ran in (its input's cwd): where a stop looks for task worktrees.
+    pub cwd: Option<PathBuf>,
 }
 
 /// One seat a hook serves, with what its answer reads from the computer.
@@ -208,7 +211,12 @@ async fn read_answers(shared: &Arc<Shared>, plan: &Plan) -> Vec<HookAnswer> {
                     followup: plan.followup,
                     rearm: rearm.as_ref(),
                 };
-                answer::stop(&mut s, store, &turn, &facts, budget, &plan.delivery, now).await
+                let said =
+                    answer::stop(&mut s, store, &turn, &facts, budget, &plan.delivery, now).await;
+                if let Some(dir) = &plan.cwd {
+                    snapshot::after_stop(&mut s, store, dir).await;
+                }
+                said
             }
         };
         if let Some(text) = text {
@@ -594,6 +602,7 @@ pub fn run_planned(
             .map(str::to_string),
         stop_active: input.get("stop_hook_active") == Some(&Value::Bool(true)),
         acked: None,
+        cwd: Some(cwd.clone()),
     };
     let fresh_start = event == "session-start" && plan.fresh.is_some();
     let plan = Plan {

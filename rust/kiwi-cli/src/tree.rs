@@ -333,6 +333,9 @@ pub struct Send {
     /// The tasks and asks a --human question holds up: T7,#18
     #[arg(long, value_name = "IDS", value_delimiter = ',')]
     pub holds: Vec<String>,
+    /// With --human: close your ask #N once its answer came some other way
+    #[arg(long, value_name = "N")]
+    pub close: Option<String>,
     /// An answer to pick from with one click (repeat, 2 to 6)
     #[arg(long = "option", value_name = "TEXT")]
     #[serde(rename = "option")]

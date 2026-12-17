@@ -126,31 +126,37 @@ fn seat_state_text(shared: &Arc<Shared>, alias: &str, me: &str, on: bool) -> Str
     let Some(h) = shared.agent(alias, me) else {
         return format!("the daemon holds no seat for {me} in \"{alias}\" yet");
     };
-    let state = h.state.lock().unwrap();
     let harness = h.spec.harness.clone();
-    let via = WakeVia::parse(&harness)
-        .map(wake_words)
-        .unwrap_or(harness.as_str())
-        .to_string();
+    // A joined seat is woken the way its newest record says (wake.ts pathOf, pulledPath).
+    let how = if harness == "none" {
+        crate::seat_wake::joined_how(shared, alias, me)
+    } else {
+        format!(
+            "wakes via {}",
+            WakeVia::parse(&harness)
+                .map(wake_words)
+                .unwrap_or(harness.as_str())
+        )
+    };
+    let state = h.state.lock().unwrap();
     let now = crate::store::now_ms();
     let last = state
         .last_wake
         .as_ref()
-        .map(|w| {
+        .and_then(|w| {
             let at = w.get("at").and_then(Value::as_i64).unwrap_or(now);
             let wvia = w
                 .get("via")
                 .and_then(Value::as_str)
                 .and_then(WakeVia::parse)
-                .map(wake_words)
-                .unwrap_or("");
+                .map(wake_words)?;
             let unread = w.get("unread").and_then(Value::as_i64).unwrap_or(0);
             let ok = w.get("ok").and_then(Value::as_bool).unwrap_or(false);
-            format!(
+            Some(format!(
                 " · last wake {} via {wvia}, {unread} unread, {}",
                 ago(at, now).trim_end_matches(" ago"),
                 if ok { "ok" } else { "failed" }
-            )
+            ))
         })
         .unwrap_or_default();
     let unarmed = state
@@ -166,7 +172,7 @@ fn seat_state_text(shared: &Arc<Shared>, alias: &str, me: &str, on: bool) -> Str
         })
         .unwrap_or_default();
     format!(
-        "wake {} · wakes via {via}{last}{unarmed}",
+        "wake {} · {how}{last}{unarmed}",
         if on { "on" } else { "off" }
     )
 }

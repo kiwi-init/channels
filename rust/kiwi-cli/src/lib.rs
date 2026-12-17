@@ -48,6 +48,17 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("hook") {
         return hook::run(&args[1..]);
     }
+    // `--harness H hook EVENT`, the shape installed hook commands take.
+    let lead = match args.first().map(String::as_str) {
+        Some("--harness") => 2,
+        Some(a) if a.starts_with("--harness=") => 1,
+        _ => 0,
+    };
+    if lead > 0 && args.get(lead).map(String::as_str) == Some("hook") {
+        let mut rest: Vec<String> = args[lead + 1..].to_vec();
+        rest.extend_from_slice(&args[..lead]);
+        return hook::run(&rest);
+    }
     if matches!(
         args.first().map(String::as_str),
         Some("version" | "--version" | "-V")
