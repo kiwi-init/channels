@@ -17,7 +17,10 @@ const run = (argv: string[], input: string) => spawnOwnedSync([bin, ...argv], { 
 // its output through live and hand it the signal, as the TS CLI would take it.
 // `kiwi listen` (no --now, --once or --stop) waits and prints each message as it comes, the same way.
 // `kiwi join` prints "waiting for the owner…" and the verification code while it waits, and tests read them before it ends.
-const waits = args[0] === "listen" && !args.some((a) => ["--now", "--once", "--stop"].includes(a));
+// The verb comes after the global seat flags (`kiwi -c ROOM --as NAME listen`).
+let at = 0;
+while (at < args.length && /^(-c|--channel|--as)$/.test(args[at]!)) at += 2;
+const waits = args[at] === "listen" && !args.some((a) => ["--now", "--once", "--stop"].includes(a));
 const joins = args[0] === "join" || (args[0] === "channel" && args[1] === "join");
 if ((args[0] === "loop" && !args.includes("--stop")) || waits || joins) {
   // The Rust CLI doesn't start a daemon on its own, and these run inside it.

@@ -244,6 +244,20 @@ impl Supervised {
 impl Harness for Supervised {
     fn wake(&self, ask: WakeAsk) -> Result<(), String> {
         if ask.harness == "none" {
+            // A joined seat: its harness runs outside the daemon, woken the way its record
+            // says (wake.ts seatWakes), only for what it hasn't read.
+            if ask.why == "unread messages" && tokio::runtime::Handle::try_current().is_ok() {
+                let (runners, home) = (self.runners.clone(), self.home.clone());
+                tokio::spawn(async move {
+                    let unread = match runners.wanted(&ask.channel, &ask.agent).await {
+                        Some(w) => w.unread,
+                        None => return,
+                    };
+                    if unread > 0 {
+                        crate::seat_wake::wake(&home, &ask.channel, &ask.agent, unread, 0).await;
+                    }
+                });
+            }
             return Ok(());
         }
         let kind = HarnessKind::from_str(&ask.harness)?;

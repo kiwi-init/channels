@@ -53,7 +53,10 @@ pub async fn lock(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .map_err(|e| fail(e.text()))?
             .state;
         if state.leases.is_empty() {
-            return done("no leases: kiwi lock NAME [--ttl 30m] [--note why] takes one", json!([]));
+            return done(
+                "no leases: kiwi lock NAME [--ttl 30m] [--note why] takes one",
+                json!([]),
+            );
         }
         let mut all: Vec<_> = state.leases.values().cloned().collect();
         all.sort_by(|a, b| a.name.cmp(&b.name));
@@ -80,8 +83,11 @@ pub async fn lock(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         ),
     };
     let ttl_text = arg(c, "ttl").unwrap_or(DEFAULT_LEASE);
-    let ttl = super::talk::parse_duration(ttl_text)
-        .ok_or_else(|| fail(format!("--ttl takes a duration like 30m, not \"{ttl_text}\"")))?;
+    let ttl = super::talk::parse_duration(ttl_text).ok_or_else(|| {
+        fail(format!(
+            "--ttl takes a duration like 30m, not \"{ttl_text}\""
+        ))
+    })?;
     let lease = s
         .lease(&shared.store, &name, ttl, arg(c, "note"), Some(blocks))
         .await
@@ -90,8 +96,16 @@ pub async fn lock(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return done(lease_line(&lease, &me, now_ms()), json!(lease));
     }
     let mut out = vec![lease_line(&lease, &me, now_ms())];
-    if let Some(t) = lease.queue.iter().find(|q| q.name == me).and_then(|q| q.task) {
-        out.push(format!("{} doesn't go quiet while you wait in line", task_id(t)));
+    if let Some(t) = lease
+        .queue
+        .iter()
+        .find(|q| q.name == me)
+        .and_then(|q| q.task)
+    {
+        out.push(format!(
+            "{} doesn't go quiet while you wait in line",
+            task_id(t)
+        ));
     }
     let Some(wait) = wait else {
         let place = place_in(&lease, &me);

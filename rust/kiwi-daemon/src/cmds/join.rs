@@ -1673,6 +1673,8 @@ async fn join_code(
     let seat = shared
         .session(&alias, &name)
         .ok_or_else(|| die(format!("{name} isn't in {alias} on this computer")))?;
+    // The TS daemon's seat sync: the new seat links now, so a message for it wakes it.
+    shared.sync_seats();
     let mut s = seat.lock().await;
     s.look_again();
     let store = &shared.store;
@@ -1794,6 +1796,8 @@ async fn join_code(
         ));
     }
     let mode = listen_mode(waking, who, &facts);
+    // The seat's session is free again: the stream below and the seat's hooks read it.
+    drop(s);
     if mode != Mode::Read {
         f.line(if mode == Mode::Once {
             "Listening now: this command ends when a message for you arrives. While it runs in the background, don't start another; if it runs in the foreground, stop it and start it in the background as above."
@@ -1805,6 +1809,15 @@ async fn join_code(
         // join.ts keeps the seat's listener running after the join (grok's monitor): each
         // message for this seat prints as it arrives, until the caller hangs up.
         let mc = crate::hooks::mc_bin(&w.env, home);
+        // On the daemon's list while it streams, as `listen` is (marks what it hands on read).
+        let _hold = crate::session::resolve::ListenHold::new(
+            shared,
+            json!({
+                "channel": alias, "agent": name, "kind": "listen",
+                "cwd": c.cwd.to_string_lossy(), "harness": w.who.harness, "session": w.who.session,
+                "pid": w.who.pid, "marks": true, "at": now_ms(),
+            }),
+        );
         while !f.is_closed() {
             if let Some(seat) = shared.session(&alias, &name) {
                 super::talk_stream::hand(shared, &seat, &alias, &name, &mc, c, f, None).await?;

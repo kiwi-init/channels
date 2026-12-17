@@ -56,8 +56,16 @@ pub fn seat_for(
 /// Whether a command only reads (context.ts readSession): it claims no seat it doesn't own.
 fn reads(c: &kiwi_ipc::CmdParams) -> bool {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
-    let positionals = c.args.get("_").and_then(Value::as_array).map_or(0, Vec::len);
-    let has = |k: &str| c.args.get(k).is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+    let positionals = c
+        .args
+        .get("_")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let has = |k: &str| {
+        c.args
+            .get(k)
+            .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
+    };
     match path.as_slice() {
         [] | ["status"] | ["msg"] | ["msg", "show"] | ["msg", "query"] | ["since"] => true,
         ["channel", "rooms" | "status" | "hold" | "since"] | ["lead"] | ["specs"] => true,
