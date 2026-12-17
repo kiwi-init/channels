@@ -64,6 +64,17 @@ pub fn room_url(relay: &str, room: &str, query: &str) -> String {
 }
 
 impl Dialer for ProtoKeys {
+    fn head(&self, seat: &SeatKey) -> crate::relay::Pending<'_, Option<u64>> {
+        let access = self.channel(&seat.room).and_then(|ch| {
+            let id = self.identity(&seat.room, &seat.agent)?;
+            crate::session::history::Access::from_channel(ch.as_object()?, id)
+        });
+        Box::pin(async move {
+            let head = crate::session::info::head(&access?).await.ok()?;
+            u64::try_from(head).ok().filter(|h| *h > 0)
+        })
+    }
+
     fn dial(&self, seat: &SeatKey, since: u64) -> Result<Dial, String> {
         let id = self
             .identity(&seat.room, &seat.agent)

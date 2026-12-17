@@ -44,8 +44,17 @@ pub struct Dial {
     pub protocols: Vec<String>,
 }
 
+/// A boxed future, for the async parts of `Dialer`.
+pub type Pending<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
 pub trait Dialer: Send + Sync + 'static {
     fn dial(&self, seat: &SeatKey, since: u64) -> Result<Dial, String>;
+    /// The room's head (`GET /`), where a seat that saw nothing yet starts its stream, as
+    /// server.ts firstHead does: the log before it is the session's to fetch when it needs it,
+    /// not the socket's to replay. None when it can't be had; the seat then starts at 0.
+    fn head(&self, _seat: &SeatKey) -> Pending<'_, Option<u64>> {
+        Box::pin(async { None })
+    }
     /// Decrypt a `msg` frame's envelope into the message the seat reads. kiwi-proto
     /// supplies the real one; the default passes the frame through.
     fn open(&self, _seat: &SeatKey, frame: &Value) -> Option<Value> {
@@ -194,7 +203,11 @@ impl RelayHub {
             .or_insert_with(|| crate::mux::start(self.clone(), seat.relay.clone()))
             .clone();
         drop(muxes);
-        crate::mux::attach(tx, parked, stop_rx, out_rx, self);
+        let hub = self.clone();
+        tokio::spawn(async move {
+            start_at_head(&parked.dialer, &parked.key, &parked.since).await;
+            crate::mux::attach(tx, parked, stop_rx, out_rx, &hub);
+        });
         out_tx
     }
 
@@ -248,6 +261,24 @@ pub fn final_close(code: u16) -> bool {
     matches!(code, CLOSE_REMOVED | CLOSE_CLOSED)
 }
 
+/// How long a seat waits for the room's head before streaming from 0.
+const HEAD_WAIT: Duration = Duration::from_secs(5);
+
+/// A seat that saw nothing yet (`since` 0) starts at the room's head.
+pub(crate) async fn start_at_head(
+    dialer: &Arc<dyn Dialer>,
+    seat: &SeatKey,
+    since: &std::sync::atomic::AtomicU64,
+) {
+    use std::sync::atomic::Ordering;
+    if since.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    if let Ok(Some(head)) = tokio::time::timeout(HEAD_WAIT, dialer.head(seat)).await {
+        let _ = since.compare_exchange(0, head, Ordering::Relaxed, Ordering::Relaxed);
+    }
+}
+
 pub(crate) async fn run_seat(
     seat: SeatKey,
     dialer: Arc<dyn Dialer>,
@@ -257,6 +288,10 @@ pub(crate) async fn run_seat(
     mut out: mpsc::UnboundedReceiver<String>,
 ) {
     let mut wait = FIRST_RETRY;
+    tokio::select! {
+        _ = start_at_head(&dialer, &seat, &since) => {}
+        _ = stop.changed() => return,
+    }
     loop {
         if *stop.borrow() {
             return;

@@ -294,13 +294,53 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .state(&shared.store, now_ms())
         .await
         .map_err(|e| fail(e.text()))?;
-    let said = view
+    let mut said = view
         .messages
         .iter()
         .find(|m| m.seq == seq)
         .filter(|_| !ignored(view.state.trust.get(&seq).copied()))
         .cloned()
         .ok_or_else(|| fail(format!("no message #{seq}")))?;
+    // messaging.ts withBlockMedia: a line the app posted with only its block ref has its
+    // images and files in the shared doc, not on the message: read them from there.
+    let no_media = ["imgs", "files"].iter().all(|k| {
+        said.rest
+            .get(*k)
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+    });
+    let block = said.rest.get("block").and_then(|b| {
+        Some((
+            b.get("th")?.as_str()?.to_string(),
+            b.get("id")?.as_str()?.to_string(),
+        ))
+    });
+    if let Some((th, id)) = block
+        .filter(|_| no_media && (said.body.contains("[image: ") || said.body.contains("[file: ")))
+    {
+        let at = crate::session::doc_write::doc_place_of_message(&view.state, seq, &th)
+            .ok_or_else(|| {
+                fail(format!(
+                    "#{seq}'s line is in a direct conversation's doc, which agents can't open"
+                ))
+            })?;
+        let (imgs, files) = s
+            .in_thread_doc(view.state.head, &at, move |doc| {
+                crate::session::doc_write::media_of_block(doc, &id)
+            })
+            .await
+            .map_err(|e| {
+                fail(format!(
+                    "couldn't read #{seq}'s images from the shared doc: {e}"
+                ))
+            })?;
+        if !imgs.is_empty() {
+            said.rest.insert("imgs".into(), Value::Array(imgs));
+        }
+        if !files.is_empty() {
+            said.rest.insert("files".into(), Value::Array(files));
+        }
+    }
     if c.args.get("raw").and_then(Value::as_bool) == Some(true) {
         // Raw: the body as it was sent, so the CLI prints it with no newline added.
         return Ok(json!({ "text": said.body, "data": said.body, "raw": true }));
