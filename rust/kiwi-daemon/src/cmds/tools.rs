@@ -5,7 +5,9 @@
 //! `kiwi_core::claude_hooks`; this file reads and writes the file and config.json.
 //! Also: cursor, grok, kimi, zcode, agy and mimo (src/hooks/install/{agy,zcode,kimi-toml,mimo}.ts,
 //! claude-shaped.ts, extra.ts), whose pure rules are in `kiwi_core::extra_hooks`.
-//! Not yet: codex, gemini and pi hooks, and `doctor`'s `update`-less checks.
+//! Also codex, gemini and pi (src/hooks/install/{extra,pi}.ts, claude-shaped.ts), with the Pi
+//! extension source in `kiwi_core::extra_hooks::pi_source`.
+//! Not yet: `doctor`'s `update`-less checks.
 
 use super::{Out, arg, done, fail, pos};
 use crate::hooks::config;
@@ -639,8 +641,10 @@ pub fn status(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(text, json!({ "hooks": json_rows }))
 }
 
-/// The harnesses whose hook files this daemon writes (TS installExtra). Codex, Gemini and Pi are not yet.
-const PORTED_EXTRA: [&str; 6] = ["cursor", "grok", "kimi", "zcode", "agy", "mimo"];
+/// The harnesses whose hook files this daemon writes (TS installExtra).
+const PORTED_EXTRA: [&str; 9] = [
+    "codex", "gemini", "cursor", "grok", "kimi", "pi", "zcode", "agy", "mimo",
+];
 
 fn ensure_ported(h: &str) -> Result<(), Failure> {
     if PORTED_EXTRA.contains(&h) {
@@ -810,11 +814,36 @@ pub(crate) fn install_extra_at(
             xh::install_cursor(&mut s, bin);
             write_settings(&path, &s)?;
         }
+        "codex" => {
+            let mut s = read_settings(&path)?;
+            xh::install_claude_shaped(&mut s, bin, "codex", &xh::CODEX_EVENTS);
+            write_settings(&path, &s)?;
+        }
+        "gemini" => {
+            let mut s = read_settings(&path)?;
+            xh::install_claude_shaped_matched(
+                &mut s,
+                bin,
+                "gemini",
+                &xh::GEMINI_EVENTS,
+                Some(xh::GEMINI_MATCHER),
+            );
+            write_settings(&path, &s)?;
+        }
         "grok" => {
             let mut s = read_settings(&path)?;
             xh::install_claude_shaped(&mut s, bin, "grok", &xh::GROK_EVENTS);
             write_settings(&path, &s)?;
         }
+        "pi" => write_text(
+            &path,
+            &xh::pi_source([
+                &xh::hook_command(bin, None, "session-start"),
+                &xh::hook_command(bin, None, "prompt"),
+                &xh::hook_command(bin, None, "stop"),
+                &xh::hook_command(bin, None, "listen"),
+            ]),
+        )?,
         "kimi" => edit_kimi(&path, bin, true)?,
         "zcode" => install_zcode(home, &path, bin)?,
         "agy" => install_agy(&path, bin)?,
@@ -827,6 +856,47 @@ pub(crate) fn install_extra_at(
     Ok(path)
 }
 
+/// TS migrateMimo: a Kiwi MiMoCode plugin from an older kiwi is rewritten to this kiwi's text before
+/// a MiMo listen hook runs, unless hooks are off for MiMo (src/hooks/run.ts).
+pub(crate) fn migrate_mimo(home: &Path, env: &Map<String, Value>) {
+    if env_str(env, "KIWI_NO_HOOKS").is_some() {
+        return;
+    }
+    let off = crate::hooks::config::load(home).ok().and_then(|cfg| {
+        cfg.get("harnessHooks")
+            .and_then(Value::as_object)
+            .and_then(|c| c.get("mimo"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    }) == Some("off".into());
+    if off {
+        return;
+    }
+    let Some(path) = harness_path("mimo", env) else {
+        return;
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let listen = text
+        .lines()
+        .find_map(|l| l.strip_prefix("const LISTEN = ")?.strip_suffix(';'))
+        .and_then(|j| serde_json::from_str::<String>(j).ok());
+    let Some(listen) = listen else {
+        return;
+    };
+    if !text.contains(xh::MIMO_MARK_LINE)
+        || !xh::is_ours(&listen, "listen", None)
+        || text == xh::mimo_source(&listen)
+    {
+        return;
+    }
+    if let Ok(bin) = self_bin() {
+        // The rewrite is best effort, as TS's migrated(): a failure is not the hook's to report.
+        let _ = install_extra_at(home, "mimo", env, &bin);
+    }
+}
+
 /// Remove one ported harness's hooks and return the file it was removed from (TS uninstallExtra).
 fn uninstall_extra_at(home: &Path, h: &str, env: &Map<String, Value>) -> Result<PathBuf, String> {
     let path = harness_path(h, env).ok_or_else(|| format!("no home to find {h}'s hooks in"))?;
@@ -836,13 +906,18 @@ fn uninstall_extra_at(home: &Path, h: &str, env: &Map<String, Value>) -> Result<
             xh::strip_cursor(&mut s);
             write_settings(&path, &s)?;
         }
-        "grok" if path.exists() => {
+        "codex" | "gemini" | "grok" if path.exists() => {
             let mut s = read_settings(&path)?;
             xh::strip_claude_shaped(&mut s);
             if s.is_empty() {
                 remove_if_exists(&path)?;
             } else {
                 write_settings(&path, &s)?;
+            }
+        }
+        "pi" => {
+            if xh::pi_ours(&read_text_or_empty(&path)?) {
+                remove_if_exists(&path)?;
             }
         }
         "kimi" if path.exists() => edit_kimi(&path, "", false)?,

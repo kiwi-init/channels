@@ -485,6 +485,9 @@ pub fn run_planned(
         }
     }
     if p.event == LISTEN {
+        if who.harness.as_deref() == Some("mimo") {
+            crate::cmds::tools::migrate_mimo(home, &reach::as_map(&env));
+        }
         return listen::plan(&ctx, &cfg, &env, home, &who, &served, &input);
     }
     // Kimi's stop is the stop answer alone, which the CLI prints to stderr with exit 2.
