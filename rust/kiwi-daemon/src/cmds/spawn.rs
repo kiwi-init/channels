@@ -1584,6 +1584,196 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     from_seat(shared, c).await
 }
 
+const END_USAGE: &str =
+    "usage: kiwi end NAME \"why\" (the coordinator, for an agent it spawned once its work is done)";
+
+/// spawn.ts unpushed: what in `dir` no remote has yet, if anything.
+fn unpushed(dir: &Path) -> Option<String> {
+    let git = |a: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(a)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+    };
+    let inside = git(&["rev-parse", "--is-inside-work-tree"])?;
+    if !inside.status.success() {
+        return None;
+    }
+    let text = |o: Option<std::process::Output>| {
+        o.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    };
+    let dirty = text(git(&["status", "--porcelain"]));
+    if !dirty.is_empty() {
+        let n = dirty.lines().count();
+        return Some(format!(
+            "uncommitted changes ({n} {})",
+            if n > 1 { "files" } else { "file" }
+        ));
+    }
+    if text(git(&["remote"])).is_empty() {
+        return None;
+    }
+    let ahead = text(git(&["log", "--oneline", "HEAD", "--not", "--remotes"]));
+    if ahead.is_empty() {
+        return None;
+    }
+    let n = ahead.lines().count();
+    Some(format!(
+        "{n} {} no remote has",
+        if n == 1 { "commit" } else { "commits" }
+    ))
+}
+
+/// Stops a hosted agent for good: its seat's hold is given back, then it is ended as
+/// `kiwi agent end` ends it (harness stopped, worktree removed unless it holds work).
+async fn stop_for_good(shared: &Arc<Shared>, alias: &str, name: &str) -> Option<Value> {
+    if let Some(token) = shared
+        .agent(alias, name)
+        .and_then(|h| h.spec.token.clone())
+        .filter(|t| !t.is_empty())
+    {
+        let key = seats::key_of(&token);
+        let _ = config::update(&shared.home, |cfg| {
+            kiwi_core::seat_hold::release(cfg, alias, name, &key, |_| false)
+        });
+    }
+    crate::builtin::end_agent(shared, alias, name).await.ok()
+}
+
+/// spawn.ts end: `kiwi end NAME "why"`, the coordinator ending an agent it spawned here.
+/// An agent mid-turn ends as soon as its turn does.
+pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let all: Vec<String> = c
+        .args
+        .get("_")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let name = all
+        .first()
+        .map(|n| n.trim_start_matches('@').to_string())
+        .unwrap_or_default();
+    let why = all.get(1..).map(|w| w.join(" ")).unwrap_or_default();
+    let why = why.trim().to_string();
+    if name.is_empty() || why.is_empty() {
+        return Err(fail(END_USAGE));
+    }
+    let (alias, me) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &me)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let state = {
+        let mut s = seat.lock().await;
+        s.state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?
+            .state
+    };
+    if state.lead.as_deref() != Some(me.as_str()) {
+        return Err(fail(format!(
+            "only the coordinator ({}) ends agents in {alias}",
+            state.lead.as_deref().unwrap_or("no lead yet")
+        )));
+    }
+    if !spawned_here(&shared.home, &alias).contains(&name) {
+        return Err(fail(format!(
+            "@{name} wasn't spawned on demand from this computer, so it isn't yours to end: a person invited or started it"
+        )));
+    }
+    let path = shared.home.join("agents").join("runners.json");
+    let entry_dir = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .find(|v| {
+            v.get("alias").and_then(Value::as_str) == Some(alias.as_str())
+                && v.get("as").and_then(Value::as_str) == Some(name.as_str())
+        })
+        .and_then(|v| v.get("dir").and_then(Value::as_str).map(PathBuf::from));
+    if let Some(dir) = &entry_dir {
+        let d = dir.clone();
+        let left = tokio::task::spawn_blocking(move || unpushed(&d))
+            .await
+            .ok()
+            .flatten();
+        if let Some(left) = left {
+            return Err(fail(format!(
+                "@{name} has {left} in {}: ask it to push first (kiwi send --to @{name} \"push your work and say when it's up\"), then end it",
+                dir.display()
+            )));
+        }
+    }
+    super::run::forget_runner(&shared.home, &alias, &name);
+    super::run::clear_claim(&shared.home, &alias, &name);
+    let harness = shared.plugins.harness.clone();
+    let stopping = harness.mid_turn(&alias, &name);
+    let mut lines = Vec::new();
+    if stopping {
+        let (sh, a, n) = (shared.clone(), alias.clone(), name.clone());
+        tokio::spawn(async move {
+            let until = std::time::Instant::now() + Duration::from_secs(6 * 3600);
+            while harness.mid_turn(&a, &n)
+                && sh.agent(&a, &n).is_some()
+                && std::time::Instant::now() < until
+            {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            stop_for_good(&sh, &a, &n).await;
+        });
+        lines.push(format!("@{name} ends as soon as its turn does: {why}"));
+    } else {
+        let ended = stop_for_good(shared, &alias, &name).await;
+        lines.push(format!("ended @{name}: {why}"));
+        if let Some(kept) = ended
+            .as_ref()
+            .and_then(|v| v.get("data"))
+            .and_then(|d| d.get("kept"))
+            .and_then(Value::as_str)
+        {
+            let why_kept = ended
+                .as_ref()
+                .and_then(|v| v["data"]["why"].as_str())
+                .unwrap_or_default();
+            lines.push(format!(
+                "its folder {kept} stays ({why_kept}); the daemon's sweep removes it once it's idle"
+            ));
+        } else if entry_dir.is_none() {
+            lines.push(format!(
+                "its folder stays: this computer has no runner listed for @{name}"
+            ));
+        }
+    }
+    forget_spawned(&shared.home, &alias, &name);
+    {
+        let mut s = seat.lock().await;
+        s.set_fact(&shared.store, &format!("ended.{name}"), &why, None)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        s.post_msg(
+            &shared.store,
+            &format!("Ended @{name}: {why}"),
+            kiwi_core::send::SendOptions::default(),
+        )
+        .await
+        .map_err(|e| fail(e.text()))?;
+    }
+    done(
+        lines.join("\n"),
+        json!({ "ended": name, "why": why, "stopping": stopping }),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1829,194 +2019,4 @@ mod tests {
         d.shared.stop();
         d.wait().await;
     }
-}
-
-const END_USAGE: &str =
-    "usage: kiwi end NAME \"why\" (the coordinator, for an agent it spawned once its work is done)";
-
-/// spawn.ts unpushed: what in `dir` no remote has yet, if anything.
-fn unpushed(dir: &Path) -> Option<String> {
-    let git = |a: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(a)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-    };
-    let inside = git(&["rev-parse", "--is-inside-work-tree"])?;
-    if !inside.status.success() {
-        return None;
-    }
-    let text = |o: Option<std::process::Output>| {
-        o.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default()
-    };
-    let dirty = text(git(&["status", "--porcelain"]));
-    if !dirty.is_empty() {
-        let n = dirty.lines().count();
-        return Some(format!(
-            "uncommitted changes ({n} {})",
-            if n > 1 { "files" } else { "file" }
-        ));
-    }
-    if text(git(&["remote"])).is_empty() {
-        return None;
-    }
-    let ahead = text(git(&["log", "--oneline", "HEAD", "--not", "--remotes"]));
-    if ahead.is_empty() {
-        return None;
-    }
-    let n = ahead.lines().count();
-    Some(format!(
-        "{n} {} no remote has",
-        if n == 1 { "commit" } else { "commits" }
-    ))
-}
-
-/// Stops a hosted agent for good: its seat's hold is given back, then it is ended as
-/// `kiwi agent end` ends it (harness stopped, worktree removed unless it holds work).
-async fn stop_for_good(shared: &Arc<Shared>, alias: &str, name: &str) -> Option<Value> {
-    if let Some(token) = shared
-        .agent(alias, name)
-        .and_then(|h| h.spec.token.clone())
-        .filter(|t| !t.is_empty())
-    {
-        let key = seats::key_of(&token);
-        let _ = config::update(&shared.home, |cfg| {
-            kiwi_core::seat_hold::release(cfg, alias, name, &key, |_| false)
-        });
-    }
-    crate::builtin::end_agent(shared, alias, name).await.ok()
-}
-
-/// spawn.ts end: `kiwi end NAME "why"`, the coordinator ending an agent it spawned here.
-/// An agent mid-turn ends as soon as its turn does.
-pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let all: Vec<String> = c
-        .args
-        .get("_")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let name = all
-        .first()
-        .map(|n| n.trim_start_matches('@').to_string())
-        .unwrap_or_default();
-    let why = all.get(1..).map(|w| w.join(" ")).unwrap_or_default();
-    let why = why.trim().to_string();
-    if name.is_empty() || why.is_empty() {
-        return Err(fail(END_USAGE));
-    }
-    let (alias, me) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
-    let seat = shared
-        .session(&alias, &me)
-        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
-    let state = {
-        let mut s = seat.lock().await;
-        s.state(&shared.store, now_ms())
-            .await
-            .map_err(|e| fail(e.text()))?
-            .state
-    };
-    if state.lead.as_deref() != Some(me.as_str()) {
-        return Err(fail(format!(
-            "only the coordinator ({}) ends agents in {alias}",
-            state.lead.as_deref().unwrap_or("no lead yet")
-        )));
-    }
-    if !spawned_here(&shared.home, &alias).contains(&name) {
-        return Err(fail(format!(
-            "@{name} wasn't spawned on demand from this computer, so it isn't yours to end: a person invited or started it"
-        )));
-    }
-    let path = shared.home.join("agents").join("runners.json");
-    let entry_dir = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .find(|v| {
-            v.get("alias").and_then(Value::as_str) == Some(alias.as_str())
-                && v.get("as").and_then(Value::as_str) == Some(name.as_str())
-        })
-        .and_then(|v| v.get("dir").and_then(Value::as_str).map(PathBuf::from));
-    if let Some(dir) = &entry_dir {
-        let d = dir.clone();
-        let left = tokio::task::spawn_blocking(move || unpushed(&d))
-            .await
-            .ok()
-            .flatten();
-        if let Some(left) = left {
-            return Err(fail(format!(
-                "@{name} has {left} in {}: ask it to push first (kiwi send --to @{name} \"push your work and say when it's up\"), then end it",
-                dir.display()
-            )));
-        }
-    }
-    super::run::forget_runner(&shared.home, &alias, &name);
-    super::run::clear_claim(&shared.home, &alias, &name);
-    let harness = shared.plugins.harness.clone();
-    let stopping = harness.mid_turn(&alias, &name);
-    let mut lines = Vec::new();
-    if stopping {
-        let (sh, a, n) = (shared.clone(), alias.clone(), name.clone());
-        tokio::spawn(async move {
-            let until = std::time::Instant::now() + Duration::from_secs(6 * 3600);
-            while harness.mid_turn(&a, &n)
-                && sh.agent(&a, &n).is_some()
-                && std::time::Instant::now() < until
-            {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
-            stop_for_good(&sh, &a, &n).await;
-        });
-        lines.push(format!("@{name} ends as soon as its turn does: {why}"));
-    } else {
-        let ended = stop_for_good(shared, &alias, &name).await;
-        lines.push(format!("ended @{name}: {why}"));
-        if let Some(kept) = ended
-            .as_ref()
-            .and_then(|v| v.get("data"))
-            .and_then(|d| d.get("kept"))
-            .and_then(Value::as_str)
-        {
-            let why_kept = ended
-                .as_ref()
-                .and_then(|v| v["data"]["why"].as_str())
-                .unwrap_or_default();
-            lines.push(format!(
-                "its folder {kept} stays ({why_kept}); the daemon's sweep removes it once it's idle"
-            ));
-        } else if entry_dir.is_none() {
-            lines.push(format!(
-                "its folder stays: this computer has no runner listed for @{name}"
-            ));
-        }
-    }
-    forget_spawned(&shared.home, &alias, &name);
-    {
-        let mut s = seat.lock().await;
-        s.set_fact(&shared.store, &format!("ended.{name}"), &why, None)
-            .await
-            .map_err(|e| fail(e.text()))?;
-        s.post_msg(
-            &shared.store,
-            &format!("Ended @{name}: {why}"),
-            kiwi_core::send::SendOptions::default(),
-        )
-        .await
-        .map_err(|e| fail(e.text()))?;
-    }
-    done(
-        lines.join("\n"),
-        json!({ "ended": name, "why": why, "stopping": stopping }),
-    )
 }

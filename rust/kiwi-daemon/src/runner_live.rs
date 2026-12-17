@@ -195,7 +195,7 @@ impl Runners {
                             l.provider.clone(),
                             l.model.clone().or(l.seat_model.clone()),
                             l.dir.clone(),
-                            usage.clone(),
+                            *usage,
                         )
                     });
                     Some(activity(l, "idle", None))
@@ -221,6 +221,10 @@ impl Runners {
         let shared = self.shared()?;
         let seat = shared.session(channel, agent)?;
         let mut s = seat.lock().await;
+        // Every look reads what came since the last one (a session's sync trusts its log
+        // once per look): without this a long-lived seat kept the log of its first look and
+        // saw nothing new for it, so its harness was never woken again.
+        s.look_again();
         let now = crate::store::now_ms();
         let view = s.state(&shared.store, now).await.ok()?;
         let lead_name = view.state.lead.clone();

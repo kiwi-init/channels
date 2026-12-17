@@ -399,8 +399,8 @@ fn agent_name(ctx: &Ctx, cfg: &Config, who: &Here, a: &Ask, alias: &str) -> Resu
     let room = room_of(cfg, alias).map(str::to_string);
     let mut raw = explicit.clone();
     if raw.is_none() {
-        let in_room =
-            |b: &Binding| room.is_some() && room_of(cfg, al(b)).map(str::to_string) == room;
+        // context.ts compares roomIds as they are: two channels with none are the same room.
+        let in_room = |b: &Binding| room_of(cfg, al(b)).map(str::to_string) == room;
         let opts = SeatOptions {
             room: room.clone(),
             claim: claim(a.usage),
@@ -428,7 +428,7 @@ fn agent_name(ctx: &Ctx, cfg: &Config, who: &Here, a: &Ask, alias: &str) -> Resu
         if several && heard_as.is_none() {
             return Err(format!(
                 "this session is several agents in this channel ({}); pass --as NAME to say which",
-                owned.iter().map(|b| ag(b)).collect::<Vec<_>>().join(", ")
+                owned.iter().map(ag).collect::<Vec<_>>().join(", ")
             ));
         }
         let held: Vec<Binding> = if ours.is_empty() {
@@ -456,7 +456,7 @@ fn agent_name(ctx: &Ctx, cfg: &Config, who: &Here, a: &Ask, alias: &str) -> Resu
             }
             return Err(format!(
                 "{} {} from this folder in another session; to take part yourself, run kiwi join with the channel's code (or pass --as NAME)",
-                held.iter().map(|b| ag(b)).collect::<Vec<_>>().join(", "),
+                held.iter().map(ag).collect::<Vec<_>>().join(", "),
                 if held.len() > 1 { "work" } else { "works" }
             ));
         } else {

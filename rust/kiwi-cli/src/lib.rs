@@ -588,6 +588,17 @@ fn usage(e: clap::Error, argv: &[String]) -> i32 {
     2
 }
 
+/// Whether any command of the tree takes `--NAME` (TS parses one option table for every verb,
+/// so an option some verb knows is never "unknown").
+fn known_anywhere(name: &str) -> bool {
+    fn walk(c: &clap::Command, name: &str) -> bool {
+        c.get_arguments().any(|a| {
+            a.get_long() == Some(name) || a.get_all_aliases().is_some_and(|al| al.contains(&name))
+        }) || c.get_subcommands().any(|s| walk(s, name))
+    }
+    walk(&tree::Cli::command(), name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -743,15 +754,4 @@ mod tests {
     fn version_is_stamped_or_the_crates() {
         assert!(!VERSION.is_empty());
     }
-}
-
-/// Whether any command of the tree takes `--NAME` (TS parses one option table for every verb,
-/// so an option some verb knows is never "unknown").
-fn known_anywhere(name: &str) -> bool {
-    fn walk(c: &clap::Command, name: &str) -> bool {
-        c.get_arguments().any(|a| {
-            a.get_long() == Some(name) || a.get_all_aliases().is_some_and(|al| al.contains(&name))
-        }) || c.get_subcommands().any(|s| walk(s, name))
-    }
-    walk(&tree::Cli::command(), name)
 }

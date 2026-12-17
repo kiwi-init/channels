@@ -106,11 +106,10 @@ fn zcode_process(pid: u32, procs: &[Proc]) -> Option<u32> {
         .filter(|p| p.pid == pid)
         .cloned()
         .chain(files::descendants_of(pid, procs))
-        .filter(|p| {
+        .rfind(|p| {
             let first = p.args.split_whitespace().next().unwrap_or("");
             Path::new(first).file_name().and_then(|n| n.to_str()) == Some("zcode-cli")
         })
-        .last()
         .map(|p| p.pid)
 }
 

@@ -240,6 +240,8 @@ pub struct Global {
     pub no_color: bool,
 }
 
+// One parsed command per run: the size of the largest variant costs nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand, Serialize, Debug)]
 #[serde(tag = "noun", rename_all = "kebab-case")]
 pub enum Noun {
