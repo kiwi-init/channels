@@ -465,7 +465,10 @@ pub struct Listen {
 // ---------- task ----------
 
 #[derive(Args, Serialize, Debug)]
-#[command(args_conflicts_with_subcommands = true)]
+#[command(
+    args_conflicts_with_subcommands = true,
+    after_help = "Review a task: kiwi task review T7 [--at SHA] [\"summary\"] [--file summary.md]"
+)]
 pub struct Task {
     #[arg(long)]
     pub all: bool,
@@ -1081,6 +1084,9 @@ pub enum MsgCmd {
         dir: Option<String>,
         #[arg(long)]
         raw: bool,
+        /// Show a browser link a handoff carries, to the one it was sent to
+        #[arg(long)]
+        reveal: bool,
     },
     /// One read-only SQL select over messages, tasks, members, notes
     Query {

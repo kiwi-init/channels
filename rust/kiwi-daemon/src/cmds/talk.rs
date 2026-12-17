@@ -253,7 +253,8 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .cloned()
         .ok_or_else(|| fail(format!("no message #{seq}")))?;
     if c.args.get("raw").and_then(Value::as_bool) == Some(true) {
-        return done(said.body.clone(), json!(said.body));
+        // Raw: the body as it was sent, so the CLI prints it with no newline added.
+        return Ok(json!({ "text": said.body, "data": said.body, "raw": true }));
     }
     let media = |k: &str| {
         said.rest
@@ -1141,7 +1142,7 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let seq = esc.seq;
     if let Some(plan) = handoff_plan {
         let text = format!(
-            "escalated #{seq} to {} with a browser link that opens for {}; wait for their answer before acting on it (if it comes some other way, close it: channels ask-human --close {seq} \"why\")",
+            "escalated #{seq} to {} with a browser link that opens for {}; wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close {seq} \"why\")",
             esc.to.join(" and "),
             plan.expires_text
         );
@@ -1230,7 +1231,7 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let also = kiwi_core::format::also_answers(&esc.also);
     let hint = format!(
-        "wait for their answer before acting on it (if it comes some other way, close it: channels ask-human --close {seq} \"why\")"
+        "wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close {seq} \"why\")"
     );
     if let Some(lead) = esc.lead {
         let (carries, next) = if is_step {
@@ -1370,7 +1371,7 @@ fn same_work_lines(
             first_line(&a.body)
         ));
         lines.push(format!(
-            "  if it's the same decision, close yours: channels ask-human --close {seq} \"same as #{}\"",
+            "  if it's the same decision, close yours: kiwi ask-human --close {seq} \"same as #{}\"",
             a.seq
         ));
     }
@@ -1733,11 +1734,15 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let data = serde_json::to_value(last).map_err(|e| fail(e.to_string()))?;
     if c.json {
-        // One JSON Line per message (TS log --json), the compaction note on stderr.
-        out["jsonl"] = Value::Bool(true);
-        out["data"] = data;
+        // JSON Lines: one message per line, each with its holds (#2545); the compaction note
+        // stays on stderr.
+        let lines: Vec<String> = last
+            .iter()
+            .map(|m| serde_json::to_string(m).map_err(|e| fail(e.to_string())))
+            .collect::<Result<_, _>>()?;
+        out["text"] = Value::String(lines.join("\n"));
+        out["lines"] = Value::Bool(true);
         return Ok(out);
     }
     let note = out
@@ -1751,7 +1756,7 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         _ => text,
     };
     out["text"] = Value::String(text);
-    out["data"] = data;
+    out["data"] = serde_json::to_value(last).map_err(|e| fail(e.to_string()))?;
     Ok(out)
 }
 
