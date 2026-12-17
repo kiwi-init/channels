@@ -95,6 +95,8 @@ impl Dialer for NoKeys {
 /// One seat's session, locked while a hook or command reads through it.
 pub type SeatSession = Arc<tokio::sync::Mutex<session::state::Session>>;
 
+const SYNC_ON_REQUEST_MS: i64 = 2_000;
+
 pub struct Shared {
     pub home: PathBuf,
     pub(crate) token: String,
@@ -110,6 +112,8 @@ pub struct Shared {
     pub plugins: Plugins,
     pub(crate) clock: Notify,
     pub started_ms: i64,
+    /// When the seats were last synced from config.json (ms), for `sync_seats_soon`.
+    seats_synced: Mutex<i64>,
     stop_tx: watch::Sender<bool>,
     me: std::sync::Weak<Shared>,
 }
@@ -187,19 +191,27 @@ impl Shared {
     }
 
     pub fn host_spec(&self, row: &AgentRow, spec: agent::AgentSpec) -> AgentHandle {
+        // A replaced agent leaves its seat and harness to the new one (the TS daemon closes
+        // only the old connection). A different harness can't be handed over: end it first,
+        // so its end can't land after the new agent's first wake.
+        let key = (row.channel.clone(), row.agent.clone());
+        let old_harness = self
+            .agents
+            .lock()
+            .unwrap()
+            .get(&key)
+            .map(|a| a.spec.harness.clone());
+        if old_harness.is_some_and(|o| o != spec.harness) {
+            self.plugins.harness.park(&row.channel, &row.agent);
+        }
         let h = agent::start(
             spec,
             &self.hub,
             self.plugins.dialer.clone(),
             self.plugins.harness.clone(),
         );
-        if let Some(old) = self
-            .agents
-            .lock()
-            .unwrap()
-            .insert((row.channel.clone(), row.agent.clone()), h.clone())
-        {
-            old.tell(agent::Ctl::Stop);
+        if let Some(old) = self.agents.lock().unwrap().insert(key, h.clone()) {
+            old.tell(agent::Ctl::Replaced);
         }
         self.follow_docs(row, &h);
         h
@@ -246,7 +258,26 @@ impl Shared {
     /// Open a seat for every agent key this computer holds in a joined channel, as the
     /// TypeScript daemon's `syncSeats` does: `config.json` channels by `identities/<room>/`.
     /// Returns how many seats it started.
+    /// The TS daemon's seatSync.soon: every request syncs the seats, at most every 2 s, so a
+    /// key written by `run` or `join` gets its seat now, not on the next 30 s tick.
+    pub fn sync_seats_soon(&self) {
+        let now = store::now_ms();
+        {
+            let mut last = self.seats_synced.lock().unwrap();
+            if now - *last < SYNC_ON_REQUEST_MS {
+                return;
+            }
+            *last = now;
+        }
+        if let Some(me) = self.me.upgrade() {
+            tokio::spawn(async move {
+                me.sync_seats();
+            });
+        }
+    }
+
     pub fn sync_seats(&self) -> usize {
+        *self.seats_synced.lock().unwrap() = store::now_ms();
         let Some(cfg) = std::fs::read_to_string(self.home.join("config.json"))
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -413,6 +444,7 @@ impl Daemon {
             plugins,
             clock: Notify::new(),
             started_ms: store::now_ms(),
+            seats_synced: Mutex::new(0),
             stop_tx,
         });
         for row in shared.store.agents().map_err(io)? {

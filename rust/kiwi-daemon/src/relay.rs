@@ -203,6 +203,17 @@ impl RelayHub {
         }
     }
 
+    /// Drop a seat only while `out` is still its outbox: an agent that was replaced must not
+    /// close the link its successor opened for the same seat.
+    pub fn drop_seat_of(&self, seat: &SeatKey, out: &Outbox) {
+        let mut seats = self.seats.lock().unwrap();
+        if seats.get(seat).is_some_and(|h| h.out.same_channel(out))
+            && let Some(h) = seats.remove(seat)
+        {
+            let _ = h.stop.send(true);
+        }
+    }
+
     pub fn send(&self, seat: &SeatKey, frame: String) -> bool {
         self.seats
             .lock()
@@ -404,8 +415,8 @@ mod tests {
         };
         let out = hub.host(
             seat.clone(),
-            Arc::new(Local(addr, dials.clone())),
-            tx,
+            Arc::new(Local(addr.clone(), dials.clone())),
+            tx.clone(),
             Arc::new(AtomicU64::new(0)),
         );
         let mut msgs = 0;
@@ -429,7 +440,20 @@ mod tests {
             "reconnected after the drop"
         );
         assert_eq!(hub.relays().len(), 1);
-        hub.drop_seat(&seat);
+        // A replacement hosts the seat again: the old outbox can no longer drop it.
+        let out2 = hub.host(
+            seat.clone(),
+            Arc::new(Local(addr, dials.clone())),
+            tx,
+            Arc::new(AtomicU64::new(0)),
+        );
+        hub.drop_seat_of(&seat, &out);
+        assert_eq!(
+            hub.relays().len(),
+            1,
+            "the replaced agent left the new link alone"
+        );
+        hub.drop_seat_of(&seat, &out2);
         assert!(hub.relays().is_empty());
     }
 }

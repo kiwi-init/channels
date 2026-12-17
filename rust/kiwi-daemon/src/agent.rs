@@ -144,6 +144,9 @@ pub enum Ctl {
     /// Ask everyone listening in the room to say they're here.
     Probe,
     Stop,
+    /// Another agent took this one's place: stop, but leave the seat's link and the harness
+    /// to the successor.
+    Replaced,
 }
 
 /// What the socket server and the clock hold for one agent.
@@ -265,13 +268,14 @@ pub fn start(
         room: s.room.clone(),
         agent: h.spec.agent.clone(),
     });
-    if let Some(seat) = &seat {
+    let out = seat.as_ref().map(|seat| {
         h.state.lock().unwrap().link = "opening";
-        hub.host(seat.clone(), dialer.clone(), ev_tx, since);
-    }
+        hub.host(seat.clone(), dialer.clone(), ev_tx, since)
+    });
     tokio::spawn(run(
         h.clone(),
         seat,
+        out,
         hub.clone(),
         dialer,
         harness,
@@ -295,6 +299,7 @@ fn doc_frame(f: &Value) -> bool {
 async fn run(
     h: AgentHandle,
     seat: Option<SeatKey>,
+    out: Option<crate::relay::Outbox>,
     hub: RelayHub,
     dialer: Arc<dyn Dialer>,
     harness: Arc<dyn Harness>,
@@ -302,6 +307,7 @@ async fn run(
     mut ctl: mpsc::UnboundedReceiver<Ctl>,
     done: watch::Sender<bool>,
 ) {
+    let mut replaced = false;
     let mut wake_at: Option<tokio::time::Instant> = None;
     let mut wake_why = String::new();
     let mut last_wake: Option<tokio::time::Instant> = None;
@@ -437,6 +443,10 @@ async fn run(
                     }
                 }
                 Some(Ctl::Stop) | None => break,
+                Some(Ctl::Replaced) => {
+                    replaced = true;
+                    break;
+                }
             },
             _ = beacon.tick(), if linked => {
                 if let Some(seat) = &seat && h.state.lock().unwrap().link == "open" {
@@ -475,10 +485,12 @@ async fn run(
             }
         }
     }
-    if let Some(seat) = &seat {
-        hub.drop_seat(seat);
+    if let (Some(seat), Some(out)) = (&seat, &out) {
+        hub.drop_seat_of(seat, out);
     }
-    harness.park(&h.spec.channel, &h.spec.agent);
+    if !replaced {
+        harness.park(&h.spec.channel, &h.spec.agent);
+    }
     let _ = done.send(true);
 }
 
