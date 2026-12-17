@@ -22,6 +22,7 @@ pub mod post;
 pub mod receive;
 pub mod relay_api;
 pub mod replies;
+pub mod resolve;
 pub mod send;
 pub mod state;
 pub mod tasks;
@@ -29,94 +30,77 @@ pub mod tasks;
 use serde_json::{Map, Value};
 use std::path::Path;
 
-fn word<'a>(m: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
-    keys.iter()
-        .find_map(|k| m.get(*k).and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
-}
-
 /// Which seat a command speaks for: `-c`/`--channel` and `--as` when given (or
-/// CHANNELS_CHANNEL / KIWI_CHANNEL and CHANNELS_AS / KIWI_AS in its env), else the one
-/// seat kept for its folder or the nearest folder above it. Err is the text to show.
+/// CHANNELS_CHANNEL / KIWI_CHANNEL and CHANNELS_AS / KIWI_AS in its env), else the seat this
+/// session holds in its folder (resolve.rs, a port of context.ts session()). Err is the text
+/// to show.
 pub fn seat_for(
     home: &Path,
     args: &Map<String, Value>,
     env: &Map<String, Value>,
     cwd: &Path,
 ) -> Result<(String, String), String> {
-    let cfg = crate::hooks::config::load(home)?;
-    let given_ch = word(args, &["channel", "c"])
-        .or_else(|| word(env, &["CHANNELS_CHANNEL", "KIWI_CHANNEL"]))
-        .map(str::to_string);
-    let given_as = word(args, &["as"])
-        .or_else(|| word(env, &["CHANNELS_AS", "KIWI_AS"]))
-        .map(str::to_string);
-    if let (Some(c), Some(a)) = (&given_ch, &given_as) {
-        if crate::hooks::config::channel(&cfg, c).is_none() {
-            return Err(format!(
-                "no channel {c} on this computer: kiwi channels lists them"
-            ));
-        }
-        return Ok((c.clone(), a.clone()));
+    resolve::resolve(
+        home,
+        &resolve::Ask {
+            path: &[],
+            args,
+            env,
+            cwd,
+            code: None,
+            usage: resolve::Use::Acts,
+        },
+    )
+}
+
+/// Whether a command only reads (context.ts readSession): it claims no seat it doesn't own.
+fn reads(c: &kiwi_ipc::CmdParams) -> bool {
+    let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
+    let positionals = c.args.get("_").and_then(Value::as_array).map_or(0, Vec::len);
+    let has = |k: &str| c.args.get(k).is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+    match path.as_slice() {
+        [] | ["status"] | ["msg"] | ["msg", "show"] | ["msg", "query"] | ["since"] => true,
+        ["channel", "rooms" | "status" | "hold" | "since"] | ["lead"] | ["specs"] => true,
+        ["task"] | ["task", "list" | "show" | "who" | "outcomes"] => true,
+        ["spec", "show"] => true,
+        ["lock"] => true,
+        ["memory"] => positionals <= 1 && !has("file") && !has("clear"),
+        ["schedule"] => positionals == 0,
+        _ => false,
     }
-    let mut dir = Some(cwd);
-    while let Some(d) = dir {
-        let seats: Vec<(String, String)> =
-            crate::hooks::config::seats_at(&cfg, &d.to_string_lossy())
-                .iter()
-                .filter_map(|b| {
-                    Some((
-                        b.get("alias")?.as_str()?.to_string(),
-                        b.get("as")?.as_str()?.to_string(),
-                    ))
-                })
-                .filter(|(c, a)| {
-                    given_ch.as_ref().is_none_or(|g| g == c)
-                        && given_as.as_ref().is_none_or(|g| g == a)
-                })
-                .collect();
-        match seats.len() {
-            0 => dir = d.parent(),
-            1 => return Ok(seats.into_iter().next().unwrap_or_default()),
-            _ => {
-                let names: Vec<String> = seats.iter().map(|(c, a)| format!("{a} in {c}")).collect();
-                return Err(format!(
-                    "this folder has more than one seat ({}): say which with -c <channel> --as <name>",
-                    names.join(", ")
-                ));
-            }
-        }
-    }
-    if let Some(a) = &given_as {
-        let mut dir = Some(cwd);
-        while let Some(d) = dir {
-            let channels: Vec<String> = {
-                let mut v: Vec<String> = crate::hooks::config::seats_at(&cfg, &d.to_string_lossy())
-                    .iter()
-                    .filter_map(|b| b.get("alias")?.as_str().map(str::to_string))
-                    .collect();
-                v.sort();
-                v.dedup();
-                v
-            };
-            if channels.len() == 1 {
-                return Ok((channels[0].clone(), a.clone()));
-            }
-            if channels.len() > 1 {
-                break;
-            }
-            dir = d.parent();
-        }
-        if let Some(ch_map) = cfg.get("channels").and_then(Value::as_object)
-            && ch_map.len() == 1
-            && let Some((only, _)) = ch_map.iter().next()
-        {
-            return Ok((only.clone(), a.clone()));
-        }
-    }
-    Err(
-        "no seat here: join a channel from this folder, or say which with -c <channel> --as <name>"
-            .into(),
+}
+
+/// seat_for for a command: a reply, react or show (or `--re N`) picks the seat this session
+/// was shown that message as.
+pub fn seat_for_cmd(home: &Path, c: &kiwi_ipc::CmdParams) -> Result<(String, String), String> {
+    let usage = if reads(c) {
+        resolve::Use::Reads
+    } else {
+        resolve::Use::Acts
+    };
+    seat_of(home, c, usage)
+}
+
+/// seat_for_cmd for a command that only reads (context.ts readSession).
+pub fn seat_for_read(home: &Path, c: &kiwi_ipc::CmdParams) -> Result<(String, String), String> {
+    seat_of(home, c, resolve::Use::Reads)
+}
+
+fn seat_of(
+    home: &Path,
+    c: &kiwi_ipc::CmdParams,
+    usage: resolve::Use,
+) -> Result<(String, String), String> {
+    resolve::resolve(
+        home,
+        &resolve::Ask {
+            path: &c.path,
+            args: &c.args,
+            env: &c.env,
+            cwd: &c.cwd,
+            code: None,
+            usage,
+        },
     )
 }
 

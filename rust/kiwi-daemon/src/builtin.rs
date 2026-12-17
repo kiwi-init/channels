@@ -39,6 +39,13 @@ fn done(text: String, data: Value) -> Out {
     Ok(json!({ "text": text, "data": data }))
 }
 
+fn in_channels(shared: &Shared) -> bool {
+    crate::hooks::config::load(&shared.home)
+        .ok()
+        .and_then(|c| c.get("channels").and_then(Value::as_object).map(|m| !m.is_empty()))
+        .unwrap_or(false)
+}
+
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     Some(match path.as_slice() {
@@ -51,6 +58,12 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["schedule"] => crate::cmds::work::schedule(shared, c).await,
         ["schedule", "add"] => schedule_add(shared, c),
         ["schedule", "drop"] => schedule_drop(shared, c),
+        // A computer in a channel takes the channel's leases (kiwi lock); one in none keeps
+        // the daemon's own local locks.
+        ["lock"] | ["lock", "take"] if in_channels(shared) => {
+            crate::cmds::leases::lock(shared, c).await
+        }
+        ["lock", "release"] if in_channels(shared) => crate::cmds::leases::unlock(shared, c).await,
         ["lock"] => locks(shared),
         ["lock", "take"] => lock_take(shared, c),
         ["lock", "release"] => lock_release(shared, c),

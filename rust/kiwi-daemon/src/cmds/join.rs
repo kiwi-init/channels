@@ -1000,7 +1000,7 @@ async fn read_waiting(shared: &Arc<Shared>, c: &CmdParams) -> Result<Value, Stop
 }
 
 fn session_of(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, String), Stop> {
-    crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(die)
+    crate::session::seat_for_cmd(&shared.home, c).map_err(die)
 }
 
 async fn join_code(
@@ -2063,6 +2063,45 @@ fn settle_in(
         Some(Err(why)) => f.err(&format!("channels: {why}")),
         None => false,
     };
+    if let Some(what) = auto_install_extra_hooks(home, &w.env, &w.who) {
+        f.err(&format!(
+            "channels: installed {what} so this agent keeps listening; `kiwi hooks uninstall` removes them"
+        ));
+    }
+}
+
+/// extra.ts autoInstallExtraHooks for the harnesses the Rust daemon writes hooks for: inside one
+/// of them, with its hooks not turned off and none installed yet, install them. Some(what) names
+/// what was written. A harness whose hooks can't be written is skipped, as TS skips it.
+fn auto_install_extra_hooks(home: &Path, env: &Env, who: &Here) -> Option<String> {
+    const LABELS: [(&str, &str); 6] = [
+        ("cursor", "Cursor"),
+        ("grok", "Grok"),
+        ("kimi", "Kimi Code"),
+        ("mimo", "MiMoCode"),
+        ("zcode", "ZCode"),
+        ("agy", "Antigravity CLI"),
+    ];
+    if var(env, &["KIWI_NO_HOOKS"]).is_some() {
+        return None;
+    }
+    let cfg = config::load(home).unwrap_or_default();
+    let choice = cfg.get("harnessHooks").and_then(Value::as_object);
+    let envm: Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+    let bin = super::tools::self_bin().ok()?;
+    let mut wrote = Vec::new();
+    for (h, label) in LABELS {
+        if who.harness.as_deref() != Some(h)
+            || choice.and_then(|m| m.get(h)).and_then(Value::as_str) == Some("off")
+            || super::tools::extra_installed(h, &envm)
+        {
+            continue;
+        }
+        if let Ok(path) = super::tools::install_extra_at(home, h, &envm, &bin) {
+            wrote.push(format!("{label} hooks ({})", path.display()));
+        }
+    }
+    (!wrote.is_empty()).then(|| wrote.join(", "))
 }
 
 /// claude.ts autoInstallHooks: inside Claude Code, with hooks not turned off and none

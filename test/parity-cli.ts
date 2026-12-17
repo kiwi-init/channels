@@ -1,7 +1,8 @@
 // Parity mode for CLI tests (scripts/rust-parity.ts): `kiwi ARGS` runs the Rust `channels` binary
 // named by KIWI_PARITY_BIN instead of src/cli/main.ts, starting its daemon in KIWI_HOME first
 // (the Rust CLI doesn't start one on its own), and appends each call to KIWI_PARITY_LOG as a JSON line.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 
 import { spawnOwnedSync } from "./owned.ts";
 
@@ -15,10 +16,30 @@ const run = (argv: string[], input: string) => spawnOwnedSync([bin, ...argv], { 
 // `kiwi loop` (and a waiting `kiwi listen`) runs in the foreground until it is signalled, printing its lines as they come: pass
 // its output through live and hand it the signal, as the TS CLI would take it.
 // `kiwi listen` (no --now, --once or --stop) waits and prints each message as it comes, the same way.
+// `kiwi join` prints "waiting for the owner…" and the verification code while it waits, and tests read them before it ends.
 const waits = args[0] === "listen" && !args.some((a) => ["--now", "--once", "--stop"].includes(a));
-if ((args[0] === "loop" && !args.includes("--stop")) || waits) {
-  const child = Bun.spawn([bin, ...args], { env: process.env, cwd: process.cwd(), stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+const joins = args[0] === "join" || (args[0] === "channel" && args[1] === "join");
+if ((args[0] === "loop" && !args.includes("--stop")) || waits || joins) {
+  // The Rust CLI doesn't start a daemon on its own, and these run inside it.
+  const home = process.env["KIWI_HOME"];
+  if (joins && home && !existsSync(join(home, "daemon.sock"))) run(["daemon", "start"], "");
+  const child = Bun.spawn([bin, ...args], { env: process.env, cwd: process.cwd(), stdin: "ignore", stdout: "inherit", stderr: joins ? "pipe" : "inherit" });
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => child.kill(sig));
+  if (child.stderr instanceof ReadableStream) {
+    // Drop the deprecation notice for the old name, as below, and pass the rest through as it comes.
+    let buf = "";
+    const dec = new TextDecoder();
+    for await (const chunk of child.stderr) {
+      buf += dec.decode(chunk);
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        if (!/^channels: `[^`]*` is now `/.test(line)) process.stderr.write(line + "\n");
+      }
+    }
+    if (buf) process.stderr.write(buf);
+  }
   process.exit(await child.exited);
 }
 

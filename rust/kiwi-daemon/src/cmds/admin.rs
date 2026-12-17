@@ -4,7 +4,6 @@
 //! is ported here.
 
 use super::{Out, arg, done, fail, pos};
-use crate::session::seat_for;
 use crate::{SeatSession, Shared};
 use kiwi_core::duty::hand_lines;
 use kiwi_core::lead_lines::duty_lines;
@@ -72,7 +71,7 @@ async fn hand(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         }
         None => None,
     };
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -118,7 +117,7 @@ pub fn hold_lines(state: &kiwi_core::ChannelState) -> Vec<String> {
 
 /// `kiwi lead` (lead.ts, bare): the duty, then the holds on delivery. Read only.
 async fn view(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -141,7 +140,7 @@ async fn standby(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| fail(LEAD_USAGE))?;
     let clear = c.args.get("clear").and_then(Value::as_bool) == Some(true);
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
