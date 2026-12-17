@@ -740,25 +740,46 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => 0,
     };
     // A message to a thread with a shared doc also goes into that doc (messaging.ts sendToDoc).
-    let doc = {
+    let (doc, ran_long) = {
         let view = s
             .state(&shared.store, now_ms())
             .await
             .map_err(|e| fail(e.text()))?;
         let re = opts.re.as_ref().and_then(|r| r.first().copied());
         let plain = opts.kind.as_deref().is_none_or(|k| k == "msg");
-        if plain {
+        let doc = if plain {
             doc_place_of(&view.state, opts.task, opts.dm, opts.room.as_deref(), re)
         } else {
             None
-        }
+        };
+        // notes.ts-style: a long line into #general's doc is told the same as one that isn't.
+        let general = opts.task.is_none()
+            && !opts.dm
+            && re.is_none()
+            && opts.room.as_deref().is_none_or(|r| r.eq_ignore_ascii_case("general"));
+        let ran_long = if doc.is_some() && general {
+            kiwi_core::state::places::long_for_general(&view.state, &s.me().to_string(), &body)
+        } else {
+            None
+        };
+        (doc, ran_long)
     };
+    let in_doc = doc.is_some();
     let seq = match doc {
         Some(place) => s.send_to_doc(&shared.store, &body, &place, opts).await,
         None => s.post_msg(&shared.store, &body, opts).await,
     }
     .map_err(|e| fail(e.text()))?;
     let Some((wait_text, secs)) = wait else {
+        if in_doc && !asking {
+            // messaging.ts: a line that went into the doc says so.
+            let mut text = format!("sent #{seq}{went}, into its shared doc");
+            if let Some(note) = ran_long {
+                text.push('\n');
+                text.push_str(&note);
+            }
+            return done(text, json!({ "seq": seq }));
+        }
         let said = if asking { "asked" } else { "sent" };
         return done(format!("{said} #{seq}{went}"), json!({ "seq": seq }));
     };
@@ -1399,6 +1420,24 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut s = seat.lock().await;
     s.look_again();
     (extra.imgs, extra.files) = store_attachments(&mut s, imgs, files).await?;
+    // A reply in a thread with a shared doc goes into that doc too (messaging.ts sendToDoc).
+    if kind == "msg" {
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        if let Some(place) = doc_place_of(&view.state, None, false, None, Some(seq)) {
+            extra.re = Some(vec![seq]);
+            let sent = s
+                .send_to_doc(&shared.store, &body, &place, extra)
+                .await
+                .map_err(|e| fail(e.text()))?;
+            return done(
+                format!("sent #{sent}, into its shared doc"),
+                json!({ "seq": sent }),
+            );
+        }
+    }
     let placed: Placed = s
         .reply_placed(&shared.store, seq, &body, &kind, extra)
         .await

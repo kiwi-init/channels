@@ -322,6 +322,16 @@ impl Shared {
                 if hosted.as_ref().is_some_and(|h| h.spec.seat.is_some()) {
                     continue;
                 }
+                // One seat per key in a room, as syncSeats keys them by room and pk: a second
+                // channel naming the same room and identity doesn't open a second socket for
+                // it, since the relay would replace the first one.
+                let same_key = self.agents.lock().unwrap().values().any(|h| {
+                    h.spec.agent == name
+                        && h.spec.seat.as_ref().is_some_and(|s| s.room == room)
+                });
+                if same_key {
+                    continue;
+                }
                 // A stored agent without a seat gets one; otherwise a seat-only agent.
                 let mut row = self
                     .store
