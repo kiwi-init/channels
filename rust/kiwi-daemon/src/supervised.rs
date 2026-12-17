@@ -18,6 +18,7 @@ pub struct Supervised {
     active: Arc<Mutex<HashSet<String>>>,
     ended: Arc<Notify>,
     home: PathBuf,
+    runners: crate::runner_live::Runners,
 }
 
 /// `<channel>/<agent>`, the supervisor's name for an agent.
@@ -135,7 +136,7 @@ fn sync_runner_session(home: &std::path::Path, channel: &str, agent: &str, sessi
 }
 
 impl Supervised {
-    pub fn start(home: PathBuf, store: Store) -> Supervised {
+    pub fn start(home: PathBuf, store: Store, runners: crate::runner_live::Runners) -> Supervised {
         let (sup, events) = Supervisor::start(Knobs::default());
         let active = Arc::new(Mutex::new(HashSet::new()));
         let ended = Arc::new(Notify::new());
@@ -145,6 +146,7 @@ impl Supervised {
             events,
             active.clone(),
             ended.clone(),
+            runners.clone(),
         ));
         Supervised {
             sup,
@@ -152,6 +154,7 @@ impl Supervised {
             active,
             ended,
             home,
+            runners,
         }
     }
 
@@ -219,6 +222,26 @@ impl Harness for Supervised {
         }
         let kind = HarnessKind::from_str(&ask.harness)?;
         let id = agent_id(&ask.channel, &ask.agent);
+        let first = !self.added.lock().unwrap().contains(&id);
+        if !first && ask.headless && ask.unread > 0 && ask.why == "unread messages" {
+            // runner.ts nudge: a running headless agent is nudged only for what it wants
+            // now, read from its seat (a lead takes everything, others what is for them),
+            // so a lead handoff reaches it without a restart.
+            let (sup, runners) = (self.sup.clone(), self.runners.clone());
+            tokio::spawn(async move {
+                let mut ask = ask;
+                if let Some((n, lead)) = runners.wanted(&ask.channel, &ask.agent).await {
+                    if n == 0 {
+                        return;
+                    }
+                    ask.unread = n;
+                    ask.lead = lead;
+                }
+                runners.delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
+                sup.deliver(id, nudge(&ask));
+            });
+            return Ok(());
+        }
         if self.added.lock().unwrap().insert(id.clone()) {
             self.active.lock().unwrap().insert(id.clone());
             match self.spec(&ask, kind) {
@@ -232,6 +255,8 @@ impl Harness for Supervised {
                 }
             }
         }
+        self.runners
+            .delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
         self.sup.deliver(id, nudge(&ask));
         Ok(())
     }
@@ -259,9 +284,14 @@ async fn keep_sessions(
     mut events: mpsc::UnboundedReceiver<SupEvent>,
     active: Arc<Mutex<HashSet<String>>>,
     ended: Arc<Notify>,
+    runners: crate::runner_live::Runners,
 ) {
     while let Some(e) = events.recv().await {
+        if let SupEvent::Agent { agent, event } = &e {
+            runners.event(agent, event);
+        }
         if let SupEvent::Ended { agent } = &e {
+            runners.forget(agent);
             active.lock().unwrap().remove(agent);
             ended.notify_waiters();
             continue;
@@ -350,7 +380,11 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn seat_only_agents_need_no_harness_and_unknown_ones_say_so() {
-        let s = Supervised::start("/tmp/h".into(), Store::memory().unwrap());
+        let s = Supervised::start(
+            "/tmp/h".into(),
+            Store::memory().unwrap(),
+            Default::default(),
+        );
         assert!(s.wake(ask("none", 1)).is_ok());
         assert!(
             s.wake(ask("vim", 1))
