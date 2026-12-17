@@ -1,3 +1,5 @@
+#![cfg_attr(not(unix), allow(unused_imports, dead_code))]
+
 use super::*;
 use crate::{Daemon, Plugins};
 use serde_json::json;
@@ -7,13 +9,34 @@ fn params(path: &[&str], args: Value, cwd: &Path) -> CmdParams {
         path: path.iter().map(|s| (*s).to_string()).collect(),
         args: args.as_object().cloned().unwrap_or_default(),
         cwd: cwd.to_path_buf(),
-        env: Map::new(),
+        // The harness comes from the caller's PATH: a stand-in claude beside the project.
+        env: cwd
+            .parent()
+            .map(|up| {
+                let mut env = Map::new();
+                env.insert(
+                    "PATH".into(),
+                    Value::String(up.join("bin").to_string_lossy().into_owned()),
+                );
+                env
+            })
+            .unwrap_or_default(),
         json: true,
         stream: false,
     }
 }
 
 fn setup(home: &Path, dir: &Path) {
+    // A claude that sits there like a session, so a test doesn't need Claude Code installed.
+    let bin = dir.parent().unwrap().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("claude"), "#!/bin/sh\nexec sleep 60\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+    }
     let room = "ab".repeat(16);
     std::fs::create_dir_all(home.join("identities").join(&room)).unwrap();
     std::fs::write(
@@ -44,6 +67,8 @@ fn hold_of(home: &Path) -> Option<Value> {
     b.get("hold").cloned()
 }
 
+// Loops run their harness in a tmux pane: unix only.
+#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn a_loop_takes_the_hold_and_gives_it_back() {
     let tmp = tempfile::tempdir().unwrap();
@@ -102,6 +127,7 @@ async fn a_loop_takes_the_hold_and_gives_it_back() {
     assert_eq!(idle["text"], "fox in main isn't looping");
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
 async fn another_holder_keeps_the_seat() {
     let tmp = tempfile::tempdir().unwrap();
