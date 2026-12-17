@@ -538,3 +538,91 @@ pub fn seats_here(home: &Path, env: &Map<String, Value>, cwd: &Path) -> Vec<Bind
     };
     seats::seats_for(&ctx, &cwd.to_string_lossy(), &who, &opts, &mut vec![])
 }
+
+/// self.ts mcFor: the command that speaks for this seat from the command's folder, with
+/// `-c ALIAS --as NAME` unless the folder's own seat is this one.
+pub fn mc_for(home: &Path, env: &Map<String, Value>, cwd: &Path, alias: &str, agent: &str) -> String {
+    let e: Env = env
+        .iter()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+        .collect();
+    let mc = crate::hooks::mc_bin(&e, home);
+    let here_seats = seats_here(home, env, cwd);
+    let mine = here_seats.len() == 1 && al(&here_seats[0]) == alias && ag(&here_seats[0]) == agent;
+    if mine {
+        mc
+    } else {
+        format!(
+            "{mc} {} {}",
+            crate::hooks::channel_option(alias),
+            crate::hooks::as_option(agent)
+        )
+    }
+}
+
+/// listen.ts nothingUnread: what an empty `listen --now` says on stderr.
+pub fn nothing_unread(shared: &crate::Shared, mc: &str, alias: &str, agent: &str) -> String {
+    let log = format!("`{mc} log -n 10`");
+    let held = shared.held.lock().map(|h| h.clone()).unwrap_or_default();
+    let running: Vec<&Value> = held
+        .iter()
+        .map(|(_, l)| l)
+        .filter(|l| {
+            l["kind"] == "listen" && l["marks"] == true && l["channel"] == alias && l["agent"] == agent
+        })
+        .collect();
+    let Some(first) = running.iter().filter_map(|l| l["at"].as_i64()).min() else {
+        return format!("nothing unread; {log} shows what was already delivered");
+    };
+    let which = if running.len() == 1 {
+        format!("a Kiwi listener for {agent} is running")
+    } else {
+        format!("{} Kiwi listeners for {agent} are running", running.len())
+    };
+    let mut wheres: Vec<String> = vec![];
+    for l in &running {
+        if let Some(c) = l["cwd"].as_str().filter(|c| !c.is_empty())
+            && !wheres.iter().any(|w| w == c)
+        {
+            wheres.push(c.to_string());
+        }
+    }
+    let at = if wheres.is_empty() {
+        String::new()
+    } else {
+        format!(", in {}", wheres.join(", "))
+    };
+    format!(
+        "nothing unread: {which} (since {}{at}) and marks each message read as it hands it on, so those won't show as unread here; {log} shows the latest",
+        kiwi_core::format::ago(first, cfgf::now_ms())
+    )
+}
+
+/// A `listen` entry on the daemon's listener list while a listener runs (listeners.ts
+/// holdListening): `marks` says whether it marks what it hands on as read.
+pub struct ListenHold {
+    shared: std::sync::Arc<crate::Shared>,
+    id: u64,
+}
+
+static LISTEN_HOLDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 40);
+
+impl ListenHold {
+    pub fn new(shared: &std::sync::Arc<crate::Shared>, l: Value) -> ListenHold {
+        // Ids from high up, so they never meet a connection's or a hook's.
+        let id = u64::MAX / 2 - LISTEN_HOLDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        shared.held.lock().unwrap().push((id, l));
+        ListenHold {
+            shared: shared.clone(),
+            id,
+        }
+    }
+}
+
+impl Drop for ListenHold {
+    fn drop(&mut self) {
+        if let Ok(mut h) = self.shared.held.lock() {
+            h.retain(|(c, _)| *c != self.id);
+        }
+    }
+}
