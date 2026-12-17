@@ -105,6 +105,88 @@ pub fn addressed(text: &str, to: Option<&[String]>) -> String {
     }
 }
 
+/// docs.ts docPlaceOfMessage: the doc a message's line is in, from its block's doc id (the
+/// docs listed in the state) or else from where the message went. A direct message's doc
+/// can't be opened by agents: None.
+pub fn doc_place_of_message(state: &ChannelState, seq: i64, th: &str) -> Option<DocPlace> {
+    if let Some((key, _)) = state.docs.iter().find(|(_, id)| id.as_str() == th) {
+        return Some(DocPlace {
+            key: key.clone(),
+            th: th.into(),
+        });
+    }
+    let key = match state.place_of.get(&seq).cloned().unwrap_or(Place::Main) {
+        Place::Dm { .. } => return None,
+        Place::Main => match state.room_of.get(&seq).map(String::as_str) {
+            None | Some(GENERAL_ROOM) => "main".to_string(),
+            Some(room) => format!("room:{room}"),
+        },
+        p => place_key(&p),
+    };
+    Some(DocPlace { key, th: th.into() })
+}
+
+/// blocks.ts mediaOfBlock: the images and files attached in block `id`, as a message's
+/// `imgs` and `files` carry them. A torn or malformed attachment is left out.
+pub fn media_of_block(doc: &Doc, id: &str) -> (Vec<Value>, Vec<Value>) {
+    use kiwi_proto::doc::yrs::types::xml::{XmlElementRef, XmlOut};
+    use kiwi_proto::doc::yrs::{Xml, XmlFragment};
+    fn attr<T: ReadTxn>(el: &XmlElementRef, txn: &T, name: &str) -> Option<String> {
+        el.get_attribute(txn, name).map(|v| v.to_string(txn))
+    }
+    fn walk<T: ReadTxn>(node: &XmlOut, txn: &T, imgs: &mut Vec<Value>, files: &mut Vec<Value>) {
+        let XmlOut::Element(el) = node else {
+            return;
+        };
+        let tag = el.tag().as_ref().to_string();
+        if tag != "image" && tag != "file" {
+            for c in el.children(txn) {
+                walk(&c, txn, imgs, files);
+            }
+            return;
+        }
+        let (Some(name), Some(mime)) = (attr(el, txn, "name"), attr(el, txn, "mime")) else {
+            return;
+        };
+        let size = attr(el, txn, "size").and_then(|s| s.trim().parse::<f64>().ok());
+        let Some(size) = size.filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0) else {
+            return;
+        };
+        if tag == "image" {
+            let (Some(rid), Some(key)) = (attr(el, txn, "id"), attr(el, txn, "key")) else {
+                return;
+            };
+            if !mime.starts_with("image/") || rid.is_empty() || key.is_empty() {
+                return;
+            }
+            imgs.push(json!({ "name": name, "mime": mime, "ref": { "id": rid, "key": key, "size": size as i64 } }));
+        } else {
+            let Some(pieces) = attr(el, txn, "pieces")
+                .and_then(|p| serde_json::from_str::<Value>(&p).ok())
+                .filter(Value::is_array)
+            else {
+                return;
+            };
+            files
+                .push(json!({ "name": name, "mime": mime, "size": size as i64, "pieces": pieces }));
+        }
+    }
+    let frag = doc.get_or_insert_xml_fragment("thread");
+    let txn = doc.transact();
+    let mut imgs = Vec::new();
+    let mut files = Vec::new();
+    let block = frag.children(&txn).find(|n| match n {
+        XmlOut::Element(el) => {
+            el.tag().as_ref() == "block" && attr(el, &txn, "id").as_deref() == Some(id)
+        }
+        _ => false,
+    });
+    if let Some(b) = block {
+        walk(&b, &txn, &mut imgs, &mut files);
+    }
+    (imgs, files)
+}
+
 /// blocks.ts removeBlock: block `id` out of the thread.
 pub fn remove_block(doc: &Doc, id: &str) -> bool {
     use kiwi_proto::doc::yrs::types::xml::XmlOut;

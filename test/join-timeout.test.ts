@@ -71,7 +71,9 @@ test("a join whose home is deleted while it waits still ends within its timeout"
   await exitsInTime(p, started);
 });
 
-test("a daemon that never comes up can't hold a join past its timeout", async () => {
+// The stuck spawn is the TS daemon's own lock files (daemon.lock, daemon.spawning), and the TS join asks
+// without a daemon. The Rust join runs in the daemon: with none, the CLI exits 5 at once.
+test.skipIf(!!process.env["KIWI_PARITY_BIN"])("a daemon that never comes up can't hold a join past its timeout", async () => {
   const home = homeFor("no-daemon");
   const kiwiHome = join(home, "kiwi");
   mkdirSync(kiwiHome, { recursive: true });

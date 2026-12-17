@@ -148,6 +148,7 @@ for (const c of calls) {
 
 const mismatches: { file: string; name: string; message: string }[] = [];
 const broken: { file: string; why: string }[] = [];
+const leftOut: { file: string; name: string }[] = [];
 let tsPass = 0;
 let rustPass = 0;
 for (const r of results) {
@@ -155,8 +156,14 @@ for (const r of results) {
   if (r.ts.length && !r.rust.length) broken.push({ file: r.file, why: `the Rust run reported no tests (exit ${r.rustCode}): ${r.rustTail.trim().split("\n").slice(-3).join(" / ")}` });
   for (const c of r.ts) {
     if (!c.ok || c.skipped) continue;
-    tsPass++;
     const rc = rust.get(c.name);
+    // A test that skips itself in the Rust run checks the TS kiwi's own insides (a file format,
+    // a Bun preload): it is listed, not counted.
+    if (rc?.skipped) {
+      leftOut.push({ file: r.file, name: c.name });
+      continue;
+    }
+    tsPass++;
     if (rc?.ok) rustPass++;
     else if (rc) mismatches.push({ file: r.file, name: c.name, message: rc.message });
   }
@@ -195,6 +202,11 @@ const appCalls: { args: string[]; verdict: "refused" | "not yet" | "answered"; s
 const md: string[] = [];
 md.push(`# Rust parity report`, "");
 md.push(`Binary: \`${bin}\`. ${files.length} test files, ${tsPass} tests pass on TS, ${rustPass} of them also pass on Rust (${tsPass ? Math.round((rustPass / tsPass) * 100) : 0}%).`, "");
+if (leftOut.length) {
+  md.push(`## Left out on Rust: tests of the TS kiwi's own insides (${leftOut.length})`, "");
+  for (const l of leftOut) md.push(`- ${l.file}: ${l.name}`);
+  md.push("");
+}
 md.push(`## The app's own calls (${appCalls.filter((c) => c.verdict !== "answered").length} of ${appCalls.length} not answered)`, "");
 for (const c of appCalls) md.push(`- ${c.verdict === "answered" ? "ok" : c.verdict}: \`kiwi ${c.args.join(" ")}\`${c.verdict === "answered" ? "" : `: ${c.said}`}`);
 md.push("");
@@ -221,6 +233,7 @@ writeFileSync(
       failedCalls: Object.fromEntries([...failedCalls].map(([k, e]) => [k, { ...e, tests: [...e.tests] }])),
       mismatches,
       broken,
+      leftOut,
     },
     null,
     2,
