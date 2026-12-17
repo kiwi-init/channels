@@ -9,6 +9,7 @@ import { autofocus, cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
+import { CommandBox, useJoinCommand } from "~/modals/add-agent"
 import { kitOf, spawnChoices } from "~/live/harness-rows"
 import type { Actions, Channel } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
@@ -42,7 +43,8 @@ export function readPick(folder: string | null, saved: string | null): Pick {
   const harness = isSpawnHarness(said["harness"]) ? said["harness"] : "claude"
   const model = word(said["model"])
   const effort = word(said["effort"])
-  return { folder: folder ?? "", harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+  const where: Where = said["where"] === "invite" ? "invite" : "here"
+  return { folder: folder ?? "", where, harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
 }
 
 function lastPick(): Pick {
@@ -55,17 +57,21 @@ function lastPick(): Pick {
 }
 
 function keepPick(pick: Pick): void {
-  noteFolder(pick.folder)
+  if (pick.where === "here") noteFolder(pick.folder)
   try {
-    localStorage.setItem(FOLDER_KEY, pick.folder.trim())
-    localStorage.setItem(PICK_KEY, JSON.stringify({ harness: pick.harness, ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) }))
+    if (pick.folder.trim()) localStorage.setItem(FOLDER_KEY, pick.folder.trim())
+    localStorage.setItem(PICK_KEY, JSON.stringify({ where: pick.where, harness: pick.harness, ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) }))
   } catch {
     // Storage can be off: next time the fields start empty, nothing else changes.
   }
 }
 
+/** Where the orchestrator runs: started here by spawn, or invited from anywhere with a join command. */
+export type Where = "here" | "invite"
+
 interface Pick {
   folder: string
+  where: Where
   harness: SpawnHarness
   model?: string
   effort?: string
@@ -93,6 +99,40 @@ async function startOn(actions: Actions, code: string, pick: Pick): Promise<void
   }
 }
 
+/** A pick can go ahead: an invited orchestrator needs no folder here, a local one does. */
+export const pickReady = (pick: Pick): boolean => pick.where === "invite" || usableFolder(pick.folder)
+
+function WherePick({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) => void }) {
+  return (
+    <div className="v2-new-field">
+      <span>{t("v2.new.where")}</span>
+      <Pick
+        chips
+        label={t("v2.new.where")}
+        className="is-field"
+        value={pick.where}
+        options={[
+          { id: "here", label: t("v2.new.where.here") },
+          { id: "invite", label: t("v2.new.where.invite") },
+        ]}
+        onChange={(id) => set({ where: id === "invite" ? "invite" : "here" })}
+      />
+      <small>{pick.where === "invite" ? t("v2.new.where.invite.note") : t("v2.new.where.here.note")}</small>
+    </div>
+  )
+}
+
+function InviteLead({ code }: { code: string }) {
+  const { line, failed, copy, retry } = useJoinCommand(code, t("v2.agents.coordinator"), "lead")
+  return (
+    <div className="v2-new-field">
+      <span>{t("v2.new.invite.command")}</span>
+      <CommandBox line={line} failed={failed} copy={copy} retry={retry} />
+      <small>{t("v2.new.invite.hint")}</small>
+    </div>
+  )
+}
+
 function whoWords(pick: Pick, kit: ReturnType<typeof kitOf>): string {
   const modelId = pick.model ?? kit?.model ?? kit?.models[0]?.id
   const model = kit?.models.find((m) => m.id === modelId)?.label ?? modelId
@@ -107,8 +147,10 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
   const installed = spawnChoices(app.harnesses).some((c) => c.id === pick.harness && c.installed)
   const [open, setOpen] = useState(!installed)
   const id = useId()
+  if (pick.where === "invite") return <WherePick pick={pick} set={set} />
   return (
     <>
+      <WherePick pick={pick} set={set} />
       <FolderPick label={t("v2.new.folder")} note="" value={pick.folder} onChange={(folder) => set({ folder })} />
       {!open ? (
         <div className="v2-new-field">
@@ -184,7 +226,7 @@ export function NewProjectSheet() {
     return () => window.removeEventListener("keydown", onKey)
   }, [busy, go])
   const title = name.trim()
-  const ready = !!title && usableFolder(pick.folder) && !busy
+  const ready = !!title && pickReady(pick) && !busy
   const create = async () => {
     if (!ready) return
     setFailed(null)
@@ -192,7 +234,10 @@ export function NewProjectSheet() {
     try {
       const code = await actions.newChannel(title)
       go({ to: "channel", code })
-      void startOn(actions, code, pick)
+      // Nothing starts on its own: a local orchestrator starts only when that was the pick,
+      // an invited one waits for whoever runs the join command the channel then shows.
+      if (pick.where === "here") void startOn(actions, code, pick)
+      else keepPick(pick)
     } catch (err) {
       setBusy(false)
       setFailed(plainWhy(err))
@@ -295,7 +340,7 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
       className="v2-new is-inline"
       onSubmit={(e) => {
         e.preventDefault()
-        if (usableFolder(pick.folder)) void startOn(actions, channel.code, pick)
+        if (pick.where === "here" && usableFolder(pick.folder)) void startOn(actions, channel.code, pick)
       }}
     >
       <div className="v2-new-head">
@@ -304,11 +349,15 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
       {now?.kind === "failed" && <p className="v2-new-failed">{t("v2.new.start.failed", { why: now.why })}</p>}
       {asked && <QueuedAsk code={channel.code} text={asked} />}
       <CoordinatorFields pick={pick} set={set} />
-      <footer className="v2-new-foot is-end">
-        <button type="submit" className="v2-new-go" disabled={!usableFolder(pick.folder)}>
-          {t("v2.new.start")}
-        </button>
-      </footer>
+      {pick.where === "invite" ? (
+        <InviteLead code={channel.code} />
+      ) : (
+        <footer className="v2-new-foot is-end">
+          <button type="submit" className="v2-new-go" disabled={!usableFolder(pick.folder)}>
+            {t("v2.new.start")}
+          </button>
+        </footer>
+      )}
     </form>
   )
 }
