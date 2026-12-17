@@ -3,8 +3,9 @@
 //! Ported so far: `hooks` (bare status), `hooks install`, `hooks uninstall`, for Claude Code only
 //! (src/cli/commands/hooks.ts over src/hooks/install/claude.ts). The settings rules are in
 //! `kiwi_core::claude_hooks`; this file reads and writes the file and config.json.
-//! Not yet: the other harnesses (codex, gemini, cursor, grok, kimi, pi, mimo, zcode, agy), `doctor`,
-//! `update`, and the `--listen`-less `hooks` JSON rows for those harnesses.
+//! Also: cursor, grok, kimi, zcode, agy and mimo (src/hooks/install/{agy,zcode,kimi-toml,mimo}.ts,
+//! claude-shaped.ts, extra.ts), whose pure rules are in `kiwi_core::extra_hooks`.
+//! Not yet: codex, gemini and pi hooks, and `doctor`'s `update`-less checks.
 
 use super::{Out, arg, done, fail, pos};
 use crate::hooks::config;
@@ -12,6 +13,7 @@ use crate::session::http as kiwi_daemon_http;
 use crate::{Failure, Shared};
 use kiwi_core::claude_hooks::{self as ch, Settings, State};
 use kiwi_core::doctor::{self as dr, Finding, PathBin};
+use kiwi_core::extra_hooks as xh;
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -637,9 +639,236 @@ pub fn status(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(text, json!({ "hooks": json_rows }))
 }
 
+/// The harnesses whose hook files this daemon writes (TS installExtra). Codex, Gemini and Pi are not yet.
+const PORTED_EXTRA: [&str; 6] = ["cursor", "grok", "kimi", "zcode", "agy", "mimo"];
+
+fn ensure_ported(h: &str) -> Result<(), Failure> {
+    if PORTED_EXTRA.contains(&h) {
+        Ok(())
+    } else {
+        Err(fail(format!("hooks for {h} aren't in the Rust daemon yet")))
+    }
+}
+
+pub(crate) fn self_bin() -> Result<String, Failure> {
+    let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
+    Ok(stable_bin(&exe).to_string_lossy().into_owned())
+}
+
+fn set_harness_choice(home: &Path, choices: &[(&str, &str)]) -> Result<(), String> {
+    config::update(home, |cfg| {
+        let map = cfg.entry("harnessHooks").or_insert_with(|| json!({}));
+        if let Some(map) = map.as_object_mut() {
+            for (h, v) in choices {
+                map.insert((*h).into(), json!(*v));
+            }
+        }
+    })
+}
+
+fn write_text(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn remove_if_exists(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn read_text_or_empty(path: &Path) -> Result<String, String> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn turned_on(home: &Path, path: &Path) -> bool {
+    let key = path.display().to_string();
+    config::load(home)
+        .unwrap_or_default()
+        .get("zcodeHooksTurnedOn")
+        .and_then(Value::as_array)
+        .is_some_and(|list| list.iter().any(|p| p.as_str() == Some(key.as_str())))
+}
+
+fn note_turned_on(home: &Path, path: &Path, on: bool) -> Result<(), String> {
+    if turned_on(home, path) == on {
+        return Ok(());
+    }
+    let key = path.display().to_string();
+    config::update(home, |cfg| {
+        let mut rest: Vec<Value> = cfg
+            .get("zcodeHooksTurnedOn")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p.as_str() != Some(key.as_str()))
+            .collect();
+        if on {
+            rest.push(json!(key));
+            cfg.insert("zcodeHooksTurnedOn".into(), Value::Array(rest));
+        } else if !rest.is_empty() {
+            cfg.insert("zcodeHooksTurnedOn".into(), Value::Array(rest));
+        } else {
+            cfg.remove("zcodeHooksTurnedOn");
+        }
+    })
+}
+
+fn edit_kimi(path: &Path, bin: &str, add: bool) -> Result<(), String> {
+    let before = read_text_or_empty(path)?;
+    let after = xh::kimi_after(&before, bin, add);
+    if after == before {
+        return Ok(());
+    }
+    if after.is_empty() {
+        return remove_if_exists(path);
+    }
+    write_text(path, &after)
+}
+
+fn install_zcode(home: &Path, path: &Path, bin: &str) -> Result<(), String> {
+    let config = read_settings(path)?;
+    let hooks = config.get("hooks").and_then(Value::as_object);
+    if hooks.and_then(|h| h.get("enabled")) == Some(&Value::Bool(false)) {
+        return Err(format!(
+            "ZCode's hooks are off in {} (hooks.enabled is false): turn them on, then run kiwi hooks install zcode",
+            path.display()
+        ));
+    }
+    let fresh = hooks.map_or(true, |h| !h.contains_key("enabled"));
+    let had_ours = xh::zcode_has_ours(&config);
+    write_settings(path, &xh::zcode_install(&config, bin))?;
+    if !had_ours {
+        note_turned_on(home, path, fresh)?;
+    }
+    Ok(())
+}
+
+fn uninstall_zcode(home: &Path, path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return note_turned_on(home, path, false);
+    }
+    let config = read_settings(path)?;
+    if xh::zcode_has_ours(&config) {
+        let rest = xh::zcode_strip(&config, turned_on(home, path));
+        if rest.is_empty() {
+            remove_if_exists(path)?;
+        } else {
+            write_settings(path, &rest)?;
+        }
+    }
+    note_turned_on(home, path, false)
+}
+
+fn install_agy(path: &Path, bin: &str) -> Result<(), String> {
+    let mut s = read_settings(path)?;
+    if xh::agy_taken(&s) {
+        return Err(format!(
+            "{} already has a hook named \"kiwi\" that isn't Kiwi's; rename it and install again",
+            path.display()
+        ));
+    }
+    xh::agy_install(&mut s, bin);
+    write_settings(path, &s)
+}
+
+fn uninstall_agy(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let mut s = read_settings(path)?;
+    if !xh::agy_strip(&mut s) {
+        return Ok(());
+    }
+    if s.is_empty() {
+        remove_if_exists(path)
+    } else {
+        write_settings(path, &s)
+    }
+}
+
+/// Write one ported harness's hooks and return the file written (TS installExtra).
+pub(crate) fn install_extra_at(
+    home: &Path,
+    h: &str,
+    env: &Map<String, Value>,
+    bin: &str,
+) -> Result<PathBuf, String> {
+    let path = harness_path(h, env).ok_or_else(|| format!("no home to find {h}'s hooks in"))?;
+    match h {
+        "cursor" => {
+            let mut s = read_settings(&path)?;
+            xh::install_cursor(&mut s, bin);
+            write_settings(&path, &s)?;
+        }
+        "grok" => {
+            let mut s = read_settings(&path)?;
+            xh::install_claude_shaped(&mut s, bin, "grok", &xh::GROK_EVENTS);
+            write_settings(&path, &s)?;
+        }
+        "kimi" => edit_kimi(&path, bin, true)?,
+        "zcode" => install_zcode(home, &path, bin)?,
+        "agy" => install_agy(&path, bin)?,
+        "mimo" => write_text(
+            &path,
+            &xh::mimo_source(&xh::hook_command(bin, None, "listen")),
+        )?,
+        _ => return Err(format!("hooks for {h} aren't in the Rust daemon yet")),
+    }
+    Ok(path)
+}
+
+/// Remove one ported harness's hooks and return the file it was removed from (TS uninstallExtra).
+fn uninstall_extra_at(home: &Path, h: &str, env: &Map<String, Value>) -> Result<PathBuf, String> {
+    let path = harness_path(h, env).ok_or_else(|| format!("no home to find {h}'s hooks in"))?;
+    match h {
+        "cursor" if path.exists() => {
+            let mut s = read_settings(&path)?;
+            xh::strip_cursor(&mut s);
+            write_settings(&path, &s)?;
+        }
+        "grok" if path.exists() => {
+            let mut s = read_settings(&path)?;
+            xh::strip_claude_shaped(&mut s);
+            if s.is_empty() {
+                remove_if_exists(&path)?;
+            } else {
+                write_settings(&path, &s)?;
+            }
+        }
+        "kimi" if path.exists() => edit_kimi(&path, "", false)?,
+        "zcode" => uninstall_zcode(home, &path)?,
+        "agy" => uninstall_agy(&path)?,
+        "mimo" => {
+            if read_text_or_empty(&path)?.contains(xh::MIMO_MARK_LINE) {
+                remove_if_exists(&path)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(path)
+}
+
 fn install(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    if let Some(h) = arg(c, "harness").filter(|h| *h != "claude") {
-        return Err(fail(format!("hooks for {h} aren't in the Rust daemon yet")));
+    let harness = arg(c, "harness");
+    if let Some(h) = harness.filter(|h| *h != "claude") {
+        ensure_ported(h)?;
+        set_harness_choice(&shared.home, &[(h, "on")]).map_err(fail)?;
+        let bin = self_bin()?;
+        let path = install_extra_at(&shared.home, h, &c.env, &bin).map_err(fail)?;
+        return done(
+            format!("installed hooks in {}", path.display()),
+            json!({ "path": path.display().to_string() }),
+        );
     }
     let listen = c
         .args
@@ -647,13 +876,28 @@ fn install(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let path = settings_path(&c.env).map_err(fail)?;
-    let bin = stable_bin(&std::env::current_exe().map_err(|e| fail(e.to_string()))?);
-    let bin = bin.to_string_lossy().into_owned();
+    let bin = self_bin()?;
     config::update(&shared.home, |cfg| {
         cfg.insert("claudeHooks".into(), json!("on"));
     })
     .map_err(fail)?;
+    if harness.is_none() {
+        set_harness_choice(&shared.home, &EXTRA_HARNESSES.map(|h| (h, "on"))).map_err(fail)?;
+    }
     install_settings(&path, &bin, listen, version_of(&c.env)).map_err(fail)?;
+    let mut paths = vec![path.display().to_string()];
+    if harness.is_none() {
+        for h in PORTED_EXTRA {
+            if harness_present(h, &c.env) {
+                let written = install_extra_at(&shared.home, h, &c.env, &bin).map_err(fail)?;
+                paths.push(written.display().to_string());
+            }
+        }
+        return done(
+            format!("installed hooks in {}", paths.join(", ")),
+            json!({ "path": paths[0] }),
+        );
+    }
     done(
         format!("installed hooks in {}", path.display()),
         json!({ "path": path.display().to_string() }),
@@ -661,15 +905,36 @@ fn install(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 }
 
 fn uninstall(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    if let Some(h) = arg(c, "harness").filter(|h| *h != "claude") {
-        return Err(fail(format!("hooks for {h} aren't in the Rust daemon yet")));
+    let harness = arg(c, "harness");
+    if let Some(h) = harness.filter(|h| *h != "claude") {
+        ensure_ported(h)?;
+        set_harness_choice(&shared.home, &[(h, "off")]).map_err(fail)?;
+        let path = uninstall_extra_at(&shared.home, h, &c.env).map_err(fail)?;
+        return done(
+            format!("removed hooks from {}", path.display()),
+            json!({ "path": path.display().to_string() }),
+        );
     }
     let path = settings_path(&c.env).map_err(fail)?;
     config::update(&shared.home, |cfg| {
         cfg.insert("claudeHooks".into(), json!("off"));
     })
     .map_err(fail)?;
+    if harness.is_none() {
+        set_harness_choice(&shared.home, &EXTRA_HARNESSES.map(|h| (h, "off"))).map_err(fail)?;
+    }
     uninstall_settings(&path).map_err(fail)?;
+    let mut paths = vec![path.display().to_string()];
+    if harness.is_none() {
+        for h in PORTED_EXTRA {
+            let removed = uninstall_extra_at(&shared.home, h, &c.env).map_err(fail)?;
+            paths.push(removed.display().to_string());
+        }
+        return done(
+            format!("removed hooks from {}", paths.join(", ")),
+            json!({ "path": paths[0] }),
+        );
+    }
     done(
         format!("removed hooks from {}", path.display()),
         json!({ "path": path.display().to_string() }),
