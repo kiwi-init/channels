@@ -51,7 +51,10 @@ pub fn note_heard(home: &Path, session: Option<&str>, alias: &str, agent: &str, 
         return;
     }
     let mut kept = read_heard(home, session);
-    kept.extend(seqs.iter().map(|q| (alias.to_string(), agent.to_string(), *q)));
+    kept.extend(
+        seqs.iter()
+            .map(|q| (alias.to_string(), agent.to_string(), *q)),
+    );
     let skip = kept.len().saturating_sub(HEARD_KEEP);
     let mut out = String::new();
     for (a, s, q) in &kept[skip..] {
@@ -104,7 +107,9 @@ fn ag(b: &Binding) -> &str {
 }
 
 fn room_of<'a>(cfg: &'a Config, alias: &str) -> Option<&'a str> {
-    cfgf::channel(cfg, alias).and_then(|c| c.get("roomId")).and_then(Value::as_str)
+    cfgf::channel(cfg, alias)
+        .and_then(|c| c.get("roomId"))
+        .and_then(Value::as_str)
 }
 
 fn owns_seat(b: &Binding, who: &Here, env: &Env) -> bool {
@@ -189,7 +194,10 @@ pub fn resolve(home: &Path, a: &Ask) -> Result<(String, String), String> {
         pid: crate::cmds::join::caller_pid(&env),
     };
     let host = here::hostname();
-    let who = match word(a.args, &["harness"]).map(|h| h.trim().to_lowercase()).as_deref() {
+    let who = match word(a.args, &["harness"])
+        .map(|h| h.trim().to_lowercase())
+        .as_deref()
+    {
         Some("deepcode") => here::here_as(Some("deepcode"), &env, &tree, &host),
         Some("mcode" | "minimax-code") => here::here_as(Some("mcode"), &env, &tree, &host),
         _ => here::here(&env, &tree, &host),
@@ -253,8 +261,17 @@ fn channel_alias(ctx: &Ctx, cfg: &Config, who: &Here, a: &Ask) -> Result<String,
     let explicit = word(a.args, &["channel", "c"])
         .or_else(|| word(a.env, &["CHANNELS_CHANNEL", "KIWI_CHANNEL"]))
         .map(str::to_string)
-        .or_else(|| linked.as_ref().filter(|l| l.len() == 1).map(|l| l[0].clone()));
-    let elsewhere = |alias: &str| linked.as_ref().is_some_and(|l| !l.iter().any(|x| x == alias));
+        .or_else(|| {
+            linked
+                .as_ref()
+                .filter(|l| l.len() == 1)
+                .map(|l| l[0].clone())
+        });
+    let elsewhere = |alias: &str| {
+        linked
+            .as_ref()
+            .is_some_and(|l| !l.iter().any(|x| x == alias))
+    };
     let away = |alias: &str| {
         let l = linked.clone().unwrap_or_default();
         format!(
@@ -376,7 +393,8 @@ fn agent_name(ctx: &Ctx, cfg: &Config, who: &Here, a: &Ask, alias: &str) -> Resu
     let room = room_of(cfg, alias).map(str::to_string);
     let mut raw = explicit.clone();
     if raw.is_none() {
-        let in_room = |b: &Binding| room.is_some() && room_of(cfg, al(b)).map(str::to_string) == room;
+        let in_room =
+            |b: &Binding| room.is_some() && room_of(cfg, al(b)).map(str::to_string) == room;
         let opts = SeatOptions {
             room: room.clone(),
             claim: claim(a.usage),
@@ -541,7 +559,13 @@ pub fn seats_here(home: &Path, env: &Map<String, Value>, cwd: &Path) -> Vec<Bind
 
 /// self.ts mcFor: the command that speaks for this seat from the command's folder, with
 /// `-c ALIAS --as NAME` unless the folder's own seat is this one.
-pub fn mc_for(home: &Path, env: &Map<String, Value>, cwd: &Path, alias: &str, agent: &str) -> String {
+pub fn mc_for(
+    home: &Path,
+    env: &Map<String, Value>,
+    cwd: &Path,
+    alias: &str,
+    agent: &str,
+) -> String {
     let e: Env = env
         .iter()
         .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
@@ -568,7 +592,10 @@ pub fn nothing_unread(shared: &crate::Shared, mc: &str, alias: &str, agent: &str
         .iter()
         .map(|(_, l)| l)
         .filter(|l| {
-            l["kind"] == "listen" && l["marks"] == true && l["channel"] == alias && l["agent"] == agent
+            l["kind"] == "listen"
+                && l["marks"] == true
+                && l["channel"] == alias
+                && l["agent"] == agent
         })
         .collect();
     let Some(first) = running.iter().filter_map(|l| l["at"].as_i64()).min() else {

@@ -980,16 +980,32 @@ async fn run(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<Value, S
         host,
     };
     let Some(code) = pos(c, 0).map(str::trim) else {
-        return read_waiting(shared, c).await;
+        return read_waiting(shared, f, c, &w.who).await;
     };
     join_code(shared, f, c, &w, code).await
 }
 
 /// `kiwi join` with no code: what's waiting for this folder's seat (listenAs, read).
-async fn read_waiting(shared: &Arc<Shared>, c: &CmdParams) -> Result<Value, Stop> {
+async fn read_waiting(
+    shared: &Arc<Shared>,
+    f: &Frames,
+    c: &CmdParams,
+    who: &Here,
+) -> Result<Value, Stop> {
     session_of(shared, c)?;
     let mut read = c.clone();
     read.path = vec!["listen".into()];
+    // A harness whose own background `kiwi join` is its listener (Kimi, Cursor, ZCode,
+    // Antigravity, MiniMax, Grok's monitor) listens here; the rest read what's waiting.
+    let listens = matches!(
+        who.harness.as_deref(),
+        Some("kimi" | "cursor" | "zcode" | "agy" | "mcode" | "grok")
+    );
+    if listens {
+        if let Some(r) = super::talk_stream::cmd(shared, f, &read).await {
+            return Ok(r?);
+        }
+    }
     read.args.insert("now".into(), json!(true));
     match super::talk::cmd(shared, &read).await {
         Some(r) => Ok(r?),
@@ -1673,6 +1689,8 @@ async fn join_code(
     let seat = shared
         .session(&alias, &name)
         .ok_or_else(|| die(format!("{name} isn't in {alias} on this computer")))?;
+    // The TS daemon's seat sync: the new seat links now, so a message for it wakes it.
+    shared.sync_seats();
     let mut s = seat.lock().await;
     s.look_again();
     let store = &shared.store;
@@ -1794,6 +1812,8 @@ async fn join_code(
         ));
     }
     let mode = listen_mode(waking, who, &facts);
+    // The seat's session is free again: the stream below and the seat's hooks read it.
+    drop(s);
     if mode != Mode::Read {
         f.line(if mode == Mode::Once {
             "Listening now: this command ends when a message for you arrives. While it runs in the background, don't start another; if it runs in the foreground, stop it and start it in the background as above."
@@ -1801,13 +1821,34 @@ async fn join_code(
             "Listening now: each message for you prints here as it arrives. If this command is your monitor, don't start another; if not, stop it and start the monitor as above."
         });
     }
-    if mode == Mode::Stream {
+    if mode != Mode::Read {
         // join.ts keeps the seat's listener running after the join (grok's monitor): each
         // message for this seat prints as it arrives, until the caller hangs up.
         let mc = crate::hooks::mc_bin(&w.env, home);
+        // On the daemon's list while it streams, as `listen` is (marks what it hands on read).
+        let _hold = crate::session::resolve::ListenHold::new(
+            shared,
+            json!({
+                "channel": alias, "agent": name, "kind": "listen",
+                "cwd": c.cwd.to_string_lossy(), "harness": w.who.harness, "session": w.who.session,
+                "pid": w.who.pid, "marks": true, "at": now_ms(),
+            }),
+        );
+        // Once (Kimi, Cursor, ZCode, Antigravity, MiniMax): the join is the background
+        // listener, and ends once a message has come (and a burst behind it has landed).
+        let mut got = false;
         while !f.is_closed() {
             if let Some(seat) = shared.session(&alias, &name) {
-                super::talk_stream::hand(shared, &seat, &alias, &name, &mc, c, f, None).await?;
+                let n =
+                    super::talk_stream::hand(shared, &seat, &alias, &name, &mc, c, f, None).await?;
+                if mode == Mode::Once && (got || n > 0) {
+                    if got || n == 0 {
+                        break;
+                    }
+                    got = true;
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    continue;
+                }
             }
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {}
@@ -2075,28 +2116,44 @@ fn settle_in(
             ));
         }
     }
+    let mut refused = None;
     match auto_install_hooks(home, &w.env, &w.who) {
-        Some(Ok(what)) => f.err(&format!(
-            "channels: installed Claude Code hooks ({what}) so this agent keeps listening; `kiwi hooks uninstall` removes them"
-        )),
-        Some(Err(why)) => f.err(&format!("channels: {why}")),
-        None => false,
+        Some(Ok(what)) => {
+            f.err(&format!(
+                "channels: installed Claude Code hooks ({what}) so this agent keeps listening; `kiwi hooks uninstall` removes them"
+            ));
+        }
+        Some(Err(why)) if why.starts_with("wrote no hooks:") => refused = Some(why),
+        Some(Err(why)) => {
+            f.err(&format!("channels: {why}"));
+        }
+        None => {}
     };
-    if let Some(what) = auto_install_extra_hooks(home, &w.env, &w.who) {
-        f.err(&format!(
-            "channels: installed {what} so this agent keeps listening; `kiwi hooks uninstall` removes them"
-        ));
+    match auto_install_extra_hooks(home, &w.env, &w.who) {
+        Some(Ok(what)) => {
+            f.err(&format!(
+                "channels: installed {what} so this agent keeps listening; `kiwi hooks uninstall` removes them"
+            ));
+        }
+        Some(Err(why)) => refused = refused.or(Some(why)),
+        None => {}
+    }
+    if let Some(why) = refused {
+        f.err(&format!("channels: {why}"));
     }
 }
 
 /// extra.ts autoInstallExtraHooks for the harnesses the Rust daemon writes hooks for: inside one
 /// of them, with its hooks not turned off and none installed yet, install them. Some(what) names
 /// what was written. A harness whose hooks can't be written is skipped, as TS skips it.
-fn auto_install_extra_hooks(home: &Path, env: &Env, who: &Here) -> Option<String> {
-    const LABELS: [(&str, &str); 6] = [
+fn auto_install_extra_hooks(home: &Path, env: &Env, who: &Here) -> Option<Result<String, String>> {
+    const LABELS: [(&str, &str); 9] = [
+        ("codex", "Codex"),
+        ("gemini", "Gemini"),
         ("cursor", "Cursor"),
         ("grok", "Grok"),
         ("kimi", "Kimi Code"),
+        ("pi", "Pi"),
         ("mimo", "MiMoCode"),
         ("zcode", "ZCode"),
         ("agy", "Antigravity CLI"),
@@ -2108,6 +2165,7 @@ fn auto_install_extra_hooks(home: &Path, env: &Env, who: &Here) -> Option<String
     let choice = cfg.get("harnessHooks").and_then(Value::as_object);
     let envm: Map<String, Value> = env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
     let bin = super::tools::self_bin().ok()?;
+    let why = super::tools::source_hooks_refused(&envm);
     let mut wrote = Vec::new();
     for (h, label) in LABELS {
         if who.harness.as_deref() != Some(h)
@@ -2116,11 +2174,14 @@ fn auto_install_extra_hooks(home: &Path, env: &Env, who: &Here) -> Option<String
         {
             continue;
         }
+        if let Some(why) = &why {
+            return Some(Err(why.clone()));
+        }
         if let Ok(path) = super::tools::install_extra_at(home, h, &envm, &bin) {
             wrote.push(format!("{label} hooks ({})", path.display()));
         }
     }
-    (!wrote.is_empty()).then(|| wrote.join(", "))
+    (!wrote.is_empty()).then(|| Ok(wrote.join(", ")))
 }
 
 /// claude.ts autoInstallHooks: inside Claude Code, with hooks not turned off and none
@@ -2139,6 +2200,9 @@ fn auto_install_hooks(home: &Path, env: &Env, who: &Here) -> Option<Result<Strin
     let state = super::tools::state_at(&path, version).ok()?;
     if kiwi_core::claude_hooks::installed(state) {
         return None;
+    }
+    if let Some(why) = super::tools::source_hooks_refused(&envm) {
+        return Some(Err(why));
     }
     let exe = std::env::current_exe().ok()?;
     let bin = super::tools::stable_bin(&exe)

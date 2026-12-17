@@ -4,8 +4,10 @@
 //! While it waits, the seat counts as listened to (a `listen` hold on the daemon), so the stop
 //! hook doesn't remind the agent to start a listener of its own.
 //!
-//! Not here: Pi's and MiMo's extensions (their handoff tokens), and the in-process delivery
-//! marks the TypeScript keeps: the daemon owns the cursor, so it moves it as it prints.
+//! Pi's extension and MiMo's plugin ack each wake: the hook prints a token to stdout, keeps
+//! what it handed as `<alias>.<as>.<session>.<token>.pending`, and the cursor moves only when
+//! the next listen says that token landed (listen.ts Handoff, delivered.ts settlePending).
+//! Otherwise the daemon owns the cursor, so it moves it as it prints.
 
 use super::config::Config;
 use super::here::Here;
@@ -59,6 +61,158 @@ pub fn listen_head(alias: &str, mc: &str, share: i64, messages: bool) -> String 
     }
 }
 
+/// listen.ts Handoff "acked" with its Refused: the token whose wake landed (None when the
+/// extension's last wake handed nothing, or isn't a token), and how often it was refused first.
+#[derive(Clone, Debug)]
+pub struct Acked {
+    pub landed: Option<String>,
+    pub refused: Option<(u64, String)>,
+}
+
+fn is_token(t: &str) -> bool {
+    let b = t.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => matches!(c, b'0'..=b'9' | b'a'..=b'f'),
+        })
+}
+
+/// listen.ts handoffFrom + refusedFrom.
+pub fn acked_from(input: &Map<String, Value>) -> Option<Acked> {
+    let landed = input.get("landed")?;
+    let refused = input.get("refused").and_then(|r| {
+        let tries = r.get("tries")?.as_u64().filter(|t| *t >= 1)?;
+        let error = r.get("error")?.as_str()?;
+        let words: Vec<&str> = error.split_whitespace().collect();
+        Some((tries, js::slice_to(&words.join(" "), 200).to_string()))
+    });
+    Some(Acked {
+        landed: landed.as_str().filter(|t| is_token(t)).map(str::to_string),
+        refused,
+    })
+}
+
+fn refused_why(tries: u64, error: &str) -> String {
+    let times = if tries == 1 {
+        "once".to_string()
+    } else {
+        format!("{tries} times")
+    };
+    let error = if error.is_empty() {
+        "no reason given"
+    } else {
+        error
+    };
+    format!("MiMoCode refused the wake {times} before it landed: {error}")
+}
+
+fn pending_file(
+    home: &Path,
+    alias: &str,
+    agent: &str,
+    session: &str,
+    token: &str,
+) -> std::path::PathBuf {
+    let enc = super::marks::encode_uri_component;
+    home.join("listen-hooks").join(format!(
+        "{}.{}.{}.{}.pending",
+        enc(alias),
+        enc(agent),
+        enc(session),
+        enc(token)
+    ))
+}
+
+/// delivered.ts noteDelivered: the seq this session's listeners handed it, kept at its highest.
+fn note_delivered(home: &Path, alias: &str, agent: &str, session: &str, seq: i64) {
+    let enc = super::marks::encode_uri_component;
+    let dir = home.join("listen-hooks");
+    let _ = std::fs::create_dir_all(&dir);
+    let file = dir.join(format!(
+        "{}.{}.{}.delivered",
+        enc(alias),
+        enc(agent),
+        enc(session)
+    ));
+    let was = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| {
+            t.split_whitespace()
+                .next()
+                .and_then(|n| n.parse::<i64>().ok())
+        })
+        .unwrap_or(0);
+    let _ = std::fs::write(
+        &file,
+        format!("{} 0 {} {}", seq.max(was), enc(alias), enc(agent)),
+    );
+}
+
+fn token() -> String {
+    let mut b = [0u8; 16];
+    let _ = getrandom::getrandom(&mut b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    )
+}
+
+/// delivered.ts settlePending for each seat: the wake under `landed` reached the session, so
+/// what it handed is delivered (cursor, read mark, its doc wakes), and its refusals are logged.
+async fn settle(shared: &Shared, plan: &Plan, acked: &Acked, via: &str) {
+    let Some(landed) = acked.landed.as_deref() else {
+        return;
+    };
+    let session = plan.who.session.clone().unwrap_or_default();
+    for seat in &plan.seats {
+        let file = pending_file(&shared.home, &seat.alias, &seat.agent, &session, landed);
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let mut lines = text.split('\n');
+        let seq = lines
+            .next()
+            .and_then(|l| l.trim().parse::<i64>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(0);
+        if seq > 0 {
+            note_delivered(&shared.home, &seat.alias, &seat.agent, &session, seq);
+            if let Some(s) = shared.session(&seat.alias, &seat.agent) {
+                s.lock().await.commit_delivered(&shared.store, seq).await;
+            }
+        }
+        let docs: Vec<String> = lines
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect();
+        let _ = DocWakes::new(&shared.home, &seat.alias, &seat.agent).tell(&docs);
+        let _ = std::fs::remove_file(&file);
+        if let (Some((tries, error)), "mimo-plugin" | "pi-extension") = (&acked.refused, via) {
+            crate::wake_log::append(
+                &shared.home,
+                &crate::wake_log::WakeRow {
+                    at: crate::store::now_ms(),
+                    alias: &seat.alias,
+                    agent: &seat.agent,
+                    via,
+                    unread: 0,
+                    result: "failed",
+                    why: Some(&refused_why(*tries, error)),
+                    cursor: seq,
+                },
+            );
+        }
+    }
+}
+
 /// What run_planned hands the listen hook: the seats, or the answer it already has (the
 /// session lost a seat, or Claude Code can't be woken this way).
 pub fn plan(
@@ -74,7 +228,8 @@ pub fn plan(
         return (HookResult::default(), None);
     }
     let mc = mc_bin(env, home);
-    if input.get("landed").is_none() {
+    let acked = acked_from(input);
+    if acked.is_none() {
         let channels = cfg
             .get("channels")
             .and_then(Value::as_object)
@@ -128,6 +283,7 @@ pub fn plan(
         real: None,
         transcript: None,
         stop_active: false,
+        acked,
     };
     (HookResult::default(), Some(plan))
 }
@@ -163,12 +319,14 @@ fn holder_words(h: &Value) -> String {
 /// listeners.ts legacySlotHolder: an older kiwi's hook listener, by its slot file.
 fn legacy_holder(home: &Path, alias: &str, agent: &str, session: &str) -> Option<Value> {
     let enc = super::marks::encode_uri_component;
-    let file = home
-        .join("listen-hooks")
-        .join(format!("{}.{}.{}", enc(alias), enc(agent), enc(session)));
+    let file =
+        home.join("listen-hooks")
+            .join(format!("{}.{}.{}", enc(alias), enc(agent), enc(session)));
     let pid: u32 = std::fs::read_to_string(&file).ok()?.trim().parse().ok()?;
     if pid > 0 && procs::System.alive(pid) {
-        return Some(json!({ "session": session, "pid": null, "harness": null, "proc": { "pid": pid } }));
+        return Some(
+            json!({ "session": session, "pid": null, "harness": null, "proc": { "pid": pid } }),
+        );
     }
     let _ = std::fs::remove_file(&file);
     None
@@ -251,6 +409,14 @@ fn session_up(who: &Here, peer: Option<u32>) -> bool {
 
 /// Wait for news, then hand it over (exit 2), or end quietly when the session ends.
 pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookResult {
+    let via = match plan.who.harness.as_deref() {
+        Some("mimo") => "mimo-plugin",
+        Some("pi") => "pi-extension",
+        _ => "hooks",
+    };
+    if let Some(acked) = &plan.acked {
+        settle(shared, plan, acked, via).await;
+    }
     let mut listeners = super::daemon_listeners(shared);
     let home = plan.home.clone();
     listeners.extend(
@@ -302,11 +468,6 @@ pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookRe
         }
         armed.push(seat);
     }
-    let via = match plan.who.harness.as_deref() {
-        Some("mimo") => "mimo-plugin",
-        Some("pi") => "pi-extension",
-        _ => "hooks",
-    };
     for (seat, why) in &failed {
         crate::wake_log::append(
             &shared.home,
@@ -324,7 +485,7 @@ pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookRe
     }
     let polled = forwards.len() < armed.len();
     drop(tx);
-    let result = wait_and_tell(shared, plan, &armed, peer, &mut rx, polled).await;
+    let result = wait_and_tell(shared, plan, &armed, peer, &mut rx, polled, via).await;
     for f in forwards {
         f.abort();
     }
@@ -369,6 +530,7 @@ async fn wait_and_tell(
     peer: Option<u32>,
     news: &mut tokio::sync::mpsc::UnboundedReceiver<()>,
     polled: bool,
+    via: &str,
 ) -> HookResult {
     if armed.is_empty() {
         return HookResult::default();
@@ -388,7 +550,7 @@ async fn wait_and_tell(
         look = false;
         let now = Instant::now();
         if now >= day_ends {
-            return told(shared, plan, armed).await;
+            return told(shared, plan, armed, via).await;
         }
         tokio::select! {
             got = news.recv(), if !news.is_closed() => {
@@ -411,12 +573,14 @@ async fn wait_and_tell(
     if !session_up(&plan.who, peer) {
         return HookResult::default();
     }
-    told(shared, plan, armed).await
+    told(shared, plan, armed, via).await
 }
 
 /// The unread lines of each seat with news, within its share; the cursor moves past what
 /// was shown.
-async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan]) -> HookResult {
+async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> HookResult {
+    let session = plan.who.session.clone().unwrap_or_default();
+    let tok = plan.acked.as_ref().map(|_| token());
     let now = crate::store::now_ms();
     let mut found = vec![];
     for seat in armed {
@@ -455,7 +619,9 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan]) -> HookResult {
             .iter()
             .map(|w| w.block.clone())
             .collect();
-        let _ = wakes.tell(&shown_docs);
+        if tok.is_none() {
+            let _ = wakes.tell(&shown_docs);
+        }
         crate::session::resolve::note_heard(
             &shared.home,
             plan.who.session.as_deref(),
@@ -463,16 +629,48 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan]) -> HookResult {
             &seat.agent,
             &shown,
         );
-        if count == u.messages.len() {
-            s.commit(&shared.store, &u, None).await;
-        } else if let Some(last) = shown.last() {
-            s.commit(&shared.store, &u, Some(*last)).await;
+        let shown_to = if count == u.messages.len() {
+            None
+        } else {
+            shown.last().copied()
+        };
+        if let Some(tok) = &tok {
+            // Acked: delivered once the extension says this wake landed.
+            let upto = u.reach(shown_to);
+            let file = pending_file(&shared.home, &seat.alias, &seat.agent, &session, tok);
+            let _ = std::fs::create_dir_all(file.parent().unwrap_or(&shared.home));
+            let body: Vec<String> = std::iter::once(upto.to_string())
+                .chain(shown_docs.iter().cloned())
+                .collect();
+            let _ = std::fs::write(&file, body.join("\n"));
+        } else if shown_to.is_some() || count == u.messages.len() {
+            s.commit(&shared.store, &u, shown_to).await;
+        }
+        if via != "hooks" {
+            crate::wake_log::append(
+                &shared.home,
+                &crate::wake_log::WakeRow {
+                    at: now,
+                    alias: &seat.alias,
+                    agent: &seat.agent,
+                    via,
+                    unread: shown.len() as i64,
+                    result: "handed",
+                    why: None,
+                    cursor: u.since(),
+                },
+            );
         }
         let note = kiwi_core::format::handed_note(&u.state, &me, mc, &shown, now);
         let text = with_handed(&hand.text, note.as_deref());
         blocks.push(format!("{head}\n{text}\n"));
     }
+    if via != "hooks" && blocks.is_empty() {
+        // An extension wakes only with news.
+        return HookResult::default();
+    }
     HookResult {
+        stdout: tok,
         stderr: Some(if blocks.is_empty() {
             NO_NEWS.to_string()
         } else {

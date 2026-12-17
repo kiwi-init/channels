@@ -27,6 +27,7 @@ pub mod paths;
 pub mod presence;
 pub mod relay;
 pub mod runner_live;
+pub mod seat_wake;
 pub mod session;
 pub mod sock;
 pub mod store;

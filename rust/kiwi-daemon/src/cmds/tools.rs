@@ -654,6 +654,26 @@ fn ensure_ported(h: &str) -> Result<(), Failure> {
     }
 }
 
+/// self.ts sourceHooksRefused for the Rust binary: a build in a cargo target folder (its
+/// `release` or `debug` folder sits in one holding cargo's CACHEDIR.TAG) runs this checkout,
+/// so hooks naming it break once the checkout moves or rebuilds. KIWI_SOURCE_HOOKS=1 writes
+/// them anyway.
+pub(crate) fn source_hooks_refused(env: &Map<String, Value>) -> Option<String> {
+    if env.get("KIWI_SOURCE_HOOKS").and_then(Value::as_str) == Some("1") {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let built = matches!(dir.file_name().and_then(|n| n.to_str()), Some("release" | "debug"))
+        && dir.parent().is_some_and(|t| t.join("CACHEDIR.TAG").exists());
+    built.then(|| {
+        format!(
+            "wrote no hooks: this kiwi runs from source ({}), so its hooks would run this checkout and break once it moves. Install them with the installed kiwi (`kiwi hooks install`), or set KIWI_SOURCE_HOOKS=1 to write them from here",
+            exe.display()
+        )
+    })
+}
+
 pub(crate) fn self_bin() -> Result<String, Failure> {
     let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
     Ok(stable_bin(&exe).to_string_lossy().into_owned())
@@ -935,6 +955,9 @@ fn uninstall_extra_at(home: &Path, h: &str, env: &Map<String, Value>) -> Result<
 
 fn install(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let harness = arg(c, "harness");
+    if let Some(why) = source_hooks_refused(&c.env) {
+        return Err(fail(why));
+    }
     if let Some(h) = harness.filter(|h| *h != "claude") {
         ensure_ported(h)?;
         set_harness_choice(&shared.home, &[(h, "on")]).map_err(fail)?;

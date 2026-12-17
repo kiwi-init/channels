@@ -42,7 +42,11 @@ fn done(text: String, data: Value) -> Out {
 fn in_channels(shared: &Shared) -> bool {
     crate::hooks::config::load(&shared.home)
         .ok()
-        .and_then(|c| c.get("channels").and_then(Value::as_object).map(|m| !m.is_empty()))
+        .and_then(|c| {
+            c.get("channels")
+                .and_then(Value::as_object)
+                .map(|m| !m.is_empty())
+        })
         .unwrap_or(false)
 }
 

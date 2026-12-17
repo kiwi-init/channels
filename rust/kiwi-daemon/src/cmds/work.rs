@@ -291,7 +291,10 @@ async fn note_all(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if !settings.is_empty() {
         let mut lines = vec!["settings:".to_string()];
         for f in &settings {
-            let remain = f.expires.map(|e| format!(", {}", left(e, now))).unwrap_or_default();
+            let remain = f
+                .expires
+                .map(|e| format!(", {}", left(e, now)))
+                .unwrap_or_default();
             let body = clean_body(&f.value);
             let mut ls = body.split('\n');
             let head = format!(

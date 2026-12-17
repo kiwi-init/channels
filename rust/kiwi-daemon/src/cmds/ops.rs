@@ -288,8 +288,7 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         ),
     };
     let force = c.args.get("force").and_then(Value::as_bool) == Some(true);
-    let (alias, me) =
-        crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, me) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &me)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;

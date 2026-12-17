@@ -84,6 +84,23 @@ pub struct Unread {
     held: Option<i64>,
 }
 
+impl Unread {
+    /// Where `commit` would move the cursor: past what was shown (`shown_to`, or all of it),
+    /// short of a held message.
+    pub fn reach(&self, shown_to: Option<i64>) -> i64 {
+        let reach = shown_to.unwrap_or(self.state.head);
+        self.since.max(match self.held {
+            Some(h) => reach.min(h - 1),
+            None => reach,
+        })
+    }
+
+    /// The cursor these unread lines start after.
+    pub fn since(&self) -> i64 {
+        self.since
+    }
+}
+
 impl Session {
     pub fn new(alias: &str, home: PathBuf, access: Access) -> Session {
         let reader = Reader::new(&access.room, &access.id.name, access.id.xsk.as_deref());

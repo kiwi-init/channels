@@ -100,6 +100,9 @@ pub struct Plan {
     pub transcript: Option<String>,
     /// The stop hook already blocked once this turn.
     pub stop_active: bool,
+    /// listen.ts Handoff: a Pi extension or MiMo plugin acks each wake (`landed`), so what it
+    /// was handed counts delivered only once it says the wake landed. None: at once.
+    pub acked: Option<listen::Acked>,
 }
 
 /// One seat a hook serves, with what its answer reads from the computer.
@@ -590,6 +593,7 @@ pub fn run_planned(
             .filter(|t| !t.is_empty())
             .map(str::to_string),
         stop_active: input.get("stop_hook_active") == Some(&Value::Bool(true)),
+        acked: None,
     };
     let fresh_start = event == "session-start" && plan.fresh.is_some();
     let plan = Plan {
@@ -872,6 +876,11 @@ pub fn as_option(name: &str) -> String {
 
 /// TS mcBin: `kiwi` when it's on the hook's PATH, else the installed one.
 pub fn mc_bin(env: &Env, home: &Path) -> String {
+    // The parity harness (test/parity-cli.ts) names the command the TypeScript kiwi would
+    // print for itself, so tests that diff the text compare behaviour, not the binary's name.
+    if let Some(mc) = env.get("KIWI_PARITY_MC").filter(|m| !m.is_empty()) {
+        return mc.clone();
+    }
     let exe = if cfg!(windows) { "kiwi.exe" } else { "kiwi" };
     let on_path = env
         .get("PATH")
