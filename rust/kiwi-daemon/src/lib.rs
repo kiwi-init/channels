@@ -18,6 +18,7 @@ pub mod hooks;
 pub mod host;
 pub mod invite;
 pub mod keys;
+pub mod live;
 pub mod lock;
 pub mod loops;
 pub mod minisign;
@@ -113,6 +114,28 @@ pub struct Shared {
     me: std::sync::Weak<Shared>,
 }
 
+/// A session's way to its seat's stream: the agent this daemon hosts for it, in that room.
+struct SeatPeek {
+    shared: std::sync::Weak<Shared>,
+    alias: String,
+    agent: String,
+    room: String,
+}
+
+impl live::Peek for SeatPeek {
+    fn peek(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<live::Probe>> + Send + '_>> {
+        Box::pin(async move {
+            let h = self.shared.upgrade()?.agent(&self.alias, &self.agent)?;
+            if h.spec.seat.as_ref()?.room != self.room {
+                return None;
+            }
+            h.peek().await
+        })
+    }
+}
+
 impl Shared {
     /// The seat's session in the daemon, opened from config.json and its key on first use.
     pub fn session(&self, alias: &str, agent: &str) -> Option<crate::SeatSession> {
@@ -128,9 +151,14 @@ impl Shared {
         }
         .identity(&room, agent)?;
         let access = crate::session::history::Access::from_channel(&ch, id)?;
-        let s = Arc::new(tokio::sync::Mutex::new(
-            crate::session::state::Session::new(alias, self.home.clone(), access),
-        ));
+        let mut session = crate::session::state::Session::new(alias, self.home.clone(), access);
+        session.live = Some(Box::new(SeatPeek {
+            shared: self.me.clone(),
+            alias: alias.to_string(),
+            agent: agent.to_string(),
+            room,
+        }));
+        let s = Arc::new(tokio::sync::Mutex::new(session));
         Some(
             self.sessions
                 .lock()

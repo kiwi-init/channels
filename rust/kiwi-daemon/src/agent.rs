@@ -164,6 +164,9 @@ pub struct AgentHandle {
     pub done: watch::Receiver<bool>,
     ctl: mpsc::UnboundedSender<Ctl>,
     since: Arc<AtomicU64>,
+    /// The seat's stream: its head, for a command that asks whether its log is current.
+    pub wire: Arc<crate::live::Wire>,
+    hub: RelayHub,
 }
 
 impl AgentHandle {
@@ -184,6 +187,26 @@ impl AgentHandle {
 
     pub fn head(&self) -> u64 {
         self.since.load(Ordering::Relaxed)
+    }
+
+    /// The daemon's `peek` (server.ts onPeek): the room's head as this seat's open stream
+    /// has it, once a ping on it came back. None when the seat has no open stream.
+    pub async fn peek(&self) -> Option<crate::live::Probe> {
+        let seat = self.spec.seat.as_ref()?;
+        if self.state.lock().unwrap().link != "open" {
+            return None;
+        }
+        let key = SeatKey {
+            relay: seat.relay.clone(),
+            room: seat.room.clone(),
+            agent: self.spec.agent.clone(),
+        };
+        self.wire
+            .probe(
+                |f| self.hub.send(&key, f.to_string()),
+                crate::live::PROBE_WAIT,
+            )
+            .await
     }
 
     pub fn view(&self) -> Value {
@@ -230,6 +253,10 @@ pub fn start(
         presence,
         done,
         ctl: ctl_tx,
+        wire: Arc::new(crate::live::Wire::new(
+            i64::try_from(since.load(Ordering::Relaxed)).unwrap_or(0),
+        )),
+        hub: hub.clone(),
         since: since.clone(),
     };
     let (ev_tx, ev_rx) = mpsc::channel(64);
@@ -298,6 +325,7 @@ async fn run(
         tokio::select! {
             e = events.recv(), if linked => match e {
                 Some(LinkEvent::Open) => {
+                    h.wire.opened();
                     {
                         let mut s = h.state.lock().unwrap();
                         s.link = "open";
@@ -309,11 +337,13 @@ async fn run(
                     }
                 }
                 Some(LinkEvent::Closed { code, reason }) => {
+                    h.wire.closed();
                     let mut s = h.state.lock().unwrap();
                     s.link = "retrying";
                     s.last_close = Some(format!("{code} {reason}").trim().to_string());
                 }
                 Some(LinkEvent::Frame(f)) => {
+                    h.wire.frame(&f);
                     if doc_frame(&f) {
                         let _ = h.docs.send(f);
                         continue;
@@ -371,6 +401,7 @@ async fn run(
                 }
                 None => {
                     // The link gave up (seat removed or room closed): keep the agent, offline.
+                    h.wire.closed();
                     h.state.lock().unwrap().link = "gone";
                     linked = false;
                 }
