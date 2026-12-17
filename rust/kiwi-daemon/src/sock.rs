@@ -528,7 +528,7 @@ fn held_away_refusal(shared: &Arc<Shared>, c: &kiwi_ipc::CmdParams) -> Option<St
     if exempt {
         return None;
     }
-    let (alias, agent) = crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).ok()?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).ok()?;
     let env = super::cmds::join::env_of(c);
     let holds = crate::hooks::config::load(&shared.home)
         .map(|cfg| crate::hooks::seats::seat_holds(&cfg, &alias, &agent))

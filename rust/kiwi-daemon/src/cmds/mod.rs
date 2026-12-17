@@ -17,6 +17,7 @@
 pub mod admin;
 pub mod context_line;
 pub mod join;
+pub mod leases;
 pub mod ops;
 pub mod people;
 pub mod review;

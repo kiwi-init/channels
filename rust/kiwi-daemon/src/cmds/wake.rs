@@ -10,7 +10,7 @@ use super::{Out, done, fail, pos};
 use crate::Shared;
 use crate::hooks::config::{self, Config};
 use crate::session::people::identities_in;
-use crate::session::seat_for;
+
 use kiwi_core::format::ago;
 use kiwi_core::wake::{WakeVia, wake_key, wake_words};
 use kiwi_ipc::CmdParams;
@@ -222,7 +222,7 @@ fn run(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .join("\n");
         return Ok(json!({ "text": text, "data": { "seats": seats } }));
     }
-    let (alias, me) = seat_for(home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, me) = crate::session::seat_for_cmd(home, c).map_err(fail)?;
     match turn {
         None => {
             let cfg = config::load(home).map_err(fail)?;

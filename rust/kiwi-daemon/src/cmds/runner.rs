@@ -104,7 +104,7 @@ pub async fn cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out>
 
 async fn run(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
     let (alias, agent) =
-        crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+        crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;

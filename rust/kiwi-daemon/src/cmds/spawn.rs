@@ -1007,7 +1007,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         }
     }
     let (alias, me) =
-        crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+        crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &me)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1325,7 +1325,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         _ => return Err(fail(FORK_USAGE)),
     };
     let (alias, me) =
-        crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+        crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &me)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1918,7 +1918,7 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return Err(fail(END_USAGE));
     }
     let (alias, me) =
-        crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+        crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &me)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;

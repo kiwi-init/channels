@@ -16,7 +16,6 @@ use crate::hooks::here;
 use crate::hooks::procs::{self, Tree};
 use crate::hooks::reach;
 use crate::session::http;
-use crate::session::seat_for;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
 use kiwi_core::hook_text::docs::doc_wake_line;
@@ -74,7 +73,7 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
         }
         None => None,
     };
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -319,7 +318,7 @@ async fn webhook(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         });
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;

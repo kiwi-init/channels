@@ -348,6 +348,13 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan]) -> HookResult {
             .map(|w| w.block.clone())
             .collect();
         let _ = wakes.tell(&shown_docs);
+        crate::session::resolve::note_heard(
+            &shared.home,
+            plan.who.session.as_deref(),
+            &seat.alias,
+            &seat.agent,
+            &shown,
+        );
         if count == u.messages.len() {
             s.commit(&shared.store, &u, None).await;
         } else if let Some(last) = shown.last() {

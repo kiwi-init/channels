@@ -5,7 +5,6 @@ use super::{Out, arg, done, fail, pos};
 use crate::Failure;
 use crate::session::doc_write::doc_place_of;
 use crate::session::post::Placed;
-use crate::session::seat_for;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
 use kiwi_core::format::{Online, Snapshot, format_status, status_json};
@@ -143,7 +142,7 @@ async fn since(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if named.is_none() && seconds <= 0.0 {
         return Err(fail(SINCE_USAGE));
     }
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -207,7 +206,7 @@ async fn react(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     {
         return Err(fail(format!("no GIF {e}: kiwi react --list shows them")));
     }
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -236,7 +235,7 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .ok()
         .filter(|n| *n > 0)
         .ok_or_else(|| fail(SHOW_USAGE))?;
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -673,7 +672,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         opts.kind = Some("ask".into());
     }
     let (imgs, files) = load_attachments(c)?;
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1078,7 +1077,7 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let choice_count = ask.choices.as_ref().map(Vec::len);
 
     let seat: SeatSession = {
-        let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+        let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
         shared
             .session(&alias, &agent)
             .ok_or_else(|| fail("no seat for this channel on this daemon"))?
@@ -1392,7 +1391,7 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let kind = arg(c, "kind").unwrap_or("msg").to_owned();
     let mut extra = SendOptions::default();
     let (imgs, files) = load_attachments(c)?;
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1449,7 +1448,7 @@ async fn query(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         Checked::Refused(m) => return Err(fail(m.trim_end())),
         Checked::Sql(s) => s,
     };
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1561,7 +1560,7 @@ fn sqlite_message(e: &rusqlite::Error) -> String {
 /// The bare `channels` dashboard: the channel's status, the seats here and their presence, and
 /// what is unread (channel.ts status, through formatStatus / statusJson).
 async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1675,7 +1674,7 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         ),
     };
     let room = arg(c, "room").map(str::to_owned);
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1732,7 +1731,7 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "listen without --now isn't in the Rust daemon yet (it streams); use listen --now",
         ));
     }
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1760,6 +1759,14 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         })
         .collect();
     let data = serde_json::to_value(&u.messages).map_err(|e| fail(e.to_string()))?;
+    let seqs: Vec<i64> = u.messages.iter().map(|m| m.seq).collect();
+    crate::session::resolve::note_heard(
+        &shared.home,
+        crate::session::resolve::session_in(&c.env).as_deref(),
+        &alias,
+        &agent,
+        &seqs,
+    );
     s.commit(&shared.store, &u, None).await;
     done(lines.join("\n"), data)
 }

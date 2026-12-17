@@ -3,7 +3,6 @@
 //! follow in later changes.
 
 use super::{Out, arg, done, fail, fail_exit, pos};
-use crate::session::seat_for;
 use crate::session::send::Post;
 use crate::session::state::View;
 use crate::session::tasks::{TaskAddOpts, TaskChange, branch_areas};
@@ -88,7 +87,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
 
 /// The seat this command runs as, and its open session.
 fn seat(shared: &Arc<Shared>, c: &CmdParams) -> Result<SeatSession, Failure> {
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     shared
         .session(&alias, &agent)
         .ok_or_else(|| fail(format!("{agent} isn't in {alias}")))
@@ -1927,7 +1926,7 @@ pub async fn schedule(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "\"{raw}\" can't name a scheduled task: use letters, numbers and dashes; {SCHEDULE_USAGE}"
         )));
     }
-    let (alias, me) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, me) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &me)
         .ok_or_else(|| fail(format!("{me} isn't in {alias}")))?;

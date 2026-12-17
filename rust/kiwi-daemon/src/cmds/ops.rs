@@ -289,7 +289,7 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     };
     let force = c.args.get("force").and_then(Value::as_bool) == Some(true);
     let (alias, me) =
-        crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+        crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &me)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -455,7 +455,7 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 
 /// The seat a `seat` command names: `--channel` (or `-c`) and `--as`, or the one this folder has (as TS channelAlias).
 fn seat_of(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, String), Failure> {
-    crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)
+    crate::session::seat_for_cmd(&shared.home, c).map_err(fail)
 }
 
 /// The seat token this command was given, from its env (`KIWI_SEAT_TOKEN` or `CHANNELS_SEAT_TOKEN`).
