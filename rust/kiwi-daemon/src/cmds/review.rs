@@ -7,7 +7,6 @@ use super::stream::Frames;
 use super::{Failure, Out, arg, done, fail, pos};
 use crate::cmds::talk::parse_duration;
 use crate::session::http;
-use crate::session::seat_for;
 use crate::session::send::Post;
 use crate::session::state::Session;
 use crate::session::tasks::TaskChange;
@@ -207,7 +206,7 @@ async fn fresh_view(
     shared: &Arc<Shared>,
     c: &CmdParams,
 ) -> Result<(SeatSession, ChannelState), Failure> {
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1021,7 +1020,7 @@ async fn task_verdict(shared: &Arc<Shared>, c: &CmdParams, approve: bool) -> Out
             ..TaskChange::default()
         }
     };
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1351,7 +1350,7 @@ async fn task_landed(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     } else {
         arg(c, "note").map(str::to_string)
     };
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1446,7 +1445,7 @@ async fn task_wait(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 .ok_or_else(|| fail("--until takes how long at most, like 90m, 12h or 2d"))?,
         ),
     };
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1591,7 +1590,7 @@ async fn task_checkpoint(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             )));
         }
     }
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1664,7 +1663,7 @@ async fn task_proof(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         note: arg(c, "note").map(str::to_string),
         ..TaskChange::default()
     };
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1936,7 +1935,7 @@ async fn gate_stream(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
         return Err(fail("--link takes an http or https address"));
     }
     let tid = task_id(id);
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;

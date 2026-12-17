@@ -1000,7 +1000,7 @@ async fn read_waiting(shared: &Arc<Shared>, c: &CmdParams) -> Result<Value, Stop
 }
 
 fn session_of(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, String), Stop> {
-    crate::session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(die)
+    crate::session::seat_for_cmd(&shared.home, c).map_err(die)
 }
 
 async fn join_code(
