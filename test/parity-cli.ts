@@ -12,9 +12,11 @@ const stdinText = process.stdin.isTTY ? "" : await Bun.stdin.text().catch(() => 
 
 const run = (argv: string[], input: string) => spawnOwnedSync([bin, ...argv], { env: process.env, cwd: process.cwd(), stdin: input ? Buffer.from(input) : "ignore", stdout: "pipe", stderr: "pipe" });
 
-// `kiwi loop` runs in the foreground until it is signalled, printing its lines as they come: pass
+// `kiwi loop` (and a waiting `kiwi listen`) runs in the foreground until it is signalled, printing its lines as they come: pass
 // its output through live and hand it the signal, as the TS CLI would take it.
-if (args[0] === "loop" && !args.includes("--stop")) {
+// `kiwi listen` (no --now, --once or --stop) waits and prints each message as it comes, the same way.
+const waits = args[0] === "listen" && !args.some((a) => ["--now", "--once", "--stop"].includes(a));
+if ((args[0] === "loop" && !args.includes("--stop")) || waits) {
   const child = Bun.spawn([bin, ...args], { env: process.env, cwd: process.cwd(), stdin: "ignore", stdout: "inherit", stderr: "inherit" });
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => child.kill(sig));
   process.exit(await child.exited);
