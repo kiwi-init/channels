@@ -2069,6 +2069,10 @@ fn settle_in(
     if model != "default" {
         b.insert("model".into(), json!(model));
     }
+    // context.ts seatHere: the tmux pane this join runs in, when its process is an ancestor.
+    if let Some(place) = seats::true_place(&x) {
+        b.insert("tmux".into(), place);
+    }
     if let Some(launch) = seats::up_launch(&w.env) {
         b.insert("upKey".into(), json!(launch));
     }
