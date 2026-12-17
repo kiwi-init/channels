@@ -212,6 +212,12 @@ pub fn resolve(home: &Path, a: &Ask) -> Result<(String, String), String> {
     };
     let alias = channel_alias(&ctx, &cfg, &who, a)?;
     let name = agent_name(&ctx, &cfg, &who, a, &alias)?;
+    // `kiwi seat …` (seat.ts) names the seat with channelAlias and agentName alone: it is how a
+    // loop holds, binds and releases one, so a held seat isn't refused here.
+    let path: Vec<&str> = a.path.iter().map(String::as_str).collect();
+    if matches!(path.as_slice(), ["seat", ..] | ["agent", "seat", ..]) {
+        return Ok((alias, name));
+    }
     if seats::seat_held_away(&cfg, &alias, &name, &ctx) {
         return Err(held_text(&alias, &name));
     }
@@ -638,18 +644,55 @@ impl ListenHold {
     pub fn new(shared: &std::sync::Arc<crate::Shared>, l: Value) -> ListenHold {
         // Ids from high up, so they never meet a connection's or a hook's.
         let id = u64::MAX / 2 - LISTEN_HOLDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let seat = listen_seat(&l);
         shared.held.lock().unwrap().push((id, l));
-        ListenHold {
+        let hold = ListenHold {
             shared: shared.clone(),
             id,
+        };
+        hold.tell(seat);
+        hold
+    }
+
+    /// Tell the seat's agent whether a listener of it still runs, so its beacon says so.
+    fn tell(&self, seat: Option<(String, String)>) {
+        let Some((c, a)) = seat else { return };
+        let on = self
+            .shared
+            .held
+            .lock()
+            .map(|h| {
+                h.iter()
+                    .any(|(_, l)| listen_seat(l).as_ref() == Some(&(c.clone(), a.clone())))
+            })
+            .unwrap_or(false);
+        if let Some(h) = self.shared.agent(&c, &a) {
+            h.tell(crate::agent::Ctl::Listening(on));
         }
     }
 }
 
+/// The seat a held listener entry listens for, when it is a `listen` one.
+fn listen_seat(l: &Value) -> Option<(String, String)> {
+    if l.get("kind").and_then(Value::as_str) != Some("listen") {
+        return None;
+    }
+    Some((
+        l.get("channel")?.as_str()?.to_string(),
+        l.get("agent")?.as_str()?.to_string(),
+    ))
+}
+
 impl Drop for ListenHold {
     fn drop(&mut self) {
+        let mut seat = None;
         if let Ok(mut h) = self.shared.held.lock() {
+            seat = h
+                .iter()
+                .find(|(c, _)| *c == self.id)
+                .and_then(|(_, l)| listen_seat(l));
             h.retain(|(c, _)| *c != self.id);
         }
+        self.tell(seat);
     }
 }

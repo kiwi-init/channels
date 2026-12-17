@@ -156,6 +156,9 @@ pub enum Ctl {
     /// Another agent took this one's place: stop, but leave the seat's link and the harness
     /// to the successor.
     Replaced,
+    /// A listener of this seat started (true) or the last one ended (false): reach.ts reachOf
+    /// says "listening" while one runs.
+    Listening(bool),
 }
 
 /// What the socket server and the clock hold for one agent.
@@ -457,6 +460,19 @@ async fn run(
                         if let Some(frame) = dialer.seal_eph(seat, &f) {
                             hub.send(seat, frame);
                         }
+                    }
+                }
+                Some(Ctl::Listening(on)) => {
+                    let base = if h.spec.harness == "none" { "unreachable" } else { "running" };
+                    let reach = if on { "listening" } else { base };
+                    let changed = {
+                        let mut s = h.state.lock().unwrap();
+                        let changed = s.reach != Some(reach);
+                        s.reach = Some(reach);
+                        changed && s.link == "open"
+                    };
+                    if changed && let Some(seat) = &seat {
+                        announce(&h, seat, &hub, &*dialer, &mut last_beacon);
                     }
                 }
                 Some(Ctl::Stop) | None => break,

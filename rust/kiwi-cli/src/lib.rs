@@ -83,7 +83,8 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         // `status`, `who`, … are spellings of the dashboard, not retired names: no notice.
         let old = &args[aliases::command_index(args).unwrap_or(0)];
         // `note KEY words…` only joins its words: the same command, no notice.
-        if !aliases::is_dashboard_spelling(old) && spelling.split(' ').nth(1) != Some(old.as_str()) {
+        if !aliases::is_dashboard_spelling(old) && spelling.split(' ').nth(1) != Some(old.as_str())
+        {
             let s = Style::stderr(no_color);
             let _ = writeln!(
                 std::io::stderr(),
@@ -106,9 +107,9 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
     // nothing after it is a flag, it goes after `--` so the parser reads it as text (TS's
     // parser took any word with a space in it as text).
     if !argv.iter().any(|a| a == "--")
-        && let Some(i) = argv
-            .iter()
-            .position(|a| a.starts_with('-') && a.contains(char::is_whitespace) && !a.starts_with("--"))
+        && let Some(i) = argv.iter().position(|a| {
+            a.starts_with('-') && a.contains(char::is_whitespace) && !a.starts_with("--")
+        })
         && !argv[i + 1..].iter().any(|a| a.starts_with('-'))
     {
         argv.insert(i, "--".to_string());
@@ -142,6 +143,20 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         cli.noun,
         Some(tree::Noun::Claim(_) | tree::Noun::Release(_) | tree::Noun::Claims(_))
     ) {
+        if let Some(tree::Noun::Claim(g) | tree::Noun::Release(g) | tree::Noun::Claims(g)) =
+            &cli.noun
+            && let Some(flag) = g
+                .rest
+                .iter()
+                .map(|a| a.split('=').next().unwrap_or(a))
+                .find(|a| a.starts_with("--") && *a != "--" && !known_anywhere(&a[2..]))
+        {
+            let _ = writeln!(
+                std::io::stderr(),
+                "kiwi: unknown option {flag}; `kiwi help` lists the options"
+            );
+            return 2;
+        }
         let msg = "claims are gone: say what you're working on in the task, or post it";
         if cli.global.json {
             println!("{}", serde_json::json!({ "text": msg }));
@@ -428,7 +443,11 @@ fn refuse_gone_ask_flags(args: &[String]) -> Option<i32> {
         return None;
     }
     let names = used.join(", ");
-    let verb = if used.len() == 1 { "is gone" } else { "are gone" };
+    let verb = if used.len() == 1 {
+        "is gone"
+    } else {
+        "are gone"
+    };
     let _ = writeln!(
         std::io::stderr(),
         "kiwi: {names} {verb}, and nothing was posted. Kiwi no longer blocks a merge on the host. \
@@ -713,4 +732,15 @@ mod tests {
     fn version_is_stamped_or_the_crates() {
         assert!(!VERSION.is_empty());
     }
+}
+
+/// Whether any command of the tree takes `--NAME` (TS parses one option table for every verb,
+/// so an option some verb knows is never "unknown").
+fn known_anywhere(name: &str) -> bool {
+    fn walk(c: &clap::Command, name: &str) -> bool {
+        c.get_arguments().any(|a| {
+            a.get_long() == Some(name) || a.get_all_aliases().is_some_and(|al| al.contains(&name))
+        }) || c.get_subcommands().any(|s| walk(s, name))
+    }
+    walk(&tree::Cli::command(), name)
 }
