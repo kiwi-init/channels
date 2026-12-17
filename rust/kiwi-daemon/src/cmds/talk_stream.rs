@@ -106,13 +106,25 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
     // `once()`: a listener of this session would take the wake's place, so refuse, unless
     // a timeout makes this a bounded wait.
     if let (true, None, Some(by)) = (once_flag, timeout, &by) {
+        let mc = crate::session::resolve::mc_for(&shared.home, &c.env, &c.cwd, &alias, &agent);
         return Err(fail_exit(
             format!(
-                "Kiwi already wakes you in this session ({by}), and a listener of yours would take its place. Run `{mc} listen --now` to read what's waiting."
+                "Kiwi already wakes you in this session ({by}), and a listener of yours would take its place. Run `{mc} join` to read what's waiting."
             ),
             2,
         ));
     }
+    // While it waits, this listener is on the daemon's list, marking what it hands on read.
+    let _hold = (mode != Mode::Read).then(|| {
+        crate::session::resolve::ListenHold::new(
+            shared,
+            json!({
+                "channel": alias, "agent": agent, "kind": "listen",
+                "cwd": c.cwd.to_string_lossy(), "harness": who.harness, "session": who.session,
+                "pid": who.pid, "marks": true, "at": crate::store::now_ms(),
+            }),
+        )
+    });
 
     let started = Instant::now();
     let mut got = 0usize;

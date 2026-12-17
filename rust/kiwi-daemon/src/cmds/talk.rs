@@ -1808,5 +1808,13 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         &seqs,
     );
     s.commit(&shared.store, &u, None).await;
+    if u.messages.is_empty() {
+        let mc = crate::session::resolve::mc_for(&shared.home, &c.env, &c.cwd, &alias, &agent);
+        return Ok(json!({
+            "text": "",
+            "data": data,
+            "stderr": crate::session::resolve::nothing_unread(shared, &mc, &alias, &agent),
+        }));
+    }
     done(lines.join("\n"), data)
 }

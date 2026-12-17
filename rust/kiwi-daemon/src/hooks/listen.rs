@@ -208,15 +208,26 @@ impl Holds<'_> {
         });
         held.push((id, l));
         self.ids.push(id);
+        // The hook is the seat's listener too, one that marks nothing read (tune's holdListening).
+        let id = u64::MAX - HOLDS.fetch_add(1, Ordering::Relaxed);
+        held.push((
+            id,
+            json!({
+                "channel": seat.alias, "agent": seat.agent, "kind": "listen", "harness": who.harness,
+                "session": session, "pid": who.pid, "proc": { "pid": std::process::id() },
+                "marks": false, "at": crate::store::now_ms(),
+            }),
+        ));
+        self.ids.push(id);
         Ok(())
     }
 
-    /// Give the last slot taken back.
+    /// Give the last slot taken back, with its listener entry.
     fn release_last(&mut self) {
-        if let Some(id) = self.ids.pop()
-            && let Ok(mut held) = self.shared.held.lock()
-        {
-            held.retain(|(c, _)| *c != id);
+        let n = self.ids.len().saturating_sub(2);
+        let gone: Vec<u64> = self.ids.drain(n..).collect();
+        if let Ok(mut held) = self.shared.held.lock() {
+            held.retain(|(c, _)| !gone.contains(c));
         }
     }
 }
