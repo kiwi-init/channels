@@ -914,6 +914,9 @@ fn well_formed_area(a: &str) -> bool {
 /// `ask-human` (messaging.ts `ask-human`): escalate a decision, or a step only a person can
 /// do, to the channel's people or to the Lead.
 async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if let Some(raw) = arg(c, "close") {
+        return close_ask(shared, c, raw).await;
+    }
     let body = body_text(c, 0).unwrap_or_default();
     if body.trim().is_empty() {
         return Err(fail(ASK_USAGE));
@@ -1804,6 +1807,11 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();
     let state = &view.state;
+    if let Some(t) = task
+        && !state.tasks.contains_key(&t)
+    {
+        return Err(fail(format!("no task T{t}")));
+    }
     // Below the compaction only with --all, a task or a room (TS log).
     let since = if all || task.is_some() || room.is_some() {
         0
@@ -1826,7 +1834,20 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .iter()
         .filter(|m| m.seq > since)
         .filter(|m| !ignored(state.trust.get(&m.seq).copied()))
-        .filter(|m| task.is_none_or(|t| m.task == Some(t)))
+        .filter(|m| {
+            // messageCommands.log inTask: placed in the task's thread, the task itself, or an
+            // event about it.
+            task.is_none_or(|t| {
+                m.task == Some(t)
+                    || m.seq == t
+                    || matches!(state.place_of.get(&m.seq), Some(kiwi_core::state::Place::Task { task }) if *task == t)
+                    || m.ev
+                        .as_ref()
+                        .and_then(|e| e.get("task"))
+                        .and_then(Value::as_i64)
+                        == Some(t)
+            })
+        })
         .filter(|m| {
             room.as_deref().is_none_or(|r| {
                 m.room
@@ -1949,4 +1970,55 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         }));
     }
     done(lines.join("\n"), data)
+}
+
+/// `ask-human --close N "why"` (messaging.ts): close your own open ask once its answer came
+/// some other way, so it leaves Needs you.
+async fn close_ask(shared: &Arc<Shared>, c: &CmdParams, raw: &str) -> Out {
+    let ask: i64 = raw
+        .trim_start_matches('#')
+        .parse()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| {
+            fail("usage: kiwi ask-human --close N \"why\": closes your ask #N once you have its answer some other way")
+        })?;
+    let why = body_text(c, 0).unwrap_or_default().trim().to_owned();
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let view = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let Some(open) = view.state.open_asks.iter().find(|a| a.seq == ask) else {
+        return Err(fail(format!(
+            "#{ask} isn't an open ask: it's answered, closed, or not a question"
+        )));
+    };
+    if open.from != s.me() {
+        return Err(fail(format!(
+            "#{ask} is {}'s ask: only who asked closes it (answer it with kiwi reply {ask} \"…\")",
+            open.from
+        )));
+    }
+    s.close_ask(
+        &shared.store,
+        ask,
+        (!why.is_empty()).then_some(why.as_str()),
+    )
+    .await
+    .map_err(|e| fail(e.text()))?;
+    let tail = if why.is_empty() {
+        String::new()
+    } else {
+        format!(": {why}")
+    };
+    done(
+        format!("closed #{ask}{tail}; it leaves Needs you"),
+        json!({ "ask": ask }),
+    )
 }

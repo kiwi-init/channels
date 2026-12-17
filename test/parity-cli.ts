@@ -12,7 +12,13 @@ const args = process.argv.slice(2);
 // `channels` is the Rust CLI's name and `kiwi` its old one: the same command. The tests were
 // written against the TS kiwi run from source, so the Rust binary names itself as that run
 // does (KIWI_PARITY_MC, read by the daemon's mc_bin) and its "channels:" notes read "kiwi:".
-process.env["KIWI_PARITY_MC"] = [process.execPath, join(import.meta.dir, "..", "src", "cli", "main.ts")].map((s) => `'${s}'`).join(" ");
+// It picks as TS's mcBin does: `kiwi` when one is on PATH, else the installed one, else the source run.
+const installedKiwi = join(process.env["HOME"] ?? "", ".kiwi", "bin", "kiwi");
+process.env["KIWI_PARITY_MC"] = Bun.which("kiwi")
+  ? "kiwi"
+  : existsSync(installedKiwi)
+    ? installedKiwi
+    : [process.execPath, join(import.meta.dir, "..", "src", "cli", "main.ts")].map((s) => `'${s}'`).join(" ");
 const kiwiNamed = (line: string) => line.replace(/^channels: /, "kiwi: ");
 const stdinText = process.stdin.isTTY ? "" : await Bun.stdin.text().catch(() => "");
 

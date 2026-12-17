@@ -252,6 +252,18 @@ pub fn plan(
         .iter()
         .filter_map(|b| {
             let (al, ag) = (alias(b).to_string(), s(b, "as")?.to_string());
+            // A seat that can't open (its key is gone) gives its slot back, so the next hook
+            // listens for it once it can (listen.ts openSeats).
+            let room = cfg
+                .get("channels")
+                .and_then(|c| c.get(&al))
+                .and_then(|c| c.get("roomId"))
+                .and_then(Value::as_str);
+            if let Some(room) = room
+                && !crate::session::people::identities_in(home, room).contains(&ag)
+            {
+                return None;
+            }
             let mc = if many {
                 format!("{mc} {} {}", channel_option(&al), as_option(&ag))
             } else {
@@ -284,6 +296,7 @@ pub fn plan(
         transcript: None,
         stop_active: false,
         acked,
+        cwd: None,
     };
     (HookResult::default(), Some(plan))
 }

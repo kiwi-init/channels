@@ -181,3 +181,66 @@ pub async fn wake(home: &Path, alias: &str, agent: &str, unread: usize, cursor: 
     );
     true
 }
+
+/// How a joined seat (no harness the daemon runs) is woken now, as `wake` says it (wake.ts
+/// pathOf, then pulledPath while one of its listeners runs on this daemon): "wakes via …" or
+/// "can't be woken: why".
+pub fn joined_how(shared: &crate::Shared, alias: &str, agent: &str) -> String {
+    use kiwi_core::wake::{PullSeat, WakeExtensions, pulled_path, via_of, wake_words};
+    let attached = shared.held.lock().is_ok_and(|h| {
+        h.iter().any(|(_, l)| {
+            l.get("kind").and_then(Value::as_str) == Some("listen")
+                && l.get("channel").and_then(Value::as_str) == Some(alias)
+                && l.get("agent").and_then(Value::as_str) == Some(agent)
+        })
+    });
+    let cfg = crate::hooks::config::load(&shared.home).unwrap_or_default();
+    let rec = record_for(&cfg, alias, agent);
+    let env = daemon_env();
+    let record = rec.as_ref().map(|r| {
+        let s = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
+        let harness = s("harness").and_then(|h| WakeHarness::parse(&h));
+        let pid = r
+            .get("pid")
+            .and_then(Value::as_u64)
+            .and_then(|p| u32::try_from(p).ok());
+        WakeRecord {
+            harness,
+            session: s("session"),
+            harness_session: s("harnessSession"),
+            served: harness == Some(WakeHarness::Kimi)
+                && pid.is_some_and(|p| kimi_server(&env, p).is_some()),
+            held: r.get("hold").is_some(),
+            tmux_pane: r
+                .get("tmux")
+                .and_then(|t| t.get("pane"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        }
+    });
+    let as_env: serde_json::Map<String, Value> =
+        env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+    let claude_hooks = {
+        let dir = crate::loops::claude::claude_dir(&env.clone().into_iter().collect());
+        std::fs::read_to_string(dir.join("settings.json")).is_ok_and(|t| t.contains("hook listen"))
+    };
+    let webhook = cfg
+        .get("wakeHooks")
+        .and_then(|h| h.get(wake_key(alias, agent)))
+        .is_some_and(Value::is_object);
+    let ext = WakeExtensions {
+        pi: crate::cmds::tools::extra_installed("pi", &as_env),
+        mimo: crate::cmds::tools::extra_installed("mimo", &as_env),
+    };
+    let path = wake_path(record.as_ref(), claude_hooks, webhook, ext);
+    let seat = record.as_ref().map(|r| PullSeat {
+        harness: r.harness,
+        held: r.held,
+    });
+    let path = pulled_path(&path, seat.as_ref(), attached);
+    match (&path, via_of(&path)) {
+        (_, Some(via)) => format!("wakes via {}", wake_words(via)),
+        (WakePath::None { why }, None) => format!("can't be woken: {why}"),
+        _ => "can't be woken".into(),
+    }
+}
