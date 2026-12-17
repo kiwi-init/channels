@@ -12,6 +12,7 @@
 
 pub mod answer;
 pub mod config;
+pub mod delivered;
 pub mod here;
 pub mod listen;
 pub mod marks;
@@ -153,6 +154,21 @@ async fn read_answers(shared: &Arc<Shared>, plan: &Plan) -> Vec<HookAnswer> {
         let mut s = s.lock().await;
         s.look_again();
         let store = &shared.store;
+        // commitDelivered: what the listener handed this session is read, and not handed again.
+        if let Some(session) = plan.who.session.as_deref() {
+            let pid = if plan.who.harness.as_deref() == Some("claude") {
+                plan.who.pid
+            } else {
+                None
+            };
+            let (upto, files) = delivered::handed(&plan.home, alias, agent, session, pid);
+            if upto > 0 {
+                s.commit_delivered(store, upto).await;
+                for f in files {
+                    let _ = std::fs::remove_file(f);
+                }
+            }
+        }
         let real = plan.real.as_deref();
         if let Some(place) = &plan.place {
             let _ = s.refresh_where(store, place, plan.fresh, real).await;

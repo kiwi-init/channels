@@ -1675,6 +1675,7 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         ),
     };
     let room = arg(c, "room").map(str::to_owned);
+    let all = c.args.get("all").and_then(Value::as_bool) == Some(true);
     let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
@@ -1687,9 +1688,27 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();
     let state = &view.state;
+    // Below the compaction only with --all, a task or a room (TS log).
+    let since = if all || task.is_some() || room.is_some() {
+        0
+    } else {
+        state.compact.as_ref().map_or(0, |c| c.through)
+    };
+    let mut out = json!({});
+    if since > 0 {
+        let note = format!(
+            "(history compacted through #{since}: kiwi compact shows the summary, kiwi log --all everything)"
+        );
+        if c.json {
+            out["stderr"] = Value::String(note);
+        } else {
+            out["text"] = Value::String(note);
+        }
+    }
     let shown: Vec<&kiwi_core::wire::Message> = view
         .messages
         .iter()
+        .filter(|m| m.seq > since)
         .filter(|m| !ignored(state.trust.get(&m.seq).copied()))
         .filter(|m| task.is_none_or(|t| m.task == Some(t)))
         .filter(|m| {
@@ -1716,15 +1735,29 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .collect::<Vec<_>>()
         .join("\n");
     if c.json {
-        // JSON Lines: one message per line, each with its holds (#2545).
+        // JSON Lines: one message per line, each with its holds (#2545); the compaction note
+        // stays on stderr.
         let lines: Vec<String> = last
             .iter()
             .map(|m| serde_json::to_string(m).map_err(|e| fail(e.to_string())))
             .collect::<Result<_, _>>()?;
-        return Ok(json!({ "text": lines.join("\n"), "lines": true }));
+        out["text"] = Value::String(lines.join("\n"));
+        out["lines"] = Value::Bool(true);
+        return Ok(out);
     }
-    let data = serde_json::to_value(last).map_err(|e| fail(e.to_string()))?;
-    done(text, data)
+    let note = out
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let text = match (note.is_empty(), text.is_empty()) {
+        (false, false) => format!("{note}\n{text}"),
+        (false, true) => note,
+        _ => text,
+    };
+    out["text"] = Value::String(text);
+    out["data"] = serde_json::to_value(last).map_err(|e| fail(e.to_string()))?;
+    Ok(out)
 }
 
 /// `listen --now`: every unread message, rendered as delivered, then marked read. Only the
@@ -1749,6 +1782,7 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         all: c.args.get("all").and_then(Value::as_bool) == Some(true),
         chat: c.args.get("chat").and_then(Value::as_bool) == Some(true),
         room: arg(c, "room").map(str::to_owned),
+        thread: super::talk_stream::thread_arg(c)?,
         ..Default::default()
     };
     let u = s
