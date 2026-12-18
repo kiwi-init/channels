@@ -2030,6 +2030,59 @@ mod tests {
         );
     }
 
+    // wake-codex-take.test.ts's app-server: JSON-RPC over a WebSocket on the control socket
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_live_app_server_speaks_json_rpc_on_the_control_socket() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+        let dir = tempfile::tempdir().unwrap();
+        let socket = control_socket(dir.path());
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let mut seen = vec![];
+            while let Some(Ok(Message::Text(t))) = ws.next().await {
+                let m: Value = serde_json::from_str(&t).unwrap();
+                let method = m["method"].as_str().unwrap().to_owned();
+                seen.push(method.clone());
+                let Some(id) = m.get("id").cloned() else {
+                    continue;
+                };
+                let answer = if method == "thread/queue/start" {
+                    json!({ "id": id, "error": { "code": -32000, "message": "thread has an Active or pending turn" } })
+                } else {
+                    json!({ "id": id, "result": { "ok": method } })
+                };
+                ws.send(Message::Text(answer.to_string())).await.unwrap();
+            }
+            seen
+        });
+        let mut conn = AppServer::open(&socket).await.unwrap();
+        assert_eq!(
+            conn.call("thread/resume", json!({ "threadId": THREAD }))
+                .await,
+            Ok(json!({ "ok": "thread/resume" }))
+        );
+        let err = conn
+            .call("thread/queue/start", json!({ "threadId": THREAD }))
+            .await
+            .unwrap_err();
+        assert!(queue_already_running(&err));
+        drop(conn);
+        assert_eq!(
+            server.await.unwrap(),
+            [
+                "initialize",
+                "initialized",
+                "thread/resume",
+                "thread/queue/start"
+            ]
+        );
+    }
+
     fn p(pid: u32, ppid: u32, start: Option<i64>, args: &str) -> Proc {
         Proc {
             pid,
