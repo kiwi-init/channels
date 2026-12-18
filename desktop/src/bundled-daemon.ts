@@ -59,7 +59,16 @@ export async function kiwiCli(): Promise<string> {
 
 const outdated = (hello: HelloResult): boolean => !!kiwiBin && compareVersions(hello.version, kiwiBin.version) < 0;
 
-async function ensureDaemon(): Promise<HelloResult | null> {
+let starting: Promise<HelloResult | null> | null = null;
+
+function ensureDaemon(): Promise<HelloResult | null> {
+  starting ??= startDaemon().finally(() => {
+    starting = null;
+  });
+  return starting;
+}
+
+async function startDaemon(): Promise<HelloResult | null> {
   const home = kiwiHome();
   const running = await daemonHello(home);
   if (running && !outdated(running)) return running;
