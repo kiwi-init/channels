@@ -8,7 +8,7 @@ import { Icon } from "~/kit/icons"
 import { memberOf, type Channel } from "~/model"
 import { setsSchedules } from "@kiwi/core/schedule-trust.ts"
 import { useApp } from "~/nav"
-import { useNow } from "~/kit/time"
+import { dateFormat, useNow, weekdayName } from "~/kit/time"
 
 import { radioKeys } from "./radio-keys"
 
@@ -19,7 +19,7 @@ const REPEATS: readonly Repeat[] = ["daily", "weekdays", "weekends", "days", "ho
 
 const localZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 
-const dayName = (d: Day): string => new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(new Date(Date.UTC(2026, 11, 13 + ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(d), 12)))
+const dayName = (d: Day): string => weekdayName(["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(d))
 
 function repeatOf(w: When): Repeat {
   if (w.kind === "hourly") return "hourly"
@@ -41,7 +41,7 @@ function whenWords(w: When): string {
   return t("v2.sched.when.at", { days, time: w.at })
 }
 
-const stamp = (at: number): string => new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(at))
+const stamp = (at: number): string => dateFormat({ weekday: "short", hour: "2-digit", minute: "2-digit" }).format(at)
 
 export function SchedulesPage({ channel }: { channel: Channel }) {
   const { app } = useApp()

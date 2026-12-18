@@ -14,6 +14,19 @@ const locales = (): string[] => {
 
 let clocks: { lang: string; format: Intl.DateTimeFormat } | null = null
 
+const formats = new Map<string, Intl.DateTimeFormat>()
+
+export function dateFormat(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locales().join()}|${JSON.stringify(options)}`
+  let format = formats.get(key)
+  if (!format) formats.set(key, (format = new Intl.DateTimeFormat(locales(), options)))
+  return format
+}
+
+const SUNDAY = Date.UTC(2026, 11, 13, 12)
+
+export const weekdayName = (fromSunday: number): string => dateFormat({ weekday: "short", timeZone: "UTC" }).format(SUNDAY + fromSunday * DAY)
+
 export function clock(at: number): string {
   const lang = locales().join()
   if (clocks?.lang !== lang) clocks = { lang, format: new Intl.DateTimeFormat(locales(), { hour: "numeric", minute: "2-digit" }) }
