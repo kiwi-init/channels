@@ -122,7 +122,7 @@ async function run(browser: Browser): Promise<string | null> {
 
 const problems: string[] = [];
 const one = engine;
-const browser = one === "chromium" ? await chromium.launch() : await webkit.launch();
+const browser = one === "chromium" ? await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined }) : await webkit.launch();
 try {
   const bad = await run(browser);
   if (bad) problems.push(`${one}: ${bad}`);
