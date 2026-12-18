@@ -245,12 +245,12 @@ pub fn reach_facts(env: &Env, who: &Here, webhook: bool) -> ReachFacts {
     ReachFacts {
         headless: false,
         kimi_served: kimi_served(env, who),
-        path: wake_path(
+        path: crate::seat_wake::dispatchable(wake_path(
             record.as_ref(),
             hooks_listen(env, who),
             webhook,
             WakeExtensions::default(),
-        ),
+        )),
     }
 }
 
@@ -409,5 +409,34 @@ mod tests {
         ]);
         assert!(!hooks_listen(&old, &who));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn join_promises_a_wake_only_by_a_path_this_daemon_sends() {
+        use kiwi_core::hook_text::reach::{how_messages_reach_you, woken_by};
+        let tell = |harness: &str, session: &str| {
+            let who = Here {
+                harness: Some(harness.into()),
+                session: Some(session.into()),
+                pid: None,
+                model: None,
+            };
+            let facts = reach_facts(&env(&[]), &who, false);
+            (
+                how_messages_reach_you("kiwi", true, harness_of(&who), &facts),
+                woken_by(true, &facts),
+            )
+        };
+        let (codex, codex_by) = tell("codex", "01a1e000-0000-7000-8000-000000000001");
+        assert_eq!(
+            codex,
+            "Kiwi wakes you in this session when a message for you arrives (codex queue). Don't keep a listener running."
+        );
+        assert_eq!(codex_by.as_deref(), Some("codex queue"));
+        let (opencode, opencode_by) = tell("opencode", "ses_1");
+        assert!(opencode.starts_with(
+            "Kiwi can't wake you in this session: this daemon can't wake it via OpenCode's service yet."
+        ));
+        assert_eq!(opencode_by, None);
     }
 }
