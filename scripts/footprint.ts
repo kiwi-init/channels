@@ -454,7 +454,24 @@ export function report(findings: Finding[], notes: string[], extra: string): str
   ].join("\n");
 }
 
+const USAGE = `What Channels costs a user's computer: installs the app (or kiwi alone) in a fresh home, runs a channel of agents through spawn, work and end, quits, and checks scripts/footprint-budgets.json.
+
+  bun scripts/footprint.ts --app Channels.AppImage | --cli dist/kiwi [--agents 4] [--minutes 3] [--blob 40] [--budgets file] [--out dir] [--keep]
+
+  --app      the packaged app to install (an AppImage, Channels.app on a Mac, Channels-Setup.exe on Windows)
+  --cli      a kiwi binary instead of the app
+  --agents   agents in the channel, the coordinator included (at least 2)
+  --minutes  how long the agents work
+  --blob     MB each worker writes into its node_modules
+  --budgets  the budgets file to judge against
+  --out      a folder for footprint.md and footprint.json
+  --keep     keep the temp home afterwards, to look inside it`;
+
 async function main(): Promise<void> {
+  if (process.argv.includes("--help") || process.argv.includes("-h")) {
+    console.log(USAGE);
+    process.exit(0);
+  }
   const { values } = parseArgs({
     options: {
       app: { type: "string" },
@@ -467,7 +484,10 @@ async function main(): Promise<void> {
       keep: { type: "boolean", default: false },
     },
   });
-  if (!values.app && !values.cli) throw new Error("usage: bun scripts/footprint.ts --app Channels.AppImage | --cli dist/kiwi [--agents 4] [--minutes 3] [--out dir]");
+  if (!values.app && !values.cli) {
+    console.error(USAGE);
+    process.exit(2);
+  }
   const agents = Math.max(2, Number(values.agents));
   const workMs = Number(values.minutes) * 60_000;
   const budgets = JSON.parse(fs.readFileSync(values.budgets, "utf8")) as Budgets;
