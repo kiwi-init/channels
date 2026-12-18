@@ -180,7 +180,7 @@ export function withControls(draw: Draw, parts: Parts): Draw {
         <CopyChip
           key={key}
           label={label}
-          ariaLabel={did.label ?? t("chat.markdown.copy.text", { text: label })}
+          ariaLabel={did.label ? (did.label.includes(label) ? did.label : `${did.label} ${label}`) : t("chat.markdown.copy.text", { text: label })}
           title={did.tip ?? did.label ?? t("chat.markdown.copy")}
           onPress={() => tools.press(did.url)}
         />
