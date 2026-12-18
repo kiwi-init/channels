@@ -309,6 +309,7 @@ jobs:
           bun scripts/ui-people-you.ts --dist ui/dist
           bun scripts/ui-edit-delete.ts --dist ui/dist
           bun scripts/ui-drag-regions.ts --dist ui/dist
+          bun scripts/ui-v2-grip.ts --dist ui/dist
           bun scripts/ui-undo.ts --dist ui/dist --browser chromium
           bun scripts/ui-person-click.ts --dist ui/dist --browser chromium
           bun scripts/ui-own-tools.ts --dist ui/dist --browser chromium
