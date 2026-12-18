@@ -72,7 +72,10 @@ export async function kiwiCli(): Promise<string> {
 
 const outdated = (hello: HelloResult): boolean => !!kiwiBin && compareVersions(hello.version, kiwiBin.version) < 0;
 
-type DaemonAttempt = { spawned: false; hello: HelloResult } | { spawned: true; hello: HelloResult | null };
+interface DaemonAttempt {
+  spawned: boolean;
+  hello: HelloResult | null;
+}
 
 let starting: Promise<DaemonAttempt> | null = null;
 
@@ -95,14 +98,14 @@ async function startDaemon(): Promise<DaemonAttempt> {
     await daemonStop(home);
     for (let i = 0; i < 20 && (await daemonHello(home, 500)); i++) await new Promise((r) => setTimeout(r, 250));
   }
-  spawnDaemon(kiwiBin?.path ?? (await runnableKiwi()), home, store.relayUrl);
+  const spawned = spawnDaemon(kiwiBin?.path ?? (await runnableKiwi()), home, store.relayUrl);
   const until = Date.now() + 10_000;
   for (;;) {
     const hello = await daemonHello(home);
-    if (hello && !outdated(hello)) return { spawned: true, hello };
+    if (hello && !outdated(hello)) return { spawned, hello };
     if (Date.now() > until) {
       if (hello) noteDaemon(`an older daemon (${hello.version}) was asked to stop and still answers; Channels ${kiwiBin?.version ?? ""} keeps asking it to give way`);
-      return { spawned: true, hello: null };
+      return { spawned, hello: null };
     }
     await new Promise((r) => setTimeout(r, 250));
   }
