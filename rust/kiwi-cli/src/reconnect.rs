@@ -183,6 +183,9 @@ fn listen_as(
     let mut seat = Map::new();
     seat.insert("channel".into(), Value::String(alias.into()));
     seat.insert("as".into(), Value::String(name.into()));
+    if let Some(h) = args(body).and_then(|a| a.get("harness")) {
+        seat.insert("harness".into(), h.clone());
+    }
     if bounded {
         seat.insert("once".into(), Value::Bool(true));
     }
@@ -346,7 +349,10 @@ mod tests {
         let (next, listen) = plan.after_loss(&b, 1).unwrap();
         assert_eq!(next, Plan::Listen { bounded: false });
         assert_eq!(listen["path"], json!(["listen"]));
-        assert_eq!(listen["args"], json!({"channel": "proj", "as": "fox"}));
+        assert_eq!(
+            listen["args"],
+            json!({"channel": "proj", "as": "fox", "harness": "grok"})
+        );
         assert_eq!(listen["cwd"], "/w");
         assert_eq!(listen["env"], json!({"A": "1"}));
     }
@@ -368,7 +374,7 @@ mod tests {
         assert_eq!(listen["path"], json!(["listen"]));
         assert_eq!(
             listen["args"],
-            json!({"channel": "proj", "as": "fox", "once": true})
+            json!({"channel": "proj", "as": "fox", "harness": "mcode", "once": true})
         );
         assert!(plan.after_loss(&b, 1).is_none());
     }
