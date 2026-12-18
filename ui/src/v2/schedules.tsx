@@ -10,9 +10,12 @@ import { setsSchedules } from "@kiwi/core/schedule-trust.ts"
 import { useApp } from "~/nav"
 import { useNow } from "~/kit/time"
 
+import { radioKeys } from "./radio-keys"
+
 const DAY_ORDER: Day[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 const WEEKDAYS: Day[] = ["mon", "tue", "wed", "thu", "fri"]
 type Repeat = "daily" | "weekdays" | "weekends" | "days" | "hourly"
+const REPEATS: readonly Repeat[] = ["daily", "weekdays", "weekends", "days", "hourly"]
 
 const localZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 
@@ -184,9 +187,17 @@ function ScheduleForm({ initial, taken, onCancel, onSave, onRemove }: { initial?
       </label>
       <div className="v2-sched-field">
         <span>{t("v2.sched.repeat")}</span>
-        <div className="v2-sched-chips" role="radiogroup" aria-label={t("v2.sched.repeat")}>
-          {(["daily", "weekdays", "weekends", "days", "hourly"] as const).map((r) => (
-            <button key={r} type="button" role="radio" aria-checked={repeat === r} className={cx("v2-sched-chip", repeat === r && "is-on")} onClick={() => setRepeat(r)}>
+        <div className="v2-sched-chips" role="radiogroup" aria-label={t("v2.sched.repeat")} onKeyDown={radioKeys(REPEATS, repeat, setRepeat)}>
+          {REPEATS.map((r) => (
+            <button
+              key={r}
+              type="button"
+              role="radio"
+              aria-checked={repeat === r}
+              tabIndex={repeat === r ? 0 : -1}
+              className={cx("v2-sched-chip", repeat === r && "is-on")}
+              onClick={() => setRepeat(r)}
+            >
               {t(`v2.sched.repeat.${r}`)}
             </button>
           ))}
