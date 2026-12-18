@@ -1835,6 +1835,7 @@ mod tests {
         assert_eq!(rows(dir.path())[0][5..7], ["failed", "no answer in 60 s"]);
     }
 
+    #[cfg(unix)]
     fn live(home: &Path, limit: Duration) -> Live {
         Live::new(
             home,
