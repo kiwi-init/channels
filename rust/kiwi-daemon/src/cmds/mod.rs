@@ -10,7 +10,7 @@
 //! | `join.rs` | channel join, channel create | join.ts, admin.ts (create is the app's now) |
 //! | `people.rs` | channel, me | channel.ts (rooms, leave, use, icon), profile.ts, setup.ts (login, unpair), up.ts |
 //! | `admin.rs` | admin (all subcommands) | admin.ts, lead.ts |
-//! | `ops.rs` | agent (show, fork, invite, log, switch, harnesses, runner, loop, seat, hold), schedule run | spawn.ts (fork, invite), run.ts, runner.ts, seat.ts, harnesses.ts, loop.ts |
+//! | `ops.rs`, `seat_list.rs` | agent (show, fork, invite, log, switch, harnesses, runner, loop, seat, hold), schedule run | spawn.ts (fork, invite), run.ts, runner.ts, seat.ts, seat-list.ts, shared-seats.ts, harnesses.ts, loop.ts |
 //! | `tools.rs` | hooks, doctor, update | hooks.ts, tools.ts, setup.ts (cleanup) |
 //! | `up/` | channel up (all but `--seat`, which runs in the CLI) | up.ts, src/up/ |
 
@@ -25,6 +25,7 @@ pub mod review;
 pub mod run;
 pub mod runner;
 pub mod saved;
+pub mod seat_list;
 pub mod shrink;
 pub mod spawn;
 pub mod stream;

@@ -292,7 +292,7 @@ fn start_of(at: &SeatAt, b: &Record, io: &PlanIo) -> SeatPlan {
     )
 }
 
-fn primary(group: &[(String, Record)]) -> &(String, Record) {
+pub(crate) fn primary(group: &[(String, Record)]) -> &(String, Record) {
     let mut best = &group[0];
     for p in &group[1..] {
         if truthy(&best.1, "hold") {
