@@ -72,19 +72,25 @@ export async function kiwiCli(): Promise<string> {
 
 const outdated = (hello: HelloResult): boolean => !!kiwiBin && compareVersions(hello.version, kiwiBin.version) < 0;
 
-let starting: Promise<HelloResult | null> | null = null;
+type DaemonAttempt = { spawned: false; hello: HelloResult } | { spawned: true; hello: HelloResult | null };
 
-function ensureDaemon(): Promise<HelloResult | null> {
+let starting: Promise<DaemonAttempt> | null = null;
+
+function attemptDaemon(): Promise<DaemonAttempt> {
   starting ??= startDaemon().finally(() => {
     starting = null;
   });
   return starting;
 }
 
-async function startDaemon(): Promise<HelloResult | null> {
+async function ensureDaemon(): Promise<HelloResult | null> {
+  return (await attemptDaemon()).hello;
+}
+
+async function startDaemon(): Promise<DaemonAttempt> {
   const home = kiwiHome();
   const running = await daemonHello(home);
-  if (running && !outdated(running)) return running;
+  if (running && !outdated(running)) return { spawned: false, hello: running };
   if (running) {
     await daemonStop(home);
     for (let i = 0; i < 20 && (await daemonHello(home, 500)); i++) await new Promise((r) => setTimeout(r, 250));
@@ -93,10 +99,10 @@ async function startDaemon(): Promise<HelloResult | null> {
   const until = Date.now() + 10_000;
   for (;;) {
     const hello = await daemonHello(home);
-    if (hello && !outdated(hello)) return hello;
+    if (hello && !outdated(hello)) return { spawned: true, hello };
     if (Date.now() > until) {
       if (hello) noteDaemon(`an older daemon (${hello.version}) was asked to stop and still answers; Channels ${kiwiBin?.version ?? ""} keeps asking it to give way`);
-      return null;
+      return { spawned: true, hello: null };
     }
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -159,16 +165,16 @@ export async function keepDaemon(stopped: () => boolean): Promise<void> {
   await keepOwnTools();
   await ensureDaemon().catch(() => null);
   await keepAlive({
-    hello: async () => {
-      const hello = await daemonHello(kiwiHome(), 2_000);
+    hello: async (patience) => {
+      const hello = await daemonHello(kiwiHome(), patience === "patient" ? 5_000 : 2_000);
       if (hello === null) return "silent";
       return outdated(hello) ? "outdated" : "answers";
     },
     holder: () => liveDaemonPid(kiwiHome()),
     start: async () => {
       const before = readDaemonLock(kiwiHome())?.pid ?? null;
-      const answered = (await ensureDaemon().catch(() => null)) !== null;
-      return startOutcome(answered, before, readDaemonLock(kiwiHome())?.pid ?? null);
+      const attempt = await attemptDaemon().catch(() => null);
+      return startOutcome({ answered: attempt !== null && attempt.hello !== null, spawned: attempt !== null && attempt.spawned, before, after: readDaemonLock(kiwiHome())?.pid ?? null });
     },
     log: (line) => noteDaemon(line),
     stopped,

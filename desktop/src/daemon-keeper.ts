@@ -4,10 +4,19 @@ const MAX_RETRY_MS = 5 * 60_000;
 
 export type HelloCheck = "answers" | "outdated" | "silent";
 
+export type Patience = "quick" | "patient";
+
+export interface StartFacts {
+  answered: boolean;
+  spawned: boolean;
+  before: number | null;
+  after: number | null;
+}
+
 export type StartResult = { kind: "started" } | { kind: "same" } | { kind: "failed" };
 
 export interface KeeperDeps {
-  hello: () => Promise<HelloCheck>;
+  hello: (patience: Patience) => Promise<HelloCheck>;
   holder: () => number | null;
   start: () => Promise<StartResult>;
   log: (line: string) => void;
@@ -17,10 +26,10 @@ export interface KeeperDeps {
 
 export const retryAfter = (failures: number): number => Math.min(FIRST_RETRY_MS * 2 ** Math.max(0, failures - 1), MAX_RETRY_MS);
 
-export function startOutcome(answered: boolean, before: number | null, after: number | null): StartResult {
-  if (!answered) return { kind: "failed" };
-  if (after === null) return before === null ? { kind: "started" } : { kind: "same" };
-  return after === before ? { kind: "same" } : { kind: "started" };
+export function startOutcome(f: StartFacts): StartResult {
+  if (!f.answered) return { kind: "failed" };
+  if (!f.spawned) return { kind: "same" };
+  return f.after !== null && f.after === f.before ? { kind: "same" } : { kind: "started" };
 }
 
 export async function keepAlive(d: KeeperDeps): Promise<void> {
@@ -29,14 +38,14 @@ export async function keepAlive(d: KeeperDeps): Promise<void> {
   while (!d.stopped()) {
     await d.wait(failures ? retryAfter(failures) : CHECK_EVERY_MS);
     if (d.stopped()) return;
-    const hello = await d.hello();
+    const hello = await d.hello("quick");
     if (hello === "answers") {
       failures = 0;
       slow = null;
       continue;
     }
     const holder = hello === "silent" ? d.holder() : null;
-    if (holder !== null) {
+    if (holder !== null && (await d.hello("patient")) !== "outdated") {
       if (holder !== slow) d.log(`the daemon (pid ${holder}) is slow to answer; leaving it running`);
       slow = holder;
       failures = 0;

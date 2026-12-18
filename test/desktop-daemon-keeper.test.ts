@@ -4,18 +4,18 @@ import os from "node:os";
 import path from "node:path";
 
 import { liveDaemonPid, readDaemonLock } from "../desktop/src/daemon-client.ts";
-import { CHECK_EVERY_MS, keepAlive, retryAfter, startOutcome, type HelloCheck, type StartResult } from "../desktop/src/daemon-keeper.ts";
+import { CHECK_EVERY_MS, keepAlive, retryAfter, startOutcome, type HelloCheck, type Patience, type StartResult } from "../desktop/src/daemon-keeper.ts";
 
 const STARTED: StartResult = { kind: "started" };
 const SAME: StartResult = { kind: "same" };
 const FAILED: StartResult = { kind: "failed" };
 
-function harness(answers: HelloCheck[], starts: StartResult[], rounds: number, holders: (number | null)[] = []) {
+function harness(answers: HelloCheck[], starts: StartResult[], rounds: number, holders: (number | null)[] = [], patient: HelloCheck[] = []) {
   const waits: number[] = [];
   const log: string[] = [];
   let started = 0;
   const d = {
-    hello: async (): Promise<HelloCheck> => answers.shift() ?? "answers",
+    hello: async (patience: Patience): Promise<HelloCheck> => (patience === "quick" ? (answers.shift() ?? "answers") : (patient.shift() ?? "silent")),
     holder: () => holders.shift() ?? null,
     start: async () => {
       started++;
@@ -78,13 +78,23 @@ test("a start that finds the same daemon answering late logs no restart", async 
   expect(h.waits.slice(0, 2)).toEqual([CHECK_EVERY_MS, CHECK_EVERY_MS]);
 });
 
-test("a start is a new daemon only when the lock's pid changed or there was none before", () => {
-  expect(startOutcome(true, 4242, 4242)).toEqual(SAME);
-  expect(startOutcome(true, 4242, 5151)).toEqual(STARTED);
-  expect(startOutcome(true, null, 5151)).toEqual(STARTED);
-  expect(startOutcome(true, null, null)).toEqual(STARTED);
-  expect(startOutcome(true, 4242, null)).toEqual(SAME);
-  expect(startOutcome(false, null, 5151)).toEqual(FAILED);
+test("a start is a new daemon only when one was spawned, something answers and the lock doesn't show the same pid", () => {
+  expect(startOutcome({ answered: true, spawned: true, before: 4242, after: 5151 })).toEqual(STARTED);
+  expect(startOutcome({ answered: true, spawned: true, before: null, after: 5151 })).toEqual(STARTED);
+  expect(startOutcome({ answered: true, spawned: true, before: null, after: null })).toEqual(STARTED);
+  expect(startOutcome({ answered: true, spawned: true, before: 4242, after: 4242 })).toEqual(SAME);
+  expect(startOutcome({ answered: true, spawned: false, before: null, after: null })).toEqual(SAME);
+  expect(startOutcome({ answered: true, spawned: false, before: null, after: 4242 })).toEqual(SAME);
+  expect(startOutcome({ answered: true, spawned: false, before: 4242, after: 5151 })).toEqual(SAME);
+  expect(startOutcome({ answered: false, spawned: true, before: null, after: 5151 })).toEqual(FAILED);
+  expect(startOutcome({ answered: false, spawned: false, before: null, after: null })).toEqual(FAILED);
+});
+
+test("a slow daemon that holds the lock and turns out outdated when asked patiently is started over once", async () => {
+  const h = harness(["silent", "silent", "silent"], [STARTED], 3, [4242, 4242, 4242], ["silent", "answers", "outdated"]);
+  await keepAlive(h.d);
+  expect(h.started()).toBe(1);
+  expect(h.log).toEqual(["the daemon (pid 4242) is slow to answer; leaving it running", "the daemon wasn't answering; started it again"]);
 });
 
 test("a daemon that won't start is retried with a growing wait, capped at 5 minutes, and the wait resets once it's back", async () => {
