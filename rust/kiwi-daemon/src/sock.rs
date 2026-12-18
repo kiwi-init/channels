@@ -181,7 +181,22 @@ async fn handle(
                 .lock()
                 .map(|a| a.values().cloned().collect())
                 .unwrap_or_default();
-            let subs: Vec<Value> = seats.iter().map(|h| seat_info(shared, h)).collect();
+            let paths = {
+                let (shared, seats) = (shared.clone(), seats.clone());
+                crate::codex_queue::off_thread(move || {
+                    seats
+                        .iter()
+                        .map(|h| wake_path_of(&shared, h))
+                        .collect::<Vec<Value>>()
+                })
+                .await
+                .unwrap_or_default()
+            };
+            let subs: Vec<Value> = seats
+                .iter()
+                .enumerate()
+                .map(|(i, h)| seat_info(h, paths.get(i).cloned().unwrap_or(Value::Null)))
+                .collect();
             Ok(obj(json!({ "subscriptions": subs })))
         }
         "listeners" => {
@@ -380,8 +395,8 @@ fn hello(shared: &Shared) -> Map<String, Value> {
     }))
 }
 
-fn seat_info(shared: &Shared, h: &crate::agent::AgentHandle) -> Value {
-    let path = if h.spec.harness == "none" {
+fn wake_path_of(shared: &Shared, h: &crate::agent::AgentHandle) -> Value {
+    if h.spec.harness == "none" {
         serde_json::to_value(crate::seat_wake::joined_path(
             shared,
             &h.spec.channel,
@@ -390,7 +405,10 @@ fn seat_info(shared: &Shared, h: &crate::agent::AgentHandle) -> Value {
         .unwrap_or(Value::Null)
     } else {
         json!({ "kind": "command", "via": h.spec.harness })
-    };
+    }
+}
+
+fn seat_info(h: &crate::agent::AgentHandle, path: Value) -> Value {
     let s = h.state.lock().unwrap();
     json!({
         "channel": h.spec.channel, "agent": h.spec.agent, "subscribers": h.feed.receiver_count(),

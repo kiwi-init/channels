@@ -371,7 +371,7 @@ async fn run(
                         s.opened_at = Some(crate::store::now_ms());
                     }
                     let _ = h.docs.send(json!({ "t": "open" }));
-                    joined_wake(&h, &*harness);
+                    joined_wake(&h, &harness).await;
                     if let Some(seat) = &seat {
                         announce(&h, seat, &hub, &*dialer, &mut last_beacon);
                     }
@@ -495,7 +495,7 @@ async fn run(
                     }
                 }
                 Some(Ctl::Announce) => {
-                    joined_wake(&h, &*harness);
+                    joined_wake(&h, &harness).await;
                     let open = h.state.lock().is_ok_and(|s| s.link == "open");
                     if open && let Some(seat) = &seat {
                         announce(&h, seat, &hub, &*dialer, &mut last_beacon);
@@ -508,7 +508,7 @@ async fn run(
                 }
             },
             _ = beacon.tick(), if linked => {
-                joined_wake(&h, &*harness);
+                joined_wake(&h, &harness).await;
                 if let Some(seat) = &seat && h.state.lock().unwrap().link == "open" {
                     announce(&h, seat, &hub, &*dialer, &mut last_beacon);
                 }
@@ -554,14 +554,23 @@ async fn run(
     let _ = done.send(true);
 }
 
-fn joined_wake(h: &AgentHandle, harness: &dyn Harness) {
+async fn joined_wake(h: &AgentHandle, harness: &Arc<dyn Harness>) {
     if h.spec.harness != "none" {
         return;
     }
-    let via = harness
-        .wake_via(&h.spec.channel, &h.spec.agent)
-        .map(kiwi_core::wake::WakeVia::as_str);
-    if let Ok(mut s) = h.state.lock() {
+    let (harness, channel, agent) = (
+        harness.clone(),
+        h.spec.channel.clone(),
+        h.spec.agent.clone(),
+    );
+    let read = crate::codex_queue::off_thread(move || {
+        harness
+            .wake_via(&channel, &agent)
+            .map(kiwi_core::wake::WakeVia::as_str)
+    });
+    if let Some(via) = read.await
+        && let Ok(mut s) = h.state.lock()
+    {
         s.wake = via;
     }
 }

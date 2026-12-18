@@ -137,42 +137,24 @@ pub fn dispatchable(path: WakePath) -> WakePath {
 pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor: i64) -> bool {
     let (home, alias, agent) = (w.home(), w.alias(), w.agent());
     let unread = seqs.len();
-    let Ok(cfg) = crate::hooks::config::load(home) else {
-        return false;
-    };
-    if !crate::hooks::reach::wake_on(&cfg, alias, agent) {
-        return false;
-    }
-    let Some(rec) = record_for(&cfg, alias, agent) else {
-        return false;
-    };
-    let s = |k: &str| rec.get(k).and_then(Value::as_str).map(str::to_string);
-    let harness = s("harness").and_then(|h| WakeHarness::parse(&h));
-    let pid = rec
-        .get("pid")
-        .and_then(Value::as_u64)
-        .and_then(|p| u32::try_from(p).ok());
     let env = daemon_env();
-    let served =
-        harness == Some(WakeHarness::Kimi) && pid.is_some_and(|p| kimi_server(&env, p).is_some());
-    let record = WakeRecord {
-        harness,
-        session: s("session"),
-        harness_session: s("harnessSession"),
-        served,
-        held: crate::hooks::seats::held_away_now(home, &env, &cfg, alias, agent),
-        tmux_pane: None,
+    let prepared = {
+        let (home, alias, agent, env) = (
+            home.to_path_buf(),
+            alias.to_owned(),
+            agent.to_owned(),
+            env.clone(),
+        );
+        crate::codex_queue::off_thread(move || prepare(&home, &alias, &agent, &env))
+            .await
+            .flatten()
     };
-    let hook = cfg
-        .get("wakeHooks")
-        .and_then(|h| h.get(wake_key(alias, agent)))
-        .filter(|v| v.is_object())
-        .cloned();
-    let path = wake_path(Some(&record), false, hook.is_some(), Default::default());
+    let Some(Prepared { path, kimi, hook }) = prepared else {
+        return false;
+    };
     let WakePath::Command { via, session } = path else {
         return false;
     };
-    let prompt = wake_prompt(alias, agent);
     let row = |via: &str, result: &str, why: Option<&str>| {
         crate::wake_log::append(
             home,
@@ -188,13 +170,22 @@ pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor:
             },
         )
     };
+    match tokio::time::timeout(HOLD_CHECK, w.held_away()).await {
+        Ok(Some(false)) => {}
+        Ok(Some(true)) => return false,
+        Ok(None) | Err(_) => {
+            row(WakeVia::from(via).as_str(), "skipped", Some(HOLDER_UNKNOWN));
+            return true;
+        }
+    }
+    let prompt = wake_prompt(alias, agent);
     let (word, why) = match via {
         WakeCommand::CodexQueue => {
             crate::codex_queue::fire(w, books, &session, &prompt, seqs).await;
             return true;
         }
         WakeCommand::KimiServer => {
-            let why = match pid.and_then(|p| kimi_server(&env, p)) {
+            let why = match kimi {
                 Some(k) => prompt_kimi(&k.origin, &k.token, &session, &prompt).await,
                 None => Some("Kimi's server for this session is gone".into()),
             };
@@ -226,6 +217,48 @@ pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor:
         why.as_deref(),
     );
     true
+}
+
+const HOLD_CHECK: Duration = Duration::from_secs(5);
+
+pub const HOLDER_UNKNOWN: &str =
+    "Kiwi can't tell whether the loop holding this seat still runs, so it doesn't wake it";
+
+struct Prepared {
+    path: WakePath,
+    kimi: Option<crate::hooks::reach::KimiServer>,
+    hook: Option<Value>,
+}
+
+fn prepare(home: &std::path::Path, alias: &str, agent: &str, env: &Env) -> Option<Prepared> {
+    let cfg = crate::hooks::config::load(home).ok()?;
+    if !crate::hooks::reach::wake_on(&cfg, alias, agent) {
+        return None;
+    }
+    let rec = record_for(&cfg, alias, agent)?;
+    let s = |k: &str| rec.get(k).and_then(Value::as_str).map(str::to_string);
+    let harness = s("harness").and_then(|h| WakeHarness::parse(&h));
+    let kimi = rec
+        .get("pid")
+        .and_then(Value::as_u64)
+        .and_then(|p| u32::try_from(p).ok())
+        .filter(|_| harness == Some(WakeHarness::Kimi))
+        .and_then(|p| kimi_server(env, p));
+    let record = WakeRecord {
+        harness,
+        session: s("session"),
+        harness_session: s("harnessSession"),
+        served: kimi.is_some(),
+        held: false,
+        tmux_pane: None,
+    };
+    let hook = cfg
+        .get("wakeHooks")
+        .and_then(|h| h.get(wake_key(alias, agent)))
+        .filter(|v| v.is_object())
+        .cloned();
+    let path = wake_path(Some(&record), false, hook.is_some(), Default::default());
+    Some(Prepared { path, kimi, hook })
 }
 
 /// How a joined seat (no harness the daemon runs) is woken now, as `wake` says it (wake.ts

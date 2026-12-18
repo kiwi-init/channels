@@ -13,7 +13,7 @@ pub const WAKE_TAKE_MS: i64 = 60_000;
 pub const WAKE_OUTSTANDING_MS: i64 = 10 * 60_000;
 pub const WAKE_RUN: Duration = Duration::from_secs(60);
 const RPC_WAIT: Duration = Duration::from_secs(10);
-const UNREAD_CHECK: Duration = Duration::from_secs(30);
+pub const UNREAD_CHECK: Duration = Duration::from_secs(30);
 const CHUNK: u64 = 256 * 1024;
 const UNTAKEN_WHY_MAX: usize = 300;
 const VIA: &str = "codex-queue";
@@ -381,6 +381,7 @@ pub(crate) trait World: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Restart> + Send;
     fn app_server(&self) -> impl Future<Output = Result<Self::Conn, String>> + Send;
     fn untaken(&self, why: Option<&str>) -> bool;
+    fn held_away(&self) -> impl Future<Output = Option<bool>> + Send;
 }
 
 #[derive(Clone, Debug)]
@@ -883,8 +884,15 @@ impl Live {
 
 const PROBE_WAIT: Duration = Duration::from_secs(5);
 
-async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-    tokio::task::spawn_blocking(work).await.ok()
+pub const OFF_THREAD_WAIT: Duration = Duration::from_secs(30);
+
+pub(crate) async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    tokio::time::timeout(OFF_THREAD_WAIT, tokio::task::spawn_blocking(work))
+        .await
+        .ok()?
+        .ok()
 }
 
 async fn probe(program: &str, args: &[&str], env: &[(&str, &str)]) -> Option<String> {
@@ -904,6 +912,18 @@ async fn probe(program: &str, args: &[&str], env: &[(&str, &str)]) -> Option<Str
 fn record_in(home: &Path, alias: &str, agent: &str) -> Option<Value> {
     let cfg = crate::hooks::config::load(home).ok()?;
     crate::seat_wake::record_for(&cfg, alias, agent)
+}
+
+fn held_away_in(
+    home: &Path,
+    env: &crate::hooks::procs::Env,
+    alias: &str,
+    agent: &str,
+) -> Option<bool> {
+    let cfg = crate::hooks::config::load(home).ok()?;
+    Some(crate::hooks::seats::held_away_now(
+        home, env, &cfg, alias, agent,
+    ))
 }
 
 fn exe_for(
@@ -1157,6 +1177,14 @@ impl World for Live {
         AppServer::open(&control_socket(&self.codex_home())).await
     }
 
+    async fn held_away(&self) -> Option<bool> {
+        let (home, alias, agent) = (self.home.clone(), self.alias.clone(), self.agent.clone());
+        let env = self.env.clone();
+        off_thread(move || held_away_in(&home, &env, &alias, &agent))
+            .await
+            .flatten()
+    }
+
     fn untaken(&self, why: Option<&str>) -> bool {
         let Some(h) = self.handle() else {
             return false;
@@ -1336,6 +1364,7 @@ mod tests {
         rpc: Vec<String>,
         hooks: Vec<(String, Hook)>,
         untaken: Option<String>,
+        holder_hangs: bool,
     }
 
     #[derive(Clone)]
@@ -1369,6 +1398,7 @@ mod tests {
                     rpc: vec![],
                     hooks: vec![],
                     untaken: None,
+                    holder_hangs: false,
                 })),
             }
         }
@@ -1480,6 +1510,15 @@ mod tests {
                 None => was.is_some(),
                 Some(w) => was.as_deref() != Some(w),
             }
+        }
+        async fn held_away(&self) -> Option<bool> {
+            if self.get(|s| s.holder_hangs) {
+                std::future::pending::<()>().await;
+            }
+            let home = self.home.clone();
+            off_thread(move || held_away_in(&home, &std::env::vars().collect(), "test", "claude"))
+                .await
+                .flatten()
         }
     }
 
@@ -1669,6 +1708,38 @@ mod tests {
         assert!(!crate::seat_wake::wake(&fake, &Books::default(), vec![7], 0).await);
         assert!(fake.get(|s| s.runs.is_empty()));
         assert!(rows(home).is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_holder_check_that_never_answers_skips_the_wake_with_a_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        bind(
+            home,
+            json!({ "alias": "test", "as": "claude", "harness": "codex", "session": THREAD,
+                    "hold": { "holder": { "pid": 1, "started": "x" } } }),
+        );
+        let fake = Fake::new(home);
+        fake.set(|s| s.holder_hangs = true);
+        let woke = tokio::time::timeout(
+            Duration::from_secs(60),
+            crate::seat_wake::wake(&fake, &Books::default(), vec![7], 0),
+        )
+        .await;
+        assert_eq!(woke, Ok(true));
+        assert!(fake.get(|s| s.runs.is_empty()));
+        assert_eq!(
+            rows(home)[0][1..],
+            [
+                "test",
+                "claude",
+                "codex-queue",
+                "1",
+                "skipped",
+                crate::seat_wake::HOLDER_UNKNOWN,
+                "0"
+            ]
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
