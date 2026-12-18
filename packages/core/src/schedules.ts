@@ -162,6 +162,8 @@ function runsAround(w: When, now: number, back: number, ahead: number): Run[] {
   return out.sort((a, b) => a.due - b.due);
 }
 
+export const scheduleFacts = (name: string, facts: ReadonlyMap<string, unknown>): string[] => [`${SCHEDULE_FACT}${name}`, `${RAN_FACT}${name}`].filter((k) => facts.has(k));
+
 export const lastRun = (w: When, now: number): Run | null =>
   runsAround(w, now, 8, 0)
     .filter((r) => r.due <= now)
