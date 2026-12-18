@@ -253,7 +253,7 @@ function ChannelRow({
         }}
       >
         <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" title={state === "off" && card.coordinator ? t("v2.lead.side.off", { name: card.coordinator }) : undefined} />
-        <span className="v2-side-name">{card.title}</span>
+        <span className="v2-side-name">{card.title}</span>{" "}
         {keys?.shown ? (
           <kbd className="v2-side-num" aria-hidden="true">
             {keys.hint}
