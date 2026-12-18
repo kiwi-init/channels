@@ -11,6 +11,7 @@ pub mod daemon;
 pub mod hook;
 pub mod measure;
 pub mod output;
+pub mod reconnect;
 pub mod request;
 pub mod tree;
 
@@ -207,15 +208,24 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
     {
         stop_loop_on_signal(&body);
     }
-    let mut reply = client::Conn::open(None)
-        .and_then(|mut c| c.stream("cmd", &body, |f| frame(style, json, stream, listening, f)));
+    let sock = kiwi_ipc::socket_path(&client::home());
+    let ask = || {
+        reconnect::run(
+            || client::Conn::open(None),
+            &sock,
+            &body,
+            reconnect::Patience::DAEMON,
+            |f| frame(style, json, stream, listening, f),
+            told,
+        )
+    };
+    let mut reply = ask();
     if let Err(client::Error::Refused { ref error, .. }) = reply
         && error.starts_with("unknown verb \"cmd\"")
         && daemon::stop_legacy().is_ok()
         && daemon::start().is_ok()
     {
-        reply = client::Conn::open(None)
-            .and_then(|mut c| c.stream("cmd", &body, |f| frame(style, json, stream, listening, f)));
+        reply = ask();
     }
     match reply {
         Ok(r) => print_reply(style, json, &r),
@@ -291,6 +301,16 @@ fn daemon_here(style: Style, json: bool, d: &tree::Daemon) -> Option<i32> {
             e.exit()
         }
     })
+}
+
+fn told(e: reconnect::Event) {
+    let line = match e {
+        reconnect::Event::Waiting => reconnect::WAITING,
+        reconnect::Event::Back => reconnect::BACK,
+    };
+    let mut err = std::io::stderr().lock();
+    let _ = writeln!(err, "{line}");
+    let _ = err.flush();
 }
 
 /// One stream line: a dashboard redraw, a listened message, a status line.
