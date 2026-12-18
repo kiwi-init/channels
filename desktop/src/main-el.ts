@@ -55,6 +55,7 @@ declare const KIWI_EL_TEST: boolean;
 const IDENTIFIER = KIWI_EL_IDENTIFIER;
 const MAX_DROPPED = 20;
 const mac = process.platform === "darwin";
+const UNUSED_WEB_FEATURES = ["DIPS", "CompressionDictionaryTransport"];
 
 const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.env[name] || undefined : undefined);
 
@@ -73,6 +74,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: PAGE_SCHEME, privileges: { stand
 const host = elHost(IDENTIFIER, dataDir);
 useHost(host);
 catchMainErrors();
+app.commandLine.appendSwitch("disable-features", UNUSED_WEB_FEATURES.join(","));
 
 const linkIn = (argv: readonly string[]): string | undefined => argv.find((a) => a.startsWith(`${JOIN_SCHEME}://`));
 
