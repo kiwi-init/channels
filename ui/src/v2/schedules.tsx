@@ -1,5 +1,19 @@
 import { useMemo, useState } from "react"
-import { isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, SCHEDULE_PROMPT_MAX, scheduleNameOf, schedulesOf, scheduleText, type Day, type Schedule, type When } from "@kiwi/core/schedules.ts"
+import {
+  isScheduleName,
+  nextRun,
+  RAN_FACT,
+  readWhen,
+  SCHEDULE_FACT,
+  SCHEDULE_PROMPT_MAX,
+  scheduleFacts,
+  scheduleNameOf,
+  schedulesOf,
+  scheduleText,
+  type Day,
+  type Schedule,
+  type When,
+} from "@kiwi/core/schedules.ts"
 
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
@@ -8,15 +22,18 @@ import { Icon } from "~/kit/icons"
 import { memberOf, type Channel } from "~/model"
 import { setsSchedules } from "@kiwi/core/schedule-trust.ts"
 import { useApp } from "~/nav"
-import { useNow } from "~/kit/time"
+import { dateFormat, useNow, weekdayName } from "~/kit/time"
+
+import { radioKeys } from "./radio-keys"
 
 const DAY_ORDER: Day[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 const WEEKDAYS: Day[] = ["mon", "tue", "wed", "thu", "fri"]
 type Repeat = "daily" | "weekdays" | "weekends" | "days" | "hourly"
+const REPEATS: readonly Repeat[] = ["daily", "weekdays", "weekends", "days", "hourly"]
 
 const localZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 
-const dayName = (d: Day): string => new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(new Date(Date.UTC(2026, 11, 13 + ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(d), 12)))
+const dayName = (d: Day): string => weekdayName(["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(d))
 
 function repeatOf(w: When): Repeat {
   if (w.kind === "hourly") return "hourly"
@@ -38,7 +55,7 @@ function whenWords(w: When): string {
   return t("v2.sched.when.at", { days, time: w.at })
 }
 
-const stamp = (at: number): string => new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(at))
+const stamp = (at: number): string => dateFormat({ weekday: "short", hour: "2-digit", minute: "2-digit" }).format(at)
 
 export function SchedulesPage({ channel }: { channel: Channel }) {
   const { app } = useApp()
@@ -52,14 +69,13 @@ export function SchedulesPage({ channel }: { channel: Channel }) {
   const can = channel.youOwn || !!channel.youTrusted
   const save = (s: Schedule, was?: string) => {
     haptic("generic")
-    if (was && was !== s.name) app.actions.clearFact(channel.code, `${SCHEDULE_FACT}${was}`)
+    if (was && was !== s.name) for (const key of scheduleFacts(was, facts)) app.actions.clearFact(channel.code, key)
     app.actions.setFact(channel.code, `${SCHEDULE_FACT}${s.name}`, scheduleText(s))
     setEditing(null)
   }
   const remove = (name: string) => {
     haptic("levelChange")
-    app.actions.clearFact(channel.code, `${SCHEDULE_FACT}${name}`)
-    if (facts.has(`${RAN_FACT}${name}`)) app.actions.clearFact(channel.code, `${RAN_FACT}${name}`)
+    for (const key of scheduleFacts(name, facts)) app.actions.clearFact(channel.code, key)
     setEditing(null)
   }
   const now = useNow(60_000)
@@ -184,9 +200,17 @@ function ScheduleForm({ initial, taken, onCancel, onSave, onRemove }: { initial?
       </label>
       <div className="v2-sched-field">
         <span>{t("v2.sched.repeat")}</span>
-        <div className="v2-sched-chips" role="radiogroup" aria-label={t("v2.sched.repeat")}>
-          {(["daily", "weekdays", "weekends", "days", "hourly"] as const).map((r) => (
-            <button key={r} type="button" role="radio" aria-checked={repeat === r} className={cx("v2-sched-chip", repeat === r && "is-on")} onClick={() => setRepeat(r)}>
+        <div className="v2-sched-chips" role="radiogroup" aria-label={t("v2.sched.repeat")} onKeyDown={radioKeys(REPEATS, repeat, setRepeat)}>
+          {REPEATS.map((r) => (
+            <button
+              key={r}
+              type="button"
+              role="radio"
+              aria-checked={repeat === r}
+              tabIndex={repeat === r ? 0 : -1}
+              className={cx("v2-sched-chip", repeat === r && "is-on")}
+              onClick={() => setRepeat(r)}
+            >
               {t(`v2.sched.repeat.${r}`)}
             </button>
           ))}

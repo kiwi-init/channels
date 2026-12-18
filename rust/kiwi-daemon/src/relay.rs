@@ -44,12 +44,35 @@ pub struct Dial {
     pub protocols: Vec<String>,
 }
 
+/// A boxed future, for the async parts of `Dialer`.
+pub type Pending<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
 pub trait Dialer: Send + Sync + 'static {
     fn dial(&self, seat: &SeatKey, since: u64) -> Result<Dial, String>;
+    /// The room's head (`GET /`), where a seat that saw nothing yet starts its stream, as
+    /// server.ts firstHead does: the log before it is the session's to fetch when it needs it,
+    /// not the socket's to replay. None when it can't be had; the seat then starts at 0.
+    fn head(&self, _seat: &SeatKey) -> Pending<'_, Option<u64>> {
+        Box::pin(async { None })
+    }
     /// Decrypt a `msg` frame's envelope into the message the seat reads. kiwi-proto
     /// supplies the real one; the default passes the frame through.
     fn open(&self, _seat: &SeatKey, frame: &Value) -> Option<Value> {
         Some(frame.clone())
+    }
+    /// Open an `eph` frame (a presence beacon) with the channel's current key: the beacon
+    /// without its epoch, and whether its signature checks out. None when it can't.
+    fn open_eph(&self, _seat: &SeatKey, _frame: &Value) -> Option<(Value, bool)> {
+        None
+    }
+    /// This seat's presence beacon with `fields` (`client`, `ts` and the rest), signed by
+    /// the seat's key and sealed with the current epoch's: the `eph` frame to send.
+    fn seal_eph(
+        &self,
+        _seat: &SeatKey,
+        _fields: &serde_json::Map<String, Value>,
+    ) -> Option<String> {
+        None
     }
 }
 
@@ -172,6 +195,7 @@ impl RelayHub {
             dialer,
             events,
             since,
+            id: crate::mux::next_id(),
         };
         let mut muxes = self.muxes.lock().unwrap();
         let tx = muxes
@@ -179,12 +203,27 @@ impl RelayHub {
             .or_insert_with(|| crate::mux::start(self.clone(), seat.relay.clone()))
             .clone();
         drop(muxes);
-        crate::mux::attach(tx, parked, stop_rx, out_rx, self);
+        let hub = self.clone();
+        tokio::spawn(async move {
+            start_at_head(&parked.dialer, &parked.key, &parked.since).await;
+            crate::mux::attach(tx, parked, stop_rx, out_rx, &hub);
+        });
         out_tx
     }
 
     pub fn drop_seat(&self, seat: &SeatKey) {
         if let Some(h) = self.seats.lock().unwrap().remove(seat) {
+            let _ = h.stop.send(true);
+        }
+    }
+
+    /// Drop a seat only while `out` is still its outbox: an agent that was replaced must not
+    /// close the link its successor opened for the same seat.
+    pub fn drop_seat_of(&self, seat: &SeatKey, out: &Outbox) {
+        let mut seats = self.seats.lock().unwrap();
+        if seats.get(seat).is_some_and(|h| h.out.same_channel(out))
+            && let Some(h) = seats.remove(seat)
+        {
             let _ = h.stop.send(true);
         }
     }
@@ -222,6 +261,24 @@ pub fn final_close(code: u16) -> bool {
     matches!(code, CLOSE_REMOVED | CLOSE_CLOSED)
 }
 
+/// How long a seat waits for the room's head before streaming from 0.
+const HEAD_WAIT: Duration = Duration::from_secs(5);
+
+/// A seat that saw nothing yet (`since` 0) starts at the room's head.
+pub(crate) async fn start_at_head(
+    dialer: &Arc<dyn Dialer>,
+    seat: &SeatKey,
+    since: &std::sync::atomic::AtomicU64,
+) {
+    use std::sync::atomic::Ordering;
+    if since.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    if let Ok(Some(head)) = tokio::time::timeout(HEAD_WAIT, dialer.head(seat)).await {
+        let _ = since.compare_exchange(0, head, Ordering::Relaxed, Ordering::Relaxed);
+    }
+}
+
 pub(crate) async fn run_seat(
     seat: SeatKey,
     dialer: Arc<dyn Dialer>,
@@ -231,6 +288,10 @@ pub(crate) async fn run_seat(
     mut out: mpsc::UnboundedReceiver<String>,
 ) {
     let mut wait = FIRST_RETRY;
+    tokio::select! {
+        _ = start_at_head(&dialer, &seat, &since) => {}
+        _ = stop.changed() => return,
+    }
     loop {
         if *stop.borrow() {
             return;
@@ -300,13 +361,19 @@ async fn open_room(
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
     let mut heard = tokio::time::Instant::now();
+    // Pongs owed to this loop's own keep-alive pings: those stay here. Any other pong
+    // answers a seat's probe (live.rs), and the relay answers pings in order.
+    let mut kept = 0u32;
     loop {
         tokio::select! {
             m = rx.next() => match m {
                 Some(Ok(WsMessage::Text(t))) => {
                     heard = tokio::time::Instant::now();
                     let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
-                    if v.get("t").and_then(Value::as_str) == Some("pong") { continue }
+                    if v.get("t").and_then(Value::as_str) == Some("pong") && kept > 0 {
+                        kept -= 1;
+                        continue;
+                    }
                     if events.send(LinkEvent::Frame(v)).await.is_err() { return (1000, "seat dropped".into(), true) }
                 }
                 Some(Ok(WsMessage::Close(c))) => {
@@ -322,7 +389,9 @@ async fn open_room(
             },
             _ = ping.tick() => {
                 if heard.elapsed() > SILENT_FOR { return (4001, "silent".into(), true) }
-                let _ = tx.send(WsMessage::Text(r#"{"t":"ping"}"#.into())).await;
+                if tx.send(WsMessage::Text(crate::live::PING.into())).await.is_ok() {
+                    kept += 1;
+                }
             }
         }
     }
@@ -382,8 +451,8 @@ mod tests {
         };
         let out = hub.host(
             seat.clone(),
-            Arc::new(Local(addr, dials.clone())),
-            tx,
+            Arc::new(Local(addr.clone(), dials.clone())),
+            tx.clone(),
             Arc::new(AtomicU64::new(0)),
         );
         let mut msgs = 0;
@@ -407,7 +476,20 @@ mod tests {
             "reconnected after the drop"
         );
         assert_eq!(hub.relays().len(), 1);
-        hub.drop_seat(&seat);
+        // A replacement hosts the seat again: the old outbox can no longer drop it.
+        let out2 = hub.host(
+            seat.clone(),
+            Arc::new(Local(addr, dials.clone())),
+            tx,
+            Arc::new(AtomicU64::new(0)),
+        );
+        hub.drop_seat_of(&seat, &out);
+        assert_eq!(
+            hub.relays().len(),
+            1,
+            "the replaced agent left the new link alone"
+        );
+        hub.drop_seat_of(&seat, &out2);
         assert!(hub.relays().is_empty());
     }
 }

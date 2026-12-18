@@ -13,6 +13,7 @@ spawning alone costs on the machine. Prints a Markdown table (for a PR or a job
 summary) and exits 1 when --budget-mb is given and any row is over it.
 """
 
+import shutil
 import argparse
 import json
 import os
@@ -94,7 +95,7 @@ def main() -> int:
     env.update(CHANNELS_HOME=home, NO_COLOR="1")
 
     cases = [
-        ("/bin/true (spawn floor)", ["/bin/true"], None, False),
+        ("true (spawn floor)", [shutil.which("true") or "/usr/bin/true"], None, False),
         ("channels --version", [binary, "--version"], None, True),
         ("channels task (one cmd)", [binary, "task"], None, True),
         ("channels hook prompt", [binary, "hook", "prompt"], HOOK_INPUT, True),

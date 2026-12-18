@@ -29,9 +29,11 @@ env:
   STABLE_SHELL: el
   # The Rust CLI, `channels` (rust/, rust-release.yml), set by the repository variable RUST_KIWI:
   #   off    not built
-  #   build  built, signed and checked on every platform beside the TypeScript kiwi, which still ships (the default)
-  #   ship   also published (channels-<os>-<arch>), and the Electron app carries it as its kiwi
-  RUST_KIWI: ${{ vars.RUST_KIWI || 'build' }}
+  #   build  built, signed and checked on every platform beside the TypeScript kiwi, which still ships
+  #   ship   also published (channels-<os>-<arch>), and the Electron app carries it as its kiwi (v2 today)
+  # v2 ships the Rust CLI: hardcoded, so a repository variable left at build can't hold it back.
+  # Rolling back is reverting this line.
+  RUST_KIWI: ship
   ELECTRON_LAST_MAC_ARM64: v0.26.0
   # The last Electrobun release candidate: its Macs must update into the Electron app.
   ELECTROBUN_LAST_RC_MAC_ARM64: v2026.12.12-rc.4

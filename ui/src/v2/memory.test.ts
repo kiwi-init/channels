@@ -13,6 +13,13 @@ describe("notesShown", () => {
     expect(notesShown(four, " ")).toBe(four)
   })
 
+  test("accents are optional both ways", () => {
+    const notes = [note("decisões", "versão nova"), note("café"), note("deploy"), note("hooks")]
+    expect(notesShown(notes, "decisoes").map((n) => n.topic)).toEqual(["decisões"])
+    expect(notesShown(notes, "VERSAO").map((n) => n.topic)).toEqual(["decisões"])
+    expect(notesShown(four, "réléase").map((n) => n.topic)).toEqual(["release"])
+  })
+
   test("a query left over after the box hides filters nothing", () => {
     const three = four.slice(0, 3)
     expect(notesShown(three, "hooks")).toBe(three)

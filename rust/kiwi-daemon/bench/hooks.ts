@@ -74,8 +74,15 @@ const transcript = join(data, "t.jsonl");
 writeFileSync(transcript, `${JSON.stringify({ type: "assistant", message: { usage: { input_tokens: 10, cache_read_input_tokens: 260_000 } } })}\n`);
 const full = await hook("stop", { transcript_path: transcript });
 const fullAgain = await hook("stop", { transcript_path: transcript });
+// Claude Code's listen hook waits until a message comes, then hands it over on stderr, exit 2.
+const listening = Bun.spawn([bin, "hook", "listen", "--harness=claude"], { cwd: work, env, stdin: new Blob([JSON.stringify({ session_id: "s1", cwd: work })]), stdout: "pipe", stderr: "pipe" });
+await Bun.sleep(800);
+const sent = performance.now();
+await ch.ownerCh.send("are you there?", { to: ["wren"] });
+const code = await listening.exited;
+const listen = { code, err: await new Response(listening.stderr).text(), ms: Math.round(performance.now() - sent) };
 const cards = (await ch.ownerCh.history(0)).messages.filter((m) => m.from === "wren" && m.kind === "event").map((m) => ({ seq: m.seq, body: m.body, ev: (m as { ev?: unknown }).ev }));
-console.log(JSON.stringify({ start, before, first, again, quiet, stop, full, fullAgain, cards }, null, 2));
+console.log(JSON.stringify({ start, before, first, again, quiet, stop, full, fullAgain, listen, cards }, null, 2));
 proc.kill();
 server.stop(true);
 rmSync(data, { recursive: true, force: true });

@@ -252,6 +252,25 @@ fn seat_home(ctx: &Ctx, cfg: &Config, dir: &str) -> String {
     }
 }
 
+/// TS seatsNear: the seats in `from` or its nearest folder above that has any, whoever
+/// holds them.
+pub fn seats_near(ctx: &Ctx, from: &str) -> Vec<Binding> {
+    let Ok(cfg) = cfgf::load(ctx.home) else {
+        return vec![];
+    };
+    let home = seat_home(ctx, &cfg, from);
+    for d in upward(ctx, &home) {
+        let seats: Vec<Binding> = seats_at(&cfg, &d)
+            .into_iter()
+            .filter(|b| has_channel(&cfg, alias(b)))
+            .collect();
+        if !seats.is_empty() {
+            return seats;
+        }
+    }
+    vec![]
+}
+
 // ---- processes -----------------------------------------------------------------------------
 
 fn start_of(ctx: &Ctx, pid: Option<u32>) -> Option<String> {
@@ -298,6 +317,14 @@ fn same_agent(ctx: &Ctx, b: &Binding, who: &Here, launch: Option<&str>) -> bool 
         return true;
     }
     same_process(ctx, b, who)
+}
+
+/// TS provenSeat: something shows `who` is the seat `b` (its launch, session or process).
+pub fn proven_seat(ctx: &Ctx, b: &Binding, who: &Here) -> bool {
+    match up_launch(ctx.env) {
+        Some(launch) => s(b, "upKey") == Some(launch.as_str()),
+        None => same_agent(ctx, b, who, None),
+    }
 }
 
 fn held_elsewhere(ctx: &Ctx, b: &Binding, who: &Here) -> bool {
@@ -1301,6 +1328,190 @@ pub fn note_launch_seen(ctx: &Ctx, seats: &[Binding], session: Option<&str>) {
     );
 }
 
+// ---- binding a directory -------------------------------------------------------------------
+
+/// harness-bin.ts findOnPath: the program on PATH or in the usual install places.
+fn find_on_path(ctx: &Ctx, cmd: &str) -> Option<String> {
+    let home = home_dir(ctx);
+    let mut dirs: Vec<PathBuf> = ctx
+        .env
+        .get("PATH")
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+    if let Some(h) = home {
+        dirs.push(Path::new(&h).join(".local").join("bin"));
+        dirs.push(Path::new(&h).join(".bun").join("bin"));
+    }
+    dirs.push("/opt/homebrew/bin".into());
+    dirs.push("/usr/local/bin".into());
+    dirs.into_iter()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(|d| d.join(cmd))
+        .find(|p| runnable(p))
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+fn runnable(p: &Path) -> bool {
+    let Ok(m) = std::fs::metadata(p) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        m.is_file() && m.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        m.is_file()
+    }
+}
+
+/// harness-bin.ts pinnedFor: the harness program a seat woken by command runs (codex,
+/// opencode), pinned when the seat names none.
+fn pinned_for(ctx: &Ctx, b: &Binding) -> Option<String> {
+    if b.contains_key("bin") {
+        return None;
+    }
+    let cmd = match s(b, "harness") {
+        Some("codex") => "codex",
+        Some("opencode") => "opencode",
+        _ => return None,
+    };
+    find_on_path(ctx, cmd)
+}
+
+/// hold.ts seatRefusal, as a yes or no: the seat is held by another live holder, or it was
+/// handed to someone else since `opened`.
+fn seat_refused(cfg: &Config, al: &str, ag: &str, opened: i64, ctx: &Ctx) -> bool {
+    let records = records_of(cfg, al, ag);
+    records.iter().any(|b| held_away(b, ctx))
+        || (!records.iter().any(|b| holds_seat(b, ctx.env)) && seat_holds(cfg, al, ag) != opened)
+}
+
+/// Why a running listener must stop (hold.ts seatRefusal): the seat is held away by a loop,
+/// or it was handed on after the listener opened it at `opened` holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Held,
+    Handed,
+}
+
+/// The refusal for a listener of `alias`/`agent` that opened the seat at `opened` holds, read
+/// now. None when it may keep listening (or config can't be read, which doesn't stop it).
+pub fn listen_refusal(
+    home: &Path,
+    env: &Env,
+    alias: &str,
+    agent: &str,
+    opened: i64,
+) -> Option<Refusal> {
+    let cfg = cfgf::load(home).ok()?;
+    let tree = Tree {
+        procs: &procs::System,
+        pid: None,
+    };
+    let ctx = Ctx {
+        home,
+        env,
+        tree: &tree,
+        cwd: home,
+        listeners: vec![],
+        now: cfgf::now_ms(),
+    };
+    let records = records_of(&cfg, alias, agent);
+    if records.iter().any(|b| held_away(b, &ctx)) {
+        return Some(Refusal::Held);
+    }
+    if !records.iter().any(|b| holds_seat(b, env)) && seat_holds(&cfg, alias, agent) != opened {
+        return Some(Refusal::Handed);
+    }
+    None
+}
+
+/// seats.ts bindDirectory: seat `b` in directory `dir` (resolved against the caller's
+/// directory). The seat replaces the same seat there and keeps its launcher and launch
+/// unless `b` brings its own; a codex or opencode seat gets its program pinned. A session
+/// it replaces is told its seat was taken. False when `dir` is too broad to seat anyone
+/// in, the seat is held away, or (with `opened`) it was handed on since then.
+pub fn bind_directory(ctx: &Ctx, dir: &str, b: Binding, opened: Option<i64>) -> bool {
+    if too_broad(ctx, dir) {
+        return false;
+    }
+    let at = resolve(ctx, dir);
+    let (al, ag) = (alias(&b).to_string(), agent(&b).to_string());
+    let pin = pinned_for(ctx, &b);
+    let started = match (b.get("started"), pid_of(&b)) {
+        (None, Some(pid)) => start_of(ctx, Some(pid)),
+        _ => None,
+    };
+    cfgf::update(ctx.home, |cfg| {
+        if seat_held_away(cfg, &al, &ag, ctx)
+            || opened.is_some_and(|o| seat_refused(cfg, &al, &ag, o, ctx))
+        {
+            return false;
+        }
+        let here = seats_at(cfg, &at);
+        let others: Vec<Binding> = here.iter().filter(|x| !same_seat(x, &b)).cloned().collect();
+        let holds = seat_holds(cfg, &al, &ag);
+        let replaced = here.iter().find(|x| same_seat(x, &b));
+        let mut next = b.clone();
+        for k in ["launcher", "launch"] {
+            if !b.contains_key(k)
+                && let Some(v) = replaced.and_then(|r| r.get(k))
+            {
+                next.insert(k.into(), v.clone());
+            }
+        }
+        if let Some(bin) = &pin {
+            next.insert("bin".into(), json!(bin));
+        }
+        if let Some(st) = &started {
+            next.insert("started".into(), json!(st));
+        }
+        if holds != 0 {
+            next.insert("holds".into(), json!(holds));
+        }
+        next.insert("at".into(), json!(ctx.now));
+        let taken_from = replaced
+            .and_then(|r| s(r, "session"))
+            .filter(|old| Some(*old) != s(&b, "session"))
+            .map(str::to_owned);
+        let mut all = others;
+        all.push(next);
+        store(cfg, &at, all);
+        if let Some(from) = taken_from {
+            note_taken(cfg, &al, &ag, &from, &at, ctx.now);
+        }
+        true
+    })
+    .unwrap_or(false)
+}
+
+/// [`bind_directory`] for a command: the caller's environment and directory, this
+/// machine's processes, and no listeners.
+pub fn bind_directory_for(
+    home: &Path,
+    env: &Env,
+    cwd: &Path,
+    dir: &str,
+    b: Binding,
+    opened: Option<i64>,
+) -> bool {
+    let tree = Tree {
+        procs: &procs::System,
+        pid: None,
+    };
+    let ctx = Ctx {
+        home,
+        env,
+        tree: &tree,
+        cwd,
+        listeners: vec![],
+        now: cfgf::now_ms(),
+    };
+    bind_directory(&ctx, dir, b, opened)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::procs::fake::FakeProcs;
@@ -1367,6 +1578,63 @@ mod tests {
             pid: Some(100),
             model: None,
         }
+    }
+
+    #[test]
+    fn binding_a_directory_replaces_the_seat_and_tells_the_old_session() {
+        let t = T::new(json!({
+            "channels": {"main": {"code": "c"}},
+            "bindings": {"$W": [
+                {"alias": "main", "as": "wren", "harness": "claude", "session": "old", "launcher": "L", "at": 1},
+                {"alias": "main", "as": "ash", "harness": "claude", "at": 1}
+            ]}
+        }));
+        let b = |v: Value| v.as_object().unwrap().clone();
+        let ok = t.run(5_000, vec![], |c| {
+            bind_directory(
+                c,
+                &t.w(),
+                b(json!({"alias": "main", "as": "wren", "harness": "claude", "session": "new"})),
+                None,
+            )
+        });
+        assert!(ok);
+        let cfg = t.cfg();
+        let seats = seats_at(&cfg, &t.w());
+        assert_eq!(seats.len(), 2);
+        let wren = seats.iter().find(|x| agent(x) == "wren").unwrap();
+        assert_eq!(
+            (s(wren, "session"), s(wren, "launcher"), n(wren, "at")),
+            (Some("new"), Some("L"), Some(5_000))
+        );
+        assert_eq!(cfg["taken"][0]["from"], "old");
+
+        // Handed on since it was opened (holds 0, asked with 3): refused, nothing written.
+        let refused = t.run(6_000, vec![], |c| {
+            bind_directory(
+                c,
+                &t.w(),
+                b(json!({"alias": "main", "as": "ash", "session": "x"})),
+                Some(3),
+            )
+        });
+        assert!(!refused);
+        let ash = seats_at(&t.cfg(), &t.w())
+            .into_iter()
+            .find(|x| agent(x) == "ash")
+            .unwrap();
+        assert_eq!(n(&ash, "at"), Some(1));
+        // The home directory is too broad to seat anyone in.
+        let home = t.home.path().to_string_lossy().into_owned();
+        let mut env = Env::new();
+        env.insert("HOME".into(), home.clone());
+        let t2 = T { env, ..t };
+        assert!(!t2.run(7_000, vec![], |c| bind_directory(
+            c,
+            &home,
+            b(json!({"alias": "main", "as": "x"})),
+            None
+        )));
     }
 
     #[test]

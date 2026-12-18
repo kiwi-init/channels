@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { editedSchedule, isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, scheduleNameOf, schedulesOf, scheduleText, whenText, type Schedule } from "@kiwi/core/schedules.ts";
+import { editedSchedule, isScheduleName, nextRun, RAN_FACT, readWhen, SCHEDULE_FACT, scheduleFacts, scheduleNameOf, schedulesOf, scheduleText, whenText, type Schedule } from "@kiwi/core/schedules.ts";
 import { isPerson } from "@kiwi/core/state.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, out, readSession, session } from "../context.ts";
@@ -63,8 +63,7 @@ export const scheduleCommands: Record<string, Command> = {
       const was = schedulesOf(state.facts).find((x) => x.name === name);
       if (opt.clear) {
         if (!was) return yield* die(`no scheduled task "${name}"`, 2);
-        yield* s.delFact(key);
-        if (state.facts.has(`${RAN_FACT}${name}`)) yield* s.delFact(`${RAN_FACT}${name}`);
+        for (const fact of scheduleFacts(name, state.facts)) yield* s.delFact(fact);
         return out(`removed scheduled task "${name}"`);
       }
       if (opt.pause || opt.resume) {

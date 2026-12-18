@@ -127,6 +127,8 @@ const ADMIN = new Set(["create", "quick", "requests", "approve", "deny", "kick",
 export function kiwiCmd(args: string[]): string[] {
   let i = 0;
   while (i < args.length && /^-/.test(args[i]!)) i += /^--(yes|open|json)$/.test(args[i]!) ? 1 : 2;
-  const script = ADMIN.has(args[i] ?? "") ? "owner-cli.ts" : "../src/cli/main.ts";
+  const admin = ADMIN.has(args[i] ?? "");
+  // scripts/rust-parity.ts: the same test against the Rust `channels` and its daemon.
+  const script = admin ? "owner-cli.ts" : process.env["KIWI_PARITY_BIN"] ? "parity-cli.ts" : "../src/cli/main.ts";
   return [process.execPath, join(import.meta.dir, script), ...args];
 }

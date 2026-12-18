@@ -55,6 +55,14 @@ function put(key: string, list: readonly Stashed[]): void {
   keep(next)
 }
 
+export function forgetChannelStashes(code: string): void {
+  const all = stashes.get()
+  const next = Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith(`${code}:`)))
+  if (Object.keys(next).length === Object.keys(all).length) return
+  stashes.set(next)
+  keep(next)
+}
+
 export function stashText(key: string, text: string): void {
   put(key, [{ text, at: Date.now() }, ...(stashes.get()[key] ?? [])])
 }

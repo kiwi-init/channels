@@ -1,10 +1,12 @@
+import { fold } from "~/kit/fold"
+
 const LOOSE = 3
 
 const wordStart = (hay: string, at: number): boolean => at === 0 || !/[\p{L}\p{N}]/u.test(hay[at - 1] ?? "")
 
 export function fuzzy(text: string, query: string): number | null {
-  const hay = text.toLowerCase()
-  const q = query.toLowerCase()
+  const hay = fold(text)
+  const q = fold(query)
   const at = hay.indexOf(q)
   if (at >= 0) return (wordStart(hay, at) ? 3000 : 2000) - Math.min(at, 999)
   let first = -1

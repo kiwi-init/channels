@@ -3,12 +3,13 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { usableFolder, wholeFolder } from "./folder-pick.tsx"
 import { holdFirstAsk, joinedNow } from "./first-ask.ts"
-import { nameFromFolder, readPick } from "./new-project.tsx"
+import { nameFromFolder, pickReady, readPick } from "./new-project.tsx"
 
 describe("starting a coordinator again remembers what you picked", () => {
   test("the folder, harness, model and effort come back", () => {
     expect(readPick("~/code/todo", JSON.stringify({ harness: "agy", model: "gemini-4-neon", effort: "high" }))).toEqual({
       folder: "~/code/todo",
+      where: "here",
       harness: "agy",
       model: "gemini-4-neon",
       effort: "high",
@@ -16,9 +17,27 @@ describe("starting a coordinator again remembers what you picked", () => {
   })
 
   test("nothing saved, a harness we don't know or a broken save starts on Claude Code", () => {
-    expect(readPick(null, null)).toEqual({ folder: "", harness: "claude" })
-    expect(readPick("~/x", JSON.stringify({ harness: "gemini", model: " " }))).toEqual({ folder: "~/x", harness: "claude" })
-    expect(readPick("~/x", "{not json")).toEqual({ folder: "~/x", harness: "claude" })
+    expect(readPick(null, null)).toEqual({ folder: "", where: "here", harness: "claude" })
+    expect(readPick("~/x", JSON.stringify({ harness: "gemini", model: " " }))).toEqual({ folder: "~/x", where: "here", harness: "claude" })
+    expect(readPick("~/x", "{not json")).toEqual({ folder: "~/x", where: "here", harness: "claude" })
+  })
+})
+
+describe("creating a channel never starts an orchestrator unasked", () => {
+  test("the pick says where it runs, and an invite is remembered", () => {
+    expect(readPick(null, JSON.stringify({ where: "invite", harness: "codex" })).where).toBe("invite")
+    expect(readPick(null, JSON.stringify({ where: "mars" })).where).toBe("here")
+  })
+
+  test("an invited orchestrator needs no folder here, a local one does", () => {
+    expect(pickReady({ folder: "", where: "invite", harness: "claude" })).toBe(true)
+    expect(pickReady({ folder: "", where: "here", harness: "claude" })).toBe(false)
+    expect(pickReady({ folder: "~/code/todo", where: "here", harness: "claude" })).toBe(true)
+  })
+
+  test("only the local pick starts one after the channel is made", () => {
+    const src = readFileSync(join(import.meta.dir, "new-project.tsx"), "utf8")
+    expect(src).toContain('if (pick.where === "here") void startOn(actions, code, pick)')
   })
 })
 

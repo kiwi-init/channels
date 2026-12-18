@@ -34,6 +34,7 @@ import { openImage } from "~/specs/comment-item"
 import { moverWords, quietWords, useTaskNow } from "~/tasks/mover"
 import { SendBack } from "~/tasks/send-back"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
+import { cutText } from "~/kit/cut-text"
 
 const TaskTalk = later(() => import("~/panes/task-talk").then((m) => m.TaskTalk))
 
@@ -137,7 +138,7 @@ function activity(channel: Channel, history: readonly TaskEvent[], m: Maker, x: 
     const long = note.length > LONG
     const full = x.ui.full.has(key)
     const toggle = long ? ` ${m.act(full ? t("panels.task.show.less") : t("panels.task.show.all"), () => x.setUi((u) => ({ ...u, full: flip(u.full, key) })))}` : ""
-    const quote = note ? `\n  > ${long && !full ? `${note.slice(0, LONG).trimEnd()}…` : note}${toggle}` : ""
+    const quote = note ? `\n  > ${long && !full ? `${cutText(note, LONG).trimEnd()}…` : note}${toggle}` : ""
     return `- ${t("panels.task.move.line", { who: `**${who}**`, what: said })} · ${ago(e.at)}${quote}`
   }
   return join([`## ${t("panels.task.activity")}`, hidden ? m.act(t("panels.task.show.earlier", { count: hidden }), () => x.setUi((u) => ({ ...u, all: true }))) : "", shown.map(line).join("\n")])

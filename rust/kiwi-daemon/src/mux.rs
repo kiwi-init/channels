@@ -25,12 +25,23 @@ pub struct Parked {
     pub dialer: Arc<dyn Dialer>,
     pub events: mpsc::Sender<LinkEvent>,
     pub since: Arc<AtomicU64>,
+    /// Which hosting of the seat this is: a seat hosted again gets a new one, so the old
+    /// hosting's remove can't close its successor's room.
+    pub id: u64,
+}
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// A new hosting id for [`Parked::id`].
+pub fn next_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 pub enum MuxCmd {
     Add(Parked),
     Send(SeatKey, String),
-    Remove(SeatKey),
+    /// Remove the seat's room, if it is still the hosting with this id.
+    Remove(SeatKey, u64),
 }
 
 /// Start the mux task for one relay.
@@ -49,6 +60,7 @@ pub fn attach(
     hub: &RelayHub,
 ) {
     let key = p.key.clone();
+    let id = p.id;
     if let Err(mpsc::error::SendError(MuxCmd::Add(p))) = tx.send(MuxCmd::Add(p)) {
         // That mux just gave up on this relay: the seat gets its own socket.
         hub.mux_refused(&key.relay, vec![p]);
@@ -64,7 +76,7 @@ pub fn attach(
                 r = stop.changed() => if r.is_err() || *stop.borrow() { break },
             }
         }
-        let _ = tx.send(MuxCmd::Remove(key));
+        let _ = tx.send(MuxCmd::Remove(key, id));
     });
 }
 
@@ -135,8 +147,11 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
                         }
                         rooms.insert(ch, Room { p, open: false, asked: false, retry_at: None, wait: FIRST_RETRY });
                     }
-                    Some(MuxCmd::Remove(k)) => {
-                        if let Some(ch) = by_key.remove(&k) {
+                    Some(MuxCmd::Remove(k, id)) => {
+                        if let Some(ch) = by_key.get(&k).copied()
+                            && rooms.get(&ch).is_some_and(|r| r.p.id == id)
+                        {
+                            by_key.remove(&k);
                             rooms.remove(&ch);
                         }
                     }
@@ -236,10 +251,10 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
                                 }
                             },
                             (None, Some(ch)) => if let (Some(r), Some(f)) = (rooms.get(&ch), v.get("f").and_then(Value::as_str)) {
+                                // A room's pong answers a seat's probe (live.rs): the
+                                // mux's own keep-alive pongs come without a channel.
                                 if let Ok(frame) = serde_json::from_str::<Value>(f) {
-                                    if frame.get("t").and_then(Value::as_str) != Some("pong") {
-                                        let _ = r.p.events.send(LinkEvent::Frame(frame)).await;
-                                    }
+                                    let _ = r.p.events.send(LinkEvent::Frame(frame)).await;
                                 }
                             },
                             _ => {}
@@ -263,8 +278,11 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
                             let _ = tx.send(WsMessage::Text(json!({ "t": "send", "ch": ch, "f": f }).to_string())).await;
                         }
                     },
-                    Some(MuxCmd::Remove(k)) => {
-                        if let Some(ch) = by_key.remove(&k) {
+                    Some(MuxCmd::Remove(k, id)) => {
+                        if let Some(ch) = by_key.get(&k).copied()
+                            && rooms.get(&ch).is_some_and(|r| r.p.id == id)
+                        {
+                            by_key.remove(&k);
                             rooms.remove(&ch);
                             let _ = tx.send(WsMessage::Text(json!({ "t": "close", "ch": ch }).to_string())).await;
                         }
@@ -305,7 +323,7 @@ fn give_up(
     while let Ok(c) = cmds.try_recv() {
         match c {
             MuxCmd::Add(p) => seats.push(p),
-            MuxCmd::Remove(k) => seats.retain(|p| p.key != k),
+            MuxCmd::Remove(k, id) => seats.retain(|p| p.key != k || p.id != id),
             MuxCmd::Send(..) => {}
         }
     }

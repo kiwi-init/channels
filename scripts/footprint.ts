@@ -283,7 +283,7 @@ export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[
       const st = fs.lstatSync(full, { throwIfNoEntry: false });
       if (!st || skip.includes(full)) continue;
       if (st.isDirectory()) walk(full);
-      else if (st.isFile() && /^kiwi/.test(name) && st.size > MB && (process.platform === "win32" ? name.endsWith(".exe") : st.mode & 0o111) && !linkedAgain(st, seen)) found.push(full);
+      else if (st.isFile() && /^(kiwi|channels|chn)/.test(name) && st.size > MB && (process.platform === "win32" ? name.endsWith(".exe") : st.mode & 0o111) && !linkedAgain(st, seen)) found.push(full);
     }
   };
   walk(dir);
@@ -463,7 +463,24 @@ export function report(findings: Finding[], notes: string[], extra: string): str
   ].join("\n");
 }
 
+const USAGE = `What Channels costs a user's computer: installs the app (or kiwi alone) in a fresh home, runs a channel of agents through spawn, work and end, quits, and checks scripts/footprint-budgets.json.
+
+  bun scripts/footprint.ts --app Channels.AppImage | --cli dist/kiwi [--agents 4] [--minutes 3] [--blob 40] [--budgets file] [--out dir] [--keep]
+
+  --app      the packaged app to install (an AppImage, Channels.app on a Mac, Channels-Setup.exe on Windows)
+  --cli      a kiwi binary instead of the app
+  --agents   agents in the channel, the coordinator included (at least 2)
+  --minutes  how long the agents work
+  --blob     MB each worker writes into its node_modules
+  --budgets  the budgets file to judge against
+  --out      a folder for footprint.md and footprint.json
+  --keep     keep the temp home afterwards, to look inside it`;
+
 async function main(): Promise<void> {
+  if (process.argv.includes("--help") || process.argv.includes("-h")) {
+    console.log(USAGE);
+    process.exit(0);
+  }
   const { values } = parseArgs({
     options: {
       app: { type: "string" },
@@ -476,7 +493,10 @@ async function main(): Promise<void> {
       keep: { type: "boolean", default: false },
     },
   });
-  if (!values.app && !values.cli) throw new Error("usage: bun scripts/footprint.ts --app Channels.AppImage | --cli dist/kiwi [--agents 4] [--minutes 3] [--out dir]");
+  if (!values.app && !values.cli) {
+    console.error(USAGE);
+    process.exit(2);
+  }
   const agents = Math.max(2, Number(values.agents));
   const workMs = Number(values.minutes) * 60_000;
   const budgets = JSON.parse(fs.readFileSync(values.budgets, "utf8")) as Budgets;
@@ -708,7 +728,18 @@ async function main(): Promise<void> {
       await sample();
       const replied = readEvents(events).filter((e) => e.ev === "replied" && e.code === 0).length;
       measured["work.replies_missing_pct"] = sent ? Math.round(((sent - Math.min(sent, replied)) / sent) * 100) : 0;
-      if (replied < sent) sections.push("### What the stub harness noted (replies went missing)", "", "```", ...readText(events).trimEnd().split(/\r?\n/).slice(-20), "```", "");
+      if (replied < sent) {
+        sections.push("### What the stub harness noted (replies went missing)", "", "```", ...readText(events).trimEnd().split(/\r?\n/).slice(-20), "```", "");
+        const tails = logTails(kiwiHome, 60);
+        if (tails.length) sections.push("### What kiwi logged while replies went missing", "", ...tails);
+        // Where a Mac's daemon spends its time when it stops answering: macOS's sampler.
+        const daemon = (await snap()).find((p) => p.role === "daemon");
+        if (daemon && process.platform === "darwin") {
+          const sampled = Bun.spawnSync(["sample", String(daemon.pid), "2"], { stdout: "pipe", stderr: "pipe" }).stdout.toString();
+          const calls = sampled.slice(sampled.indexOf("Call graph:")).split(/\r?\n/).slice(0, 120);
+          sections.push("### Where the daemon spent its time (sample)", "", "```", ...calls, "```", "");
+        }
+      }
       measured["procs.kiwi_per_agent"] = Math.round(((measured["procs.kiwi_peak"]! - measured["procs.daemons_peak"]!) / agents) * 100) / 100;
       measured["rss.kiwi_total_mb"] = Math.round(peakRss / 1024);
       measured["rss.daemon_mb"] = Math.round((roleRss["daemon"] ?? 0) / 1024);

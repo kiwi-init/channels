@@ -15,6 +15,7 @@ import { shown } from "~/names"
 import { wordsPlain, wordsRaw } from "~/words"
 import { altHint, dialogOpen } from "~/kit/keys"
 import { answerKey, coordinatorOf, leadPulse, openDecisions, optionParts, type Pulse } from "~/v2/parts"
+import { cutText } from "~/kit/cut-text"
 
 const DOT: Record<Pulse, string> = { working: "is-working", listening: "is-current", asleep: "is-todo", unsure: "is-todo", off: "is-needs" }
 
@@ -165,7 +166,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
             className="v2-chip is-typed"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
-              pick(typed, `“${typed.length > 40 ? `${typed.slice(0, 40)}…` : typed}”`)
+              pick(typed, `“${typed.length > 40 ? `${cutText(typed, 40)}…` : typed}”`)
               draft.clear()
             }}
           >
