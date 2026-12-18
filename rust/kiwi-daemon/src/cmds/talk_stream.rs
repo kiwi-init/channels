@@ -6,14 +6,14 @@
 //! read as they are handed on, like the TypeScript listener.
 
 use super::Out;
-use super::join::{caller_pid, env_of};
+use super::join::{caller_pid, declared_here, env_of};
 use super::stream::Frames;
 use super::talk::parse_duration;
 use super::{arg, fail, fail_exit};
 use crate::doc_wakes::DocWakes;
 use crate::hooks::config;
-use crate::hooks::here;
-use crate::hooks::procs::{self, Tree};
+use crate::hooks::here::{self, Here};
+use crate::hooks::procs::{self, Env, Tree};
 use crate::hooks::reach;
 use crate::session::http;
 use crate::store::now_ms;
@@ -56,7 +56,7 @@ pub async fn cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out>
 
 /// What `listen` does for this caller (TS listen.ts): a session with no harness tails, one
 /// that is already woken reads once, and the rest wait once or stream by harness.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Read,
     Once,
@@ -83,26 +83,18 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
         procs: &system,
         pid: caller_pid(&env),
     };
-    let who = here::here(&env, &tree, &here::hostname());
     let cfg = config::load(&shared.home).map_err(fail)?;
-    let on = reach::wake_on(&cfg, &alias, &agent);
-    let facts = reach::reach_facts(&env, &who, reach::wake_hooked(&cfg, &alias, &agent));
-    let by = woken_by(on, &facts);
+    let once_flag = flag(c, "once") || timeout.is_some();
+    let Caller { who, by, mode } = caller(
+        c,
+        &env,
+        &tree,
+        reach::wake_on(&cfg, &alias, &agent),
+        reach::wake_hooked(&cfg, &alias, &agent),
+        once_flag,
+    );
     let mc = crate::hooks::mc_bin(&env, &shared.home);
 
-    let once_flag = flag(c, "once") || timeout.is_some();
-    let mode = if once_flag {
-        Mode::Once
-    } else if who.harness.is_none() {
-        Mode::Stream
-    } else if by.is_some() {
-        Mode::Read
-    } else {
-        match super::join::listen_mode(on, &who, &facts) {
-            super::join::Mode::Once => Mode::Once,
-            _ => Mode::Stream,
-        }
-    };
     // `once()`: a listener of this session would take the wake's place, so refuse, unless
     // a timeout makes this a bounded wait.
     if let (true, None, Some(by)) = (once_flag, timeout, &by) {
@@ -172,6 +164,31 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
             return Ok(json!({ "text": "", "data": { "messages": got } }));
         }
     }
+}
+
+struct Caller {
+    who: Here,
+    by: Option<String>,
+    mode: Mode,
+}
+
+fn caller(c: &CmdParams, env: &Env, tree: &Tree, on: bool, hooked: bool, once: bool) -> Caller {
+    let who = declared_here(arg(c, "harness"), env, tree, &here::hostname());
+    let facts = reach::reach_facts(env, &who, hooked);
+    let by = woken_by(on, &facts);
+    let mode = if once {
+        Mode::Once
+    } else if who.harness.is_none() {
+        Mode::Stream
+    } else if by.is_some() {
+        Mode::Read
+    } else {
+        match super::join::listen_mode(on, &who, &facts) {
+            super::join::Mode::Once => Mode::Once,
+            _ => Mode::Stream,
+        }
+    };
+    Caller { who, by, mode }
 }
 
 /// The words a listener gives when its seat is taken away (hold.ts heldText and handedText).
@@ -383,4 +400,95 @@ async fn webhook(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
         }
     }
     Ok(json!({ "text": "", "data": { "messages": got } }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::procs::fake::FakeProcs;
+
+    fn claude_with_wake_hooks(home: &std::path::Path) -> Env {
+        let hook = json!([{ "hooks": [{
+            "type": "command",
+            "command": "/usr/local/bin/channels hook listen # kiwi",
+            "asyncRewake": true,
+            "timeout": 700_000,
+        }]}]);
+        let settings = json!({ "hooks": {
+            "SessionStart": hook, "UserPromptSubmit": hook, "Stop": hook,
+        }});
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::write(home.join(".claude/settings.json"), settings.to_string()).unwrap();
+        [
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_SESSION_ID", "s1"),
+            ("HOME", home.to_str().unwrap()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+    }
+
+    fn listen(args: Value) -> CmdParams {
+        CmdParams {
+            path: vec!["listen".into()],
+            args: args.as_object().cloned().unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_harness_override_listens_as_the_join_did() {
+        let home = tempfile::tempdir().unwrap();
+        let env = claude_with_wake_hooks(home.path());
+        let procs = FakeProcs::default();
+        let tree = Tree {
+            procs: &procs,
+            pid: None,
+        };
+        let c = listen(json!({ "channel": "proj", "as": "fox", "harness": "mcode", "once": true }));
+        let got = caller(&c, &env, &tree, true, false, true);
+        assert_eq!(got.who.harness.as_deref(), Some("mcode"));
+        assert_eq!(got.by, None);
+        assert_eq!(got.mode, Mode::Once);
+        let joined = declared_here(Some("mcode"), &env, &tree, &here::hostname());
+        assert_eq!(got.who, joined);
+        assert_eq!(
+            super::super::join::listen_mode(
+                true,
+                &joined,
+                &reach::reach_facts(&env, &joined, false)
+            ),
+            super::super::join::Mode::Once
+        );
+    }
+
+    #[test]
+    fn a_plain_listen_reads_the_caller_as_before() {
+        let home = tempfile::tempdir().unwrap();
+        let env = claude_with_wake_hooks(home.path());
+        let procs = FakeProcs::default();
+        let tree = Tree {
+            procs: &procs,
+            pid: None,
+        };
+        let once = caller(
+            &listen(json!({ "once": true })),
+            &env,
+            &tree,
+            true,
+            false,
+            true,
+        );
+        assert_eq!(once.who, here::here(&env, &tree, &here::hostname()));
+        assert_eq!(once.who.harness.as_deref(), Some("claude"));
+        assert!(once.by.is_some());
+        assert_eq!(once.mode, Mode::Once);
+        let tail = caller(&listen(json!({})), &env, &tree, true, false, false);
+        assert!(tail.by.is_some());
+        assert_eq!(tail.mode, Mode::Read);
+        let bare = caller(&listen(json!({})), &Env::new(), &tree, true, false, false);
+        assert_eq!(bare.who.harness, None);
+        assert_eq!(bare.mode, Mode::Stream);
+    }
 }
