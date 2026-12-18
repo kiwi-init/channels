@@ -25,7 +25,7 @@ const rendition = (name: "Default" | "Dark"): string => {
 };
 const composed = rendition("Dark");
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
 const page = await browser.newPage();
 async function shot(size: number, html: string): Promise<Buffer> {
   await page.setViewportSize({ width: size, height: size });

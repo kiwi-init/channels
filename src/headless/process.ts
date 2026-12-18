@@ -48,8 +48,23 @@ export async function* linesOf(stream: ReadableStream<Uint8Array>): AsyncIterabl
   if (rest) yield rest;
 }
 
+/**
+ * Windows names in the environment are case-blind, but a merged object can hold both the inherited
+ * "Path" and the "PATH" set for the agent: the child then got the old one, without the kiwi shim, and
+ * its `kiwi` wasn't found. The name set last wins, as it does elsewhere.
+ */
+export function oneCase(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform): Record<string, string | undefined> {
+  if (platform !== "win32") return env;
+  const byName = new Map<string, [string, string | undefined]>();
+  for (const [k, v] of Object.entries(env)) {
+    byName.delete(k.toUpperCase());
+    byName.set(k.toUpperCase(), [k, v]);
+  }
+  return Object.fromEntries(byName.values());
+}
+
 export const bunSpawner: Spawner = (argv, cwd, env) => {
-  const child = Bun.spawn(argv, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(argv, { cwd, env: oneCase(env), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   let tail = "";
   void (async () => {
     const decoder = new TextDecoder();

@@ -7,6 +7,8 @@ import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { deletePersonality, savePersonalities } from "@kiwi/app/personalities.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { createPerson, bridge, secrets } from "@kiwi/secrets/secrets.ts"
+import { forgetChannelDrafts } from "~/chat/drafts"
+import { forgetChannelStashes } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { loadPicture } from "~/live/pictures"
@@ -41,6 +43,11 @@ async function tried<T>(what: string, run: () => Promise<T>): Promise<T | null> 
     announce(t("live.run.failed", { what, why: say(err) }), "error")
     return null
   }
+}
+
+function forgetTyped(code: string): void {
+  forgetChannelStashes(code)
+  void forgetChannelDrafts(code)
 }
 
 function link(code: string): ChannelLink {
@@ -288,6 +295,7 @@ export function makeActions(): Actions {
         await link(code).leave()
         closeOpened(code)
         await forgetChannel(code)
+        forgetTyped(code)
       }),
     closeChannel: (code) =>
       attempt(t("live.actions.delete.failed"), async () => {
@@ -296,6 +304,7 @@ export function makeActions(): Actions {
         await run.ch.close()
         closeOpened(code)
         await forgetChannel(code)
+        forgetTyped(code)
       }),
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),

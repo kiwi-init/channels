@@ -299,8 +299,7 @@ export function GithubRow({ channel, onPick }: { channel: Channel; onPick: (then
       onClick={() => onPick(() => go({ to: "tab", tab: "github" }))}
     >
       <span className={cx("v2-dot", red && "is-needs")} aria-hidden="true" />
-      <span className="v2-rail-name">{t("shell.channel.github")}</span>
-      {prs.length > 0 && <span className="v2-rail-count num">{prs.length}</span>}
+      <span className="v2-rail-name">{t("shell.channel.github")}</span> {prs.length > 0 && <span className="v2-rail-count num">{prs.length}</span>}
     </button>
   )
 }

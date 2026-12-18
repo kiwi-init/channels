@@ -15,8 +15,7 @@ export function BlockFilesSpots({ media }: { media: BlockFiles }) {
         <div className="msg-files">
           {media.files.map((f) => (
             <button key={f.pieces.map((p) => p.id).join("+") || f.name} type="button" className="msg-file" disabled>
-              <span className="msg-file-name">{f.name}</span>
-              <span className="msg-file-size">{sizeText(f.size)}</span>
+              <span className="msg-file-name">{f.name}</span> <span className="msg-file-size">{sizeText(f.size)}</span>
             </button>
           ))}
         </div>

@@ -1,0 +1,51 @@
+name: rust-parity
+
+# The TS CLI tests run against the Rust `channels` and its daemon (scripts/rust-parity.ts): which
+# tests pass on TS and fail on Rust, which commands the Rust daemon doesn't answer yet, and which of
+# the app's own calls it refuses. A report, not a gate, until the port is done: it never fails the run.
+
+on:
+  push:
+    branches: [v2]
+    paths:
+      - "rust/**"
+      - "test/**"
+      - "src/cli/**"
+      - "scripts/rust-parity.ts"
+      - ".github/workflows/rust-parity.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: rust-parity-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: rust parity (TS CLI tests vs the Rust daemon)
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build channels
+        working-directory: rust
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: cargo build --release --locked -p channels
+      - name: Run the TS CLI tests on both
+        run: bun scripts/rust-parity.ts --bin rust/target/release/channels --out "$RUNNER_TEMP/parity" --jobs 3 || true
+      - if: always()
+        name: Report
+        run: cat "$RUNNER_TEMP/parity/report.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-parity
+          path: ${{ runner.temp }}/parity
+          if-no-files-found: ignore
+          retention-days: 14

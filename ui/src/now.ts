@@ -4,6 +4,7 @@ import { t } from "~/i18n/i18n"
 import type { Channel, Message, Person, PullRequest, Task } from "~/model"
 import { shown } from "~/names"
 import { wordsPlain } from "~/words"
+import { cutText } from "~/kit/cut-text"
 
 const WORKING_SHOWN = 5
 const DONE_SHOWN = 3
@@ -12,7 +13,7 @@ const CLIP = 90
 
 function clip(text: string): string {
   const line = text.replace(/\s+/g, " ").trim()
-  return line.length <= CLIP ? line : `${line.slice(0, CLIP - 1).trimEnd()}…`
+  return line.length <= CLIP ? line : `${cutText(line, CLIP - 1).trimEnd()}…`
 }
 
 const live = (channel: Pick<Channel, "tasks">): Task[] => channel.tasks.filter((t) => !t.archived && !t.cancelled)

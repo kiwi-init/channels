@@ -279,3 +279,26 @@ test.skipIf(process.platform === "win32")("a newer kiwi installed on its own is 
   expect(realpathSync(dest)).toBe(realpathSync(join(dir, "versions", "99.0.0", "kiwi")));
   expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("kiwi 99.0.0");
 });
+
+test.skipIf(process.platform === "win32")(
+  "the Rust CLI the app carries (channels.zst) installs as versions/<v>/channels, with channels, chn and kiwi linked to it, and a current one is kept",
+  async () => {
+    const dir = folder();
+    const resources = join(dir, "resources");
+    mkdirSync(resources);
+    const bundle = join(resources, "channels.zst");
+    writeFileSync(bundle, Bun.zstdCompressSync(Buffer.from('#!/bin/sh\necho "channels 9.9.9"\n')));
+    process.env["KIWI_INSTALL"] = join(dir, "bin");
+    const kept = await keepCli(bundle, "9.9.9", []);
+    expect(kept).toEqual({ path: join(dir, "bin", "kiwi"), version: "9.9.9", updated: true, homebrew: false });
+    const exe = join(dir, "versions", "9.9.9", "channels");
+    for (const name of ["kiwi", "channels", "chn"]) {
+      expect(realpathSync(join(dir, "bin", name))).toBe(realpathSync(exe));
+      expect(execFileSync(join(dir, "bin", name), ["--version"], { encoding: "utf8" }).trim()).toBe("channels 9.9.9");
+    }
+    // An older app's install had only bin/kiwi: the next start adds the other names.
+    rmSync(join(dir, "bin", "chn"));
+    expect(await keepCli(bundle, "9.9.9", [])).toEqual({ path: kept.path, version: "9.9.9", updated: false, homebrew: false });
+    expect(realpathSync(join(dir, "bin", "chn"))).toBe(realpathSync(exe));
+  },
+);

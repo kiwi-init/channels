@@ -45,8 +45,10 @@ describe("T100: each headless turn records its session and commit in the room's 
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });
     await env.until(() => env!.events(coord.handle).some((e) => e.ev === "listened"), "the first turn listened");
     await Bun.sleep(1_500);
-    expect(env.killRunner(coord.handle, "SIGTERM")).not.toBeNull();
-    await env.until(() => env!.runnerPid(coord.handle) === null, "the runner stopped");
+    const alias = Object.keys(env.readConfig().channels)[0]!;
+    const stopped = await env.kiwi(["run", "--stop", "-c", alias, "--as", coord.handle]);
+    expect(stopped.code).toBe(0);
+    await env.until(() => env!.seatHolder(coord.handle) === null, "the runner stopped");
     const turns = (await env.owner.ownerCh.history(0)).messages.filter((m) => m.from === coord.handle && m.ev?.op === "turn");
     expect(turns.length).toBe(1);
   });

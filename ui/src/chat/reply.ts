@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react"
 
-import { motionOk } from "~/kit/glide"
+import { motionOk } from "~/kit/motion"
 import type { Message } from "~/model"
 
 export type Quoting = { kind: "message"; to: Message; excerpt: string | null } | { kind: "task"; task: number; excerpt: string }

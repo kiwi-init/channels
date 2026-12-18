@@ -9,12 +9,12 @@ import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon, type IconName } from "~/kit/icons"
-import { useNow } from "~/kit/time"
+import { dateFormat, useNow } from "~/kit/time"
 import type { Channel } from "~/model"
 import { shown } from "~/names"
 import { type ChannelTab, useApp } from "~/nav"
 
-const stamp = (at: number): string => new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(at))
+const stamp = (at: number): string => dateFormat({ weekday: "short", hour: "2-digit", minute: "2-digit" }).format(at)
 
 export function Overview({ channel, onOpen }: { channel: Channel; onOpen: (tab: ChannelTab) => void }) {
   const now = useNow(60_000)

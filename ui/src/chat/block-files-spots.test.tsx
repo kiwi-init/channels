@@ -30,7 +30,7 @@ describe("file chips before their chunk lands", () => {
 
   test("show each file's name and size", () => {
     const html = renderToStaticMarkup(<BlockFilesSpots media={media} />)
-    expect(html).toContain('bundle-report.txt</span><span class="msg-file-size">84 B')
-    expect(html).toContain('trace.json</span><span class="msg-file-size">3.0 MB')
+    expect(html).toContain('bundle-report.txt</span> <span class="msg-file-size">84 B')
+    expect(html).toContain('trace.json</span> <span class="msg-file-size">3.0 MB')
   })
 })

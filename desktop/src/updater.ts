@@ -16,7 +16,7 @@ import { childEnv } from "./child-env.ts";
 import { host } from "./host.ts";
 import { keepLinuxEntry } from "./linux-entry.ts";
 import { moveOver } from "./move.ts";
-import { logMainError } from "./main-log.ts";
+import { logMainError, logMainLine } from "./main-log.ts";
 import { minisignVerifies } from "./minisign.ts";
 import { RELEASE_KEY } from "./release-key.ts";
 import { signedLikeThisApp } from "./signer.ts";
@@ -56,7 +56,7 @@ let retry: ReturnType<typeof setTimeout> | null = null;
 let fetching: Promise<void> | null = null;
 
 function retrySoon(why: string): void {
-  logMainError(new Error(why));
+  logMainLine(why);
   if (retry || !host().app.packaged()) return;
   retry = setTimeout(() => {
     retry = null;

@@ -64,6 +64,17 @@ pub fn room_url(relay: &str, room: &str, query: &str) -> String {
 }
 
 impl Dialer for ProtoKeys {
+    fn head(&self, seat: &SeatKey) -> crate::relay::Pending<'_, Option<u64>> {
+        let access = self.channel(&seat.room).and_then(|ch| {
+            let id = self.identity(&seat.room, &seat.agent)?;
+            crate::session::history::Access::from_channel(ch.as_object()?, id)
+        });
+        Box::pin(async move {
+            let head = crate::session::info::head(&access?).await.ok()?;
+            u64::try_from(head).ok().filter(|h| *h > 0)
+        })
+    }
+
     fn dial(&self, seat: &SeatKey, since: u64) -> Result<Dial, String> {
         let id = self
             .identity(&seat.room, &seat.agent)
@@ -109,6 +120,49 @@ impl Dialer for ProtoKeys {
             }
         }
         Some(Value::Object(m))
+    }
+
+    /// live.ts presenceIn: opened with the key of the channel's current epoch.
+    fn open_eph(&self, seat: &SeatKey, frame: &Value) -> Option<(Value, bool)> {
+        let ch = self.channel(&seat.room)?;
+        let epoch = ch.get("epoch").and_then(Value::as_u64).unwrap_or(0);
+        let key = ch.get("keys")?.get(epoch.to_string())?.as_str()?;
+        let mut p = kiwi_proto::crypto::open(
+            key,
+            &seat.room,
+            frame.get("iv")?.as_str()?,
+            frame.get("ct")?.as_str()?,
+        )?;
+        p.as_object_mut()?.shift_remove("e");
+        let ok = kiwi_proto::identity::verify(&p);
+        Some((p, ok))
+    }
+
+    /// live.ts presenceOn: `{v, type: "presence", from, ops, ts, ...fields}` signed, then
+    /// sealed with its epoch `e`.
+    fn seal_eph(&self, seat: &SeatKey, fields: &Map<String, Value>) -> Option<String> {
+        let id = self.identity(&seat.room, &seat.agent)?;
+        let ch = self.channel(&seat.room)?;
+        let epoch = ch.get("epoch").and_then(Value::as_u64).unwrap_or(0);
+        let key = ch.get("keys")?.get(epoch.to_string())?.as_str()?;
+        let mut p = Map::new();
+        p.insert(
+            "v".into(),
+            Value::from(kiwi_proto::message::PROTOCOL_VERSION),
+        );
+        p.insert("type".into(), "presence".into());
+        p.insert("from".into(), id.name.clone().into());
+        p.insert(
+            "ops".into(),
+            Value::from(kiwi_core::wire::EVENT_OPS_VERSION),
+        );
+        for (k, v) in fields {
+            p.insert(k.clone(), v.clone());
+        }
+        let mut full = id.sign(&p)?;
+        full.insert("e".into(), Value::from(epoch));
+        let sealed = kiwi_proto::crypto::seal(key, &seat.room, &Value::Object(full), false)?;
+        Some(serde_json::json!({ "t": "eph", "iv": sealed.iv, "ct": sealed.ct }).to_string())
     }
 }
 

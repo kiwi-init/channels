@@ -1,8 +1,10 @@
 import * as Effect from "effect/Effect";
+import { writeSync } from "node:fs";
+import { delimiter } from "node:path";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
 import { HEADLESS, newSeatToken, SEAT_TOKEN } from "../../hold.ts";
-import { forgetRunner, keepRunner, readRunners, revive, stopRunner } from "../../headless/registry.ts";
+import { clearStop, forgetRunner, keepRunner, readRunners, revive, stopAsked, stopRunner } from "../../headless/registry.ts";
 import { runHeadless, type Stop } from "../../headless/runner.ts";
 import { loginPath } from "../../login-shell.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
@@ -12,6 +14,30 @@ import { type Command, config, die, keepDaemon, out } from "../context.ts";
 import { seatNamed } from "./seat.ts";
 
 const USAGE = `usage: kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL] (from the seat's folder) · kiwi run --revive · kiwi run --stop · kiwi run --switch HARNESS [--model ID]`;
+
+/** A line in the runner's log for each step before it holds its seat, so a runner stuck early says where. */
+/** Where a Windows `kiwi run` started by `kiwi spawn` finds the join to run before it starts: the argv, as JSON. */
+export const JOIN_FIRST = "KIWI_JOIN_FIRST";
+
+/** Runs the join `kiwi spawn` handed over, as /bin/sh runs it before the run elsewhere. Its exit code, or null when there was none. */
+export function joinFirst(env: Record<string, string | undefined> = process.env): number | null {
+  const raw = env[JOIN_FIRST];
+  delete env[JOIN_FIRST];
+  if (!raw) return null;
+  const argv = JSON.parse(raw) as unknown;
+  if (!Array.isArray(argv) || !argv.length || !argv.every((w) => typeof w === "string")) return 2;
+  const r = Bun.spawnSync(argv, { stdio: ["ignore", "inherit", "inherit"], env, windowsHide: true });
+  return r.exitCode ?? 1;
+}
+
+const step = (line: string): void => {
+  // Written at once: a runner that blocks after this line must still have said it.
+  try {
+    writeSync(2, `${new Date().toISOString()} kiwi run: ${line}\n`);
+  } catch {
+    // No stderr to write to: the step goes unsaid.
+  }
+};
 
 const joinedAlias = (code: string) =>
   Effect.gen(function* () {
@@ -70,19 +96,26 @@ export const runCommands: Record<string, Command> = {
   run: () =>
     Effect.gen(function* () {
       if (args[1] !== undefined) return yield* die(USAGE);
+      const joined = joinFirst();
+      if (joined !== null) step(`kiwi join exited ${joined}`);
+      if (joined !== null && joined !== 0) return yield* die(`kiwi join failed (exit ${joined}), so ${opt.as ?? "the agent"} can't run`);
       if (opt.revive) return yield* reviveAll;
       if (opt.stop) return yield* stopOne;
       if (opt.switch !== undefined) return yield* switchOne;
       const harness = opt.harness ?? "claude";
       if (!isSpawnHarness(harness)) return yield* die(`${USAGE}: kiwi run starts ${spawnHarnessWords()}, not ${harness}`);
       for (const key of SESSION_MARKERS) if (!key.startsWith("KIWI_") || key === HEADLESS) delete process.env[key];
+      step(`looking for ${harness}`);
       const path = yield* Effect.promise(() => loginPath());
       const bin = whichProgram(harness, [process.env.PATH ?? "", path]);
       if (!bin) return yield* die(`${PROVIDERS[harness].programs.join(" or ")} isn't on your login shell's PATH`);
+      step(`found ${harness} at ${bin}`);
       const { alias, name } = opt.code && opt.as ? { alias: yield* joinedAlias(opt.code), name: opt.as } : yield* seatNamed;
       const cfg = (yield* config).channels[alias];
       if (!cfg) return yield* die(`unknown channel "${alias}" (see: kiwi channels)`);
+      step(`${name} in ${alias}: waiting for the daemon`);
       yield* keepDaemon;
+      step("the daemon is up");
       const stop: Stop = { asked: false };
       const forget = () => {
         try {
@@ -92,10 +125,23 @@ export const runCommands: Record<string, Command> = {
         }
       };
       for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => void (stop.asked = true));
-      process.on("SIGUSR2", () => void (stop.afterTurn = true));
+      // Windows has no SIGUSR2 to listen for.
+      if (process.platform !== "win32") process.on("SIGUSR2", () => void (stop.afterTurn = true));
       process.on("SIGINT", () => void ((stop.asked = true), forget()));
+      // Windows: a stop comes as a file (askStop), read every second.
+      clearStop(alias, name);
+      const asking =
+        process.platform === "win32"
+          ? setInterval(() => {
+              const how = stopAsked(alias, name);
+              if (how === "now") stop.asked = true;
+              if (how === "after-turn") stop.afterTurn = true;
+            }, 1_000)
+          : null;
+      asking?.unref();
       const model = opt.model && opt.model !== "default" ? opt.model : undefined;
       const token = process.env[SEAT_TOKEN] || newSeatToken();
+      step("noting the runner");
       keepRunner({ alias, as: name, dir: process.cwd(), harness, ...(model ? { model } : {}), ...(opt.effort ? { effort: opt.effort } : {}) });
       yield* runHeadless(
         {
@@ -105,11 +151,18 @@ export const runCommands: Record<string, Command> = {
           token,
           provider: harness,
           bin,
-          path: [process.env.PATH, path].filter(Boolean).join(":"),
+          path: [process.env.PATH, path].filter(Boolean).join(delimiter),
           ...(model ? { model } : {}),
           ...(opt.effort ? { effort: opt.effort } : {}),
         },
         stop,
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (asking) clearInterval(asking);
+            clearStop(alias, name);
+          }),
+        ),
       );
     }),
 };

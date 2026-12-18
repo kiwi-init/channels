@@ -1,14 +1,23 @@
 //! Port of packages/core/src/duty.ts: who is off duty as lead (`offDutyLeads`), who wrote a
 //! reply's parent (`parentAuthor`), and whether a message names an off-duty lead
-//! (`namesOffDutyLead`). The hand-over and status lines in that file are not ported yet.
+//! (`namesOffDutyLead`), and the lead hand-over and standby events (`handEvent`,
+//! `standbyEvent`, `standbyRefusal`), and the hand-over lines (`takenOverLines`, `offDutyLines`,
+//! `handLines`, `heldSteps`).
 
 use std::collections::HashSet;
 
 use crate::changes::mentions_of;
+use crate::clock::{clock_of, nudges_due};
+use crate::format::ago;
 use crate::js;
+use crate::lead_lines::duty_lines;
+use crate::membership::inline_text;
 use crate::state::ChannelState;
-use crate::state::types::Place;
-use crate::wire::Message;
+use crate::state::asks::handed_to;
+use crate::state::compact::HANDOVER_OPEN;
+use crate::state::types::{DutyNote, LandingStep, Place, StepProgress, Task};
+use crate::steps::{hold_of, span_text, step_text};
+use crate::wire::{Message, TaskState};
 
 /// `offDutyLeads(state)`: the leads who handed the duty on (and the home lead), not the lead
 /// on duty, sorted. Nobody is off duty before a hand-over.
@@ -65,6 +74,313 @@ pub fn names_off_duty_lead(state: &ChannelState, m: &Message) -> bool {
     off_duty_leads(state)
         .iter()
         .any(|name| named.contains(&js::lower(name)))
+}
+
+/// `handEvent`: hand the lead to `to`, from the duty that holds now.
+pub fn hand_event(
+    state: &ChannelState,
+    to: &str,
+    checkpoint: Option<&str>,
+) -> (serde_json::Value, String) {
+    let mut ev = serde_json::json!({
+        "op": "lead.duty",
+        "to": to,
+        "from": state.duty.as_ref().map_or(0, |d| d.since),
+    });
+    if let Some(c) = checkpoint.filter(|c| !c.is_empty()) {
+        ev["checkpoint"] = serde_json::json!(c);
+    }
+    (ev, format!("handed the lead to {to}"))
+}
+
+pub const STANDBY_FROM_APP: &str =
+    "the owner approves a standby lead from the agent's profile in the app (Standby lead)";
+
+/// `standbyEvent`.
+pub fn standby_event(name: &str, on: bool) -> (serde_json::Value, String) {
+    let body = if on {
+        format!("approved {name} as a standby lead")
+    } else {
+        format!("withdrew {name}'s standby lead approval")
+    };
+    (
+        serde_json::json!({ "op": "lead.standby", "name": name, "on": on }),
+        body,
+    )
+}
+
+/// `standbyRefusal`: only the owner or a fully trusted person approves a standby lead.
+pub fn standby_refusal(state: &ChannelState, me: &str) -> Option<String> {
+    let member = state.members.get(me);
+    if member.is_some_and(|m| m.owner) || crate::state::people::fully_trusted(member) {
+        return None;
+    }
+    Some(format!(
+        "only the owner or a person the owner trusts approves a standby lead: {STANDBY_FROM_APP}; nothing was sent"
+    ))
+}
+
+fn section(title: &str, rows: &[String]) -> Vec<String> {
+    let head = if rows.is_empty() {
+        format!("  {title}: none")
+    } else {
+        format!("  {title}:")
+    };
+    std::iter::once(head)
+        .chain(rows.iter().map(|r| format!("    {r}")))
+        .collect()
+}
+
+pub struct HeldStep<'a> {
+    pub task: &'a Task,
+    pub step: &'a LandingStep,
+    pub reason: &'a str,
+    pub by: &'a str,
+    pub seq: i64,
+}
+
+/// `heldSteps(state)`: the open steps on open tasks that are held, oldest hold first.
+pub fn held_steps(state: &ChannelState) -> Vec<HeldStep<'_>> {
+    let mut out = Vec::new();
+    for task in state.tasks.values() {
+        if task.state == TaskState::Done || task.archived == Some(true) {
+            continue;
+        }
+        for step in task.steps.iter().flatten() {
+            if !matches!(step.progress, StepProgress::Open { .. }) {
+                continue;
+            }
+            if let Some((reason, by, seq)) = hold_of(step) {
+                out.push(HeldStep {
+                    task,
+                    step,
+                    reason,
+                    by,
+                    seq,
+                });
+            }
+        }
+    }
+    out.sort_by_key(|h| h.seq);
+    out
+}
+
+fn hold_line(h: &HeldStep) -> String {
+    format!(
+        "T{} step {}, held by {} (#{}): {}",
+        h.task.id,
+        inline_text(&step_text(&h.step.id, &h.step.words), 80),
+        inline_text(h.by, 40),
+        h.seq,
+        inline_text(h.reason, 120)
+    )
+}
+
+fn lead_steps(state: &ChannelState, me: &str, now: i64) -> Vec<String> {
+    let due: HashSet<i64> = nudges_due(state, now)
+        .into_iter()
+        .filter(|d| d.step == 2 && d.to.as_deref() == Some(me))
+        .map(|d| d.task)
+        .collect();
+    state
+        .tasks
+        .values()
+        .filter(|t| t.state != TaskState::Done && t.archived != Some(true))
+        .filter_map(|t| {
+            let clock = clock_of(state, t, now);
+            let quiet = clock.as_ref().map_or(String::new(), |c| {
+                format!(
+                    ", quiet {} with {}",
+                    span_text(c.quiet),
+                    inline_text(&c.mover, 40)
+                )
+            });
+            let title = inline_text(&t.title, 80);
+            match &clock {
+                Some(c) if c.paged && c.step == 2 => {
+                    Some(format!("T{} {title}{quiet}: told to the Lead", t.id))
+                }
+                _ if due.contains(&t.id) => {
+                    Some(format!("T{} {title}{quiet}: the Lead's step is due", t.id))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// `takenOverLines(state, me, now)`: what the lead on duty finds when they take over.
+pub fn taken_over_lines(state: &ChannelState, me: &str, now: i64) -> Vec<String> {
+    let mut lines = vec!["Taken over as the lead on duty:".to_string()];
+    lines.push(match &state.checkpoint {
+        Some(cp) => format!(
+            "  checkpoint by {}, {} (#{}): {}",
+            inline_text(&cp.by, 40),
+            ago(cp.at, now),
+            cp.seq,
+            inline_text(&cp.text, 300)
+        ),
+        None => "  checkpoint: none yet".to_string(),
+    });
+    let handed = handed_to(state, me);
+    let handed_text = if handed.is_empty() {
+        "none".to_string()
+    } else {
+        handed
+            .iter()
+            .map(|h| format!("#{}", h.ask.seq))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    lines.push(format!("  decisions handed to the Lead: {handed_text}"));
+    let open: HashSet<i64> = state.open_asks.iter().map(|a| a.seq).collect();
+    let owned: Vec<String> = state
+        .lead_owned
+        .iter()
+        .filter(|(seq, _)| open.contains(*seq))
+        .map(|(seq, o)| {
+            let to: Vec<String> = o.to.iter().map(|n| inline_text(n, 40)).collect();
+            format!(
+                "#{seq} to {}, asked by {}",
+                to.join(", "),
+                inline_text(&o.author, 40)
+            )
+        })
+        .collect();
+    lines.extend(section(
+        "asks the Lead put to people, not answered yet",
+        &owned,
+    ));
+    lines.extend(section(
+        "the clock's steps for the Lead",
+        &lead_steps(state, me, now),
+    ));
+    let holds: Vec<String> = held_steps(state).iter().map(hold_line).collect();
+    lines.extend(section("holds", &holds));
+    let tasks: Vec<String> = state
+        .tasks
+        .values()
+        .filter(|t| t.archived != Some(true) && HANDOVER_OPEN.contains(&t.state))
+        .map(|t| {
+            format!(
+                "T{} {}: {}, {}",
+                t.id,
+                inline_text(&t.title, 80),
+                t.state.as_str(),
+                t.owner
+                    .as_deref()
+                    .map_or("no owner".to_string(), |o| inline_text(o, 40))
+            )
+        })
+        .collect();
+    lines.extend(section("tasks in flight", &tasks));
+    lines
+}
+
+fn duty_note_seq(n: &DutyNote) -> i64 {
+    match n {
+        DutyNote::Answer { seq, .. }
+        | DutyNote::Hold { seq, .. }
+        | DutyNote::Unhold { seq, .. }
+        | DutyNote::Ticked { seq, .. }
+        | DutyNote::Closed { seq, .. } => *seq,
+    }
+}
+
+/// `offDutyLines(state, since, until)`: what happened while the lead was off duty.
+pub fn off_duty_lines(state: &ChannelState, since: i64, until: i64) -> Vec<String> {
+    let notes: Vec<&DutyNote> = state
+        .off_duty
+        .iter()
+        .flat_map(|o| o.notes.iter())
+        .filter(|n| {
+            let seq = duty_note_seq(n);
+            seq > since && seq <= until
+        })
+        .collect();
+    let mut answered = Vec::new();
+    let mut holds = Vec::new();
+    let mut closed: Vec<(i64, String)> = Vec::new();
+    let mut ticked: Vec<(i64, i64)> = Vec::new();
+    for n in &notes {
+        match n {
+            DutyNote::Answer { ask, by, seq, said } => answered.push(format!(
+                "#{ask}, answered by {} (#{seq}){}",
+                inline_text(by, 40),
+                if said.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {said}")
+                }
+            )),
+            DutyNote::Hold {
+                task,
+                step,
+                by,
+                seq,
+                reason,
+            } => holds.push(format!(
+                "T{task} {step} held by {}: {} (#{seq})",
+                inline_text(by, 40),
+                inline_text(reason, 120)
+            )),
+            DutyNote::Unhold {
+                task,
+                step,
+                by,
+                seq,
+            } => holds.push(format!(
+                "T{task} {step} lifted by {} (#{seq})",
+                inline_text(by, 40)
+            )),
+            DutyNote::Closed { task, title, .. } => {
+                let text = format!("T{task} {}", inline_text(title, 80));
+                match closed.iter_mut().find(|(t, _)| t == task) {
+                    Some(slot) => slot.1 = text,
+                    None => closed.push((*task, text)),
+                }
+            }
+            DutyNote::Ticked { ask, boxes, .. } => {
+                match ticked.iter_mut().find(|(a, _)| a == ask) {
+                    Some(slot) => slot.1 += boxes,
+                    None => ticked.push((*ask, *boxes)),
+                }
+            }
+        }
+    }
+    let closed_rows: Vec<String> = closed.into_iter().map(|(_, text)| text).collect();
+    let specs: Vec<String> = ticked
+        .into_iter()
+        .map(|(ask, n)| {
+            format!(
+                "spec #{ask}: {n} {} ticked",
+                if n == 1 { "box" } else { "boxes" }
+            )
+        })
+        .collect();
+    let mut lines = vec![format!("While off duty (#{since} to #{until}):")];
+    lines.extend(section("asks answered", &answered));
+    lines.extend(section("holds placed or lifted", &holds));
+    lines.extend(section("tasks closed", &closed_rows));
+    lines.extend(section("specs ticked", &specs));
+    lines
+}
+
+/// `handLines(after, name, seq, now)`: the duty, the take-over, and the off-duty notes after a hand-over.
+pub fn hand_lines(after: &ChannelState, name: &str, seq: i64, now: i64) -> Vec<String> {
+    let mut lines = duty_lines(after);
+    let lead = after.lead.as_deref().unwrap_or(name);
+    lines.extend(taken_over_lines(after, lead, now));
+    let left = after.off_duty.as_ref().and_then(|o| {
+        o.left
+            .iter()
+            .find(|(who, _)| who == name)
+            .map(|(_, at)| *at)
+    });
+    if let Some(left) = left.filter(|l| *l < seq) {
+        lines.extend(off_duty_lines(after, left, seq));
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -142,5 +458,25 @@ mod tests {
         assert!(!named(
             json!({ "from": "ann", "seq": 5, "kind": "event", "body": "@lead" })
         ));
+    }
+
+    #[test]
+    fn lead_events() {
+        let state = ChannelState::default();
+        let (ev, body) = hand_event(&state, "wren", Some("T4 is half done"));
+        assert_eq!(
+            ev,
+            serde_json::json!({"op": "lead.duty", "to": "wren", "from": 0, "checkpoint": "T4 is half done"})
+        );
+        assert_eq!(body, "handed the lead to wren");
+        assert_eq!(
+            standby_event("wren", false).1,
+            "withdrew wren's standby lead approval"
+        );
+        assert!(
+            standby_refusal(&state, "wren")
+                .unwrap()
+                .starts_with("only the owner")
+        );
     }
 }

@@ -156,7 +156,8 @@ describe("kiwi send keeps a sealed copy of the thread's doc, so the next send fe
     return blocksOf(doc).flatMap((b) => (/KEPT/.test(b.text) ? [b.text] : []));
   };
 
-  test("after a send the seat's copy holds the line, and a torn copy is fetched again", async () => {
+  // The sealed copy is the TS kiwi's file doc store (@kiwi/core/node/doc-store.ts); the Rust daemon reads the doc whole each send.
+  test.skipIf(!!process.env["KIWI_PARITY_BIN"])("after a send the seat's copy holds the line, and a torn copy is fetched again", async () => {
     expect(await cli("send", "--to", "#general", "KEPT one")).toMatchObject({ code: 0 });
     expect(await kept()).toEqual(["KEPT one"]);
     writeFileSync(join(docsDir(owner.roomId, "dev"), `${general.th}.doc`), "torn");

@@ -6,9 +6,9 @@
 //! Left to the caller, which does them after [`payload`] answers: whether a named room is
 //! known (refetching rooms and history first), signing, sealing, slot and free ids, the
 //! wake list, the POST or live-wire send, retries, and appending what the relay stored.
-//! Images are left out of [`SendOptions`]: they need storing before they can ride on a
-//! payload, so the caller stores them and adds `imgs` itself (after `body`'s optional
-//! fields, as TS does: after `ev`, before `files`).
+//! Images ride in [`SendOptions::imgs`] already stored (or inline when the relay can't hold
+//! them): the caller stores them first, as images.ts `stored` does. The payload takes them
+//! after `ev`, before `files`, as TS does.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -35,7 +35,7 @@ pub struct SendSlot {
     pub ttl: i64,
 }
 
-/// `SendOptions`: what `send()` takes besides the body, less `imgs` (see the module docs).
+/// `SendOptions`: what `send()` takes besides the body (see the module docs).
 /// The JSON shape is TS's. Structured fields stay raw JSON, as the payload carries them;
 /// [`payload`] checks them the way TS does.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -50,6 +50,9 @@ pub struct SendOptions {
     pub re: Option<Vec<i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ev: Option<Value>,
+    /// Images as TS sends them: stored `{name, mime, ref}` or inline `{name, mime, data}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imgs: Option<Vec<Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -246,6 +249,9 @@ pub fn build(me: &str, body: &str, opts: &SendOptions, id: &str, ts: i64) -> Map
     }
     if let Some(e) = o.ev.as_ref().filter(|_| ev) {
         put("ev", e.clone());
+    }
+    if let Some(imgs) = o.imgs.as_ref().filter(|i| !i.is_empty()) {
+        put("imgs", Value::Array(imgs.clone()));
     }
     if let Some(files) = o.files.as_ref().filter(|f| !f.is_empty()) {
         put("files", Value::Array(files.clone()));

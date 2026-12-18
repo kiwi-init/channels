@@ -57,6 +57,8 @@ export interface HeadlessE2e {
   events(handle?: string): StubEvent[];
   liveAgents(handle?: string): number[];
   runnerPid(handle: string): number | null;
+  seatHolder(handle: string): number | null;
+  daemonPid(): number | null;
   killAgent(handle: string, signal?: NodeJS.Signals): number[];
   killRunner(handle: string, signal?: NodeJS.Signals): number | null;
   revive(): Promise<Revived>;
@@ -322,9 +324,24 @@ export async function createHeadlessE2e(opts: { delegate?: boolean; stub?: StubC
 
   const liveAgents = (handle?: string): number[] => stubPids(handle).filter(pidAlive);
 
-  const runnerPid = (handle: string): number | null => {
+  // The process that holds the seat for an agent: its own `kiwi run` runner in TypeScript, the
+  // daemon itself in the Rust daemon, which hosts every agent in-process.
+  const seatHolder = (handle: string): number | null => {
     const pid = allBindings(readConfig()).find((b) => b.as === handle && b.hold?.holder)?.hold?.holder?.pid ?? null;
     return pid !== null && pidAlive(pid) ? pid : null;
+  };
+
+  const runnerPid = (handle: string): number | null => seatHolder(handle);
+
+  // The daemon's pid, from its lock file.
+  const daemonPid = (): number | null => {
+    try {
+      const pid = Number(readFileSync(join(home, "daemon.lock"), "utf8").trim());
+      return Number.isInteger(pid) && pid > 0 && pidAlive(pid) ? pid : null;
+    } catch {
+      // No daemon running.
+      return null;
+    }
   };
 
   const until = async <T>(fn: () => T | null | undefined | false | Promise<T | null | undefined | false>, label: string, ms = 30_000): Promise<T> => {
@@ -490,6 +507,8 @@ export async function createHeadlessE2e(opts: { delegate?: boolean; stub?: StubC
     events,
     liveAgents,
     runnerPid,
+    seatHolder,
+    daemonPid,
     killAgent,
     killRunner,
     revive,

@@ -13,17 +13,20 @@ const BEAT: Duration = Duration::from_secs(5);
 const SWEEP: Duration = Duration::from_secs(600);
 /// How often joined channels are checked for new agent keys.
 const SEATS: Duration = Duration::from_secs(30);
+/// How often the seats that run are noted in running.json, for `up` after a restart.
+const RUNNING: Duration = Duration::from_secs(60);
 
 pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
     let mut stop = shared.stop_tx.subscribe();
     let mut beat_at = Instant::now() + BEAT;
     let mut sweep_at = Instant::now() + SWEEP;
     let mut seats_at = Instant::now() + SEATS;
+    let mut running_at = Instant::now();
     loop {
         let now = now_ms();
         let next_job = fire_due(&shared, now);
         let lease = shared.store.next_lock_expiry().ok().flatten();
-        let mut at = beat_at.min(sweep_at).min(seats_at);
+        let mut at = beat_at.min(sweep_at).min(seats_at).min(running_at);
         for ms in [next_job, lease].into_iter().flatten() {
             at = at
                 .min(Instant::now() + Duration::from_millis(ms.saturating_sub(now).max(0) as u64));
@@ -45,6 +48,14 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
         if t >= seats_at {
             seats_at = t + SEATS;
             shared.sync_seats();
+        }
+        if t >= running_at {
+            running_at = t + RUNNING;
+            let home = shared.home.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::cmds::up::sample_running(&home, now_ms())
+            })
+            .await;
         }
         if t >= sweep_at {
             sweep_at = t + SWEEP;

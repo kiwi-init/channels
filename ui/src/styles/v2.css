@@ -7735,3 +7735,40 @@
     transform: none;
   }
 }
+
+@media (forced-colors: active) {
+  :is(
+    .v2-bar-btn.is-active,
+    .v2-glyph-btn.is-active,
+    .v2-rail-row.is-current,
+    .v2-rail-act.is-active,
+    .v2-side-row.is-current,
+    .v2-palette-row.is-on,
+    .v2-sheet-row.is-on,
+    .v2-pick-row.is-on,
+    .v2-room-scope-opt.is-on,
+    .v2-route-node.is-on,
+    .v2-route-mode.is-on,
+    .v2-lead-chip.is-active,
+    .v2-needs-chip.is-active,
+    .v2-effort-stop.is-on,
+    .v2-sched-chip.is-on,
+    .v2-hand-card.is-on,
+    .v2-folder-recent .v2-spawn-chip[aria-pressed="true"]
+  ) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  :is(.v2-switch.is-on, .v2-sched-switch.is-on, .v2 .toggle.is-on .toggle-track),
+  :is(.v2-grip:hover, .v2-grip:focus-visible, .v2-grip.is-held)::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .v2 .compose textarea:focus-visible,
+  .v2-palette-search input:focus-visible,
+  .v2-find input:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
