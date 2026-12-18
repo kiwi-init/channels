@@ -19,6 +19,9 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The `agent seat` usage: every action it answers.
+pub const SEAT_USAGE: &str = "usage: agent seat list [--all] [--json] | shared [--json] | hold | bind --harness HARNESS (--session ID [--pid PID] | --pid PID for kimi) | release [--stale [--force]]";
+
 /// `VERSION_MS` in harness-inventory.ts.
 const VERSION_LIMIT: Duration = Duration::from_secs(5);
 
@@ -33,14 +36,14 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["seat", "hold"] => Some(seat_hold(shared, c)),
         ["seat", "release"] => Some(seat_release(shared, c)),
         ["seat", "bind"] => Some(seat_bind(shared, c)),
-        // `agent seat hold|release|bind` is the spelling the CLI sends (`seat` aliases to it).
+        // `agent seat list|shared|hold|release|bind` is the spelling the CLI sends (`seat` aliases to it).
         ["agent", "seat"] => Some(match super::pos(c, 0) {
+            Some("list") => super::seat_list::list(shared, c).await,
+            Some("shared") => super::seat_list::shared(shared, c).await,
             Some("hold") => seat_hold(shared, c),
             Some("release") => seat_release(shared, c),
             Some("bind") => seat_bind(shared, c),
-            _ => Err(fail(
-                "usage: agent seat hold | bind --harness HARNESS (--session ID [--pid PID] | --pid PID for kimi) | release [--stale [--force]]",
-            )),
+            _ => Err(fail(SEAT_USAGE)),
         }),
         ["hooks", "status"] => Some(super::tools::status(shared, c)),
         ["agent", "invite"] => Some(invite(shared, c).await),

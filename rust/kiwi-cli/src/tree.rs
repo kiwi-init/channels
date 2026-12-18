@@ -1024,6 +1024,9 @@ pub enum AgentCmd {
         stale: bool,
         #[arg(long)]
         force: bool,
+        /// With list: the seats that aren't running too
+        #[arg(long)]
+        all: bool,
     },
     /// Hold or release the hold on an agent (was kiwi hold)
     Hold {
