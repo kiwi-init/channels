@@ -789,6 +789,8 @@ async function main(): Promise<void> {
     show(`ls -la ${home} ${kiwiHome} ${kiwiHome}/bin ${kiwiHome}/versions ${home}/.channels 2>&1 | head -80`);
     show(`cat ${kiwiHome}/daemon.lock; echo; stat -c '%y' ${kiwiHome}/daemon.lock; date`);
     show(`tail -40 ${kiwiHome}/daemon.log`);
+    show(`python3 -c "import socket,json,sys;h=sys.argv[1];t=open(h+'/daemon.token').read().strip();s=socket.socket(socket.AF_UNIX);s.settimeout(6);s.connect(h+'/daemon.sock');s.sendall((json.dumps({'id':1,'verb':'hello','token':t})+chr(10)).encode());r=s.recv(4096).decode();print('HELLO-REPLY',r[:600])" ${kiwiHome} 2>&1 | sed -E 's/[A-Za-z0-9_-]{30,}/<redacted>/g'`);
+    show(`cat ${kiwiHome}/running.json | sed -E 's/[A-Za-z0-9_-]{30,}/<redacted>/g'`);
     show(`tail -60 ${root}/app.log`);
     show(`find ${home} -name main.log | head -3 | xargs tail -60`);
     const uninstaller = path.join(home, "AppData", "Local", "Programs", "Channels", "Uninstall Channels.exe");
