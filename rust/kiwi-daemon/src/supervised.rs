@@ -19,6 +19,7 @@ pub struct Supervised {
     ended: Arc<Notify>,
     home: PathBuf,
     runners: crate::runner_live::Runners,
+    codex: crate::codex_queue::Books,
 }
 
 /// `<channel>/<agent>`, the supervisor's name for an agent.
@@ -181,6 +182,7 @@ impl Supervised {
             ended,
             home,
             runners,
+            codex: Default::default(),
         }
     }
 
@@ -248,13 +250,22 @@ impl Harness for Supervised {
             // says (wake.ts seatWakes), only for what it hasn't read.
             if ask.why == "unread messages" && tokio::runtime::Handle::try_current().is_ok() {
                 let (runners, home) = (self.runners.clone(), self.home.clone());
+                let books = self.codex.clone();
                 tokio::spawn(async move {
-                    let unread = match runners.wanted(&ask.channel, &ask.agent).await {
-                        Some(w) => w.unread,
+                    let seqs = match runners.wanted(&ask.channel, &ask.agent).await {
+                        Some(w) => w.seqs,
                         None => return,
                     };
-                    if unread > 0 {
-                        crate::seat_wake::wake(&home, &ask.channel, &ask.agent, unread, 0).await;
+                    if !seqs.is_empty() {
+                        let env = std::env::vars().collect();
+                        let live = crate::codex_queue::Live::new(
+                            &home,
+                            &ask.channel,
+                            &ask.agent,
+                            runners,
+                            env,
+                        );
+                        crate::seat_wake::wake(&live, &books, seqs, 0).await;
                     }
                 });
             }
@@ -335,6 +346,11 @@ impl Harness for Supervised {
 
     fn ended_notify(&self) -> Option<Arc<Notify>> {
         Some(self.ended.clone())
+    }
+
+    fn wake_via(&self, channel: &str, agent: &str) -> Option<kiwi_core::wake::WakeVia> {
+        let shared = self.runners.shared()?;
+        crate::seat_wake::joined_command(&shared, channel, agent)
     }
 }
 

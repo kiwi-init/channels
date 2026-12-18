@@ -126,6 +126,9 @@ pub trait Harness: Send + Sync + 'static {
     fn inventory(&self) -> Vec<Value> {
         Vec::new()
     }
+    fn wake_via(&self, _channel: &str, _agent: &str) -> Option<kiwi_core::wake::WakeVia> {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -146,6 +149,7 @@ pub struct AgentState {
     pub activity: Option<Value>,
     pub unarmed: Option<Value>,
     pub untaken: Option<Value>,
+    pub wake: Option<&'static str>,
     /// What this seat's beacons say of its reach: `running` when the daemon can wake a
     /// harness for it, else `unreachable`.
     pub reach: Option<&'static str>,
@@ -172,6 +176,7 @@ pub enum Ctl {
     /// A listener of this seat started (true) or the last one ended (false): reach.ts reachOf
     /// says "listening" while one runs.
     Listening(bool),
+    Announce,
 }
 
 /// What the socket server and the clock hold for one agent.
@@ -366,6 +371,7 @@ async fn run(
                         s.opened_at = Some(crate::store::now_ms());
                     }
                     let _ = h.docs.send(json!({ "t": "open" }));
+                    joined_wake(&h, &*harness);
                     if let Some(seat) = &seat {
                         announce(&h, seat, &hub, &*dialer, &mut last_beacon);
                     }
@@ -488,6 +494,13 @@ async fn run(
                         announce(&h, seat, &hub, &*dialer, &mut last_beacon);
                     }
                 }
+                Some(Ctl::Announce) => {
+                    joined_wake(&h, &*harness);
+                    let open = h.state.lock().is_ok_and(|s| s.link == "open");
+                    if open && let Some(seat) = &seat {
+                        announce(&h, seat, &hub, &*dialer, &mut last_beacon);
+                    }
+                }
                 Some(Ctl::Stop) | None => break,
                 Some(Ctl::Replaced) => {
                     replaced = true;
@@ -495,6 +508,7 @@ async fn run(
                 }
             },
             _ = beacon.tick(), if linked => {
+                joined_wake(&h, &*harness);
                 if let Some(seat) = &seat && h.state.lock().unwrap().link == "open" {
                     announce(&h, seat, &hub, &*dialer, &mut last_beacon);
                 }
@@ -540,6 +554,18 @@ async fn run(
     let _ = done.send(true);
 }
 
+fn joined_wake(h: &AgentHandle, harness: &dyn Harness) {
+    if h.spec.harness != "none" {
+        return;
+    }
+    let via = harness
+        .wake_via(&h.spec.channel, &h.spec.agent)
+        .map(kiwi_core::wake::WakeVia::as_str);
+    if let Ok(mut s) = h.state.lock() {
+        s.wake = via;
+    }
+}
+
 /// A beacon's time: now, but always after the last one this seat sent.
 fn next_ts(last: &mut i64) -> i64 {
     *last = crate::store::now_ms().max(*last + 1);
@@ -560,6 +586,9 @@ fn fields_of(h: &AgentHandle, ts: i64) -> serde_json::Map<String, Value> {
     }
     if let Some(at) = s.read_at {
         f.insert("readAt".into(), json!(at));
+    }
+    if let Some(via) = s.wake {
+        f.insert("wake".into(), json!(via));
     }
     if let Some(u) = kiwi_core::presence::read_unarmed(s.unarmed.as_ref()) {
         f.insert("unarmed".into(), u);
@@ -682,5 +711,37 @@ mod tests {
         h.tell(Ctl::Read);
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert_eq!(h.state.lock().unwrap().unread, 0);
+    }
+
+    struct Joined;
+    impl Harness for Joined {
+        fn wake(&self, _ask: WakeAsk) -> Result<(), String> {
+            Ok(())
+        }
+        fn wake_via(&self, _channel: &str, _agent: &str) -> Option<kiwi_core::wake::WakeVia> {
+            Some(kiwi_core::wake::WakeVia::CodexQueue)
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_joined_codex_seat_says_it_wakes_via_codex_queue() {
+        let spec = AgentSpec {
+            channel: "main".into(),
+            agent: "wren".into(),
+            harness: "none".into(),
+            dir: "/w".into(),
+            ..Default::default()
+        };
+        let h = start(spec, &RelayHub::default(), Arc::new(Nil), Arc::new(Joined));
+        h.tell(Ctl::Announce);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let f = fields_of(&h, 1);
+        assert_eq!(f.get("wake"), Some(&json!("codex-queue")));
+        assert_eq!(f.get("reach"), Some(&json!("unreachable")));
+        let on: kiwi_core::format::Online = serde_json::from_value(Value::Object(f)).unwrap();
+        assert!(
+            kiwi_core::format::presence_words(&on, 0)
+                .starts_with("reachable · wakes via codex queue · ")
+        );
     }
 }

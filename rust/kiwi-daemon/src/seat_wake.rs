@@ -1,29 +1,32 @@
 //! Waking a joined seat's harness from outside it, when a message for it arrives: part of
 //! src/daemon/wake.ts (seatWakes). The seat's newest record in config.json says which harness
 //! and session it is; `wake_path` says how. Ported: a Kimi Code session its Kimi server hosts
-//! (POST a prompt to that server) and a routine webhook (grok-bot). Each try is a wake.log row.
+//! (POST a prompt to that server), a routine webhook (grok-bot) and Codex's queue. Each try is a
+//! wake.log row.
 //!
-//! Not here yet: codex-queue, opencode-api and tmux typing.
+//! Codex's queue is in codex_queue.rs. Not here yet: opencode-api and tmux typing; a wake that
+//! would take one is a skipped wake.log row.
 
+use crate::codex_queue::{Books, World};
 use crate::hooks::config::Config;
 use crate::hooks::procs::Env;
 use crate::hooks::reach::kimi_server;
 use kiwi_core::wake::{
-    WakeCommand, WakeHarness, WakePath, WakeRecord, wake_key, wake_path, wake_prompt,
+    WakeCommand, WakeHarness, WakePath, WakeRecord, WakeVia, wake_key, wake_path, wake_prompt,
+    wake_words,
 };
 use serde_json::{Value, json};
-use std::path::Path;
 use std::time::Duration;
 
 const WAKE_RUN: Duration = Duration::from_secs(60);
 
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     kiwi_core::js::slice_to(&words.join(" "), 200).to_string()
 }
 
 /// TS seatRecordFor: the seat's newest record in config.json's bindings.
-fn record_for(cfg: &Config, alias: &str, agent: &str) -> Option<Value> {
+pub(crate) fn record_for(cfg: &Config, alias: &str, agent: &str) -> Option<Value> {
     let when = |r: &Value| {
         r.get("seen")
             .or_else(|| r.get("at"))
@@ -106,9 +109,34 @@ async fn post_wake(
     }
 }
 
+pub fn unsent(via: WakeCommand) -> Option<String> {
+    match via {
+        WakeCommand::CodexQueue | WakeCommand::KimiServer | WakeCommand::Webhook => None,
+        WakeCommand::OpencodeApi | WakeCommand::TmuxTyping => Some(format!(
+            "this daemon can't wake it via {} yet",
+            wake_words(via.into())
+        )),
+    }
+}
+
+pub fn dispatchable(path: WakePath) -> WakePath {
+    match &path {
+        WakePath::Command { via, .. } => match unsent(*via) {
+            Some(why) => WakePath::None { why },
+            None => path,
+        },
+        WakePath::Hooks
+        | WakePath::Extension { .. }
+        | WakePath::Listener
+        | WakePath::None { .. } => path,
+    }
+}
+
 /// Wake a joined seat (no harness the daemon runs) that has `unread` new lines, when its
 /// record names a way this port knows. Returns whether it tried.
-pub async fn wake(home: &Path, alias: &str, agent: &str, unread: usize, cursor: i64) -> bool {
+pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor: i64) -> bool {
+    let (home, alias, agent) = (w.home(), w.alias(), w.agent());
+    let unread = seqs.len();
     let Ok(cfg) = crate::hooks::config::load(home) else {
         return false;
     };
@@ -132,7 +160,7 @@ pub async fn wake(home: &Path, alias: &str, agent: &str, unread: usize, cursor: 
         session: s("session"),
         harness_session: s("harnessSession"),
         served,
-        held: false,
+        held: crate::hooks::seats::held_away_now(home, &env, &cfg, alias, agent),
         tmux_pane: None,
     };
     let hook = cfg
@@ -145,7 +173,26 @@ pub async fn wake(home: &Path, alias: &str, agent: &str, unread: usize, cursor: 
         return false;
     };
     let prompt = wake_prompt(alias, agent);
+    let row = |via: &str, result: &str, why: Option<&str>| {
+        crate::wake_log::append(
+            home,
+            &crate::wake_log::WakeRow {
+                at: crate::store::now_ms(),
+                alias,
+                agent,
+                via,
+                unread: i64::try_from(unread).unwrap_or(i64::MAX),
+                result,
+                why,
+                cursor,
+            },
+        )
+    };
     let (word, why) = match via {
+        WakeCommand::CodexQueue => {
+            crate::codex_queue::fire(w, books, &session, &prompt, seqs).await;
+            return true;
+        }
         WakeCommand::KimiServer => {
             let why = match pid.and_then(|p| kimi_server(&env, p)) {
                 Some(k) => prompt_kimi(&k.origin, &k.token, &session, &prompt).await,
@@ -164,20 +211,19 @@ pub async fn wake(home: &Path, alias: &str, agent: &str, unread: usize, cursor: 
             )
             .await,
         ),
-        _ => return false,
+        WakeCommand::OpencodeApi | WakeCommand::TmuxTyping => {
+            row(
+                WakeVia::from(via).as_str(),
+                "skipped",
+                unsent(via).as_deref(),
+            );
+            return true;
+        }
     };
-    crate::wake_log::append(
-        home,
-        &crate::wake_log::WakeRow {
-            at: crate::store::now_ms(),
-            alias,
-            agent,
-            via: word,
-            unread: unread as i64,
-            result: if why.is_none() { "ok" } else { "failed" },
-            why: why.as_deref(),
-            cursor,
-        },
+    row(
+        word,
+        if why.is_none() { "ok" } else { "failed" },
+        why.as_deref(),
     );
     true
 }
@@ -186,7 +232,17 @@ pub async fn wake(home: &Path, alias: &str, agent: &str, unread: usize, cursor: 
 /// pathOf, then pulledPath while one of its listeners runs on this daemon): "wakes via …" or
 /// "can't be woken: why".
 pub fn joined_how(shared: &crate::Shared, alias: &str, agent: &str) -> String {
-    use kiwi_core::wake::{PullSeat, WakeExtensions, pulled_path, via_of, wake_words};
+    use kiwi_core::wake::via_of;
+    let path = joined_path(shared, alias, agent);
+    match (&path, via_of(&path)) {
+        (_, Some(via)) => format!("wakes via {}", wake_words(via)),
+        (WakePath::None { why }, None) => format!("can't be woken: {why}"),
+        _ => "can't be woken".into(),
+    }
+}
+
+pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath {
+    use kiwi_core::wake::{PullSeat, WakeExtensions, pulled_path};
     let attached = shared.held.lock().is_ok_and(|h| {
         h.iter().any(|(_, l)| {
             l.get("kind").and_then(Value::as_str) == Some("listen")
@@ -237,10 +293,16 @@ pub fn joined_how(shared: &crate::Shared, alias: &str, agent: &str) -> String {
         harness: r.harness,
         held: r.held,
     });
-    let path = pulled_path(&path, seat.as_ref(), attached);
-    match (&path, via_of(&path)) {
-        (_, Some(via)) => format!("wakes via {}", wake_words(via)),
-        (WakePath::None { why }, None) => format!("can't be woken: {why}"),
-        _ => "can't be woken".into(),
+    dispatchable(pulled_path(&path, seat.as_ref(), attached))
+}
+
+pub fn joined_command(shared: &crate::Shared, alias: &str, agent: &str) -> Option<WakeVia> {
+    let cfg = crate::hooks::config::load(&shared.home).ok()?;
+    if !crate::hooks::reach::wake_on(&cfg, alias, agent) {
+        return None;
+    }
+    match joined_path(shared, alias, agent) {
+        WakePath::Command { via, .. } => Some(via.into()),
+        _ => None,
     }
 }

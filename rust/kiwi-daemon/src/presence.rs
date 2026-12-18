@@ -103,6 +103,9 @@ fn mine(h: &AgentHandle) -> Value {
     if let Some(at) = s.read_at {
         p["readAt"] = json!(at);
     }
+    if let Some(via) = s.wake {
+        p["wake"] = json!(via);
+    }
     if let Some(u) = kiwi_core::presence::read_unarmed(s.unarmed.as_ref()) {
         p["unarmed"] = u;
     }
