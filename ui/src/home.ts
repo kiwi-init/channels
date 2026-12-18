@@ -6,6 +6,7 @@ import { openAsks } from "~/needs/open"
 import { nowOf, stageWords } from "~/now"
 import { wordsPlain, wordsRaw } from "~/words"
 import { t } from "~/i18n/i18n"
+import { cutText } from "~/kit/cut-text"
 
 const CLIP = 280
 const QUESTION_CLIP = 1200
@@ -15,7 +16,7 @@ type Source = Pick<Channel, "code" | "title" | "lead" | "people" | "asks" | "spe
 
 function clip(text: string, max = CLIP): string {
   const line = text.replace(/\s+/g, " ").trim()
-  return line.length <= max ? line : `${line.slice(0, max - 1).trimEnd()}…`
+  return line.length <= max ? line : `${cutText(line, max - 1).trimEnd()}…`
 }
 
 function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct } {

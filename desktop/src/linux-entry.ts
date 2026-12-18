@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { RELEASE_ID } from "../scripts/bundle-ids.ts";
-import { BREEZE_DARK_APPS, desktopEntry, EXECUTABLE } from "../scripts/linux-files.ts";
+import { BREEZE_DARK_APPS, desktopEntry, EL_EXECUTABLE, EXECUTABLE } from "../scripts/linux-files.ts";
 
 export const ENTRY_FILE = `${EXECUTABLE}.desktop`;
 const KIWI_HANDLER = "x-scheme-handler/kiwi";
@@ -151,7 +151,7 @@ export function keepEntry(place: EntryPlace): EntryOutcome {
     // An AppImage without hicolor icons still gets its entry.
   }
   for (const size of sizes) {
-    const icon = readIfThere(path.join(icons, size, "apps", `${EXECUTABLE}.png`));
+    const icon = readIfThere(path.join(icons, size, "apps", `${EXECUTABLE}.png`)) ?? readIfThere(path.join(icons, size, "apps", `${EL_EXECUTABLE}.png`));
     if (icon) writeIfChanged(path.join(place.dataHome, "icons", "hicolor", size, "apps", `${EXECUTABLE}.png`), icon, wrote);
   }
   for (const { dir } of BREEZE_DARK_APPS) {

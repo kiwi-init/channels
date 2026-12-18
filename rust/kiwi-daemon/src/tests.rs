@@ -149,6 +149,38 @@ async fn socket_verbs_agents_schedules_leases() {
         json!({"channels": {}})
     );
 
+    // A streaming path sends its lines, then its answer; its hold goes with its caller.
+    let mut sc = Client::new(h).await;
+    let sid = sc
+        .send(
+            "cmd",
+            json!({ "path": ["test", "stream"], "args": {}, "cwd": "/", "env": {}, "json": false }),
+        )
+        .await;
+    let one = sc.line().await;
+    assert_eq!(
+        (one["id"].as_u64(), one["message"]["line"].clone()),
+        (Some(sid), json!("one"))
+    );
+    assert_eq!(sc.line().await["status"], "two");
+    let end = sc.line().await;
+    assert_eq!(
+        (
+            end["ok"].clone(),
+            end["text"].clone(),
+            end["data"]["held"].clone()
+        ),
+        (json!(true), json!("three"), json!(1))
+    );
+    drop(sc);
+    for _ in 0..100 {
+        if shared.held.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(shared.held.lock().unwrap().is_empty());
+
     // An agent starts with its own worktree.
     let r = repo();
     let started = c
@@ -169,6 +201,36 @@ async fn socket_verbs_agents_schedules_leases() {
         )
         .await;
     assert_eq!(again["fix"], "kiwi agent end wren --channel main");
+
+    // The same start, from code: no worktree, in the folder itself.
+    let (_, row) = crate::launch(
+        &shared,
+        crate::Launch {
+            dir: r.path().to_path_buf(),
+            harness: Some("none".into()),
+            ..crate::Launch::new("solo", "kit")
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!((row.worktree, row.harness), (None, "none".to_string()));
+    assert!(shared.agent("solo", "kit").is_some());
+    assert!(
+        shared
+            .store
+            .agents()
+            .unwrap()
+            .iter()
+            .any(|a| a.agent == "kit")
+    );
+    let ended = c
+        .cmd(
+            &["agent", "end"],
+            json!({ "_": ["kit"], "channel": "solo" }),
+            r.path(),
+        )
+        .await;
+    assert_eq!(ended["ok"], true, "{ended}");
 
     // listen: replay past the cursor, then push.
     let a = shared.agent("main", "wren").unwrap();

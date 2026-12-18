@@ -21,6 +21,12 @@ describe("the palette matches what you meant", () => {
   test("case doesn't matter", () => {
     expect(fuzzy("Cobalt", "coB")).not.toBeNull()
   })
+
+  test("accents don't matter, so a Portuguese title is found without typing them", () => {
+    expect(fuzzy("Configurações", "configuracoes")).toBe(fuzzy("configuracoes", "configuracoes"))
+    expect(fuzzy("Notas da versão", "versao")).not.toBeNull()
+    expect(fuzzy("release", "réle")).not.toBeNull()
+  })
 })
 
 describe("the palette puts the group with the best match first", () => {

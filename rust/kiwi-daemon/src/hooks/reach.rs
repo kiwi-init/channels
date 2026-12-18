@@ -5,7 +5,9 @@
 use super::config::Config;
 use super::here::Here;
 use super::procs::Env;
+use super::procs::{self, Procs};
 use super::seats::{Listener, tmux_place_from};
+use crate::cmds::tools;
 use kiwi_core::hook_text::answer::{
     BackgroundTask, grok_listen_commands, grok_monitor_joins, grok_monitor_listens,
 };
@@ -80,6 +82,10 @@ fn claude_version(env: &Env) -> Option<[u64; 3]> {
 /// names this very binary; the daemon can't tell which binary the hook runs, so it trusts the
 /// mark).
 pub fn hooks_listen(env: &Env, who: &Here) -> bool {
+    // listen.ts: Pi's extension and MiMo's plugin run the listen hook themselves.
+    if let Some(h @ ("pi" | "mimo")) = who.harness.as_deref() {
+        return crate::cmds::tools::extra_installed(h, &as_map(env));
+    }
     if who.harness.as_deref() != Some("claude") {
         return false;
     }
@@ -118,8 +124,116 @@ pub fn hooks_listen(env: &Env, who: &Here) -> bool {
     })
 }
 
-/// What `howMessagesReachYou` reads for a seat. Not yet read here: Kimi's server
-/// (`kimi_served` is false) and the Pi and MiMo extensions (counted as not installed).
+/// A Kimi Code server that runs a seat's Kimi process (TS kimiServer's answer).
+pub struct KimiServer {
+    pub origin: String,
+    pub token: String,
+}
+
+/// TS kimiServer (src/kimi-server.ts): the Kimi server in this home that runs `pid`, when the
+/// process is alive and the server has its token file.
+pub fn kimi_server(env: &Env, pid: u32) -> Option<KimiServer> {
+    if !procs::System.alive(pid) {
+        return None;
+    }
+    let home = match env.get("KIMI_CODE_HOME").filter(|v| !v.is_empty()) {
+        Some(h) => PathBuf::from(h),
+        None => PathBuf::from(env.get("HOME").filter(|v| !v.is_empty())?).join(".kimi-code"),
+    };
+    let entries = std::fs::read_dir(home.join("server").join("instances")).ok()?;
+    let mine = entries.flatten().find_map(|e| {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("json") {
+            return None;
+        }
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+        (v.get("pid").and_then(Value::as_u64) == Some(u64::from(pid))).then_some(v)
+    })?;
+    let host = mine.get("host").and_then(Value::as_str)?;
+    let port = mine.get("port").and_then(Value::as_u64)?;
+    let token = std::fs::read_to_string(home.join("server.token")).ok()?;
+    let token = token.trim().to_string();
+    if token.is_empty() {
+        return None;
+    }
+    let host = match host {
+        "" | "0.0.0.0" | "::" => "127.0.0.1".to_string(),
+        h if h.contains(':') => format!("[{h}]"),
+        h => h.to_string(),
+    };
+    Some(KimiServer {
+        origin: format!("http://{host}:{port}"),
+        token,
+    })
+}
+
+/// TS kimiSessionHere: the one busy Kimi session whose folder holds `cwd`, asked of the Kimi
+/// server that runs `pid`. None when there is no such server, it doesn't answer, or no one
+/// session matches.
+pub async fn kimi_session_here(
+    env: &Env,
+    pid: Option<u32>,
+    cwd: &std::path::Path,
+) -> Option<String> {
+    let server = kimi_server(env, pid?)?;
+    let url = format!("{}/api/v1/sessions?busy=true", server.origin);
+    let auth = format!("Bearer {}", server.token);
+    let res = crate::session::http::request(
+        &url,
+        "GET",
+        &[("authorization", auth.as_str())],
+        None,
+        std::time::Duration::from_secs(3),
+    )
+    .await
+    .ok()?;
+    let body: Value = serde_json::from_slice(&res.body).ok()?;
+    let real = |p: &str| {
+        std::fs::canonicalize(p)
+            .map(|x| x.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| p.to_string())
+    };
+    let at = real(&cwd.to_string_lossy());
+    let items = body.pointer("/data/items")?.as_array()?;
+    let here: Vec<String> = items
+        .iter()
+        .filter(|s| s.get("busy") == Some(&Value::Bool(true)))
+        .filter_map(|s| {
+            let id = s.get("id")?.as_str()?;
+            let dir = real(s.pointer("/metadata/cwd")?.as_str()?);
+            let sep = std::path::MAIN_SEPARATOR;
+            let inside = at == dir
+                || at.starts_with(&if dir.ends_with(sep) {
+                    dir.clone()
+                } else {
+                    format!("{dir}{sep}")
+                });
+            inside.then(|| id.to_string())
+        })
+        .collect();
+    (here.len() == 1).then(|| here[0].clone())
+}
+
+/// TS kimiServed: the seat is Kimi, its Kimi server runs, and Kiwi's Kimi hooks are installed.
+fn kimi_served(env: &Env, who: &Here) -> bool {
+    let Some(pid) = who.pid else {
+        return false;
+    };
+    if who.harness.as_deref() != Some("kimi") || kimi_server(env, pid).is_none() {
+        return false;
+    }
+    tools::extra_installed("kimi", &as_map(env))
+}
+
+/// The hook's environment as the command code reads it (a JSON object of strings).
+pub fn as_map(env: &Env) -> serde_json::Map<String, Value> {
+    env.iter()
+        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+        .collect()
+}
+
+/// What `howMessagesReachYou` reads for a seat. The Pi and MiMo extensions are counted as not
+/// installed here.
 pub fn reach_facts(env: &Env, who: &Here, webhook: bool) -> ReachFacts {
     let harness = harness_of(who);
     let record = harness.map(|h| WakeRecord {
@@ -130,7 +244,7 @@ pub fn reach_facts(env: &Env, who: &Here, webhook: bool) -> ReachFacts {
     });
     ReachFacts {
         headless: false,
-        kimi_served: false,
+        kimi_served: kimi_served(env, who),
         path: wake_path(
             record.as_ref(),
             hooks_listen(env, who),
@@ -166,7 +280,11 @@ pub fn listen_check(
 ) -> ListenCheck {
     let h = who.harness.as_deref();
     if matches!(h, Some("kimi" | "cursor" | "zcode" | "agy")) {
-        // TS skips a Kimi with its own server; the daemon doesn't read that yet.
+        // TS answer.ts: a Kimi session its own server hosts is woken through that server, so no
+        // listener is wanted.
+        if h == Some("kimi") && who.pid.is_some_and(|p| kimi_server(env, p).is_some()) {
+            return ListenCheck::Skip;
+        }
         if h == Some("agy")
             && (input
                 .get("stop_hook_active")

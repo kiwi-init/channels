@@ -1,9 +1,10 @@
+import { listeningPorts, tcpListeners } from "../scripts/footprint.ts";
 import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { brokenLaunchers, classify, judge, kiwiBinaries, launcherTargets, parsePs, parseWin, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
+import { brokenLaunchers, classify, endedAgentFiles, judge, kiwiBinaries, launcherTargets, parsePs, parseWin, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
 
 const made: string[] = [];
 const scratch = (): string => {
@@ -75,6 +76,30 @@ test("copies of the kiwi binary are counted wherever they sit, small files and o
   expect(kiwiBinaries(home).sort()).toEqual([path.join(home, ".kiwi/bin/kiwi"), path.join(home, ".local/share/app/bin/kiwi-2026.12.7")]);
 });
 
+test("files an ended agent left in ~/.kiwi are found by its handle, a live agent's and lookalike names are not", () => {
+  const kiwi = scratch();
+  for (const f of [
+    "agents/logs/eager-badger.log",
+    "agents/logs/clever-fox.log",
+    "identities/room/eager-badger.json",
+    "cursors/ch-1/eager-badger",
+    "cursors/ch-1/eager-badger.seen",
+    "cursors/ch-1/eager-badgers",
+    "doc-wakes/ch-1/eager-badger/x",
+  ]) {
+    fs.mkdirSync(path.dirname(path.join(kiwi, f)), { recursive: true });
+    fs.writeFileSync(path.join(kiwi, f), "x");
+  }
+  expect(endedAgentFiles(kiwi, ["eager-badger"]).map((f) => path.relative(kiwi, f))).toEqual([
+    "agents/logs/eager-badger.log",
+    "cursors/ch-1/eager-badger",
+    "cursors/ch-1/eager-badger.seen",
+    "doc-wakes/ch-1/eager-badger",
+    "identities/room/eager-badger.json",
+  ]);
+  expect(endedAgentFiles(kiwi, [])).toEqual([]);
+});
+
 test("PATH lines for ~/.kiwi/bin are counted per profile, comments aside", () => {
   const home = scratch();
   fs.writeFileSync(path.join(home, ".bashrc"), '# Added by the Channels app: it keeps ~/.kiwi/bin current.\nexport PATH="$HOME/.kiwi/bin:$PATH"\nexport PATH="$HOME/.kiwi/bin:$PATH"\n');
@@ -114,6 +139,14 @@ test("kiwi's own state leaves out its binaries, wherever the versioned install k
   const state = stateBytes(home);
   expect(state).toBeGreaterThanOrEqual(64 * 1024);
   expect(state).toBeLessThan(1024 * 1024);
+});
+
+test("the Rust CLI's binary, named channels, is left out of kiwi's state too", () => {
+  const home = scratch();
+  fs.mkdirSync(path.join(home, "versions", "2026.12.7"), { recursive: true });
+  fs.writeFileSync(path.join(home, "versions", "2026.12.7", "channels"), Buffer.alloc(4 * 1024 * 1024, 1), { mode: 0o755 });
+  fs.writeFileSync(path.join(home, "config.json"), Buffer.alloc(64 * 1024, 1));
+  expect(stateBytes(home)).toBeLessThan(1024 * 1024);
 });
 
 test("a budget can hold a different ceiling on one platform", () => {
@@ -166,4 +199,24 @@ test("Windows process rows become processes: the quoted program, its CPU time in
   expect(all.get(10)!.ageS).toBe(60_000);
   expect(all.get(10)!.rssKb).toBe(80 * 1024);
   expect(parseWin(JSON.stringify(rows[0]), root, "").size).toBe(1);
+});
+
+test("listening TCP sockets are read from /proc/net/tcp by inode, other states are not", () => {
+  const table = [
+    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+    "   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 4242 1 0000000000000000 100 0 0 10 0",
+    "   1: 0100007F:A1B2 0100007F:1F90 01 00000000:00000000 00:00000000 00000000     0        0 4343 1 0000000000000000 20 4 30 10 -1",
+  ].join("\n");
+  expect([...listeningPorts(table)]).toEqual([["4242", 8080]]);
+  expect(listeningPorts("")).toEqual(new Map());
+});
+
+test.skipIf(process.platform === "win32")("a process that listens on TCP is caught, and one that doesn't is not", () => {
+  expect(tcpListeners([process.pid])).toEqual([]);
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+  try {
+    expect(tcpListeners([process.pid])).toEqual([`${process.pid} ${process.platform === "darwin" ? `127.0.0.1:${server.port}` : `:${server.port}`}`]);
+  } finally {
+    server.stop(true);
+  }
 });

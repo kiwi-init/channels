@@ -10,22 +10,28 @@
       "unit": "MB",
       "what": "the downloaded app",
       "platform": {
-        "darwin": 310
+        "darwin": 310,
+        "win32": 400
       }
     },
     "install.kiwi_copies": {
-      "max": 2,
+      "max": 1,
       "target": 1,
       "unit": "copies",
-      "what": "kiwi binaries on disk outside the app (the app also unpacks its own copy into its data folder)",
+      "what": "kiwi binaries on disk outside the app (an older app also kept one per version in its data folder)",
       "owner": "app + Rust rewrite"
     },
     "install.kiwi_copies_mb": {
-      "max": 250,
+      "max": 150,
       "target": 10,
       "unit": "MB",
       "what": "disk those kiwi binaries take",
       "owner": "Rust rewrite"
+    },
+    "install.left_after_uninstall_mb": {
+      "max": 1,
+      "unit": "MB",
+      "what": "what uninstalling the app leaves in AppData, its own data folder aside (Windows)"
     },
     "install.stale_cli": {
       "max": 0,
@@ -37,10 +43,21 @@
       "unit": "",
       "what": "launchers or shims in ~/.kiwi that start a file that is gone"
     },
+    "kiwi.daemon_log_errors": {
+      "max": 0,
+      "unit": "",
+      "what": "errors in ~/.kiwi/daemon.log, such as a second daemon the app started that lost the lock"
+    },
     "install.path_lines": {
       "max": 1,
       "unit": "lines",
       "what": "times one shell profile adds ~/.kiwi/bin to PATH"
+    },
+    "disk.logs_kb": {
+      "max": 200,
+      "target": 50,
+      "unit": "KB",
+      "what": "log files the app and kiwi wrote in the home folder, once agents ended"
     },
     "procs.daemons_peak": {
       "max": 1,
@@ -51,6 +68,12 @@
       "max": 0,
       "unit": "",
       "what": "processes still running a binary an update deleted"
+    },
+    "disk.app_data_mb": {
+      "max": 10,
+      "target": 2,
+      "unit": "MB",
+      "what": "the app's own data folder after it quit: its store, logs and Chromium's caches"
     },
     "procs.kiwi_peak": {
       "max": 5,
@@ -65,6 +88,11 @@
       "unit": "per agent",
       "what": "extra kiwi processes each agent adds",
       "owner": "Rust rewrite"
+    },
+    "net.tcp_listeners": {
+      "max": 0,
+      "unit": "sockets",
+      "what": "TCP ports the app or kiwi listen on while agents work (they talk over the daemon's local socket, so none should)"
     },
     "rss.daemon_mb": {
       "max": 110,
@@ -137,6 +165,13 @@
       "unit": "",
       "what": "ended agents' worktrees still on disk"
     },
+    "disk.ended_agent_files": {
+      "max": 12,
+      "target": 0,
+      "unit": "files",
+      "what": "files in ~/.kiwi named after the 3 ended workers (logs, identities, read cursors), which pile up with every agent ever spawned",
+      "owner": "Rust rewrite"
+    },
     "disk.kiwi_state_mb": {
       "max": 5,
       "target": 2,
@@ -144,11 +179,14 @@
       "what": "~/.kiwi without kiwi binaries once agents ended"
     },
     "disk.home_mb": {
-      "max": 260,
+      "max": 160,
       "target": 30,
       "unit": "MB",
       "what": "everything the app and kiwi wrote in the home folder, once agents ended",
-      "owner": "Rust rewrite"
+      "owner": "Rust rewrite",
+      "platform": {
+        "win32": 440
+      }
     },
     "procs.kiwi_after_end": {
       "max": 2,
@@ -170,16 +208,28 @@
       "what": "anything but the daemon still running after the app quit and every agent stopped"
     },
     "procs.crashpad_after_quit": {
-      "max": 1,
+      "max": 0,
       "target": 0,
       "unit": "processes",
       "what": "Electron's crash reporter still running after the app quit",
       "owner": "app"
     },
+    "disk.tmp_left_mb": {
+      "max": 0,
+      "unit": "MB",
+      "what": "what the app leaves in the system temp folder after it quit (Linux)"
+    },
     "procs.daemon_after_quit": {
       "max": 1,
       "unit": "",
       "what": "daemons still running after the app quit"
+    },
+    "net.outside_hosts": {
+      "max": 1,
+      "target": 0,
+      "unit": "hosts",
+      "what": "hosts other than the relay that the app or kiwi try to reach (Linux; the run refuses them)",
+      "owner": "app"
     },
     "disk.unnamed_leftovers": {
       "max": 0,
@@ -190,6 +240,11 @@
       "max": 0,
       "unit": "",
       "what": "a coordinator and its workers couldn't be started with `kiwi spawn` at all"
+    },
+    "app.log_errors": {
+      "max": 0,
+      "unit": "",
+      "what": "errors the app wrote to its own main.log from install to quit"
     }
   }
 }

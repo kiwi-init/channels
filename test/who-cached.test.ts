@@ -1,4 +1,4 @@
-import { spawnOwned } from "./owned.ts";
+import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
 import type { ChannelAccess } from "@kiwi/core/crypto.ts";
 import { saveConfig, saveIdentity } from "../src/config.ts";
-import { daemonPresence, startDaemon, type Daemon } from "../src/daemon.ts";
+import { daemonPresence, daemonSock, startDaemon, stopDaemon, type Daemon } from "../src/daemon.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { beaconFrame, ephSocket } from "./beacons.ts";
@@ -51,11 +51,22 @@ beforeAll(async () => {
   });
   saveIdentity(claude, made.access.roomId);
   saveIdentity(codex, made.access.roomId);
-  daemon = await startDaemon(home, { beaconMs: BEACON_MS });
+  if (process.env["KIWI_PARITY_BIN"]) {
+    const started = spawnOwnedSync(kiwiCmd(["daemon", "start"]), {
+      cwd: home,
+      env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, CLAUDECODE: "", KIWI_BEACON_MS: String(BEACON_MS) },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (started.exitCode !== 0) throw new Error(`daemon start exited ${started.exitCode}: ${started.stderr.toString()}`);
+  } else {
+    daemon = await startDaemon(home, { beaconMs: BEACON_MS });
+  }
 });
 
 afterAll(async () => {
   await daemon?.stop().catch(() => {});
+  await stopDaemon(daemonSock(home));
   proxy?.stop();
   server?.stop(true);
   if (prevHome === undefined) delete process.env.KIWI_HOME;

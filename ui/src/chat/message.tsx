@@ -186,15 +186,13 @@ function Quote({ quoted, who, names, excerpt, onClick }: { quoted: Message; who:
   if (excerpt)
     return (
       <button type="button" className="msg-quote is-excerpt" onClick={onClick} aria-label={t("chat.message.quoting", { who, excerpt: excerpt.slice(0, 80) })}>
-        <span className="msg-quote-who">{who}</span>
-        <span className="msg-quote-text">{excerpt}</span>
+        <span className="msg-quote-who">{who}</span> <span className="msg-quote-text">{excerpt}</span>
       </button>
     )
   return (
     <button type="button" className="msg-quote" onClick={onClick} aria-label={t("chat.message.replying", { who, line: line.slice(0, 80) })}>
       <Icon name="reply" size={12} />
-      <span className="msg-quote-who">{who}</span>
-      <span className="msg-quote-text">{line || (quoted.images?.length ? t("chat.message.an.image") : "…")}</span>
+      <span className="msg-quote-who">{who}</span> <span className="msg-quote-text">{line || (quoted.images?.length ? t("chat.message.an.image") : "…")}</span>
     </button>
   )
 }

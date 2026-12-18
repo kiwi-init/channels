@@ -1,11 +1,11 @@
 import { spawnOwned } from "./owned.ts";
 import { kiwiCmd } from "./owner.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
-import { safe } from "../src/config/paths.ts";
+import { readMarks } from "./home-state.ts";
 import { daemonListeners, daemonSock } from "../src/daemon.ts";
 import { hookOutput } from "../src/hooks.ts";
 import { HOOK_CONTEXT_MAX } from "../src/hooks/answer.ts";
@@ -76,10 +76,8 @@ async function until(pred: () => boolean | Promise<boolean>, label: string, ms =
 }
 
 function readMark(home: string, channel: string, who: string, seq: number): boolean {
-  const path = join(home, "cursors", safe(channel), safe(who));
-  const at = existsSync(path) ? Number(readFileSync(path, "utf8").trim()) || 0 : 0;
-  const seen = existsSync(`${path}.seen`) ? readFileSync(`${path}.seen`, "utf8").split(/\s+/).filter(Boolean).map(Number) : [];
-  return at >= seq || seen.includes(seq);
+  const { cursor, seen } = readMarks(home, channel, who);
+  return (Number(cursor) || 0) >= seq || seen.includes(seq);
 }
 
 const PERSON = { CLAUDECODE: "" };

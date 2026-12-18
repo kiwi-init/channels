@@ -86,7 +86,30 @@ pub fn stop() -> Result<(), Error> {
     let mut p = Map::new();
     p.insert("path".into(), serde_json::json!(["daemon", "stop"]));
     p.insert("args".into(), serde_json::json!({}));
-    c.call("cmd", &p)?;
+    let cwd = std::env::current_dir().unwrap_or_else(|_| client::home());
+    p.insert("cwd".into(), serde_json::json!(cwd));
+    p.insert("env".into(), serde_json::json!({}));
+    p.insert("json".into(), serde_json::json!(false));
+    if let Err(Error::Refused { ref error, .. }) = c.call("cmd", &p)
+        && error.starts_with("unknown verb \"cmd\"")
+    {
+        let _ = stop_legacy();
+        return Ok(());
+    }
+    let until = Instant::now() + READY_WAIT;
+    while Instant::now() < until && answering() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+pub fn stop_legacy() -> Result<(), Error> {
+    let mut c = match Conn::open(Some(Duration::from_secs(5))) {
+        Ok(c) => c,
+        Err(Error::NoDaemon(_)) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let _ = c.call("stop", &Map::new());
     let until = Instant::now() + READY_WAIT;
     while Instant::now() < until && answering() {
         std::thread::sleep(Duration::from_millis(50));

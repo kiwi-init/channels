@@ -80,6 +80,28 @@ try {
   expect((await page.getByRole("navigation", { name: "Channels" }).isVisible()) === sideBefore, "the sidebar key does nothing behind Channel settings");
   expect(await sheet.isVisible(), "Channel settings stays open after the sidebar key");
 
+  await open(page, "channel-settings-schedules");
+  await sheet.waitFor({ timeout: 5000 });
+  await sheet.getByRole("button", { name: "New scheduled task" }).click();
+  const schedName = sheet.locator(".v2-sched-input").first();
+  await schedName.waitFor({ timeout: 5000 });
+  await schedName.fill("triage");
+  await page.keyboard.press("Escape");
+  expect(await closed(schedName), "Escape in a new schedule cancels it");
+  expect(await sheet.isVisible(), "Channel settings stays open after Escape cancels a schedule");
+  await page.keyboard.press("Escape");
+  expect(await closed(sheet), "a second Escape closes Channel settings");
+
+  await open(page, "channel-settings-routing");
+  await sheet.waitFor({ timeout: 5000 });
+  await sheet.getByRole("button", { name: "Add a role" }).first().click();
+  const role = sheet.getByRole("textbox", { name: "What this role is for" });
+  await role.waitFor({ timeout: 5000 });
+  await role.fill("checks the docs");
+  await page.keyboard.press("Escape");
+  expect(await closed(role), "Escape in a new role closes it");
+  expect(await sheet.isVisible(), "Channel settings stays open after Escape closes a new role");
+
   await open(page, "settings");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.waitFor({ timeout: 5000 });
@@ -96,6 +118,12 @@ try {
   await backdrop(page);
   expect(await create.isVisible(), "a press beside New channel with a name typed keeps it open");
   expect((await create.getByRole("textbox").first().inputValue()) === "landing page", "the typed name is still there");
+  await page.keyboard.press(`${mod}+k`);
+  await palette.waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  expect(await closed(palette), "Escape closes the palette opened over New channel");
+  expect(await create.isVisible(), "New channel stays open under the closed palette");
+  expect((await create.getByRole("textbox").first().inputValue()) === "landing page", "the typed name survives the palette");
   await page.keyboard.press("Escape");
   expect(await closed(create), "Escape closes New channel");
 
@@ -105,6 +133,11 @@ try {
   await join.getByRole("textbox").first().fill("kiwi-abc");
   await backdrop(page);
   expect(await join.isVisible(), "a press beside Join with a code typed keeps it open");
+  await page.keyboard.press(`${mod}+k`);
+  await palette.waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  expect(await closed(palette), "Escape closes the palette opened over Join");
+  expect(await join.isVisible(), "Join stays open under the closed palette");
   await page.keyboard.press("Escape");
   expect(await closed(join), "Escape closes Join");
 
