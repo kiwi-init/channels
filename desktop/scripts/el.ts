@@ -4,6 +4,7 @@ import path from "node:path";
 
 import pkg from "../package.json" with { type: "json" };
 import { RELEASE_ID } from "./bundle-ids.ts";
+import { EXECUTABLE } from "./linux-files.ts";
 import { stale } from "./stale.ts";
 
 const desktop = path.resolve(import.meta.dir, "..");
@@ -52,7 +53,10 @@ export async function buildEl(b: ElBuild = DEV_BUILD): Promise<string> {
   ]);
   fs.cpSync(path.join(desktop, "assets"), path.join(b.out, "assets"), { recursive: true });
   if (!b.release) fs.copyFileSync(path.join(desktop, "build", "icons", "512x512.png"), path.join(b.out, "icon.png"));
-  fs.writeFileSync(path.join(b.out, "package.json"), `${JSON.stringify({ name: "channels", productName: "Channels", version: pkg.version, main: "main.js" }, null, 2)}\n`);
+  fs.writeFileSync(
+    path.join(b.out, "package.json"),
+    `${JSON.stringify({ name: "channels", productName: "Channels", desktopName: `${EXECUTABLE}.desktop`, version: pkg.version, main: "main.js" }, null, 2)}\n`,
+  );
   return b.out;
 }
 
