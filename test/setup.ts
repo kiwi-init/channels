@@ -6,10 +6,10 @@
 // temp directory for this run.
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LEDGER_ENV, OWNER_ENV, ownerFor, stopOwned } from "../scripts/ci-owned.ts";
+import { LEDGER_ENV, OWNER_ENV, ownerFor, running, stopOwned } from "../scripts/ci-owned.ts";
 import { HARNESS_SESSION, harnessHomesIn } from "../scripts/harness-env.ts";
 import { bunSql } from "../desktop/src/sqlite-bun.ts";
 import { chooseSql } from "../desktop/src/sqlite.ts";
@@ -26,8 +26,35 @@ Bun.plugin({
   },
 });
 
-const root = mkdtempSync(join(tmpdir(), "kiwi-test-harness-"));
+const HARNESS_DIR = "kiwi-test-harness-";
+const root = mkdtempSync(join(tmpdir(), HARNESS_DIR));
+writeFileSync(join(root, "pid"), String(process.pid));
 mkdirSync(join(root, "kiwi"));
+
+const ownerOf = (dir: string): number => {
+  try {
+    return Number(readFileSync(join(dir, "pid"), "utf8"));
+  } catch {
+    // A run that hasn't written its pid yet, or one from before runs wrote it: only its age can tell.
+    return 0;
+  }
+};
+const daysOld = (dir: string): boolean => {
+  try {
+    return Date.now() - statSync(dir).mtimeMs > 86_400_000;
+  } catch {
+    // Gone already: nothing to sweep.
+    return false;
+  }
+};
+for (const name of readdirSync(tmpdir())) {
+  const dir = join(tmpdir(), name);
+  if (!name.startsWith(HARNESS_DIR) || dir === root) continue;
+  const pid = ownerOf(dir);
+  if (pid ? running(pid) : !daysOld(dir)) continue;
+  if ((statSync(join(dir, "spawns.jsonl"), { throwIfNoEntry: false })?.size ?? 0) > 0) await stopOwned(join(dir, "spawns.jsonl"), 0, { sweep: true });
+  rmSync(dir, { recursive: true, force: true });
+}
 
 const DIRS: Record<string, string> = { ...harnessHomesIn(root), KIWI_HOME: join(root, "kiwi") };
 
@@ -65,7 +92,7 @@ afterEach(async () => {
 afterAll(async () => {
   await stopOwned(ledger, 0, { sweep: true });
 });
-spawn("sh", ["-c", `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.5; done; exec "$0" "$1" stop "$2"`, process.execPath, join(import.meta.dir, "../scripts/ci-owned.ts"), ledger], {
+spawn("sh", ["-c", `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.5; done; "$0" "$1" stop "$2"; rm -rf "$3"`, process.execPath, join(import.meta.dir, "../scripts/ci-owned.ts"), ledger, root], {
   detached: true,
   stdio: "ignore",
   env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== LEDGER_ENV && k !== OWNER_ENV)),
