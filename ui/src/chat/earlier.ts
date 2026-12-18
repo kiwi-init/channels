@@ -1,5 +1,6 @@
 import type { Channel, QuestionAsk } from "~/model"
 import { wordsPlain, wordsSame, type Words } from "~/words"
+import { cutText } from "~/kit/cut-text"
 
 const CUT = 80
 
@@ -11,7 +12,7 @@ export interface Earlier {
 
 export const oneLine = (words: Words, names: Channel["nicknames"]): string => {
   const plain = wordsPlain(words, names).replace(/\s+/g, " ").trim()
-  return plain.length > CUT ? `${plain.slice(0, CUT - 1).trimEnd()}…` : plain
+  return plain.length > CUT ? `${cutText(plain, CUT - 1).trimEnd()}…` : plain
 }
 
 const workOf = (a: Pick<QuestionAsk, "task" | "holds">): number[] => [...(a.task !== undefined ? [a.task] : []), ...a.holds]
