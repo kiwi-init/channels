@@ -895,18 +895,71 @@ pub(crate) async fn off_thread<T: Send + 'static>(
         .ok()
 }
 
+enum Ended {
+    Done(std::process::Output),
+    Late,
+    NotStarted(String),
+}
+
+fn spawn_child(mut cmd: tokio::process::Command) -> std::io::Result<tokio::process::Child> {
+    cmd.spawn()
+}
+
+async fn finish<S>(mut cmd: tokio::process::Command, limit: Duration, spawn: S) -> Ended
+where
+    S: FnOnce(tokio::process::Command) -> std::io::Result<tokio::process::Child> + Send + 'static,
+{
+    cmd.kill_on_drop(true);
+    let work = async move {
+        match tokio::task::spawn_blocking(move || spawn(cmd)).await {
+            Ok(Ok(child)) => child.wait_with_output().await.map_err(|e| e.to_string()),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(e) => Err(e.to_string()),
+        }
+    };
+    match tokio::time::timeout(limit, work).await {
+        Ok(Ok(out)) => Ended::Done(out),
+        Ok(Err(e)) => Ended::NotStarted(e),
+        Err(_) => Ended::Late,
+    }
+}
+
+async fn run_argv<S>(argv: Vec<String>, limit: Duration, spawn: S) -> Ran
+where
+    S: FnOnce(tokio::process::Command) -> std::io::Result<tokio::process::Child> + Send + 'static,
+{
+    let Some((exe, rest)) = argv.split_first() else {
+        return Ran::NotStarted("no command".into());
+    };
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.args(rest)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    match finish(cmd, limit, spawn).await {
+        Ended::Done(out) => Ran::Exited {
+            code: exit_code(out.status),
+            err: String::from_utf8_lossy(&out.stderr).into_owned(),
+        },
+        Ended::NotStarted(e) => Ran::NotStarted(e),
+        Ended::Late => Ran::Late(limit),
+    }
+}
+
 async fn probe(program: &str, args: &[&str], env: &[(&str, &str)]) -> Option<String> {
-    let run = tokio::process::Command::new(program)
-        .args(args)
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args)
         .envs(env.iter().copied())
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let out = tokio::time::timeout(PROBE_WAIT, run).await.ok()?.ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    match finish(cmd, PROBE_WAIT, spawn_child).await {
+        Ended::Done(out) => out
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ended::Late | Ended::NotStarted(_) => None,
+    }
 }
 
 fn record_in(home: &Path, alias: &str, agent: &str) -> Option<Value> {
@@ -1084,28 +1137,7 @@ impl World for Live {
     }
 
     async fn run(&self, argv: Vec<String>) -> Ran {
-        let Some((exe, rest)) = argv.split_first() else {
-            return Ran::NotStarted("no command".into());
-        };
-        let child = tokio::process::Command::new(exe)
-            .args(rest)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn();
-        let child = match child {
-            Ok(c) => c,
-            Err(e) => return Ran::NotStarted(e.to_string()),
-        };
-        match tokio::time::timeout(self.run_limit, child.wait_with_output()).await {
-            Ok(Ok(out)) => Ran::Exited {
-                code: exit_code(out.status),
-                err: String::from_utf8_lossy(&out.stderr).into_owned(),
-            },
-            Ok(Err(e)) => Ran::NotStarted(e.to_string()),
-            Err(_) => Ran::Late(self.run_limit),
-        }
+        run_argv(argv, self.run_limit, spawn_child).await
     }
 
     async fn rollout(&self, thread: &str) -> Option<PathBuf> {
@@ -1223,6 +1255,8 @@ impl World for Live {
     }
 }
 
+const NO_SOCKET: &str = "Codex's app-server isn't running (no control socket)";
+
 pub struct AppServer {
     #[cfg(unix)]
     ws: tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>,
@@ -1232,21 +1266,25 @@ pub struct AppServer {
 impl AppServer {
     #[cfg(unix)]
     async fn open(socket: &Path) -> Result<AppServer, String> {
-        if !socket.exists() {
-            return Err("Codex's app-server isn't running (no control socket)".into());
-        }
+        let refused = || "Codex's app-server refused the connection or didn't answer".to_owned();
         let opened = tokio::time::timeout(RPC_WAIT, async {
-            let stream = tokio::net::UnixStream::connect(socket).await.ok()?;
+            let stream = match tokio::net::UnixStream::connect(socket).await {
+                Ok(s) => s,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(NO_SOCKET.to_owned());
+                }
+                Err(_) => return Err(refused()),
+            };
             tokio_tungstenite::client_async("ws://localhost/", stream)
                 .await
-                .ok()
                 .map(|(ws, _)| ws)
+                .map_err(|_| refused())
         })
-        .await
-        .ok()
-        .flatten();
-        let Some(ws) = opened else {
-            return Err("Codex's app-server refused the connection or didn't answer".into());
+        .await;
+        let ws = match opened {
+            Ok(Ok(ws)) => ws,
+            Ok(Err(why)) => return Err(why),
+            Err(_) => return Err(refused()),
         };
         let mut conn = AppServer { ws, next: 1 };
         let hello = json!({
@@ -1267,10 +1305,13 @@ impl AppServer {
 
     #[cfg(not(unix))]
     async fn open(socket: &Path) -> Result<AppServer, String> {
-        if !socket.exists() {
-            return Err("Codex's app-server isn't running (no control socket)".into());
+        let socket = socket.to_path_buf();
+        match off_thread(move || socket.exists()).await {
+            Some(false) => Err(NO_SOCKET.into()),
+            Some(true) | None => {
+                Err("Codex's app-server refused the connection or didn't answer".into())
+            }
         }
-        Err("Codex's app-server refused the connection or didn't answer".into())
     }
 
     #[cfg(unix)]
@@ -1852,6 +1893,11 @@ mod tests {
             .unwrap()
             .trim()
             .to_owned();
+        assert!(ends(&pid).await, "the queue command {pid} still runs");
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn ends(pid: &str) -> bool {
         let stat = format!("/proc/{pid}/stat");
         let gone = || {
             std::fs::read_to_string(&stat)
@@ -1868,7 +1914,35 @@ mod tests {
         while !gone() && std::time::Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(gone(), "the queue command {pid} still runs");
+        gone()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_queue_command_slow_to_start_still_ends_at_its_limit() {
+        let limit = Duration::from_millis(300);
+        let started = std::time::Instant::now();
+        let spawned = Arc::new(Mutex::new(None::<u32>));
+        let seen = spawned.clone();
+        let ran = run_argv(vec!["/bin/sleep".into(), "30".into()], limit, move |cmd| {
+            std::thread::sleep(Duration::from_millis(1_500));
+            let child = spawn_child(cmd)?;
+            *seen.lock().unwrap() = child.id();
+            Ok(child)
+        })
+        .await;
+        assert_eq!(ran, Ran::Late(limit));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(ran_why(&ran).as_deref(), Some("no answer in 0.3 s"));
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while spawned.lock().unwrap().is_none() && std::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let pid = spawned.lock().unwrap().map(|p| p.to_string()).unwrap();
+        assert!(
+            ends(&pid).await,
+            "the late-started command {pid} still runs"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
