@@ -10,7 +10,7 @@ import { taskAreas } from "@kiwi/core/routing.ts";
 import { freeAgents, fullyTrusted, isPerson, newRoomId, parseTaskId, specTasks, taskId, type ChannelState } from "@kiwi/core/state.ts";
 import { cleanNeeds, fits, missingFor } from "@kiwi/core/needs.ts";
 import { COMMIT_RE } from "@kiwi/core/agent-start.ts";
-import { removeWorktree, underAgents } from "../../headless/worktrees.ts";
+import { agentsRoot, removeWorktree, underAgents } from "../../headless/worktrees.ts";
 import { forkBranch, forkKickoff, forkName, forkPoint, forkSeats, specOfRoom } from "@kiwi/core/fork.ts";
 import { turnsOf } from "@kiwi/core/turns.ts";
 import { findRoom, specRoomId } from "@kiwi/core/state/rooms.ts";
@@ -33,6 +33,7 @@ import { word } from "../../up/launch.ts";
 import { args, opt } from "../args.ts";
 import { type Command, die, NAME_RE, out, session } from "../context.ts";
 import { newHandle } from "./join.ts";
+import { JOIN_FIRST } from "./run.ts";
 import { tooBroad } from "../../seats.ts";
 import { UNPINNED_MODEL } from "../../card.ts";
 
@@ -92,20 +93,16 @@ export function spawnScript(kiwi: readonly string[], p: SpawnPlan): string {
   return `env ${clean.join(" ")} ${join.map(word).join(" ")} && exec env ${clean.join(" ")} ${run.map(word).join(" ")}`;
 }
 
-/** A word for cmd.exe: quoted when it holds anything but plain characters. */
-function winWord(s: string): string {
-  return /^[A-Za-z0-9_\-.:\\/=@+,]+$/.test(s) ? s : `"${s.replace(/"/g, '""')}"`;
-}
-
 /**
  * What to start for a spawned agent. POSIX: /bin/sh runs the join, then execs the run.
- * Windows has no /bin/sh: cmd.exe runs the same two steps (its arguments verbatim, so its
- * own quoting holds), and the markers are taken out of the environment instead of `env -u`.
+ * Windows starts `kiwi run` itself, with no shell between: a cmd.exe there left kiwi on a
+ * console of its own, where its output never reached the log. The run does the join first
+ * (JOIN_FIRST), and the markers are taken out of the environment instead of `env -u`.
  */
-export function spawnArgv(kiwi: readonly string[], p: SpawnPlan, platform: NodeJS.Platform = process.platform): { argv: string[]; verbatim: boolean } {
-  if (platform !== "win32") return { argv: ["/bin/sh", "-c", spawnScript(kiwi, p)], verbatim: false };
+export function spawnArgv(kiwi: readonly string[], p: SpawnPlan, platform: NodeJS.Platform = process.platform): { argv: string[]; env: Record<string, string> } {
+  if (platform !== "win32") return { argv: ["/bin/sh", "-c", spawnScript(kiwi, p)], env: {} };
   const { join, run } = spawnSteps(kiwi, p);
-  return { argv: ["cmd.exe", "/d", "/s", "/c", `"${join.map(winWord).join(" ")} && ${run.map(winWord).join(" ")}"`], verbatim: true };
+  return { argv: run, env: { [JOIN_FIRST]: JSON.stringify(join) } };
 }
 
 /** The spawned agent's environment: on Windows the markers come out here. */
@@ -233,6 +230,7 @@ const launchOne = (asked: Launch, chosen: RolePref, bin: string) =>
     const { picked, note } = pickFrom(kit, label, chosen);
     const l: Launch = { ...asked, pref: { harness: chosen.harness, ...picked } };
     mkdirSync(l.dir, { recursive: true });
+    const log = agentLog(l.handle);
     const how = spawnArgv(selfArgv(), {
       ...(l.alias ? { alias: l.alias } : {}),
       code: l.code,
@@ -242,7 +240,6 @@ const launchOne = (asked: Launch, chosen: RolePref, bin: string) =>
       ...(l.invite ? { invite: l.invite } : {}),
       ...(l.relay ? { relay: l.relay } : {}),
     });
-    const log = agentLog(l.handle);
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== SEAT_TOKEN && k !== HEADLESS && k !== "KIWI_CHANNEL" && k !== "KIWI_AS"));
     let ended: number | null | undefined;
     const pid = detach(
@@ -257,9 +254,9 @@ const launchOne = (asked: Launch, chosen: RolePref, bin: string) =>
         KIWI_ROLE: l.role ?? "",
         ...(l.alias ? { KIWI_CHANNEL: l.alias } : {}),
         KIWI_HARNESS: "",
+        ...how.env,
       }),
       (code) => (ended = code),
-      how.verbatim,
     );
     if (pid === null) return { failed: `couldn't start ${l.handle}: see ${log}`, l };
     yield* sleep(EARLY_MS);
@@ -472,11 +469,14 @@ const end = Effect.gen(function* () {
   if (entry && left) return yield* die(`@${name} has ${left} in ${entry.dir}: ask it to push first (kiwi send --to @${name} "push your work and say when it's up"), then end it`);
   const how = yield* Effect.promise(() => stopRunner(loadConfig(), s.alias, name, END_WAIT_MS, true));
   // An agent still finishing its turn keeps its folder: the daemon's sweep removes it once it's idle.
-  if (entry && how !== "stopping" && underAgents(entry.dir)) removeWorktree(entry.dir);
+  const removal = entry && how !== "stopping" && underAgents(entry.dir) ? removeWorktree(entry.dir) : null;
   forgetSpawned(s.alias, name);
   yield* s.setFact(endedKey(name), why);
   yield* s.send(`Ended @${name}: ${why}`);
   out(how === "stopping" ? `@${name} ends as soon as its turn does: ${why}` : `ended @${name}: ${why}`);
+  if (entry && removal && !removal.removed) out(`its folder ${entry.dir} stays (${removal.why}); the daemon's sweep removes it once it's idle`);
+  else if (entry && how !== "stopping" && !removal) out(`its folder ${entry.dir} stays: it isn't under ${agentsRoot()}`);
+  else if (!entry) out(`its folder stays: this computer has no runner listed for @${name}`);
 });
 
 export const spawnCommands: Record<string, Command> = {

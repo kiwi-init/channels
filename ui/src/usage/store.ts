@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react"
 
+import { whileShown } from "~/live/shown"
 import type { Usage } from "~/model"
 
 const FRESH_MS = 5 * 60_000
@@ -40,10 +41,10 @@ export function useUsage(get: Get): SeenUsage | null {
   useEffect(() => {
     const again = () => loadUsage(get)
     again()
-    const tick = window.setInterval(again, FRESH_MS)
+    const stop = whileShown(again, FRESH_MS)
     window.addEventListener("focus", again)
     return () => {
-      window.clearInterval(tick)
+      stop()
       window.removeEventListener("focus", again)
     }
   }, [get])

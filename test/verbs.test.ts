@@ -98,6 +98,13 @@ describe("ten verbs", () => {
     expect(await ok(agent, "lock", "build", "--note", "the tests")).toContain("build: you");
     for (const word of ["status", "list", "ls"]) expect(await ok(agent, "lock", word)).toMatch(/^build: you, .*: the tests\n$/);
     const release = await run(agent, "lock", "release", "build");
+    if (process.env["KIWI_PARITY_BIN"]) {
+      // The Rust CLI's verb tree spells unlock as `lock release` (it tells `kiwi unlock` users so):
+      // there it lets the lease go, and still takes none named "release".
+      expect([release.code, release.out]).toEqual([0, "let go of build\n"]);
+      expect(await ok(agent, "lock")).not.toMatch(/^(status|release|list):/m);
+      return;
+    }
     expect(release.code).toBe(1);
     expect(release.err).toContain('kiwi lock release takes no lease named "release": let one go with kiwi unlock build');
     expect(await ok(agent, "lock")).not.toMatch(/^(status|release|list):/m);
@@ -308,6 +315,12 @@ describe("ten verbs", () => {
       ["wait", "listen --once"],
       ["tasks", "task"],
     ] as const) {
+      // The Rust CLI keeps old names working for one release: each runs as its new spelling.
+      // `wait` would wait.
+      if (process.env["KIWI_PARITY_BIN"]) {
+        if (old !== "wait") expect([old, (await run(agent, old)).code]).toEqual([old, 0]);
+        continue;
+      }
       const r = await run(agent, old);
       expect([old, r.code, r.err]).toEqual([old, 1, expect.stringContaining(`kiwi: ${old} is now kiwi ${now}`)]);
     }

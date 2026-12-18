@@ -15,7 +15,7 @@ import { makeDmg } from "./eb-dmg.ts";
 import { icoOf } from "./ico.ts";
 import { RELEASE_ID, TEST_ID } from "./bundle-ids.ts";
 import { buildEl, DEV_BUILD, type ElBuild } from "./el.ts";
-import { appImageName, type LinuxArch } from "./linux-files.ts";
+import { appImageName, EL_EXECUTABLE, type LinuxArch } from "./linux-files.ts";
 
 const BUDGET = { installed: { mac: 300 * MB, linux: 300 * MB, win: 400 * MB }, archive: 160 * MB };
 
@@ -143,7 +143,9 @@ function stageResources(): void {
     const sign = identity ? ["--options", "runtime", "--timestamp", "--entitlements", entitlements, "--sign", identity] : ["--sign", "-"];
     must("codesign", ["--force", ...sign, kiwi], "signing kiwi");
   }
-  fs.writeFileSync(path.join(resources, `${exe}.zst`), Bun.zstdCompressSync(fs.readFileSync(kiwi), { level: kind === "release" ? 19 : 15 }));
+  // The Rust CLI ships as channels[.exe].zst, which the app installs as channels, chn and kiwi (desktop/src/cli.ts).
+  const packed = values.kiwi === "rust" ? exe.replace(/^kiwi/, "channels") : exe;
+  fs.writeFileSync(path.join(resources, `${packed}.zst`), Bun.zstdCompressSync(fs.readFileSync(kiwi), { level: kind === "release" ? 19 : 15 }));
   if (target === "win") return;
   const tools = [
     ["tmux", "bash scripts/build-tmux.sh dist/tmux"],
@@ -156,6 +158,7 @@ function stageResources(): void {
     else console.log(`el-pack: no dist/${name}, so this build's agents need one of the computer's own (${how})`);
   }
   if (target === "linux") {
+    fs.copyFileSync(path.join(desktop, "build", "icons", "256x256.png"), path.join(resources, "icon.png"));
     const tool = ["/usr/bin/secret-tool", "/bin/secret-tool"].find((f) => fs.existsSync(f));
     if (tool) fs.copyFileSync(tool, path.join(resources, "secret-tool"));
     else if (kind === "release") throw new Error("el-pack: secret-tool isn't installed (apt install libsecret-tools); the app reads its store key through it");
@@ -187,7 +190,7 @@ function config(): Configuration {
   return {
     appId: identifier,
     productName: "Channels",
-    executableName: target === "linux" ? "channels" : "Channels",
+    executableName: target === "linux" ? EL_EXECUTABLE : "Channels",
     copyright: "Copyright © Kiwi Init",
     electronVersion: pkg.devDependencies.electron,
     directories: { app: appDir, output: out, buildResources: path.join(desktop, "build") },

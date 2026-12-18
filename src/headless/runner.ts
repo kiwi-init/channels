@@ -1,7 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { binDir } from "@kiwi/core/node/shell-path.ts";
 import { reason } from "@kiwi/core/client.ts";
@@ -64,7 +64,15 @@ export interface HeadlessSeat {
   effort?: string;
 }
 
-const say = (line: string) => Effect.sync(() => void process.stderr.write(`${new Date().toISOString()} kiwi run: ${line}\n`));
+const say = (line: string) =>
+  Effect.sync(() => {
+    // Written at once, not queued: a runner whose loop then blocks has still said where it was.
+    try {
+      writeSync(2, `${new Date().toISOString()} kiwi run: ${line}\n`);
+    } catch {
+      // No stderr to write to: the line goes unsaid.
+    }
+  });
 
 function heldOrDie(change: HoldChange, seat: HeadlessSeat): Effect.Effect<void, SeatHoldError> {
   switch (change.kind) {
@@ -108,17 +116,29 @@ const look = (s: ChannelSession) =>
  * the versioned binary it named left every `kiwi` on the computer broken. When this kiwi's binary is gone
  * (an update replaced it under a running agent), the shim runs the installed kiwi instead.
  */
-export function kiwiShim(dir: string, self: readonly string[], installed: string = join(binDir(), "kiwi")): string {
+export function kiwiShim(
+  dir: string,
+  self: readonly string[],
+  installed: string = join(binDir(), process.platform === "win32" ? "kiwi.exe" : "kiwi"),
+  platform: NodeJS.Platform = process.platform,
+): string {
   if (resolve(dir) === resolve(dirname(installed))) throw new Error(`the agent's kiwi shim can't go in ${dir}: that's where the installed kiwi lives`);
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, "kiwi");
   const first = self[0] ?? installed;
-  const lines = ["#!/bin/sh", `if [ -x ${word(first)} ]; then exec ${self.map(word).join(" ")} "$@"; fi`, `exec ${word(installed)} "$@"`, ""];
+  put(join(dir, "kiwi"), ["#!/bin/sh", `if [ -x ${word(first)} ]; then exec ${self.map(word).join(" ")} "$@"; fi`, `exec ${word(installed)} "$@"`, ""].join("\n"));
+  // On Windows the sh shim serves Git Bash; cmd.exe and PowerShell find kiwi.cmd through PATHEXT.
+  if (platform === "win32") {
+    const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
+    put(join(dir, "kiwi.cmd"), ["@echo off", `if not exist ${q(first)} goto installed`, `${self.map(q).join(" ")} %*`, "exit /b %errorlevel%", ":installed", `${q(installed)} %*`, ""].join("\r\n"));
+  }
+  return dir;
+}
+
+function put(file: string, text: string): void {
   const tmp = `${file}.new-${process.pid}`;
-  writeFileSync(tmp, lines.join("\n"));
+  writeFileSync(tmp, text);
   chmodSync(tmp, 0o755);
   renameSync(tmp, file);
-  return dir;
 }
 
 const HOST_SESSION = ["REX_", "CLAUDE_CODE_BRIDGE_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_STARTER_"];
@@ -197,7 +217,8 @@ interface TurnEnded {
 
 function gitLine(...args: string[]): string | undefined {
   try {
-    const out = Bun.spawnSync(["git", ...args], { cwd: process.cwd(), stdout: "pipe", stderr: "ignore" });
+    // Bounded: this runs on the runner's loop, and a git that hangs must not freeze the runner (it then can't stop).
+    const out = Bun.spawnSync(["git", ...args], { cwd: process.cwd(), stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5_000 });
     const line = out.exitCode === 0 ? out.stdout.toString().trim() : "";
     return line || undefined;
   } catch {
@@ -283,12 +304,14 @@ export interface Stop {
 export const runHeadless = (seat: HeadlessSeat, stop: Stop): Effect.Effect<void, unknown, Agent> =>
   Effect.gen(function* () {
     process.env[SEAT_TOKEN] = seat.token;
+    yield* say(`taking ${seat.me}'s seat in ${seat.alias}`);
     yield* hold(seat);
     clearClaim(seat.alias, seat.me);
     yield* say(`holding ${seat.me} in ${seat.alias}; starting ${seat.provider}`);
     const daemon = yield* Effect.promise(() =>
       holdListener({ channel: seat.alias, agent: seat.me, kind: "runner", cwd: process.cwd(), harness: seat.provider, session: null, pid: process.pid, proc: null, marks: null }),
     );
+    yield* say("told the daemon; opening the channel");
     yield* Effect.ensuring(
       serve(seat, stop, daemon),
       Effect.andThen(

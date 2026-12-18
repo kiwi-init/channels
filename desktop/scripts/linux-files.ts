@@ -2,6 +2,8 @@ export type LinuxArch = "x64" | "arm64";
 
 export const EXECUTABLE = "channels-desktop";
 
+export const EL_EXECUTABLE = "channels";
+
 export const BREEZE_DARK_APPS: ReadonlyArray<{ size: number; dir: string }> = [
   { size: 16, dir: "16" },
   { size: 22, dir: "22" },

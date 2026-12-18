@@ -1,17 +1,38 @@
-//! The rest of the `cmd` paths, ported from the TypeScript CLI in four groups. Each group owns
+//! The rest of the `cmd` paths, ported from the TypeScript CLI in seven groups. Each group owns
 //! one file here and one test file (`rust/kiwi-daemon/tests/cmd_<group>.rs`), so groups never
 //! edit the same file. [`crate::builtin`] answers agents, schedules, locks and the daemon first.
 //!
 //! | file | nouns | TypeScript it ports |
 //! |---|---|---|
 //! | `talk.rs` | bare dashboard, send, reply, react, listen, msg | messages.ts, listen.ts, channel.ts (status, since, waiting) |
-//! | `work.rs` | task (all subcommands), memory | tasks.ts, task-steps.ts, specs.ts, gate.ts, memory.ts, facts.ts, compact.ts |
-//! | `people.rs` | channel, admin, me | admin.ts, join.ts, channel.ts (rooms, leave, use, icon), lead.ts, profile.ts, setup.ts (login, unpair), up.ts |
-//! | `ops.rs` | agent (show, fork, invite, log, switch, harnesses, runner, loop, seat, hold), schedule run, hooks, doctor, update | spawn.ts (fork, invite), run.ts, runner.ts, seat.ts, harnesses.ts, loop.ts, hooks.ts, tools.ts, setup.ts (cleanup) |
+//! | `work.rs` | task (list, show, add, start, done, note, who, assign, drop, edit, steps, close, cancel, delete, goal), memory | tasks.ts, task-steps.ts, memory.ts, facts.ts, compact.ts |
+//! | `review.rs` | task review, approve, reject, checkpoint, wait, proof, kept, landed, gate, spec (all) | tasks.ts (review side), specs.ts, gate.ts |
+//! | `join.rs` | channel join, channel create | join.ts, admin.ts (create is the app's now) |
+//! | `people.rs` | channel, me | channel.ts (rooms, leave, use, icon), profile.ts, setup.ts (login, unpair), up.ts |
+//! | `admin.rs` | admin (all subcommands) | admin.ts, lead.ts |
+//! | `ops.rs` | agent (show, fork, invite, log, switch, harnesses, runner, loop, seat, hold), schedule run | spawn.ts (fork, invite), run.ts, runner.ts, seat.ts, harnesses.ts, loop.ts |
+//! | `tools.rs` | hooks, doctor, update | hooks.ts, tools.ts, setup.ts (cleanup) |
+//! | `up/` | channel up (all but `--seat`, which runs in the CLI) | up.ts, src/up/ |
 
+pub mod admin;
+pub mod channels;
+pub mod context_line;
+pub mod join;
+pub mod leases;
 pub mod ops;
 pub mod people;
+pub mod review;
+pub mod run;
+pub mod runner;
+pub mod saved;
+pub mod shrink;
+pub mod spawn;
+pub mod stream;
 pub mod talk;
+pub mod talk_stream;
+pub mod tools;
+pub mod up;
+pub mod wake;
 pub mod work;
 
 use crate::{Failure, Shared};
@@ -43,6 +64,16 @@ pub fn fail(e: impl Into<String>) -> Failure {
     Failure {
         error: e.into(),
         fix: None,
+        exit: None,
+    }
+}
+
+/// A failure that exits with `code` (2 for "not there", as the TypeScript CLI does).
+pub fn fail_exit(e: impl Into<String>, code: i32) -> Failure {
+    Failure {
+        error: e.into(),
+        fix: None,
+        exit: Some(code),
     }
 }
 
@@ -51,6 +82,7 @@ pub fn fail_fix(e: impl Into<String>, fix: impl Into<String>) -> Failure {
     Failure {
         error: e.into(),
         fix: Some(fix.into()),
+        exit: None,
     }
 }
 
@@ -61,14 +93,41 @@ pub fn done(text: impl Into<String>, data: Value) -> Out {
 
 /// Ask each group in turn; `None` means no group answers this path yet.
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
+    if let Some(r) = join::plain(c) {
+        return Some(r);
+    }
+    if c.path == ["channel"] {
+        return Some(channels::list(shared, c));
+    }
+    if c.path == ["channel", "use"] {
+        return Some(join::use_channel(&shared.home, c));
+    }
+    if let Some(r) = up::cmd(shared, c).await {
+        return Some(r);
+    }
+    if let Some(r) = wake::cmd(shared, c).await {
+        return Some(r);
+    }
+    if let Some(r) = context_line::cmd(shared, c).await {
+        return Some(r);
+    }
     if let Some(r) = talk::cmd(shared, c).await {
         return Some(r);
     }
     if let Some(r) = work::cmd(shared, c).await {
         return Some(r);
     }
+    if let Some(r) = review::cmd(shared, c).await {
+        return Some(r);
+    }
     if let Some(r) = people::cmd(shared, c).await {
         return Some(r);
     }
-    ops::cmd(shared, c).await
+    if let Some(r) = admin::cmd(shared, c).await {
+        return Some(r);
+    }
+    if let Some(r) = ops::cmd(shared, c).await {
+        return Some(r);
+    }
+    tools::cmd(shared, c).await
 }

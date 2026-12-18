@@ -101,7 +101,8 @@ test("an invite token whose signature is wrong in two places can't be verified",
 
 test("an invite token whose key is cut short can't be verified", () => notSigned((token) => edited(token, (o) => void (o.pk = o.pk.slice(0, 40)))));
 
-test("a verifier that throws makes join say verification could not run, before any request", async () => {
+// The failure is injected into Bun's crypto with a preload: only the TS kiwi runs under Bun.
+test.skipIf(!!process.env["KIWI_PARITY_BIN"])("a verifier that throws makes join say verification could not run, before any request", async () => {
   const { code, ownerCh, token } = await ownedWithInvite();
   const preload = join(scratch("preload"), "verify-throws.js");
   writeFileSync(

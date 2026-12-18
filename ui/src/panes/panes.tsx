@@ -8,6 +8,7 @@ import { Boundary } from "~/kit/boundary"
 import { keyRan, onCommand, runCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
 import { later } from "~/kit/later"
+import { motionOk } from "~/kit/motion"
 import type { Channel } from "~/model"
 import { nickname } from "~/names"
 import { useAct, useNav, type Go, type Nav, type Panel } from "~/nav"
@@ -173,7 +174,7 @@ function useLeaving(leaves: readonly { leaf: Leaf; box: Box }[]): readonly { id:
     )
     const gone = [...last.current].filter(([id]) => !now.has(id)).map(([id, style]) => ({ id, style }))
     last.current = now
-    if (!gone.length || matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    if (!gone.length || !motionOk()) return
     setLeaving((was) => [...was.filter((x) => !gone.some((g) => g.id === x.id)), ...gone])
     const timer = window.setTimeout(() => {
       timers.current.delete(timer)

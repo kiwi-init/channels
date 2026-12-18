@@ -23,7 +23,10 @@ if (import.meta.main) {
     process.exit(2);
   }
   const problems = versionProblems(fs.readFileSync(path.join(resources, "version.json"), "utf8"), VERSION);
-  const exe = process.platform === "win32" ? "kiwi.exe" : "kiwi";
+  // The app carries the Rust CLI (channels.zst) or the TypeScript kiwi (kiwi.zst); KIWI_CLI=rust demands the first.
+  const win = process.platform === "win32" ? ".exe" : "";
+  const exe = fs.existsSync(path.join(resources, `channels${win}.zst`)) ? `channels${win}` : `kiwi${win}`;
+  if (process.env["KIWI_CLI"] === "rust" && !exe.startsWith("channels")) problems.push("KIWI_CLI=rust, but the app carries the TypeScript kiwi.zst, not channels.zst");
   const dir = fs.mkdtempSync(path.join(tmpdir(), "kiwi-el-check-"));
   try {
     const kiwi = path.join(dir, exe);

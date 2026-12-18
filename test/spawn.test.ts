@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { rolesOf } from "@kiwi/core/roles.ts";
+import { JOIN_FIRST, joinFirst } from "../src/cli/commands/run.ts";
 import { carried, chosenPref, fullModels, loadOf, pickModel, pickModels, routedFor, spawnArgv, spawnEnv, spawnScript } from "../src/cli/commands/spawn.ts";
 
 const roles = rolesOf(
@@ -106,20 +107,25 @@ describe("Windows has no /bin/sh", () => {
   const plan = { alias: "app", code: "mc2-abc-def", handle: "ivy", nick: "Code reviewer", pref: { harness: "codex" as const, model: "gpt-6", effort: "high" } };
 
   test("POSIX keeps the sh script", () => {
-    const { argv, verbatim } = spawnArgv(["/usr/bin/kiwi"], plan, "linux");
+    const { argv, env } = spawnArgv(["/usr/bin/kiwi"], plan, "linux");
     expect(argv.slice(0, 2)).toEqual(["/bin/sh", "-c"]);
     expect(argv[2]).toBe(spawnScript(["/usr/bin/kiwi"], plan));
-    expect(verbatim).toBe(false);
+    expect(env).toEqual({});
   });
 
-  test("Windows runs join then run through cmd.exe, quoted for cmd", () => {
-    const { argv, verbatim } = spawnArgv(["C:\\Users\\Jo Ann\\.kiwi\\bin\\kiwi.exe"], plan, "win32");
-    expect(argv.slice(0, 4)).toEqual(["cmd.exe", "/d", "/s", "/c"]);
-    expect(verbatim).toBe(true);
-    expect(argv[4]).toBe(
-      '""C:\\Users\\Jo Ann\\.kiwi\\bin\\kiwi.exe" join mc2-abc-def --as ivy --harness codex --timeout 10m --nick "Code reviewer" --model gpt-6 && "C:\\Users\\Jo Ann\\.kiwi\\bin\\kiwi.exe" run --harness codex -c app --as ivy --model gpt-6 --effort high"',
-    );
-    expect(argv[4]).not.toContain("env -u");
+  test("Windows starts kiwi run with no shell, and hands it the join to run first", () => {
+    const kiwi = "C:\\Users\\Jo Ann\\.kiwi\\bin\\kiwi.exe";
+    const { argv, env } = spawnArgv([kiwi], plan, "win32");
+    expect(argv).toEqual([kiwi, "run", "--harness", "codex", "-c", "app", "--as", "ivy", "--model", "gpt-6", "--effort", "high"]);
+    expect(JSON.parse(env[JOIN_FIRST]!)).toEqual([kiwi, "join", "mc2-abc-def", "--as", "ivy", "--harness", "codex", "--timeout", "10m", "--nick", "Code reviewer", "--model", "gpt-6"]);
+  });
+
+  test("kiwi run runs the join it was handed first, once, and reports its exit", () => {
+    const env: Record<string, string | undefined> = { PATH: process.env.PATH, [JOIN_FIRST]: JSON.stringify(["/bin/sh", "-c", "exit 3"]) };
+    expect(joinFirst(env)).toBe(3);
+    expect(env[JOIN_FIRST]).toBeUndefined();
+    expect(joinFirst(env)).toBeNull();
+    expect(joinFirst({ [JOIN_FIRST]: JSON.stringify(["/bin/sh", "-c", "exit 0"]), PATH: process.env.PATH })).toBe(0);
   });
 
   test("Windows drops the coordinator's session markers from the environment, any case", () => {

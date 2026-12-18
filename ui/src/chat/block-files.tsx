@@ -59,9 +59,8 @@ function DocFileChip({ code, file }: { code: string; file: DocFile }) {
       .finally(() => setBusy(false))
   }
   return (
-    <button type="button" className="msg-file" disabled={busy} aria-label={t("chat.block.files.download", { name: file.name })} onClick={download}>
-      <span className="msg-file-name">{file.name}</span>
-      <span className="msg-file-size">{said}</span>
+    <button type="button" className="msg-file" disabled={busy} aria-label={`${t("chat.block.files.download", { name: file.name })} ${said}`} onClick={download}>
+      <span className="msg-file-name">{file.name}</span> <span className="msg-file-size">{said}</span>
     </button>
   )
 }

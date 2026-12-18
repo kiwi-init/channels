@@ -7,19 +7,32 @@
 
 pub mod agent;
 mod builtin;
+pub use builtin::{Launch, Tree, end_agent, launch};
+mod admitter;
 mod clock;
 pub mod cmds;
+pub mod doc_follow;
+pub mod doc_wakes;
 mod home;
 pub mod hooks;
+pub mod host;
+pub mod invite;
 pub mod keys;
+pub mod live;
 pub mod lock;
+pub mod loops;
+pub mod minisign;
 mod mux;
 pub mod paths;
+pub mod presence;
 pub mod relay;
+pub mod runner_live;
+pub mod seat_wake;
 pub mod session;
 pub mod sock;
 pub mod store;
 pub mod supervised;
+pub mod wake_log;
 pub mod worktree;
 
 use agent::{AgentHandle, Harness, NoHarness};
@@ -31,13 +44,20 @@ use std::sync::{Arc, Mutex};
 use store::{AgentRow, Store};
 use tokio::sync::{Notify, watch};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The release build stamps KIWI_VERSION (as the CLI does): the app compares it with its own
+/// version, and replaces a daemon that says it is older (0.0.0 would be replaced forever).
+pub const VERSION: &str = match option_env!("KIWI_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// A refusal the CLI prints, with a command to paste when there is one.
 #[derive(Debug, Clone)]
 pub struct Failure {
     pub error: String,
     pub fix: Option<String>,
+    /// The exit code, when it isn't the usual 1.
+    pub exit: Option<i32>,
 }
 
 /// The `cmd` and `hook` verbs beyond what the daemon answers itself (kiwi-core's).
@@ -78,6 +98,8 @@ impl Dialer for NoKeys {
 /// One seat's session, locked while a hook or command reads through it.
 pub type SeatSession = Arc<tokio::sync::Mutex<session::state::Session>>;
 
+const SYNC_ON_REQUEST_MS: i64 = 2_000;
+
 pub struct Shared {
     pub home: PathBuf,
     pub(crate) token: String,
@@ -88,10 +110,37 @@ pub struct Shared {
     pub(crate) held: Mutex<Vec<(u64, Value)>>,
     /// Each seat's session on its channel, opened on first use (channel alias, agent).
     pub(crate) sessions: Mutex<BTreeMap<(String, String), SeatSession>>,
+    /// The loops this daemon runs, one per seat.
+    pub(crate) loops: loops::LoopHost,
     pub plugins: Plugins,
     pub(crate) clock: Notify,
     pub started_ms: i64,
+    /// When the seats were last synced from config.json (ms), for `sync_seats_soon`.
+    seats_synced: Mutex<i64>,
     stop_tx: watch::Sender<bool>,
+    me: std::sync::Weak<Shared>,
+}
+
+/// A session's way to its seat's stream: the agent this daemon hosts for it, in that room.
+struct SeatPeek {
+    shared: std::sync::Weak<Shared>,
+    alias: String,
+    agent: String,
+    room: String,
+}
+
+impl live::Peek for SeatPeek {
+    fn peek(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<live::Probe>> + Send + '_>> {
+        Box::pin(async move {
+            let h = self.shared.upgrade()?.agent(&self.alias, &self.agent)?;
+            if h.spec.seat.as_ref()?.room != self.room {
+                return None;
+            }
+            h.peek().await
+        })
+    }
 }
 
 impl Shared {
@@ -109,9 +158,14 @@ impl Shared {
         }
         .identity(&room, agent)?;
         let access = crate::session::history::Access::from_channel(&ch, id)?;
-        let s = Arc::new(tokio::sync::Mutex::new(
-            crate::session::state::Session::new(alias, self.home.clone(), access),
-        ));
+        let mut session = crate::session::state::Session::new(alias, self.home.clone(), access);
+        session.live = Some(Box::new(SeatPeek {
+            shared: self.me.clone(),
+            alias: alias.to_string(),
+            agent: agent.to_string(),
+            room,
+        }));
+        let s = Arc::new(tokio::sync::Mutex::new(session));
         Some(
             self.sessions
                 .lock()
@@ -136,27 +190,97 @@ impl Shared {
 
     /// Start an agent's task from its stored row.
     pub fn host(&self, row: &AgentRow) -> AgentHandle {
+        self.host_spec(row, builtin::spec_of(row))
+    }
+
+    pub fn host_spec(&self, row: &AgentRow, spec: agent::AgentSpec) -> AgentHandle {
+        // A replaced agent leaves its seat and harness to the new one (the TS daemon closes
+        // only the old connection). A different harness can't be handed over: end it first,
+        // so its end can't land after the new agent's first wake.
+        let key = (row.channel.clone(), row.agent.clone());
+        let old_harness = self
+            .agents
+            .lock()
+            .unwrap()
+            .get(&key)
+            .map(|a| a.spec.harness.clone());
+        if old_harness.is_some_and(|o| o != spec.harness) {
+            self.plugins.harness.park(&row.channel, &row.agent);
+        }
         let h = agent::start(
-            builtin::spec_of(row),
+            spec,
             &self.hub,
             self.plugins.dialer.clone(),
             self.plugins.harness.clone(),
         );
-        if let Some(old) = self
-            .agents
-            .lock()
-            .unwrap()
-            .insert((row.channel.clone(), row.agent.clone()), h.clone())
-        {
-            old.tell(agent::Ctl::Stop);
+        if let Some(old) = self.agents.lock().unwrap().insert(key, h.clone()) {
+            old.tell(agent::Ctl::Replaced);
         }
+        self.follow_docs(row, &h);
         h
+    }
+
+    /// Follow the hosted seat's shared docs, for its doc wakes.
+    fn follow_docs(&self, row: &AgentRow, h: &AgentHandle) {
+        let Some(seat) = h.spec.seat.as_ref() else {
+            return;
+        };
+        let Some(session) = self.session(&row.channel, &row.agent) else {
+            return;
+        };
+        let key = crate::relay::SeatKey {
+            relay: seat.relay.clone(),
+            room: seat.room.clone(),
+            agent: row.agent.clone(),
+        };
+        // Docs are followed only for a seat something can wake: a harness the daemon
+        // starts, or a session's listen hook.
+        let me = self.me.clone();
+        let (alias, agent, harness) = (row.channel.clone(), row.agent.clone(), row.harness.clone());
+        let wanted = move || {
+            harness != "none"
+                || me.upgrade().is_some_and(|s| {
+                    hooks::daemon_listeners(&s)
+                        .iter()
+                        .any(|l| l.alias == alias && l.agent == agent)
+                })
+        };
+        let f = doc_follow::Follower::new(
+            self.home.clone(),
+            &row.channel,
+            &row.agent,
+            key,
+            self.hub.clone(),
+            session,
+            self.store.clone(),
+        )
+        .when(wanted);
+        tokio::spawn(doc_follow::run(f, h.clone()));
     }
 
     /// Open a seat for every agent key this computer holds in a joined channel, as the
     /// TypeScript daemon's `syncSeats` does: `config.json` channels by `identities/<room>/`.
     /// Returns how many seats it started.
+    /// The TS daemon's seatSync.soon: every request syncs the seats, at most every 2 s, so a
+    /// key written by `run` or `join` gets its seat now, not on the next 30 s tick.
+    pub fn sync_seats_soon(&self) {
+        let now = store::now_ms();
+        {
+            let mut last = self.seats_synced.lock().unwrap();
+            if now - *last < SYNC_ON_REQUEST_MS {
+                return;
+            }
+            *last = now;
+        }
+        if let Some(me) = self.me.upgrade() {
+            tokio::spawn(async move {
+                me.sync_seats();
+            });
+        }
+    }
+
     pub fn sync_seats(&self) -> usize {
+        *self.seats_synced.lock().unwrap() = store::now_ms();
         let Some(cfg) = std::fs::read_to_string(self.home.join("config.json"))
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -167,6 +291,7 @@ impl Shared {
             return 0;
         };
         let mut started = 0;
+        let mut seen = std::collections::HashSet::new();
         for (alias, c) in channels {
             let (Some(room), Some(relay)) = (
                 c.get("roomId").and_then(Value::as_str),
@@ -192,7 +317,16 @@ impl Shared {
                 ) else {
                     continue;
                 };
-                if pk == owner {
+                // server.ts keys a seat by room and key: two aliases of one room host it once,
+                // under the first alias (the hub has one link per room and agent).
+                if pk == owner || !seen.insert((room.to_string(), pk.to_string())) {
+                    continue;
+                }
+                if self.agents.lock().unwrap().iter().any(|((ch, ag), h)| {
+                    ch != alias
+                        && ag == name
+                        && h.spec.seat.as_ref().is_some_and(|s| s.room == room)
+                }) {
                     continue;
                 }
                 let hosted = self.agent(alias, name);
@@ -257,7 +391,7 @@ pub struct Daemon {
     _lock: Arc<lock::DaemonLock>,
 }
 
-fn log(line: impl AsRef<str>) {
+pub(crate) fn log(line: impl AsRef<str>) {
     eprintln!("{} daemon: {}", store::now_ms(), line.as_ref());
 }
 
@@ -298,10 +432,12 @@ impl Daemon {
                 log(format!("skipped {s}: not valid JSON"));
             }
         }
+        let runners = runner_live::Runners::default();
         if plugins.supervise {
             plugins.harness = Arc::new(supervised::Supervised::start(
                 home.to_owned(),
                 store.clone(),
+                runners.clone(),
             ));
         }
         let mut raw = [0u8; 32];
@@ -310,7 +446,8 @@ impl Daemon {
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
         paths::write_private(&paths::daemon_token(home), token.as_bytes())?;
         let (stop_tx, stopped) = watch::channel(false);
-        let shared = Arc::new(Shared {
+        let shared = Arc::new_cyclic(|me| Shared {
+            me: me.clone(),
             home: home.to_owned(),
             token,
             store,
@@ -318,11 +455,14 @@ impl Daemon {
             agents: Mutex::new(BTreeMap::new()),
             held: Mutex::new(Vec::new()),
             sessions: Mutex::new(BTreeMap::new()),
+            loops: loops::LoopHost::default(),
             plugins,
             clock: Notify::new(),
             started_ms: store::now_ms(),
+            seats_synced: Mutex::new(0),
             stop_tx,
         });
+        let _ = runners.shared.set(Arc::downgrade(&shared));
         for row in shared.store.agents().map_err(io)? {
             if Path::new(&row.dir).is_dir() {
                 shared.host(&row);
@@ -351,6 +491,7 @@ impl Daemon {
         let sock = paths::daemon_sock(home);
         listen(shared.clone(), &sock)?;
         tokio::spawn(clock::run(shared.clone(), lock.clone()));
+        admitter::spawn(shared.clone());
         Ok(Daemon {
             shared,
             sock,
@@ -373,11 +514,12 @@ impl Daemon {
             }
             std::future::pending::<()>().await
         };
-        tokio::select! {
-            _ = self.stopped.wait_for(|s| *s) => {}
-            _ = tokio::signal::ctrl_c() => {}
-            _ = term => {}
-        }
+        let why = tokio::select! {
+            _ = self.stopped.wait_for(|s| *s) => "asked to stop",
+            _ = tokio::signal::ctrl_c() => "interrupted",
+            _ = term => "terminated",
+        };
+        log(format!("stopping: {why}"));
         self.shared.stop();
         for (_, a) in std::mem::take(&mut *self.shared.agents.lock().unwrap()) {
             a.tell(agent::Ctl::Stop);

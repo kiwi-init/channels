@@ -234,7 +234,9 @@ impl Pane {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             kill_group(pane.pid, Sig::Kill);
-            pane.tmux(&["kill-session", "-t", &pane.session]);
+            // By the pane's id, never the session's name: a new session under the same name
+            // (the loop's next one) may have started in the meantime.
+            pane.tmux(&["kill-pane", "-t", &pane.id]);
         });
     }
 }

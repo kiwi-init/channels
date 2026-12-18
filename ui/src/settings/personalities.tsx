@@ -18,6 +18,7 @@ import { useApp } from "~/nav"
 import { Row, Seg } from "~/settings/controls"
 import { DiscardAsk, useDiscard } from "~/kit/discard"
 import { holdDeletePersonality, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
+import { composing } from "~/chat/send-keys"
 
 const TAGLINE: Record<string, Key> = {
   builder: "settings.personalities.tagline.builder",
@@ -232,7 +233,7 @@ function Editor({ start, isNew, onDone }: { start: Personality; isNew: boolean; 
             onChange={(e) => setArea(e.target.value)}
             onBlur={addArea}
             onKeyDown={(e) => {
-              if (e.key !== "Enter") return
+              if (e.key !== "Enter" || composing(e)) return
               e.preventDefault()
               addArea()
             }}

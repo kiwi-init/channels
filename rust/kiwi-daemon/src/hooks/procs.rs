@@ -13,7 +13,7 @@ pub struct ProcInfo {
 }
 
 /// How the walks read processes; tests give their own.
-pub trait Procs {
+pub trait Procs: Sync {
     fn info(&self, pid: u32) -> Option<ProcInfo>;
     fn args(&self, pid: u32) -> Option<Vec<String>>;
     fn start(&self, pid: u32) -> Option<String>;
@@ -25,18 +25,61 @@ pub trait Procs {
 /// This machine's processes.
 pub struct System;
 
+/// One `ps` field of one process. `ps` is the only way to read processes outside Linux, and
+/// the daemon asks it about many processes for every command (each hop of an ancestry walk
+/// is several asks), so it reads every process's field at once and keeps that for a moment:
+/// one `ps` per field rather than one per process and field.
 fn ps(pid: u32, field: &str) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    type Table = HashMap<u32, String>;
+    static SEEN: Mutex<Option<HashMap<String, (Instant, Table)>>> = Mutex::new(None);
+    const FRESH: Duration = Duration::from_millis(300);
+    let cached = |fresh: Duration| -> Option<Option<String>> {
+        let seen = SEEN.lock().ok()?;
+        let (at, table) = seen.as_ref()?.get(field)?;
+        (at.elapsed() < fresh).then(|| table.get(&pid).cloned())
+    };
+    // A hit, or a miss in a table read just now, answers; a miss in an older table reads again
+    // (the process may have started since).
+    match cached(FRESH) {
+        Some(Some(hit)) => return Some(hit),
+        Some(None) if cached(Duration::from_millis(25)).is_some() => return None,
+        _ => {}
+    }
+    let table = ps_all(field)?;
+    let hit = table.get(&pid).cloned();
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.get_or_insert_with(HashMap::new)
+            .insert(field.to_string(), (Instant::now(), table));
+    }
+    hit
+}
+
+/// `field` of every process, by pid (`ps -A -o pid=,<field>`).
+fn ps_all(field: &str) -> Option<std::collections::HashMap<u32, String>> {
     let out = Command::new("ps")
-        .args(["-o", field, "-p", &pid.to_string()])
+        .args(["-A", "-o", &format!("pid=,{field}")])
         .env("LC_ALL", "C")
         .env("TZ", "UTC0")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    if !out.status.success() {
+        return None;
+    }
+    Some(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim_start();
+                let (pid, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+                Some((pid.parse().ok()?, format!("{}\n", rest.trim_start())))
+            })
+            .collect(),
+    )
 }
 
 fn linux() -> bool {
@@ -54,6 +97,27 @@ fn stat_fields(pid: u32) -> Option<(String, Vec<String>)> {
     let name = stat[open + 1..close].to_string();
     let rest = stat.get(close + 2..)?;
     Some((name, rest.split(' ').map(str::to_string).collect()))
+}
+
+#[cfg(windows)]
+fn win_start(pid: u32) -> Option<String> {
+    let script = format!("(Get-Process -Id {pid}).StartTime.ToFileTimeUtc()");
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let at: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    (at != 0).then(|| format!("win:{at}"))
+}
+
+#[cfg(not(windows))]
+fn win_start(_pid: u32) -> Option<String> {
+    None
 }
 
 impl Procs for System {
@@ -109,7 +173,7 @@ impl Procs for System {
             return (!ticks.is_empty() && !boot.is_empty()).then(|| format!("{boot}:{ticks}"));
         }
         if cfg!(windows) {
-            return None;
+            return win_start(pid);
         }
         let s = ps(pid, "lstart=")?;
         let s = s.trim();
@@ -397,6 +461,23 @@ pub mod fake {
 mod tests {
     use super::fake::FakeProcs;
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn ps_reads_one_process_out_of_every_process() {
+        let me = std::process::id();
+        let line = ps(me, "ppid=,comm=").expect("ps knows this process");
+        let (ppid, comm) = line.trim().split_once(char::is_whitespace).unwrap();
+        assert_eq!(
+            ppid.trim().parse::<u32>().ok(),
+            Some(std::os::unix::process::parent_id())
+        );
+        assert!(!comm.trim().is_empty());
+        // A second ask comes from the same read; a pid no process has is none.
+        assert_eq!(ps(me, "ppid=,comm="), Some(line));
+        assert_eq!(ps(u32::MAX - 1, "ppid=,comm="), None);
+        assert!(ps(me, "lstart=").is_some_and(|s| s.trim().len() >= 20));
+    }
 
     #[test]
     fn walks_from_the_hooks_parent() {

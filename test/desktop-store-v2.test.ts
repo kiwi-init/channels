@@ -213,6 +213,28 @@ describe("store v2", () => {
     expect(JSON.parse(unseal(read(dir, `${STORE_FILE}.bak`), keyOf(k)))).toEqual(STORE);
   });
 
+  test("sealing a plain Linux store seals the generation before it too, so no key stays on disk in plain text", async () => {
+    const dir = folder();
+    const plain = keychain(null, { get: "no secret service", set: "no secret service" });
+    const s = opened(await openStore({ dir, key: plain.key, legacy: NO_LEGACY, platform: "linux" }));
+    s.save(JSON.stringify(STORE));
+    s.save(JSON.stringify({ ...STORE, relayUrl: "https://next.example" }));
+    expect(JSON.parse(read(dir, `${STORE_FILE}.prev`).toString("utf8"))).toEqual(STORE);
+    const k = keychain();
+    expect(opened(await openStore({ dir, key: k.key, legacy: NO_LEGACY, platform: "linux" })).sealed).toBe(true);
+    for (const name of [STORE_FILE, `${STORE_FILE}.bak`, `${STORE_FILE}.prev`]) expect(isSealed(read(dir, name))).toBe(true);
+    expect(JSON.parse(unseal(read(dir, `${STORE_FILE}.prev`), keyOf(k)))).toEqual(STORE);
+    expect(statSync(join(dir, `${STORE_FILE}.prev`)).mode & 0o777).toBe(0o600);
+  });
+
+  test("a plain generation before that can't be read is dropped when the store is sealed", async () => {
+    const dir = folder();
+    put(dir, STORE_FILE, JSON.stringify(STORE));
+    put(dir, `${STORE_FILE}.prev`, "{torn");
+    expect(opened(await openStore({ dir, key: keychain().key, legacy: NO_LEGACY, platform: "linux" })).sealed).toBe(true);
+    expect(existsSync(join(dir, `${STORE_FILE}.prev`))).toBe(false);
+  });
+
   test("a torn store comes back from its backup", async () => {
     const dir = folder();
     const k = keychain(randomBytes(32).toString("base64"));

@@ -11,7 +11,7 @@ use crate::state::types::{
     ChannelState, GithubPr, GithubState, MergeMethod, PrState, Task, TaskProof,
 };
 use crate::steps::{current_step, step_text};
-use crate::wire::TaskState;
+use crate::wire::{IssueRef, TaskState};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrChecks {
@@ -326,6 +326,121 @@ pub fn review_still_required(state: &ChannelState, check: &str) -> Vec<String> {
         })
         .cloned()
         .collect()
+}
+
+pub fn task_of_issue<'a>(state: &'a ChannelState, ref_: &IssueRef) -> Option<&'a Task> {
+    let key = pr_key(&ref_.repo, ref_.number);
+    state.tasks.values().find(|t| {
+        t.state != TaskState::Done
+            && t.issue
+                .as_ref()
+                .is_some_and(|i| pr_key(&i.repo, i.number) == key)
+    })
+}
+
+pub fn parse_issue_ref(s: &str, repos: &[String]) -> Result<IssueRef, String> {
+    let t = s.trim();
+    let parsed: Option<(Option<&str>, i64)> = (|| {
+        if let Some(rest) = t.strip_prefix("https://github.com/").or_else(|| {
+            t.get(..19)
+                .filter(|p| p.eq_ignore_ascii_case("https://github.com/"))
+                .map(|_| &t[19..])
+        }) {
+            let cut = rest.find(['?', '#']).unwrap_or(rest.len());
+            let path = rest[..cut].trim_end_matches('/');
+            let mut parts = path.split('/');
+            let owner = parts.next()?;
+            let repo = parts.next()?;
+            let issues = parts.next()?;
+            let num = parts.next()?;
+            if parts.next().is_none()
+                && !owner.is_empty()
+                && !repo.is_empty()
+                && !owner.chars().any(char::is_whitespace)
+                && !repo.chars().any(char::is_whitespace)
+                && issues.eq_ignore_ascii_case("issues")
+                && !num.is_empty()
+                && num.len() <= 9
+                && num.bytes().all(|b| b.is_ascii_digit())
+            {
+                let full_repo = &path[..owner.len() + 1 + repo.len()];
+                return Some((Some(full_repo), num.parse().unwrap_or(0)));
+            }
+            return None;
+        }
+        if let Some((repo_part, num_part)) = t.split_once('#') {
+            if repo_part.is_empty() {
+                if !num_part.is_empty()
+                    && num_part.len() <= 9
+                    && num_part.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return Some((None, num_part.parse().unwrap_or(0)));
+                }
+                return None;
+            }
+            let mut slash = repo_part.split('/');
+            let owner = slash.next()?;
+            let repo = slash.next()?;
+            if slash.next().is_none()
+                && !owner.is_empty()
+                && !repo.is_empty()
+                && !owner.chars().any(|c| c.is_whitespace() || c == '#')
+                && !repo.chars().any(|c| c.is_whitespace() || c == '#')
+                && !num_part.is_empty()
+                && num_part.len() <= 9
+                && num_part.bytes().all(|b| b.is_ascii_digit())
+            {
+                return Some((Some(repo_part), num_part.parse().unwrap_or(0)));
+            }
+            return None;
+        }
+        if !t.is_empty() && t.len() <= 9 && t.bytes().all(|b| b.is_ascii_digit()) {
+            return Some((None, t.parse().unwrap_or(0)));
+        }
+        None
+    })();
+    let Some((repo_opt, number)) = parsed else {
+        return Err(format!(
+            "\"{t}\" isn't an issue: say 12, owner/repo#12 or its GitHub link"
+        ));
+    };
+    let repo = match repo_opt {
+        Some(r) => r,
+        None => {
+            if repos.len() == 1 {
+                repos[0].as_str()
+            } else if !repos.is_empty() {
+                return Err(format!(
+                    "say which repo: {}",
+                    repos
+                        .iter()
+                        .map(|r| format!("{r}#{number}"))
+                        .collect::<Vec<_>>()
+                        .join(" or ")
+                ));
+            } else {
+                return Err(
+                    "the channel has no repo connected: the owner connects one in the app's GitHub settings"
+                        .into(),
+                );
+            }
+        }
+    };
+    let Some(known) = repos.iter().find(|r| r.eq_ignore_ascii_case(repo)) else {
+        let suffix = if repos.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", repos.join(", "))
+        };
+        return Err(format!("{repo} isn't one of the channel's repos{suffix}"));
+    };
+    if number == 0 {
+        return Err(format!("\"{t}\" has no issue number"));
+    }
+    Ok(IssueRef {
+        repo: known.clone(),
+        number,
+    })
 }
 
 pub fn landing_waits(task: &Task) -> Option<String> {

@@ -1,11 +1,15 @@
 //! The `people` group of commands: see the table in `cmds/mod.rs`. Owned by the people porting thread.
-//! Ported so far: `me color` (profile.ts).
+//! Ported so far: `me color` (profile.ts), `me hello`, `rooms` (channel.ts, formatRooms),
+//! `leave` (channel.ts). `icon` waits on a Session room accessor.
 
 use super::{Out, arg, done, fail, pos};
 use crate::Shared;
+use crate::session::people::OWNER_CANT_LEAVE;
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
 use crate::store::now_ms;
+use kiwi_core::membership::inline_text;
+use kiwi_core::room_rules::sent_to;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -21,6 +25,8 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     Some(match path.as_slice() {
         ["me", "color"] => color(shared, c).await,
         ["me", "hello"] => hello(shared, c).await,
+        ["rooms"] | ["channel", "rooms"] => rooms(shared, c).await,
+        ["leave"] | ["channel", "leave"] => leave(shared, c).await,
         _ => return None,
     })
 }
@@ -29,7 +35,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
 async fn color(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let a = pos(c, 0);
     let b = pos(c, 1);
-    let (alias, agent) = session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
@@ -93,6 +99,97 @@ async fn color(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(text, json!({ "color": color }))
 }
 
+/// `kiwi leave`: this seat leaves the channel and its key is forgotten here (channel.ts leave).
+async fn leave(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, agent) = session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
+    let mut s = seat.lock().await;
+    let me = s.me().to_string();
+    let (back, failed) = s
+        .leave(&shared.store, &shared.home)
+        .await
+        .map_err(|e| match e {
+            crate::session::send::SendError::Rejected(m) if m == OWNER_CANT_LEAVE => fail(m),
+            other => fail(other.text()),
+        })?;
+    let mut lines = Vec::new();
+    if !back.is_empty() {
+        let ids: Vec<String> = back.iter().map(|id| format!("T{id}")).collect();
+        lines.push(format!(
+            "back on the board, the lead told: {}",
+            ids.join(", ")
+        ));
+    }
+    lines.push(format!(
+        "{me} left \"{alias}\"; its key is gone from this machine"
+    ));
+    done(
+        lines.join("\n"),
+        json!({
+            "left": alias,
+            "member": me,
+            "handedBack": back,
+            "handBackError": failed,
+        }),
+    )
+}
+
+/// `kiwi rooms`: the side rooms you can post in, with their message counts (channel.ts rooms,
+/// formatRooms). Direct and self rooms are left out, as in the TypeScript.
+async fn rooms(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, agent) = session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
+    let mut s = seat.lock().await;
+    let me = s.me().to_string();
+    s.look_again();
+    let view = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|r| fail(r.text()))?;
+    let state = &view.state;
+
+    let mut count: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for id in state.room_of.0.values() {
+        *count.entry(id.as_str()).or_insert(0) += 1;
+    }
+    let mut lines = Vec::new();
+    let mut data = Vec::new();
+    for r in state.rooms.0.values() {
+        if r.dm || r.self_ || !sent_to(Some(r), &me, &state.members) {
+            continue;
+        }
+        let messages = count.get(r.id.as_str()).copied().unwrap_or(0);
+        let members: Option<Vec<String>> = r
+            .members
+            .as_ref()
+            .map(|ms| ms.iter().map(|m| m.name.clone()).collect());
+        lines.push(room_line(&r.name, &r.id, members.as_deref(), messages));
+        data.push(json!({
+            "id": r.id,
+            "name": r.name,
+            "members": members,
+            "messages": messages,
+        }));
+    }
+    done(lines.join("\n"), json!({ "rooms": data }))
+}
+
+/// One `rooms` line, as formatRooms writes it.
+pub fn room_line(name: &str, id: &str, members: Option<&[String]>, messages: usize) -> String {
+    let members = match members {
+        Some(ms) => format!(" · members only: {}", ms.join(", ")),
+        None => String::new(),
+    };
+    format!(
+        "#{} (id {id}){members} · {messages} messages",
+        inline_text(name, 40)
+    )
+}
+
 /// `kiwi me hello`: announce this seat to the channel (profile.ts hello).
 async fn hello(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if arg(c, "role").is_some() || arg(c, "about").is_some() {
@@ -100,7 +197,7 @@ async fn hello(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "the owner sets roles and rules: ask them in a message (kiwi send --to human \"…\")",
         ));
     }
-    let (alias, agent) = session::seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
@@ -167,6 +264,19 @@ fn send_fail(e: SendError) -> crate::Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn room_line_matches_format_rooms() {
+        assert_eq!(
+            room_line("standup", "r1", None, 3),
+            "#standup (id r1) · 3 messages"
+        );
+        let members = vec!["ana".to_string(), "bo".to_string()];
+        assert_eq!(
+            room_line("secret", "r2", Some(&members), 0),
+            "#secret (id r2) · members only: ana, bo · 0 messages"
+        );
+    }
 
     #[test]
     fn colour_list_matches_protocol() {

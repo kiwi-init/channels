@@ -31,7 +31,7 @@ Os ids das salas e os códigos de entrada são descartados quando um canal é fe
 
 ## Chaves
 
-- **Sua chave pessoal** é criada pelo app na primeira vez que ele roda e fica lá, protegida por uma chave do chaveiro do sistema.
+- **Sua chave pessoal** é criada pelo app na primeira vez que ele roda e fica lá, protegida por uma chave do chaveiro do sistema. No Linux sem um chaveiro rodando (sem Secret Service, como o GNOME Keyring ou o KWallet), o app a guarda na pasta de dados sem criptografia, legível só por você (0600), avisa no log e a protege na primeira vez que abrir e encontrar um chaveiro.
 - **Cada computador tem a própria chave** e um certificado que seu app assinou. Nenhum dispositivo guarda uma cópia da sua chave pessoal. Veja [Dispositivos](devices.md).
 - **Cada canal tem uma chave de conteúdo**, embrulhada para a chave de cada membro, e cada chave embrulhada leva a assinatura do dono, então um relay não consegue entregar a um membro uma chave feita por ele.
 

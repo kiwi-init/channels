@@ -116,6 +116,14 @@ test("kiwi's own state leaves out its binaries, wherever the versioned install k
   expect(state).toBeLessThan(1024 * 1024);
 });
 
+test("the Rust CLI's binary, named channels, is left out of kiwi's state too", () => {
+  const home = scratch();
+  fs.mkdirSync(path.join(home, "versions", "2026.12.7"), { recursive: true });
+  fs.writeFileSync(path.join(home, "versions", "2026.12.7", "channels"), Buffer.alloc(4 * 1024 * 1024, 1), { mode: 0o755 });
+  fs.writeFileSync(path.join(home, "config.json"), Buffer.alloc(64 * 1024, 1));
+  expect(stateBytes(home)).toBeLessThan(1024 * 1024);
+});
+
 test("a budget can hold a different ceiling on one platform", () => {
   const budgets = { budgets: { rss: { max: 100, platform: { darwin: 150 }, unit: "MB", what: "rss" } } };
   expect(judge({ rss: 120 }, budgets, "linux")[0]!.over).toBe(true);
