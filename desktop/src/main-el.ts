@@ -339,13 +339,19 @@ else {
     createWindow();
     const link = linkIn(process.argv);
     if (link) handleDeepLink(link);
-    const tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());
+    let tray: ReturnType<typeof makeTray> | null = null;
+    try {
+      tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());
+    } catch (e) {
+      // Without a tray the app still checks for updates, and closing the window quits it instead of hiding it out of reach.
+      logMainError(e);
+    }
     startUpdates((u) => {
       host.push("update", u);
-      tray.refresh(u);
+      tray?.refresh(u);
     });
-    attachTrayUnread((count) => tray.unread(count));
-    if (process.platform === "linux") hideOnClose = closeAction(await linuxTrayHost(), process.env) === "hide";
-    else hideOnClose = true;
+    attachTrayUnread((count) => tray?.unread(count));
+    if (process.platform === "linux") hideOnClose = tray !== null && closeAction(await linuxTrayHost(), process.env) === "hide";
+    else hideOnClose = mac || tray !== null;
   });
 }
