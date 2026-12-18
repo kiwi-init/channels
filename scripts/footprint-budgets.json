@@ -192,6 +192,11 @@
       "what": "Electron's crash reporter still running after the app quit",
       "owner": "app"
     },
+    "disk.tmp_left_mb": {
+      "max": 0,
+      "unit": "MB",
+      "what": "what the app leaves in the system temp folder after it quit (Linux)"
+    },
     "procs.daemon_after_quit": {
       "max": 1,
       "unit": "",

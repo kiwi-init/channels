@@ -584,6 +584,7 @@ async function main(): Promise<void> {
   const agents = Math.max(2, Number(values.agents));
   const workMs = Number(values.minutes) * 60_000;
   const budgets = JSON.parse(fs.readFileSync(values.budgets, "utf8")) as Budgets;
+  const tmpBefore = new Set(names(os.tmpdir()));
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-footprint-")));
   const home = path.join(root, "home");
   const project = path.join(home, "code", "project");
@@ -924,7 +925,7 @@ async function main(): Promise<void> {
 
     if (asLead) await kiwi(["run", "--stop"], asLead);
     if (app?.pid) {
-      const mains = (await snap()).filter((x) => x.kind === "app" && x.role === "app main");
+      const mains = (await snap()).filter((x) => x.kind === "app" && x.role === "app main" && !x.exe.endsWith(".AppImage"));
       // Quit the way a user would where the platform lets us: Cmd+Q on a Mac is an Apple Event quit. A group SIGTERM
       // kills the helpers before the app can stop them, and on macOS that sometimes leaves the app respawning them.
       const asked = macBundle ? spawnSync("osascript", ["-e", `tell application ${JSON.stringify(macBundle)} to quit`], { timeout: 20_000 }) : null;
@@ -942,20 +943,14 @@ async function main(): Promise<void> {
               // It already quit.
             }
           }
-      } else {
-        try {
-          process.kill(-app.pid, "SIGTERM");
-        } catch {
-          // The app already quit.
-        }
+      } else
         for (const p of mains) {
           try {
             process.kill(p.pid, "SIGTERM");
           } catch {
-            // It quit with its process group.
+            // It already quit.
           }
         }
-      }
     }
     // A quit can take a few seconds (macOS runners are slow to tear Electron down), so wait for the app to be gone
     // rather than for a fixed time, and say how long it took.
@@ -972,6 +967,15 @@ async function main(): Promise<void> {
         for (const p of left.filter((x) => x.kind === "app" && x.role === "app main")) spawnSync("taskkill", ["/F", "/PID", String(p.pid)]);
         notes.push("Windows: the app went to the tray on close, so its main process was ended with taskkill /F after 10 s.");
       }
+      if (process.platform === "linux" && app?.pid && Date.now() - quitAt > 10_000 && !forced) {
+        forced = true;
+        try {
+          process.kill(-app.pid, "SIGTERM");
+        } catch {
+          // The app's process group is already gone.
+        }
+        notes.push("Linux: the app was still running 10 s after its main process got a SIGTERM, so its whole process group got one.");
+      }
     }
     if (app?.pid)
       notes.push(
@@ -982,6 +986,13 @@ async function main(): Promise<void> {
     // Chromium's crash reporter sometimes outlives the app on macOS for a while: count it on its own so a stray app or
     // kiwi process still fails the run.
     const crashpad = (p: Proc): boolean => p.role === "app crashpad-handler";
+    if (app && process.platform === "linux") {
+      const strays = names(os.tmpdir())
+        .filter((n) => !tmpBefore.has(n) && path.join(os.tmpdir(), n) !== root)
+        .map((n) => ({ name: n, bytes: diskBytes(path.join(os.tmpdir(), n)) }));
+      measured["disk.tmp_left_mb"] = mb(strays.reduce((sum, x) => sum + x.bytes, 0));
+      if (strays.length) notes.push(`Left in the temp folder after the app quit: ${strays.map((x) => `\`${x.name}\` (${mb(x.bytes)} MB)`).join(", ")}.`);
+    }
     measured["procs.left_after_quit"] = left.filter((p) => p.kind !== "harness" && p.role !== "daemon" && !crashpad(p)).length;
     measured["procs.crashpad_after_quit"] = left.filter(crashpad).length;
     measured["procs.daemon_after_quit"] = left.filter((p) => p.role === "daemon").length;
