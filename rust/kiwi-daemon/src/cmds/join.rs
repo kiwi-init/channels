@@ -252,7 +252,7 @@ pub(crate) fn caller_pid(env: &Env) -> Option<u32> {
 }
 
 /// context.ts declaredHere: `--harness deepcode|mcode` names it, else `here()`.
-fn declared_here(given: Option<&str>, env: &Env, tree: &Tree, host: &str) -> Here {
+pub(crate) fn declared_here(given: Option<&str>, env: &Env, tree: &Tree, host: &str) -> Here {
     match given.map(|h| h.trim().to_lowercase()).as_deref() {
         Some("deepcode") => here::here_as(Some("deepcode"), env, tree, host),
         Some("mcode" | "minimax-code") => here::here_as(Some("mcode"), env, tree, host),
