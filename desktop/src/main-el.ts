@@ -36,7 +36,7 @@ import { keysController, type KeysFrame, type KeysWorker } from "./keys-controll
 import { elKeySources, keyService } from "./keys-el.ts";
 import { answerKeys } from "./keys-host.ts";
 import type { FromWorker } from "./keys-shim.ts";
-import { catchMainErrors, logMainError } from "./main-log.ts";
+import { catchMainErrors, logMainError, logMainLine } from "./main-log.ts";
 import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
@@ -94,7 +94,7 @@ async function openTheStore(): Promise<void> {
   if (fromEnv("KIWI_EL_TEST_STORE") === "1") return openStore(testVault(dataDir));
   const opened = await openSealedStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
   openStore(v2Vault(opened));
-  for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainError(new Error(note));
+  for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainLine(note);
 }
 
 let toPage: (frame: KeysFrame) => void = () => {};
