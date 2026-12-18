@@ -152,6 +152,22 @@ export const signingBudget: SigningBudget = {
   },
 };
 
+const RENAME_WAITS_MS = [5, 10, 20, 40, 80, 160, 320, 640];
+
+const heldOpen = (err: unknown): boolean => process.platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes((err as NodeJS.ErrnoException).code ?? "");
+
+function renameOver(from: string, to: string): void {
+  for (const wait of RENAME_WAITS_MS) {
+    try {
+      return renameSync(from, to);
+    } catch (err) {
+      if (!heldOpen(err)) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+    }
+  }
+  renameSync(from, to);
+}
+
 export function writePrivate(path: string, data: string | Uint8Array): void {
   mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
   const names = [`${path}.${process.pid}.tmp`, `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`];
@@ -173,7 +189,7 @@ export function writePrivate(path: string, data: string | Uint8Array): void {
       throw err;
     }
     try {
-      renameSync(tmp, path);
+      renameOver(tmp, path);
     } catch (err) {
       try {
         rmSync(tmp, { force: true });
