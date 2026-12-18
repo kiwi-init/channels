@@ -145,7 +145,7 @@ function stageResources(): void {
   }
   // The Rust CLI ships as channels[.exe].zst, which the app installs as channels, chn and kiwi (desktop/src/cli.ts).
   const packed = values.kiwi === "rust" ? exe.replace(/^kiwi/, "channels") : exe;
-  fs.writeFileSync(path.join(resources, `${packed}.zst`), Bun.zstdCompressSync(fs.readFileSync(kiwi), { level: 15 }));
+  fs.writeFileSync(path.join(resources, `${packed}.zst`), Bun.zstdCompressSync(fs.readFileSync(kiwi), { level: kind === "release" ? 19 : 15 }));
   if (target === "win") return;
   const tools = [
     ["tmux", "bash scripts/build-tmux.sh dist/tmux"],
