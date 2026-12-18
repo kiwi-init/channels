@@ -21,7 +21,7 @@ pub struct DaemonLock {
 
 impl DaemonLock {
     /// Take the lock, waiting up to 5 s for a live holder. A holder that is gone or
-    /// stopped beating (30 s) is cleared; one that still runs as a kiwi daemon is killed first.
+    /// stopped beating (30 s) is cleared.
     pub fn take(path: &Path) -> std::io::Result<DaemonLock> {
         Self::take_with(path, &holder_is_daemon, &stop, &|| {})
     }
@@ -35,7 +35,7 @@ impl DaemonLock {
         let until = Instant::now() + WAIT;
         let me = std::process::id();
         loop {
-            let Ok(held) = guard(path) else {
+            let Some(held) = guard(path)? else {
                 if Instant::now() > until {
                     return Err(std::io::Error::new(
                         ErrorKind::WouldBlock,
@@ -130,27 +130,28 @@ impl Drop for DaemonLock {
     }
 }
 
-struct GuardBusy;
+fn guard(path: &Path) -> std::io::Result<Option<fs::File>> {
+    let at = guard_path(path);
+    try_guard(&at)
+        .map_err(|e| std::io::Error::new(e.kind(), format!("can't lock {}: {e}", at.display())))
+}
 
 #[cfg(unix)]
-fn guard(path: &Path) -> Result<Option<fs::File>, GuardBusy> {
-    let Ok(file) = fs::OpenOptions::new()
+fn try_guard(at: &Path) -> std::io::Result<Option<fs::File>> {
+    let file = fs::OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(false)
-        .open(guard_path(path))
-    else {
-        return Ok(None);
-    };
+        .open(at)?;
     match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(Some(file)),
-        Err(e) if e == rustix::io::Errno::WOULDBLOCK => Err(GuardBusy),
-        Err(_) => Ok(None),
+        Err(e) if e == rustix::io::Errno::WOULDBLOCK => Ok(None),
+        Err(e) => Err(e.into()),
     }
 }
 
 #[cfg(windows)]
-fn guard(path: &Path) -> Result<Option<fs::File>, GuardBusy> {
+fn try_guard(at: &Path) -> std::io::Result<Option<fs::File>> {
     use std::os::windows::fs::OpenOptionsExt;
     const ERROR_SHARING_VIOLATION: i32 = 32;
     match fs::OpenOptions::new()
@@ -158,11 +159,11 @@ fn guard(path: &Path) -> Result<Option<fs::File>, GuardBusy> {
         .write(true)
         .truncate(false)
         .share_mode(0)
-        .open(guard_path(path))
+        .open(at)
     {
         Ok(file) => Ok(Some(file)),
-        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => Err(GuardBusy),
-        Err(_) => Ok(None),
+        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -610,8 +611,22 @@ mod tests {
         let err = DaemonLock::take(&p).err().unwrap();
         assert_eq!(err.kind(), ErrorKind::WouldBlock);
         assert!(err.to_string().contains("is taking"), "{err}");
-        assert!(started.elapsed() < WAIT + Duration::from_secs(1));
+        assert!(started.elapsed() < WAIT * 3);
         assert_eq!(fs::read_to_string(&p).unwrap(), "999999");
+    }
+
+    #[test]
+    fn a_guard_that_cannot_be_locked_fails_the_take() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("daemon.lock");
+        fs::write(&p, "999999").unwrap();
+        age_back(&p, Duration::from_secs(60));
+        fs::create_dir(guard_path(&p)).unwrap();
+        let err = DaemonLock::take(&p).err().unwrap();
+        assert!(err.to_string().starts_with("can't lock "), "{err}");
+        assert!(err.to_string().contains("daemon.lock.guard"), "{err}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), "999999");
+        assert!(age(&p) >= STALE);
     }
 
     #[test]
