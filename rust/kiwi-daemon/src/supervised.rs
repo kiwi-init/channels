@@ -264,6 +264,7 @@ impl Harness for Supervised {
                             &ask.agent,
                             runners,
                             env,
+                            crate::codex_queue::WAKE_RUN,
                         );
                         crate::seat_wake::wake(&live, &books, seqs, 0).await;
                     }
@@ -313,6 +314,7 @@ impl Harness for Supervised {
     }
 
     fn park(&self, channel: &str, agent: &str) {
+        self.codex.forget(channel, agent);
         let id = agent_id(channel, agent);
         if self.added.lock().unwrap().remove(&id) {
             self.sup.end(id);

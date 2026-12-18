@@ -328,7 +328,7 @@ pub fn window_restart_of(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ran {
     Exited { code: i32, err: String },
-    Late,
+    Late(Duration),
     NotStarted(String),
 }
 
@@ -343,7 +343,7 @@ fn ran_why(ran: &Ran) -> Option<String> {
                 format!("exit {code}: {err}")
             })
         }
-        Ran::Late => Some(format!("no answer in {} s", WAKE_RUN.as_secs())),
+        Ran::Late(limit) => Some(format!("no answer in {} s", limit.as_secs_f64())),
         Ran::NotStarted(e) => Some(format!(
             "could not start: {}",
             crate::seat_wake::one_line(e)
@@ -367,13 +367,18 @@ pub(crate) trait World: Clone + Send + Sync + 'static {
     fn now(&self) -> i64;
     fn take_ms(&self) -> i64;
     fn current(&self) -> bool;
-    fn record(&self) -> Option<Value>;
+    fn record(&self) -> impl Future<Output = Option<Value>> + Send;
     fn unread(&self) -> impl Future<Output = Option<Vec<i64>>> + Send;
-    fn exe(&self) -> Result<String, String>;
+    fn exe(&self) -> impl Future<Output = Result<String, String>> + Send;
     fn run(&self, argv: Vec<String>) -> impl Future<Output = Ran> + Send;
-    fn rollout(&self, thread: &str) -> Option<PathBuf>;
-    fn last_turn(&self, rollout: &Path) -> LastTurn;
-    fn window_restart(&self, record: &Value, thread: &str, aborted_at: i64) -> Restart;
+    fn rollout(&self, thread: &str) -> impl Future<Output = Option<PathBuf>> + Send;
+    fn last_turn(&self, rollout: &Path) -> impl Future<Output = LastTurn> + Send;
+    fn window_restart(
+        &self,
+        record: &Value,
+        thread: &str,
+        aborted_at: i64,
+    ) -> impl Future<Output = Restart> + Send;
     fn app_server(&self) -> impl Future<Output = Result<Self::Conn, String>> + Send;
     fn untaken(&self, why: Option<&str>) -> bool;
 }
@@ -396,6 +401,17 @@ struct Book {
 pub struct Books(Arc<Mutex<HashMap<String, Book>>>);
 
 impl Books {
+    pub fn forget(&self, alias: &str, agent: &str) {
+        let gone = self
+            .0
+            .lock()
+            .ok()
+            .and_then(|mut b| b.remove(&kiwi_core::wake::wake_key(alias, agent)));
+        if let Some(t) = gone.and_then(|b| b.taking) {
+            t.abort();
+        }
+    }
+
     fn with<T>(&self, key: &str, f: impl FnOnce(&mut Book) -> T) -> Option<T> {
         let mut books = self.0.lock().ok()?;
         Some(f(books.entry(key.to_owned()).or_default()))
@@ -477,7 +493,10 @@ pub(crate) async fn fire<W: World>(
             );
         }
     }
-    let why = match (wake_argv(WakeCommand::CodexQueue, session, prompt), w.exe()) {
+    let why = match (
+        wake_argv(WakeCommand::CodexQueue, session, prompt),
+        w.exe().await,
+    ) {
         (None, _) => Some("command not found on PATH".to_owned()),
         (Some(_), Err(why)) => Some(why),
         (Some(mut argv), Ok(exe)) => {
@@ -556,8 +575,8 @@ fn set_untaken<W: World>(w: &W, t: &Taking, why: Option<String>) {
     }
 }
 
-fn bound<W: World>(w: &W, thread: &str) -> Option<Value> {
-    w.record().filter(|r| {
+async fn bound<W: World>(w: &W, thread: &str) -> Option<Value> {
+    w.record().await.filter(|r| {
         r.get("harness").and_then(Value::as_str) == Some("codex")
             && r.get("session").and_then(Value::as_str) == Some(thread)
     })
@@ -581,7 +600,7 @@ pub(crate) async fn check_take<W: World>(w: &W, t: Taking) -> Take {
     if !w.current() {
         return Take::Settled;
     }
-    let Some(record) = bound(w, &t.thread) else {
+    let Some(record) = bound(w, &t.thread).await else {
         set_untaken(w, &t, None);
         return Take::Settled;
     };
@@ -594,7 +613,7 @@ pub(crate) async fn check_take<W: World>(w: &W, t: Taking) -> Take {
         Left::Owed => {}
     }
     let thread = t.thread.clone();
-    let Some(rollout) = w.rollout(&thread) else {
+    let Some(rollout) = w.rollout(&thread).await else {
         set_untaken(
             w,
             &t,
@@ -606,7 +625,7 @@ pub(crate) async fn check_take<W: World>(w: &W, t: Taking) -> Take {
         return Take::Again(t);
     };
     let now = w.now();
-    let last = w.last_turn(&rollout);
+    let last = w.last_turn(&rollout).await;
     let (aborted_at, turn) = match last {
         LastTurn::Running { quiet_for, .. } if quiet_for < CODEX_QUIET_MS => {
             set_untaken(w, &t, None);
@@ -650,7 +669,7 @@ pub(crate) async fn check_take<W: World>(w: &W, t: Taking) -> Take {
         }
         LastTurn::Aborted { at, turn } => (at, turn),
     };
-    match w.window_restart(&record, &thread, aborted_at) {
+    match w.window_restart(&record, &thread, aborted_at).await {
         Restart::Live { .. } => {
             set_untaken(
                 w,
@@ -704,7 +723,7 @@ async fn still_owed<W: World>(
     if !w.current() {
         return Owed::Not;
     }
-    let Some(now) = bound(w, &t.thread) else {
+    let Some(now) = bound(w, &t.thread).await else {
         return Owed::Settled;
     };
     match owed {
@@ -712,11 +731,11 @@ async fn still_owed<W: World>(
         Left::Read => return Owed::Settled,
         Left::Owed => {}
     }
-    match w.last_turn(rollout) {
+    match w.last_turn(rollout).await {
         LastTurn::Aborted { turn: now_turn, .. } if now_turn == turn => {}
         _ => return Owed::Not,
     }
-    match w.window_restart(&now, &t.thread, aborted_at) {
+    match w.window_restart(&now, &t.thread, aborted_at).await {
         Restart::Restarted { at } => Owed::Yes { restarted_at: at },
         _ => Owed::Not,
     }
@@ -823,6 +842,8 @@ pub struct Live {
     agent: String,
     runners: crate::runner_live::Runners,
     env: crate::hooks::procs::Env,
+    seat: Option<Arc<Mutex<crate::agent::AgentState>>>,
+    run_limit: Duration,
 }
 
 impl Live {
@@ -832,13 +853,20 @@ impl Live {
         agent: &str,
         runners: crate::runner_live::Runners,
         env: crate::hooks::procs::Env,
+        run_limit: Duration,
     ) -> Live {
+        let seat = runners
+            .shared()
+            .and_then(|s| s.agent(alias, agent))
+            .map(|h| h.state.clone());
         Live {
             home: home.to_path_buf(),
             alias: alias.to_owned(),
             agent: agent.to_owned(),
             runners,
             env,
+            seat,
+            run_limit,
         }
     }
 
@@ -847,8 +875,68 @@ impl Live {
     }
 
     fn handle(&self) -> Option<crate::agent::AgentHandle> {
-        self.runners.shared()?.agent(&self.alias, &self.agent)
+        let h = self.runners.shared()?.agent(&self.alias, &self.agent)?;
+        let seat = self.seat.as_ref()?;
+        Arc::ptr_eq(&h.state, seat).then_some(h)
     }
+}
+
+const PROBE_WAIT: Duration = Duration::from_secs(5);
+
+async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::task::spawn_blocking(work).await.ok()
+}
+
+async fn probe(program: &str, args: &[&str], env: &[(&str, &str)]) -> Option<String> {
+    let run = tokio::process::Command::new(program)
+        .args(args)
+        .envs(env.iter().copied())
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(PROBE_WAIT, run).await.ok()?.ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn record_in(home: &Path, alias: &str, agent: &str) -> Option<Value> {
+    let cfg = crate::hooks::config::load(home).ok()?;
+    crate::seat_wake::record_for(&cfg, alias, agent)
+}
+
+fn exe_for(
+    home: &Path,
+    alias: &str,
+    agent: &str,
+    env: &crate::hooks::procs::Env,
+) -> Result<String, String> {
+    let record = record_in(home, alias, agent);
+    let field = |k: &str| {
+        record
+            .as_ref()
+            .and_then(|r| r.get(k))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let codex_seat = field("harness").as_deref() == Some("codex");
+    if let Some(bin) = field("bin").filter(|_| codex_seat) {
+        return if crate::hooks::seats::runnable(Path::new(&bin)) {
+            Ok(bin)
+        } else {
+            Err(format!(
+                "codex pinned at {bin} is gone; join again from the harness to pin it anew"
+            ))
+        };
+    }
+    let Some(found) = crate::hooks::seats::on_path(env, "codex") else {
+        return Err("codex not found on PATH".into());
+    };
+    if codex_seat {
+        pin_seat_bin(home, alias, agent, field("session").as_deref(), &found);
+    }
+    Ok(found)
 }
 
 fn pin_seat_bin(home: &Path, alias: &str, agent: &str, session: Option<&str>, bin: &str) {
@@ -915,26 +1003,6 @@ fn proc_line(line: &str) -> Option<Proc> {
     })
 }
 
-fn processes() -> Vec<Proc> {
-    let Ok(out) = std::process::Command::new("ps")
-        .args(["-eo", "pid=,ppid=,lstart=,args="])
-        .env("LC_ALL", "C")
-        .env("TZ", "UTC0")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-    else {
-        return Vec::new();
-    };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(proc_line)
-        .collect()
-}
-
 fn exact_argv(pid: u32) -> Option<Vec<String>> {
     let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let text = String::from_utf8_lossy(&raw);
@@ -972,9 +1040,11 @@ impl World for Live {
         self.handle().is_some()
     }
 
-    fn record(&self) -> Option<Value> {
-        let cfg = crate::hooks::config::load(&self.home).ok()?;
-        crate::seat_wake::record_for(&cfg, &self.alias, &self.agent)
+    async fn record(&self) -> Option<Value> {
+        let (home, alias, agent) = (self.home.clone(), self.alias.clone(), self.agent.clone());
+        off_thread(move || record_in(&home, &alias, &agent))
+            .await
+            .flatten()
     }
 
     async fn unread(&self) -> Option<Vec<i64>> {
@@ -985,38 +1055,12 @@ impl World for Live {
             .map(|w| w.seqs)
     }
 
-    fn exe(&self) -> Result<String, String> {
-        let record = self.record();
-        let field = |k: &str| {
-            record
-                .as_ref()
-                .and_then(|r| r.get(k))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
-        let codex_seat = field("harness").as_deref() == Some("codex");
-        if let Some(bin) = field("bin").filter(|_| codex_seat) {
-            return if crate::hooks::seats::runnable(Path::new(&bin)) {
-                Ok(bin)
-            } else {
-                Err(format!(
-                    "codex pinned at {bin} is gone; join again from the harness to pin it anew"
-                ))
-            };
-        }
-        let Some(found) = crate::hooks::seats::on_path(&self.env, "codex") else {
-            return Err("codex not found on PATH".into());
-        };
-        if codex_seat {
-            pin_seat_bin(
-                &self.home,
-                &self.alias,
-                &self.agent,
-                field("session").as_deref(),
-                &found,
-            );
-        }
-        Ok(found)
+    async fn exe(&self) -> Result<String, String> {
+        let (home, alias, agent) = (self.home.clone(), self.alias.clone(), self.agent.clone());
+        let env = self.env.clone();
+        off_thread(move || exe_for(&home, &alias, &agent, &env))
+            .await
+            .unwrap_or_else(|| Err("Kiwi's look for codex ended on an error".into()))
     }
 
     async fn run(&self, argv: Vec<String>) -> Ran {
@@ -1034,25 +1078,29 @@ impl World for Live {
             Ok(c) => c,
             Err(e) => return Ran::NotStarted(e.to_string()),
         };
-        match tokio::time::timeout(WAKE_RUN, child.wait_with_output()).await {
+        match tokio::time::timeout(self.run_limit, child.wait_with_output()).await {
             Ok(Ok(out)) => Ran::Exited {
                 code: exit_code(out.status),
                 err: String::from_utf8_lossy(&out.stderr).into_owned(),
             },
             Ok(Err(e)) => Ran::NotStarted(e.to_string()),
-            Err(_) => Ran::Late,
+            Err(_) => Ran::Late(self.run_limit),
         }
     }
 
-    fn rollout(&self, thread: &str) -> Option<PathBuf> {
-        rollout(&self.codex_home(), thread)
+    async fn rollout(&self, thread: &str) -> Option<PathBuf> {
+        let (home, thread) = (self.codex_home(), thread.to_owned());
+        off_thread(move || rollout(&home, &thread)).await.flatten()
     }
 
-    fn last_turn(&self, rollout: &Path) -> LastTurn {
-        last_turn(rollout, self.now())
+    async fn last_turn(&self, rollout: &Path) -> LastTurn {
+        let (rollout, now) = (rollout.to_path_buf(), self.now());
+        off_thread(move || last_turn(&rollout, now))
+            .await
+            .unwrap_or(LastTurn::None)
     }
 
-    fn window_restart(&self, record: &Value, thread: &str, aborted_at: i64) -> Restart {
+    async fn window_restart(&self, record: &Value, thread: &str, aborted_at: i64) -> Restart {
         let Some(tmux) = record.get("tmux").filter(|t| t.is_object()) else {
             return unknown("Kiwi doesn't know which window runs this Codex session");
         };
@@ -1063,30 +1111,46 @@ impl World for Live {
             .filter(|b| !b.is_empty())
             .cloned()
             .unwrap_or_else(|| "tmux".into());
-        let argv: Vec<String> = [
-            bin.as_str(),
-            "-u",
-            "-S",
-            field("socket"),
-            "display-message",
-            "-p",
-            "-t",
-            field("pane"),
-            "#{pane_pid}",
-        ]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
-        let pane_pid = crate::hooks::seats::run_now(&argv, 5_000)
-            .and_then(|out| out.trim().parse::<u32>().ok());
-        window_restart_of(
-            pane_pid,
-            &processes(),
-            &exact_argv,
-            record.get("bin").and_then(Value::as_str),
-            thread,
-            aborted_at,
+        let pane_pid = probe(
+            &bin,
+            &[
+                "-u",
+                "-S",
+                field("socket"),
+                "display-message",
+                "-p",
+                "-t",
+                field("pane"),
+                "#{pane_pid}",
+            ],
+            &[],
         )
+        .await
+        .and_then(|out| out.trim().parse::<u32>().ok());
+        let Some(table) = probe(
+            "ps",
+            &["-eo", "pid=,ppid=,lstart=,args="],
+            &[("LC_ALL", "C"), ("TZ", "UTC0")],
+        )
+        .await
+        else {
+            return unknown("this computer's process list can't be read here");
+        };
+        let procs: Vec<Proc> = table.lines().filter_map(proc_line).collect();
+        let bin = record.get("bin").and_then(Value::as_str).map(str::to_owned);
+        let thread = thread.to_owned();
+        off_thread(move || {
+            window_restart_of(
+                pane_pid,
+                &procs,
+                &exact_argv,
+                bin.as_deref(),
+                &thread,
+                aborted_at,
+            )
+        })
+        .await
+        .unwrap_or_else(|| unknown("Kiwi's look at its tmux window ended on an error"))
     }
 
     async fn app_server(&self) -> Result<AppServer, String> {
@@ -1164,7 +1228,12 @@ impl AppServer {
         if let Err(e) = conn.call("initialize", hello).await {
             return Err(format!("Codex's app-server refused Kiwi: {e}"));
         }
-        conn.send(json!({ "method": "initialized" })).await?;
+        match tokio::time::timeout(RPC_WAIT, conn.send(json!({ "method": "initialized" }))).await {
+            Ok(sent) => sent?,
+            Err(_) => {
+                return Err("Codex's app-server refused the connection or didn't answer".into());
+            }
+        }
         Ok(conn)
     }
 
@@ -1214,11 +1283,15 @@ impl Rpc for AppServer {
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next;
         self.next += 1;
-        self.send(json!({ "id": id, "method": method, "params": params }))
-            .await?;
-        match tokio::time::timeout(RPC_WAIT, self.answer(id)).await {
-            Ok(Some(answer)) => answer,
-            Ok(None) => Err("Kiwi closed its connection to Codex's app-server".into()),
+        let asked = async {
+            self.send(json!({ "id": id, "method": method, "params": params }))
+                .await?;
+            self.answer(id)
+                .await
+                .unwrap_or_else(|| Err("Kiwi closed its connection to Codex's app-server".into()))
+        };
+        match tokio::time::timeout(RPC_WAIT, asked).await {
+            Ok(answer) => answer,
             Err(_) => Err(format!("no answer to {method} in {} s", RPC_WAIT.as_secs())),
         }
     }
@@ -1365,13 +1438,13 @@ mod tests {
         fn current(&self) -> bool {
             self.get(|s| s.current)
         }
-        fn record(&self) -> Option<Value> {
+        async fn record(&self) -> Option<Value> {
             self.get(|s| s.record.clone())
         }
         async fn unread(&self) -> Option<Vec<i64>> {
             self.get(|s| s.unread.clone())
         }
-        fn exe(&self) -> Result<String, String> {
+        async fn exe(&self) -> Result<String, String> {
             self.get(|s| s.exe.clone())
         }
         async fn run(&self, argv: Vec<String>) -> Ran {
@@ -1379,13 +1452,18 @@ mod tests {
             st.runs.push(argv);
             st.ran.clone()
         }
-        fn rollout(&self, _thread: &str) -> Option<PathBuf> {
+        async fn rollout(&self, _thread: &str) -> Option<PathBuf> {
             self.get(|s| s.rollout.clone())
         }
-        fn last_turn(&self, _rollout: &Path) -> LastTurn {
+        async fn last_turn(&self, _rollout: &Path) -> LastTurn {
             self.get(|s| s.last.clone())
         }
-        fn window_restart(&self, _record: &Value, _thread: &str, _aborted_at: i64) -> Restart {
+        async fn window_restart(
+            &self,
+            _record: &Value,
+            _thread: &str,
+            _aborted_at: i64,
+        ) -> Restart {
             self.get(|s| s.restart.clone())
         }
         async fn app_server(&self) -> Result<FakeConn, String> {
@@ -1640,22 +1718,27 @@ mod tests {
     async fn a_queue_command_past_its_deadline_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let fake = Fake::new(dir.path());
-        fake.set(|s| s.ran = Ran::Late);
+        fake.set(|s| s.ran = Ran::Late(WAKE_RUN));
         fire(&fake, &Books::default(), THREAD, &prompt(), vec![7]).await;
         assert_eq!(rows(dir.path())[0][5..7], ["failed", "no answer in 60 s"]);
     }
 
-    #[cfg(unix)]
-    #[tokio::test(flavor = "current_thread")]
-    async fn the_live_runner_kills_a_command_at_its_deadline_and_reads_its_exit() {
-        let dir = tempfile::tempdir().unwrap();
-        let live = Live::new(
-            dir.path(),
+    fn live(home: &Path, limit: Duration) -> Live {
+        Live::new(
+            home,
             "test",
             "claude",
             Default::default(),
             Default::default(),
-        );
+            limit,
+        )
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_live_runner_reads_an_exit_code_and_a_missing_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = live(dir.path(), WAKE_RUN);
         let ran = live
             .run(vec![
                 "/bin/sh".into(),
@@ -1675,6 +1758,46 @@ mod tests {
                 .await,
             Ran::NotStarted(_)
         ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_live_runner_kills_a_command_that_outlives_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let limit = Duration::from_millis(300);
+        let started = std::time::Instant::now();
+        let ran = live(dir.path(), limit)
+            .run(vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                format!("echo $$ > {}; exec sleep 30", pid_file.display()),
+            ])
+            .await;
+        assert_eq!(ran, Ran::Late(limit));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(ran_why(&ran).as_deref(), Some("no answer in 0.3 s"));
+        let pid = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .to_owned();
+        let stat = format!("/proc/{pid}/stat");
+        let gone = || {
+            std::fs::read_to_string(&stat)
+                .map(|s| {
+                    s.rsplit(')')
+                        .next()
+                        .unwrap_or_default()
+                        .trim_start()
+                        .starts_with('Z')
+                })
+                .unwrap_or(true)
+        };
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while !gone() && std::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(gone(), "the queue command {pid} still runs");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -1726,6 +1849,27 @@ mod tests {
             b.taking.as_ref().map(|t| t.is_finished())
         });
         assert_eq!(done, Some(Some(true)));
+        assert_eq!(rows(dir.path()).len(), 1);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_seat_the_daemon_lets_go_stops_its_take_watch() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake::new(dir.path());
+        let books = Books::default();
+        fire(&fake, &books, THREAD, &prompt(), vec![7]).await;
+        let watch = books
+            .with("test/claude", |b| b.taking.clone())
+            .flatten()
+            .unwrap();
+        books.forget("test", "claude");
+        tokio::time::sleep(Duration::from_millis(1_100)).await;
+        assert!(watch.is_finished());
+        assert_eq!(
+            books.with("test/claude", |b| b.taking.is_some()),
+            Some(false)
+        );
+        assert_eq!(fake.get(|s| s.untaken.clone()), None);
         assert_eq!(rows(dir.path()).len(), 1);
     }
 
