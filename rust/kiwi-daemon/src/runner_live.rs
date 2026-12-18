@@ -95,6 +95,7 @@ pub struct Wanted {
     pub latest: Option<i64>,
     /// Who leads the channel.
     pub lead_name: Option<String>,
+    pub seqs: Vec<i64>,
 }
 
 /// Per hosted agent (`<channel>/<agent>`), what its harness is doing.
@@ -239,6 +240,7 @@ impl Runners {
             lead,
             latest: msgs.iter().map(|m| m.seq).max(),
             lead_name,
+            seqs: msgs.iter().map(|m| m.seq).collect(),
         })
     }
 
@@ -404,7 +406,7 @@ impl Runners {
         self.live.lock().unwrap().remove(id);
     }
 
-    fn shared(&self) -> Option<Arc<Shared>> {
+    pub(crate) fn shared(&self) -> Option<Arc<Shared>> {
         self.shared.get()?.upgrade()
     }
 

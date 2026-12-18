@@ -176,12 +176,26 @@ async fn handle(
         }
         "listen" => return listen(shared, out, id, p),
         "listening" => {
-            let subs: Vec<Value> = shared
+            let seats: Vec<crate::agent::AgentHandle> = shared
                 .agents
                 .lock()
-                .unwrap()
-                .values()
-                .map(seat_info)
+                .map(|a| a.values().cloned().collect())
+                .unwrap_or_default();
+            let paths = {
+                let (shared, seats) = (shared.clone(), seats.clone());
+                crate::codex_queue::off_thread(move || {
+                    seats
+                        .iter()
+                        .map(|h| wake_path_of(&shared, h))
+                        .collect::<Vec<Value>>()
+                })
+                .await
+                .unwrap_or_default()
+            };
+            let subs: Vec<Value> = seats
+                .iter()
+                .enumerate()
+                .map(|(i, h)| seat_info(h, paths.get(i).cloned().unwrap_or(Value::Null)))
                 .collect();
             Ok(obj(json!({ "subscriptions": subs })))
         }
@@ -381,14 +395,27 @@ fn hello(shared: &Shared) -> Map<String, Value> {
     }))
 }
 
-fn seat_info(h: &crate::agent::AgentHandle) -> Value {
+fn wake_path_of(shared: &Shared, h: &crate::agent::AgentHandle) -> Value {
+    if h.spec.harness == "none" {
+        serde_json::to_value(crate::seat_wake::joined_path(
+            shared,
+            &h.spec.channel,
+            &h.spec.agent,
+        ))
+        .unwrap_or(Value::Null)
+    } else {
+        json!({ "kind": "command", "via": h.spec.harness })
+    }
+}
+
+fn seat_info(h: &crate::agent::AgentHandle, path: Value) -> Value {
     let s = h.state.lock().unwrap();
     json!({
         "channel": h.spec.channel, "agent": h.spec.agent, "subscribers": h.feed.receiver_count(),
         "read": s.read_at.map(|at| json!({ "at": at, "session": h.spec.session })),
-        "wake": { "on": true, "path": { "kind": "command", "via": h.spec.harness }, "last": s.last_wake },
+        "wake": { "on": true, "path": path, "last": s.last_wake },
         "reach": if s.link == "open" { Value::from("running") } else { Value::Null },
-        "activity": s.activity, "unarmed": s.unarmed, "untaken": Value::Null,
+        "activity": s.activity, "unarmed": s.unarmed, "untaken": s.untaken,
     })
 }
 

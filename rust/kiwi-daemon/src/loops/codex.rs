@@ -21,7 +21,7 @@ impl Codex {
 }
 
 /// `codexHome`: `CODEX_HOME`, else `~/.codex`.
-fn codex_home(env: &BTreeMap<String, String>) -> PathBuf {
+pub(crate) fn codex_home(env: &BTreeMap<String, String>) -> PathBuf {
     match files::var(env, "CODEX_HOME") {
         Some(d) => PathBuf::from(d),
         None => files::home_of(env).join(".codex"),

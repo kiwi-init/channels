@@ -11,6 +11,7 @@ pub use builtin::{Launch, Tree, end_agent, launch};
 mod admitter;
 mod clock;
 pub mod cmds;
+pub mod codex_queue;
 pub mod doc_follow;
 pub mod doc_wakes;
 mod home;

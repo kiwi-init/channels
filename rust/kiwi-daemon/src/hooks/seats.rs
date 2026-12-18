@@ -115,6 +115,22 @@ pub fn seat_held_away(cfg: &Config, al: &str, ag: &str, ctx: &Ctx) -> bool {
     records_of(cfg, al, ag).iter().any(|b| held_away(b, ctx))
 }
 
+pub(crate) fn held_away_now(home: &Path, env: &Env, cfg: &Config, al: &str, ag: &str) -> bool {
+    let tree = Tree {
+        procs: &procs::System,
+        pid: None,
+    };
+    let ctx = Ctx {
+        home,
+        env,
+        tree: &tree,
+        cwd: home,
+        listeners: vec![],
+        now: cfgf::now_ms(),
+    };
+    seat_held_away(cfg, al, ag, &ctx)
+}
+
 pub fn seat_holds(cfg: &Config, al: &str, ag: &str) -> i64 {
     records_of(cfg, al, ag)
         .iter()
@@ -162,8 +178,12 @@ fn dirname(d: &str) -> String {
 }
 
 fn home_dir(ctx: &Ctx) -> Option<String> {
-    var(ctx.env, "HOME")
-        .or_else(|| var(ctx.env, "USERPROFILE"))
+    home_in(ctx.env)
+}
+
+fn home_in(env: &Env) -> Option<String> {
+    var(env, "HOME")
+        .or_else(|| var(env, "USERPROFILE"))
         .map(str::to_string)
         .or_else(|| std::env::var("HOME").ok())
 }
@@ -382,7 +402,7 @@ pub fn tmux_place_from(env: &Env) -> Option<(String, String)> {
     (socket_ok && pane_ok).then_some((socket, pane))
 }
 
-fn run_now(argv: &[String], ms: u64) -> Option<String> {
+pub(crate) fn run_now(argv: &[String], ms: u64) -> Option<String> {
     let mut child = std::process::Command::new(&argv[0])
         .args(&argv[1..])
         .stdin(std::process::Stdio::null())
@@ -1332,9 +1352,12 @@ pub fn note_launch_seen(ctx: &Ctx, seats: &[Binding], session: Option<&str>) {
 
 /// harness-bin.ts findOnPath: the program on PATH or in the usual install places.
 fn find_on_path(ctx: &Ctx, cmd: &str) -> Option<String> {
-    let home = home_dir(ctx);
-    let mut dirs: Vec<PathBuf> = ctx
-        .env
+    on_path(ctx.env, cmd)
+}
+
+pub(crate) fn on_path(env: &Env, cmd: &str) -> Option<String> {
+    let home = home_in(env);
+    let mut dirs: Vec<PathBuf> = env
         .get("PATH")
         .map(|p| std::env::split_paths(p).collect())
         .unwrap_or_default();
@@ -1351,7 +1374,7 @@ fn find_on_path(ctx: &Ctx, cmd: &str) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
-fn runnable(p: &Path) -> bool {
+pub(crate) fn runnable(p: &Path) -> bool {
     let Ok(m) = std::fs::metadata(p) else {
         return false;
     };
