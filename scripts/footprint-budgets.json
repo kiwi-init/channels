@@ -67,6 +67,11 @@
       "what": "extra kiwi processes each agent adds",
       "owner": "Rust rewrite"
     },
+    "net.tcp_listeners": {
+      "max": 0,
+      "unit": "sockets",
+      "what": "TCP ports the app or kiwi listen on while agents work (they talk over the daemon's local socket, so none should)"
+    },
     "rss.daemon_mb": {
       "max": 110,
       "target": 15,
