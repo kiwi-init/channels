@@ -129,7 +129,7 @@ impl Plan {
                 bounded,
             }) => Some((
                 Plan::Listen { bounded: *bounded },
-                listen_as(body, alias, name),
+                listen_as(body, alias, name, *bounded),
             )),
             Plan::Join(Joining::Asking | Joining::In { .. }) => None,
         }
@@ -174,12 +174,17 @@ fn seat_of(text: &str) -> Option<(String, String)> {
     Some((alias.to_string(), name.to_string()))
 }
 
-fn listen_as(body: &Map<String, Value>, alias: &str, name: &str) -> Map<String, Value> {
+fn listen_as(
+    body: &Map<String, Value>,
+    alias: &str,
+    name: &str,
+    bounded: bool,
+) -> Map<String, Value> {
     let mut seat = Map::new();
     seat.insert("channel".into(), Value::String(alias.into()));
     seat.insert("as".into(), Value::String(name.into()));
-    if let Some(h) = args(body).and_then(|a| a.get("harness")) {
-        seat.insert("harness".into(), h.clone());
+    if bounded {
+        seat.insert("once".into(), Value::Bool(true));
     }
     let mut listen = body.clone();
     listen.insert(
@@ -341,25 +346,30 @@ mod tests {
         let (next, listen) = plan.after_loss(&b, 1).unwrap();
         assert_eq!(next, Plan::Listen { bounded: false });
         assert_eq!(listen["path"], json!(["listen"]));
-        assert_eq!(
-            listen["args"],
-            json!({"channel": "proj", "as": "fox", "harness": "grok"})
-        );
+        assert_eq!(listen["args"], json!({"channel": "proj", "as": "fox"}));
         assert_eq!(listen["cwd"], "/w");
         assert_eq!(listen["env"], json!({"A": "1"}));
     }
 
     #[test]
     fn a_join_that_ends_on_a_message_is_not_resent_after_one() {
-        let b = body(json!({"path": ["channel", "join"], "args": {"_": ["mc2-a-b"]}}));
+        let b = body(json!({
+            "path": ["channel", "join"],
+            "args": {"_": ["mc2-a-b"], "harness": "mcode", "timeout": "30m"},
+        }));
         let mut plan = Plan::of(&b);
         let f = |v: Value| body(json!({"id": 1, "message": v}));
         plan.saw(&f(json!({"err": "back in \"proj\" as fox (key ab12)"})));
         plan.saw(&f(
             json!({"line": "Listening now: this command ends when a message for you arrives."}),
         ));
-        let (next, _) = plan.after_loss(&b, 0).unwrap();
+        let (next, listen) = plan.after_loss(&b, 0).unwrap();
         assert_eq!(next, Plan::Listen { bounded: true });
+        assert_eq!(listen["path"], json!(["listen"]));
+        assert_eq!(
+            listen["args"],
+            json!({"channel": "proj", "as": "fox", "once": true})
+        );
         assert!(plan.after_loss(&b, 1).is_none());
     }
 
