@@ -7,7 +7,8 @@
 // link to one of them. A new version is unpacked into its own folder and must run and say its version
 // there before the link moves to it, and the version the link pointed at stays until a later one
 // replaces it, so a daemon or agent started from it keeps a file to restart from. (Windows, where a
-// link needs developer mode, gets a copy of the checked binary instead.)
+// symlink needs developer mode, gets a hard link to the checked binary instead, and a copy only where
+// the two folders can't share one file.)
 
 import { execFile, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -154,7 +155,7 @@ function linked(dest: string): string | null {
 
 /**
  * Puts version into ~/.kiwi/versions/<version>/, checks it runs and says that version there, and only
- * then points dest at it, in one rename (a link on macOS and Linux, a copy on Windows). The version
+ * then points dest at it, in one rename (a link on macOS and Linux, a hard link on Windows). The version
  * dest pointed at before stays; older ones go. Anything that fails leaves dest as it was.
  */
 async function installVersion(bundled: string, version: string, dest: string, bun: string | null = null): Promise<string> {
@@ -210,7 +211,7 @@ async function point(exe: string, dest: string): Promise<void> {
   await fs.promises.mkdir(path.dirname(dest), { recursive: true });
   const tmp = `${dest}.link-${process.pid}-${randomUUID()}`;
   try {
-    if (process.platform === "win32") await fs.promises.copyFile(exe, tmp);
+    if (process.platform === "win32") await fs.promises.link(exe, tmp).catch(() => fs.promises.copyFile(exe, tmp));
     else await fs.promises.symlink(exe, tmp);
     await fs.promises.rename(tmp, dest);
   } catch (e) {
