@@ -416,6 +416,7 @@ impl Daemon {
             let _ = std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700));
         }
         let lock = Arc::new(lock::DaemonLock::take(&paths::daemon_lock(home))?);
+        let starting = lock::StartupBeat::start(lock.clone());
         if let Some(old) = old.filter(|o| home::pending(o)) {
             fold_old_home(&old, home).await;
         }
@@ -492,6 +493,7 @@ impl Daemon {
         listen(shared.clone(), &sock)?;
         tokio::spawn(clock::run(shared.clone(), lock.clone()));
         admitter::spawn(shared.clone());
+        drop(starting);
         Ok(Daemon {
             shared,
             sock,
