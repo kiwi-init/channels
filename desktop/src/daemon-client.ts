@@ -117,6 +117,41 @@ export async function daemonHello(home: string = kiwiHome(), timeoutMs = 5_000):
   }
 }
 
+const LOCK_STALE_MS = 30_000;
+
+export interface DaemonLock {
+  pid: number;
+  ageMs: number;
+}
+
+export function readDaemonLock(home: string = kiwiHome(), now: number = Date.now()): DaemonLock | null {
+  try {
+    const file = path.join(home, "daemon.lock");
+    const ageMs = now - fs.statSync(file).mtimeMs;
+    const text = fs.readFileSync(file, "utf8").trim();
+    const pid = /^\d+$/.test(text) ? Number(text) : 0;
+    return Number.isSafeInteger(pid) && pid > 0 ? { pid, ageMs } : null;
+  } catch {
+    // No lock, or one we can't read, names no holder.
+    return null;
+  }
+}
+
+function processRuns(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM means the process exists under another user; anything else means it is gone.
+    return err instanceof Error && "code" in err && err.code === "EPERM";
+  }
+}
+
+export function liveDaemonPid(home: string = kiwiHome()): number | null {
+  const lock = readDaemonLock(home);
+  return lock && lock.ageMs < LOCK_STALE_MS && processRuns(lock.pid) ? lock.pid : null;
+}
+
 /** Ask the daemon to stop (an older one, before a newer starts). True once it said it would. */
 export async function daemonStop(home: string = kiwiHome(), timeoutMs = 5_000): Promise<boolean> {
   try {

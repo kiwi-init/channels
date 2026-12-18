@@ -6,8 +6,21 @@ import { certifyMachine } from "@kiwi/core/person.ts";
 import type { ComputerView } from "./bridge.ts";
 import { compareVersions } from "@kiwi/core/versions.ts";
 import { appBun, ensureOnPath, keepCli, versioned, type KeptCli } from "./cli.ts";
-import { daemonAdopt, daemonHello, daemonSocketPath, daemonStop, daemonUnpair, kiwiHome, noteDaemon, spawnDaemon, trimDaemonLog, type HelloResult } from "./daemon-client.ts";
-import { keepAlive } from "./daemon-keeper.ts";
+import {
+  daemonAdopt,
+  daemonHello,
+  daemonSocketPath,
+  daemonStop,
+  daemonUnpair,
+  kiwiHome,
+  liveDaemonPid,
+  noteDaemon,
+  readDaemonLock,
+  spawnDaemon,
+  trimDaemonLog,
+  type HelloResult,
+} from "./daemon-client.ts";
+import { keepAlive, startOutcome } from "./daemon-keeper.ts";
 import { host } from "./host.ts";
 import { publicPerson } from "./guard.ts";
 import { keepVtLibrary, keepTmux } from "./own-tools.ts";
@@ -148,9 +161,15 @@ export async function keepDaemon(stopped: () => boolean): Promise<void> {
   await keepAlive({
     hello: async () => {
       const hello = await daemonHello(kiwiHome(), 2_000);
-      return hello !== null && !outdated(hello);
+      if (hello === null) return "silent";
+      return outdated(hello) ? "outdated" : "answers";
     },
-    start: async () => (await ensureDaemon().catch(() => null)) !== null,
+    holder: () => liveDaemonPid(kiwiHome()),
+    start: async () => {
+      const before = readDaemonLock(kiwiHome())?.pid ?? null;
+      const answered = (await ensureDaemon().catch(() => null)) !== null;
+      return startOutcome(answered, before, readDaemonLock(kiwiHome())?.pid ?? null);
+    },
     log: (line) => noteDaemon(line),
     stopped,
     wait: (ms) => new Promise((r) => setTimeout(r, ms)),
