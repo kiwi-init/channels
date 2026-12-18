@@ -49,8 +49,10 @@ export function ago(at: number, now = Date.now()): string {
 
 export function lasting(ms: number): string {
   const d = Math.max(MIN, ms)
-  if (d < HOUR) return span(Math.round(d / MIN), "minute")
-  if (d < 2 * DAY) return span(Math.round(d / HOUR), "hour")
+  const minutes = Math.round(d / MIN)
+  if (minutes < 60) return span(minutes, "minute")
+  const hours = Math.round(d / HOUR)
+  if (hours < 48) return span(hours, "hour")
   return span(Math.round(d / DAY), "day")
 }
 
