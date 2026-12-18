@@ -781,6 +781,16 @@ async function main(): Promise<void> {
   };
 
   const cleanup = async (): Promise<void> => {
+    const show = (cmd: string): void => {
+      const r = spawnSync("sh", ["-c", cmd], { encoding: "utf8" });
+      console.error(`--- ${cmd}\n${r.stdout}${r.stderr}`);
+    };
+    show("ps -eo pid,ppid,etimes,args | grep -i -E 'kiwi|channels|AppImage' | grep -v grep | cut -c1-260");
+    show(`ls -la ${home} ${kiwiHome} ${kiwiHome}/bin ${kiwiHome}/versions ${home}/.channels 2>&1 | head -80`);
+    show(`cat ${kiwiHome}/daemon.lock; echo; stat -c '%y' ${kiwiHome}/daemon.lock; date`);
+    show(`tail -40 ${kiwiHome}/daemon.log`);
+    show(`tail -60 ${root}/app.log`);
+    show(`find ${home} -name main.log | head -3 | xargs tail -60`);
     const uninstaller = path.join(home, "AppData", "Local", "Programs", "Channels", "Uninstall Channels.exe");
     if (process.platform === "win32" && fs.existsSync(uninstaller) && !(await snap()).some((p) => p.kind === "app" && p.role !== "app crashpad-handler")) {
       spawnSync(uninstaller, ["/S"], { env: { ...process.env, ...userEnv } });
