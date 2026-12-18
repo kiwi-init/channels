@@ -257,6 +257,25 @@ export function diskBytes(dir: string, skip: readonly string[] = [], seen: Set<s
   return total;
 }
 
+export function appLogErrors(dir: string, skip: readonly string[] = []): string[] {
+  const found: string[] = [];
+  const walk = (d: string, depth: number): void => {
+    for (const name of names(d)) {
+      const full = path.join(d, name);
+      if (skip.includes(full)) continue;
+      if (path.basename(d) === "logs" && /^main\.log(\.1)?$/.test(name)) {
+        found.push(
+          ...readText(full)
+            .split("\n")
+            .flatMap((l) => (/^\d{4}-\d\d-\d\dT[\d:.]+Z /.test(l) ? [l.slice(l.indexOf(" ") + 1)] : [])),
+        );
+      } else if (depth > 0 && fs.lstatSync(full, { throwIfNoEntry: false })?.isDirectory()) walk(full, depth - 1);
+    }
+  };
+  walk(dir, 7);
+  return found;
+}
+
 export function stateBytes(kiwiHome: string): number {
   return Math.max(0, diskBytes(kiwiHome) - kiwiBinaries(kiwiHome).reduce((sum, file) => sum + (fs.lstatSync(file, { throwIfNoEntry: false })?.blocks ?? 0) * 512, 0));
 }
@@ -1012,6 +1031,14 @@ async function main(): Promise<void> {
     measured["procs.left_after_quit"] = left.filter((p) => p.kind !== "harness" && p.role !== "daemon" && !crashpad(p)).length;
     measured["procs.crashpad_after_quit"] = left.filter(crashpad).length;
     measured["procs.daemon_after_quit"] = left.filter((p) => p.role === "daemon").length;
+    if (app) {
+      const all = appLogErrors(home, [...skip, path.join(home, ".kiwi"), path.join(home, "Applications")]);
+      const unsignedTestBuild = all.filter((e) => /isn't signed like this app/.test(e));
+      const logged = all.filter((e) => !unsignedTestBuild.includes(e));
+      measured["app.log_errors"] = logged.length;
+      if (unsignedTestBuild.length) notes.push(`Not counted: this unsigned test build refused a signed release from the update feed (${unsignedTestBuild.length}×), which a released app doesn't.`);
+      for (const e of logged.slice(0, 5)) notes.push(`The app logged an error: \`${e.slice(0, 300)}\``);
+    }
     if (left.length) sections.push("### Still running after the app quit and every agent stopped", "", "```", table(left), "```", "");
     if (proxy && app) {
       measured["net.outside_hosts"] = proxy.hosts.size;

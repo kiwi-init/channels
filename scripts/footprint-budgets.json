@@ -225,6 +225,11 @@
       "max": 0,
       "unit": "",
       "what": "a coordinator and its workers couldn't be started with `kiwi spawn` at all"
+    },
+    "app.log_errors": {
+      "max": 0,
+      "unit": "",
+      "what": "errors the app wrote to its own main.log from install to quit"
     }
   }
 }
