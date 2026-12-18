@@ -118,6 +118,12 @@ try {
   await backdrop(page);
   expect(await create.isVisible(), "a press beside New channel with a name typed keeps it open");
   expect((await create.getByRole("textbox").first().inputValue()) === "landing page", "the typed name is still there");
+  await page.keyboard.press(`${mod}+k`);
+  await palette.waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  expect(await closed(palette), "Escape closes the palette opened over New channel");
+  expect(await create.isVisible(), "New channel stays open under the closed palette");
+  expect((await create.getByRole("textbox").first().inputValue()) === "landing page", "the typed name survives the palette");
   await page.keyboard.press("Escape");
   expect(await closed(create), "Escape closes New channel");
 
@@ -127,6 +133,11 @@ try {
   await join.getByRole("textbox").first().fill("kiwi-abc");
   await backdrop(page);
   expect(await join.isVisible(), "a press beside Join with a code typed keeps it open");
+  await page.keyboard.press(`${mod}+k`);
+  await palette.waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  expect(await closed(palette), "Escape closes the palette opened over Join");
+  expect(await join.isVisible(), "Join stays open under the closed palette");
   await page.keyboard.press("Escape");
   expect(await closed(join), "Escape closes Join");
 

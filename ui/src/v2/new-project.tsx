@@ -220,7 +220,7 @@ export function NewProjectSheet() {
   useTrap(box)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) go({ to: "dialog", dialog: null })
+      if (e.key === "Escape" && !busy && !e.defaultPrevented) go({ to: "dialog", dialog: null })
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
