@@ -20,6 +20,7 @@ import {
 
 import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
 import { keepDaemon } from "./bundled-daemon.ts";
+import { keepLinuxEntry } from "./linux-entry.ts";
 import { stopCliWork } from "./cli.ts";
 import { closeAction } from "./close-action.ts";
 import { handleDeepLink, JOIN_SCHEME } from "./deep-links.ts";
@@ -41,7 +42,7 @@ import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store } from "./store.ts";
-import { startUpdates, updateState } from "./updater.ts";
+import { runningAppImage, startUpdates, updateState } from "./updater.ts";
 import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault } from "./store-sealed.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
@@ -95,6 +96,19 @@ async function openTheStore(): Promise<void> {
   const opened = await openSealedStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
   openStore(v2Vault(opened));
   for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainLine(note);
+}
+
+function keepMenuEntry(): void {
+  const appImage = runningAppImage();
+  if (!appImage) return;
+  try {
+    const entry = keepLinuxEntry(appImage, IDENTIFIER);
+    if (entry.kind === "skipped") console.log(`Channels: no desktop entry written: ${entry.why}`);
+    else if (entry.wrote.length) console.log(`Channels: the desktop entry now starts ${appImage}: wrote ${entry.wrote.join(", ")}`);
+  } catch (e) {
+    // A home that can't take the entry still runs the app; main.log keeps why.
+    logMainError(e);
+  }
 }
 
 let toPage: (frame: KeysFrame) => void = () => {};
@@ -331,6 +345,7 @@ else {
     listen();
     void keepDaemon(() => quitting).catch(logMainError);
     setMenu(appMenu(process.platform, app.isPackaged), act);
+    if (app.isPackaged && process.platform === "linux") keepMenuEntry();
     if (app.isPackaged) app.setAsDefaultProtocolClient(JOIN_SCHEME);
     powerMonitor.on("resume", () => keys.tell({ type: "nudge" }));
     nativeTheme.on("updated", () => page?.win.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors)));

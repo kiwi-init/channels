@@ -15,7 +15,7 @@ import { makeDmg } from "./eb-dmg.ts";
 import { icoOf } from "./ico.ts";
 import { RELEASE_ID, TEST_ID } from "./bundle-ids.ts";
 import { buildEl, DEV_BUILD, type ElBuild } from "./el.ts";
-import { appImageName, type LinuxArch } from "./linux-files.ts";
+import { appImageName, EL_EXECUTABLE, type LinuxArch } from "./linux-files.ts";
 
 const BUDGET = { installed: { mac: 300 * MB, linux: 300 * MB, win: 400 * MB }, archive: 160 * MB };
 
@@ -189,7 +189,7 @@ function config(): Configuration {
   return {
     appId: identifier,
     productName: "Channels",
-    executableName: target === "linux" ? "channels" : "Channels",
+    executableName: target === "linux" ? EL_EXECUTABLE : "Channels",
     copyright: "Copyright © Kiwi Init",
     electronVersion: pkg.devDependencies.electron,
     directories: { app: appDir, output: out, buildResources: path.join(desktop, "build") },
