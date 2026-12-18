@@ -4,7 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
-import { daemonAdopt, daemonHello, daemonSocketPath, type AdoptParams } from "../desktop/src/daemon-client.ts";
+import { daemonAdopt, daemonHello, daemonSocketPath, probeDaemon, type AdoptParams } from "../desktop/src/daemon-client.ts";
 
 type Answer = (conn: net.Socket) => void;
 
@@ -52,4 +52,33 @@ test.skipIf(process.platform === "win32")("a daemon that never answers still tim
 test.skipIf(process.platform === "win32")("hello is null when the daemon closes without a reply", async () => {
   const home = await fakeDaemon((conn) => conn.destroy());
   expect(await daemonHello(home, 5_000)).toBeNull();
+});
+
+test.skipIf(process.platform === "win32")("a daemon that replies without a machine key is unusable, not silent", async () => {
+  const home = await fakeDaemon((conn) =>
+    conn.end(
+      `${JSON.stringify({ id: 1, ok: true, version: "2026.12.7", protocol: 10, pid: 8764, machine: null, mxpk: null, label: null, relay: null, person: null, certified: false, runtime: "rust" })}\n`,
+    ),
+  );
+  expect(await probeDaemon(home, 5_000)).toEqual({ kind: "unusable" });
+  expect(await daemonHello(home, 5_000)).toBeNull();
+});
+
+test.skipIf(process.platform === "win32")("a refusal or a garbled line is unusable; no reply in time, a close or no daemon is silent", async () => {
+  const refuses = await fakeDaemon((conn) => conn.end(`${JSON.stringify({ id: 1, ok: false, error: "bad token" })}\n`));
+  expect(await probeDaemon(refuses, 5_000)).toEqual({ kind: "unusable" });
+  const garbled = await fakeDaemon((conn) => conn.end("not json\n"));
+  expect(await probeDaemon(garbled, 5_000)).toEqual({ kind: "unusable" });
+  const mute = await fakeDaemon(() => {});
+  expect(await probeDaemon(mute, 200)).toEqual({ kind: "silent" });
+  const closes = await fakeDaemon((conn) => conn.destroy());
+  expect(await probeDaemon(closes, 5_000)).toEqual({ kind: "silent" });
+  const nobody = fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-close-"));
+  homes.push(nobody);
+  expect(await probeDaemon(nobody, 5_000)).toEqual({ kind: "silent" });
+});
+
+test.skipIf(process.platform === "win32")("a daemon with its machine key gives its hello", async () => {
+  const home = await fakeDaemon((conn) => conn.end(`${JSON.stringify({ id: 1, ok: true, version: "2026.12.7", machine: "m", mxpk: "x", certified: false, person: null })}\n`));
+  expect(await probeDaemon(home, 5_000)).toEqual({ kind: "hello", hello: { version: "2026.12.7", machine: { pk: "m", xpk: "x" }, paired: null } });
 });

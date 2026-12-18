@@ -78,7 +78,7 @@ test.skipIf(process.platform === "win32")("starts `kiwi daemon` for the home, on
   const prev = process.env.KIWI_RELAY;
   process.env.KIWI_RELAY = "https://from-the-environment.example";
   try {
-    spawnDaemon(bin, path.join(dir, "home"), "https://relay.example");
+    expect(spawnDaemon(bin, path.join(dir, "home"), "https://relay.example")).toBe(true);
   } finally {
     if (prev === undefined) delete process.env.KIWI_RELAY;
     else process.env.KIWI_RELAY = prev;
@@ -88,9 +88,9 @@ test.skipIf(process.platform === "win32")("starts `kiwi daemon` for the home, on
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("a kiwi that won't start is no uncaught error", async () => {
+test("a kiwi that won't start is no uncaught error, and reports that no process was created", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-spawn-home-"));
-  spawnDaemon(path.join(os.tmpdir(), "kiwi-spawn-missing", "kiwi"), home, "https://relay.example");
+  expect(spawnDaemon(path.join(os.tmpdir(), "kiwi-spawn-missing", "kiwi"), home, "https://relay.example")).toBe(false);
   await Bun.sleep(50);
   fs.rmSync(home, { recursive: true, force: true });
 });

@@ -52,6 +52,8 @@ export function daemonSocketPath(home: string = kiwiHome()): string {
 
 type Reply = { id: number; ok: boolean; error?: string } & Record<string, unknown>;
 
+class DaemonReplied extends Error {}
+
 function daemonTokenFile(home: string): string {
   return path.join(home, "daemon.token");
 }
@@ -89,9 +91,10 @@ function call(home: string, verb: string, params: object = {}, timeoutMs = 5_000
         try {
           const res = JSON.parse(buf.slice(0, nl)) as Reply;
           if (res.ok) resolve(res);
-          else reject(new Error(typeof res.error === "string" ? res.error : "the daemon refused"));
+          else reject(new DaemonReplied(typeof res.error === "string" ? res.error : "the daemon refused"));
         } catch (err) {
-          reject(err instanceof Error ? err : new Error(String(err)));
+          // A line that isn't JSON still came from a daemon that is there.
+          reject(new DaemonReplied(err instanceof Error ? err.message : String(err)));
         }
       });
     });
@@ -100,21 +103,70 @@ function call(home: string, verb: string, params: object = {}, timeoutMs = 5_000
   });
 }
 
+export type HelloProbe = { kind: "silent" } | { kind: "unusable" } | { kind: "hello"; hello: HelloResult };
+
+function readHello(r: Reply): HelloResult | null {
+  if (typeof r["version"] !== "string" || typeof r["machine"] !== "string" || typeof r["mxpk"] !== "string") return null;
+  const person = r["person"] as { pk?: unknown; name?: unknown } | null;
+  const label = typeof r["label"] === "string" ? r["label"] : "";
+  return {
+    version: r["version"],
+    machine: { pk: r["machine"], xpk: r["mxpk"] },
+    paired: r["certified"] && person && typeof person.pk === "string" ? { person: person.pk, name: typeof person.name === "string" ? person.name : "", label } : null,
+  };
+}
+
+export async function probeDaemon(home: string = kiwiHome(), timeoutMs = 5_000): Promise<HelloProbe> {
+  let reply: Reply;
+  try {
+    reply = await call(home, "hello", {}, timeoutMs);
+  } catch (err) {
+    // A refusal or a garbled line is a reply; a timeout, a connection error or a close is none.
+    return err instanceof DaemonReplied ? { kind: "unusable" } : { kind: "silent" };
+  }
+  const hello = readHello(reply);
+  return hello ? { kind: "hello", hello } : { kind: "unusable" };
+}
+
 /** The daemon's hello, or null when none is listening (stale socket included) or it has no key yet. */
 export async function daemonHello(home: string = kiwiHome(), timeoutMs = 5_000): Promise<HelloResult | null> {
+  const probe = await probeDaemon(home, timeoutMs);
+  return probe.kind === "hello" ? probe.hello : null;
+}
+
+const LOCK_STALE_MS = 30_000;
+
+export interface DaemonLock {
+  pid: number;
+  ageMs: number;
+}
+
+export function readDaemonLock(home: string = kiwiHome(), now: number = Date.now()): DaemonLock | null {
   try {
-    const r = await call(home, "hello", {}, timeoutMs);
-    if (typeof r["version"] !== "string" || typeof r["machine"] !== "string" || typeof r["mxpk"] !== "string") return null;
-    const person = r["person"] as { pk?: unknown; name?: unknown } | null;
-    const label = typeof r["label"] === "string" ? r["label"] : "";
-    return {
-      version: r["version"],
-      machine: { pk: r["machine"], xpk: r["mxpk"] },
-      paired: r["certified"] && person && typeof person.pk === "string" ? { person: person.pk, name: typeof person.name === "string" ? person.name : "", label } : null,
-    };
+    const file = path.join(home, "daemon.lock");
+    const ageMs = now - fs.statSync(file).mtimeMs;
+    const text = fs.readFileSync(file, "utf8").trim();
+    const pid = /^\d+$/.test(text) ? Number(text) : 0;
+    return Number.isSafeInteger(pid) && pid > 0 ? { pid, ageMs } : null;
   } catch {
+    // No lock, or one we can't read, names no holder.
     return null;
   }
+}
+
+function processRuns(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM means the process exists under another user; anything else means it is gone.
+    return err instanceof Error && "code" in err && err.code === "EPERM";
+  }
+}
+
+export function liveDaemonPid(home: string = kiwiHome()): number | null {
+  const lock = readDaemonLock(home);
+  return lock && lock.ageMs < LOCK_STALE_MS && processRuns(lock.pid) ? lock.pid : null;
 }
 
 /** Ask the daemon to stop (an older one, before a newer starts). True once it said it would. */
@@ -199,11 +251,12 @@ export function daemonEnv(from: NodeJS.ProcessEnv, home: string, relay: string):
  * working (and the CLI keeps answering) after the app quits. The app finds it running at its next
  * start and replaces it only when it's older than the app's kiwi. `kiwi daemon stop` ends it.
  */
-export function spawnDaemon(bin: string, home: string, relay: string): void {
+export function spawnDaemon(bin: string, home: string, relay: string): boolean {
   const log = openDaemonLog(home);
   const child = spawn(bin, ["daemon"], { cwd: os.homedir(), env: daemonEnv(process.env, home, relay), detached: true, stdio: ["ignore", log, log], windowsHide: true });
   if (typeof log === "number") fs.closeSync(log);
   // A binary that won't start shows as no hello (the caller waits for one), not an uncaught error.
   child.on("error", () => {});
   child.unref();
+  return child.pid !== undefined;
 }
