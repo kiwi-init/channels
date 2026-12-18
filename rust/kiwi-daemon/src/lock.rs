@@ -6,7 +6,6 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -24,17 +23,28 @@ impl DaemonLock {
     /// Take the lock, waiting up to 5 s for a live holder. A holder that is gone or
     /// stopped beating (30 s) is cleared; one that still runs as a kiwi daemon is killed first.
     pub fn take(path: &Path) -> std::io::Result<DaemonLock> {
-        Self::take_with(path, &holder_is_daemon, &stop)
+        Self::take_with(path, &holder_is_daemon, &stop, &|| {})
     }
 
     fn take_with(
         path: &Path,
         is_ours: &dyn Fn(u32) -> bool,
         stop: &dyn Fn(u32) -> bool,
+        clearing: &dyn Fn(),
     ) -> std::io::Result<DaemonLock> {
         let until = Instant::now() + WAIT;
         let me = std::process::id();
         loop {
+            let Ok(held) = guard(path) else {
+                if Instant::now() > until {
+                    return Err(std::io::Error::new(
+                        ErrorKind::WouldBlock,
+                        format!("another kiwi daemon is taking {}", path.display()),
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            };
             match fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -58,6 +68,7 @@ impl DaemonLock {
                 }
             }
             if busy(h) {
+                drop(held);
                 if Instant::now() > until {
                     let who = h
                         .and_then(|h| h.0)
@@ -82,8 +93,15 @@ impl DaemonLock {
                     ));
                 }
             }
-            if !clear(path, h) {
-                std::thread::sleep(Duration::from_millis(100));
+            if busy(holder(path)) {
+                continue;
+            }
+            clearing();
+            if let Err(e) = fs::remove_file(path) {
+                if e.kind() != ErrorKind::NotFound {
+                    drop(held);
+                    std::thread::sleep(Duration::from_millis(100));
+                }
             }
         }
     }
@@ -112,7 +130,48 @@ impl Drop for DaemonLock {
     }
 }
 
-/// Beats the lock from its own thread until dropped.
+struct GuardBusy;
+
+#[cfg(unix)]
+fn guard(path: &Path) -> Result<Option<fs::File>, GuardBusy> {
+    let Ok(file) = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(guard_path(path))
+    else {
+        return Ok(None);
+    };
+    match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(file)),
+        Err(e) if e == rustix::io::Errno::WOULDBLOCK => Err(GuardBusy),
+        Err(_) => Ok(None),
+    }
+}
+
+#[cfg(windows)]
+fn guard(path: &Path) -> Result<Option<fs::File>, GuardBusy> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    match fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(guard_path(path))
+    {
+        Ok(file) => Ok(Some(file)),
+        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => Err(GuardBusy),
+        Err(_) => Ok(None),
+    }
+}
+
+fn guard_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".guard");
+    PathBuf::from(name)
+}
+
 pub struct StartupBeat {
     stop: mpsc::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -156,44 +215,25 @@ fn busy(h: Option<(Option<u32>, Duration)>) -> bool {
     }
 }
 
-fn clear(path: &Path, seen: Option<(Option<u32>, Duration)>) -> bool {
-    static TAKING: AtomicU64 = AtomicU64::new(0);
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let moved = path.with_file_name(format!(
-        "{name}.{}.{}.taking",
-        std::process::id(),
-        TAKING.fetch_add(1, Ordering::Relaxed)
-    ));
-    if fs::rename(path, &moved).is_err() {
-        return false;
-    }
-    let now = holder(&moved);
-    let cleared = now.map(|h| h.0) == seen.map(|h| h.0) && !busy(now);
-    if !cleared {
-        let _ = fs::hard_link(&moved, path);
-    }
-    let _ = fs::remove_file(&moved);
-    cleared
-}
-
 fn holder_is_daemon(pid: u32) -> bool {
     if cfg!(windows) {
-        return tasklist_image(pid).is_some_and(|image| is_own_image(&image));
+        return tasklist(pid)
+            .and_then(|out| image_in(&out, pid))
+            .is_some_and(|image| is_own_image(&image));
     }
     System.args(pid).is_some_and(|argv| is_daemon(&argv))
 }
 
-fn tasklist_image(pid: u32) -> Option<String> {
+fn tasklist(pid: u32) -> Option<String> {
     let out = std::process::Command::new("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
-    image_in(&String::from_utf8_lossy(&out.stdout), pid)
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn image_in(tasklist: &str, pid: u32) -> Option<String> {
@@ -251,6 +291,9 @@ fn stop(pid: u32) -> bool {
 }
 
 fn gone(pid: u32) -> bool {
+    if cfg!(windows) {
+        return tasklist(pid).is_some_and(|out| image_in(&out, pid).is_none());
+    }
     !running(pid) || zombie(pid)
 }
 
@@ -432,7 +475,7 @@ mod tests {
         }
 
         fn alive(&self) -> bool {
-            self.exited.try_recv().is_err()
+            matches!(self.exited.try_recv(), Err(mpsc::TryRecvError::Empty))
         }
     }
 
@@ -467,6 +510,7 @@ mod tests {
                 true
             },
             &stop,
+            &|| {},
         )
         .unwrap();
         assert!(l.owned());
@@ -482,7 +526,7 @@ mod tests {
         let p = dir.path().join("daemon.lock");
         let holder = Sleeper::start();
         stale_lock_of(&p, holder.pid);
-        let err = DaemonLock::take_with(&p, &|_| true, &|_| false)
+        let err = DaemonLock::take_with(&p, &|_| true, &|_| false, &|| {})
             .err()
             .unwrap();
         assert_eq!(err.kind(), ErrorKind::WouldBlock);
@@ -518,25 +562,56 @@ mod tests {
     }
 
     #[test]
-    fn clearing_removes_only_the_lock_that_was_seen() {
+    fn one_taker_at_a_time_clears_a_stale_lock() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("daemon.lock");
         fs::write(&p, "999999").unwrap();
         age_back(&p, Duration::from_secs(60));
-        let seen = holder(&p);
-        let l = DaemonLock::take(&p).unwrap();
-        assert!(!clear(&p, seen));
-        assert!(l.owned());
-        let names: Vec<_> = fs::read_dir(dir.path())
+        let cleared = std::sync::atomic::AtomicUsize::new(0);
+        let start = std::sync::Barrier::new(4);
+        let locks: Vec<DaemonLock> = std::thread::scope(|s| {
+            let takers: Vec<_> = (0..4)
+                .map(|_| {
+                    s.spawn(|| {
+                        start.wait();
+                        DaemonLock::take_with(&p, &|_| false, &|_| true, &|| {
+                            cleared.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            std::thread::sleep(Duration::from_millis(50));
+                        })
+                        .unwrap()
+                    })
+                })
+                .collect();
+            takers.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert_eq!(cleared.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            fs::read_to_string(&p).unwrap(),
+            std::process::id().to_string()
+        );
+        let mut names: Vec<_> = fs::read_dir(dir.path())
             .unwrap()
-            .map(|e| e.unwrap().file_name())
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, vec![std::ffi::OsString::from("daemon.lock")]);
-        drop(l);
+        names.sort();
+        assert_eq!(names, vec!["daemon.lock", "daemon.lock.guard"]);
+        drop(locks);
+    }
+
+    #[test]
+    fn a_held_guard_bounds_the_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("daemon.lock");
         fs::write(&p, "999999").unwrap();
         age_back(&p, Duration::from_secs(60));
-        assert!(clear(&p, holder(&p)));
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        let held = guard(&p).ok().flatten();
+        assert!(held.is_some());
+        let started = Instant::now();
+        let err = DaemonLock::take(&p).err().unwrap();
+        assert_eq!(err.kind(), ErrorKind::WouldBlock);
+        assert!(err.to_string().contains("is taking"), "{err}");
+        assert!(started.elapsed() < WAIT + Duration::from_secs(1));
+        assert_eq!(fs::read_to_string(&p).unwrap(), "999999");
     }
 
     #[test]

@@ -13,6 +13,7 @@ const KEEP_NEW: &[&str] = &["bin", "versions"];
 /// The running daemon's own files: never moved, the old home's copies are dropped.
 const RUNTIME: &[&str] = &[
     "daemon.lock",
+    "daemon.lock.guard",
     "daemon.sock",
     "daemon.token",
     "kiwi.db",

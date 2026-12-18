@@ -34,7 +34,7 @@ tokio-rustls = { version = "0.26", default-features = false }
 webpki-roots = "0.26"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "0.38", default-features = false, features = ["std", "process", "system"] }
+rustix = { version = "0.38", default-features = false, features = ["std", "process", "system", "fs"] }
 
 [dev-dependencies]
 tempfile = "3"
