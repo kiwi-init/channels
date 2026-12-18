@@ -15,6 +15,7 @@ import {
   kiwiHome,
   liveDaemonPid,
   noteDaemon,
+  probeDaemon,
   readDaemonLock,
   spawnDaemon,
   trimDaemonLog,
@@ -169,9 +170,18 @@ export async function keepDaemon(stopped: () => boolean): Promise<void> {
   await ensureDaemon().catch(() => null);
   await keepAlive({
     hello: async (patience) => {
-      const hello = await daemonHello(kiwiHome(), patience === "patient" ? 5_000 : 2_000);
-      if (hello === null) return "silent";
-      return outdated(hello) ? "outdated" : "answers";
+      const probe = await probeDaemon(kiwiHome(), patience === "patient" ? 5_000 : 2_000);
+      switch (probe.kind) {
+        case "silent":
+        case "unusable":
+          return probe.kind;
+        case "hello":
+          return outdated(probe.hello) ? "outdated" : "answers";
+        default: {
+          const never: never = probe;
+          throw new Error(`unknown hello probe ${JSON.stringify(never)}`);
+        }
+      }
     },
     holder: () => liveDaemonPid(kiwiHome()),
     start: async () => {

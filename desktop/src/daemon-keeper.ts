@@ -2,7 +2,7 @@ export const CHECK_EVERY_MS = 30_000;
 const FIRST_RETRY_MS = 5_000;
 const MAX_RETRY_MS = 5 * 60_000;
 
-export type HelloCheck = "answers" | "outdated" | "silent";
+export type HelloCheck = "answers" | "outdated" | "unusable" | "silent";
 
 export type Patience = "quick" | "patient";
 
@@ -32,6 +32,21 @@ export function startOutcome(f: StartFacts): StartResult {
   return f.after !== null && f.after === f.before ? { kind: "same" } : { kind: "started" };
 }
 
+function leaveRunning(patient: HelloCheck): boolean {
+  switch (patient) {
+    case "answers":
+    case "silent":
+      return true;
+    case "outdated":
+    case "unusable":
+      return false;
+    default: {
+      const never: never = patient;
+      throw new Error(`unknown hello check ${JSON.stringify(never)}`);
+    }
+  }
+}
+
 export async function keepAlive(d: KeeperDeps): Promise<void> {
   let failures = 0;
   let slow: number | null = null;
@@ -45,7 +60,7 @@ export async function keepAlive(d: KeeperDeps): Promise<void> {
       continue;
     }
     const holder = hello === "silent" ? d.holder() : null;
-    if (holder !== null && (await d.hello("patient")) !== "outdated") {
+    if (holder !== null && leaveRunning(await d.hello("patient"))) {
       if (holder !== slow) d.log(`the daemon (pid ${holder}) is slow to answer; leaving it running`);
       slow = holder;
       failures = 0;

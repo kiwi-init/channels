@@ -63,6 +63,20 @@ test("a new slow spell, or a new holder, logs the slow line again", async () => 
   ]);
 });
 
+test("a live lock holder that replies with an unusable hello is started as before, never called slow", async () => {
+  const h = harness(["unusable"], [FAILED], 1, [4242]);
+  await keepAlive(h.d);
+  expect(h.started()).toBe(1);
+  expect(h.log).toEqual(["the daemon wasn't answering and didn't start (try 1); trying again in 5s"]);
+});
+
+test("a live lock holder that is silent at first and then replies with an unusable hello is started, never called slow", async () => {
+  const h = harness(["silent"], [SAME], 1, [4242], ["unusable"]);
+  await keepAlive(h.d);
+  expect(h.started()).toBe(1);
+  expect(h.log).toEqual([]);
+});
+
 test("an outdated daemon is replaced even while it holds the lock", async () => {
   const h = harness(["outdated"], [STARTED], 1, [4242]);
   await keepAlive(h.d);
