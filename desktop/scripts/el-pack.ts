@@ -158,6 +158,7 @@ function stageResources(): void {
     else console.log(`el-pack: no dist/${name}, so this build's agents need one of the computer's own (${how})`);
   }
   if (target === "linux") {
+    fs.copyFileSync(path.join(desktop, "build", "icons", "256x256.png"), path.join(resources, "icon.png"));
     const tool = ["/usr/bin/secret-tool", "/bin/secret-tool"].find((f) => fs.existsSync(f));
     if (tool) fs.copyFileSync(tool, path.join(resources, "secret-tool"));
     else if (kind === "release") throw new Error("el-pack: secret-tool isn't installed (apt install libsecret-tools); the app reads its store key through it");
