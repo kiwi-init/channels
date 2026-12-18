@@ -254,6 +254,45 @@ impl Session {
         self.send_card(store, &card, runs).await
     }
 
+    /// messaging.ts refreshCard: the card `detected` here, merged with the one held and what
+    /// was `given` by hand, with the harness session's fingerprint when `real` names one.
+    /// A seat whose `runs` the owner signed doesn't send harness and model again. Sent only
+    /// by an agent that may post, off hold, when it says something new.
+    pub async fn refresh_card(
+        &mut self,
+        store: &Store,
+        detected: &Card,
+        given: &kiwi_core::card::Given,
+        real: Option<&str>,
+    ) -> Result<bool, SendError> {
+        let now = crate::store::now_ms();
+        let state = self.state(store, now).await?.state;
+        let Some(me) = state.members.get(self.me()).cloned() else {
+            return Ok(false);
+        };
+        let was = me.card.as_ref().map(|c| c.card.clone());
+        let mut card = kiwi_core::card::merge_card(detected, was.as_ref(), given);
+        let session = real
+            .map(|r| session_fingerprint(&self.access.room, r))
+            .or_else(|| was.as_ref().and_then(|w| w.session.clone()));
+        if session.is_some() {
+            card.session = session;
+        }
+        let runs = me.runs.is_some();
+        if runs {
+            card.harness = None;
+            card.model = None;
+        }
+        if kiwi_core::state::people::is_person(&me)
+            || !kiwi_core::scopes::can_post(&me.scopes)
+            || state.hold.is_some()
+            || same_card(was.as_ref(), &card)
+        {
+            return Ok(false);
+        }
+        self.send_card(store, &card, runs).await
+    }
+
     /// messaging.ts refreshSession: the card names the harness session the seat runs in.
     pub async fn refresh_session(
         &mut self,

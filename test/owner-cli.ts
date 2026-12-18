@@ -5,20 +5,20 @@
 //   create [ALIAS] --as AGENT [--role R] [--about A] [--open]   a channel, owned by "human", AGENT in it
 //   requests | approve CODE [--name N] [--role R] | deny CODE|KEY | kick NAME | close
 //   role NAME ROLE|none [--about A] | room create NAME | room rename NAME|ID NEWNAME
-import { spawnOwnedSync } from "./owned.ts";
 import * as Effect from "effect/Effect";
 import { runAgent, type Agent } from "../src/agent.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { Cursor, DEFAULT_RELAY, Keystore } from "../src/config.ts";
 import { newRoomId } from "@kiwi/core/crypto.ts";
+import { charterLines, holdLine, leadLine } from "@kiwi/core/format.ts";
 import { bindDirectory } from "../src/hooks.ts";
 import { fingerprint } from "@kiwi/core/identity.ts";
 import { runsLine } from "@kiwi/core/membership.ts";
 import { openOwnerSession } from "../src/owner.ts";
 import { baseName, here } from "../src/seats.ts";
+import { agentPrompt } from "../src/cli/brief.ts";
 import { ownerArgs } from "./owner-args.ts";
-import { join } from "node:path";
-import { isLeadRole } from "@kiwi/core/state.ts";
+import { humanOf, isLeadRole } from "@kiwi/core/state.ts";
 import { personaOf, type Persona } from "@kiwi/core/personality.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 
@@ -92,10 +92,28 @@ const verbs: Record<string, () => Effect.Effect<void, unknown, Agent>> = {
       const who = here();
       bindDirectory(process.cwd(), { alias, as: name, ...(who.harness ? { harness: who.harness } : { plain: true as const }) });
       out(`join code: ${code}`);
-      // The agent's brief, as kiwi gives it (the agent's own command, not this one).
-      const brief = spawnOwnedSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "prompt", "-c", alias, "--as", name], { stdout: "pipe", stderr: "inherit" });
+      const state = yield* s.state().pipe(
+        Effect.map(({ state }) => state),
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+      const me = state?.members.get(name);
       out("");
-      process.stdout.write(brief.stdout.toString());
+      out(
+        agentPrompt(
+          alias,
+          name,
+          state
+            ? {
+                scopes: me?.scopes,
+                hold: holdLine(state),
+                charter: charterLines(state),
+                lead: leadLine(state, name),
+                human: humanOf(state, name),
+                ...(me?.persona ? { persona: me.persona } : {}),
+              }
+            : {},
+        ),
+      );
     }),
   requests: () =>
     Effect.gen(function* () {

@@ -27,6 +27,14 @@ pub fn command_index(args: &[String]) -> Option<usize> {
     None
 }
 
+/// The old names that are just another way to say the dashboard: not retired, so no notice.
+pub fn is_dashboard_spelling(old: &str) -> bool {
+    matches!(
+        old,
+        "status" | "who" | "members" | "charter" | "s" | "waiting"
+    )
+}
+
 /// A rename that only moves the word under a noun, or replaces it.
 fn simple(old: &str) -> Option<&'static [&'static str]> {
     Some(match old {
@@ -44,8 +52,6 @@ fn simple(old: &str) -> Option<&'static [&'static str]> {
         "show" | "thread" | "save" => &["msg", "show"],
         "log" => &["msg"],
         "query" => &["msg", "query"],
-        "edit" => &["msg", "edit"],
-        "delete" => &["msg", "delete"],
         // tasks
         "tasks" | "t" => &["task"],
         "goal" => &["task", "goal"],
@@ -144,18 +150,10 @@ pub fn rewrite(args: &[String]) -> Option<(Vec<String>, String)> {
         }
     } else if old == "note" {
         // note · note KEY · note KEY VALUE · note KEY --clear
-        let clear = rest.iter().any(|a| a == "--clear");
-        let words = rest.iter().filter(|a| !a.starts_with('-')).count();
-        if clear {
-            let mut v: Vec<String> = vec!["memory".into(), "clear".into()];
-            v.extend(rest.iter().filter(|a| *a != "--clear").cloned());
-            return Some(finish(args, at, v, rest.len()));
-        }
-        if words >= 2 || rest.iter().any(|a| a == "--file" || a == "--ttl") {
-            vec!["memory".into(), "set".into()]
-        } else {
-            vec!["memory".into()]
-        }
+        // The daemon sorts a setting (flow, role.*) from a memory note by its key, and bare
+        // `note` lists both (facts.ts).
+        return Some(finish(args, at, vec!["note".into()], 0))
+            .map(|(argv, said)| (join_note_value(argv, at), said));
     } else if old == "daemon" && rest.is_empty() {
         // Service managers run plain `kiwi daemon`: that keeps running it.
         return None;
@@ -163,6 +161,45 @@ pub fn rewrite(args: &[String]) -> Option<(Vec<String>, String)> {
         simple(old)?.iter().map(|s| s.to_string()).collect()
     };
     Some(finish(args, at, new, 0))
+}
+
+/// `note KEY some words here`: the words after the key are one value, the way a
+/// shell would have quoted them. Options and their values keep their place.
+fn join_note_value(argv: Vec<String>, at: usize) -> Vec<String> {
+    const WITH_VALUE: &[&str] = &["--ttl", "--file"];
+    let (head, tail) = argv.split_at(at + 1);
+    let mut key: Option<String> = None;
+    let mut words: Vec<String> = Vec::new();
+    let mut flags: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < tail.len() {
+        let a = tail[i].as_str();
+        if WITH_VALUE.contains(&a) {
+            flags.push(a.to_string());
+            if let Some(v) = tail.get(i + 1) {
+                flags.push(v.clone());
+            }
+            i += 2;
+            continue;
+        }
+        if a.starts_with('-') {
+            flags.push(a.to_string());
+        } else if key.is_none() {
+            key = Some(a.to_string());
+        } else {
+            words.push(a.to_string());
+        }
+        i += 1;
+    }
+    let mut out: Vec<String> = head.to_vec();
+    if let Some(k) = key {
+        out.push(k);
+    }
+    if !words.is_empty() {
+        out.push(words.join(" "));
+    }
+    out.extend(flags);
+    out
 }
 
 fn finish(args: &[String], at: usize, new: Vec<String>, skip: usize) -> (Vec<String>, String) {
@@ -231,10 +268,10 @@ mod tests {
         assert_eq!(re("lock"), None);
         assert_eq!(re("lock take x"), None);
         assert_eq!(re("unlock build").as_deref(), Some("lock release build"));
-        assert_eq!(re("note").as_deref(), Some("memory"));
-        assert_eq!(re("note k").as_deref(), Some("memory k"));
-        assert_eq!(re("note k v").as_deref(), Some("memory set k v"));
-        assert_eq!(re("note k --clear").as_deref(), Some("memory clear k"));
+        assert_eq!(re("note").as_deref(), Some("note"));
+        assert_eq!(re("note k").as_deref(), Some("note k"));
+        assert_eq!(re("note k v").as_deref(), Some("note k v"));
+        assert_eq!(re("note k --clear").as_deref(), Some("note k --clear"));
     }
 
     #[test]

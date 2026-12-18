@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react"
 
-import { motionOk } from "~/kit/glide"
+import { motionOk } from "~/kit/motion"
 
 const NEAR_BOTTOM = 48
 

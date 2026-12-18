@@ -1,7 +1,7 @@
-import { spawnOwned } from "./owned.ts";
+import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openSession, runAgent, type AgentSession } from "../src/agent.ts";
@@ -67,7 +67,22 @@ function inHome<A>(home: string, run: () => Promise<A>): Promise<A> {
 
 const session = (home: string, name: string) => inHome(home, () => runAgent(openSession(alias, loadConfig().channels[alias]!, name)));
 
-const coldCache = () => rmSync(join(agent, "cache"), { recursive: true, force: true });
+// A cold start: no cache, and no log kept for this room. The Rust daemon keeps its log in kiwi.db
+// (the TypeScript one keeps it under cache/), so that table is cleared as well.
+const coldCache = () => {
+  // A fresh agent is a fresh process: with the Rust CLI, that is a fresh daemon for this home.
+  if (process.env["KIWI_PARITY_BIN"]) spawnOwnedSync([process.env["KIWI_PARITY_BIN"], "daemon", "stop"], { env: { ...process.env, KIWI_HOME: agent }, stdout: "ignore", stderr: "ignore" });
+  rmSync(join(agent, "cache"), { recursive: true, force: true });
+  const kept = join(agent, "kiwi.db");
+  if (!existsSync(kept)) return;
+  const db = new Database(kept);
+  try {
+    db.run("DELETE FROM log WHERE room = ?", [roomId]);
+    db.run("DELETE FROM log_base WHERE room = ?", [roomId]);
+  } finally {
+    db.close();
+  }
+};
 
 function plain(x: unknown): unknown {
   if (x instanceof Map) return [...x].map(([k, v]) => [k, plain(v)]).sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0));

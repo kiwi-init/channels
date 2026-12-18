@@ -9,13 +9,16 @@ use kiwi_harness::{AgentEvent, HarnessKind, SessionSpec};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::Mutex;
-use tokio::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use tokio::sync::{Notify, mpsc};
 
 pub struct Supervised {
     sup: Supervisor,
     added: Mutex<HashSet<String>>,
+    active: Arc<Mutex<HashSet<String>>>,
+    ended: Arc<Notify>,
     home: PathBuf,
+    runners: crate::runner_live::Runners,
 }
 
 /// `<channel>/<agent>`, the supervisor's name for an agent.
@@ -29,8 +32,22 @@ fn split(id: &str) -> Option<(&str, &str)> {
 
 /// What the harness is told when an agent wakes.
 pub fn nudge(ask: &WakeAsk) -> String {
+    if ask.unread == 0 {
+        return ask.why.clone();
+    }
+    if ask.headless {
+        let cmd = if ask.lead {
+            "kiwi listen --now"
+        } else {
+            "kiwi listen --now --for-me"
+        };
+        return if ask.unread == 1 {
+            format!("A message waits for you: read with `{cmd}`.")
+        } else {
+            format!("{} messages wait for you: read with `{cmd}`.", ask.unread)
+        };
+    }
     match ask.unread {
-        0 => ask.why.clone(),
         1 => format!(
             "{}: 1 new message in {}. Read it with `kiwi listen`.",
             ask.why, ask.channel
@@ -42,27 +59,163 @@ pub fn nudge(ask: &WakeAsk) -> String {
     }
 }
 
+/// runner.ts knob: a positive whole number from the environment.
+fn knob(name: &str) -> Option<u64> {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.starts_with('0'))
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+}
+
+/// The text a running headless agent is nudged with for what it hasn't read.
+pub fn headless_nudge(unread: usize, lead: bool) -> String {
+    nudge(&WakeAsk {
+        unread,
+        lead,
+        headless: true,
+        ..Default::default()
+    })
+}
+
+fn ensure_kiwi_shim(home: &std::path::Path) -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = home.join("agents").join("bin");
+    std::fs::create_dir_all(&dir).ok()?;
+    let exe_str = exe.to_string_lossy();
+    let sh_path = dir.join("kiwi");
+    let quoted = kiwi_core::claude_hooks::shell_quote(&exe_str);
+    let sh = format!("#!/bin/sh\nexec {quoted} \"$@\"\n");
+    let _ = std::fs::write(&sh_path, sh);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&sh_path, std::fs::Permissions::from_mode(0o755));
+    }
+    #[cfg(windows)]
+    {
+        let cmd_path = dir.join("kiwi.cmd");
+        let escaped = exe_str.replace('"', "\"\"");
+        let cmd = format!("@echo off\r\n\"{escaped}\" %*\r\n");
+        let _ = std::fs::write(&cmd_path, cmd);
+    }
+    Some(dir.to_string_lossy().into_owned())
+}
+
+fn append_agent_log(home: &std::path::Path, agent: &str, line: &str) {
+    use std::io::Write;
+    let dir = home.join("agents").join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join(format!("{agent}.log"));
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(f, "{} kiwi run: {line}", crate::store::now_ms());
+    }
+}
+
+fn sync_runner_session(home: &std::path::Path, channel: &str, agent: &str, session: Option<&str>) {
+    let path = home.join("agents").join("runners.json");
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut list) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) else {
+        return;
+    };
+    let mut changed = false;
+    for entry in &mut list {
+        let Some(obj) = entry.as_object_mut() else {
+            continue;
+        };
+        if obj.get("alias").and_then(|v| v.as_str()) == Some(channel)
+            && obj.get("as").and_then(|v| v.as_str()) == Some(agent)
+        {
+            match session {
+                Some(s) => {
+                    if obj.get("session").and_then(|v| v.as_str()) != Some(s) {
+                        obj.insert("session".into(), serde_json::json!(s));
+                        changed = true;
+                    }
+                }
+                None => {
+                    if obj.remove("session").is_some() {
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    if changed {
+        if let Ok(text) = serde_json::to_string_pretty(&list) {
+            let _ = crate::paths::write_private(&path, format!("{text}\n").as_bytes());
+        }
+    }
+}
+
 impl Supervised {
-    /// Start the supervisor, and a task that keeps each agent's session id in the store.
-    pub fn start(home: PathBuf, store: Store) -> Supervised {
-        let (sup, events) = Supervisor::start(Knobs::default());
-        tokio::spawn(keep_sessions(store, events));
+    pub fn start(home: PathBuf, store: Store, runners: crate::runner_live::Runners) -> Supervised {
+        let mut knobs = Knobs::default();
+        if let Some(ms) = knob("KIWI_TURN_STALL_MS") {
+            knobs.stall = std::time::Duration::from_millis(ms);
+        }
+        let renudge_ms = knob("KIWI_RENUDGE_MS").unwrap_or(crate::runner_live::RENUDGE_MS);
+        let (sup, events) = Supervisor::start(knobs);
+        let active = Arc::new(Mutex::new(HashSet::new()));
+        let ended = Arc::new(Notify::new());
+        tokio::spawn(keep_sessions(
+            home.clone(),
+            store,
+            events,
+            active.clone(),
+            ended.clone(),
+            runners.clone(),
+            sup.clone(),
+            renudge_ms,
+        ));
         Supervised {
             sup,
             added: Mutex::new(HashSet::new()),
+            active,
+            ended,
             home,
+            runners,
         }
     }
 
     fn spec(&self, ask: &WakeAsk, kind: HarnessKind) -> Result<SessionSpec, String> {
-        let path = std::env::var("PATH").unwrap_or_default();
+        let daemon_path = std::env::var("PATH").unwrap_or_default();
+        let mut search = Vec::new();
+        if let Some(p) = ask.path.as_deref().filter(|p| !p.is_empty()) {
+            search.push(p);
+        }
+        if !daemon_path.is_empty() {
+            search.push(daemon_path.as_str());
+        }
         let bin = kind
-            .which(&[&path])
+            .which(&search)
             .ok_or_else(|| format!("{} isn't installed on this computer", kind.label()))?;
         let mut spec = SessionSpec::new(kind, bin, &ask.dir, ask.brief.clone().unwrap_or_default());
+        spec.model = ask
+            .model
+            .clone()
+            .filter(|m| !m.is_empty() && m != "default");
+        spec.effort = ask.effort.clone().filter(|e| !e.is_empty());
         let home = self.home.to_string_lossy().into_owned();
-        // Both names for one release, so agents on the TypeScript CLI still find their seat.
-        let seat = [
+        let shim = ensure_kiwi_shim(&self.home);
+        let mut parent: Vec<(String, String)> = std::env::vars().collect();
+        if let Some(p) = ask.path.as_deref().filter(|p| !p.is_empty()) {
+            let sep = if cfg!(windows) { ";" } else { ":" };
+            let merged = if daemon_path.is_empty() {
+                p.to_string()
+            } else {
+                format!("{p}{sep}{daemon_path}")
+            };
+            parent.retain(|(k, _)| !k.eq_ignore_ascii_case("PATH"));
+            parent.push(("PATH".into(), merged));
+        }
+        let mut seat: Vec<(&str, &str)> = vec![
             ("CHANNELS_HOME", home.as_str()),
             ("KIWI_HOME", home.as_str()),
             ("CHANNELS_CHANNEL", ask.channel.as_str()),
@@ -70,7 +223,20 @@ impl Supervised {
             ("CHANNELS_AS", ask.agent.as_str()),
             ("KIWI_AS", ask.agent.as_str()),
         ];
-        spec.env = kiwi_harness::env::agent_env(std::env::vars(), &seat, None);
+        if let Some(tok) = ask.token.as_deref().filter(|t| !t.is_empty()) {
+            seat.push(("KIWI_SEAT_TOKEN", tok));
+            seat.push(("CHANNELS_SEAT_TOKEN", tok));
+        }
+        if ask.headless {
+            seat.push(("KIWI_HEADLESS", "1"));
+        }
+        if let Some(r) = ask.relay.as_deref().filter(|r| !r.is_empty()) {
+            seat.push(("KIWI_RELAY", r));
+        }
+        for (k, v) in &ask.extra_env {
+            seat.push((k.as_str(), v.as_str()));
+        }
+        spec.env = kiwi_harness::env::agent_env(parent, &seat, shim.as_deref());
         Ok(spec)
     }
 }
@@ -78,21 +244,59 @@ impl Supervised {
 impl Harness for Supervised {
     fn wake(&self, ask: WakeAsk) -> Result<(), String> {
         if ask.harness == "none" {
+            // A joined seat: its harness runs outside the daemon, woken the way its record
+            // says (wake.ts seatWakes), only for what it hasn't read.
+            if ask.why == "unread messages" && tokio::runtime::Handle::try_current().is_ok() {
+                let (runners, home) = (self.runners.clone(), self.home.clone());
+                tokio::spawn(async move {
+                    let unread = match runners.wanted(&ask.channel, &ask.agent).await {
+                        Some(w) => w.unread,
+                        None => return,
+                    };
+                    if unread > 0 {
+                        crate::seat_wake::wake(&home, &ask.channel, &ask.agent, unread, 0).await;
+                    }
+                });
+            }
             return Ok(());
         }
         let kind = HarnessKind::from_str(&ask.harness)?;
         let id = agent_id(&ask.channel, &ask.agent);
+        let first = !self.added.lock().unwrap().contains(&id);
+        if !first && ask.headless && ask.unread > 0 && ask.why == "unread messages" {
+            // runner.ts nudge: a running headless agent is nudged only for what it wants
+            // now, read from its seat (a lead takes everything, others what is for them),
+            // so a lead handoff reaches it without a restart.
+            let (sup, runners) = (self.sup.clone(), self.runners.clone());
+            tokio::spawn(async move {
+                let mut ask = ask;
+                if let Some(w) = runners.wanted(&ask.channel, &ask.agent).await {
+                    if w.unread == 0 {
+                        return;
+                    }
+                    ask.unread = w.unread;
+                    ask.lead = w.lead;
+                }
+                runners.delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
+                sup.deliver(id, nudge(&ask));
+            });
+            return Ok(());
+        }
         if self.added.lock().unwrap().insert(id.clone()) {
+            self.active.lock().unwrap().insert(id.clone());
             match self.spec(&ask, kind) {
                 Ok(spec) => self
                     .sup
                     .add(id.clone(), Launch::Headless(spec), ask.session.clone()),
                 Err(e) => {
                     self.added.lock().unwrap().remove(&id);
+                    self.active.lock().unwrap().remove(&id);
                     return Err(e);
                 }
             }
         }
+        self.runners
+            .delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
         self.sup.deliver(id, nudge(&ask));
         Ok(())
     }
@@ -103,10 +307,122 @@ impl Harness for Supervised {
             self.sup.end(id);
         }
     }
+
+    fn mid_turn(&self, channel: &str, agent: &str) -> bool {
+        self.runners.busy(&agent_id(channel, agent))
+    }
+
+    fn seat_gone(&self, channel: &str, agent: &str, token: Option<&str>) {
+        self.park(channel, agent);
+        append_agent_log(
+            &self.home,
+            agent,
+            &format!("{agent} in {channel} lost its seat; stopping its harness"),
+        );
+        let Some(token) = token.filter(|t| !t.is_empty()) else {
+            return;
+        };
+        let key = crate::hooks::seats::key_of(token);
+        let _ = crate::hooks::config::update(&self.home, |cfg| {
+            kiwi_core::seat_hold::release(cfg, channel, agent, &key, |_| false)
+        });
+    }
+
+    fn is_live(&self, channel: &str, agent: &str) -> bool {
+        let id = agent_id(channel, agent);
+        self.active.lock().unwrap().contains(&id)
+    }
+
+    fn ended_notify(&self) -> Option<Arc<Notify>> {
+        Some(self.ended.clone())
+    }
 }
 
-async fn keep_sessions(store: Store, mut events: mpsc::UnboundedReceiver<SupEvent>) {
+#[allow(clippy::too_many_arguments)]
+async fn keep_sessions(
+    home: PathBuf,
+    store: Store,
+    mut events: mpsc::UnboundedReceiver<SupEvent>,
+    active: Arc<Mutex<HashSet<String>>>,
+    ended: Arc<Notify>,
+    runners: crate::runner_live::Runners,
+    sup: Supervisor,
+    renudge_ms: u64,
+) {
     while let Some(e) = events.recv().await {
+        if let SupEvent::Agent { agent, event } = &e {
+            runners.event(agent, event);
+            if matches!(event, AgentEvent::TurnEnd { .. }) {
+                let (sup, id) = (sup.clone(), agent.clone());
+                let (r, home) = (runners.clone(), home.clone());
+                runners.after_turn(agent, renudge_ms, home.clone(), move |unread, lead| {
+                    let text = headless_nudge(unread, lead);
+                    if let Some((_, name)) = split(&id) {
+                        append_agent_log(&home, name, &format!("nudging {name} again: {text}"));
+                    }
+                    r.renudged(&id);
+                    sup.deliver(id.clone(), text);
+                });
+            }
+        }
+        if let SupEvent::Stalled { agent, quiet } = &e
+            && let Some((_, name)) = split(agent)
+        {
+            append_agent_log(
+                &home,
+                name,
+                &format!(
+                    "{} gave no sign of life for {}s in a turn; restarting it",
+                    runners.provider(agent),
+                    quiet.as_secs()
+                ),
+            );
+        }
+        if let SupEvent::Stuck { agent, stalls } = &e
+            && let Some((channel, name)) = split(agent)
+        {
+            let provider = runners.provider(agent);
+            let log = home.join("agents").join("logs").join(format!("{name}.log"));
+            let text = format!(
+                "**{name} is stuck.** Its {provider} hung {stalls} times on the same work, so Kiwi stopped restarting it. It starts again when something new comes in. Its log: `{}`",
+                log.display()
+            );
+            let (r, channel, name) = (runners.clone(), channel.to_string(), name.to_string());
+            tokio::spawn(async move {
+                let lead = r.wanted(&channel, &name).await.and_then(|w| w.lead_name);
+                r.tell(&channel, &name, lead, text);
+            });
+        }
+        if let SupEvent::Ended { agent } = &e {
+            runners.forget(agent);
+            active.lock().unwrap().remove(agent);
+            ended.notify_waiters();
+            continue;
+        }
+        match &e {
+            SupEvent::Agent { agent, event } => {
+                if let Some((_, name)) = split(agent) {
+                    append_agent_log(&home, name, &event.log_line());
+                }
+            }
+            SupEvent::Failed { agent, error } => {
+                if let Some((_, name)) = split(agent) {
+                    append_agent_log(&home, name, &format!("harness didn't start: {error}"));
+                }
+            }
+            SupEvent::Stuck { agent, stalls } => {
+                if let Some((_, name)) = split(agent) {
+                    append_agent_log(
+                        &home,
+                        name,
+                        &format!(
+                            "hung {stalls} times on the same work; not restarting it until something new comes in"
+                        ),
+                    );
+                }
+            }
+            _ => {}
+        }
         let (id, session) = match &e {
             SupEvent::Agent {
                 agent,
@@ -132,6 +448,7 @@ async fn keep_sessions(store: Store, mut events: mpsc::UnboundedReceiver<SupEven
         let Some((channel, agent)) = split(id) else {
             continue;
         };
+        sync_runner_session(&home, channel, agent, session.as_deref());
         if let Ok(rows) = store.agents() {
             if let Some(mut row) = rows
                 .into_iter()
@@ -160,12 +477,17 @@ mod tests {
             brief: None,
             unread,
             why: "unread messages".into(),
+            ..Default::default()
         }
     }
 
     #[tokio::test(flavor = "current_thread")]
     async fn seat_only_agents_need_no_harness_and_unknown_ones_say_so() {
-        let s = Supervised::start("/tmp/h".into(), Store::memory().unwrap());
+        let s = Supervised::start(
+            "/tmp/h".into(),
+            Store::memory().unwrap(),
+            Default::default(),
+        );
         assert!(s.wake(ask("none", 1)).is_ok());
         assert!(
             s.wake(ask("vim", 1))

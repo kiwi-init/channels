@@ -3,6 +3,7 @@
 //! session in the daemon; what was shown moves its cursor.
 
 use super::marks::{Marks, context_used};
+use crate::doc_wakes::DocWakes;
 use crate::session::state::Session;
 use crate::store::Store;
 use kiwi_core::agent_brief::{Brief, brief_text};
@@ -25,8 +26,8 @@ pub struct UnreadText {
 }
 
 /// answer.ts unreadText: this seat's unread messages as delivered lines, within `max`.
-/// What was shown is committed (the cursor moves past it) before returning. Doc wakes
-/// aren't read here yet.
+/// Its pending doc wakes follow the messages. What was shown is committed (the cursor
+/// moves past it, the doc wakes are told) before returning.
 pub async fn unread_text(
     s: &mut Session,
     store: &Store,
@@ -34,15 +35,22 @@ pub async fn unread_text(
     max: i64,
     d: &Delivery,
     now: i64,
+    session: Option<&str>,
 ) -> Result<UnreadText, crate::session::relay_api::Refusal> {
     let u = s.unread(store, now, d).await?;
     let me = s.me().to_string();
-    let t = text::unread_text(&u.messages, &[], &u.state, &me, mc, max, now);
+    let wakes = DocWakes::new(&s.home, &s.alias, &me);
+    let docs = wakes.pending();
+    let t = text::unread_text(&u.messages, &docs, &u.state, &me, mc, max, now);
     if t.messages == u.messages.len() {
         s.commit(store, &u, None).await;
     } else if let Some(last) = u.messages.get(t.messages.wrapping_sub(1)) {
         s.commit(store, &u, Some(last.seq)).await;
     }
+    let seqs: Vec<i64> = u.messages[..t.messages].iter().map(|m| m.seq).collect();
+    crate::session::resolve::note_heard(&s.home, session, &s.alias, &me, &seqs);
+    let shown: Vec<String> = docs[..t.docs].iter().map(|w| w.block.clone()).collect();
+    let _ = wakes.tell(&shown);
     Ok(UnreadText {
         text: t.text,
         messages: t.messages,
@@ -189,7 +197,7 @@ pub async fn prompt(
     let head = text::prompt_head(&s.alias);
     let persona = persona_news(s, store, t, mc, MAX_CONTEXT.min(budget), now).await;
     let max = (MAX_CONTEXT.min(budget) - len(&head) - 1 - room(persona.as_deref())).max(0);
-    let unread = unread_text(s, store, mc, max, d, now)
+    let unread = unread_text(s, store, mc, max, d, now, t.session)
         .await
         .map(|u| u.text)
         .unwrap_or_default();
@@ -265,7 +273,7 @@ pub async fn start(
     };
     let max = budgets.unread(reentry.as_deref().map_or(0, len));
     let unread = if max > 0 {
-        unread_text(s, store, f.mc, max, &Delivery::default(), now)
+        unread_text(s, store, f.mc, max, &Delivery::default(), now, t.session)
             .await
             .map(|u| u.text)
             .unwrap_or_default()
@@ -310,7 +318,10 @@ pub async fn stop(
         let unread = s
             .unread(store, now, d)
             .await
-            .is_ok_and(|u| !u.messages.is_empty());
+            .is_ok_and(|u| !u.messages.is_empty())
+            || !DocWakes::new(&s.home, &s.alias, s.me())
+                .pending()
+                .is_empty();
         let follow = text::cursor_follow(&s.alias, mc, unread, rearm, budget);
         return (!follow.is_empty()).then_some(follow);
     }
@@ -329,7 +340,7 @@ pub async fn stop(
         budget,
     );
     let unread = if max > 0 {
-        unread_text(s, store, mc, max, d, now).await.ok()
+        unread_text(s, store, mc, max, d, now, t.session).await.ok()
     } else {
         None
     };

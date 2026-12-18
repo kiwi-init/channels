@@ -24,8 +24,10 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { liveOf } from "~/doing"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
+import { composing } from "~/chat/send-keys"
 import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
+import { motionOk } from "~/kit/motion"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
@@ -307,7 +309,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     }
     return { over: best.over, pull: best.pull }
   }
-  const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
+  const still = !motionOk()
   const step = (now: number) => {
     const g = live.current
     if (!g) return
@@ -620,15 +622,14 @@ export function RoutingPage({ channel }: { channel: Channel }) {
               className={cx("v2-hand-card", on && "is-on", state === "off" && "is-off", target.kind === "harness" && "is-spawn", card?.id === id && !card.from && "is-lifted")}
               style={fan(i, targets.length)}
               aria-pressed={on}
-              aria-label={t("v2.route.connect", { role: roleWord(picked), target: targetName(target) })}
+              aria-description={t("v2.route.connect", { role: roleWord(picked), target: targetName(target) })}
               onPointerDown={grab(id, null)}
               onClick={(e) => {
                 if (e.detail === 0) toggle(picked, target)
               }}
             >
               <HarnessLogo harness={target.kind === "agent" ? target.person.harness : target.id} size={22} />
-              <span className="v2-hand-card-name">{targetName(target)}</span>
-              <span className={cx("v2-hand-card-meta", state === "busy" && "is-live")}>{cardMeta(target)}</span>
+              <span className="v2-hand-card-name">{targetName(target)}</span> <span className={cx("v2-hand-card-meta", state === "busy" && "is-live")}>{cardMeta(target)}</span>{" "}
               <span className="v2-hand-card-where">{where.length ? where.join(", ") : t("v2.hand.none")}</span>
             </button>
           )
@@ -769,6 +770,7 @@ function RenameRole({ name, taken, onDone }: { name: string; taken: readonly str
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setText(e.target.value)}
       onKeyDown={(e) => {
+        if (composing(e)) return
         if (e.key === "Enter") {
           e.preventDefault()
           e.stopPropagation()

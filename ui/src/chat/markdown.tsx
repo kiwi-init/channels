@@ -401,7 +401,9 @@ export default function Markdown({ markdown, at, onMention, onTask, onMessage, o
     }
     for (const pre of box.current?.querySelectorAll<HTMLElement>("pre[aria-label]") ?? []) {
       const lang = /^Code block(?:: (.+))?$/.exec(pre.getAttribute("aria-label") ?? "")
-      if (lang) pre.setAttribute("aria-label", lang[1] ? t("chat.markdown.code.block.lang", { lang: lang[1] }) : t("chat.markdown.code.block"))
+      if (!lang) continue
+      pre.removeAttribute("aria-label")
+      pre.setAttribute("aria-description", lang[1] ? t("chat.markdown.code.block.lang", { lang: lang[1] }) : t("chat.markdown.code.block"))
     }
     for (const check of box.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"][aria-label^="Task: "]') ?? [])
       check.setAttribute("aria-label", t("chat.markdown.task", { text: (check.getAttribute("aria-label") ?? "").slice(6) }))

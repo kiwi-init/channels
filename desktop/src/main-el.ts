@@ -4,7 +4,6 @@ import path from "node:path";
 import {
   app,
   BrowserWindow,
-  crashReporter,
   dialog,
   ipcMain,
   nativeTheme,
@@ -20,6 +19,7 @@ import {
 
 import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
 import { keepDaemon } from "./bundled-daemon.ts";
+import { keepLinuxEntry } from "./linux-entry.ts";
 import { stopCliWork } from "./cli.ts";
 import { closeAction } from "./close-action.ts";
 import { handleDeepLink, JOIN_SCHEME } from "./deep-links.ts";
@@ -36,12 +36,12 @@ import { keysController, type KeysFrame, type KeysWorker } from "./keys-controll
 import { elKeySources, keyService } from "./keys-el.ts";
 import { answerKeys } from "./keys-host.ts";
 import type { FromWorker } from "./keys-shim.ts";
-import { catchMainErrors, logMainError } from "./main-log.ts";
+import { catchMainErrors, logMainError, logMainLine } from "./main-log.ts";
 import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store } from "./store.ts";
-import { startUpdates, updateState } from "./updater.ts";
+import { runningAppImage, startUpdates, updateState } from "./updater.ts";
 import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault } from "./store-sealed.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
@@ -54,6 +54,7 @@ declare const KIWI_EL_TEST: boolean;
 const IDENTIFIER = KIWI_EL_IDENTIFIER;
 const MAX_DROPPED = 20;
 const mac = process.platform === "darwin";
+const UNUSED_WEB_FEATURES = ["DIPS", "CompressionDictionaryTransport"];
 
 const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.env[name] || undefined : undefined);
 
@@ -64,14 +65,13 @@ const search = (): string => (v2Offered(trackOf(store.track, app.getVersion()), 
 app.setName("Channels");
 app.setPath("userData", path.join(dataDir, "web"));
 app.setAppLogsPath(path.join(dataDir, "logs"));
-app.setPath("crashDumps", path.join(dataDir, "crashes"));
-crashReporter.start({ uploadToServer: false });
 
 protocol.registerSchemesAsPrivileged([{ scheme: PAGE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
 
 const host = elHost(IDENTIFIER, dataDir);
 useHost(host);
 catchMainErrors();
+app.commandLine.appendSwitch("disable-features", UNUSED_WEB_FEATURES.join(","));
 
 const linkIn = (argv: readonly string[]): string | undefined => argv.find((a) => a.startsWith(`${JOIN_SCHEME}://`));
 
@@ -94,7 +94,20 @@ async function openTheStore(): Promise<void> {
   if (fromEnv("KIWI_EL_TEST_STORE") === "1") return openStore(testVault(dataDir));
   const opened = await openSealedStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
   openStore(v2Vault(opened));
-  for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainError(new Error(note));
+  for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainLine(note);
+}
+
+function keepMenuEntry(): void {
+  const appImage = runningAppImage();
+  if (!appImage) return;
+  try {
+    const entry = keepLinuxEntry(appImage, IDENTIFIER);
+    if (entry.kind === "skipped") console.log(`Channels: no desktop entry written: ${entry.why}`);
+    else if (entry.wrote.length) console.log(`Channels: the desktop entry now starts ${appImage}: wrote ${entry.wrote.join(", ")}`);
+  } catch (e) {
+    // A home that can't take the entry still runs the app; main.log keeps why.
+    logMainError(e);
+  }
 }
 
 let toPage: (frame: KeysFrame) => void = () => {};
@@ -214,6 +227,8 @@ function showWindow(): void {
   else host.showWindow();
 }
 
+const linuxIcon = (): string | undefined => [path.join(process.resourcesPath, "icon.png"), path.join(app.getAppPath(), "icon.png")].find((f) => fs.existsSync(f));
+
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     title: "Channels",
@@ -223,7 +238,7 @@ function createWindow(): BrowserWindow {
     minHeight: WINDOW_SIZE.minHeight,
     show: false,
     backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
-    ...(mac ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: TRAFFIC_LIGHTS } : process.platform === "linux" ? { frame: false } : { autoHideMenuBar: true }),
+    ...(mac ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: TRAFFIC_LIGHTS } : process.platform === "linux" ? { frame: false, icon: linuxIcon() } : { autoHideMenuBar: true }),
     webPreferences: {
       preload: path.join(app.getAppPath(), "preload.cjs"),
       sandbox: true,
@@ -322,6 +337,7 @@ else {
   });
   void app.whenReady().then(async () => {
     fs.mkdirSync(dataDir, { recursive: true });
+    void fs.promises.rm(path.join(dataDir, "crashes"), { recursive: true, force: true }).catch(() => undefined);
     await openTheStore();
     const relay = normalizeRelay(fromEnv("KIWI_EL_RELAY") ?? "");
     if (relay && !brokenStore()) mutate((s) => void (s.relayUrl = relay));
@@ -331,6 +347,7 @@ else {
     listen();
     void keepDaemon(() => quitting).catch(logMainError);
     setMenu(appMenu(process.platform, app.isPackaged), act);
+    if (app.isPackaged && process.platform === "linux") keepMenuEntry();
     if (app.isPackaged) app.setAsDefaultProtocolClient(JOIN_SCHEME);
     powerMonitor.on("resume", () => keys.tell({ type: "nudge" }));
     nativeTheme.on("updated", () => page?.win.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors)));
@@ -339,13 +356,19 @@ else {
     createWindow();
     const link = linkIn(process.argv);
     if (link) handleDeepLink(link);
-    const tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());
+    let tray: ReturnType<typeof makeTray> | null = null;
+    try {
+      tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());
+    } catch (e) {
+      // Without a tray the app still checks for updates, and closing the window quits it instead of hiding it out of reach.
+      logMainError(e);
+    }
     startUpdates((u) => {
       host.push("update", u);
-      tray.refresh(u);
+      tray?.refresh(u);
     });
-    attachTrayUnread((count) => tray.unread(count));
-    if (process.platform === "linux") hideOnClose = closeAction(await linuxTrayHost(), process.env) === "hide";
-    else hideOnClose = true;
+    attachTrayUnread((count) => tray?.unread(count));
+    if (process.platform === "linux") hideOnClose = tray !== null && closeAction(await linuxTrayHost(), process.env) === "hide";
+    else hideOnClose = mac || tray !== null;
   });
 }

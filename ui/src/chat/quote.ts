@@ -2,6 +2,7 @@ import { preview } from "~/chat/preview"
 import { store } from "~/live/value"
 import type { Message } from "~/model"
 import { wordsRaw } from "~/words"
+import { cutText } from "~/kit/cut-text"
 
 export const MAX_EXCERPT = 600
 
@@ -11,7 +12,7 @@ export function cleanExcerpt(selected: string): string {
     .replace(/[ \t ]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
-  return text.length > MAX_EXCERPT ? `${text.slice(0, MAX_EXCERPT - 1).trimEnd()}…` : text
+  return text.length > MAX_EXCERPT ? `${cutText(text, MAX_EXCERPT - 1).trimEnd()}…` : text
 }
 
 export function withExcerpt(excerpt: string, comment: string): string {

@@ -14,7 +14,7 @@ if (!existsSync(join(dist, "index.html"))) throw new Error(`no index.html in ${d
 const CLICKABLE = "button, input, textarea, select, a[href], [role=option], [role=button], [role=tab], [tabindex]";
 
 const server = serveDist(dist);
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
 const fails: string[] = [];
 const expect = (ok: boolean, what: string) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}`);

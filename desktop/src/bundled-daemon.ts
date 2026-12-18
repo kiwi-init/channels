@@ -16,7 +16,9 @@ import { requirePerson, store, upsertComputer } from "./store.ts";
 
 function bundledKiwi(): string {
   const exe = process.platform === "win32" ? "kiwi.exe" : "kiwi";
-  for (const name of [`${exe}.zst`, "kiwi.js", exe]) {
+  // The Rust CLI (channels[.exe].zst) when the app carries it, else the TypeScript kiwi.
+  const rust = process.platform === "win32" ? "channels.exe" : "channels";
+  for (const name of [`${rust}.zst`, `${exe}.zst`, "kiwi.js", exe]) {
     const fromPkg = path.join(host().app.path("resources"), name);
     if (host().app.packaged() && fs.existsSync(fromPkg)) return fromPkg;
   }
@@ -57,7 +59,16 @@ export async function kiwiCli(): Promise<string> {
 
 const outdated = (hello: HelloResult): boolean => !!kiwiBin && compareVersions(hello.version, kiwiBin.version) < 0;
 
-async function ensureDaemon(): Promise<HelloResult | null> {
+let starting: Promise<HelloResult | null> | null = null;
+
+function ensureDaemon(): Promise<HelloResult | null> {
+  starting ??= startDaemon().finally(() => {
+    starting = null;
+  });
+  return starting;
+}
+
+async function startDaemon(): Promise<HelloResult | null> {
   const home = kiwiHome();
   const running = await daemonHello(home);
   if (running && !outdated(running)) return running;
@@ -109,7 +120,7 @@ export async function adoptDaemon(listComputer: ListComputer): Promise<ComputerV
 
 async function keepOwnCli(): Promise<KeptCli> {
   const kept = await keepCli(bundledKiwi(), host().app.version(), undefined, undefined, host().app.packaged() ? appBun() : null);
-  if (!kept.homebrew) ensureOnPath();
+  if (!kept.homebrew) ensureOnPath((line) => noteDaemon(line));
   kiwiBin = !kept.unsure && (!kept.homebrew || compareVersions(kept.version, host().app.version()) >= 0) ? kept : { path: await runnableKiwi(), version: host().app.version() };
   return kept;
 }

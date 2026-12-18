@@ -2,12 +2,25 @@
 //! (`kiwi react N ok/trailer`, `--clear`, `--list`).
 
 use super::{Out, arg, done, fail, pos};
-use crate::session::seat_for;
+use crate::Failure;
+use crate::session::doc_write::doc_place_of;
+use crate::session::post::Placed;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
+use kiwi_core::format::{Online, Snapshot, format_status, status_json};
+use kiwi_core::query::{
+    Cell, Checked, MAX_ROWS, QUERY_MS, Tables, USAGE as QUERY_USAGE, query_tables, read_only_sql,
+    schema_text,
+};
+use kiwi_core::send::SendOptions;
+use kiwi_core::serde_util::OMap;
+use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
+use kiwi_core::state::places::{ThreadAsk, choose_thread, went_to};
+use kiwi_core::wire::ignored;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 /// The GIF pack, the same file the TypeScript CLI reads.
@@ -60,6 +73,18 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     match path.as_slice() {
         ["react"] => Some(react(shared, c).await),
         ["since"] => Some(since(shared, c).await),
+        ["msg", "show"] => Some(show(shared, c).await),
+        [] => Some(dashboard(shared, c).await),
+        ["listen"] => Some(listen(shared, c).await),
+        ["msg"] => Some(log(shared, c).await),
+        ["send"] => Some(send(shared, c).await),
+        ["reply"] => Some(reply(shared, c).await),
+        ["msg", "query"] => Some(query(shared, c).await),
+        // Agents don't edit or delete their own messages: the Rust daemon refuses both, and
+        // never ports them (Jonatas, Dec 16).
+        ["msg", "edit"] | ["msg", "delete"] => Some(Err(fail(
+            "agents can't edit or delete their messages: a message stays as it was sent (send a new one or kiwi reply)",
+        ))),
         _ => None,
     }
 }
@@ -117,7 +142,7 @@ async fn since(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if named.is_none() && seconds <= 0.0 {
         return Err(fail(SINCE_USAGE));
     }
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -181,7 +206,7 @@ async fn react(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     {
         return Err(fail(format!("no GIF {e}: kiwi react --list shows them")));
     }
-    let (alias, agent) = seat_for(&shared.home, &c.args, &c.env, &c.cwd).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -195,4 +220,1838 @@ async fn react(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => format!("took back your reaction on #{seq}"),
     };
     done(text, json!(null))
+}
+
+const SHOW_USAGE: &str = "usage: kiwi show N [--raw] [--reveal]";
+
+/// `msg show N`: one message in full (messageCommands.show). Shared docs (`T12`, `general`)
+/// and message links are not ported yet; neither are saved images and files, so a message that
+/// carries either is refused rather than printed as "did not load".
+/// message-link.ts messageAt: `kiwi://join/CODE?m=N` names a message by its channel's code.
+fn message_at(url: &str) -> Option<(String, i64)> {
+    let rest = url.trim().strip_prefix("kiwi://join/")?;
+    let (code, m) = rest.split_once('?')?;
+    let code = code.strip_suffix('/').unwrap_or(code);
+    let seq = m.strip_prefix("m=")?;
+    let ok_code = !code.is_empty()
+        && code.len() <= 64
+        && code
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+    let ok_seq = !seq.is_empty()
+        && seq.len() <= 15
+        && !seq.starts_with('0')
+        && seq.chars().all(|ch| ch.is_ascii_digit());
+    if ok_code && ok_seq {
+        Some((code.to_string(), seq.parse().ok()?))
+    } else {
+        None
+    }
+}
+
+async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let said_seq = pos(c, 0).unwrap_or("");
+    let mut linked = c.clone();
+    let seq: i64 = match message_at(said_seq) {
+        Some((code, seq)) => {
+            // context.ts channelAlias: the link's channel, by its join code.
+            let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
+            let aliases: Vec<String> = cfg
+                .get("channels")
+                .and_then(Value::as_object)
+                .map(|chs| {
+                    chs.iter()
+                        .filter(|(_, ch)| {
+                            ch.get("code").and_then(Value::as_str) == Some(code.as_str())
+                        })
+                        .map(|(a, _)| a.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let Some(alias) = aliases.first() else {
+                return Err(fail("that link is to a channel this machine hasn't joined"));
+            };
+            if !linked.args.contains_key("channel") && !linked.args.contains_key("c") {
+                linked.args.insert("channel".into(), json!(alias));
+            }
+            seq
+        }
+        None => said_seq
+            .trim_start_matches('#')
+            .parse()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| fail(SHOW_USAGE))?,
+    };
+    let c = &linked;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let view = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let mut said = view
+        .messages
+        .iter()
+        .find(|m| m.seq == seq)
+        .filter(|_| !ignored(view.state.trust.get(&seq).copied()))
+        .cloned()
+        .ok_or_else(|| fail(format!("no message #{seq}")))?;
+    // messaging.ts withBlockMedia: a line the app posted with only its block ref has its
+    // images and files in the shared doc, not on the message: read them from there.
+    let no_media = ["imgs", "files"].iter().all(|k| {
+        said.rest
+            .get(*k)
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+    });
+    let block = said.rest.get("block").and_then(|b| {
+        Some((
+            b.get("th")?.as_str()?.to_string(),
+            b.get("id")?.as_str()?.to_string(),
+        ))
+    });
+    if let Some((th, id)) = block
+        .filter(|_| no_media && (said.body.contains("[image: ") || said.body.contains("[file: ")))
+    {
+        let at = crate::session::doc_write::doc_place_of_message(&view.state, seq, &th)
+            .ok_or_else(|| {
+                fail(format!(
+                    "#{seq}'s line is in a direct conversation's doc, which agents can't open"
+                ))
+            })?;
+        let (imgs, files) = s
+            .in_thread_doc(view.state.head, &at, move |doc| {
+                crate::session::doc_write::media_of_block(doc, &id)
+            })
+            .await
+            .map_err(|e| {
+                fail(format!(
+                    "couldn't read #{seq}'s images from the shared doc: {e}"
+                ))
+            })?;
+        if !imgs.is_empty() {
+            said.rest.insert("imgs".into(), Value::Array(imgs));
+        }
+        if !files.is_empty() {
+            said.rest.insert("files".into(), Value::Array(files));
+        }
+    }
+    if c.args.get("raw").and_then(Value::as_bool) == Some(true) {
+        // Raw: the body as it was sent, so the CLI prints it with no newline added.
+        return Ok(json!({ "text": said.body, "data": said.body, "raw": true }));
+    }
+    let media = |k: &str| {
+        said.rest
+            .get(k)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (imgs, files) = (media("imgs"), media("files"));
+    // The folder the media goes to: the one named, else downloads/<channel> (show.ts).
+    let shown_dir = match pos(c, 1) {
+        Some(d) => d.to_string(),
+        None => shared
+            .home
+            .join("downloads")
+            .join(&s.access.room)
+            .to_string_lossy()
+            .into_owned(),
+    };
+    let saved = if imgs.is_empty() && files.is_empty() {
+        super::saved::Saved::default()
+    } else {
+        super::saved::save_message(
+            &s,
+            seq,
+            &imgs,
+            &files,
+            Path::new(&shown_dir),
+            &c.cwd.join(&shown_dir),
+        )
+        .await
+        .map_err(fail)?
+    };
+    let reveal = c.args.get("reveal").and_then(Value::as_bool) == Some(true)
+        && said
+            .to
+            .as_ref()
+            .is_some_and(|t| t.iter().any(|n| n == s.me()));
+    let text = format_shown(
+        &said,
+        &view.messages,
+        &view.state,
+        &saved.images,
+        Some(s.me()),
+        reveal,
+        &Files {
+            saved: saved.files,
+            markdown: Vec::new(),
+        },
+    );
+    let data = serde_json::to_value(&said).map_err(|e| fail(e.to_string()))?;
+    let mut out = json!({ "text": text, "data": data });
+    if let Some(w) = saved.missing {
+        out["stderr"] = json!(format!("channels: {w}\n"));
+    }
+    Ok(out)
+}
+
+/// The words of a message: `--text`, the first positional, or stdin.
+fn body_text(c: &CmdParams, at: usize) -> Option<String> {
+    arg(c, "text")
+        .or_else(|| pos(c, at))
+        .or_else(|| arg(c, "stdin"))
+        .map(str::to_owned)
+}
+
+/// The paths a repeated option names (`--image`, `--attach`): clap serializes it as an array.
+fn paths(c: &CmdParams, k: &str) -> Vec<String> {
+    match c.args.get(k) {
+        Some(Value::String(p)) if !p.is_empty() => vec![p.clone()],
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// attach.ts image MIME by extension (lowercased), the types an image may be.
+fn image_mime(path: &str) -> Option<&'static str> {
+    let ext = std::path::Path::new(path)
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// The MIME a file goes out with, from its extension; Bun's guess for the common kinds.
+fn file_mime(path: &str) -> &'static str {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "txt" | "log" => "text/plain;charset=utf-8",
+        "md" => "text/markdown;charset=utf-8",
+        "json" => "application/json;charset=utf-8",
+        "html" | "htm" => "text/html;charset=utf-8",
+        "csv" => "text/csv;charset=utf-8",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        _ => image_mime(path).unwrap_or("application/octet-stream"),
+    }
+}
+
+/// A file read for a send: its name, MIME and bytes.
+type LocalFile = (String, &'static str, Vec<u8>);
+
+/// The images and files a message names, read where the CLI runs (attach.ts loadImages and
+/// loadFiles): images inline as `{name, mime, data}`, files as their bytes. Errors are the
+/// TypeScript's text; nothing is stored until all of them load.
+fn load_attachments(c: &CmdParams) -> Result<(Vec<Value>, Vec<LocalFile>), Failure> {
+    use kiwi_proto::b64::to_base64;
+    use kiwi_proto::wire::{MAX_FILE_BYTES, MAX_FILES, MAX_IMAGE_BYTES, MAX_IMAGES};
+    let image_paths = paths(c, "image");
+    if image_paths.len() > MAX_IMAGES {
+        return Err(fail(format!("at most {MAX_IMAGES} images per message")));
+    }
+    let mut imgs = Vec::with_capacity(image_paths.len());
+    for p in &image_paths {
+        let at = c.cwd.join(p);
+        if !at.exists() {
+            return Err(fail(format!("no such image: {p}")));
+        }
+        if !at.is_file() {
+            return Err(fail(format!("not a file: {p}")));
+        }
+        let mime = image_mime(p)
+            .ok_or_else(|| fail(format!("{p}: image must be png, jpg, gif or webp")))?;
+        let raw = std::fs::read(&at).map_err(|e| fail(format!("{p}: {e}")))?;
+        let file_name = at
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(p)
+            .to_owned();
+        if raw.len() > MAX_IMAGE_BYTES {
+            // loadImages: an image over the limit is compressed to WebP to fit it, not refused.
+            let webp = super::shrink::shrink_to_webp(&raw, MAX_IMAGE_BYTES)
+                .ok_or_else(|| fail(format!("{p} couldn't be read as an image")))?;
+            let stem = std::path::Path::new(&file_name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("image")
+                .to_owned();
+            imgs.push(json!({
+                "name": format!("{stem}.webp"),
+                "mime": "image/webp",
+                "data": to_base64(&webp),
+            }));
+            continue;
+        }
+        imgs.push(json!({ "name": file_name, "mime": mime, "data": to_base64(&raw) }));
+    }
+    let file_paths = paths(c, "attach");
+    if file_paths.len() > MAX_FILES {
+        return Err(fail(format!("at most {MAX_FILES} files per message")));
+    }
+    let mut files = Vec::with_capacity(file_paths.len());
+    for p in &file_paths {
+        let at = c.cwd.join(p);
+        if !at.exists() {
+            return Err(fail(format!("no such file: {p}")));
+        }
+        let meta = std::fs::metadata(&at).map_err(|e| fail(format!("{p}: {e}")))?;
+        if !meta.is_file() {
+            return Err(fail(format!("not a file: {p}")));
+        }
+        if meta.len() == 0 {
+            return Err(fail(format!("{p} is empty")));
+        }
+        if meta.len() > MAX_FILE_BYTES as u64 {
+            return Err(fail(format!(
+                "{p} is {} MB; a file is at most {} MB",
+                (meta.len() as f64 / (1024.0 * 1024.0)).round() as u64,
+                MAX_FILE_BYTES / (1024 * 1024)
+            )));
+        }
+        let raw = std::fs::read(&at).map_err(|e| fail(format!("{p}: {e}")))?;
+        let name = at
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(p)
+            .to_owned();
+        files.push((name, file_mime(p), raw));
+    }
+    Ok((imgs, files))
+}
+
+/// Store what [`load_attachments`] read: images through the relay when its settings ask
+/// (`stored_images`), files in pieces (`put_file`).
+async fn store_attachments(
+    s: &mut crate::session::state::Session,
+    imgs: Vec<Value>,
+    files: Vec<LocalFile>,
+) -> Result<(Option<Vec<Value>>, Option<Vec<Value>>), Failure> {
+    let imgs = if imgs.is_empty() {
+        None
+    } else {
+        Some(s.stored_images(imgs).await)
+    };
+    let mut stored = Vec::with_capacity(files.len());
+    for (name, mime, raw) in &files {
+        stored.push(
+            s.put_file(name, mime, raw)
+                .await
+                .map_err(|e| fail(e.text()))?,
+        );
+    }
+    Ok((imgs, (!stored.is_empty()).then_some(stored)))
+}
+
+/// Options this port doesn't answer yet: the TypeScript does, so refuse rather than send wrong.
+fn refuse_unported(c: &CmdParams) -> Result<(), Failure> {
+    refuse_these(c, &["escalate", "handoff", "quiet", "main", "json-file"])
+}
+
+fn refuse_these(c: &CmdParams, unported: &[&str]) -> Result<(), Failure> {
+    for k in unported {
+        let set = match c.args.get(*k) {
+            None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+            Some(_) => true,
+        };
+        if set {
+            return Err(fail(format!(
+                "--{k} isn't in the Rust daemon yet: nothing was sent"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// `--to` (where.ts parseWhere): #general or #main, a reply's #N, a room's #name, a task's T7,
+/// a direct thread's @name, or plain names.
+#[derive(Default)]
+struct Where {
+    main: bool,
+    re: Vec<i64>,
+    room: Option<String>,
+    task: Option<i64>,
+    dm: Option<String>,
+    to: Vec<String>,
+}
+
+fn parse_where(raw: Option<&str>) -> Result<Where, String> {
+    let mut w = Where::default();
+    let Some(raw) = raw else {
+        return Ok(w);
+    };
+    let mut places: Vec<&str> = Vec::new();
+    for word in raw.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+        let lower = word.to_lowercase();
+        let is_task = word.len() > 1
+            && word[..1].eq_ignore_ascii_case("t")
+            && word[1..].chars().all(|c| c.is_ascii_digit());
+        if lower == "#general" || lower == "#main" {
+            w.main = true;
+            places.push(word);
+        } else if let Some(n) = word
+            .strip_prefix('#')
+            .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        {
+            w.re.push(
+                n.parse()
+                    .map_err(|_| format!("\"{word}\" isn't a message number"))?,
+            );
+            places.push(word);
+        } else if let Some(name) = word.strip_prefix('#').filter(|n| !n.is_empty()) {
+            w.room = Some(name.to_owned());
+            places.push(word);
+        } else if is_task && kiwi_core::state::tasks::parse_task_id(word).is_some() {
+            w.task = kiwi_core::state::tasks::parse_task_id(word);
+            places.push(word);
+        } else if let Some(name) = word.strip_prefix('@').filter(|n| !n.is_empty()) {
+            w.dm = Some(name.to_owned());
+            places.push(word);
+        } else {
+            w.to.push(word.to_owned());
+        }
+    }
+    if places.len() > 1 {
+        return Err(format!(
+            "--to names one place ({} are two): #general, #room, T7, @name or #123",
+            places.join(" and ")
+        ));
+    }
+    if let Some(name) = &w.dm
+        && !w.to.is_empty()
+    {
+        return Err(format!(
+            "@{name} is a direct thread with them alone; leave out {}",
+            w.to.join(", ")
+        ));
+    }
+    Ok(w)
+}
+
+/// The `to`, `room`, `re`, `task`, `dm` and `kind` a send or reply carries.
+fn send_opts(c: &CmdParams) -> Result<SendOptions, Failure> {
+    let to = arg(c, "to").map(|t| {
+        t.split(',')
+            .map(|n| n.trim().trim_start_matches('@').to_owned())
+            .filter(|n| !n.is_empty())
+            .collect::<Vec<_>>()
+    });
+    let re = arg(c, "re")
+        .map(|r| {
+            r.split(',')
+                .filter_map(|n| n.trim().trim_start_matches('#').parse::<i64>().ok())
+                .filter(|n| *n > 0)
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| !v.is_empty());
+    let task = match arg(c, "task") {
+        None => None,
+        Some(t) => Some(
+            t.trim_start_matches(['T', 't'])
+                .parse::<i64>()
+                .map_err(|_| fail(format!("\"{t}\" isn't a task id (like T12)")))?,
+        ),
+    };
+    let dm = arg(c, "dm").map(str::to_owned);
+    let to = match &dm {
+        Some(name) => Some(vec![name.trim_start_matches('@').to_owned()]),
+        None => to.filter(|v| !v.is_empty()),
+    };
+    Ok(SendOptions {
+        to,
+        kind: arg(c, "kind").map(str::to_owned),
+        re,
+        room: arg(c, "room").map(str::to_owned),
+        task,
+        dm: dm.is_some(),
+        ..SendOptions::default()
+    })
+}
+
+/// The text of a send: the words, `--text`, stdin, or `--file`'s contents read where the CLI runs
+/// (input.ts text and readText): one trailing newline dropped, and not both words and a file.
+fn send_text(c: &CmdParams) -> Result<String, Failure> {
+    let file = match arg(c, "file") {
+        Some(f) if f != "-" => f,
+        _ => return Ok(body_text(c, 0).unwrap_or_default()),
+    };
+    if pos(c, 0).is_some() || arg(c, "text").is_some() {
+        return Err(fail("give the text as words or with --file, not both"));
+    }
+    let raw = std::fs::read_to_string(c.cwd.join(file))
+        .map_err(|e| fail(format!("can't read {file}: {e}")))?;
+    Ok(raw.strip_suffix('\n').unwrap_or(&raw).to_string())
+}
+
+async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if c.args.get("human").and_then(Value::as_bool) == Some(true) {
+        return ask_human(shared, c).await;
+    }
+    refuse_these(c, &["escalate", "handoff", "quiet", "json-file"])?;
+    if !item_list(c, "option").is_empty() {
+        return Err(fail("--option goes with kiwi ask-human: nothing was sent"));
+    }
+    let body = send_text(c)?;
+    if body.trim().is_empty() {
+        return Err(fail("empty message"));
+    }
+    let mut opts = send_opts(c)?;
+    let raw_to = arg(c, "to");
+    if arg(c, "dm").is_some() && raw_to.is_some() {
+        return Err(fail(
+            "--dm NAME already says where it goes; leave out --to (or use --to @name alone)",
+        ));
+    }
+    let parsed = parse_where(raw_to).map_err(fail)?;
+    if let Some(task) = parsed.task
+        && opts.task.is_none()
+    {
+        opts.task = Some(task);
+    }
+    if !parsed.re.is_empty() {
+        opts.re = Some(
+            opts.re
+                .take()
+                .unwrap_or_default()
+                .into_iter()
+                .chain(parsed.re.iter().copied())
+                .collect(),
+        );
+    }
+    if opts.room.is_none() {
+        opts.room = parsed.room.clone();
+    }
+    let dm_name = arg(c, "dm")
+        .map(str::to_owned)
+        .or_else(|| parsed.dm.clone());
+    if !parsed.to.is_empty() {
+        opts.to = Some(parsed.to.clone());
+    }
+    let asking =
+        c.args.get("ask").and_then(Value::as_bool) == Some(true) || arg(c, "wait").is_some();
+    // `--wait` is read before anything is sent, so a bad duration sends nothing.
+    let wait = arg(c, "wait")
+        .map(|w| {
+            kiwi_core::duration::parse_duration(w)
+                .map(|secs| (w, secs))
+                .map_err(fail)
+        })
+        .transpose()?;
+    if asking && opts.kind.is_none() {
+        opts.kind = Some("ask".into());
+    }
+    let (imgs, files) = load_attachments(c)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    (opts.imgs, opts.files) = store_attachments(&mut s, imgs, files).await?;
+    // Where a message with no place named goes (places.ts chooseThread): a task's thread while
+    // the agent is doing one, the Lead's brief, or the main conversation with --main.
+    let thread = {
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        if let Some(re) = opts.re.as_ref().and_then(|r| r.first().copied())
+            && let Some(asked) = opts
+                .room
+                .as_deref()
+                .and_then(|r| kiwi_core::state::rooms::find_room(&view.state, r))
+            && let Some(parent) = view.state.room_of.get(&re)
+            && *parent != asked.id
+        {
+            let parent_name = view
+                .state
+                .rooms
+                .get(parent)
+                .map_or(parent.as_str(), |r| r.name.as_str());
+            return Err(fail(format!(
+                "#{re} is in #{parent_name}, and a reply stays in its message's room: leave out --to '#{}' to answer there; nothing was sent",
+                asked.name
+            )));
+        }
+        let me = s.me().to_string();
+        choose_thread(
+            &view.state,
+            &me,
+            &ThreadAsk {
+                task: opts.task,
+                main: parsed.main || c.args.get("main").and_then(Value::as_bool) == Some(true),
+                room: opts.room.as_deref(),
+                dm: dm_name.as_deref(),
+                reply: opts.re.is_some(),
+                body: Some(&body),
+            },
+        )
+        .map_err(fail)?
+    };
+    if opts.task.is_none() {
+        opts.task = thread.task;
+    }
+    if let Some(to) = &thread.to {
+        opts.to = Some(to.clone());
+    }
+    opts.dm = thread.dm;
+    let went = went_to(&thread);
+    // The channel's head before the send: the replies to it come after this.
+    let head = match wait {
+        Some(_) => {
+            s.state(&shared.store, now_ms())
+                .await
+                .map_err(|e| fail(e.text()))?
+                .state
+                .head
+        }
+        None => 0,
+    };
+    // A message to a thread with a shared doc also goes into that doc (messaging.ts sendToDoc).
+    let mut notes: Vec<String> = vec![];
+    let doc = {
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let re = opts.re.as_ref().and_then(|r| r.first().copied());
+        // messages.ts notes: a long line in #general is told so.
+        let general = opts.task.is_none()
+            && !opts.dm
+            && opts
+                .room
+                .as_deref()
+                .is_none_or(|r| r.eq_ignore_ascii_case("general"))
+            && re.is_none_or(|r| kiwi_core::state::places::in_general(&view.state, r));
+        if general {
+            let me = s.me().to_string();
+            notes.extend(kiwi_core::state::places::long_for_general(
+                &view.state,
+                &me,
+                &body,
+            ));
+        }
+        let plain = opts.kind.as_deref().is_none_or(|k| k == "msg");
+        if plain {
+            doc_place_of(&view.state, opts.task, opts.dm, opts.room.as_deref(), re)
+        } else {
+            None
+        }
+    };
+    let into_doc = if doc.is_some() {
+        ", into its shared doc"
+    } else {
+        ""
+    };
+    let seq = match doc {
+        Some(place) => s.send_to_doc(&shared.store, &body, &place, opts).await,
+        None => s.post_msg(&shared.store, &body, opts).await,
+    }
+    .map_err(|e| fail(e.text()))?;
+    let Some((wait_text, secs)) = wait else {
+        let said = if asking { "asked" } else { "sent" };
+        let lines: Vec<String> = std::iter::once(format!("{said} #{seq}{went}{into_doc}"))
+            .chain(notes)
+            .collect();
+        return done(lines.join("\n"), json!({ "seq": seq }));
+    };
+    // messaging.ts awaitReplies: the answers, printed as `render` prints them (no state).
+    let replies = s
+        .await_replies(
+            &shared.store,
+            seq,
+            head,
+            std::time::Duration::from_secs(secs as u64),
+        )
+        .await
+        .map_err(|e| fail(e.text()))?;
+    if replies.is_empty() {
+        return Ok(json!({
+            "text": "",
+            "stderr": format!("channels: no answer to #{seq} within {wait_text}; replies will still arrive when you listen"),
+            "exit": 2,
+        }));
+    }
+    let me = s.me().to_string();
+    let lines: Vec<String> = replies
+        .iter()
+        .map(|r| kiwi_core::format::format_message(r, None, None, Some(&me)))
+        .collect();
+    let data = serde_json::to_value(&replies).map_err(|e| fail(e.to_string()))?;
+    done(lines.join("\n"), data)
+}
+
+/// The decision kinds `--kind` takes (protocol.ts DECISION_KINDS).
+const DECISION_KINDS: &[&str] = &["intent", "taste", "irreversible", "scope", "choice"];
+const ASK_USAGE: &str = "usage: channels ask-human [--holds T7,#18] [--kind taste] [--option \"A: …\" --option \"B: …\"] [--task T7] [--re N] \"the decision you need\"; for a person to act: --step --holds T7 --why \"…\" --needs-person \"…\" (--do \"…\" | --run \"…\" | --link URL) \"the step\"";
+
+/// The values of a repeatable or comma-separated option, as one list.
+fn comma_list(c: &CmdParams, k: &str) -> Vec<String> {
+    let raw: Vec<&str> = match c.args.get(k) {
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        Some(Value::String(s)) => vec![s.as_str()],
+        _ => vec![],
+    };
+    raw.iter()
+        .flat_map(|s| s.split(','))
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// The values of a repeatable option, each taken whole (`--do`, `--run`, `--link`, `--option`).
+fn item_list(c: &CmdParams, k: &str) -> Vec<String> {
+    match c.args.get(k) {
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|s| s.trim().to_owned())
+            .collect(),
+        Some(Value::String(s)) => vec![s.trim().to_owned()],
+        _ => vec![],
+    }
+}
+
+/// protocol.ts handoffUrl, for `--link`: https, no user name or password, up to 2048 characters.
+fn https_link(x: &str) -> bool {
+    let Some(rest) = x.strip_prefix("https://") else {
+        return false;
+    };
+    x.len() <= 2048
+        && !x.contains(char::is_whitespace)
+        && rest
+            .split('/')
+            .next()
+            .is_some_and(|authority| !authority.is_empty() && !authority.contains('@'))
+}
+
+/// protocol.ts wellFormedArea: one line, trimmed, up to 40 characters.
+fn well_formed_area(a: &str) -> bool {
+    !a.is_empty() && a.chars().count() <= 40 && a.trim() == a && !a.contains(['\r', '\n'])
+}
+
+/// `ask-human` (messaging.ts `ask-human`): escalate a decision, or a step only a person can
+/// do, to the channel's people or to the Lead.
+async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if let Some(raw) = arg(c, "close") {
+        return close_ask(shared, c, raw).await;
+    }
+    let body = body_text(c, 0).unwrap_or_default();
+    if body.trim().is_empty() {
+        return Err(fail(ASK_USAGE));
+    }
+    let handoff_link = arg(c, "handoff").map(str::to_owned);
+    let mut handoff_plan: Option<HandoffPlan> = None;
+    let mut stderr_notes: Vec<String> = Vec::new();
+    let opts = send_opts(c)?;
+    let task = opts.task;
+    let re = opts.re.as_ref().and_then(|r| r.first().copied());
+    let is_step = c.args.get("step").and_then(Value::as_bool) == Some(true);
+
+    // --holds: tasks (T7) and asks (#18), by comma or repeat.
+    let held_raw = comma_list(c, "holds");
+    let mut holds: Vec<i64> = Vec::new();
+    for h in &held_raw {
+        let id = match h.strip_prefix('#') {
+            Some(n) => n.parse::<i64>().ok().filter(|n| *n > 0),
+            None => kiwi_core::state::tasks::parse_task_id(h),
+        };
+        match id {
+            Some(id) => holds.push(id),
+            None => {
+                return Err(fail(format!(
+                    "--holds takes tasks and asks, like T7,#18: \"{h}\" isn't one"
+                )));
+            }
+        }
+    }
+    // The names the confirmation shows: the task first, then each hold as given.
+    let mut named: Vec<String> = Vec::new();
+    if let Some(t) = task {
+        named.push(format!("T{t}"));
+    }
+    for h in &held_raw {
+        if !named.contains(h) {
+            named.push(h.clone());
+        }
+    }
+    let held_text = if named.is_empty() {
+        String::new()
+    } else {
+        format!(", holding {}", named.join(", "))
+    };
+
+    let decision = match arg(c, "kind") {
+        None => None,
+        Some(k) if DECISION_KINDS.contains(&k) => Some(k.to_owned()),
+        Some(_) => {
+            return Err(fail(format!(
+                "--kind is one of {}",
+                DECISION_KINDS.join(", ")
+            )));
+        }
+    };
+    let area = arg(c, "area").map(|a| a.trim().to_owned());
+    if let Some(a) = &area {
+        if !well_formed_area(a) {
+            return Err(fail(
+                "--area takes the area's name, one line of up to 40 characters, like --area \"Tab strip\"",
+            ));
+        }
+        if is_step {
+            return Err(fail(
+                "--area puts decisions on one area in one card; a step or a browser hand-off keeps its own card",
+            ));
+        }
+    }
+
+    // A step's flags only mean something with --step.
+    if !is_step {
+        for (flag, set) in [
+            ("do", !item_list(c, "do").is_empty()),
+            ("run", !item_list(c, "run").is_empty()),
+            ("expect", arg(c, "expect").is_some()),
+            ("link", !item_list(c, "link").is_empty()),
+            ("why", arg(c, "why").is_some()),
+            ("needs-person", arg(c, "needs-person").is_some()),
+        ] {
+            if set {
+                return Err(fail(format!("--{flag} goes with --step")));
+            }
+        }
+    }
+
+    let ask = if is_step {
+        for (flag, set) in [
+            ("kind", arg(c, "kind").is_some()),
+            ("option", !item_list(c, "option").is_empty()),
+            ("wait", arg(c, "wait").is_some()),
+        ] {
+            if set {
+                return Err(fail(format!(
+                    "--step doesn't take --{flag}: a step has its own answers"
+                )));
+            }
+        }
+        if holds.is_empty() {
+            return Err(fail(
+                "a step needs --holds T7,#18: a step that holds nothing belongs in the digest, not Needs you",
+            ));
+        }
+        let why = arg(c, "why").map(str::trim).unwrap_or("");
+        if why.is_empty() {
+            return Err(fail("a step needs --why: one line on what it unblocks"));
+        }
+        let needs_person = arg(c, "needs-person").map(str::trim).unwrap_or("");
+        if needs_person.is_empty() {
+            return Err(fail(
+                "a step needs --needs-person: why an agent can't do it",
+            ));
+        }
+        let instructions = item_list(c, "do");
+        let commands = item_list(c, "run");
+        let links = item_list(c, "link");
+        if instructions
+            .iter()
+            .chain(commands.iter())
+            .any(|i| i.is_empty())
+        {
+            return Err(fail(
+                "--do and --run take non-empty instructions and commands",
+            ));
+        }
+        if instructions.is_empty() && commands.is_empty() && links.is_empty() {
+            return Err(fail("a step needs how: at least one --do, --run or --link"));
+        }
+        if links.iter().any(|l| !https_link(l)) {
+            return Err(fail(
+                "--link takes an https URL without a user name or password, up to 2048 characters",
+            ));
+        }
+        let some_vec = |v: Vec<String>| (!v.is_empty()).then_some(v);
+        let step = kiwi_core::wire::Step {
+            why: why.to_owned(),
+            needs_person: needs_person.to_owned(),
+            do_: some_vec(instructions),
+            run: some_vec(commands),
+            expect: arg(c, "expect").map(|e| e.trim().to_owned()),
+            links: some_vec(links),
+        };
+        crate::session::post::EscalateAsk {
+            task,
+            holds: Some(holds.clone()),
+            step: Some(step),
+            ..Default::default()
+        }
+    } else if let Some(link) = handoff_link.clone() {
+        if !item_list(c, "option").is_empty() {
+            return Err(fail(
+                "--handoff has its own Done and Couldn't answers; leave out --option",
+            ));
+        }
+        if !https_link(&link) {
+            return Err(fail(
+                "--handoff takes an https link without a user name or password, up to 2048 characters",
+            ));
+        }
+        let host = link_host(&link);
+        let vendor = arg(c, "vendor").map_or_else(|| host.clone(), str::to_owned);
+        if vendor.to_lowercase().contains("steel")
+            || host == "steel.dev"
+            || host.ends_with(".steel.dev")
+        {
+            stderr_notes.push(
+                "channels: steel live links are not authenticated; anyone with the link can use the tab".to_owned(),
+            );
+        }
+        let expires_text = arg(c, "expires").map(str::to_owned);
+        let seconds = match &expires_text {
+            Some(e) => kiwi_core::duration::parse_duration(e).map_err(fail)?,
+            None => 600,
+        };
+        if !(1..=3600).contains(&seconds) {
+            return Err(fail("--expires must be between 1s and 60m"));
+        }
+        let expires_at = now_ms() + seconds * 1000;
+        let wait = match arg(c, "wait") {
+            Some(w) => Some((
+                w.to_owned(),
+                kiwi_core::duration::parse_duration(w).map_err(fail)?,
+            )),
+            None => None,
+        };
+        handoff_plan = Some(HandoffPlan {
+            expires_text: expires_text.unwrap_or_else(|| "10m".to_owned()),
+            expires_at,
+            wait,
+        });
+        crate::session::post::EscalateAsk {
+            handoff: Some(json!({
+                "url": link,
+                "vendor": vendor.chars().take(40).collect::<String>(),
+                "expiresAt": expires_at,
+            })),
+            task,
+            holds: (!holds.is_empty()).then_some(holds.clone()),
+            decision: decision.clone(),
+            ..Default::default()
+        }
+    } else {
+        for (flag, set) in [
+            ("vendor", arg(c, "vendor").is_some()),
+            ("expires", arg(c, "expires").is_some()),
+            ("wait", arg(c, "wait").is_some()),
+        ] {
+            if set {
+                return Err(fail(format!("--{flag} goes with --handoff URL")));
+            }
+        }
+        let choices = item_list(c, "option");
+        let folded: Vec<String> = choices.iter().map(|x| x.trim().to_lowercase()).collect();
+        let bad_choices = choices.len() < 2
+            || choices.len() > 6
+            || choices.iter().any(|x| {
+                x.trim().is_empty() || x.chars().count() > 200 || x.contains(['\r', '\n'])
+            })
+            || folded
+                .iter()
+                .enumerate()
+                .any(|(i, x)| folded[..i].contains(x));
+        if !choices.is_empty() && bad_choices {
+            return Err(fail(
+                "--option takes 2 to 6 different answers, one line of up to 200 characters each",
+            ));
+        }
+        crate::session::post::EscalateAsk {
+            choices: (!choices.is_empty()).then_some(choices),
+            task,
+            holds: (!holds.is_empty()).then_some(holds.clone()),
+            decision: decision.clone(),
+            area: area.clone(),
+            ..Default::default()
+        }
+    };
+    let choice_count = ask.choices.as_ref().map(Vec::len);
+
+    let seat: SeatSession = {
+        let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+        shared
+            .session(&alias, &agent)
+            .ok_or_else(|| fail("no seat for this channel on this daemon"))?
+    };
+    let mut s = seat.lock().await;
+    s.look_again();
+    let also_flag = c.args.get("also").and_then(Value::as_bool) == Some(true);
+    let mut ids: Vec<i64> = Vec::new();
+    for id in task.into_iter().chain(holds.iter().copied()) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if !ids.is_empty()
+        && !also_flag
+        && area.is_none()
+        && !is_step
+        && decision.as_deref() != Some("irreversible")
+        && handoff_link.is_none()
+    {
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let open = kiwi_core::state::asks::open_asks_on_work(&view.state, &ids)
+            .into_iter()
+            .find(|a| Some(a.seq) != re);
+        if let Some(open) = open {
+            let line = format!(
+                "already open on {}: #{} {} → {}: {}",
+                on_work_names(&view.state, &ids, open),
+                open.seq,
+                open.from,
+                open.to.as_deref().unwrap_or(&[]).join(", "),
+                first_line(&open.body)
+            );
+            return Ok(json!({
+                "text": line,
+                "stderr": format!(
+                    "channels: one open decision per task: if it's the same question, wait for #{}'s answer; if it's another one on the same work, send it again with --also and it joins #{}'s card in Needs you",
+                    open.seq, open.seq
+                ),
+                "exit": 1,
+            }));
+        }
+    }
+    let head = match &handoff_plan {
+        Some(plan) if plan.wait.is_some() => {
+            s.state(&shared.store, now_ms())
+                .await
+                .map_err(|e| fail(e.text()))?
+                .state
+                .head
+        }
+        _ => 0,
+    };
+    let esc = s
+        .escalate(&shared.store, &body, re, ask)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let seq = esc.seq;
+    if let Some(plan) = handoff_plan {
+        let text = format!(
+            "escalated #{seq} to {} with a browser link that opens for {}; wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close {seq} \"why\")",
+            esc.to.join(" and "),
+            plan.expires_text
+        );
+        let data = json!({ "seq": seq, "to": esc.to, "also": esc.also });
+        let Some((wait_text, wait_secs)) = plan.wait else {
+            return Ok(json!({ "text": text, "data": data, "stderr": stderr_notes.join("\n") }));
+        };
+        let deadline = plan.expires_at.min(now_ms() + wait_secs * 1000);
+        let mut from = head;
+        let mut heard: Vec<kiwi_core::wire::Message> = Vec::new();
+        let mut outcome = "";
+        while now_ms() < deadline {
+            let left = ((deadline - now_ms()) as u64).div_ceil(1000).max(1);
+            let replies = s
+                .await_replies(
+                    &shared.store,
+                    seq,
+                    from,
+                    std::time::Duration::from_secs(left),
+                )
+                .await
+                .map_err(|e| fail(e.text()))?;
+            if replies.is_empty() {
+                let rest = deadline - now_ms();
+                if rest > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(rest as u64)).await;
+                }
+                break;
+            }
+            from = replies.iter().map(|r| r.seq).fold(from, i64::max);
+            let view = s
+                .state(&shared.store, now_ms())
+                .await
+                .map_err(|e| fail(e.text()))?;
+            let finished = replies.iter().find(|r| {
+                view.state
+                    .members
+                    .get(&r.from)
+                    .is_some_and(kiwi_core::state::people::is_person)
+                    && (r.body.starts_with(HANDOFF_DONE) || r.body.starts_with(HANDOFF_FAILED))
+            });
+            heard.extend(replies.iter().cloned());
+            if let Some(f) = finished {
+                outcome = if f.body.starts_with(HANDOFF_DONE) {
+                    "done"
+                } else {
+                    "failed"
+                };
+                break;
+            }
+        }
+        if outcome.is_empty() {
+            outcome = if now_ms() >= plan.expires_at {
+                "expired"
+            } else {
+                "waiting"
+            };
+        }
+        let me = s.me().to_string();
+        let mut text = text;
+        for r in &heard {
+            text = format!(
+                "{text}\n{}",
+                kiwi_core::format::format_message(r, None, None, Some(&me))
+            );
+        }
+        let (code, msg) = match outcome {
+            "done" => {
+                return Ok(
+                    json!({ "text": text, "data": data, "stderr": stderr_notes.join("\n") }),
+                );
+            }
+            "waiting" => (
+                2,
+                format!(
+                    "no answer to the handoff #{seq} within {wait_text}; the link is still open, so replies will still arrive when you listen"
+                ),
+            ),
+            "failed" => (4, format!("the person couldn't finish the handoff #{seq}")),
+            _ => (
+                4,
+                format!("no answer to the handoff #{seq} before it expired"),
+            ),
+        };
+        return Ok(json!({ "text": text, "stderr": format!("channels: {msg}"), "exit": code }));
+    }
+    let also = kiwi_core::format::also_answers(&esc.also);
+    let hint = format!(
+        "wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close {seq} \"why\")"
+    );
+    if let Some(lead) = esc.lead {
+        let (carries, next) = if is_step {
+            (", with a step".to_owned(), "passes it to a person")
+        } else {
+            (
+                choice_count.map_or(String::new(), |n| format!(", with {n} options")),
+                "decides it or asks a person",
+            )
+        };
+        let mut text = format!(
+            "sent #{seq} to {lead}, the Lead{carries}{held_text}: your personality doesn't ask people, so the Lead {next}; {}",
+            hint.replacen("their answer", "the answer", 1)
+        );
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let decided = decided_lines(&view.state, &view.messages, &ids);
+        if !decided.is_empty() {
+            text = format!("{text}\n{}", decided.join("\n"));
+        }
+        return done(text, json!({ "seq": seq }));
+    }
+    let to = esc.to.join(" and ");
+    let mut text = if is_step {
+        format!("escalated #{seq} to {to} with a step{held_text}{also}; {hint}")
+    } else {
+        let with = choice_count.map_or(String::new(), |n| format!(" with {n} options"));
+        format!("escalated #{seq} to {to}{with}{held_text}{also}; {hint}")
+    };
+    if !ids.is_empty() {
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let lines = same_work_lines(&view.state, &view.messages, s.me(), &esc.to, &ids, seq);
+        if !lines.is_empty() {
+            text = format!("{text}\n{}", lines.join("\n"));
+        }
+    }
+    let data = json!({ "seq": seq, "to": esc.to, "also": esc.also });
+    if named.is_empty() {
+        return Ok(json!({
+            "text": text,
+            "data": data,
+            "stderr": "kiwi: this holds nothing up, so it goes to the person's digest, not Needs you; name the task or message it holds with --holds T7,#18",
+        }));
+    }
+    done(text, data)
+}
+
+const HANDOFF_DONE: &str = "handoff: done";
+const HANDOFF_FAILED: &str = "handoff: failed";
+
+struct HandoffPlan {
+    expires_text: String,
+    expires_at: i64,
+    wait: Option<(String, i64)>,
+}
+
+fn link_host(link: &str) -> String {
+    let rest = link.split_once("://").map_or(link, |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    host.split(':').next().unwrap_or("").to_lowercase()
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or("")
+}
+
+fn on_work_names(
+    state: &kiwi_core::state::ChannelState,
+    ids: &[i64],
+    m: &kiwi_core::wire::Message,
+) -> String {
+    ids.iter()
+        .filter(|id| m.task == Some(**id) || m.holds.iter().flatten().any(|h| h == *id))
+        .map(|id| {
+            if state.tasks.contains_key(id) {
+                kiwi_core::state::tasks::task_id(*id)
+            } else {
+                format!("#{id}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn decided_lines(
+    state: &kiwi_core::state::ChannelState,
+    messages: &[kiwi_core::wire::Message],
+    ids: &[i64],
+) -> Vec<String> {
+    kiwi_core::state::asks::decided_on_work(state, messages, ids, 3)
+        .into_iter()
+        .map(|d| {
+            format!(
+                "decided before on this work: #{} {}: {} → {}: {}",
+                d.ask.seq,
+                d.ask.from,
+                first_line(&d.ask.body),
+                d.answer.from,
+                first_line(&d.answer.body)
+            )
+        })
+        .collect()
+}
+
+/// messaging.ts sameWork: what was decided before on this work, then the other open asks to the
+/// same people on it, each with the line that closes a duplicate.
+fn same_work_lines(
+    state: &kiwi_core::state::ChannelState,
+    messages: &[kiwi_core::wire::Message],
+    me: &str,
+    to: &[String],
+    ids: &[i64],
+    seq: i64,
+) -> Vec<String> {
+    let mut lines = decided_lines(state, messages, ids);
+    for a in kiwi_core::state::asks::asks_on_same_work(state, me, to, ids)
+        .into_iter()
+        .filter(|a| a.seq != seq)
+    {
+        lines.push(format!(
+            "also open on {}: #{} {} → {}: {}",
+            on_work_names(state, ids, a),
+            a.seq,
+            a.from,
+            a.to.as_deref().unwrap_or(&[]).join(", "),
+            first_line(&a.body)
+        ));
+        lines.push(format!(
+            "  if it's the same decision, close yours: kiwi ask-human --close {seq} \"same as #{}\"",
+            a.seq
+        ));
+    }
+    lines
+}
+
+async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    refuse_unported(c)?;
+    let seq: i64 = pos(c, 0)
+        .map(|s| s.trim_start_matches('#'))
+        .and_then(|s| s.parse().ok())
+        .filter(|n| *n != 0)
+        .ok_or_else(|| fail("usage: channels reply N \"text\""))?;
+    let body = body_text(c, 1).unwrap_or_default();
+    if body.trim().is_empty() {
+        return Err(fail("empty reply"));
+    }
+    let kind = arg(c, "kind").unwrap_or("msg").to_owned();
+    let mut extra = SendOptions::default();
+    let (imgs, files) = load_attachments(c)?;
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    (extra.imgs, extra.files) = store_attachments(&mut s, imgs, files).await?;
+    // A reply in a thread with a shared doc goes into that doc too (messaging.ts replyPlaced).
+    let state = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?
+        .state;
+    let at = (kind == "msg")
+        .then(|| doc_place_of(&state, None, false, None, Some(seq)))
+        .flatten();
+    let mut block = None;
+    if let Some(at) = &at {
+        let me = s.me().to_string();
+        let agent = !state
+            .members
+            .get(&me)
+            .is_some_and(kiwi_core::room_rules::is_person);
+        let id = s
+            .write_block(state.head, at, &body, agent)
+            .await
+            .map_err(|e| {
+                fail(format!(
+                    "couldn't write to the shared doc: {e}; nothing was sent"
+                ))
+            })?;
+        extra.block = Some(json!({ "th": at.th, "id": id }));
+        block = Some((at.clone(), id));
+    }
+    let placed: Placed = match s
+        .reply_placed(&shared.store, seq, &body, &kind, extra)
+        .await
+    {
+        Ok(p) => p,
+        Err(e) => {
+            if let Some((at, id)) = &block {
+                s.drop_block(state.head, at, id).await;
+            }
+            return Err(fail(e.text()));
+        }
+    };
+    let mut text = format!("sent #{}", placed.seq);
+    if let Some((answer, by)) = &placed.under {
+        text.push_str(&format!(
+            "\n{by} answered #{seq} first (#{answer}): yours went under that answer"
+        ));
+    }
+    if kiwi_core::state::places::in_general(&state, seq) {
+        let me = s.me().to_string();
+        if let Some(n) = kiwi_core::state::places::long_for_general(&state, &me, &body) {
+            text.push_str(&format!("\n{n}"));
+        }
+    }
+    done(text, json!({ "seq": placed.seq }))
+}
+
+fn to_sql(c: &Cell) -> rusqlite::types::Value {
+    use rusqlite::types::Value as V;
+    match c {
+        Cell::Null => V::Null,
+        Cell::Int(n) => V::Integer(*n),
+        Cell::Text(t) => V::Text(t.clone()),
+    }
+}
+
+fn from_sql(v: rusqlite::types::ValueRef<'_>) -> Value {
+    use rusqlite::types::ValueRef as R;
+    match v {
+        R::Null | R::Blob(_) => Value::Null,
+        R::Integer(n) => json!(n),
+        R::Real(f) => json!(f),
+        R::Text(t) => json!(String::from_utf8_lossy(t)),
+    }
+}
+
+/// `msg query 'SQL'` (or `--schema`): one read-only statement over the channel's tables, in an
+/// in-memory SQLite the daemon already links. It stops after QUERY_MS, and prints at most
+/// MAX_ROWS rows (the TypeScript runs it in a worker process; here it is a thread with a
+/// progress deadline).
+async fn query(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    if c.args.get("schema").and_then(Value::as_bool) == Some(true) {
+        return done(schema_text().trim_end().to_string(), json!(null));
+    }
+    let input = arg(c, "sql")
+        .or_else(|| pos(c, 0))
+        .or_else(|| arg(c, "stdin"))
+        .unwrap_or("")
+        .to_string();
+    let sql = match read_only_sql(&input) {
+        Checked::Usage => return Err(fail(QUERY_USAGE)),
+        Checked::Refused(m) => return Err(fail(m.trim_end())),
+        Checked::Sql(s) => s,
+    };
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let tables: Tables = {
+        let mut s = seat.lock().await;
+        s.look_again();
+        let view = s
+            .state(&shared.store, now_ms())
+            .await
+            .map_err(|e| fail(e.text()))?;
+        query_tables(&view.state, &view.messages, s.me())
+    };
+    tokio::task::spawn_blocking(move || run_query(&sql, &tables))
+        .await
+        .map_err(|e| fail(e.to_string()))?
+}
+
+pub fn run_query(sql: &str, tables: &Tables) -> Out {
+    let stopped = || {
+        fail(format!(
+            "query: stopped after {} s; narrow it (a join of big tables, or a huge value)",
+            QUERY_MS / 1000
+        ))
+    };
+    let db = rusqlite::Connection::open_in_memory().map_err(|e| fail(format!("query: {e}")))?;
+    for (name, t) in tables {
+        db.execute_batch(&format!("create table {name} ({})", t.columns.join(", ")))
+            .map_err(|e| fail(format!("query: {e}")))?;
+        let mut ins = db
+            .prepare(&format!(
+                "insert into {name} values ({})",
+                vec!["?"; t.columns.len()].join(", ")
+            ))
+            .map_err(|e| fail(format!("query: {e}")))?;
+        for row in &t.rows {
+            ins.execute(rusqlite::params_from_iter(row.iter().map(to_sql)))
+                .map_err(|e| fail(format!("query: {e}")))?;
+        }
+    }
+    db.execute_batch("pragma query_only = on")
+        .map_err(|e| fail(format!("query: {e}")))?;
+    let started = std::time::Instant::now();
+    let limit = std::time::Duration::from_millis(QUERY_MS);
+    // A watchdog interrupts the query once its time is up, unless the query has already finished.
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let interrupt = db.get_interrupt_handle();
+    std::thread::spawn(move || {
+        if done_rx.recv_timeout(limit).is_err() {
+            interrupt.interrupt();
+        }
+    });
+    let run = || -> Result<(Vec<Value>, bool), rusqlite::Error> {
+        let mut stmt = db.prepare(sql)?;
+        let names: Vec<String> = stmt.column_names().into_iter().map(str::to_owned).collect();
+        let mut seen: std::collections::HashMap<String, usize> = Default::default();
+        let keys: Vec<String> = names
+            .iter()
+            .map(|n| {
+                let k = seen.entry(n.clone()).or_insert(0);
+                *k += 1;
+                if *k == 1 {
+                    n.clone()
+                } else {
+                    format!("{n}_{k}")
+                }
+            })
+            .collect();
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            if out.len() == MAX_ROWS {
+                return Ok((out, true));
+            }
+            let mut obj = serde_json::Map::new();
+            for (i, k) in keys.iter().enumerate() {
+                obj.insert(k.clone(), from_sql(row.get_ref(i)?));
+            }
+            out.push(Value::Object(obj));
+        }
+        Ok((out, false))
+    };
+    let result = run();
+    let _ = done_tx.send(());
+    match result {
+        Ok((rows, cut)) => {
+            let mut lines: Vec<String> = rows.iter().map(Value::to_string).collect();
+            if cut {
+                lines.push(format!(
+                    "query: output cut at {MAX_ROWS} rows; narrow the query"
+                ));
+            }
+            done(lines.join("\n"), Value::Array(rows))
+        }
+        Err(_) if started.elapsed() > limit => Err(stopped()),
+        Err(e) => Err(fail(format!("query: {}", sqlite_message(&e)))),
+    }
+}
+
+/// SQLite's own message for an error (`no such column: nope`), without rusqlite's statement
+/// context, which the TypeScript CLI never printed.
+fn sqlite_message(e: &rusqlite::Error) -> String {
+    match e {
+        rusqlite::Error::SqliteFailure(_, Some(m)) => m.clone(),
+        rusqlite::Error::SqlInputError { msg, .. } => msg.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// The bare `channels` dashboard: the channel's status, the seats here and their presence, and
+/// what is unread (channel.ts status, through formatStatus / statusJson).
+async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let beacons = crate::presence::who(shared, &alias, &agent, crate::presence::PROBE_WAIT).await?;
+    let online: OMap<String, Online> = beacons
+        .into_iter()
+        .filter_map(|(name, v)| serde_json::from_value::<Online>(v).ok().map(|o| (name, o)))
+        .collect();
+    let now = now_ms();
+    let (view, unread, room, me) = {
+        let mut s = seat.lock().await;
+        s.look_again();
+        // channel.ts status reads the roster again each time (a 304 when nothing changed);
+        // an unreachable relay keeps the roster the seat already has.
+        let _ = s.members(&shared.store, true).await;
+        let view = s
+            .state(&shared.store, now)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        let unread = s
+            .unread_count(&shared.store, now)
+            .await
+            .map_err(|e| fail(e.text()))?;
+        (view, unread, s.access.room.clone(), s.me().to_string())
+    };
+    let check = kiwi_proto::message::review_check_of(&room);
+    let snap = Snapshot {
+        alias: &alias,
+        check: &check,
+        me: &me,
+        state: &view.state,
+        online: &online,
+        local_seat_notes: None,
+        unread: unread as i64,
+        now,
+        all: c.args.get("all").and_then(Value::as_bool) == Some(true),
+    };
+    if c.json {
+        let data = status_json(&alias, &me, &view.state, &online, unread as i64, now);
+        return done(data.to_string(), data);
+    }
+    let mut text = format_status(&snap);
+    if view.state.lead.as_deref() == Some(me.as_str()) {
+        let spawned = crate::cmds::spawn::spawned_here(&shared.home, &alias);
+        let finished = finished_agents(&view.state, &spawned);
+        if !finished.is_empty() {
+            text.push_str("\n\nfinished and still running (end each with kiwi end NAME \"why\"):");
+            for (name, tasks) in finished {
+                let ids: Vec<String> = tasks
+                    .iter()
+                    .map(|t| kiwi_core::state::tasks::task_id(*t))
+                    .collect();
+                text.push_str(&format!("\n  @{name}: {} done", ids.join(", ")));
+            }
+        }
+    }
+    done(text, json!(null))
+}
+
+/// finished.ts finishedAgents: agents spawned here whose every task is done (or dropped).
+fn finished_agents(
+    state: &kiwi_core::state::types::ChannelState,
+    spawned: &[String],
+) -> Vec<(String, Vec<i64>)> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for name in spawned {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let Some(m) = state.members.get(name) else {
+            continue;
+        };
+        if !m.active || m.owner || m.kind == Some(kiwi_core::state::types::MemberKind::Human) {
+            continue;
+        }
+        let owned: Vec<_> = state
+            .tasks
+            .values()
+            .filter(|t| t.owner.as_deref() == Some(name.as_str()))
+            .collect();
+        let open = owned.iter().any(|t| {
+            t.state != kiwi_core::wire::TaskState::Done
+                && t.cancelled != Some(true)
+                && t.archived != Some(true)
+        });
+        if owned.is_empty() || open {
+            continue;
+        }
+        let mut ids: Vec<i64> = owned.iter().map(|t| t.id).collect();
+        ids.sort();
+        out.push((name.clone(), ids));
+    }
+    out
+}
+
+/// `log`: the last messages here, oldest first, as they read (messageCommands.log). `-n N`
+/// (30 by default), `--task T`, `--room NAME`, `--json`. Compaction is not ported yet, so
+/// the whole history is read.
+async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let count: usize = arg(c, "n")
+        .or_else(|| pos(c, 0))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(30);
+    let task = match arg(c, "task") {
+        None => None,
+        Some(t) => Some(
+            t.trim_start_matches(['T', 't'])
+                .parse::<i64>()
+                .map_err(|_| fail(format!("\"{t}\" isn't a task id (like T12)")))?,
+        ),
+    };
+    let room = arg(c, "room").map(str::to_owned);
+    let all = c.args.get("all").and_then(Value::as_bool) == Some(true);
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let view = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let me = s.me().to_string();
+    let state = &view.state;
+    if let Some(t) = task
+        && !state.tasks.contains_key(&t)
+    {
+        return Err(fail(format!("no task T{t}")));
+    }
+    // Below the compaction only with --all, a task or a room (TS log).
+    let since = if all || task.is_some() || room.is_some() {
+        0
+    } else {
+        state.compact.as_ref().map_or(0, |c| c.through)
+    };
+    let mut out = json!({});
+    if since > 0 {
+        let note = format!(
+            "(history compacted through #{since}: kiwi compact shows the summary, kiwi log --all everything)"
+        );
+        if c.json {
+            out["stderr"] = Value::String(note);
+        } else {
+            out["text"] = Value::String(note);
+        }
+    }
+    let shown: Vec<&kiwi_core::wire::Message> = view
+        .messages
+        .iter()
+        .filter(|m| m.seq > since)
+        .filter(|m| !ignored(state.trust.get(&m.seq).copied()))
+        .filter(|m| {
+            // messageCommands.log inTask: placed in the task's thread, the task itself, or an
+            // event about it.
+            task.is_none_or(|t| {
+                m.task == Some(t)
+                    || m.seq == t
+                    || matches!(state.place_of.get(&m.seq), Some(kiwi_core::state::Place::Task { task }) if *task == t)
+                    || m.ev
+                        .as_ref()
+                        .and_then(|e| e.get("task"))
+                        .and_then(Value::as_i64)
+                        == Some(t)
+            })
+        })
+        .filter(|m| {
+            room.as_deref().is_none_or(|r| {
+                m.room
+                    .as_deref()
+                    .and_then(|id| state.rooms.get(id))
+                    .is_some_and(|rm| rm.name.eq_ignore_ascii_case(r) || rm.id == r)
+            })
+        })
+        .collect();
+    let start = shown.len().saturating_sub(count);
+    let last = &shown[start..];
+    let text = last
+        .iter()
+        .map(|m| {
+            kiwi_core::format::format_message(
+                m,
+                state.trust.get(&m.seq).copied(),
+                Some(state),
+                Some(&me),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if c.json {
+        // JSON Lines: one message per line, each with its holds (#2545); the compaction note
+        // stays on stderr.
+        let lines: Vec<String> = last
+            .iter()
+            .map(|m| serde_json::to_string(m).map_err(|e| fail(e.to_string())))
+            .collect::<Result<_, _>>()?;
+        out["text"] = Value::String(lines.join("\n"));
+        out["lines"] = Value::Bool(true);
+        return Ok(out);
+    }
+    let note = out
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let text = match (note.is_empty(), text.is_empty()) {
+        (false, false) => format!("{note}\n{text}"),
+        (false, true) => note,
+        _ => text,
+    };
+    out["text"] = Value::String(text);
+    out["data"] = serde_json::to_value(last).map_err(|e| fail(e.to_string()))?;
+    Ok(out)
+}
+
+/// `listen --now`: every unread message, rendered as delivered, then marked read. Only the
+/// non-waiting form is ported; `listen` alone, `--once` and `--timeout` stream or wait, and
+/// need the daemon's stream frames first.
+async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let now_only = c.args.get("now").and_then(Value::as_bool) == Some(true);
+    if !now_only {
+        return Err(fail(
+            "listen without --now isn't in the Rust daemon yet (it streams); use listen --now",
+        ));
+    }
+    let set = |k: &str| {
+        c.args
+            .get(k)
+            .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
+    };
+    if set("once") || set("timeout") {
+        return Err(fail("--now doesn't wait: leave out --once and --timeout"));
+    }
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let now = now_ms();
+    let delivery = kiwi_core::agent_state::Delivery {
+        for_me: c.args.get("for-me").and_then(Value::as_bool) == Some(true),
+        all: c.args.get("all").and_then(Value::as_bool) == Some(true),
+        chat: c.args.get("chat").and_then(Value::as_bool) == Some(true),
+        room: arg(c, "room").map(str::to_owned),
+        thread: super::talk_stream::thread_arg(c)?,
+        ..Default::default()
+    };
+    let u = s
+        .unread(&shared.store, now, &delivery)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let me = s.me().to_string();
+    let lines: Vec<String> = u
+        .messages
+        .iter()
+        .map(|m| {
+            let trust = u.state.trust.get(&m.seq).copied();
+            kiwi_core::format::delivered_message(m, "channels", trust, Some(&u.state), Some(&me))
+        })
+        .collect();
+    let mut data = serde_json::to_value(&u.messages).map_err(|e| fail(e.to_string()))?;
+    // A browser handoff's link is the person's alone: it stays out of every printed view.
+    if let Some(list) = data.as_array_mut() {
+        for m in list {
+            if let Some(h) = m.get_mut("handoff").and_then(Value::as_object_mut) {
+                h.remove("url");
+            }
+        }
+    }
+    let seqs: Vec<i64> = u.messages.iter().map(|m| m.seq).collect();
+    crate::session::resolve::note_heard(
+        &shared.home,
+        crate::session::resolve::session_in(&c.env).as_deref(),
+        &alias,
+        &agent,
+        &seqs,
+    );
+    s.commit(&shared.store, &u, None).await;
+    if u.messages.is_empty() {
+        let mc = crate::session::resolve::mc_for(&shared.home, &c.env, &c.cwd, &alias, &agent);
+        return Ok(json!({
+            "text": "",
+            "data": data,
+            "stderr": crate::session::resolve::nothing_unread(shared, &mc, &alias, &agent),
+        }));
+    }
+    done(lines.join("\n"), data)
+}
+
+/// `ask-human --close N "why"` (messaging.ts): close your own open ask once its answer came
+/// some other way, so it leaves Needs you.
+async fn close_ask(shared: &Arc<Shared>, c: &CmdParams, raw: &str) -> Out {
+    let ask: i64 = raw
+        .trim_start_matches('#')
+        .parse()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| {
+            fail("usage: kiwi ask-human --close N \"why\": closes your ask #N once you have its answer some other way")
+        })?;
+    let why = body_text(c, 0).unwrap_or_default().trim().to_owned();
+    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let seat = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let view = s
+        .state(&shared.store, now_ms())
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let Some(open) = view.state.open_asks.iter().find(|a| a.seq == ask) else {
+        return Err(fail(format!(
+            "#{ask} isn't an open ask: it's answered, closed, or not a question"
+        )));
+    };
+    if open.from != s.me() {
+        return Err(fail(format!(
+            "#{ask} is {}'s ask: only who asked closes it (answer it with kiwi reply {ask} \"…\")",
+            open.from
+        )));
+    }
+    s.close_ask(
+        &shared.store,
+        ask,
+        (!why.is_empty()).then_some(why.as_str()),
+    )
+    .await
+    .map_err(|e| fail(e.text()))?;
+    let tail = if why.is_empty() {
+        String::new()
+    } else {
+        format!(": {why}")
+    };
+    done(
+        format!("closed #{ask}{tail}; it leaves Needs you"),
+        json!({ "ask": ask }),
+    )
 }

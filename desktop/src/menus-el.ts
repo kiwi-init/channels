@@ -39,7 +39,8 @@ export function makeTray(assets: string, act: (a: MenuAction) => void, update: U
   };
   const base = nativeImage.createFromPath(path.join(assets, "trayTemplate@2x.png"));
   const drawn = (unread: boolean): NativeImage => {
-    const { width, height } = base.getSize(2);
+    const dip = base.getSize();
+    const [width, height] = [dip.width * 2, dip.height * 2];
     const bitmap = tintTray(new Uint8Array(base.toBitmap({ scaleFactor: 2 })), width, height, nativeTheme.shouldUseDarkColors, unread);
     return nativeImage.createFromBitmap(Buffer.from(bitmap), { width, height, scaleFactor: 2 });
   };

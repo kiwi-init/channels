@@ -8,8 +8,10 @@ import { peekInvite } from "@kiwi/core/invite.ts";
 import { personaOf } from "@kiwi/core/personality.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 import { startRelay } from "../src/relay/bun.ts";
+import { appDataBytes, appDataDirs } from "./footprint-app-data.ts";
 import { VERSION } from "../src/version.ts";
 import { setupChannel } from "../test/owner.ts";
+import { logFiles } from "./footprint-logs.ts";
 
 export interface Budget {
   min?: number;
@@ -228,7 +230,15 @@ function names(dir: string): string[] {
   }
 }
 
-export function diskBytes(dir: string, skip: readonly string[] = []): number {
+function linkedAgain(st: fs.Stats, seen: Set<string>): boolean {
+  if (st.nlink < 2) return false;
+  const key = `${st.dev}:${st.ino}`;
+  if (seen.has(key)) return true;
+  seen.add(key);
+  return false;
+}
+
+export function diskBytes(dir: string, skip: readonly string[] = [], seen: Set<string> = new Set()): number {
   let total = 0;
   let st: fs.Stats;
   try {
@@ -237,18 +247,45 @@ export function diskBytes(dir: string, skip: readonly string[] = []): number {
     // Gone while walking: it holds nothing.
     return 0;
   }
-  if (!st.isDirectory()) return st.blocks * 512;
+  if (!st.isDirectory()) return linkedAgain(st, seen) ? 0 : st.blocks * 512;
   total += st.blocks * 512;
   for (const name of names(dir)) {
     const full = path.join(dir, name);
     if (skip.includes(full)) continue;
-    total += diskBytes(full, skip);
+    total += diskBytes(full, skip, seen);
   }
   return total;
 }
 
+export function appLogErrors(dir: string, skip: readonly string[] = []): string[] {
+  const found: string[] = [];
+  const walk = (d: string, depth: number): void => {
+    for (const name of names(d)) {
+      const full = path.join(d, name);
+      if (skip.includes(full)) continue;
+      if (path.basename(d) === "logs" && /^main\.log(\.1)?$/.test(name)) {
+        found.push(
+          ...readText(full)
+            .split("\n")
+            .flatMap((l) => (/^\d{4}-\d\d-\d\dT[\d:.]+Z /.test(l) ? [l.slice(l.indexOf(" ") + 1)] : [])),
+        );
+      } else if (depth > 0 && fs.lstatSync(full, { throwIfNoEntry: false })?.isDirectory()) walk(full, depth - 1);
+    }
+  };
+  walk(dir, 7);
+  return found;
+}
+
 export function stateBytes(kiwiHome: string): number {
   return Math.max(0, diskBytes(kiwiHome) - kiwiBinaries(kiwiHome).reduce((sum, file) => sum + (fs.lstatSync(file, { throwIfNoEntry: false })?.blocks ?? 0) * 512, 0));
+}
+
+export function daemonLogErrors(kiwiHome: string): string[] {
+  return ["daemon.log.1", "daemon.log"].flatMap((name) =>
+    readText(path.join(kiwiHome, name))
+      .split("\n")
+      .filter((l) => l.startsWith("kiwi: ")),
+  );
 }
 
 export function biggest(dir: string, depth: number, skip: readonly string[] = []): { path: string; bytes: number }[] {
@@ -268,17 +305,37 @@ export function biggest(dir: string, depth: number, skip: readonly string[] = []
 
 export function kiwiBinaries(dir: string, skip: readonly string[] = []): string[] {
   const found: string[] = [];
+  const seen = new Set<string>();
   const walk = (d: string): void => {
     for (const name of names(d)) {
       const full = path.join(d, name);
       const st = fs.lstatSync(full, { throwIfNoEntry: false });
       if (!st || skip.includes(full)) continue;
       if (st.isDirectory()) walk(full);
-      else if (st.isFile() && /^kiwi/.test(name) && st.size > MB && (process.platform === "win32" ? name.endsWith(".exe") : st.mode & 0o111)) found.push(full);
+      else if (st.isFile() && /^(kiwi|channels|chn)/.test(name) && st.size > MB && (process.platform === "win32" ? name.endsWith(".exe") : st.mode & 0o111) && !linkedAgain(st, seen)) found.push(full);
     }
   };
   walk(dir);
   return found;
+}
+
+export function endedAgentFiles(kiwiHome: string, handles: readonly string[]): string[] {
+  if (!handles.length) return [];
+  const found: string[] = [];
+  const ours = (name: string): boolean => handles.some((h) => name === h || name.startsWith(`${h}.`));
+  const walk = (d: string): void => {
+    for (const name of names(d)) {
+      const full = path.join(d, name);
+      const st = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (!st) continue;
+      if (st.isDirectory()) {
+        if (ours(name)) found.push(full);
+        else walk(full);
+      } else if (ours(name)) found.push(full);
+    }
+  };
+  walk(kiwiHome);
+  return found.sort();
 }
 
 export function launcherTargets(text: string): string[] {
@@ -303,6 +360,47 @@ export function brokenLaunchers(dirs: readonly string[]): string[] {
     }
   }
   return problems;
+}
+
+export function listeningPorts(table: string): Map<string, number> {
+  const ports = new Map<string, number>();
+  for (const line of table.split("\n").slice(1)) {
+    const f = line.trim().split(/\s+/);
+    if (f.length < 10 || f[3] !== "0A") continue;
+    ports.set(f[9]!, parseInt(f[1]!.split(":").at(-1)!, 16));
+  }
+  return ports;
+}
+
+export function tcpListeners(pids: readonly number[]): string[] | null {
+  if (!pids.length) return [];
+  if (process.platform === "win32") return null;
+  if (process.platform === "darwin") {
+    const r = spawnSync("lsof", ["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", pids.join(","), "-Fpn"], { encoding: "utf8" });
+    const found: string[] = [];
+    let pid = "";
+    for (const line of (r.stdout ?? "").split("\n")) {
+      if (line.startsWith("p")) pid = line.slice(1);
+      else if (line.startsWith("n")) found.push(`${pid} ${line.slice(1)}`);
+    }
+    return found;
+  }
+  const ports = new Map([...listeningPorts(readText("/proc/net/tcp")), ...listeningPorts(readText("/proc/net/tcp6"))]);
+  const found: string[] = [];
+  for (const pid of pids) {
+    for (const fd of names(`/proc/${pid}/fd`)) {
+      let target: string;
+      try {
+        target = fs.readlinkSync(`/proc/${pid}/fd/${fd}`);
+      } catch {
+        // The descriptor closed between the listing and the read.
+        continue;
+      }
+      const inode = /^socket:\[(\d+)\]$/.exec(target)?.[1];
+      if (inode && ports.has(inode)) found.push(`${pid} :${ports.get(inode)}`);
+    }
+  }
+  return found;
 }
 
 export const OLD_VERSIONS = ["2026.11.1", "2026.11.2", "2026.11.3"];
@@ -389,7 +487,7 @@ for await (const chunk of Bun.stdin.stream()) {
       const cmd = content.includes("--for-me") ? ["kiwi", "listen", "--now", "--for-me"] : ["kiwi", "listen", "--now"];
       const r = Bun.spawnSync(viaShell(cmd), { env: process.env, stdout: "pipe", stderr: "pipe" });
       const out = r.stdout.toString();
-      const hit = /^#(\\d+)\\s/m.exec(out);
+      const hit = /^#(\\d+)\\s.*step \\d+: run the tests/m.exec(out);
       if (!hit) note({ ev: "listened", code: r.exitCode, out: out.slice(0, 200), err: r.stderr.toString().slice(0, 300) });
       if (hit) {
         const sent = Bun.spawnSync(viaShell(["kiwi", "reply", hit[1], "done with #" + hit[1]]), { env: process.env, stdout: "pipe", stderr: "pipe" });
@@ -438,6 +536,30 @@ async function until<T>(fn: () => T | null | undefined | false | Promise<T | nul
   }
 }
 
+export function proxiedHost(head: string): string | null {
+  const line = head.split("\r\n", 1)[0] ?? "";
+  const tunnel = /^CONNECT\s+(\[[^\]]+\]|[^\s:]+)(?::\d+)?\s/i.exec(line);
+  if (tunnel) return tunnel[1]!.toLowerCase();
+  const plain = /^[A-Z]+\s+[a-z][a-z0-9+.-]*:\/\/(\[[^\]]+\]|[^/\s:?#]+)/i.exec(line);
+  return plain ? plain[1]!.toLowerCase() : null;
+}
+
+function refusingProxy(): { url: string; hosts: Set<string>; stop: () => void } {
+  const hosts = new Set<string>();
+  const server = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      data(socket, data) {
+        const host = proxiedHost(new TextDecoder().decode(data));
+        if (host) hosts.add(host);
+        socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      },
+    },
+  });
+  return { url: `http://127.0.0.1:${server.port}`, hosts, stop: () => server.stop(true) };
+}
+
 function git(cwd: string, ...args: string[]): void {
   const r = spawnSync("git", args, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: "u", GIT_AUTHOR_EMAIL: "u@example.com", GIT_COMMITTER_NAME: "u", GIT_COMMITTER_EMAIL: "u@example.com" } });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
@@ -447,6 +569,26 @@ const mb = (bytes: number): number => Math.round((bytes / MB) * 10) / 10;
 
 function table(procs: Proc[]): string {
   return procs.map((p) => `${String(p.pid).padStart(7)} ${String(Math.round(p.rssKb / 1024)).padStart(5)} MB  ${p.kind.padEnd(7)} ${p.role.padEnd(16)} ${p.argv.join(" ").slice(0, 140)}`).join("\n");
+}
+
+function fileBytes(dir: string): number {
+  const st = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (!st) return 0;
+  if (!st.isDirectory()) return st.blocks * 512;
+  return names(dir).reduce((sum, name) => sum + fileBytes(path.join(dir, name)), 0);
+}
+
+export function leftAfterUninstall(home: string): { path: string; bytes: number }[] {
+  const rows: { path: string; bytes: number }[] = [];
+  for (const side of ["Local", "Roaming"]) {
+    const dir = path.join(home, "AppData", side);
+    for (const name of names(dir)) {
+      if (name === "Temp" || name.startsWith("com.kiwiinit.")) continue;
+      const full = path.join(dir, name);
+      rows.push({ path: full, bytes: fileBytes(full) });
+    }
+  }
+  return rows.filter((r) => r.bytes > 0).sort((a, b) => b.bytes - a.bytes);
 }
 
 export function report(findings: Finding[], notes: string[], extra: string): string {
@@ -469,7 +611,24 @@ export function report(findings: Finding[], notes: string[], extra: string): str
   ].join("\n");
 }
 
+const USAGE = `What Channels costs a user's computer: installs the app (or kiwi alone) in a fresh home, runs a channel of agents through spawn, work and end, quits, and checks scripts/footprint-budgets.json.
+
+  bun scripts/footprint.ts --app Channels.AppImage | --cli dist/kiwi [--agents 4] [--minutes 3] [--blob 40] [--budgets file] [--out dir] [--keep]
+
+  --app      the packaged app to install (an AppImage, Channels.app on a Mac, Channels-Setup.exe on Windows)
+  --cli      a kiwi binary instead of the app
+  --agents   agents in the channel, the coordinator included (at least 2)
+  --minutes  how long the agents work
+  --blob     MB each worker writes into its node_modules
+  --budgets  the budgets file to judge against
+  --out      a folder for footprint.md and footprint.json
+  --keep     keep the temp home afterwards, to look inside it`;
+
 async function main(): Promise<void> {
+  if (process.argv.includes("--help") || process.argv.includes("-h")) {
+    console.log(USAGE);
+    process.exit(0);
+  }
   const { values } = parseArgs({
     options: {
       app: { type: "string" },
@@ -482,10 +641,14 @@ async function main(): Promise<void> {
       keep: { type: "boolean", default: false },
     },
   });
-  if (!values.app && !values.cli) throw new Error("usage: bun scripts/footprint.ts --app Channels.AppImage | --cli dist/kiwi [--agents 4] [--minutes 3] [--out dir]");
+  if (!values.app && !values.cli) {
+    console.error(USAGE);
+    process.exit(2);
+  }
   const agents = Math.max(2, Number(values.agents));
   const workMs = Number(values.minutes) * 60_000;
   const budgets = JSON.parse(fs.readFileSync(values.budgets, "utf8")) as Budgets;
+  const tmpBefore = new Set(names(os.tmpdir()));
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-footprint-")));
   const home = path.join(root, "home");
   const project = path.join(home, "code", "project");
@@ -537,6 +700,10 @@ async function main(): Promise<void> {
     KIWI_EL_RELAY: relayUrl,
     ...(process.env["DBUS_SESSION_BUS_ADDRESS"] ? { DBUS_SESSION_BUS_ADDRESS: process.env["DBUS_SESSION_BUS_ADDRESS"] } : {}),
   };
+  const proxy = process.platform === "linux" ? refusingProxy() : null;
+  const proxyEnv: Record<string, string> = proxy
+    ? { http_proxy: proxy.url, https_proxy: proxy.url, HTTP_PROXY: proxy.url, HTTPS_PROXY: proxy.url, no_proxy: "127.0.0.1,localhost", NO_PROXY: "127.0.0.1,localhost" }
+    : {};
   const measured: Record<string, number> = {};
   const notes: string[] = [];
   const sections: string[] = [];
@@ -552,6 +719,16 @@ async function main(): Promise<void> {
   };
 
   const cleanup = async (): Promise<void> => {
+    const uninstaller = path.join(home, "AppData", "Local", "Programs", "Channels", "Uninstall Channels.exe");
+    if (process.platform === "win32" && fs.existsSync(uninstaller) && !(await snap()).some((p) => p.kind === "app" && p.role !== "app crashpad-handler")) {
+      spawnSync(uninstaller, ["/S"], { env: { ...process.env, ...userEnv } });
+      const asked = Date.now();
+      while (fs.existsSync(uninstaller) && Date.now() - asked < 60_000) await Bun.sleep(1_000);
+      if (fs.existsSync(uninstaller)) notes.push("Windows: the uninstaller was still there 60 s after `Uninstall Channels.exe /S`.");
+      const kept = leftAfterUninstall(home);
+      measured["install.left_after_uninstall_mb"] = mb(kept.reduce((sum, r) => sum + r.bytes, 0));
+      for (const r of kept) notes.push(`Uninstalling left ${mb(r.bytes)} MB in \`${r.path.replace(home, "~")}\`.`);
+    }
     for (const p of await snap()) {
       try {
         process.kill(p.pid, "SIGKILL");
@@ -597,7 +774,7 @@ async function main(): Promise<void> {
       const log = fs.openSync(path.join(root, "app.log"), "a");
       app = spawn(cmd[0]!, cmd.slice(1), {
         cwd: home,
-        env: { ...userEnv, APPIMAGE_EXTRACT_AND_RUN: "1", ...(bundle ? { CFFIXED_USER_HOME: home } : {}), ...(process.env["DISPLAY"] ? { DISPLAY: process.env["DISPLAY"] } : {}) },
+        env: { ...userEnv, ...proxyEnv, APPIMAGE_EXTRACT_AND_RUN: "1", ...(bundle ? { CFFIXED_USER_HOME: home } : {}), ...(process.env["DISPLAY"] ? { DISPLAY: process.env["DISPLAY"] } : {}) },
         stdio: ["ignore", log, log],
         detached: process.platform !== "win32",
       });
@@ -683,6 +860,7 @@ async function main(): Promise<void> {
         120_000,
       );
 
+      const ports: string[] = [];
       let peak: Proc[] = [];
       let peakRss = 0;
       const roleRss: Record<string, number> = {};
@@ -694,6 +872,11 @@ async function main(): Promise<void> {
         peakRss = Math.max(peakRss, rss);
         measured["procs.kiwi_peak"] = Math.max(measured["procs.kiwi_peak"] ?? 0, kiwis.length);
         measured["procs.daemons_peak"] = Math.max(measured["procs.daemons_peak"] ?? 0, kiwis.filter((p) => p.role === "daemon").length);
+        const listening = tcpListeners(procs.filter((p) => p.kind === "app" || p.kind === "kiwi").map((p) => p.pid));
+        if (listening) {
+          measured["net.tcp_listeners"] = Math.max(measured["net.tcp_listeners"] ?? 0, listening.length);
+          for (const l of listening) if (!ports.includes(l)) ports.push(l);
+        }
         measured["procs.deleted_exe"] = Math.max(measured["procs.deleted_exe"] ?? 0, procs.filter((p) => p.kind !== "other" && p.exe.endsWith(" (deleted)")).length);
         for (const p of procs) roleRss[p.kind === "app" ? "app" : p.role] = Math.max(roleRss[p.kind === "app" ? "app" : p.role] ?? 0, p.rssKb);
         measured["rss.app_total_mb"] = Math.max(measured["rss.app_total_mb"] ?? 0, Math.round(procs.filter((p) => p.kind === "app").reduce((s, p) => s + p.rssKb, 0) / 1024));
@@ -713,11 +896,23 @@ async function main(): Promise<void> {
         await Bun.sleep(Math.min(10_000, Math.max(2_000, workEnd - Date.now())));
       }
       clearInterval(sampler);
+      if (ports.length) notes.push(`The app or kiwi listened on TCP: ${ports.join(", ")}. Anything on this computer, or the network, can knock.`);
       clearInterval(diskSampler);
       await sample();
       const replied = readEvents(events).filter((e) => e.ev === "replied" && e.code === 0).length;
       measured["work.replies_missing_pct"] = sent ? Math.round(((sent - Math.min(sent, replied)) / sent) * 100) : 0;
-      if (replied < sent) sections.push("### What the stub harness noted (replies went missing)", "", "```", ...readText(events).trimEnd().split(/\r?\n/).slice(-20), "```", "");
+      if (replied < sent) {
+        sections.push("### What the stub harness noted (replies went missing)", "", "```", ...readText(events).trimEnd().split(/\r?\n/).slice(-20), "```", "");
+        const tails = logTails(kiwiHome, 60);
+        if (tails.length) sections.push("### What kiwi logged while replies went missing", "", ...tails);
+        // Where a Mac's daemon spends its time when it stops answering: macOS's sampler.
+        const daemon = (await snap()).find((p) => p.role === "daemon");
+        if (daemon && process.platform === "darwin") {
+          const sampled = Bun.spawnSync(["sample", String(daemon.pid), "2"], { stdout: "pipe", stderr: "pipe" }).stdout.toString();
+          const calls = sampled.slice(sampled.indexOf("Call graph:")).split(/\r?\n/).slice(0, 120);
+          sections.push("### Where the daemon spent its time (sample)", "", "```", ...calls, "```", "");
+        }
+      }
       measured["procs.kiwi_per_agent"] = Math.round(((measured["procs.kiwi_peak"]! - measured["procs.daemons_peak"]!) / agents) * 100) / 100;
       measured["rss.kiwi_total_mb"] = Math.round(peakRss / 1024);
       measured["rss.daemon_mb"] = Math.round((roleRss["daemon"] ?? 0) / 1024);
@@ -763,11 +958,18 @@ async function main(): Promise<void> {
       const leftWorktrees = workers.filter((h) => biggest(agentDirs, 3).some((r) => path.basename(r.path) === h));
       measured["disk.worktrees_left"] = leftWorktrees.length;
       if (leftWorktrees.length) notes.push(`Ended agents left their worktrees on disk: ${leftWorktrees.join(", ")}.`);
+      const leftovers = endedAgentFiles(kiwiHome, workers);
+      measured["disk.ended_agent_files"] = leftovers.length;
+      if (leftovers.length) notes.push(`Ended agents left ${leftovers.length} files in ~/.kiwi: ${leftovers.map((f) => `\`${f.replace(home, "~")}\``).join(", ")}.`);
       measured["disk.kiwi_state_mb"] = mb(stateBytes(kiwiHome));
       measured["disk.home_mb"] = mb(diskBytes(home, [...skip, path.join(home, "Applications")]));
       const copies = kiwiBinaries(home, skip);
       measured["install.kiwi_copies"] = copies.length;
       measured["install.kiwi_copies_mb"] = mb(copies.reduce((s, f) => s + fs.statSync(f).size, 0));
+      const logs = logFiles(home, [...skip, path.join(home, "Applications")]);
+      measured["disk.logs_kb"] = Math.round(logs.reduce((s, l) => s + l.bytes, 0) / 1024);
+      const loudest = logs[0];
+      if (loudest) notes.push(`Logs: ${logs.length} files, ${measured["disk.logs_kb"]} KB; the biggest is \`${loudest.path.replace(home, "~")}\` (${Math.round(loudest.bytes / 1024)} KB).`);
       if (copies.length > 1)
         notes.push(`${copies.length} copies of the kiwi binary on disk (${measured["install.kiwi_copies_mb"]} MB): ${copies.map((c) => `\`${c.replace(home, "~")}\``).join(", ")}.`);
       const broken = brokenLaunchers([path.join(kiwiHome, "bin"), path.join(kiwiHome, "agents", "bin")]);
@@ -776,6 +978,9 @@ async function main(): Promise<void> {
       measured["install.kiwi_versions"] = versions.length;
       if (versions.length > (upgrade ? 2 : 1)) notes.push(`~/.kiwi/versions keeps ${versions.join(", ")}${upgrade ? ` after an update from ${OLD_VERSIONS.join(", ")}` : ""}.`);
       for (const b of broken) notes.push(`Dangling launcher: ${b.replaceAll(home, "~")}.`);
+      const daemonErrors = daemonLogErrors(kiwiHome);
+      measured["kiwi.daemon_log_errors"] = daemonErrors.length;
+      for (const e of daemonErrors.slice(0, 5)) notes.push(`daemon.log has an error: \`${e.slice(0, 300).replaceAll(home, "~")}\``);
       const lines = pathLines(home);
       if (process.platform !== "win32") measured["install.path_lines"] = Math.max(0, ...Object.values(lines));
       if ((measured["install.path_lines"] ?? 0) > 1) notes.push(`The shell profile adds ~/.kiwi/bin to PATH more than once: ${JSON.stringify(lines)}.`);
@@ -807,7 +1012,7 @@ async function main(): Promise<void> {
 
     if (asLead) await kiwi(["run", "--stop"], asLead);
     if (app?.pid) {
-      const mains = (await snap()).filter((x) => x.kind === "app" && x.role === "app main");
+      const mains = (await snap()).filter((x) => x.kind === "app" && x.role === "app main" && !x.exe.endsWith(".AppImage"));
       // Quit the way a user would where the platform lets us: Cmd+Q on a Mac is an Apple Event quit. A group SIGTERM
       // kills the helpers before the app can stop them, and on macOS that sometimes leaves the app respawning them.
       const asked = macBundle ? spawnSync("osascript", ["-e", `tell application ${JSON.stringify(macBundle)} to quit`], { timeout: 20_000 }) : null;
@@ -825,20 +1030,14 @@ async function main(): Promise<void> {
               // It already quit.
             }
           }
-      } else {
-        try {
-          process.kill(-app.pid, "SIGTERM");
-        } catch {
-          // The app already quit.
-        }
+      } else
         for (const p of mains) {
           try {
             process.kill(p.pid, "SIGTERM");
           } catch {
-            // It quit with its process group.
+            // It already quit.
           }
         }
-      }
     }
     // A quit can take a few seconds (macOS runners are slow to tear Electron down), so wait for the app to be gone
     // rather than for a fixed time, and say how long it took.
@@ -855,6 +1054,15 @@ async function main(): Promise<void> {
         for (const p of left.filter((x) => x.kind === "app" && x.role === "app main")) spawnSync("taskkill", ["/F", "/PID", String(p.pid)]);
         notes.push("Windows: the app went to the tray on close, so its main process was ended with taskkill /F after 10 s.");
       }
+      if (process.platform === "linux" && app?.pid && Date.now() - quitAt > 10_000 && !forced) {
+        forced = true;
+        try {
+          process.kill(-app.pid, "SIGTERM");
+        } catch {
+          // The app's process group is already gone.
+        }
+        notes.push("Linux: the app was still running 10 s after its main process got a SIGTERM, so its whole process group got one.");
+      }
     }
     if (app?.pid)
       notes.push(
@@ -862,14 +1070,50 @@ async function main(): Promise<void> {
       );
     await Bun.sleep(5_000);
     left = await snap();
+    if (app?.pid) {
+      measured["disk.app_data_mb"] = mb(appDataBytes(home));
+      notes.push(
+        `The app's data folder takes ${measured["disk.app_data_mb"]} MB: ${
+          appDataDirs(home)
+            .map((d) => `\`${d.replace(home, "~")}\``)
+            .join(", ") || "none found"
+        }.`,
+      );
+    }
     // Chromium's crash reporter sometimes outlives the app on macOS for a while: count it on its own so a stray app or
     // kiwi process still fails the run.
     const crashpad = (p: Proc): boolean => p.role === "app crashpad-handler";
+    if (app && process.platform === "linux") {
+      const strays = names(os.tmpdir())
+        .filter((n) => !tmpBefore.has(n) && path.join(os.tmpdir(), n) !== root)
+        .map((n) => ({ name: n, bytes: diskBytes(path.join(os.tmpdir(), n)) }));
+      measured["disk.tmp_left_mb"] = mb(strays.reduce((sum, x) => sum + x.bytes, 0));
+      if (strays.length) notes.push(`Left in the temp folder after the app quit: ${strays.map((x) => `\`${x.name}\` (${mb(x.bytes)} MB)`).join(", ")}.`);
+    }
     measured["procs.left_after_quit"] = left.filter((p) => p.kind !== "harness" && p.role !== "daemon" && !crashpad(p)).length;
     measured["procs.crashpad_after_quit"] = left.filter(crashpad).length;
     measured["procs.daemon_after_quit"] = left.filter((p) => p.role === "daemon").length;
+    if (app) {
+      const all = appLogErrors(home, [...skip, path.join(home, ".kiwi"), path.join(home, "Applications")]);
+      const unsignedTestBuild = all.filter((e) => /isn't signed like this app/.test(e));
+      const logged = all.filter((e) => !unsignedTestBuild.includes(e));
+      measured["app.log_errors"] = logged.length;
+      if (unsignedTestBuild.length) notes.push(`Not counted: this unsigned test build refused a signed release from the update feed (${unsignedTestBuild.length}×), which a released app doesn't.`);
+      for (const e of logged.slice(0, 5)) notes.push(`The app logged an error: \`${e.slice(0, 300)}\``);
+    }
     if (left.length) sections.push("### Still running after the app quit and every agent stopped", "", "```", table(left), "```", "");
+    if (proxy && app) {
+      measured["net.outside_hosts"] = proxy.hosts.size;
+      if (proxy.hosts.size)
+        notes.push(
+          `The app or kiwi tried to reach ${[...proxy.hosts]
+            .sort()
+            .map((h) => `\`${h}\``)
+            .join(", ")} (refused here), besides the relay.`,
+        );
+    }
   } finally {
+    proxy?.stop();
     await cleanup();
   }
 

@@ -34,6 +34,8 @@ export function listenForCodes(): void {
 
 const ENROLL_POLL_MS = 20_000
 const ENROLL_WAIT_MS = 2_000
+const ENROLL_HIDDEN_MS = 5 * 60_000
+const pageHidden = (): boolean => typeof document !== "undefined" && document.hidden
 export const selfEnroll = store<Enrolling | null>(null)
 export const enrollingNow = (): Enrolling | null => selfEnroll.get()
 
@@ -68,7 +70,7 @@ export const enrollAsk = (() => {
       set(null)
       enrollTrouble.set(err instanceof Error ? err.message : String(err))
     }
-    timer = setTimeout(() => void check(), value?.stage === "waiting" ? ENROLL_WAIT_MS : ENROLL_POLL_MS)
+    timer = setTimeout(() => void check(), value?.stage === "waiting" ? ENROLL_WAIT_MS : pageHidden() ? ENROLL_HIDDEN_MS : ENROLL_POLL_MS)
   }
   let next: Promise<void> | null = null
   // One poll at a time. Asked again while one is out (a focus, an answer), one more follows it, so the answer is fresh,
@@ -88,6 +90,10 @@ export const enrollAsk = (() => {
       if (!started) {
         started = true
         window.addEventListener("focus", () => void check())
+        if (typeof document !== "undefined")
+          document.addEventListener("visibilitychange", () => {
+            if (!document.hidden) void check()
+          })
         void check()
       }
       return () => void listeners.delete(l)

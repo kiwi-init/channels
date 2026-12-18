@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from "react"
 
+import { motionOk } from "~/kit/motion"
 import { useSideways } from "~/kit/sideways"
 
 const ON = "data-glide-on"
@@ -73,8 +74,6 @@ export function useMoved<T>(value: T): boolean {
   if (!moved && first !== value) setMoved(true)
   return moved
 }
-
-export const motionOk = (): boolean => document.documentElement.dataset.motion !== "reduced" && !matchMedia("(prefers-reduced-motion: reduce)").matches
 
 export function land(el: Element | null | undefined, from: number): void {
   if (!el || !motionOk()) return

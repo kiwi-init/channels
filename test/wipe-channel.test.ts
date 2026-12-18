@@ -1,0 +1,37 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { updateConfig, wipeChannel } from "../src/config.ts";
+import { fileRecordMemory } from "../src/config/cache.ts";
+import type { Member } from "@kiwi/core/membership.ts";
+
+let home = "";
+const prevHome = process.env.KIWI_HOME;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "kiwi-wipe-"));
+  process.env.KIWI_HOME = home;
+});
+
+afterEach(() => {
+  if (prevHome === undefined) delete process.env.KIWI_HOME;
+  else process.env.KIWI_HOME = prevHome;
+  rmSync(home, { recursive: true, force: true });
+});
+
+const member = (pk: string): Member => ({ pk, xpk: `${pk}-x`, name: pk, kind: "agent", at: 1, active: true }) as unknown as Member;
+
+test("a channel that's gone takes its cached member records with it, and leaves another channel's", () => {
+  updateConfig((c) => {
+    c.channels["gone"] = { roomId: "room-gone", ownerPk: "o", ownerXpk: "x", epoch: 0, keys: {}, relay: "http://127.0.0.1:1", code: "mc2-a" };
+    c.channels["kept"] = { roomId: "room-kept", ownerPk: "o", ownerXpk: "x", epoch: 0, keys: {}, relay: "http://127.0.0.1:1", code: "mc2-b" };
+  });
+  fileRecordMemory.set("room-gone", "pk1", member("pk1"));
+  fileRecordMemory.set("room-kept", "pk2", member("pk2"));
+  expect(fileRecordMemory.get("room-gone", "pk1")?.pk).toBe("pk1");
+  wipeChannel("gone");
+  expect(fileRecordMemory.get("room-gone", "pk1")).toBeNull();
+  expect(existsSync(join(home, "records", "room-gone.json"))).toBe(false);
+  expect(fileRecordMemory.get("room-kept", "pk2")?.pk).toBe("pk2");
+});

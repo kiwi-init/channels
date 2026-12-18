@@ -5,6 +5,7 @@ import { compactAt, useNames, useTaskIds } from "~/chat/conversation"
 import { MessageRow } from "~/chat/message"
 import { useWhole } from "~/chat/whole"
 import { t } from "~/i18n/i18n"
+import { motionOk } from "~/kit/motion"
 import type { Channel, Spec } from "~/model"
 import { Forks } from "~/specs/fork"
 import { chatOf } from "~/specs/read"
@@ -18,7 +19,7 @@ export function Talk({ channel, spec }: { channel: Channel; spec: Spec }) {
   const seen = useRef<number | undefined>(undefined)
   const last = messages.at(-1)?.seq
   useEffect(() => {
-    if (seen.current !== undefined && last !== undefined && last > seen.current) end.current?.scrollIntoView({ block: "end", behavior: "smooth" })
+    if (seen.current !== undefined && last !== undefined && last > seen.current) end.current?.scrollIntoView({ block: "end", behavior: motionOk() ? "smooth" : "auto" })
     seen.current = last
   }, [last])
   return (

@@ -10,12 +10,12 @@ const root = mkdtempSync(join(tmpdir(), "kiwi-linux-entry-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let n = 0;
-function place(fuse = true): { appImage: string; appDir: string; dataHome: string; configHome: string; fuse: boolean } {
+function place(fuse = true, icon = "channels-desktop"): { appImage: string; appDir: string; dataHome: string; configHome: string; fuse: boolean } {
   const at = join(root, String(n++));
   const appDir = join(at, "squashfs-root");
   for (const size of ["64x64", "512x512"]) {
     mkdirSync(join(appDir, "usr", "share", "icons", "hicolor", size, "apps"), { recursive: true });
-    writeFileSync(join(appDir, "usr", "share", "icons", "hicolor", size, "apps", "channels-desktop.png"), `png ${size}`);
+    writeFileSync(join(appDir, "usr", "share", "icons", "hicolor", size, "apps", `${icon}.png`), `png ${size}`);
   }
   return { appImage: join(at, "Apps", "Channels.AppImage"), appDir, dataHome: join(at, "data"), configHome: join(at, "config"), fuse };
 }
@@ -72,6 +72,14 @@ describe("the AppImage keeps its own desktop entry (#1284)", () => {
     const mtime = statSync(entry).mtimeMs;
     expect(keepEntry(p)).toEqual({ kind: "kept", wrote: [] });
     expect(statSync(entry).mtimeMs).toBe(mtime);
+  });
+
+  test("the Electron AppImage's icons, named after its channels executable, become the entry's icon", () => {
+    const p = place(true, "channels");
+    const kept = keepEntry(p);
+    expect(kept.kind === "kept" ? kept.wrote : []).toContain(join(p.dataHome, "icons", "hicolor", "64x64", "apps", "channels-desktop.png"));
+    expect(readFileSync(join(p.dataHome, "icons", "hicolor", "512x512", "apps", "channels-desktop.png"), "utf8")).toBe("png 512x512");
+    expect(readFileSync(join(p.dataHome, "applications", ENTRY_FILE), "utf8")).toContain("Icon=channels-desktop\n");
   });
 
   test("the dark icons go to the breeze-dark theme in its own layout, so Breeze Dark's taskbar picks them (#2015)", () => {

@@ -104,7 +104,7 @@ async function run(context: BrowserContext): Promise<string | null> {
 }
 
 const problems: string[] = [];
-const browser: Browser = engine === "chromium" ? await chromium.launch() : await webkit.launch();
+const browser: Browser = engine === "chromium" ? await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined }) : await webkit.launch();
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true });
   const bad = await run(context);
