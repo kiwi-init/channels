@@ -24,6 +24,7 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { liveOf } from "~/doing"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
+import { composing } from "~/chat/send-keys"
 import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { motionOk } from "~/kit/motion"
@@ -769,6 +770,7 @@ function RenameRole({ name, taken, onDone }: { name: string; taken: readonly str
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setText(e.target.value)}
       onKeyDown={(e) => {
+        if (composing(e)) return
         if (e.key === "Enter") {
           e.preventDefault()
           e.stopPropagation()
