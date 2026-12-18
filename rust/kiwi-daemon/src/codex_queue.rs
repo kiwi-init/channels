@@ -1433,7 +1433,6 @@ mod tests {
         .unwrap();
     }
 
-    // wake-codex-take.test.ts: "is the first positional after resume, past options and their values, and nothing else"
     #[test]
     fn the_thread_a_codex_command_line_resumes() {
         let r = "01a1e000-0000-7000-8000-000000000011";
@@ -1470,7 +1469,6 @@ mod tests {
         }
     }
 
-    // wake-codex-take.test.ts: "is found past several 256 KB stretches, a line longer than one of them included"
     #[test]
     fn the_last_turn_is_found_however_far_back() {
         let dir = tempfile::tempdir().unwrap();
@@ -1516,7 +1514,6 @@ mod tests {
         );
     }
 
-    // wake-codex-take.test.ts `thread()`: Codex's newest state_N.sqlite names the thread's rollout
     #[test]
     fn a_thread_is_found_in_codexs_newest_state_index() {
         let dir = tempfile::tempdir().unwrap();
@@ -1544,8 +1541,6 @@ mod tests {
         assert_eq!(rollout(&home.join("missing"), THREAD), None);
     }
 
-    // Required: a wake for a seat whose record names a Codex thread runs the argv once and logs it
-    // (wake-codex-take.test.ts: "an idle seat takes a queued wake", the wake half).
     #[tokio::test(flavor = "current_thread")]
     async fn a_codex_seat_is_woken_through_its_queue_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -1580,7 +1575,6 @@ mod tests {
         );
     }
 
-    // wake-harnesses.test.ts: "a Codex seat its loop holds is never woken"
     #[tokio::test(flavor = "current_thread")]
     async fn a_codex_seat_its_loop_holds_is_never_woken() {
         use crate::hooks::procs::Procs;
@@ -1599,7 +1593,6 @@ mod tests {
         assert!(rows(home).is_empty());
     }
 
-    // Required: a path this daemon can't send leaves a skipped row saying why, and runs nothing.
     #[tokio::test(flavor = "current_thread")]
     async fn an_unsendable_path_leaves_a_skipped_row() {
         let dir = tempfile::tempdir().unwrap();
@@ -1625,7 +1618,6 @@ mod tests {
         );
     }
 
-    // wake-bounded.test.ts: "a wake command that ends says its exit code and what it printed on stderr"
     #[tokio::test(flavor = "current_thread")]
     async fn a_failed_queue_command_says_its_exit_and_stderr() {
         let dir = tempfile::tempdir().unwrap();
@@ -1644,7 +1636,6 @@ mod tests {
         assert_eq!(fake.get(|s| s.runs.len()), 2);
     }
 
-    // wake-bounded.test.ts: "a wake command that ignores TERM ... still ends at its deadline"
     #[tokio::test(flavor = "current_thread")]
     async fn a_queue_command_past_its_deadline_says_so() {
         let dir = tempfile::tempdir().unwrap();
@@ -1686,7 +1677,6 @@ mod tests {
         ));
     }
 
-    // wake-harnesses.test.ts: "a daemon whose PATH lacks the harness ..." (the miss): no codex, no run
     #[tokio::test(flavor = "current_thread")]
     async fn no_codex_to_run_is_a_failed_row() {
         let dir = tempfile::tempdir().unwrap();
@@ -1700,8 +1690,6 @@ mod tests {
         );
     }
 
-    // wake.ts seat.outstanding, and wake-sessions.test.ts: "a wake still unread in an old session
-    // doesn't hold back the wake of the session that replaced it"
     #[tokio::test(flavor = "current_thread")]
     async fn the_same_unread_wakes_a_thread_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -1724,7 +1712,6 @@ mod tests {
         assert_eq!(fake.get(|s| s.runs.len()), 4);
     }
 
-    // wake-codex-take.test.ts: "an idle seat takes a queued wake, and nothing is flagged or resumed"
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn an_idle_seat_takes_its_wake_and_the_watch_ends() {
         let dir = tempfile::tempdir().unwrap();
@@ -1742,8 +1729,6 @@ mod tests {
         assert_eq!(rows(dir.path()).len(), 1);
     }
 
-    // wake-codex-take.test.ts: "a seat whose thread changed takes its next wake, and the old
-    // thread's check leaves no alert"
     #[tokio::test(flavor = "current_thread")]
     async fn a_moved_seat_settles_the_old_threads_check() {
         let dir = tempfile::tempdir().unwrap();
@@ -1756,8 +1741,6 @@ mod tests {
         assert_eq!(fake.get(|s| s.untaken.clone()), None);
     }
 
-    // wake-codex-take.test.ts: "a wake queued behind a turn that is still writing isn't flagged;
-    // once that turn goes quiet for ten minutes, it is, with the rejoin hint"
     #[tokio::test(flavor = "current_thread")]
     async fn a_busy_turn_is_flagged_only_once_quiet() {
         let dir = tempfile::tempdir().unwrap();
@@ -1789,8 +1772,6 @@ mod tests {
         assert!(fake.get(|s| s.rpc.is_empty()));
     }
 
-    // wake-codex-take.test.ts: "a wake Codex queued but no turn read shows its reason", and "a
-    // wake waiting on a turn that runs past the deadline is flagged only once that turn ends unread"
     #[tokio::test(flavor = "current_thread")]
     async fn a_queued_wake_no_turn_read_is_flagged_once_the_turn_ends() {
         let dir = tempfile::tempdir().unwrap();
@@ -1814,8 +1795,6 @@ mod tests {
         assert_eq!(fake.get(|s| s.untaken.clone()), None);
     }
 
-    // Required: an unavailable thread leaves a row with its reason (wake-codex-take.test.ts: "a
-    // seat whose thread is really gone still reads not listening, with the rejoin hint").
     #[tokio::test(flavor = "current_thread")]
     async fn a_thread_codex_has_no_record_of_is_flagged_and_logged() {
         let dir = tempfile::tempdir().unwrap();
@@ -1840,8 +1819,6 @@ mod tests {
         );
     }
 
-    // wake.ts checkTake: an unread count that can't be read is tried again; a seat the daemon
-    // let go is given up on.
     #[tokio::test(flavor = "current_thread")]
     async fn an_unknown_count_tries_again_and_a_seat_let_go_gives_up() {
         let dir = tempfile::tempdir().unwrap();
@@ -1869,8 +1846,6 @@ mod tests {
         });
     }
 
-    // wake-codex-take.test.ts: "is resumed when the seat's own window started after the abort,
-    // and the woken turn's read clears it"
     #[tokio::test(flavor = "current_thread")]
     async fn a_paused_queue_is_resumed_once_after_a_restart() {
         let dir = tempfile::tempdir().unwrap();
@@ -1919,7 +1894,6 @@ mod tests {
         );
     }
 
-    // wake-codex-take.test.ts: "never starts the queue when {what} while Kiwi waits on {stage}"
     #[tokio::test(flavor = "current_thread")]
     async fn a_queue_is_never_started_once_the_wake_is_no_longer_owed() {
         let races = [
@@ -1973,8 +1947,6 @@ mod tests {
         }
     }
 
-    // wake-codex-take.test.ts: "stays paused when the turn was interrupted in the running session"
-    // and "stays paused when Kiwi can't tell whether the session restarted, and says why"
     #[tokio::test(flavor = "current_thread")]
     async fn a_queue_paused_in_a_live_or_unknown_session_stays_paused() {
         let dir = tempfile::tempdir().unwrap();
@@ -1996,7 +1968,6 @@ mod tests {
         assert!(fake.get(|s| s.rpc.is_empty()));
     }
 
-    // codex-queue.ts codexSession: no control socket, so the resume fails and says why
     #[tokio::test(flavor = "current_thread")]
     async fn a_missing_control_socket_fails_the_resume_and_says_why() {
         let dir = tempfile::tempdir().unwrap();
@@ -2030,7 +2001,6 @@ mod tests {
         );
     }
 
-    // wake-codex-take.test.ts's app-server: JSON-RPC over a WebSocket on the control socket
     #[cfg(unix)]
     #[tokio::test(flavor = "current_thread")]
     async fn the_live_app_server_speaks_json_rpc_on_the_control_socket() {
@@ -2092,8 +2062,6 @@ mod tests {
         }
     }
 
-    // wake-codex-take.test.ts: the paused-queue window cases (restarted, live, reused by another
-    // thread, a plain codex, argv unreadable)
     #[test]
     fn a_window_restart_is_proven_only_by_a_codex_resume_of_this_thread() {
         let aborted = ms("2026-12-18T09:00:10Z");
