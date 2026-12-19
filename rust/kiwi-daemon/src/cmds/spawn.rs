@@ -606,7 +606,16 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             return;
         }
     };
-    let started = crate::hooks::procs::start_off_thread(std::process::id()).await;
+    let started = match crate::hooks::procs::start_off_thread(std::process::id()).await {
+        Ok(started) => started,
+        Err(e) => {
+            append_log(
+                &task.log_path,
+                &format!("couldn't read this daemon's start time ({e})"),
+            );
+            return;
+        }
+    };
     bind_seat_hold(&shared.home, &alias, &task, &token, started);
     append_log(
         &task.log_path,

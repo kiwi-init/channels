@@ -133,11 +133,15 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
                 alias.clone(),
                 agent.clone(),
             );
-            crate::codex_queue::off_thread(move || {
+            crate::codex_queue::on_blocking_pool(move || {
                 crate::hooks::seats::listen_refusal(&home, &env, &alias, &agent, opened)
             })
             .await
-            .flatten()
+            .map_err(|e| {
+                fail(format!(
+                    "couldn't check whether this seat is still yours ({e})"
+                ))
+            })?
         };
         if let Some(r) = refused {
             // The seat is taken away: say so on stderr and exit 1 (TS die(text)).

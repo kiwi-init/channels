@@ -173,11 +173,13 @@ fn holder_gone(hold: &Value) -> bool {
     }
 }
 
-async fn runner_pid_off_thread(home: &Path, alias: &str, name: &str) -> Option<u32> {
+async fn runner_pid_off_thread(
+    home: &Path,
+    alias: &str,
+    name: &str,
+) -> Result<Option<u32>, String> {
     let (home, alias, name) = (home.to_path_buf(), alias.to_string(), name.to_string());
-    crate::codex_queue::off_thread(move || runner_pid_in_config(&home, &alias, &name))
-        .await
-        .flatten()
+    crate::codex_queue::on_blocking_pool(move || runner_pid_in_config(&home, &alias, &name)).await
 }
 
 fn runner_pid_in_config(home: &Path, alias: &str, name: &str) -> Option<u32> {
@@ -244,12 +246,12 @@ async fn bind_seat_hold_for(
     harness: &str,
     model: Option<&str>,
     token: &str,
-) {
+) -> Result<(), String> {
     let dir_str = dir.to_string_lossy().into_owned();
     let key = seats::key_of(token);
     let now = now_ms();
     let pid = std::process::id();
-    let started = start_off_thread(pid).await;
+    let started = start_off_thread(pid).await?;
     let mut holder = Map::new();
     holder.insert("pid".into(), json!(pid));
     if let Some(st) = started {
@@ -277,6 +279,7 @@ async fn bind_seat_hold_for(
         at.push(seat);
         config::store(cfg, &dir_str, at);
     });
+    Ok(())
 }
 
 fn joined_alias(home: &Path, code: &str) -> Result<String, Failure> {
@@ -496,7 +499,10 @@ async fn stop_runner(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static 
         };
     }
 
-    let Some(pid) = runner_pid_off_thread(&shared.home, alias, name).await else {
+    let Ok(held) = runner_pid_off_thread(&shared.home, alias, name).await else {
+        return "stopping";
+    };
+    let Some(pid) = held else {
         clear_seat_hold(&shared.home, alias, name);
         return "not-running";
     };
@@ -584,7 +590,8 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
         clean_model.as_deref(),
         &token,
     )
-    .await;
+    .await
+    .map_err(|e| fail(format!("couldn't read this daemon's start time ({e})")))?;
 
     let canon = canonical_harness(Some(&req.harness));
     let facts = crate::host::host_facts_off_thread(req.caller_env.clone()).await;
@@ -861,7 +868,9 @@ async fn revive_all(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             forgot.push(key);
             continue;
         }
-        let held_pid = runner_pid_off_thread(&shared.home, &e.alias, &e.as_).await;
+        let Ok(held_pid) = runner_pid_off_thread(&shared.home, &e.alias, &e.as_).await else {
+            continue;
+        };
         let external_live = held_pid.is_some_and(|p| p != std::process::id());
         let daemon_live = shared
             .agent(&e.alias, &e.as_)

@@ -546,9 +546,13 @@ async fn held_away_refusal(home: std::path::PathBuf, c: &kiwi_ipc::CmdParams) ->
         return None;
     }
     let c = c.clone();
-    crate::codex_queue::off_thread(move || seat_refusal(&home, &c))
+    crate::codex_queue::on_blocking_pool(move || seat_refusal(&home, &c))
         .await
-        .flatten()
+        .unwrap_or_else(|e| {
+            Some(format!(
+                "couldn't check whether this seat is held away ({e}): run it again"
+            ))
+        })
 }
 
 fn refusal_exempt(c: &kiwi_ipc::CmdParams) -> bool {
@@ -645,42 +649,31 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
     #[tokio::test(flavor = "current_thread")]
     async fn the_seat_gate_leaves_the_runtime_thread_free_while_it_waits() {
         let home = tempfile::tempdir().unwrap();
         let config = home.path().join("config.json");
+        let settled = home.path().join("config.settled");
+        std::fs::write(&settled, "{\"channels\":{}}").unwrap();
         let made = std::process::Command::new("mkfifo")
             .arg(&config)
             .status()
             .unwrap();
         assert!(made.success());
-        let ran = Arc::new(AtomicBool::new(false));
-        let other = ran.clone();
-        tokio::spawn(async move { other.store(true, Ordering::SeqCst) });
-        let seen = ran.clone();
-        let over = Arc::new(AtomicBool::new(false));
-        let stop = over.clone();
-        let feeder = std::thread::spawn(move || {
+        let (ran, heard) = std::sync::mpsc::channel::<()>();
+        tokio::spawn(async move {
+            let _ = ran.send(());
+        });
+        let (fifo, file) = (config.clone(), settled.clone());
+        let feeder = std::thread::spawn(move || -> std::io::Result<bool> {
             use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            std::thread::sleep(Duration::from_millis(500));
-            let progressed = seen.load(Ordering::SeqCst);
-            while !stop.load(Ordering::SeqCst) {
-                let writer = std::fs::OpenOptions::new()
-                    .write(true)
-                    .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
-                    .open(&config);
-                match writer {
-                    Ok(mut f) => {
-                        let _ = f.write_all(b"{\"channels\":{}}");
-                    }
-                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
-                }
-            }
-            progressed
+            let progressed = heard.recv_timeout(Duration::from_secs(5)).is_ok();
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(&fifo)?;
+            std::fs::rename(&file, &fifo)?;
+            pipe.write_all(b"{\"channels\":{}}")?;
+            Ok(progressed)
         });
         let c = kiwi_ipc::CmdParams {
             path: vec!["msg".into()],
@@ -688,11 +681,14 @@ mod tests {
             ..Default::default()
         };
         let refusal = held_away_refusal(home.path().to_path_buf(), &c).await;
-        over.store(true, Ordering::SeqCst);
-        assert_eq!(refusal, None);
-        assert!(
-            feeder.join().unwrap(),
-            "another task waited for the seat gate's read"
+        let unblock = rustix::fs::open(
+            &config,
+            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK,
+            rustix::fs::Mode::empty(),
         );
+        let progressed = feeder.join().unwrap().unwrap();
+        drop(unblock);
+        assert_eq!(refusal, None);
+        assert!(progressed, "another task waited for the seat gate's read");
     }
 }

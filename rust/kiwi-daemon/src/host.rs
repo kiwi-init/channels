@@ -214,9 +214,9 @@ pub fn warm_machine() {
 
 pub async fn host_facts_off_thread(env: Env) -> HostFacts {
     let caller = env.clone();
-    match crate::codex_queue::off_thread(move || host_facts(&caller)).await {
-        Some(facts) => facts,
-        None => {
+    match crate::codex_queue::on_blocking_pool(move || host_facts(&caller)).await {
+        Ok(facts) => facts,
+        Err(_) => {
             let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
             facts_with(&env, &(cores, None, 0))
         }

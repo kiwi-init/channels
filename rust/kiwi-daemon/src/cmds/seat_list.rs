@@ -45,13 +45,13 @@ pub async fn list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let cfg = config::load(&shared.home).map_err(fail)?;
     let all = c.args.get("all").and_then(Value::as_bool) == Some(true);
     let read = cfg.clone();
-    let bound = crate::codex_queue::off_thread(move || {
+    let bound = crate::codex_queue::on_blocking_pool(move || {
         bound_seats(&read, &|b: &Binding| {
             session_liveness(b, &HostProbe) == Liveness::Alive
         })
     })
     .await
-    .unwrap_or_else(|| bound_seats(&cfg, &|_: &Binding| false));
+    .map_err(|e| fail(format!("couldn't read which seats run ({e})")))?;
     let seats: Vec<BoundSeat> = bound.into_iter().filter(|b| all || b.running).collect();
     let mut states: HashMap<String, Option<ChannelState>> = HashMap::new();
     let mut tags: HashMap<String, String> = HashMap::new();

@@ -94,9 +94,9 @@ pub async fn seat_for_cmd_off_thread(
     c: &kiwi_ipc::CmdParams,
 ) -> Result<(String, String), String> {
     let (home, c) = (home.to_path_buf(), c.clone());
-    crate::codex_queue::off_thread(move || seat_for_cmd(&home, &c))
+    crate::codex_queue::on_blocking_pool(move || seat_for_cmd(&home, &c))
         .await
-        .unwrap_or_else(|| Err(SEAT_LATE.into()))
+        .unwrap_or_else(|e| Err(seat_unread(&e)))
 }
 
 pub async fn seat_for_read_off_thread(
@@ -104,12 +104,14 @@ pub async fn seat_for_read_off_thread(
     c: &kiwi_ipc::CmdParams,
 ) -> Result<(String, String), String> {
     let (home, c) = (home.to_path_buf(), c.clone());
-    crate::codex_queue::off_thread(move || seat_for_read(&home, &c))
+    crate::codex_queue::on_blocking_pool(move || seat_for_read(&home, &c))
         .await
-        .unwrap_or_else(|| Err(SEAT_LATE.into()))
+        .unwrap_or_else(|e| Err(seat_unread(&e)))
 }
 
-const SEAT_LATE: &str = "couldn't read which seat this command speaks for in time: run it again";
+fn seat_unread(why: &str) -> String {
+    format!("couldn't read which seat this command speaks for ({why}): run it again")
+}
 
 /// seat_for_cmd for a command that only reads (context.ts readSession).
 pub fn seat_for_read(home: &Path, c: &kiwi_ipc::CmdParams) -> Result<(String, String), String> {

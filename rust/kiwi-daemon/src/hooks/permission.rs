@@ -487,11 +487,11 @@ pub async fn run(shared: &Arc<Shared>, ask: Ask, peer: Option<u32>) -> HookResul
         .and_then(Value::as_str)
         .unwrap_or("");
     let taking = (shared.home.clone(), session_id.to_string());
-    let Some(held) = crate::codex_queue::off_thread(move || {
+    let Ok(Some(held)) = crate::codex_queue::on_blocking_pool(move || {
         HeldSession::take(&taking.0, &taking.1, peer.unwrap_or(0))
     })
     .await
-    .flatten() else {
+    else {
         return HookResult::default();
     };
     let Some(seat) = shared.session(&ask.alias, &ask.agent) else {
@@ -577,10 +577,11 @@ pub async fn run(shared: &Arc<Shared>, ask: Ask, peer: Option<u32>) -> HookResul
         };
         if heard {
             last_look = Instant::now();
+            let peer_up = alive(peer).await;
             let mut s = seat.lock().await;
             s.look_again();
             if let Some((d, by)) = s.permission_decided(store, &asked).await {
-                let late = watch.settled().is_some() || held.newer() || !alive(peer).await;
+                let late = !peer_up || watch.settled().is_some() || held.newer();
                 if late {
                     drop(s);
                     break Some(PermissionSettled::Terminal);

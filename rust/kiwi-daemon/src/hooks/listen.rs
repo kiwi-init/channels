@@ -456,9 +456,20 @@ pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookRe
             let (home, alias, agent) =
                 (shared.home.clone(), seat.alias.clone(), seat.agent.clone());
             let session = plan.who.session.clone().unwrap_or_default();
-            crate::codex_queue::off_thread(move || legacy_holder(&home, &alias, &agent, &session))
-                .await
-                .flatten()
+            crate::codex_queue::on_blocking_pool(move || {
+                legacy_holder(&home, &alias, &agent, &session)
+            })
+            .await
+        };
+        let legacy = match legacy {
+            Ok(legacy) => legacy,
+            Err(e) => {
+                failed.push((
+                    seat,
+                    format!("it couldn't check for an older listener ({e})"),
+                ));
+                continue;
+            }
         };
         if let Err(why) = holds.hold(seat, &plan.who, legacy) {
             failed.push((seat, why));
