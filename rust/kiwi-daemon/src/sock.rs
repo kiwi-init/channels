@@ -541,8 +541,18 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
 /// A command that acts for a seat a loop holds away reads nothing for it (TS seatRefusal in
 /// the CLI's context): the message the seat's refusal gives. The seat's own hold and bind
 /// verbs answer for themselves, so they're left out.
-fn held_away_refusal(shared: &Arc<Shared>, c: &kiwi_ipc::CmdParams) -> Option<String> {
-    let exempt = matches!(
+async fn held_away_refusal(home: std::path::PathBuf, c: &kiwi_ipc::CmdParams) -> Option<String> {
+    if refusal_exempt(c) {
+        return None;
+    }
+    let c = c.clone();
+    crate::codex_queue::off_thread(move || seat_refusal(&home, &c))
+        .await
+        .flatten()
+}
+
+fn refusal_exempt(c: &kiwi_ipc::CmdParams) -> bool {
+    matches!(
         c.path.first().map(String::as_str),
         Some("internal" | "daemon")
     ) || matches!(
@@ -551,16 +561,16 @@ fn held_away_refusal(shared: &Arc<Shared>, c: &kiwi_ipc::CmdParams) -> Option<St
     ) || c
         .path
         .first()
-        .is_some_and(|p| p == "seat" || p == "hold" || p == "release");
-    if exempt {
-        return None;
-    }
-    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).ok()?;
+        .is_some_and(|p| p == "seat" || p == "hold" || p == "release")
+}
+
+fn seat_refusal(home: &std::path::Path, c: &kiwi_ipc::CmdParams) -> Option<String> {
+    let (alias, agent) = crate::session::seat_for_cmd(home, c).ok()?;
     let env = super::cmds::join::env_of(c);
-    let holds = crate::hooks::config::load(&shared.home)
+    let holds = crate::hooks::config::load(home)
         .map(|cfg| crate::hooks::seats::seat_holds(&cfg, &alias, &agent))
         .ok()?;
-    crate::hooks::seats::listen_refusal(&shared.home, &env, &alias, &agent, holds)
+    crate::hooks::seats::listen_refusal(home, &env, &alias, &agent, holds)
         .map(|r| super::cmds::talk_stream::refusal_text(r, &alias, &agent))
 }
 
@@ -610,7 +620,7 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
         Ok(c) => c,
         Err(e) => return fail(id, format!("cmd: {e}"), None),
     };
-    if let Some(e) = held_away_refusal(shared, &c) {
+    if let Some(e) = held_away_refusal(shared.home.clone(), &c).await {
         return fail(id, e, None);
     }
     if let Some(r) = crate::builtin::cmd(shared, &c).await {
@@ -627,5 +637,60 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
             format!("\"kiwi {}\" isn't in the Rust daemon yet", c.path.join(" ")),
             None,
         ),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_seat_gate_leaves_the_runtime_thread_free_while_it_waits() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("config.json");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&config)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let ran = Arc::new(AtomicBool::new(false));
+        let other = ran.clone();
+        tokio::spawn(async move { other.store(true, Ordering::SeqCst) });
+        let seen = ran.clone();
+        let over = Arc::new(AtomicBool::new(false));
+        let stop = over.clone();
+        let feeder = std::thread::spawn(move || {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            std::thread::sleep(Duration::from_millis(500));
+            let progressed = seen.load(Ordering::SeqCst);
+            while !stop.load(Ordering::SeqCst) {
+                let writer = std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
+                    .open(&config);
+                match writer {
+                    Ok(mut f) => {
+                        let _ = f.write_all(b"{\"channels\":{}}");
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+            progressed
+        });
+        let c = kiwi_ipc::CmdParams {
+            path: vec!["msg".into()],
+            cwd: home.path().to_path_buf(),
+            ..Default::default()
+        };
+        let refusal = held_away_refusal(home.path().to_path_buf(), &c).await;
+        over.store(true, Ordering::SeqCst);
+        assert_eq!(refusal, None);
+        assert!(
+            feeder.join().unwrap(),
+            "another task waited for the seat gate's read"
+        );
     }
 }

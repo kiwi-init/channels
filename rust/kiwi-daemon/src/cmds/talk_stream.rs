@@ -124,9 +124,20 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
     // The holds the seat had when this listener opened it (TS seatRefusal's `opened`).
     let opened = crate::hooks::seats::seat_holds(&cfg, &alias, &agent);
     loop {
-        if let Some(r) =
-            crate::hooks::seats::listen_refusal(&shared.home, &env, &alias, &agent, opened)
-        {
+        let refused = {
+            let (home, env, alias, agent) = (
+                shared.home.clone(),
+                env.clone(),
+                alias.clone(),
+                agent.clone(),
+            );
+            crate::codex_queue::off_thread(move || {
+                crate::hooks::seats::listen_refusal(&home, &env, &alias, &agent, opened)
+            })
+            .await
+            .flatten()
+        };
+        if let Some(r) = refused {
             // The seat is taken away: say so on stderr and exit 1 (TS die(text)).
             return Ok(
                 json!({ "text": "", "stderr": format!("channels: {}", refusal_text(r, &alias, &agent)), "exit": 1 }),
