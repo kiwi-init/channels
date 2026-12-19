@@ -576,7 +576,7 @@ fn seat_refusal(home: &std::path::Path, c: &kiwi_ipc::CmdParams) -> Option<Strin
 
 /// fail.ts: a command the relay answered with "you're gone" (removed, left, closed) forgets
 /// the seat's key (or the whole channel when it was closed) and exits 4 with goneText.
-fn gone_text(
+async fn gone_text(
     shared: &Shared,
     c: &kiwi_ipc::CmdParams,
     r: Result<Value, crate::Failure>,
@@ -592,7 +592,9 @@ fn gone_text(
     if !closed && !removed {
         return Err(f);
     }
-    let seat = crate::session::seat_for_read(&shared.home, c).ok();
+    let seat = crate::session::seat_for_read_off_thread(&shared.home, c)
+        .await
+        .ok();
     let text = match &seat {
         Some((alias, _)) if closed => {
             let _ = crate::session::people::wipe_channel(&shared.home, alias);
@@ -624,7 +626,7 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
         return fail(id, e, None);
     }
     if let Some(r) = crate::builtin::cmd(shared, &c).await {
-        return reply_of(id, gone_text(shared, &c, r));
+        return reply_of(id, gone_text(shared, &c, r).await);
     }
     match shared.plugins.commands.as_ref() {
         Some(h) => reply_of(

@@ -997,7 +997,7 @@ async fn read_waiting(
     c: &CmdParams,
     who: &Here,
 ) -> Result<Value, Stop> {
-    session_of(shared, c)?;
+    session_of(shared, c).await?;
     let mut read = c.clone();
     read.path = vec!["listen".into()];
     // A harness whose own background `kiwi join` is its listener (Kimi, Cursor, ZCode,
@@ -1020,8 +1020,10 @@ async fn read_waiting(
     }
 }
 
-fn session_of(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, String), Stop> {
-    crate::session::seat_for_cmd(&shared.home, c).map_err(die)
+async fn session_of(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, String), Stop> {
+    crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(die)
 }
 
 async fn join_code(
