@@ -233,8 +233,11 @@ pub(crate) fn held_or_fail(change: Change, seat: &LoopSeat) -> Result<(), Failur
 }
 
 /// Re-takes the hold between sessions: the session may have moved the seat's record.
-pub(crate) fn hold_again(home: &Path, seat: &LoopSeat) -> Result<(), Failure> {
-    take_hold(home, seat)
+pub(crate) async fn hold_again(home: &Path, seat: &LoopSeat) -> Result<(), Failure> {
+    let (home, seat) = (home.to_path_buf(), seat.clone());
+    tokio::task::spawn_blocking(move || take_hold(&home, &seat))
+        .await
+        .unwrap_or_else(|e| Err(fail(format!("taking the hold again stopped: {e}"))))
 }
 
 /// Where a loop's lines go: `<home>/loops/<alias>--<handle>.log`, as `kiwi loop: <line>`.
@@ -316,7 +319,13 @@ pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
             said.say(&format!("the loop ended: {}", e.error));
         }
         st.set_busy(false);
-        said.say(&if give_back(&sh.home, &seat) {
+        let back = {
+            let (home, seat) = (sh.home.clone(), seat.clone());
+            tokio::task::spawn_blocking(move || give_back(&home, &seat))
+                .await
+                .unwrap_or(false)
+        };
+        said.say(&if back {
             format!("released {} in {}", seat.me, seat.alias)
         } else {
             format!("{} in {} wasn't held by this loop", seat.me, seat.alias)

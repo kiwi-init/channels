@@ -3,7 +3,7 @@ use super::spawn::{find_harness, forwarded_extra_env, new_token};
 use super::{Out, arg, done, fail, pos};
 use crate::agent::{AgentSpec, Ctl, SeatSpec};
 use crate::hooks::config;
-use crate::hooks::procs::{Env, Procs, System};
+use crate::hooks::procs::{Env, Procs, System, alive_off_thread, start_off_thread};
 use crate::hooks::seats;
 use crate::keys::ProtoKeys;
 use crate::store::{AgentRow, now_ms};
@@ -173,6 +173,13 @@ fn holder_gone(hold: &Value) -> bool {
     }
 }
 
+async fn runner_pid_off_thread(home: &Path, alias: &str, name: &str) -> Option<u32> {
+    let (home, alias, name) = (home.to_path_buf(), alias.to_string(), name.to_string());
+    crate::codex_queue::off_thread(move || runner_pid_in_config(&home, &alias, &name))
+        .await
+        .flatten()
+}
+
 fn runner_pid_in_config(home: &Path, alias: &str, name: &str) -> Option<u32> {
     let cfg = config::load(home).ok()?;
     let bindings = cfg.get("bindings").and_then(Value::as_object)?;
@@ -229,7 +236,7 @@ fn clear_seat_hold(home: &Path, alias: &str, name: &str) {
     });
 }
 
-fn bind_seat_hold_for(
+async fn bind_seat_hold_for(
     home: &Path,
     alias: &str,
     name: &str,
@@ -242,7 +249,7 @@ fn bind_seat_hold_for(
     let key = seats::key_of(token);
     let now = now_ms();
     let pid = std::process::id();
-    let started = System.start(pid);
+    let started = start_off_thread(pid).await;
     let mut holder = Map::new();
     holder.insert("pid".into(), json!(pid));
     if let Some(st) = started {
@@ -489,7 +496,7 @@ async fn stop_runner(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static 
         };
     }
 
-    let Some(pid) = runner_pid_in_config(&shared.home, alias, name) else {
+    let Some(pid) = runner_pid_off_thread(&shared.home, alias, name).await else {
         clear_seat_hold(&shared.home, alias, name);
         return "not-running";
     };
@@ -514,10 +521,10 @@ async fn stop_runner(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static 
     }
 
     let deadline = Instant::now() + STOP_WAIT;
-    while System.alive(pid) && Instant::now() < deadline {
+    while alive_off_thread(pid).await && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    if !System.alive(pid) {
+    if !alive_off_thread(pid).await {
         clear_seat_hold(&shared.home, alias, name);
         "stopped"
     } else {
@@ -576,10 +583,11 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
         &req.harness,
         clean_model.as_deref(),
         &token,
-    );
+    )
+    .await;
 
     let canon = canonical_harness(Some(&req.harness));
-    let facts = crate::host::host_facts(&req.caller_env);
+    let facts = crate::host::host_facts_off_thread(req.caller_env.clone()).await;
     let where_info = crate::session::card::detect_where(&req.dir, &req.caller_env);
     let detected = kiwi_core::wire::Card {
         os: Some(facts.os),
@@ -853,7 +861,7 @@ async fn revive_all(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             forgot.push(key);
             continue;
         }
-        let held_pid = runner_pid_in_config(&shared.home, &e.alias, &e.as_);
+        let held_pid = runner_pid_off_thread(&shared.home, &e.alias, &e.as_).await;
         let external_live = held_pid.is_some_and(|p| p != std::process::id());
         let daemon_live = shared
             .agent(&e.alias, &e.as_)

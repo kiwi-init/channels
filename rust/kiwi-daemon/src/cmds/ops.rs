@@ -22,6 +22,21 @@ use std::time::{Duration, Instant};
 /// The `agent seat` usage: every action it answers.
 pub const SEAT_USAGE: &str = "usage: agent seat list [--all] [--json] | shared [--json] | hold | bind --harness HARNESS (--session ID [--pid PID] | --pid PID for kimi) | release [--stale [--force]]";
 
+async fn off_thread(
+    shared: &Arc<Shared>,
+    c: &CmdParams,
+    verb: fn(&Arc<Shared>, &CmdParams) -> Out,
+) -> Out {
+    let (shared, c) = (shared.clone(), c.clone());
+    tokio::task::spawn_blocking(move || verb(&shared, &c))
+        .await
+        .unwrap_or_else(|e| {
+            Err(fail(format!(
+                "the seat change stopped before it finished: {e}"
+            )))
+        })
+}
+
 /// `VERSION_MS` in harness-inventory.ts.
 const VERSION_LIMIT: Duration = Duration::from_secs(5);
 
@@ -33,16 +48,16 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["agent", "show"] => Some(show(shared, c)),
         ["agent", "log"] => Some(log(shared, c)),
         ["schedule", "run"] => Some(schedule_run(shared, c)),
-        ["seat", "hold"] => Some(seat_hold(shared, c)),
-        ["seat", "release"] => Some(seat_release(shared, c)),
-        ["seat", "bind"] => Some(seat_bind(shared, c)),
+        ["seat", "hold"] => Some(off_thread(shared, c, seat_hold).await),
+        ["seat", "release"] => Some(off_thread(shared, c, seat_release).await),
+        ["seat", "bind"] => Some(off_thread(shared, c, seat_bind).await),
         // `agent seat list|shared|hold|release|bind` is the spelling the CLI sends (`seat` aliases to it).
         ["agent", "seat"] => Some(match super::pos(c, 0) {
             Some("list") => super::seat_list::list(shared, c).await,
             Some("shared") => super::seat_list::shared(shared, c).await,
-            Some("hold") => seat_hold(shared, c),
-            Some("release") => seat_release(shared, c),
-            Some("bind") => seat_bind(shared, c),
+            Some("hold") => off_thread(shared, c, seat_hold).await,
+            Some("release") => off_thread(shared, c, seat_release).await,
+            Some("bind") => off_thread(shared, c, seat_bind).await,
             _ => Err(fail(SEAT_USAGE)),
         }),
         ["hooks", "status"] => Some(super::tools::status(shared, c)),

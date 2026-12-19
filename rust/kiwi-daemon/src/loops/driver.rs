@@ -417,7 +417,7 @@ pub async fn cycles(
             launcher,
         )
         .await?;
-        hold_again(&shared.home, seat)?;
+        hold_again(&shared.home, seat).await?;
         match &ended {
             Ended::Done(w) => said.say(&format!("{} is over; its session ended", work_name(w))),
             Ended::Fresh(w, why) => said.say(&match why {
@@ -760,7 +760,7 @@ async fn watch(
         ($why:expr) => {{
             let why: Ended = $why;
             if child.alive() {
-                hold_again(&shared.home, seat)?;
+                hold_again(&shared.home, seat).await?;
                 let until = if matches!(why, Ended::Done(_) | Ended::Fresh(..)) {
                     tokio::time::Instant::now() + IDLE_WAIT
                 } else {

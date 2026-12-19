@@ -470,8 +470,11 @@ fn drained(f: &mut tokio::sync::broadcast::Receiver<Value>) -> bool {
     }
 }
 
-fn alive(pid: Option<u32>) -> bool {
-    pid.is_none_or(|p| procs::System.alive(p))
+async fn alive(pid: Option<u32>) -> bool {
+    match pid {
+        Some(p) => procs::alive_off_thread(p).await,
+        None => true,
+    }
 }
 
 /// askPermission: send the ask, wait for the answer or for the prompt to be settled
@@ -483,7 +486,12 @@ pub async fn run(shared: &Arc<Shared>, ask: Ask, peer: Option<u32>) -> HookResul
         .get("session_id")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let Some(held) = HeldSession::take(&shared.home, session_id, peer.unwrap_or(0)) else {
+    let taking = (shared.home.clone(), session_id.to_string());
+    let Some(held) = crate::codex_queue::off_thread(move || {
+        HeldSession::take(&taking.0, &taking.1, peer.unwrap_or(0))
+    })
+    .await
+    .flatten() else {
         return HookResult::default();
     };
     let Some(seat) = shared.session(&ask.alias, &ask.agent) else {
@@ -550,11 +558,11 @@ pub async fn run(shared: &Arc<Shared>, ask: Ask, peer: Option<u32>) -> HookResul
         if watch.settled().is_some() || held.newer() {
             break Some(PermissionSettled::Terminal);
         }
-        if !alive(ask.claude_pid) {
+        if !alive(ask.claude_pid).await {
             break Some(PermissionSettled::Ended);
         }
-        if !alive(peer) {
-            break Some(if ask.claude_pid.is_some() && alive(ask.claude_pid) {
+        if !alive(peer).await {
+            break Some(if ask.claude_pid.is_some() && alive(ask.claude_pid).await {
                 PermissionSettled::Terminal
             } else {
                 PermissionSettled::Ended
@@ -572,7 +580,7 @@ pub async fn run(shared: &Arc<Shared>, ask: Ask, peer: Option<u32>) -> HookResul
             let mut s = seat.lock().await;
             s.look_again();
             if let Some((d, by)) = s.permission_decided(store, &asked).await {
-                let late = watch.settled().is_some() || held.newer() || !alive(peer);
+                let late = watch.settled().is_some() || held.newer() || !alive(peer).await;
                 if late {
                     drop(s);
                     break Some(PermissionSettled::Terminal);

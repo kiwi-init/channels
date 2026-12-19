@@ -347,7 +347,7 @@ fn legacy_holder(home: &Path, alias: &str, agent: &str, session: &str) -> Option
 
 impl Holds<'_> {
     /// listeners.ts takeListenSlot: this session's hook slot for the seat, or who holds it.
-    fn hold(&mut self, seat: &SeatPlan, who: &Here) -> Result<(), String> {
+    fn hold(&mut self, seat: &SeatPlan, who: &Here, legacy: Option<Value>) -> Result<(), String> {
         let session = who.session.clone().unwrap_or_default();
         let taken = |h: Value| {
             format!(
@@ -357,7 +357,7 @@ impl Holds<'_> {
                 holder_words(&h)
             )
         };
-        if let Some(h) = legacy_holder(&self.shared.home, &seat.alias, &seat.agent, &session) {
+        if let Some(h) = legacy {
             return Err(taken(h));
         }
         let mut held = self.shared.held.lock().unwrap();
@@ -413,9 +413,9 @@ impl Drop for Holds<'_> {
 
 /// Whether the session the hook serves still runs: the harness's process when it named one,
 /// else the hook process itself.
-fn session_up(who: &Here, peer: Option<u32>) -> bool {
+async fn session_up(who: &Here, peer: Option<u32>) -> bool {
     match who.pid.or(peer) {
-        Some(pid) => procs::System.alive(pid),
+        Some(pid) => procs::alive_off_thread(pid).await,
         None => true,
     }
 }
@@ -452,7 +452,15 @@ pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookRe
         if !seat.waking || listened {
             continue;
         }
-        if let Err(why) = holds.hold(seat, &plan.who) {
+        let legacy = {
+            let (home, alias, agent) =
+                (shared.home.clone(), seat.alias.clone(), seat.agent.clone());
+            let session = plan.who.session.clone().unwrap_or_default();
+            crate::codex_queue::off_thread(move || legacy_holder(&home, &alias, &agent, &session))
+                .await
+                .flatten()
+        };
+        if let Err(why) = holds.hold(seat, &plan.who, legacy) {
             failed.push((seat, why));
             continue;
         }
@@ -570,7 +578,7 @@ async fn wait_and_tell(
                 look = got.is_some();
             }
             _ = tokio::time::sleep(Duration::from_millis(ALIVE_EVERY_MS).min(day_ends - now)) => {
-                if !session_up(&plan.who, peer) {
+                if !session_up(&plan.who, peer).await {
                     return HookResult::default();
                 }
                 if docs_waiting(shared, armed) {
@@ -583,7 +591,7 @@ async fn wait_and_tell(
             }
         }
     }
-    if !session_up(&plan.who, peer) {
+    if !session_up(&plan.who, peer).await {
         return HookResult::default();
     }
     told(shared, plan, armed, via).await
