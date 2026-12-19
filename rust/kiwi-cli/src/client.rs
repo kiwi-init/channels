@@ -41,6 +41,7 @@ fn read_token(home: &Path) -> Option<String> {
 pub enum Error {
     /// Nothing listens on the socket.
     NoDaemon(PathBuf),
+    Busy(PathBuf),
     /// The daemon said no.
     Refused {
         error: String,
@@ -58,6 +59,10 @@ impl Error {
     pub fn line(&self) -> String {
         match self {
             Error::NoDaemon(p) => format!("no channels daemon is running on {}", p.display()),
+            Error::Busy(p) => format!(
+                "the channels daemon on {} is busy: it took no new connection in time",
+                p.display()
+            ),
             Error::Refused { error, .. } => error.clone(),
             Error::Io(e) => format!("lost the channels daemon: {e}"),
             Error::Timeout => {
@@ -71,7 +76,7 @@ impl Error {
             Error::NoDaemon(_) => Some("channels daemon start".into()),
             Error::Refused { fix, .. } => fix.clone(),
             Error::Io(_) => Some("channels daemon restart".into()),
-            Error::Timeout => Some("channels doctor".into()),
+            Error::Busy(_) | Error::Timeout => Some("channels doctor".into()),
         }
     }
     pub fn exit(&self) -> i32 {
@@ -104,12 +109,7 @@ impl Conn {
     }
 
     pub fn open_at(home: &Path, sock: &Path, wait: Option<Duration>) -> Result<Conn, Error> {
-        let stream = connect(sock, wait).map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound
-            | io::ErrorKind::ConnectionRefused
-            | io::ErrorKind::AddrNotAvailable => Error::NoDaemon(sock.to_path_buf()),
-            _ => Error::Io(e.to_string()),
-        })?;
+        let stream = connect(sock, wait).map_err(|e| connect_error(&e, sock))?;
         let read = stream.try_clone().map_err(|e| Error::Io(e.to_string()))?;
         Ok(Conn {
             write: stream,
@@ -221,6 +221,16 @@ fn inner_of(params: &Map<String, Value>) -> String {
     s[1..s.len() - 1].to_string()
 }
 
+fn connect_error(e: &io::Error, sock: &Path) -> Error {
+    match e.kind() {
+        io::ErrorKind::NotFound
+        | io::ErrorKind::ConnectionRefused
+        | io::ErrorKind::AddrNotAvailable => Error::NoDaemon(sock.to_path_buf()),
+        io::ErrorKind::ResourceBusy => Error::Busy(sock.to_path_buf()),
+        _ => Error::Io(e.to_string()),
+    }
+}
+
 fn io_err(e: io::Error) -> Error {
     match e.kind() {
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => Error::Timeout,
@@ -237,22 +247,53 @@ fn connect(sock: &Path, wait: Option<Duration>) -> io::Result<Stream> {
 }
 
 #[cfg(windows)]
-fn connect(sock: &Path, _wait: Option<Duration>) -> io::Result<Stream> {
-    // A named pipe opens like a file. Busy pipes answer ERROR_PIPE_BUSY (231):
-    // retry briefly, the server opens another instance at once.
-    let mut tries = 0;
+const ERROR_PIPE_BUSY: i32 = 231;
+
+#[cfg(any(windows, test))]
+const BUSY_WAIT: Duration = Duration::from_secs(30);
+#[cfg(any(windows, test))]
+const BUSY_FIRST_PAUSE: Duration = Duration::from_millis(5);
+#[cfg(any(windows, test))]
+const BUSY_MOST_PAUSE: Duration = Duration::from_millis(50);
+
+#[cfg(windows)]
+fn connect(sock: &Path, wait: Option<Duration>) -> io::Result<Stream> {
+    open_waiting(
+        || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(sock)
+        },
+        |e| e.raw_os_error() == Some(ERROR_PIPE_BUSY),
+        busy_bound(wait),
+    )
+}
+
+#[cfg(any(windows, test))]
+fn busy_bound(wait: Option<Duration>) -> Duration {
+    wait.unwrap_or(BUSY_WAIT)
+}
+
+#[cfg(any(windows, test))]
+fn open_waiting<S>(
+    mut open: impl FnMut() -> io::Result<S>,
+    busy: impl Fn(&io::Error) -> bool,
+    bound: Duration,
+) -> io::Result<S> {
+    let since = std::time::Instant::now();
+    let mut pause = BUSY_FIRST_PAUSE;
     loop {
-        match std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(sock)
-        {
-            Ok(f) => return Ok(f),
-            Err(e) if e.raw_os_error() == Some(231) && tries < 20 => {
-                tries += 1;
-                std::thread::sleep(Duration::from_millis(5));
+        match open() {
+            Err(e) if busy(&e) => {
+                let left = bound.saturating_sub(since.elapsed());
+                if left.is_zero() {
+                    return Err(io::Error::new(io::ErrorKind::ResourceBusy, e));
+                }
+                std::thread::sleep(pause.min(left));
+                pause = (pause * 2).min(BUSY_MOST_PAUSE);
             }
-            Err(e) => return Err(e),
+            other => return other,
         }
     }
 }
@@ -311,6 +352,95 @@ mod tests {
         assert_eq!(frames, ["one"]);
         t.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn busy() -> io::Error {
+        io::Error::other("all pipe instances are busy")
+    }
+
+    fn is_busy(e: &io::Error) -> bool {
+        e.to_string() == "all pipe instances are busy"
+    }
+
+    #[test]
+    fn a_busy_pipe_is_tried_again_until_an_instance_frees() {
+        let mut tries = 0;
+        let started = std::time::Instant::now();
+        let got = open_waiting(
+            || {
+                tries += 1;
+                if tries < 4 { Err(busy()) } else { Ok(tries) }
+            },
+            is_busy,
+            Duration::from_secs(5),
+        );
+        assert_eq!(got.unwrap(), 4);
+        assert!(started.elapsed() >= Duration::from_millis(5 + 10 + 20));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_pipe_busy_past_the_bound_says_busy_not_lost() {
+        let sock = Path::new("daemon.sock");
+        let started = std::time::Instant::now();
+        let e =
+            open_waiting(|| Err::<(), _>(busy()), is_busy, Duration::from_millis(80)).unwrap_err();
+        assert!(started.elapsed() >= Duration::from_millis(80));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(e.kind(), io::ErrorKind::ResourceBusy);
+        let e = connect_error(&e, sock);
+        assert!(matches!(e, Error::Busy(ref p) if p == sock));
+        assert!(e.line().contains("is busy"), "{}", e.line());
+        assert!(!e.line().contains("lost"), "{}", e.line());
+        assert_eq!(e.fix().as_deref(), Some("channels doctor"));
+        assert_eq!(e.exit(), 1);
+    }
+
+    #[test]
+    fn a_missing_pipe_is_no_daemon_at_once() {
+        let mut tries = 0;
+        let e = open_waiting(
+            || {
+                tries += 1;
+                Err::<(), _>(io::Error::from(io::ErrorKind::NotFound))
+            },
+            is_busy,
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
+        assert_eq!(tries, 1);
+        assert!(matches!(
+            connect_error(&e, Path::new("daemon.sock")),
+            Error::NoDaemon(_)
+        ));
+        assert!(matches!(
+            connect_error(&io::Error::other("broken"), Path::new("daemon.sock")),
+            Error::Io(_)
+        ));
+    }
+
+    #[test]
+    fn the_busy_wait_is_the_callers_wait_else_the_default() {
+        assert_eq!(
+            busy_bound(Some(Duration::from_secs(2))),
+            Duration::from_secs(2)
+        );
+        assert_eq!(busy_bound(None), BUSY_WAIT);
+        assert!(BUSY_WAIT >= Duration::from_secs(10));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_missing_pipe_on_windows_is_no_daemon_without_waiting() {
+        let dir = std::env::temp_dir().join("kiwi-cli-none-pipe");
+        let pipe = PathBuf::from(format!(
+            r"\\.\pipe\kiwi-cli-test-none-{}",
+            std::process::id()
+        ));
+        let started = std::time::Instant::now();
+        let e = Conn::open_at(&dir, &pipe, None).err().unwrap();
+        assert!(matches!(e, Error::NoDaemon(_)), "{}", e.line());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

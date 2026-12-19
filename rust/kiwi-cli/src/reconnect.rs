@@ -214,7 +214,7 @@ pub fn attempt(
     match answer {
         Ok(m) => Attempt::Finished(m),
         Err(Error::Refused { error, fix, exit }) => Attempt::Refused(Refusal { error, fix, exit }),
-        Err(why @ (Error::Io(_) | Error::Timeout | Error::NoDaemon(_))) => {
+        Err(why @ (Error::Io(_) | Error::Timeout | Error::NoDaemon(_) | Error::Busy(_))) => {
             Attempt::Lost { heard, why }
         }
     }
