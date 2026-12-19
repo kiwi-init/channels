@@ -403,8 +403,13 @@ async fn detect_model(env: &Env, wait_ms: i64) -> Option<String> {
 }
 
 /// card.ts detectCard: this computer as far as it can tell, for the caller's folder.
-fn detect_card(env: &Env, who: &Here, cwd: &Path, host: &str) -> kiwi_core::wire::Card {
-    let facts = crate::host::host_facts(env);
+fn detect_card(
+    facts: crate::host::HostFacts,
+    env: &Env,
+    who: &Here,
+    cwd: &Path,
+    host: &str,
+) -> kiwi_core::wire::Card {
     let w = crate::session::card::detect_where(cwd, env);
     kiwi_core::wire::Card {
         os: Some(facts.os),
@@ -992,7 +997,7 @@ async fn read_waiting(
     c: &CmdParams,
     who: &Here,
 ) -> Result<Value, Stop> {
-    session_of(shared, c)?;
+    session_of(shared, c).await?;
     let mut read = c.clone();
     read.path = vec!["listen".into()];
     // A harness whose own background `kiwi join` is its listener (Kimi, Cursor, ZCode,
@@ -1015,8 +1020,10 @@ async fn read_waiting(
     }
 }
 
-fn session_of(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, String), Stop> {
-    crate::session::seat_for_cmd(&shared.home, c).map_err(die)
+async fn session_of(shared: &Arc<Shared>, c: &CmdParams) -> Result<(String, String), Stop> {
+    crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(die)
 }
 
 async fn join_code(
@@ -1348,7 +1355,8 @@ async fn join_code(
     let (mut id, existed) = j::load_identity(home, &room, &name).map_err(die)?;
     let mut created = !existed;
     let unpinned = model == "default";
-    let detected = detect_card(&w.env, who, cwd, &w.host);
+    let facts = crate::host::host_facts_off_thread(w.env.clone()).await;
+    let detected = detect_card(facts, &w.env, who, cwd, &w.host);
     let started = canonical_harness(
         arg(c, "harness")
             .map(|h| h.trim().to_lowercase())

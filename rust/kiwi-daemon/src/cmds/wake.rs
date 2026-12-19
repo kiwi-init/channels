@@ -26,7 +26,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     if c.path != ["internal"] || pos(c, 0) != Some("wake") {
         return None;
     }
-    Some(run(shared, c))
+    Some(run(shared, c).await)
 }
 
 /// The `wakeOff` list, as keys.
@@ -177,7 +177,7 @@ fn seat_state_text(shared: &Arc<Shared>, alias: &str, me: &str, on: bool) -> Str
     )
 }
 
-fn run(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+async fn run(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let home = shared.home.as_path();
     let turn = pos(c, 1);
     if turn == Some("seats") {
@@ -228,7 +228,9 @@ fn run(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .join("\n");
         return Ok(json!({ "text": text, "data": { "seats": seats } }));
     }
-    let (alias, me) = crate::session::seat_for_cmd(home, c).map_err(fail)?;
+    let (alias, me) = crate::session::seat_for_cmd_off_thread(home, c)
+        .await
+        .map_err(fail)?;
     match turn {
         None => {
             let cfg = config::load(home).map_err(fail)?;

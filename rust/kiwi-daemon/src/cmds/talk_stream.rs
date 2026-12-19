@@ -73,7 +73,9 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
         }
         None => None,
     };
-    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -124,9 +126,24 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
     // The holds the seat had when this listener opened it (TS seatRefusal's `opened`).
     let opened = crate::hooks::seats::seat_holds(&cfg, &alias, &agent);
     loop {
-        if let Some(r) =
-            crate::hooks::seats::listen_refusal(&shared.home, &env, &alias, &agent, opened)
-        {
+        let refused = {
+            let (home, env, alias, agent) = (
+                shared.home.clone(),
+                env.clone(),
+                alias.clone(),
+                agent.clone(),
+            );
+            crate::codex_queue::on_blocking_pool(move || {
+                crate::hooks::seats::listen_refusal(&home, &env, &alias, &agent, opened)
+            })
+            .await
+            .map_err(|e| {
+                fail(format!(
+                    "couldn't check whether this seat is still yours ({e})"
+                ))
+            })?
+        };
+        if let Some(r) = refused {
             // The seat is taken away: say so on stderr and exit 1 (TS die(text)).
             return Ok(
                 json!({ "text": "", "stderr": format!("channels: {}", refusal_text(r, &alias, &agent)), "exit": 1 }),
@@ -379,7 +396,9 @@ async fn webhook(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         });
-    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;

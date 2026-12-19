@@ -89,6 +89,30 @@ pub fn seat_for_cmd(home: &Path, c: &kiwi_ipc::CmdParams) -> Result<(String, Str
     seat_of(home, c, usage)
 }
 
+pub async fn seat_for_cmd_off_thread(
+    home: &Path,
+    c: &kiwi_ipc::CmdParams,
+) -> Result<(String, String), String> {
+    let (home, c) = (home.to_path_buf(), c.clone());
+    crate::codex_queue::on_blocking_pool(move || seat_for_cmd(&home, &c))
+        .await
+        .unwrap_or_else(|e| Err(seat_unread(&e)))
+}
+
+pub async fn seat_for_read_off_thread(
+    home: &Path,
+    c: &kiwi_ipc::CmdParams,
+) -> Result<(String, String), String> {
+    let (home, c) = (home.to_path_buf(), c.clone());
+    crate::codex_queue::on_blocking_pool(move || seat_for_read(&home, &c))
+        .await
+        .unwrap_or_else(|e| Err(seat_unread(&e)))
+}
+
+fn seat_unread(why: &str) -> String {
+    format!("couldn't read which seat this command speaks for ({why}): run it again")
+}
+
 /// seat_for_cmd for a command that only reads (context.ts readSession).
 pub fn seat_for_read(home: &Path, c: &kiwi_ipc::CmdParams) -> Result<(String, String), String> {
     seat_of(home, c, resolve::Use::Reads)

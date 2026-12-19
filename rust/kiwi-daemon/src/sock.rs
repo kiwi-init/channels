@@ -541,8 +541,22 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
 /// A command that acts for a seat a loop holds away reads nothing for it (TS seatRefusal in
 /// the CLI's context): the message the seat's refusal gives. The seat's own hold and bind
 /// verbs answer for themselves, so they're left out.
-fn held_away_refusal(shared: &Arc<Shared>, c: &kiwi_ipc::CmdParams) -> Option<String> {
-    let exempt = matches!(
+async fn held_away_refusal(home: std::path::PathBuf, c: &kiwi_ipc::CmdParams) -> Option<String> {
+    if refusal_exempt(c) {
+        return None;
+    }
+    let c = c.clone();
+    crate::codex_queue::on_blocking_pool(move || seat_refusal(&home, &c))
+        .await
+        .unwrap_or_else(|e| {
+            Some(format!(
+                "couldn't check whether this seat is held away ({e}): run it again"
+            ))
+        })
+}
+
+fn refusal_exempt(c: &kiwi_ipc::CmdParams) -> bool {
+    matches!(
         c.path.first().map(String::as_str),
         Some("internal" | "daemon")
     ) || matches!(
@@ -551,22 +565,22 @@ fn held_away_refusal(shared: &Arc<Shared>, c: &kiwi_ipc::CmdParams) -> Option<St
     ) || c
         .path
         .first()
-        .is_some_and(|p| p == "seat" || p == "hold" || p == "release");
-    if exempt {
-        return None;
-    }
-    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).ok()?;
+        .is_some_and(|p| p == "seat" || p == "hold" || p == "release")
+}
+
+fn seat_refusal(home: &std::path::Path, c: &kiwi_ipc::CmdParams) -> Option<String> {
+    let (alias, agent) = crate::session::seat_for_cmd(home, c).ok()?;
     let env = super::cmds::join::env_of(c);
-    let holds = crate::hooks::config::load(&shared.home)
+    let holds = crate::hooks::config::load(home)
         .map(|cfg| crate::hooks::seats::seat_holds(&cfg, &alias, &agent))
         .ok()?;
-    crate::hooks::seats::listen_refusal(&shared.home, &env, &alias, &agent, holds)
+    crate::hooks::seats::listen_refusal(home, &env, &alias, &agent, holds)
         .map(|r| super::cmds::talk_stream::refusal_text(r, &alias, &agent))
 }
 
 /// fail.ts: a command the relay answered with "you're gone" (removed, left, closed) forgets
 /// the seat's key (or the whole channel when it was closed) and exits 4 with goneText.
-fn gone_text(
+async fn gone_text(
     shared: &Shared,
     c: &kiwi_ipc::CmdParams,
     r: Result<Value, crate::Failure>,
@@ -582,7 +596,9 @@ fn gone_text(
     if !closed && !removed {
         return Err(f);
     }
-    let seat = crate::session::seat_for_read(&shared.home, c).ok();
+    let seat = crate::session::seat_for_read_off_thread(&shared.home, c)
+        .await
+        .ok();
     let text = match &seat {
         Some((alias, _)) if closed => {
             let _ = crate::session::people::wipe_channel(&shared.home, alias);
@@ -610,11 +626,11 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
         Ok(c) => c,
         Err(e) => return fail(id, format!("cmd: {e}"), None),
     };
-    if let Some(e) = held_away_refusal(shared, &c) {
+    if let Some(e) = held_away_refusal(shared.home.clone(), &c).await {
         return fail(id, e, None);
     }
     if let Some(r) = crate::builtin::cmd(shared, &c).await {
-        return reply_of(id, gone_text(shared, &c, r));
+        return reply_of(id, gone_text(shared, &c, r).await);
     }
     match shared.plugins.commands.as_ref() {
         Some(h) => reply_of(
@@ -627,5 +643,52 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
             format!("\"kiwi {}\" isn't in the Rust daemon yet", c.path.join(" ")),
             None,
         ),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_seat_gate_leaves_the_runtime_thread_free_while_it_waits() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("config.json");
+        let settled = home.path().join("config.settled");
+        std::fs::write(&settled, "{\"channels\":{}}").unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&config)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (ran, heard) = std::sync::mpsc::channel::<()>();
+        tokio::spawn(async move {
+            let _ = ran.send(());
+        });
+        let (fifo, file) = (config.clone(), settled.clone());
+        let feeder = std::thread::spawn(move || -> std::io::Result<bool> {
+            use std::io::Write;
+            let progressed = heard.recv_timeout(Duration::from_secs(5)).is_ok();
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(&fifo)?;
+            std::fs::rename(&file, &fifo)?;
+            pipe.write_all(b"{\"channels\":{}}")?;
+            Ok(progressed)
+        });
+        let c = kiwi_ipc::CmdParams {
+            path: vec!["msg".into()],
+            cwd: home.path().to_path_buf(),
+            ..Default::default()
+        };
+        let refusal = held_away_refusal(home.path().to_path_buf(), &c).await;
+        let unblock = rustix::fs::open(
+            &config,
+            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK,
+            rustix::fs::Mode::empty(),
+        );
+        let progressed = feeder.join().unwrap().unwrap();
+        drop(unblock);
+        assert_eq!(refusal, None);
+        assert!(progressed, "another task waited for the seat gate's read");
     }
 }

@@ -6,7 +6,7 @@ use super::{Out, arg, done, fail, pos};
 use crate::Shared;
 use crate::agent::{AgentSpec, Ctl, SeatSpec};
 use crate::hooks::config;
-use crate::hooks::procs::{Env, Procs, System};
+use crate::hooks::procs::Env;
 use crate::hooks::seats;
 use crate::session::join as j;
 use crate::store::{AgentRow, now_ms};
@@ -369,12 +369,17 @@ fn write_runner_entry(home: &Path, alias: &str, task: &SpawnTask) {
     }
 }
 
-fn bind_seat_hold(home: &Path, alias: &str, task: &SpawnTask, token: &str) {
+fn bind_seat_hold(
+    home: &Path,
+    alias: &str,
+    task: &SpawnTask,
+    token: &str,
+    started: Option<String>,
+) {
     let dir_str = task.dir.to_string_lossy().into_owned();
     let key = seats::key_of(token);
     let now = now_ms();
     let pid = std::process::id();
-    let started = System.start(pid);
     let mut holder = Map::new();
     holder.insert("pid".into(), json!(pid));
     if let Some(st) = started {
@@ -469,7 +474,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         &format!("joining {} as {}", task.room_id, task.handle),
     );
     let canon = canonical_harness(Some(&task.harness));
-    let facts = crate::host::host_facts(&task.caller_env);
+    let facts = crate::host::host_facts_off_thread(task.caller_env.clone()).await;
     let where_info = crate::session::card::detect_where(&task.dir, &task.caller_env);
     let detected = kiwi_core::wire::Card {
         os: Some(facts.os),
@@ -601,7 +606,17 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             return;
         }
     };
-    bind_seat_hold(&shared.home, &alias, &task, &token);
+    let started = match crate::hooks::procs::start_off_thread(std::process::id()).await {
+        Ok(started) => started,
+        Err(e) => {
+            append_log(
+                &task.log_path,
+                &format!("couldn't read this daemon's start time ({e})"),
+            );
+            return;
+        }
+    };
+    bind_seat_hold(&shared.home, &alias, &task, &token, started);
     append_log(
         &task.log_path,
         &format!("holding {} in {alias}", task.handle),
@@ -1006,7 +1021,9 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             )));
         }
     }
-    let (alias, me) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, me) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     let seat = shared
         .session(&alias, &me)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1101,7 +1118,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         chosen_pref(&roles_of(&state.facts.0), role.as_deref(), &given_of(c)).map_err(fail)?;
     let caller_env = env_of(c);
     if let Some(needs) = pref.needs.as_deref().filter(|n| !n.is_empty()) {
-        let facts = crate::host::host_facts(&caller_env);
+        let facts = crate::host::host_facts_off_thread(caller_env.clone()).await;
         let host_card = kiwi_core::wire::Card {
             os: Some(facts.os),
             arch: Some(facts.arch),
@@ -1323,7 +1340,9 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         (Some(t), None) if !t.is_empty() => t.to_string(),
         _ => return Err(fail(FORK_USAGE)),
     };
-    let (alias, me) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, me) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     let seat = shared
         .session(&alias, &me)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -1403,7 +1422,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let pref = chosen_pref(&roles_of(&state.facts.0), None, &given_of(c)).map_err(fail)?;
     let caller_env = env_of(c);
     if let Some(needs) = pref.needs.as_deref().filter(|n| !n.is_empty()) {
-        let facts = crate::host::host_facts(&caller_env);
+        let facts = crate::host::host_facts_off_thread(caller_env.clone()).await;
         let host_card = kiwi_core::wire::Card {
             os: Some(facts.os),
             arch: Some(facts.arch),
@@ -1668,7 +1687,9 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if name.is_empty() || why.is_empty() {
         return Err(fail(END_USAGE));
     }
-    let (alias, me) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, me) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     let seat = shared
         .session(&alias, &me)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;

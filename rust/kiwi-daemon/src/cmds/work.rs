@@ -86,8 +86,10 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
 }
 
 /// The seat this command runs as, and its open session.
-fn seat(shared: &Arc<Shared>, c: &CmdParams) -> Result<SeatSession, Failure> {
-    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+async fn seat(shared: &Arc<Shared>, c: &CmdParams) -> Result<SeatSession, Failure> {
+    let (alias, agent) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     shared
         .session(&alias, &agent)
         .ok_or_else(|| fail(format!("{agent} isn't in {alias}")))
@@ -125,7 +127,7 @@ async fn memory(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         if c.args.get("append").is_some() || flag(c, "ttl") || arg(c, "ttl").is_some() {
             return Err(fail(USAGE));
         }
-        let seat = seat(shared, c)?;
+        let seat = seat(shared, c).await?;
         let view = view_of(shared, &seat).await?;
         let notes = memory_of(&view.state.facts);
         if notes.is_empty() {
@@ -155,7 +157,7 @@ async fn memory_set(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "\"{raw}\" can't be a topic: use letters, numbers and dashes, like release-flow; {USAGE}"
         )));
     }
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let view = view_of(shared, &seat).await?;
     let had = memory_note(&view.state.facts, &topic);
 
@@ -228,7 +230,7 @@ async fn note(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             memory_set(shared, c).await
         };
     }
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     if clear {
         let view = view_of(shared, &seat).await?;
         if !view.state.facts.contains_key(key) {
@@ -279,7 +281,7 @@ async fn note(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 async fn note_all(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     use kiwi_core::format::{ago, clean_body, left};
     use kiwi_core::membership::inline_text;
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let view = view_of(shared, &seat).await?;
     let now = crate::store::now_ms();
     let mut settings: Vec<_> = view
@@ -331,7 +333,7 @@ async fn memory_clear(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "\"{raw}\" can't be a topic: use letters, numbers and dashes, like release-flow; {USAGE}"
         )));
     }
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let view = view_of(shared, &seat).await?;
     let Some(had) = memory_note(&view.state.facts, &topic) else {
         return Err(fail_exit(
@@ -499,7 +501,7 @@ async fn compact(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             })
             .unwrap_or_default(),
     };
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     if text.trim().is_empty() {
         let view = view_of(shared, &seat).await?;
         let st = &view.state;
@@ -625,7 +627,7 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         }
         return done(out.join("\n"), Value::Null);
     }
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let me = seat.lock().await.me().to_string();
     let room = seat.lock().await.access.room.clone();
     let view = view_of(shared, &seat).await?;
@@ -640,7 +642,7 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 }
 
 async fn task_outcomes(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let view = view_of(shared, &seat).await?;
     let outcomes = outcomes_of(&view.state, &view.messages);
     let scores = scores_of(&outcomes);
@@ -931,7 +933,7 @@ fn parse_positive_seq(raw: &str) -> Option<i64> {
 }
 
 async fn task_add(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let me = seat.lock().await.me().to_string();
     let raw_ask = opt_str(c, "ask").or_else(|| opt_str(c, "re"));
     let re = match raw_ask {
@@ -1162,7 +1164,7 @@ async fn task_who(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let raw = pos(c, 0).ok_or_else(|| fail("usage: kiwi task who T<id>"))?;
     let id =
         parse_task_id(raw).ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let view = view_of(shared, &seat).await?;
     let t = view
         .state
@@ -1183,7 +1185,7 @@ async fn task_edit(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let raw = pos(c, 0).ok_or_else(|| fail("usage: kiwi task edit T<id>"))?;
     let id =
         parse_task_id(raw).ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let now = view_of(shared, &seat).await?.state;
     let t = now
         .tasks
@@ -1361,7 +1363,7 @@ async fn task_goal(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         }
         Some(trimmed.to_string())
     };
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let mut s = seat.lock().await;
     s.look_again();
     let head = s
@@ -1551,7 +1553,7 @@ async fn task_steps(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let raw = pos(c, 0).ok_or_else(|| fail("usage: kiwi task steps T<id>"))?;
     let id =
         parse_task_id(raw).ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     if pos(c, 1).is_none() {
         let view = view_of(shared, &seat).await?;
         if !view.state.tasks.contains_key(&id) {
@@ -1590,7 +1592,7 @@ async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
     } else {
         Some(words)
     };
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let me = seat.lock().await.me().to_string();
     let before = view_of(shared, &seat).await?;
     let owned_by_me =
@@ -1735,7 +1737,7 @@ async fn task_delete(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     } else {
         Some(rest)
     };
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let mut s = seat.lock().await;
     s.look_again();
     s.task_delete(&shared.store, id, why.as_deref())
@@ -1789,7 +1791,7 @@ async fn task_assign(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     } else {
         Some(next_words)
     };
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let view = view_of(shared, &seat).await?;
     let (top, to) = match &explicit {
         Some(name) => (None, name.clone()),
@@ -1883,7 +1885,7 @@ async fn task_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let raw = pos(c, 0).ok_or_else(|| fail("usage: kiwi task show T<id>"))?;
     let id = kiwi_core::state::tasks::parse_task_id(raw)
         .ok_or_else(|| fail(format!("\"{raw}\" isn't a task id (like T12)")))?;
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let view = view_of(shared, &seat).await?;
     let task = view
         .state
@@ -1985,7 +1987,9 @@ pub async fn schedule(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "\"{raw}\" can't name a scheduled task: use letters, numbers and dashes; {SCHEDULE_USAGE}"
         )));
     }
-    let (alias, me) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, me) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     let seat = shared
         .session(&alias, &me)
         .ok_or_else(|| fail(format!("{me} isn't in {alias}")))?;
@@ -2141,7 +2145,7 @@ pub async fn schedule(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 }
 
 async fn schedule_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let seat = seat(shared, c)?;
+    let seat = seat(shared, c).await?;
     let view = view_of(shared, &seat).await?;
     let facts = &view.state.facts.0;
     let all = schedules_of(facts);

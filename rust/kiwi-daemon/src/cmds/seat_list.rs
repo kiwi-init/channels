@@ -44,11 +44,15 @@ async fn channel_state(shared: &Arc<Shared>, alias: &str, as_: &str) -> Option<C
 pub async fn list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let cfg = config::load(&shared.home).map_err(fail)?;
     let all = c.args.get("all").and_then(Value::as_bool) == Some(true);
-    let alive = |b: &Binding| session_liveness(b, &HostProbe) == Liveness::Alive;
-    let seats: Vec<BoundSeat> = bound_seats(&cfg, &alive)
-        .into_iter()
-        .filter(|b| all || b.running)
-        .collect();
+    let read = cfg.clone();
+    let bound = crate::codex_queue::on_blocking_pool(move || {
+        bound_seats(&read, &|b: &Binding| {
+            session_liveness(b, &HostProbe) == Liveness::Alive
+        })
+    })
+    .await
+    .map_err(|e| fail(format!("couldn't read which seats run ({e})")))?;
+    let seats: Vec<BoundSeat> = bound.into_iter().filter(|b| all || b.running).collect();
     let mut states: HashMap<String, Option<ChannelState>> = HashMap::new();
     let mut tags: HashMap<String, String> = HashMap::new();
     for b in &seats {

@@ -36,9 +36,9 @@ pub async fn lock(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let listing = name.as_deref().is_none_or(lists);
     let (alias, agent) = if listing {
-        crate::session::seat_for_read(&shared.home, c)
+        crate::session::seat_for_read_off_thread(&shared.home, c).await
     } else {
-        crate::session::seat_for_cmd(&shared.home, c)
+        crate::session::seat_for_cmd_off_thread(&shared.home, c).await
     }
     .map_err(fail)?;
     let seat = shared
@@ -159,7 +159,9 @@ pub async fn lock(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 
 /// `["lock", "release"]` (`kiwi unlock NAME`).
 pub async fn unlock(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let (alias, agent) = crate::session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, agent) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     let name = pos(c, 0).ok_or_else(|| fail_exit("usage: kiwi unlock NAME", 1))?;
     let seat = shared
         .session(&alias, &agent)

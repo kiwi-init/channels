@@ -35,7 +35,9 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
 async fn color(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let a = pos(c, 0);
     let b = pos(c, 1);
-    let (alias, agent) = session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, agent) = session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
@@ -101,7 +103,9 @@ async fn color(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 
 /// `kiwi leave`: this seat leaves the channel and its key is forgotten here (channel.ts leave).
 async fn leave(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let (alias, agent) = session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, agent) = session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
@@ -139,7 +143,9 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 /// `kiwi rooms`: the side rooms you can post in, with their message counts (channel.ts rooms,
 /// formatRooms). Direct and self rooms are left out, as in the TypeScript.
 async fn rooms(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let (alias, agent) = session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, agent) = session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
@@ -197,7 +203,9 @@ async fn hello(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             "the owner sets roles and rules: ask them in a message (kiwi send --to human \"…\")",
         ));
     }
-    let (alias, agent) = session::seat_for_cmd(&shared.home, c).map_err(fail)?;
+    let (alias, agent) = session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
     let seat = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;

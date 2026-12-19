@@ -1255,7 +1255,10 @@ fn hooks_finding(env: &Map<String, Value>, home: &Path) -> Finding {
 
 async fn doctor(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if c.args.get("fix").and_then(Value::as_bool).unwrap_or(false) {
-        return Ok(cleanup_reply(shared, c));
+        let (shared, c) = (shared.clone(), c.clone());
+        return tokio::task::spawn_blocking(move || cleanup_reply(&shared, &c))
+            .await
+            .map_err(|e| fail(format!("doctor --fix: {e}")));
     }
     let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
     let relay = relay_findings(&shared.home, &c.env).await;

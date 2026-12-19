@@ -200,6 +200,16 @@ impl Procs for System {
     }
 }
 
+pub async fn alive_off_thread(pid: u32) -> bool {
+    crate::codex_queue::on_blocking_pool(move || System.alive(pid))
+        .await
+        .unwrap_or(true)
+}
+
+pub async fn start_off_thread(pid: u32) -> Result<Option<String>, String> {
+    crate::codex_queue::on_blocking_pool(move || System.start(pid)).await
+}
+
 const HARNESS_PROCESSES: &[&str] = &[
     "claude",
     "codex",

@@ -348,7 +348,7 @@ async fn redeem(
             ))
         })?;
     let env: crate::hooks::procs::Env = std::env::vars().collect();
-    let facts = crate::host::host_facts(&env);
+    let facts = crate::host::host_facts_off_thread(env).await;
     let mut card = json!({
         "os": facts.os, "arch": facts.arch, "cpu": facts.cpu,
         "memory": facts.memory, "tools": facts.tools,
