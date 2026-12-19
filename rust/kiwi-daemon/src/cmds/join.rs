@@ -403,8 +403,13 @@ async fn detect_model(env: &Env, wait_ms: i64) -> Option<String> {
 }
 
 /// card.ts detectCard: this computer as far as it can tell, for the caller's folder.
-fn detect_card(env: &Env, who: &Here, cwd: &Path, host: &str) -> kiwi_core::wire::Card {
-    let facts = crate::host::host_facts(env);
+fn detect_card(
+    facts: crate::host::HostFacts,
+    env: &Env,
+    who: &Here,
+    cwd: &Path,
+    host: &str,
+) -> kiwi_core::wire::Card {
     let w = crate::session::card::detect_where(cwd, env);
     kiwi_core::wire::Card {
         os: Some(facts.os),
@@ -1348,7 +1353,8 @@ async fn join_code(
     let (mut id, existed) = j::load_identity(home, &room, &name).map_err(die)?;
     let mut created = !existed;
     let unpinned = model == "default";
-    let detected = detect_card(&w.env, who, cwd, &w.host);
+    let facts = crate::host::host_facts_off_thread(w.env.clone()).await;
+    let detected = detect_card(facts, &w.env, who, cwd, &w.host);
     let started = canonical_harness(
         arg(c, "harness")
             .map(|h| h.trim().to_lowercase())

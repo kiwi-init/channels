@@ -658,6 +658,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     rt.block_on(async {
+        drop(tokio::task::spawn_blocking(host::warm_machine));
         let plugins = Plugins {
             dialer: Arc::new(keys::ProtoKeys { home: home.clone() }),
             supervise: true,

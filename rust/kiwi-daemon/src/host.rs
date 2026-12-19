@@ -205,7 +205,25 @@ pub fn tools_on(path: &str, env: &Env) -> Vec<String> {
 /// This computer's card facts, for a caller with environment `env` (its PATH decides
 /// the tools).
 pub fn host_facts(env: &Env) -> HostFacts {
-    let (cores, chip, mem) = machine();
+    facts_with(env, machine())
+}
+
+pub fn warm_machine() {
+    machine();
+}
+
+pub async fn host_facts_off_thread(env: Env) -> HostFacts {
+    let caller = env.clone();
+    match crate::codex_queue::off_thread(move || host_facts(&caller)).await {
+        Some(facts) => facts,
+        None => {
+            let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+            facts_with(&env, &(cores, None, 0))
+        }
+    }
+}
+
+fn facts_with(env: &Env, (cores, chip, mem): &(usize, Option<String>, u64)) -> HostFacts {
     HostFacts {
         os: os_name(),
         arch: arch_name(),
