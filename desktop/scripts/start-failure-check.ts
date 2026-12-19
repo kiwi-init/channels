@@ -78,7 +78,12 @@ const visible = (): Listing => {
 };
 const started = performance.now();
 const first = visible();
-const before = new Set(first.kind === "listed" ? first.ids : []);
+if (first.kind === "failed") {
+  console.error(`start-failure-check: the windows already on screen couldn't be listed, so a new one can't be told apart from them: ${first.why}`);
+  rmSync(root, { recursive: true, force: true });
+  process.exit(1);
+}
+const before = new Set(first.ids);
 const problems: string[] = [];
 const child = spawn(join(broken, "bin", "launcher"), [], {
   env: {
@@ -107,14 +112,18 @@ const nameOf = (id: string): string => {
   return run.status === 0 ? (run.stdout ?? "").trim() : `(no name: ${(run.stderr ?? "").trim() || run.error?.message || `exit ${run.status}`})`;
 };
 const ms = (): number => Math.round(performance.now() - started);
-const samples: Sample[] = first.kind === "failed" ? [{ ms: 0, running: false, kind: "failed", why: `before the start: ${first.why}` }] : [];
+const samples: Sample[] = [];
 const sample = (): Sample => {
   const listing = visible();
+  const windows = listing.kind === "listed" ? listing.ids.filter((id) => !before.has(id)).map((id) => ({ id, name: nameOf(id) })) : [];
   const at = { ms: ms(), running: code === undefined };
-  const taken: Sample =
-    listing.kind === "failed" ? { ...at, kind: "failed", why: listing.why } : { ...at, kind: "listed", windows: listing.ids.filter((id) => !before.has(id)).map((id) => ({ id, name: nameOf(id) })) };
+  const taken: Sample = listing.kind === "failed" ? { ...at, kind: "failed", why: listing.why } : { ...at, kind: "listed", windows };
   samples.push(taken);
   return taken;
+};
+const stillListed = (seen: OnScreen[]): OnScreen[] => {
+  const last = samples.at(-1);
+  return last?.kind === "listed" ? seen.filter((w) => last.windows.some((x) => x.id === w.id)) : [];
 };
 const steady = (): OnScreen[] => {
   const recent = samples.slice(-3);
@@ -148,10 +157,15 @@ const tail = (text: string): string => text.trimEnd().split("\n").slice(-30).joi
 let mainLog: string;
 try {
   let windows: OnScreen[] = [];
-  for (let i = 0; i < 120 && code === undefined && !windows.length; i++) {
+  const deadline = performance.now() + 60_000;
+  while (performance.now() < deadline && code === undefined && !windows.length) {
     sample();
-    windows = steady();
-    if (!windows.length) await sleep(500);
+    const seen = steady();
+    await sleep(500);
+    if (!seen.length || code !== undefined) continue;
+    sample();
+    await sleep(100);
+    windows = code === undefined ? stillListed(seen) : [];
   }
   if (!logged().includes("the window couldn't start")) problems.push(`main.log doesn't say the window couldn't start: ${logged().slice(0, 400) || "empty"}`);
   if (!said.includes("Channels: the window couldn't start")) problems.push("the console doesn't say the window couldn't start");
