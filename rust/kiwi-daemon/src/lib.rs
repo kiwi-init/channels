@@ -25,6 +25,8 @@ pub mod loops;
 pub mod minisign;
 mod mux;
 pub mod paths;
+#[cfg(any(windows, test))]
+mod pipe;
 pub mod presence;
 pub mod relay;
 pub mod runner_live;
@@ -596,21 +598,11 @@ fn listen(shared: Arc<Shared>, sock: &Path) -> std::io::Result<()> {
 fn listen(shared: Arc<Shared>, sock: &Path) -> std::io::Result<()> {
     use tokio::net::windows::named_pipe::ServerOptions;
     let name = sock.to_string_lossy().into_owned();
-    let mut server = ServerOptions::new()
+    let first = ServerOptions::new()
         .first_pipe_instance(true)
         .create(&name)?;
-    tokio::spawn(async move {
-        loop {
-            if server.connect().await.is_err() {
-                return;
-            }
-            let next = match ServerOptions::new().create(&name) {
-                Ok(n) => n,
-                Err(_) => return,
-            };
-            let conn = std::mem::replace(&mut server, next);
-            tokio::spawn(sock::serve(shared.clone(), conn, None));
-        }
+    pipe::accept(name, first, move |conn| {
+        tokio::spawn(sock::serve(shared.clone(), conn, None));
     });
     Ok(())
 }
