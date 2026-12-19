@@ -63,8 +63,22 @@ if (templates.length !== 1) {
 }
 rmSync(templates[0]!);
 
-const visible = (): string[] => spawnSync("xdotool", ["search", "--onlyvisible", "--name", ".*"], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
-const before = new Set(visible());
+type Listing = { kind: "listed"; ids: string[] } | { kind: "failed"; why: string };
+type OnScreen = { id: string; name: string };
+type Sample = { ms: number; running: boolean } & ({ kind: "listed"; windows: OnScreen[] } | { kind: "failed"; why: string });
+
+const visible = (): Listing => {
+  const run = spawnSync("xdotool", ["search", "--onlyvisible", "--name", ".*"], { encoding: "utf8", timeout: 5000 });
+  const ids = (run.stdout ?? "").split("\n").filter(Boolean);
+  const err = (run.stderr ?? "").trim();
+  if (run.error) return { kind: "failed", why: `xdotool didn't run: ${run.error.message}` };
+  if (run.signal) return { kind: "failed", why: `xdotool was killed by ${run.signal}${err ? `: ${err}` : ""}` };
+  if (err || (run.status !== 0 && !(run.status === 1 && !ids.length))) return { kind: "failed", why: `xdotool exited ${run.status}: ${err || "no stderr"}; listed ${ids.join(" ") || "nothing"}` };
+  return { kind: "listed", ids };
+};
+const started = performance.now();
+const first = visible();
+const before = new Set(first.kind === "listed" ? first.ids : []);
 const problems: string[] = [];
 const child = spawn(join(broken, "bin", "launcher"), [], {
   env: {
@@ -88,29 +102,62 @@ const logged = (): string => {
   const log = existsSync(home) ? find(home, "main.log")[0] : undefined;
   return log ? readFileSync(log, "utf8") : "";
 };
-const boxes = (): string[] => visible().filter((id) => !before.has(id));
+const nameOf = (id: string): string => {
+  const run = spawnSync("xdotool", ["getwindowname", id], { encoding: "utf8", timeout: 3000 });
+  return run.status === 0 ? (run.stdout ?? "").trim() : `(no name: ${(run.stderr ?? "").trim() || run.error?.message || `exit ${run.status}`})`;
+};
+const ms = (): number => Math.round(performance.now() - started);
+const samples: Sample[] = first.kind === "failed" ? [{ ms: 0, running: false, kind: "failed", why: `before the start: ${first.why}` }] : [];
+const sample = (): Sample => {
+  const listing = visible();
+  const at = { ms: ms(), running: code === undefined };
+  const taken: Sample =
+    listing.kind === "failed" ? { ...at, kind: "failed", why: listing.why } : { ...at, kind: "listed", windows: listing.ids.filter((id) => !before.has(id)).map((id) => ({ id, name: nameOf(id) })) };
+  samples.push(taken);
+  return taken;
+};
+const steady = (): OnScreen[] => {
+  const recent = samples.slice(-3);
+  if (recent.length < 3 || !recent.every((s) => s.running)) return [];
+  const lists = recent.flatMap((s) => (s.kind === "listed" ? [s.windows] : []));
+  const [a, b, c] = lists;
+  if (!a || !b || !c) return [];
+  return c.filter((w) => a.some((x) => x.id === w.id) && b.some((x) => x.id === w.id));
+};
 const pressOk = (): void => {
-  for (const id of boxes()) {
-    spawnSync("xdotool", ["windowfocus", "--sync", id], { timeout: 3000 });
-    spawnSync("xdotool", ["key", "--window", id, "Return"]);
+  const now = sample();
+  for (const w of now.kind === "listed" ? now.windows : []) {
+    spawnSync("xdotool", ["windowfocus", "--sync", w.id], { timeout: 3000 });
+    spawnSync("xdotool", ["key", "--window", w.id, "Return"]);
   }
   spawnSync("xdotool", ["key", "Return"]);
 };
-
-try {
-  for (let i = 0; i < 120 && code === undefined && !boxes().length; i++) await sleep(500);
-  for (let i = 0, same = 0, last = -1; i < 20 && same < 3 && code === undefined; i++) {
-    const now = boxes().length;
-    same = now === last ? same + 1 : 0;
-    last = now;
-    await sleep(500);
+const shown = (windows: OnScreen[]): string => windows.map((w) => `${w.id} "${w.name}"`).join(", ");
+const what = (s: Sample): string => `app ${s.running ? "running" : "quit"}: ${s.kind === "failed" ? `xdotool failed: ${s.why}` : shown(s.windows) || "no new window"}`;
+const timeline = (all: Sample[]): string[] => {
+  const runs: { from: Sample; to: Sample }[] = [];
+  for (const s of all) {
+    const open = runs.at(-1);
+    if (open && what(open.to) === what(s)) open.to = s;
+    else runs.push({ from: s, to: s });
   }
-  const windows = boxes();
+  return runs.map(({ from, to }) => `  ${String(from.ms).padStart(6)} ms${to === from ? "" : ` to ${to.ms} ms`}, ${what(from)}`);
+};
+const tail = (text: string): string => text.trimEnd().split("\n").slice(-30).join("\n") || "(empty)";
+
+let mainLog: string;
+try {
+  let windows: OnScreen[] = [];
+  for (let i = 0; i < 120 && code === undefined && !windows.length; i++) {
+    sample();
+    windows = steady();
+    if (!windows.length) await sleep(500);
+  }
   if (!logged().includes("the window couldn't start")) problems.push(`main.log doesn't say the window couldn't start: ${logged().slice(0, 400) || "empty"}`);
   if (!said.includes("Channels: the window couldn't start")) problems.push("the console doesn't say the window couldn't start");
   if (code !== undefined) problems.push(`the app quit (${code}) before anyone could read why`);
-  if (!windows.length) problems.push("no message box is on screen");
-  console.log(`windows on screen: ${windows.map((id) => `${id} "${spawnSync("xdotool", ["getwindowname", id], { encoding: "utf8" }).stdout.trim()}"`).join(", ") || "none"}`);
+  if (!windows.length) problems.push("no message box stayed on screen for three samples in a row");
+  console.log(`windows on screen: ${shown(windows) || "none"}`);
   if (existsSync(screen)) writeFileSync(join(out, "start-failure.png"), png(readFileSync(screen)));
   else problems.push(`Xvfb left no screen dump at ${screen}`);
   for (let i = 0; i < 20 && code === undefined; i++) {
@@ -127,10 +174,16 @@ try {
       // The group ended between the check and the signal.
     }
   }
-  writeFileSync(join(out, "start-failure.log"), `${said}\n--- main.log ---\n${logged()}`);
+  mainLog = logged();
+  writeFileSync(join(out, "start-failure.log"), `${said}\n--- main.log ---\n${mainLog}`);
   rmSync(root, { recursive: true, force: true });
 }
 
 for (const p of problems) console.error(`start-failure-check: ${p}`);
+if (problems.length) {
+  console.error(`start-failure-check: every sample of new visible windows, in ms since the start (the app's exit: ${code === undefined ? "none" : code}):\n${timeline(samples).join("\n")}`);
+  console.error(`start-failure-check: the end of main.log:\n${tail(mainLog)}`);
+  console.error(`start-failure-check: the end of the app's console:\n${tail(said)}`);
+}
 if (!problems.length) console.log(`a start that fails logs why, shows a message box and quits with 1 once it is dismissed; screenshot in ${join(out, "start-failure.png")}`);
 process.exit(problems.length ? 1 : 0);
