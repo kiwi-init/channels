@@ -129,9 +129,9 @@ export function reentryText(state: ChannelState, me: string, now = Date.now(), m
   const lead = leadCheckpoint(state, me);
   const comments = commentBlocks(state, me, mc);
   const blocks: Block[] = [
+    ...(lead ? [leadBlock(lead, now, mc)] : []),
     ...mine.map(({ t, part }) => taskBlock(t, part, now, mc)),
     ...comments,
-    ...(lead ? [leadBlock(lead, now, mc)] : []),
     ...(board ? [board] : []),
     ...(state.compact
       ? [{ text: `The channel's history is compacted through #${state.compact.through}: ${inlineText(state.compact.summary, 400)}`, elsewhere: `the compacted history (${mc} compact)` }]

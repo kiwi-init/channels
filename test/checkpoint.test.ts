@@ -141,6 +141,26 @@ describe("what a new session is told about its work", () => {
     expect(reentryText(fold([t, long], led), "ana", Date.now(), shortest.length - 1)).toBe("Your open work: kiwi task");
   });
 
+  test("a lead's own tasks too big for the room are left out before its lead checkpoint, whatever the room", async () => {
+    const led: Roster = roster.map((r) => (r.name === "ana" ? { ...r, role: "lead" } : r));
+    const small = await ev("jon", { op: "task.add", title: "rotate the seats", owner: "ana" });
+    const log: Message[] = [small, await ev("ana", { op: "task.update", task: small.seq, note: "branch T-rotate at 1a2b3c\nnext: the flows test", checkpoint: true })];
+    for (let i = 0; i < 4; i++) {
+      const t = await ev("jon", { op: "task.add", title: `big ${i}`, owner: "ana" });
+      log.push(t, await ev("ana", { op: "task.update", task: t.seq, note: `big ${i} where it stands\n${"w".repeat(3_500)}`, checkpoint: true }));
+    }
+    const tasks = log.filter((m) => m.ev?.op === "task.add").map((m) => `T${m.seq}`);
+    log.push(await ev("ana", { op: "fact.set", key: leadCheckpointKey("ana"), value: `LEAD-NOTE waiting on review of ${tasks.join(", ")}\nnext: merge order` }));
+    const s = fold(log, led);
+    const dropped: number[] = [];
+    for (let max = 600; max <= REENTRY_MAX; max += 3) {
+      const text = reentryText(s, "ana", Date.now(), max)!;
+      expect(text.length).toBeLessThanOrEqual(max);
+      if (!text.includes("  │ LEAD-NOTE waiting on review of ")) dropped.push(max);
+    }
+    expect(dropped).toEqual([]);
+  });
+
   test("only its author sets or clears a lead checkpoint, never with an expiry; anyone else's try is rejected and changes nothing", async () => {
     const led: Roster = roster.map((r) => (r.name === "ana" ? { ...r, role: "lead" } : r));
     const key = leadCheckpointKey("ana");

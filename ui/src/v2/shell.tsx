@@ -363,8 +363,8 @@ function ColumnGrip({ width, floor, onWidth, onFold }: { width: number; floor: n
         e.preventDefault()
         if (next === width) return
         if (next !== "fold") return void keep(next)
+        document.querySelector<HTMLElement>(`.v2-bar [aria-controls="${RAIL_ID}"]`)?.focus()
         onFold()
-        requestAnimationFrame(() => document.querySelector<HTMLElement>(`.v2-bar [aria-controls="${RAIL_ID}"]`)?.focus())
       }}
     />
   )

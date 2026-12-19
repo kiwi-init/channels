@@ -342,14 +342,9 @@ pub fn reentry_text(
     let lead = lead_checkpoint(state, me);
     let comments = comment_blocks(state, me, mc);
     let has_comments = !comments.is_empty();
-    let mut blocks: Vec<Block> = mine
-        .iter()
-        .map(|(t, part)| task_block(t, *part, now, mc))
-        .collect();
+    let mut blocks: Vec<Block> = lead.iter().map(|l| lead_block(l, now, mc)).collect();
+    blocks.extend(mine.iter().map(|(t, part)| task_block(t, *part, now, mc)));
     blocks.extend(comments);
-    if let Some(l) = &lead {
-        blocks.push(lead_block(l, now, mc));
-    }
     blocks.extend(board);
     if let Some(c) = &state.compact {
         blocks.push(Block {
