@@ -5,7 +5,7 @@
 //! This file hosts the loops: starting one, stopping one, and the hold. What a loop does
 //! between taking and giving back the hold is `drive`.
 
-use crate::cmds::run::resolve_seat;
+use crate::cmds::run::resolve_seat_off_thread;
 use crate::cmds::stream::Frames;
 use crate::cmds::{Out, arg, done, fail};
 use crate::hooks::config;
@@ -384,7 +384,7 @@ async fn prepare(shared: &Arc<Shared>, c: &CmdParams) -> Result<Result<LoopSeat,
             usage()
         )));
     }
-    let (alias, me) = resolve_seat(shared, c, None, "")?;
+    let (alias, me) = resolve_seat_off_thread(shared, c, None, "").await?;
     if flag(c, "stop") {
         return Ok(Err(if shared.loops.stop(&alias, &me) {
             json!({ "text": format!("asked {me} in {alias} to stop looping"), "data": { "handle": me, "alias": alias, "stopping": true } })

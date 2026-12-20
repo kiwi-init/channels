@@ -328,6 +328,25 @@ fn has_identity(home: &Path, room_id: &str, name: &str) -> bool {
     .is_some()
 }
 
+pub(crate) async fn resolve_seat_off_thread(
+    shared: &Arc<Shared>,
+    c: &CmdParams,
+    explicit_as: Option<&str>,
+    code_flag: &'static str,
+) -> Result<(String, String), Failure> {
+    let (shared, c) = (shared.clone(), c.clone());
+    let explicit_as = explicit_as.map(str::to_string);
+    crate::codex_queue::on_blocking_pool(move || {
+        resolve_seat(&shared, &c, explicit_as.as_deref(), code_flag)
+    })
+    .await
+    .unwrap_or_else(|e| {
+        Err(fail(format!(
+            "couldn't read which seat this command speaks for ({e}): run it again"
+        )))
+    })
+}
+
 pub(crate) fn resolve_seat(
     shared: &Arc<Shared>,
     c: &CmdParams,
@@ -749,7 +768,7 @@ async fn stop_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             usage()
         )));
     }
-    let (alias, name) = resolve_seat(shared, c, None, "--stop")?;
+    let (alias, name) = resolve_seat_off_thread(shared, c, None, "--stop").await?;
     let how = stop_runner(shared, &alias, &name).await;
     let text = match how {
         "not-running" => format!("{name} in {alias} isn't running"),
@@ -786,7 +805,7 @@ async fn switch_impl(
             usage()
         )));
     }
-    let (alias, name) = resolve_seat(shared, c, explicit_as, "--switch")?;
+    let (alias, name) = resolve_seat_off_thread(shared, c, explicit_as, "--switch").await?;
     let stored_row = shared.store.agents().ok().and_then(|rows| {
         rows.into_iter()
             .find(|r| r.channel == alias && r.agent == name && r.harness != "none")
@@ -964,7 +983,7 @@ async fn start_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             kind.programs().join(" or ")
         )));
     }
-    let (alias, name) = resolve_seat(shared, c, None, "")?;
+    let (alias, name) = resolve_seat_off_thread(shared, c, None, "").await?;
     let model = arg(c, "model")
         .filter(|m| *m != "default")
         .map(str::to_string);
