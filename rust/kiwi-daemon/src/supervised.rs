@@ -340,9 +340,14 @@ impl Harness for Supervised {
             return;
         };
         let key = crate::hooks::seats::key_of(token);
-        let _ = crate::hooks::config::update(&self.home, |cfg| {
-            kiwi_core::seat_hold::release(cfg, channel, agent, &key, |_| false)
-        });
+        let (home, channel, agent) = (self.home.clone(), channel.to_string(), agent.to_string());
+        drop(tokio::spawn(crate::codex_queue::on_blocking_pool(
+            move || {
+                crate::hooks::config::update(&home, |cfg| {
+                    kiwi_core::seat_hold::release(cfg, &channel, &agent, &key, |_| false)
+                })
+            },
+        )));
     }
 
     fn is_live(&self, channel: &str, agent: &str) -> bool {

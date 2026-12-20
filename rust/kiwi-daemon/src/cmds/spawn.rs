@@ -298,6 +298,7 @@ pub(crate) fn forwarded_extra_env(env: &Env) -> Vec<(String, String)> {
     out
 }
 
+#[derive(Clone)]
 struct SpawnTask {
     code: String,
     room_id: String,
@@ -315,6 +316,58 @@ struct SpawnTask {
     effort: Option<String>,
     log_path: PathBuf,
     caller_env: Env,
+}
+
+fn keep_spawned(
+    home: &Path,
+    task: &SpawnTask,
+    joined: &j::Joined,
+    title: Option<&str>,
+) -> Result<String, String> {
+    let cfg = config::load(home).unwrap_or_default();
+    let channels = channels_of(&cfg);
+    let existing = channels
+        .iter()
+        .find(|(_, ch)| ch.get("roomId").and_then(Value::as_str) == Some(task.room_id.as_str()))
+        .map(|(a, _)| a.clone());
+    let alias = match (&task.alias, &existing) {
+        (Some(a), _) => a.clone(),
+        (None, Some(e)) => e.clone(),
+        (None, None) => match joined_alias_for(&channels, &task.room_id, None, title) {
+            Ok(a) => a,
+            Err(e) => return Err(format!("alias failed: {e}")),
+        },
+    };
+    let fresh = room_of(&channels, &alias) != Some(task.room_id.as_str());
+    if let Err(e) = j::keep(home, &alias, &task.relay, &task.room_id, joined) {
+        return Err(format!("couldn't keep keys: {e}"));
+    }
+    let _ = config::update(home, |cfg| {
+        let Some(ch) = cfg
+            .get_mut("channels")
+            .and_then(Value::as_object_mut)
+            .and_then(|c| c.get_mut(&alias))
+            .and_then(Value::as_object_mut)
+        else {
+            return;
+        };
+        if fresh {
+            ch.insert("code".into(), json!(task.code));
+            ch.insert("relay".into(), json!(task.relay));
+            ch.insert("as".into(), json!(task.handle));
+        } else {
+            if !ch.contains_key("code") {
+                ch.insert("code".into(), json!(task.code));
+            }
+            if !ch.contains_key("as") {
+                ch.insert("as".into(), json!(task.handle));
+            }
+        }
+        if let Some(t) = title {
+            ch.insert("title".into(), json!(t));
+        }
+    });
+    Ok(alias)
 }
 
 fn write_runner_entry(home: &Path, alias: &str, task: &SpawnTask) {
@@ -546,53 +599,25 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         Some(p) => channel_title(p).await,
         None => None,
     };
-    let cfg = config::load(&shared.home).unwrap_or_default();
-    let channels = channels_of(&cfg);
-    let existing = channels
-        .iter()
-        .find(|(_, ch)| ch.get("roomId").and_then(Value::as_str) == Some(task.room_id.as_str()))
-        .map(|(a, _)| a.clone());
-    let alias = match (&task.alias, &existing) {
-        (Some(a), _) => a.clone(),
-        (None, Some(e)) => e.clone(),
-        (None, None) => match joined_alias_for(&channels, &task.room_id, None, title.as_deref()) {
-            Ok(a) => a,
-            Err(e) => {
-                append_log(&task.log_path, &format!("alias failed: {e}"));
-                return;
-            }
-        },
+    let kept = {
+        let (home, task, joined) = (shared.home.clone(), task.clone(), joined.clone());
+        let title = title.clone();
+        crate::codex_queue::on_blocking_pool(move || {
+            keep_spawned(&home, &task, &joined, title.as_deref())
+        })
+        .await
     };
-    let fresh = room_of(&channels, &alias) != Some(task.room_id.as_str());
-    if let Err(e) = j::keep(&shared.home, &alias, &task.relay, &task.room_id, &joined) {
-        append_log(&task.log_path, &format!("couldn't keep keys: {e}"));
-        return;
-    }
-    let _ = config::update(&shared.home, |cfg| {
-        let Some(ch) = cfg
-            .get_mut("channels")
-            .and_then(Value::as_object_mut)
-            .and_then(|c| c.get_mut(&alias))
-            .and_then(Value::as_object_mut)
-        else {
+    let alias = match kept {
+        Ok(Ok(alias)) => alias,
+        Ok(Err(e)) => {
+            append_log(&task.log_path, &e);
             return;
-        };
-        if fresh {
-            ch.insert("code".into(), json!(task.code));
-            ch.insert("relay".into(), json!(task.relay));
-            ch.insert("as".into(), json!(task.handle));
-        } else {
-            if !ch.contains_key("code") {
-                ch.insert("code".into(), json!(task.code));
-            }
-            if !ch.contains_key("as") {
-                ch.insert("as".into(), json!(task.handle));
-            }
         }
-        if let Some(t) = &title {
-            ch.insert("title".into(), json!(t));
+        Err(e) => {
+            append_log(&task.log_path, &format!("couldn't keep the channel ({e})"));
+            return;
         }
-    });
+    };
     shared
         .sessions
         .lock()
@@ -616,7 +641,22 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             return;
         }
     };
-    bind_seat_hold(&shared.home, &alias, &task, &token, started);
+    let bound = {
+        let (home, alias, task, token) = (
+            shared.home.clone(),
+            alias.clone(),
+            task.clone(),
+            token.clone(),
+        );
+        crate::codex_queue::on_blocking_pool(move || {
+            bind_seat_hold(&home, &alias, &task, &token, started)
+        })
+        .await
+    };
+    if let Err(e) = bound {
+        append_log(&task.log_path, &format!("couldn't hold the seat ({e})"));
+        return;
+    }
     append_log(
         &task.log_path,
         &format!("holding {} in {alias}", task.handle),
@@ -1657,9 +1697,15 @@ async fn stop_for_good(shared: &Arc<Shared>, alias: &str, name: &str) -> Option<
         .filter(|t| !t.is_empty())
     {
         let key = seats::key_of(&token);
-        let _ = config::update(&shared.home, |cfg| {
-            kiwi_core::seat_hold::release(cfg, alias, name, &key, |_| false)
-        });
+        let (home, alias, name) = (shared.home.clone(), alias.to_string(), name.to_string());
+        crate::codex_queue::on_blocking_pool(move || {
+            config::update(&home, |cfg| {
+                kiwi_core::seat_hold::release(cfg, &alias, &name, &key, |_| false)
+            })
+        })
+        .await
+        .ok()?
+        .ok();
     }
     crate::builtin::end_agent(shared, alias, name).await.ok()
 }

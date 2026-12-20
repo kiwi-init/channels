@@ -599,20 +599,24 @@ async fn gone_text(
     let seat = crate::session::seat_for_read_off_thread(&shared.home, c)
         .await
         .ok();
-    let text = match &seat {
+    let (home, error) = (shared.home.clone(), f.error.clone());
+    let forgot = crate::codex_queue::on_blocking_pool(move || match &seat {
         Some((alias, _)) if closed => {
-            let _ = crate::session::people::wipe_channel(&shared.home, alias);
-            format!("{}; forgot it on this machine", f.error)
+            let _ = crate::session::people::wipe_channel(&home, alias);
+            format!("{error}; forgot it on this machine")
         }
         Some((alias, name)) => {
-            let _ = crate::session::people::forget_member(&shared.home, alias, name);
+            let _ = crate::session::people::forget_member(&home, alias, name);
             format!(
-                "{} ({alias}); forgot {name}'s key on this machine. To come back, ask the owner for a new join code and run: kiwi join CODE {}",
-                f.error,
+                "{error} ({alias}); forgot {name}'s key on this machine. To come back, ask the owner for a new join code and run: kiwi join CODE {}",
                 kiwi_core::wake::as_option(name)
             )
         }
-        None => format!("{}; forgot it on this machine", f.error),
+        None => format!("{error}; forgot it on this machine"),
+    })
+    .await;
+    let Ok(text) = forgot else {
+        return Err(f);
     };
     Err(crate::Failure {
         error: text,

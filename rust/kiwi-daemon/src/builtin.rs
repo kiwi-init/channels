@@ -376,7 +376,20 @@ async fn redeem(
     )
     .await
     .map_err(fail)?;
-    join::keep(&shared.home, channel, &relay, &invite.room, &joined).map_err(fail)?;
+    let kept = {
+        let (home, channel, relay, room) = (
+            shared.home.clone(),
+            channel.to_string(),
+            relay.clone(),
+            invite.room.clone(),
+        );
+        crate::codex_queue::on_blocking_pool(move || {
+            join::keep(&home, &channel, &relay, &room, &joined)
+        })
+        .await
+        .map_err(|e| fail(format!("couldn't keep the channel's keys ({e})")))?
+    };
+    kept.map_err(fail)?;
     Ok((relay, invite.room))
 }
 
