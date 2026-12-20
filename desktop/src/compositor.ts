@@ -9,3 +9,7 @@ export type Glass = "material" | "blur" | "image";
 
 export const glassOf = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform, macFrost: boolean): Glass | null =>
   platform === "darwin" ? (macFrost ? "material" : null) : blursBehind(env, platform) ? "blur" : platform === "linux" ? "image" : null;
+
+export type WindowManager = "tiling" | "floating";
+
+export const windowManager = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): WindowManager | null => (platform === "linux" ? (tiles(env) ? "tiling" : "floating") : null);

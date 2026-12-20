@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import path from "node:path";
 
 import { answered, answering, bootOf, droppedPaths, fromOurPage } from "../desktop/src/el-bridge.ts";
-import { fileHeaders, isPageUrl, navigation, PAGE_URL, pageHeaders, pageUrl, permitted, served } from "../desktop/src/el-page.ts";
+import { fileHeaders, isPageUrl, navigation, PAGE_URL, pageHeaders, pageSearch, pageUrl, permitted, served } from "../desktop/src/el-page.ts";
 import { csp } from "../desktop/src/guard.ts";
 
 const ROOT = path.resolve("/srv/ui");
@@ -35,6 +35,13 @@ describe("the Electron page lives at one app:// URL, with its query and hash (T5
     expect(pageUrl("v2")).toBe(`${PAGE_URL}?v2`);
     expect(pageUrl("?v2")).toBe(`${PAGE_URL}?v2`);
     expect(isPageUrl(pageUrl("v2"))).toBe(true);
+  });
+
+  test("the query carries v2 and, on Linux, the window manager the frameless window sits in (#3317)", () => {
+    expect(pageSearch(true, "floating")).toBe("v2=1&wm=floating");
+    expect(pageSearch(false, "tiling")).toBe("v2=0&wm=tiling");
+    expect(pageSearch(true, null)).toBe("v2=1");
+    expect(isPageUrl(pageUrl(pageSearch(true, "floating")))).toBe(true);
   });
 
   test("navigating anywhere but the page goes outside", () => {

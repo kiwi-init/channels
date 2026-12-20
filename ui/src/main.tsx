@@ -17,6 +17,7 @@ import { storedThemePrefs } from "~/live/prefs"
 import { navigate, startNav, useKeepPlace, type Go, type Nav } from "~/nav"
 import { Root } from "~/shell/root"
 import { bootSideWidth } from "~/shell/side-width"
+import { markWindowManager } from "~/shell/window-manager"
 import { bootTheme } from "~/theme/apply"
 import { loadRex } from "~/theme/rex"
 import { wantsRex, type ThemePrefs } from "~/theme/themes"
@@ -41,6 +42,7 @@ const demo = params.has("demo") || params.has("shot") || import.meta.env.VITE_KI
 
 if (hasBridge() && /Mac/.test(navigator.platform)) document.documentElement.dataset.shell = "mac"
 else if (hasBridge() && /Linux/.test(navigator.platform)) document.documentElement.dataset.shell = "linux"
+if (hasBridge()) markWindowManager(location.search, document.documentElement)
 
 function LiveApp() {
   const [nav, setNav] = useState<Nav>(() => startNav(null))
