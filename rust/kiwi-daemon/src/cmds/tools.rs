@@ -26,8 +26,8 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     match path.as_slice() {
         ["hooks"] | ["hooks", "status"] => Some(status(shared, c)),
-        ["hooks", "install"] => Some(install(shared, c)),
-        ["hooks", "uninstall"] => Some(uninstall(shared, c)),
+        ["hooks", "install"] => Some(super::on_blocking_pool(shared, c, install).await),
+        ["hooks", "uninstall"] => Some(super::on_blocking_pool(shared, c, uninstall).await),
         ["doctor"] => Some(doctor(shared, c).await),
         ["update"] => Some(update(shared, c).await),
         _ => None,

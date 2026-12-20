@@ -92,16 +92,31 @@ pub fn done(text: impl Into<String>, data: Value) -> Out {
     Ok(json!({ "text": text.into(), "data": data }))
 }
 
+pub(crate) async fn on_blocking_pool(
+    shared: &Arc<Shared>,
+    c: &CmdParams,
+    verb: fn(&Arc<Shared>, &CmdParams) -> Out,
+) -> Out {
+    let (shared, c) = (shared.clone(), c.clone());
+    crate::codex_queue::on_blocking_pool(move || verb(&shared, &c))
+        .await
+        .unwrap_or_else(|e| {
+            Err(fail(format!(
+                "the command stopped before it finished ({e})"
+            )))
+        })
+}
+
 /// Ask each group in turn; `None` means no group answers this path yet.
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     if let Some(r) = join::plain(c) {
         return Some(r);
     }
     if c.path == ["channel"] {
-        return Some(channels::list(shared, c));
+        return Some(on_blocking_pool(shared, c, channels::list).await);
     }
     if c.path == ["channel", "use"] {
-        return Some(join::use_channel(&shared.home, c));
+        return Some(join::use_channel_off_thread(shared.home.clone(), c).await);
     }
     if let Some(r) = up::cmd(shared, c).await {
         return Some(r);

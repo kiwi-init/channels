@@ -20,7 +20,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     if c.path != ["internal"] || pos(c, 0) != Some("context-line") {
         return None;
     }
-    Some(run(shared, c))
+    Some(super::on_blocking_pool(shared, c, run).await)
 }
 
 fn status_text(on: bool) -> String {

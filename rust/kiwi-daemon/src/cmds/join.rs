@@ -30,7 +30,7 @@ use kiwi_proto::Identity;
 use kiwi_proto::crypto::{request_info, seal_to};
 use kiwi_proto::sas;
 use serde_json::{Map, Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -111,6 +111,17 @@ fn default_name(
 
 /// `kiwi channel use ALIAS --as NAME` (channel.ts use): this folder's seat becomes NAME in
 /// ALIAS. The agent's name comes from --as (or KIWI_AS); the TypeScript default is not ported.
+pub async fn use_channel_off_thread(home: PathBuf, c: &CmdParams) -> Out {
+    let c = c.clone();
+    crate::codex_queue::on_blocking_pool(move || use_channel(&home, &c))
+        .await
+        .unwrap_or_else(|e| {
+            Err(fail(format!(
+                "the command stopped before it finished ({e})"
+            )))
+        })
+}
+
 pub fn use_channel(home: &Path, c: &CmdParams) -> Out {
     let usage = "usage: kiwi channel use <alias> --as NAME";
     let alias = pos(c, 0).ok_or_else(|| fail(usage))?;
@@ -2256,6 +2267,29 @@ pub(crate) fn listen_mode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn channel_use_leaves_the_runtime_thread_free_while_it_waits() {
+        let home = tempfile::tempdir().unwrap();
+        let blocked = crate::blocked_config::block(home.path(), "{\"channels\":{}}");
+        let ran = blocked.ran.clone();
+        tokio::spawn(async move {
+            let _ = ran.send(());
+        });
+        let c = CmdParams {
+            path: vec!["channel".into(), "use".into()],
+            args: json!({ "_": ["main"] })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            cwd: home.path().to_path_buf(),
+            ..Default::default()
+        };
+        let used = use_channel_off_thread(home.path().to_path_buf(), &c).await;
+        assert!(blocked.progressed(), "another task waited for channel use");
+        assert_eq!(used.unwrap_err().error, "unknown channel \"main\"");
+    }
 
     #[test]
     fn invite_check_matches_ts() {
