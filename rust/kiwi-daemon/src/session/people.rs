@@ -79,19 +79,6 @@ fn docs_dir(home: &Path, room: &str) -> PathBuf {
 
 /// wipe.ts wipeChannel: the channel out of config.json and its files off this computer.
 pub fn wipe_channel(home: &Path, alias: &str) -> Result<(), String> {
-    let _one_at_a_time = forgetting();
-    wipe_channel_now(home, alias)
-}
-
-static FORGETTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn forgetting() -> std::sync::MutexGuard<'static, ()> {
-    FORGETTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn wipe_channel_now(home: &Path, alias: &str) -> Result<(), String> {
     let c = config::update(home, |cfg| {
         let c = cfg
             .get_mut("channels")
@@ -124,11 +111,6 @@ fn wipe_channel_now(home: &Path, alias: &str) -> Result<(), String> {
 /// wipe.ts forgetMember: `name`'s key, cursor, seen set and docs off this computer, its
 /// seats dropped; the whole channel wiped once no key of it is left here.
 pub fn forget_member(home: &Path, alias: &str, name: &str) -> Result<(), String> {
-    let _one_at_a_time = forgetting();
-    forget_member_now(home, alias, name)
-}
-
-fn forget_member_now(home: &Path, alias: &str, name: &str) -> Result<(), String> {
     let cfg = config::load(home)?;
     let Some(c) = config::channel(&cfg, alias) else {
         return Ok(());
@@ -152,7 +134,7 @@ fn forget_member_now(home: &Path, alias: &str, name: &str) -> Result<(), String>
     let owner_here = owner.as_ref().is_some_and(|o| held.contains(o));
     let person_here = person.as_ref().is_some_and(|p| held.contains(p));
     if left.is_empty() && !owner_here && !person_here {
-        return wipe_channel_now(home, alias);
+        return wipe_channel(home, alias);
     }
     config::update(home, |cfg| {
         drop_seats(cfg, |b| {
@@ -322,11 +304,8 @@ impl Session {
                 },
             )
             .await?;
-        let (home, alias) = (home.to_path_buf(), self.alias.clone());
-        crate::codex_queue::on_blocking_pool(move || forget_member(&home, &alias, &me))
-            .await
-            .map_err(|e| SendError::Rejected(format!("couldn't forget the key here ({e})")))?
-            .map_err(SendError::Rejected)?;
+        let alias = self.alias.clone();
+        forget_member(home, &alias, &me).map_err(SendError::Rejected)?;
         Ok((back, failed))
     }
 }

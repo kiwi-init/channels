@@ -116,7 +116,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         return Some(on_blocking_pool(shared, c, channels::list).await);
     }
     if c.path == ["channel", "use"] {
-        return Some(join::use_channel_off_thread(shared.home.clone(), c).await);
+        return Some(join::use_channel(&shared.home, c));
     }
     if let Some(r) = up::cmd(shared, c).await {
         return Some(r);
