@@ -26,8 +26,8 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     match path.as_slice() {
         ["hooks"] | ["hooks", "status"] => Some(status(shared, c)),
-        ["hooks", "install"] => Some(super::on_blocking_pool(shared, c, install_alone).await),
-        ["hooks", "uninstall"] => Some(super::on_blocking_pool(shared, c, uninstall_alone).await),
+        ["hooks", "install"] => Some(install(shared, c)),
+        ["hooks", "uninstall"] => Some(uninstall(shared, c)),
         ["doctor"] => Some(doctor(shared, c).await),
         ["update"] => Some(update(shared, c).await),
         _ => None,
@@ -102,12 +102,10 @@ pub fn write_settings(path: &Path, s: &Settings) -> Result<(), String> {
     }
     let mut text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
     text.push('\n');
-    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = PathBuf::from(format!(
-        "{}.{}.{}.kiwi-tmp",
+        "{}.{}.kiwi-tmp",
         real.display(),
-        std::process::id(),
-        WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        std::process::id()
     ));
     std::fs::write(&tmp, text).map_err(err)?;
     if let Ok(meta) = std::fs::metadata(&real) {
@@ -955,22 +953,6 @@ fn uninstall_extra_at(home: &Path, h: &str, env: &Map<String, Value>) -> Result<
         _ => {}
     }
     Ok(path)
-}
-
-static HOOK_CHANGES: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn install_alone(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let _one_at_a_time = HOOK_CHANGES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    install(shared, c)
-}
-
-fn uninstall_alone(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let _one_at_a_time = HOOK_CHANGES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    uninstall(shared, c)
 }
 
 fn install(shared: &Arc<Shared>, c: &CmdParams) -> Out {
@@ -2303,88 +2285,6 @@ mod hooks_status_tests {
         .unwrap_err();
         assert_eq!(bad.error, HOOKS_USAGE);
 
-        d.shared.stop();
-        d.wait().await;
-    }
-
-    #[cfg(unix)]
-    async fn until(seen: impl Fn() -> bool, within: std::time::Duration) -> bool {
-        let deadline = tokio::time::Instant::now() + within;
-        while !seen() {
-            if tokio::time::Instant::now() >= deadline {
-                return false;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-        }
-        true
-    }
-
-    #[cfg(unix)]
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_hook_uninstall_waits_for_an_install_that_is_halfway() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let claude = tmp.path().join("claude");
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::create_dir_all(&claude).unwrap();
-        let env = json!({ "CLAUDE_CONFIG_DIR": claude, "KIWI_SOURCE_HOOKS": "1" });
-        let settings = claude.join("settings.json");
-        let d = Daemon::start(&home, Plugins::default()).await.unwrap();
-        let on = params(
-            &["hooks", "install"],
-            json!({ "harness": "claude" }),
-            env.clone(),
-            true,
-        );
-        let off = params(
-            &["hooks", "uninstall"],
-            json!({ "harness": "claude" }),
-            env,
-            true,
-        );
-        let claude_hooks = || {
-            config::load(&home).ok().and_then(|c| {
-                c.get("claudeHooks")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-        };
-        let blocked = crate::blocked_config::block_file(&settings, "{}\n");
-        let installing = {
-            let shared = d.shared.clone();
-            tokio::spawn(async move { cmd(&shared, &on).await })
-        };
-        assert!(
-            until(
-                || claude_hooks().as_deref() == Some("on"),
-                std::time::Duration::from_secs(5)
-            )
-            .await
-        );
-        let removing = {
-            let shared = d.shared.clone();
-            tokio::spawn(async move { cmd(&shared, &off).await })
-        };
-        let removed_halfway = until(
-            || claude_hooks().as_deref() == Some("off"),
-            std::time::Duration::from_millis(300),
-        )
-        .await;
-        blocked.ran.send(()).unwrap();
-        assert!(blocked.progressed());
-        let installed = installing.await.unwrap().unwrap();
-        let removed = removing.await.unwrap().unwrap();
-        let written = state_at(&settings, None).map(ch::installed);
-        assert!(
-            installed.is_ok() && removed.is_ok(),
-            "install {installed:?}, uninstall {removed:?}, uninstall ran halfway: {removed_halfway}"
-        );
-        assert_eq!(claude_hooks().as_deref(), Some("off"));
-        assert_eq!(
-            written,
-            Ok(false),
-            "uninstall ran halfway: {removed_halfway}"
-        );
         d.shared.stop();
         d.wait().await;
     }

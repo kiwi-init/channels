@@ -2134,6 +2134,7 @@ mod tests {
         std::fs::create_dir(&held.0).unwrap();
         std::fs::write(held.0.join("owner"), format!("{}:test", std::process::id())).unwrap();
         let watch = watch_reads(&config);
+        let started = std::sync::Arc::new(std::sync::Barrier::new(3));
         let joined = |name: &str| j::Joined {
             id: kiwi_proto::Identity::generate(name),
             owner_pk: "pk".into(),
@@ -2144,8 +2145,9 @@ mod tests {
             resumed: false,
         };
         let plain = {
-            let (home, joined) = (home.clone(), joined("ann"));
+            let (home, joined, started) = (home.clone(), joined("ann"), started.clone());
             std::thread::spawn(move || {
+                started.wait();
                 crate::cmds::join::keep_joined(
                     &home,
                     &crate::cmds::join::Joining {
@@ -2161,7 +2163,7 @@ mod tests {
             })
         };
         let spawned = {
-            let (home, joined) = (home.clone(), joined("fox"));
+            let (home, joined, started) = (home.clone(), joined("fox"), started.clone());
             let task = SpawnTask {
                 code: "code-b".into(),
                 room_id: ROOM_B.into(),
@@ -2180,8 +2182,12 @@ mod tests {
                 log_path: home.join("fox.log"),
                 caller_env: Env::new(),
             };
-            std::thread::spawn(move || keep_spawned(&home, &task, &joined, Some("Proj")))
+            std::thread::spawn(move || {
+                started.wait();
+                keep_spawned(&home, &task, &joined, Some("Proj"))
+            })
         };
+        started.wait();
         let early_reads = reads_of(&watch, 2, std::time::Duration::from_millis(500));
         drop(held);
         let plain = plain.join().unwrap().unwrap();
