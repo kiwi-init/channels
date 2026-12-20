@@ -26,7 +26,8 @@ import { handleDeepLink, JOIN_SCHEME } from "./deep-links.ts";
 import { testVault } from "./test-store.ts";
 import { answer, keysRequest } from "./bridge-answer.ts";
 import { answering, BOOT, CALL, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
-import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageUrl, permitted, served } from "./el-page.ts";
+import { windowManager } from "./compositor.ts";
+import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageSearch, pageUrl, permitted, served } from "./el-page.ts";
 import { externalUrl, normalizeRelay } from "./guard.ts";
 import { followPower } from "./power-el.ts";
 import { attachKeys, attachTrayUnread, attachWindow, elHost, setDropped } from "./host-el.ts";
@@ -60,7 +61,7 @@ const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.en
 
 const dataDir = path.resolve(fromEnv("KIWI_EL_DATA") ?? shellDataDir(IDENTIFIER, KIWI_EL_CHANNEL));
 const uiRoot = path.resolve(fromEnv("KIWI_EL_UI") ?? path.join(app.getAppPath(), "ui"));
-const search = (): string => (v2Offered(trackOf(store.track, app.getVersion()), process.argv) ? "v2=1" : "v2=0");
+const search = (): string => pageSearch(v2Offered(trackOf(store.track, app.getVersion()), process.argv), windowManager(process.env, process.platform));
 
 app.setName("Channels");
 app.setPath("userData", path.join(dataDir, "web"));
