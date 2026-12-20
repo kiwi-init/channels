@@ -222,6 +222,7 @@ function config(): Configuration {
       artifactName: appImageName(version, linuxArch),
       desktop: { entry: { Name: "Channels", StartupWMClass: "Channels", ...(kind === "release" ? { MimeType: `x-scheme-handler/${JOIN_SCHEME};` } : {}) } },
     },
+    appImage: { compression: "gzip" },
     win: { target: [{ target: "nsis", arch }], artifactName: "Channels-Setup.exe", icon: target === "win" ? windowsIcon() : null },
     nsis: { oneClick: true, perMachine: false },
   };
@@ -292,6 +293,10 @@ await build({ targets: platform.createTarget(), config: config(), publish: "neve
 const app = unpackedApp();
 const archives = target === "mac" ? macArchives(app) : target === "win" ? winArchive() : [path.join(out, appImageName(version, arch))];
 const problems = await checkFuses(app);
+if (target === "linux") {
+  const squashfs = spawnSync(process.execPath, [path.join(import.meta.dir, "appimage-squashfs.ts"), out], { stdio: "inherit" });
+  if (squashfs.status !== 0) problems.push("the AppImage's squashfs pages in slowly at launch (desktop/scripts/appimage-squashfs.ts)");
+}
 if (target === "mac") {
   const id = must("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleIdentifier", path.join(app, "Contents", "Info.plist")], "reading the bundle id").trim();
   if (id !== identifier) problems.push(`the app is ${id}, not ${identifier}`);
