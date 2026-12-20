@@ -285,7 +285,7 @@ impl Said {
 
 /// Starts the loop for a seat: takes the hold now (so a refusal is the caller's), then runs the
 /// loop in the background. The hold is given back when the loop ends, however it ends.
-pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
+pub async fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
     let key = (seat.alias.clone(), seat.me.clone());
     let stop = Arc::new(Stop::default());
     {
@@ -296,7 +296,6 @@ pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
                 seat.me, seat.alias
             )));
         }
-        take_hold(&shared.home, &seat)?;
         running.insert(
             key.clone(),
             Running {
@@ -305,6 +304,16 @@ pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
                 since: config::now_ms(),
             },
         );
+    }
+    let held = {
+        let (home, seat) = (shared.home.clone(), seat.clone());
+        crate::codex_queue::on_blocking_pool(move || take_hold(&home, &seat))
+            .await
+            .unwrap_or_else(|e| Err(fail(format!("taking the hold stopped ({e})"))))
+    };
+    if let Err(e) = held {
+        shared.loops.running.lock().unwrap().remove(&key);
+        return Err(e);
     }
     let said = Said::new(&shared.home, &seat);
     let log = said.path().to_path_buf();
@@ -482,7 +491,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         Ok(seat) => seat,
     };
     let (me, alias, harness) = (seat.me.clone(), seat.alias.clone(), seat.harness.clone());
-    let begun = start(shared, seat)?;
+    let begun = start(shared, seat).await?;
     done(
         format!(
             "{me} in {alias} loops on {harness}; its lines are in {}",
@@ -509,7 +518,7 @@ pub async fn stream_cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Opti
         Ok(Err(v)) => return Some(answer(v)),
         Ok(Ok(seat)) => seat,
     };
-    let mut begun = match start(shared, seat) {
+    let mut begun = match start(shared, seat).await {
         Ok(b) => b,
         Err(e) => return Some(Err(e)),
     };

@@ -86,26 +86,21 @@ async fn a_loop_takes_the_hold_and_gives_it_back() {
     .unwrap_err();
     assert!(bad.error.contains("the loop doesn't start cursor yet"));
 
-    let started = cmd(&d.shared, &params(&["agent", "loop"], json!({}), &proj))
-        .await
-        .unwrap();
+    let looping = params(&["agent", "loop"], json!({}), &proj);
+    let second = prepare(&d.shared, &looping).await.unwrap().unwrap();
+    let started = cmd(&d.shared, &looping).await.unwrap();
     assert_eq!(started["data"]["harness"], "claude");
     let hold = hold_of(&home).expect("the seat is held");
     assert_eq!(hold["holder"]["pid"], json!(std::process::id()));
     assert!(d.shared.loops.is_running("main", "fox"));
 
-    let again = cmd(&d.shared, &params(&["agent", "loop"], json!({}), &proj))
-        .await
-        .unwrap_err();
+    let again = match start(&d.shared, second).await {
+        Ok(_) => panic!("a second loop for the seat started"),
+        Err(e) => e,
+    };
     assert!(again.error.contains("is looping already"));
 
-    let stopped = cmd(
-        &d.shared,
-        &params(&["agent", "loop"], json!({ "stop": true }), &proj),
-    )
-    .await
-    .unwrap();
-    assert_eq!(stopped["data"]["stopping"], true);
+    assert!(d.shared.loops.stop("main", "fox"));
     for _ in 0..100 {
         if !d.shared.loops.is_running("main", "fox") {
             break;
@@ -125,6 +120,41 @@ async fn a_loop_takes_the_hold_and_gives_it_back() {
     .await
     .unwrap();
     assert_eq!(idle["text"], "fox in main isn't looping");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn two_starts_for_one_seat_refuse_exactly_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, proj) = (tmp.path().join("home"), tmp.path().join("proj"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&proj).unwrap();
+    setup(&home, &proj);
+    let d = Daemon::start(&home, Plugins::default()).await.unwrap();
+    let p = params(&["agent", "loop"], json!({}), &proj);
+    let one = prepare(&d.shared, &p).await.unwrap().unwrap();
+    let two = prepare(&d.shared, &p).await.unwrap().unwrap();
+    let (a, b) = tokio::join!(start(&d.shared, one), start(&d.shared, two));
+    let refusals: Vec<String> = [a, b]
+        .into_iter()
+        .filter_map(|r| r.err().map(|e| e.error))
+        .collect();
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert!(
+        refusals[0].contains("is looping already"),
+        "{}",
+        refusals[0]
+    );
+    assert!(hold_of(&home).is_some(), "the started loop holds the seat");
+    assert!(d.shared.loops.stop("main", "fox"));
+    for _ in 0..100 {
+        if !d.shared.loops.is_running("main", "fox") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(!d.shared.loops.is_running("main", "fox"));
+    assert!(hold_of(&home).is_none(), "the hold is given back");
 }
 
 #[cfg(unix)]
