@@ -324,6 +324,10 @@ fn keep_spawned(
     joined: &j::Joined,
     title: Option<&str>,
 ) -> Result<String, String> {
+    static KEEPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = KEEPING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cfg = config::load(home).unwrap_or_default();
     let channels = channels_of(&cfg);
     let existing = channels
