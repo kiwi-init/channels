@@ -305,15 +305,15 @@ pub async fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failur
             },
         );
     }
-    let held = {
+    let mut reserved = Reserved {
+        host: &shared.loops,
+        key: Some(key.clone()),
+    };
+    {
         let (home, seat) = (shared.home.clone(), seat.clone());
         crate::codex_queue::on_blocking_pool(move || take_hold(&home, &seat))
             .await
-            .unwrap_or_else(|e| Err(fail(format!("taking the hold stopped ({e})"))))
-    };
-    if let Err(e) = held {
-        shared.loops.running.lock().unwrap().remove(&key);
-        return Err(e);
+            .unwrap_or_else(|e| Err(fail(format!("taking the hold stopped ({e})"))))?;
     }
     let said = Said::new(&shared.home, &seat);
     let log = said.path().to_path_buf();
@@ -323,6 +323,7 @@ pub async fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failur
         seat.me, seat.alias
     ));
     let (sh, st) = (shared.clone(), stop.clone());
+    reserved.key = None;
     tokio::spawn(async move {
         if let Err(e) = drive(&sh, &seat, &st, &said).await {
             said.say(&format!("the loop ended: {}", e.error));
@@ -342,6 +343,23 @@ pub async fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failur
         sh.loops.running.lock().unwrap().remove(&key);
     });
     Ok(Begun { stop, log, lines })
+}
+
+struct Reserved<'a> {
+    host: &'a LoopHost,
+    key: Option<(String, String)>,
+}
+
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.host
+                .running
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&key);
+        }
+    }
 }
 
 /// A loop just started: how to stop it, where its lines go, and the lines themselves.
