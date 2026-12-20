@@ -6,10 +6,119 @@
 use crate::relay::{Dial, Dialer, SeatKey, WS_PROTOCOL};
 use kiwi_proto::Identity;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 pub struct ProtoKeys {
     pub home: PathBuf,
+}
+
+const SETTLED: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    node: (u64, u64, i64, i64),
+}
+
+impl Stamp {
+    fn of(m: &std::fs::Metadata) -> Stamp {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Stamp {
+            len: m.len(),
+            modified: m.modified().ok(),
+            #[cfg(unix)]
+            node: (m.dev(), m.ino(), m.ctime(), m.ctime_nsec()),
+        }
+    }
+
+    fn settled_by(&self, read_at: SystemTime) -> bool {
+        self.modified
+            .and_then(|t| read_at.duration_since(t).ok())
+            .is_some_and(|age| age >= SETTLED)
+    }
+}
+
+struct Kept<T> {
+    stamp: Stamp,
+    settled: bool,
+    value: Option<T>,
+}
+
+type Files<T> = Mutex<HashMap<PathBuf, Kept<T>>>;
+
+type Rooms = HashMap<String, Arc<Map<String, Value>>>;
+
+fn configs() -> &'static Files<Arc<Rooms>> {
+    static FILES: OnceLock<Files<Arc<Rooms>>> = OnceLock::new();
+    FILES.get_or_init(Default::default)
+}
+
+fn identities() -> &'static Files<Identity> {
+    static FILES: OnceLock<Files<Identity>> = OnceLock::new();
+    FILES.get_or_init(Default::default)
+}
+
+fn kept<T: Clone>(
+    files: &Files<T>,
+    path: &Path,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Option<T> {
+    kept_read(files, path, read_file, parse)
+}
+
+fn read_file(path: &Path) -> std::io::Result<String> {
+    std::fs::read_to_string(path)
+}
+
+fn kept_read<T: Clone>(
+    files: &Files<T>,
+    path: &Path,
+    read: impl FnOnce(&Path) -> std::io::Result<String>,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Option<T> {
+    let held = || files.lock().unwrap_or_else(|p| p.into_inner());
+    let read_at = SystemTime::now();
+    let Ok(meta) = std::fs::metadata(path) else {
+        held().remove(path);
+        return None;
+    };
+    let stamp = Stamp::of(&meta);
+    if let Some(k) = held().get(path).filter(|k| k.settled && k.stamp == stamp) {
+        return k.value.clone();
+    }
+    let Ok(text) = read(path) else {
+        held().remove(path);
+        return None;
+    };
+    let value = parse(&text);
+    held().insert(
+        path.to_owned(),
+        Kept {
+            stamp,
+            settled: stamp.settled_by(read_at),
+            value: value.clone(),
+        },
+    );
+    value
+}
+
+fn rooms_of(text: &str) -> Option<Arc<Rooms>> {
+    let cfg: Value = serde_json::from_str(text).ok()?;
+    let mut rooms = Rooms::new();
+    for c in cfg.get("channels")?.as_object()?.values() {
+        if let (Some(room), Some(ch)) = (c.get("roomId").and_then(Value::as_str), c.as_object()) {
+            rooms
+                .entry(room.to_string())
+                .or_insert_with(|| Arc::new(ch.clone()));
+        }
+    }
+    Some(Arc::new(rooms))
 }
 
 /// `safe` in src/config/paths.ts: anything but `[a-z0-9_.-]` becomes `~<hex>~`.
@@ -25,10 +134,6 @@ pub fn safe(s: &str) -> String {
         .collect()
 }
 
-fn read_json(p: &Path) -> Option<Value> {
-    serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
-}
-
 impl ProtoKeys {
     /// The agent's key for a room, where `loadIdentity` keeps it (or the older shared place).
     pub fn identity(&self, room: &str, agent: &str) -> Option<Identity> {
@@ -38,16 +143,13 @@ impl ProtoKeys {
             dir.join(format!("{}.json", safe(agent))),
         ]
         .iter()
-        .find_map(|p| serde_json::from_value(read_json(p)?).ok())
+        .find_map(|p| kept(identities(), p, |t| serde_json::from_str(t).ok()))
     }
 
     /// The room's channel from config.json.
-    fn channel(&self, room: &str) -> Option<Value> {
-        let cfg = read_json(&self.home.join("config.json"))?;
-        cfg.get("channels")?
-            .as_object()?
-            .values()
-            .find(|c| c.get("roomId").and_then(Value::as_str) == Some(room))
+    fn channel(&self, room: &str) -> Option<Arc<Map<String, Value>>> {
+        kept(configs(), &self.home.join("config.json"), rooms_of)?
+            .get(room)
             .cloned()
     }
 }
@@ -67,7 +169,7 @@ impl Dialer for ProtoKeys {
     fn head(&self, seat: &SeatKey) -> crate::relay::Pending<'_, Option<u64>> {
         let access = self.channel(&seat.room).and_then(|ch| {
             let id = self.identity(&seat.room, &seat.agent)?;
-            crate::session::history::Access::from_channel(ch.as_object()?, id)
+            crate::session::history::Access::from_channel(&ch, id)
         });
         Box::pin(async move {
             let head = crate::session::info::head(&access?).await.ok()?;
@@ -241,5 +343,240 @@ mod tests {
             .is_none()
         );
         assert_eq!(safe("Quick Wren"), "~51~uick~20~~57~ren");
+    }
+
+    struct Seated {
+        _dir: tempfile::TempDir,
+        home: PathBuf,
+        room: String,
+        seat: SeatKey,
+        id_path: PathBuf,
+    }
+
+    fn config(room: &str, epoch: u64, keys: Value, pad: usize) -> String {
+        let pad: Map<String, Value> = (0..pad)
+            .map(|i| {
+                (
+                    format!("/work/project-{i}"),
+                    json!({"alias": "main", "as": format!("seat-{i}"), "harness": "claude", "at": i}),
+                )
+            })
+            .collect();
+        json!({"channels": {"main": {"roomId": room, "epoch": epoch, "keys": keys}}, "pad": pad})
+            .to_string()
+    }
+
+    fn seated(key: &str, pad: usize) -> Seated {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_owned();
+        let room = "ab".repeat(16);
+        let id = Identity::generate("wren");
+        let id_dir = home.join("identities").join(safe(&room));
+        std::fs::create_dir_all(&id_dir).unwrap();
+        let id_path = id_dir.join("wren.json");
+        crate::paths::write_private(&id_path, serde_json::to_string(&id).unwrap().as_bytes())
+            .unwrap();
+        crate::paths::write_private(
+            &home.join("config.json"),
+            config(&room, 0, json!({"0": key}), pad).as_bytes(),
+        )
+        .unwrap();
+        let seat = SeatKey {
+            relay: "https://relay.example".into(),
+            room: room.clone(),
+            agent: "wren".into(),
+        };
+        Seated {
+            _dir: dir,
+            home,
+            room,
+            seat,
+            id_path,
+        }
+    }
+
+    fn age(p: &Path) {
+        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+    }
+
+    fn eph(key: &str, room: &str) -> Value {
+        let s = kiwi_proto::crypto::seal(
+            key,
+            room,
+            &json!({"type": "presence", "from": "kit"}),
+            false,
+        )
+        .unwrap();
+        json!({"t": "eph", "iv": s.iv, "ct": s.ct})
+    }
+
+    #[cfg(target_os = "linux")]
+    fn thread_rchar() -> u64 {
+        std::fs::read_to_string("/proc/thread-self/io")
+            .unwrap()
+            .lines()
+            .find_map(|l| l.strip_prefix("rchar:"))
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_frame_does_not_read_the_config_again() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let s = seated(&k0, 2_000);
+        let cfg = s.home.join("config.json");
+        assert!(std::fs::metadata(&cfg).unwrap().len() > 150_000);
+        age(&cfg);
+        age(&s.id_path);
+        let keys = ProtoKeys {
+            home: s.home.clone(),
+        };
+        let frame = eph(&k0, &s.room);
+        assert!(keys.open_eph(&s.seat, &frame).is_some());
+        let before = thread_rchar();
+        for _ in 0..1_000 {
+            assert!(keys.open_eph(&s.seat, &frame).is_some());
+        }
+        let read = thread_rchar() - before;
+        assert!(read < 2_000_000, "1,000 frames read {read} bytes");
+    }
+
+    #[test]
+    fn a_new_epoch_key_is_used_on_the_next_frame() {
+        let (k0, k1) = (
+            kiwi_proto::crypto::new_channel_key(),
+            kiwi_proto::crypto::new_channel_key(),
+        );
+        let s = seated(&k0, 10);
+        let cfg = s.home.join("config.json");
+        age(&cfg);
+        age(&s.id_path);
+        let keys = ProtoKeys {
+            home: s.home.clone(),
+        };
+        assert!(keys.open_eph(&s.seat, &eph(&k0, &s.room)).is_some());
+        assert!(keys.open_eph(&s.seat, &eph(&k1, &s.room)).is_none());
+        assert!(keys.open_eph(&s.seat, &eph(&k1, &s.room)).is_none());
+        crate::paths::write_private(
+            &cfg,
+            config(&s.room, 1, json!({"0": k0, "1": k1}), 10).as_bytes(),
+        )
+        .unwrap();
+        assert!(keys.open_eph(&s.seat, &eph(&k1, &s.room)).is_some());
+        let sealed: Value =
+            serde_json::from_str(&keys.seal_eph(&s.seat, &Map::new()).unwrap()).unwrap();
+        let opened = kiwi_proto::crypto::open(
+            &k1,
+            &s.room,
+            sealed["iv"].as_str().unwrap(),
+            sealed["ct"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(opened["e"], json!(1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_same_size_rewrite_in_place_is_seen() {
+        let (k0, k1) = (
+            kiwi_proto::crypto::new_channel_key(),
+            kiwi_proto::crypto::new_channel_key(),
+        );
+        let s = seated(&k0, 10);
+        let cfg = s.home.join("config.json");
+        age(&cfg);
+        let modified = std::fs::metadata(&cfg).unwrap().modified().unwrap();
+        let keys = ProtoKeys {
+            home: s.home.clone(),
+        };
+        assert!(keys.open_eph(&s.seat, &eph(&k0, &s.room)).is_some());
+        assert!(keys.open_eph(&s.seat, &eph(&k0, &s.room)).is_some());
+        let changed = Stamp::of(&std::fs::metadata(&cfg).unwrap()).node;
+        let probe = s.home.join("probe");
+        while {
+            std::fs::write(&probe, "").unwrap();
+            let p = Stamp::of(&std::fs::metadata(&probe).unwrap()).node;
+            (p.2, p.3) == (changed.2, changed.3)
+        } {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let text = config(&s.room, 0, json!({"0": k1}), 10);
+        assert_eq!(text.len() as u64, std::fs::metadata(&cfg).unwrap().len());
+        std::fs::write(&cfg, text).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&cfg)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        assert!(keys.open_eph(&s.seat, &eph(&k1, &s.room)).is_some());
+        assert!(keys.open_eph(&s.seat, &eph(&k0, &s.room)).is_none());
+    }
+
+    #[test]
+    fn a_failed_read_is_tried_again_on_the_next_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.json");
+        std::fs::write(&path, "{\"n\": 1}").unwrap();
+        age(&path);
+        let files: Files<Value> = Default::default();
+        fn parse(t: &str) -> Option<Value> {
+            serde_json::from_str(t).ok()
+        }
+        let failed = kept_read(
+            &files,
+            &path,
+            |_| Err(std::io::Error::other("too many open files")),
+            parse,
+        );
+        assert_eq!(failed, None);
+        let read = kept_read(&files, &path, read_file, parse);
+        assert_eq!(read, Some(json!({"n": 1})));
+    }
+
+    #[test]
+    fn a_deleted_key_stops_sealing_and_dialing() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let s = seated(&k0, 10);
+        age(&s.home.join("config.json"));
+        age(&s.id_path);
+        let keys = ProtoKeys {
+            home: s.home.clone(),
+        };
+        assert!(keys.seal_eph(&s.seat, &Map::new()).is_some());
+        assert!(keys.seal_eph(&s.seat, &Map::new()).is_some());
+        std::fs::remove_file(&s.id_path).unwrap();
+        assert!(keys.seal_eph(&s.seat, &Map::new()).is_none());
+        assert!(keys.dial(&s.seat, 0).is_err());
+        assert!(keys.identity(&s.room, "wren").is_none());
+    }
+
+    #[test]
+    fn a_corrupt_config_opens_nothing_until_it_is_fixed() {
+        let k0 = kiwi_proto::crypto::new_channel_key();
+        let s = seated(&k0, 10);
+        let cfg = s.home.join("config.json");
+        age(&s.id_path);
+        let keys = ProtoKeys {
+            home: s.home.clone(),
+        };
+        let frame = eph(&k0, &s.room);
+        assert!(keys.open_eph(&s.seat, &frame).is_some());
+        crate::paths::write_private(&cfg, b"{\"channels\": {").unwrap();
+        age(&cfg);
+        assert!(keys.open_eph(&s.seat, &frame).is_none());
+        assert!(keys.open_eph(&s.seat, &frame).is_none());
+        assert!(keys.seal_eph(&s.seat, &Map::new()).is_none());
+        crate::paths::write_private(&cfg, config(&s.room, 0, json!({"0": k0}), 10).as_bytes())
+            .unwrap();
+        assert!(keys.open_eph(&s.seat, &frame).is_some());
+        assert!(keys.seal_eph(&s.seat, &Map::new()).is_some());
     }
 }
