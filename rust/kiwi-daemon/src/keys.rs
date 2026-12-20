@@ -69,6 +69,19 @@ fn kept<T: Clone>(
     path: &Path,
     parse: impl FnOnce(&str) -> Option<T>,
 ) -> Option<T> {
+    kept_read(files, path, read_file, parse)
+}
+
+fn read_file(path: &Path) -> std::io::Result<String> {
+    std::fs::read_to_string(path)
+}
+
+fn kept_read<T: Clone>(
+    files: &Files<T>,
+    path: &Path,
+    read: impl FnOnce(&Path) -> std::io::Result<String>,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Option<T> {
     let held = || files.lock().unwrap_or_else(|p| p.into_inner());
     let read_at = SystemTime::now();
     let Ok(meta) = std::fs::metadata(path) else {
@@ -79,7 +92,11 @@ fn kept<T: Clone>(
     if let Some(k) = held().get(path).filter(|k| k.settled && k.stamp == stamp) {
         return k.value.clone();
     }
-    let value = std::fs::read_to_string(path).ok().and_then(|t| parse(&t));
+    let Ok(text) = read(path) else {
+        held().remove(path);
+        return None;
+    };
+    let value = parse(&text);
     held().insert(
         path.to_owned(),
         Kept {
@@ -481,6 +498,15 @@ mod tests {
         };
         assert!(keys.open_eph(&s.seat, &eph(&k0, &s.room)).is_some());
         assert!(keys.open_eph(&s.seat, &eph(&k0, &s.room)).is_some());
+        let changed = Stamp::of(&std::fs::metadata(&cfg).unwrap()).node;
+        let probe = s.home.join("probe");
+        while {
+            std::fs::write(&probe, "").unwrap();
+            let p = Stamp::of(&std::fs::metadata(&probe).unwrap()).node;
+            (p.2, p.3) == (changed.2, changed.3)
+        } {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let text = config(&s.room, 0, json!({"0": k1}), 10);
         assert_eq!(text.len() as u64, std::fs::metadata(&cfg).unwrap().len());
         std::fs::write(&cfg, text).unwrap();
@@ -492,6 +518,27 @@ mod tests {
             .unwrap();
         assert!(keys.open_eph(&s.seat, &eph(&k1, &s.room)).is_some());
         assert!(keys.open_eph(&s.seat, &eph(&k0, &s.room)).is_none());
+    }
+
+    #[test]
+    fn a_failed_read_is_tried_again_on_the_next_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.json");
+        std::fs::write(&path, "{\"n\": 1}").unwrap();
+        age(&path);
+        let files: Files<Value> = Default::default();
+        fn parse(t: &str) -> Option<Value> {
+            serde_json::from_str(t).ok()
+        }
+        let failed = kept_read(
+            &files,
+            &path,
+            |_| Err(std::io::Error::other("too many open files")),
+            parse,
+        );
+        assert_eq!(failed, None);
+        let read = kept_read(&files, &path, read_file, parse);
+        assert_eq!(read, Some(json!({"n": 1})));
     }
 
     #[test]
