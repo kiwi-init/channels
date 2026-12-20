@@ -324,6 +324,7 @@ async fn redeem(
         )));
     }
     let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
+    let room_before = room_of_alias(&cfg, channel);
     let ch = crate::hooks::config::channel(&cfg, channel)
         .filter(|c| c.get("roomId").and_then(Value::as_str) == Some(invite.room.as_str()));
     let s = |k: &str| ch.and_then(|c| c.get(k)).and_then(Value::as_str);
@@ -376,8 +377,38 @@ async fn redeem(
     )
     .await
     .map_err(fail)?;
-    join::keep(&shared.home, channel, &relay, &invite.room, &joined).map_err(fail)?;
+    let kept = {
+        let (home, channel, relay, room, agent) = (
+            shared.home.clone(),
+            channel.to_string(),
+            relay.clone(),
+            invite.room.clone(),
+            agent.to_string(),
+        );
+        crate::codex_queue::on_blocking_pool(move || {
+            crate::hooks::config::update(&home, |cfg| {
+                let now = room_of_alias(cfg, &channel);
+                if now.as_ref().is_some_and(|r| *r != room) && now != room_before {
+                    return Err(format!(
+                        "{channel} became another channel on this computer while {agent} joined; pick a different channel name"
+                    ));
+                }
+                join::keep_in(cfg, &channel, &relay, &room, &joined);
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|e| fail(format!("couldn't keep the channel's keys ({e})")))?
+    };
+    kept.and_then(|k| k).map_err(fail)?;
     Ok((relay, invite.room))
+}
+
+fn room_of_alias(cfg: &crate::hooks::config::Config, alias: &str) -> Option<String> {
+    crate::hooks::config::channel(cfg, alias)
+        .and_then(|c| c.get("roomId"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// `kiwi agent end <agent> --channel C`: stop its task, then remove its worktree unless

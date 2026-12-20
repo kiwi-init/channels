@@ -622,7 +622,15 @@ fn clear_fresh(home: &std::path::Path, alias: &str, me: &str) {
 }
 
 /// Binds the held seat to the session that started, as a loop (`bindHeldSeat`).
-fn bind_held(shared: &Shared, seat: &LoopSeat, to: &Bound) -> Result<(), Failure> {
+async fn bind_held(shared: &Shared, seat: &LoopSeat, to: &Bound) -> Result<(), Failure> {
+    let (home, seat) = (shared.home.clone(), seat.clone());
+    let to = to.clone();
+    crate::codex_queue::on_blocking_pool(move || bind_held_now(&home, &seat, &to))
+        .await
+        .map_err(|e| fail(format!("binding the held seat stopped ({e})")))?
+}
+
+fn bind_held_now(home: &std::path::Path, seat: &LoopSeat, to: &Bound) -> Result<(), Failure> {
     let key = key_of(&seat.token);
     let bound = seat_hold::Bound {
         harness: to.harness.clone(),
@@ -631,7 +639,7 @@ fn bind_held(shared: &Shared, seat: &LoopSeat, to: &Bound) -> Result<(), Failure
         served: to.served.clone(),
     };
     let now = config::now_ms();
-    let change = config::update(&shared.home, |cfg| {
+    let change = config::update(home, |cfg| {
         seat_hold::bind_by_loop(cfg, &seat.alias, &seat.me, &key, &bound, now, |_| false)
     })
     .map_err(fail)?;
@@ -790,7 +798,7 @@ async fn watch(
     let Some(live) = found.take() else {
         end!(stopped_or_lost(!child.alive(), stop, started_at));
     };
-    bind_held(shared, seat, &live.bound)?;
+    bind_held(shared, seat, &live.bound).await?;
     said.say(&format!(
         "{} is bound to {} session {}",
         seat.me,

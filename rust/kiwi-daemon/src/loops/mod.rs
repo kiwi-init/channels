@@ -5,7 +5,7 @@
 //! This file hosts the loops: starting one, stopping one, and the hold. What a loop does
 //! between taking and giving back the hold is `drive`.
 
-use crate::cmds::run::resolve_seat;
+use crate::cmds::run::resolve_seat_off_thread;
 use crate::cmds::stream::Frames;
 use crate::cmds::{Out, arg, done, fail};
 use crate::hooks::config;
@@ -285,7 +285,7 @@ impl Said {
 
 /// Starts the loop for a seat: takes the hold now (so a refusal is the caller's), then runs the
 /// loop in the background. The hold is given back when the loop ends, however it ends.
-pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
+pub async fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
     let key = (seat.alias.clone(), seat.me.clone());
     let stop = Arc::new(Stop::default());
     {
@@ -296,7 +296,6 @@ pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
                 seat.me, seat.alias
             )));
         }
-        take_hold(&shared.home, &seat)?;
         running.insert(
             key.clone(),
             Running {
@@ -306,6 +305,16 @@ pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
             },
         );
     }
+    let mut reserved = Reserved {
+        host: &shared.loops,
+        key: Some(key.clone()),
+    };
+    {
+        let (home, seat) = (shared.home.clone(), seat.clone());
+        crate::codex_queue::on_blocking_pool(move || take_hold(&home, &seat))
+            .await
+            .unwrap_or_else(|e| Err(fail(format!("taking the hold stopped ({e})"))))?;
+    }
     let said = Said::new(&shared.home, &seat);
     let log = said.path().to_path_buf();
     let lines = said.follow();
@@ -314,6 +323,7 @@ pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
         seat.me, seat.alias
     ));
     let (sh, st) = (shared.clone(), stop.clone());
+    reserved.key = None;
     tokio::spawn(async move {
         if let Err(e) = drive(&sh, &seat, &st, &said).await {
             said.say(&format!("the loop ended: {}", e.error));
@@ -333,6 +343,23 @@ pub fn start(shared: &Arc<Shared>, seat: LoopSeat) -> Result<Begun, Failure> {
         sh.loops.running.lock().unwrap().remove(&key);
     });
     Ok(Begun { stop, log, lines })
+}
+
+struct Reserved<'a> {
+    host: &'a LoopHost,
+    key: Option<(String, String)>,
+}
+
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.host
+                .running
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&key);
+        }
+    }
 }
 
 /// A loop just started: how to stop it, where its lines go, and the lines themselves.
@@ -384,7 +411,7 @@ async fn prepare(shared: &Arc<Shared>, c: &CmdParams) -> Result<Result<LoopSeat,
             usage()
         )));
     }
-    let (alias, me) = resolve_seat(shared, c, None, "")?;
+    let (alias, me) = resolve_seat_off_thread(shared, c, None, "").await?;
     if flag(c, "stop") {
         return Ok(Err(if shared.loops.stop(&alias, &me) {
             json!({ "text": format!("asked {me} in {alias} to stop looping"), "data": { "handle": me, "alias": alias, "stopping": true } })
@@ -482,7 +509,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         Ok(seat) => seat,
     };
     let (me, alias, harness) = (seat.me.clone(), seat.alias.clone(), seat.harness.clone());
-    let begun = start(shared, seat)?;
+    let begun = start(shared, seat).await?;
     done(
         format!(
             "{me} in {alias} loops on {harness}; its lines are in {}",
@@ -509,7 +536,7 @@ pub async fn stream_cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Opti
         Ok(Err(v)) => return Some(answer(v)),
         Ok(Ok(seat)) => seat,
     };
-    let mut begun = match start(shared, seat) {
+    let mut begun = match start(shared, seat).await {
         Ok(b) => b,
         Err(e) => return Some(Err(e)),
     };

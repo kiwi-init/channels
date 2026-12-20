@@ -520,44 +520,46 @@ pub fn reveal_nonce(
 /// Keep what a join got in config.json: the channel's keys merged with the ones held
 /// (`keepHeld`), or a new channel entry under `alias`.
 pub fn keep(home: &Path, alias: &str, relay: &str, room: &str, j: &Joined) -> Result<(), String> {
-    config::update(home, |c| {
-        let channels = c
-            .entry("channels")
-            .or_insert_with(|| Value::Object(Map::new()));
-        let Some(channels) = channels.as_object_mut() else {
-            return;
-        };
-        let prior = channels
-            .get(alias)
-            .and_then(Value::as_object)
-            .filter(|p| p.get("roomId").and_then(Value::as_str) == Some(room))
-            .cloned();
-        let mut next = prior.clone().unwrap_or_else(|| {
-            let mut m = Map::new();
-            m.insert("relay".into(), json!(relay));
-            m.insert("as".into(), json!(j.id.name));
-            m
-        });
-        let held_keys = prior
-            .as_ref()
-            .and_then(|p| p.get("keys"))
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let held_epoch = prior
-            .as_ref()
-            .and_then(|p| p.get("epoch"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let (epoch, keys) = keep_held(held_epoch, &held_keys, Some(j.epoch), &j.keys);
-        next.insert("roomId".into(), json!(room));
-        next.insert("ownerPk".into(), json!(j.owner_pk));
-        next.insert("ownerXpk".into(), json!(j.owner_xpk));
-        next.insert("epoch".into(), json!(epoch));
-        next.insert("keys".into(), Value::Object(keys));
-        next.insert("signedKeys".into(), json!(j.signed_keys));
-        channels.insert(alias.to_string(), Value::Object(next));
-    })
+    config::update(home, |c| keep_in(c, alias, relay, room, j))
+}
+
+pub fn keep_in(c: &mut config::Config, alias: &str, relay: &str, room: &str, j: &Joined) {
+    let channels = c
+        .entry("channels")
+        .or_insert_with(|| Value::Object(Map::new()));
+    let Some(channels) = channels.as_object_mut() else {
+        return;
+    };
+    let prior = channels
+        .get(alias)
+        .and_then(Value::as_object)
+        .filter(|p| p.get("roomId").and_then(Value::as_str) == Some(room))
+        .cloned();
+    let mut next = prior.clone().unwrap_or_else(|| {
+        let mut m = Map::new();
+        m.insert("relay".into(), json!(relay));
+        m.insert("as".into(), json!(j.id.name));
+        m
+    });
+    let held_keys = prior
+        .as_ref()
+        .and_then(|p| p.get("keys"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let held_epoch = prior
+        .as_ref()
+        .and_then(|p| p.get("epoch"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let (epoch, keys) = keep_held(held_epoch, &held_keys, Some(j.epoch), &j.keys);
+    next.insert("roomId".into(), json!(room));
+    next.insert("ownerPk".into(), json!(j.owner_pk));
+    next.insert("ownerXpk".into(), json!(j.owner_xpk));
+    next.insert("epoch".into(), json!(epoch));
+    next.insert("keys".into(), Value::Object(keys));
+    next.insert("signedKeys".into(), json!(j.signed_keys));
+    channels.insert(alias.to_string(), Value::Object(next));
 }
 
 #[cfg(test)]

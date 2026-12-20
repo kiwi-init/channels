@@ -211,6 +211,13 @@ fn runner_pid_in_config(home: &Path, alias: &str, name: &str) -> Option<u32> {
     None
 }
 
+async fn seat_hold_cleared(home: &Path, alias: &str, name: &str) -> bool {
+    let (home, alias, name) = (home.to_path_buf(), alias.to_string(), name.to_string());
+    crate::codex_queue::on_blocking_pool(move || clear_seat_hold(&home, &alias, &name))
+        .await
+        .is_ok()
+}
+
 fn clear_seat_hold(home: &Path, alias: &str, name: &str) {
     let _ = config::update(home, |cfg| {
         let dirs: Vec<String> = cfg
@@ -262,24 +269,37 @@ async fn bind_seat_hold_for(
         "at": now,
         "holder": Value::Object(holder),
     });
-    let _ = config::update(home, |cfg| {
-        let mut at = config::seats_at(cfg, &dir_str);
-        at.retain(|b| !(config::alias(b) == alias && config::agent(b) == name));
-        let mut seat = Map::new();
-        seat.insert("alias".into(), json!(alias));
-        seat.insert("as".into(), json!(name));
-        seat.insert("harness".into(), json!(harness));
-        if let Some(m) = model.filter(|m| !m.is_empty() && *m != "default") {
-            seat.insert("model".into(), json!(m));
-        }
-        seat.insert("runner".into(), json!(true));
-        seat.insert("hold".into(), hold);
-        seat.insert("at".into(), json!(now));
-        seat.insert("seen".into(), json!(now));
-        at.push(seat);
-        config::store(cfg, &dir_str, at);
-    });
-    Ok(())
+    let (home, alias, name, harness) = (
+        home.to_path_buf(),
+        alias.to_string(),
+        name.to_string(),
+        harness.to_string(),
+    );
+    let model = model.map(str::to_string);
+    crate::codex_queue::on_blocking_pool(move || {
+        config::update(&home, |cfg| {
+            let mut at = config::seats_at(cfg, &dir_str);
+            at.retain(|b| !(config::alias(b) == alias && config::agent(b) == name));
+            let mut seat = Map::new();
+            seat.insert("alias".into(), json!(alias));
+            seat.insert("as".into(), json!(name));
+            seat.insert("harness".into(), json!(harness));
+            if let Some(m) = model
+                .as_deref()
+                .filter(|m| !m.is_empty() && *m != "default")
+            {
+                seat.insert("model".into(), json!(m));
+            }
+            seat.insert("runner".into(), json!(true));
+            seat.insert("hold".into(), hold);
+            seat.insert("at".into(), json!(now));
+            seat.insert("seen".into(), json!(now));
+            at.push(seat);
+            config::store(cfg, &dir_str, at);
+        })
+    })
+    .await
+    .map(|_| ())
 }
 
 fn joined_alias(home: &Path, code: &str) -> Result<String, Failure> {
@@ -306,6 +326,25 @@ fn has_identity(home: &Path, room_id: &str, name: &str) -> bool {
     }
     .identity(room_id, name)
     .is_some()
+}
+
+pub(crate) async fn resolve_seat_off_thread(
+    shared: &Arc<Shared>,
+    c: &CmdParams,
+    explicit_as: Option<&str>,
+    code_flag: &'static str,
+) -> Result<(String, String), Failure> {
+    let (shared, c) = (shared.clone(), c.clone());
+    let explicit_as = explicit_as.map(str::to_string);
+    crate::codex_queue::on_blocking_pool(move || {
+        resolve_seat(&shared, &c, explicit_as.as_deref(), code_flag)
+    })
+    .await
+    .unwrap_or_else(|e| {
+        Err(fail(format!(
+            "couldn't read which seat this command speaks for ({e}): run it again"
+        )))
+    })
 }
 
 pub(crate) fn resolve_seat(
@@ -491,7 +530,9 @@ async fn stop_runner(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static 
                 tokio::time::sleep(rem.min(Duration::from_millis(50))).await;
             }
         }
-        clear_seat_hold(&shared.home, alias, name);
+        if !seat_hold_cleared(&shared.home, alias, name).await {
+            return "stopping";
+        }
         return if shared.plugins.harness.is_live(alias, name) {
             "stopping"
         } else {
@@ -503,11 +544,15 @@ async fn stop_runner(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static 
         return "stopping";
     };
     let Some(pid) = held else {
-        clear_seat_hold(&shared.home, alias, name);
+        if !seat_hold_cleared(&shared.home, alias, name).await {
+            return "stopping";
+        }
         return "not-running";
     };
     if pid == std::process::id() {
-        clear_seat_hold(&shared.home, alias, name);
+        if !seat_hold_cleared(&shared.home, alias, name).await {
+            return "stopping";
+        }
         return "stopped";
     }
 
@@ -522,7 +567,9 @@ async fn stop_runner(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static 
         }
         let _ = crate::paths::write_private(&stop_file, b"now");
     } else if !signal_external_runner(pid) {
-        clear_seat_hold(&shared.home, alias, name);
+        if !seat_hold_cleared(&shared.home, alias, name).await {
+            return "stopping";
+        }
         return "stopped";
     }
 
@@ -530,8 +577,7 @@ async fn stop_runner(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static 
     while alive_off_thread(pid).await && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    if !alive_off_thread(pid).await {
-        clear_seat_hold(&shared.home, alias, name);
+    if !alive_off_thread(pid).await && seat_hold_cleared(&shared.home, alias, name).await {
         "stopped"
     } else {
         "stopping"
@@ -591,7 +637,7 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
         &token,
     )
     .await
-    .map_err(|e| fail(format!("couldn't read this daemon's start time ({e})")))?;
+    .map_err(|e| fail(format!("couldn't hold the seat ({e})")))?;
 
     let canon = canonical_harness(Some(&req.harness));
     let facts = crate::host::host_facts_off_thread(req.caller_env.clone()).await;
@@ -722,7 +768,7 @@ async fn stop_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             usage()
         )));
     }
-    let (alias, name) = resolve_seat(shared, c, None, "--stop")?;
+    let (alias, name) = resolve_seat_off_thread(shared, c, None, "--stop").await?;
     let how = stop_runner(shared, &alias, &name).await;
     let text = match how {
         "not-running" => format!("{name} in {alias} isn't running"),
@@ -759,7 +805,7 @@ async fn switch_impl(
             usage()
         )));
     }
-    let (alias, name) = resolve_seat(shared, c, explicit_as, "--switch")?;
+    let (alias, name) = resolve_seat_off_thread(shared, c, explicit_as, "--switch").await?;
     let stored_row = shared.store.agents().ok().and_then(|rows| {
         rows.into_iter()
             .find(|r| r.channel == alias && r.agent == name && r.harness != "none")
@@ -937,7 +983,7 @@ async fn start_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             kind.programs().join(" or ")
         )));
     }
-    let (alias, name) = resolve_seat(shared, c, None, "")?;
+    let (alias, name) = resolve_seat_off_thread(shared, c, None, "").await?;
     let model = arg(c, "model")
         .filter(|m| *m != "default")
         .map(str::to_string);
@@ -1001,6 +1047,28 @@ pub async fn agent_switch(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 mod tests {
     use super::*;
     use crate::{Daemon, Plugins};
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn clearing_a_hold_leaves_the_runtime_thread_free_while_it_waits() {
+        let home = tempfile::tempdir().unwrap();
+        let seat = json!({
+            "bindings": { "/p": { "alias": "main", "as": "fox", "runner": true, "hold": { "key": "k" } } }
+        });
+        let blocked = crate::blocked_config::block(home.path(), &seat.to_string());
+        let ran = blocked.ran.clone();
+        tokio::spawn(async move {
+            let _ = ran.send(());
+        });
+        let cleared = seat_hold_cleared(home.path(), "main", "fox").await;
+        assert!(
+            blocked.progressed(),
+            "another task waited for the hold to clear"
+        );
+        assert!(cleared);
+        let cfg = config::load(home.path()).unwrap();
+        assert!(cfg["bindings"]["/p"].get("hold").is_none());
+    }
 
     fn params(path: &[&str], args: Value, cwd: &Path, env: Value) -> CmdParams {
         CmdParams {
