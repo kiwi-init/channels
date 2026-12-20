@@ -705,13 +705,51 @@ pub(crate) fn joined_alias_for(
         .unwrap_or_else(|| format!("ch-{}", short(8))))
 }
 
-fn joined_alias(
-    channels: &Map<String, Value>,
-    room: &str,
-    given: Option<&str>,
-    title: Option<&str>,
-) -> Result<String, Stop> {
-    joined_alias_for(channels, room, given, title).map_err(die)
+pub(crate) struct Joining<'a> {
+    pub room: &'a str,
+    pub relay: &'a str,
+    pub code: &'a str,
+    pub name: &'a str,
+    pub alias: Option<&'a str>,
+    pub title: Option<&'a str>,
+}
+
+pub(crate) fn keep_joined(
+    home: &Path,
+    at: &Joining<'_>,
+    joined: &j::Joined,
+) -> Result<String, String> {
+    config::update(home, |cfg| {
+        let channels = channels_of(cfg);
+        let existing = channels
+            .iter()
+            .find(|(_, ch)| ch.get("roomId").and_then(Value::as_str) == Some(at.room))
+            .map(|(a, _)| a.clone());
+        let alias = match (&existing, at.alias) {
+            (Some(e), None) => e.clone(),
+            _ => joined_alias_for(&channels, at.room, at.alias, at.title)?,
+        };
+        let fresh = room_of(&channels, &alias) != Some(at.room);
+        j::keep_in(cfg, &alias, at.relay, at.room, joined);
+        if let Some(ch) = cfg
+            .get_mut("channels")
+            .and_then(Value::as_object_mut)
+            .and_then(|c| c.get_mut(&alias))
+            .and_then(Value::as_object_mut)
+        {
+            if fresh {
+                ch.insert("code".into(), json!(at.code));
+                ch.insert("relay".into(), json!(at.relay));
+                ch.insert("as".into(), json!(at.name));
+            } else if !ch.contains_key("as") {
+                ch.insert("as".into(), json!(at.name));
+            }
+            if let Some(t) = at.title {
+                ch.insert("title".into(), json!(t));
+            }
+        }
+        Ok(alias)
+    })?
 }
 
 // ---- the relay -----------------------------------------------------------------------------
@@ -1671,38 +1709,18 @@ async fn join_code(
         }
     }
     let title = channel_title(&mut probe).await;
-    let cfg = config::load(home).map_err(die)?;
-    let channels = channels_of(&cfg);
-    let existing = channels
-        .iter()
-        .find(|(_, ch)| ch.get("roomId").and_then(Value::as_str) == Some(room.as_str()))
-        .map(|(a, _)| a.clone());
-    let alias = match (&existing, alias_arg) {
-        (Some(e), None) => e.clone(),
-        _ => joined_alias(&channels, &room, alias_arg, title.as_deref())?,
-    };
-    let fresh = room_of(&channels, &alias) != Some(room.as_str());
-    j::keep(home, &alias, &relay, &room, &joined).map_err(die)?;
-    config::update(home, |cfg| {
-        let Some(ch) = cfg
-            .get_mut("channels")
-            .and_then(Value::as_object_mut)
-            .and_then(|c| c.get_mut(&alias))
-            .and_then(Value::as_object_mut)
-        else {
-            return;
-        };
-        if fresh {
-            ch.insert("code".into(), json!(code));
-            ch.insert("relay".into(), json!(relay));
-            ch.insert("as".into(), json!(name));
-        } else if !ch.contains_key("as") {
-            ch.insert("as".into(), json!(name));
-        }
-        if let Some(t) = &title {
-            ch.insert("title".into(), json!(t));
-        }
-    })
+    let alias = keep_joined(
+        home,
+        &Joining {
+            room: &room,
+            relay: &relay,
+            code,
+            name: &name,
+            alias: alias_arg,
+            title: title.as_deref(),
+        },
+        &joined,
+    )
     .map_err(die)?;
     shared
         .sessions
@@ -2309,19 +2327,19 @@ mod tests {
         let room = "0123456789abcdefghijkl";
         let mut ch = Map::new();
         assert_eq!(
-            joined_alias(&ch, room, None, Some("Proj")).ok(),
+            joined_alias_for(&ch, room, None, Some("Proj")).ok(),
             Some("proj".into())
         );
         ch.insert("proj".into(), json!({"roomId": "other"}));
         assert_eq!(
-            joined_alias(&ch, room, None, Some("Proj")).ok(),
+            joined_alias_for(&ch, room, None, Some("Proj")).ok(),
             Some("proj-0123".into())
         );
         assert_eq!(
-            joined_alias(&ch, room, None, None).ok(),
+            joined_alias_for(&ch, room, None, None).ok(),
             Some("ch-012345".into())
         );
-        assert!(joined_alias(&ch, room, Some("proj"), None).is_err());
+        assert!(joined_alias_for(&ch, room, Some("proj"), None).is_err());
     }
 
     #[test]

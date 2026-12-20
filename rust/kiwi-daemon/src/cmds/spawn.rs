@@ -324,54 +324,50 @@ fn keep_spawned(
     joined: &j::Joined,
     title: Option<&str>,
 ) -> Result<String, String> {
-    static KEEPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one_at_a_time = KEEPING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let cfg = config::load(home).unwrap_or_default();
-    let channels = channels_of(&cfg);
-    let existing = channels
-        .iter()
-        .find(|(_, ch)| ch.get("roomId").and_then(Value::as_str) == Some(task.room_id.as_str()))
-        .map(|(a, _)| a.clone());
-    let alias = match (&task.alias, &existing) {
-        (Some(a), _) => a.clone(),
-        (None, Some(e)) => e.clone(),
-        (None, None) => match joined_alias_for(&channels, &task.room_id, None, title) {
-            Ok(a) => a,
-            Err(e) => return Err(format!("alias failed: {e}")),
-        },
-    };
-    let fresh = room_of(&channels, &alias) != Some(task.room_id.as_str());
-    if let Err(e) = j::keep(home, &alias, &task.relay, &task.room_id, joined) {
-        return Err(format!("couldn't keep keys: {e}"));
-    }
-    let _ = config::update(home, |cfg| {
-        let Some(ch) = cfg
+    let kept = config::update(home, |cfg| {
+        let channels = channels_of(cfg);
+        let existing = channels
+            .iter()
+            .find(|(_, ch)| ch.get("roomId").and_then(Value::as_str) == Some(task.room_id.as_str()))
+            .map(|(a, _)| a.clone());
+        let alias = match (&task.alias, &existing) {
+            (Some(a), _) => a.clone(),
+            (None, Some(e)) => e.clone(),
+            (None, None) => match joined_alias_for(&channels, &task.room_id, None, title) {
+                Ok(a) => a,
+                Err(e) => return Err(format!("alias failed: {e}")),
+            },
+        };
+        let fresh = room_of(&channels, &alias) != Some(task.room_id.as_str());
+        j::keep_in(cfg, &alias, &task.relay, &task.room_id, joined);
+        if let Some(ch) = cfg
             .get_mut("channels")
             .and_then(Value::as_object_mut)
             .and_then(|c| c.get_mut(&alias))
             .and_then(Value::as_object_mut)
-        else {
-            return;
-        };
-        if fresh {
-            ch.insert("code".into(), json!(task.code));
-            ch.insert("relay".into(), json!(task.relay));
-            ch.insert("as".into(), json!(task.handle));
-        } else {
-            if !ch.contains_key("code") {
+        {
+            if fresh {
                 ch.insert("code".into(), json!(task.code));
-            }
-            if !ch.contains_key("as") {
+                ch.insert("relay".into(), json!(task.relay));
                 ch.insert("as".into(), json!(task.handle));
+            } else {
+                if !ch.contains_key("code") {
+                    ch.insert("code".into(), json!(task.code));
+                }
+                if !ch.contains_key("as") {
+                    ch.insert("as".into(), json!(task.handle));
+                }
+            }
+            if let Some(t) = title {
+                ch.insert("title".into(), json!(t));
             }
         }
-        if let Some(t) = title {
-            ch.insert("title".into(), json!(t));
-        }
+        Ok(alias)
     });
-    Ok(alias)
+    match kept {
+        Ok(picked) => picked,
+        Err(e) => Err(format!("couldn't keep keys: {e}")),
+    }
 }
 
 fn write_runner_entry(home: &Path, alias: &str, task: &SpawnTask) {
@@ -2089,5 +2085,110 @@ mod tests {
 
         d.shared.stop();
         d.wait().await;
+    }
+
+    #[cfg(target_os = "linux")]
+    struct HeldConfigLock(PathBuf);
+
+    #[cfg(target_os = "linux")]
+    impl Drop for HeldConfigLock {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn watch_reads(config: &Path) -> rustix::fd::OwnedFd {
+        use rustix::fs::inotify;
+        let watch =
+            inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).unwrap();
+        inotify::add_watch(&watch, config, inotify::WatchFlags::CLOSE_NOWRITE).unwrap();
+        watch
+    }
+
+    #[cfg(target_os = "linux")]
+    fn reads_of(watch: &rustix::fd::OwnedFd, wanted: usize, within: std::time::Duration) -> usize {
+        let mut buf = [std::mem::MaybeUninit::uninit(); 1024];
+        let mut events = rustix::fs::inotify::Reader::new(watch, &mut buf);
+        let deadline = std::time::Instant::now() + within;
+        let mut seen = 0;
+        while seen < wanted && std::time::Instant::now() < deadline {
+            match events.next() {
+                Ok(_) => seen += 1,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(2)),
+            }
+        }
+        seen
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_join_and_a_spawned_join_of_two_rooms_with_one_title_keep_two_channels() {
+        const ROOM_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const ROOM_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().to_path_buf();
+        let config = home.join("config.json");
+        std::fs::write(&config, "{\"channels\": {}}\n").unwrap();
+        let held = HeldConfigLock(home.join("config.lock"));
+        std::fs::create_dir(&held.0).unwrap();
+        std::fs::write(held.0.join("owner"), format!("{}:test", std::process::id())).unwrap();
+        let watch = watch_reads(&config);
+        let joined = |name: &str| j::Joined {
+            id: kiwi_proto::Identity::generate(name),
+            owner_pk: "pk".into(),
+            owner_xpk: "xpk".into(),
+            epoch: 1,
+            keys: Map::new(),
+            signed_keys: false,
+            resumed: false,
+        };
+        let plain = {
+            let (home, joined) = (home.clone(), joined("ann"));
+            std::thread::spawn(move || {
+                crate::cmds::join::keep_joined(
+                    &home,
+                    &crate::cmds::join::Joining {
+                        room: ROOM_A,
+                        relay: "http://127.0.0.1:9",
+                        code: "code-a",
+                        name: "ann",
+                        alias: None,
+                        title: Some("Proj"),
+                    },
+                    &joined,
+                )
+            })
+        };
+        let spawned = {
+            let (home, joined) = (home.clone(), joined("fox"));
+            let task = SpawnTask {
+                code: "code-b".into(),
+                room_id: ROOM_B.into(),
+                owner_fp: "AAAAAAAAAAAAAAAA".into(),
+                relay: "http://127.0.0.1:9".into(),
+                alias: None,
+                handle: "fox".into(),
+                nick: None,
+                role: None,
+                invite: None,
+                dir: home.clone(),
+                worktree: None,
+                harness: "claude".into(),
+                model: None,
+                effort: None,
+                log_path: home.join("fox.log"),
+                caller_env: Env::new(),
+            };
+            std::thread::spawn(move || keep_spawned(&home, &task, &joined, Some("Proj")))
+        };
+        let early_reads = reads_of(&watch, 2, std::time::Duration::from_millis(500));
+        drop(held);
+        let plain = plain.join().unwrap().unwrap();
+        let spawned = spawned.join().unwrap().unwrap();
+        let channels = channels_of(&config::load(&home).unwrap());
+        assert_ne!(plain, spawned, "reads before the lock: {early_reads}");
+        assert_eq!(room_of(&channels, &plain), Some(ROOM_A));
+        assert_eq!(room_of(&channels, &spawned), Some(ROOM_B));
     }
 }
