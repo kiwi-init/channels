@@ -81,6 +81,8 @@ interface DaemonAttempt {
 
 let starting: Promise<DaemonAttempt> | null = null;
 
+let ownCliPlaced: Promise<void> = Promise.resolve();
+
 function attemptDaemon(): Promise<DaemonAttempt> {
   starting ??= startDaemon().finally(() => {
     starting = null;
@@ -93,6 +95,7 @@ async function ensureDaemon(): Promise<HelloResult | null> {
 }
 
 async function startDaemon(): Promise<DaemonAttempt> {
+  await ownCliPlaced;
   const home = kiwiHome();
   const running = await daemonHello(home);
   if (running && !outdated(running)) return { spawned: false, hello: running };
@@ -160,7 +163,12 @@ const say = (line: string): void => {
 
 const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export async function startOwnCli(): Promise<void> {
+export function startOwnCli(): Promise<void> {
+  ownCliPlaced = placeOwnCli();
+  return ownCliPlaced;
+}
+
+async function placeOwnCli(): Promise<void> {
   try {
     await keepOwnCli();
   } catch (e) {

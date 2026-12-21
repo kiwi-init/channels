@@ -165,4 +165,63 @@ process.exit(0);
     expect(r.exitCode, r.stderr.toString()).toBe(0);
     expect(JSON.parse(r.stdout.toString())).toEqual({ spawns: 1 });
   }, 30_000);
+
+  test("adopting this computer while the app still places its CLI starts the daemon from the placed CLI, not the app's own copy", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "kiwi-adopt-")));
+    dirs.push(dir);
+    const marker = join(dir, "spawned");
+    mkdirSync(join(dir, "resources"));
+    mkdirSync(join(dir, "home"));
+    const bundled = join(dir, "resources", "kiwi");
+    writeFileSync(bundled, `#!/bin/sh\nif [ "$1" = daemon ]; then echo "$0" >> ${JSON.stringify(marker)}; else sleep 1; echo "kiwi 9.9.9"; fi\n`);
+    chmodSync(bundled, 0o755);
+    const root = join(import.meta.dir, "..");
+    const script = join(dir, "run.ts");
+    writeFileSync(
+      script,
+      `import { existsSync, readFileSync } from "node:fs";
+import { adoptDaemon, keepDaemon } from ${JSON.stringify(join(root, "desktop/src/bundled-daemon.ts"))};
+import { daemonSocketPath } from ${JSON.stringify(join(root, "desktop/src/daemon-client.ts"))};
+import { useHost } from ${JSON.stringify(join(root, "desktop/src/host.ts"))};
+import { openStore } from ${JSON.stringify(join(root, "desktop/src/store.ts"))};
+import { fakeHost } from ${JSON.stringify(join(root, "test/fake-host.ts"))};
+useHost(fakeHost({ packaged: true, version: "9.9.9", paths: { resources: ${JSON.stringify(join(dir, "resources"))}, data: ${JSON.stringify(join(dir, "data"))} } }).host);
+const person = { name: "owner", pk: "p".repeat(43), sk: "s".repeat(43), xpk: "x".repeat(43), xsk: "y".repeat(43) };
+openStore({ load: () => ({ ok: true, file: { person }, resave: false }), save: () => {}, where: () => "memory" });
+const up = setInterval(() => {
+  if (!existsSync(${JSON.stringify(marker)})) return;
+  clearInterval(up);
+  Bun.listen({
+    unix: daemonSocketPath(),
+    socket: {
+      data(socket, data) {
+        for (const line of new TextDecoder().decode(data).split("\\n")) {
+          if (!line.trim()) continue;
+          const req = JSON.parse(line) as { id: number };
+          socket.write(JSON.stringify({ id: req.id, ok: true, version: "9.9.9", machine: "m", mxpk: "x", certified: false, person: null }) + "\\n");
+        }
+      },
+    },
+  });
+}, 20);
+await Promise.all([keepDaemon(() => true), adoptDaemon(async () => []).catch(() => null)]);
+console.log(JSON.stringify({ spawned: readFileSync(${JSON.stringify(marker)}, "utf8").trim().split("\\n") }));
+process.exit(0);
+`,
+    );
+    const r = spawnOwnedSync(["bun", script], {
+      cwd: dir,
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        HOME: join(dir, "home"),
+        SHELL: "/bin/zsh",
+        TMPDIR: process.env["TMPDIR"] ?? "/tmp",
+        KIWI_HOME: join(dir, "home"),
+        KIWI_INSTALL: join(dir, "install"),
+        HOMEBREW_PREFIX: join(dir, "nobrew"),
+      },
+    });
+    expect(r.exitCode, r.stderr.toString()).toBe(0);
+    expect(JSON.parse(r.stdout.toString())).toEqual({ spawned: [join(dir, "install", "kiwi")] });
+  }, 30_000);
 });
