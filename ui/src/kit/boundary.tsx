@@ -1,7 +1,7 @@
-import { Component, type ReactNode } from "react"
+import { Component, type ErrorInfo, type ReactNode } from "react"
 
 import { rememberChannel } from "@kiwi/app/last-channel.ts"
-import { uiFailed } from "@kiwi/app/ui-boot.ts"
+import { pageFailed, uiFailed } from "@kiwi/app/ui-boot.ts"
 
 import { t } from "~/i18n/i18n"
 
@@ -42,9 +42,11 @@ export class Boundary extends Component<Props, { failed: boolean; again: boolean
   static getDerivedStateFromError() {
     return { failed: true }
   }
-  componentDidCatch(error: unknown) {
-    if (this.props.whole) uiFailed(error)
-    this.props.onCrash?.()
+  componentDidCatch(error: unknown, info?: ErrorInfo) {
+    const { whole, panel, quiet, onCrash } = this.props
+    if (whole) uiFailed(error)
+    else pageFailed(error, `${panel ? "panel" : quiet ? "quiet" : "view"} boundary: `, `\ncomponents:${info?.componentStack ?? ""}`)
+    onCrash?.()
     if (Date.now() - this.retried < SOON_MS) this.setState({ again: true })
   }
   componentDidUpdate(prev: Props) {

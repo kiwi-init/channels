@@ -120,6 +120,7 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     setAppearance: (appearance) => t.call("setAppearance", appearance),
     uiReady: () => t.call("uiReady"),
     uiError: (message) => t.call("uiError", message),
+    pageError: (message) => t.call("pageError", message),
     getUiUpdate: () => t.call("getUiUpdate"),
     onUiUpdate: (cb) => t.listen("uiUpdate", cb),
     applyUi: () => t.call("applyUi"),
