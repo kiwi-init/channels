@@ -5,7 +5,8 @@ import type { DeviceLink } from "@kiwi/core/devices.ts";
 import { certifyMachine } from "@kiwi/core/person.ts";
 import type { ComputerView } from "./bridge.ts";
 import { compareVersions } from "@kiwi/core/versions.ts";
-import { appBun, ensureOnPath, keepCli, versioned, type KeptCli } from "./cli.ts";
+import { appBun, cliPath, ensureOnPath, keepCli, versioned, type KeptCli } from "./cli.ts";
+import { logMainLine } from "./main-log.ts";
 import {
   daemonAdopt,
   daemonHello,
@@ -152,18 +153,31 @@ export async function installCli(): Promise<{ path: string }> {
   return { path: (await keepOwnCli()).path };
 }
 
-export async function keepDaemon(stopped: () => boolean): Promise<void> {
-  if (host().app.packaged()) {
-    try {
-      await keepOwnCli();
-    } catch {
-      // The daemon still runs from the app's own copy, and an older one must give way to it.
-      kiwiBin = await runnableKiwi().then(
-        (bin) => ({ path: bin, version: host().app.version() }),
-        () => null,
-      );
-    }
+const say = (line: string): void => {
+  logMainLine(line);
+  noteDaemon(line);
+};
+
+const reason = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export async function startOwnCli(): Promise<void> {
+  try {
+    await keepOwnCli();
+  } catch (e) {
+    // The daemon still runs from the app's own copy, and an older one must give way to it; main.log and the daemon log say why the CLI isn't installed.
+    say(`the kiwi CLI wasn't installed at ${cliPath()}: ${reason(e)}`);
+    kiwiBin = await runnableKiwi().then(
+      (bin) => ({ path: bin, version: host().app.version() }),
+      (err: unknown) => {
+        say(`the app's own kiwi couldn't be unpacked either, so no daemon starts: ${reason(err)}`);
+        return null;
+      },
+    );
   }
+}
+
+export async function keepDaemon(stopped: () => boolean): Promise<void> {
+  if (host().app.packaged()) await startOwnCli();
   trimDaemonLog();
   const trimming = setInterval(() => trimDaemonLog(), LOG_TRIM_EVERY_MS);
   await keepOwnTools();
