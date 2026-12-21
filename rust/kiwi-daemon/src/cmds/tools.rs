@@ -1275,25 +1275,10 @@ async fn doctor(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 /// This computer's key file (TS loadMachine, read only): machine.json, else its backup. A file
 /// that is there but unreadable, with no good backup, is the fix (TS throws there).
 fn login_state(home: &Path) -> dr::Login {
-    let main = home.join("machine.json");
-    let backup = home.join("machine.json.bak");
-    let valid = |p: &Path| -> Option<Value> {
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
-        let id = v.get("identity")?;
-        (id.get("pk")?.is_string() && id.get("sk")?.is_string()).then_some(v)
-    };
-    let machine = match valid(&main) {
-        Some(m) => m,
-        None => match valid(&backup) {
-            Some(m) => m,
-            None if main.exists() => {
-                return dr::Login::Unreadable(format!(
-                    "{} is unreadable and there is no backup of it: move it aside to make this computer a new key, and pair it again",
-                    main.display()
-                ));
-            }
-            None => return dr::Login::NotPaired,
-        },
+    let machine = match crate::pairing::read_only(home) {
+        Ok(Some(m)) => m,
+        Ok(None) => return dr::Login::NotPaired,
+        Err(e) => return dr::Login::Unreadable(e),
     };
     let cert = machine.get("cert");
     let device = machine.get("device");

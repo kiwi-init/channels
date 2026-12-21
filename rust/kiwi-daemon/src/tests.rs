@@ -522,3 +522,120 @@ async fn a_hook_listener_whose_caller_dies_gives_its_slot_back_while_its_session
     d.shared.stop();
     d.wait().await;
 }
+
+async fn one_request() -> (String, tokio::sync::oneshot::Receiver<String>) {
+    use tokio::io::AsyncReadExt;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut s, _) = l.accept().await.unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = s.read(&mut buf).await.unwrap();
+            assert!(n > 0, "the request ended before its headers did");
+            got.extend_from_slice(&buf[..n]);
+        }
+        let _ = tx.send(String::from_utf8_lossy(&got).into_owned());
+        s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
+            .await
+            .unwrap();
+    });
+    (at, rx)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_app_pairs_this_computer_over_the_socket_and_unpair_tells_the_relay() {
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("vectors/pairing.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let by_cert = &fixture["adopts"][0];
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let file = || -> Value {
+        serde_json::from_str(&std::fs::read_to_string(h.join("machine.json")).unwrap()).unwrap()
+    };
+    let mut c = Client::new(h).await;
+    let fresh = c.call("hello", json!({})).await;
+    assert_eq!(fresh["machine"], file()["identity"]["pk"]);
+    assert!(fresh["mxpk"].as_str().is_some_and(|x| x.len() == 43));
+    assert_eq!(fresh["certified"], false);
+
+    std::fs::write(h.join("machine.json"), by_cert["start"].to_string()).unwrap();
+    let mut foreign = by_cert["params"].clone();
+    foreign["cert"]["machine"] = fresh["machine"].clone();
+    let refused = c.call("adopt", foreign).await;
+    assert_eq!(
+        refused["error"],
+        "that cert doesn't check out (wrong signature or shape)"
+    );
+    let adopted = c.call("adopt", by_cert["params"].clone()).await;
+    assert_eq!(adopted["ok"], true, "{adopted}");
+    let paired = file();
+    assert_eq!(paired["cert"], by_cert["params"]["cert"]);
+    assert_eq!(paired["person"], by_cert["params"]["person"]);
+    let hi = c.call("hello", json!({})).await;
+    assert_eq!(
+        (hi["certified"].clone(), hi["person"].clone()),
+        (json!(true), by_cert["params"]["person"].clone())
+    );
+
+    let (relay, heard) = one_request().await;
+    let mut there = paired.clone();
+    there["relay"] = json!(relay);
+    std::fs::write(h.join("machine.json"), there.to_string()).unwrap();
+    let unpaired = c.call("unpair", json!({})).await;
+    assert_eq!(unpaired["ok"], true, "{unpaired}");
+    assert!(
+        file() == json!({"identity": paired["identity"], "label": paired["label"], "relay": relay}),
+        "machine.json after unpair keeps only identity, label and relay"
+    );
+    assert_eq!(c.call("hello", json!({})).await["certified"], false);
+    let req = tokio::time::timeout(Duration::from_secs(10), heard)
+        .await
+        .unwrap()
+        .unwrap();
+    let pk = paired["identity"]["pk"].as_str().unwrap();
+    let path = format!("/v1/machine/{pk}");
+    assert_eq!(
+        req.lines().next(),
+        Some(format!("DELETE {path} HTTP/1.1").as_str())
+    );
+    let token = req
+        .lines()
+        .find_map(|l| l.strip_prefix("authorization: Bearer "))
+        .unwrap();
+    assert_eq!(
+        kiwi_proto::auth::verify_request(
+            token,
+            &format!("machine:{pk}"),
+            "DELETE",
+            &path,
+            "",
+            store::now_ms() as f64
+        )
+        .as_deref(),
+        Some(pk)
+    );
+
+    let me_unpair: kiwi_ipc::CmdParams = serde_json::from_value(
+        json!({ "path": ["me", "unpair"], "args": {}, "cwd": h, "env": {}, "json": true }),
+    )
+    .unwrap();
+    let said = cmds::people::cmd(&d.shared, &me_unpair)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        said["text"],
+        "your app can't reach this computer any more: it takes no more asks from your app (kiwi login lets it again)"
+    );
+    d.shared.stop();
+    d.wait().await;
+}

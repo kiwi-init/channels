@@ -14,6 +14,7 @@ mod admitter;
 mod clock;
 pub mod cmds;
 pub mod codex_queue;
+pub mod devices;
 pub mod doc_follow;
 pub mod doc_wakes;
 pub mod harness_path;
@@ -27,6 +28,7 @@ pub mod lock;
 pub mod loops;
 pub mod minisign;
 mod mux;
+pub mod pairing;
 pub mod paths;
 #[cfg(any(windows, test))]
 mod pipe;
@@ -438,6 +440,9 @@ impl Daemon {
             for s in &r.skipped {
                 log(format!("skipped {s}: not valid JSON"));
             }
+        }
+        if let Err(e) = pairing::ensure_here(home.to_owned()).await {
+            log(format!("this computer's key: {e}"));
         }
         let runners = runner_live::Runners::default();
         if plugins.supervise {

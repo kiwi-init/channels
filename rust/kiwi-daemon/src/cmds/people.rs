@@ -25,10 +25,21 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     Some(match path.as_slice() {
         ["me", "color"] => color(shared, c).await,
         ["me", "hello"] => hello(shared, c).await,
+        ["me", "unpair"] => unpair(shared).await,
         ["rooms"] | ["channel", "rooms"] => rooms(shared, c).await,
         ["leave"] | ["channel", "leave"] => leave(shared, c).await,
         _ => return None,
     })
+}
+
+async fn unpair(shared: &Arc<Shared>) -> Out {
+    crate::pairing::unpair_here(shared.home.clone())
+        .await
+        .map_err(fail)?;
+    done(
+        "your app can't reach this computer any more: it takes no more asks from your app (kiwi login lets it again)",
+        json!({ "unpaired": true }),
+    )
 }
 
 /// `kiwi me color [who] [colour|none]`: the colour list, or set your own colour.
