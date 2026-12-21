@@ -1,0 +1,54 @@
+import { describe, expect, test } from "bun:test"
+import { agentStateOf, isDown, stateIn, type AgentState } from "~/agent-state"
+import type { Person } from "~/model"
+
+const NOW = 10_000_000
+const HOOK = "the listen slot is held"
+const LIMIT = "usage limit until 18:00"
+const unarmed = { since: NOW - 60 * 60_000, why: HOOK }
+
+const agent = (more: Partial<Person> = {}): Person => ({ name: "win", kind: "agent", owner: false, you: false, presence: "online", lastSeen: 0, joined: 0, messages: 0, ...more })
+
+const CASES: [string, Partial<Person>, string | null, AgentState][] = [
+  ["ended", {}, "T3 is done", { kind: "ended", why: "T3 is done" }],
+  ["deaf", { presence: "offline", deaf: true }, null, { kind: "deaf" }],
+  ["unarmed", { unarmed }, null, { kind: "unarmed", why: HOOK }],
+  ["limit", { activity: { state: "idle", limit: LIMIT } }, null, { kind: "limit", why: LIMIT }],
+  ["working", { activity: { state: "working", tool: "Bash", since: 5 } }, null, { kind: "working", text: "running Bash", since: 5 }],
+  ["waiting", { activity: { state: "waiting" } }, null, { kind: "waiting", text: "waiting for a person" }],
+  ["unsure", { activity: { state: "unknown" } }, null, { kind: "unsure" }],
+  ["listening", { reach: "listening", activity: { state: "idle" } }, null, { kind: "listening" }],
+  ["asleep, woken through its harness", { reach: "wakes" }, null, { kind: "asleep" }],
+  ["asleep, woken by this computer", { presence: "offline", wakes: true }, null, { kind: "asleep" }],
+  ["off", { presence: "offline" }, null, { kind: "off" }],
+  ["off, with waking turned off", { presence: "offline", wakes: false }, null, { kind: "off" }],
+  ["ended beats deaf", { presence: "offline", deaf: true }, "done", { kind: "ended", why: "done" }],
+  ["deaf beats wakes", { presence: "offline", deaf: true, wakes: true }, null, { kind: "deaf" }],
+  ["deaf beats stale work", { presence: "offline", deaf: true, activity: { state: "working" } }, null, { kind: "deaf" }],
+  ["unarmed beats limit", { unarmed, activity: { state: "idle", limit: LIMIT } }, null, { kind: "unarmed", why: HOOK }],
+  ["limit beats working", { activity: { state: "working", limit: LIMIT } }, null, { kind: "limit", why: LIMIT }],
+  ["working beats wakes", { reach: "wakes", activity: { state: "working" } }, null, { kind: "working", text: "thinking" }],
+  ["offline drops a stale limit, hook and work", { presence: "offline", unarmed, activity: { state: "working", limit: LIMIT } }, null, { kind: "off" }],
+]
+
+describe("one function says what an agent's state is", () => {
+  test.each(CASES)("%s", (_, more, ended, state) => {
+    expect(agentStateOf(agent(more), ended, NOW)).toEqual(state)
+  })
+
+  test("a hook that failed a moment ago isn't an alert yet", () => {
+    expect(agentStateOf(agent({ unarmed: { since: NOW, why: HOOK } }), null, NOW)).toEqual({ kind: "listening" })
+  })
+
+  test("in a channel, the coordinator's end counts until the agent takes a turn", () => {
+    const facts = [{ key: "ended.win", value: "done", by: "lead", at: 100 }]
+    const turns = [{ seq: 1, at: 120, seat: "win", session: "s", commit: null }]
+    expect(stateIn({ facts }, agent(), NOW)).toEqual({ kind: "ended", why: "done" })
+    expect(stateIn({ facts, turns }, agent(), NOW)).toEqual({ kind: "listening" })
+  })
+
+  test("nothing hears an ended, deaf or off agent", () => {
+    const down = CASES.filter(([, more, ended]) => isDown(agentStateOf(agent(more), ended, NOW))).map(([, , , s]) => s.kind)
+    expect(new Set(down)).toEqual(new Set(["ended", "deaf", "off"]))
+  })
+})
