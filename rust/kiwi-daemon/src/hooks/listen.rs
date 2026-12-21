@@ -435,13 +435,18 @@ impl Drop for Holds<'_> {
     }
 }
 
-/// Whether the session the hook serves still runs: the harness's process when it named one,
-/// else the hook process itself.
+/// Whether the session the hook serves (the harness's process, when it named one) and the
+/// hook process that asked (the socket's peer, when the socket names one) both still run.
 async fn session_up(who: &Here, peer: Option<u32>) -> bool {
-    match who.pid.or(peer) {
+    let session = match who.pid {
         Some(pid) => procs::alive_off_thread(pid).await,
         None => true,
-    }
+    };
+    let caller = match peer {
+        Some(pid) if Some(pid) != who.pid => procs::alive_off_thread(pid).await,
+        _ => true,
+    };
+    session && caller
 }
 
 /// Wait for news, then hand it over (exit 2), or end quietly when the session ends.

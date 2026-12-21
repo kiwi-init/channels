@@ -439,10 +439,7 @@ async fn reach_of_seat_becomes(d: &Daemon, want: &str) {
     panic!("the seat's reach never became {want}: {:?}", seat_reach(d));
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn a_hook_listener_whose_caller_goes_gives_its_slot_back_while_its_session_lives() {
-    let home = tempfile::tempdir().unwrap();
-    let h = home.path();
+async fn seated_daemon(h: &Path) -> Daemon {
     std::fs::write(
         h.join("config.json"),
         json!({ "channels": { "main": { "roomId": "ROOM", "relay": "http://127.0.0.1:9", "keys": {} } } }).to_string(),
@@ -451,15 +448,65 @@ async fn a_hook_listener_whose_caller_goes_gives_its_slot_back_while_its_session
     session::join::save_identity(h, "ROOM", &kiwi_proto::Identity::generate("wren")).unwrap();
     let d = Daemon::start(h, Plugins::default()).await.unwrap();
     reach_of_seat_becomes(&d, "unreachable").await;
+    d
+}
+
+fn sleeper() -> std::process::Child {
+    Command::new("sleep").arg("60").spawn().unwrap()
+}
+
+fn end(mut child: std::process::Child) {
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_half_closed_hook_caller_keeps_its_listener_and_gets_the_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = seated_daemon(h).await;
+    let session = sleeper();
     let mut c = Client::new(h).await;
-    c.send(
-        "hook",
-        json!({ "event": "test-listen", "input": { "pid": std::process::id() }, "cwd": "/", "env": {} }),
-    )
-    .await;
+    let id = c
+        .send(
+            "hook",
+            json!({ "event": "test-listen", "input": { "pid": session.id() }, "cwd": "/", "env": {} }),
+        )
+        .await;
     reach_of_seat_becomes(&d, "listening").await;
-    drop(c);
+    c.w.shutdown().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(3 * 2_000)).await;
+    assert_eq!(
+        seat_reach(&d),
+        Some("listening"),
+        "a half-close isn't a gone caller"
+    );
+    end(session);
+    let answer = c.line().await;
+    assert_eq!(answer["id"], id, "{answer}");
+    assert_eq!(answer["ok"], true, "{answer}");
     reach_of_seat_becomes(&d, "unreachable").await;
+    d.shared.stop();
+    d.wait().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_hook_listener_whose_caller_dies_gives_its_slot_back_while_its_session_lives() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = seated_daemon(h).await;
+    let caller = sleeper();
+    let plan = hooks::listen::plan_for_test(h, Some(std::process::id()));
+    let (shared, peer) = (d.shared.clone(), Some(caller.id()));
+    let listening = tokio::spawn(async move { hooks::listen::run(&shared, &plan, peer).await });
+    reach_of_seat_becomes(&d, "listening").await;
+    end(caller);
+    reach_of_seat_becomes(&d, "unreachable").await;
+    let told = tokio::time::timeout(Duration::from_secs(10), listening)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(told.stderr, None, "nothing was handed to the dead caller");
     let mut again = Client::new(h).await;
     let held = again
         .call(
@@ -471,7 +518,7 @@ async fn a_hook_listener_whose_caller_goes_gives_its_slot_back_while_its_session
     let heard = std::fs::read_dir(h.join("listen-hooks"))
         .map(|d| d.flatten().count())
         .unwrap_or(0);
-    assert_eq!(heard, 0, "nothing was handed to the gone hook");
+    assert_eq!(heard, 0, "nothing was handed to the dead caller");
     d.shared.stop();
     d.wait().await;
 }
