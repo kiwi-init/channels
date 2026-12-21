@@ -17,11 +17,10 @@ export type AgentState =
   | { kind: "off" }
 
 const TICK_MS = 30_000
-const STARTING_MS = 60_000
 
-export const tickOf = (p: Pick<Person, "presence" | "unarmed">): number | null => (p.unarmed || p.presence === "offline" ? TICK_MS : null)
+export const tickOf = (p: Pick<Person, "unarmed">): number | null => (p.unarmed ? TICK_MS : null)
 
-type Ends = Pick<Channel, "facts" | "turns">
+export type Ends = Pick<Channel, "facts" | "turns">
 
 export function endedWhy(channel: Ends, name: string): string | null {
   const fact = channel.facts?.find((f) => f.key === endedKey(name))
@@ -29,10 +28,9 @@ export function endedWhy(channel: Ends, name: string): string | null {
   return fact && endedNow(fact, last) ? fact.value : null
 }
 
-export function agentStateOf(p: Pick<Person, "presence" | "activity" | "reach" | "wakes" | "unarmed" | "deaf" | "joined">, ended: string | null, now = Date.now()): AgentState {
+export function agentStateOf(p: Pick<Person, "presence" | "activity" | "reach" | "wakes" | "unarmed" | "deaf" | "starting">, ended: string | null, now = Date.now()): AgentState {
   if (ended !== null) return { kind: "ended", why: ended }
-  const starting = now - p.joined < STARTING_MS
-  if (p.deaf) return { kind: starting ? "starting" : "deaf" }
+  if (p.deaf) return { kind: p.starting ? "starting" : "deaf" }
   if (p.presence !== "offline") {
     const unarmed = unarmedAlert(p.unarmed, now)
     if (unarmed) return { kind: "unarmed", why: unarmed }
@@ -44,7 +42,7 @@ export function agentStateOf(p: Pick<Person, "presence" | "activity" | "reach" |
     if (p.reach !== "wakes") return { kind: "listening" }
     return { kind: "asleep" }
   }
-  return { kind: p.wakes ? "asleep" : starting ? "starting" : "off" }
+  return { kind: p.wakes ? "asleep" : p.starting ? "starting" : "off" }
 }
 
 export const stateIn = (channel: Ends, p: Person, now?: number): AgentState => agentStateOf(p, endedWhy(channel, p.name), now)

@@ -75,6 +75,7 @@ export interface Person {
   reach?: "listening" | "running" | "wakes"
   unarmed?: Unarmed
   deaf?: true
+  starting?: true
   harness?: Harness
   runs?: string
   model?: string

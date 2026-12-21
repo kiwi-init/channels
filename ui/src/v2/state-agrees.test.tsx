@@ -1,9 +1,12 @@
 import "~/i18n/en/v2"
 
-import { describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import { stateIn, type AgentState } from "~/agent-state"
+import { useStarting } from "~/live/starting"
 import type { Channel, ChannelTile, Person } from "~/model"
 import { ActContext, AppContext, NavContext, type Act, type Ctx, type Nav } from "~/nav"
 import { AgentList, shownAgents } from "~/v2/agents"
@@ -69,7 +72,7 @@ const CASES: { kind: AgentState["kind"]; lead: Partial<Person>; facts?: typeof e
   { kind: "ended", lead: {}, facts: ended, card: "off", label: "kiwi, atlas is offline" },
   { kind: "deaf", lead: { presence: "offline", deaf: true, wakes: true }, card: "deaf", label: "kiwi, atlas isn't listening" },
   { kind: "deaf", lead: { presence: "offline", deaf: true }, card: "deaf", label: "kiwi, atlas isn't listening" },
-  { kind: "starting", lead: { presence: "offline", deaf: true, joined: Date.now() }, card: null, label: "kiwi" },
+  { kind: "starting", lead: { presence: "offline", deaf: true, starting: true }, card: null, label: "kiwi" },
   { kind: "unarmed", lead: { unarmed: { since: 0, why: "held" }, activity: { state: "idle", limit: "used up" } }, card: null, label: "kiwi" },
   { kind: "limit", lead: { activity: { state: "idle", limit: "used up" } }, card: null, label: "kiwi" },
   { kind: "working", lead: { activity: { state: "working", tool: "Bash" } }, card: "working", label: "kiwi, 1 working" },
@@ -112,5 +115,103 @@ describe("the chip, the rail, the composer line and the card say the same about 
   test("the rail lists the lead always, and other agents only while they're here", () => {
     const people = [agent("atlas", { presence: "offline" }), agent("win"), agent("deaf", { presence: "offline", deaf: true }), agent("gone", { presence: "offline" })]
     expect(shownAgents(channelOf({}, { people })).map((p) => p.name)).toEqual(["atlas", "win"])
+  })
+})
+
+const container = () => ({
+  nodeType: 1,
+  tagName: "DIV",
+  nodeName: "DIV",
+  namespaceURI: "http://www.w3.org/1999/xhtml",
+  addEventListener() {},
+  removeEventListener() {},
+  ownerDocument: { addEventListener() {}, removeEventListener() {}, defaultView: { HTMLIFrameElement: class {}, document: { activeElement: null } } },
+})
+
+describe("an agent stops being new at one moment, for every place that shows it", () => {
+  const NOW = 1_800_000_000_000
+  const NONE: never[] = []
+  const GLOBALS = ["window", "IS_REACT_ACT_ENVIRONMENT"] as const
+  let saved: (readonly [string, unknown])[] = []
+  let root: Root | null = null
+  let people: Person[] = []
+  let renders = 0
+
+  const Probe = ({ given }: { given: Person[] }) => {
+    people = useStarting(given, NONE, NONE)
+    renders++
+    return null
+  }
+  const show = async (given: Person[]) => {
+    root ??= createRoot(container() as unknown as HTMLElement)
+    await act(async () => root?.render(<Probe given={given} />))
+  }
+  const hide = async () => {
+    await act(async () => root?.unmount())
+    root = null
+  }
+  const pass = (ms: number) => act(async () => void jest.advanceTimersByTime(ms))
+  const words = () => {
+    const channel = channelOf({}, { people })
+    const card = cardOf(channel)
+    return {
+      chip: /v2-lead-word">([^<]*)</.exec(chipOf(channel))?.[1],
+      rail: /v2-rail-meta[^"]*">([^<]*)</.exec(railOf(channel))?.[1],
+      line: /v2-pulse-text">([^<]*)</.exec(deckOf(channel))?.[1],
+      card: card && sideLabel(card),
+      restart: chipOf(channel).includes("Restart") && deckOf(channel).includes("Restart"),
+    }
+  }
+
+  beforeEach(() => {
+    saved = GLOBALS.map((name) => [name, Reflect.get(globalThis, name)] as const)
+    Reflect.set(globalThis, "window", globalThis)
+    Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
+    jest.useFakeTimers({ now: NOW })
+    renders = 0
+  })
+  afterEach(async () => {
+    await hide()
+    jest.useRealTimers()
+    for (const [name, was] of saved) Reflect.set(globalThis, name, was)
+  })
+
+  test.each([
+    ["deaf", { deaf: true }, { chip: "not listening", rail: "not listening", line: "atlas · not listening", card: "kiwi, atlas isn't listening", restart: true }],
+    ["off", {}, { chip: "offline", rail: "offline", line: "atlas is offline", card: "kiwi, atlas is offline", restart: true }],
+  ] as const)("the chip, the rail, the composer line and the card go from starting to %s together", async (_, more, after) => {
+    await show([agent("atlas", { presence: "offline", joined: NOW - 10_000, ...more })])
+    const before = { chip: "Starting", rail: "Starting", line: "atlas · Starting", card: "kiwi", restart: false }
+    expect(words()).toEqual(before)
+    await pass(49_999)
+    expect(words()).toEqual(before)
+    await pass(1)
+    expect(words()).toEqual(after)
+  })
+
+  test("two new agents settle each at its own moment, and nothing else renders", async () => {
+    const given = [agent("atlas", { presence: "offline", joined: NOW }), agent("win", { presence: "offline", joined: NOW - 20_000 })]
+    await show(given)
+    expect(people.map((p) => p.starting)).toEqual([true, true])
+    await pass(40_000)
+    expect(people.map((p) => p.starting)).toEqual([true, undefined])
+    await pass(20_000)
+    expect(people).toBe(given)
+    expect(renders).toBe(3)
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
+  test("a timer waits only while an agent is starting, and goes with its component", async () => {
+    const old = agent("old", { presence: "offline" })
+    await show([old, agent("here", { joined: NOW }), agent("asleep", { presence: "offline", wakes: true, joined: NOW }), agent("jow", { kind: "human", presence: "offline", joined: NOW })])
+    expect(jest.getTimerCount()).toBe(0)
+    await show([old, agent("atlas", { presence: "offline", joined: NOW })])
+    expect(jest.getTimerCount()).toBe(1)
+    await show([old, agent("atlas", { joined: NOW })])
+    expect(jest.getTimerCount()).toBe(0)
+    await show([agent("atlas", { presence: "offline", joined: NOW })])
+    expect(jest.getTimerCount()).toBe(1)
+    await hide()
+    expect(jest.getTimerCount()).toBe(0)
   })
 })

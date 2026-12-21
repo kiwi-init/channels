@@ -13,6 +13,7 @@ import { sendOptions } from "~/live/channel"
 import { dmRoomOf } from "~/live/dm"
 import { asksOf, factsOf, peopleOf } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
+import { useStarting } from "~/live/starting"
 import { useBoard } from "~/live/board"
 import { usePinsHere } from "~/live/pins"
 import { specAsksOf, specsOf } from "~/live/specs"
@@ -60,9 +61,10 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   const pins = usePinsHere(requests)
   const known = useKnownChannels()
   const title = known.find((c) => c.code === code)?.name ?? member.name ?? code
-  const people = useMemo(() => peopleOf(state, roster, online, me, wakes, asleep), [state, roster, online, me, wakes, asleep])
+  const joined = useMemo(() => peopleOf(state, roster, online, me, wakes, asleep), [state, roster, online, me, wakes, asleep])
   const facts = useMemo(() => factsOf({ facts: state.facts }), [state.facts])
   const turns = useMemo(() => turnsOf(messages), [messages])
+  const people = useStarting(joined, facts, turns)
   const asks = useMemo(() => asksOf(state, messages, me, isOwner, requests, roster, pins), [state, messages, me, isOwner, requests, roster, pins])
   const tasks = useTasksNow(state, asks.held, me, messages)
   const board = useBoard(state)

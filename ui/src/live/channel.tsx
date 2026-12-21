@@ -28,6 +28,7 @@ import { TASK_TICK_MS } from "~/tasks/tick"
 import { iconUrl } from "~/live/icon"
 import { usePinsHere } from "~/live/pins"
 import { usePublishFace } from "~/live/face"
+import { useStarting } from "~/live/starting"
 import { usePictures } from "~/live/pictures"
 import { isMuted } from "~/live/mute"
 import { noteOwned } from "~/live/owned"
@@ -168,13 +169,13 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const shown = useShown()
 
   usePublishFace(state, me, connection === "live", send)
-  const people = useKept(
-    useMemo(
-      () => peopleOf(state, roster, online, me, wakes, asleep).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
-      [state, roster, online, me, wakes, asleep, elsewhere]
-    ),
-    nameOf
+  const facts = useMemo(() => factsOf({ facts: state.facts }), [state.facts])
+  const turns = useMemo(() => turnsOf(messages), [messages])
+  const joined = useMemo(
+    () => peopleOf(state, roster, online, me, wakes, asleep).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
+    [state, roster, online, me, wakes, asleep, elsewhere]
   )
+  const people = useKept(useStarting(joined, facts, turns), nameOf)
   const former = useKept(
     useMemo(() => formerOf(state, me), [state, me]),
     nameOf
@@ -188,8 +189,6 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const [cache] = useState(rowCache)
   const rows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
   const busy = useMemo(() => busyOf(people), [people])
-  const facts = useMemo(() => factsOf({ facts: state.facts }), [state.facts])
-  const turns = useMemo(() => turnsOf(messages), [messages])
   const reached = useMemo(() => {
     const agents = new Map(people.flatMap((p) => (p.kind === "agent" ? [[p.name, stateIn({ facts, turns }, p)] as const] : [])))
     return reachedOf(online, (name) => agents.get(name), answered)
