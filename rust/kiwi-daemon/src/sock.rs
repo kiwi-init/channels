@@ -326,6 +326,12 @@ async fn handle(
             ));
         }
         "hosting" => hosting(shared, p),
+        "adopt" => crate::pairing::adopt_here(shared.home.clone(), p.clone())
+            .await
+            .map(|()| Map::new()),
+        "unpair" => crate::pairing::unpair_here(shared.home.clone())
+            .await
+            .map(|()| Map::new()),
         "harnesses" => Ok(obj(
             json!({ "harnesses": shared.plugins.harness.inventory() }),
         )),

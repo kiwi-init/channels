@@ -11,6 +11,7 @@ use super::history::Access;
 use super::join::read_invite;
 use super::keys::unwrap_keys;
 use super::relay_api::{self, Call, Refusal};
+use crate::pairing::read_machine_cert;
 use crate::store::Store;
 use kiwi_core::member_record::{self, RecordMember};
 use kiwi_core::membership::{RESERVED_NAMES, inline_value};
@@ -26,37 +27,6 @@ pub struct Admitted {
     pub admitted: Vec<String>,
     /// Requests still waiting on a step (the agent's reveal, or the owner).
     pub waiting: usize,
-}
-
-fn key_ok(s: &str) -> bool {
-    s.len() == 43
-        && s.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-}
-
-/// person.ts readMachineCert.
-fn read_machine_cert(c: &Value) -> Option<&Map<String, Value>> {
-    let x = c.as_object()?;
-    let s = |k: &str| x.get(k).and_then(Value::as_str);
-    if s("kind") != Some("kiwi-machine-cert") || x.get("v").and_then(Value::as_f64) != Some(1.0) {
-        return None;
-    }
-    let (pk, machine, mxpk) = (s("pk")?, s("machine")?, s("mxpk")?);
-    if !key_ok(pk) || !key_ok(machine) || !key_ok(mxpk) || machine == pk {
-        return None;
-    }
-    if s("name")?.chars().count() > 80 || s("label")?.chars().count() > 64 {
-        return None;
-    }
-    if !x.get("at").is_some_and(|a| a.as_i64().is_some()) {
-        return None;
-    }
-    let mut keys: Vec<&str> = x.keys().map(String::as_str).collect();
-    keys.sort_unstable();
-    if keys.join(",") != "at,kind,label,machine,mxpk,name,pk,sig,v" {
-        return None;
-    }
-    kiwi_proto::identity::verify(c).then_some(x)
 }
 
 /// person.ts checkComputer: the cert in a computer claim that vouches for `agent_pk` here.

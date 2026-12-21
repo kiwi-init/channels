@@ -1,0 +1,278 @@
+use super::*;
+use crate::devices::{DeviceKind, DeviceList};
+
+fn vectors() -> Value {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("vectors/pairing.json");
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+}
+
+fn at(v: &Value) -> i64 {
+    v["at"].as_i64().unwrap()
+}
+
+fn put(home: &Path, m: &Value) {
+    std::fs::write(
+        home.join("machine.json"),
+        serde_json::to_string_pretty(m).unwrap() + "\n",
+    )
+    .unwrap();
+}
+
+fn file(home: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(home.join("machine.json")).unwrap()).unwrap()
+}
+
+fn list_json(l: &DeviceList) -> Value {
+    let kind = |k: DeviceKind| match k {
+        DeviceKind::Desktop => "desktop",
+        DeviceKind::Phone => "phone",
+        DeviceKind::Computer => "computer",
+    };
+    json!({
+        "person": l.person,
+        "version": l.version,
+        "head": l.head,
+        "devices": l.devices.iter().map(|d| json!({
+            "device": d.device, "dxpk": d.dxpk, "label": d.label, "os": d.os,
+            "as": kind(d.kind), "approve": d.approve, "until": d.until, "seq": d.seq,
+        })).collect::<Vec<_>>(),
+        "revoked": l.revoked,
+    })
+}
+
+#[test]
+fn reads_every_device_list_as_typescript_does() {
+    let v = vectors();
+    let reads = v["reads"].as_array().unwrap();
+    assert_eq!(reads.len(), 47);
+    reads.iter().enumerate().for_each(|(i, r)| {
+        let got = read_device_list(r["links"].as_array().unwrap());
+        let want = &r["read"];
+        match got {
+            Ok(l) => {
+                assert_eq!(want["ok"], json!(true), "list {i}: {}", want["why"]);
+                let mut w = want["list"].clone();
+                w.as_object_mut().unwrap().remove("revokes");
+                assert_eq!(list_json(&l), w, "list {i}");
+            }
+            Err(why) => assert_eq!(json!(why), want["why"], "list {i}"),
+        }
+    });
+}
+
+#[test]
+fn adopt_stores_and_refuses_exactly_what_typescript_does() {
+    let v = vectors();
+    let relay = v["relay"].as_str().unwrap();
+    let adopts = v["adopts"].as_array().unwrap();
+    assert_eq!(adopts.len(), 29);
+    adopts.iter().enumerate().for_each(|(i, a)| {
+        let home = tempfile::tempdir().unwrap();
+        put(home.path(), &a["start"]);
+        let got = adopt(home.path(), relay, &a["params"], at(&v));
+        let want = &a["result"];
+        match got {
+            Ok(()) => assert_eq!(want["ok"], json!(true), "adopt {i}: {}", want["error"]),
+            Err(e) => assert_eq!(json!(e), want["error"], "adopt {i}"),
+        }
+        assert_eq!(file(home.path()), a["after"], "adopt {i}: machine.json");
+    });
+}
+
+#[test]
+fn unpair_leaves_what_typescript_leaves() {
+    let v = vectors();
+    let unpairs = v["unpairs"].as_array().unwrap();
+    assert_eq!(unpairs.len(), 4);
+    unpairs.iter().enumerate().for_each(|(i, u)| {
+        let home = tempfile::tempdir().unwrap();
+        put(home.path(), &u["start"]);
+        let was = unpair(home.path()).unwrap();
+        assert_eq!(was.is_some(), u["start"] != u["stored"], "unpair {i}");
+        assert_eq!(file(home.path()), u["stored"], "unpair {i}");
+    });
+}
+
+#[test]
+fn a_device_list_past_its_expiry_no_longer_lists_this_computer() {
+    let v = vectors();
+    let a = &v["adopts"][1];
+    assert!(a["params"]["links"].is_array());
+    let until = v["reads"][0]["read"]["list"]["devices"][1]["until"]
+        .as_i64()
+        .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    put(home.path(), &a["start"]);
+    let late = adopt(
+        home.path(),
+        v["relay"].as_str().unwrap(),
+        &a["params"],
+        until,
+    );
+    assert_eq!(
+        late,
+        Err("that device list doesn't list this computer".into())
+    );
+    assert_eq!(file(home.path()), a["start"]);
+}
+
+#[test]
+fn adopted_files_are_private_and_backed_up() {
+    let v = vectors();
+    let a = &v["adopts"][0];
+    let home = tempfile::tempdir().unwrap();
+    put(home.path(), &a["start"]);
+    adopt(
+        home.path(),
+        v["relay"].as_str().unwrap(),
+        &a["params"],
+        at(&v),
+    )
+    .unwrap();
+    let bak: Value = serde_json::from_str(
+        &std::fs::read_to_string(home.path().join("machine.json.bak")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(bak, a["after"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ["machine.json", "machine.json.bak"].iter().for_each(|f| {
+            let mode = std::fs::metadata(home.path().join(f))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "{f}");
+        });
+    }
+    std::fs::remove_file(home.path().join("machine.json")).unwrap();
+    assert_eq!(
+        load_machine(home.path()).unwrap().map(Value::Object),
+        Some(a["after"].clone())
+    );
+    assert_eq!(file(home.path()), a["after"]);
+}
+
+#[test]
+fn a_fresh_home_gets_a_key_and_keeps_it() {
+    let home = tempfile::tempdir().unwrap();
+    let m = ensure_machine(home.path(), "http://r").unwrap();
+    let id = &m["identity"];
+    assert_eq!(id["name"], "machine");
+    ["pk", "sk", "xpk", "xsk"].iter().for_each(|k| {
+        assert!(id[*k].as_str().is_some_and(|s| !s.is_empty()), "{k}");
+    });
+    assert_eq!(m["relay"], "http://r");
+    assert!(m["label"].as_str().is_some_and(|l| !l.is_empty()));
+    let again = ensure_machine(home.path(), "http://other").unwrap();
+    assert_eq!(again["identity"], m["identity"]);
+    assert_eq!(again["relay"], "http://other");
+    assert_eq!(file(home.path()), Value::Object(again));
+}
+
+#[test]
+fn a_key_without_an_exchange_key_gets_one_and_keeps_its_signing_key() {
+    let home = tempfile::tempdir().unwrap();
+    let id = Identity::generate("machine");
+    put(
+        home.path(),
+        &json!({"identity": {"name": "machine", "pk": id.pk, "sk": id.sk}, "label": "box", "relay": "http://r"}),
+    );
+    let m = ensure_machine(home.path(), "http://r").unwrap();
+    assert_eq!(m["identity"]["pk"], json!(id.pk));
+    assert_eq!(m["identity"]["sk"], json!(id.sk));
+    assert!(m["identity"]["xpk"].as_str().is_some_and(|s| s.len() == 43));
+    assert!(m["identity"]["xsk"].is_string());
+}
+
+#[test]
+fn an_unreadable_key_file_without_a_backup_is_refused_and_left_alone() {
+    let v = vectors();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("machine.json"), "{not json").unwrap();
+    let e = adopt(home.path(), "http://r", &v["adopts"][0]["params"], at(&v)).unwrap_err();
+    assert!(
+        e.ends_with("is unreadable and there is no backup of it: move it aside to make this computer a new key, and pair it again"),
+        "{e}"
+    );
+    assert!(unpair(home.path()).is_err());
+    assert_eq!(
+        std::fs::read_to_string(home.path().join("machine.json")).unwrap(),
+        "{not json"
+    );
+}
+
+#[test]
+fn a_cert_counts_its_name_in_utf16_units_and_wants_an_integer_time() {
+    let person = Identity::generate("person");
+    let machine = Identity::generate("machine");
+    let cert = |name: &str, at: Value| {
+        let o = json!({"kind": "kiwi-machine-cert", "v": 1, "name": name, "machine": machine.pk,
+            "mxpk": machine.xpk, "label": "box", "at": at});
+        Value::Object(person.sign(o.as_object().unwrap()).unwrap())
+    };
+    assert!(read_machine_cert(&cert(&"🥝".repeat(40), json!(1))).is_some());
+    assert!(read_machine_cert(&cert(&"🥝".repeat(41), json!(1))).is_none());
+    assert!(read_machine_cert(&cert("Ada", json!(1.5))).is_none());
+}
+
+#[test]
+fn two_adoptions_racing_for_different_people_leave_one_standing() {
+    let v = vectors();
+    let relay = v["relay"].as_str().unwrap().to_string();
+    let ada = v["adopts"][0].clone();
+    let mallory = v["adopts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| {
+            a["params"]["person"]["name"] == "Mallory" && a["params"]["cert"]["label"] == "takeover"
+        })
+        .unwrap()["params"]
+        .clone();
+    let home = tempfile::tempdir().unwrap();
+    put(home.path(), &ada["start"]);
+    let now = at(&v);
+    let run = |p: Value| {
+        let (h, r) = (home.path().to_path_buf(), relay.clone());
+        std::thread::spawn(move || adopt(&h, &r, &p, now))
+    };
+    let (a, b) = (run(ada["params"].clone()), run(mallory));
+    let results = [a.join().unwrap(), b.join().unwrap()];
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    let refused = results.iter().find_map(|r| r.clone().err()).unwrap();
+    assert!(
+        refused.starts_with("this computer is already paired with "),
+        "{refused}"
+    );
+}
+
+#[test]
+fn an_adopted_computer_vouches_for_its_agents_in_join_requests() {
+    let v = vectors();
+    let relay = v["relay"].as_str().unwrap();
+    let room = "0123456789abcdef0123456789abcdef";
+    let agent = Identity::generate("agent");
+    [(0, "computer", "kiwi-vouch"), (1, "device", "kiwi-device")]
+        .iter()
+        .for_each(|(i, want, statement)| {
+            let a = &v["adopts"][*i];
+            let home = tempfile::tempdir().unwrap();
+            put(home.path(), &a["start"]);
+            let (before, _) = crate::session::join::computer_claims(home.path(), room, &agent.pk);
+            assert!(before.is_empty());
+            adopt(home.path(), relay, &a["params"], at(&v)).unwrap();
+            let (claims, reach) =
+                crate::session::join::computer_claims(home.path(), room, &agent.pk);
+            let machine = a["start"]["identity"]["pk"].as_str().unwrap();
+            assert_eq!(reach.map(|r| r.0).as_deref(), Some(machine));
+            assert!(kiwi_proto::identity::verify_text(
+                machine,
+                claims[*want]["vouch"].as_str().unwrap(),
+                &format!("{statement}\n{room}\n{}", agent.pk)
+            ));
+            unpair(home.path()).unwrap();
+            let (after, _) = crate::session::join::computer_claims(home.path(), room, &agent.pk);
+            assert!(after.is_empty());
+        });
+}
