@@ -41,6 +41,7 @@ import { catchMainErrors, logMainError, logMainLine } from "./main-log.ts";
 import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
+import { hearPageErrors } from "./page-errors.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store } from "./store.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
 import { trackOf, v2Offered } from "./update-track.ts";
@@ -72,6 +73,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: PAGE_SCHEME, privileges: { stand
 const host = elHost(IDENTIFIER, dataDir);
 useHost(host);
 catchMainErrors();
+hearPageErrors();
 app.commandLine.appendSwitch("disable-features", UNUSED_WEB_FEATURES.join(","));
 
 const linkIn = (argv: readonly string[]): string | undefined => argv.find((a) => a.startsWith(`${JOIN_SCHEME}://`));
