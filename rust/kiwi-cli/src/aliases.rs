@@ -208,6 +208,7 @@ fn finish(args: &[String], at: usize, new: Vec<String>, skip: usize) -> (Vec<Str
     for w in new.iter().map(String::as_str).chain(
         rest.iter()
             .map(String::as_str)
+            .take_while(|a| !a.starts_with('-'))
             .filter(|a| !a.contains(' '))
             .take(2),
     ) {
@@ -296,5 +297,12 @@ mod tests {
         assert_eq!(said, "channels lock release build");
         let (_, said) = rewrite(&v("ask-human hi")).unwrap();
         assert_eq!(said, "channels send --human hi");
+    }
+
+    #[test]
+    fn spelling_shown_leaves_option_values_out() {
+        let (argv, said) = rewrite(&v("spawn --code mc2-secret --as fox --json")).unwrap();
+        assert_eq!(said, "channels agent spawn");
+        assert_eq!(argv, v("agent spawn --code mc2-secret --as fox --json"));
     }
 }
