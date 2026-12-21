@@ -55,6 +55,15 @@ pub async fn answer(shared: &Arc<Shared>, p: HookParams, peer: Option<u32>) -> H
             None => HookResult::default(),
         };
     }
+    #[cfg(test)]
+    if p.event == "test-listen" {
+        let pid = p
+            .input
+            .get("pid")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok());
+        return listen::run(&shared, &listen::plan_for_test(&home, pid), peer).await;
+    }
     if p.event == LISTEN {
         let (r, plan) = tokio::task::spawn_blocking(move || run_planned(&home, p, peer, listeners))
             .await

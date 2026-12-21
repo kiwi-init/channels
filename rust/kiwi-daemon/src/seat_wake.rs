@@ -329,13 +329,121 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
     dispatchable(pulled_path(&path, seat.as_ref(), attached))
 }
 
-pub fn joined_command(shared: &crate::Shared, alias: &str, agent: &str) -> Option<WakeVia> {
-    let cfg = crate::hooks::config::load(&shared.home).ok()?;
-    if !crate::hooks::reach::wake_on(&cfg, alias, agent) {
-        return None;
+pub fn joined_reach(shared: &crate::Shared, alias: &str, agent: &str) -> crate::agent::JoinedReach {
+    joined_reach_with(shared, alias, agent, &crate::hooks::procs::System)
+}
+
+fn joined_reach_with(
+    shared: &crate::Shared,
+    alias: &str,
+    agent: &str,
+    procs: &dyn crate::hooks::procs::Procs,
+) -> crate::agent::JoinedReach {
+    let cfg = crate::hooks::config::load(&shared.home).unwrap_or_default();
+    let path = joined_path(shared, alias, agent);
+    let via =
+        kiwi_core::wake::via_of(&path).filter(|_| crate::hooks::reach::wake_on(&cfg, alias, agent));
+    let session_runs = !matches!(path, WakePath::None { .. })
+        && record_for(&cfg, alias, agent).is_some_and(|r| record_runs(&r, procs));
+    crate::agent::JoinedReach { via, session_runs }
+}
+
+fn record_runs(r: &Value, procs: &dyn crate::hooks::procs::Procs) -> bool {
+    let Some(pid) = r
+        .get("pid")
+        .and_then(Value::as_u64)
+        .and_then(|p| u32::try_from(p).ok())
+        .filter(|p| *p > 0)
+    else {
+        return false;
+    };
+    if !procs.alive(pid) {
+        return false;
     }
-    match joined_path(shared, alias, agent) {
-        WakePath::Command { via, .. } => Some(via.into()),
-        _ => None,
+    match r
+        .get("started")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        Some(started) => procs.start(pid).as_deref() == Some(started),
+        None => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::procs::fake::FakeProcs;
+
+    fn bound(home: &std::path::Path, record: Value) {
+        std::fs::write(
+            home.join("config.json"),
+            json!({ "channels": {}, "bindings": { "/w": record } }).to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_record_runs_while_its_process_lives_and_is_the_same_one() {
+        let procs = FakeProcs::default().with(41, 1, "codex");
+        assert!(record_runs(&json!({ "pid": 41, "started": "s41" }), &procs));
+        assert!(record_runs(&json!({ "pid": 41 }), &procs));
+        assert!(!record_runs(
+            &json!({ "pid": 41, "started": "earlier" }),
+            &procs
+        ));
+        assert!(!record_runs(
+            &json!({ "pid": 42, "started": "s42" }),
+            &procs
+        ));
+        assert!(!record_runs(&json!({}), &procs));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_joined_seat_runs_only_while_its_recorded_session_lives_and_has_a_wake_path() {
+        let home = tempfile::tempdir().unwrap();
+        let d = crate::Daemon::start(home.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        let live = FakeProcs::default().with(41, 1, "codex");
+        let gone = FakeProcs::default();
+        let record = json!({ "alias": "main", "as": "wren", "harness": "codex", "session": "t1", "pid": 41, "started": "s41", "at": 1 });
+        bound(home.path(), record.clone());
+        let reach = joined_reach_with(&d.shared, "main", "wren", &live);
+        assert_eq!(reach.via, Some(WakeVia::CodexQueue));
+        assert!(reach.session_runs);
+        assert!(!joined_reach_with(&d.shared, "main", "wren", &gone).session_runs);
+        let mut sessionless = record;
+        sessionless["session"] = Value::Null;
+        bound(home.path(), sessionless);
+        let reach = joined_reach_with(&d.shared, "main", "wren", &live);
+        assert_eq!(reach.via, None);
+        assert!(!reach.session_runs);
+        d.shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_seat_with_waking_off_names_no_wake_yet_still_runs_while_its_session_lives() {
+        let home = tempfile::tempdir().unwrap();
+        let d = crate::Daemon::start(home.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        let live = FakeProcs::default().with(41, 1, "codex");
+        std::fs::write(
+            home.path().join("config.json"),
+            json!({
+                "channels": {},
+                "wakeOff": [wake_key("main", "wren")],
+                "bindings": { "/w": { "alias": "main", "as": "wren", "harness": "codex", "session": "t1", "pid": 41, "started": "s41", "at": 1 } },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let reach = joined_reach_with(&d.shared, "main", "wren", &live);
+        assert_eq!(reach.via, None);
+        assert!(reach.session_runs);
+        d.shared.stop();
+        d.wait().await;
     }
 }

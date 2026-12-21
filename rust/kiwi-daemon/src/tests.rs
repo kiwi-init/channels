@@ -373,3 +373,152 @@ async fn agents_come_back_after_a_restart() {
     d.shared.stop();
     d.wait().await;
 }
+
+async fn reach_becomes(h: &agent::AgentHandle, want: &str) {
+    for _ in 0..500 {
+        if h.state.lock().unwrap().reach == Some(want) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("reach never became {want}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_socket_hold_other_than_a_session_one_makes_a_joined_seat_listening_while_its_caller_stays()
+ {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let spec = agent::AgentSpec {
+        channel: "main".into(),
+        agent: "wren".into(),
+        harness: "none".into(),
+        dir: "/w".into(),
+        ..Default::default()
+    };
+    let seat = agent::start(
+        spec,
+        &d.shared.hub,
+        d.shared.plugins.dialer.clone(),
+        d.shared.plugins.harness.clone(),
+    );
+    d.shared
+        .agents
+        .lock()
+        .unwrap()
+        .insert(("main".into(), "wren".into()), seat.clone());
+    let mut c = Client::new(h).await;
+    let held = c
+        .call(
+            "hold",
+            json!({ "channel": "main", "as": "wren", "kind": "hook", "session": "s1" }),
+        )
+        .await;
+    assert_eq!(held["held"], true);
+    reach_becomes(&seat, "listening").await;
+    drop(c);
+    reach_becomes(&seat, "unreachable").await;
+    d.shared.stop();
+    d.wait().await;
+}
+
+fn seat_reach(d: &Daemon) -> Option<&'static str> {
+    d.shared
+        .agent("main", "wren")
+        .and_then(|h| h.state.lock().unwrap().reach)
+}
+
+async fn reach_of_seat_becomes(d: &Daemon, want: &str) {
+    for _ in 0..500 {
+        if seat_reach(d) == Some(want) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the seat's reach never became {want}: {:?}", seat_reach(d));
+}
+
+async fn seated_daemon(h: &Path) -> Daemon {
+    std::fs::write(
+        h.join("config.json"),
+        json!({ "channels": { "main": { "roomId": "ROOM", "relay": "http://127.0.0.1:9", "keys": {} } } }).to_string(),
+    )
+    .unwrap();
+    session::join::save_identity(h, "ROOM", &kiwi_proto::Identity::generate("wren")).unwrap();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    reach_of_seat_becomes(&d, "unreachable").await;
+    d
+}
+
+fn sleeper() -> std::process::Child {
+    Command::new("sleep").arg("60").spawn().unwrap()
+}
+
+fn end(mut child: std::process::Child) {
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_half_closed_hook_caller_keeps_its_listener_and_gets_the_answer() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = seated_daemon(h).await;
+    let session = sleeper();
+    let mut c = Client::new(h).await;
+    let id = c
+        .send(
+            "hook",
+            json!({ "event": "test-listen", "input": { "pid": session.id() }, "cwd": "/", "env": {} }),
+        )
+        .await;
+    reach_of_seat_becomes(&d, "listening").await;
+    c.w.shutdown().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(3 * 2_000)).await;
+    assert_eq!(
+        seat_reach(&d),
+        Some("listening"),
+        "a half-close isn't a gone caller"
+    );
+    end(session);
+    let answer = c.line().await;
+    assert_eq!(answer["id"], id, "{answer}");
+    assert_eq!(answer["ok"], true, "{answer}");
+    reach_of_seat_becomes(&d, "unreachable").await;
+    d.shared.stop();
+    d.wait().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_hook_listener_whose_caller_dies_gives_its_slot_back_while_its_session_lives() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = seated_daemon(h).await;
+    let caller = sleeper();
+    let plan = hooks::listen::plan_for_test(h, Some(std::process::id()));
+    let (shared, peer) = (d.shared.clone(), Some(caller.id()));
+    let listening = tokio::spawn(async move { hooks::listen::run(&shared, &plan, peer).await });
+    reach_of_seat_becomes(&d, "listening").await;
+    end(caller);
+    reach_of_seat_becomes(&d, "unreachable").await;
+    let told = tokio::time::timeout(Duration::from_secs(10), listening)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(told.stderr, None, "nothing was handed to the dead caller");
+    let mut again = Client::new(h).await;
+    let held = again
+        .call(
+            "hold",
+            json!({ "channel": "main", "as": "wren", "kind": "hook", "session": "s1" }),
+        )
+        .await;
+    assert_eq!(held["held"], true, "{held}");
+    let heard = std::fs::read_dir(h.join("listen-hooks"))
+        .map(|d| d.flatten().count())
+        .unwrap_or(0);
+    assert_eq!(heard, 0, "nothing was handed to the dead caller");
+    d.shared.stop();
+    d.wait().await;
+}
