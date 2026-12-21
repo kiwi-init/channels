@@ -126,8 +126,11 @@ async fn harnesses() -> Out {
 
 /// Every harness row, in the order TypeScript lists them.
 pub fn inventory() -> Vec<Row> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let dirs: Vec<PathBuf> = crate::harness_path::HarnessPath::here()
+        .dirs(None)
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
     inventory_in(&dirs)
 }
 

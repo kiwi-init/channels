@@ -264,6 +264,7 @@ mod driver {
             model: None,
             effort: None,
             token: "t".into(),
+            bin: "/bin/claude".into(),
             env: [
                 ("PATH", "/bin"),
                 ("KIWI_SEAT_TOKEN", "secret"),
@@ -346,5 +347,38 @@ mod driver {
         };
         assert!(!type_first_for_test(&Typed, &child, "x", &stop, &said).await);
         assert!(child.typed.lock().unwrap().is_empty());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_loop_harness_in_its_install_place_off_path_is_found() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let local = tmp.path().join("home").join(".local").join("bin");
+    std::fs::create_dir_all(&local).unwrap();
+    let env = std::collections::BTreeMap::from([(
+        "PATH".to_string(),
+        tmp.path().join("empty").to_string_lossy().into_owned(),
+    )]);
+    let at = crate::harness_path::HarnessPath {
+        daemon: String::new(),
+        login: None,
+        usual: vec![local.clone()],
+    };
+    for harness in ["claude", "gemini"] {
+        let bin = local.join(harness);
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let recipe = recipe::recipe_for(harness, &env, tmp.path()).unwrap();
+        assert_eq!(
+            super::driver::which_in(
+                recipe.harness(),
+                recipe.program(),
+                env.get("PATH").map(String::as_str),
+                &at
+            ),
+            Some(bin.to_string_lossy().into_owned())
+        );
     }
 }
