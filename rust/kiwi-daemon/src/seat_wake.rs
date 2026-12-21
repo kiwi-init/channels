@@ -422,4 +422,28 @@ mod tests {
         d.shared.stop();
         d.wait().await;
     }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_seat_with_waking_off_names_no_wake_yet_still_runs_while_its_session_lives() {
+        let home = tempfile::tempdir().unwrap();
+        let d = crate::Daemon::start(home.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        let live = FakeProcs::default().with(41, 1, "codex");
+        std::fs::write(
+            home.path().join("config.json"),
+            json!({
+                "channels": {},
+                "wakeOff": [wake_key("main", "wren")],
+                "bindings": { "/w": { "alias": "main", "as": "wren", "harness": "codex", "session": "t1", "pid": 41, "started": "s41", "at": 1 } },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let reach = joined_reach_with(&d.shared, "main", "wren", &live);
+        assert_eq!(reach.via, None);
+        assert!(reach.session_runs);
+        d.shared.stop();
+        d.wait().await;
+    }
 }

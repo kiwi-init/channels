@@ -738,6 +738,46 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
 }
 
 #[cfg(test)]
+pub(crate) fn seat_plan() -> SeatPlan {
+    SeatPlan {
+        alias: "main".into(),
+        agent: "wren".into(),
+        mc: "kiwi".into(),
+        listen: String::new(),
+        rearm: None,
+        check: super::reach::ListenCheck::Skip,
+        waking: true,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn plan_for_test(home: &Path, pid: Option<u32>) -> Plan {
+    Plan {
+        event: super::LISTEN.into(),
+        kind: String::new(),
+        seats: vec![seat_plan()],
+        mc: "kiwi".into(),
+        delivery: Default::default(),
+        who: Here {
+            harness: Some("claude".into()),
+            session: Some("s1".into()),
+            pid,
+            model: None,
+        },
+        home: home.to_path_buf(),
+        fresh: None,
+        followup: false,
+        context_line: false,
+        place: None,
+        real: None,
+        transcript: None,
+        stop_active: false,
+        acked: None,
+        cwd: None,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -762,18 +802,6 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("{what}");
-    }
-
-    fn seat_plan() -> SeatPlan {
-        SeatPlan {
-            alias: "main".into(),
-            agent: "wren".into(),
-            mc: "kiwi".into(),
-            listen: String::new(),
-            rearm: None,
-            check: crate::hooks::reach::ListenCheck::Skip,
-            waking: true,
-        }
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -496,10 +496,12 @@ async fn run(
                     }
                 }
                 Some(Ctl::Listening(on)) => {
-                    let was = h.state.lock().ok().and_then(|mut s| {
+                    let flipped = h.state.lock().ok().and_then(|mut s| {
+                        let same = s.listening == on;
                         s.listening = on;
-                        s.reach
+                        (!same).then_some(s.reach)
                     });
+                    let Some(was) = flipped else { continue };
                     let wake = h.state.lock().ok().and_then(|s| s.wake);
                     joined_wake(&h, &harness).await;
                     let changed = h.state.lock().is_ok_and(|mut s| {

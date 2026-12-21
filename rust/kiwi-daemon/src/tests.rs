@@ -422,3 +422,56 @@ async fn a_socket_hold_other_than_a_session_one_makes_a_joined_seat_listening_wh
     d.shared.stop();
     d.wait().await;
 }
+
+fn seat_reach(d: &Daemon) -> Option<&'static str> {
+    d.shared
+        .agent("main", "wren")
+        .and_then(|h| h.state.lock().unwrap().reach)
+}
+
+async fn reach_of_seat_becomes(d: &Daemon, want: &str) {
+    for _ in 0..500 {
+        if seat_reach(d) == Some(want) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the seat's reach never became {want}: {:?}", seat_reach(d));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_hook_listener_whose_caller_goes_gives_its_slot_back_while_its_session_lives() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    std::fs::write(
+        h.join("config.json"),
+        json!({ "channels": { "main": { "roomId": "ROOM", "relay": "http://127.0.0.1:9", "keys": {} } } }).to_string(),
+    )
+    .unwrap();
+    session::join::save_identity(h, "ROOM", &kiwi_proto::Identity::generate("wren")).unwrap();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    reach_of_seat_becomes(&d, "unreachable").await;
+    let mut c = Client::new(h).await;
+    c.send(
+        "hook",
+        json!({ "event": "test-listen", "input": { "pid": std::process::id() }, "cwd": "/", "env": {} }),
+    )
+    .await;
+    reach_of_seat_becomes(&d, "listening").await;
+    drop(c);
+    reach_of_seat_becomes(&d, "unreachable").await;
+    let mut again = Client::new(h).await;
+    let held = again
+        .call(
+            "hold",
+            json!({ "channel": "main", "as": "wren", "kind": "hook", "session": "s1" }),
+        )
+        .await;
+    assert_eq!(held["held"], true, "{held}");
+    let heard = std::fs::read_dir(h.join("listen-hooks"))
+        .map(|d| d.flatten().count())
+        .unwrap_or(0);
+    assert_eq!(heard, 0, "nothing was handed to the gone hook");
+    d.shared.stop();
+    d.wait().await;
+}

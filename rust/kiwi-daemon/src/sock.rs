@@ -137,6 +137,16 @@ where
             });
             continue;
         }
+        if verb == "hook" {
+            let (shared, out, gone) = (shared.clone(), out.clone(), gone.clone());
+            tokio::spawn(async move {
+                let answer = handle(&shared, conn, peer, &out, id, "hook", &req);
+                if let Some(Some(v)) = while_connected(answer, gone).await {
+                    out.send(v);
+                }
+            });
+            continue;
+        }
         let reply = handle(&shared, conn, peer, &out, id, &verb, &req).await;
         if let Some(v) = reply {
             out.send(v);
@@ -158,6 +168,16 @@ where
     let _ = gone_tx.send(true);
     drop(out);
     let _ = writer.await;
+}
+
+async fn while_connected<T>(
+    answer: impl std::future::Future<Output = T>,
+    mut gone: tokio::sync::watch::Receiver<bool>,
+) -> Option<T> {
+    tokio::select! {
+        v = answer => Some(v),
+        _ = gone.wait_for(|g| *g) => None,
+    }
 }
 
 fn text<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
