@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+#[cfg(unix)]
 const MARK: &str = "__kiwi_login_path__";
+#[cfg(unix)]
 const READ_MS: u64 = 5_000;
 const SEP: &str = if cfg!(windows) { ";" } else { ":" };
 pub const LOOKUP_WAIT: Duration = Duration::from_secs(20);

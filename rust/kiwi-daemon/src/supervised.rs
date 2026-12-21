@@ -540,6 +540,7 @@ mod tests {
         s.spec(&a, kind).unwrap()
     }
 
+    #[cfg(unix)]
     fn put(dir: &std::path::Path, name: &str) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
         let bin = dir.join(name);
@@ -552,6 +553,7 @@ mod tests {
         bin
     }
 
+    #[cfg(unix)]
     async fn spec_at(
         tmp: &std::path::Path,
         caller: &std::path::Path,
@@ -575,6 +577,7 @@ mod tests {
         s.spec_in(&a, kind, &at)
     }
 
+    #[cfg(unix)]
     fn path_of(spec: &SessionSpec) -> Vec<PathBuf> {
         let path = spec
             .env
