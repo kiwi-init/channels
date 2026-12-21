@@ -558,6 +558,7 @@ export type Scenario =
   | "theirs"
   | "handoff"
   | "opening"
+  | "opening-first"
   | "held"
   | "closed"
   | "removed"
@@ -797,6 +798,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
     ].map((c) => [c.code, { ...c, docs: demoDocs(c.code) }])
   )
   if (scenario === "markdown-nodes") channels.set("kiwi", { ...withMarkdownNodes(DEMO_CHANNEL), docs: demoDocs("kiwi") })
+  if (scenario === "opening-first") channels.set("kiwi", { ...DEMO_EMPTY, code: "kiwi", title: DEMO_CHANNEL.title, people: [], connection: "connecting", loading: true, docs: demoDocs("kiwi") })
   if (scenario === "idle-ask") channels.set("kiwi", { ...withIdleAsk(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "held-message") channels.set("kiwi", { ...withHeldMessage(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })

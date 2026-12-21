@@ -8,7 +8,7 @@ import { later } from "~/kit/later"
 import type { Jump, Older } from "~/chat/search-box"
 import { channelOf, keyRan, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
-import { cx, useLate } from "~/kit/bits"
+import { cx, Loading, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
 import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
@@ -40,7 +40,7 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
-import { askedTiles, coordinatorOf, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
+import { askedTiles, coordinatorSeat, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
@@ -735,25 +735,23 @@ function Canvas({ children }: { children: ReactNode }) {
   )
 }
 
-function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
+export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const { app } = useApp()
   const remove = app.actions.deleteMessage
   useEffect(() => {
     deleteWithUndo(remove)
     return () => deleteWithUndo(null)
   }, [remove])
-  const coordinator = coordinatorOf(channel)
-  useFirstAsk(channel, !!coordinator)
+  const seat = coordinatorSeat(channel)
+  useFirstAsk(channel, seat.kind === "filled")
   const keep = useMemo(() => mainChatKeeps({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
-  if (!coordinator)
+  if (seat.kind !== "filled")
     return (
       <Canvas>
-        <div className="v2-empty">
-          <NoCoordinator channel={channel} />
-        </div>
+        <div className="v2-empty">{seat.kind === "opening" ? <Loading /> : <NoCoordinator channel={channel} />}</div>
       </Canvas>
     )
-  const name = shown(coordinator)
+  const name = shown(seat.who)
   return (
     <Canvas>
       <Conversation

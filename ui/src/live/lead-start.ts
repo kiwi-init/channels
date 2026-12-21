@@ -1,3 +1,5 @@
+import { useEffect, useSyncExternalStore } from "react"
+
 import type { JoinRequest, Member } from "@kiwi/core/membership.ts"
 import { store } from "~/live/value"
 
@@ -85,6 +87,15 @@ export function startsOf(code: string): readonly LeadStart[] {
 export const liveStart = (code: string, id: string): boolean => startsOf(code).some((s) => s.id === id && !s.cancelled)
 
 export const pendingSince = (starts: readonly LeadStart[] | undefined): number | undefined => starts?.filter((s) => !s.cancelled).at(-1)?.at
+
+export function usePendingStart(code: string, lead: string | null, live: boolean): number | undefined {
+  const since = pendingSince(useSyncExternalStore(leadStarts.subscribe, leadStarts.get).get(code))
+  const over = live && lead !== null && since !== undefined
+  useEffect(() => {
+    if (over) cancelStarts(code)
+  }, [over, code])
+  return lead === null ? since : undefined
+}
 
 export function ownerKey(roster: readonly Pick<Member, "owner" | "pk">[]): string | null {
   return roster.find((m) => m.owner)?.pk ?? null
