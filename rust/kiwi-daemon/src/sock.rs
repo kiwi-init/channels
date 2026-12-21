@@ -142,7 +142,19 @@ where
             out.send(v);
         }
     }
-    shared.held.lock().unwrap().retain(|(c, _)| *c != conn);
+    let seats: Vec<(String, String)> = match shared.held.lock() {
+        Ok(mut held) => {
+            let seats = held
+                .iter()
+                .filter(|(c, _)| *c == conn)
+                .filter_map(|(_, l)| crate::session::resolve::listening_seat(l))
+                .collect();
+            held.retain(|(c, _)| *c != conn);
+            seats
+        }
+        Err(_) => Vec::new(),
+    };
+    crate::session::resolve::tell_listening(&shared, &seats);
     let _ = gone_tx.send(true);
     drop(out);
     let _ = writer.await;
@@ -445,13 +457,14 @@ fn hold(shared: &Shared, conn: u64, p: &Value) -> Result<Map<String, Value>, Str
         })
         .flatten()
         .map(|(_, h)| json!({ "session": h["session"], "pid": h["pid"], "harness": h["harness"], "proc": h["proc"] }));
-    match holder {
-        Some(h) => Ok(obj(json!({ "held": false, "holder": h }))),
-        None => {
-            held.push((conn, l));
-            Ok(obj(json!({ "held": true })))
-        }
+    if let Some(h) = holder {
+        return Ok(obj(json!({ "held": false, "holder": h })));
     }
+    let seat = crate::session::resolve::listening_seat(&l);
+    held.push((conn, l));
+    drop(held);
+    crate::session::resolve::tell_listening(shared, seat.as_slice());
+    Ok(obj(json!({ "held": true })))
 }
 
 fn hosting(shared: &Shared, p: &Value) -> Result<Map<String, Value>, String> {

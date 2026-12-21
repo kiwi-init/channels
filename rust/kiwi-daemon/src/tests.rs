@@ -373,3 +373,52 @@ async fn agents_come_back_after_a_restart() {
     d.shared.stop();
     d.wait().await;
 }
+
+async fn reach_becomes(h: &agent::AgentHandle, want: &str) {
+    for _ in 0..500 {
+        if h.state.lock().unwrap().reach == Some(want) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("reach never became {want}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_socket_hold_other_than_a_session_one_makes_a_joined_seat_listening_while_its_caller_stays()
+ {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let spec = agent::AgentSpec {
+        channel: "main".into(),
+        agent: "wren".into(),
+        harness: "none".into(),
+        dir: "/w".into(),
+        ..Default::default()
+    };
+    let seat = agent::start(
+        spec,
+        &d.shared.hub,
+        d.shared.plugins.dialer.clone(),
+        d.shared.plugins.harness.clone(),
+    );
+    d.shared
+        .agents
+        .lock()
+        .unwrap()
+        .insert(("main".into(), "wren".into()), seat.clone());
+    let mut c = Client::new(h).await;
+    let held = c
+        .call(
+            "hold",
+            json!({ "channel": "main", "as": "wren", "kind": "hook", "session": "s1" }),
+        )
+        .await;
+    assert_eq!(held["held"], true);
+    reach_becomes(&seat, "listening").await;
+    drop(c);
+    reach_becomes(&seat, "unreachable").await;
+    d.shared.stop();
+    d.wait().await;
+}

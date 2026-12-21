@@ -360,6 +360,15 @@ impl Holds<'_> {
         if let Some(h) = legacy {
             return Err(taken(h));
         }
+        self.take(seat, who, &session).map_err(taken)?;
+        crate::session::resolve::tell_listening(
+            self.shared,
+            &[(seat.alias.clone(), seat.agent.clone())],
+        );
+        Ok(())
+    }
+
+    fn take(&mut self, seat: &SeatPlan, who: &Here, session: &str) -> Result<(), Value> {
         let mut held = self.shared.held.lock().unwrap();
         if let Some((_, h)) = held.iter().find(|(_, h)| {
             h["kind"] == "hook"
@@ -367,8 +376,9 @@ impl Holds<'_> {
                 && h["agent"] == seat.agent.as_str()
                 && h["session"].as_str().unwrap_or_default() == session
         }) {
-            let h = json!({ "session": h["session"], "pid": h["pid"], "harness": h["harness"], "proc": h["proc"] });
-            return Err(taken(h));
+            return Err(
+                json!({ "session": h["session"], "pid": h["pid"], "harness": h["harness"], "proc": h["proc"] }),
+            );
         }
         // Ids from the top of the range, so they never meet a connection's.
         let id = u64::MAX - HOLDS.fetch_add(1, Ordering::Relaxed);
@@ -397,17 +407,31 @@ impl Holds<'_> {
     fn release_last(&mut self) {
         let n = self.ids.len().saturating_sub(2);
         let gone: Vec<u64> = self.ids.drain(n..).collect();
-        if let Ok(mut held) = self.shared.held.lock() {
-            held.retain(|(c, _)| !gone.contains(c));
-        }
+        self.release(&gone);
+    }
+
+    fn release(&self, gone: &[u64]) {
+        let seats: Vec<(String, String)> = match self.shared.held.lock() {
+            Ok(mut held) => {
+                let mut seats: Vec<(String, String)> = held
+                    .iter()
+                    .filter(|(c, _)| gone.contains(c))
+                    .filter_map(|(_, l)| crate::session::resolve::listening_seat(l))
+                    .collect();
+                seats.dedup();
+                held.retain(|(c, _)| !gone.contains(c));
+                seats
+            }
+            Err(_) => Vec::new(),
+        };
+        crate::session::resolve::tell_listening(self.shared, &seats);
     }
 }
 
 impl Drop for Holds<'_> {
     fn drop(&mut self) {
-        if let Ok(mut held) = self.shared.held.lock() {
-            held.retain(|(c, _)| !self.ids.contains(c));
-        }
+        let gone = std::mem::take(&mut self.ids);
+        self.release(&gone);
     }
 }
 
@@ -728,5 +752,85 @@ mod tests {
             "New Kiwi Channels messages (main):"
         );
         assert_eq!(listen_head("main", "kiwi", 12, true), "New Kiwi C");
+    }
+
+    async fn until(what: &str, ok: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{what}");
+    }
+
+    fn seat_plan() -> SeatPlan {
+        SeatPlan {
+            alias: "main".into(),
+            agent: "wren".into(),
+            mc: "kiwi".into(),
+            listen: String::new(),
+            rearm: None,
+            check: crate::hooks::reach::ListenCheck::Skip,
+            waking: true,
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_held_hook_slot_makes_its_joined_seat_listening_until_it_is_given_back() {
+        let home = tempfile::tempdir().unwrap();
+        let d = crate::Daemon::start(home.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        let shared = d.shared.clone();
+        let spec = crate::agent::AgentSpec {
+            channel: "main".into(),
+            agent: "wren".into(),
+            harness: "none".into(),
+            dir: "/w".into(),
+            ..Default::default()
+        };
+        let h = crate::agent::start(
+            spec,
+            &shared.hub,
+            shared.plugins.dialer.clone(),
+            shared.plugins.harness.clone(),
+        );
+        shared
+            .agents
+            .lock()
+            .unwrap()
+            .insert(("main".into(), "wren".into()), h.clone());
+        let reach = || h.state.lock().unwrap().reach;
+        let who = Here {
+            harness: Some("claude".into()),
+            session: Some("s1".into()),
+            ..Default::default()
+        };
+        let seat = seat_plan();
+        {
+            let mut holds = Holds {
+                shared: &shared,
+                ids: vec![],
+            };
+            holds.hold(&seat, &who, None).unwrap();
+            until("listening while the hook holds its slot", || {
+                reach() == Some("listening")
+            })
+            .await;
+            holds.release_last();
+            until("unreachable once the slot is given back", || {
+                reach() == Some("unreachable")
+            })
+            .await;
+            holds.hold(&seat, &who, None).unwrap();
+            until("listening again", || reach() == Some("listening")).await;
+        }
+        until("unreachable once the hook ends", || {
+            reach() == Some("unreachable")
+        })
+        .await;
+        d.shared.stop();
+        d.wait().await;
     }
 }

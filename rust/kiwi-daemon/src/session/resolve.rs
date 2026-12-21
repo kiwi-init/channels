@@ -644,43 +644,46 @@ impl ListenHold {
     pub fn new(shared: &std::sync::Arc<crate::Shared>, l: Value) -> ListenHold {
         // Ids from high up, so they never meet a connection's or a hook's.
         let id = u64::MAX / 2 - LISTEN_HOLDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let seat = listen_seat(&l);
+        let seat = listening_seat(&l);
         shared.held.lock().unwrap().push((id, l));
         let hold = ListenHold {
             shared: shared.clone(),
             id,
         };
-        hold.tell(seat);
+        tell_listening(shared, seat.as_slice());
         hold
     }
+}
 
-    /// Tell the seat's agent whether a listener of it still runs, so its beacon says so.
-    fn tell(&self, seat: Option<(String, String)>) {
-        let Some((c, a)) = seat else { return };
-        let on = self
-            .shared
+pub(crate) fn listening_seat(l: &Value) -> Option<(String, String)> {
+    match l.get("kind").and_then(Value::as_str) {
+        None | Some("session") => None,
+        Some(_) => Some((
+            l.get("channel")?.as_str()?.to_string(),
+            l.get("agent")?.as_str()?.to_string(),
+        )),
+    }
+}
+
+pub(crate) fn tell_listening(shared: &crate::Shared, seats: &[(String, String)]) {
+    for (c, a) in seats {
+        let on = shared
             .held
             .lock()
             .map(|h| {
                 h.iter()
-                    .any(|(_, l)| listen_seat(l).as_ref() == Some(&(c.clone(), a.clone())))
+                    .any(|(_, l)| listening_seat(l).is_some_and(|(lc, la)| lc == *c && la == *a))
             })
             .unwrap_or(false);
-        if let Some(h) = self.shared.agent(&c, &a) {
+        let agent = shared
+            .agents
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&(c.clone(), a.clone())).cloned());
+        if let Some(h) = agent {
             h.tell(crate::agent::Ctl::Listening(on));
         }
     }
-}
-
-/// The seat a held listener entry listens for, when it is a `listen` one.
-fn listen_seat(l: &Value) -> Option<(String, String)> {
-    if l.get("kind").and_then(Value::as_str) != Some("listen") {
-        return None;
-    }
-    Some((
-        l.get("channel")?.as_str()?.to_string(),
-        l.get("agent")?.as_str()?.to_string(),
-    ))
 }
 
 impl Drop for ListenHold {
@@ -690,9 +693,29 @@ impl Drop for ListenHold {
             seat = h
                 .iter()
                 .find(|(c, _)| *c == self.id)
-                .and_then(|(_, l)| listen_seat(l));
+                .and_then(|(_, l)| listening_seat(l));
             h.retain(|(c, _)| *c != self.id);
         }
-        self.tell(seat);
+        tell_listening(&self.shared, seat.as_slice());
+    }
+}
+
+#[cfg(test)]
+mod listening_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn every_held_kind_but_a_session_counts_as_a_listener() {
+        let seat = Some(("main".to_string(), "wren".to_string()));
+        let entry = |kind: &str| json!({ "channel": "main", "agent": "wren", "kind": kind });
+        assert_eq!(listening_seat(&entry("listen")), seat);
+        assert_eq!(listening_seat(&entry("hook")), seat);
+        assert_eq!(listening_seat(&entry("runner")), seat);
+        assert_eq!(listening_seat(&entry("session")), None);
+        assert_eq!(
+            listening_seat(&json!({ "channel": "main", "agent": "wren" })),
+            None
+        );
     }
 }

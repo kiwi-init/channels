@@ -355,9 +355,11 @@ impl Harness for Supervised {
         Some(self.ended.clone())
     }
 
-    fn wake_via(&self, channel: &str, agent: &str) -> Option<kiwi_core::wake::WakeVia> {
-        let shared = self.runners.shared()?;
-        crate::seat_wake::joined_command(&shared, channel, agent)
+    fn joined_reach(&self, channel: &str, agent: &str) -> crate::agent::JoinedReach {
+        self.runners
+            .shared()
+            .map(|shared| crate::seat_wake::joined_reach(&shared, channel, agent))
+            .unwrap_or_default()
     }
 }
 
