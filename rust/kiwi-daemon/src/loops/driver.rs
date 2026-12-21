@@ -9,6 +9,7 @@ use super::{LoopSeat, Said, Stop, held_or_fail, hold_again};
 use crate::Shared;
 use crate::cmds::fail;
 use crate::doc_wakes::DocWakes;
+use crate::harness_path::HarnessPath;
 use crate::hooks::config;
 use crate::hooks::seats::key_of;
 use crate::session::tasks::TaskChange;
@@ -671,8 +672,9 @@ async fn run_session(
     .join("\n\n");
     let bin = which(recipe, &seat.env).ok_or_else(|| {
         fail(format!(
-            "{} isn't on your login shell's PATH",
-            recipe.program()
+            "{} isn't on your login shell's PATH: {}",
+            recipe.program(),
+            looked(&seat.env)
         ))
     })?;
     let argv = recipe.argv(&Launch {
@@ -722,29 +724,35 @@ async fn run_session(
     result
 }
 
-/// Finds the harness program: the caller's PATH, then the daemon's.
+/// Finds the harness program: the caller's PATH, the daemon's, the login shell's, then the
+/// usual install places.
 pub(crate) fn which(
     recipe: &dyn Recipe,
     env: &std::collections::BTreeMap<String, String>,
 ) -> Option<String> {
+    which_in(recipe, env, &HarnessPath::here())
+}
+
+pub(crate) fn which_in(
+    recipe: &dyn Recipe,
+    env: &std::collections::BTreeMap<String, String>,
+    at: &HarnessPath,
+) -> Option<String> {
     let kind = <kiwi_harness::HarnessKind as std::str::FromStr>::from_str(recipe.harness()).ok();
-    let caller = env.get("PATH").cloned().unwrap_or_default();
-    let daemon = std::env::var("PATH").unwrap_or_default();
-    let mut paths: Vec<&str> = Vec::new();
-    for p in [caller.as_str(), daemon.as_str()] {
-        if !p.is_empty() {
-            paths.push(p);
-        }
-    }
+    let caller = env.get("PATH").map(String::as_str);
     match kind {
-        Some(k) => k.which(&paths).map(|p| p.to_string_lossy().into_owned()),
-        None => paths
-            .iter()
-            .flat_map(|p| std::env::split_paths(p))
-            .map(|d| d.join(recipe.program()))
+        Some(k) => at.find(k, caller).map(|p| p.to_string_lossy().into_owned()),
+        None => at
+            .dirs(caller)
+            .into_iter()
+            .map(|d| PathBuf::from(d).join(recipe.program()))
             .find(|f| f.is_file())
             .map(|p| p.to_string_lossy().into_owned()),
     }
+}
+
+pub(crate) fn looked(env: &std::collections::BTreeMap<String, String>) -> String {
+    HarnessPath::here().looked(env.get("PATH").map(String::as_str))
 }
 
 #[allow(clippy::too_many_arguments)]

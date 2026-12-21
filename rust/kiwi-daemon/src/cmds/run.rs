@@ -1,5 +1,5 @@
 use super::join::{canonical_harness, env_of};
-use super::spawn::{find_harness, forwarded_extra_env, new_token};
+use super::spawn::{find_harness, forwarded_extra_env, looked_for_harness, new_token};
 use super::{Out, arg, done, fail, pos};
 use crate::agent::{AgentSpec, Ctl, SeatSpec};
 use crate::hooks::config;
@@ -834,8 +834,9 @@ async fn switch_impl(
     let kind = HarnessKind::from_str(harness).map_err(fail)?;
     if find_harness(kind, &caller_env).is_none() {
         return Err(fail(format!(
-            "{} isn't on your login shell's PATH",
-            kind.programs().join(" or ")
+            "{} isn't on your login shell's PATH: {}",
+            kind.programs().join(" or "),
+            looked_for_harness(&caller_env)
         )));
     }
 
@@ -979,8 +980,9 @@ async fn start_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let kind = HarnessKind::from_str(harness).map_err(fail)?;
     if find_harness(kind, &caller_env).is_none() {
         return Err(fail(format!(
-            "{} isn't on your login shell's PATH",
-            kind.programs().join(" or ")
+            "{} isn't on your login shell's PATH: {}",
+            kind.programs().join(" or "),
+            looked_for_harness(&caller_env)
         )));
     }
     let (alias, name) = resolve_seat_off_thread(shared, c, None, "").await?;

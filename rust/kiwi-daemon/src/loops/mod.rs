@@ -450,8 +450,9 @@ async fn prepare(shared: &Arc<Shared>, c: &CmdParams) -> Result<Result<LoopSeat,
     }
     if driver::which(recipe.as_ref(), &env).is_none() {
         return Err(fail(format!(
-            "{} isn't on your login shell's PATH",
-            recipe.program()
+            "{} isn't on your login shell's PATH: {}",
+            recipe.program(),
+            driver::looked(&env)
         )));
     }
     let model = arg(c, "model")

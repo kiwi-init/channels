@@ -5,6 +5,7 @@ use super::join::{
 use super::{Out, arg, done, fail, pos};
 use crate::Shared;
 use crate::agent::{AgentSpec, Ctl, SeatSpec};
+use crate::harness_path::HarnessPath;
 use crate::hooks::config;
 use crate::hooks::procs::Env;
 use crate::hooks::seats;
@@ -153,16 +154,11 @@ fn is_too_broad(dir: &Path, env: &Env) -> bool {
 }
 
 pub(crate) fn find_harness(kind: HarnessKind, env: &Env) -> Option<PathBuf> {
-    let caller_path = env.get("PATH").map(String::as_str).unwrap_or("");
-    let daemon_path = std::env::var("PATH").unwrap_or_default();
-    let mut paths = Vec::new();
-    if !caller_path.is_empty() {
-        paths.push(caller_path);
-    }
-    if !daemon_path.is_empty() {
-        paths.push(daemon_path.as_str());
-    }
-    kind.which(&paths)
+    HarnessPath::here().find(kind, env.get("PATH").map(String::as_str))
+}
+
+pub(crate) fn looked_for_harness(env: &Env) -> String {
+    HarnessPath::here().looked(env.get("PATH").map(String::as_str))
 }
 
 enum WorktreeOutcome {
@@ -853,8 +849,9 @@ async fn from_app(shared: &Arc<Shared>, c: &CmdParams, raw_code: &str) -> Out {
     let kind = HarnessKind::from_str(&pref.model.harness).map_err(fail)?;
     if find_harness(kind, &caller_env).is_none() {
         return Err(fail(format!(
-            "{} isn't installed on this computer",
-            kind.programs().join(" or ")
+            "{} isn't installed on this computer: {}",
+            kind.programs().join(" or "),
+            looked_for_harness(&caller_env)
         )));
     }
     std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
@@ -1043,11 +1040,16 @@ fn pick_model_for(
         named.push(programs);
     }
     if named.len() == 1 {
-        Err(format!("{} isn't installed on this computer", named[0]))
+        Err(format!(
+            "{} isn't installed on this computer: {}",
+            named[0],
+            looked_for_harness(env)
+        ))
     } else {
         Err(format!(
-            "none of {} is installed on this computer",
-            named.join(", ")
+            "none of {} is installed on this computer: {}",
+            named.join(", "),
+            looked_for_harness(env)
         ))
     }
 }
