@@ -68,7 +68,6 @@ export const APP_BEACON_MS = 60_000;
 const ANSWER_GAP_MS = 500;
 export const PRESENCE_SETTLE_MS = 3_000;
 const CHECKPOINT_RETRY_MS = 250;
-export const ROSTER_RETRY_MS = 2_000;
 export interface ChannelHandle {
   ch: ChannelLink;
   connection: Connection;
@@ -175,6 +174,9 @@ export class ChannelStore {
 
   private guardIn = false;
   private roomsIn = false;
+  private closed = false;
+  private rosterLoad: Promise<boolean> | null = null;
+  private rosterAgain: Promise<boolean> | null = null;
   private snapshotNext = nextSnapshotTry(0, 0);
   private snapshotBusy = false;
   private checksBusy = false;
@@ -368,12 +370,11 @@ export class ChannelStore {
   };
 
   refreshRoster = async (): Promise<void> => {
+    if (!(await this.loadRoster()) || !this.ch.isOwner || this.closed) return;
     try {
-      this.takeRoster(await this.ch.members());
-      this.rosterIn.value = true;
-      if (this.ch.isOwner && (await this.ch.rotateIfDue())) this.takeRoster(await this.ch.members());
+      if (await this.ch.rotateIfDue()) await this.loadRoster();
     } catch (err) {
-      this.onGone(err);
+      if (!this.closed) this.onGone(err);
     }
   };
 
@@ -389,6 +390,7 @@ export class ChannelStore {
   };
 
   open(): () => void {
+    this.closed = false;
     const stops = [
       effect(() => this.keepWarm()),
       effect(() => this.keepSealed()),
@@ -408,6 +410,7 @@ export class ChannelStore {
       this.presenceClock(),
     ];
     return () => {
+      this.closed = true;
       for (const stop of stops) stop();
     };
   }
@@ -446,16 +449,44 @@ export class ChannelStore {
   }
 
   private retryRoster(): () => void {
-    const timer = setInterval(() => void this.refreshRoster(), ROSTER_RETRY_MS);
-    return () => clearInterval(timer);
+    let stopped = false;
+    void untilOpen(
+      async () => {
+        if (!(await this.loadRoster())) throw new Error("the roster didn't load");
+      },
+      () => {},
+      () => stopped,
+    ).catch(() => {
+      // Stopped: the roster came in another way, the connection dropped, or the channel closed.
+    });
+    return () => {
+      stopped = true;
+    };
   }
 
-  private async loadRoster(): Promise<void> {
+  private loadRoster(): Promise<boolean> {
+    if (this.rosterLoad)
+      return (this.rosterAgain ??= this.rosterLoad.then(() => {
+        this.rosterAgain = null;
+        return this.loadRoster();
+      }));
+    const load = this.askRoster();
+    this.rosterLoad = load;
+    void load.then(() => (this.rosterLoad = null));
+    return load;
+  }
+
+  private async askRoster(): Promise<boolean> {
+    if (this.closed) return false;
     try {
-      this.takeRoster(await this.ch.members());
+      const next = await this.ch.members();
+      if (this.closed) return false;
+      this.takeRoster(next);
       this.rosterIn.value = true;
+      return true;
     } catch (err) {
-      this.onGone(err);
+      if (!this.closed) this.onGone(err);
+      return false;
     }
   }
 

@@ -15,7 +15,7 @@ export interface Planned {
 
 export interface OpenSteps {
   head: () => Promise<number>;
-  roster: () => Promise<void>;
+  roster: () => Promise<boolean | void>;
   requests: () => Promise<void>;
   rotate: () => Promise<boolean>;
   cache: () => Promise<OpenedCache | null>;
