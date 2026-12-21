@@ -199,7 +199,8 @@ impl Supervised {
     ) -> Result<SessionSpec, String> {
         let caller = ask.path.as_deref();
         let search = at.joined(caller);
-        let bin = at.find(kind, caller).ok_or_else(|| {
+        let found = ask.bin.clone().or_else(|| at.find(kind, caller));
+        let bin = found.ok_or_else(|| {
             format!(
                 "{} isn't installed on this computer: {}",
                 kind.label(),
@@ -553,7 +554,7 @@ mod tests {
         let at = HarnessPath {
             daemon: String::new(),
             login,
-            home: Some(tmp.join("home")),
+            usual: vec![tmp.join("home").join(".local").join("bin")],
         };
         s.spec_in(&a, kind, &at)
     }
@@ -618,6 +619,30 @@ mod tests {
             matches!((at(&caller), at(&local)), (Some(c), Some(l)) if c < l),
             "{path:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_binary_the_spawn_found_is_the_one_launched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let caller = tmp.path().join("caller");
+        put(&caller, "claude");
+        let carried = put(&tmp.path().join("found-at-spawn"), "claude");
+        let s = Supervised::start(
+            tmp.path().join("kiwi"),
+            Store::memory().unwrap(),
+            Default::default(),
+        );
+        let mut a = ask("claude", 1);
+        a.path = Some(caller.to_string_lossy().into_owned());
+        a.bin = Some(carried.clone());
+        let at = HarnessPath {
+            daemon: String::new(),
+            login: None,
+            usual: Vec::new(),
+        };
+        let spec = s.spec_in(&a, HarnessKind::Claude, &at).unwrap();
+        assert_eq!(spec.bin, carried);
     }
 
     #[cfg(unix)]

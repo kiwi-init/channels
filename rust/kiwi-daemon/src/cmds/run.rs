@@ -1,5 +1,5 @@
 use super::join::{canonical_harness, env_of};
-use super::spawn::{find_harness, forwarded_extra_env, looked_for_harness, new_token};
+use super::spawn::{find_harness, forwarded_extra_env, new_token};
 use super::{Out, arg, done, fail, pos};
 use crate::agent::{AgentSpec, Ctl, SeatSpec};
 use crate::hooks::config;
@@ -593,6 +593,7 @@ struct StartRunner {
     model: Option<String>,
     effort: Option<String>,
     session: Option<String>,
+    bin: PathBuf,
     caller_env: Env,
 }
 
@@ -751,6 +752,7 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
         brief: Some(brief.clone()),
         token: Some(token),
         path: req.caller_env.get("PATH").cloned(),
+        bin: Some(req.bin),
         extra_env: forwarded_extra_env(&req.caller_env),
         headless: true,
         lead,
@@ -832,13 +834,9 @@ async fn switch_impl(
     };
     let caller_env = env_of(c);
     let kind = HarnessKind::from_str(harness).map_err(fail)?;
-    if find_harness(kind, &caller_env).is_none() {
-        return Err(fail(format!(
-            "{} isn't on your login shell's PATH: {}",
-            kind.programs().join(" or "),
-            looked_for_harness(&caller_env)
-        )));
-    }
+    let bin = find_harness(kind, &caller_env, "isn't on your login shell's PATH")
+        .await
+        .map_err(fail)?;
 
     let how = stop_runner(shared, &alias, &name).await;
     let model = arg(c, "model")
@@ -880,6 +878,7 @@ async fn switch_impl(
                 model,
                 effort,
                 session: None,
+                bin,
                 caller_env,
             },
         )
@@ -930,9 +929,9 @@ async fn revive_all(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             Ok(k) => k,
             Err(_) => continue,
         };
-        if find_harness(kind, &caller_env).is_none() {
+        let Ok(bin) = find_harness(kind, &caller_env, "isn't installed").await else {
             continue;
-        }
+        };
         let worktree = shared.store.agents().ok().and_then(|rows| {
             rows.into_iter()
                 .find(|r| r.channel == e.alias && r.agent == e.as_)
@@ -950,6 +949,7 @@ async fn revive_all(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 model: e.model,
                 effort: e.effort,
                 session: e.session,
+                bin,
                 caller_env: caller_env.clone(),
             },
         )
@@ -978,13 +978,9 @@ async fn start_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let caller_env = env_of(c);
     let kind = HarnessKind::from_str(harness).map_err(fail)?;
-    if find_harness(kind, &caller_env).is_none() {
-        return Err(fail(format!(
-            "{} isn't on your login shell's PATH: {}",
-            kind.programs().join(" or "),
-            looked_for_harness(&caller_env)
-        )));
-    }
+    let bin = find_harness(kind, &caller_env, "isn't on your login shell's PATH")
+        .await
+        .map_err(fail)?;
     let (alias, name) = resolve_seat_off_thread(shared, c, None, "").await?;
     let model = arg(c, "model")
         .filter(|m| *m != "default")
@@ -1013,6 +1009,7 @@ async fn start_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             model,
             effort,
             session: None,
+            bin,
             caller_env,
         },
     )

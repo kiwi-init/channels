@@ -264,6 +264,7 @@ mod driver {
             model: None,
             effort: None,
             token: "t".into(),
+            bin: "/bin/claude".into(),
             env: [
                 ("PATH", "/bin"),
                 ("KIWI_SEAT_TOKEN", "secret"),
@@ -363,7 +364,7 @@ fn a_loop_harness_in_its_install_place_off_path_is_found() {
     let at = crate::harness_path::HarnessPath {
         daemon: String::new(),
         login: None,
-        home: Some(tmp.path().join("home")),
+        usual: vec![local.clone()],
     };
     for harness in ["claude", "gemini"] {
         let bin = local.join(harness);
@@ -371,7 +372,12 @@ fn a_loop_harness_in_its_install_place_off_path_is_found() {
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let recipe = recipe::recipe_for(harness, &env, tmp.path()).unwrap();
         assert_eq!(
-            super::driver::which_in(recipe.as_ref(), &env, &at),
+            super::driver::which_in(
+                recipe.harness(),
+                recipe.program(),
+                env.get("PATH").map(String::as_str),
+                &at
+            ),
             Some(bin.to_string_lossy().into_owned())
         );
     }

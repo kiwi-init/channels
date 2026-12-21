@@ -50,6 +50,7 @@ pub struct LoopSeat {
     pub token: String,
     /// The environment of the command that started the loop, for the sessions it launches.
     pub env: BTreeMap<String, String>,
+    pub bin: String,
 }
 
 /// What the owner of a loop can tell it: stop, and whether a session is running (a session
@@ -448,13 +449,9 @@ async fn prepare(shared: &Arc<Shared>, c: &CmdParams) -> Result<Result<LoopSeat,
             recipe.label()
         )));
     }
-    if driver::which(recipe.as_ref(), &env).is_none() {
-        return Err(fail(format!(
-            "{} isn't on your login shell's PATH: {}",
-            recipe.program(),
-            driver::looked(&env)
-        )));
-    }
+    let bin = driver::find_program(recipe.as_ref(), &env)
+        .await
+        .map_err(fail)?;
     let model = arg(c, "model")
         .filter(|m| *m != "default")
         .map(str::to_string);
@@ -468,6 +465,7 @@ async fn prepare(shared: &Arc<Shared>, c: &CmdParams) -> Result<Result<LoopSeat,
         effort,
         token: new_token()?,
         env,
+        bin,
     }))
 }
 

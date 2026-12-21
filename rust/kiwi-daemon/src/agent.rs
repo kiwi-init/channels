@@ -59,6 +59,8 @@ pub struct AgentSpec {
     #[serde(skip)]
     pub path: Option<String>,
     #[serde(skip)]
+    pub bin: Option<PathBuf>,
+    #[serde(skip)]
     pub extra_env: Vec<(String, String)>,
     #[serde(skip)]
     pub headless: bool,
@@ -93,6 +95,8 @@ pub struct WakeAsk {
     pub token: Option<String>,
     #[serde(skip)]
     pub path: Option<String>,
+    #[serde(skip)]
+    pub bin: Option<PathBuf>,
     #[serde(skip)]
     pub relay: Option<String>,
     #[serde(skip)]
@@ -550,13 +554,17 @@ async fn run(
                         why: std::mem::take(&mut wake_why),
                         token: h.spec.token.clone(),
                         path: h.spec.path.clone(),
+                        bin: h.spec.bin.clone(),
                         relay: h.spec.seat.as_ref().map(|seat| seat.relay.clone()),
                         extra_env: h.spec.extra_env.clone(),
                         headless: h.spec.headless,
                         lead: h.spec.lead,
                     }
                 };
-                let ok = harness.wake(ask.clone());
+                let waking = (harness.clone(), ask.clone());
+                let ok = crate::codex_queue::off_thread(move || waking.0.wake(waking.1))
+                    .await
+                    .unwrap_or_else(|| Err("starting the harness took longer than the daemon waits".to_string()));
                 let mut s = h.state.lock().unwrap();
                 s.wakes += 1;
                 s.last_wake = Some(json!({ "at": crate::store::now_ms(), "why": ask.why, "unread": ask.unread, "ok": ok.is_ok(),
