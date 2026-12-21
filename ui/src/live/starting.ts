@@ -5,13 +5,30 @@ import type { Channel, Person } from "~/model"
 
 const STARTING_MS = 60_000
 
-function markStarting(people: Person[], ends: Ends, since: number, now = Math.max(since, Date.now())): { people: Person[]; until: number | null } {
+const graceLeft = (joined: number, wall = Date.now()): number => Math.min(STARTING_MS, joined + STARTING_MS - wall)
+
+function graces(): (people: Person[], now: number) => (name: string) => number {
+  let seen = new Map<string, { joined: number; until: number }>()
+  return (people, now) => {
+    seen = new Map(
+      people.flatMap((p) => {
+        if (p.kind !== "agent") return []
+        const was = seen.get(p.name)
+        return [[p.name, was?.joined === p.joined ? was : { joined: p.joined, until: now + graceLeft(p.joined) }] as const]
+      })
+    )
+    return (name) => seen.get(name)?.until ?? now
+  }
+}
+
+function markStarting(people: Person[], ends: Ends, graceOf: ReturnType<typeof graces>, since: number, now = Math.max(since, performance.now())): { people: Person[]; until: number | null } {
+  const untilOf = graceOf(people, now)
   let until: number | null = null
   const marked = people.map((p) => {
-    const settles = p.joined + STARTING_MS
-    if (p.kind !== "agent" || settles <= now) return p
+    const settles = untilOf(p.name)
+    if (settles <= now) return p
     const fresh: Person = { ...p, starting: true }
-    if (stateIn(ends, fresh, now).kind !== "starting") return p
+    if (stateIn(ends, fresh).kind !== "starting") return p
     until = Math.min(until ?? settles, settles)
     return fresh
   })
@@ -19,11 +36,12 @@ function markStarting(people: Person[], ends: Ends, since: number, now = Math.ma
 }
 
 export function useStarting(people: Person[], facts: NonNullable<Channel["facts"]>, turns: NonNullable<Channel["turns"]>): Person[] {
-  const [now, setNow] = useState(() => Date.now())
-  const { people: marked, until } = useMemo(() => markStarting(people, { facts, turns }, now), [people, facts, turns, now])
+  const [graceOf] = useState(graces)
+  const [now, setNow] = useState(() => performance.now())
+  const { people: marked, until } = useMemo(() => markStarting(people, { facts, turns }, graceOf, now), [people, facts, turns, graceOf, now])
   useEffect(() => {
     if (until === null) return
-    const timer = setTimeout(() => setNow(Math.max(until, Date.now())), Math.max(0, until - Date.now()))
+    const timer = setTimeout(() => setNow(Math.max(until, performance.now())), Math.max(0, until - performance.now()))
     return () => clearTimeout(timer)
   }, [until])
   return marked

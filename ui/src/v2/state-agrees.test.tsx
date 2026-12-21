@@ -201,6 +201,70 @@ describe("an agent stops being new at one moment, for every place that shows it"
     expect(jest.getTimerCount()).toBe(0)
   })
 
+  const deafLead = (joined: number) => [agent("atlas", { presence: "offline", deaf: true, joined })]
+  const starting = () => people[0]?.starting === true
+
+  test("a join time ahead of this computer's clock counts as joined now", async () => {
+    await show(deafLead(NOW + 10 * 60_000))
+    await pass(59_999)
+    expect(starting()).toBe(true)
+    await pass(1)
+    expect(starting()).toBe(false)
+    expect(words()).toMatchObject({ chip: "not listening", restart: true })
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
+  test("a clock set back doesn't make an agent new for longer, or new again", async () => {
+    await show(deafLead(NOW))
+    await pass(30_000)
+    jest.setSystemTime(NOW - 60 * 60_000)
+    await show([agent("atlas", { joined: NOW })])
+    expect(starting()).toBe(false)
+    await show(deafLead(NOW))
+    await pass(29_999)
+    expect(starting()).toBe(true)
+    await pass(1)
+    expect(starting()).toBe(false)
+    await show(deafLead(NOW))
+    expect(starting()).toBe(false)
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
+  test("new input while an agent is starting doesn't start its minute again", async () => {
+    const joined = NOW + 10 * 60_000
+    await show(deafLead(joined))
+    await pass(25_000)
+    await show(deafLead(joined))
+    await pass(25_000)
+    await show(deafLead(joined))
+    await pass(9_999)
+    expect(starting()).toBe(true)
+    await pass(1)
+    expect(starting()).toBe(false)
+    await show(deafLead(joined))
+    expect(starting()).toBe(false)
+  })
+
+  test("an agent first seen a minute after it joined is never starting, even if the clock goes back", async () => {
+    await show(deafLead(NOW - 60_000))
+    expect(starting()).toBe(false)
+    jest.setSystemTime(NOW - 60_000)
+    await show(deafLead(NOW - 60_000))
+    expect(starting()).toBe(false)
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
+  test("an agent that left and joined again gets a minute of its own", async () => {
+    await show(deafLead(NOW))
+    await pass(60_000)
+    expect(starting()).toBe(false)
+    await show([])
+    await show(deafLead(NOW + 60_000))
+    expect(starting()).toBe(true)
+    await pass(60_000)
+    expect(starting()).toBe(false)
+  })
+
   test("a timer waits only while an agent is starting, and goes with its component", async () => {
     const old = agent("old", { presence: "offline" })
     await show([old, agent("here", { joined: NOW }), agent("asleep", { presence: "offline", wakes: true, joined: NOW }), agent("jow", { kind: "human", presence: "offline", joined: NOW })])
