@@ -13,7 +13,7 @@ const CLIP = 280
 const QUESTION_CLIP = 1200
 const OPTIONS_SHOWN = 4
 
-type Source = Pick<Channel, "code" | "title" | "lead" | "people" | "asks" | "specs" | "tasks" | "nicknames" | "loading">
+type Source = Pick<Channel, "code" | "title" | "lead" | "people" | "asks" | "specs" | "tasks" | "nicknames" | "loading" | "facts" | "turns">
 
 function clip(text: string, max = CLIP): string {
   const line = text.replace(/\s+/g, " ").trim()
@@ -54,7 +54,7 @@ function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct }
   }
 }
 
-const AGENT_ORDER: Record<HomeAgent["state"], number> = { working: 0, waiting: 1, idle: 2, away: 3 }
+const AGENT_ORDER: Record<HomeAgent["state"], number> = { working: 0, waiting: 1, idle: 2, deaf: 3, away: 4 }
 
 function agentOf(c: Source, { person: p, state }: Crew["agents"][number]): HomeAgent {
   const live = liveOf(p)
@@ -66,7 +66,7 @@ function agentOf(c: Source, { person: p, state }: Crew["agents"][number]): HomeA
     nick: nickname(c, p.name),
     person: p,
     state,
-    doing: live?.text ?? (state === "away" ? t("doing.offline") : restOf(p)),
+    doing: state === "away" ? t("doing.offline") : state === "deaf" ? t("doing.deaf.short") : (live?.text ?? restOf(p)),
     ...(live?.since ? { since: live.since } : {}),
     task: task ? { id: task.id, title: wordsPlain(task.title, c.nicknames) } : null,
   }

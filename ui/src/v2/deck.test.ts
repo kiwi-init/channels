@@ -1,27 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import type { Person, QuestionAsk } from "~/model"
+import type { QuestionAsk } from "~/model"
 import { askDelete, commitHeld, deleteWithUndo, undoHeld } from "~/chat/editing"
-import { leadPulse, openDecisions, optionParts } from "~/v2/parts"
+import { openDecisions, optionParts } from "~/v2/parts"
 import { wrote } from "~/words"
-
-const lead = (more: Partial<Person> = {}): Pick<Person, "presence" | "activity" | "reach" | "wakes"> => ({ presence: "online", ...more })
-
-describe("the orchestrator's state above the composer", () => {
-  test("working wins while it runs a tool, and a listening one says so", () => {
-    expect(leadPulse(lead({ activity: { state: "working", tool: "Edit" } }))).toBe("working")
-    expect(leadPulse(lead({ reach: "listening", activity: { state: "waiting" } }))).toBe("listening")
-  })
-
-  test("one that a message wakes is asleep, not off", () => {
-    expect(leadPulse(lead({ presence: "offline", wakes: true }))).toBe("asleep")
-    expect(leadPulse(lead({ presence: "away", reach: "wakes" }))).toBe("asleep")
-  })
-
-  test("gone with nothing to wake it is off, and an unknown activity is unsure", () => {
-    expect(leadPulse(lead({ presence: "offline" }))).toBe("off")
-    expect(leadPulse(lead({ activity: { state: "unknown" } }))).toBe("unsure")
-  })
-})
 
 const ask = (id: string, more: Partial<QuestionAsk> = {}): QuestionAsk => ({
   kind: "question",

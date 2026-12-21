@@ -1,22 +1,36 @@
-import { liveOf } from "~/doing"
-import type { Channel, HomeAgent, HomeChannel, Person } from "~/model"
+import { neverState, stateIn, type AgentState } from "~/agent-state"
+import type { Channel, HomeAgent, HomeChannel } from "~/model"
 import { nickname } from "~/names"
 
 export interface Crew extends Pick<HomeChannel, "lead" | "leadName"> {
   agents: Pick<HomeAgent, "name" | "person" | "state">[]
 }
 
-function stateOf(p: Person): HomeAgent["state"] {
-  if (p.presence === "offline") return "away"
-  const live = liveOf(p)
-  return live?.busy ? "working" : live ? "waiting" : "idle"
+function homeState(state: AgentState): HomeAgent["state"] {
+  switch (state.kind) {
+    case "working":
+    case "waiting":
+    case "deaf":
+      return state.kind
+    case "ended":
+    case "off":
+      return "away"
+    case "unarmed":
+    case "limit":
+    case "unsure":
+    case "listening":
+    case "asleep":
+      return "idle"
+    default:
+      return neverState(state)
+  }
 }
 
-export function crewOf(c: Pick<Channel, "lead" | "people" | "nicknames">): Crew {
+export function crewOf(c: Pick<Channel, "lead" | "people" | "nicknames" | "facts" | "turns">): Crew {
   const lead = c.lead ?? null
   return {
     lead,
     leadName: lead ? nickname(c, lead) : null,
-    agents: c.people.filter((p) => p.kind === "agent" && !p.you && !p.left).map((p) => ({ name: p.name, person: p, state: stateOf(p) })),
+    agents: c.people.filter((p) => p.kind === "agent" && !p.you && !p.left).map((p) => ({ name: p.name, person: p, state: homeState(stateIn(c, p)) })),
   }
 }

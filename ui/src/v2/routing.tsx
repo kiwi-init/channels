@@ -21,7 +21,7 @@ import {
 } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
-import { liveOf } from "~/doing"
+import { endedWhy, isDown, stateIn } from "~/agent-state"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { composing } from "~/chat/send-keys"
@@ -35,7 +35,8 @@ import { kitOf, spawnChoices } from "~/live/harness-rows"
 import type { Channel, Person } from "~/model"
 import { shown } from "~/names"
 import { useApp } from "~/nav"
-import { agentsOf, endedWhy, roleWord } from "~/v2/agents"
+import { agentsOf, roleWord } from "~/v2/agents"
+import { lineOf } from "~/v2/lead-state"
 import { rankMove } from "~/v2/arrows"
 import { customRoles, makeUndo, type Undoable } from "~/v2/route-undo"
 import { areasFrom, freeName, isSentence, nameFrom, roleSlug, suggestedRoles } from "~/v2/role-words"
@@ -65,17 +66,17 @@ function readSkips(code: string): string[] {
   }
 }
 
-const STATE_WORDS = { off: () => t("v2.route.off"), busy: () => t("v2.route.busy"), free: () => t("v2.route.free") } as const
-
 const targetId = (target: Target): string => (target.kind === "agent" ? `a:${target.person.name}` : `h:${target.id}`)
 
 const targetName = (target: Target): string => (target.kind === "agent" ? shown(target.person) : harnessName(target.id))
 
 const groupOf = (target: Target): Group => (target.kind === "agent" ? "agent" : "harness")
 
-function agentState(person: Person): "off" | "busy" | "free" {
-  if (person.presence === "offline") return "off"
-  return liveOf(person)?.busy ? "busy" : "free"
+function routeWord(channel: Channel, person: Person): string {
+  const state = stateIn(channel, person)
+  if (state.kind === "working") return t("v2.route.busy")
+  const { tone, word } = lineOf(state)
+  return tone === "off" || tone === "trouble" ? word : t("v2.route.free")
 }
 
 function placed<T>(list: readonly T[], item: T, at: number): T[] {
@@ -441,8 +442,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   }
   const cardMeta = (target: Target): string => {
     if (target.kind === "harness") return target.installed ? t("v2.route.ondemand") : t("v2.agents.missing", { harness: targetName(target) })
-    const state = agentState(target.person)
-    return [STATE_WORDS[state](), target.person.harness ? harnessName(target.person.harness) : undefined].filter(Boolean).join(" · ")
+    return [routeWord(channel, target.person), target.person.harness ? harnessName(target.person.harness) : undefined].filter(Boolean).join(" · ")
   }
   const gapAt = (role: RoleName, group: Group, i: number): boolean => !!held && card?.over === role && card.at === i && groupOf(held) === group
   const gap = (role: RoleName, group: Group, i: number) => (gapAt(role, group, i) ? <div className="v2-hand-gap" aria-hidden="true" /> : null)
@@ -501,13 +501,13 @@ export function RoutingPage({ channel }: { channel: Channel }) {
                 {agents.map((p, i) => {
                   const id = `a:${p.name}`
                   const target = byId.get(id)!
-                  const state = agentState(p)
+                  const down = isDown(stateIn(channel, p))
                   return (
                     <li key={id} className="v2-hand-slot">
                       {gap(role, "agent", i)}
                       <div
                         data-row={`${role}|agent|${id}`}
-                        className={cx("v2-hand-row", landed === `${role}|${id}` && "is-landed", card?.id === id && card.from === role && "is-lifted", state === "off" && "is-off")}
+                        className={cx("v2-hand-row", landed === `${role}|${id}` && "is-landed", card?.id === id && card.from === role && "is-lifted", down && "is-off")}
                         title={t("v2.hand.drag", { name: shown(p) })}
                         tabIndex={0}
                         aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Home Alt+End Delete"
@@ -517,7 +517,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
                         <span className="v2-hand-rank num">{i + 1}</span>
                         <HarnessLogo harness={p.harness} size={14} />
                         <span className="v2-hand-row-name">{shown(p)}</span>
-                        <span className={cx("v2-hand-row-meta", state === "busy" && "is-live")}>{STATE_WORDS[state]()}</span>
+                        <span className={cx("v2-hand-row-meta", stateIn(channel, p).kind === "working" && "is-live")}>{routeWord(channel, p)}</span>
                         <button type="button" className="v2-glyph-btn v2-hand-x" aria-label={t("v2.route.disconnect", { role: roleWord(role), target: shown(p) })} onClick={() => toggle(role, target)}>
                           <Icon name="close" size={10} />
                         </button>
@@ -613,13 +613,13 @@ export function RoutingPage({ channel }: { channel: Channel }) {
         {targets.map((target, i) => {
           const id = targetId(target)
           const on = dealt(picked, target)
-          const state = target.kind === "agent" ? agentState(target.person) : null
+          const down = target.kind === "agent" && isDown(stateIn(channel, target.person))
           const where = roleNames.filter((r) => dealt(r, target)).map(roleWord)
           return (
             <button
               key={id}
               type="button"
-              className={cx("v2-hand-card", on && "is-on", state === "off" && "is-off", target.kind === "harness" && "is-spawn", card?.id === id && !card.from && "is-lifted")}
+              className={cx("v2-hand-card", on && "is-on", down && "is-off", target.kind === "harness" && "is-spawn", card?.id === id && !card.from && "is-lifted")}
               style={fan(i, targets.length)}
               aria-pressed={on}
               aria-description={t("v2.route.connect", { role: roleWord(picked), target: targetName(target) })}
@@ -629,7 +629,8 @@ export function RoutingPage({ channel }: { channel: Channel }) {
               }}
             >
               <HarnessLogo harness={target.kind === "agent" ? target.person.harness : target.id} size={22} />
-              <span className="v2-hand-card-name">{targetName(target)}</span> <span className={cx("v2-hand-card-meta", state === "busy" && "is-live")}>{cardMeta(target)}</span>{" "}
+              <span className="v2-hand-card-name">{targetName(target)}</span>{" "}
+              <span className={cx("v2-hand-card-meta", target.kind === "agent" && stateIn(channel, target.person).kind === "working" && "is-live")}>{cardMeta(target)}</span>{" "}
               <span className="v2-hand-card-where">{where.length ? where.join(", ") : t("v2.hand.none")}</span>
             </button>
           )

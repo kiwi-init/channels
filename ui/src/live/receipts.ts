@@ -2,6 +2,7 @@ import { ignored, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { MAIN, placeKey, taskId, type ChannelState } from "@kiwi/core/state.ts"
 import { onItOf, receiptOf, waitsOf, type Behind, type Busy, type Marks, type OnIt, type Reached, type Receipt, type Waits } from "@kiwi/core/receipts.ts"
 import { roomOfMessage } from "@kiwi/app/rooms.ts"
+import type { AgentState } from "~/agent-state"
 import { liveOf } from "~/doing"
 import { span, t } from "~/i18n/i18n"
 import type { Message, Person } from "~/model"
@@ -96,8 +97,11 @@ export function withReceipts(messages: Message[], receipts: ReadonlyMap<number, 
   })
 }
 
-export function reachedOf(online: ReadonlyMap<string, unknown>, asleep: readonly string[], answered: boolean): (name: string) => Reached | null {
-  return (name) => (online.has(name) ? "here" : asleep.includes(name) ? "asleep" : answered ? "silent" : null)
+export function reachedOf(online: ReadonlyMap<string, unknown>, agent: (name: string) => AgentState | undefined, answered: boolean): (name: string) => Reached | null {
+  return (name) => {
+    const kind = agent(name)?.kind
+    return online.has(name) || kind === "asleep" ? "here" : kind === "deaf" ? "asleep" : answered ? "silent" : null
+  }
 }
 
 export function busyOf(people: readonly Person[]): (name: string) => Busy | null {

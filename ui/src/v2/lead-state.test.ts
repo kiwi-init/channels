@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import "~/i18n/en/v2"
+import { agentStateOf } from "~/agent-state"
 import type { Person } from "~/model"
-import { leadLine, tally } from "~/v2/lead-state"
+import { lineOf, tally } from "~/v2/lead-state"
 import { leadStateOf } from "~/v2/parts"
 
 const NOW = 10_000_000
@@ -20,6 +21,8 @@ const lead = (more: Partial<Person> = {}): Person => ({
   ...more,
 })
 
+const leadLine = (person: Person, ended: string | null, now: number) => lineOf(agentStateOf(person, ended, now))
+
 describe("the top bar says whether the orchestrator is there, without a message", () => {
   test("online and listening reads as listening", () => {
     expect(leadLine(lead(), null, NOW)).toEqual({ tone: "listening", word: "listening" })
@@ -35,11 +38,11 @@ describe("the top bar says whether the orchestrator is there, without a message"
 
   test("offline, or ended with a reason, reads as off", () => {
     expect(leadLine(lead({ presence: "offline" }), null, NOW).tone).toBe("off")
-    expect(leadLine(lead(), "its session ended", NOW)).toMatchObject({ tone: "off", why: "its session ended" })
+    expect(leadLine(lead(), "its session ended", NOW)).toEqual({ tone: "off", word: "Ended · its session ended" })
   })
 
-  test("online but not listening, or at its limit, is trouble with the reason", () => {
-    expect(leadLine(lead({ deaf: true }), null, NOW).tone).toBe("trouble")
+  test("not listening, or at its limit, is trouble with the reason", () => {
+    expect(leadLine(lead({ presence: "offline", deaf: true }), null, NOW)).toEqual({ tone: "trouble", word: "not listening", why: "not listening: messages won't wake it" })
     expect(leadLine(lead({ activity: { state: "idle", limit: "usage limit until 18:00" } }), null, NOW)).toMatchObject({ tone: "trouble", why: "usage limit until 18:00" })
   })
 
@@ -52,6 +55,7 @@ describe("a channel's row knows when its orchestrator is off", () => {
   test("working, away, or nothing to say", () => {
     expect(leadStateOf("atlas", [{ name: "atlas", state: "working" }])).toBe("working")
     expect(leadStateOf("atlas", [{ name: "atlas", state: "away" }])).toBe("off")
+    expect(leadStateOf("atlas", [{ name: "atlas", state: "deaf" }])).toBe("deaf")
     expect(leadStateOf("atlas", [{ name: "atlas", state: "idle" }])).toBeNull()
     expect(leadStateOf(null, [])).toBeNull()
   })

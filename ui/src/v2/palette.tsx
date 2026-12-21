@@ -3,7 +3,7 @@ import "~/i18n/en/shell-later"
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 
-import { liveOf } from "~/doing"
+import { stateIn } from "~/agent-state"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
@@ -11,12 +11,13 @@ import { Icon } from "~/kit/icons"
 import { ago } from "~/kit/time"
 import { Title } from "~/kit/title"
 import { composing } from "~/chat/send-keys"
-import { memberOf, type Channel, type HomeAct, type HomeChannel } from "~/model"
+import { memberOf, type Channel, type HomeAct, type HomeChannel, type Person } from "~/model"
 import { useApp, useGo, useOpenToType } from "~/nav"
 import { nickname, seatRoot, shown } from "~/names"
 import { versionsHere } from "~/palette/versions-here"
 import { personGo } from "~/person-go"
 import { shownAgents } from "~/v2/agents"
+import { lineOf } from "~/v2/lead-state"
 import { projectCards, roomsOf, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
 import { earlierOf, humansOf, presenceWord } from "~/v2/people"
 import { ranked } from "~/v2/palette-rank"
@@ -95,6 +96,11 @@ export function needsItems(home: readonly HomeChannel[], here: string | null, an
   )
 }
 
+function agentNote(channel: Channel, person: Person): string {
+  const state = stateIn(channel, person)
+  return state.kind === "listening" && person.harness ? harnessName(person.harness) : lineOf(state).word
+}
+
 function usePaletteItems(channel: Channel | null, close: () => void): PaletteItem[] {
   const { app, nav } = useApp()
   const go = useGo()
@@ -143,7 +149,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
         group: "people",
         title: shown(person),
         text: `${shown(person)} ${person.name}`,
-        note: person.you ? t("shell.sidebar.you") : person.kind === "agent" ? (liveOf(person)?.text ?? (person.harness ? harnessName(person.harness) : t("v2.agents.off"))) : presenceWord(person),
+        note: person.you ? t("shell.sidebar.you") : person.kind === "agent" ? agentNote(channel, person) : presenceWord(person),
         lead: <Avatar person={person} size="sm" />,
         run: () => {
           close()

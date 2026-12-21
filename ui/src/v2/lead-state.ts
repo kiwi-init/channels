@@ -1,40 +1,38 @@
-import { unarmedAlert } from "@kiwi/core/protocol.ts"
-
-import { liveOf } from "~/doing"
+import { neverState, type AgentState } from "~/agent-state"
 import { t } from "~/i18n/i18n"
-import type { Person } from "~/model"
-import { leadPulse, type Pulse } from "~/v2/parts"
 
-type LeadTone = Pulse | "trouble"
-
-export interface LeadLine {
-  tone: LeadTone
+export interface StateLine {
+  tone: "working" | "listening" | "asleep" | "unsure" | "off" | "trouble"
   word: string
   since?: number
   why?: string
 }
 
-const WORDS: Record<Exclude<Pulse, "working">, () => string> = {
-  listening: () => t("v2.lead.listening"),
-  asleep: () => t("v2.lead.asleep"),
-  unsure: () => t("v2.lead.unsure"),
-  off: () => t("v2.lead.off"),
-}
-
-export function leadLine(person: Person, ended: string | null, now = Date.now()): LeadLine {
-  if (ended) return { tone: "off", word: WORDS.off(), why: ended }
-  const pulse = leadPulse(person)
-  if (pulse !== "off") {
-    const unarmed = unarmedAlert(person.unarmed, now)
-    if (unarmed) return { tone: "trouble", word: t("shell.sidebar.unarmed.short"), why: unarmed }
-    if (person.deaf) return { tone: "trouble", word: t("doing.deaf.short"), why: t("doing.deaf") }
-    if (person.activity?.limit) return { tone: "trouble", word: t("v2.agents.limit"), why: person.activity.limit }
+export function lineOf(state: AgentState): StateLine {
+  switch (state.kind) {
+    case "ended":
+      return { tone: "off", word: t("v2.agents.ended", { why: state.why }) }
+    case "deaf":
+      return { tone: "trouble", word: t("doing.deaf.short"), why: t("doing.deaf") }
+    case "unarmed":
+      return { tone: "trouble", word: t("shell.sidebar.unarmed.short"), why: state.why }
+    case "limit":
+      return { tone: "trouble", word: t("v2.agents.limit"), why: state.why }
+    case "working":
+      return { tone: "working", word: state.text, ...(state.since ? { since: state.since } : {}) }
+    case "waiting":
+      return { tone: "listening", word: state.text }
+    case "unsure":
+      return { tone: "unsure", word: t("doing.unknown") }
+    case "listening":
+      return { tone: "listening", word: t("v2.lead.listening") }
+    case "asleep":
+      return { tone: "asleep", word: t("v2.lead.asleep") }
+    case "off":
+      return { tone: "off", word: t("v2.lead.off") }
+    default:
+      return neverState(state)
   }
-  if (pulse === "working") {
-    const live = liveOf(person)
-    return { tone: "working", word: live?.text ?? t("doing.thinking"), ...(live?.since ? { since: live.since } : {}) }
-  }
-  return { tone: pulse, word: WORDS[pulse]() }
 }
 
 export function tally(ms: number): string {

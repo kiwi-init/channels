@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
-import { endedKey, endedNow } from "@kiwi/core/finished.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
 import { NO_AREA, type Score } from "@kiwi/core/outcomes.ts"
 import { prefFor, ROLE_NAMES, rolesOf } from "@kiwi/core/roles.ts"
@@ -8,11 +7,11 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { taskId } from "@kiwi/core/state.ts"
 
-import { unarmedAlert } from "@kiwi/core/protocol.ts"
-import { liveOf, unsureOf } from "~/doing"
+import { stateIn, UNARMED_TICK_MS, type AgentState } from "~/agent-state"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
+import { lineOf } from "~/v2/lead-state"
 import { makeHolds, stillStarting, type Held, type Starting } from "~/v2/agent-holds"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Title } from "~/kit/title"
@@ -76,7 +75,7 @@ function Undo({ name, onUndo }: { name: string; onUndo: () => void }) {
   )
 }
 
-export function limitOf(person: Pick<Person, "activity" | "presence">, ended?: string | null): string | null {
+export function limitOf(person: Pick<Person, "activity" | "presence">, ended?: boolean): string | null {
   return ended || person.presence === "offline" ? null : (person.activity?.limit ?? null)
 }
 
@@ -96,20 +95,12 @@ function SwitchHarness({ person, onSwitch }: { person: Person; onSwitch: (harnes
   )
 }
 
-function healthOf(person: Person, now = Date.now()): { short: string; long: string; loud: boolean } | null {
-  if (person.kind !== "agent" || person.presence === "offline") return null
-  const unarmed = unarmedAlert(person.unarmed, now)
-  if (unarmed) return { short: t("shell.sidebar.unarmed.short"), long: t("shell.sidebar.unarmed", { why: unarmed }), loud: true }
-  if (person.deaf) return { short: t("doing.deaf.short"), long: t("doing.deaf"), loud: true }
-  if (unsureOf(person)) return { short: t("doing.unknown"), long: t("doing.unknown"), loud: false }
-  return null
-}
+const ON_TASK: ReadonlySet<AgentState["kind"]> = new Set(["working", "waiting", "listening", "asleep"])
 
 function AgentRow({
   channel,
   person,
   lead,
-  ended,
   on,
   held,
   onStop,
@@ -119,7 +110,6 @@ function AgentRow({
   channel: Channel
   person: Person
   lead: boolean
-  ended?: string | null
   on?: Task | undefined
   held?: Held | undefined
   onStop?: () => void
@@ -130,28 +120,20 @@ function AgentRow({
   const nav = useNav()
   const { actions } = useAct()
   const now = useNow(person.unarmed ? UNARMED_TICK_MS : null)
-  const limit = limitOf(person, ended)
-  const health = ended || limit ? null : healthOf(person, now)
-  const live = ended || limit || health?.loud ? undefined : liveOf(person)
-  const working = !!live?.busy
-  const off = !!ended || person.presence === "offline"
+  const state = stateIn(channel, person, now)
+  const line = lineOf(state)
+  const limit = limitOf(person, state.kind === "ended")
+  const working = state.kind === "working"
+  const off = state.kind === "ended" || person.presence === "offline"
   const meta = held
     ? held.kind === "stop"
       ? t("v2.agents.stopping")
       : t("v2.agents.switching")
-    : ended
-      ? t("v2.agents.ended", { why: ended })
-      : limit
-        ? t("v2.agents.limit")
-        : health
-          ? health.short
-          : live
-            ? live.text
-            : off
-              ? t("v2.agents.off")
-              : ((lead ? t("v2.agents.coordinator") : person.role) ?? person.model ?? (person.harness ? harnessName(person.harness) : undefined))
+    : state.kind === "listening"
+      ? ((lead ? t("v2.agents.coordinator") : person.role) ?? person.model ?? (person.harness ? harnessName(person.harness) : undefined))
+      : line.word
   const detail = [
-    health?.long,
+    line.why,
     [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · "),
     [person.machine, machineLine(person)].filter(Boolean).join(" · "),
     person.specs,
@@ -182,12 +164,12 @@ function AgentRow({
         </span>
         <span className="v2-rail-text">
           <span className="v2-rail-name">{shown(person)}</span>
-          {on && !held && !ended && !limit && !health ? (
-            <span className={cx("v2-rail-meta", working && "is-live")} title={live?.text}>
+          {on && !held && ON_TASK.has(state.kind) ? (
+            <span className={cx("v2-rail-meta", working && "is-live")} title={state.kind === "listening" ? undefined : line.word}>
               {taskId(on.id)} <Title value={on.title} bare />
             </span>
           ) : (
-            meta && <span className={cx("v2-rail-meta", working && "is-live", !held && (limit || health?.loud) && "is-needs")}>{meta}</span>
+            meta && <span className={cx("v2-rail-meta", working && "is-live", !held && line.tone === "trouble" && "is-needs")}>{meta}</span>
           )}
         </span>
         {unread > 0 && <span className="v2-rail-count num is-needs">{unread}</span>}
@@ -215,16 +197,8 @@ function AgentRow({
   )
 }
 
-const UNARMED_TICK_MS = 30_000
-
-export function endedWhy(channel: Pick<Channel, "facts" | "turns">, name: string): string | null {
-  const fact = channel.facts?.find((f) => f.key === endedKey(name))
-  const last = channel.turns?.filter((turn) => turn.seat === name).at(-1)?.at
-  return fact && endedNow(fact, last) ? fact.value : null
-}
-
 export function shownAgents(channel: Pick<Channel, "people" | "lead" | "facts" | "turns">): Person[] {
-  return agentsOf(channel).filter((p) => p.name === channel.lead || (p.presence !== "offline" && !endedWhy(channel, p.name)))
+  return agentsOf(channel).filter((p) => p.name === channel.lead || (p.presence !== "offline" && stateIn(channel, p).kind !== "ended"))
 }
 
 let startingId = 0
@@ -261,7 +235,6 @@ export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean 
     forget(id)
   }
   const shownStarting = stillStarting(starting, names)
-  const ended = new Map(agents.map((p) => [p.name, endedWhy(channel, p.name)]))
   const doing = (name: string) => channel.tasks.find((k) => k.owner === name && k.status === "doing")
   return (
     <>
@@ -290,7 +263,6 @@ export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean 
               channel={channel}
               person={p}
               lead={p.name === channel.lead}
-              ended={ended.get(p.name) ?? null}
               on={doing(p.name)}
               held={held.get(p.name)}
               onUndo={() => undo(p.name)}

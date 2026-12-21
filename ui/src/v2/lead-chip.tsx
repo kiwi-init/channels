@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
+import { stateIn, UNARMED_TICK_MS } from "~/agent-state"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { useMoved } from "~/kit/glide"
@@ -14,8 +15,7 @@ import type { Channel, Person } from "~/model"
 import { useApp, useGo } from "~/nav"
 import { shown } from "~/names"
 import { personGo } from "~/person-go"
-import { endedWhy } from "~/v2/agents"
-import { leadLine, tally, type LeadLine } from "~/v2/lead-state"
+import { lineOf, tally, type StateLine } from "~/v2/lead-state"
 import { coordinatorOf } from "~/v2/parts"
 import { useDismiss } from "~/v2/dismiss"
 
@@ -32,10 +32,9 @@ function Chip({ channel, lead }: { channel: Channel; lead: Person }) {
   const [asked, setAsked] = useState<number | null>(null)
   const waiting = useRef(false)
   const root = useRef<HTMLDivElement>(null)
-  const ended = endedWhy(channel, lead.name)
-  const ticking = leadLine(lead, ended).tone === "working"
-  const now = useNow(ticking ? 1000 : null)
-  const line = leadLine(lead, ended, now)
+  const ticking = stateIn(channel, lead).kind === "working"
+  const now = useNow(ticking ? 1000 : lead.unarmed ? UNARMED_TICK_MS : null)
+  const line = lineOf(stateIn(channel, lead, now))
   const moved = useMoved(line.tone)
   const name = shown(lead)
   const harness = isSpawnHarness(lead.harness) ? lead.harness : null
@@ -85,7 +84,7 @@ function Chip({ channel, lead }: { channel: Channel; lead: Person }) {
   )
 }
 
-function Card({ lead, line, now, onMessage }: { lead: Person; line: LeadLine; now: number; onMessage: () => void }) {
+function Card({ lead, line, now, onMessage }: { lead: Person; line: StateLine; now: number; onMessage: () => void }) {
   const runs = [lead.harness ? harnessName(lead.harness) : undefined, lead.model].filter(Boolean).join(" · ")
   return (
     <div className="v2-popover v2-lead-pop" role="dialog" aria-label={shown(lead)}>

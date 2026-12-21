@@ -4,7 +4,7 @@ import { roleModels, rolesOf } from "@kiwi/core/roles.ts"
 import { nextRun, schedulesOf } from "@kiwi/core/schedules.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
 
-import { liveOf } from "~/doing"
+import { stateIn } from "~/agent-state"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { HarnessLogo } from "~/kit/harness-logo"
@@ -13,6 +13,7 @@ import { dateFormat, useNow } from "~/kit/time"
 import type { Channel } from "~/model"
 import { shown } from "~/names"
 import { type ChannelTab, useApp } from "~/nav"
+import { shownAgents } from "~/v2/agents"
 
 const stamp = (at: number): string => dateFormat({ weekday: "short", hour: "2-digit", minute: "2-digit" }).format(at)
 
@@ -22,8 +23,11 @@ export function Overview({ channel, onOpen }: { channel: Channel; onOpen: (tab: 
   const notes = useMemo(() => memoryOf(facts), [facts])
   const schedules = useMemo(() => schedulesOf(facts).filter((s) => !s.off), [facts])
   const roles = useMemo(() => rolesOf(facts), [facts])
-  const agents = channel.people.filter((p) => p.kind === "agent" && p.presence !== "offline")
-  const working = agents.filter((p) => liveOf(p)?.busy)
+  const agents = shownAgents(channel)
+  const working = agents.flatMap((person) => {
+    const state = stateIn(channel, person)
+    return state.kind === "working" ? [{ person, text: state.text }] : []
+  })
   const harnesses = [...new Set([...agents.map((p) => p.harness), ...[...roles.values()].flatMap((r) => roleModels(r).map((m) => m.harness))].flatMap((h) => (h ? [h] : [])))]
   const open = (channel.tasks ?? []).filter((x) => x.status !== "done")
   const next = schedules
@@ -84,11 +88,11 @@ export function Overview({ channel, onOpen }: { channel: Channel; onOpen: (tab: 
         <Tile icon="check" title={t("v2.ov.tasks")} big={String(open.length)} sub={t("v2.ov.tasks.sub", { done: (channel.tasks ?? []).length - open.length })} onOpen={() => onOpen("tasks")}>
           {working.length > 0 && (
             <ul className="v2-ov-list">
-              {working.slice(0, 3).map((p) => (
+              {working.slice(0, 3).map(({ person: p, text }) => (
                 <li key={p.name}>
                   <HarnessLogo harness={p.harness} size={12} />
                   <span className="v2-ov-key is-name">{shown(p)}</span>
-                  <span className="v2-ov-quiet">{liveOf(p)?.text}</span>
+                  <span className="v2-ov-quiet">{text}</span>
                 </li>
               ))}
             </ul>

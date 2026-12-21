@@ -62,6 +62,7 @@ import { canonicalHarness, harnessName } from "@kiwi/app/harness.ts"
 import type { Online } from "@kiwi/channel/online.ts"
 import { howHere } from "@kiwi/channel/presence.ts"
 import type {
+  Channel,
   BlockFiles,
   Activity,
   Ask,
@@ -238,6 +239,9 @@ function personOf(state: ChannelState, m: StateMember, record: RosterMember | un
     ...(shares.length ? { sharesSession: shares } : {}),
   }
 }
+
+export const factsOf = ({ facts }: Pick<ChannelState, "facts">): NonNullable<Channel["facts"]> =>
+  [...facts.values()].sort((a, b) => a.key.localeCompare(b.key)).map((f) => ({ key: f.key, value: f.value, by: f.by, at: f.ts }))
 
 export function nextOf(state: ChannelState, now = Date.now()): string {
   const note = state.facts.get("next")

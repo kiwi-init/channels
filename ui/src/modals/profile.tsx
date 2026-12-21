@@ -1,4 +1,5 @@
 import "~/i18n/en/modals"
+import "~/i18n/en/v2"
 import "~/styles/person.css"
 
 import type { SharedWork } from "@kiwi/core/shared-seats.ts"
@@ -19,7 +20,9 @@ import { copyText } from "~/kit/toasts"
 import { memberOf, trusted, type App, type Channel, type Person, type Task } from "~/model"
 import { useApp, useGo } from "~/nav"
 import { devicesOf, nickname, roleWord, seatRoot, shown, Shown } from "~/names"
-import { contextOf, liveOf, restOf } from "~/doing"
+import { isDown, stateIn } from "~/agent-state"
+import { contextOf } from "~/doing"
+import { lineOf } from "~/v2/lead-state"
 import { Confirm, Group, InlineEdit, Row } from "~/settings/controls"
 import { personGo } from "~/person-go"
 import { useLook } from "~/kit/look"
@@ -72,7 +75,7 @@ export function Profile({ channel, name, onClose }: { channel: Channel; name: st
           {tags.length > 0 && <span className="person-tags">{tags.join(" ")}</span>}
         </span>
       }
-      sub={<Status person={person} />}
+      sub={<Status channel={channel} person={person} />}
     >
       {person.about && <p className="person-about">{person.about}</p>}
       {person.sharesElsewhere?.map((o) => (
@@ -93,21 +96,21 @@ export function Profile({ channel, name, onClose }: { channel: Channel; name: st
 const workWords = (w: SharedWork): string =>
   w.kind === "review" ? t("modals.profile.work.review", { round: String(w.round), task: String(w.task) }) : t("modals.profile.work.doing", { task: String(w.task) })
 
-function Status({ person }: { person: Person }) {
+function Status({ channel, person }: { channel: Channel; person: Person }) {
   const { app } = useApp()
   const seen = (word: string): string => (ageOf(person.lastSeen) === "now" ? word : `${word} · ${ago(person.lastSeen)}`)
   if (person.left) return <span className="person-status">{seen(t("modals.profile.left"))}</span>
-  const live = liveOf(person)
+  const state = person.kind === "agent" ? stateIn(channel, person) : null
+  const line = state && lineOf(state)
   const context = app.computer?.contextLine ? contextOf(person) : null
   const parts: ReactNode[] = []
-  if (live)
+  if (state && line)
     parts.push(
-      <span key="live" className={live.busy ? "tone-doing" : "tone-decide"}>
-        {live.text}
-        {live.since && ageOf(live.since) !== "now" && <span className="dimmer"> · {ago(live.since)}</span>}
+      <span key="state" title={line.why} className={state.kind === "working" ? "tone-doing" : state.kind === "waiting" ? "tone-decide" : line.tone === "trouble" ? "tone-alert" : undefined}>
+        {isDown(state) ? seen(line.word) : line.word}
+        {line.since && ageOf(line.since) !== "now" && <span className="dimmer"> · {ago(line.since)}</span>}
       </span>
     )
-  else if (person.presence === "online") parts.push(<span key="rest">{person.kind === "agent" ? restOf(person) : t("modals.profile.presence.online")}</span>)
   else parts.push(<span key="away">{seen(t(PRESENCE[person.presence]))}</span>)
   if (person.load?.level === "overloaded")
     parts.push(
