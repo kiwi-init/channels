@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { act, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 
-import { Boundary } from "~/kit/boundary"
+import { Boundary } from "~/kit/boundary.tsx"
 
 const container = () => ({
   nodeType: 1,

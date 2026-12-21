@@ -15,9 +15,8 @@ const hear =
     return answer();
   };
 
-const page = Object.assign(new EventTarget(), {
-  kiwi: { getSnapshot: () => null, uiReady: hear("uiReady"), uiError: hear("uiError"), pageError: hear("pageError") } as Record<string, unknown>,
-});
+const kiwi: Record<string, unknown> = { getSnapshot: () => null, uiReady: hear("uiReady"), uiError: hear("uiError"), pageError: hear("pageError") };
+const page = Object.assign(new EventTarget(), { kiwi });
 
 Object.defineProperty(globalThis, "window", { value: page, configurable: true, writable: true });
 watchUiBoot();
