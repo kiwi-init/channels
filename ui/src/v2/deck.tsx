@@ -7,7 +7,7 @@ import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
-import { stateIn, UNARMED_TICK_MS } from "~/agent-state"
+import { isDown, stateIn, tickOf } from "~/agent-state"
 import { useNow } from "~/kit/time"
 import { lineOf, type StateLine } from "~/v2/lead-state"
 import { pulseWords } from "~/v2/pulse"
@@ -23,13 +23,14 @@ const DOT: Record<StateLine["tone"], string> = { working: "is-working", listenin
 
 function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const actions = useActions()
-  const state = stateIn(channel, lead, useNow(lead.unarmed ? UNARMED_TICK_MS : null))
+  useNow(tickOf(lead))
+  const state = stateIn(channel, lead)
   const { tone } = lineOf(state)
   const name = shown(lead)
   const [asked, setAsked] = useState<number | null>(null)
   const words = pulseWords(state, name)
   const harness = isSpawnHarness(lead.harness) ? lead.harness : null
-  const canRestart = tone === "off" && channel.youOwn && harness !== null
+  const canRestart = isDown(state) && channel.youOwn && harness !== null
   const restarting = asked === lead.lastSeen
   return (
     <p className={cx("v2-pulse", tone === "trouble" ? "is-off" : `is-${tone}`)}>

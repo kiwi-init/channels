@@ -15,6 +15,7 @@ function homeState(state: AgentState): HomeAgent["state"] {
     case "ended":
     case "off":
       return "away"
+    case "starting":
     case "unarmed":
     case "limit":
     case "unsure":

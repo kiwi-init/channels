@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
-import { stateIn, UNARMED_TICK_MS } from "~/agent-state"
+import { isDown, stateIn, tickOf } from "~/agent-state"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { useMoved } from "~/kit/glide"
@@ -32,22 +32,22 @@ function Chip({ channel, lead }: { channel: Channel; lead: Person }) {
   const [asked, setAsked] = useState<number | null>(null)
   const waiting = useRef(false)
   const root = useRef<HTMLDivElement>(null)
-  const ticking = stateIn(channel, lead).kind === "working"
-  const now = useNow(ticking ? 1000 : lead.unarmed ? UNARMED_TICK_MS : null)
-  const line = lineOf(stateIn(channel, lead, now))
+  const state = stateIn(channel, lead)
+  const down = isDown(state)
+  const line = lineOf(state)
+  const now = useNow(state.kind === "working" ? 1000 : tickOf(lead))
   const moved = useMoved(line.tone)
   const name = shown(lead)
   const harness = isSpawnHarness(lead.harness) ? lead.harness : null
-  const canRestart = line.tone === "off" && channel.youOwn && harness !== null
-  const tone = line.tone
-  const restarting = asked === lead.lastSeen && tone === "off"
+  const canRestart = down && channel.youOwn && harness !== null
+  const restarting = asked === lead.lastSeen && down
   const stop = app.actions.stopAgent
   useEffect(() => {
-    if (!waiting.current || tone === "off") return
+    if (!waiting.current || down) return
     waiting.current = false
     haptic("levelChange")
     announce(t("v2.lead.back", { name }), "info", { label: t("v2.lead.undo"), run: () => stop(channel.code, lead.name) })
-  }, [tone, name, stop, channel.code, lead.name])
+  }, [down, name, stop, channel.code, lead.name])
   const close = useCallback(() => setOpen(false), [])
   useDismiss(open, close, root)
   return (
@@ -79,12 +79,12 @@ function Chip({ channel, lead }: { channel: Channel; lead: Person }) {
           {restarting ? t("v2.lead.restarting") : t("v2.lead.restart")}
         </button>
       )}
-      {open && <Card lead={lead} line={line} now={now} onMessage={() => (setOpen(false), go(personGo(channel, lead.name)))} />}
+      {open && <Card lead={lead} line={line} down={down} now={now} onMessage={() => (setOpen(false), go(personGo(channel, lead.name)))} />}
     </div>
   )
 }
 
-function Card({ lead, line, now, onMessage }: { lead: Person; line: StateLine; now: number; onMessage: () => void }) {
+function Card({ lead, line, down, now, onMessage }: { lead: Person; line: StateLine; down: boolean; now: number; onMessage: () => void }) {
   const runs = [lead.harness ? harnessName(lead.harness) : undefined, lead.model].filter(Boolean).join(" · ")
   return (
     <div className="v2-popover v2-lead-pop" role="dialog" aria-label={shown(lead)}>
@@ -110,7 +110,7 @@ function Card({ lead, line, now, onMessage }: { lead: Person; line: StateLine; n
           </>
         )}
         <dt>{t("v2.lead.seen")}</dt>
-        <dd>{line.tone === "off" ? ago(lead.lastSeen, now) : t("kit.time.now")}</dd>
+        <dd>{down ? ago(lead.lastSeen, now) : t("kit.time.now")}</dd>
       </dl>
       <button type="button" className="v2-lead-msg" onClick={onMessage}>
         {t("v2.lead.message", { name: shown(lead) })}

@@ -76,7 +76,7 @@ function routeWord(channel: Channel, person: Person): string {
   const state = stateIn(channel, person)
   if (state.kind === "working") return t("v2.route.busy")
   const { tone, word } = lineOf(state)
-  return tone === "off" || tone === "trouble" ? word : t("v2.route.free")
+  return tone === "off" || tone === "trouble" || state.kind === "starting" ? word : t("v2.route.free")
 }
 
 function placed<T>(list: readonly T[], item: T, at: number): T[] {

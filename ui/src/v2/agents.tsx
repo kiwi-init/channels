@@ -7,7 +7,7 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { taskId } from "@kiwi/core/state.ts"
 
-import { stateIn, UNARMED_TICK_MS, type AgentState } from "~/agent-state"
+import { stateIn, tickOf, type AgentState } from "~/agent-state"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
@@ -119,8 +119,8 @@ function AgentRow({
   const go = useGo()
   const nav = useNav()
   const { actions } = useAct()
-  const now = useNow(person.unarmed ? UNARMED_TICK_MS : null)
-  const state = stateIn(channel, person, now)
+  useNow(tickOf(person))
+  const state = stateIn(channel, person)
   const line = lineOf(state)
   const limit = limitOf(person, state.kind === "ended")
   const working = state.kind === "working"

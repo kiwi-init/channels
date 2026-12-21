@@ -100,6 +100,7 @@ export function withReceipts(messages: Message[], receipts: ReadonlyMap<number, 
 export function reachedOf(online: ReadonlyMap<string, unknown>, agent: (name: string) => AgentState | undefined, answered: boolean): (name: string) => Reached | null {
   return (name) => {
     const kind = agent(name)?.kind
+    if (kind === "starting") return null
     return online.has(name) || kind === "asleep" ? "here" : kind === "deaf" ? "asleep" : answered ? "silent" : null
   }
 }
