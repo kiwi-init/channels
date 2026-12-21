@@ -68,6 +68,7 @@ export const APP_BEACON_MS = 60_000;
 const ANSWER_GAP_MS = 500;
 export const PRESENCE_SETTLE_MS = 3_000;
 const CHECKPOINT_RETRY_MS = 250;
+export const ROSTER_RETRY_MS = 2_000;
 export interface ChannelHandle {
   ch: ChannelLink;
   connection: Connection;
@@ -75,6 +76,7 @@ export interface ChannelHandle {
   messages: Message[];
   reach: Message[];
   roster: Member[];
+  rosterIn: boolean;
   state: ChannelState;
   online: Map<string, Online>;
   asleep: readonly string[];
@@ -144,6 +146,8 @@ export class ChannelStore {
   private readonly shown: ReadonlySignal<Message[]>;
   private readonly unread: Signal<number[]>;
   private readonly roster: Signal<Member[]>;
+  private readonly rosterIn = signal(false);
+  private readonly rosterDue: ReadonlySignal<boolean>;
   private readonly online = signal<ReadonlyMap<string, Online>>(new Map());
   private readonly answered = signal(false);
   private readonly marks: Signal<Marks>;
@@ -171,7 +175,6 @@ export class ChannelStore {
 
   private guardIn = false;
   private roomsIn = false;
-  private rosterIn = false;
   private snapshotNext = nextSnapshotTry(0, 0);
   private snapshotBusy = false;
   private checksBusy = false;
@@ -212,6 +215,7 @@ export class ChannelStore {
     this.roomsFloor = signal(was?.roomsFloor ?? null);
     this.base = signal(was?.base ?? null);
 
+    this.rosterDue = computed(() => this.connection.value === "live" && !this.rosterIn.value && !this.gone.value);
     const admitted = computed(() => this.roster.value.filter((m) => !m.unverified));
     this.keyOf = computed(() => new Map(admitted.value.filter((r) => r.active).map((r) => [r.name, r.pk])));
     this.rosterForFold = computed(() => foldRoster(admitted.value));
@@ -278,6 +282,7 @@ export class ChannelStore {
       messages: this.shown.value,
       reach: this.reach.value,
       roster: this.roster.value,
+      rosterIn: this.rosterIn.value,
       state: this.state.value,
       online: live.value,
       asleep: asleep.value,
@@ -365,7 +370,7 @@ export class ChannelStore {
   refreshRoster = async (): Promise<void> => {
     try {
       this.takeRoster(await this.ch.members());
-      this.rosterIn = true;
+      this.rosterIn.value = true;
       if (this.ch.isOwner && (await this.ch.rotateIfDue())) this.takeRoster(await this.ch.members());
     } catch (err) {
       this.onGone(err);
@@ -390,6 +395,7 @@ export class ChannelStore {
       on(this.infoAt, () => this.readInfo()),
       this.follow(),
       on(this.trimDue, (due) => (due < 0 ? undefined : this.trimSoon())),
+      on(this.rosterDue, (due) => (due ? this.retryRoster() : undefined)),
       on(this.reconcileDue, () => this.reconcile()),
       on(this.checksDue, () => this.syncSettings()),
       on(this.head, (head) => this.snapshotIfDue(head)),
@@ -439,10 +445,15 @@ export class ChannelStore {
     if (JSON.stringify(next) !== JSON.stringify(this.roster.peek())) this.roster.value = next;
   }
 
+  private retryRoster(): () => void {
+    const timer = setInterval(() => void this.refreshRoster(), ROSTER_RETRY_MS);
+    return () => clearInterval(timer);
+  }
+
   private async loadRoster(): Promise<void> {
     try {
       this.takeRoster(await this.ch.members());
-      this.rosterIn = true;
+      this.rosterIn.value = true;
     } catch (err) {
       this.onGone(err);
     }
@@ -719,7 +730,7 @@ export class ChannelStore {
       early: (cached, kept) => {
         if (closed || painted) return;
         batch(() => {
-          if (!this.rosterIn) this.roster.value = kept.roster;
+          if (!this.rosterIn.peek()) this.roster.value = kept.roster;
           if (kept.base) {
             earlyBase = true;
             this.base.value = this.base.peek() ?? kept.base;

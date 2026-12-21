@@ -5,7 +5,7 @@ import { FOLD_RULES, PROTOCOL_VERSION, SNAPSHOT_EVERY, SNAPSHOT_TOO_LARGE, type 
 import { fold, type FoldBase } from "@kiwi/core/state.ts";
 import type { ChannelOps, FollowEvent } from "../../../desktop/src/bridge.ts";
 import { ChannelLink } from "./channel-ops.ts";
-import { APP_BEACON_MS, ChannelStore, foldOnLoaded, PAGE, PRESENCE_SETTLE_MS, REACH, WINDOW } from "./channel-store.ts";
+import { APP_BEACON_MS, ChannelStore, foldOnLoaded, PAGE, PRESENCE_SETTLE_MS, REACH, ROSTER_RETRY_MS, WINDOW } from "./channel-store.ts";
 import { PRESENCE_TTL } from "./online.ts";
 import { REFOLLOW_MS } from "./refollow.ts";
 import type { StoredMember } from "./store.ts";
@@ -168,6 +168,25 @@ describe("a channel store", () => {
     expect(store.handle.value.connection).toBe("reconnecting");
     close();
   });
+
+  test("a roster that can't be read leaves the channel open but not known, and is asked for until it comes in", async () => {
+    let failing = true;
+    const answers = { members: () => (failing ? Promise.reject(new Error("the wifi dropped")) : [person("atlas", "pk-atlas")]) };
+    const r = relay(0, { answers });
+    const { store, close } = await opened(r);
+    r.say({ _tag: "Open" });
+    await sleep(ROSTER_RETRY_MS + 100);
+    expect(store.handle.value).toMatchObject({ ready: true, connection: "live", caughtUp: true, rosterIn: false, roster: [] });
+    expect(r.called("members").length).toBeGreaterThan(2);
+    failing = false;
+    await sleep(ROSTER_RETRY_MS + 100);
+    expect(store.handle.value.rosterIn).toBe(true);
+    expect(store.handle.value.roster.map((m) => m.name)).toEqual(["atlas"]);
+    const asked = r.called("members").length;
+    await sleep(ROSTER_RETRY_MS + 100);
+    expect(r.called("members")).toHaveLength(asked);
+    close();
+  }, 10_000);
 
   test("messages heard together land in one 30 ms batch, fold into state, and notify once", async () => {
     const r = relay(0);

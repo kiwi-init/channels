@@ -1,7 +1,8 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
-import { renderToStaticMarkup } from "react-dom/server"
+import { renderToReadableStream } from "react-dom/server"
 
+import { t } from "~/i18n/i18n"
 import type { Channel, Person } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
 import { coordinatorSeat } from "~/v2/parts"
@@ -29,29 +30,37 @@ const channel = (more: Partial<Channel>): Channel => ({
   ...more,
 })
 
-const drawn = (c: Channel): string =>
-  renderToStaticMarkup(
-    <AppContext.Provider value={{ app: { actions: {} }, nav: {}, go: () => {} } as unknown as Ctx}>
+async function drawn(c: Channel): Promise<string> {
+  const stream = await renderToReadableStream(
+    <AppContext.Provider value={{ app: { harnesses: [], actions: {} }, nav: {}, go: () => {} } as unknown as Ctx}>
       <ActContext.Provider value={{ actions: {}, go: () => {}, toast: () => {} } as unknown as Act}>
         <ProjectView channel={c} jump={null} />
       </ActContext.Provider>
     </AppContext.Provider>
   )
+  await stream.allReady
+  return new Response(stream).text()
+}
 
-const FIRST_OPEN = channel({ people: [], connection: "connecting", loading: true })
-const KEPT_COPY = channel({ connection: "connecting", behind: true })
+const PROMPT = t("v2.new.start.title").replace("'", "&#x27;")
 
 describe("the start screen waits until the channel is known to have no coordinator", () => {
-  test("a channel that is loading, or only read from this device's copy, draws the loading state", () => {
-    expect(drawn(FIRST_OPEN)).toContain('role="status"')
-    expect(drawn(KEPT_COPY)).toContain('role="status"')
-    expect(drawn(channel({}))).not.toContain('role="status"')
+  test("a channel that is loading draws the loading state, with no start prompt", async () => {
+    const html = await drawn(channel({ people: [], connection: "connecting", loading: true, rosterPending: true }))
+    expect(html).toContain('role="status"')
+    expect(html).not.toContain(PROMPT)
   })
 
-  test("a channel that opened with no coordinator can start one, even while its last messages are still coming", () => {
-    expect(coordinatorSeat(channel({}))).toEqual({ kind: "empty" })
-    expect(coordinatorSeat(channel({ behind: true }))).toEqual({ kind: "empty" })
-    expect(coordinatorSeat(channel({ connection: "reconnecting" }))).toEqual({ kind: "empty" })
+  test("a live channel whose roster never came in keeps loading, with no start prompt", async () => {
+    const html = await drawn(channel({ people: [], rosterPending: true }))
+    expect(html).toContain('role="status"')
+    expect(html).not.toContain(PROMPT)
+  })
+
+  test("a channel whose roster is in and names no coordinator can start one, behind or reconnecting too", async () => {
+    expect(await drawn(channel({}))).toContain(PROMPT)
+    expect(await drawn(channel({ behind: true }))).toContain(PROMPT)
+    expect(await drawn(channel({ behind: true, connection: "reconnecting" }))).toContain(PROMPT)
   })
 
   test("a coordinator that is already known shows at once, loading or not", () => {

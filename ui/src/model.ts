@@ -725,6 +725,7 @@ export interface Channel {
   connection: "connecting" | "live" | "reconnecting"
   docs?: Readonly<Record<string, string>>
   loading?: boolean
+  rosterPending?: true
   behind?: true
   waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; owner?: string }
 }

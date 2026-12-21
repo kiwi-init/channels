@@ -88,9 +88,9 @@ export const liveStart = (code: string, id: string): boolean => startsOf(code).s
 
 export const pendingSince = (starts: readonly LeadStart[] | undefined): number | undefined => starts?.filter((s) => !s.cancelled).at(-1)?.at
 
-export function usePendingStart(code: string, lead: string | null, live: boolean): number | undefined {
+export function usePendingStart(code: string, lead: string | null, rosterIn: boolean): number | undefined {
   const since = pendingSince(useSyncExternalStore(leadStarts.subscribe, leadStarts.get).get(code))
-  const over = live && lead !== null && since !== undefined
+  const over = rosterIn && lead !== null && since !== undefined
   useEffect(() => {
     if (over) cancelStarts(code)
   }, [over, code])
