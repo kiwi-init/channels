@@ -5,7 +5,7 @@
 use crate::agent::{Harness, WakeAsk};
 use crate::store::Store;
 use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
-use kiwi_harness::{AgentEvent, HarnessKind, SessionSpec};
+use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -199,6 +199,7 @@ impl Supervised {
             .which(&search)
             .ok_or_else(|| format!("{} isn't installed on this computer", kind.label()))?;
         let mut spec = SessionSpec::new(kind, bin, &ask.dir, ask.brief.clone().unwrap_or_default());
+        spec.permission = Permission::Bypass;
         spec.model = ask
             .model
             .clone()
@@ -501,6 +502,43 @@ mod tests {
             why: "unread messages".into(),
             ..Default::default()
         }
+    }
+
+    fn spec_for(kind: HarnessKind, program: &str) -> SessionSpec {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join(program);
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let s = Supervised::start(
+            tmp.path().join("home"),
+            Store::memory().unwrap(),
+            Default::default(),
+        );
+        let mut a = ask(program, 1);
+        a.path = Some(tmp.path().to_string_lossy().into_owned());
+        s.spec(&a, kind).unwrap()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_supervised_claude_session_runs_without_permission_prompts() {
+        let spec = spec_for(HarnessKind::Claude, "claude");
+        assert_eq!(spec.permission, Permission::Bypass);
+        let argv = kiwi_harness::claude::argv(&spec);
+        assert!(
+            argv.windows(2)
+                .any(|w| w == ["--permission-mode", "bypassPermissions"]),
+            "{argv:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_supervised_codex_session_runs_without_permission_prompts() {
+        let spec = spec_for(HarnessKind::Codex, "codex");
+        assert_eq!(spec.permission, Permission::Bypass);
     }
 
     #[tokio::test(flavor = "current_thread")]
