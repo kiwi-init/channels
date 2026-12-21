@@ -7,33 +7,37 @@ import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
-import { liveOf } from "~/doing"
+import { isDown, stateIn, tickOf } from "~/agent-state"
+import { useNow } from "~/kit/time"
+import { lineOf, type StateLine } from "~/v2/lead-state"
 import { pulseWords } from "~/v2/pulse"
 import type { Channel, Person, QuestionAsk } from "~/model"
 import { useActions } from "~/nav"
 import { shown } from "~/names"
 import { wordsPlain, wordsRaw } from "~/words"
 import { altHint, dialogOpen } from "~/kit/keys"
-import { answerKey, coordinatorOf, leadPulse, openDecisions, optionParts, type Pulse } from "~/v2/parts"
+import { answerKey, coordinatorOf, openDecisions, optionParts } from "~/v2/parts"
 import { cutText } from "~/kit/cut-text"
 
-const DOT: Record<Pulse, string> = { working: "is-working", listening: "is-current", asleep: "is-todo", unsure: "is-todo", off: "is-needs" }
+const DOT: Record<StateLine["tone"], string> = { working: "is-working", listening: "is-current", asleep: "is-todo", unsure: "is-todo", off: "is-needs", trouble: "is-needs" }
 
 function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const actions = useActions()
-  const pulse = leadPulse(lead)
+  useNow(tickOf(lead))
+  const state = stateIn(channel, lead)
+  const { tone } = lineOf(state)
   const name = shown(lead)
   const [asked, setAsked] = useState<number | null>(null)
-  const words = pulseWords(pulse, name, liveOf(lead)?.text)
+  const words = pulseWords(state, name)
   const harness = isSpawnHarness(lead.harness) ? lead.harness : null
-  const canRestart = pulse === "off" && channel.youOwn && harness !== null
+  const canRestart = isDown(state) && channel.youOwn && harness !== null
   const restarting = asked === lead.lastSeen
   return (
-    <p className={cx("v2-pulse", `is-${pulse}`)}>
+    <p className={cx("v2-pulse", tone === "trouble" ? "is-off" : `is-${tone}`)}>
       <span className="sr" role="status">
         {words.spoken}
       </span>
-      <span className={cx("v2-indicator", DOT[pulse])} aria-hidden="true" />
+      <span className={cx("v2-indicator", DOT[tone])} aria-hidden="true" />
       <span className="v2-pulse-text">{words.shown}</span>
       {canRestart && harness && (
         <button

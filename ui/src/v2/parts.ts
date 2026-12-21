@@ -32,16 +32,6 @@ export function coordinatorSeat(channel: Pick<Channel, "lead" | "people" | "load
   return { kind: channel.loading || channel.rosterPending ? "opening" : "empty" }
 }
 
-export type Pulse = "working" | "listening" | "asleep" | "unsure" | "off"
-
-export function leadPulse(lead: Pick<Person, "presence" | "activity" | "reach" | "wakes">): Pulse {
-  if (lead.presence !== "offline" && lead.activity?.state === "working") return "working"
-  if (lead.presence !== "offline" && lead.activity?.state === "unknown") return "unsure"
-  if (lead.presence === "online" && lead.reach !== "wakes") return "listening"
-  if (lead.reach === "wakes" || lead.wakes) return "asleep"
-  return lead.presence === "offline" ? "off" : "listening"
-}
-
 export function openDecisions(channel: Pick<Channel, "asks" | "you">): QuestionAsk[] {
   return openAsks(channel)
     .filter((a): a is QuestionAsk => a.kind === "question" && a.options.length > 0 && !a.step && !a.handoff && a.task === undefined && (!a.askedOf || a.askedOf.includes(channel.you)))
@@ -67,11 +57,11 @@ export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: P
   return (m) => !!m.system || !agents.has(m.from)
 }
 
-export type LeadState = "working" | "off" | null
+export type LeadState = "working" | "deaf" | "off" | null
 
 export const leadStateOf = (lead: string | null, agents: readonly Pick<HomeAgent, "name" | "state">[]): LeadState => {
   const state = lead ? agents.find((a) => a.name === lead)?.state : undefined
-  return state === "working" ? "working" : state === "away" ? "off" : null
+  return state === "working" || state === "deaf" ? state : state === "away" ? "off" : null
 }
 
 export interface ProjectCard {
@@ -85,7 +75,7 @@ export interface ProjectCard {
   last: number
 }
 
-export function projectCards(tiles: readonly ChannelTile[], home: readonly HomeChannel[], open: Pick<Channel, "code" | "lead" | "people" | "nicknames"> | null): ProjectCard[] {
+export function projectCards(tiles: readonly ChannelTile[], home: readonly HomeChannel[], open: Pick<Channel, "code" | "lead" | "people" | "nicknames" | "facts" | "turns"> | null): ProjectCard[] {
   const byCode = new Map<string, Crew>(home.map((h) => [h.code, h]))
   if (open) byCode.set(open.code, crewOf(open))
   return tiles
@@ -132,12 +122,19 @@ export function gripKey(key: string, width: number, column: { min: number; max: 
   }
 }
 
+export function leadGone(card: Pick<ProjectCard, "lead" | "coordinator">): string | undefined {
+  if (!card.coordinator) return undefined
+  if (card.lead === "deaf") return t("live.receipts.silent", { names: card.coordinator, count: 1 })
+  return card.lead === "off" ? t("v2.lead.side.off", { name: card.coordinator }) : undefined
+}
+
 export function sideLabel(card: Pick<ProjectCard, "title" | "needsYou" | "unread" | "working" | "lead" | "coordinator">): string {
   const parts = [card.title]
+  const gone = leadGone(card)
   if (card.needsYou > 0) parts.push(t("v2.channel.needs", { count: card.needsYou }))
   else if (card.unread > 0) parts.push(t("v2.side.unread", { count: card.unread }))
   if (card.working > 0) parts.push(t("v2.channel.working", { count: card.working }))
-  else if (card.lead === "off" && card.coordinator) parts.push(t("v2.lead.side.off", { name: card.coordinator }))
+  else if (gone) parts.push(gone)
   return parts.join(", ")
 }
 

@@ -75,6 +75,7 @@ export interface Person {
   reach?: "listening" | "running" | "wakes"
   unarmed?: Unarmed
   deaf?: true
+  starting?: true
   harness?: Harness
   runs?: string
   model?: string
@@ -605,7 +606,7 @@ export interface HomeAgent {
   name: string
   nick: string
   person: Person
-  state: "working" | "waiting" | "idle" | "away"
+  state: "working" | "waiting" | "idle" | "deaf" | "away"
   doing: string
   since?: number
   task: { id: number; title: string } | null

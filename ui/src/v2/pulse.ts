@@ -1,9 +1,16 @@
+import type { AgentState } from "~/agent-state"
 import { t } from "~/i18n/i18n"
-import type { Pulse } from "~/v2/parts"
+import { lineOf } from "~/v2/lead-state"
 
-export function pulseWords(pulse: Pulse, name: string, doing?: string): { shown: string; spoken: string } {
-  if (pulse === "working") return { shown: `${name} · ${doing ?? t("v2.pulse.working")}`, spoken: `${name} · ${t("v2.pulse.working")}` }
+export function pulseWords(state: AgentState, name: string): { shown: string; spoken: string } {
+  if (state.kind === "working") return { shown: `${name} · ${state.text}`, spoken: `${name} · ${t("v2.pulse.working")}` }
   const words =
-    pulse === "listening" ? t("v2.pulse.listening", { name }) : pulse === "asleep" ? t("v2.pulse.asleep", { name }) : pulse === "unsure" ? t("v2.pulse.unsure", { name }) : t("v2.pulse.off", { name })
+    state.kind === "listening"
+      ? t("v2.pulse.listening", { name })
+      : state.kind === "asleep"
+        ? t("v2.pulse.asleep", { name })
+        : state.kind === "off"
+          ? t("v2.lead.side.off", { name })
+          : `${name} · ${lineOf(state).word}`
   return { shown: words, spoken: words }
 }

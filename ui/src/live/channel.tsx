@@ -21,17 +21,19 @@ import { kept, useKept } from "~/live/keep"
 import { usePendingStart } from "~/live/lead-start"
 import { withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, retryUnsent, unsentBlock, unsentIn } from "~/live/unsent"
-import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
+import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, factsOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useBoard, useStable } from "~/live/board"
 import { TASK_TICK_MS } from "~/tasks/tick"
 import { iconUrl } from "~/live/icon"
 import { usePinsHere } from "~/live/pins"
 import { usePublishFace } from "~/live/face"
+import { useStarting } from "~/live/starting"
 import { usePictures } from "~/live/pictures"
 import { isMuted } from "~/live/mute"
 import { noteOwned } from "~/live/owned"
 import { usePrefs } from "~/live/prefs"
+import { stateIn } from "~/agent-state"
 import { busyOf, reachedOf, receiptsOf, withReceipts } from "~/live/receipts"
 import { checkpointRoundOf } from "~/live/checkpoints"
 import { t } from "~/i18n/i18n"
@@ -168,13 +170,13 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const shown = useShown()
 
   usePublishFace(state, me, connection === "live", send)
-  const people = useKept(
-    useMemo(
-      () => peopleOf(state, roster, online, me, wakes, asleep).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
-      [state, roster, online, me, wakes, asleep, elsewhere]
-    ),
-    nameOf
+  const facts = useMemo(() => factsOf({ facts: state.facts }), [state.facts])
+  const turns = useMemo(() => turnsOf(messages), [messages])
+  const joined = useMemo(
+    () => peopleOf(state, roster, online, me, wakes, asleep).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
+    [state, roster, online, me, wakes, asleep, elsewhere]
   )
+  const people = useKept(useStarting(joined, facts, turns), nameOf)
   const former = useKept(
     useMemo(() => formerOf(state, me), [state, me]),
     nameOf
@@ -188,7 +190,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const [cache] = useState(rowCache)
   const rows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
   const busy = useMemo(() => busyOf(people), [people])
-  const reached = useMemo(() => reachedOf(online, asleep, answered), [online, asleep, answered])
+  const reached = useMemo(() => {
+    const agents = new Map(people.flatMap((p) => (p.kind === "agent" ? [[p.name, stateIn({ facts, turns }, p)] as const] : [])))
+    return reachedOf(online, (name) => agents.get(name), answered)
+  }, [online, people, facts, turns, answered])
   const receipts = useMemo(() => receiptsOf(state, shownWire, me, marks, pkOf, clock, busy, undefined, reached), [state, shownWire, me, marks, pkOf, busy, reached])
   const mapped = useMemo(() => kept(code, withReceipts(rows, receipts)), [code, rows, receipts])
   const leftOut = useKept(useMemo(() => (isOwner ? leftOutOf(state, shownWire, me) : []), [isOwner, state, shownWire, me]))
@@ -197,7 +202,6 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const tick = useNow(TASK_TICK_MS)
   const taskGroups = useMemo(() => groupsOf(board, me, tick), [board, me, tick])
   const specs = useMemo(() => specsOf(board, me), [board, me])
-  const turns = useMemo(() => turnsOf(messages), [messages])
   const free = useMemo(() => freeOf(board), [board])
   const everyAsk = useKept(
     useMemo(() => [...asks.asks, ...specAsksOf(specs)], [asks.asks, specs]),
@@ -229,7 +233,6 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     others.length ? { from: "", text: "", ts: 0, people: others.map((p) => p.display ?? p.name) } : loadRecent(code)
   )
 
-  const facts = useMemo(() => [...state.facts.values()].sort((a, b) => a.key.localeCompare(b.key)).map((f) => ({ key: f.key, value: f.value, by: f.by, at: f.ts })), [state.facts])
   const next = nextOf(state)
   const prs = useMemo(() => prsOf(board), [board])
   const issues = useMemo(() => issuesOf(board), [board])

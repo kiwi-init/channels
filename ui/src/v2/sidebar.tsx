@@ -14,7 +14,7 @@ import { useDismiss } from "~/v2/dismiss"
 import { walkRows } from "~/v2/arrows"
 import { V2_PALETTE } from "~/v2/flag"
 import { readLater, useReading } from "~/v2/read-later"
-import { askedTiles, menuAt, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
+import { askedTiles, leadGone, menuAt, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
 
 const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards))
 
@@ -236,7 +236,7 @@ function ChannelRow({
   onMenu: (at: { x: number; y: number }) => void
   onRead: (() => void) | null
 }) {
-  const state = card.needsYou > 0 ? "needs" : card.working > 0 ? "working" : card.lead === "off" ? "off" : null
+  const state = card.needsYou > 0 ? "needs" : card.working > 0 ? "working" : card.lead === "off" || card.lead === "deaf" ? "off" : null
   const count = card.needsYou || card.unread
   return (
     <div className={cx("v2-side-item", onRead && "can-read")}>
@@ -252,7 +252,7 @@ function ChannelRow({
           onMenu(menuAt(e.currentTarget.getBoundingClientRect(), { x: e.clientX, y: e.clientY }))
         }}
       >
-        <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" title={state === "off" && card.coordinator ? t("v2.lead.side.off", { name: card.coordinator }) : undefined} />
+        <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" title={state === "off" ? leadGone(card) : undefined} />
         <span className="v2-side-name">{card.title}</span>{" "}
         {keys?.shown ? (
           <kbd className="v2-side-num" aria-hidden="true">
