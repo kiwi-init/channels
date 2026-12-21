@@ -14,7 +14,7 @@ export function pageErrorLog(now: () => number = () => performance.now()): PageE
   const uis = new Set<string>();
   let since = now();
   let unwritten = 0;
-  const write = (written: Set<string>, limit: number, message: string): void => {
+  const write = (written: Set<string>, message: string): void => {
     const at = now();
     if (at < since || at - since >= WINDOW_MS) {
       if (unwritten) logMainLine(`page: ${unwritten} more errors weren't written, repeats or past ${PAGE_ERRORS_PER_WINDOW} a minute`);
@@ -23,13 +23,13 @@ export function pageErrorLog(now: () => number = () => performance.now()): PageE
       since = at;
       unwritten = 0;
     }
-    if (written.has(message) || written.size >= limit) return void unwritten++;
+    if (written.has(message) || written.size >= PAGE_ERRORS_PER_WINDOW) return void unwritten++;
     written.add(message);
     logMainError(`page: ${message}`);
   };
   return {
-    page: (message) => write(pages, PAGE_ERRORS_PER_WINDOW, message),
-    ui: (message) => write(uis, Infinity, message),
+    page: (message) => write(pages, message),
+    ui: (message) => write(uis, message),
   };
 }
 

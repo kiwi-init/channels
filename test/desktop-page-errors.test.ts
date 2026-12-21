@@ -54,17 +54,24 @@ describe.each(["uiError", "pageError"] as const)("an error the page reports with
   });
 });
 
-describe("page errors that differ each time", () => {
-  const flood = (): void => {
-    for (let i = 0; i < 500; i++) void calls.pageError(`Error: row ${i}`);
+describe("errors that differ each time", () => {
+  const flood = (name: "uiError" | "pageError" = "pageError"): void => {
+    for (let i = 0; i < 500; i++) void calls[name](`Error: row ${i}`);
   };
 
-  test("stop at the limit until the minute is over", () => {
-    flood();
+  test.each(["uiError", "pageError"] as const)("sent with %s stop at the limit until the minute is over, then the rest are counted", (name) => {
+    flood(name);
     expect(count("page: Error: row ")).toBe(PAGE_ERRORS_PER_WINDOW);
     clock += 60_000;
-    void calls.pageError("Error: later");
+    void calls[name]("Error: later");
     expect(count("page: Error: later")).toBe(1);
+    expect(count("page: 480 more errors weren't written")).toBe(1);
+  });
+
+  test("sent while the UI boots don't keep out a page error", () => {
+    flood("uiError");
+    void calls.pageError("Error: one panel");
+    expect(count("page: Error: one panel")).toBe(1);
   });
 
   test("don't keep out an error that brought the whole UI down", () => {
