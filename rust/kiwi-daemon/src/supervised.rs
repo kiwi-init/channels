@@ -2,7 +2,8 @@
 //! starts when it has work, parks when idle, resumes its session, and the session id is
 //! kept in the store so a restart resumes it too.
 
-use crate::agent::{Harness, WakeAsk};
+use crate::agent::{BinLookup, Harness, WakeAsk};
+use crate::harness_path::{self, HarnessPath};
 use crate::store::Store;
 use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
 use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
@@ -187,17 +188,34 @@ impl Supervised {
     }
 
     fn spec(&self, ask: &WakeAsk, kind: HarnessKind) -> Result<SessionSpec, String> {
-        let daemon_path = std::env::var("PATH").unwrap_or_default();
-        let mut search = Vec::new();
-        if let Some(p) = ask.path.as_deref().filter(|p| !p.is_empty()) {
-            search.push(p);
+        self.spec_in(ask, kind, &HarnessPath::here())
+    }
+
+    fn lookup_in(&self, ask: &WakeAsk, at: HarnessPath) -> Option<BinLookup> {
+        if ask.bin.is_some() {
+            return None;
         }
-        if !daemon_path.is_empty() {
-            search.push(daemon_path.as_str());
-        }
-        let bin = kind
-            .which(&search)
-            .ok_or_else(|| format!("{} isn't installed on this computer", kind.label()))?;
+        let kind = HarnessKind::from_str(&ask.harness).ok()?;
+        let caller = ask.path.clone();
+        Some(Box::pin(async move {
+            harness_path::find_harness_in(at, kind, caller)
+                .await
+                .found(kind.label(), "isn't installed on this computer")
+        }))
+    }
+
+    fn spec_in(
+        &self,
+        ask: &WakeAsk,
+        kind: HarnessKind,
+        at: &HarnessPath,
+    ) -> Result<SessionSpec, String> {
+        let caller = ask.path.as_deref();
+        let search = at.joined(caller);
+        let bin = ask
+            .bin
+            .clone()
+            .ok_or_else(|| format!("{} wasn't looked for before it was started", kind.label()))?;
         let mut spec = SessionSpec::new(kind, bin, &ask.dir, ask.brief.clone().unwrap_or_default());
         spec.permission = Permission::Bypass;
         spec.model = ask
@@ -208,16 +226,8 @@ impl Supervised {
         let home = self.home.to_string_lossy().into_owned();
         let shim = ensure_kiwi_shim(&self.home);
         let mut parent: Vec<(String, String)> = std::env::vars().collect();
-        if let Some(p) = ask.path.as_deref().filter(|p| !p.is_empty()) {
-            let sep = if cfg!(windows) { ";" } else { ":" };
-            let merged = if daemon_path.is_empty() {
-                p.to_string()
-            } else {
-                format!("{p}{sep}{daemon_path}")
-            };
-            parent.retain(|(k, _)| !k.eq_ignore_ascii_case("PATH"));
-            parent.push(("PATH".into(), merged));
-        }
+        parent.retain(|(k, _)| !k.eq_ignore_ascii_case("PATH"));
+        parent.push(("PATH".into(), search));
         let mut seat: Vec<(&str, &str)> = vec![
             ("CHANNELS_HOME", home.as_str()),
             ("KIWI_HOME", home.as_str()),
@@ -245,6 +255,10 @@ impl Supervised {
 }
 
 impl Harness for Supervised {
+    fn bin_lookup(&self, ask: &WakeAsk) -> Option<BinLookup> {
+        self.lookup_in(ask, HarnessPath::here())
+    }
+
     fn wake(&self, ask: WakeAsk) -> Result<(), String> {
         if ask.harness == "none" {
             // A joined seat: its harness runs outside the daemon, woken the way its record
@@ -522,7 +536,153 @@ mod tests {
         );
         let mut a = ask(program, 1);
         a.path = Some(tmp.path().to_string_lossy().into_owned());
+        a.bin = Some(bin);
         s.spec(&a, kind).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn put(dir: &std::path::Path, name: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let bin = dir.join(name);
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        bin
+    }
+
+    #[cfg(unix)]
+    async fn spec_at(
+        tmp: &std::path::Path,
+        caller: &std::path::Path,
+        kind: HarnessKind,
+        login: Option<String>,
+    ) -> Result<SessionSpec, String> {
+        let s = Supervised::start(
+            tmp.join("kiwi"),
+            Store::memory().unwrap(),
+            Default::default(),
+        );
+        let mut a = ask(kind.name(), 1);
+        a.path = Some(caller.to_string_lossy().into_owned());
+        let at = HarnessPath {
+            daemon: String::new(),
+            login,
+            usual: vec![tmp.join("home").join(".local").join("bin")],
+        };
+        let lookup = s.lookup_in(&a, at.clone()).expect("a lookup");
+        a.bin = Some(lookup.await?);
+        s.spec_in(&a, kind, &at)
+    }
+
+    #[cfg(unix)]
+    fn path_of(spec: &SessionSpec) -> Vec<PathBuf> {
+        let path = spec
+            .env
+            .iter()
+            .find(|(k, _)| k == "PATH")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default();
+        std::env::split_paths(&path).collect()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_harness_in_its_install_place_off_path_is_found_and_launched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("home").join(".local").join("bin");
+        let bin = put(&local, "claude");
+        let spec = spec_at(
+            tmp.path(),
+            &tmp.path().join("empty"),
+            HarnessKind::Claude,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(spec.bin, bin);
+        assert!(path_of(&spec).contains(&local), "{:?}", path_of(&spec));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_harness_on_the_login_shell_path_is_found_and_launched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let npm = tmp.path().join("npm-global").join("bin");
+        let bin = put(&npm, "codex");
+        let spec = spec_at(
+            tmp.path(),
+            &tmp.path().join("empty"),
+            HarnessKind::Codex,
+            Some(npm.to_string_lossy().into_owned()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(spec.bin, bin);
+        assert!(path_of(&spec).contains(&npm), "{:?}", path_of(&spec));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_harness_on_the_callers_path_still_wins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("home").join(".local").join("bin");
+        put(&local, "claude");
+        let caller = tmp.path().join("caller");
+        let bin = put(&caller, "claude");
+        let spec = spec_at(tmp.path(), &caller, HarnessKind::Claude, None)
+            .await
+            .unwrap();
+        assert_eq!(spec.bin, bin);
+        let path = path_of(&spec);
+        let at = |d: &PathBuf| path.iter().position(|p| p == d);
+        assert!(
+            matches!((at(&caller), at(&local)), (Some(c), Some(l)) if c < l),
+            "{path:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_binary_the_spawn_found_is_the_one_launched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let caller = tmp.path().join("caller");
+        put(&caller, "claude");
+        let carried = put(&tmp.path().join("found-at-spawn"), "claude");
+        let s = Supervised::start(
+            tmp.path().join("kiwi"),
+            Store::memory().unwrap(),
+            Default::default(),
+        );
+        let mut a = ask("claude", 1);
+        a.path = Some(caller.to_string_lossy().into_owned());
+        a.bin = Some(carried.clone());
+        let at = HarnessPath {
+            daemon: String::new(),
+            login: None,
+            usual: Vec::new(),
+        };
+        let spec = s.spec_in(&a, HarnessKind::Claude, &at).unwrap();
+        assert_eq!(spec.bin, carried);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_harness_found_nowhere_says_where_it_looked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let caller = tmp.path().join("caller");
+        let err = spec_at(tmp.path(), &caller, HarnessKind::Mcode, None)
+            .await
+            .unwrap_err();
+        assert!(err.contains("isn't installed on this computer"), "{err}");
+        assert!(
+            err.contains(&caller.to_string_lossy().into_owned()),
+            "{err}"
+        );
+        let local = tmp.path().join("home").join(".local").join("bin");
+        assert!(err.contains(&local.to_string_lossy().into_owned()), "{err}");
     }
 
     #[tokio::test(flavor = "current_thread")]

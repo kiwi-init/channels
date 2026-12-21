@@ -5,6 +5,7 @@ use super::join::{
 use super::{Out, arg, done, fail, pos};
 use crate::Shared;
 use crate::agent::{AgentSpec, Ctl, SeatSpec};
+use crate::harness_path::{self, HarnessPath};
 use crate::hooks::config;
 use crate::hooks::procs::Env;
 use crate::hooks::seats;
@@ -27,6 +28,7 @@ use kiwi_core::state::types::MemberKind;
 use kiwi_harness::HarnessKind;
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::str::FromStr;
@@ -152,17 +154,52 @@ fn is_too_broad(dir: &Path, env: &Env) -> bool {
     caller_home(env).is_some_and(|h| canonical_or_lexical(Path::new(&h)) == d)
 }
 
-pub(crate) fn find_harness(kind: HarnessKind, env: &Env) -> Option<PathBuf> {
-    let caller_path = env.get("PATH").map(String::as_str).unwrap_or("");
-    let daemon_path = std::env::var("PATH").unwrap_or_default();
-    let mut paths = Vec::new();
-    if !caller_path.is_empty() {
-        paths.push(caller_path);
-    }
-    if !daemon_path.is_empty() {
-        paths.push(daemon_path.as_str());
-    }
-    kind.which(&paths)
+pub(crate) async fn find_harness(
+    kind: HarnessKind,
+    env: &Env,
+    missing: &str,
+) -> Result<PathBuf, String> {
+    harness_path::find_harness(kind, env.get("PATH").cloned())
+        .await
+        .found(&kind.programs().join(" or "), missing)
+}
+
+async fn installed_for(pref: &RolePref, env: &Env) -> Result<Installed, String> {
+    let kinds: Vec<(String, HarnessKind)> = role_models(pref)
+        .iter()
+        .filter_map(|m| {
+            HarnessKind::from_str(&m.harness)
+                .ok()
+                .map(|k| (m.harness.clone(), k))
+        })
+        .collect();
+    let at = HarnessPath::here();
+    let caller = env.get("PATH").cloned();
+    let looked = at.looked(caller.as_deref());
+    let what = kinds
+        .iter()
+        .map(|(_, k)| k.programs().join(" or "))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let found = harness_path::lookup(at, caller, harness_path::LOOKUP_WAIT, move |at, caller| {
+        Some(
+            kinds
+                .into_iter()
+                .filter_map(|(h, k)| at.find(k, caller).map(|bin| (h, bin)))
+                .collect::<HashMap<String, PathBuf>>(),
+        )
+    })
+    .await
+    .found(&what, "isn't installed on this computer")?;
+    Ok(Installed {
+        bins: found,
+        looked,
+    })
+}
+
+struct Installed {
+    bins: HashMap<String, PathBuf>,
+    looked: String,
 }
 
 enum WorktreeOutcome {
@@ -312,6 +349,7 @@ struct SpawnTask {
     dir: PathBuf,
     worktree: Option<PathBuf>,
     harness: String,
+    bin: PathBuf,
     model: Option<String>,
     effort: Option<String>,
     log_path: PathBuf,
@@ -789,6 +827,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         brief: Some(brief.clone()),
         token: Some(token),
         path: task.caller_env.get("PATH").cloned(),
+        bin: Some(task.bin.clone()),
         extra_env: forwarded_extra_env(&task.caller_env),
         headless: true,
         lead,
@@ -851,12 +890,9 @@ async fn from_app(shared: &Arc<Shared>, c: &CmdParams, raw_code: &str) -> Out {
         }
     };
     let kind = HarnessKind::from_str(&pref.model.harness).map_err(fail)?;
-    if find_harness(kind, &caller_env).is_none() {
-        return Err(fail(format!(
-            "{} isn't installed on this computer",
-            kind.programs().join(" or ")
-        )));
-    }
+    let bin = find_harness(kind, &caller_env, "isn't installed on this computer")
+        .await
+        .map_err(fail)?;
     std::fs::create_dir_all(&dir).map_err(|e| fail(e.to_string()))?;
     let log_path = agent_log_path(&shared.home, &handle);
     let dir_str = dir.to_string_lossy().into_owned();
@@ -898,6 +934,7 @@ async fn from_app(shared: &Arc<Shared>, c: &CmdParams, raw_code: &str) -> Out {
         dir,
         worktree: fork_wt,
         harness: pref.model.harness,
+        bin,
         model: pref.model.model,
         effort: pref.model.effort,
         log_path,
@@ -987,16 +1024,11 @@ fn routed_for(state: &kiwi_core::state::ChannelState, role: &str) -> (Option<Str
 
 fn pick_model_for(
     pref: &RolePref,
-    env: &Env,
+    found: &Installed,
     state: &kiwi_core::state::ChannelState,
-) -> Result<RoleModel, String> {
+) -> Result<(RoleModel, PathBuf), String> {
     let models = role_models(pref);
-    let installed = |h: &str| {
-        HarnessKind::from_str(h)
-            .ok()
-            .and_then(|k| find_harness(k, env))
-            .is_some()
-    };
+    let installed = |h: &str| found.bins.contains_key(h);
     let order: Vec<RoleModel> = if models.len() == 1 && models[0].max.is_none() {
         if installed(&pref.model.harness) {
             vec![pref.model.clone()]
@@ -1009,8 +1041,11 @@ fn pick_model_for(
             .cloned()
             .collect()
     };
-    if let Some(first) = order.into_iter().next() {
-        return Ok(first);
+    if let Some((first, bin)) = order
+        .into_iter()
+        .find_map(|m| found.bins.get(&m.harness).cloned().map(|bin| (m, bin)))
+    {
+        return Ok((first, bin));
     }
     let full: Vec<String> = models
         .iter()
@@ -1043,11 +1078,15 @@ fn pick_model_for(
         named.push(programs);
     }
     if named.len() == 1 {
-        Err(format!("{} isn't installed on this computer", named[0]))
+        Err(format!(
+            "{} isn't installed on this computer: {}",
+            named[0], found.looked
+        ))
     } else {
         Err(format!(
-            "none of {} is installed on this computer",
-            named.join(", ")
+            "none of {} is installed on this computer: {}",
+            named.join(", "),
+            found.looked
         ))
     }
 }
@@ -1177,7 +1216,8 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             )));
         }
     }
-    let chosen = pick_model_for(&pref, &caller_env, &state).map_err(fail)?;
+    let installed = installed_for(&pref, &caller_env).await.map_err(fail)?;
+    let (chosen, chosen_bin) = pick_model_for(&pref, &installed, &state).map_err(fail)?;
     let kind = HarnessKind::from_str(&chosen.harness).map_err(fail)?;
     let taken: Vec<String> = state.members.keys().cloned().collect();
     let handle = kiwi_core::handles::free_handle(&taken, &mut random_index);
@@ -1279,6 +1319,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         dir,
         worktree: wt,
         harness: chosen.harness,
+        bin: chosen_bin,
         model: chosen.model,
         effort: chosen.effort,
         log_path,
@@ -1479,7 +1520,8 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             )));
         }
     }
-    let chosen = pick_model_for(&pref, &caller_env, &state).map_err(fail)?;
+    let installed = installed_for(&pref, &caller_env).await.map_err(fail)?;
+    let (chosen, chosen_bin) = pick_model_for(&pref, &installed, &state).map_err(fail)?;
     let taken: Vec<String> = state.members.keys().cloned().collect();
     let handle = kiwi_core::handles::free_handle(&taken, &mut random_index);
     let branch = fork_branch(&handle);
@@ -1570,6 +1612,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         dir: dir.clone(),
         worktree: Some(dir),
         harness: chosen.harness,
+        bin: chosen_bin,
         model: chosen.model,
         effort: chosen.effort,
         log_path,
@@ -2177,6 +2220,7 @@ mod tests {
                 dir: home.clone(),
                 worktree: None,
                 harness: "claude".into(),
+                bin: home.join("claude"),
                 model: None,
                 effort: None,
                 log_path: home.join("fox.log"),

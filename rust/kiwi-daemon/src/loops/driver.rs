@@ -9,6 +9,7 @@ use super::{LoopSeat, Said, Stop, held_or_fail, hold_again};
 use crate::Shared;
 use crate::cmds::fail;
 use crate::doc_wakes::DocWakes;
+use crate::harness_path::{self, HarnessPath};
 use crate::hooks::config;
 use crate::hooks::seats::key_of;
 use crate::session::tasks::TaskChange;
@@ -669,14 +670,8 @@ async fn run_session(
     .flatten()
     .collect::<Vec<_>>()
     .join("\n\n");
-    let bin = which(recipe, &seat.env).ok_or_else(|| {
-        fail(format!(
-            "{} isn't on your login shell's PATH",
-            recipe.program()
-        ))
-    })?;
     let argv = recipe.argv(&Launch {
-        bin: &bin,
+        bin: &seat.bin,
         model: seat.model.as_deref(),
         effort: seat.effort.as_deref(),
         prompt: &launched,
@@ -722,26 +717,35 @@ async fn run_session(
     result
 }
 
-/// Finds the harness program: the caller's PATH, then the daemon's.
-pub(crate) fn which(
+pub(crate) async fn find_program(
     recipe: &dyn Recipe,
     env: &std::collections::BTreeMap<String, String>,
+) -> Result<String, String> {
+    let (harness, program) = (recipe.harness(), recipe.program());
+    let caller = env.get("PATH").cloned();
+    harness_path::lookup(
+        HarnessPath::here(),
+        caller,
+        harness_path::LOOKUP_WAIT,
+        move |at, caller| which_in(harness, program, caller, at),
+    )
+    .await
+    .found(program, "isn't on your login shell's PATH")
+}
+
+pub(crate) fn which_in(
+    harness: &str,
+    program: &str,
+    caller: Option<&str>,
+    at: &HarnessPath,
 ) -> Option<String> {
-    let kind = <kiwi_harness::HarnessKind as std::str::FromStr>::from_str(recipe.harness()).ok();
-    let caller = env.get("PATH").cloned().unwrap_or_default();
-    let daemon = std::env::var("PATH").unwrap_or_default();
-    let mut paths: Vec<&str> = Vec::new();
-    for p in [caller.as_str(), daemon.as_str()] {
-        if !p.is_empty() {
-            paths.push(p);
-        }
-    }
+    let kind = <kiwi_harness::HarnessKind as std::str::FromStr>::from_str(harness).ok();
     match kind {
-        Some(k) => k.which(&paths).map(|p| p.to_string_lossy().into_owned()),
-        None => paths
-            .iter()
-            .flat_map(|p| std::env::split_paths(p))
-            .map(|d| d.join(recipe.program()))
+        Some(k) => at.find(k, caller).map(|p| p.to_string_lossy().into_owned()),
+        None => at
+            .dirs(caller)
+            .into_iter()
+            .map(|d| PathBuf::from(d).join(program))
             .find(|f| f.is_file())
             .map(|p| p.to_string_lossy().into_owned()),
     }

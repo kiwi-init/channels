@@ -17,6 +17,7 @@ pub mod codex_queue;
 pub mod devices;
 pub mod doc_follow;
 pub mod doc_wakes;
+pub mod harness_path;
 mod home;
 pub mod hooks;
 pub mod host;
@@ -666,6 +667,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     rt.block_on(async {
         drop(tokio::task::spawn_blocking(host::warm_machine));
+        drop(tokio::task::spawn_blocking(harness_path::read_login_path));
         let plugins = Plugins {
             dialer: Arc::new(keys::ProtoKeys { home: home.clone() }),
             supervise: true,
