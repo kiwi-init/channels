@@ -22,7 +22,7 @@ import { compareVersions } from "@kiwi/core/versions.ts";
 import { childEnv } from "./child-env.ts";
 
 /** Where the CLI lives: the install script's place (KIWI_INSTALL moves both). */
-function cliPath(): string {
+export function cliPath(): string {
   return path.join(process.env["KIWI_INSTALL"] || path.join(os.homedir(), ".kiwi", "bin"), process.platform === "win32" ? "kiwi.exe" : "kiwi");
 }
 
@@ -51,11 +51,26 @@ async function linkOtherNames(exe: string, dest: string): Promise<void> {
 
 const SLOW = Symbol("slow");
 
+interface Said {
+  version: string;
+  rust: boolean;
+}
+
 /** What a kiwi binary says it is, null when it won't run, or SLOW when it was ended before it answered. */
-function versionOf(bin: string, ms: number): Promise<string | null | typeof SLOW> {
+function said(bin: string, ms: number): Promise<Said | null | typeof SLOW> {
   return new Promise((resolve) => {
-    execFile(bin, ["--version"], { timeout: ms, env: childEnv() }, (err, stdout) => resolve(err ? (err.killed || err.signal ? SLOW : null) : stdout.trim().split(/\s+/).pop() || null));
+    execFile(bin, ["--version"], { timeout: ms, env: childEnv() }, (err, stdout) => {
+      if (err) return resolve(err.killed || err.signal ? SLOW : null);
+      const words = stdout.trim().split(/\s+/);
+      const version = words.at(-1);
+      resolve(version ? { version, rust: words.length > 1 && words[0] === "channels" } : null);
+    });
   });
+}
+
+async function versionOf(bin: string, ms: number): Promise<string | null | typeof SLOW> {
+  const it = await said(bin, ms);
+  return it === null || it === SLOW ? it : it.version;
 }
 
 function brewPrefixes(): string[] {
@@ -107,16 +122,19 @@ export async function keepCli(bundled: string, bundledVersion: string, prefixes:
   const brewVersion = brew ? await versionOf(brew, probeMs) : null;
   if (brew && typeof brewVersion === "string") return { path: brew, version: brewVersion, updated: false, homebrew: true };
   const dest = cliPath();
-  const was = fs.existsSync(dest) && !agentShim(dest) ? await versionOf(dest, probeMs) : null;
-  if (was === SLOW) return { path: dest, version: bundledVersion, updated: false, homebrew: false, unsure: true };
-  if (was && compareVersions(was, bundledVersion) >= 0) {
+  const there = fs.existsSync(dest) && !agentShim(dest) ? await said(dest, probeMs) : null;
+  if (there === SLOW) return { path: dest, version: bundledVersion, updated: false, homebrew: false, unsure: true };
+  const was = there?.version ?? null;
+  const otherCli = rustBundle(bundled) && there !== null && !there.rust;
+  if (was && !otherCli && compareVersions(was, bundledVersion) >= 0) {
     // One install per computer: a newer kiwi installed on its own is folded into the versions folder.
     if (!linked(dest)) await adopt(dest, was).catch(() => undefined);
     const at = linked(dest);
-    if (rustBundle(bundled) && at && rustBundle(at) && process.platform !== "win32") await linkOtherNames(at, dest).catch(() => undefined);
+    if (rustBundle(bundled) && at && there?.rust && process.platform !== "win32") await linkOtherNames(at, dest).catch(() => undefined);
     return { path: dest, version: was, updated: false, homebrew: false };
   }
-  await installVersion(bundled, bundledVersion, dest, bun);
+  const aside = otherCli && was ? await setAside(dest, was) : null;
+  await installVersion(bundled, bundledVersion, dest, bun, aside);
   void tidy(dest);
   return { path: dest, version: bundledVersion, updated: true, homebrew: false };
 }
@@ -158,15 +176,46 @@ function linked(dest: string): string | null {
  * then points dest at it, in one rename (a link on macOS and Linux, a hard link on Windows). The version
  * dest pointed at before stays; older ones go. Anything that fails leaves dest as it was.
  */
-async function installVersion(bundled: string, version: string, dest: string, bun: string | null = null): Promise<string> {
+async function installVersion(bundled: string, version: string, dest: string, bun: string | null = null, aside: string | null = null): Promise<string> {
   const exe = await versioned(bundled, version, dest, bun);
   const root = versionsDir(path.dirname(dest));
   const folder = path.dirname(exe);
   const was = linked(dest);
   if (path.resolve(was ?? "") !== path.resolve(exe)) await point(exe, dest);
   if (rustBundle(bundled)) await linkOtherNames(exe, dest);
-  await prune(root, [folder, was ? path.dirname(was) : null]);
+  await prune(root, [folder, was ? path.dirname(was) : null, aside]);
   return exe;
+}
+
+async function setAside(dest: string, version: string): Promise<string> {
+  const at = linked(dest);
+  if (at) return path.dirname(at);
+  const folder = path.join(versionsDir(path.dirname(dest)), versionFolder(version));
+  const exe = path.join(folder, path.basename(dest));
+  if (!fs.existsSync(exe)) {
+    await makeDir(folder);
+    await fs.promises.copyFile(dest, exe);
+  }
+  return folder;
+}
+
+async function makeDir(dir: string, depth: number = 0): Promise<void> {
+  try {
+    await fs.promises.mkdir(dir, { recursive: true });
+  } catch (e) {
+    const target = depth < 8 ? danglingTarget(dir) : null;
+    if (!target) throw e;
+    await makeDir(target, depth + 1);
+    await makeDir(dir, depth + 1);
+  }
+}
+
+function danglingTarget(dir: string): string | null {
+  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+    const target = linked(at);
+    if (target && !fs.existsSync(at)) return target;
+    if (path.dirname(at) === at) return null;
+  }
 }
 
 /** A kiwi installed as a plain file at dest moves into versions/<version>/ and dest becomes its link. */
@@ -174,7 +223,7 @@ async function adopt(dest: string, version: string): Promise<void> {
   if (process.platform === "win32") return;
   const folder = path.join(versionsDir(path.dirname(dest)), versionFolder(version));
   const exe = path.join(folder, path.basename(dest));
-  await fs.promises.mkdir(folder, { recursive: true });
+  await makeDir(folder);
   await fs.promises.copyFile(dest, exe);
   await fs.promises.chmod(exe, 0o755);
   await verify(exe, version);
@@ -197,18 +246,19 @@ export async function versioned(bundled: string, version: string, dest: string =
     ))
   )
     return exe;
+  const fresh = !fs.existsSync(folder);
   try {
     await place(bundled, exe, bun, dest);
     await verify(exe, version);
   } catch (e) {
-    await fs.promises.rm(folder, { recursive: true, force: true });
+    await fs.promises.rm(fresh ? folder : exe, { recursive: true, force: true });
     throw e;
   }
   return exe;
 }
 
 async function point(exe: string, dest: string): Promise<void> {
-  await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+  await makeDir(path.dirname(dest));
   const tmp = `${dest}.link-${process.pid}-${randomUUID()}`;
   try {
     if (process.platform === "win32") await fs.promises.link(exe, tmp).catch(() => fs.promises.copyFile(exe, tmp));
@@ -333,7 +383,7 @@ async function launch(bun: string, bundled: string, out: string, dest: string, s
 
 async function unpack(bundled: string, dest: string, bun: string | null, self: string): Promise<void> {
   if (quitting) throw new Error("Channels is quitting");
-  await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+  await makeDir(path.dirname(dest));
   const tmp = `${dest}.new-${process.pid}-${randomUUID()}`;
   unfinished.add(tmp);
   try {
