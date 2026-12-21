@@ -27,11 +27,10 @@ import { migrateChannelsToStore } from "@kiwi/channel/store.ts"
 import { ops } from "@kiwi/channel/channel-ops.ts"
 import { hasBridge } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
-import { noteSignInGone } from "@kiwi/channel/session.ts"
 import { applyStoredAppearance, stepTextSize } from "@kiwi/app/theme.ts"
 import { initAccessibility } from "@kiwi/app/accessibility.ts"
 import { rememberChannel } from "@kiwi/app/last-channel.ts"
-import { uiBooted, watchUiBoot } from "@kiwi/app/ui-boot.ts"
+import { uiBooted, watchRejections, watchUiBoot } from "@kiwi/app/ui-boot.ts"
 import { nudgeOnWake } from "@kiwi/app/wake.ts"
 
 watchUiBoot()
@@ -84,9 +83,7 @@ if (!demo) {
   if (menus && typeof menus.onCommand === "function") menus.onCommand((c) => runCommand(c))
   void migrateChannelsToStore().catch(() => {})
   nudgeOnWake(() => ops().nudge())
-  window.addEventListener("unhandledrejection", (e) => {
-    if (noteSignInGone(e.reason)) e.preventDefault()
-  })
+  watchRejections()
 }
 
 const render = (app: ReactNode) => {

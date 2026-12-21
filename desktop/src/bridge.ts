@@ -491,6 +491,7 @@ export interface KiwiBridge {
   uiReady(): Promise<void>;
   /** An uncaught error while the UI boots, or one that brought the whole UI down. */
   uiError(message: string): Promise<void>;
+  pageError(message: string): Promise<void>;
   /** A new UI from the channel, downloaded and waiting for the person to accept it (it also starts on the next launch). */
   getUiUpdate(): Promise<UiUpdateView | null>;
   onUiUpdate(cb: (u: UiUpdateView | null) => void): () => void;
