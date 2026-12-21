@@ -1,6 +1,7 @@
 import "~/i18n/en/live-later"
+import { crewOf, type Crew } from "~/crew"
 import { liveOf, restOf } from "~/doing"
-import type { Ask, Channel, HomeAct, HomeAgent, HomeAsk, HomeChannel, Person } from "~/model"
+import type { Ask, Channel, HomeAct, HomeAgent, HomeAsk, HomeChannel } from "~/model"
 import { nickname } from "~/names"
 import { openAsks } from "~/needs/open"
 import { nowOf, stageWords } from "~/now"
@@ -55,9 +56,8 @@ function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct }
 
 const AGENT_ORDER: Record<HomeAgent["state"], number> = { working: 0, waiting: 1, idle: 2, away: 3 }
 
-function agentOf(c: Source, p: Person): HomeAgent {
+function agentOf(c: Source, { person: p, state }: Crew["agents"][number]): HomeAgent {
   const live = liveOf(p)
-  const state: HomeAgent["state"] = p.presence === "offline" ? "away" : live?.busy ? "working" : live ? "waiting" : "idle"
   const task = c.tasks
     .filter((t) => t.owner === p.name && !t.archived && !t.cancelled && (t.status === "doing" || t.status === "review" || t.status === "waiting"))
     .sort((a, b) => b.updatedAt - a.updatedAt)[0]
@@ -72,25 +72,18 @@ function agentOf(c: Source, p: Person): HomeAgent {
   }
 }
 
-function agentsOf(c: Source): HomeAgent[] {
-  return c.people
-    .filter((p) => p.kind === "agent" && !p.you && !p.left)
-    .map((p) => agentOf(c, p))
-    .sort((a, b) => AGENT_ORDER[a.state] - AGENT_ORDER[b.state] || a.nick.localeCompare(b.nick))
-}
-
 export function homeOf(c: Source): HomeChannel {
   const asks = openAsks(c)
     .sort((a, b) => a.at - b.at)
     .map((a): HomeAsk => ({ id: a.id, at: a.at, ...lineOf(c, a) }))
-  const agents = agentsOf(c)
+  const crew = crewOf(c)
+  const agents = crew.agents.map((a) => agentOf(c, a)).sort((a, b) => AGENT_ORDER[a.state] - AGENT_ORDER[b.state] || a.nick.localeCompare(b.nick))
   const now = nowOf({ tasks: c.tasks })
-  const lead = c.lead ?? null
   return {
     code: c.code,
     title: c.title,
-    lead,
-    leadName: lead ? nickname(c, lead) : null,
+    lead: crew.lead,
+    leadName: crew.leadName,
     asks,
     doneToday: now.doneCount,
     red: c.tasks.filter((t) => !t.archived && !t.cancelled && t.status !== "done" && stageWords(t).red).length,

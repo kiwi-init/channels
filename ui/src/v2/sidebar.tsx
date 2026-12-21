@@ -111,7 +111,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   const go = useGo()
   const nav = useNav()
   const root = useRef<HTMLElement>(null)
-  const all = projectCards(app.channels, app.home)
+  const all = projectCards(app.channels, app.home, app.channel)
   const asked = askedTiles(app.channels)
   const current = nav.page === "channel" ? nav.channel : null
   const later = useReadLater(app)

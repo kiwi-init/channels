@@ -22,7 +22,7 @@ export function useStepKeys(): void {
     const by = stepOf(e)
     if (!by || dialogOpen()) return
     const to = stepChannel(
-      [...projectCards(app.channels, app.home), ...askedTiles(app.channels)].map((c) => c.code),
+      [...projectCards(app.channels, app.home, app.channel), ...askedTiles(app.channels)].map((c) => c.code),
       app.channel?.code ?? null,
       by
     )
