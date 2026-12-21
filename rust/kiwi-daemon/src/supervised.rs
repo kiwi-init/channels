@@ -2,8 +2,8 @@
 //! starts when it has work, parks when idle, resumes its session, and the session id is
 //! kept in the store so a restart resumes it too.
 
-use crate::agent::{Harness, WakeAsk};
-use crate::harness_path::HarnessPath;
+use crate::agent::{BinLookup, Harness, WakeAsk};
+use crate::harness_path::{self, HarnessPath};
 use crate::store::Store;
 use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
 use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
@@ -191,6 +191,19 @@ impl Supervised {
         self.spec_in(ask, kind, &HarnessPath::here())
     }
 
+    fn lookup_in(&self, ask: &WakeAsk, at: HarnessPath) -> Option<BinLookup> {
+        if ask.bin.is_some() {
+            return None;
+        }
+        let kind = HarnessKind::from_str(&ask.harness).ok()?;
+        let caller = ask.path.clone();
+        Some(Box::pin(async move {
+            harness_path::find_harness_in(at, kind, caller)
+                .await
+                .found(kind.label(), "isn't installed on this computer")
+        }))
+    }
+
     fn spec_in(
         &self,
         ask: &WakeAsk,
@@ -199,14 +212,10 @@ impl Supervised {
     ) -> Result<SessionSpec, String> {
         let caller = ask.path.as_deref();
         let search = at.joined(caller);
-        let found = ask.bin.clone().or_else(|| at.find(kind, caller));
-        let bin = found.ok_or_else(|| {
-            format!(
-                "{} isn't installed on this computer: {}",
-                kind.label(),
-                at.looked(caller)
-            )
-        })?;
+        let bin = ask
+            .bin
+            .clone()
+            .ok_or_else(|| format!("{} wasn't looked for before it was started", kind.label()))?;
         let mut spec = SessionSpec::new(kind, bin, &ask.dir, ask.brief.clone().unwrap_or_default());
         spec.permission = Permission::Bypass;
         spec.model = ask
@@ -246,6 +255,10 @@ impl Supervised {
 }
 
 impl Harness for Supervised {
+    fn bin_lookup(&self, ask: &WakeAsk) -> Option<BinLookup> {
+        self.lookup_in(ask, HarnessPath::here())
+    }
+
     fn wake(&self, ask: WakeAsk) -> Result<(), String> {
         if ask.harness == "none" {
             // A joined seat: its harness runs outside the daemon, woken the way its record
@@ -523,6 +536,7 @@ mod tests {
         );
         let mut a = ask(program, 1);
         a.path = Some(tmp.path().to_string_lossy().into_owned());
+        a.bin = Some(bin);
         s.spec(&a, kind).unwrap()
     }
 
@@ -538,7 +552,7 @@ mod tests {
         bin
     }
 
-    fn spec_at(
+    async fn spec_at(
         tmp: &std::path::Path,
         caller: &std::path::Path,
         kind: HarnessKind,
@@ -556,6 +570,8 @@ mod tests {
             login,
             usual: vec![tmp.join("home").join(".local").join("bin")],
         };
+        let lookup = s.lookup_in(&a, at.clone()).expect("a lookup");
+        a.bin = Some(lookup.await?);
         s.spec_in(&a, kind, &at)
     }
 
@@ -581,6 +597,7 @@ mod tests {
             HarnessKind::Claude,
             None,
         )
+        .await
         .unwrap();
         assert_eq!(spec.bin, bin);
         assert!(path_of(&spec).contains(&local), "{:?}", path_of(&spec));
@@ -598,6 +615,7 @@ mod tests {
             HarnessKind::Codex,
             Some(npm.to_string_lossy().into_owned()),
         )
+        .await
         .unwrap();
         assert_eq!(spec.bin, bin);
         assert!(path_of(&spec).contains(&npm), "{:?}", path_of(&spec));
@@ -611,7 +629,9 @@ mod tests {
         put(&local, "claude");
         let caller = tmp.path().join("caller");
         let bin = put(&caller, "claude");
-        let spec = spec_at(tmp.path(), &caller, HarnessKind::Claude, None).unwrap();
+        let spec = spec_at(tmp.path(), &caller, HarnessKind::Claude, None)
+            .await
+            .unwrap();
         assert_eq!(spec.bin, bin);
         let path = path_of(&spec);
         let at = |d: &PathBuf| path.iter().position(|p| p == d);
@@ -650,7 +670,9 @@ mod tests {
     async fn a_harness_found_nowhere_says_where_it_looked() {
         let tmp = tempfile::tempdir().unwrap();
         let caller = tmp.path().join("caller");
-        let err = spec_at(tmp.path(), &caller, HarnessKind::Mcode, None).unwrap_err();
+        let err = spec_at(tmp.path(), &caller, HarnessKind::Mcode, None)
+            .await
+            .unwrap_err();
         assert!(err.contains("isn't installed on this computer"), "{err}");
         assert!(
             err.contains(&caller.to_string_lossy().into_owned()),

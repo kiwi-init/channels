@@ -107,10 +107,16 @@ pub struct WakeAsk {
     pub lead: bool,
 }
 
+pub type BinLookup =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<PathBuf, String>> + Send>>;
+
 /// Starts or resumes the harness for an agent that has work, and parks it when idle.
 /// kiwi-harness implements it; the default only records the ask.
 pub trait Harness: Send + Sync + 'static {
     fn wake(&self, ask: WakeAsk) -> Result<(), String>;
+    fn bin_lookup(&self, _ask: &WakeAsk) -> Option<BinLookup> {
+        None
+    }
     fn park(&self, _channel: &str, _agent: &str) {}
     /// The agent's seat was removed (or its room closed): its harness stops and the seat's
     /// hold is given back, as `kiwi run` exits on a fatal answer.
@@ -372,10 +378,18 @@ async fn run(
     if !linked {
         h.state.lock().unwrap().link = "none";
     }
+    let mut found_bin: Option<PathBuf> = h.spec.bin.clone();
+    let mut finding: Option<(WakeAsk, BinLookup)> = None;
     loop {
         let sleep = async {
             match wake_at {
                 Some(t) => tokio::time::sleep_until(t).await,
+                None => std::future::pending().await,
+            }
+        };
+        let looked = async {
+            match finding.as_mut() {
+                Some((_, lookup)) => lookup.await,
                 None => std::future::pending().await,
             }
         };
@@ -554,21 +568,31 @@ async fn run(
                         why: std::mem::take(&mut wake_why),
                         token: h.spec.token.clone(),
                         path: h.spec.path.clone(),
-                        bin: h.spec.bin.clone(),
+                        bin: found_bin.clone(),
                         relay: h.spec.seat.as_ref().map(|seat| seat.relay.clone()),
                         extra_env: h.spec.extra_env.clone(),
                         headless: h.spec.headless,
                         lead: h.spec.lead,
                     }
                 };
-                let waking = (harness.clone(), ask.clone());
-                let ok = crate::codex_queue::off_thread(move || waking.0.wake(waking.1))
-                    .await
-                    .unwrap_or_else(|| Err("starting the harness took longer than the daemon waits".to_string()));
-                let mut s = h.state.lock().unwrap();
-                s.wakes += 1;
-                s.last_wake = Some(json!({ "at": crate::store::now_ms(), "why": ask.why, "unread": ask.unread, "ok": ok.is_ok(),
-                                           "error": ok.err() }));
+                if let Some((pending, _)) = finding.as_mut() {
+                    *pending = ask;
+                } else if let Some(lookup) = harness.bin_lookup(&ask) {
+                    finding = Some((ask, lookup));
+                } else {
+                    let ok = harness.wake(ask.clone());
+                    record_wake(&h, &ask, ok);
+                }
+            }
+            found = looked => {
+                if let Some((mut ask, _)) = finding.take() {
+                    let ok = found.and_then(|bin| {
+                        found_bin = Some(bin.clone());
+                        ask.bin = Some(bin);
+                        harness.wake(ask.clone())
+                    });
+                    record_wake(&h, &ask, ok);
+                }
             }
         }
     }
@@ -579,6 +603,15 @@ async fn run(
         harness.park(&h.spec.channel, &h.spec.agent);
     }
     let _ = done.send(true);
+}
+
+fn record_wake(h: &AgentHandle, ask: &WakeAsk, ok: Result<(), String>) {
+    let mut s = h.state.lock().unwrap();
+    s.wakes += 1;
+    s.last_wake = Some(
+        json!({ "at": crate::store::now_ms(), "why": ask.why, "unread": ask.unread, "ok": ok.is_ok(),
+                               "error": ok.err() }),
+    );
 }
 
 async fn joined_wake(h: &AgentHandle, harness: &Arc<dyn Harness>) {
@@ -773,6 +806,88 @@ mod tests {
             dir: "/w".into(),
             ..Default::default()
         }
+    }
+
+    struct Held {
+        woke: Mutex<Vec<WakeAsk>>,
+        release: Mutex<Option<tokio::sync::oneshot::Receiver<PathBuf>>>,
+    }
+    impl Held {
+        fn new() -> (Arc<Held>, tokio::sync::oneshot::Sender<PathBuf>) {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let held = Arc::new(Held {
+                woke: Mutex::new(vec![]),
+                release: Mutex::new(Some(rx)),
+            });
+            (held, tx)
+        }
+    }
+    impl Harness for Held {
+        fn wake(&self, ask: WakeAsk) -> Result<(), String> {
+            self.woke.lock().unwrap().push(ask);
+            Ok(())
+        }
+        fn bin_lookup(&self, ask: &WakeAsk) -> Option<BinLookup> {
+            if ask.bin.is_some() {
+                return None;
+            }
+            let rx = self.release.lock().unwrap().take()?;
+            Some(Box::pin(async move {
+                rx.await.map_err(|_| "the lookup was dropped".to_string())
+            }))
+        }
+    }
+
+    async fn waiting_on_a_lookup(held: &Arc<Held>) -> AgentHandle {
+        let h = start(
+            seat_of("claude"),
+            &RelayHub::default(),
+            Arc::new(Nil),
+            held.clone(),
+        );
+        assert!(push_for_test(&h, json!({"seq": 1, "text": "a"})));
+        h.tell(Ctl::Due("go".into()));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(held.woke.lock().unwrap().is_empty());
+        h.tell(Ctl::Read);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(
+            h.state.lock().unwrap().unread,
+            0,
+            "the seat's controls waited for the lookup"
+        );
+        h
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_lookup_that_ends_after_a_stop_starts_nothing() {
+        for last in [Ctl::Stop, Ctl::Replaced] {
+            let (held, release) = Held::new();
+            let h = waiting_on_a_lookup(&held).await;
+            h.tell(last);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            assert!(*h.done.borrow());
+            let _ = release.send(PathBuf::from("/late/claude"));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            assert!(held.woke.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn the_binary_a_lookup_finds_is_woken_with_and_kept() {
+        let (held, release) = Held::new();
+        let h = waiting_on_a_lookup(&held).await;
+        let _ = release.send(PathBuf::from("/found/claude"));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        h.tell(Ctl::Due("again".into()));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let woke = held.woke.lock().unwrap().clone();
+        assert_eq!(woke.len(), 2);
+        assert_eq!(woke[0].why, "go");
+        assert!(
+            woke.iter()
+                .all(|a| a.bin.as_deref() == Some(std::path::Path::new("/found/claude")))
+        );
     }
 
     async fn said(h: &AgentHandle, c: Ctl) -> (serde_json::Map<String, Value>, String) {

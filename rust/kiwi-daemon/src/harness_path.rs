@@ -10,6 +10,7 @@ pub const LOOKUP_WAIT: Duration = Duration::from_secs(20);
 
 static LOGIN: OnceLock<Option<String>> = OnceLock::new();
 
+#[derive(Clone)]
 pub struct HarnessPath {
     pub daemon: String,
     pub login: Option<String>,
@@ -98,12 +99,17 @@ pub async fn lookup<T: Send + 'static>(
 }
 
 pub async fn find_harness(kind: HarnessKind, caller: Option<String>) -> Looked<PathBuf> {
-    lookup(
-        HarnessPath::here(),
-        caller,
-        LOOKUP_WAIT,
-        move |at, caller| at.find(kind, caller),
-    )
+    find_harness_in(HarnessPath::here(), kind, caller).await
+}
+
+pub async fn find_harness_in(
+    at: HarnessPath,
+    kind: HarnessKind,
+    caller: Option<String>,
+) -> Looked<PathBuf> {
+    lookup(at, caller, LOOKUP_WAIT, move |at, caller| {
+        at.find(kind, caller)
+    })
     .await
 }
 
