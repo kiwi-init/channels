@@ -319,8 +319,8 @@ function QueuedAsk({ code, text, onUndo }: { code: string; text: string; onUndo?
 export function NoCoordinator({ channel }: { channel: Channel }) {
   const actions = useActions()
   const [pick, set] = usePick()
-  const now = useSyncExternalStore(starts.subscribe, starts.get).get(channel.code)
-  const asked = useSyncExternalStore(firstAsks.subscribe, firstAsks.get).get(channel.code)
+  const now = useSyncExternalStore(starts.subscribe, starts.get, starts.get).get(channel.code)
+  const asked = useSyncExternalStore(firstAsks.subscribe, firstAsks.get, firstAsks.get).get(channel.code)
   const since = channel.starting
   const waiting = now?.kind === "starting" || (since !== undefined && now?.kind !== "failed")
   const log = now?.kind === "starting" ? now.log : undefined

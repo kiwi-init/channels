@@ -36,6 +36,7 @@ export const SHOTS: Record<string, Shot> = {
   signs: { scenario: "signs", channel: "kiwi" },
   "theirs-many": { scenario: "theirs", channel: "kiwi" },
   opening: { scenario: "opening", channel: "kiwi" },
+  "opening-first": { scenario: "opening-first", channel: "kiwi" },
   "slow-open": { scenario: "slow-open", channel: "kiwi" },
   "opening-tasks": { scenario: "opening", channel: "kiwi", nav: { tab: "specs" } },
   "opening-needs": { scenario: "opening", channel: "kiwi", nav: { tab: "needs" } },
