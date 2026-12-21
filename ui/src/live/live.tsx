@@ -30,6 +30,8 @@ import { useGone, useHome, useOpened } from "~/live/store"
 import type { App, ChannelTile, HomeChannel } from "~/model"
 import { useOwned } from "~/live/owned"
 import { later } from "~/kit/later"
+import { failedToast } from "~/kit/failed"
+import { t } from "~/i18n/i18n"
 import type { Go } from "~/nav"
 
 const HomeMembers = later(() => import("~/live/home").then((m) => m.HomeMembers))
@@ -131,7 +133,7 @@ function useDuties(rows: ChannelRow[], person: string | undefined) {
   useMemberIcons(members)
   useDeviceLists(members)
   useEffect(() => {
-    if (person) void adoptThisComputer().catch(() => {})
+    if (person) void adoptThisComputer().catch((err: unknown) => failedToast(t("live.computer.pair.failed"), err))
   }, [person])
 }
 

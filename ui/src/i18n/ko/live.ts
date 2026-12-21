@@ -60,6 +60,7 @@ export default {
   "live.actions.agent.stopped": "{name}을(를) 중지했습니다",
   "live.actions.agent.stopping": "{name}을(를) 중지하는 중",
   "live.actions.agent.not.here": "{name}은(는) 이 컴퓨터에서 실행 중이 아닙니다",
+  "live.computer.pair.failed": "이 컴퓨터를 내 기기에 추가하지 못했습니다",
   "live.actions.agent.not.switched": "에이전트를 전환하지 못함",
   "live.actions.agent.switched": "{name}이(가) 이제 {harness}에서 실행됩니다",
   "live.actions.agent.switching": "{name}은(는) 현재 턴이 끝나면 {harness}(으)로 전환됩니다",

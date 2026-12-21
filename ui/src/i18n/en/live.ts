@@ -60,6 +60,7 @@ export default {
   "live.actions.agent.stopped": "Stopped {name}",
   "live.actions.agent.stopping": "Stopping {name}",
   "live.actions.agent.not.here": "{name} isn't running on this computer",
+  "live.computer.pair.failed": "Couldn't add this computer to your devices",
   "live.actions.agent.not.switched": "Agent not switched",
   "live.actions.agent.switched": "{name} now runs on {harness}",
   "live.actions.agent.switching": "{name} switches to {harness} once its turn ends",

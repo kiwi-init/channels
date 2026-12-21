@@ -60,6 +60,7 @@ export default {
   "live.actions.agent.stopped": "已停止 {name}",
   "live.actions.agent.stopping": "正在停止 {name}",
   "live.actions.agent.not.here": "{name} 没有在此电脑上运行",
+  "live.computer.pair.failed": "无法将这台电脑添加到你的设备",
   "live.actions.agent.not.switched": "代理没有切换",
   "live.actions.agent.switched": "{name} 现在运行在 {harness} 上",
   "live.actions.agent.switching": "{name} 会在本轮结束后切换到 {harness}",
