@@ -530,9 +530,14 @@ async fn one_request() -> (String, tokio::sync::oneshot::Receiver<String>) {
     let (tx, rx) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
         let (mut s, _) = l.accept().await.unwrap();
-        let mut buf = vec![0u8; 8192];
-        let n = s.read(&mut buf).await.unwrap();
-        let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+        let mut got = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = s.read(&mut buf).await.unwrap();
+            assert!(n > 0, "the request ended before its headers did");
+            got.extend_from_slice(&buf[..n]);
+        }
+        let _ = tx.send(String::from_utf8_lossy(&got).into_owned());
         s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
             .await
             .unwrap();
@@ -587,9 +592,9 @@ async fn the_app_pairs_this_computer_over_the_socket_and_unpair_tells_the_relay(
     std::fs::write(h.join("machine.json"), there.to_string()).unwrap();
     let unpaired = c.call("unpair", json!({})).await;
     assert_eq!(unpaired["ok"], true, "{unpaired}");
-    assert_eq!(
-        file(),
-        json!({"identity": paired["identity"], "label": paired["label"], "relay": relay})
+    assert!(
+        file() == json!({"identity": paired["identity"], "label": paired["label"], "relay": relay}),
+        "machine.json after unpair keeps only identity, label and relay"
     );
     assert_eq!(c.call("hello", json!({})).await["certified"], false);
     let req = tokio::time::timeout(Duration::from_secs(10), heard)
@@ -598,9 +603,9 @@ async fn the_app_pairs_this_computer_over_the_socket_and_unpair_tells_the_relay(
         .unwrap();
     let pk = paired["identity"]["pk"].as_str().unwrap();
     let path = format!("/v1/machine/{pk}");
-    assert!(
-        req.starts_with(&format!("DELETE {path} HTTP/1.1\r\n")),
-        "{req}"
+    assert_eq!(
+        req.lines().next(),
+        Some(format!("DELETE {path} HTTP/1.1").as_str())
     );
     let token = req
         .lines()

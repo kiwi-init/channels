@@ -41,10 +41,8 @@ pub fn mint_invite(
 
 /// The computer's own identity, from `machine.json` (or its `.bak`), as `loadMachine` reads it.
 pub fn machine_identity(home: &Path) -> Option<Identity> {
-    ["machine.json", "machine.json.bak"].iter().find_map(|f| {
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(home.join(f)).ok()?).ok()?;
-        serde_json::from_value(v.get("identity")?.clone()).ok()
-    })
+    let m = crate::pairing::read_only(home).ok()??;
+    serde_json::from_value(m.get("identity")?.clone()).ok()
 }
 
 #[cfg(test)]

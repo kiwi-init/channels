@@ -10,6 +10,34 @@ fn at(v: &Value) -> i64 {
     v["at"].as_i64().unwrap()
 }
 
+fn clock(t: i64) -> impl Fn() -> i64 {
+    move || t
+}
+
+fn redacted(v: &Value) -> Value {
+    match v {
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, x)| match k.as_str() {
+                    "sk" | "xsk" => (k.clone(), json!("<secret>")),
+                    _ => (k.clone(), redacted(x)),
+                })
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.iter().map(redacted).collect()),
+        other => other.clone(),
+    }
+}
+
+fn same(got: &Value, want: &Value, what: &str) {
+    assert!(
+        got == want,
+        "{what}: {} != {}",
+        redacted(got),
+        redacted(want)
+    );
+}
+
 fn put(home: &Path, m: &Value) {
     std::fs::write(
         home.join("machine.json"),
@@ -69,13 +97,17 @@ fn adopt_stores_and_refuses_exactly_what_typescript_does() {
     adopts.iter().enumerate().for_each(|(i, a)| {
         let home = tempfile::tempdir().unwrap();
         put(home.path(), &a["start"]);
-        let got = adopt(home.path(), relay, &a["params"], at(&v));
+        let got = adopt(home.path(), relay, &a["params"], &clock(at(&v)));
         let want = &a["result"];
         match got {
             Ok(()) => assert_eq!(want["ok"], json!(true), "adopt {i}: {}", want["error"]),
             Err(e) => assert_eq!(json!(e), want["error"], "adopt {i}"),
         }
-        assert_eq!(file(home.path()), a["after"], "adopt {i}: machine.json");
+        same(
+            &file(home.path()),
+            &a["after"],
+            &format!("adopt {i}: machine.json"),
+        );
     });
 }
 
@@ -89,7 +121,7 @@ fn unpair_leaves_what_typescript_leaves() {
         put(home.path(), &u["start"]);
         let was = unpair(home.path()).unwrap();
         assert_eq!(was.is_some(), u["start"] != u["stored"], "unpair {i}");
-        assert_eq!(file(home.path()), u["stored"], "unpair {i}");
+        same(&file(home.path()), &u["stored"], &format!("unpair {i}"));
     });
 }
 
@@ -107,13 +139,17 @@ fn a_device_list_past_its_expiry_no_longer_lists_this_computer() {
         home.path(),
         v["relay"].as_str().unwrap(),
         &a["params"],
-        until,
+        &clock(until),
     );
     assert_eq!(
         late,
         Err("that device list doesn't list this computer".into())
     );
-    assert_eq!(file(home.path()), a["start"]);
+    same(
+        &file(home.path()),
+        &a["start"],
+        "machine.json after a late list",
+    );
 }
 
 #[test]
@@ -126,14 +162,14 @@ fn adopted_files_are_private_and_backed_up() {
         home.path(),
         v["relay"].as_str().unwrap(),
         &a["params"],
-        at(&v),
+        &clock(at(&v)),
     )
     .unwrap();
     let bak: Value = serde_json::from_str(
         &std::fs::read_to_string(home.path().join("machine.json.bak")).unwrap(),
     )
     .unwrap();
-    assert_eq!(bak, a["after"]);
+    same(&bak, &a["after"], "machine.json.bak");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -146,11 +182,17 @@ fn adopted_files_are_private_and_backed_up() {
         });
     }
     std::fs::remove_file(home.path().join("machine.json")).unwrap();
-    assert_eq!(
-        load_machine(home.path()).unwrap().map(Value::Object),
-        Some(a["after"].clone())
+    let restored = load_machine(home.path()).unwrap().map(Value::Object);
+    same(
+        &restored.unwrap_or_default(),
+        &a["after"],
+        "restored machine",
     );
-    assert_eq!(file(home.path()), a["after"]);
+    same(
+        &file(home.path()),
+        &a["after"],
+        "machine.json after restore",
+    );
 }
 
 #[test]
@@ -165,9 +207,9 @@ fn a_fresh_home_gets_a_key_and_keeps_it() {
     assert_eq!(m["relay"], "http://r");
     assert!(m["label"].as_str().is_some_and(|l| !l.is_empty()));
     let again = ensure_machine(home.path(), "http://other").unwrap();
-    assert_eq!(again["identity"], m["identity"]);
+    same(&again["identity"], &m["identity"], "identity");
     assert_eq!(again["relay"], "http://other");
-    assert_eq!(file(home.path()), Value::Object(again));
+    same(&file(home.path()), &Value::Object(again), "machine.json");
 }
 
 #[test]
@@ -180,7 +222,10 @@ fn a_key_without_an_exchange_key_gets_one_and_keeps_its_signing_key() {
     );
     let m = ensure_machine(home.path(), "http://r").unwrap();
     assert_eq!(m["identity"]["pk"], json!(id.pk));
-    assert_eq!(m["identity"]["sk"], json!(id.sk));
+    assert!(
+        m["identity"]["sk"] == json!(id.sk),
+        "the signing key changed"
+    );
     assert!(m["identity"]["xpk"].as_str().is_some_and(|s| s.len() == 43));
     assert!(m["identity"]["xsk"].is_string());
 }
@@ -190,7 +235,13 @@ fn an_unreadable_key_file_without_a_backup_is_refused_and_left_alone() {
     let v = vectors();
     let home = tempfile::tempdir().unwrap();
     std::fs::write(home.path().join("machine.json"), "{not json").unwrap();
-    let e = adopt(home.path(), "http://r", &v["adopts"][0]["params"], at(&v)).unwrap_err();
+    let e = adopt(
+        home.path(),
+        "http://r",
+        &v["adopts"][0]["params"],
+        &clock(at(&v)),
+    )
+    .unwrap_err();
     assert!(
         e.ends_with("is unreadable and there is no backup of it: move it aside to make this computer a new key, and pair it again"),
         "{e}"
@@ -235,7 +286,7 @@ fn two_adoptions_racing_for_different_people_leave_one_standing() {
     let now = at(&v);
     let run = |p: Value| {
         let (h, r) = (home.path().to_path_buf(), relay.clone());
-        std::thread::spawn(move || adopt(&h, &r, &p, now))
+        std::thread::spawn(move || adopt(&h, &r, &p, &clock(now)))
     };
     let (a, b) = (run(ada["params"].clone()), run(mallory));
     let results = [a.join().unwrap(), b.join().unwrap()];
@@ -261,7 +312,7 @@ fn an_adopted_computer_vouches_for_its_agents_in_join_requests() {
             put(home.path(), &a["start"]);
             let (before, _) = crate::session::join::computer_claims(home.path(), room, &agent.pk);
             assert!(before.is_empty());
-            adopt(home.path(), relay, &a["params"], at(&v)).unwrap();
+            adopt(home.path(), relay, &a["params"], &clock(at(&v))).unwrap();
             let (claims, reach) =
                 crate::session::join::computer_claims(home.path(), room, &agent.pk);
             let machine = a["start"]["identity"]["pk"].as_str().unwrap();
@@ -275,4 +326,164 @@ fn an_adopted_computer_vouches_for_its_agents_in_join_requests() {
             let (after, _) = crate::session::join::computer_claims(home.path(), room, &agent.pk);
             assert!(after.is_empty());
         });
+}
+
+fn lone_surrogate_main(label: &str, extra: &str) -> String {
+    let id = Identity::generate("machine");
+    format!(
+        "{{\"identity\":{},\"label\":\"{label}\",\"relay\":\"http://r\"{extra}}}\n",
+        serde_json::to_string(&id).unwrap()
+    )
+}
+
+fn backup_of_another_pairing(home: &Path) -> Vec<u8> {
+    let v = vectors();
+    let older = serde_json::to_string_pretty(&v["adopts"][0]["after"]).unwrap() + "\n";
+    std::fs::write(home.join("machine.json.bak"), &older).unwrap();
+    older.into_bytes()
+}
+
+#[test]
+fn a_main_file_typescript_reads_but_rust_cannot_hold_is_never_replaced_or_rewritten() {
+    let v = vectors();
+    let mains = [
+        lone_surrogate_main("\\ud800", ""),
+        lone_surrogate_main("box", ",\"note\":\"a\\udc00b\""),
+        lone_surrogate_main("box", ",\"size\":1e400"),
+    ];
+    mains.iter().enumerate().for_each(|(i, main)| {
+        [false, true].iter().for_each(|with_backup| {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            std::fs::write(h.join("machine.json"), main).unwrap();
+            let bak = with_backup.then(|| backup_of_another_pairing(h));
+            let refusals = [
+                load_machine(h).err(),
+                read_only(h).err(),
+                ensure_machine(h, "http://other").err(),
+                adopt(h, "http://r", &v["adopts"][0]["params"], &clock(at(&v))).err(),
+                unpair(h).err(),
+            ];
+            refusals.iter().for_each(|e| {
+                assert!(
+                    e.as_deref().is_some_and(|e| e.contains("can't hold")),
+                    "main {i}, backup {with_backup}: {e:?}"
+                );
+            });
+            assert_eq!(
+                std::fs::read(h.join("machine.json")).unwrap(),
+                main.as_bytes(),
+                "main {i}, backup {with_backup}: machine.json bytes"
+            );
+            assert_eq!(
+                std::fs::read(h.join("machine.json.bak")).ok(),
+                bak,
+                "main {i}, backup {with_backup}: machine.json.bak bytes"
+            );
+            let (claims, _) = crate::session::join::computer_claims(
+                h,
+                "0123456789abcdef0123456789abcdef",
+                "agent",
+            );
+            assert!(claims.is_empty(), "main {i}: no vouch from the backup");
+            assert!(crate::invite::machine_identity(h).is_none());
+        });
+    });
+}
+
+#[test]
+fn a_main_file_nobody_can_parse_still_gives_way_to_its_backup() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    std::fs::write(
+        h.join("machine.json"),
+        "{\"identity\": {\"pk\": \"x\", \"sk\"",
+    )
+    .unwrap();
+    let older = backup_of_another_pairing(h);
+    let restored = load_machine(h).unwrap().map(Value::Object);
+    same(
+        &restored.unwrap_or_default(),
+        &vectors()["adopts"][0]["after"],
+        "restored machine",
+    );
+    assert_eq!(std::fs::read(h.join("machine.json")).unwrap(), older);
+}
+
+#[test]
+fn a_list_entry_that_expires_while_the_adoption_waits_is_refused() {
+    let v = vectors();
+    let a = v["adopts"][1].clone();
+    assert!(a["params"]["links"].is_array());
+    let until = v["reads"][0]["read"]["list"]["devices"][1]["until"]
+        .as_i64()
+        .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    put(home.path(), &a["start"]);
+    let now = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(until - 1));
+    let queued = PAIRING.lock().unwrap();
+    let waiting = {
+        let (h, r, p, now) = (
+            home.path().to_path_buf(),
+            v["relay"].as_str().unwrap().to_string(),
+            a["params"].clone(),
+            now.clone(),
+        );
+        std::thread::spawn(move || {
+            adopt(&h, &r, &p, &|| {
+                now.load(std::sync::atomic::Ordering::SeqCst)
+            })
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    now.store(until, std::sync::atomic::Ordering::SeqCst);
+    drop(queued);
+    assert_eq!(
+        waiting.join().unwrap(),
+        Err("that device list doesn't list this computer".into())
+    );
+    same(
+        &file(home.path()),
+        &a["start"],
+        "machine.json after a late list",
+    );
+}
+
+#[test]
+fn the_json_check_takes_what_json_parse_takes_and_nothing_else() {
+    let fixture =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("vectors/pairing.json"))
+            .unwrap();
+    let taken = [
+        fixture.as_str(),
+        " {\"a\": [1, -0.5e-3, true, false, null, {}, []], \"b\": \"\\ud800\\u00e9\\\"\"}\r\n",
+        "0",
+        "\"x\"",
+        "[[[[[]]]]]",
+    ];
+    taken
+        .iter()
+        .for_each(|t| assert!(js_parses(t), "{}", &t[..t.len().min(40)]));
+    let refused = [
+        "",
+        "{\"a\":1,}",
+        "[1 2]",
+        "01",
+        "\"\\x\"",
+        "{\"a\"}",
+        "{} x",
+        "[1,]",
+        "-",
+        "1.",
+        "1e",
+        "\"a\nb\"",
+        "tru",
+        "{'a':1}",
+        "\u{feff}{}",
+    ];
+    refused.iter().for_each(|t| assert!(!js_parses(t), "{t:?}"));
+    assert_eq!(
+        without_lone_surrogates("{\"a\":\"\\ud800x\\ud83e\\udd5d\\\\ud800\\udc00\"}"),
+        "{\"a\":\"\\ufffdx\\ud83e\\udd5d\\\\ud800\\ufffd\"}"
+    );
 }

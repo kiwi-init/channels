@@ -217,13 +217,13 @@ pub fn computer_claims(
     agent_pk: &str,
 ) -> (Map<String, Value>, Option<(String, String)>) {
     let mut claims = Map::new();
-    let read = |f: &str| -> Option<Value> {
-        serde_json::from_str(&std::fs::read_to_string(home.join(f)).ok()?).ok()
-    };
-    let Some(m) = read("machine.json").or_else(|| read("machine.json.bak")) else {
+    let Ok(Some(m)) = crate::pairing::read_only(home) else {
         return (claims, None);
     };
-    let Some(machine) = crate::invite::machine_identity(home) else {
+    let Some(machine) = m
+        .get("identity")
+        .and_then(|i| serde_json::from_value::<kiwi_proto::Identity>(i.clone()).ok())
+    else {
         return (claims, None);
     };
     let mut reach = None;

@@ -47,14 +47,243 @@ fn js_text(v: &Value) -> String {
     }
 }
 
-fn read_machine(file: &Path) -> Option<Machine> {
-    let m: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-    let id = m.get("identity")?;
+enum FileRead {
+    Machine(Machine),
+    Unrepresentable,
+    Unusable,
+}
+
+enum Kept {
+    Main(Machine),
+    Backup(Machine),
+}
+
+fn machine_shape(v: Value) -> Option<Machine> {
+    let id = v.get("identity")?;
     (id.get("pk")?.is_string() && id.get("sk")?.is_string()).then_some(())?;
-    match m {
+    match v {
         Value::Object(o) => Some(o),
         _ => None,
     }
+}
+
+fn read_machine(file: &Path) -> Option<FileRead> {
+    let bytes = std::fs::read(file).ok()?;
+    if let Ok(text) = std::str::from_utf8(&bytes)
+        && let Ok(v) = serde_json::from_str::<Value>(text)
+    {
+        return Some(machine_shape(v).map_or(FileRead::Unusable, FileRead::Machine));
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    if !js_parses(&text) {
+        return Some(FileRead::Unusable);
+    }
+    Some(
+        match serde_json::from_str::<Value>(&without_lone_surrogates(&text)) {
+            Ok(v) => machine_shape(v).map_or(FileRead::Unusable, |_| FileRead::Unrepresentable),
+            Err(_) => FileRead::Unrepresentable,
+        },
+    )
+}
+
+fn skip_space(b: &[u8], i: &mut usize) {
+    while b
+        .get(*i)
+        .is_some_and(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r'))
+    {
+        *i += 1;
+    }
+}
+
+fn js_string(b: &[u8], i: &mut usize) -> bool {
+    if b.get(*i) != Some(&b'"') {
+        return false;
+    }
+    *i += 1;
+    loop {
+        match b.get(*i) {
+            None => return false,
+            Some(b'"') => {
+                *i += 1;
+                return true;
+            }
+            Some(b'\\') => match b.get(*i + 1) {
+                Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => *i += 2,
+                Some(b'u') => {
+                    let hex = b.get(*i + 2..*i + 6);
+                    if !hex.is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit)) {
+                        return false;
+                    }
+                    *i += 6;
+                }
+                _ => return false,
+            },
+            Some(c) if *c < 0x20 => return false,
+            Some(_) => *i += 1,
+        }
+    }
+}
+
+fn js_digits(b: &[u8], i: &mut usize) -> bool {
+    let from = *i;
+    while b.get(*i).is_some_and(u8::is_ascii_digit) {
+        *i += 1;
+    }
+    *i > from
+}
+
+fn js_number(b: &[u8], i: &mut usize) -> bool {
+    if b.get(*i) == Some(&b'-') {
+        *i += 1;
+    }
+    match b.get(*i) {
+        Some(b'0') => *i += 1,
+        Some(b'1'..=b'9') => {
+            js_digits(b, i);
+        }
+        _ => return false,
+    }
+    if b.get(*i) == Some(&b'.') {
+        *i += 1;
+        if !js_digits(b, i) {
+            return false;
+        }
+    }
+    if matches!(b.get(*i), Some(b'e' | b'E')) {
+        *i += 1;
+        if matches!(b.get(*i), Some(b'+' | b'-')) {
+            *i += 1;
+        }
+        if !js_digits(b, i) {
+            return false;
+        }
+    }
+    true
+}
+
+fn js_key(b: &[u8], i: &mut usize) -> bool {
+    skip_space(b, i);
+    if !js_string(b, i) {
+        return false;
+    }
+    skip_space(b, i);
+    if b.get(*i) != Some(&b':') {
+        return false;
+    }
+    *i += 1;
+    true
+}
+
+fn js_parses(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut i = 0;
+    let mut open: Vec<u8> = Vec::new();
+    loop {
+        skip_space(b, &mut i);
+        let step = match b.get(i) {
+            Some(b'{') => {
+                i += 1;
+                skip_space(b, &mut i);
+                if b.get(i) == Some(&b'}') {
+                    i += 1;
+                    Some(true)
+                } else {
+                    open.push(b'}');
+                    js_key(b, &mut i).then_some(false)
+                }
+            }
+            Some(b'[') => {
+                i += 1;
+                skip_space(b, &mut i);
+                if b.get(i) == Some(&b']') {
+                    i += 1;
+                    Some(true)
+                } else {
+                    open.push(b']');
+                    Some(false)
+                }
+            }
+            Some(b'"') => js_string(b, &mut i).then_some(true),
+            Some(b'-' | b'0'..=b'9') => js_number(b, &mut i).then_some(true),
+            Some(_) => ["true", "false", "null"]
+                .into_iter()
+                .find(|w| b[i..].starts_with(w.as_bytes()))
+                .map(|w| {
+                    i += w.len();
+                    true
+                }),
+            None => None,
+        };
+        let Some(value_done) = step else {
+            return false;
+        };
+        if !value_done {
+            continue;
+        }
+        loop {
+            skip_space(b, &mut i);
+            let Some(&close) = open.last() else {
+                return i == b.len();
+            };
+            match b.get(i) {
+                Some(b',') => {
+                    i += 1;
+                    if close == b'}' && !js_key(b, &mut i) {
+                        return false;
+                    }
+                    break;
+                }
+                Some(c) if *c == close => {
+                    i += 1;
+                    open.pop();
+                }
+                _ => return false,
+            }
+        }
+    }
+}
+
+fn without_lone_surrogates(text: &str) -> String {
+    let b = text.as_bytes();
+    let unit = |at: usize| -> Option<u32> {
+        if b.get(at..at + 2) != Some(b"\\u") {
+            return None;
+        }
+        u32::from_str_radix(std::str::from_utf8(b.get(at + 2..at + 6)?).ok()?, 16).ok()
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut in_string = false;
+    let mut i = 0;
+    let mut copied = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                in_string = !in_string;
+                i += 1;
+            }
+            b'\\' if in_string => {
+                let Some(u) = unit(i) else {
+                    i += 2;
+                    continue;
+                };
+                let paired = (0xD800..0xDC00).contains(&u)
+                    && unit(i + 6).is_some_and(|l| (0xDC00..0xE000).contains(&l));
+                if paired {
+                    i += 12;
+                } else if (0xD800..0xE000).contains(&u) {
+                    out.push_str(&text[copied..i]);
+                    out.push_str("\\ufffd");
+                    i += 6;
+                    copied = i;
+                } else {
+                    i += 6;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&text[copied.min(text.len())..]);
+    out
 }
 
 fn text_of(m: &Machine) -> Result<String, String> {
@@ -63,27 +292,51 @@ fn text_of(m: &Machine) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-pub fn load_machine(home: &Path) -> Result<Option<Machine>, String> {
+fn unrepresentable(file: &Path) -> String {
+    format!(
+        "{} holds text this kiwi can't hold (a lone UTF-16 surrogate, bytes that aren't UTF-8, or a number out of range) though the TypeScript kiwi reads it: it is left as it is, and this computer can't be paired, unpaired or vouch for its agents here until it is rewritten",
+        file.display()
+    )
+}
+
+fn kept_machine(home: &Path) -> Result<Option<Kept>, String> {
     let main = main_file(home);
     let backup = backup_file(home);
-    let there = main.exists();
-    if there && let Some(m) = read_machine(&main) {
-        return Ok(Some(m));
+    match read_machine(&main) {
+        Some(FileRead::Machine(m)) => return Ok(Some(Kept::Main(m))),
+        Some(FileRead::Unrepresentable) => return Err(unrepresentable(&main)),
+        Some(FileRead::Unusable) | None => {}
     }
-    if backup.exists()
-        && let Some(saved) = read_machine(&backup)
-    {
-        crate::paths::write_private(&main, text_of(&saved)?.as_bytes())
-            .map_err(|e| e.to_string())?;
-        return Ok(Some(saved));
+    match read_machine(&backup) {
+        Some(FileRead::Machine(m)) => return Ok(Some(Kept::Backup(m))),
+        Some(FileRead::Unrepresentable) => return Err(unrepresentable(&backup)),
+        Some(FileRead::Unusable) | None => {}
     }
-    if there {
+    if main.exists() {
         return Err(format!(
             "{} is unreadable and there is no backup of it: move it aside to make this computer a new key, and pair it again",
             main.display()
         ));
     }
     Ok(None)
+}
+
+pub fn read_only(home: &Path) -> Result<Option<Machine>, String> {
+    Ok(kept_machine(home)?.map(|k| match k {
+        Kept::Main(m) | Kept::Backup(m) => m,
+    }))
+}
+
+pub fn load_machine(home: &Path) -> Result<Option<Machine>, String> {
+    match kept_machine(home)? {
+        None => Ok(None),
+        Some(Kept::Main(m)) => Ok(Some(m)),
+        Some(Kept::Backup(saved)) => {
+            crate::paths::write_private(&main_file(home), text_of(&saved)?.as_bytes())
+                .map_err(|e| e.to_string())?;
+            Ok(Some(saved))
+        }
+    }
 }
 
 pub fn save_machine(home: &Path, m: &Machine) -> Result<(), String> {
@@ -201,7 +454,12 @@ fn device_person(m: &Machine) -> Option<&Value> {
     m.get("device").and_then(|d| d.get("person"))
 }
 
-pub fn adopt(home: &Path, relay: &str, params: &Value, now: i64) -> Result<(), String> {
+pub fn adopt(
+    home: &Path,
+    relay: &str,
+    params: &Value,
+    now: &dyn Fn() -> i64,
+) -> Result<(), String> {
     let _held = PAIRING.lock().unwrap_or_else(|e| e.into_inner());
     let named = named_of(params).ok_or("adopt needs {cert or links, person: {pk, xpk, name}}")?;
     let m = ensure_machine(home, relay)?;
@@ -216,7 +474,7 @@ pub fn adopt(home: &Path, relay: &str, params: &Value, now: i64) -> Result<(), S
         if list.person != named.pk {
             return Err("that device list is another person's than the one named".into());
         }
-        if listed_computer(&list, me, now).is_none() {
+        if listed_computer(&list, me, now()).is_none() {
             return Err("that device list doesn't list this computer".into());
         }
         if device_person(&m)
@@ -342,9 +600,10 @@ pub async fn forget_at_relay(m: Machine) {
 }
 
 pub async fn adopt_here(home: PathBuf, params: Value) -> Result<(), String> {
-    let now = crate::store::now_ms();
-    crate::codex_queue::on_blocking_pool(move || adopt(&home, &relay_from_env(), &params, now))
-        .await?
+    crate::codex_queue::on_blocking_pool(move || {
+        adopt(&home, &relay_from_env(), &params, &crate::store::now_ms)
+    })
+    .await?
 }
 
 pub async fn unpair_here(home: PathBuf) -> Result<(), String> {

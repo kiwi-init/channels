@@ -1,7 +1,6 @@
 //! The `people` group of commands: see the table in `cmds/mod.rs`. Owned by the people porting thread.
 //! Ported so far: `me color` (profile.ts), `me hello`, `rooms` (channel.ts, formatRooms),
-//! `leave` (channel.ts), `unpair` (setup.ts). `icon` waits on a Session room accessor; `login`
-//! waits on the enrollment flow (src/login.ts).
+//! `leave` (channel.ts). `icon` waits on a Session room accessor.
 
 use super::{Out, arg, done, fail, pos};
 use crate::Shared;
