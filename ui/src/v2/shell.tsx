@@ -416,7 +416,7 @@ function useMenuKeys(side: { open: boolean; set: (open: boolean) => void }) {
   const go = useGo()
   const toggle = useEffectEvent(() => side.set(!side.open))
   const pick = useEffectEvent((n: number) => {
-    const card = projectCards(app.channels, app.home)[n - 1]
+    const card = projectCards(app.channels, app.home, app.channel)[n - 1]
     if (card) go({ to: "channel", code: card.code })
   })
   useEffect(() => {
@@ -654,7 +654,7 @@ function Steps({ task }: { task: Task }) {
 function Home() {
   const { app } = useApp()
   const go = useGo()
-  const cards = projectCards(app.channels, app.home)
+  const cards = projectCards(app.channels, app.home, app.channel)
   const asked = askedTiles(app.channels)
   const listed = cards.length + asked.length
   const now = useNow(listed > 0 ? AGES_TICK_MS : null)

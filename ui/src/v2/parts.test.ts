@@ -1,6 +1,7 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
-import type { ChannelTile, HomeChannel, Person, Spec, Task } from "~/model"
+import { homeOf } from "~/home"
+import type { Channel, ChannelTile, HomeChannel, Person, Spec, Task } from "~/model"
 import { answerKey, gripKey, mainChatKeeps, menuAt, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
@@ -40,10 +41,28 @@ describe("a project's threads are its live tasks, the ones that need someone fir
 describe("the projects home", () => {
   test("lists the projects you're in, the ones that need you first, then the latest", () => {
     const home: HomeChannel[] = [{ code: "b", title: "b", lead: "atlas", leadName: "Atlas", asks: [], doneToday: 0, red: 0, agents: [] }]
-    const cards = projectCards([tile("a", { last: 5 }), tile("b", { needsYou: 2, last: 1 }), tile("c", { last: 9 }), tile("d", { state: "waiting", last: 99 })], home)
+    const cards = projectCards([tile("a", { last: 5 }), tile("b", { needsYou: 2, last: 1 }), tile("c", { last: 9 }), tile("d", { state: "waiting", last: 99 })], home, null)
     expect(cards.map((c) => c.code)).toEqual(["b", "c", "a"])
     expect(cards[0]?.coordinator).toBe("Atlas")
     expect(cards[1]?.coordinator).toBeNull()
+  })
+
+  test("the open channel, which home leaves out, has the card it has while another channel is open", () => {
+    const agent = (name: string, more: Partial<Person> = {}): Person => ({ name, kind: "agent", owner: false, you: false, presence: "online", lastSeen: 0, joined: 0, messages: 0, ...more })
+    const busy: Partial<Person> = { activity: { state: "working" } }
+    const open = (lead: Partial<Person>): Pick<Channel, "code" | "title" | "lead" | "people" | "asks" | "tasks" | "nicknames"> => ({
+      code: "a",
+      title: "a",
+      lead: "atlas",
+      people: [agent("atlas", lead), agent("win", busy), agent("gone", { ...busy, left: true }), agent("ridge", { ...busy, presence: "offline" })],
+      asks: [],
+      tasks: [],
+      nicknames: new Map([["atlas", "Atlas"]]),
+    })
+    const cardOf = (lead: Partial<Person>) => projectCards([tile("a")], [], open(lead))
+    expect(cardOf(busy)).toMatchObject([{ coordinator: "Atlas", lead: "working", working: 2 }])
+    expect(cardOf({ presence: "offline" })).toMatchObject([{ coordinator: "Atlas", lead: "off", working: 1 }])
+    for (const lead of [busy, { presence: "offline" as const }, {}]) expect(cardOf(lead)).toEqual(projectCards([tile("a")], [homeOf(open(lead))], null))
   })
 })
 

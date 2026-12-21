@@ -165,7 +165,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
         },
       })
   }
-  for (const card of projectCards(app.channels, app.home)) {
+  for (const card of projectCards(app.channels, app.home, app.channel)) {
     items.push({
       key: `p${card.code}`,
       group: "projects",

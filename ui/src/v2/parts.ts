@@ -1,4 +1,5 @@
 import type { Channel, ChannelTile, Harness, HomeAgent, HomeChannel, Message, Person, QuestionAsk, Room, Spec, Task, TaskStatus, Where } from "~/model"
+import { crewOf, type Crew } from "~/crew"
 import { t } from "~/i18n/i18n"
 import { openAsks } from "~/needs/open"
 
@@ -76,8 +77,9 @@ export interface ProjectCard {
   last: number
 }
 
-export function projectCards(tiles: readonly ChannelTile[], home: readonly HomeChannel[]): ProjectCard[] {
-  const byCode = new Map(home.map((h) => [h.code, h]))
+export function projectCards(tiles: readonly ChannelTile[], home: readonly HomeChannel[], open: Pick<Channel, "code" | "lead" | "people" | "nicknames"> | null): ProjectCard[] {
+  const byCode = new Map<string, Crew>(home.map((h) => [h.code, h]))
+  if (open) byCode.set(open.code, crewOf(open))
   return tiles
     .filter((tile) => tile.state === "member")
     .map((tile) => {
