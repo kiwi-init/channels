@@ -24,6 +24,14 @@ export function threadsOf(channel: Pick<Channel, "tasks">): Threads {
 
 export const coordinatorOf = (channel: Pick<Channel, "lead" | "people">): Person | undefined => (channel.lead ? channel.people.find((p) => p.name === channel.lead) : undefined)
 
+export type CoordinatorSeat = { kind: "filled"; who: Person } | { kind: "opening" } | { kind: "empty" }
+
+export function coordinatorSeat(channel: Pick<Channel, "lead" | "people" | "loading" | "rosterPending">): CoordinatorSeat {
+  const who = coordinatorOf(channel)
+  if (who) return { kind: "filled", who }
+  return { kind: channel.loading || channel.rosterPending ? "opening" : "empty" }
+}
+
 export function openDecisions(channel: Pick<Channel, "asks" | "you">): QuestionAsk[] {
   return openAsks(channel)
     .filter((a): a is QuestionAsk => a.kind === "question" && a.options.length > 0 && !a.step && !a.handoff && a.task === undefined && (!a.askedOf || a.askedOf.includes(channel.you)))

@@ -18,7 +18,7 @@ import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/threads.ts"
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
-import { leadStarts, pendingSince } from "~/live/lead-start"
+import { usePendingStart } from "~/live/lead-start"
 import { withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, retryUnsent, unsentBlock, unsentIn } from "~/live/unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, factsOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
@@ -128,6 +128,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     messages: shownWire,
     reach,
     roster,
+    rosterIn,
     online,
     asleep,
     answered,
@@ -246,8 +247,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const checkpoints = useStable(useMemo(() => checkpointRoundOf(state), [state]))
   const scores = useStable(useMemo(() => scoresOf(outcomesOf(state, shownWire)), [state, shownWire]))
   const trusted = !isOwner && fullyTrusted(state.members.get(me))
-  const lastStart = pendingSince(useSyncExternalStore(leadStarts.subscribe, leadStarts.get).get(code))
-  const startingSince = isOwner && !state.lead ? lastStart : undefined
+  const pendingStart = usePendingStart(code, state.lead, isOwner && rosterIn)
+  const startingSince = isOwner ? pendingStart : undefined
   const channel = useMemo(
     (): Channel => ({
       code,
@@ -306,6 +307,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       connection,
       docs,
       ...(ready ? {} : { loading: true }),
+      ...(rosterIn ? {} : { rosterPending: true as const }),
       ...(ready && !caughtUp ? { behind: true as const } : {}),
     }),
     [
@@ -365,6 +367,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       connection,
       docs,
       ready,
+      rosterIn,
       caughtUp,
       trusted,
     ]

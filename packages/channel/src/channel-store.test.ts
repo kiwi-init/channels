@@ -169,6 +169,78 @@ describe("a channel store", () => {
     close();
   });
 
+  test("a roster that can't be read leaves the channel open but not known, and is asked for less and less often until it comes in", async () => {
+    let failing = true;
+    const at: number[] = [];
+    const answers = {
+      members: () => {
+        at.push(performance.now());
+        return failing ? Promise.reject(new Error("the wifi dropped")) : [person("atlas", "pk-atlas")];
+      },
+    };
+    const r = relay(0, { answers });
+    const { store, close } = await opened(r);
+    r.say({ _tag: "Open", kind: "page" });
+    await until(() => at.length === 2);
+    await sleep(1_700);
+    expect(store.handle.value).toMatchObject({ ready: true, connection: "live", caughtUp: true, rosterIn: false, roster: [] });
+    expect(at).toHaveLength(4);
+    expect(at[3]! - at[2]!).toBeGreaterThan(1.5 * (at[2]! - at[1]!));
+    failing = false;
+    r.say({ _tag: "Roster" });
+    await until(() => store.handle.value.rosterIn);
+    expect(store.handle.value.roster.map((m) => m.name)).toEqual(["atlas"]);
+    await sleep(2_200);
+    expect(at).toHaveLength(5);
+    close();
+  }, 10_000);
+
+  test("a slow roster answer never puts an older roster back over a newer one", async () => {
+    const before = [person("atlas", "pk-atlas")];
+    const after = [...before, person("calm-heron", "pk-heron")];
+    const asked: ((roster: Member[]) => void)[] = [];
+    let held = false;
+    const r = relay(0, { answers: { members: () => (held ? new Promise<Member[]>((answer) => asked.push(answer)) : before) } });
+    const { store, close } = await opened(r);
+    held = true;
+    const first = store.handle.value.refreshRoster();
+    const second = store.handle.value.refreshRoster();
+    await sleep(5);
+    asked[1]?.(after);
+    await sleep(5);
+    asked[0]!(before);
+    await first;
+    await until(() => asked.length === 2);
+    asked[1]!(after);
+    await second;
+    expect(store.handle.value.roster.map((m) => m.name)).toEqual(["atlas", "calm-heron"]);
+    const more = [1, 2, 3].map(() => store.handle.value.refreshRoster());
+    await sleep(5);
+    expect(asked).toHaveLength(3);
+    asked[2]!(after);
+    await until(() => asked.length === 4);
+    asked[3]!(after);
+    await Promise.all(more);
+    expect(asked).toHaveLength(4);
+    close();
+  });
+
+  test("a roster answer that comes after the store closed is dropped, and the keys are not rotated", async () => {
+    let answer: (roster: Member[]) => void = () => {};
+    let held = false;
+    const r = relay(0, { owner: true, answers: { members: () => (held ? new Promise<Member[]>((ok) => (answer = ok)) : [person("atlas", "pk-atlas")]) } });
+    const { store, close } = await opened(r);
+    held = true;
+    const rotations = r.called("rotateIfDue").length;
+    const late = store.handle.value.refreshRoster();
+    await sleep(5);
+    close();
+    answer([person("late", "pk-late")]);
+    await late;
+    expect(store.handle.value.roster.map((m) => m.name)).toEqual(["atlas"]);
+    expect(r.called("rotateIfDue")).toHaveLength(rotations);
+  });
+
   test("messages heard together land in one 30 ms batch, fold into state, and notify once", async () => {
     const r = relay(0);
     const { store, close } = await opened(r);
