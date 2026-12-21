@@ -11,7 +11,7 @@
 // the two folders can't share one file.)
 
 import { execFile, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -51,20 +51,25 @@ async function linkOtherNames(exe: string, dest: string): Promise<void> {
 
 const SLOW = Symbol("slow");
 
-interface Said {
-  version: string;
-  rust: boolean;
+type Said = { kind: "rust"; version: string } | { kind: "typescript"; version: string } | { kind: "unknown"; version: string };
+
+const VERSION_WORD = /^[0-9][0-9A-Za-z.+-]*$/;
+
+function readSaid(stdout: string): Said | null {
+  const text = stdout.trim();
+  for (const line of text.split(/\r?\n/)) {
+    const rust = /^channels (\S+)$/.exec(line.trim());
+    if (rust?.[1]) return { kind: "rust", version: rust[1] };
+  }
+  if (VERSION_WORD.test(text)) return { kind: "typescript", version: text };
+  const version = text.split(/\s+/).at(-1);
+  return version ? { kind: "unknown", version } : null;
 }
 
 /** What a kiwi binary says it is, null when it won't run, or SLOW when it was ended before it answered. */
 function said(bin: string, ms: number): Promise<Said | null | typeof SLOW> {
   return new Promise((resolve) => {
-    execFile(bin, ["--version"], { timeout: ms, env: childEnv() }, (err, stdout) => {
-      if (err) return resolve(err.killed || err.signal ? SLOW : null);
-      const words = stdout.trim().split(/\s+/);
-      const version = words.at(-1);
-      resolve(version ? { version, rust: words.length > 1 && words[0] === "channels" } : null);
-    });
+    execFile(bin, ["--version"], { timeout: ms, env: childEnv() }, (err, stdout) => resolve(err ? (err.killed || err.signal ? SLOW : null) : readSaid(stdout)));
   });
 }
 
@@ -125,12 +130,12 @@ export async function keepCli(bundled: string, bundledVersion: string, prefixes:
   const there = fs.existsSync(dest) && !agentShim(dest) ? await said(dest, probeMs) : null;
   if (there === SLOW) return { path: dest, version: bundledVersion, updated: false, homebrew: false, unsure: true };
   const was = there?.version ?? null;
-  const otherCli = rustBundle(bundled) && there !== null && !there.rust;
+  const otherCli = rustBundle(bundled) && there?.kind === "typescript";
   if (was && !otherCli && compareVersions(was, bundledVersion) >= 0) {
     // One install per computer: a newer kiwi installed on its own is folded into the versions folder.
     if (!linked(dest)) await adopt(dest, was).catch(() => undefined);
     const at = linked(dest);
-    if (rustBundle(bundled) && at && there?.rust && process.platform !== "win32") await linkOtherNames(at, dest).catch(() => undefined);
+    if (rustBundle(bundled) && at && there?.kind === "rust" && process.platform !== "win32") await linkOtherNames(at, dest).catch(() => undefined);
     return { path: dest, version: was, updated: false, homebrew: false };
   }
   const aside = otherCli && was ? await setAside(dest, was) : null;
@@ -190,23 +195,49 @@ async function installVersion(bundled: string, version: string, dest: string, bu
 async function setAside(dest: string, version: string): Promise<string> {
   const at = linked(dest);
   if (at) return path.dirname(at);
-  const folder = path.join(versionsDir(path.dirname(dest)), versionFolder(version));
-  const exe = path.join(folder, path.basename(dest));
-  if (!fs.existsSync(exe)) {
-    await makeDir(folder);
-    await fs.promises.copyFile(dest, exe);
+  const hash = await digest(dest);
+  const root = versionsDir(path.dirname(dest));
+  for (const name of [version, `${version}+${hash.slice(0, 12)}`]) {
+    const folder = path.join(root, versionFolder(name));
+    const exe = path.join(folder, path.basename(dest));
+    if (!fs.existsSync(exe)) {
+      await makeDir(folder);
+      await copyWhole(dest, exe);
+      return folder;
+    }
+    if ((await digest(exe)) === hash) return folder;
   }
-  return folder;
+  throw new Error(`the kiwi at ${dest} wasn't replaced: ${root} already holds other files under its version ${version}`);
 }
 
-async function makeDir(dir: string, depth: number = 0): Promise<void> {
+async function digest(file: string): Promise<string> {
+  const hash = createHash("sha256");
+  await pipeline(fs.createReadStream(file), hash);
+  return hash.digest("hex");
+}
+
+async function copyWhole(from: string, to: string): Promise<void> {
+  const tmp = `${to}.aside-${process.pid}-${randomUUID()}`;
   try {
-    await fs.promises.mkdir(dir, { recursive: true });
+    await fs.promises.copyFile(from, tmp);
+    if (process.platform !== "win32") await fs.promises.chmod(tmp, 0o755);
+    await fs.promises.rename(tmp, to);
+  } catch (e) {
+    await fs.promises.rm(tmp, { force: true });
+    throw e;
+  }
+}
+
+const PRIVATE_HOME = 0o700;
+
+async function makeDir(dir: string, depth: number = 0, mode?: number): Promise<void> {
+  try {
+    await fs.promises.mkdir(dir, { recursive: true, mode });
   } catch (e) {
     const target = depth < 8 ? danglingTarget(dir) : null;
     if (!target) throw e;
-    await makeDir(target, depth + 1);
-    await makeDir(dir, depth + 1);
+    await makeDir(target, depth + 1, PRIVATE_HOME);
+    await makeDir(dir, depth + 1, mode);
   }
 }
 
