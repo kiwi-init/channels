@@ -40,7 +40,7 @@ function load(): Starts {
   }
 }
 
-export const leadStarts = store<Starts>(new Map())
+const leadStarts = store<Starts>(new Map())
 leadStarts.set(load())
 
 if (typeof window !== "undefined") window.addEventListener("storage", (e) => e.key === KEY && leadStarts.set(load()))
