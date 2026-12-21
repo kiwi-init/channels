@@ -289,6 +289,22 @@ pub fn start(
     dialer: Arc<dyn Dialer>,
     harness: Arc<dyn Harness>,
 ) -> AgentHandle {
+    let (ev_tx, ev_rx) = mpsc::channel(64);
+    let host = hub.clone();
+    let link = dialer.clone();
+    begin(spec, hub, dialer, harness, ev_rx, move |seat, since| {
+        Some(host.host(seat.clone(), link, ev_tx, since))
+    })
+}
+
+fn begin(
+    spec: AgentSpec,
+    hub: &RelayHub,
+    dialer: Arc<dyn Dialer>,
+    harness: Arc<dyn Harness>,
+    ev_rx: mpsc::Receiver<LinkEvent>,
+    link: impl FnOnce(&SeatKey, Arc<AtomicU64>) -> Option<crate::relay::Outbox>,
+) -> AgentHandle {
     let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
     let (feed, _) = broadcast::channel(256);
     let (docs, _) = broadcast::channel(1024);
@@ -316,15 +332,14 @@ pub fn start(
         hub: hub.clone(),
         since: since.clone(),
     };
-    let (ev_tx, ev_rx) = mpsc::channel(64);
     let seat = h.spec.seat.as_ref().map(|s| SeatKey {
         relay: s.relay.clone(),
         room: s.room.clone(),
         agent: h.spec.agent.clone(),
     });
-    let out = seat.as_ref().map(|seat| {
+    let out = seat.as_ref().and_then(|seat| {
         h.state.lock().unwrap().link = "opening";
-        hub.host(seat.clone(), dialer.clone(), ev_tx, since)
+        link(seat, since)
     });
     tokio::spawn(run(
         h.clone(),
@@ -365,7 +380,7 @@ async fn run(
     // The last close the link reported: a final one (seat removed, room closed) before the
     // link ends means the seat is gone; the link ending on a stop doesn't.
     let mut last_close: Option<u16> = None;
-    let mut wake_at: Option<tokio::time::Instant> = None;
+    let mut pending = Pending::default();
     let mut wake_why = String::new();
     let mut last_wake: Option<tokio::time::Instant> = None;
     let mut beacons = kiwi_core::presence::Beacons::default();
@@ -379,16 +394,16 @@ async fn run(
         h.state.lock().unwrap().link = "none";
     }
     let mut found_bin: Option<PathBuf> = h.spec.bin.clone();
-    let mut finding: Option<(WakeAsk, BinLookup)> = None;
     loop {
+        let at = pending.at;
         let sleep = async {
-            match wake_at {
+            match at {
                 Some(t) => tokio::time::sleep_until(t).await,
                 None => std::future::pending().await,
             }
         };
         let looked = async {
-            match finding.as_mut() {
+            match pending.finding.as_mut() {
                 Some((_, lookup)) => lookup.await,
                 None => std::future::pending().await,
             }
@@ -469,7 +484,7 @@ async fn run(
                         let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
                         due.max(gap)
                     };
-                    wake_at.get_or_insert(target);
+                    pending.at.get_or_insert(target);
                     wake_why = "unread messages".into();
                 }
                 None => {
@@ -478,20 +493,20 @@ async fn run(
                     h.state.lock().unwrap().link = "gone";
                     linked = false;
                     if last_close.is_some_and(crate::relay::final_close) {
-                        wake_at = None;
+                        pending.cancel();
                         harness.seat_gone(&h.spec.channel, &h.spec.agent, h.spec.token.as_deref());
                     }
                 }
             },
             c = ctl.recv() => match c {
                 Some(Ctl::Due(text)) => {
-                    wake_at = Some(tokio::time::Instant::now());
+                    pending.at = Some(tokio::time::Instant::now());
                     wake_why = text;
                 }
                 Some(Ctl::DocWake) => {
                     let due = tokio::time::Instant::now() + WAKE_DELAY;
                     let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
-                    wake_at.get_or_insert(due.max(gap));
+                    pending.at.get_or_insert(due.max(gap));
                     if wake_why.is_empty() {
                         wake_why = "someone wrote to you in a shared doc".into();
                     }
@@ -500,7 +515,7 @@ async fn run(
                     let mut s = h.state.lock().unwrap();
                     s.unread = 0;
                     s.read_at = Some(crate::store::now_ms());
-                    wake_at = None;
+                    pending.cancel();
                 }
                 Some(Ctl::Probe) => {
                     if let Some(seat) = &seat {
@@ -551,7 +566,7 @@ async fn run(
                 }
             },
             _ = sleep => {
-                wake_at = None;
+                pending.at = None;
                 last_wake = Some(tokio::time::Instant::now());
                 let ask = {
                     let s = h.state.lock().unwrap();
@@ -575,17 +590,17 @@ async fn run(
                         lead: h.spec.lead,
                     }
                 };
-                if let Some((pending, _)) = finding.as_mut() {
-                    *pending = ask;
+                if let Some((waiting, _)) = pending.finding.as_mut() {
+                    *waiting = ask;
                 } else if let Some(lookup) = harness.bin_lookup(&ask) {
-                    finding = Some((ask, lookup));
+                    pending.finding = Some((ask, lookup));
                 } else {
                     let ok = harness.wake(ask.clone());
                     record_wake(&h, &ask, ok);
                 }
             }
             found = looked => {
-                if let Some((mut ask, _)) = finding.take() {
+                if let Some((mut ask, _)) = pending.finding.take() {
                     let ok = found.and_then(|bin| {
                         found_bin = Some(bin.clone());
                         ask.bin = Some(bin);
@@ -603,6 +618,19 @@ async fn run(
         harness.park(&h.spec.channel, &h.spec.agent);
     }
     let _ = done.send(true);
+}
+
+#[derive(Default)]
+struct Pending {
+    at: Option<tokio::time::Instant>,
+    finding: Option<(WakeAsk, BinLookup)>,
+}
+
+impl Pending {
+    fn cancel(&mut self) {
+        self.at = None;
+        self.finding = None;
+    }
 }
 
 fn record_wake(h: &AgentHandle, ask: &WakeAsk, ok: Result<(), String>) {
@@ -838,47 +866,100 @@ mod tests {
         }
     }
 
-    async fn waiting_on_a_lookup(held: &Arc<Held>) -> AgentHandle {
-        let h = start(
-            seat_of("claude"),
+    async fn waiting_on_a_lookup(held: &Arc<Held>) -> (AgentHandle, mpsc::Sender<LinkEvent>) {
+        let mut spec = seat_of("claude");
+        spec.seat = Some(SeatSpec {
+            relay: "http://127.0.0.1:9".into(),
+            room: "r".into(),
+        });
+        let (events, ev_rx) = mpsc::channel(8);
+        let h = begin(
+            spec,
             &RelayHub::default(),
             Arc::new(Nil),
             held.clone(),
+            ev_rx,
+            |_, _| None,
         );
         assert!(push_for_test(&h, json!({"seq": 1, "text": "a"})));
         h.tell(Ctl::Due("go".into()));
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert!(held.woke.lock().unwrap().is_empty());
-        h.tell(Ctl::Read);
+        h.tell(Ctl::Listening(true));
         tokio::time::sleep(Duration::from_millis(10)).await;
-        assert_eq!(
-            h.state.lock().unwrap().unread,
-            0,
+        assert!(
+            h.state.lock().unwrap().listening,
             "the seat's controls waited for the lookup"
         );
-        h
+        (h, events)
+    }
+
+    async fn released(
+        held: &Arc<Held>,
+        release: tokio::sync::oneshot::Sender<PathBuf>,
+    ) -> Vec<WakeAsk> {
+        let _ = release.send(PathBuf::from("/found/claude"));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        held.woke.lock().unwrap().clone()
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn a_lookup_that_ends_after_a_stop_starts_nothing() {
         for last in [Ctl::Stop, Ctl::Replaced] {
             let (held, release) = Held::new();
-            let h = waiting_on_a_lookup(&held).await;
+            let (h, _events) = waiting_on_a_lookup(&held).await;
             h.tell(last);
             tokio::time::sleep(Duration::from_millis(10)).await;
             assert!(*h.done.borrow());
-            let _ = release.send(PathBuf::from("/late/claude"));
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            assert!(held.woke.lock().unwrap().is_empty());
+            assert!(released(&held, release).await.is_empty());
         }
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_lookup_that_ends_after_the_seat_is_removed_starts_nothing() {
+        let (held, release) = Held::new();
+        let (h, events) = waiting_on_a_lookup(&held).await;
+        events
+            .send(LinkEvent::Closed {
+                code: crate::relay::CLOSE_REMOVED,
+                reason: "removed".into(),
+            })
+            .await
+            .unwrap();
+        drop(events);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(h.state.lock().unwrap().link, "gone");
+        assert!(released(&held, release).await.is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_read_during_a_lookup_cancels_its_wake() {
+        let (held, release) = Held::new();
+        let (h, _events) = waiting_on_a_lookup(&held).await;
+        h.tell(Ctl::Read);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(h.state.lock().unwrap().unread, 0);
+        assert!(released(&held, release).await.is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_second_wake_during_a_lookup_wakes_once() {
+        let (held, release) = Held::new();
+        let (h, _events) = waiting_on_a_lookup(&held).await;
+        h.tell(Ctl::Due("again".into()));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let woke = released(&held, release).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(woke.len(), 1);
+        assert_eq!(held.woke.lock().unwrap().len(), 1);
+        assert_eq!(woke[0].why, "again");
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn the_binary_a_lookup_finds_is_woken_with_and_kept() {
         let (held, release) = Held::new();
-        let h = waiting_on_a_lookup(&held).await;
-        let _ = release.send(PathBuf::from("/found/claude"));
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        let (h, _events) = waiting_on_a_lookup(&held).await;
+        assert_eq!(released(&held, release).await.len(), 1);
         h.tell(Ctl::Due("again".into()));
         tokio::time::sleep(Duration::from_millis(10)).await;
         let woke = held.woke.lock().unwrap().clone();
