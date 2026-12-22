@@ -83,9 +83,13 @@ fn main() {
     } else {
         "acp"
     };
+    let kiwi: serde_json::Map<String, Value> = std::env::vars()
+        .filter(|(k, _)| k.starts_with("KIWI_") || k.starts_with("CHANNELS_"))
+        .map(|(k, v)| (k, json!(v)))
+        .collect();
     let resume = after(&args, "--resume").or_else(|| after(&args, "--session"));
     log(
-        json!({ "ev": "spawn", "pid": pid, "mode": mode, "resume": resume, "kiwi_as": std::env::var("KIWI_AS").ok() }),
+        json!({ "ev": "spawn", "pid": pid, "mode": mode, "resume": resume, "kiwi_as": std::env::var("KIWI_AS").ok(), "kiwi": kiwi }),
     );
     if resume.as_deref().is_some_and(|r| r.starts_with("dead-")) {
         eprintln!(

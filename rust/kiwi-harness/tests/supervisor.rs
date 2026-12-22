@@ -449,6 +449,64 @@ async fn every_codex_agent_shares_one_app_server_which_ends_when_the_last_parks(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn codex_agents_of_different_channels_keep_their_own_identity_on_one_server() {
+    let mut w = World::new(
+        "codex-identity",
+        Knobs {
+            park_after: None,
+            ..knobs()
+        },
+    );
+    let identity = |agent: &str| -> Vec<(String, String)> {
+        [
+            ("AS", agent.to_owned()),
+            ("CHANNEL", format!("{agent}-room")),
+            ("SEAT_TOKEN", format!("{agent}-token")),
+        ]
+        .into_iter()
+        .flat_map(|(k, v)| {
+            [
+                (format!("KIWI_{k}"), v.clone()),
+                (format!("CHANNELS_{k}"), v),
+            ]
+        })
+        .chain([("KIWI_HEADLESS".to_owned(), "1".to_owned())])
+        .collect()
+    };
+    let agents = ["wren", "otter", "finch"];
+    for (agent, session) in agents.into_iter().zip([None, None, Some("th-old")]) {
+        let mut spec = w.spec(HarnessKind::Codex, agent);
+        spec.env
+            .retain(|(k, _)| !k.starts_with("KIWI_") && !k.starts_with("CHANNELS_"));
+        spec.env.push(("CHANNELS_HOME".into(), "/kiwi".into()));
+        spec.env.extend(identity(agent));
+        w.sup
+            .add(agent, Launch::Headless(spec), session.map(str::to_owned));
+        w.sup.deliver(agent, format!("hi {agent}"));
+        w.spawned(agent).await;
+        assert!(ok(&w.answer(agent).await));
+    }
+
+    let log = w.log();
+    let processes: Vec<&Value> = log.iter().filter(|l| l["ev"] == "spawn").collect();
+    assert_eq!(processes.len(), 1);
+    assert_eq!(
+        processes[0]["kiwi"],
+        serde_json::json!({ "CHANNELS_HOME": "/kiwi", "KIWI_HEADLESS": "shared" })
+    );
+    let threads: Vec<&Value> = log.iter().filter(|l| l["ev"] == "thread").collect();
+    assert_eq!(threads.len(), 3);
+    assert_eq!(threads[2]["resumed"], true);
+    for (thread, agent) in threads.into_iter().zip(agents) {
+        let set = &thread["config"]["shell_environment_policy.set"];
+        for (k, v) in identity(agent) {
+            assert_eq!(set[&k], v, "{agent} {k}");
+        }
+    }
+    w.sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn acp_and_pi_agents_run_through_the_supervisor() {
     let mut w = World::new("acp", knobs());
     for (kind, agent) in [
