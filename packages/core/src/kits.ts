@@ -8,7 +8,7 @@ export interface Choice {
   efforts?: string[];
 }
 
-export const KIT_STATES = ["asking", "unreadable"] as const;
+const KIT_STATES = ["asking", "unreadable"] as const;
 
 export type KitState = (typeof KIT_STATES)[number];
 

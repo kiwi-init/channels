@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import type { Kit } from "@kiwi/core/kits.ts"
+import type { Actions } from "~/model"
+import { retuned } from "~/v2/model-pick"
 import { usableFolder, wholeFolder } from "./folder-pick.tsx"
 import { holdFirstAsk, joinedNow } from "./first-ask.ts"
-import { nameFromFolder, pickReady, readPick } from "./new-project.tsx"
+import { nameFromFolder, pickReady, readPick, startOn, whoWords } from "./new-project.tsx"
 
 describe("starting a coordinator again remembers what you picked", () => {
   test("the folder, harness, model and effort come back", () => {
@@ -23,6 +26,42 @@ describe("starting a coordinator again remembers what you picked", () => {
   })
 })
 
+const CODEX: Kit = {
+  models: [
+    { id: "big", label: "Big", efforts: ["low", "medium", "ultra"] },
+    { id: "small", label: "Small", efforts: ["low", "medium"] },
+    { id: "plain", label: "Plain", efforts: [] },
+  ],
+  efforts: [
+    { id: "low", label: "Low" },
+    { id: "medium", label: "Medium" },
+    { id: "ultra", label: "Ultra" },
+  ],
+  model: "big",
+  effort: "ultra",
+}
+
+describe("the orchestrator starts with the model and effort its button names", () => {
+  test("also after changing only the model, and with no effort for a model that takes none", async () => {
+    const sent: unknown[] = []
+    const startCoordinator: Actions["startCoordinator"] = async (_code, pick) => {
+      sent.push(pick)
+      return null
+    }
+    const base = { folder: "~/code/todo", where: "here" as const, harness: "codex" as const }
+    const picks = [base, { ...base, ...retuned(CODEX, {}, "small") }, { ...base, model: "small" }, { ...base, ...retuned(CODEX, {}, "plain") }]
+    for (const pick of picks) await startOn({ startCoordinator }, "todo", pick, CODEX)
+    const same = { folder: "~/code/todo", harness: "codex" }
+    expect(sent).toEqual([
+      { ...same, model: "big", effort: "ultra" },
+      { ...same, model: "small", effort: "medium" },
+      { ...same, model: "small", effort: "medium" },
+      { ...same, model: "plain" },
+    ])
+    expect(picks.map((p) => whoWords(p, CODEX))).toEqual(["Codex · Big · Ultra", "Codex · Small · Medium", "Codex · Small · Medium", "Codex · Plain"])
+  })
+})
+
 describe("creating a channel never starts an orchestrator unasked", () => {
   test("the pick says where it runs, and an invite is remembered", () => {
     expect(readPick(null, JSON.stringify({ where: "invite", harness: "codex" })).where).toBe("invite")
@@ -37,7 +76,7 @@ describe("creating a channel never starts an orchestrator unasked", () => {
 
   test("only the local pick starts one after the channel is made", () => {
     const src = readFileSync(join(import.meta.dir, "new-project.tsx"), "utf8")
-    expect(src).toContain('if (pick.where === "here") void startOn(actions, code, pick)')
+    expect(src).toContain('if (pick.where === "here") void startOn(actions, code, pick, ')
   })
 })
 

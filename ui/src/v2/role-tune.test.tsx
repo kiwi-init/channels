@@ -15,6 +15,7 @@ const CODEX: Kit = {
     { id: "big", label: "Big", efforts: ["low", "medium", "ultra"] },
     { id: "small", label: "Small", efforts: ["low", "medium"] },
     { id: "own", label: "own" },
+    { id: "plain", label: "Plain", efforts: [] },
   ],
   efforts: [
     { id: "low", label: "Low" },
@@ -60,10 +61,16 @@ describe("a role's model and effort in Routing", () => {
     expect(drawn(undefined)).toBe("")
   })
 
-  test("another model keeps the effort it takes and drops the one it doesn't", () => {
-    expect(retuned(CODEX, { model: "big", effort: "ultra" }, "small")).toEqual({ model: "small" })
+  test("another model saves the effort then shown: the same one when it takes it, else its usual, or none", () => {
+    expect(retuned(CODEX, { model: "big", effort: "ultra" }, "small")).toEqual({ model: "small", effort: "medium" })
+    expect(retuned(CODEX, {}, "small")).toEqual({ model: "small", effort: "medium" })
+    expect(retuned(CODEX, { model: "big", effort: "low" }, "plain")).toEqual({ model: "plain" })
+    expect(retuned(CODEX, { model: "plain" }, "big")).toEqual({ model: "big", effort: "ultra" })
     expect(retuned(CODEX, { model: "big", effort: "low" }, "small")).toEqual({ model: "small", effort: "low" })
     expect(retuned(CODEX, { model: "big", effort: "ultra" }, "own")).toEqual({ model: "own", effort: "ultra" })
-    expect(startsAt(CODEX, { model: "small" }).effort).toBe("medium")
+    for (const id of ["big", "small", "own", "plain"]) {
+      const saved = retuned(CODEX, {}, id)
+      expect(startsAt(CODEX, saved).effort).toBe(saved.effort ?? "")
+    }
   })
 })

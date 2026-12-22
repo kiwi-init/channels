@@ -25,10 +25,18 @@ export function startsAt(kit: Kit, chosen: Chosen): { model: string; effort: str
   return { model, effort: chosen.effort ?? usual?.id ?? "", efforts }
 }
 
+export function settled(kit: Kit | undefined, chosen: Chosen): Chosen {
+  if (!kit?.models.length) return { ...(chosen.model ? { model: chosen.model } : {}), ...(chosen.effort ? { effort: chosen.effort } : {}) }
+  const { model, effort } = startsAt(kit, chosen)
+  const takesNone = kit.models.find((m) => m.id === model)?.efforts?.length === 0
+  return { model, ...(effort && !takesNone ? { effort } : {}) }
+}
+
 export function retuned(kit: Kit, chosen: Chosen, model: string): Chosen {
+  const { effort } = startsAt(kit, chosen)
   const own = kit.models.find((m) => m.id === model)?.efforts
-  const keeps = chosen.effort && (!own || own.includes(chosen.effort))
-  return { model, ...(keeps ? { effort: chosen.effort } : {}) }
+  const keeps = effort && (!own || own.includes(effort))
+  return settled(kit, { model, ...(keeps ? { effort } : {}) })
 }
 
 function ModelField({ chosen, who, onChange }: { chosen: Chosen; who: string; onChange: (next: Chosen) => void }) {
