@@ -85,7 +85,7 @@ fn update_of(line: &str) -> Option<(String, Option<String>)> {
 }
 
 /// `grokIdle`.
-fn grok_idle(dir: &Path) -> Idle {
+pub(crate) fn grok_idle(dir: &Path) -> Idle {
     let file = dir.join("updates.jsonl");
     let since = files::mtime_ms(&file);
     for line in files::tail_lines(&file, files::TAIL_BYTES).iter().rev() {
