@@ -119,8 +119,8 @@ test("once set, an older build is told to update on every way in, and this one i
 });
 
 test("a room opened over the mux gives the same reason", async () => {
-  const ws = new WebSocket(`${relay.replace("http", "ws")}${MUX_PATH}`, [WS_PROTOCOL]);
   const auth = await signRequest(member, roomId, "GET", "/ws?since=0");
+  const ws = new WebSocket(`${relay.replace("http", "ws")}${MUX_PATH}`, [WS_PROTOCOL]);
   const answer = await new Promise<{ t: string; reason?: string }>((resolve) => {
     ws.onopen = () => ws.send(JSON.stringify({ t: "open", ch: 1, room: roomId, query: "since=0", auth }));
     ws.onmessage = (e) => resolve(JSON.parse(String(e.data)) as { t: string; reason?: string });
