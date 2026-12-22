@@ -4,7 +4,7 @@ import type { TaskSnapshot } from "../task-snapshot.ts";
 import { openRound, revisedOut, taskId } from "./tasks.ts";
 import type { Frozen, Task } from "./types.ts";
 
-export const PAST_ASSIGNMENTS_KEPT = 5;
+const PAST_ASSIGNMENTS_KEPT = 5;
 
 type NumberedEvent = Extract<Event, { op: "task.update" | "task.landed" | "task.steps" | "task.wait" | "task.wait.end" | "task.first" | "task.delete" }>;
 
@@ -22,7 +22,7 @@ const JUDGING_STATES = new Set(["review", "landing", "done", "cancelled"]);
 
 const only = (ev: object, fields: ReadonlySet<string>): boolean => Object.entries(ev).every(([key, value]) => value === undefined || fields.has(key));
 
-export const assignmentOf = (numbered: number | null, task: Frozen<Task>): number | undefined => (numbered === null || !task.owner ? undefined : (task.assigned?.seq ?? numbered));
+const assignmentOf = (numbered: number | null, task: Frozen<Task>): number | undefined => (numbered === null || !task.owner ? undefined : (task.assigned?.seq ?? numbered));
 
 export const seenBy = (numbered: number, task: Frozen<Task>): number => task.assigned?.since ?? task.freed ?? Math.max(task.id, numbered);
 
