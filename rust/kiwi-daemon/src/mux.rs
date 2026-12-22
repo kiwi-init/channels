@@ -88,6 +88,13 @@ struct Room {
     wait: Duration,
 }
 
+fn replaced(rooms: &HashMap<u64, Room>, by_key: &HashMap<SeatKey, u64>, p: &Parked) -> bool {
+    by_key
+        .get(&p.key)
+        .and_then(|ch| rooms.get(ch))
+        .is_some_and(|r| r.p.id > p.id)
+}
+
 fn mux_url(relay: &str) -> String {
     let base = relay.trim_end_matches('/');
     let base = if let Some(r) = base.strip_prefix("https://") {
@@ -140,6 +147,7 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
                 r = &mut connect => break r,
                 c = cmds.recv() => match c {
                     Some(MuxCmd::Add(p)) => {
+                        if replaced(&rooms, &by_key, &p) { continue }
                         let ch = next_ch;
                         next_ch += 1;
                         if let Some(old) = by_key.insert(p.key.clone(), ch) {
@@ -265,6 +273,7 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
                 },
                 c = cmds.recv() => match c {
                     Some(MuxCmd::Add(p)) => {
+                        if replaced(&rooms, &by_key, &p) { continue }
                         let ch = next_ch;
                         next_ch += 1;
                         if let Some(old) = by_key.insert(p.key.clone(), ch) {
@@ -438,6 +447,97 @@ mod tests {
             "one connection for every seat"
         );
         assert_eq!(hub.mux_links(), 1);
+    }
+
+    struct SlowHead(Arc<tokio::sync::Notify>);
+    impl Dialer for SlowHead {
+        fn head(&self, _: &SeatKey) -> crate::relay::Pending<'_, Option<u64>> {
+            Box::pin(async {
+                self.0.notified().await;
+                Some(0)
+            })
+        }
+        fn dial(&self, seat: &SeatKey, since: u64) -> Result<Dial, String> {
+            Signed.dial(seat, since)
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_replaced_hosting_that_reaches_the_mux_late_leaves_its_successor_connected() {
+        let (opens_tx, mut opens) = mpsc::unbounded_channel();
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = format!("http://{}", l.local_addr().unwrap());
+        let say = Arc::new(tokio::sync::Notify::new());
+        let speak = say.clone();
+        tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            let pick = |_: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                        mut res: tokio_tungstenite::tungstenite::handshake::server::Response| {
+                res.headers_mut().insert(
+                    "Sec-WebSocket-Protocol",
+                    HeaderValue::from_static(WS_PROTOCOL),
+                );
+                Ok(res)
+            };
+            let mut ws = tokio_tungstenite::accept_hdr_async(s, pick).await.unwrap();
+            let mut rooms = std::collections::BTreeSet::new();
+            loop {
+                tokio::select! {
+                    m = ws.next() => {
+                        let Some(Ok(WsMessage::Text(t))) = m else { return };
+                        let v: Value = serde_json::from_str(&t).unwrap();
+                        let Some(ch) = v["ch"].as_u64() else { continue };
+                        if v["t"] == "open" {
+                            rooms.insert(ch);
+                            ws.send(WsMessage::Text(json!({"t":"opened","ch":ch}).to_string())).await.unwrap();
+                            let _ = opens_tx.send(ch);
+                        } else if v["t"] == "close" {
+                            rooms.remove(&ch);
+                        }
+                    }
+                    _ = speak.notified() => for ch in &rooms {
+                        let f = json!({"t":"msg","seq":1}).to_string();
+                        ws.send(WsMessage::Text(json!({"ch":ch,"f":f}).to_string())).await.unwrap();
+                    }
+                }
+            }
+        });
+        let hub = RelayHub::new(true);
+        let seat = SeatKey {
+            relay,
+            room: "0".repeat(32),
+            agent: "wren".into(),
+        };
+        let head = Arc::new(tokio::sync::Notify::new());
+        let (old_tx, _old) = mpsc::channel(16);
+        hub.host(
+            seat.clone(),
+            Arc::new(SlowHead(head.clone())),
+            old_tx,
+            Arc::new(AtomicU64::new(0)),
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let (tx, mut rx) = mpsc::channel(16);
+        hub.host(seat, Arc::new(Signed), tx, Arc::new(AtomicU64::new(7)));
+        opens.recv().await.unwrap();
+        head.notify_one();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        say.notify_one();
+        let heard = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match rx.recv().await {
+                    Some(LinkEvent::Frame(f)) if f["t"] == "msg" => return true,
+                    Some(_) => {}
+                    None => return false,
+                }
+            }
+        })
+        .await;
+        assert_eq!(
+            heard,
+            Ok(true),
+            "the seat's current hosting still hears its room"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

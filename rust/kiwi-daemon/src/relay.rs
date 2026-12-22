@@ -100,6 +100,7 @@ pub(crate) const LINK_EVENTS: usize = 64;
 pub type Outbox = mpsc::UnboundedSender<String>;
 
 struct Hosted {
+    id: u64,
     stop: watch::Sender<bool>,
     out: Outbox,
 }
@@ -147,7 +148,13 @@ impl RelayHub {
         self.no_mux.lock().unwrap().insert(relay.to_string());
         self.muxes.lock().unwrap().remove(relay);
         for p in seats {
-            if self.seats.lock().unwrap().contains_key(&p.key) {
+            let current = self
+                .seats
+                .lock()
+                .unwrap()
+                .get(&p.key)
+                .is_some_and(|h| h.id == p.id);
+            if current {
                 self.host_alone(p.key, p.dialer, p.events, p.since);
             }
         }
@@ -155,6 +162,15 @@ impl RelayHub {
 
     pub(crate) fn mux_ended(&self, relay: &str) {
         self.muxes.lock().unwrap().remove(relay);
+    }
+
+    fn replace(&self, seat: &SeatKey, stop: watch::Sender<bool>, out: Outbox) -> u64 {
+        let mut seats = self.seats.lock().unwrap();
+        let id = crate::mux::next_id();
+        if let Some(old) = seats.insert(seat.clone(), Hosted { id, stop, out }) {
+            let _ = old.stop.send(true);
+        }
+        id
     }
 
     fn host_alone(
@@ -166,15 +182,7 @@ impl RelayHub {
     ) -> Outbox {
         let (stop_tx, stop_rx) = watch::channel(false);
         let (out_tx, out_rx) = mpsc::unbounded_channel();
-        if let Some(old) = self.seats.lock().unwrap().insert(
-            seat.clone(),
-            Hosted {
-                stop: stop_tx,
-                out: out_tx.clone(),
-            },
-        ) {
-            let _ = old.stop.send(true);
-        }
+        self.replace(&seat, stop_tx, out_tx.clone());
         tokio::spawn(run_seat(seat, dialer, events, since, stop_rx, out_rx));
         out_tx
     }
@@ -193,21 +201,13 @@ impl RelayHub {
         }
         let (stop_tx, stop_rx) = watch::channel(false);
         let (out_tx, out_rx) = mpsc::unbounded_channel();
-        if let Some(old) = self.seats.lock().unwrap().insert(
-            seat.clone(),
-            Hosted {
-                stop: stop_tx,
-                out: out_tx.clone(),
-            },
-        ) {
-            let _ = old.stop.send(true);
-        }
+        let id = self.replace(&seat, stop_tx, out_tx.clone());
         let parked = crate::mux::Parked {
             key: seat.clone(),
             dialer,
             events,
             since,
-            id: crate::mux::next_id(),
+            id,
         };
         let mut muxes = self.muxes.lock().unwrap();
         let tx = muxes
