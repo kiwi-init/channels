@@ -59,7 +59,7 @@ test("a trim folded under a short roster refolds with the whole roster before it
   const trims: FoldBase[] = [];
   const cache = {
     aside: () => Effect.succeed(false),
-    restore: () => Effect.void,
+    restore: () => Effect.succeed(true),
     read: () => Effect.succeed([] as Message[]),
     append: () => Effect.void,
     base: () => Effect.succeed(null),
@@ -125,7 +125,7 @@ test("a cached log that starts past the base refetches the gap instead of foldin
   const replaced: Message[][] = [];
   const cache = {
     aside: () => Effect.succeed(false),
-    restore: () => Effect.void,
+    restore: () => Effect.succeed(true),
     read: () => Effect.succeed(live),
     append: () => Effect.void,
     replace: (_room: string, log: Message[]) => Effect.sync(() => void replaced.push(log)),
@@ -167,7 +167,7 @@ test("a cached base that called a current member a non-member is dropped and reb
   const dropped: string[] = [];
   const cache = {
     aside: () => Effect.succeed(false),
-    restore: () => Effect.void,
+    restore: () => Effect.succeed(true),
     read: () => Effect.succeed(messages.filter((m) => m.seq > bad.n)),
     append: () => Effect.void,
     replace: () => Effect.void,
@@ -197,7 +197,7 @@ test("a base that rejected a computer's name isn't treated as poisoned, so nothi
   const dropped: string[] = [];
   const cache = {
     aside: () => Effect.succeed(false),
-    restore: () => Effect.void,
+    restore: () => Effect.succeed(true),
     read: () => Effect.succeed([] as Message[]),
     append: () => Effect.void,
     replace: () => Effect.void,

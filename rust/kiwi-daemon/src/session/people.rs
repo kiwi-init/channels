@@ -77,8 +77,11 @@ fn docs_dir(home: &Path, room: &str) -> PathBuf {
     home.join("cache").join(format!("{}.docs", safe(room)))
 }
 
+pub const PRIVATE_LEFT: &str =
+    "Some older private messages from this channel are still on this computer, set aside.";
+
 /// wipe.ts wipeChannel: the channel out of config.json and its files off this computer.
-pub fn wipe_channel(home: &Path, alias: &str) -> Result<(), String> {
+pub fn wipe_channel(home: &Path, store: &Store, alias: &str) -> Result<bool, String> {
     let c = config::update(home, |cfg| {
         let c = cfg
             .get_mut("channels")
@@ -90,33 +93,32 @@ pub fn wipe_channel(home: &Path, alias: &str) -> Result<(), String> {
         drop_seats(cfg, |b| config::alias(b) == alias);
         c
     })?;
+    let mut kept = false;
     if let Some(room) = c
         .as_ref()
         .and_then(|c| c.get("roomId"))
         .and_then(Value::as_str)
     {
         rm_dir(&identity_dir(home, room));
-        for suffix in ["", ".seq", ".base", ".form", ".aside", ".base.aside"] {
-            rm_file(&home.join("cache").join(format!("{room}.jsonl{suffix}")));
-        }
+        kept = store.log_forget(home, room).unwrap_or(true);
         rm_dir(&home.join("downloads").join(room));
         rm_dir(&home.join("answers").join(safe(room)));
         rm_dir(&home.join("cache").join(format!("{}.blobs", safe(room))));
         rm_dir(&docs_dir(home, room));
     }
     rm_dir(&cursor_dir(home, alias));
-    Ok(())
+    Ok(kept)
 }
 
 /// wipe.ts forgetMember: `name`'s key, cursor, seen set and docs off this computer, its
 /// seats dropped; the whole channel wiped once no key of it is left here.
-pub fn forget_member(home: &Path, alias: &str, name: &str) -> Result<(), String> {
+pub fn forget_member(home: &Path, store: &Store, alias: &str, name: &str) -> Result<bool, String> {
     let cfg = config::load(home)?;
     let Some(c) = config::channel(&cfg, alias) else {
-        return Ok(());
+        return Ok(false);
     };
     let Some(room) = config::s(c, "roomId").map(str::to_string) else {
-        return Ok(());
+        return Ok(false);
     };
     let owner = config::s(c, "owner").map(str::to_string);
     let person = config::s(c, "person").map(str::to_string);
@@ -134,7 +136,7 @@ pub fn forget_member(home: &Path, alias: &str, name: &str) -> Result<(), String>
     let owner_here = owner.as_ref().is_some_and(|o| held.contains(o));
     let person_here = person.as_ref().is_some_and(|p| held.contains(p));
     if left.is_empty() && !owner_here && !person_here {
-        return wipe_channel(home, alias);
+        return wipe_channel(home, store, alias);
     }
     config::update(home, |cfg| {
         drop_seats(cfg, |b| {
@@ -160,7 +162,7 @@ pub fn forget_member(home: &Path, alias: &str, name: &str) -> Result<(), String>
             }
         }
     })?;
-    Ok(())
+    Ok(false)
 }
 
 fn extends(c: char) -> bool {
@@ -275,7 +277,7 @@ impl Session {
         &mut self,
         store: &Store,
         home: &Path,
-    ) -> Result<(Vec<i64>, Option<String>), SendError> {
+    ) -> Result<(Vec<i64>, Option<String>, bool), SendError> {
         if self.access.id.pk == self.access.owner_pk {
             return Err(SendError::Rejected(OWNER_CANT_LEAVE.into()));
         }
@@ -305,8 +307,8 @@ impl Session {
             )
             .await?;
         let alias = self.alias.clone();
-        forget_member(home, &alias, &me).map_err(SendError::Rejected)?;
-        Ok((back, failed))
+        let kept = forget_member(home, store, &alias, &me).map_err(SendError::Rejected)?;
+        Ok((back, failed, kept))
     }
 }
 
@@ -352,7 +354,7 @@ mod tests {
             json!({"name": "ash"}),
         );
         assert_eq!(identities_in(h, "r1"), vec!["ash".to_string()]);
-        forget_member(h, "Main", "ash").unwrap();
+        forget_member(h, &Store::memory().unwrap(), "Main", "ash").unwrap();
         let cfg = config::load(h).unwrap();
         assert!(config::channel(&cfg, "Main").is_none());
         assert!(cfg.get("default").is_none());
@@ -379,7 +381,7 @@ mod tests {
             &identity_dir(h, "r1").join("wren.json"),
             json!({"name": "wren"}),
         );
-        forget_member(h, "Main", "ash").unwrap();
+        forget_member(h, &Store::memory().unwrap(), "Main", "ash").unwrap();
         let cfg = config::load(h).unwrap();
         let ch = config::channel(&cfg, "Main").unwrap();
         assert_eq!(ch.get("as"), Some(&json!("wren")));

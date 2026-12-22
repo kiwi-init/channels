@@ -96,7 +96,7 @@ const inProcess = async (label: string, run: (s: AgentSession) => Effect.Effect<
   let reads = 0;
   const counted = {
     aside: () => Effect.succeed(false),
-    restore: () => Effect.void,
+    restore: () => Effect.succeed(true),
     read: (roomId: string) =>
       Effect.sync(() => {
         reads++;
@@ -165,7 +165,7 @@ describe("one fetch of the log per agent command", () => {
     const written: number[] = [];
     const flaky = {
       aside: () => Effect.succeed(false),
-      restore: () => Effect.void,
+      restore: () => Effect.succeed(true),
       read: (roomId: string) => Effect.sync(() => readCache(roomId)),
       append: (roomId: string, messages: Message[]) =>
         Effect.sync(() => {
