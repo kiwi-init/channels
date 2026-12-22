@@ -194,9 +194,11 @@ export async function keepDaemon(stopped: () => boolean): Promise<void> {
     hello: async (patience) => {
       const probe = await probeDaemon(kiwiHome(), patience === "patient" ? 5_000 : 2_000);
       switch (probe.kind) {
+        case "absent":
         case "silent":
+          return "silent";
         case "unusable":
-          return probe.kind;
+          return "unusable";
         case "hello":
           return outdated(probe.hello) ? "outdated" : "answers";
         default: {

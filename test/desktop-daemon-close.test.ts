@@ -64,7 +64,7 @@ test.skipIf(process.platform === "win32")("a daemon that replies without a machi
   expect(await daemonHello(home, 5_000)).toBeNull();
 });
 
-test.skipIf(process.platform === "win32")("a refusal or a garbled line is unusable; no reply in time, a close or no daemon is silent", async () => {
+test.skipIf(process.platform === "win32")("a refusal or a garbled line is unusable; no reply in time or a close is silent; no daemon is absent", async () => {
   const refuses = await fakeDaemon((conn) => conn.end(`${JSON.stringify({ id: 1, ok: false, error: "bad token" })}\n`));
   expect(await probeDaemon(refuses, 5_000)).toEqual({ kind: "unusable" });
   const garbled = await fakeDaemon((conn) => conn.end("not json\n"));
@@ -75,7 +75,7 @@ test.skipIf(process.platform === "win32")("a refusal or a garbled line is unusab
   expect(await probeDaemon(closes, 5_000)).toEqual({ kind: "silent" });
   const nobody = fs.mkdtempSync(path.join(os.tmpdir(), "kiwi-close-"));
   homes.push(nobody);
-  expect(await probeDaemon(nobody, 5_000)).toEqual({ kind: "silent" });
+  expect(await probeDaemon(nobody, 5_000)).toEqual({ kind: "absent" });
 });
 
 test.skipIf(process.platform === "win32")("a daemon with its machine key gives its hello", async () => {

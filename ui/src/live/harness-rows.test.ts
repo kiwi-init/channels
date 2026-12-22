@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { type HarnessRow } from "@kiwi/core/harnesses.ts"
-import { askAgainIn, harnessChoices, KIT_AGAIN_MS, LISTED, ROWS_AGAIN_MS, waitsForKit } from "~/live/harness-rows"
+import { askAgainIn, harnessAsk, harnessChoices, KIT_AGAIN_MS, LISTED, waitsForKit } from "~/live/harness-rows"
 import { harnessOf } from "~/live/map"
+import { SOON_MS } from "~/live/paced"
 
 const row = (harness: HarnessRow["harness"], over: Partial<HarnessRow> = {}): HarnessRow => ({
   harness,
@@ -33,12 +34,25 @@ test("Antigravity CLI is listed by its own name, and its seats show as agy (T246
   expect(LISTED.agy).toBe("agy")
 })
 
+describe("harnesses that couldn't be asked for", () => {
+  test("a failure leaves the last list alone and is asked again soon; an empty answer is taken as the list", async () => {
+    let shown: HarnessRow[] = [row("claude")]
+    const took = (rows: HarnessRow[]) => void (shown = rows)
+    expect(await harnessAsk(() => Promise.reject(new Error("the daemon didn't answer")), took)()).toBe(SOON_MS)
+    expect(shown).toEqual([row("claude")])
+    expect(await harnessAsk(async () => [row("codex")], took)()).toBeNull()
+    expect(shown).toEqual([row("codex")])
+    expect(await harnessAsk(async () => [], took)()).toBe(SOON_MS)
+    expect(shown).toEqual([])
+  })
+})
+
 describe("the app asks for the harnesses once more while a catalog is still being read", () => {
   test("an installed ACP harness without a catalog is worth asking again; one with a catalog, or a missing or non-ACP one, isn't", () => {
     const kit = { models: [{ id: "m", label: "M" }], efforts: [], model: "m", effort: null, complete: true as const }
     expect(waitsForKit([row("agy")])).toBe(true)
     expect(waitsForKit([row("opencode", { kit }), row("agy", { kit })])).toBe(false)
-    expect(askAgainIn([])).toBe(ROWS_AGAIN_MS)
+    expect(askAgainIn([])).toBe(SOON_MS)
     expect(askAgainIn([row("agy")])).toBe(KIT_AGAIN_MS)
     expect(askAgainIn([row("agy", { kit })])).toBeNull()
     expect(waitsForKit([row("agy", { path: null, version: null }), row("codex"), row("claude")])).toBe(false)

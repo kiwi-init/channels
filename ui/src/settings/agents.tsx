@@ -57,8 +57,8 @@ function HarnessMark({ harness }: { harness: Harness }) {
 type Check = "idle" | "running" | "failed" | Finding[]
 
 function kiwiState(computer: ThisComputer | null): string {
-  if (!computer) return ""
-  if (!computer.kiwi.running) return t("settings.agents.kiwi.stopped")
+  if (!computer || computer.kiwi.at === "unknown") return ""
+  if (computer.kiwi.at === "stopped") return t("settings.agents.kiwi.stopped")
   return computer.kiwi.version ? t("settings.agents.kiwi.running.version", { version: computer.kiwi.version }) : t("settings.agents.kiwi.running")
 }
 
