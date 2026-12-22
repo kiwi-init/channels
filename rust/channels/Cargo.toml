@@ -20,6 +20,7 @@ serde_json.workspace = true
 [dev-dependencies]
 kiwi-proto.workspace = true
 tempfile = "3"
+kiwi-core.workspace = true
 
 [lints]
 workspace = true

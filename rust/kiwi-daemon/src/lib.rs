@@ -665,6 +665,24 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
     }
+    let served = std::thread::Builder::new()
+        .name("daemon".into())
+        .stack_size(STACK_BYTES)
+        .spawn(move || serve(home, old));
+    match served {
+        Ok(t) => t
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(e) => {
+            eprintln!("kiwi daemon: {e}");
+            1
+        }
+    }
+}
+
+const STACK_BYTES: usize = 8 * 1024 * 1024;
+
+fn serve(home: PathBuf, old: Option<PathBuf>) -> i32 {
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
