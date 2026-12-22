@@ -1,8 +1,8 @@
 import * as Y from "yjs"
 
-import { blockOf, markBack, markPosted, richOf, threadOf, type Block } from "@kiwi/core/doc/blocks.ts"
+import { blockOf, markBack, markPosted, removeBlock, richOf, threadOf, type Block } from "@kiwi/core/doc/blocks.ts"
 
-import { onGiveBack } from "~/chat/doc/give-back"
+import { onGiveBack, onTakeOut } from "~/chat/doc/give-back"
 import { noteTyping } from "~/kit/typing-hook"
 
 export interface Finished {
@@ -95,10 +95,12 @@ export function postFinished(doc: Y.Doc, rule: Rule, post: (b: Finished) => void
   }
   frag.observeDeep(look)
   const off = onGiveBack(giveBack)
+  const offOut = onTakeOut((id) => void removeBlock(doc, id))
   return {
     stop: () => {
       stopped = true
       off()
+      offOut()
       frag.unobserveDeep(look)
     },
   }
