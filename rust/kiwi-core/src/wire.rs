@@ -770,7 +770,8 @@ pub const MAX_TAGS: usize = 40;
 pub const PROOF_MAX: usize = 50;
 pub const TASK_TITLE_MAX_LENGTH: usize = 200;
 pub const HANDOVER_CHECKPOINT_OPS: i64 = 34;
-pub const EVENT_OPS_VERSION: i64 = 36;
+pub const NUMBERED_OPS: i64 = 38;
+pub const EVENT_OPS_VERSION: i64 = 37;
 pub const OPS_PARAM: &str = "ops";
 
 pub fn speaking_query(query: &str) -> String {
@@ -1616,7 +1617,20 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                 && opt(g("lander"), |x| str_ok(Some(x), 64))
                 && opt(g("needs"), is_needs)
         }
-        "task.claim" | "task.first" | "task.wait.end" => nat(g("task")),
+        "task.claim" => {
+            nat(g("task"))
+                && opt(g("hold"), crate::task_place::is_hold_id)
+                && opt(g("place"), crate::task_place::is_task_place)
+                && opt(g("on"), |x| nat(Some(x)))
+        }
+        "task.hold" => {
+            nat(g("task"))
+                && nat(g("on"))
+                && g("hold").is_some_and(crate::task_place::is_hold_id)
+                && opt(g("place"), crate::task_place::is_task_place)
+        }
+        "task.first" => nat(g("task")),
+        "task.wait.end" => nat(g("task")) && opt(g("on"), |x| nat(Some(x))),
         "task.nudge" => {
             let step = g("step").and_then(Value::as_f64);
             nat(g("task"))
@@ -1639,6 +1653,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                     .and_then(Value::as_str)
                     .is_some_and(has_line_break)
                 && (g("until").is_none() || nat(g("until")))
+                && opt(g("on"), |x| nat(Some(x)))
         }
         "task.wake" => {
             nat(g("task"))
@@ -1646,16 +1661,25 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                 && nat(g("since"))
                 && one_of(g("got"), &WAKE_GOTS)
         }
-        "task.snapshot" => nat(g("task")) && crate::task_snapshot::well_formed_snapshot(e),
+        "task.snapshot" => {
+            nat(g("task"))
+                && opt(g("on"), |x| nat(Some(x)))
+                && crate::task_snapshot::well_formed_snapshot(e)
+        }
         "task.landed" => {
             nat(g("task"))
+                && opt(g("on"), |x| nat(Some(x)))
                 && if g("step").is_none() {
                     crate::checks::well_formed_artifact(at(e, "artifact"))
                 } else {
                     crate::steps::well_formed_step_landed(e)
                 }
         }
-        "task.steps" => nat(g("task")) && crate::steps::well_formed_step_edit(at(e, "edit")),
+        "task.steps" => {
+            nat(g("task"))
+                && opt(g("on"), |x| nat(Some(x)))
+                && crate::steps::well_formed_step_edit(at(e, "edit"))
+        }
         "task.delete" => nat(g("task")) && opt(g("why"), |x| str_ok(Some(x), 500)),
         "task.update" => {
             let state = g("state");
@@ -1698,6 +1722,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                         && verdict.is_none()
                         && filled(g("close"), 500)))
                 && opt(g("kept"), is_kept_evidence)
+                && opt(g("on"), |x| nat(Some(x)))
                 && opt(g("proof"), update_proof)
         }
         "card" => {
@@ -1851,7 +1876,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
             .and_then(Value::as_array)
             .is_some_and(|r| r.len() <= MAX_REPOS && r.iter().all(|x| repo(Some(x)))),
         "hold.set" => is_bool(g("on")) && opt(g("note"), |x| str_ok(Some(x), 500)),
-        "voice.set" | "github.write.set" | "review.reset.set" | "asks.tap.set"
+        "voice.set" | "github.write.set" | "review.reset.set" | "numbered.set" | "asks.tap.set"
         | "main.lead.set" | "specs.only.set" => is_bool(g("on")),
         "branch.prefix.set" => null_else(g("prefix"), |x| {
             x.and_then(Value::as_str).is_some_and(|p| {
@@ -2416,7 +2441,7 @@ mod malformation_tests {
         with(json!({ "body": "", "kind": "event", "ev": ev }))
     }
 
-    const MALFORMED_OPS: [&str; 74] = [
+    const MALFORMED_OPS: [&str; 76] = [
         "task.add",
         "task.claim",
         "task.update",
@@ -2452,6 +2477,7 @@ mod malformation_tests {
         "landing.set",
         "merges.set",
         "review.reset.set",
+        "numbered.set",
         "asks.tap.set",
         "main.lead.set",
         "checkpoint.daily.set",
@@ -2473,6 +2499,7 @@ mod malformation_tests {
         "task.nudge",
         "task.wake",
         "task.snapshot",
+        "task.hold",
         "task.wait",
         "task.wait.end",
         "task.landed",

@@ -1,0 +1,240 @@
+use serde_json::Value;
+
+use crate::state::fold::Ev;
+use crate::state::tasks::{open_round, revised_out, task_id};
+use crate::state::types::{Assigned, PastAssignment, RoundResult, Task, TaskSnapshot};
+use crate::task_place::TaskPlace;
+use crate::wire::TaskState;
+
+pub const PAST_ASSIGNMENTS_KEPT: usize = 5;
+
+#[derive(Clone, Copy)]
+pub struct Sender<'a> {
+    pub name: &'a str,
+    pub person: bool,
+    pub lead: bool,
+}
+
+const NOTE_FIELDS: [&str; 4] = ["op", "task", "on", "note"];
+const VERDICT_FIELDS: [&str; 6] = ["state", "verdict", "round", "at", "body", "runs"];
+const REVIEW_FIELDS: [&str; 2] = ["review", "claim"];
+const WAY_OUT_FIELDS: [&str; 2] = ["state", "round"];
+
+fn only(ev: &Ev, extra: &[&str]) -> bool {
+    ev.0.as_object().is_some_and(|e| {
+        e.keys()
+            .all(|k| NOTE_FIELDS.contains(&k.as_str()) || extra.contains(&k.as_str()))
+    })
+}
+
+fn owner_of(task: &Task) -> Option<&str> {
+    task.owner.as_deref().filter(|o| !o.is_empty())
+}
+
+pub fn assignment_of(numbered: Option<i64>, task: &Task) -> Option<i64> {
+    let switch = numbered?;
+    owner_of(task)?;
+    Some(task.assigned.as_ref().map_or(switch, |a| a.seq))
+}
+
+fn with_whom(numbered: i64, task: &Task) -> String {
+    let id = task_id(task.id);
+    match owner_of(task) {
+        Some(owner) => format!(
+            "{id} is with {owner} since #{}",
+            task.assigned.as_ref().map_or(numbered, |a| a.since)
+        ),
+        None => format!("{id} is with nobody now"),
+    }
+}
+
+fn outsider_may(task: &Task, ev: &Ev, from: &str) -> bool {
+    if ev.op() != "task.update" {
+        return true;
+    }
+    let reviewer = task.review.as_deref();
+    let reviews = reviewer == Some(from)
+        || (reviewer == Some("*") && !task.worked_by.iter().any(|w| w == from));
+    if ev.truthy("claim") || (ev.has("review") && reviewer == Some(from)) {
+        return only(ev, &REVIEW_FIELDS);
+    }
+    if reviews && (ev.has("verdict") || ev.str("state") == Some("done")) {
+        return only(ev, &VERDICT_FIELDS);
+    }
+    ev.str("state") == Some("cancelled")
+        && ev.has("round")
+        && revised_out(task, from, open_round(task)) == ev.i64("round")
+        && only(ev, &WAY_OUT_FIELDS)
+}
+
+pub fn holder_refusal(numbered: Option<i64>, task: &Task, ev: &Ev, from: Sender) -> Option<String> {
+    let switch = numbered?;
+    if from.person || (ev.op() == "task.update" && ev.has("note") && only(ev, &[])) {
+        return None;
+    }
+    if owner_of(task) == Some(from.name) {
+        return (ev.i64("on") != assignment_of(numbered, task)).then(|| {
+            format!(
+                "{}, held by another session or none yet",
+                with_whom(switch, task)
+            )
+        });
+    }
+    if ev.has("on") {
+        return Some(with_whom(switch, task));
+    }
+    if from.lead || outsider_may(task, ev, from.name) {
+        return None;
+    }
+    Some(match owner_of(task) {
+        Some(_) => with_whom(switch, task),
+        None => format!("{} has no owner: claim it first", task_id(task.id)),
+    })
+}
+
+pub fn moves(task: &Task, owner: Option<Option<&str>>) -> bool {
+    owner.is_some_and(|o| o.filter(|x| !x.is_empty()) != owner_of(task))
+}
+
+pub fn move_refusal(
+    numbered: Option<i64>,
+    task: &Task,
+    ev: &Ev,
+    owner: Option<Option<&str>>,
+    from: Sender,
+) -> Option<String> {
+    numbered?;
+    if !moves(task, owner) {
+        return None;
+    }
+    let id = task_id(task.id);
+    let next = owner.flatten().filter(|o| !o.is_empty());
+    if let Some(next) = next.filter(|_| !from.person && !from.lead) {
+        return Some(if next == from.name {
+            format!("{id} is taken with a claim")
+        } else {
+            format!("only the lead or a person gives {id} to {next}")
+        });
+    }
+    let judges = matches!(
+        ev.str("state"),
+        Some("review" | "landing" | "done" | "cancelled")
+    );
+    (ev.has("verdict") || ev.has("kept") || judges)
+        .then(|| format!("{id} changes owner on its own: send the rest of this separately"))
+}
+
+pub fn hold_refusal(
+    numbered: Option<i64>,
+    task: &Task,
+    on: Option<i64>,
+    from: &str,
+) -> Option<String> {
+    let Some(switch) = numbered else {
+        return Some("this channel doesn't number its assignments".to_owned());
+    };
+    if task.state == TaskState::Done {
+        return Some(format!("{} is already done", task_id(task.id)));
+    }
+    let current = assignment_of(numbered, task);
+    (owner_of(task) != Some(from) || on.is_none() || current != on).then(|| with_whom(switch, task))
+}
+
+fn remember(numbered: i64, task: &mut Task) {
+    let seq = assignment_of(Some(numbered), task);
+    let snapshot = task.snapshot.take();
+    let place = task.assigned.as_ref().and_then(|a| a.place.clone());
+    let (Some(seq), Some(owner)) = (seq, task.owner.clone()) else {
+        return;
+    };
+    if place.is_none() && snapshot.is_none() {
+        return;
+    }
+    let past = task.past.get_or_insert_with(Vec::new);
+    past.push(PastAssignment {
+        seq,
+        owner,
+        place,
+        snapshot,
+        late: None,
+    });
+    let over = past.len().saturating_sub(PAST_ASSIGNMENTS_KEPT);
+    past.drain(..over);
+}
+
+pub fn take_hold(numbered: i64, task: &mut Task, seq: i64, hold: String, place: Option<TaskPlace>) {
+    let since = task.assigned.as_ref().map_or(numbered, |a| a.since);
+    remember(numbered, task);
+    task.assigned = Some(Assigned {
+        seq,
+        since,
+        hold: Some(hold),
+        place,
+    });
+}
+
+pub fn reassign(
+    numbered: i64,
+    task: &mut Task,
+    seq: i64,
+    owner: Option<&str>,
+    hold: Option<String>,
+    place: Option<TaskPlace>,
+) {
+    remember(numbered, task);
+    task.assigned = owner.map(|_| Assigned {
+        seq,
+        since: seq,
+        hold,
+        place,
+    });
+    if task.state == TaskState::Done {
+        return;
+    }
+    if let Some(last) = task.rounds.last_mut() {
+        if matches!(
+            last.result,
+            RoundResult::Open | RoundResult::Approved { .. }
+        ) {
+            last.result = RoundResult::Withdrawn { seq };
+        }
+    }
+    task.approved_by = None;
+    if matches!(task.state, TaskState::Review | TaskState::Landing) {
+        task.state = TaskState::Todo;
+    }
+}
+
+pub fn save_snapshot(
+    numbered: i64,
+    task: &mut Task,
+    on: Option<i64>,
+    snapshot: TaskSnapshot,
+) -> Option<String> {
+    if owner_of(task) == Some(snapshot.by.as_str()) && assignment_of(Some(numbered), task) == on {
+        task.snapshot = Some(snapshot);
+        return None;
+    }
+    let refused = with_whom(numbered, task);
+    let id = task_id(task.id);
+    let past = task.past.as_mut().and_then(|all| {
+        all.iter_mut()
+            .find(|p| Some(p.seq) == on && p.owner == snapshot.by)
+    });
+    let Some(past) = past else {
+        return Some(refused);
+    };
+    if past.late.is_some() {
+        return Some(format!(
+            "the work {} left on {id} was already saved again after it moved on",
+            snapshot.by
+        ));
+    }
+    past.late = Some(snapshot);
+    None
+}
+
+pub(crate) fn place_in(ev: &Ev) -> Option<TaskPlace> {
+    ev.get("place")
+        .and_then(|p: &Value| serde_json::from_value(p.clone()).ok())
+}

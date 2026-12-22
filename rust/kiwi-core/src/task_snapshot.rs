@@ -48,7 +48,7 @@ fn count(x: Option<&Value>) -> Option<f64> {
     (f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_991.0 && f >= 0.0).then_some(f)
 }
 
-fn hex_head(h: &str) -> bool {
+pub(crate) fn hex_head(h: &str) -> bool {
     (h.len() == 40 || h.len() == 64)
         && h.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))

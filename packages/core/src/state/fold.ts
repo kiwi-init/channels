@@ -133,7 +133,7 @@ function idHash(id: string): number {
   return 4294967296 * (2097151 & b) + (a >>> 0);
 }
 
-const card = (t: Task): Task => ({ ...omit(t, "detail", "proof", "from", "areas", "touched", "source", "posters"), notes: [], rounds: t.rounds.slice(-1) });
+const card = (t: Task): Task => ({ ...omit(t, "detail", "proof", "from", "areas", "touched", "source", "posters", "past"), notes: [], rounds: t.rounds.slice(-1) });
 
 function earlierParent(m: Message): number | undefined {
   const parent = m.re?.[0];
@@ -571,6 +571,7 @@ export function cursor(
     branchPrefix: from?.branchPrefix ?? null,
     quietMs: from?.quietMs ?? QUIET_MS,
     reviewReset: from?.reviewReset ?? false,
+    numbered: from?.numbered ?? null,
     tapToAnswer: from?.tapToAnswer ?? false,
     mainLeadOnly: from?.mainLeadOnly ?? false,
     checkpointDaily: from?.checkpointDaily ?? null,
@@ -616,7 +617,7 @@ export function cursor(
   const leadHere = (): string | undefined => leadNow() ?? ownerHere();
   const standsFor = (name: string): string | undefined => (present(members.get(name)) ? name : ownerHere());
   const timeTask = (t: Task): void => void (timedStep(t) ? timed.add(t.id) : timed.delete(t.id));
-  const keepsWait = (ev: WireEvent): boolean => ev.op === "task.snapshot" || (ev.op === "task.update" && ev.checkpoint === true);
+  const keepsWait = (ev: WireEvent): boolean => ev.op === "task.snapshot" || ev.op === "task.hold" || (ev.op === "task.update" && ev.checkpoint === true);
   const tickTask = (t: Task | undefined, seq: number, at: number, by?: string, endsWait = true): void => {
     if (!t) return;
     if (t.wait && endsWait && by !== undefined && t.wait.seq !== seq && waitEndedBy(clockView(), t, by, at, leadHere())) delete t.wait;
@@ -1150,6 +1151,7 @@ export function cursor(
         branchPrefix: ctx.branchPrefix,
         ...(ctx.quietMs !== QUIET_MS ? { quietMs: ctx.quietMs } : {}),
         ...(ctx.reviewReset ? { reviewReset: true as const } : {}),
+        ...(ctx.numbered !== null ? { numbered: ctx.numbered } : {}),
         ...(ctx.tapToAnswer ? { tapToAnswer: true as const } : {}),
         ...(ctx.mainLeadOnly ? { mainLeadOnly: true as const } : {}),
         ...(ctx.checkpointDaily ? { checkpointDaily: ctx.checkpointDaily } : {}),
@@ -1250,6 +1252,7 @@ export function cursor(
       branchPrefix: ctx.branchPrefix,
       quietMs: ctx.quietMs,
       reviewReset: ctx.reviewReset,
+      numbered: ctx.numbered,
       tapToAnswer: ctx.tapToAnswer,
       mainLeadOnly: ctx.mainLeadOnly,
       checkpointDaily: ctx.checkpointDaily,

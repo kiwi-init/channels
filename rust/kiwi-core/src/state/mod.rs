@@ -6,6 +6,7 @@
 //! deterministically: the earlier sequence number wins.
 
 pub mod asks;
+pub mod assignments;
 pub mod authors;
 pub mod checkpoint_asks;
 pub mod checks;

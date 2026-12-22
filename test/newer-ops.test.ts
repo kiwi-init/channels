@@ -95,6 +95,8 @@ const OPS: Record<Event["op"], true> = {
   "landing.set": true,
   "merges.set": true,
   "review.reset.set": true,
+  "numbered.set": true,
+  "task.hold": true,
   "asks.tap.set": true,
   "main.lead.set": true,
   "checkpoint.daily.set": true,
@@ -496,6 +498,7 @@ OPS_AT[33] = [...(OPS_AT[32] ?? []), "lead.standby", "lead.duty"];
 OPS_AT[34] = [...(OPS_AT[33] ?? [])];
 OPS_AT[35] = [...(OPS_AT[34] ?? []), "main.lead.set"];
 OPS_AT[36] = [...(OPS_AT[35] ?? []), "turn"];
+OPS_AT[37] = [...(OPS_AT[36] ?? []), "numbered.set", "task.hold"];
 
 describe("events from a newer client", () => {
   test("every op the Event type has is known, and a new op needs EVENT_OPS_VERSION raised with it", () => {

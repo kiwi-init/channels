@@ -131,8 +131,8 @@ pub fn scope_for(kind: Kind, op: Option<&str>) -> Need {
         Some("ask.close") => Need::Scope(Scope::Ask),
         Some(
             "task.add" | "task.claim" | "task.update" | "task.first" | "task.nudge" | "task.wake"
-            | "task.snapshot" | "task.wait" | "task.wait.end" | "ask.name" | "spec.set"
-            | "spec.ready" | "spec.unready" | "claim",
+            | "task.snapshot" | "task.hold" | "task.wait" | "task.wait.end" | "ask.name"
+            | "spec.set" | "spec.ready" | "spec.unready" | "claim",
         ) => Need::Scope(Scope::Tasks),
         Some("release") => Need::Nothing,
         Some("fact.set" | "fact.del") => Need::Scope(Scope::Facts),

@@ -281,6 +281,7 @@ fn card(t: &Task) -> Task {
     c.touched = None;
     c.source = None;
     c.posters = None;
+    c.past = None;
     c.notes = Vec::new();
     let cut = c.rounds.len().saturating_sub(1);
     c.rounds = c.rounds.split_off(cut);
@@ -575,6 +576,7 @@ pub struct Cursor {
     pub(crate) branch_prefix: Option<String>,
     pub(crate) quiet_ms: i64,
     pub(crate) review_reset: bool,
+    pub(crate) numbered: Option<i64>,
     pub(crate) tap_to_answer: bool,
     pub(crate) main_lead_only: bool,
     pub(crate) checkpoint_daily: Option<CheckpointDaily>,
@@ -977,6 +979,7 @@ impl Cursor {
             branch_prefix: None,
             quiet_ms: QUIET_MS,
             review_reset: false,
+            numbered: None,
             tap_to_answer: false,
             main_lead_only: false,
             checkpoint_daily: None,
@@ -1351,6 +1354,7 @@ impl Cursor {
             c.branch_prefix = f.branch_prefix.clone().flatten();
             c.quiet_ms = f.quiet_ms.unwrap_or(QUIET_MS);
             c.review_reset = f.review_reset.unwrap_or(false);
+            c.numbered = f.numbered;
             c.tap_to_answer = f.tap_to_answer.unwrap_or(false);
             c.main_lead_only = f.main_lead_only.unwrap_or(false);
             c.checkpoint_daily = f.checkpoint_daily.clone();
@@ -2928,6 +2932,7 @@ impl Cursor {
             };
             if let Some(s) = subject {
                 let keeps_wait = op == "task.snapshot"
+                    || op == "task.hold"
                     || (op == "task.update" && ev.bool("checkpoint") == Some(true));
                 self.tick_task(s, seq, at, Some(&m.from), !keeps_wait);
                 let ids: Vec<i64> = self.tasks.keys().copied().collect();
@@ -3119,6 +3124,7 @@ impl Cursor {
             branch_prefix: self.branch_prefix.clone(),
             quiet_ms: self.quiet_ms,
             review_reset: self.review_reset,
+            numbered: self.numbered,
             tap_to_answer: self.tap_to_answer,
             main_lead_only: self.main_lead_only,
             checkpoint_daily: self.checkpoint_daily.clone(),
@@ -3355,6 +3361,7 @@ impl Cursor {
             branch_prefix: Some(self.branch_prefix.clone()),
             quiet_ms: (self.quiet_ms != QUIET_MS).then_some(self.quiet_ms),
             review_reset: self.review_reset.then_some(true),
+            numbered: self.numbered,
             tap_to_answer: self.tap_to_answer.then_some(true),
             main_lead_only: self.main_lead_only.then_some(true),
             checkpoint_daily: self.checkpoint_daily.clone(),

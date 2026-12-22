@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(v["head"], 3);
         let heads = seen.lock().unwrap().clone();
         assert_eq!(heads.len(), 2);
-        assert!(heads[0].starts_with("GET /v1/rooms/R/?ops=36 HTTP/1.1"));
+        assert!(heads[0].starts_with("GET /v1/rooms/R/?ops=37 HTTP/1.1"));
         assert!(heads[0].contains("authorization: Bearer s1."));
         let (at, _) = relay(vec![
             "HTTP/1.1 404 Not Found\r\ncontent-length: 27\r\n\r\n{\"error\":\"no such channel\"}",
