@@ -302,9 +302,14 @@ impl Session {
         re: Option<i64>,
         post: &Post,
     ) -> Result<i64, SendError> {
-        let ev = self.numbered(store, ev).await?;
+        let ev = Box::pin(self.numbered(store, ev)).await?;
+        let gives = super::holds::gives_a_task(&ev);
         let payload = event_payload(self.me(), ev, body, to, re, crate::store::now_ms());
-        self.send(store, payload, post).await
+        let seq = self.send(store, payload, post).await?;
+        if gives {
+            self.moved_it(store, seq).await;
+        }
+        Ok(seq)
     }
 
     /// messaging.ts confirm: the state once `seq` is folded, or why it wasn't accepted.

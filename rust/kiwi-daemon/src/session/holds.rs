@@ -1,13 +1,14 @@
 use super::resolve;
 use super::send::{Post, SendError, event_payload, random_b64};
+use super::shown::round_of;
 use super::state::{Session, View};
 use crate::hooks::config as cfgf;
 use crate::hooks::here;
 use crate::hooks::seats;
 use crate::hooks::snapshot;
-use crate::store::Store;
+use crate::store::{Store, now_ms};
 use kiwi_core::room_rules::is_person;
-use kiwi_core::state::assignments::assignment_of;
+use kiwi_core::state::assignments::{assignment_of, seen_by};
 use kiwi_core::state::tasks::task_id;
 use kiwi_core::state::types::{ChannelState, Task};
 use kiwi_core::task_place::{TaskPlace, is_task_place};
@@ -17,7 +18,7 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
 const RECORDS: &str = "holds";
-const NUMBERED_OPS: [&str; 7] = [
+const NUMBERED_OPS: [&str; 9] = [
     "task.update",
     "task.claim",
     "task.wait",
@@ -25,6 +26,8 @@ const NUMBERED_OPS: [&str; 7] = [
     "task.snapshot",
     "task.landed",
     "task.steps",
+    "task.first",
+    "task.delete",
 ];
 const NOTE_FIELDS: [&str; 3] = ["op", "task", "note"];
 
@@ -33,6 +36,7 @@ pub enum Caller {
     Command {
         env: Map<String, Value>,
         cwd: PathBuf,
+        issued: i64,
     },
     Hook {
         session: Option<String>,
@@ -40,12 +44,23 @@ pub enum Caller {
     Loop,
 }
 
+impl Caller {
+    pub fn of(c: &kiwi_ipc::CmdParams) -> Caller {
+        let issued = c.env.get("CHANNELS_ISSUED_AT").and_then(Value::as_str);
+        Caller::Command {
+            env: c.env.clone(),
+            cwd: c.cwd.clone(),
+            issued: issued.and_then(|at| at.parse().ok()).unwrap_or_else(now_ms),
+        }
+    }
+}
+
 tokio::task_local! {
     static CALLER: Caller;
 }
 
 pub async fn called_by<F: Future>(caller: Caller, work: F) -> F::Output {
-    CALLER.scope(caller, work).await
+    CALLER.scope(caller, Box::pin(work)).await
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,12 +296,16 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
         return Next::Claim { id };
     };
     if record.holder.is_none()
-        && let Some(place) = task.assigned.as_ref().and_then(|a| a.place.as_ref())
-        && place.computer != ask.computer
+        && let Some(held) = task.assigned.as_ref().filter(|a| a.hold.is_some())
+        && held.place.as_ref().map(|p| p.computer.as_str()) != Some(ask.computer)
     {
+        let computer = held
+            .place
+            .as_ref()
+            .map_or("another computer", |p| &p.computer);
         return Next::Refuse(format!(
-            "{id} is held by {}'s session on {}: ask the lead to assign it again to move it here",
-            ask.me, place.computer
+            "{id} is held by {}'s session on {computer}: ask the lead to assign it again to move it here",
+            ask.me
         ));
     }
     if let Some(Holder {
@@ -310,9 +329,40 @@ fn speaks(holder: &Holder, who: &Who, current: i64) -> bool {
     same && holder.stage == (Stage::Held { number: current })
 }
 
+fn issued() -> i64 {
+    CALLER
+        .try_with(|c| match c {
+            Caller::Command { issued, .. } => *issued,
+            Caller::Hook { .. } | Caller::Loop => now_ms(),
+        })
+        .unwrap_or_else(|_| now_ms())
+}
+
+pub(super) fn gives_a_task(ev: &Value) -> bool {
+    match ev["op"].as_str() {
+        Some("task.add" | "task.claim") => true,
+        Some("task.update") => ev.get("owner").is_some(),
+        _ => false,
+    }
+}
+
+fn judges(ev: &Value) -> bool {
+    ev["op"] == "task.update"
+        && matches!(ev["state"].as_str(), Some("done" | "landing"))
+        && ev.get("close").is_none()
+        && ev.get("round").is_none()
+}
+
+fn reread(what: &str, task: i64) -> SendError {
+    let id = task_id(task);
+    rejected(format!(
+        "{what}. This session hasn't read it since, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
+    ))
+}
+
 async fn who_calls(home: &Path, alias: &str, me: &str) -> (Who, Option<PathBuf>) {
     let (env, cwd) = match CALLER.try_with(Clone::clone) {
-        Ok(Caller::Command { env, cwd }) => (env, cwd),
+        Ok(Caller::Command { env, cwd, .. }) => (env, cwd),
         Ok(Caller::Hook { session: Some(id) }) => return (Who::Session { id, serves: true }, None),
         Ok(Caller::Loop) => return (Who::Loop, None),
         Ok(Caller::Hook { session: None }) | Err(_) => return (Who::Unknown, None),
@@ -394,7 +444,7 @@ impl Session {
         let op = ev["op"].as_str().unwrap_or("").to_string();
         let Some(id) = ev["task"]
             .as_i64()
-            .filter(|_| NUMBERED_OPS.contains(&op.as_str()) && !plain_note(&ev))
+            .filter(|_| NUMBERED_OPS.contains(&op.as_str()))
         else {
             return Ok(ev);
         };
@@ -403,12 +453,23 @@ impl Session {
         let (Some(numbered), Some(task)) = (view.state.numbered, view.state.tasks.get(&id)) else {
             return Ok(ev);
         };
-        let works = owned_by(task, &me) || (op == "task.claim" && free(task));
-        if !works
-            || task.state == TaskState::Done
-            || view.state.members.get(&me).is_some_and(is_person)
-        {
+        if view.state.members.get(&me).is_some_and(is_person) || ev.get("on").is_some() {
             return Ok(ev);
+        }
+        if owned_by(task, &me) && (plain_note(&ev) || task.state == TaskState::Done) {
+            if let Some(on) = self.speaks_on(store, &view.state, Some(id)).await {
+                ev["on"] = json!(on);
+            }
+            return Ok(ev);
+        }
+        if !owned_by(task, &me) {
+            if op == "task.snapshot" {
+                return Ok(ev);
+            }
+            ev = self.seen(store, numbered, task, ev).await?;
+            if op != "task.claim" || !free(task) {
+                return Ok(ev);
+            }
         }
         let mut record = self.hold_record(store, id)?;
         let before = record.clone();
@@ -445,6 +506,76 @@ impl Session {
             }
         };
         ev["on"] = json!(on);
+        Ok(ev)
+    }
+
+    pub(super) async fn calling_session(&self) -> Option<String> {
+        let (who, _) = who_calls(&self.home, &self.alias, self.me()).await;
+        who.session().map(str::to_string)
+    }
+
+    pub(super) async fn moved_it(&self, store: &Store, seq: i64) {
+        if let Some(session) = self.calling_session().await {
+            let mut looks = self.looks(store, &session);
+            looks.moved_it(seq);
+            self.keep_looks(store, &session, &looks);
+        }
+    }
+
+    async fn seen(
+        &self,
+        store: &Store,
+        numbered: i64,
+        task: &Task,
+        mut ev: Value,
+    ) -> Result<Value, SendError> {
+        let note = plain_note(&ev);
+        let (who, _) = who_calls(&self.home, &self.alias, self.me()).await;
+        let looks = match &who {
+            Who::Loop => None,
+            Who::Session { id, .. } => Some(self.looks(store, id)),
+            Who::Unknown if note => return Ok(ev),
+            Who::Unknown => {
+                return Err(rejected(format!(
+                    "this command doesn't say which agent session it comes from, so Kiwi can't tell what that session last read of {}: run it from the agent's own session",
+                    task_id(task.id)
+                )));
+            }
+        };
+        let issued = issued();
+        if looks
+            .as_ref()
+            .is_some_and(|l| !l.saw(numbered, task, issued))
+        {
+            return match note {
+                true => Ok(ev),
+                false => Err(reread(&with_whom(task, numbered), task.id)),
+            };
+        }
+        ev["seen"] = json!(seen_by(numbered, task));
+        let open = round_of(task);
+        if judges(&ev) && (open.is_some() || task.review.is_some()) {
+            let read = match &looks {
+                Some(l) => l.round(task.id, issued),
+                None => open.clone(),
+            };
+            let Some(round) = read.filter(|r| Some(r) == open.as_ref()) else {
+                let id = task_id(task.id);
+                let what = match open {
+                    Some(r) => format!(
+                        "round {} of {id} is open at {}",
+                        r.n,
+                        r.at.as_deref().unwrap_or("no commit")
+                    ),
+                    None => format!("{id} has no review round open"),
+                };
+                return Err(reread(&what, task.id));
+            };
+            ev["round"] = json!(round.n);
+            if let Some(at) = round.at {
+                ev["at"] = json!(at);
+            }
+        }
         Ok(ev)
     }
 

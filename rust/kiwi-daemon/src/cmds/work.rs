@@ -612,6 +612,10 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             };
             let check = format!("{REVIEW_CHECK}/{room}");
             let lines = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+            seat.lock()
+                .await
+                .read_board(&shared.store, &view.state, &lines)
+                .await;
             if lines == "no tasks" {
                 out.push(format!("## {alias} — no tasks"));
             } else {
@@ -638,6 +642,10 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     };
     let check = format!("{REVIEW_CHECK}/{room}");
     let text = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+    seat.lock()
+        .await
+        .read_board(&shared.store, &view.state, &text)
+        .await;
     done(text, Value::Null)
 }
 
@@ -1893,6 +1901,10 @@ async fn task_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .get(&id)
         .ok_or_else(|| fail(format!("no task {}", kiwi_core::state::tasks::task_id(id))))?;
     let text = kiwi_core::task_show::format_task(&view.state, task, now_ms(), &view.messages);
+    seat.lock()
+        .await
+        .read_task(&shared.store, &view.state, task)
+        .await;
     done(text, serde_json::to_value(task).unwrap_or(Value::Null))
 }
 

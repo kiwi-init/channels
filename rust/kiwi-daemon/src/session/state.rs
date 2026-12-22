@@ -680,7 +680,7 @@ fn to_values(ms: &[Message]) -> Vec<Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -698,7 +698,11 @@ mod tests {
         relay_with(envs, json!([])).await
     }
 
-    fn record(owner: &kiwi_proto::Identity, key: &str, who: &kiwi_proto::Identity) -> Value {
+    pub(crate) fn record(
+        owner: &kiwi_proto::Identity,
+        key: &str,
+        who: &kiwi_proto::Identity,
+    ) -> Value {
         let mut rec = json!({"room": "ROOM", "member": who.pk, "mxpk": who.xpk, "name": who.name, "kind": "agent", "at": 1});
         if who.pk == owner.pk {
             rec["owner"] = json!(true);
@@ -714,7 +718,10 @@ mod tests {
         json!({"pk": who.pk, "xpk": who.xpk, "rec": sealed, "e": 0, "active": 1})
     }
 
-    async fn relay_with(envs: Vec<Value>, members: Value) -> (String, tokio::task::JoinHandle<()>) {
+    pub(crate) async fn relay_with(
+        envs: Vec<Value>,
+        members: Value,
+    ) -> (String, tokio::task::JoinHandle<()>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let mut envs = envs;

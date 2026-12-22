@@ -223,12 +223,15 @@ async fn claim_review(
         note: Some(format!("taking round {round}'s review")),
         ..Default::default()
     };
-    match s
-        .lock()
+    let taken = {
+        let mut seat = s.lock().await;
+        called_by(
+            Caller::Loop,
+            seat.task_update(&shared.store, task, change, None),
+        )
         .await
-        .task_update(&shared.store, task, change, None)
-        .await
-    {
+    };
+    match taken {
         Ok(_) => {
             said.say(&format!(
                 "took {}'s review, open to anyone who hasn't worked on it",

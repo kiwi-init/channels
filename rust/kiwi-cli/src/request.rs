@@ -52,6 +52,7 @@ const ENV_SEAT: &[&str] = &["KIWI_SEAT_TOKEN", "CHANNELS_SEAT_TOKEN"];
 /// The CLI's own pid, sent as `CHANNELS_CALLER_PID`. The daemon walks up from it to find the
 /// harness that ran this command (`here()` in the TypeScript CLI read the same chain).
 pub const CALLER_PID: &str = "CHANNELS_CALLER_PID";
+pub const ISSUED_AT: &str = "CHANNELS_ISSUED_AT";
 
 pub fn env() -> Map<String, Value> {
     let mut m = Map::new();
@@ -68,6 +69,18 @@ pub fn env() -> Map<String, Value> {
             m.insert(k.to_string(), Value::String(v.to_string()));
         }
     }
+    m
+}
+
+fn issued_at() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
+}
+
+fn issued_env(at: u128) -> Map<String, Value> {
+    let mut m = env();
+    m.insert(ISSUED_AT.into(), Value::String(at.to_string()));
     m
 }
 
@@ -117,6 +130,7 @@ pub fn of_in_matches(
     tree: &clap::Command,
     matches: Option<&clap::ArgMatches>,
 ) -> CmdParams {
+    let issued = issued_at();
     let mut v = match serde_json::to_value(cli) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
@@ -206,7 +220,7 @@ pub fn of_in_matches(
         path,
         args,
         cwd: std::env::current_dir().unwrap_or_default(),
-        env: env(),
+        env: issued_env(issued),
         json: cli.global.json,
         stream,
     }
