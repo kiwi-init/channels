@@ -16,6 +16,8 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 /// Messages kept in memory per agent, for `listen` catch-up.
 pub const INBOX_KEEP: usize = 500;
+pub const UNREAD_MESSAGES: &str = "unread messages";
+pub const DOC_LINE: &str = "someone wrote to you in a shared doc";
 /// A wake waits this long for more messages to arrive (WAKE_DELAY_MS).
 pub const WAKE_DELAY: Duration = Duration::from_secs(2);
 /// And no sooner than this after the last one (WAKE_GAP_MS).
@@ -505,7 +507,7 @@ async fn run(
                     let Some(f) = rekey.ready(f, lacks) else { continue };
                     if hear(&h, seat, &*dialer, &f) {
                         pending.at.get_or_insert(message_wake(&h.spec, last_wake));
-                        wake_why = "unread messages".into();
+                        wake_why = UNREAD_MESSAGES.into();
                     }
                 }
                 None => {
@@ -528,7 +530,7 @@ async fn run(
                         while let Some(f) = rekey.next_held(|f| dialer.lacks_key(seat, f)) {
                             if hear(&h, seat, &*dialer, &f) {
                                 pending.at.get_or_insert(message_wake(&h.spec, last_wake));
-                                wake_why = "unread messages".into();
+                                wake_why = UNREAD_MESSAGES.into();
                             }
                             tokio::task::yield_now().await;
                         }
@@ -569,7 +571,7 @@ async fn run(
                     let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
                     pending.at.get_or_insert(due.max(gap));
                     if wake_why.is_empty() {
-                        wake_why = "someone wrote to you in a shared doc".into();
+                        wake_why = DOC_LINE.into();
                     }
                 }
                 Some(Ctl::Read) => {
@@ -716,7 +718,11 @@ async fn joined_wake(h: &AgentHandle, harness: &Arc<dyn Harness>) {
     if let Some(r) = read.await
         && let Ok(mut s) = h.state.lock()
     {
-        s.wake = r.via.map(kiwi_core::wake::WakeVia::as_str);
+        let via = r.via.map(kiwi_core::wake::WakeVia::as_str);
+        if s.wake != via {
+            s.wake = via;
+            let _ = h.docs.send(json!({ "t": "wanted" }));
+        }
         s.session_runs = r.session_runs;
         s.reach = Some(reach_of(&h.spec.harness, s.listening, r.session_runs));
     }

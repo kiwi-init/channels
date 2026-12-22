@@ -1948,8 +1948,8 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     Ok(out)
 }
 
-/// `listen --now`: every unread message, rendered as delivered, then marked read. Only the
-/// non-waiting form is ported; `listen` alone, `--once` and `--timeout` stream or wait, and
+/// `listen --now`: every unread message and line in a shared doc, rendered as
+/// delivered, then marked read. Only the non-waiting form is ported; `listen` alone, `--once` and `--timeout` stream or wait, and
 /// need the daemon's stream frames first.
 async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let now_only = c.args.get("now").and_then(Value::as_bool) == Some(true);
@@ -1988,7 +1988,7 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .await
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();
-    let lines: Vec<String> = u
+    let mut lines: Vec<String> = u
         .messages
         .iter()
         .map(|m| {
@@ -2014,8 +2014,16 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         &seqs,
     );
     s.commit(&shared.store, &u, None).await;
-    if u.messages.is_empty() {
-        let mc = crate::session::resolve::mc_for(&shared.home, &c.env, &c.cwd, &alias, &agent);
+    let mc = crate::session::resolve::mc_for(&shared.home, &c.env, &c.cwd, &alias, &agent);
+    let wakes = crate::doc_wakes::DocWakes::new(&shared.home, &alias, &agent);
+    let docs = if c.json { vec![] } else { wakes.pending() };
+    lines.extend(
+        docs.iter()
+            .map(|w| kiwi_core::hook_text::docs::doc_wake_line(w, &mc)),
+    );
+    let blocks: Vec<String> = docs.into_iter().map(|w| w.block).collect();
+    let _ = wakes.tell(&blocks);
+    if lines.is_empty() {
         return Ok(json!({
             "text": "",
             "data": data,

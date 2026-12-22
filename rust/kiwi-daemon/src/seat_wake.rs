@@ -107,32 +107,44 @@ async fn post_wake(
     }
 }
 
-/// What a joined seat hasn't read, for a wake: nothing once it was ended or stopped. None
-/// when that can't be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Unread {
+    Message(i64),
+    Doc(String),
+}
+
+/// What a joined seat hasn't read, messages and lines in shared docs, for a wake: nothing
+/// once it was ended or stopped. None when that can't be read.
 pub(crate) async fn unread(
     runners: &crate::runner_live::Runners,
     home: &std::path::Path,
     alias: &str,
     agent: &str,
-) -> Option<Vec<i64>> {
+) -> Option<Vec<Unread>> {
     let wanted = tokio::time::timeout(
         crate::codex_queue::UNREAD_CHECK,
         runners.wanted(alias, agent),
     )
     .await
     .ok()??;
-    let Some(at) = wanted.ended else {
-        return Some(wanted.seqs);
-    };
     let (home, alias, agent) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
-    let back = crate::codex_queue::off_thread(move || {
-        let cfg = crate::hooks::config::load(&home).ok()?;
-        let record = record_for(&cfg, &alias, &agent)?;
-        Some(back_since(&record, at, &crate::hooks::procs::System))
+    crate::codex_queue::off_thread(move || {
+        let gone = wanted.ended.is_some_and(|at| {
+            !crate::hooks::config::load(&home)
+                .ok()
+                .and_then(|cfg| record_for(&cfg, &alias, &agent))
+                .is_some_and(|r| back_since(&r, at, &crate::hooks::procs::System))
+        });
+        if gone {
+            return vec![];
+        }
+        let docs = crate::doc_wakes::DocWakes::new(&home, &alias, &agent).pending();
+        let messages = wanted.seqs.into_iter().map(Unread::Message);
+        messages
+            .chain(docs.into_iter().map(|w| Unread::Doc(w.block)))
+            .collect()
     })
-    .await?
-    .unwrap_or(false);
-    Some(if back { wanted.seqs } else { vec![] })
+    .await
 }
 
 fn back_since(record: &Value, ended: i64, procs: &dyn crate::hooks::procs::Procs) -> bool {
@@ -141,17 +153,17 @@ fn back_since(record: &Value, ended: i64, procs: &dyn crate::hooks::procs::Procs
 
 /// Wake a joined seat (no harness the daemon runs) that has `unread` new lines, when its
 /// record names a way this port knows. Returns whether it tried.
-pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor: i64) -> bool {
+pub(crate) async fn wake<W: World>(w: &W, books: &Books, unread: Vec<Unread>, cursor: i64) -> bool {
     let mut flight = None;
-    let mut seqs = seqs;
+    let mut unread = unread;
     loop {
-        let mut wait = match attempt(w, books, &mut flight, seqs, cursor).await {
+        let mut wait = match attempt(w, books, &mut flight, unread, cursor).await {
             Attempt::NoWay => return false,
             Attempt::Done if flight.as_ref().is_none_or(Flight::lands) => return true,
             Attempt::Done => WAKE_GAP,
             Attempt::Later(wait) => wait,
         };
-        seqs = loop {
+        unread = loop {
             tokio::time::sleep(wait).await;
             if !w.current() {
                 return true;
@@ -176,11 +188,11 @@ async fn attempt<W: World>(
     w: &W,
     books: &Books,
     flight: &mut Option<Flight>,
-    seqs: Vec<i64>,
+    unread: Vec<Unread>,
     cursor: i64,
 ) -> Attempt {
     let (home, alias, agent) = (w.home(), w.alias(), w.agent());
-    let unread = seqs.len();
+    let count = unread.len();
     let env = daemon_env();
     let prepared = {
         let (home, alias, agent, env) = (
@@ -213,7 +225,7 @@ async fn attempt<W: World>(
                 alias,
                 agent,
                 via,
-                unread: i64::try_from(unread).unwrap_or(i64::MAX),
+                unread: i64::try_from(count).unwrap_or(i64::MAX),
                 result,
                 why,
                 cursor,
@@ -231,7 +243,7 @@ async fn attempt<W: World>(
     let prompt = wake_prompt(alias, agent);
     let (word, why) = match via {
         WakeCommand::CodexQueue => {
-            crate::codex_queue::fire(w, books, &session, &prompt, seqs).await;
+            crate::codex_queue::fire(w, books, &session, &prompt, unread).await;
             return Attempt::Done;
         }
         WakeCommand::KimiServer => {
@@ -247,7 +259,7 @@ async fn attempt<W: World>(
                 hook.as_ref().unwrap_or(&Value::Null),
                 alias,
                 agent,
-                unread,
+                count,
                 &prompt,
             )
             .await,
@@ -262,7 +274,7 @@ async fn attempt<W: World>(
             }
             let word = WakeVia::from(via).as_str();
             let to = format!("{word} {session}");
-            if books.waits_to_be_read(&key, &to, &seqs, w.now()) {
+            if books.waits_to_be_read(&key, &to, &unread, w.now()) {
                 return Attempt::Later(WAKE_GAP);
             }
             let why = if via == WakeCommand::TmuxTyping {
@@ -277,7 +289,7 @@ async fn attempt<W: World>(
                 return Attempt::Done;
             }
             if why.is_none() {
-                books.handed(&key, to, seqs, w.now());
+                books.handed(&key, to, unread, w.now());
             }
             (word, why)
         }

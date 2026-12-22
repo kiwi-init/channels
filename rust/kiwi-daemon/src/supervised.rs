@@ -2,7 +2,7 @@
 //! starts when it has work, parks when idle, resumes its session, and the session id is
 //! kept in the store so a restart resumes it too.
 
-use crate::agent::{BinLookup, Harness, WakeAsk};
+use crate::agent::{BinLookup, DOC_LINE, Harness, UNREAD_MESSAGES, WakeAsk};
 use crate::harness_path::{self, HarnessPath};
 use crate::store::Store;
 use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
@@ -263,16 +263,18 @@ impl Harness for Supervised {
         if ask.harness == "none" {
             // A joined seat: its harness runs outside the daemon, woken the way its record
             // says (wake.ts seatWakes), only for what it hasn't read.
-            if ask.why == "unread messages" && tokio::runtime::Handle::try_current().is_ok() {
+            if [UNREAD_MESSAGES, DOC_LINE].contains(&ask.why.as_str())
+                && tokio::runtime::Handle::try_current().is_ok()
+            {
                 let (runners, home) = (self.runners.clone(), self.home.clone());
                 let books = self.codex.clone();
                 tokio::spawn(async move {
-                    let Some(seqs) =
+                    let Some(unread) =
                         crate::seat_wake::unread(&runners, &home, &ask.channel, &ask.agent).await
                     else {
                         return;
                     };
-                    if !seqs.is_empty() {
+                    if !unread.is_empty() {
                         let env = std::env::vars().collect();
                         let live = crate::codex_queue::Live::new(
                             &home,
@@ -282,7 +284,7 @@ impl Harness for Supervised {
                             env,
                             crate::codex_queue::WAKE_RUN,
                         );
-                        crate::seat_wake::wake(&live, &books, seqs, 0).await;
+                        crate::seat_wake::wake(&live, &books, unread, 0).await;
                     }
                 });
             }
@@ -291,7 +293,7 @@ impl Harness for Supervised {
         let kind = HarnessKind::from_str(&ask.harness)?;
         let id = agent_id(&ask.channel, &ask.agent);
         let first = !self.added.lock().unwrap().contains(&id);
-        if !first && ask.headless && ask.unread > 0 && ask.why == "unread messages" {
+        if !first && ask.headless && ask.unread > 0 && ask.why == UNREAD_MESSAGES {
             // runner.ts nudge: a running headless agent is nudged only for what it wants
             // now, read from its seat (a lead takes everything, others what is for them),
             // so a lead handoff reaches it without a restart.
