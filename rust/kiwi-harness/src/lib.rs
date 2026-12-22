@@ -19,6 +19,7 @@
 
 pub mod acp;
 pub mod claude;
+pub mod claude_session;
 pub mod claude_transcript;
 pub mod codex;
 pub mod env;
