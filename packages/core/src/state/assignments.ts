@@ -6,7 +6,7 @@ import type { Frozen, Task } from "./types.ts";
 
 export const PAST_ASSIGNMENTS_KEPT = 5;
 
-type NumberedEvent = Extract<Event, { op: "task.update" | "task.landed" | "task.steps" | "task.wait" | "task.wait.end" }>;
+type NumberedEvent = Extract<Event, { op: "task.update" | "task.landed" | "task.steps" | "task.wait" | "task.wait.end" | "task.first" | "task.delete" }>;
 
 interface Sender {
   name: string;
@@ -14,7 +14,7 @@ interface Sender {
   lead: boolean;
 }
 
-const NOTE_FIELDS = new Set(["op", "task", "on", "note"]);
+const NOTE_FIELDS = new Set(["op", "task", "on", "seen", "note"]);
 const VERDICT_FIELDS = new Set([...NOTE_FIELDS, "state", "verdict", "round", "at", "body", "runs"]);
 const REVIEW_FIELDS = new Set([...NOTE_FIELDS, "review", "claim"]);
 const WAY_OUT_FIELDS = new Set([...NOTE_FIELDS, "state", "round"]);
@@ -23,6 +23,10 @@ const JUDGING_STATES = new Set(["review", "landing", "done", "cancelled"]);
 const only = (ev: object, fields: ReadonlySet<string>): boolean => Object.entries(ev).every(([key, value]) => value === undefined || fields.has(key));
 
 export const assignmentOf = (numbered: number | null, task: Frozen<Task>): number | undefined => (numbered === null || !task.owner ? undefined : (task.assigned?.seq ?? numbered));
+
+export const seenBy = (numbered: number, task: Frozen<Task>): number => task.assigned?.since ?? task.freed ?? (task.owner || task.leftBy ? numbered : task.id);
+
+const movedOn = (numbered: number, task: Frozen<Task>): string => `${withWhom(numbered, task)}: look at it again before you change it`;
 
 function withWhom(numbered: number, task: Frozen<Task>): string {
   return task.owner ? `${taskId(task.id)} is with ${task.owner} since #${task.assigned?.since ?? numbered}` : `${taskId(task.id)} is with nobody now`;
@@ -42,8 +46,8 @@ export function holderRefusal(numbered: number | null, task: Frozen<Task>, ev: N
   const current = assignmentOf(numbered, task);
   if (task.owner === from.name) return ev.on === current ? null : `${withWhom(numbered, task)}, held by another session or none yet`;
   if (ev.on !== undefined) return withWhom(numbered, task);
-  if (from.lead || outsiderMay(task, ev, from.name)) return null;
-  return task.owner ? withWhom(numbered, task) : `${taskId(task.id)} has no owner: claim it first`;
+  if (!from.lead && !outsiderMay(task, ev, from.name)) return task.owner ? withWhom(numbered, task) : `${taskId(task.id)} has no owner: claim it first`;
+  return ev.seen === seenBy(numbered, task) ? null : movedOn(numbered, task);
 }
 
 export function moveRefusal(numbered: number | null, task: Frozen<Task>, ev: Extract<Event, { op: "task.update" }>, from: Sender): string | null {
@@ -67,10 +71,11 @@ export function judgeRefusal(numbered: number | null, task: Frozen<Task>, ev: Ex
   return ev.at === undefined || ev.at.trim() === open.at ? null : `round ${open.n} of ${id} is ${open.at ? `at ${open.at}` : "at no commit"}, not at ${ev.at.trim()}`;
 }
 
-export function claimRefusal(numbered: number | null, task: Frozen<Task>, on: number | undefined, from: string): string | null {
+export function claimRefusal(numbered: number | null, task: Frozen<Task>, ev: { on?: number; seen?: number }, from: Omit<Sender, "lead">): string | null {
   if (numbered === null) return null;
-  if (task.owner === from) return holdRefusal(numbered, task, on ?? -1, from);
-  return on === undefined ? null : withWhom(numbered, task);
+  if (task.owner === from.name) return holdRefusal(numbered, task, ev.on ?? -1, from.name);
+  if (ev.on !== undefined) return withWhom(numbered, task);
+  return from.person || ev.seen === seenBy(numbered, task) ? null : movedOn(numbered, task);
 }
 
 export const moves = (task: Frozen<Task>, owner: string | null | undefined): boolean => owner !== undefined && (owner || undefined) !== task.owner;
@@ -99,6 +104,8 @@ export function takeHold(numbered: number, task: Task, seq: number, hold: string
 export function reassign(numbered: number, task: Task, seq: number, owner: string | undefined, held: { hold?: string; place?: TaskPlace } = {}): void {
   remember(numbered, task);
   delete task.assigned;
+  delete task.freed;
+  if (!owner) task.freed = seq;
   if (owner) task.assigned = { seq, since: seq, ...(held.hold !== undefined ? { hold: held.hold } : {}), ...(held.place ? { place: held.place } : {}) };
   if (task.state === "done") return;
   const last = task.rounds.at(-1);

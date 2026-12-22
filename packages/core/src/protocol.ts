@@ -283,7 +283,7 @@ export type Event =
    * worked on it). Logs from older clients may also carry `after`, `needs` and `handoff`: they're ignored.
    */
   | { op: "task.add"; title: string; detail?: string; owner?: string; review?: string; issue?: IssueRef; from?: number; then?: Landing; steps?: StepSpec[]; lander?: string; needs?: string[] }
-  | { op: "task.claim"; task: number; hold?: string; place?: TaskPlace; on?: number }
+  | { op: "task.claim"; task: number; hold?: string; place?: TaskPlace; on?: number; seen?: number }
   | { op: "task.hold"; task: number; on: number; hold: string; place?: TaskPlace }
   | {
       op: "task.update";
@@ -311,17 +311,18 @@ export type Event =
       runs?: number[];
       kept?: KeptEvidence;
       on?: number;
+      seen?: number;
     }
-  | { op: "task.first"; task: number }
+  | { op: "task.first"; task: number; on?: number; seen?: number }
   | { op: "task.nudge"; task: number; mover: string; since: number; step: NudgeStep; day?: number; wake?: WakeSeen; waited?: string }
-  | { op: "task.wait"; task: number; reason: string; until?: number; on?: number }
-  | { op: "task.wait.end"; task: number; on?: number }
+  | { op: "task.wait"; task: number; reason: string; until?: number; on?: number; seen?: number }
+  | { op: "task.wait.end"; task: number; on?: number; seen?: number }
   | { op: "task.wake"; task: number; mover: string; since: number; got: WakeGot }
   | ({ op: "task.snapshot"; task: number; on?: number } & SnapshotFacts)
-  | { op: "task.landed"; task: number; artifact: CheckArtifact; on?: number }
-  | ({ op: "task.landed"; task: number; on?: number } & StepLanded)
-  | { op: "task.steps"; task: number; edit: StepEdit; on?: number }
-  | { op: "task.delete"; task: number; why?: string }
+  | { op: "task.landed"; task: number; artifact: CheckArtifact; on?: number; seen?: number }
+  | ({ op: "task.landed"; task: number; on?: number; seen?: number } & StepLanded)
+  | { op: "task.steps"; task: number; edit: StepEdit; on?: number; seen?: number }
+  | { op: "task.delete"; task: number; why?: string; on?: number; seen?: number }
   /** What a member is and has, said by itself: where it runs, what runs it, what it can use. Shown in People. */
   | ({ op: "card" } & Card)
   /** Claims are gone. Older clients still send these; they fold to nothing. */
@@ -1263,11 +1264,11 @@ function eventCheck(ev: unknown): boolean | null {
         opt(e.needs, isNeeds)
       );
     case "task.claim":
-      return n(e.task) && opt(e.hold, isHoldId) && opt(e.place, isTaskPlace) && opt(e.on, n);
+      return n(e.task) && opt(e.hold, isHoldId) && opt(e.place, isTaskPlace) && opt(e.on, n) && opt(e.seen, n);
     case "task.hold":
       return n(e.task) && n(e.on) && isHoldId(e.hold) && opt(e.place, isTaskPlace);
     case "task.first":
-      return n(e.task);
+      return n(e.task) && opt(e.on, n) && opt(e.seen, n);
     case "task.nudge":
       return (
         n(e.task) &&
@@ -1279,19 +1280,19 @@ function eventCheck(ev: unknown): boolean | null {
         (e.waited === undefined || (e.step !== 0 && str(e.waited, TASK_WAIT_REASON_MAX) && e.waited.trim().length > 0))
       );
     case "task.wait":
-      return n(e.task) && str(e.reason, TASK_WAIT_REASON_MAX) && e.reason.trim().length > 0 && !/[\r\n]/.test(e.reason) && (e.until === undefined || n(e.until)) && opt(e.on, n);
+      return n(e.task) && str(e.reason, TASK_WAIT_REASON_MAX) && e.reason.trim().length > 0 && !/[\r\n]/.test(e.reason) && (e.until === undefined || n(e.until)) && opt(e.on, n) && opt(e.seen, n);
     case "task.wait.end":
-      return n(e.task) && opt(e.on, n);
+      return n(e.task) && opt(e.on, n) && opt(e.seen, n);
     case "task.wake":
       return n(e.task) && str(e.mover, 64) && e.mover.length > 0 && n(e.since) && WAKE_GOTS.some((g) => g === e.got);
     case "task.snapshot":
       return n(e.task) && opt(e.on, n) && wellFormedSnapshot(e);
     case "task.landed":
-      return n(e.task) && opt(e.on, n) && (e.step === undefined ? wellFormedArtifact(e.artifact) : wellFormedStepLanded(e));
+      return n(e.task) && opt(e.on, n) && opt(e.seen, n) && (e.step === undefined ? wellFormedArtifact(e.artifact) : wellFormedStepLanded(e));
     case "task.steps":
-      return n(e.task) && opt(e.on, n) && wellFormedStepEdit(e.edit);
+      return n(e.task) && opt(e.on, n) && opt(e.seen, n) && wellFormedStepEdit(e.edit);
     case "task.delete":
-      return n(e.task) && opt(e.why, (x): x is string => str(x, 500));
+      return n(e.task) && opt(e.on, n) && opt(e.seen, n) && opt(e.why, (x): x is string => str(x, 500));
     case "task.update":
       return (
         n(e.task) &&
@@ -1326,6 +1327,7 @@ function eventCheck(ev: unknown): boolean | null {
         (e.close === undefined || (e.state === "done" && e.verdict === undefined && str(e.close, 500) && e.close.trim().length > 0)) &&
         opt(e.kept, isKeptEvidence) &&
         opt(e.on, n) &&
+        opt(e.seen, n) &&
         opt(e.proof, (x): x is { url: string; label?: string } => {
           const p = x as { url?: unknown; label?: unknown } | null;
           return (

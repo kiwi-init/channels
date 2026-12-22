@@ -1622,6 +1622,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                 && opt(g("hold"), crate::task_place::is_hold_id)
                 && opt(g("place"), crate::task_place::is_task_place)
                 && opt(g("on"), |x| nat(Some(x)))
+                && opt(g("seen"), |x| nat(Some(x)))
         }
         "task.hold" => {
             nat(g("task"))
@@ -1629,8 +1630,12 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                 && g("hold").is_some_and(crate::task_place::is_hold_id)
                 && opt(g("place"), crate::task_place::is_task_place)
         }
-        "task.first" => nat(g("task")),
-        "task.wait.end" => nat(g("task")) && opt(g("on"), |x| nat(Some(x))),
+        "task.first" => {
+            nat(g("task")) && opt(g("on"), |x| nat(Some(x))) && opt(g("seen"), |x| nat(Some(x)))
+        }
+        "task.wait.end" => {
+            nat(g("task")) && opt(g("on"), |x| nat(Some(x))) && opt(g("seen"), |x| nat(Some(x)))
+        }
         "task.nudge" => {
             let step = g("step").and_then(Value::as_f64);
             nat(g("task"))
@@ -1654,6 +1659,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                     .is_some_and(has_line_break)
                 && (g("until").is_none() || nat(g("until")))
                 && opt(g("on"), |x| nat(Some(x)))
+                && opt(g("seen"), |x| nat(Some(x)))
         }
         "task.wake" => {
             nat(g("task"))
@@ -1669,6 +1675,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
         "task.landed" => {
             nat(g("task"))
                 && opt(g("on"), |x| nat(Some(x)))
+                && opt(g("seen"), |x| nat(Some(x)))
                 && if g("step").is_none() {
                     crate::checks::well_formed_artifact(at(e, "artifact"))
                 } else {
@@ -1678,9 +1685,15 @@ pub fn event_check(ev: &Value) -> Option<bool> {
         "task.steps" => {
             nat(g("task"))
                 && opt(g("on"), |x| nat(Some(x)))
+                && opt(g("seen"), |x| nat(Some(x)))
                 && crate::steps::well_formed_step_edit(at(e, "edit"))
         }
-        "task.delete" => nat(g("task")) && opt(g("why"), |x| str_ok(Some(x), 500)),
+        "task.delete" => {
+            nat(g("task"))
+                && opt(g("on"), |x| nat(Some(x)))
+                && opt(g("seen"), |x| nat(Some(x)))
+                && opt(g("why"), |x| str_ok(Some(x), 500))
+        }
         "task.update" => {
             let state = g("state");
             let verdict = g("verdict");
@@ -1723,6 +1736,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                         && filled(g("close"), 500)))
                 && opt(g("kept"), is_kept_evidence)
                 && opt(g("on"), |x| nat(Some(x)))
+                && opt(g("seen"), |x| nat(Some(x)))
                 && opt(g("proof"), update_proof)
         }
         "card" => {

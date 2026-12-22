@@ -827,6 +827,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned: Option<Assigned>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freed: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub past: Option<Vec<PastAssignment>>,
 }
 
