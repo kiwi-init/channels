@@ -235,6 +235,7 @@ dependencies = [
  "kiwi-cli",
  "kiwi-daemon",
  "kiwi-ipc",
+ "kiwi-proto",
  "serde_json",
  "tempfile",
 ]
