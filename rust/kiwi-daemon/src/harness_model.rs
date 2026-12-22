@@ -259,8 +259,8 @@ fn pi_file(sessions: &Path, cwd: &Path, session: Option<&str>) -> Option<PathBuf
     };
     if let Some(session) = session {
         let end = format!("_{}.jsonl", Some(session).filter(|s| session_id(s))?);
-        return files::names(sessions)
-            .into_iter()
+        return std::iter::once(pi_folder(&real_dir(cwd)))
+            .chain(files::names(sessions))
             .find_map(|folder| named(sessions.join(folder), &end).pop());
     }
     Path::new(&real_dir(cwd)).ancestors().find_map(|dir| {
@@ -430,6 +430,7 @@ mod tests {
         summary("g-1", r#"{"current_model_id":"grok-4.7","model":"grok-4"}"#);
         summary("g-2", r#"{"model":{"name":"grok-4"}}"#);
         summary("g-3", "{cut");
+        summary("g-5", r#"{"model":{"id":null,"name":"grok-4"}}"#);
         put(
             &dir.path()
                 .join("agent-host/sessions/g-4/grok-session-model"),
@@ -437,6 +438,7 @@ mod tests {
         );
         is(model(&[home, ("GROK_SESSION_ID", "g-1")]), "grok-4.7");
         is(model(&[home, ("GROK_SESSION_ID", "g-2")]), "grok-4");
+        is(model(&[home, ("GROK_SESSION_ID", "g-5")]), "grok-4");
         assert_eq!(model(&[home, ("GROK_SESSION_ID", "g-3")]), None);
         is(model(&[home, ("GROK_SESSION_ID", "g-4")]), "grok-5");
         assert_eq!(model(&[home, ("GROK_SESSION_ID", "../w/g-1")]), None);
@@ -623,6 +625,26 @@ mod tests {
         assert_eq!(named("../../x"), None);
         is(model_under("zsh", &env, &inside), "gpt-6");
         assert_eq!(model_under("zsh", &env, Path::new("/elsewhere")), None);
+    }
+
+    #[test]
+    fn pi_takes_its_session_from_this_folder_before_any_copy() {
+        let agent = tempdir().unwrap();
+        let works: Vec<TempDir> = (0..8).map(|_| tempdir().unwrap()).collect();
+        let name = |work: &TempDir| pi_folder(&real_dir(work.path()));
+        works.iter().for_each(|work| {
+            let row = json!({ "type": "model_change", "modelId": name(work) });
+            let file = agent.path().join("sessions").join(name(work));
+            put(&file.join("2026_pi-a.jsonl"), &row.to_string());
+        });
+        let env = [
+            ("PI_CODING_AGENT", "true"),
+            ("PI_CODING_AGENT_DIR", path(&agent)),
+            ("KIWI_PI_SESSION", "pi-a"),
+        ];
+        works
+            .iter()
+            .for_each(|work| is(model_under("zsh", &env, work.path()), &name(work)));
     }
 
     #[test]

@@ -469,7 +469,10 @@ pub(crate) fn grok_model(dir: &Path) -> Option<String> {
         .filter(|m| !m.is_null())
         .or_else(|| summary.get("model"))?;
     slug(if model.is_object() {
-        model.get("id").or_else(|| model.get("name"))
+        model
+            .get("id")
+            .filter(|id| !id.is_null())
+            .or_else(|| model.get("name"))
     } else {
         Some(model)
     })
