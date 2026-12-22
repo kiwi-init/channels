@@ -36,7 +36,7 @@ function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct }
       return {
         what: t("live.home.review", { id: String(a.task) }),
         text: clip(task ? wordsPlain(task.title, c.nicknames) : `T${a.task}`),
-        act: task ? { kind: "approve-task", task: a.task } : { kind: "open" },
+        act: task ? { kind: "approve-task", task: a.task, ...(task.onScreen ? { on: task.onScreen } : {}) } : { kind: "open" },
       }
     }
     case "quiet": {

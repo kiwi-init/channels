@@ -55,7 +55,7 @@ import { revokedComputer } from "@kiwi/app/forgotten-computers.ts"
 import { handoffLabel } from "@kiwi/app/handoff.ts"
 import { permissionCode, visibleText } from "@kiwi/app/permission-view.ts"
 import { decisionWords, permissionNotesOf, permissionTitleOf } from "~/live/ask-words"
-import { reviewsFor, taskActions } from "@kiwi/channel/task-actions.ts"
+import { onScreen, reviewsFor, taskActions } from "@kiwi/channel/task-actions.ts"
 import { taskGroups } from "@kiwi/app/views.ts"
 import { roomOfMessage, roomSeenKey } from "@kiwi/app/rooms.ts"
 import { canonicalHarness, harnessName } from "@kiwi/app/harness.ts"
@@ -980,6 +980,7 @@ export function tasksFrom(state: ChannelState, held: ReadonlySet<number>, me: st
     const quiet = quietFor(state, t, now)
     const steps = stepsFor(state, t, me, now)
     const areas = taskAreas(state, t)
+    const on = onScreen(state.numbered, t)
     return {
       id: t.id,
       title: wrote(t.title),
@@ -1013,6 +1014,7 @@ export function tasksFrom(state: ChannelState, held: ReadonlySet<number>, me: st
       ...(suggested ? { suggested } : {}),
       ...(t.leftBy && !t.owner ? { leftBy: t.leftBy } : {}),
       ...(areas.length ? { areas: [...areas] } : {}),
+      ...(on ? { onScreen: on } : {}),
     }
   })
 }

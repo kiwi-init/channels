@@ -69,7 +69,7 @@ describe("authored text can't reach a page's actions (#2397 review)", () => {
     } as unknown as Task
     const channel = { ...base, you: "jow", people: [{ name: "jow", kind: "human", you: true }], tasks: [task] } as unknown as Channel
     const x = {
-      actions: { ...actions, setTaskStatus: (_code: string, id: number, status: string) => void pressed.push(`T${id} ${status}`) },
+      actions: { ...actions, finishTask: (_code: string, id: number) => pressed.push(`T${id} done`) > 0 },
       go: () => {},
       toast: () => {},
       now: 0,

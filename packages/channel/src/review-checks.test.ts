@@ -47,7 +47,7 @@ describe("posting review checks from the owner's app", () => {
     expect(issuesToPost(room, s)).toEqual([]);
     const due = tasksToClose(room, s);
     expect(due).toEqual([{ task: 3, seq: 5, cancelled: true, note: "o/r#2 closed as not planned on GitHub by @jow" }]);
-    const { body, opts } = closeFromGithub(s.tasks.get(3)!, due[0]!);
+    const { body, opts } = closeFromGithub(s.tasks.get(3)!, due[0]!, undefined);
     expect(body).toBe("T3 cancelled: o/r#2 closed as not planned on GitHub by @jow");
     log.push(await ev(opts.ev!, body));
     s = fold(log, roster);
@@ -73,7 +73,7 @@ describe("posting review checks from the owner's app", () => {
     let s = fold(log, roster);
     const due = tasksToClose(room, s);
     expect(due).toHaveLength(1);
-    const { body, opts } = closeFromGithub(s.tasks.get(2)!, due[0]!);
+    const { body, opts } = closeFromGithub(s.tasks.get(2)!, due[0]!, undefined);
     expect(body).toBe("T2 landing: o/r#7 closed on GitHub by @jow");
     log.push(await ev(opts.ev!, body));
     s = fold(log, roster);

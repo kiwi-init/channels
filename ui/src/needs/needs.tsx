@@ -21,6 +21,7 @@ import { TASK_TICK_MS } from "~/tasks/tick"
 import { wakeLine } from "~/needs/wake-line"
 import SettledList from "~/needs/settled"
 import { nickname } from "~/names"
+import { useAsShown } from "~/tasks/as-shown"
 import { SendBack } from "~/tasks/send-back"
 import { isOpen, openAsks } from "~/needs/open"
 import { SpecNeedCard } from "~/specs/card"
@@ -353,8 +354,9 @@ function ReviewActs({ channel, ask }: { channel: Channel; ask: ReviewAsk }) {
   const { app, toast } = useApp()
   const task = channel.tasks.find((k) => k.id === ask.task)
   const [sending, setSending] = useState(false)
+  const [asShown, lookAgain] = useAsShown(true, task?.onScreen)
   const decide = (approve: boolean, why?: string) => {
-    app.actions.approveTask(channel.code, ask.task, approve, why)
+    if (!app.actions.approveTask(channel.code, ask.task, approve, asShown, why)) return lookAgain()
     setSending(false)
     toast(approve ? t("needs.review.approved", { task: String(ask.task) }) : t("needs.review.sent.back", { task: String(ask.task), name: nickname(channel, task?.owner ?? ask.from) }))
   }

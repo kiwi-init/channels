@@ -1,7 +1,7 @@
 import type { ChannelLink } from "./channel-ops.ts";
 import { drain } from "./github-queue.ts";
 import { headRetired, headsToRetire, issuesToPost, linksToPost, setCheckedUpTo, stepPosted, stepsToPost, tasksToClose } from "./review-checks.ts";
-import { closeFromGithub, type TaskSend } from "./task-actions.ts";
+import { closeFromGithub, onScreen, type TaskSend } from "./task-actions.ts";
 import { artifactWords, type StepObservation } from "@kiwi/core/state/landing-steps.ts";
 import { landerOf, taskId, type ChannelState } from "@kiwi/core/state.ts";
 
@@ -57,7 +57,7 @@ export async function postReviewChores(ch: ChannelLink, state: ChannelState): Pr
       async (c) => {
         const t = state.tasks.get(c.task);
         if (!t) return;
-        const { body, opts } = closeFromGithub(t, c);
+        const { body, opts } = closeFromGithub(t, c, onScreen(state.numbered, t));
         await ch.send(body, opts);
       },
       (seq) => setCheckedUpTo(ch.roomId, seq, "issueTasks"),

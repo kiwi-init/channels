@@ -37,6 +37,7 @@ import { PanelHead } from "~/panels/frame"
 import { moveWords, someone } from "~/panels/task-moves"
 import { moverWords, quietWords, TROUBLES, useTaskNow } from "~/tasks/mover"
 import { TONES } from "~/tasks/tones"
+import { useAsShown } from "~/tasks/as-shown"
 import { SendBack } from "~/tasks/send-back"
 import { personGo } from "~/person-go"
 import { viewImage } from "~/chat/image-view"
@@ -187,7 +188,7 @@ function Steps({ channel, task, steps, now }: { channel: Channel; task: Task; st
               )}
             </span>
             {step.yours && (
-              <button type="button" className="btn is-small" onClick={() => actions.endStep(channel.code, task.id, step.id)}>
+              <button type="button" className="btn is-small" onClick={() => void actions.endStep(channel.code, task.id, step.id, task.onScreen)}>
                 {t("panels.task.step.end")}
               </button>
             )}
@@ -453,6 +454,7 @@ function Review({ channel, task }: { channel: Channel; task: Task }) {
   const actions = useActions()
   const toast = useToast()
   const [sending, setSending] = useState(false)
+  const [asShown, lookAgain] = useAsShown(sending, task.onScreen)
   const last: ReviewRound | undefined = task.rounds.at(-1)
   const yours = task.youReview !== undefined
   const brief = last?.result === "open" ? last.summary : undefined
@@ -471,7 +473,7 @@ function Review({ channel, task }: { channel: Channel; task: Task }) {
           ? t("panels.task.review.unworked")
           : t("panels.task.review.waits")
   const sendBack = (why: string) => {
-    actions.approveTask(channel.code, task.id, false, why)
+    if (!actions.approveTask(channel.code, task.id, false, asShown, why)) return lookAgain()
     setSending(false)
     toast(owner ? t("panels.task.sent.back.to", { task: String(task.id), name: owner }) : t("panels.task.sent.back", { task: String(task.id) }))
   }
@@ -501,8 +503,7 @@ function Review({ channel, task }: { channel: Channel; task: Task }) {
                 type="button"
                 className="btn is-primary"
                 onClick={() => {
-                  actions.approveTask(channel.code, task.id, true)
-                  toast(t("panels.task.approved", { task: String(task.id) }))
+                  if (actions.approveTask(channel.code, task.id, true, task.onScreen)) toast(t("panels.task.approved", { task: String(task.id) }))
                 }}
               >
                 {t("panels.task.approve")}
@@ -532,7 +533,7 @@ function TaskMenu({ channel, task }: { channel: Channel; task: Task }) {
           [
             {
               label: t("panels.task.menu.delete"),
-              run: () => actions.deleteTask(channel.code, task.id),
+              run: () => void actions.deleteTask(channel.code, task.id, task.onScreen),
               confirm: { title: t("panels.task.delete.title", { task: String(task.id) }), sub: t("panels.task.delete.sub"), yes: t("panels.task.delete.yes") },
             },
           ],
@@ -613,11 +614,11 @@ function State({ channel, task, may }: { channel: Channel; task: Task; may: bool
       {may && (
         <span className="tp-moves">
           {task.status === "done" ? (
-            <button type="button" className="btn is-quiet is-small" onClick={() => actions.setTaskStatus(channel.code, task.id, "todo")}>
+            <button type="button" className="btn is-quiet is-small" onClick={() => actions.reopenTask(channel.code, task.id)}>
               {t("panels.task.reopen")}
             </button>
           ) : (
-            <button type="button" className="btn is-quiet is-small" onClick={() => actions.setTaskStatus(channel.code, task.id, "done")}>
+            <button type="button" className="btn is-quiet is-small" onClick={() => void actions.finishTask(channel.code, task.id, task.onScreen)}>
               {t("panels.task.mark.done")}
             </button>
           )}
@@ -631,6 +632,7 @@ export function Cancel({ channel, task, open, onClose }: { channel: Channel; tas
   const actions = useActions()
   const toast = useToast()
   const [why, setWhy] = useState("")
+  const [asShown, lookAgain] = useAsShown(open, task.onScreen)
   const close = () => {
     setWhy("")
     onClose()
@@ -648,7 +650,7 @@ export function Cancel({ channel, task, open, onClose }: { channel: Channel; tas
         onSubmit={(e) => {
           e.preventDefault()
           if (!why.trim()) return
-          actions.cancelTask(channel.code, task.id, why.trim())
+          if (!actions.cancelTask(channel.code, task.id, why.trim(), asShown)) return lookAgain()
           toast(t("panels.task.cancelled", { task: String(task.id) }))
           close()
         }}

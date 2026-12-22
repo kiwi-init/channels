@@ -328,13 +328,13 @@ export class Room {
     const state = this.state;
     const task = this.reviewing(id);
     if (!state) throw new Error("this channel hasn't loaded yet");
-    const seq = await this.post(approveTask(task));
+    const seq = await this.post(approveTask(task, undefined));
     await this.post(closedDigest(state, this.messages, task, { by: this.me }));
     return seq;
   }
 
   async sendBack(id: number, why: string): Promise<number> {
-    return this.post(sendBackTask(this.reviewing(id), why));
+    return this.post(sendBackTask(this.reviewing(id), why, undefined));
   }
 
   async allow(id: string, allow: boolean): Promise<number> {

@@ -69,7 +69,7 @@ function actsOf(code: string, id: string, act: HomeAct, a: Answers): PaletteAct[
         { label: t("v2.palette.deny"), run: () => a.answerPermission(code, id, false) },
       ]
     case "approve-task":
-      return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveTask(code, act.task, true) }]
+      return [{ label: t("v2.palette.approve"), primary: true, run: () => void a.approveTask(code, act.task, true, act.on) }]
     case "approve-spec":
       return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveSpec(code, act.ask, act.v) }]
     case "open":
