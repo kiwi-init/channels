@@ -302,6 +302,7 @@ impl Session {
         re: Option<i64>,
         post: &Post,
     ) -> Result<i64, SendError> {
+        let ev = self.numbered(store, ev).await?;
         let payload = event_payload(self.me(), ev, body, to, re, crate::store::now_ms());
         self.send(store, payload, post).await
     }

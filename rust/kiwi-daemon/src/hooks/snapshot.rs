@@ -6,7 +6,7 @@
 use crate::session::send::Post;
 use crate::session::state::Session;
 use crate::store::Store;
-use kiwi_core::state::types::SnapshotBase;
+use kiwi_core::state::types::{SnapshotBase, TaskSnapshot};
 use kiwi_core::task_snapshot::{SNAPSHOT_DIRTY_SHOWN, SnapshotFacts, same_facts};
 use kiwi_core::wire::TaskState;
 use serde_json::{Value, json};
@@ -18,10 +18,10 @@ const GIT: Duration = Duration::from_secs(1);
 const BUDGET: Duration = Duration::from_millis(600);
 const DEFAULT_PREFIX: &str = "T";
 
-struct Worktree {
-    path: String,
-    head: String,
-    branch: Option<String>,
+pub(crate) struct Worktree {
+    pub path: String,
+    pub head: String,
+    pub branch: Option<String>,
 }
 
 async fn git(args: &[&str], cwd: &str) -> Option<String> {
@@ -36,6 +36,31 @@ async fn git(args: &[&str], cwd: &str) -> Option<String> {
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+}
+
+pub(crate) async fn tree_at(dir: &str) -> Option<Worktree> {
+    let (path, head, branch) = tokio::join!(
+        git(&["rev-parse", "--show-toplevel"], dir),
+        git(&["rev-parse", "HEAD"], dir),
+        git(&["symbolic-ref", "--quiet", "--short", "HEAD"], dir),
+    );
+    Some(Worktree {
+        path: path?,
+        head: head?,
+        branch,
+    })
+}
+
+pub(crate) async fn facts_at(dir: &str) -> Option<SnapshotFacts> {
+    facts_of(&tree_at(dir).await?).await
+}
+
+pub(crate) async fn mark(dir: &str, name: &str, head: &str) -> bool {
+    git(&["update-ref", name, head], dir).await.is_some()
+}
+
+pub(crate) fn same_as(old: &TaskSnapshot, facts: &SnapshotFacts) -> bool {
+    same_facts(&SnapshotFacts::from(old), facts)
 }
 
 /// snapshot.ts parseWorktrees.
@@ -136,7 +161,7 @@ async fn facts_of(tree: &Worktree) -> Option<SnapshotFacts> {
     })
 }
 
-fn event_of(task: i64, f: &SnapshotFacts) -> Value {
+pub(crate) fn event_of(task: i64, f: &SnapshotFacts) -> Value {
     let mut ev = json!({
         "op": "task.snapshot", "task": task, "path": f.path, "branch": f.branch, "head": f.head,
         "subject": f.subject, "dirty": f.dirty,
@@ -187,10 +212,7 @@ async fn save(s: &mut Session, store: &Store, dir: &Path) {
         let Some(facts) = facts_of(tree).await else {
             continue;
         };
-        let same = t
-            .snapshot
-            .as_ref()
-            .is_some_and(|old| same_facts(&SnapshotFacts::from(old), &facts));
+        let same = t.snapshot.as_ref().is_some_and(|old| same_as(old, &facts));
         if !same {
             due.push((t.id, facts));
         }
@@ -216,7 +238,11 @@ async fn save(s: &mut Session, store: &Store, dir: &Path) {
 
 /// answer.ts snapshotsAfter: snapshots within the stop's budget, never failing the hook.
 pub async fn after_stop(s: &mut Session, store: &Store, dir: &Path) {
-    let _ = tokio::time::timeout(BUDGET, save(s, store, dir)).await;
+    let work = async {
+        save(s, store, dir).await;
+        s.save_left_work(store).await;
+    };
+    let _ = tokio::time::timeout(BUDGET, work).await;
 }
 
 #[cfg(test)]

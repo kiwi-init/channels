@@ -9,6 +9,7 @@ pub mod card;
 pub mod doc_write;
 pub mod fork;
 pub mod history;
+pub mod holds;
 pub mod http;
 pub mod info;
 pub mod join;

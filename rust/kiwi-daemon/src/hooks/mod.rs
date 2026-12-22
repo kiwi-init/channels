@@ -242,7 +242,11 @@ async fn read_answers(shared: &Arc<Shared>, plan: &Plan) -> Vec<HookAnswer> {
                 let said =
                     answer::stop(&mut s, store, &turn, &facts, budget, &plan.delivery, now).await;
                 if let Some(dir) = &plan.cwd {
-                    snapshot::after_stop(&mut s, store, dir).await;
+                    let caller = crate::session::holds::Caller::Hook {
+                        session: plan.who.session.clone(),
+                    };
+                    let saved = snapshot::after_stop(&mut s, store, dir);
+                    crate::session::holds::called_by(caller, saved).await;
                 }
                 said
             }

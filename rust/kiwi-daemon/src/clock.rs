@@ -59,6 +59,7 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
         }
         if t >= sweep_at {
             sweep_at = t + SWEEP;
+            tokio::spawn(save_left_work(shared.clone()));
             let s = shared.sweep(crate::worktree::SWEEP_IDLE_MS).await;
             if !s.removed.is_empty() {
                 eprintln!("daemon: removed {} stale agent worktrees", s.removed.len());
@@ -66,6 +67,16 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
         }
         // Expired leases go on the next read; reading here drops them now.
         let _ = shared.store.locks(now_ms());
+    }
+}
+
+async fn save_left_work(shared: Arc<Shared>) {
+    for (alias, agent) in crate::session::holds::seats_with_open_holds(&shared.store) {
+        if let Some(s) = shared.session(&alias, &agent) {
+            let mut s = s.lock().await;
+            s.look_again();
+            s.save_left_work(&shared.store).await;
+        }
     }
 }
 

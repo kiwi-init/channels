@@ -12,6 +12,7 @@ use crate::doc_wakes::DocWakes;
 use crate::harness_path::{self, HarnessPath};
 use crate::hooks::config;
 use crate::hooks::seats::key_of;
+use crate::session::holds::{Caller, called_by};
 use crate::session::tasks::TaskChange;
 use crate::store::now_ms;
 use crate::{Failure, SeatSession};
@@ -249,7 +250,11 @@ async fn claim_review(
 
 async fn claim_spec_task(shared: &Arc<Shared>, s: &SeatSession, task: i64, said: &Said) -> bool {
     let work = Work::Coding { task };
-    match s.lock().await.task_claim(&shared.store, task).await {
+    let claimed = {
+        let mut seat = s.lock().await;
+        called_by(Caller::Loop, seat.task_claim(&shared.store, task)).await
+    };
+    match claimed {
         Ok(_) => {
             said.say(&format!(
                 "took {}, open under an approved spec",

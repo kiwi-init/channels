@@ -78,6 +78,24 @@ pub fn holds_seat(b: &Binding, env: &Env) -> bool {
     var(env, SEAT_TOKEN).is_some_and(|t| s(hold, "key") == Some(key_of(t).as_str()))
 }
 
+pub fn token_key(env: &Map<String, Value>) -> Option<String> {
+    env.get(SEAT_TOKEN)
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+        .map(key_of)
+}
+
+pub fn serves(cfg: &Config, al: &str, ag: &str, session: &str, env: &Map<String, Value>) -> bool {
+    let key = token_key(env);
+    records_of(cfg, al, ag).iter().any(|b| {
+        let token = b
+            .get("hold")
+            .and_then(Value::as_object)
+            .and_then(|h| s(h, "key"));
+        s(b, "session") == Some(session) || (token.is_some() && token == key.as_deref())
+    })
+}
+
 fn holder_gone(hold: &Map<String, Value>, ctx: &Ctx) -> bool {
     let Some(holder) = hold.get("holder").and_then(Value::as_object) else {
         return false;

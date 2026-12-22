@@ -681,7 +681,12 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
     if let Some(e) = held_away_refusal(shared.home.clone(), &c).await {
         return fail(id, e, None);
     }
-    if let Some(r) = crate::builtin::cmd(shared, &c).await {
+    let caller = crate::session::holds::Caller::Command {
+        env: c.env.clone(),
+        cwd: c.cwd.clone(),
+    };
+    let ran = crate::session::holds::called_by(caller, crate::builtin::cmd(shared, &c)).await;
+    if let Some(r) = ran {
         return reply_of(id, gone_text(shared, &c, r).await);
     }
     match shared.plugins.commands.as_ref() {
