@@ -47,6 +47,7 @@ pub(super) struct Looks {
 impl Looks {
     fn note(&mut self, task: i64, look: Look) {
         let looks = self.tasks.entry(task).or_default();
+        looks.retain(|l| l.at <= look.at);
         if looks
             .last()
             .is_some_and(|l| l.seen == look.seen && l.source == look.source)

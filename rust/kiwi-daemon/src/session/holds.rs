@@ -36,7 +36,7 @@ pub enum Caller {
     Command {
         env: Map<String, Value>,
         cwd: PathBuf,
-        issued: i64,
+        issued: Option<i64>,
     },
     Hook {
         session: Option<String>,
@@ -47,10 +47,13 @@ pub enum Caller {
 impl Caller {
     pub fn of(c: &kiwi_ipc::CmdParams) -> Caller {
         let issued = c.env.get("CHANNELS_ISSUED_AT").and_then(Value::as_str);
+        let arrived = now_ms();
         Caller::Command {
             env: c.env.clone(),
             cwd: c.cwd.clone(),
-            issued: issued.and_then(|at| at.parse().ok()).unwrap_or_else(now_ms),
+            issued: issued
+                .and_then(|at| at.parse().ok())
+                .filter(|at| *at <= arrived),
         }
     }
 }
@@ -329,13 +332,14 @@ fn speaks(holder: &Holder, who: &Who, current: i64) -> bool {
     same && holder.stage == (Stage::Held { number: current })
 }
 
-fn issued() -> i64 {
+fn issued() -> Option<i64> {
     CALLER
         .try_with(|c| match c {
             Caller::Command { issued, .. } => *issued,
-            Caller::Hook { .. } | Caller::Loop => now_ms(),
+            Caller::Hook { .. } | Caller::Loop => Some(now_ms()),
         })
-        .unwrap_or_else(|_| now_ms())
+        .ok()
+        .flatten()
 }
 
 pub(super) fn gives_a_task(ev: &Value) -> bool {
@@ -542,7 +546,15 @@ impl Session {
                 )));
             }
         };
-        let issued = issued();
+        let Some(issued) = issued() else {
+            return match note {
+                true => Ok(ev),
+                false => Err(rejected(format!(
+                    "this command doesn't say when it was started, or names a time this computer's clock hasn't reached, so Kiwi can't tell what its session had read of {id}. Nothing was sent: update the `kiwi` command if it's older than the running daemon, read {id} with `kiwi task show {id}`, then run it again",
+                    id = task_id(task.id)
+                ))),
+            };
+        };
         if looks
             .as_ref()
             .is_some_and(|l| !l.saw(numbered, task, issued))

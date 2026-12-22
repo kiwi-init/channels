@@ -177,12 +177,12 @@ impl World {
 }
 
 impl Seat<'_> {
-    fn caller(&self, issued: i64) -> Caller {
+    fn caller(&self, issued: impl Into<Option<i64>>) -> Caller {
         let env = json!({ "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": self.name });
         Caller::Command {
             env: env.as_object().cloned().unwrap(),
             cwd: self.world.folder(),
-            issued,
+            issued: issued.into(),
         }
     }
 
@@ -190,7 +190,11 @@ impl Seat<'_> {
         Box::pin(self.sends_issued(ev, now_ms())).await
     }
 
-    async fn sends_issued(&mut self, ev: Value, issued: i64) -> Result<i64, String> {
+    async fn sends_issued(
+        &mut self,
+        ev: Value,
+        issued: impl Into<Option<i64>>,
+    ) -> Result<i64, String> {
         let caller = self.caller(issued);
         self.session.look_again();
         let store = &self.world.store;
@@ -559,4 +563,40 @@ async fn a_session_goes_on_with_its_finished_task_when_it_is_opened_again() {
     ann.session.save_left_work(&w.store).await;
     w.seat("jon").sends(doing(t)).await.unwrap();
     ann.sends(review(t, NEXT)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_command_that_does_not_say_when_it_started_is_refused_until_it_does() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let (mut ann, mut rev) = (w.seat("ann1"), w.seat("rev1"));
+    ann.sends_issued(review(t, HEAD), None).await.unwrap();
+    rev.reads(t).await;
+    let before = w.head().await;
+    let why = rev.sends_issued(done(t), None).await.unwrap_err();
+    assert!(why.contains("update the `kiwi` command"), "{why}");
+    assert_eq!(w.head().await, before, "nothing was sent");
+    let note = json!({ "op": "task.update", "task": t, "note": "reading it" });
+    rev.sends_issued(note, None).await.unwrap();
+    rev.sends(done(t)).await.unwrap();
+}
+
+#[test]
+fn a_start_time_counts_only_when_it_reads_and_has_passed() {
+    let started = |at: Option<String>| {
+        let mut env = Map::new();
+        if let Some(at) = at {
+            env.insert("CHANNELS_ISSUED_AT".into(), json!(at));
+        }
+        let c = json!({ "path": ["task"], "args": {}, "cwd": "/w", "env": env, "json": false });
+        match Caller::of(&serde_json::from_value(c).unwrap()) {
+            Caller::Command { issued, .. } => issued,
+            other => panic!("{other:?}"),
+        }
+    };
+    let past = now_ms() - 5;
+    assert_eq!(started(Some(past.to_string())), Some(past));
+    assert_eq!(started(None), None);
+    assert_eq!(started(Some("soon".into())), None);
+    assert_eq!(started(Some((now_ms() + 60_000).to_string())), None);
 }
