@@ -55,7 +55,7 @@ that keeps this file), who updates the contract here in the same PR.
 | `kiwi-ipc` | daemon | nothing kiwi | The local socket protocol between clients and the daemon (below). Types only, plus socket and token paths. |
 | `kiwi-harness` | harness | nothing kiwi | Starting and talking to Claude Code, Codex and the other harnesses: `HarnessKind`, `SessionSpec`, `AgentEvent`, `trait Harness`, and the process supervisor (spawn on work, park idle, resume, crash backoff, process-group kill). Knows nothing of channels or seats. |
 | `kiwi-daemon` | daemon | proto, core, ipc, harness | The only long-running process. Relay link manager, one task per agent (seat, inbox, brief, wakes: what `src/headless/runner.ts` does today), worktrees, schedules, the `Store` trait and its SQLite implementation, the socket server. |
-| `kiwi-cli` | cli | `kiwi-ipc` | Argument parsing, output (colour on a terminal, plain when piped, `--json` everywhere), completions, the socket client, hook envelopes. Never links daemon logic. |
+| `kiwi-cli` | cli | `kiwi-ipc`, `kiwi-core` | Argument parsing, output (colour on a terminal, plain when piped, `--json` everywhere), completions, the socket client, hook envelopes. Never links daemon logic. |
 | `channels` (bin, `rust/channels`; installed as `channels`, `chn`, and `kiwi` for one release) | cli, release | cli, daemon | `channels daemon` runs the daemon; everything else goes to `kiwi-cli`. Packaging, signing and the versioned updater are the release thread's. |
 
 Rules for every crate:
@@ -92,6 +92,15 @@ Unchanged from the TypeScript daemon, so the desktop app keeps working:
   moment take turns on `daemon.spawning`, so one of them starts it. `hooks`, `doctor` and `update`
   run in the CLI's own process instead, `daemon stop` has nothing to do, `daemon` says none runs, and
   a listener that loses its daemon waits for it without starting another.
+- A command that would start a daemon also replaces one older than itself, on the same turn. It says
+  `hello` first and compares versions, so it never replaces a newer or equal one. New verb
+  `give-way`: `{}` → `{stopping, soon}`. The daemon stops only when nothing would be lost with it:
+  no agent with a harness, no loop, and no request whose caller doesn't ask again. `soon` means only
+  brief requests are in the way, and the CLI retries for 1.5 s. A daemon that must stay answers
+  the command as it is, and `daemon restart` replaces it anyway. A TypeScript daemon is told to
+  `stop`, since its agents run in processes of their own. A Rust daemon without the verb is told to
+  `stop` only when it shows no agent, loop or listener. Waiting listeners and `listen` hooks ask the
+  next daemon again. Hooks replace nothing.
 
 ## The relay link
 

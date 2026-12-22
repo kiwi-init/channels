@@ -9,6 +9,7 @@
 
 use super::Out;
 use crate::Shared;
+use crate::inflight::Ticket;
 use crate::sock::Out as Line;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
@@ -22,6 +23,7 @@ pub struct Frames {
     /// The connection, which a listener's hold is tied to.
     pub conn: u64,
     pub(crate) gone: watch::Receiver<bool>,
+    pub(crate) ticket: Option<Ticket>,
 }
 
 impl Frames {
@@ -46,6 +48,12 @@ impl Frames {
     /// A status line (`kiwi -w` redraws the screen with each).
     pub fn status(&self, text: &str) -> bool {
         self.out.send(json!({ "id": self.id, "status": text }))
+    }
+
+    pub fn resumes(&self) {
+        if let Some(t) = &self.ticket {
+            t.resumes();
+        }
     }
 
     /// Whether the caller hung up.
