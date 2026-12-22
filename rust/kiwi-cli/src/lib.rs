@@ -280,21 +280,19 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     }
     match reply {
         Ok(r) => print_reply(style, json, &r),
-        Err(e) => {
-            if json {
-                println!(
-                    "{}",
-                    serde_json::json!({ "ok": false, "error": e.line(), "fix": e.fix() })
-                );
-            }
-            output::error(
-                Style::stderr(cli.global.no_color),
-                &e.line(),
-                e.fix().as_deref(),
-            );
-            e.exit()
-        }
+        Err(e) => failed(Style::stderr(cli.global.no_color), json, &e),
     }
+}
+
+fn failed(style: Style, json: bool, e: &client::Error) -> i32 {
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({ "ok": false, "error": e.line(), "fix": e.fix() })
+        );
+    }
+    output::error(style, &e.line(), e.fix().as_deref());
+    e.exit()
 }
 
 fn not_running() -> Map<String, Value> {
@@ -415,7 +413,9 @@ fn frame(style: Style, json: bool, redraw: bool, listening: bool, f: &Map<String
     } else if let Some(e) = f.get("event") {
         if let (Some(id), Some(question)) = (text_of(e, "ask"), text_of(e, "question")) {
             drop(out);
-            ask_person(id, question, json);
+            if let Err(e) = ask_person(id, question, json) {
+                std::process::exit(failed(Style::stderr(false), json, &e));
+            }
             return;
         }
         if json {
@@ -429,7 +429,9 @@ fn text_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
-fn ask_person(id: &str, question: &str, json: bool) {
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn ask_person(id: &str, question: &str, json: bool) -> Result<(), client::Error> {
     if json {
         eprint!("{question}");
         let _ = std::io::stderr().flush();
@@ -440,10 +442,8 @@ fn ask_person(id: &str, question: &str, json: bool) {
     let mut said = String::new();
     let heard = std::io::stdin().read_line(&mut said).is_ok();
     let answer = login_answer(id, heard && says_yes(&said));
-    let told = client::Conn::open(None).and_then(|mut c| c.call("cmd", &answer));
-    if let Err(e) = told {
-        output::error(Style::stderr(false), &e.line(), e.fix().as_deref());
-    }
+    client::Conn::open(Some(ANSWER_WAIT))?.call("cmd", &answer)?;
+    Ok(())
 }
 
 fn says_yes(line: &str) -> bool {

@@ -26,6 +26,9 @@ struct State {
     digits: Option<String>,
     stumbles: usize,
     heard: Vec<String>,
+    refuses: Option<&'static str>,
+    shows: Option<fn(&mut Value)>,
+    reveals: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -128,6 +131,9 @@ impl State {
             self.stumbles -= 1;
             return (503, json!({}));
         }
+        if self.refuses == Some(&format!("{method} {path}")) {
+            return (400, json!({ "error": format!("bad token dev:ada {body}") }));
+        }
         let given: Value = serde_json::from_str(body).unwrap_or(Value::Null);
         let gone = (404, json!({ "error": "gone" }));
         if let Some(rest) = path.strip_prefix("/v1/mailbox/") {
@@ -163,8 +169,15 @@ impl State {
                 self.ask = (self.app != App::TurnsAway).then_some(ask);
                 (202, json!({ "id": "ask1" }))
             }
-            ("GET", "/v1/account/ask") => self.ask.clone().map_or(gone, |a| (200, a)),
+            ("GET", "/v1/account/ask") => self.ask.clone().map_or(gone, |mut a| {
+                self.shows.inspect(|show| show(&mut a));
+                (200, a)
+            }),
             ("PUT", "/v1/account/ask/ask1/reveal") => {
+                self.reveals.push(body.into());
+                if self.shows.is_some() {
+                    return (503, json!({}));
+                }
                 self.reveal(given["nonce"].as_str().unwrap());
                 (200, json!({}))
             }
@@ -228,6 +241,9 @@ impl Relay {
             digits: None,
             stumbles: 0,
             heard: vec![],
+            refuses: None,
+            shows: None,
+            reveals: vec![],
         }));
         let s = state.clone();
         let url = serve(move |m, p, a, b| s.lock().unwrap().answer(m, p, a, b)).await;
@@ -470,6 +486,100 @@ async fn a_relay_that_stumbles_does_not_end_the_login() {
     );
     run.end().await.unwrap();
     assert_eq!(relay.see().stumbles, 0);
+}
+
+async fn shown_an_ask_like(show: fn(&mut Value)) -> (String, usize) {
+    let relay = Relay::new(App::Grants).await;
+    relay.see().shows = Some(show);
+    let mut run = start(
+        &relay.url,
+        json!({ "user": "ada", "fingerprint": relay.key() }),
+    );
+    let (why, _) = run.end().await.unwrap_err();
+    assert!(run.file().is_null());
+    assert!(!run.lines.join("\n").contains("digits"), "{:?}", run.lines);
+    (why, relay.see().reveals.len())
+}
+
+#[tokio::test]
+async fn an_ask_or_answer_that_is_not_right_is_never_revealed_to() {
+    let asks: [fn(&mut Value); 4] = [
+        |e| drop(e.as_object_mut().unwrap().remove("ask")),
+        |e| e["ask"]["device"] = json!(Identity::generate("x").pk),
+        |e| e["ask"]["dxpk"] = json!(Identity::generate("x").xpk),
+        |e| e["ask"]["commit"] = json!(enroll::new_nonce()),
+    ];
+    let answers: [fn(&mut Value); 6] = [
+        |e| e["answer"] = json!({}),
+        |e| e["answer"] = json!("yes"),
+        |e| drop(e["answer"].as_object_mut().unwrap().remove("nonce")),
+        |e| e["answer"]["nonce"] = json!("short"),
+        |e| e["answer"]["device"] = json!(7),
+        |e| e["answer"]["dxpk"] = json!("A".repeat(43)),
+    ];
+    let wrong = futures_util::future::join_all(asks.map(shown_an_ask_like)).await;
+    wrong.into_iter().for_each(|(why, reveals)| {
+        assert!(why.starts_with("the ask the relay showed"), "{why}");
+        assert_eq!(reveals, 0);
+    });
+    let wrong = futures_util::future::join_all(answers.map(shown_an_ask_like)).await;
+    wrong.into_iter().for_each(|(why, reveals)| {
+        assert!(why.starts_with("the app's answer"), "{why}");
+        assert_eq!(reveals, 0);
+    });
+}
+
+#[tokio::test]
+async fn an_answer_that_changes_after_the_nonce_was_sent_ends_the_login() {
+    let (why, reveals) = shown_an_ask_like(|e| {
+        static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if SEEN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            e["answer"]["nonce"] = json!(enroll::new_nonce());
+        }
+    })
+    .await;
+    assert!(why.starts_with("the app's answer"), "{why}");
+    assert_eq!(reveals, 1);
+}
+
+#[tokio::test]
+async fn a_refusal_never_repeats_what_the_relay_said() {
+    let calls = [
+        "GET /v1/account",
+        "POST /v1/account/ask",
+        "GET /v1/account/ask",
+        "PUT /v1/account/ask/ask1/reveal",
+    ];
+    let ended = calls.map(|call| async move {
+        let relay = Relay::new(App::Grants).await;
+        relay.see().refuses = Some(call);
+        let mut run = start(
+            &relay.url,
+            json!({ "user": "ada", "fingerprint": relay.key() }),
+        );
+        let (why, _) = run.end().await.unwrap_err();
+        (call, format!("{why}\n{}", run.lines.join("\n")))
+    });
+    let ended = futures_util::future::join_all(ended).await;
+    ended.into_iter().for_each(|(call, said)| {
+        assert!(said.contains("the relay returned 400"), "{call}: {said}");
+        assert!(!said.contains("dev:ada"), "{call}: {said}");
+        assert!(!said.contains("nonce"), "{call}: {said}");
+    });
+}
+
+#[tokio::test]
+async fn a_question_nobody_answers_ends_and_keeps_nothing() {
+    let relay = Relay::new(App::Grants).await;
+    let mut run = start(&relay.url, json!({ "user": "ada", "asks": true }));
+    let id = run.question().await;
+    tokio::time::pause();
+    tokio::time::advance(ANSWER_WAIT + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    let (why, _) = run.end().await.unwrap_err();
+    assert!(why.starts_with("kept nothing"), "{why}");
+    assert!(run.file().is_null());
+    assert!(answer(&id, true).is_err());
 }
 
 #[tokio::test]

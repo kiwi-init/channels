@@ -17,9 +17,11 @@ use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 
 const ASK_TTL_MS: i64 = 10 * 60_000;
+const ANSWER_WAIT: Duration = Duration::from_secs(10 * 60);
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 const DROP_TIMEOUT: Duration = Duration::from_secs(5);
 const GITHUB: &str = "https://github.com";
+const NO_APPROVER: &str = "this account has no app that approves devices yet: sign in to the Channels app on your computer first, then run kiwi login again";
 const NO_TERMINAL: &str = "kiwi login asks you to check your key, and there's no terminal to ask on: run kiwi login --fingerprint \"<Your key for new devices, from your app's Settings>\"";
 
 static QUESTIONS: Mutex<BTreeMap<String, oneshot::Sender<bool>>> = Mutex::new(BTreeMap::new());
@@ -78,18 +80,25 @@ async fn fetch(
             status: None,
             why: format!("couldn't reach {}: {}", u.origin, u.why),
         })?;
-    let v = serde_json::from_slice::<Value>(&r.body).unwrap_or(Value::Null);
     if (200..300).contains(&r.status) {
-        return Ok(v);
+        return Ok(serde_json::from_slice(&r.body).unwrap_or(Value::Null));
     }
-    let said = v.get("error").and_then(Value::as_str);
     Err(Miss {
         status: Some(r.status),
-        why: said.map_or_else(
-            || format!("the relay returned {}", r.status),
-            |s| inline_text(s, 300),
-        ),
+        why: refusal(r.status),
     })
+}
+
+fn refusal(status: u16) -> String {
+    let means = match status {
+        401 => ": it didn't accept this sign-in",
+        403 => ": it doesn't let this computer do that",
+        409 => ": another ask is in the way, so try again in a few minutes",
+        429 => ": too many tries, so wait a few minutes",
+        500.. => ": it's having trouble, so try again later",
+        _ => "",
+    };
+    format!("the relay returned {status}{means}")
 }
 
 fn at(relay: &str, path: &str) -> String {
@@ -390,6 +399,7 @@ async fn same_key(f: &Frames, c: &CmdParams, name: &str, key: &str) -> bool {
     tokio::select! {
         yes = rx => yes.unwrap_or(false),
         _ = f.closed() => false,
+        _ = tokio::time::sleep(ANSWER_WAIT) => false,
     }
 }
 
@@ -460,9 +470,12 @@ async fn login(home: &Path, f: &Frames, c: &CmdParams) -> Out {
         "commit": enroll::commit(mine),
     });
     let made = account
-        .call("POST", "/v1/account/ask", Some(json!({ "ask": ask })))
+        .call("POST", "/v1/account/ask", Some(json!({ "ask": &ask })))
         .await
-        .map_err(refused)?;
+        .map_err(|m| match m.status {
+            Some(404) => fail(NO_APPROVER),
+            _ => refused(m),
+        })?;
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
     let id = made["id"]
         .as_str()
@@ -476,6 +489,7 @@ async fn login(home: &Path, f: &Frames, c: &CmdParams) -> Out {
         f,
         c,
         id,
+        ask: &ask,
         mine,
         label: &label,
         until: now_ms() + ASK_TTL_MS,
@@ -492,9 +506,26 @@ struct Waiting<'a> {
     f: &'a Frames,
     c: &'a CmdParams,
     id: &'a str,
+    ask: &'a Value,
     mine: Side<'a>,
     label: &'a str,
     until: i64,
+}
+
+struct Agreed {
+    device: String,
+    dxpk: String,
+    nonce: String,
+    digits: String,
+    mailbox: Mailbox,
+}
+
+impl Agreed {
+    fn is(&self, answer: &Value) -> bool {
+        answer["device"] == self.device
+            && answer["dxpk"] == self.dxpk
+            && answer["nonce"] == self.nonce
+    }
 }
 
 impl Waiting<'_> {
@@ -521,22 +552,50 @@ impl Waiting<'_> {
         )
     }
 
-    async fn answered(&self) -> Result<Value, Failed> {
+    fn agreed(&self, answer: &Value) -> Option<Agreed> {
+        let text = |k: &str| answer[k].as_str();
+        let theirs = Side {
+            device: text("device")?,
+            dxpk: text("dxpk")?,
+            nonce: text("nonce")?,
+        };
+        Some(Agreed {
+            digits: enroll::digits(self.mine, theirs)?,
+            mailbox: Mailbox::between(self.account.me, self.id, self.mine, theirs)?,
+            device: theirs.device.into(),
+            dxpk: theirs.dxpk.into(),
+            nonce: theirs.nonce.into(),
+        })
+    }
+
+    async fn answered(&self) -> Result<Agreed, Failed> {
+        let wrong = |what: &str| fail(format!("{what} didn't check out; run kiwi login again"));
+        let mut first: Option<Agreed> = None;
         loop {
             match self.account.asked(self.id).await {
                 Ok(None) => return Err(self.turned_away()),
-                Ok(Some(e)) if e["answer"].is_object() => {
+                Ok(Some(e)) if e["ask"] != *self.ask => {
+                    return Err(wrong("the ask the relay showed"));
+                }
+                Ok(Some(e)) if !e["answer"].is_null() => {
+                    let answer = &e["answer"];
+                    let agreed = match first.take() {
+                        Some(a) => Some(a).filter(|a| a.is(answer)),
+                        None => self.agreed(answer),
+                    }
+                    .ok_or_else(|| wrong("the app's answer"))?;
                     if e["reveal"].is_object() {
-                        return Ok(e["answer"].clone());
+                        return Ok(agreed);
                     }
                     let path = format!("/v1/account/ask/{}/reveal", self.id);
                     let nonce = json!({ "nonce": self.mine.nonce });
                     match self.account.call("PUT", &path, Some(nonce)).await {
-                        Ok(_) => return Ok(e["answer"].clone()),
-                        Err(m) if m.passes() => {}
+                        Ok(_) => return Ok(agreed),
+                        Err(m) if m.passes() => first = Some(agreed),
                         Err(m) => return Err(fail(m.why)),
                     }
                 }
+                Ok(Some(_)) if first.is_some() => return Err(wrong("the app's answer")),
                 Ok(Some(_)) => {}
                 Err(m) if m.passes() => {}
                 Err(m) => return Err(fail(m.why)),
@@ -565,21 +624,9 @@ impl Waiting<'_> {
     }
 
     async fn approved(&self, home: &Path, machine: Machine) -> Out {
-        let answer = self.answered().await?;
-        let text = |k: &str| answer[k].as_str().unwrap_or_default();
-        let theirs = Side {
-            device: text("device"),
-            dxpk: text("dxpk"),
-            nonce: text("nonce"),
-        };
-        let (Some(digits), Some(mailbox)) = (
-            enroll::digits(self.mine, theirs),
-            Mailbox::between(self.account.me, self.id, self.mine, theirs),
-        ) else {
-            return Err(fail(
-                "the app's answer didn't check out; run kiwi login again",
-            ));
-        };
+        let Agreed {
+            digits, mailbox, ..
+        } = self.answered().await?;
         self.f.line(&format!(
             "type these digits in your app: {} {}",
             &digits[..3],
