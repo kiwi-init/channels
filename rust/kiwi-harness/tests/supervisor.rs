@@ -295,6 +295,72 @@ async fn a_reminder_given_while_a_harness_restarts_is_read_once_before_what_it_o
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_reminder_lost_with_its_harness_is_replaced_by_the_newest_and_the_work_owed_is_kept() {
+    let mut w = World::new(
+        "remind-live",
+        Knobs {
+            backoff: Duration::from_millis(400),
+            backoff_max: Duration::from_millis(400),
+            quick_end: Duration::from_secs(30),
+            fresh_after: 100,
+            park_after: None,
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "#hang on, USER WORK");
+    let (mut pid, ..) = w.spawned("wren").await;
+    w.until("start", |e| {
+        matches!(
+            e,
+            SupEvent::Agent {
+                event: AgentEvent::Started { .. },
+                ..
+            }
+        )
+    })
+    .await;
+    for n in 1..=3 {
+        w.sup
+            .remind("wren", format!("#hangforever live BOARD {n}."));
+        while !w.log().iter().any(|l| {
+            l["ev"] == "input"
+                && l["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("live BOARD {n}."))
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            std::process::Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+            .await;
+        let last = if n == 3 { "" } else { "#hangforever " };
+        w.sup.remind("wren", format!("{last}new BOARD {n}."));
+        pid = w.spawned("wren").await.0;
+    }
+    assert!(ok(&w.answer("wren").await));
+    let brief = w.said("wren").pop().unwrap();
+    assert_eq!(brief.matches("BOARD").count(), 1, "{brief}");
+    assert!(brief.contains("new BOARD 3."), "{brief}");
+    assert_eq!(brief.matches("USER WORK").count(), 1, "{brief}");
+
+    w.sup.deliver("wren", "please #crash");
+    w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+        .await;
+    assert!(ok(&w.answer("wren").await));
+    let next = w.said("wren").pop().unwrap();
+    assert!(!next.contains("BOARD"), "{next}");
+    assert_eq!(w.sup.status().await[0].owed, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_session_that_cant_be_resumed_is_dropped_and_the_agent_starts_fresh() {
     let mut w = World::new("dead", knobs());
     w.add(HarnessKind::Claude, "wren", Some("dead-1"));

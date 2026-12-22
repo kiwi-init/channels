@@ -8,8 +8,8 @@ use kiwi_core::brief::{
     Seen, brief_text, next_work, nudge, restarted, role_brief, roles_line, scheduled_run, work_name,
 };
 use kiwi_core::format::{
-    ago, card_line, clean_body, describe_event, left, marked_text, proof_label, task_state_word,
-    tokens_word,
+    Snapshot, ago, card_line, clean_body, describe_event, format_status, left, marked_text,
+    proof_label, task_state_word, tokens_word,
 };
 use kiwi_core::reentry::{REENTRY_MAX, lead_checkpoint_refusal, lead_resumed_text, reentry_text};
 use kiwi_core::roles::{
@@ -593,6 +593,8 @@ fn patched(folds: &[Value], i: usize, patch: &Value) -> ChannelState {
     serde_json::from_value(s).unwrap()
 }
 
+const SET: i64 = 1_796_083_200_000;
+
 fn crowded(state: &ChannelState, size: i64, owner: &str) -> ChannelState {
     let mut s = serde_json::to_value(state).unwrap();
     let first = s["tasks"][0][1].clone();
@@ -610,6 +612,10 @@ fn crowded(state: &ChannelState, size: i64, owner: &str) -> ChannelState {
         t["state"] = json!(states[n as usize % 5]);
         t["notes"] = json!([]);
         s["tasks"].as_array_mut().unwrap().push(json!([id, t]));
+        s["openAsks"].as_array_mut().unwrap().push(json!({
+            "v": 1, "id": format!("q{n}"), "from": owner, "to": ["worker-z"], "ts": SET,
+            "seq": 30_000 + n, "rts": SET, "kind": "ask", "body": format!("Question {n}?"), "sigOk": true,
+        }));
     }
     serde_json::from_value(s).unwrap()
 }
@@ -667,6 +673,28 @@ fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
         || format!("scenario {i}: reentryText"),
         json!(reentry),
         &sc["reentry"],
+    );
+    let asked = format_status(&Snapshot {
+        alias: "c",
+        check: "x",
+        me: lead,
+        state: &crowded(&state, 40, other),
+        online: &Default::default(),
+        local_seat_notes: None,
+        unread: 0,
+        now: nows[0],
+        all: false,
+    });
+    for n in 30_000..30_040 {
+        assert!(
+            asked.contains(&format!("  #{n} ")),
+            "#{n} isn't in: {asked}"
+        );
+    }
+    c.eq(
+        || format!("scenario {i}: status with questions between others"),
+        json!(asked),
+        &sc["asked"],
     );
     let boards: Vec<Value> = [1, 13, 40, 150]
         .into_iter()

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { AgentLive, AgentSession } from "../src/agent.ts";
-import { formatTask } from "@kiwi/core/format.ts";
+import { formatStatus, formatTask, formatTasks } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import { CHECKPOINT_MAX_LENGTH, wellFormedEvent, type Event, type Message } from "@kiwi/core/protocol.ts";
 import { leadCheckpointRefusal, REENTRY_MAX, reentryText } from "@kiwi/core/reentry.ts";
@@ -25,9 +25,9 @@ async function ev(from: string, e: Event): Promise<Message> {
   return { ...p, seq, rts: seq, sigOk: await verify(p) };
 }
 
-async function asks(from: string, body: string): Promise<Message> {
+async function asks(from: string, body: string, to?: string[]): Promise<Message> {
   seq++;
-  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "ask" as const, body, ts: seq });
+  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "ask" as const, body, ts: seq, ...(to ? { to } : {}) });
   return { ...p, seq, rts: seq, sigOk: await verify(p) };
 }
 
@@ -140,6 +140,24 @@ describe("what a new session is told about its work", () => {
           }
         }
       }
+  });
+
+  test("the commands a cut board names list every item it only counted, questions between two other agents too", async () => {
+    ids.cy ??= await generateIdentity("cy");
+    const led: Roster = [...roster.map((r) => (r.name === "ana" ? { ...r, role: "lead" } : r)), { name: "cy", pk: ids.cy.pk, owner: false, at: 3, active: true, kind: "agent" }];
+    const log: Message[] = [];
+    for (let i = 0; i < 40; i++) {
+      log.push(await ev("jon", { op: "task.add", title: `item ${i}`, owner: "bo" }));
+      log.push(await asks("bo", `question ${i}`, [["cy"], ["jon"], ["ana"], undefined][i % 4]));
+    }
+    log.push(await asks("ana", "the lead's own question", ["cy"]));
+    const s = fold(log, led);
+    expect(reentryText(s, "ana", Date.now(), 200)).toMatch(/also open: .*#\d+ and 40 tasks \(kiwi task\), \d+ questions \(kiwi status\)$/);
+    const status = (me: string) => formatStatus({ alias: "c", check: "x", me, state: s, online: new Map(), unread: 0 });
+    const tasks = formatTasks(s, "x");
+    for (const m of log) expect(m.ev ? tasks : status("ana")).toMatch(new RegExp(m.ev ? `\\bT${m.seq}\\b` : `^  #${m.seq} `, "m"));
+    expect(status("ana")).toContain("other open questions (10), as you are the lead");
+    expect(status("bo")).not.toContain("other open questions");
   });
 
   test("work someone else owns that waits to be landed is on the board, also over a compacted history", async () => {

@@ -248,12 +248,17 @@ enum State {
     Stuck,
 }
 
+struct Owed {
+    text: String,
+    reminds: bool,
+}
+
 struct Slot {
     launch: Launch,
     session: Option<String>,
     state: State,
     /// Messages delivered that no turn has answered yet, oldest first.
-    owed: VecDeque<String>,
+    owed: VecDeque<Owed>,
     reminder: Option<String>,
     began: Instant,
     last: Instant,
@@ -374,7 +379,10 @@ impl Actor {
                 let Some(slot) = self.slots.get_mut(&agent) else {
                     return;
                 };
-                slot.owed.push_back(text.clone());
+                slot.owed.push_back(Owed {
+                    text: text.clone(),
+                    reminds: false,
+                });
                 slot.stalls = 0;
                 match slot.state {
                     State::Parked | State::Stuck => self.wake(&agent, false),
@@ -391,7 +399,11 @@ impl Actor {
                 match slot.state {
                     State::Parked => {}
                     State::Live(host) if slot.stopping.is_none() => {
-                        slot.owed.push_back(text.clone());
+                        slot.owed.push_back(Owed {
+                            text: String::new(),
+                            reminds: true,
+                        });
+                        slot.reminder = Some(text.clone());
                         self.on_lane(host, &agent, |h, out| h.send(&text, out));
                     }
                     State::Live(_) | State::Reviving(_) | State::Stuck => {
@@ -408,6 +420,7 @@ impl Actor {
                 if can {
                     if let Some(slot) = self.slots.get_mut(&agent) {
                         slot.owed.clear();
+                        slot.reminder = None;
                     }
                 } else {
                     self.stop(&agent, Why::Park);
@@ -486,14 +499,22 @@ impl Actor {
         let Some(slot) = self.slots.get_mut(agent) else {
             return;
         };
-        let mut parts: Vec<String> = slot.owed.drain(..).collect();
+        let mut parts: Vec<String> = slot
+            .owed
+            .drain(..)
+            .map(|o| o.text)
+            .filter(|text| !text.is_empty())
+            .collect();
         if revive {
             parts.insert(0, knobs.revive_text.clone());
         }
         let owed = parts.join("\n\n");
         // The brief is one turn, so it is one thing owed.
-        slot.owed.push_back(owed.clone());
-        let brief = match slot.reminder.take() {
+        slot.owed.push_back(Owed {
+            text: owed.clone(),
+            reminds: slot.reminder.is_some(),
+        });
+        let brief = match slot.reminder.clone() {
             Some(text) if owed.is_empty() => text,
             Some(text) => format!("{text}\n\n{owed}"),
             None => owed,
@@ -536,6 +557,7 @@ impl Actor {
                 if let Some(slot) = self.slots.get_mut(agent) {
                     slot.state = State::Parked;
                     slot.owed.clear();
+                    slot.reminder = None;
                 }
                 self.emit(SupEvent::Failed {
                     agent: agent.clone(),
@@ -689,7 +711,11 @@ impl Actor {
                     }
                     AgentEvent::Started { .. } => slot.said_started = true,
                     AgentEvent::TurnEnd { .. } => {
-                        slot.owed.pop_front();
+                        let ended = slot.owed.pop_front();
+                        if ended.is_some_and(|o| o.reminds) && !slot.owed.iter().any(|o| o.reminds)
+                        {
+                            slot.reminder = None;
+                        }
                     }
                     _ => {}
                 }
@@ -724,6 +750,7 @@ impl Actor {
         slot.stopping = Some(why);
         if why == Why::Park {
             slot.owed.clear();
+            slot.reminder = None;
         }
         let shared = self.hosts.get(&host).is_some_and(|h| h.mux.is_some());
         if shared {

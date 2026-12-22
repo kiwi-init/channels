@@ -2973,6 +2973,37 @@ pub fn format_status(snap: &Snapshot) -> String {
             ));
         }
     }
+    if state.lead.as_deref() == Some(me) {
+        let listed: std::collections::HashSet<i64> = handed
+            .iter()
+            .map(|h| h.ask)
+            .chain(to_me.iter().copied())
+            .chain(others.iter().copied())
+            .chain(mine.iter().copied())
+            .map(|a| a.seq)
+            .collect();
+        let between: Vec<&Message> = state
+            .open_asks
+            .iter()
+            .filter(|a| !listed.contains(&a.seq))
+            .collect();
+        if !between.is_empty() {
+            out.push(String::new());
+            out.push(format!(
+                "other open questions ({}), as you are the lead — read one with: kiwi show N",
+                between.len()
+            ));
+            for a in &between {
+                out.push(format!(
+                    "  #{} {} → {}: {}",
+                    a.seq,
+                    a.from,
+                    a.to.as_ref().map_or("all".to_owned(), |t| t.join(",")),
+                    inline_text(&a.body, 140)
+                ));
+            }
+        }
+    }
 
     let mut specs: Vec<&crate::state::types::Spec> = state
         .specs
