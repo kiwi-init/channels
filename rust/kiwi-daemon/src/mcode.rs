@@ -184,8 +184,6 @@ pub fn remember(home: &Path, record: &Value, session: &Session) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hooks::procs::fake::FakeProcs;
-    use crate::joined_activity::Reads;
 
     const ID: &str = "mvs_0123456789abcdef0123456789abcdef";
 
@@ -206,6 +204,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn an_mcode_seat_works_while_its_session_is_started_and_the_session_is_remembered() {
+        use crate::hooks::procs::fake::FakeProcs;
+        use crate::joined_activity::Reads;
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
         let logs = PathBuf::from(format!("{}{LOGS}{ID}", data.display()));
