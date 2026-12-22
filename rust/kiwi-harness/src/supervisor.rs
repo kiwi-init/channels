@@ -572,7 +572,8 @@ impl Actor {
             Some(id) => id,
             None => {
                 let id = self.next_host;
-                let proc = Proc::spawn(&argv(&spec), &spec.dir, &spec.env, id, self.io_tx.clone())
+                let env = crate::env::shared_process_env(&spec.env);
+                let proc = Proc::spawn(&argv(&spec), &spec.dir, &env, id, self.io_tx.clone())
                     .map_err(|e| format!("couldn't start {}: {e}", spec.bin.display()))?;
                 let mut mux = CodexMux::new();
                 proc.write(mux.hello());
