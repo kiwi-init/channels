@@ -639,3 +639,49 @@ async fn the_app_pairs_this_computer_over_the_socket_and_unpair_tells_the_relay(
     d.shared.stop();
     d.wait().await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn it_gives_way_once_nothing_depends_on_it() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let r = repo();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let (mut c, mut other) = (Client::new(h).await, Client::new(h).await);
+    let answer = |stopping: bool, soon: bool| json!({ "stopping": stopping, "soon": soon });
+    let asked = async |c: &mut Client| {
+        let a = c.call("give-way", json!({})).await;
+        json!({ "stopping": a["stopping"], "soon": a["soon"] })
+    };
+
+    let start = json!({ "_": ["wren"], "channel": "main", "harness": "claude" });
+    let started = c.cmd(&["agent", "start"], start, r.path()).await;
+    assert_eq!(started["ok"], true, "{started}");
+    assert_eq!(
+        asked(&mut c).await,
+        answer(false, false),
+        "it runs an agent"
+    );
+    d.shared.agents.lock().unwrap().clear();
+
+    other.call("hello", json!({})).await;
+    assert_eq!(
+        asked(&mut c).await,
+        answer(false, true),
+        "a command follows"
+    );
+    other.cmd(&["agent"], json!({}), h).await;
+
+    let held = d.shared.inflight.ask(99, false).unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(asked(&mut c).await, answer(false, false), "a caller waits");
+    held.resumes();
+
+    assert_eq!(asked(&mut c).await, answer(true, false));
+    other.send("hello", json!({})).await;
+    let mut line = String::new();
+    let read = tokio::time::timeout(Duration::from_secs(5), other.r.read_line(&mut line));
+    assert_eq!(read.await.unwrap().unwrap(), 0, "{line}");
+    tokio::time::timeout(Duration::from_secs(5), d.wait())
+        .await
+        .unwrap();
+}

@@ -21,6 +21,7 @@ pub mod harness_path;
 mod home;
 pub mod hooks;
 pub mod host;
+mod inflight;
 pub mod invite;
 pub mod keys;
 pub mod live;
@@ -129,6 +130,7 @@ pub struct Shared {
     pub started_ms: i64,
     /// When the seats were last synced from config.json (ms), for `sync_seats_soon`.
     seats_synced: Mutex<i64>,
+    pub(crate) inflight: inflight::InFlight,
     stop_tx: watch::Sender<bool>,
     me: std::sync::Weak<Shared>,
 }
@@ -189,6 +191,7 @@ impl Shared {
     }
 
     pub fn stop(&self) {
+        self.inflight.stop();
         let _ = self.stop_tx.send(true);
     }
 
@@ -476,6 +479,7 @@ impl Daemon {
             clock: Notify::new(),
             started_ms: store::now_ms(),
             seats_synced: Mutex::new(0),
+            inflight: inflight::InFlight::default(),
             stop_tx,
         });
         let _ = runners.shared.set(Arc::downgrade(&shared));

@@ -115,8 +115,22 @@ where
             ));
             continue;
         }
-        shared.sync_seats_soon();
         let verb = verb.to_string();
+        if verb == "give-way" {
+            if out.send(ok(id, crate::inflight::give_way(&shared, conn))) {
+                continue;
+            }
+            break;
+        }
+        let ticket = match verb.as_str() {
+            "hello" if shared.inflight.announce(conn) => None,
+            "stop" => None,
+            _ => match shared.inflight.ask(conn, asks_again(&verb, &req)) {
+                Some(t) => Some(t),
+                None => break,
+            },
+        };
+        shared.sync_seats_soon();
         if verb == "cmd"
             && let Ok(c) = serde_json::from_value::<kiwi_ipc::CmdParams>(req.clone())
             && crate::cmds::stream::streams(&c)
@@ -126,6 +140,7 @@ where
                 id,
                 conn,
                 gone: gone.clone(),
+                ticket,
             };
             let shared = shared.clone();
             tokio::spawn(async move {
@@ -138,6 +153,7 @@ where
             continue;
         }
         let reply = handle(&shared, conn, peer, &out, id, &verb, &req).await;
+        drop(ticket);
         if let Some(v) = reply {
             out.send(v);
         }
@@ -155,9 +171,21 @@ where
         Err(_) => Vec::new(),
     };
     crate::session::resolve::tell_listening(&shared, &seats);
+    shared.inflight.gone(conn);
     let _ = gone_tx.send(true);
     drop(out);
     let _ = writer.await;
+}
+
+fn asks_again(verb: &str, req: &Value) -> bool {
+    match verb {
+        "hook" => req["event"] == "listen",
+        "cmd" => {
+            let args = &req["args"];
+            req["path"] == json!(["listen"]) && args["timeout"].is_null() && args["now"] != true
+        }
+        _ => false,
+    }
 }
 
 fn text<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
