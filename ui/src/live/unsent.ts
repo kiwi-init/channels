@@ -157,7 +157,9 @@ export async function retryUnsent(list: readonly Pending[], key: number, drop: (
   return post(p.where, p.text, resendOf(p))
 }
 
-const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !(p.failed !== undefined && limitWords(p.failed)) && now - (p.first ?? p.at) < FRESH
+const fresh = (p: Pending, now: number): boolean => now - (p.first ?? p.at) < FRESH
+
+const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !(p.failed !== undefined && limitWords(p.failed)) && fresh(p, now)
 
 const beingResent = (p: Pending): boolean => p.first !== undefined && p.failed === undefined && p.seq === undefined
 
@@ -168,7 +170,7 @@ export const typedAgain = (list: readonly Pending[], now: number, where: Where, 
     ? undefined
     : list.find(
         (p) =>
-          (dueAgain(p, now) || beingResent(p)) &&
+          (dueAgain(p, now) || (beingResent(p) && fresh(p, now))) &&
           wordsOnly(p) &&
           p.text === text &&
           sameWhere(p.where, where) &&

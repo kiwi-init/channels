@@ -211,6 +211,40 @@ describe("a message that couldn't be sent, then typed again", () => {
     expect([...ch.relay.values()]).toEqual(["+1", "+1"])
   })
 
+  const reloadedMidResend = async (ms: number) => {
+    restoreUnsent(storage)
+    const before = await opened()
+    await before.say("ship it")
+    const { promise, reject } = Promise.withResolvers<number>()
+    await before.live(() => promise)
+    expect(before.tried).toHaveLength(2)
+    const onDisk = new Map(kept)
+    await act(async () => root?.unmount())
+    await act(async () => reject(new Error("page closed")))
+    for (const [k, v] of onDisk) kept.set(k, v)
+    jest.advanceTimersByTime(ms)
+    restoreUnsent(storage)
+    expect(unsentIn("room")).toMatchObject([{ text: "ship it", first: NOW, resend: true }])
+    return { id: before.tried[0]?.id, ch: await opened() }
+  }
+
+  test("after a reload in the middle of a resend, it still goes under its first id", async () => {
+    const { id, ch } = await reloadedMidResend(60_000)
+    await ch.say("ship it")
+    expect(ch.tried.map((t) => t.id)).toEqual([id])
+    expect(unsentIn("room")).toHaveLength(1)
+  })
+
+  test("after a reload in the middle of a resend and past its 50 minutes, the new one is its own message and the old one stays", async () => {
+    const { id, ch } = await reloadedMidResend(61 * 60_000)
+    await ch.live()
+    await ch.say("ship it")
+    await ch.pass(60_000)
+    expect(ch.tried).toHaveLength(1)
+    expect(ch.tried[0]?.id).not.toBe(id)
+    expect(unsentIn("room").map((p) => p.id)).toContain(id)
+  })
+
   test("one too old to send itself waits for Retry, and the new one goes on its own", async () => {
     const ch = await opened()
     await ch.say("ship it")
