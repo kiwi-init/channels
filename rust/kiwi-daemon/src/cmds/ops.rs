@@ -227,9 +227,11 @@ fn version_text(path: &Path, dirs: &[PathBuf]) -> Option<String> {
 
 /// `runVersion`: `--version`'s stdout and stderr, trimmed; `None` if it fails or runs past the limit.
 fn run_version(path: &Path, dirs: &[PathBuf]) -> Option<(bool, String)> {
+    let search = std::env::join_paths(dirs).ok()?.into_string().ok()?;
     let mut child = Command::new(path)
         .arg("--version")
-        .env("PATH", std::env::join_paths(dirs).ok()?)
+        .env_clear()
+        .envs(crate::kits::probe_env(&search))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

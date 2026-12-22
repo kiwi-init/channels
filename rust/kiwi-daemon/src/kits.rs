@@ -192,7 +192,7 @@ fn file_id(path: &str) -> String {
     }
 }
 
-fn probe_env(path: &str) -> Vec<(String, String)> {
+pub(crate) fn probe_env(path: &str) -> Vec<(String, String)> {
     let seat = |k: &str| {
         (k.starts_with("KIWI_") || k.starts_with("CHANNELS_"))
             && !matches!(k, "KIWI_HOME" | "CHANNELS_HOME")
@@ -521,6 +521,56 @@ done"#;
         assert_eq!(models, known);
         kits.keep(probe.unwrap(), None);
         assert_eq!(kits.models_of(&row("2"), now), (known, None));
+    }
+
+    const SEAT: [&str; 7] = [
+        "KIWI_SEAT_TOKEN",
+        "CHANNELS_SEAT_TOKEN",
+        "KIWI_AS",
+        "CHANNELS_AS",
+        "KIWI_CHANNEL",
+        "CHANNELS_CHANNEL",
+        "CLAUDECODE",
+    ];
+
+    #[test]
+    fn neither_the_version_check_nor_the_model_probe_sees_the_daemons_seat() {
+        const CHILD: &str = "PROBE_ENV_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let me =
+                "kits::tests::neither_the_version_check_nor_the_model_probe_sees_the_daemons_seat";
+            let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([me, "--exact"])
+                .env(CHILD, "1")
+                .envs(SEAT.map(|k| (k, "dummy")))
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&ran.stdout);
+            assert!(ran.status.success(), "{said}");
+            assert!(said.contains("1 passed"), "{said}");
+            return;
+        }
+        assert!(SEAT.iter().all(|k| std::env::var_os(k).is_some()));
+        let desk = Desk::new();
+        let seen: String = SEAT
+            .iter()
+            .map(|k| format!("[ -z \"${{{k}+set}}\" ] || echo \"$1 {k}\" >> \"$0.seen\"\n"))
+            .collect();
+        let bin = desk.tmp.path().join("bins").join("codex");
+        let script = format!(
+            "#!/bin/sh\necho \"$1\" >> \"$0.phases\"\n{seen}[ \"$1\" != --version ] || {{ echo 1.2.3; exit 0; }}\n{CODEX}\n"
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(desk.settled("codex"));
+        let phases = std::fs::read_to_string(format!("{}.phases", bin.display())).unwrap();
+        assert_eq!(phases, "--version\napp-server\n");
+        let seen = std::fs::read_to_string(format!("{}.seen", bin.display())).unwrap_or_default();
+        assert_eq!(seen, "");
     }
 
     #[test]
