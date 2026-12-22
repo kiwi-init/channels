@@ -65,7 +65,9 @@ export function classify(exe: string, argv: readonly string[], stubDir: string):
   const leaf = (file: string): string => file.split(/[\\/]/).pop() ?? "";
   const base = leaf(exe.replace(/ \(deleted\)$/, ""));
   const first = leaf(argv[0] ?? "");
-  if (/^kiwi/i.test(base) || /^kiwi/i.test(first)) {
+  // The app's own program is called channels too: the CLI is the one that runs from kiwi's home.
+  const cli = [exe, argv[0] ?? ""].some((file) => /[\\/]\.(kiwi|channels)[\\/](bin|versions[\\/][^\\/]+)[\\/](channels|chn)(\.exe)?( \(deleted\))?$/i.test(file));
+  if (cli || /^kiwi/i.test(base) || /^kiwi/i.test(first)) {
     const verb = argv.slice(1).find((a) => !a.startsWith("-")) ?? "cli";
     return { kind: "kiwi", role: verb === "daemon" ? "daemon" : verb === "run" ? "runner" : verb === "hook" ? "hook" : verb === "listen" ? "listen" : verb };
   }
