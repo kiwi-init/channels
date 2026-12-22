@@ -13,6 +13,7 @@ pub mod measure;
 pub mod output;
 pub mod reconnect;
 pub mod request;
+mod terminal;
 pub mod tree;
 
 use clap::CommandFactory;
@@ -232,7 +233,7 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
             }
         });
     }
-    let body = match serde_json::to_value(&params) {
+    let mut body = match serde_json::to_value(&params) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
@@ -244,7 +245,7 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     }
     let sock = kiwi_ipc::socket_path(&client::home());
     let without = missing(&params.path);
-    let ask = || {
+    let ask = |body: &Map<String, Value>| {
         // Only the first connection starts a daemon: a listener that lost its own waits for it to
         // come back, so `daemon stop` holds.
         let mut first = true;
@@ -255,19 +256,33 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
                 false => client::Conn::open(None),
             },
             &sock,
-            &body,
+            body,
             reconnect::Patience::DAEMON,
             |f| frame(style, json, stream, listening, f),
             told,
         )
     };
-    let mut reply = ask();
+    let mut reply = ask(&body);
     if let Err(client::Error::Refused { ref error, .. }) = reply
         && error.starts_with("unknown verb \"cmd\"")
         && daemon::stop_legacy().is_ok()
         && daemon::start().is_ok()
     {
-        reply = ask();
+        reply = ask(&body);
+    }
+    if !json
+        && let Err(client::Error::Refused { ask: Some(q), .. }) = &reply
+        && let Some(answer) = terminal::asks(&q.text)
+    {
+        if !answer {
+            output::error(Style::stderr(cli.global.no_color), "nothing was sent", None);
+            return 1;
+        }
+        let seen = Value::String(q.seen.clone());
+        if let Some(Value::Object(args)) = body.get_mut("args") {
+            args.insert("seen".into(), seen);
+        }
+        reply = ask(&body);
     }
     if let Err(client::Error::NoDaemon(_)) = reply {
         match without {

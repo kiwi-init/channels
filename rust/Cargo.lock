@@ -237,6 +237,7 @@ dependencies = [
  "kiwi-daemon",
  "kiwi-ipc",
  "kiwi-proto",
+ "rustix 0.38.44",
  "serde_json",
  "tempfile",
 ]
@@ -859,6 +860,7 @@ dependencies = [
  "clap_complete",
  "kiwi-core",
  "kiwi-ipc",
+ "rustix 0.38.44",
  "serde",
  "serde_json",
  "signal-hook",
@@ -1259,6 +1261,7 @@ checksum = "fdb5bc1ae2baa591800df16c9ca78619bf65c0488b41b96ccec5d11220d8c154"
 dependencies = [
  "bitflags",
  "errno",
+ "itoa",
  "libc",
  "linux-raw-sys 0.4.15",
  "windows-sys 0.59.0",

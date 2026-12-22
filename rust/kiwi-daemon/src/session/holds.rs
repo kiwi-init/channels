@@ -1,3 +1,4 @@
+use super::person_decides::Asked;
 use super::resolve;
 use super::send::{Post, SendError, event_payload, random_b64};
 use super::shown::round_of;
@@ -9,8 +10,7 @@ use crate::hooks::procs;
 use crate::hooks::seats;
 use crate::hooks::snapshot;
 use crate::store::Store;
-use kiwi_core::state::assignments::{PAST_ASSIGNMENTS_KEPT, assignment_of, decides, seen_by};
-use kiwi_core::state::fold::Ev;
+use kiwi_core::state::assignments::{PAST_ASSIGNMENTS_KEPT, assignment_of, seen_by};
 use kiwi_core::state::tasks::task_id;
 use kiwi_core::state::types::{ChannelState, Task};
 use kiwi_core::task_place::{TaskPlace, is_task_place};
@@ -31,7 +31,7 @@ const NUMBERED_OPS: [&str; 9] = [
     "task.first",
     "task.delete",
 ];
-const PERSON: &str = "a person";
+const SESSION: &str = "This session hasn't";
 const NOTE_FIELDS: [&str; 3] = ["op", "task", "note"];
 
 #[derive(Clone, Debug)]
@@ -40,6 +40,8 @@ pub enum Caller {
         env: Map<String, Value>,
         cwd: PathBuf,
         reads: Option<String>,
+        stated: Option<String>,
+        asked: Asked,
     },
     Hook {
         session: Option<String>,
@@ -54,12 +56,44 @@ impl Caller {
             env: c.env.clone(),
             cwd: c.cwd.clone(),
             reads: reads.map(str::to_string),
+            stated: c
+                .args
+                .get("seen")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            asked: Asked::default(),
+        }
+    }
+
+    pub(super) fn stated(&self) -> Option<&str> {
+        match self {
+            Caller::Command { stated, .. } => stated.as_deref(),
+            Caller::Hook { .. } | Caller::Loop => None,
+        }
+    }
+
+    pub(super) fn terminal(&self) -> Option<String> {
+        let Caller::Command { env, .. } = self else {
+            return None;
+        };
+        let terminal = env.get(kiwi_ipc::TERMINAL)?.as_str()?;
+        Some(format!("terminal {terminal}"))
+    }
+
+    pub fn question(&self) -> Option<kiwi_ipc::Question> {
+        match self {
+            Caller::Command { asked, .. } => asked.take(),
+            Caller::Hook { .. } | Caller::Loop => None,
         }
     }
 }
 
 tokio::task_local! {
     static CALLER: Caller;
+}
+
+pub(super) fn caller() -> Option<Caller> {
+    CALLER.try_with(Clone::clone).ok()
 }
 
 pub async fn called_by<F: Future>(caller: Caller, work: F) -> F::Output {
@@ -235,7 +269,7 @@ impl Record {
     }
 }
 
-fn with_whom(task: &Task, numbered: i64) -> String {
+pub(super) fn with_whom(task: &Task, numbered: i64) -> String {
     let id = task_id(task.id);
     match task.owner.as_deref().filter(|o| !o.is_empty()) {
         Some(o) => format!(
@@ -364,7 +398,7 @@ fn speaks(holder: &Holder, who: &Who, current: i64) -> bool {
     same && holder.stage == (Stage::Held { number: current })
 }
 
-fn started(store: &Store) -> Started {
+pub(super) fn started(store: &Store) -> Started {
     CALLER
         .try_with(|c| match c {
             Caller::Command { reads, .. } => store.reads.started(reads.as_deref()),
@@ -394,76 +428,54 @@ enum Known {
     Nothing,
 }
 
-fn seen(
-    numbered: i64,
-    task: &Task,
-    mut ev: Value,
-    known: &Known,
-    person: bool,
-) -> Result<Value, SendError> {
+fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Value, SendError> {
     let open = round_of(task);
     let read = match known {
         Known::Nothing => return Ok(ev),
-        Known::Now => Some(open.clone()),
+        Known::Now => open.clone(),
         Known::Read { looks, reads } => looks.round(task.id, *reads),
     };
     ev["seen"] = json!(seen_by(numbered, task));
-    let settles = match person {
-        true => ev["op"] == "task.update" && ev.get("round").is_none(),
-        false => judges(&ev) && (open.is_some() || task.review.is_some()),
-    };
-    if !settles {
+    if !judges(&ev) || (open.is_none() && task.review.is_none()) {
         return Ok(ev);
     }
-    let same = read.map_or(open.is_none(), |r| r == open);
-    match open.filter(|_| same) {
-        Some(round) => {
-            ev["round"] = json!(round.n);
-            if let Some(at) = round.at {
-                ev["at"] = json!(at);
-            }
-            Ok(ev)
-        }
-        None if same && person => Ok(ev),
-        None => {
-            let id = task_id(task.id);
-            let what = match round_of(task) {
-                Some(r) => format!(
-                    "round {} of {id} is open at {}",
-                    r.n,
-                    r.at.as_deref().unwrap_or("no commit")
-                ),
-                None => format!("{id} has no review round open"),
-            };
-            Err(reread(&what, task.id, person))
-        }
+    let Some(round) = read.filter(|r| Some(r) == open.as_ref()) else {
+        let id = task_id(task.id);
+        let what = match open {
+            Some(r) => format!(
+                "round {} of {id} is open at {}",
+                r.n,
+                r.at.as_deref().unwrap_or("no commit")
+            ),
+            None => format!("{id} has no review round open"),
+        };
+        return Err(reread(SESSION, &what, task.id));
+    };
+    ev["round"] = json!(round.n);
+    if let Some(at) = round.at {
+        ev["at"] = json!(at);
     }
+    Ok(ev)
 }
 
-fn unknown_start(start: UnknownStart, home: &Path, task: i64, person: bool) -> SendError {
+pub(super) fn unknown_start(start: UnknownStart, home: &Path, task: i64) -> SendError {
     let id = task_id(task);
-    let who = if person { "you" } else { "this session" };
     rejected(match start {
         UnknownStart::BeforeRestart => format!(
-            "Kiwi restarted since {who} read {id}, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
+            "Kiwi restarted since this session read {id}, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
         ),
         UnknownStart::Unreadable => format!(
-            "`kiwi` can't read {} here, so it can't tell what {who} had read of {id}, and nothing was sent: reading {id} again won't help until `kiwi` may read that file",
+            "`kiwi` can't read {} here, so it can't tell what this session had read of {id}, and nothing was sent: reading {id} again won't help until `kiwi` may read that file",
             kiwi_ipc::reads_path(home).display()
         ),
         UnknownStart::Unsaid => format!(
-            "this command doesn't say what {who} had read when it was started, so nothing was sent: update the `kiwi` command if it's older than the running daemon, read {id} with `kiwi task show {id}`, then run it again"
+            "this command doesn't say what this session had read when it was started, so nothing was sent: update the `kiwi` command if it's older than the running daemon, read {id} with `kiwi task show {id}`, then run it again"
         ),
     })
 }
 
-fn reread(what: &str, task: i64, person: bool) -> SendError {
+pub(super) fn reread(who: &str, what: &str, task: i64) -> SendError {
     let id = task_id(task);
-    let who = if person {
-        "You haven't"
-    } else {
-        "This session hasn't"
-    };
     rejected(format!(
         "{what}. {who} read it since, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
     ))
@@ -565,15 +577,13 @@ impl Session {
             return Ok(ev);
         }
         if self.person {
-            if !decides(&Ev(&ev)) {
-                return Ok(ev);
-            }
-            let who = Who::Session {
-                id: PERSON.into(),
-                serves: false,
-            };
-            let known = self.known(store, &who, numbered, task, &ev)?;
-            return seen(numbered, task, ev, &known, true);
+            return self.person_decides(store, numbered, task, ev);
+        }
+        if caller().is_some_and(|c| c.stated().is_some()) {
+            return Err(rejected(format!(
+                "`--seen` is for what a person decides: read {id} with `kiwi task show {id}`, then run this without it",
+                id = task_id(id)
+            )));
         }
         let (who, cwd) = who_calls(&self.home, &self.alias, &me).await;
         let known = self.known(store, &who, numbered, task, &ev)?;
@@ -587,7 +597,7 @@ impl Session {
             if op == "task.snapshot" {
                 return Ok(ev);
             }
-            ev = seen(numbered, task, ev, &known, false)?;
+            ev = seen(numbered, task, ev, &known)?;
             if op != "task.claim" || !free(task) {
                 return Ok(ev);
             }
@@ -635,7 +645,7 @@ impl Session {
 
     pub(super) async fn calling_session(&self) -> Option<String> {
         if self.person {
-            return Some(PERSON.to_string());
+            return caller()?.terminal();
         }
         let (who, _) = who_calls(&self.home, &self.alias, self.me()).await;
         who.session().map(str::to_string)
@@ -654,17 +664,17 @@ impl Session {
             (Who::Loop, _) => return Ok(Known::Now),
             (Who::Session { id: session, .. }, Started::After(reads)) => {
                 let looks = self.looks(store, session);
-                let saw = match owned_by(task, self.me()) && !self.person {
+                let saw = match owned_by(task, self.me()) {
                     true => looks.saw_number(numbered, task, reads),
                     false => looks.saw(numbered, task, reads),
                 };
                 match saw {
                     true => Ok(Known::Read { looks, reads }),
-                    false => Err(reread(&with_whom(task, numbered), task.id, self.person)),
+                    false => Err(reread(SESSION, &with_whom(task, numbered), task.id)),
                 }
             }
             (Who::Session { .. }, Started::Unknown(why)) => {
-                Err(unknown_start(why, &self.home, task.id, self.person))
+                Err(unknown_start(why, &self.home, task.id))
             }
             (Who::Unknown, _) => Err(rejected(format!(
                 "this command doesn't say which agent session it comes from, so Kiwi can't tell what that session last read of {id}: run it from the agent's own session"

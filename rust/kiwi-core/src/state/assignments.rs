@@ -85,6 +85,7 @@ fn outsider_may(task: &Task, ev: &Ev, from: &str) -> bool {
 
 pub fn decides(ev: &Ev) -> bool {
     match ev.op() {
+        "task.delete" => true,
         "task.landed" => !(ev.has("step") && ev.truthy("artifact")),
         "task.update" => {
             ev.has("verdict") || matches!(ev.str("state"), Some("landing" | "done" | "cancelled"))
@@ -99,7 +100,7 @@ fn decision_refusal(numbered: i64, task: &Task, ev: &Ev) -> Option<String> {
     }
     let open = open_round(task);
     let at = ev.str("at").map(js::trim).filter(|a| !a.is_empty());
-    let same_round = ev.op() != "task.update"
+    let same_round = ev.op() == "task.landed"
         || match open {
             Some(o) => ev.i64("round") == Some(o.n) && at == o.at.as_deref(),
             None => !ev.has("round"),

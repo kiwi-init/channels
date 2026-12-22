@@ -80,6 +80,10 @@ pub(crate) fn note_start() {
 fn started_env() -> Map<String, Value> {
     let mut m = env();
     m.remove(kiwi_ipc::READS);
+    m.remove(kiwi_ipc::TERMINAL);
+    if let Some(terminal) = crate::terminal::shown_on() {
+        m.insert(kiwi_ipc::TERMINAL.into(), Value::String(terminal));
+    }
     if let Some(reads) = STARTED.get() {
         m.insert(kiwi_ipc::READS.into(), Value::String(reads.clone()));
     }

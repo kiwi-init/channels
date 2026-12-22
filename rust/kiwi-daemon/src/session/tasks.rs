@@ -884,8 +884,13 @@ impl Session {
             )));
         }
         let judged = if change.verdict.is_some() && !t.rounds.is_empty() {
+            let asks_what_was_shown =
+                self.person && state.numbered.is_some() && change.at.is_none();
+            let round = change
+                .round
+                .or_else(|| open.as_ref().filter(|_| asks_what_was_shown).map(|r| r.n));
             Some(
-                judged_round(&t, open.as_ref(), change.round, change.at.as_deref())
+                judged_round(&t, open.as_ref(), round, change.at.as_deref())
                     .map_err(SendError::Rejected)?
                     .clone(),
             )

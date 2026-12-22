@@ -696,6 +696,8 @@ test("the new events and fields are checked before they reach the fold", () => {
       expect([ev.op, ok({ ...ev, task: 1, [field]: 3 })]).toEqual([ev.op, true]);
       expect([ev.op, field, ok({ ...ev, task: 1, [field]: "3" })]).toEqual([ev.op, field, false]);
     }
+  expect(ok({ op: "task.delete", task: 1, round: 2, at: HEAD })).toBe(true);
+  for (const bad of [{ round: 0 }, { round: "2" }, { at: " " }, { at: "a\nb" }, { at: 3 }]) expect([bad, ok({ op: "task.delete", task: 1, ...bad })]).toEqual([bad, false]);
 });
 
 describe("a person's decision", () => {
@@ -745,6 +747,7 @@ describe("a person's decision", () => {
       { op: "task.update", task: t, state: "landing", ...round },
       { op: "task.update", task: t, state: "cancelled", ...round },
       { op: "task.update", task: t, state: "done", close: "not needed", ...round },
+      { op: "task.delete", task: t, ...round },
       { op: "task.landed", task: t, artifact: { kind: "run", id: "run-1" } },
     ];
     for (const way of ways) expect([way, refusal(await decision(way))]).toEqual([way, `T${t} is with ann since #${seen}, with round 1 open at ${HEAD}: nothing changed, look at it again and decide`]);
@@ -759,6 +762,15 @@ describe("a person's decision", () => {
     expect(refusal(await decision(approve(t, 1, HEAD), seen))).toBe(`T${t} is with ann since #${seen}: nothing changed, look at it again and decide`);
     expect(refusal(await decision({ op: "task.update", task: t, state: "done" }, seen))).toBeUndefined();
     expect(task(t)).toMatchObject({ state: "done", approvedBy: "jon" });
+  });
+
+  test("deleting names the round on the screen, and after a fresh look the task is gone", async () => {
+    const { t, seen } = await inReview();
+    await send("ann", { op: "task.update", task: t, state: "review", at: NEXT, on: task(t).assigned!.seq });
+    const now = `T${t} is with ann since #${seen}, with round 2 open at ${NEXT}: nothing changed, look at it again and decide`;
+    for (const at of [{}, { round: 1, at: HEAD }, { round: 2 }, { round: 2, at: HEAD }]) expect([at, refusal(await decision({ op: "task.delete", task: t, ...at }, seen))]).toEqual([at, now]);
+    expect(refusal(await decision({ op: "task.delete", task: t, round: 2, at: NEXT }, seen))).toBeUndefined();
+    expect(state().tasks.has(t)).toBe(false);
   });
 
   test("a task that was never reviewed is tied to its assignment too", async () => {

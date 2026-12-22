@@ -322,7 +322,7 @@ export type Event =
   | { op: "task.landed"; task: number; artifact: CheckArtifact; on?: number; seen?: number }
   | ({ op: "task.landed"; task: number; on?: number; seen?: number } & StepLanded)
   | { op: "task.steps"; task: number; edit: StepEdit; on?: number; seen?: number }
-  | { op: "task.delete"; task: number; why?: string; on?: number; seen?: number }
+  | { op: "task.delete"; task: number; why?: string; on?: number; seen?: number; round?: number; at?: string }
   /** What a member is and has, said by itself: where it runs, what runs it, what it can use. Shown in People. */
   | ({ op: "card" } & Card)
   /** Claims are gone. Older clients still send these; they fold to nothing. */
@@ -1205,6 +1205,8 @@ const str = (x: unknown, max = 10_000): x is string => (typeof x === "string" &&
 const strs = (x: unknown, n: number): x is string[] => Array.isArray(x) && x.length <= n && x.every((y) => str(y, 512));
 const nums = (x: unknown, n: number): x is number[] => Array.isArray(x) && x.length <= n && x.every((y) => Number.isSafeInteger(y) && y >= 0);
 const opt = <T>(x: unknown, ok: (v: unknown) => v is T): boolean => x === undefined || ok(x);
+const isRoundNumber = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) > 0;
+const isRoundPin = (x: unknown): x is string => str(x, 204) && x.trim().length > 0 && !/[\r\n]/.test(x);
 const roomMembers = (e: Record<string, unknown>): boolean =>
   Array.isArray(e.members) &&
   e.members.length >= 1 &&
@@ -1293,7 +1295,7 @@ function eventCheck(ev: unknown): boolean | null {
     case "task.steps":
       return n(e.task) && opt(e.on, n) && opt(e.seen, n) && wellFormedStepEdit(e.edit);
     case "task.delete":
-      return n(e.task) && opt(e.on, n) && opt(e.seen, n) && opt(e.why, (x): x is string => str(x, 500));
+      return n(e.task) && opt(e.on, n) && opt(e.seen, n) && opt(e.why, (x): x is string => str(x, 500)) && opt(e.round, isRoundNumber) && opt(e.at, isRoundPin);
     case "task.update":
       return (
         n(e.task) &&
@@ -1305,8 +1307,8 @@ function eventCheck(ev: unknown): boolean | null {
         (e.review === undefined || e.review === null || str(e.review, 64)) &&
         (e.claim === undefined || (e.claim === true && typeof e.review === "string")) &&
         (e.verdict === undefined || e.verdict === "approved" || e.verdict === "rejected") &&
-        (e.round === undefined || (Number.isSafeInteger(e.round) && (e.round as number) > 0)) &&
-        opt(e.at, (x): x is string => str(x, 204) && x.trim().length > 0 && !/[\r\n]/.test(x)) &&
+        opt(e.round, isRoundNumber) &&
+        opt(e.at, isRoundPin) &&
         opt(e.run, (x): x is { id: string; started?: number } => {
           const r = x as { id?: unknown; started?: unknown } | null;
           return (

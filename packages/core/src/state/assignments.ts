@@ -43,6 +43,7 @@ function outsiderMay(task: Frozen<Task>, ev: NumberedEvent, from: string): boole
 const ENDING_STATES = new Set(["landing", "done", "cancelled"]);
 
 function decides(ev: NumberedEvent): boolean {
+  if (ev.op === "task.delete") return true;
   if (ev.op === "task.landed") return !("step" in ev && ev.artifact);
   return ev.op === "task.update" && (ev.verdict !== undefined || (ev.state !== undefined && ENDING_STATES.has(ev.state)));
 }
@@ -50,7 +51,7 @@ function decides(ev: NumberedEvent): boolean {
 function decisionRefusal(numbered: number, task: Frozen<Task>, ev: NumberedEvent): string | null {
   if (!decides(ev)) return null;
   const open = openRound(task);
-  const sameRound = ev.op !== "task.update" || (open ? ev.round === open.n && (ev.at?.trim() || undefined) === open.at : ev.round === undefined);
+  const sameRound = (ev.op !== "task.update" && ev.op !== "task.delete") || (open ? ev.round === open.n && (ev.at?.trim() || undefined) === open.at : ev.round === undefined);
   if (ev.seen === seenBy(numbered, task) && sameRound) return null;
   const round = open ? `, with round ${open.n} open ${open.at ? `at ${open.at}` : "at no commit"}` : "";
   return `${withWhom(numbered, task)}${round}: nothing changed, look at it again and decide`;

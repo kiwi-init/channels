@@ -32,6 +32,7 @@ pub struct Refusal {
     error: String,
     fix: Option<String>,
     exit: Option<i32>,
+    ask: Option<kiwi_ipc::Question>,
 }
 
 impl From<Refusal> for Error {
@@ -40,6 +41,7 @@ impl From<Refusal> for Error {
             error: r.error,
             fix: r.fix,
             exit: r.exit,
+            ask: r.ask,
         }
     }
 }
@@ -213,7 +215,17 @@ pub fn attempt(
     });
     match answer {
         Ok(m) => Attempt::Finished(m),
-        Err(Error::Refused { error, fix, exit }) => Attempt::Refused(Refusal { error, fix, exit }),
+        Err(Error::Refused {
+            error,
+            fix,
+            exit,
+            ask,
+        }) => Attempt::Refused(Refusal {
+            error,
+            fix,
+            exit,
+            ask,
+        }),
         Err(why @ (Error::Io(_) | Error::Timeout | Error::NoDaemon(_) | Error::Busy(_))) => {
             Attempt::Lost { heard, why }
         }

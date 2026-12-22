@@ -25,7 +25,7 @@ enum Source {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Look {
+pub(super) struct Look {
     seen: i64,
     number: Option<i64>,
     at: i64,
@@ -120,6 +120,17 @@ impl Reads {
     }
 }
 
+impl Look {
+    pub(super) fn stated(seen: i64, round: Option<Round>) -> Look {
+        Look {
+            seen,
+            number: None,
+            at: 0,
+            source: Source::Task { round },
+        }
+    }
+}
+
 impl Looks {
     fn note(&mut self, task: i64, look: Look) {
         let looks = self.tasks.entry(task).or_default();
@@ -164,7 +175,22 @@ impl Looks {
                 .is_some_and(|l| l.number == Some(now))
     }
 
-    pub(super) fn round(&self, task: i64, started: i64) -> Option<Option<Round>> {
+    pub(super) fn stated(task: i64, look: Look) -> Looks {
+        Looks {
+            tasks: BTreeMap::from([(task, vec![look])]),
+            own: vec![],
+        }
+    }
+
+    pub(super) fn any(&self, task: i64, started: i64) -> bool {
+        self.last(task, started).is_some()
+    }
+
+    pub(super) fn round(&self, task: i64, started: i64) -> Option<Round> {
+        self.round_shown(task, started)?
+    }
+
+    pub(super) fn round_shown(&self, task: i64, started: i64) -> Option<Option<Round>> {
         self.tasks
             .get(&task)?
             .iter()
