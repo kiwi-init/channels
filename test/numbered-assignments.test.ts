@@ -2,6 +2,7 @@ import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import { EVENT_OPS_VERSION, type Event, type Message, NUMBERED_OPS, wellFormed } from "@kiwi/core/protocol.ts";
 import { fold, type FoldBase, type Roster, type Task } from "@kiwi/core/state.ts";
+import { seenBy } from "@kiwi/core/state/assignments.ts";
 
 const HEAD = "a".repeat(40);
 const NEXT = "b".repeat(40);
@@ -24,9 +25,10 @@ beforeEach(() => {
   log = [];
 });
 
-async function send(from: string, ev: Event, ops = NUMBERED_OPS): Promise<number> {
+async function raw(from: string, ev: Event, ops = NUMBERED_OPS): Promise<number> {
   seq++;
   const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "event" as const, body: "", ts: seq, ops, ev });
+  expect([ev, wellFormed(p)]).toEqual([ev, true]);
   log.push({ ...p, seq, rts: seq, sigOk: await verify(p) });
   return seq;
 }
@@ -39,6 +41,16 @@ const state = () => {
   expect([...resumed.tasks]).toEqual([...whole.tasks]);
   return whole;
 };
+const SEEN = ["task.update", "task.claim", "task.first", "task.delete", "task.wait", "task.wait.end", "task.landed", "task.steps"];
+const seenNow = (id: number): number => seenBy(state().numbered!, task(id));
+
+async function send(from: string, ev: Event, ops = NUMBERED_OPS): Promise<number> {
+  const now = fold(log, roster, seq);
+  const about = "task" in ev && ev.task !== undefined && SEEN.includes(ev.op) ? now.tasks.get(ev.task) : undefined;
+  if (now.numbered === null || !about || about.owner === from || "on" in ev || "seen" in ev) return raw(from, ev, ops);
+  return raw(from, { ...ev, seen: seenBy(now.numbered, about) } as Event, ops);
+}
+
 const task = (id: number) => state().tasks.get(id)!;
 const refusal = (at: number) => state().rejected.get(at);
 
@@ -176,7 +188,7 @@ describe("the task moves from ann to bob", () => {
         const before = structuredClone(task(t)) as Task;
         const ev = late.event(t, a);
         if (!numbered && "on" in ev) delete ev.on;
-        const at = await send("ann", ev);
+        const at = await raw("ann", ev);
         const now = structuredClone(task(t)) as Task;
         if (late.name === "saves a snapshot" && numbered) {
           expect(refusal(at)).toBeUndefined();
@@ -363,6 +375,108 @@ describe("a claim with an old number", () => {
     });
 });
 
+type Kind = { name: string; from: string; ev: (id: number) => Event; ready?: (id: number) => Promise<unknown>; review?: string; open?: true };
+const wait = (id: number) => send("owl", { op: "task.wait", task: id, reason: "a build" });
+const KINDS: Kind[] = [
+  { name: "a landing by the step's mover", from: "rev", ev: (id) => ({ op: "task.landed", task: id, step: "s1", note: "shipped" }) },
+  { name: "a wait on a step by its mover", from: "rev", ev: (id) => ({ op: "task.steps", task: id, edit: { kind: "wait", id: "s1", reason: "a build", ms: 60_000 } }) },
+  { name: "a step the lead adds", from: "owl", ev: (id) => ({ op: "task.steps", task: id, edit: { kind: "add", step: { words: "tell people" } } }) },
+  { name: "a wait the lead sets", from: "owl", ev: (id) => ({ op: "task.wait", task: id, reason: "a build" }) },
+  { name: "a wait the lead ends", from: "owl", ev: (id) => ({ op: "task.wait.end", task: id }), ready: wait },
+  { name: "a review its reviewer passes on", from: "rev", ev: (id) => ({ op: "task.update", task: id, review: "owl" }) },
+  { name: "a review someone takes", from: "rev", ev: (id) => ({ op: "task.update", task: id, review: "rev", claim: true }), review: "*", open: true },
+  { name: "a verdict", from: "rev", ev: (id) => ({ op: "task.update", task: id, state: "done", verdict: "approved", round: 2, at: NEXT }), open: true },
+  { name: "a cancel by the lead", from: "owl", ev: (id) => ({ op: "task.update", task: id, state: "cancelled", note: "no" }) },
+  { name: "a close by the lead", from: "owl", ev: (id) => ({ op: "task.update", task: id, state: "done", close: "not needed" }) },
+  { name: "a new title by the lead", from: "owl", ev: (id) => ({ op: "task.update", task: id, title: "Renamed" }) },
+  { name: "a new owner by the lead", from: "owl", ev: (id) => ({ op: "task.update", task: id, owner: "ann" }) },
+  { name: "a review the lead asks for", from: "owl", ev: (id) => ({ op: "task.update", task: id, state: "review", at: HEAD }) },
+  { name: "a first", from: "rev", ev: (id) => ({ op: "task.first", task: id }) },
+  { name: "a delete by the lead", from: "owl", ev: (id) => ({ op: "task.delete", task: id }) },
+];
+
+describe("what someone other than the owner sends counts for the owner they saw", () => {
+  async function reviewed(owner: string, id: number, on: number, at: string, round: number, approve: boolean) {
+    const h = await hold(owner, id, on);
+    await send(owner, { op: "task.update", task: id, state: "review", at, on: h });
+    if (approve) await send("rev", { op: "task.update", task: id, state: "done", verdict: "approved", round, at });
+  }
+
+  for (const kind of KINDS)
+    test(`${kind.name}: late after the next owner's work is refused whole, fresh works`, async () => {
+      await on();
+      const t = await send("owl", { op: "task.add", title: "Work", owner: "ann", review: kind.review ?? "rev", lander: "rev", steps: [{ words: "ship it", by: "rev" }] });
+      await reviewed("ann", t, t, HEAD, 1, true);
+      expect(task(t).state).toBe("landing");
+      const saw = seenNow(t);
+      await reviewed("bob", t, await give(t, "bob"), NEXT, 2, !kind.open);
+      await kind.ready?.(t);
+      const before = structuredClone(task(t)) as Task;
+      expect(before).toMatchObject({ owner: "bob", state: kind.open ? "review" : "landing" });
+      const late = await raw(kind.from, { ...kind.ev(t), seen: saw } as Event);
+      expect(refusal(late)).toMatch(/is with bob since #\d+: look at it again before you change it$/);
+      const bare = await raw(kind.from, kind.ev(t));
+      expect(refusal(bare)).toMatch(/is with bob since #\d+: look at it again before you change it$/);
+      const after = structuredClone(task(t)) as Task;
+      for (const x of [before, after]) {
+        delete x.clock;
+        delete x.touched;
+      }
+      expect(after).toEqual(before);
+      expect(refusal(await send(kind.from, kind.ev(t)))).toBeUndefined();
+    });
+
+  test("the agent that filed a task can't cancel it late, once someone else has it", async () => {
+    await on();
+    const t = await send("rev", { op: "task.add", title: "Work", review: "owl" });
+    const c = await send("ann", { op: "task.claim", task: t, hold: "ann-claims" });
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: c });
+    await send("owl", { op: "task.update", task: t, state: "doing", verdict: "rejected", round: 1, note: "tests" });
+    const cancel: Event = { op: "task.update", task: t, state: "cancelled", round: 1, note: "no" };
+    const saw = seenNow(t);
+    await give(t, "bob");
+    expect(refusal(await raw("rev", { ...cancel, seen: saw }))).toMatch(/is with bob since/);
+    expect(refusal(await send("rev", cancel))).toBeUndefined();
+    expect(task(t)).toMatchObject({ state: "done", cancelled: true });
+  });
+
+  test("a new session of the same owner doesn't stop its reviewer", async () => {
+    await on();
+    const t = await add("ann");
+    const a = await hold("ann", t, t);
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: a });
+    const saw = seenNow(t);
+    await hold("ann", t, a, "ann-second");
+    expect(refusal(await raw("rev", { op: "task.update", task: t, state: "done", verdict: "approved", round: 1, at: HEAD, seen: saw }))).toBeUndefined();
+    expect(task(t).state).toBe("done");
+  });
+
+  test("a claim sent again after the task changed hands and came free doesn't take it", async () => {
+    await on();
+    const t = await add();
+    const claim: Event = { op: "task.claim", task: t, hold: "ann-claims", seen: seenNow(t) };
+    expect(refusal(await raw("ann", claim))).toBeUndefined();
+    await give(t, "bob");
+    await send("owl", { op: "task.update", task: t, owner: null });
+    const again = await raw("ann", claim);
+    expect(refusal(again)).toBe(`T${t} is with nobody now: look at it again before you change it`);
+    expect(refusal(await raw("ann", { op: "task.claim", task: t, hold: "ann-again" }))).toBeDefined();
+    expect(task(t).owner).toBeUndefined();
+    expect(refusal(await send("ann", { ...claim, seen: seenNow(t) }))).toBeUndefined();
+  });
+
+  test("work on a free task doesn't count for the next time it is free", async () => {
+    await on();
+    const t = await add("ann");
+    await send("owl", { op: "task.update", task: t, owner: null });
+    const saw = seenNow(t);
+    await give(t, "bob");
+    await send("owl", { op: "task.update", task: t, owner: null });
+    expect(refusal(await raw("owl", { op: "task.update", task: t, title: "Late", seen: saw }))).toMatch(/is with nobody now/);
+    expect(refusal(await send("owl", { op: "task.update", task: t, title: "Fresh" }))).toBeUndefined();
+  });
+});
+
 describe("who may do what", () => {
   test("an agent claims a free task and can't take one through an update", async () => {
     await on();
@@ -447,4 +561,18 @@ test("the new events and fields are checked before they reach the fold", () => {
   expect(ok({ op: "numbered.set", on: "yes" })).toBe(false);
   expect(ok({ op: "task.update", task: 1, note: "n", on: 1.5 })).toBe(false);
   expect(ok({ op: "task.claim", task: 1, hold: "x" })).toBe(false);
+  for (const ev of [
+    { op: "task.update", note: "n" },
+    { op: "task.claim" },
+    { op: "task.first" },
+    { op: "task.delete" },
+    { op: "task.wait", reason: "a build" },
+    { op: "task.wait.end" },
+    { op: "task.landed", step: "s1" },
+    { op: "task.steps", edit: { kind: "remove", id: "s1" } },
+  ])
+    for (const field of ["on", "seen"]) {
+      expect([ev.op, ok({ ...ev, task: 1, [field]: 3 })]).toEqual([ev.op, true]);
+      expect([ev.op, field, ok({ ...ev, task: 1, [field]: "3" })]).toEqual([ev.op, field, false]);
+    }
 });

@@ -501,7 +501,11 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         break;
       }
       c.numbered = ev.on ? (c.numbered ?? m.seq) : null;
-      if (!ev.on) for (const t of tasks.values()) delete t.assigned;
+      if (!ev.on)
+        for (const t of tasks.values()) {
+          delete t.assigned;
+          delete t.freed;
+        }
       break;
     }
 
@@ -705,7 +709,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       else if (task.state === "landing") reject(`${taskId(task.id)} is approved: its lander lands it`);
       else if (task.owner && task.owner !== m.from && !departed(c, task.owner)) reject(`${taskId(task.id)} is owned by ${task.owner}`);
       else {
-        const wrong = claimRefusal(c.numbered, task, ev.on, m.from);
+        const wrong = claimRefusal(c.numbered, task, ev, { name: m.from, person: isPerson(member) });
         if (wrong) {
           reject(wrong);
           break;
@@ -729,8 +733,10 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
 
     case "task.delete": {
       const task = tasks.get(ev.task);
+      const late = task && holderRefusal(c.numbered, task, ev, { name: m.from, person: isPerson(member), lead: c.leads(member) });
       if (!task) reject(`no task ${taskId(ev.task)}`);
       else if (!isPerson(member) && !c.leads(member)) reject(`only a person or the lead deletes ${taskId(task.id)}`);
+      else if (late) reject(late);
       else tasks.delete(task.id);
       break;
     }
@@ -770,9 +776,11 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
 
     case "task.first": {
       const task = tasks.get(ev.task);
+      const late = task && holderRefusal(c.numbered, task, ev, { name: m.from, person: isPerson(member), lead: c.leads(member) });
       if (!task) reject(`no task ${taskId(ev.task)}`);
       else if (task.state === "done") reject(`${taskId(task.id)} is already done`);
       else if (!task.owner) reject(`${taskId(task.id)} has no owner to go first for`);
+      else if (late) reject(late);
       else task.first = m.seq;
       break;
     }

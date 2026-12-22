@@ -875,8 +875,10 @@ impl Cursor {
                     self.numbered = None;
                     let ids: Vec<i64> = self.tasks.keys().copied().collect();
                     for id in ids {
-                        if self.tasks[&id].assigned.is_some() {
-                            self.tasks.get_mut(&id).unwrap().assigned = None;
+                        if self.tasks[&id].assigned.is_some() || self.tasks[&id].freed.is_some() {
+                            let task = self.tasks.get_mut(&id).unwrap();
+                            task.assigned = None;
+                            task.freed = None;
                         }
                     }
                 }
@@ -1280,7 +1282,9 @@ impl Cursor {
                     .filter(|o| !o.is_empty() && *o != m.from && !self.departed(o))
                 {
                     self.no(seq, format!("{tid} is owned by {owner}"));
-                } else if let Some(w) = claim_refusal(self.numbered, task, ev.i64("on"), &m.from) {
+                } else if let Some(w) =
+                    claim_refusal(self.numbered, task, &ev, &m.from, is_person(&member))
+                {
                     self.no(seq, w);
                 } else {
                     let numbered = self.numbered;
@@ -1330,6 +1334,17 @@ impl Cursor {
                         seq,
                         format!("only a person or the lead deletes {}", task_id(id)),
                     );
+                } else if let Some(w) = holder_refusal(
+                    self.numbered,
+                    &self.tasks[&id],
+                    &ev,
+                    Sender {
+                        name: &m.from,
+                        person: is_person(&member),
+                        lead: self.leads(&member),
+                    },
+                ) {
+                    self.no(seq, w);
                 } else {
                     self.tasks.delete(&id);
                 }
@@ -1432,6 +1447,17 @@ impl Cursor {
                     self.no(seq, format!("{} is already done", task_id(id)));
                 } else if or_none(task.owner.as_deref()).is_none() {
                     self.no(seq, format!("{} has no owner to go first for", task_id(id)));
+                } else if let Some(w) = holder_refusal(
+                    self.numbered,
+                    task,
+                    &ev,
+                    Sender {
+                        name: &m.from,
+                        person: is_person(&member),
+                        lead: self.leads(&member),
+                    },
+                ) {
+                    self.no(seq, w);
                 } else {
                     self.tasks.get_mut(&id).unwrap().first = Some(seq);
                 }
@@ -1871,6 +1897,7 @@ impl Cursor {
             snapshot: None,
             wait: None,
             assigned: None,
+            freed: None,
             past: None,
         };
         if let Some(steps) = &steps {

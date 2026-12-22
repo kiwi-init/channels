@@ -16,7 +16,7 @@ pub struct Sender<'a> {
     pub lead: bool,
 }
 
-const NOTE_FIELDS: [&str; 4] = ["op", "task", "on", "note"];
+const NOTE_FIELDS: [&str; 5] = ["op", "task", "on", "seen", "note"];
 const VERDICT_FIELDS: [&str; 6] = ["state", "verdict", "round", "at", "body", "runs"];
 const REVIEW_FIELDS: [&str; 2] = ["review", "claim"];
 const WAY_OUT_FIELDS: [&str; 2] = ["state", "round"];
@@ -36,6 +36,22 @@ pub fn assignment_of(numbered: Option<i64>, task: &Task) -> Option<i64> {
     let switch = numbered?;
     owner_of(task)?;
     Some(task.assigned.as_ref().map_or(switch, |a| a.seq))
+}
+
+pub fn seen_by(numbered: i64, task: &Task) -> i64 {
+    let had_owner = owner_of(task).is_some() || task.left_by.is_some();
+    task.assigned
+        .as_ref()
+        .map(|a| a.since)
+        .or(task.freed)
+        .unwrap_or(if had_owner { numbered } else { task.id })
+}
+
+fn moved_on(numbered: i64, task: &Task) -> String {
+    format!(
+        "{}: look at it again before you change it",
+        with_whom(numbered, task)
+    )
 }
 
 fn with_whom(numbered: i64, task: &Task) -> String {
@@ -84,13 +100,13 @@ pub fn holder_refusal(numbered: Option<i64>, task: &Task, ev: &Ev, from: Sender)
     if ev.has("on") {
         return Some(with_whom(switch, task));
     }
-    if from.lead || outsider_may(task, ev, from.name) {
-        return None;
+    if !from.lead && !outsider_may(task, ev, from.name) {
+        return Some(match owner_of(task) {
+            Some(_) => with_whom(switch, task),
+            None => format!("{} has no owner: claim it first", task_id(task.id)),
+        });
     }
-    Some(match owner_of(task) {
-        Some(_) => with_whom(switch, task),
-        None => format!("{} has no owner: claim it first", task_id(task.id)),
-    })
+    (ev.i64("seen") != Some(seen_by(switch, task))).then(|| moved_on(switch, task))
 }
 
 pub fn moves(task: &Task, owner: Option<Option<&str>>) -> bool {
@@ -171,14 +187,18 @@ pub fn judge_refusal(
 pub fn claim_refusal(
     numbered: Option<i64>,
     task: &Task,
-    on: Option<i64>,
+    ev: &Ev,
     from: &str,
+    person: bool,
 ) -> Option<String> {
     let switch = numbered?;
     if owner_of(task) == Some(from) {
-        return hold_refusal(numbered, task, on, from);
+        return hold_refusal(numbered, task, ev.i64("on"), from);
     }
-    on.map(|_| with_whom(switch, task))
+    if ev.has("on") {
+        return Some(with_whom(switch, task));
+    }
+    (!person && ev.i64("seen") != Some(seen_by(switch, task))).then(|| moved_on(switch, task))
 }
 
 pub fn hold_refusal(
@@ -239,6 +259,7 @@ pub fn reassign(
     place: Option<TaskPlace>,
 ) {
     remember(numbered, task);
+    task.freed = owner.is_none().then_some(seq);
     task.assigned = owner.map(|_| Assigned {
         seq,
         since: seq,
