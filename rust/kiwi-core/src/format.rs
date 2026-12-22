@@ -118,6 +118,7 @@ const QUIET_OPS: &[&str] = &[
     "spec.set",
     "doc.open",
     "task.snapshot",
+    "task.hold",
     "turn",
 ];
 
@@ -1028,6 +1029,7 @@ pub fn describe_event_with(
             );
             say("task.snapshot", &[("task", &task()), ("where", &where_)])
         }
+        "task.hold" => say("task.hold", &[("task", &task())]),
         "task.landed" => {
             let artifact = ev.get("artifact").cloned().unwrap_or(Value::Null);
             match ev.get("step") {
@@ -1230,6 +1232,14 @@ pub fn describe_event_with(
                 "review.reset.on"
             } else {
                 "review.reset.off"
+            },
+            &[],
+        ),
+        "numbered.set" => say(
+            if t("on") {
+                "numbered.on"
+            } else {
+                "numbered.off"
             },
             &[],
         ),

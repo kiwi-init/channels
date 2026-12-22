@@ -9,6 +9,7 @@ import { fieldOf, missed, textWhy, watchMisses } from "./text-limit.ts";
 import { wellFormedStepEdit, wellFormedStepLanded, wellFormedStepSpecs, type StepEdit, type StepLanded, type StepSpec } from "./steps.ts";
 import { DEVICE_LIST_MAX, type DeviceLink } from "./devices.ts";
 import { wellFormedSnapshot, type SnapshotFacts } from "./task-snapshot.ts";
+import { isHoldId, isTaskPlace, type TaskPlace } from "./task-place.ts";
 import { cleanPersona, type Persona } from "./personality.ts";
 import { permissionChoices, wellFormedPermission, wellFormedPermReply, wellFormedSettled, type PermissionReply, type PermissionSettled, type PermissionShown } from "./permission.ts";
 
@@ -282,7 +283,8 @@ export type Event =
    * worked on it). Logs from older clients may also carry `after`, `needs` and `handoff`: they're ignored.
    */
   | { op: "task.add"; title: string; detail?: string; owner?: string; review?: string; issue?: IssueRef; from?: number; then?: Landing; steps?: StepSpec[]; lander?: string; needs?: string[] }
-  | { op: "task.claim"; task: number }
+  | { op: "task.claim"; task: number; hold?: string; place?: TaskPlace; on?: number }
+  | { op: "task.hold"; task: number; on: number; hold: string; place?: TaskPlace }
   | {
       op: "task.update";
       task: number;
@@ -308,16 +310,17 @@ export type Event =
       close?: string;
       runs?: number[];
       kept?: KeptEvidence;
+      on?: number;
     }
   | { op: "task.first"; task: number }
   | { op: "task.nudge"; task: number; mover: string; since: number; step: NudgeStep; day?: number; wake?: WakeSeen; waited?: string }
-  | { op: "task.wait"; task: number; reason: string; until?: number }
-  | { op: "task.wait.end"; task: number }
+  | { op: "task.wait"; task: number; reason: string; until?: number; on?: number }
+  | { op: "task.wait.end"; task: number; on?: number }
   | { op: "task.wake"; task: number; mover: string; since: number; got: WakeGot }
-  | ({ op: "task.snapshot"; task: number } & SnapshotFacts)
-  | { op: "task.landed"; task: number; artifact: CheckArtifact }
-  | ({ op: "task.landed"; task: number } & StepLanded)
-  | { op: "task.steps"; task: number; edit: StepEdit }
+  | ({ op: "task.snapshot"; task: number; on?: number } & SnapshotFacts)
+  | { op: "task.landed"; task: number; artifact: CheckArtifact; on?: number }
+  | ({ op: "task.landed"; task: number; on?: number } & StepLanded)
+  | { op: "task.steps"; task: number; edit: StepEdit; on?: number }
   | { op: "task.delete"; task: number; why?: string }
   /** What a member is and has, said by itself: where it runs, what runs it, what it can use. Shown in People. */
   | ({ op: "card" } & Card)
@@ -381,6 +384,7 @@ export type Event =
   | { op: "landing.set"; then: Landing | null; steps?: StepSpec[] }
   | { op: "merges.set"; by: Merger }
   | { op: "review.reset.set"; on: boolean }
+  | { op: "numbered.set"; on: boolean }
   /** Whether a person's decision closes only from its card (a tap, or words typed into the card) while a reply typed in the chat stays a reply. */
   | { op: "asks.tap.set"; on: boolean }
   | { op: "main.lead.set"; on: boolean }
@@ -499,6 +503,7 @@ const QUIET_OPS: ReadonlySet<string> = new Set([
   "spec.set",
   "doc.open",
   "task.snapshot",
+  "task.hold",
   "turn",
 ]);
 
@@ -886,6 +891,7 @@ export const PROOF_LABEL_MAX_LENGTH = 80;
 export const PROOF_MAX = 50;
 export const CHECKPOINT_MAX_LENGTH = 4000;
 export const HANDOVER_CHECKPOINT_OPS = 34;
+export const NUMBERED_OPS = 38;
 export const REVIEW_SUMMARY_MAX_LENGTH = 4000;
 export const DECISION_KINDS = ["intent", "taste", "irreversible", "scope", "choice"] as const;
 export type DecisionKind = (typeof DECISION_KINDS)[number];
@@ -1034,7 +1040,7 @@ export interface NewerEvent {
 
 export type WirePayload = Omit<Payload, "ev"> & { ev?: Event | NewerEvent };
 
-export const EVENT_OPS_VERSION = 36;
+export const EVENT_OPS_VERSION = 37;
 
 export const OPS_PARAM = "ops";
 
@@ -1257,6 +1263,9 @@ function eventCheck(ev: unknown): boolean | null {
         opt(e.needs, isNeeds)
       );
     case "task.claim":
+      return n(e.task) && opt(e.hold, isHoldId) && opt(e.place, isTaskPlace) && opt(e.on, n);
+    case "task.hold":
+      return n(e.task) && n(e.on) && isHoldId(e.hold) && opt(e.place, isTaskPlace);
     case "task.first":
       return n(e.task);
     case "task.nudge":
@@ -1270,17 +1279,17 @@ function eventCheck(ev: unknown): boolean | null {
         (e.waited === undefined || (e.step !== 0 && str(e.waited, TASK_WAIT_REASON_MAX) && e.waited.trim().length > 0))
       );
     case "task.wait":
-      return n(e.task) && str(e.reason, TASK_WAIT_REASON_MAX) && e.reason.trim().length > 0 && !/[\r\n]/.test(e.reason) && (e.until === undefined || n(e.until));
+      return n(e.task) && str(e.reason, TASK_WAIT_REASON_MAX) && e.reason.trim().length > 0 && !/[\r\n]/.test(e.reason) && (e.until === undefined || n(e.until)) && opt(e.on, n);
     case "task.wait.end":
-      return n(e.task);
+      return n(e.task) && opt(e.on, n);
     case "task.wake":
       return n(e.task) && str(e.mover, 64) && e.mover.length > 0 && n(e.since) && WAKE_GOTS.some((g) => g === e.got);
     case "task.snapshot":
-      return n(e.task) && wellFormedSnapshot(e);
+      return n(e.task) && opt(e.on, n) && wellFormedSnapshot(e);
     case "task.landed":
-      return n(e.task) && (e.step === undefined ? wellFormedArtifact(e.artifact) : wellFormedStepLanded(e));
+      return n(e.task) && opt(e.on, n) && (e.step === undefined ? wellFormedArtifact(e.artifact) : wellFormedStepLanded(e));
     case "task.steps":
-      return n(e.task) && wellFormedStepEdit(e.edit);
+      return n(e.task) && opt(e.on, n) && wellFormedStepEdit(e.edit);
     case "task.delete":
       return n(e.task) && opt(e.why, (x): x is string => str(x, 500));
     case "task.update":
@@ -1316,6 +1325,7 @@ function eventCheck(ev: unknown): boolean | null {
         (e.runs === undefined || (e.verdict === "approved" && Array.isArray(e.runs) && e.runs.length <= 50 && e.runs.every((r) => Number.isSafeInteger(r) && (r as number) > 0))) &&
         (e.close === undefined || (e.state === "done" && e.verdict === undefined && str(e.close, 500) && e.close.trim().length > 0)) &&
         opt(e.kept, isKeptEvidence) &&
+        opt(e.on, n) &&
         opt(e.proof, (x): x is { url: string; label?: string } => {
           const p = x as { url?: unknown; label?: unknown } | null;
           return (
@@ -1453,6 +1463,7 @@ function eventCheck(ev: unknown): boolean | null {
     case "landing.set":
       return (e.then === null || isLanding(e.then)) && (e.steps === undefined || (e.then === null && wellFormedStepSpecs(e.steps)));
     case "review.reset.set":
+    case "numbered.set":
     case "asks.tap.set":
     case "main.lead.set":
       return typeof e.on === "boolean";

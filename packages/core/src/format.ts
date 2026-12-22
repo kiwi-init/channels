@@ -216,6 +216,8 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
       return say(`task.wake.${ev.got}`, { task: task(ev.task), name: inlineText(ev.mover, 40) });
     case "task.snapshot":
       return say("task.snapshot", { task: task(ev.task), where: `${ev.branch ? inlineText(ev.branch, 80) : "detached HEAD"} at ${ev.head.slice(0, 9)} in ${inlineText(ev.path, 120)}` });
+    case "task.hold":
+      return say("task.hold", { task: task(ev.task) });
     case "task.landed":
       if (!("step" in ev)) return say("task.landed", { task: task(ev.task), at: artifactWords(ev.artifact) });
       return ev.artifact
@@ -289,6 +291,8 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
       return say("quiet.set", { time: spanText(ev.minutes * 60_000) });
     case "review.reset.set":
       return ev.on ? say("review.reset.on") : say("review.reset.off");
+    case "numbered.set":
+      return ev.on ? say("numbered.on") : say("numbered.off");
     case "asks.tap.set":
       return ev.on ? say("asks.tap.on") : say("asks.tap.off");
     case "main.lead.set":

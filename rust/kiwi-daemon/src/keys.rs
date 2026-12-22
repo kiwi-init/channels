@@ -373,13 +373,13 @@ mod tests {
         let d = keys.dial(&seat, 7).unwrap();
         assert_eq!(
             d.url,
-            format!("wss://relay.example/v1/rooms/{room}/ws?since=7&ops=36")
+            format!("wss://relay.example/v1/rooms/{room}/ws?since=7&ops=37")
         );
         let pk = kiwi_proto::auth::verify_request(
             &d.protocols[1],
             &room,
             "GET",
-            "/ws?since=7&ops=36",
+            "/ws?since=7&ops=37",
             "",
             crate::store::now_ms() as f64,
         );

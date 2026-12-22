@@ -650,6 +650,16 @@ pub enum Event {
         #[serde(flatten)]
         rest: Map<String, Value>,
     },
+    #[serde(rename = "task.hold")]
+    TaskHold {
+        task: u64,
+        on: u64,
+        hold: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<Value>,
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     /// A task landed: an artifact, or (with `step`) one of its landing steps.
     #[serde(rename = "task.landed")]
     TaskLanded {
@@ -1268,6 +1278,12 @@ pub enum Event {
         #[serde(flatten)]
         rest: Map<String, Value>,
     },
+    #[serde(rename = "numbered.set")]
+    NumberedSet {
+        on: bool,
+        #[serde(flatten)]
+        rest: Map<String, Value>,
+    },
     #[serde(rename = "lead.duty")]
     LeadDuty {
         to: String,
@@ -1299,6 +1315,7 @@ pub const KNOWN_OPS: &[&str] = &[
     "task.wait.end",
     "task.wake",
     "task.snapshot",
+    "task.hold",
     "task.landed",
     "task.steps",
     "task.delete",
@@ -1340,6 +1357,7 @@ pub const KNOWN_OPS: &[&str] = &[
     "landing.set",
     "merges.set",
     "review.reset.set",
+    "numbered.set",
     "asks.tap.set",
     "main.lead.set",
     "checkpoint.daily.set",
@@ -1432,6 +1450,7 @@ impl Event {
             Event::TaskWaitEnd { .. } => "task.wait.end",
             Event::TaskWake { .. } => "task.wake",
             Event::TaskSnapshot { .. } => "task.snapshot",
+            Event::TaskHold { .. } => "task.hold",
             Event::TaskLanded { .. } => "task.landed",
             Event::TaskSteps { .. } => "task.steps",
             Event::TaskDelete { .. } => "task.delete",
@@ -1473,6 +1492,7 @@ impl Event {
             Event::LandingSet { .. } => "landing.set",
             Event::MergesSet { .. } => "merges.set",
             Event::ReviewResetSet { .. } => "review.reset.set",
+            Event::NumberedSet { .. } => "numbered.set",
             Event::AsksTapSet { .. } => "asks.tap.set",
             Event::MainLeadSet { .. } => "main.lead.set",
             Event::CheckpointDailySet { .. } => "checkpoint.daily.set",

@@ -485,7 +485,7 @@ mod tests {
             let seq = self.msgs.len() as i64 + 1;
             let mut m = json!({
                 "v": 1, "id": format!("s{seq}"), "from": from, "kind": kind, "body": body,
-                "ts": T0 + seq * 1000, "ops": 36, "pk": format!("pk-{from}"), "seq": seq,
+                "ts": T0 + seq * 1000, "ops": 37, "pk": format!("pk-{from}"), "seq": seq,
                 "rts": T0 + seq * 1000, "sigOk": true,
             });
             for (k, v) in extra.as_object().unwrap() {
