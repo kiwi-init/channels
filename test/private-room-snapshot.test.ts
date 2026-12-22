@@ -8,8 +8,10 @@ import { AgentSession, runAgent } from "../src/agent.ts";
 import { saveIdentity } from "../src/config.ts";
 import { openOwnerSession } from "../src/owner.ts";
 import { startRelay } from "../src/relay/bun.ts";
+import { OPEN_POLICY } from "../src/relay/policy.ts";
+import { fold, rosterOf, type FoldBase } from "@kiwi/core/state.ts";
 import { OldRoom } from "./old-rooms.ts";
-import { joinAgent, pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
+import { joinAgent, pairComputer, setupChannel, storeSnapshot, type OwnerSetup } from "./owner.ts";
 
 setDefaultTimeout(60_000);
 
@@ -35,7 +37,7 @@ beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), "kiwi-private-home-"));
   was = process.env.KIWI_HOME;
   process.env.KIWI_HOME = home;
-  server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir });
+  server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, policy: { ...OPEN_POLICY, bytesPerChannel: 20_000 } });
   s = await setupChannel(server.url.origin);
   const computer = await pairComputer(s.person);
   inside = await joinAgent(s, "wren", computer);
@@ -75,4 +77,42 @@ test("the published base holds nothing from a private room a member read on the 
   const { messages } = await runAgent(member.state());
   expect(privateTextIn(JSON.stringify(messages))).toEqual([LETTER, PRIVATE_ASK, ROOM_NAME]);
   expect(privateTextIn(await published())).toEqual([]);
+});
+
+async function leakedSnapshot(): Promise<FoldBase> {
+  const { messages } = await inside.ch.history(0);
+  const kept: { base?: FoldBase } = {};
+  fold(messages, rosterOf(await s.ownerCh.members()), Date.now(), null, null, null, (b) => void (kept.base = b));
+  if (!kept.base) throw new Error("no base");
+  expect(privateTextIn(JSON.stringify(kept.base))).toEqual([LETTER, PRIVATE_ASK, ROOM_NAME]);
+  await storeSnapshot(s, kept.base);
+  return kept.base;
+}
+
+test("the app rebuilds an unverified snapshot from the whole log", async () => {
+  await leakedSnapshot();
+  await s.ownerCh.send("one more");
+  expect(await runAgent(s.ownerCh.fx.snapshotIfDue(1))).toBeGreaterThan(0);
+  const next = await runAgent(s.ownerCh.fx.relaySnapshot());
+  expect(next?.publicOnly).toBe(true);
+  expect(next?.tasks.map((t) => t.title)).toEqual(["Water the plants"]);
+  expect(privateTextIn(JSON.stringify(next))).toEqual([]);
+});
+
+test("a channel whose start is gone carries its board on without message text", async () => {
+  const leaked = await leakedSnapshot();
+  let sent = 0;
+  while (sent < 80 && (await s.ownerCh.history(0)).first === 1) await s.ownerCh.send(`m${sent++} ${"x".repeat(400)}`);
+  expect((await s.ownerCh.history(0)).first).toBeGreaterThan(1);
+  for (const round of [1, 2]) {
+    await s.ownerCh.send(`round ${round}`);
+    expect(await runAgent(s.ownerCh.fx.snapshotIfDue(1))).toBeGreaterThan(leaked.n);
+    const next = await runAgent(s.ownerCh.fx.relaySnapshot());
+    expect(next?.publicOnly).toBeUndefined();
+    expect(next?.tasks.map((t) => t.title)).toEqual(["Water the plants"]);
+    expect(privateTextIn(JSON.stringify(next))).toEqual([]);
+  }
+  const agent = new AgentSession("ch", { ...outside.ch.access, relay: s.relay, code: s.code }, outside.id, () => {});
+  const { state } = await runAgent(agent.state());
+  expect([...state.tasks.values()].map((t) => t.title)).toEqual(["Water the plants"]);
 });

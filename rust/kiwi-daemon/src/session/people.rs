@@ -96,7 +96,7 @@ pub fn wipe_channel(home: &Path, alias: &str) -> Result<(), String> {
         .and_then(Value::as_str)
     {
         rm_dir(&identity_dir(home, room));
-        for suffix in ["", ".seq", ".base"] {
+        for suffix in ["", ".seq", ".base", ".form", ".aside", ".base.aside"] {
             rm_file(&home.join("cache").join(format!("{room}.jsonl{suffix}")));
         }
         rm_dir(&home.join("downloads").join(room));

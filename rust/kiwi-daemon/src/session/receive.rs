@@ -8,7 +8,7 @@ use kiwi_core::private_room::{self, RoomCache};
 use kiwi_core::room_rules::RoomLetter;
 use kiwi_core::wire::{self, Message, SealedMark};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One session's reading state (ChannelCore's roomKeys, memberRooms, malformed, hidden).
 pub struct Reader {
@@ -18,6 +18,7 @@ pub struct Reader {
     pub malformed: BTreeSet<i64>,
     /// Seqs in a private room this seat can't open.
     pub hidden: BTreeSet<i64>,
+    pub letters: BTreeMap<i64, Message>,
 }
 
 impl Reader {
@@ -31,6 +32,7 @@ impl Reader {
             rooms,
             malformed: BTreeSet::new(),
             hidden: BTreeSet::new(),
+            letters: BTreeMap::new(),
         }
     }
 
@@ -57,10 +59,11 @@ impl Reader {
     }
 
     /// unseal: a `room.msg` letter opened with its room key; anything else as is.
-    fn unseal(&mut self, m: Message) -> Option<Message> {
+    pub(crate) fn unseal(&mut self, m: Message) -> Option<Message> {
         if m.op() != Some("room.msg") {
             return Some(m);
         }
+        self.letters.insert(m.seq, m.clone());
         let letter: Option<RoomLetter> =
             m.ev.as_ref()
                 .and_then(|ev| serde_json::from_value(ev.clone()).ok());

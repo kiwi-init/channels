@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Channel } from "@kiwi/core/client.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
+import type { Message } from "@kiwi/core/protocol.ts";
 import { AgentSession, runAgent } from "../src/agent.ts";
+import { appendCache } from "../src/config.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
 import { OldRoom } from "./old-rooms.ts";
@@ -40,11 +42,21 @@ beforeEach(async () => {
   const computer = await pairComputer(s.person);
   inside = await joinAgent(s, "wren", computer);
   outside = await joinAgent(s, "finch", computer);
+});
+
+async function makeRoom(): Promise<void> {
   const room = new OldRoom(s.ownerCh, s.roomId);
   await room.seal(ROOM_NAME, [pick(s.owner), pick(inside.id)]);
   const asked = await room.letter(s.owner, LETTER);
   await s.ownerCh.send("", { re: [asked], ev: { op: "task.add", title: "Water the plants" } });
-});
+}
+
+async function chatter(n: number): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    if (i % 20 === 0) setSystemTime(Date.now() + 61_000);
+    await s.ownerCh.send(`hello all ${i}`);
+  }
+}
 
 afterEach(() => {
   setSystemTime();
@@ -67,26 +79,78 @@ async function privateTextSeenBy(seat: Seat): Promise<string[]> {
 const trimmed = () => existsSync(join(home, "cache", `${s.roomId}.jsonl.base`));
 
 test("an agent outside a private room sees none of it when it reads alone", async () => {
+  await makeRoom();
   expect(await privateTextSeenBy(outside)).toEqual([]);
 });
 
 test("an agent outside a private room sees none of it after a member read on the same computer", async () => {
+  await makeRoom();
   expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
   expect(trimmed()).toBe(false);
   expect(await privateTextSeenBy(outside)).toEqual([]);
 });
 
 test("an agent outside a private room sees none of it after a member's cache was trimmed", async () => {
-  for (let i = 0; i < 850; i++) {
-    if (i % 20 === 0) setSystemTime(Date.now() + 61_000);
-    await s.ownerCh.send(`hello all ${i}`);
-  }
+  await chatter(850);
+  await makeRoom();
   await privateTextSeenBy(inside);
   expect(trimmed()).toBe(true);
   expect(await privateTextSeenBy(outside)).toEqual([]);
 });
 
 test("a member still reads the private room after an agent outside it read first", async () => {
+  await makeRoom();
   await privateTextSeenBy(outside);
   expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
+});
+
+test("a room made early keeps its messages through long chatter, for its member only", async () => {
+  await makeRoom();
+  await chatter(850);
+  expect(await privateTextSeenBy(outside)).toEqual([]);
+  expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
+  expect(trimmed()).toBe(false);
+  expect(await privateTextSeenBy(outside)).toEqual([]);
+});
+
+test("a fresh home replays a sealed channel instead of starting at its snapshot", async () => {
+  await makeRoom();
+  await chatter(5);
+  expect(await runAgent(s.ownerCh.fx.snapshotIfDue(1))).toBeGreaterThan(0);
+  expect((await runAgent(s.ownerCh.fx.relaySnapshot()))?.publicOnly).toBe(true);
+  expect(await privateTextSeenBy(outside)).toEqual([]);
+  expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
+  expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
+});
+
+const cacheFile = (end = "") => join(home, "cache", `${s.roomId}.jsonl${end}`);
+
+async function oldCache(): Promise<Message[]> {
+  const { messages } = await inside.ch.history(0);
+  appendCache(s.roomId, messages);
+  expect(readFileSync(cacheFile(), "utf8")).toContain(LETTER);
+  return messages;
+}
+
+test("an old cache is replaced once the relay replayed everything", async () => {
+  await makeRoom();
+  await oldCache();
+  expect(await privateTextSeenBy(outside)).toEqual([]);
+  expect(existsSync(cacheFile(".aside"))).toBe(false);
+  expect(readFileSync(cacheFile(), "utf8")).not.toContain(LETTER);
+  expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
+});
+
+test("an old cache stays set aside while the relay is away", async () => {
+  await makeRoom();
+  await oldCache();
+  server.stop(true);
+  expect(
+    await privateTextSeenBy(outside).then(
+      () => "read",
+      () => "refused",
+    ),
+  ).toBe("refused");
+  expect(existsSync(cacheFile())).toBe(false);
+  expect(readFileSync(cacheFile(".aside"), "utf8")).toContain(LETTER);
 });

@@ -9,8 +9,10 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import type { DaemonPeek } from "../daemon/protocol.ts";
 import { seatHolds, seatRefusal } from "../hold.ts";
 import { daemonMark, daemonPeek } from "../daemon/rpc.ts";
-import { decodedWhole, GENERAL_ROOM, knownOp, olderRules, outgrown, PAGE_LIMIT, type Message } from "@kiwi/core/protocol.ts";
+import { GENERAL_ROOM, knownOp, olderRules, outgrown, PAGE_LIMIT, type Message } from "@kiwi/core/protocol.ts";
+import { coversSealed, publicBoard, verifiedPublic } from "@kiwi/core/public-base.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
+import { publicView } from "@kiwi/core/room-rules.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
 import { findRoom, fold, nextExpiry, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
 import { LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
@@ -33,6 +35,9 @@ interface LastFold {
   state: ChannelState;
 }
 const UNREAD_KEPT = 800;
+
+const PRIVATE_KEPT = "Some older private messages could not be loaded. They are still on this computer, set aside.";
+const PRIVATE_GONE = "Some older private messages could not be loaded: this channel's history here is partial.";
 
 const NOT_A_MEMBER = " isn't a member";
 
@@ -63,6 +68,8 @@ export class SessionState {
   private daemonLive = false;
   protected base: FoldBase | null = null;
   protected partial = false;
+  private aside = false;
+  private readonly letters: ReadonlyMap<number, Message>;
   private replayed: { page: WholeLog | null } | null = null;
   private folded: ChannelState | null = null;
   private lastFold: LastFold | null = null;
@@ -79,9 +86,10 @@ export class SessionState {
     const store = (): DocStore => (kept ??= fileDocStore(docsDir(this.ch.roomId, identity.name), { roomId: this.ch.roomId, sk: identity.sk }));
     const docStore: DocStore = { load: (th) => store().load(th), save: async (th, saved) => (saved.unsent ? undefined : store().save(th, saved)) };
     this.ch = new Channel(cfg, cfg.relay, identity, persist, { keepInfo: true, docStore });
+    this.letters = this.ch.keepLetters();
     this.opened = seatHolds(loadConfig(), alias, identity.name);
     this.ch.onSent = (seq, m) => {
-      if (m && this.log && seq === lastSeq(this.log) + 1) this.log = [...this.log, m];
+      if (m && this.log && seq === this.heldTo(this.log) + 1) this.log = [...this.log, m];
       else this.owed = Math.max(this.owed, seq);
     };
   }
@@ -118,15 +126,50 @@ export class SessionState {
     return Effect.gen({ self: this }, function* () {
       const one = yield* Effect.orElseSucceed(this.ch.fx.page(0, 1), () => []);
       const all = one[0]?.seq === 1 ? yield* Effect.orElseSucceed(this.ch.fx.history(0), () => null) : null;
-      const page = all && decodedWhole(all) ? all : null;
+      const page = all?.whole ? all : null;
       this.replayed = { page };
       return page;
     });
   }
 
+  private heldTo(log: readonly Message[]): number {
+    return Math.max(lastSeq(log), ...this.letters.keys());
+  }
+
+  private sharedForm(log: readonly Message[], above: number): Message[] {
+    return [...publicView(log), ...this.letters.values()].filter((m) => m.seq > above).sort((a, b) => a.seq - b.seq);
+  }
+
+  missingPrivate(): string | null {
+    if (this.aside) return PRIVATE_KEPT;
+    return this.base?.secret?.some(([, r]) => r.meta) ? PRIVATE_GONE : null;
+  }
+
+  private readonly openRows = Effect.fn("AgentSession.opened")({ self: this }, function* (this: SessionState, rows: readonly Message[]) {
+    const out: Message[] = [];
+    for (const row of rows) {
+      const m = row.ev?.op?.startsWith("room.") ? yield* this.ch.fx.unseal(row) : row;
+      if (m) out.push(m.ev?.op?.startsWith("room.") ? yield* this.ch.fx.settle(m) : m);
+    }
+    return out;
+  });
+
+  private readonly replayPrivate = Effect.fn("AgentSession.replayPrivate")({ self: this }, function* (this: SessionState) {
+    if (!this.aside && !(this.base && coversSealed(this.base))) return;
+    const page = yield* this.wholeLog();
+    if (!page) return;
+    yield* (yield* Cache).restore(this.cfg.roomId, this.sharedForm(page.messages, 0));
+    this.saved = this.heldTo(page.messages);
+    this.base = null;
+    this.partial = false;
+    this.aside = false;
+    this.log = page.messages;
+  });
+
   readonly sync = Effect.fn("AgentSession.sync")({ self: this }, function* (this: SessionState, peeked?: DaemonPeek | null) {
     const cache = yield* Cache;
     if (!this.log) {
+      const aside = yield* cache.aside(this.cfg.roomId);
       const cached = yield* cache.read(this.cfg.roomId);
       const base = yield* cache.base(this.cfg.roomId);
       if (outgrownCache(cached, base)) {
@@ -135,31 +178,40 @@ export class SessionState {
         this.log ??= [];
       } else {
         this.saved = Math.max(this.saved, lastSeq(cached));
-        this.log ??= cached;
-        this.base ??= base && (yield* this.ch.fx.openRooms(base));
-        for (const m of cached) if (m.ev?.op?.startsWith("room.")) yield* this.ch.fx.settle(m);
+        const openedBase = base && (yield* this.ch.fx.openRooms(base));
+        const log = yield* this.openRows(cached);
+        if (!this.log) {
+          this.log = log;
+          this.base ??= openedBase;
+          this.partial ||= !!base && coversSealed(base);
+        }
       }
+      this.aside ||= aside;
     }
+    yield* this.replayPrivate();
     const replaced = this.base && olderRules(this.base) ? yield* this.wholeLog() : null;
     if (replaced) {
       this.base = null;
       this.log = replaced.messages;
-      this.saved = lastSeq(replaced.messages);
-      yield* cache.replace(this.cfg.roomId, replaced.messages);
+      this.saved = this.heldTo(replaced.messages);
+      yield* cache.replace(this.cfg.roomId, this.sharedForm(replaced.messages, 0));
       yield* cache.dropBase(this.cfg.roomId);
     }
     const look = yield* Look;
     const seen = peeked === undefined ? yield* this.peek() : peeked;
-    const first = this.log[0]?.seq;
-    const holed = first !== undefined && first > (this.base?.n ?? 0) + 1;
-    const current = !holed && seen !== null && seen.head <= lastSeq(this.log) && lastSeq(this.log) >= this.owed;
-    if (!current && (holed || !look?.fetched.has(this) || lastSeq(this.log) < this.owed)) {
-      const offered = !this.base && (first === undefined || first > 1) ? yield* Effect.orElseSucceed(this.ch.fx.snapshot(), () => null) : null;
-      const whole = offered && olderRules(offered) ? yield* this.wholeLog() : null;
-      const fetched = whole ? null : offered;
+    const low = this.base?.n ?? 0;
+    const start = Math.min(this.log[0]?.seq ?? Infinity, ...[...this.letters.keys()].filter((seq) => seq > low));
+    const first = start === Infinity ? undefined : start;
+    const holed = first !== undefined && first > low + 1;
+    const heldTo = this.heldTo(this.log);
+    const current = !holed && seen !== null && seen.head <= heldTo && heldTo >= this.owed;
+    if (!current && (holed || !look?.fetched.has(this) || heldTo < this.owed)) {
+      const offered = !this.base && (first === undefined || first > 1) ? yield* Effect.orElseSucceed(this.ch.fx.relaySnapshot(), () => null) : null;
+      const whole = offered && (olderRules(offered) || coversSealed(offered)) ? yield* this.wholeLog() : null;
+      const fetched = whole || !offered ? null : verifiedPublic(offered) ? offered : publicBoard(offered);
       const floor = this.base?.n ?? fetched?.n ?? 0;
       const hole = first !== undefined && first > floor + 1;
-      const from = hole ? floor : Math.max(lastSeq(this.log), floor);
+      const from = hole ? floor : Math.max(heldTo, floor);
       const offline = yield* OfflineReads;
       const cachedOnly = !!offline && !fetched && this.log.length > 0;
       const page = yield* (whole && from === 0 ? Effect.succeed(whole) : this.ch.fx.history(from)).pipe(
@@ -176,14 +228,15 @@ export class SessionState {
           yield* cache.dropBase(this.cfg.roomId);
         } else if (fetched) {
           yield* cache.keepBase(this.cfg.roomId, fetched);
-          this.base ??= fetched;
+          this.base ??= yield* this.ch.fx.openRooms(fetched);
+          this.partial ||= coversSealed(fetched);
         }
         if (hole) {
           const bySeq = new Map(this.log!.map((m) => [m.seq, m]));
           for (const m of page.messages) bySeq.set(m.seq, m);
           this.log = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-          yield* cache.replace(this.cfg.roomId, this.log);
-          this.saved = lastSeq(this.log);
+          yield* cache.replace(this.cfg.roomId, this.sharedForm(this.log, 0));
+          this.saved = this.heldTo(this.log);
         } else {
           const fresh = page.messages.filter((m) => m.seq > lastSeq(this.log!));
           if (fresh.length) this.log = [...this.log!, ...fresh];
@@ -192,7 +245,7 @@ export class SessionState {
       }
     }
     const log = this.log!;
-    const unsaved = log.filter((m) => m.seq > this.saved);
+    const unsaved = this.sharedForm(log, this.saved);
     if (unsaved.length) {
       yield* cache.append(this.cfg.roomId, unsaved);
       this.saved = Math.max(this.saved, lastSeq(unsaved));
@@ -273,12 +326,15 @@ export class SessionState {
           state = this.foldOnce(messages, roster, keep);
         }
       }
-      if (kept.base && this.publish && (!strangers(kept.base.rejected, since) || fresh)) yield* this.publish(kept.base);
+      if (kept.base && this.publish && (!strangers(kept.base.rejected, since) || fresh)) yield* this.publish(kept.base.n, messages, roster);
       const above = messages.filter((m) => m.seq > since);
       if (above.length > CACHE_TRIM_AT && !this.partial) {
+        const sealedAt = Math.min(messages.find((m) => m.ev?.op === "room.seal")?.seq ?? Infinity, ...this.letters.keys());
+        const old = above.slice(0, above.length - CACHE_KEEP).filter((m) => m.seq < sealedAt);
         const trimmed = (): FoldBase | undefined => {
+          if (old.length <= CACHE_TRIM_AT - CACHE_KEEP) return undefined;
           const older: { base?: FoldBase } = {};
-          fold(above.slice(0, above.length - CACHE_KEEP), roster, Date.now(), this.roomsFloor, this.guardFloor, this.base, (b) => void (older.base = b));
+          fold(old, roster, Date.now(), this.roomsFloor, this.guardFloor, this.base, (b) => void (older.base = b));
           return older.base;
         };
         let older = trimmed();
@@ -347,7 +403,7 @@ export class SessionState {
 
   protected snapshotDue?(head: number): boolean;
 
-  protected publish?(base: FoldBase): Effect.Effect<void, never, Relay>;
+  protected publish?(head: number, messages: readonly Message[], roster: Roster): Effect.Effect<void, never, Relay>;
 
   readonly message = Effect.fn("AgentSession.message")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[]) {
     const held = messages.find((m) => m.seq === seq);

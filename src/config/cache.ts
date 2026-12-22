@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import type { AnswerMemory, BlobMemory } from "@kiwi/core/client.ts";
 import type { Member } from "@kiwi/core/membership.ts";
@@ -106,6 +106,37 @@ export const docsDir = (roomId: string, name?: string): string => join(home(), "
 
 export function cachePath(roomId: string): string {
   return join(home(), "cache", `${roomId}.jsonl`);
+}
+
+const CACHE_FORM = "sealed";
+const ASIDE = [
+  ["", ".aside"],
+  [".base", ".base.aside"],
+] as const;
+
+const holdsPrivate = (log: readonly Message[], base: FoldBase | null): boolean => !!base?.secret?.length || log.some((m) => m.sealed || m.ev?.op === "room.seal" || m.ev?.op === "room.msg");
+
+export function cacheAside(roomId: string): boolean {
+  const path = cachePath(roomId);
+  const aside = () => ASIDE.some(([, to]) => existsSync(path + to));
+  if (existsSync(`${path}.form`)) return aside();
+  const [log, base] = [readCache(roomId), readBase(roomId)];
+  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+  return withLock(`${path}.lock`, () => {
+    if (existsSync(`${path}.form`)) return aside();
+    if (holdsPrivate(log, base)) {
+      for (const [from, to] of ASIDE) if (existsSync(path + from) && !existsSync(path + to)) renameSync(path + from, path + to);
+      rmSync(`${path}.seq`, { force: true });
+    }
+    writePrivate(`${path}.form`, CACHE_FORM);
+    return aside();
+  });
+}
+
+export function restoreCache(roomId: string, messages: Message[]): void {
+  dropBase(roomId);
+  replaceCache(roomId, messages);
+  for (const [, to] of ASIDE) rmSync(cachePath(roomId) + to, { force: true });
 }
 
 export function readCache(roomId: string): Message[] {

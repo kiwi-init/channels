@@ -264,6 +264,10 @@ pub async fn start(
         context_line: f.context_line,
         member_rooms: Some(member_rooms),
     });
+    let brief = match s.missing_private() {
+        Some(missing) => format!("{brief}\n{missing}"),
+        None => brief,
+    };
     let budgets = text::start_budgets(&s.alias, budget, len(&brief));
     let reentry = match f.fresh {
         Some(_) if budgets.reentry > 0 => {

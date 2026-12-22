@@ -132,7 +132,7 @@ impl Store {
         }
         let db = Connection::open(path)?;
         // Small: the daemon's whole state is kilobytes, and RSS matters more than speed.
-        db.execute_batch("PRAGMA cache_size = -256;")?;
+        db.execute_batch("PRAGMA cache_size = -256; PRAGMA secure_delete = ON;")?;
         db.execute_batch(SCHEMA)?;
         #[cfg(unix)]
         {

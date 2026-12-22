@@ -42,7 +42,7 @@ export interface HistoryFx {
   unseal(m: Message): Effect.Effect<Message | null>;
   settle(m: Message): Effect.Effect<Message>;
   openRooms(base: FoldBase): Effect.Effect<FoldBase>;
-  history(since: number): Effect.Effect<{ head: number; messages: Message[]; first: number | null; through: number }, MemberRefusal, Relay>;
+  history(since: number): Effect.Effect<{ head: number; messages: Message[]; first: number | null; through: number; whole: boolean }, MemberRefusal, Relay>;
   page(since: number, limit: number): Effect.Effect<Message[], MemberRefusal, Relay>;
   envelopes(since: number, limit: number): Effect.Effect<{ head: number; messages: Envelope[] }, MemberRefusal, Relay>;
 }
@@ -110,6 +110,7 @@ export class ChannelHistory {
     unseal: Effect.fn("Channel.unseal")({ self: this }, function* (this: ChannelHistory, m: Message) {
       const ev = m.ev;
       if (ev?.op !== "room.msg") return m;
+      this.ch.letters?.set(m.seq, m);
       const key = this.ch.opensRooms ? this.ch.roomKeys.get(`${ev.room}/${ev.n}`) : undefined;
       if (!key) {
         this.ch.hidden.add(m.seq);
@@ -120,9 +121,15 @@ export class ChannelHistory {
         this.ch.malformed.add(m.seq);
         return null;
       }
-      if (inner.from !== m.from) return null;
+      if (inner.from !== m.from) {
+        this.ch.malformed.add(m.seq);
+        return null;
+      }
       const opened = received(inner, m.seq, m.rts ?? m.ts, yield* Effect.promise(() => verify(inner)), m.rocc);
-      if (opened.pk !== m.pk) return null;
+      if (opened.pk !== m.pk) {
+        this.ch.malformed.add(m.seq);
+        return null;
+      }
       return { ...opened, room: ev.room, sealed: { room: ev.room, n: ev.n } };
     }),
 
@@ -130,6 +137,7 @@ export class ChannelHistory {
       const messages: Message[] = [];
       let head = since;
       let through = since;
+      let read = 0;
       const take = (envelopes: Envelope[]) =>
         Effect.gen({ self: this }, function* () {
           const known = this.ch.roomKeys.size;
@@ -144,6 +152,7 @@ export class ChannelHistory {
             if (!Number.isSafeInteger(at) || at <= since) continue;
             const m = decrypted[i];
             if (m) messages.push(m);
+            if (m || this.ch.hidden.has(at) || this.ch.malformed.has(at)) read++;
             since = at;
             if (since === through + 1) through = since;
           }
@@ -172,7 +181,7 @@ export class ChannelHistory {
         }
         if (since <= from || since >= head) break;
       }
-      return { head, messages, first, through };
+      return { head, messages, first, through, whole: first === 1 && through === head && read === head };
     }),
 
     envelopes: Effect.fn("Channel.envelopes")({ self: this }, function* (this: ChannelHistory, since: number, limit: number) {

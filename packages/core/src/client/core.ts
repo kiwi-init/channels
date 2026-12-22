@@ -35,6 +35,7 @@ export class ChannelCore {
   readonly roomSeals = new Map<string, { seq: number; seal: RoomSeal }[]>();
   readonly sealSteps = new Map<number, { proven?: boolean; opened?: RoomMeta }>();
   opensRooms = true;
+  letters: Map<number, Message> | null = null;
 
   constructor(
     public access: ChannelAccess,

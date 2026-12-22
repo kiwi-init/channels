@@ -53,6 +53,7 @@ pub mod personality;
 pub mod presence;
 pub mod private_room;
 pub mod prs;
+pub mod public_base;
 pub mod query;
 pub mod reentry;
 pub mod review_check;

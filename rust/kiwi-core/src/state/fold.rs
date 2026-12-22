@@ -3579,6 +3579,7 @@ impl Cursor {
                 None => FOLD_RULES,
             }),
             skipped: self.skipped.then_some(true),
+            public_only: None,
         }
     }
 }

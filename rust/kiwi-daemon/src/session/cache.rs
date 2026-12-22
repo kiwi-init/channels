@@ -13,6 +13,22 @@ fn seq_of(m: &Value) -> Option<i64> {
     m.get("seq").and_then(Value::as_i64)
 }
 
+const FORM: &str = "sealed";
+const ASIDE: &str = "log-aside";
+
+fn holds_private(log: &[Value], base: Option<&Value>) -> bool {
+    log.iter().any(|m| {
+        m.get("sealed").is_some()
+            || matches!(
+                m.pointer("/ev/op").and_then(Value::as_str),
+                Some("room.seal" | "room.msg")
+            )
+    }) || base
+        .and_then(|b| b.get("secret"))
+        .and_then(Value::as_array)
+        .is_some_and(|s| !s.is_empty())
+}
+
 fn base_n(b: &Value) -> i64 {
     b.get("n").and_then(Value::as_i64).unwrap_or(0)
 }
@@ -25,6 +41,72 @@ impl Store {
         }
         self.set_meta(&k, "1")?;
         Ok(false)
+    }
+
+    pub fn log_prepare(&self, home: &Path, room: &str) -> Result<()> {
+        let form = format!("log-form:{room}");
+        if self.meta(&form)?.as_deref() == Some(FORM) {
+            return Ok(());
+        }
+        let log = self.log_read(home, room)?;
+        let base = self.base_read(home, room)?;
+        let aside = holds_private(&log, base.as_ref())
+            .then(|| serde_json::json!({"log": log, "base": base}).to_string());
+        self.with(|db| {
+            let tx = db.transaction()?;
+            if let Some(kept) = &aside {
+                tx.execute(
+                    "INSERT OR IGNORE INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)",
+                    params![ASIDE, room, kept, crate::store::now_ms()],
+                )?;
+                tx.execute("DELETE FROM log WHERE room = ?1", params![room])?;
+                tx.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
+            }
+            tx.execute(
+                "INSERT INTO meta (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+                params![form, FORM],
+            )?;
+            tx.commit()
+        })?;
+        if aside.is_some() {
+            for suffix in ["", ".seq", ".base"] {
+                let _ =
+                    std::fs::remove_file(home.join("cache").join(format!("{room}.jsonl{suffix}")));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn log_aside(&self, room: &str) -> Result<bool> {
+        Ok(self.doc(ASIDE, room)?.is_some())
+    }
+
+    pub fn log_restore(&self, room: &str, messages: &[Value]) -> Result<()> {
+        let had_aside = self.log_aside(room)?;
+        self.with(|db| {
+            let tx = db.transaction()?;
+            tx.execute("DELETE FROM log WHERE room = ?1", params![room])?;
+            tx.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
+            {
+                let mut st = tx.prepare_cached(
+                    "INSERT OR REPLACE INTO log (room, seq, msg) VALUES (?1, ?2, ?3)",
+                )?;
+                for m in messages {
+                    if let Some(seq) = seq_of(m) {
+                        st.execute(params![room, seq, m.to_string()])?;
+                    }
+                }
+            }
+            tx.execute(
+                "DELETE FROM docs WHERE ns = ?1 AND key = ?2",
+                params![ASIDE, room],
+            )?;
+            tx.commit()
+        })?;
+        if had_aside {
+            let _ = self.with(|db| db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"));
+        }
+        Ok(())
     }
 
     /// cache.ts readCache: the room's cached messages, oldest first.
