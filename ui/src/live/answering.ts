@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 
-import { openedRun, whenLanded } from "~/live/store"
+import { openedRun, whenLandedOrClosed } from "~/live/store"
 import { heldKey } from "~/v2/held"
 
 let answering: ReadonlySet<string> = new Set()
@@ -23,7 +23,7 @@ export async function answerOnce(code: string, id: string, send: () => Promise<n
   show(new Set([...answering, key]))
   try {
     const seq = await send()
-    if (typeof seq === "number") await whenLanded(code, seq)
+    if (typeof seq === "number") await whenLandedOrClosed(code, seq)
   } finally {
     show(new Set([...answering].filter((k) => k !== key)))
   }

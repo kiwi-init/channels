@@ -1,6 +1,6 @@
 import "~/i18n/en/shell-later"
 import "~/i18n/en/v2"
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeAll, describe, expect, test } from "bun:test"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 
@@ -12,7 +12,7 @@ import { t } from "~/i18n/i18n"
 import { onAnnounce } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
 import { asksOf } from "~/live/map"
-import { publish } from "~/live/store"
+import { publish, publishHome, type Run } from "~/live/store"
 import type { Ask, Channel } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
 import { Deck } from "~/v2/deck"
@@ -26,7 +26,7 @@ const wire = (seq: number, from: string, more: Partial<Wire>): Wire => ({ v: 1, 
 const choice = wire(1, "lead", { kind: "blocking", body: "Ship it?", to: ["jow"], esc: true, choices: ["A: yes", "B: no"] })
 const step = wire(1, "lead", { kind: "blocking", body: "Sign in", to: ["jow"], esc: true, step: { why: "Only you can", needsPerson: "jow" } })
 
-const wait = () => new Promise((r) => setTimeout(r, 5))
+const settled = () => new Promise((r) => setTimeout(r, 0))
 const actions = makeActions()
 
 function room(ask: Wire) {
@@ -52,23 +52,20 @@ function room(ask: Wire) {
       asks: asksOf(fold(messages, roster, 0), messages, "jow", true, [], roster, new Map()).asks,
       connection: "live",
     }) as unknown as Channel
-  const show = () =>
-    publish({
+  const run = (): Run =>
+    ({
       code: "c",
-      channel: channel(),
-      run: {
-        code: "c",
-        me: "jow",
-        isOwner: true,
-        state: fold(messages, roster, 0),
-        messages,
-        roster,
-        requests: [{ id: "j1", name: "sam" }],
-        send,
-        ch: { deny },
-        refreshRequests: async () => {},
-      } as never,
-    })
+      me: "jow",
+      isOwner: true,
+      state: fold(messages, roster, 0),
+      messages,
+      roster,
+      requests: [{ id: "j1", name: "sam" }],
+      send,
+      ch: { deny },
+      refreshRequests: async () => {},
+    }) as unknown as Run
+  const show = () => publish({ code: "c", channel: channel(), run: run() })
   show()
   const draw = (node: (ask: Extract<Ask, { kind: "question" }>, channel: Channel) => ReactNode): string => {
     const ch = channel()
@@ -83,6 +80,8 @@ function room(ask: Wire) {
   return {
     sent,
     denied,
+    show,
+    atHome: () => publishHome("c", { channel: { code: "c" } as never, run: run() }),
     card: () => draw((q, ch) => <QuestionCard channel={ch} ask={q} />),
     deck: () => draw((_, ch) => <Deck channel={ch} draft={{ text: "", clear: () => {} }} />),
     land: (m: Wire) => {
@@ -102,13 +101,18 @@ const opened = (ask: Wire) => {
   return r
 }
 
+beforeAll(async () => {
+  await Promise.all([import("~/live/rare"), import("~/live/manage")])
+})
+
 afterEach(async () => {
   for (const r of open.splice(0)) {
     for (const s of r.sent) s.fail(new Error("over"))
     for (const d of r.denied) d.done()
   }
-  await wait()
   publish(null)
+  publishHome("c", null)
+  await settled()
 })
 
 describe("one pick sends one answer", () => {
@@ -117,9 +121,9 @@ describe("one pick sends one answer", () => {
     actions.answerQuestion("c", "1", "A: yes")
     actions.answerQuestion("c", "1", "A: yes")
     actions.answerQuestion("c", "1", "B: no")
-    await wait()
+    await settled()
     actions.answerQuestion("c", "1", "B: no")
-    await wait()
+    await settled()
     expect(r.sent.map((s) => s.body)).toEqual(["A: yes"])
   })
 
@@ -130,13 +134,13 @@ describe("one pick sends one answer", () => {
     actions.answerQuestion("c", "1", "A: yes")
     expect(off(r.card())).toBe(2)
     expect(off(r.deck())).toBe(2)
-    await wait()
+    await settled()
     r.sent[0]?.ok(2)
-    await wait()
+    await settled()
     expect(off(r.card())).toBe(2)
     actions.answerQuestion("c", "1", "B: no")
     r.land(reply(2, "A: yes"))
-    await wait()
+    await settled()
     expect(r.card()).toContain("You chose <b>A: yes</b>")
     expect(r.sent.map((s) => s.body)).toEqual(["A: yes"])
   })
@@ -144,12 +148,12 @@ describe("one pick sends one answer", () => {
   test("an answer still held somewhere else isn't sent after yours has landed", async () => {
     const r = opened(choice)
     actions.answerQuestion("c", "1", "A: yes")
-    await wait()
+    await settled()
     r.sent[0]?.ok(2)
     r.land(reply(2, "A: yes"))
-    await wait()
+    await settled()
     actions.answerQuestion("c", "1", "B: no")
-    await wait()
+    await settled()
     expect(r.sent.map((s) => s.body)).toEqual(["A: yes"])
   })
 
@@ -158,25 +162,74 @@ describe("one pick sends one answer", () => {
     const said: string[] = []
     const stop = onAnnounce((text) => said.push(text))
     actions.answerQuestion("c", "1", "A: yes")
-    await wait()
+    await settled()
     r.sent[0]?.fail(new Error("offline"))
-    await wait()
+    await settled()
     stop()
     expect(said).toEqual([t("live.run.failed", { what: t("live.actions.not.answered"), why: "offline" })])
     expect(off(r.card())).toBe(0)
     actions.answerQuestion("c", "1", "B: no")
-    await wait()
+    await settled()
     expect(r.sent.map((s) => s.body)).toEqual(["A: yes", "B: no"])
   })
 
   test("a reply that leaves the ask open leaves the options usable", async () => {
     const r = opened(choice)
     actions.answerQuestion("c", "1", "A: yes")
-    await wait()
+    await settled()
     r.sent[0]?.ok(2)
     r.land(wire(2, "lead", { body: "still here" }))
-    await wait()
+    await settled()
     expect(off(r.card())).toBe(0)
+  })
+
+  test("a channel closed after the relay took the answer, before it landed, frees the options for when it's back", async () => {
+    const r = opened(choice)
+    actions.answerQuestion("c", "1", "A: yes")
+    r.sent[0]?.ok(2)
+    await settled()
+    expect(off(r.card())).toBe(2)
+    publish(null)
+    await settled()
+    r.show()
+    expect(off(r.card())).toBe(0)
+  })
+
+  test("a channel closed while the answer is still going frees the options once the relay took it", async () => {
+    const r = opened(choice)
+    actions.answerQuestion("c", "1", "A: yes")
+    publish(null)
+    r.sent[0]?.ok(2)
+    await settled()
+    r.show()
+    expect(off(r.card())).toBe(0)
+  })
+
+  test("a channel dropped from Home before the answer landed frees the options", async () => {
+    const r = opened(choice)
+    r.atHome()
+    publish(null)
+    actions.answerQuestion("c", "1", "A: yes")
+    r.sent[0]?.ok(2)
+    await settled()
+    expect(off(r.card())).toBe(2)
+    publishHome("c", null)
+    await settled()
+    expect(off(r.card())).toBe(0)
+  })
+
+  test("going from the open channel to Home in one step keeps the options off until the answer lands", async () => {
+    const r = opened(choice)
+    actions.answerQuestion("c", "1", "A: yes")
+    r.sent[0]?.ok(2)
+    await settled()
+    publish(null)
+    r.atHome()
+    await settled()
+    expect(off(r.card())).toBe(2)
+    r.land(reply(2, "A: yes"))
+    await settled()
+    expect(r.card()).toContain("You chose <b>A: yes</b>")
   })
 
   test("a step's Done sends once and is off while it goes", async () => {
@@ -184,7 +237,7 @@ describe("one pick sends one answer", () => {
     actions.answerStep("c", "1", { outcome: "done" })
     actions.answerStep("c", "1", { outcome: "cant", reason: "no" })
     expect(off(r.card())).toBe(1)
-    await wait()
+    await settled()
     expect(r.sent.map((s) => s.opts.stepReply)).toEqual([{ outcome: "done" }])
   })
 
@@ -192,12 +245,12 @@ describe("one pick sends one answer", () => {
     const r = opened(choice)
     actions.answerJoin("c", "j1", false)
     actions.answerJoin("c", "j1", false)
-    await wait()
+    await settled()
     expect(r.denied.map((d) => d.id)).toEqual(["j1"])
     r.denied[0]?.done()
-    await wait()
+    await settled()
     actions.answerJoin("c", "j1", false)
-    await wait()
+    await settled()
     expect(r.denied).toHaveLength(2)
   })
 })

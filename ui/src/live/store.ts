@@ -94,18 +94,21 @@ export function runWhenOpened(code: string, ms: number): Promise<Run | null> {
   })
 }
 
-export function whenLanded(code: string, seq: number): Promise<void> {
-  const landed = () => (openedRun(code)?.messages.at(-1)?.seq ?? 0) >= seq
-  if (landed()) return Promise.resolve()
+export function whenLandedOrClosed(code: string, seq: number): Promise<void> {
   return new Promise((resolve) => {
-    const check = () => {
-      if (!landed()) return
+    const done = () => {
       listeners.delete(check)
       homeListeners.delete(check)
       resolve()
     }
+    const check = () => {
+      const run = openedRun(code)
+      if (!run) queueMicrotask(() => openedRun(code) || done())
+      else if ((run.messages.at(-1)?.seq ?? 0) >= seq) done()
+    }
     listeners.add(check)
     homeListeners.add(check)
+    check()
   })
 }
 
