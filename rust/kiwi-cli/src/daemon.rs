@@ -225,6 +225,25 @@ fn detach(cmd: &mut Command) {
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+    keep_std_handles();
+}
+
+/// Windows hands a child every inheritable handle, this command's own output pipes among them. The
+/// daemon would hold them open for as long as it runs, and whoever reads this command's output to
+/// its end would wait that long.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn keep_std_handles() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    for h in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: it changes one flag of a handle this process owns; a missing one only fails.
+        unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 #[cfg(test)]

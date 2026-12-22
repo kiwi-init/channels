@@ -121,7 +121,7 @@ pub fn try_exclusive(at: &Path) -> std::io::Result<Option<std::fs::File>> {
 /// another process holds it.
 #[cfg(windows)]
 pub fn try_exclusive(at: &Path) -> std::io::Result<Option<std::fs::File>> {
-    use std::os::windows::std::fs::OpenOptionsExt;
+    use std::os::windows::fs::OpenOptionsExt;
     const ERROR_SHARING_VIOLATION: i32 = 32;
     match std::fs::OpenOptions::new()
         .create(true)
