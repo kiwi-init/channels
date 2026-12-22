@@ -1,5 +1,6 @@
 use serde_json::Value;
 
+use crate::js;
 use crate::state::fold::Ev;
 use crate::state::tasks::{open_round, revised_out, task_id};
 use crate::state::types::{Assigned, PastAssignment, RoundResult, Task, TaskSnapshot};
@@ -122,6 +123,62 @@ pub fn move_refusal(
     );
     (ev.has("verdict") || ev.has("kept") || judges)
         .then(|| format!("nothing changed: {id}'s owner and its state or review change in two steps, one after the other"))
+}
+
+pub fn judge_refusal(
+    numbered: Option<i64>,
+    task: &Task,
+    ev: &Ev,
+    review: Option<&str>,
+    at: Option<&str>,
+    from: Sender,
+) -> Option<String> {
+    numbered?;
+    if from.person || owner_of(task) == Some(from.name) {
+        return None;
+    }
+    let open = open_round(task);
+    let named = |r: Option<&str>| r.is_some_and(|r| !r.is_empty());
+    let settles = matches!(ev.str("state"), Some("done" | "landing"))
+        && ev.undef("close")
+        && (named(task.review.as_deref()) || named(review) || open.is_some());
+    if !ev.has("verdict") && !settles {
+        return None;
+    }
+    let id = task_id(task.id);
+    let Some(round) = ev.i64("round") else {
+        return Some(format!("a verdict on {id} names the round it judges"));
+    };
+    let Some(open) = open else {
+        return Some(format!("{id} has no review round open"));
+    };
+    if open.n != round {
+        return Some(format!(
+            "round {round} of {id} isn't the open one: round {} is",
+            open.n
+        ));
+    }
+    let at = at
+        .map(js::trim)
+        .filter(|a| Some(*a) != open.at.as_deref())?;
+    let was = match open.at.as_deref() {
+        Some(a) if !a.is_empty() => format!("at {a}"),
+        _ => "at no commit".to_owned(),
+    };
+    Some(format!("round {} of {id} is {was}, not at {at}", open.n))
+}
+
+pub fn claim_refusal(
+    numbered: Option<i64>,
+    task: &Task,
+    on: Option<i64>,
+    from: &str,
+) -> Option<String> {
+    let switch = numbered?;
+    if owner_of(task) == Some(from) {
+        return hold_refusal(numbered, task, on, from);
+    }
+    on.map(|_| with_whom(switch, task))
 }
 
 pub fn hold_refusal(
