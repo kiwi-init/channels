@@ -657,7 +657,7 @@ impl Session {
         for (id, mut record) in open {
             let before = record.clone();
             match view.state.tasks.get(&id) {
-                Some(task) if task.state != TaskState::Done && view.state.numbered.is_some() => {
+                Some(task) if view.state.numbered.is_some() => {
                     let current =
                         assignment_of(view.state.numbered, task).filter(|_| owned_by(task, &me));
                     let accepted = record
@@ -710,6 +710,7 @@ impl Session {
             .snapshot
             .as_ref()
             .is_some_and(|old| snapshot::same_as(old, &facts))
+            || task.state == TaskState::Done
         {
             return true;
         }

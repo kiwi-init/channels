@@ -86,6 +86,34 @@ impl World {
         }
     }
 
+    fn folder(&self) -> PathBuf {
+        self.dir.path().join("work")
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .current_dir(self.folder())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    fn commits(&self, text: &str) -> String {
+        std::fs::write(self.folder().join("file"), text).unwrap();
+        self.git(&["add", "file"]);
+        self.git(&["commit", "-q", "-m", text]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
     fn elsewhere(&self) -> World {
         let dir = tempfile::tempdir().unwrap();
         std::fs::copy(
@@ -153,7 +181,7 @@ impl Seat<'_> {
         let env = json!({ "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": self.name });
         Caller::Command {
             env: env.as_object().cloned().unwrap(),
-            cwd: self.world.dir.path().to_path_buf(),
+            cwd: self.world.folder(),
             issued,
         }
     }
@@ -344,6 +372,9 @@ async fn commands_queued_from_an_old_view_fail_until_the_session_reads_again() {
     rev.sends_issued(done(t), queued).await.unwrap_err();
     rev.reads(t).await;
     rev.sends_issued(done(t), queued).await.unwrap_err();
+    rev.sends_issued(approve(t, 2, NEXT), queued)
+        .await
+        .unwrap_err();
     w.seat("rev2").sends(done(t)).await.unwrap_err();
     assert_eq!(w.head().await, before, "nothing was sent");
     let w = w.restarted();
@@ -358,10 +389,13 @@ async fn a_plain_done_finishes_the_round_the_reviewer_read_and_no_other() {
     let (mut ann, mut rev) = (w.seat("ann1"), w.seat("rev1"));
     ann.sends(review(t, HEAD)).await.unwrap();
     rev.reads(t).await;
+    let queued = now_ms();
+    pause().await;
     ann.sends(review(t, NEXT)).await.unwrap();
     let why = rev.sends(done(t)).await.unwrap_err();
     assert!(why.contains(NEXT), "{why}");
     rev.reads(t).await;
+    rev.sends_issued(done(t), queued).await.unwrap_err();
     rev.sends(done(t)).await.unwrap();
     assert_eq!(w.task(t).await.state, TaskState::Done);
 }
@@ -450,4 +484,79 @@ async fn a_session_knows_the_moves_it_made_and_its_older_commands_do_not() {
     pause().await;
     rev.sends_issued(title.clone(), queued).await.unwrap_err();
     rev.sends(title).await.unwrap();
+}
+
+async fn left_on_a_detached_commit(w: &World, finish: bool) {
+    std::fs::create_dir(w.folder()).unwrap();
+    w.git(&["init", "-q"]);
+    w.commits("start");
+    let t = w.add("ann").await;
+    let mut ann = w.seat("ann1");
+    ann.sends(doing(t)).await.unwrap();
+    let number = w.task(t).await.assigned.unwrap().seq;
+    w.git(&["checkout", "-q", "--detach"]);
+    let left = w.commits("work nobody pushed");
+    w.give(t, Some("bob")).await;
+    let mut bob = w.seat("bob1");
+    bob.sends(review(t, HEAD)).await.unwrap();
+    let facts = crate::hooks::snapshot::facts_at(&w.folder().to_string_lossy())
+        .await
+        .unwrap();
+    bob.sends(crate::hooks::snapshot::event_of(t, &facts))
+        .await
+        .unwrap();
+    if finish {
+        w.seat("jon").sends(done(t)).await.unwrap();
+    }
+    let file = w.folder().join("file");
+    std::fs::write(&file, "edits of the next session").unwrap();
+    let before = w.task(t).await;
+    let head = w.head().await;
+
+    ann.session.look_again();
+    ann.session.save_left_work(&w.store).await;
+
+    let after = w.task(t).await;
+    assert_eq!(after.snapshot, before.snapshot, "bob's snapshot");
+    assert_eq!(after.owner.as_deref(), Some("bob"));
+    let past = after.past.unwrap();
+    assert_eq!(past[0].late.is_some(), !finish);
+    assert_eq!(w.head().await > head, !finish);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "edits of the next session"
+    );
+    std::fs::write(&file, "work nobody pushed").unwrap();
+    w.git(&["checkout", "-q", "main"]);
+    w.git(&["reflog", "expire", "--expire=now", "--all"]);
+    w.git(&["gc", "-q", "--prune=now"]);
+    let name = format!("refs/kiwi/left/T{t}-{number}");
+    assert_eq!(w.git(&["rev-parse", &name]), left);
+    assert_eq!(
+        w.git(&["show", &format!("{name}:file")]),
+        "work nobody pushed"
+    );
+}
+
+#[tokio::test]
+async fn work_left_on_a_detached_commit_stays_recoverable() {
+    left_on_a_detached_commit(&World::new().await, false).await;
+}
+
+#[tokio::test]
+async fn work_left_behind_stays_recoverable_when_the_task_is_finished_by_then() {
+    left_on_a_detached_commit(&World::new().await, true).await;
+}
+
+#[tokio::test]
+async fn a_session_goes_on_with_its_finished_task_when_it_is_opened_again() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let mut ann = w.seat("ann1");
+    ann.sends(review(t, HEAD)).await.unwrap();
+    w.seat("jon").sends(done(t)).await.unwrap();
+    ann.session.look_again();
+    ann.session.save_left_work(&w.store).await;
+    w.seat("jon").sends(doing(t)).await.unwrap();
+    ann.sends(review(t, NEXT)).await.unwrap();
 }
