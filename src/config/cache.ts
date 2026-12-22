@@ -204,6 +204,11 @@ export function changeCache(roomId: string, change: CacheChange): boolean {
     const base = baseAt(`${path}.base`);
     const aside = asideFiles(roomId);
     const guarded = aside.length > 0 || holdsPrivate(log, base);
+    const putBase = (next: FoldBase): void => {
+      if ((base?.n ?? 0) >= next.n) return;
+      if (readable([], base) || (holdsPrivate([], base) && !ours(path))) moveAside(path, [".base"]);
+      writePrivate(`${path}.base`, JSON.stringify(next));
+    };
     switch (change.kind) {
       case "replay":
         if (guarded && !covers(change.head, change.messages, [{ base: false, path }, { base: true, path: `${path}.base` }, ...aside])) return false;
@@ -223,13 +228,13 @@ export function changeCache(roomId: string, change: CacheChange): boolean {
       }
       case "trim": {
         if (log.some((m) => m.seq <= change.base.n && isPrivate(m))) return false;
-        if ((base?.n ?? 0) < change.base.n) writePrivate(`${path}.base`, JSON.stringify(change.base));
+        putBase(change.base);
         const kept = log.filter((m) => m.seq > change.base.n);
         if (kept.length < log.length) writePrivate(path, rowsOf(kept));
         return true;
       }
       case "keepBase":
-        if ((base?.n ?? 0) < change.base.n) writePrivate(`${path}.base`, JSON.stringify(change.base));
+        putBase(change.base);
         return true;
       case "dropBase":
         if (guarded) moveAside(path, [".base"]);

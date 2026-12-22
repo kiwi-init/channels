@@ -1807,6 +1807,57 @@ mod tests {
         r.server.abort();
     }
 
+    #[tokio::test]
+    async fn nothing_an_older_version_saved_just_before_a_change_is_lost() {
+        let mut r = private_room(0, 10).await;
+        let view = r.look(&r.inside, &Store::memory().unwrap()).await;
+        let rows = to_values(&view.messages);
+        let private = kiwi_core::base_wire::to_wire(&r.base(true, 6).await);
+        assert!(private.to_string().contains(PRIVATE_ASK));
+        let newer = kiwi_core::base_wire::to_wire(&r.base(false, 8).await);
+        let public = public_view(&view.messages[..1]);
+        let public = to_values(&public);
+        let changes: Vec<(&str, Change)> = vec![
+            (
+                "replay",
+                Change::Replay {
+                    head: 1,
+                    rows: &public,
+                },
+            ),
+            ("merge", Change::Merge { rows: &public }),
+            ("trim", Change::Trim { base: &newer }),
+            ("keep base", Change::KeepBase { base: &newer }),
+            ("drop base", Change::DropBase),
+            ("clear", Change::Clear),
+        ];
+        for (name, change) in changes {
+            for with_base in [false, true] {
+                let store = Store::memory().unwrap();
+                store.log_load(r.dir.path(), "ROOM").unwrap();
+                store.log_append("ROOM", &public).unwrap();
+                store
+                    .older_version_wrote("ROOM", &rows, with_base.then_some(&private))
+                    .unwrap();
+                store.log_change("ROOM", change).unwrap();
+                store.log_append("ROOM", &rows).unwrap();
+                let left = store.log_load(r.dir.path(), "ROOM").unwrap();
+                assert!(left.aside, "{name}");
+                assert!(!json!([left.log, left.base]).to_string().contains(LETTER));
+                let aside = store.doc("log-aside", "ROOM").unwrap().unwrap();
+                assert!(aside.to_string().contains(PRIVATE_ASK), "{name}");
+                r.serve(7, Value::Null).await;
+                clean(&r.look(&r.outside, &store).await);
+                let mut s = r.session(&r.inside);
+                s.state(&store, 50_000).await.unwrap();
+                assert_eq!(s.missing_private(), Some(PRIVATE_KEPT), "{name}");
+                let after = store.doc("log-aside", "ROOM").unwrap().unwrap();
+                assert!(after.to_string().contains(PRIVATE_ASK), "{name}");
+            }
+        }
+        r.server.abort();
+    }
+
     #[test]
     fn a_store_from_before_this_version_gains_the_form_column_once() {
         let dir = tempfile::tempdir().unwrap();

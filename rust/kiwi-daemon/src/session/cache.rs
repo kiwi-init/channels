@@ -70,6 +70,18 @@ fn left_in_files(home: &Path, room: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+fn remove_unchanged(home: &Path, room: &str, files: &BTreeMap<String, String>) {
+    let path = |end: &str| home.join("cache").join(format!("{room}.jsonl{end}"));
+    for (end, text) in files {
+        if std::fs::read_to_string(path(end)).is_ok_and(|now| now == *text) {
+            let _ = std::fs::remove_file(path(end));
+        }
+    }
+    if !path("").exists() {
+        let _ = std::fs::remove_file(path(".seq"));
+    }
+}
+
 fn relay_time(m: &Value) -> Option<f64> {
     m.get("rts").or_else(|| m.get("ts")).and_then(Value::as_f64)
 }
@@ -151,6 +163,7 @@ pub struct Loaded {
     pub aside: bool,
 }
 
+#[derive(Clone, Copy)]
 pub enum Change<'a> {
     Replay { head: i64, rows: &'a [Value] },
     Merge { rows: &'a [Value] },
@@ -197,6 +210,7 @@ fn delete_saved(db: &Connection, room: &str) -> Result<()> {
 struct Saved {
     log: Vec<Value>,
     base: Option<Value>,
+    base_ours: bool,
     ours: bool,
     copies: Vec<Value>,
 }
@@ -224,7 +238,8 @@ impl Saved {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        ours &= base.as_ref().is_none_or(|(_, n, form)| n == form);
+        let base_ours = base.as_ref().is_none_or(|(_, n, form)| n == form);
+        ours &= base_ours;
         let copies: Option<String> = db
             .query_row(
                 "SELECT value FROM docs WHERE ns = ?1 AND key = ?2",
@@ -239,6 +254,7 @@ impl Saved {
         Ok(Saved {
             log,
             base: base.and_then(|(t, _, _)| serde_json::from_str(&t).ok()),
+            base_ours,
             ours,
             copies: copies.unwrap_or_default(),
         })
@@ -259,9 +275,15 @@ impl Saved {
         Ok(())
     }
 
-    fn keep_base(&self, db: &Connection, room: &str, base: &Value) -> Result<()> {
+    fn keep_base(&mut self, db: &Connection, room: &str, base: &Value) -> Result<()> {
         let n = base_n(base);
         if self.base.as_ref().map_or(0, base_n) < n {
+            if !self.base_ours
+                && holds_private(&[], self.base.as_ref())
+                && let Some(was) = self.base.take()
+            {
+                self.set_aside(db, room, json!({"log": [], "base": was}))?;
+            }
             db.execute(
                 "INSERT OR REPLACE INTO log_base (room, n, base, form) VALUES (?1, ?2, ?3, ?2)",
                 params![room, n, base.to_string()],
@@ -311,15 +333,7 @@ impl Store {
             })
         })?;
         if moves {
-            let path = |end: &str| home.join("cache").join(format!("{room}.jsonl{end}"));
-            for (end, text) in &files {
-                if std::fs::read_to_string(path(end)).is_ok_and(|now| now == *text) {
-                    let _ = std::fs::remove_file(path(end));
-                }
-            }
-            if !path("").exists() {
-                let _ = std::fs::remove_file(path(".seq"));
-            }
+            remove_unchanged(home, room, &files);
         }
         Ok(loaded)
     }
@@ -408,11 +422,10 @@ impl Store {
             tx.commit()?;
             Ok(!saved.copies.is_empty())
         })?;
-        let files_kept = files_hold_private(&left_in_files(home, room));
+        let files = left_in_files(home, room);
+        let files_kept = files_hold_private(&files);
         if !files_kept {
-            for end in ["", ".seq", ".base"] {
-                let _ = std::fs::remove_file(home.join("cache").join(format!("{room}.jsonl{end}")));
-            }
+            remove_unchanged(home, room, &files);
         }
         Ok(aside || kept || files_kept)
     }

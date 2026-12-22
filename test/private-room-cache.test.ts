@@ -8,7 +8,8 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import { AgentSession, runAgent } from "../src/agent.ts";
 import { fold, type FoldBase } from "@kiwi/core/state.ts";
 import { appendCache, PRIVATE_LEFT, readCache, updateConfig, wipeChannel } from "../src/config.ts";
-import { changeCache } from "../src/config/cache.ts";
+import { changeCache, loadCache, type CacheChange } from "../src/config/cache.ts";
+import { publicView } from "@kiwi/core/room-rules.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
 import { OldRoom } from "./old-rooms.ts";
@@ -387,4 +388,49 @@ test("a replay that races another process's newer message or leave loses neither
   expect(text(readCache(s.roomId))).toContain("written meanwhile");
   expect(await whileAnotherProcess(`renameSync(path, path + ".aside");`, replay)).toBe(false);
   expect(readFileSync(cacheFile(".aside"), "utf8")).toContain("written meanwhile");
+});
+
+test("nothing an older version saved just before a change is lost", async () => {
+  await makeRoom();
+  await s.ownerCh.send("later");
+  const { messages } = await inside.ch.history(0);
+  const roster = await runAgent(readBy(inside).members());
+  const baseOf = (seen: readonly Message[]): FoldBase => {
+    const kept: { base?: FoldBase } = {};
+    fold([...seen], roster, Date.now(), null, null, null, (b) => void (kept.base = b));
+    return kept.base!;
+  };
+  const saved = baseOf(messages.filter((m) => m.seq <= 2));
+  expect(text(saved)).toContain(LETTER);
+  const base = baseOf(publicView(messages));
+  expect(base.n).toBeGreaterThan(saved.n);
+  const rows = publicView(messages.slice(0, 1));
+  const changes: CacheChange[] = [
+    { kind: "replay", head: 1, messages: rows },
+    { kind: "merge", messages: rows },
+    { kind: "trim", base },
+    { kind: "keepBase", base },
+    { kind: "dropBase" },
+    { kind: "clear" },
+  ];
+  for (const change of changes)
+    for (const [wrote, withBase] of [
+      [messages, undefined],
+      [messages, saved],
+      [[], saved],
+    ] as const) {
+      rmSync(join(home, "cache"), { recursive: true, force: true });
+      loadCache(s.roomId);
+      appendCache(s.roomId, rows);
+      olderVersionWrote(wrote, withBase);
+      changeCache(s.roomId, change);
+      appendCache(s.roomId, publicView(messages));
+      const left = loadCache(s.roomId);
+      expect(text([left.log, left.base])).not.toContain(LETTER);
+      expect(left.aside).toBe(true);
+      const kept = asides().map((f) => readFileSync(join(home, "cache", f), "utf8"));
+      expect(kept.join("")).toContain(LETTER);
+      expect(changeCache(s.roomId, { kind: "replay", head: messages.length, messages: publicView(messages).filter((m) => m.seq > 2) })).toBe(false);
+      expect(asides()).toHaveLength(kept.length);
+    }
 });
