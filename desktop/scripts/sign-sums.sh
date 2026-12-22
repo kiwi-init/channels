@@ -10,5 +10,5 @@ command -v minisign > /dev/null || { sudo apt-get update -qq && sudo apt-get ins
 key=$(mktemp "${RUNNER_TEMP:-/tmp}/minisign.XXXXXX")
 trap 'rm -f "$key"' EXIT
 printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
-minisign -S -s "$key" -m "$sums" -x "$sums.minisig" -t "$comment"
+minisign -S -l -s "$key" -m "$sums" -x "$sums.minisig" -t "$comment"
 bun "$(dirname "$0")/verify-sums.ts" "$sums" "$sums.minisig"

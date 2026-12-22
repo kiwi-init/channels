@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { blake2b512 } from "../desktop/src/blake2b.ts";
 import { minisignVerifies, readPublicKey } from "../desktop/src/minisign.ts";
 import { RELEASE_KEY } from "../desktop/src/release-key.ts";
 import { throwawayKey } from "./minisign-sign.ts";
@@ -51,4 +53,21 @@ describe("a minisign signature, as minisign 0.12 makes it with a throwaway key",
 
 test("the release key pinned in the app is a minisign key", () => {
   expect(readPublicKey(RELEASE_KEY)).not.toBeNull();
+});
+
+test("the app's BLAKE2b-512 is OpenSSL's, for empty, partial, whole and many blocks", () => {
+  const bytes = Buffer.from(Array.from({ length: 5000 }, (_, i) => (i * 31 + (i >> 8)) & 255));
+  for (const length of [...Array.from({ length: 260 }, (_, i) => i), 1024, 4999, 5000]) {
+    const data = bytes.subarray(0, length);
+    expect(blake2b512(data).toString("hex")).toBe(createHash("blake2b512").update(data).digest("hex"));
+  }
+});
+
+test("the app asks node:crypto only for hashes Electron's BoringSSL has", () => {
+  const src = join(import.meta.dir, "..", "desktop", "src");
+  const asked = readdirSync(src, { recursive: true, encoding: "utf8" })
+    .filter((f) => f.endsWith(".ts"))
+    .flatMap((f) => [...readFileSync(join(src, f), "utf8").matchAll(/createHash\(([^)]*)\)/g)].map((m) => m[1]));
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.filter((name) => !['"sha256"', '"sha384"', '"sha512"'].includes(name!))).toEqual([]);
 });
