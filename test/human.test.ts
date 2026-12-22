@@ -268,7 +268,11 @@ describe("channels per person, at once (T113)", () => {
       const b = JSON.parse(init.body) as { members: { keys?: Record<string, string> }[] };
       b.members[1]!.keys = { "5": "not-yet" };
       const body = JSON.stringify(b);
-      return real(input, { ...init, body, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${await signRequest(owner, room, "POST", "/create", body)}` } });
+      return real(input, {
+        ...init,
+        body,
+        headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${await signRequest(owner, room, "POST", `/create${new URL(url).search}`, body)}` },
+      });
     }) as typeof fetch;
     try {
       const agent = await generateIdentity("half-agent");
