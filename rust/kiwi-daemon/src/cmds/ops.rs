@@ -14,9 +14,10 @@ use kiwi_core::harness_inventory::{
 use kiwi_ipc::CmdParams;
 use serde_json::Map;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The `agent seat` usage: every action it answers.
@@ -136,24 +137,26 @@ pub fn inventory() -> Vec<Row> {
 
 /// The same rows, looking along the given directories instead of PATH.
 pub fn inventory_in(dirs: &[PathBuf]) -> Vec<Row> {
-    KNOWN_HARNESSES
-        .iter()
-        .map(|&harness| {
-            let found = binary_of(harness, dirs);
-            let version = found
-                .as_ref()
-                .and_then(|(_, text)| text.as_deref())
-                .and_then(version_in);
-            let (wake, why) = wake_of(harness, version.as_deref());
-            Row {
-                harness,
-                path: found.map(|(p, _)| p.display().to_string()),
-                version,
-                wake,
-                why,
-            }
-        })
-        .collect()
+    std::thread::scope(|s| {
+        let asked = KNOWN_HARNESSES.map(|harness| s.spawn(move || row_of(harness, dirs)));
+        asked.into_iter().filter_map(|t| t.join().ok()).collect()
+    })
+}
+
+fn row_of(harness: &'static str, dirs: &[PathBuf]) -> Row {
+    let found = binary_of(harness, dirs);
+    let version = found
+        .as_ref()
+        .and_then(|(_, text)| text.as_deref())
+        .and_then(version_in);
+    let (wake, why) = wake_of(harness, version.as_deref());
+    Row {
+        harness,
+        path: found.map(|(p, _)| p.display().to_string()),
+        version,
+        wake,
+        why,
+    }
 }
 
 /// The first binary for `harness` that's vouched for, with its `--version` text.
@@ -194,8 +197,36 @@ fn is_program(p: &Path) -> bool {
     p.is_file()
 }
 
-/// `runVersion`: `--version`'s stdout and stderr, trimmed; `None` if it fails or runs past the limit.
+pub(crate) type FileStamp = (u64, u128, u64);
+
+pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let m = std::fs::metadata(path).ok()?;
+    let changed = m.modified().ok()?;
+    let since = changed.duration_since(std::time::UNIX_EPOCH).ok()?;
+    #[cfg(unix)]
+    let ino = std::os::unix::fs::MetadataExt::ino(&m);
+    #[cfg(not(unix))]
+    let ino = 0;
+    Some((ino, since.as_nanos(), m.len()))
+}
+
+static VERSIONS: Mutex<BTreeMap<(PathBuf, FileStamp), String>> = Mutex::new(BTreeMap::new());
+
 fn version_text(path: &Path, dirs: &[PathBuf]) -> Option<String> {
+    let said = || VERSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let key = file_stamp(path).map(|stamp| (path.to_path_buf(), stamp));
+    if let Some(known) = key.as_ref().and_then(|k| said().get(k).cloned()) {
+        return Some(known);
+    }
+    let (worked, text) = run_version(path, dirs)?;
+    if let Some(key) = key.filter(|_| worked) {
+        said().insert(key, text.clone());
+    }
+    Some(text)
+}
+
+/// `runVersion`: `--version`'s stdout and stderr, trimmed; `None` if it fails or runs past the limit.
+fn run_version(path: &Path, dirs: &[PathBuf]) -> Option<(bool, String)> {
     let mut child = Command::new(path)
         .arg("--version")
         .env("PATH", std::env::join_paths(dirs).ok()?)
@@ -222,7 +253,7 @@ fn version_text(path: &Path, dirs: &[PathBuf]) -> Option<String> {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    Some(text.trim().to_string())
+    Some((out.status.success(), text.trim().to_string()))
 }
 
 /// `schedule run <id>`: wake the agent for a schedule now, as the daemon's clock does when it's due.

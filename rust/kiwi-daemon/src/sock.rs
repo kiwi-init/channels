@@ -137,6 +137,13 @@ where
             });
             continue;
         }
+        if verb == "harnesses" {
+            let (asked, out) = (shared.plugins.harness.inventory(), out.clone());
+            tokio::spawn(async move {
+                out.send(ok(id, obj(json!({ "harnesses": asked.await }))));
+            });
+            continue;
+        }
         let reply = handle(&shared, conn, peer, &out, id, &verb, &req).await;
         if let Some(v) = reply {
             out.send(v);
@@ -332,9 +339,6 @@ async fn handle(
         "unpair" => crate::pairing::unpair_here(shared.home.clone())
             .await
             .map(|()| Map::new()),
-        "harnesses" => Ok(obj(
-            json!({ "harnesses": shared.plugins.harness.inventory() }),
-        )),
         "cmd" => return Some(cmd(shared, id, p).await),
         "hook" => {
             let params = serde_json::from_value::<kiwi_ipc::HookParams>(p.clone())

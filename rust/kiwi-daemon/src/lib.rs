@@ -23,6 +23,7 @@ pub mod hooks;
 pub mod host;
 pub mod invite;
 pub mod keys;
+pub mod kits;
 pub mod live;
 pub mod lock;
 pub mod loops;
