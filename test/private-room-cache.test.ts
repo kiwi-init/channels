@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Channel } from "@kiwi/core/client.ts";
@@ -7,10 +7,13 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { AgentSession, runAgent } from "../src/agent.ts";
 import { fold, type FoldBase } from "@kiwi/core/state.ts";
-import { appendCache, PRIVATE_LEFT, updateConfig, wipeChannel } from "../src/config.ts";
+import { appendCache, PRIVATE_LEFT, readCache, updateConfig, wipeChannel } from "../src/config.ts";
+import { changeCache, loadCache, type CacheChange } from "../src/config/cache.ts";
+import { publicView } from "@kiwi/core/room-rules.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
 import { OldRoom } from "./old-rooms.ts";
+import { spawnOwned } from "./owned.ts";
 import { joinAgent, pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
 
 setDefaultTimeout(120_000);
@@ -241,4 +244,193 @@ test("leaving the channel keeps old private messages set aside, and rejoining br
   });
   expect(wipeChannel("gone")).toBe(false);
   expect(existsSync(cacheFile())).toBe(false);
+});
+
+function olderVersionWrote(messages: readonly Message[], base?: FoldBase): void {
+  mkdirSync(join(home, "cache"), { recursive: true });
+  const kept = messages.filter((m) => m.seq > (base?.n ?? 0));
+  appendFileSync(cacheFile(), kept.map((m) => `${JSON.stringify(m)}\n`).join(""));
+  writeFileSync(cacheFile(".seq"), String(messages.at(-1)?.seq ?? 0));
+  if (base) writeFileSync(cacheFile(".base"), JSON.stringify(base));
+}
+
+const asides = () => readdirSync(join(home, "cache")).filter((f) => f.includes(".aside"));
+
+async function sealedLater(): Promise<{ short: string; messages: Message[] }> {
+  await s.ownerCh.send("hello all");
+  server.stop(true);
+  const short = mkdtempSync(join(tmpdir(), "kiwi-private-short-"));
+  cpSync(dataDir, short, { recursive: true });
+  serveFrom(dataDir);
+  await makeRoom();
+  return { short, messages: (await inside.ch.history(0)).messages };
+}
+
+test("what an older version wrote after an update is set aside each time, shown to nobody and brought back later", async () => {
+  const { short, messages } = await sealedLater();
+  serveFrom(short);
+  expect(await privateTextSeenBy(outside)).toEqual([]);
+  const running = readBy(inside);
+  await runAgent(running.state());
+  for (const times of [1, 2]) {
+    olderVersionWrote(messages.filter((m) => m.seq > 1));
+    await runAgent(running.state());
+    expect(await privateTextSeenBy(outside)).toEqual([]);
+    expect(await privateTextSeenBy(outside)).toEqual([]);
+    expect(asides()).toHaveLength(times);
+  }
+  serveFrom(dataDir);
+  expect(await privateTextSeenBy(outside)).toEqual([]);
+  expect(asides()).toEqual([]);
+  expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
+  rmSync(short, { recursive: true, force: true });
+});
+
+test("a private message an older version left out is read again after the update", async () => {
+  const { short, messages } = await sealedLater();
+  serveFrom(short);
+  await privateTextSeenBy(outside);
+  olderVersionWrote(messages.filter((m) => m.seq > 1 && !m.sealed));
+  serveFrom(dataDir);
+  expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
+  rmSync(short, { recursive: true, force: true });
+});
+
+for (const why of ["older rules", "outgrown", "poisoned", "holed", "plain"])
+  test(`a short relay takes no private room from its member: ${why}`, async () => {
+    await chatter(4);
+    const { short, messages } = await sealedLater();
+    const roster = await runAgent(readBy(inside).members());
+    const kept: { base?: FoldBase } = {};
+    fold(
+      messages.filter((m) => m.seq <= 3),
+      roster,
+      Date.now(),
+      null,
+      null,
+      null,
+      (b) => void (kept.base = b),
+    );
+    await privateTextSeenBy(inside);
+    expect(changeCache(s.roomId, { kind: "trim", base: kept.base! })).toBe(true);
+    const bad: Partial<Record<string, Partial<FoldBase>>> = {
+      "older rules": { rules: 1 },
+      outgrown: { skipped: true, folded: 1 },
+      poisoned: { rejected: [[1, "wren isn't a member"]] },
+    };
+    if (why === "holed") changeCache(s.roomId, { kind: "dropBase" });
+    else writeFileSync(cacheFile(".base"), JSON.stringify({ ...kept.base, ...bad[why] }));
+    writeFileSync(cacheFile(".form"), [cacheFile(), cacheFile(".base")].map((f) => (existsSync(f) ? statSync(f).size : "-")).join(":"));
+    serveFrom(short);
+    for (let look = 0; look < 2; look++) {
+      expect(await privateTextSeenBy(outside)).toEqual([]);
+      const { messages: seen, state } = await runAgent(readBy(inside).state());
+      expect(text(seen)).toContain(LETTER);
+      expect([...state.tasks.values()].map((t) => t.title)).toEqual(["Water the plants"]);
+    }
+    serveFrom(dataDir);
+    expect(await privateTextSeenBy(outside)).toEqual([]);
+    expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
+    expect(asides()).toEqual([]);
+    rmSync(short, { recursive: true, force: true });
+  });
+
+test("a short relay takes no private room from its member: a gap", async () => {
+  const { messages } = await sealedLater();
+  await privateTextSeenBy(inside);
+  await chatter(6);
+  server.stop(true);
+  const { Database } = await import("bun:sqlite");
+  const pruned = mkdtempSync(join(tmpdir(), "kiwi-private-pruned-"));
+  cpSync(dataDir, pruned, { recursive: true });
+  for (const f of readdirSync(pruned, { recursive: true })
+    .map(String)
+    .filter((n) => /\.(db|sqlite)$/.test(n))) {
+    const db = new Database(join(pruned, f));
+    for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()) {
+      const cols = db.query<{ name: string }, []>(`SELECT name FROM pragma_table_info('${name}')`).all();
+      if (cols.some((c) => c.name === "seq") && cols.some((c) => c.name === "ct")) db.run(`DELETE FROM "${name}" WHERE seq <= ${messages.length + 2}`);
+    }
+    db.close();
+  }
+  serveFrom(pruned);
+  expect((await inside.ch.history(0)).first).toBe(messages.length + 3);
+  for (let look = 0; look < 2; look++) {
+    expect(await privateTextSeenBy(outside)).toEqual([]);
+    expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
+  }
+  rmSync(pruned, { recursive: true, force: true });
+});
+
+async function whileAnotherProcess(does: string, run: () => boolean): Promise<boolean> {
+  const script = `
+    import { appendFileSync, writeFileSync, renameSync } from "node:fs";
+    import { withLock } from ${JSON.stringify(join(import.meta.dir, "../src/config/file.ts"))};
+    const path = ${JSON.stringify(cacheFile())};
+    withLock(path + ".lock", () => { console.log("held"); Bun.sleepSync(300); ${does} });`;
+  const other = spawnOwned([process.execPath, "-e", script], { stdout: "pipe", env: { ...process.env, KIWI_HOME: home } });
+  const reader = other.stdout.getReader();
+  await reader.read();
+  const done = run();
+  expect(await other.exited).toBe(0);
+  return done;
+}
+
+test("a replay that races another process's newer message or leave loses neither", async () => {
+  await makeRoom();
+  await privateTextSeenBy(inside);
+  const { messages, head } = await outside.ch.history(0);
+  const rows = readCache(s.roomId);
+  expect(messages.length).toBeLessThan(rows.length);
+  const replay = () => changeCache(s.roomId, { kind: "replay", head, messages: rows });
+  const newer = { ...rows.at(-1)!, seq: head + 1, id: "newer", body: "written meanwhile" };
+  expect(await whileAnotherProcess(`appendFileSync(path, ${JSON.stringify(`${JSON.stringify(newer)}\n`)}); writeFileSync(path + ".seq", "${head + 1}");`, replay)).toBe(false);
+  expect(text(readCache(s.roomId))).toContain("written meanwhile");
+  expect(await whileAnotherProcess(`renameSync(path, path + ".aside");`, replay)).toBe(false);
+  expect(readFileSync(cacheFile(".aside"), "utf8")).toContain("written meanwhile");
+});
+
+test("nothing an older version saved just before a change is lost", async () => {
+  await makeRoom();
+  await s.ownerCh.send("later");
+  const { messages } = await inside.ch.history(0);
+  const roster = await runAgent(readBy(inside).members());
+  const baseOf = (seen: readonly Message[]): FoldBase => {
+    const kept: { base?: FoldBase } = {};
+    fold([...seen], roster, Date.now(), null, null, null, (b) => void (kept.base = b));
+    return kept.base!;
+  };
+  const saved = baseOf(messages.filter((m) => m.seq <= 2));
+  expect(text(saved)).toContain(LETTER);
+  const base = baseOf(publicView(messages));
+  expect(base.n).toBeGreaterThan(saved.n);
+  const rows = publicView(messages.slice(0, 1));
+  const changes: CacheChange[] = [
+    { kind: "replay", head: 1, messages: rows },
+    { kind: "merge", messages: rows },
+    { kind: "trim", base },
+    { kind: "keepBase", base },
+    { kind: "dropBase" },
+    { kind: "clear" },
+  ];
+  for (const change of changes)
+    for (const [wrote, withBase] of [
+      [messages, undefined],
+      [messages, saved],
+      [[], saved],
+    ] as const) {
+      rmSync(join(home, "cache"), { recursive: true, force: true });
+      loadCache(s.roomId);
+      appendCache(s.roomId, rows);
+      olderVersionWrote(wrote, withBase);
+      changeCache(s.roomId, change);
+      appendCache(s.roomId, publicView(messages));
+      const left = loadCache(s.roomId);
+      expect(text([left.log, left.base])).not.toContain(LETTER);
+      expect(left.aside).toBe(true);
+      const kept = asides().map((f) => readFileSync(join(home, "cache", f), "utf8"));
+      expect(kept.join("")).toContain(LETTER);
+      expect(changeCache(s.roomId, { kind: "replay", head: messages.length, messages: publicView(messages).filter((m) => m.seq > 2) })).toBe(false);
+      expect(asides()).toHaveLength(kept.length);
+    }
 });
