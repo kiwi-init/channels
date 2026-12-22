@@ -1,14 +1,15 @@
 use super::resolve;
 use super::send::{Post, SendError, event_payload, random_b64};
+use super::shown::Started;
 use super::shown::round_of;
 use super::state::{Session, View};
 use crate::hooks::config as cfgf;
 use crate::hooks::here;
 use crate::hooks::seats;
 use crate::hooks::snapshot;
-use crate::store::{Store, now_ms};
+use crate::store::Store;
 use kiwi_core::room_rules::is_person;
-use kiwi_core::state::assignments::{assignment_of, seen_by};
+use kiwi_core::state::assignments::{PAST_ASSIGNMENTS_KEPT, assignment_of, seen_by};
 use kiwi_core::state::tasks::task_id;
 use kiwi_core::state::types::{ChannelState, Task};
 use kiwi_core::task_place::{TaskPlace, is_task_place};
@@ -36,7 +37,7 @@ pub enum Caller {
     Command {
         env: Map<String, Value>,
         cwd: PathBuf,
-        reads: Option<i64>,
+        reads: Option<String>,
     },
     Hook {
         session: Option<String>,
@@ -50,7 +51,7 @@ impl Caller {
         Caller::Command {
             env: c.env.clone(),
             cwd: c.cwd.clone(),
-            reads: reads.and_then(|n| n.parse().ok()),
+            reads: reads.map(str::to_string),
         }
     }
 }
@@ -82,11 +83,11 @@ struct Holder {
 struct Left {
     number: i64,
     path: Option<String>,
+    saved: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Record {
-    alias: String,
     sessions: Vec<String>,
     holder: Option<Holder>,
     left: Vec<Left>,
@@ -161,7 +162,13 @@ impl Record {
     }
 
     fn leave(&mut self, number: i64, path: Option<String>) {
-        self.left.push(Left { number, path });
+        self.left.push(Left {
+            number,
+            path,
+            saved: false,
+        });
+        let over = self.left.len().saturating_sub(PAST_ASSIGNMENTS_KEPT);
+        self.left.drain(..over);
     }
 
     fn ask(&mut self, who: &Who, path: Option<String>, on: Option<i64>) -> String {
@@ -222,6 +229,16 @@ fn with_whom(task: &Task, numbered: i64) -> String {
     }
 }
 
+fn ref_part(alias: &str, room: &str) -> String {
+    let clean = |s: &str| -> String {
+        s.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect()
+    };
+    let room: String = room.chars().take(8).collect();
+    format!("{}-{}", clean(alias), clean(&room))
+}
+
 struct Ask<'a> {
     task: &'a Task,
     numbered: i64,
@@ -257,6 +274,9 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
             }
         }
         if binds || (*who != Who::Unknown && holder.session.as_deref() == who.session()) {
+            if let Some(h) = record.holder.as_mut().filter(|h| h.path.is_none()) {
+                h.path = ask.path;
+            }
             return Next::Stamp(now);
         }
     }
@@ -306,8 +326,8 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
             .as_ref()
             .map_or("another computer", |p| &p.computer);
         return Next::Refuse(format!(
-            "{id} is held by {}'s session on {computer}: ask the lead to assign it again to move it here",
-            ask.me
+            "{id} is held by {me}'s session on {computer}. To move it here, the lead first frees it with `kiwi task drop {id}`, then gives it to {me} again",
+            me = ask.me
         ));
     }
     if let Err(why) = ask.read {
@@ -334,14 +354,13 @@ fn speaks(holder: &Holder, who: &Who, current: i64) -> bool {
     same && holder.stage == (Stage::Held { number: current })
 }
 
-fn started_at() -> Option<i64> {
+fn started(store: &Store) -> Started {
     CALLER
         .try_with(|c| match c {
-            Caller::Command { reads, .. } => *reads,
-            Caller::Hook { .. } | Caller::Loop => Some(i64::MAX),
+            Caller::Command { reads, .. } => store.reads.started(reads.as_deref()),
+            Caller::Hook { .. } | Caller::Loop => store.reads.now(),
         })
-        .ok()
-        .flatten()
+        .unwrap_or(Started::Unsaid)
 }
 
 pub(super) fn gives_a_task(ev: &Value) -> bool {
@@ -359,11 +378,22 @@ fn judges(ev: &Value) -> bool {
         && ev.get("round").is_none()
 }
 
-fn undated(task: i64) -> SendError {
+fn unknown_start(started: Started, home: &Path, task: i64) -> Option<SendError> {
     let id = task_id(task);
-    rejected(format!(
-        "this command doesn't say what its session had read when it was started, so nothing was sent: update the `kiwi` command if it's older than the running daemon, read {id} with `kiwi task show {id}`, then run it again"
-    ))
+    let why = match started {
+        Started::After(_) => return None,
+        Started::BeforeRestart => format!(
+            "Kiwi restarted since this session read {id}, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
+        ),
+        Started::Unreadable => format!(
+            "`kiwi` can't read {} here, so it can't tell what this session had read of {id}, and nothing was sent: reading {id} again won't help until the agent's sandbox lets it read that file",
+            kiwi_ipc::reads_path(home).display()
+        ),
+        Started::Unsaid => format!(
+            "this command doesn't say what its session had read when it was started, so nothing was sent: update the `kiwi` command if it's older than the running daemon, read {id} with `kiwi task show {id}`, then run it again"
+        ),
+    };
+    Some(rejected(why))
 }
 
 fn reread(what: &str, task: i64) -> SendError {
@@ -430,10 +460,6 @@ impl Session {
     }
 
     fn keep_hold(&self, store: &Store, task: i64, record: &Record) -> Result<(), SendError> {
-        let record = Record {
-            alias: self.alias.clone(),
-            ..record.clone()
-        };
         serde_json::to_value(record)
             .map_err(|e| e.to_string())
             .and_then(|v| {
@@ -461,6 +487,9 @@ impl Session {
         else {
             return Ok(ev);
         };
+        if self.numbering == Some(None) {
+            return Ok(ev);
+        }
         let view = self.state(store, crate::store::now_ms()).await?;
         let me = self.me().to_string();
         let (Some(numbered), Some(task)) = (view.state.numbered, view.state.tasks.get(&id)) else {
@@ -488,15 +517,16 @@ impl Session {
         let before = record.clone();
         let (who, cwd) = who_calls(&self.home, &self.alias, &me).await;
         let place = place_at(cwd.as_deref()).await;
-        let read = match (&who, self.started(store)) {
-            (Who::Session { id: session, .. }, Some(started))
-                if !self
-                    .looks(store, session)
-                    .saw_number(numbered, task, started) =>
-            {
-                Err(reread(&with_whom(task, numbered), id).text())
+        let started = started(store);
+        let read = match (&who, started) {
+            (Who::Session { id: session, .. }, Started::After(reads)) => self
+                .looks(store, session)
+                .saw_number(numbered, task, reads)
+                .then_some(())
+                .ok_or_else(|| reread(&with_whom(task, numbered), id).text()),
+            (Who::Session { .. }, _) => {
+                unknown_start(started, &self.home, id).map_or(Ok(()), |why| Err(why.text()))
             }
-            (Who::Session { .. }, None) => Err(undated(id).text()),
             _ => Ok(()),
         };
         let ask = Ask {
@@ -539,10 +569,6 @@ impl Session {
         who.session().map(str::to_string)
     }
 
-    fn started(&self, store: &Store) -> Option<i64> {
-        started_at().filter(|n| *n == i64::MAX || *n <= self.reads_kept(store))
-    }
-
     async fn seen(
         &self,
         store: &Store,
@@ -563,15 +589,16 @@ impl Session {
                 )));
             }
         };
-        let Some(started) = self.started(store) else {
-            return match note {
-                true => Ok(ev),
-                false => Err(undated(task.id)),
+        let at = started(store);
+        let Started::After(reads) = at else {
+            return match unknown_start(at, &self.home, task.id).filter(|_| !note) {
+                Some(why) => Err(why),
+                None => Ok(ev),
             };
         };
         if looks
             .as_ref()
-            .is_some_and(|l| !l.saw(numbered, task, started))
+            .is_some_and(|l| !l.saw(numbered, task, reads))
         {
             return match note {
                 true => Ok(ev),
@@ -582,7 +609,7 @@ impl Session {
         let open = round_of(task);
         if judges(&ev) && (open.is_some() || task.review.is_some()) {
             let read = match &looks {
-                Some(l) => l.round(task.id, started),
+                Some(l) => l.round(task.id, reads),
                 None => open.clone(),
             };
             let Some(round) = read.filter(|r| Some(r) == open.as_ref()) else {
@@ -672,6 +699,9 @@ impl Session {
     }
 
     pub async fn save_left_work(&mut self, store: &Store) {
+        if self.numbering == Some(None) {
+            return;
+        }
         let prefix = format!("{}/{}/", self.access.room, self.me());
         let open: Vec<(i64, Record)> = store
             .doc_keys(RECORDS)
@@ -701,9 +731,7 @@ impl Session {
                     record.settle(task, current, accepted);
                     let mut kept = vec![];
                     for left in std::mem::take(&mut record.left) {
-                        if !self.save_left(store, task, &left).await {
-                            kept.push(left);
-                        }
+                        kept.extend(self.save_left(store, task, left).await);
                     }
                     record.left = kept;
                 }
@@ -718,58 +746,59 @@ impl Session {
         }
     }
 
-    async fn save_left(&mut self, store: &Store, task: &Task, left: &Left) -> bool {
+    async fn save_left(&mut self, store: &Store, task: &Task, mut left: Left) -> Option<Left> {
         let past = task
             .past
             .iter()
             .flatten()
-            .find(|p| p.seq == left.number && p.owner == self.me() && p.late.is_none());
-        let Some(past) = past else { return true };
-        let path = past
-            .snapshot
-            .as_ref()
-            .map(|s| s.path.clone())
-            .or_else(|| left.path.clone());
-        let Some(path) = path.filter(|p| Path::new(p).is_dir()) else {
-            return true;
+            .find(|p| p.seq == left.number && p.owner == self.me());
+        let path = left
+            .path
+            .clone()
+            .or_else(|| Some(past?.snapshot.as_ref()?.path.clone()))
+            .filter(|p| Path::new(p).is_dir())?;
+        let Some(tree) = snapshot::tree_at(&path).await else {
+            return Some(left);
         };
+        if left.saved && tree.branch.is_some() {
+            return Some(left);
+        }
+        let name = format!(
+            "refs/kiwi/left/{}/{}-{}",
+            ref_part(&self.alias, &self.access.room),
+            task_id(task.id),
+            left.number
+        );
+        if !snapshot::keep_commit(&path, &name, &tree.head).await {
+            return Some(left);
+        }
+        if task.state == TaskState::Done {
+            return None;
+        }
+        if left.saved {
+            return Some(left);
+        }
         let Some(facts) = snapshot::facts_at(&path).await else {
-            return false;
+            return Some(left);
         };
-        let name = format!("refs/kiwi/left/{}-{}", task_id(task.id), left.number);
-        if !snapshot::mark(&path, &name, &facts.head).await {
-            return false;
+        let told = past.is_none_or(|p| {
+            p.late.is_some()
+                || p.snapshot
+                    .as_ref()
+                    .is_some_and(|old| snapshot::same_as(old, &facts))
+        });
+        if !told {
+            let mut ev = snapshot::event_of(task.id, &facts);
+            ev["on"] = json!(left.number);
+            let body = format!("{}: the work left in {path}", task_id(task.id));
+            let payload = event_payload(self.me(), ev, &body, &[], None, crate::store::now_ms());
+            if self.send(store, payload, &Post::default()).await.is_err() {
+                return Some(left);
+            }
         }
-        if past
-            .snapshot
-            .as_ref()
-            .is_some_and(|old| snapshot::same_as(old, &facts))
-            || task.state == TaskState::Done
-        {
-            return true;
-        }
-        let mut ev = snapshot::event_of(task.id, &facts);
-        ev["on"] = json!(left.number);
-        let body = format!("{}: the work left in {path}", task_id(task.id));
-        let payload = event_payload(self.me(), ev, &body, &[], None, crate::store::now_ms());
-        self.send(store, payload, &Post::default()).await.is_ok()
+        left.saved = true;
+        Some(left)
     }
-}
-
-pub fn seats_with_open_holds(store: &Store) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = store
-        .doc_keys(RECORDS)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|key| {
-            let record: Record = serde_json::from_value(store.doc(RECORDS, key).ok()??).ok()?;
-            let me = key.rsplit('/').nth(1)?.to_string();
-            (record.holder.is_some() || !record.left.is_empty()).then_some((record.alias, me))
-        })
-        .collect();
-    out.sort();
-    out.dedup();
-    out
 }
 
 #[cfg(test)]

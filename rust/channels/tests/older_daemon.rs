@@ -343,9 +343,10 @@ fn a_command_says_how_many_reads_the_daemon_had_counted_when_it_started() {
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), reads);
     };
-    says("reads \"0\"");
-    write(&home.kiwi().join("reads"), "12");
-    says("reads \"12\"");
-    write(&home.kiwi().join("reads"), "torn");
-    says("reads null");
+    says("reads \"none\"");
+    write(&home.kiwi().join("reads"), "gen 12\n");
+    says("reads \"gen 12\"");
+    std::fs::remove_file(home.kiwi().join("reads")).unwrap();
+    std::fs::create_dir(home.kiwi().join("reads")).unwrap();
+    says("reads \"unreadable\"");
 }

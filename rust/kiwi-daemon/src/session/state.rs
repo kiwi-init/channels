@@ -73,6 +73,7 @@ pub struct Session {
     seen: Option<crate::live::Probe>,
     /// The stream's roster/info changes this session's roster and floors were read at.
     changes_at: Option<u64>,
+    pub(super) numbering: Option<Option<i64>>,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -127,6 +128,7 @@ impl Session {
             roster: None,
             members_at: 0,
             healed: false,
+            numbering: None,
             rooms_checked_at: 0,
             roster_checked_at: 0,
             seen_marks: serde_json::Map::new(),
@@ -530,6 +532,7 @@ impl Session {
         if let Some(trimmed) = self.trim(store, &messages, &roster, since, now) {
             messages = trimmed;
         }
+        self.numbering = Some(state.numbered);
         Ok(View { messages, state })
     }
 
@@ -683,6 +686,7 @@ fn to_values(ms: &[Message]) -> Vec<Value> {
 pub(super) mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn envelope(id: &kiwi_proto::Identity, key: &str, seq: i64, body: &str) -> Value {
@@ -722,6 +726,14 @@ pub(super) mod tests {
         envs: Vec<Value>,
         members: Value,
     ) -> (String, tokio::task::JoinHandle<()>) {
+        relay_counting(envs, members, Arc::default()).await
+    }
+
+    pub(crate) async fn relay_counting(
+        envs: Vec<Value>,
+        members: Value,
+        asked: Arc<Mutex<Vec<String>>>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let mut envs = envs;
@@ -753,6 +765,10 @@ pub(super) mod tests {
                     }
                 }
                 let req = String::from_utf8_lossy(&buf).to_string();
+                asked
+                    .lock()
+                    .unwrap()
+                    .push(req.lines().next().unwrap_or_default().to_string());
                 let head_end = buf
                     .windows(4)
                     .position(|w| w == b"\r\n\r\n")

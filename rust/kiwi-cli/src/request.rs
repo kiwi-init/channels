@@ -53,7 +53,7 @@ const ENV_SEAT: &[&str] = &["KIWI_SEAT_TOKEN", "CHANNELS_SEAT_TOKEN"];
 /// The CLI's own pid, sent as `CHANNELS_CALLER_PID`. The daemon walks up from it to find the
 /// harness that ran this command (`here()` in the TypeScript CLI read the same chain).
 pub const CALLER_PID: &str = "CHANNELS_CALLER_PID";
-static STARTED: OnceLock<Option<i64>> = OnceLock::new();
+static STARTED: OnceLock<String> = OnceLock::new();
 
 pub fn env() -> Map<String, Value> {
     let mut m = Map::new();
@@ -80,8 +80,8 @@ pub(crate) fn note_start() {
 fn started_env() -> Map<String, Value> {
     let mut m = env();
     m.remove(kiwi_ipc::READS);
-    if let Some(Some(reads)) = STARTED.get() {
-        m.insert(kiwi_ipc::READS.into(), Value::String(reads.to_string()));
+    if let Some(reads) = STARTED.get() {
+        m.insert(kiwi_ipc::READS.into(), Value::String(reads.clone()));
     }
     m
 }

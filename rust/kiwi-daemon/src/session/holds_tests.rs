@@ -1,5 +1,7 @@
 use super::*;
-use crate::session::state::tests::{record, relay_with};
+use crate::session::state::tests::{record, relay_counting};
+use crate::store::now_ms;
+use std::sync::{Arc, Mutex};
 
 fn holder(session: Option<&str>, stage: Stage) -> Holder {
     Holder {
@@ -41,6 +43,7 @@ struct World {
     ids: Vec<kiwi_proto::Identity>,
     dir: tempfile::TempDir,
     store: Store,
+    asked: Arc<Mutex<Vec<String>>>,
 }
 
 struct Seat<'a> {
@@ -51,6 +54,10 @@ struct Seat<'a> {
 
 impl World {
     async fn new() -> World {
+        World::with(true).await
+    }
+
+    async fn with(numbered: bool) -> World {
         let ids: Vec<_> = ["jon", "ann", "bob", "rev"]
             .iter()
             .map(|n| kiwi_proto::Identity::generate(n))
@@ -59,12 +66,13 @@ impl World {
         let members: Vec<Value> = ids.iter().map(|id| record(&ids[0], &key, id)).collect();
         let on = json!({
             "v": 1, "id": "on", "from": "jon", "kind": "event", "body": "", "ts": 1,
-            "ops": 38, "ev": { "op": "numbered.set", "on": true },
+            "ops": 38, "ev": { "op": "numbered.set", "on": numbered },
         });
         let signed = ids[0].sign(on.as_object().unwrap()).unwrap();
         let sealed = kiwi_proto::crypto::seal(&key, "ROOM", &Value::Object(signed), false).unwrap();
         let first = json!({ "seq": 1, "ts": 1001, "iv": sealed.iv, "ct": sealed.ct });
-        let (url, _) = Box::pin(relay_with(vec![first], json!(members))).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (url, _) = Box::pin(relay_counting(vec![first], json!(members), asked.clone())).await;
         let dir = tempfile::tempdir().unwrap();
         let binds: Vec<Value> = ["ann", "bob", "rev"]
             .iter()
@@ -83,6 +91,7 @@ impl World {
             ids,
             dir,
             store,
+            asked,
         }
     }
 
@@ -128,11 +137,12 @@ impl World {
             ids: self.ids.clone(),
             dir,
             store,
+            asked: self.asked.clone(),
         }
     }
 
-    fn reads(&self) -> Option<i64> {
-        kiwi_ipc::reads_at(self.dir.path())
+    fn reads(&self) -> Option<String> {
+        Some(kiwi_ipc::reads_at(self.dir.path()))
     }
 
     fn restarted(self) -> World {
@@ -181,7 +191,7 @@ impl World {
 }
 
 impl Seat<'_> {
-    fn caller(&self, reads: Option<i64>) -> Caller {
+    fn caller(&self, reads: Option<String>) -> Caller {
         let env = json!({ "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": self.name });
         Caller::Command {
             env: env.as_object().cloned().unwrap(),
@@ -194,7 +204,7 @@ impl Seat<'_> {
         Box::pin(self.sends_issued(ev, self.world.reads())).await
     }
 
-    async fn sends_issued(&mut self, ev: Value, reads: Option<i64>) -> Result<i64, String> {
+    async fn sends_issued(&mut self, ev: Value, reads: Option<String>) -> Result<i64, String> {
         let caller = self.caller(reads);
         self.session.look_again();
         let store = &self.world.store;
@@ -362,28 +372,33 @@ async fn commands_queued_from_an_old_view_fail_until_the_session_reads_again() {
     let before = w.head().await;
 
     let why = rev
-        .sends_issued(approve(t, 2, NEXT), queued)
+        .sends_issued(approve(t, 2, NEXT), queued.clone())
         .await
         .unwrap_err();
     assert!(why.contains("is with bob since"), "{why}");
     assert!(why.contains(&format!("kiwi task show T{t}")), "{why}");
     rev.is_woken().await;
-    let why = rev.sends_issued(done(t), queued).await.unwrap_err();
+    let why = rev.sends_issued(done(t), queued.clone()).await.unwrap_err();
     assert!(why.contains("is with bob since"), "{why}");
     rev.sends(done(t)).await.unwrap_err();
     assert_eq!(w.head().await, before, "nothing was sent");
 
     let w = w.restarted();
     let mut rev = w.seat("rev1");
-    rev.sends_issued(done(t), queued).await.unwrap_err();
+    for reads in [queued.clone(), w.reads()] {
+        let why = rev.sends_issued(done(t), reads).await.unwrap_err();
+        assert!(
+            why.contains(&format!("Kiwi restarted since this session read T{t}")),
+            "{why}"
+        );
+    }
     rev.reads(t).await;
-    rev.sends_issued(done(t), queued).await.unwrap_err();
-    rev.sends_issued(approve(t, 2, NEXT), queued)
+    rev.sends_issued(done(t), queued.clone()).await.unwrap_err();
+    rev.sends_issued(approve(t, 2, NEXT), queued.clone())
         .await
         .unwrap_err();
     w.seat("rev2").sends(done(t)).await.unwrap_err();
     assert_eq!(w.head().await, before, "nothing was sent");
-    let w = w.restarted();
     w.seat("rev1").sends(done(t)).await.unwrap();
     assert_eq!(w.task(t).await.state, TaskState::Done);
 }
@@ -401,7 +416,7 @@ async fn a_plain_done_finishes_the_round_the_reviewer_read_and_no_other() {
     let why = rev.sends(done(t)).await.unwrap_err();
     assert!(why.contains(NEXT), "{why}");
     rev.reads(t).await;
-    rev.sends_issued(done(t), queued).await.unwrap_err();
+    rev.sends_issued(done(t), queued.clone()).await.unwrap_err();
     rev.sends(done(t)).await.unwrap();
     assert_eq!(w.task(t).await.state, TaskState::Done);
 }
@@ -433,7 +448,9 @@ async fn an_old_claim_does_not_take_a_task_that_came_free_again() {
     w.give(t, Some("bob")).await;
     w.give(t, None).await;
     let claim = json!({ "op": "task.claim", "task": t });
-    ann.sends_issued(claim.clone(), queued).await.unwrap_err();
+    ann.sends_issued(claim.clone(), queued.clone())
+        .await
+        .unwrap_err();
     ann.reads(t).await;
     ann.sends(claim).await.unwrap();
     assert_eq!(w.task(t).await.owner.as_deref(), Some("ann"));
@@ -486,7 +503,9 @@ async fn a_session_knows_the_moves_it_made_and_its_older_commands_do_not() {
     let to_bob = json!({ "op": "task.update", "task": t, "owner": "bob" });
     let title = json!({ "op": "task.update", "task": t, "title": "Better work" });
     rev.sends(to_bob).await.unwrap();
-    rev.sends_issued(title.clone(), queued).await.unwrap_err();
+    rev.sends_issued(title.clone(), queued.clone())
+        .await
+        .unwrap_err();
     rev.sends(title).await.unwrap();
 }
 
@@ -535,7 +554,7 @@ async fn left_on_a_detached_commit(w: &World, finish: bool) {
     w.git(&["checkout", "-q", "main"]);
     w.git(&["reflog", "expire", "--expire=now", "--all"]);
     w.git(&["gc", "-q", "--prune=now"]);
-    let name = format!("refs/kiwi/left/T{t}-{number}");
+    let name = format!("refs/kiwi/left/ch-ROOM/T{t}-{number}");
     assert_eq!(w.git(&["rev-parse", &name]), left);
     assert_eq!(
         w.git(&["show", &format!("{name}:file")]),
@@ -578,33 +597,23 @@ async fn a_command_that_does_not_say_what_was_read_is_refused_until_it_does() {
     ann.sends(review(t, HEAD)).await.unwrap();
     rev.reads(t).await;
     let before = w.head().await;
-    let ahead = w.reads().map(|n| n + 1);
-    for unknown in [None, ahead] {
-        let why = rev.sends_issued(done(t), unknown).await.unwrap_err();
-        assert!(why.contains("update the `kiwi` command"), "{why}");
+    let now = w.reads().unwrap();
+    let (generation, count) = now.split_once(' ').unwrap();
+    let ahead = format!("{generation} {}", count.parse::<i64>().unwrap() + 1);
+    for (reads, says) in [
+        (None, "update the `kiwi` command"),
+        (Some(ahead), "Kiwi restarted"),
+        (Some("torn".into()), "sandbox"),
+        (Some(kiwi_ipc::UNREADABLE_READS.into()), "sandbox"),
+        (Some(kiwi_ipc::NO_READS.into()), "hasn't read it since"),
+    ] {
+        let why = rev.sends_issued(done(t), reads).await.unwrap_err();
+        assert!(why.contains(says), "{why}");
     }
     assert_eq!(w.head().await, before, "nothing was sent");
     let note = json!({ "op": "task.update", "task": t, "note": "reading it" });
     rev.sends_issued(note, None).await.unwrap();
     rev.sends(done(t)).await.unwrap();
-}
-
-#[test]
-fn a_command_carries_the_reads_it_started_after() {
-    let started = |reads: Option<&str>| {
-        let mut env = Map::new();
-        if let Some(n) = reads {
-            env.insert(kiwi_ipc::READS.into(), json!(n));
-        }
-        let c = json!({ "path": ["task"], "args": {}, "cwd": "/w", "env": env, "json": false });
-        match Caller::of(&serde_json::from_value(c).unwrap()) {
-            Caller::Command { reads, .. } => reads,
-            other => panic!("{other:?}"),
-        }
-    };
-    assert_eq!(started(Some("12")), Some(12));
-    assert_eq!(started(None), None);
-    assert_eq!(started(Some("soon")), None);
 }
 
 #[tokio::test]
@@ -619,13 +628,13 @@ async fn a_first_command_from_an_earlier_assignment_does_not_take_the_task() {
     second.starts(t).await;
     let before = w.head().await;
     first
-        .sends_issued(review(t, HEAD), queued)
+        .sends_issued(review(t, HEAD), queued.clone())
         .await
         .unwrap_err();
     let w = w.restarted();
     let mut first = w.seat("ann1");
     first
-        .sends_issued(review(t, HEAD), queued)
+        .sends_issued(review(t, HEAD), queued.clone())
         .await
         .unwrap_err();
     assert_eq!(w.head().await, before, "nothing was sent");
@@ -640,10 +649,16 @@ async fn a_first_command_from_before_another_session_started_does_not_take_the_t
     first.reads(t).await;
     let queued = w.reads();
     second.starts(t).await;
-    let why = first.sends_issued(doing(t), queued).await.unwrap_err();
+    let why = first
+        .sends_issued(doing(t), queued.clone())
+        .await
+        .unwrap_err();
     assert!(why.contains(&format!("kiwi task show T{t}")), "{why}");
     first.reads(t).await;
-    first.sends_issued(doing(t), queued).await.unwrap_err();
+    first
+        .sends_issued(doing(t), queued.clone())
+        .await
+        .unwrap_err();
     first.sends(doing(t)).await.unwrap();
 }
 
@@ -674,10 +689,108 @@ async fn a_lost_read_count_asks_for_one_read_and_goes_on() {
     ann.reads(t).await;
     ann.sends(review(t, HEAD)).await.unwrap();
     rev.reads(t).await;
-    let before = w.reads();
     std::fs::remove_file(kiwi_ipc::reads_path(w.dir.path())).unwrap();
     rev.sends(done(t)).await.unwrap_err();
     rev.reads(t).await;
-    assert!(w.reads() > before, "the count never goes back");
     rev.sends(done(t)).await.unwrap();
+}
+
+#[tokio::test]
+async fn later_commits_of_a_replaced_session_stay_recoverable_too() {
+    let w = World::new().await;
+    std::fs::create_dir(w.folder()).unwrap();
+    w.git(&["init", "-q"]);
+    let start = w.commits("start");
+    let t = w.add("ann").await;
+    let mut ann = w.seat("ann1");
+    ann.starts(t).await;
+    let number = w.task(t).await.assigned.unwrap().seq;
+    w.git(&["checkout", "-q", "--detach"]);
+    let first = w.commits("first");
+    w.give(t, Some("bob")).await;
+    let save = async |ann: &mut Seat<'_>| {
+        ann.session.look_again();
+        ann.session.save_left_work(&w.store).await;
+    };
+    save(&mut ann).await;
+    let head = w.head().await;
+    let second = w.commits("second");
+    save(&mut ann).await;
+    w.git(&["checkout", "-q", "--detach", &start]);
+    let aside = w.commits("aside");
+    save(&mut ann).await;
+    w.git(&["checkout", "-q", "main"]);
+    save(&mut ann).await;
+    let name = format!("refs/kiwi/left/ch-ROOM/T{t}-{number}");
+    assert_eq!(w.git(&["rev-parse", &name]), second);
+    assert_eq!(w.git(&["rev-parse", &format!("{name}~1")]), first);
+    let other = format!("{name}-{}", &aside[..9]);
+    assert_eq!(w.git(&["rev-parse", &other]), aside);
+    assert_eq!(
+        w.git(&["for-each-ref", "refs/kiwi/left"]).lines().count(),
+        2
+    );
+    assert_eq!(w.head().await, head, "the channel hears of it once");
+}
+
+#[tokio::test]
+async fn a_hold_from_outside_git_learns_its_folder_later() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let mut ann = w.seat("ann1");
+    ann.starts(t).await;
+    let number = w.task(t).await.assigned.unwrap().seq;
+    std::fs::create_dir(w.folder()).unwrap();
+    w.git(&["init", "-q"]);
+    w.commits("start");
+    ann.sends(review(t, HEAD)).await.unwrap();
+    w.git(&["checkout", "-q", "--detach"]);
+    let left = w.commits("left");
+    w.give(t, Some("bob")).await;
+    ann.session.look_again();
+    ann.session.save_left_work(&w.store).await;
+    let name = format!("refs/kiwi/left/ch-ROOM/T{t}-{number}");
+    assert_eq!(w.git(&["rev-parse", &name]), left);
+}
+
+#[tokio::test]
+async fn a_task_held_on_another_computer_moves_here_with_the_two_steps_the_refusal_names() {
+    let here = World::new().await;
+    let there = here.elsewhere();
+    let t = here.add("ann").await;
+    here.seat("ann1").starts(t).await;
+    let mut second = there.seat("ann2");
+    second.reads(t).await;
+    let why = second.sends(doing(t)).await.unwrap_err();
+    assert!(why.contains(&format!("kiwi task drop T{t}")), "{why}");
+    here.give(t, None).await;
+    here.give(t, Some("ann")).await;
+    second.starts(t).await;
+}
+
+#[tokio::test]
+async fn off_means_no_extra_request_row_or_file() {
+    let w = World::with(false).await;
+    let t = w.add("ann").await;
+    let mut ann = w.seat("ann1");
+    ann.reads(t).await;
+    let rows = |w: &World| {
+        w.store
+            .with(|db| db.query_row("SELECT count(*) FROM docs", [], |r| r.get::<_, i64>(0)))
+            .unwrap()
+    };
+    let before = rows(&w);
+    let give = json!({ "op": "task.update", "task": t, "owner": "ann", "state": "doing" });
+    ann.session.look_again();
+    w.asked.lock().unwrap().clear();
+    let (caller, post) = (ann.caller(None), Post::default());
+    let sent = ann.session.event(&w.store, give, "event", &[], None, &post);
+    called_by(caller, sent).await.unwrap();
+    let asked = w.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].starts_with("POST "), "{asked:?}");
+    ann.session.save_left_work(&w.store).await;
+    assert_eq!(w.asked.lock().unwrap().len(), 1);
+    assert_eq!(rows(&w), before);
+    assert_eq!(w.reads().as_deref(), Some(kiwi_ipc::NO_READS));
 }

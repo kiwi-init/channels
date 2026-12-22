@@ -1,67 +1,129 @@
+use super::send::random_b64;
 use super::state::Session;
 use crate::paths;
 use crate::store::Store;
 use kiwi_core::state::assignments::{assignment_of, seen_by};
 use kiwi_core::state::tasks::open_round;
 use kiwi_core::state::types::{ChannelState, Task};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::Mutex;
 
-const LOOKS: &str = "looks";
-const COUNT: &str = "looks-count";
 const LOOKS_KEPT: usize = 8;
 const OWN_KEPT: usize = 64;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Round {
     pub n: i64,
     pub at: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "from", rename_all = "lowercase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Source {
     Board,
     Task { round: Option<Round> },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Look {
     seen: i64,
     number: Option<i64>,
     at: i64,
-    #[serde(flatten)]
     source: Source,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Own {
     seq: i64,
     at: i64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Looks {
     tasks: BTreeMap<i64, Vec<Look>>,
     own: Vec<Own>,
 }
 
-impl Looks {
-    fn knows(&self, task: i64, look: &Look, published: i64) -> bool {
-        self.tasks
-            .get(&task)
-            .and_then(|all| all.last())
-            .is_some_and(|l| {
-                l.at <= published
-                    && l.seen == look.seen
-                    && l.number == look.number
-                    && l.source == look.source
-            })
+#[derive(Default)]
+struct Counted {
+    generation: String,
+    count: i64,
+    looks: HashMap<String, Looks>,
+}
+
+#[derive(Default)]
+pub(crate) struct Reads(Mutex<Counted>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Started {
+    After(i64),
+    BeforeRestart,
+    Unreadable,
+    Unsaid,
+}
+
+impl Reads {
+    fn counted(&self) -> std::sync::MutexGuard<'_, Counted> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    pub(super) fn started(&self, said: Option<&str>) -> Started {
+        let Some(said) = said else {
+            return Started::Unsaid;
+        };
+        if said == kiwi_ipc::NO_READS {
+            return Started::After(0);
+        }
+        let Some((generation, count)) = said
+            .split_once(' ')
+            .and_then(|(g, n)| Some((g, n.parse::<i64>().ok()?)))
+        else {
+            return Started::Unreadable;
+        };
+        let now = self.counted();
+        if generation == now.generation && count <= now.count {
+            Started::After(count)
+        } else {
+            Started::BeforeRestart
+        }
+    }
+
+    pub(super) fn now(&self) -> Started {
+        Started::After(self.counted().count)
+    }
+
+    pub(super) fn looks(&self, key: &str) -> Looks {
+        self.counted().looks.get(key).cloned().unwrap_or_default()
+    }
+
+    fn keep(
+        &self,
+        home: &Path,
+        key: &str,
+        note: impl FnOnce(&mut Looks, i64),
+    ) -> std::io::Result<i64> {
+        let mut now = self.counted();
+        if now.generation.is_empty() {
+            now.generation = random_b64(12);
+        }
+        now.count += 1;
+        let at = now.count;
+        let file = format!("{} {at}", now.generation);
+        paths::write_private(&kiwi_ipc::reads_path(home), file.as_bytes())?;
+        note(now.looks.entry(key.to_string()).or_default(), at);
+        Ok(at)
+    }
+}
+
+impl Looks {
     fn note(&mut self, task: i64, look: Look) {
         let looks = self.tasks.entry(task).or_default();
+        if looks.last().is_some_and(|l| {
+            (l.seen, l.number) == (look.seen, look.number)
+                && (l.source == look.source || look.source == Source::Board)
+        }) {
+            return;
+        }
         looks.push(look);
         let over = looks.len().saturating_sub(LOOKS_KEPT);
         looks.drain(..over);
@@ -128,115 +190,50 @@ impl Session {
     }
 
     pub(super) fn looks(&self, store: &Store, session: &str) -> Looks {
-        store
-            .doc(LOOKS, &self.looks_key(session))
-            .ok()
-            .flatten()
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default()
+        store.reads.looks(&self.looks_key(session))
     }
 
-    pub(super) fn reads_kept(&self, store: &Store) -> i64 {
-        let kept = store.doc(COUNT, "all").ok().flatten();
-        kept.and_then(|n| n.as_i64())
-            .unwrap_or(0)
-            .max(self.reads_published())
-    }
-
-    fn reads_published(&self) -> i64 {
-        kiwi_ipc::reads_at(&self.home).unwrap_or(0)
-    }
-
-    fn count_read(&self, store: &Store) -> Option<i64> {
-        let n = self.reads_kept(store) + 1;
-        let kept = store
-            .put_doc(COUNT, "all", &json!(n))
-            .map_err(|e| e.to_string())
-            .and_then(|()| {
-                let file = kiwi_ipc::reads_path(&self.home);
-                paths::write_private(&file, n.to_string().as_bytes()).map_err(|e| e.to_string())
-            });
-        match kept {
-            Ok(()) => Some(n),
-            Err(e) => {
-                crate::log(format!(
-                    "{} in {}: couldn't count what its session read, so its next change to that task asks it to read the task again: {e}",
-                    self.me(),
-                    self.alias
-                ));
-                None
-            }
-        }
-    }
-
-    pub(super) async fn moved_it(&self, store: &Store, seq: i64) {
-        let Some(session) = self.calling_session().await else {
-            return;
-        };
-        let mut looks = self.looks(store, &session);
-        if let Some(at) = self.count_read(store) {
-            looks.moved_it(seq, at);
-            self.keep_looks(store, &session, &looks);
-        }
-    }
-
-    fn keep_looks(&self, store: &Store, session: &str, looks: &Looks) {
-        let kept = serde_json::to_value(looks)
-            .map_err(|e| e.to_string())
-            .and_then(|v: Value| {
-                store
-                    .put_doc(LOOKS, &self.looks_key(session), &v)
-                    .map_err(|e| e.to_string())
-            });
+    fn keep_read(&self, store: &Store, session: &str, note: impl FnOnce(&mut Looks, i64)) {
+        let kept = store.reads.keep(&self.home, &self.looks_key(session), note);
         if let Err(e) = kept {
             crate::log(format!(
-                "{} in {}: couldn't save what its session read, so its next change to someone's task asks it to read the task again: {e}",
+                "{} in {}: couldn't count what its session read, so its next change to that task asks it to read the task again: {e}",
                 self.me(),
                 self.alias
             ));
         }
     }
 
+    pub(super) async fn moved_it(&self, store: &Store, seq: i64) {
+        if let Some(session) = self.calling_session().await {
+            self.keep_read(store, &session, |looks, at| looks.moved_it(seq, at));
+        }
+    }
+
     async fn note_looks(&self, store: &Store, state: &ChannelState, seen: Vec<(&Task, Source)>) {
-        let Some(numbered) = state.numbered else {
+        let Some(numbered) = state.numbered.filter(|_| !seen.is_empty()) else {
             return;
         };
         let Some(session) = self.calling_session().await else {
             return;
         };
-        let mut looks = self.looks(store, &session);
-        let before = looks.clone();
-        looks.tasks.retain(|id, _| {
-            state
-                .tasks
-                .get(id)
-                .is_some_and(|t| t.archived != Some(true))
-        });
-        let published = self.reads_published();
-        let fresh: Vec<(i64, Look)> = seen
-            .into_iter()
-            .map(|(task, source)| {
+        self.keep_read(store, &session, |looks, at| {
+            looks.tasks.retain(|id, _| {
+                state
+                    .tasks
+                    .get(id)
+                    .is_some_and(|t| t.archived != Some(true))
+            });
+            for (task, source) in seen {
                 let look = Look {
                     seen: seen_by(numbered, task),
                     number: assignment_of(Some(numbered), task),
-                    at: published,
+                    at,
                     source,
                 };
-                (task.id, look)
-            })
-            .filter(|(task, look)| !looks.knows(*task, look, published))
-            .collect();
-        if !fresh.is_empty() {
-            let Some(at) = self.count_read(store) else {
-                return;
-            };
-            for (task, look) in fresh {
-                looks.note(task, Look { at, ..look });
+                looks.note(task.id, look);
             }
-        }
-        if looks != before {
-            self.keep_looks(store, &session, &looks);
-        }
+        });
     }
 
     pub async fn read_task(&self, store: &Store, state: &ChannelState, task: &Task) {

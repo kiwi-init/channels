@@ -55,8 +55,20 @@ pub(crate) async fn facts_at(dir: &str) -> Option<SnapshotFacts> {
     facts_of(&tree_at(dir).await?).await
 }
 
-pub(crate) async fn mark(dir: &str, name: &str, head: &str) -> bool {
-    git(&["update-ref", name, head], dir).await.is_some()
+pub(crate) async fn keep_commit(dir: &str, name: &str, head: &str) -> bool {
+    let kept = git(&["rev-parse", "--verify", "--quiet", name], dir).await;
+    let name = match kept.as_deref() {
+        Some(at) if at == head => return true,
+        Some(at)
+            if git(&["merge-base", "--is-ancestor", at, head], dir)
+                .await
+                .is_none() =>
+        {
+            format!("{name}-{}", kiwi_core::js::slice_to(head, 9))
+        }
+        _ => name.to_string(),
+    };
+    git(&["update-ref", &name, head], dir).await.is_some()
 }
 
 pub(crate) fn same_as(old: &TaskSnapshot, facts: &SnapshotFacts) -> bool {

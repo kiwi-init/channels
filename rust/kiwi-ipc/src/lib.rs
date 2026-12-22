@@ -179,11 +179,14 @@ pub fn reads_path(home: &Path) -> PathBuf {
     home.join("reads")
 }
 
-pub fn reads_at(home: &Path) -> Option<i64> {
+pub const NO_READS: &str = "none";
+pub const UNREADABLE_READS: &str = "unreadable";
+
+pub fn reads_at(home: &Path) -> String {
     match std::fs::read_to_string(reads_path(home)) {
-        Ok(n) => n.trim().parse().ok(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(0),
-        Err(_) => None,
+        Ok(n) if n.len() <= 64 && n.is_ascii() => n.trim().to_string(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => NO_READS.into(),
+        Ok(_) | Err(_) => UNREADABLE_READS.into(),
     }
 }
 
