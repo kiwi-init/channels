@@ -50,6 +50,8 @@ const strangerOf =
     return ask ? { name: ask.name, kind: ask.who, harness: ask.harness, presence: "online" } : undefined
   }
 
+const SETTLED_FOR = 86_400_000
+
 const isIdle = (a: Ask): boolean => a.kind === "question" && !!a.idle && !a.answer
 
 export function needsText(channel: Channel, go: (to: Go) => void, tag?: string, now = Date.now()): { md: string; m: Maker } {
@@ -59,7 +61,7 @@ export function needsText(channel: Channel, go: (to: Go) => void, tag?: string, 
   const joins = joinedQuestions(open)
   const unchecked = open.some((a) => a.kind === "join" && a.check === "unchecked")
   const idle = channel.asks.filter(isIdle).sort((a, b) => a.at - b.at)
-  const settled = [...(channel.settled ?? [])].sort((a, b) => b.at - a.at)
+  const settled = (channel.settled ?? []).filter((s) => now - s.at <= SETTLED_FOR).sort((a, b) => b.at - a.at)
   const answered = channel.asks
     .filter((a) => !isOpen(a))
     .sort((a, b) => answeredAt(b) - answeredAt(a))

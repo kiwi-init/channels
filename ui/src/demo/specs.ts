@@ -1,6 +1,6 @@
 import type { Turn } from "@kiwi/core/turns.ts"
 
-import type { Channel, Message, PullRequest, Spec, SpecAsk, Task } from "~/model"
+import type { Channel, Message, PullRequest, QuestionAsk, Spec, SpecAsk, Task } from "~/model"
 import { wrote } from "~/words"
 
 const now = Date.now()
@@ -397,6 +397,31 @@ function drifted(list: readonly Spec[]): Spec[] {
 
 const notReady = (list: readonly Spec[]): Spec[] => list.map((sp) => (sp.ask === 150 ? { ...sp, ready: undefined } : sp))
 
+const DECIDED: QuestionAsk[] = [
+  {
+    kind: "question",
+    id: "decided-1",
+    from: "atlas",
+    at: m(75),
+    text: wrote("Ship the redesign on Friday, or wait for the Windows fix?\n\nThe Windows build still loses its size after a restart. The fix is in review, and holding the release costs two days."),
+    label: "",
+    options: [wrote("Wait for the fix"), wrote("Ship on Friday")],
+    holds: [],
+    answer: { text: wrote("Wait for the fix: most of the team is on Windows"), by: "jow", at: m(64), shownIn: "card" },
+  },
+  {
+    kind: "question",
+    id: "decided-2",
+    from: "atlas",
+    at: m(60 * 5),
+    text: wrote("Keep drafts on this computer only, or sync them?\n\nSyncing means unfinished text leaves the computer, and it needs a new kind of message."),
+    label: "",
+    options: [wrote("This computer only"), wrote("Sync them")],
+    holds: [],
+    answer: { text: wrote("This computer only"), by: "jow", at: m(60 * 4), shownIn: "card" },
+  },
+]
+
 export function withSpecs(c: Channel, changed = false, ready = true): Channel {
   const specs = changed ? drifted(SPECS) : SPECS
   const approve: SpecAsk[] = ready ? [{ kind: "spec", id: "spec:150:approve", at: m(6), ask: 150, why: "approve" }] : []
@@ -408,6 +433,6 @@ export function withSpecs(c: Channel, changed = false, ready = true): Channel {
     turns: TURNS,
     specsOnly: true,
     free: [],
-    asks: [...c.asks, ...approve, { kind: "spec", id: "spec:170:result", at: m(38), ask: 170, why: "result" }],
+    asks: [...c.asks, ...DECIDED, ...approve, { kind: "spec", id: "spec:170:result", at: m(38), ask: 170, why: "result" }],
   }
 }

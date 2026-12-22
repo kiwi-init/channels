@@ -4337,6 +4337,50 @@
   color: var(--decide);
 }
 
+.v2-spec-line.is-still {
+  cursor: default;
+}
+
+.v2-board-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font: var(--t-body) / 1.45 var(--ui);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.v2-board-why {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-2);
+  font: var(--t-meta) / 1.5 var(--ui);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.v2-board-more {
+  margin-top: 4px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font: var(--t-meta) / 1.5 var(--ui);
+  cursor: pointer;
+  transition: color var(--fast);
+}
+
+.v2-board-note {
+  margin-top: 8px;
+  color: var(--ink-3);
+  font: var(--t-meta) / 1.5 var(--ui);
+}
+
+.v2-board-more:hover {
+  color: var(--ink);
+}
+
 .v2-specs-none {
   margin-top: 32px;
   color: var(--ink-3);

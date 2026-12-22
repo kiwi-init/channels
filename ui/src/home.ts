@@ -20,7 +20,7 @@ function clip(text: string, max = CLIP): string {
   return line.length <= max ? line : `${cutText(line, max - 1).trimEnd()}…`
 }
 
-function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct } {
+export function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct } {
   switch (a.kind) {
     case "question": {
       const plain = !a.irreversible && !a.step && !a.handoff && a.options.length > 0 && a.options.length <= OPTIONS_SHOWN
