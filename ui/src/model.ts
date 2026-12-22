@@ -1,7 +1,7 @@
 import type { Words } from "./words.ts"
 import type { Score } from "@kiwi/core/outcomes.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
-import type { Kit } from "@kiwi/core/kits.ts"
+import type { Kit, KitState } from "@kiwi/core/kits.ts"
 import type { TextFont } from "@kiwi/app/theme.ts"
 import type { GithubHealth } from "@kiwi/core/github-health.ts"
 import type { Activity as CoreActivity, COLORS } from "@kiwi/core/protocol.ts"
@@ -1031,7 +1031,7 @@ export interface App {
   channel: Channel | null
   gone?: GoneChannel
   prefs: Prefs
-  harnesses: { id: Harness; label: string; installed: boolean; version?: string; path?: string; kit?: Kit }[]
+  harnesses: { id: Harness; label: string; installed: boolean; version?: string; path?: string; kit?: Kit; kitState?: KitState }[]
   personas: { id: string; label: string; about: string }[]
   ownPersonalities: Personality[]
   computer: ThisComputer | null

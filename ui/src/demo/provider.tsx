@@ -92,7 +92,16 @@ const HARNESSES: App["harnesses"] = [
     installed: true,
     version: "0.52.0",
     path: "/opt/homebrew/bin/codex",
-    kit: { models: [{ id: "gpt-6", label: "gpt-6" }], efforts: [{ id: "high", label: "High" }], model: "gpt-6", effort: "high" },
+    kit: {
+      models: [
+        { id: "gpt-6.3-astra", label: "GPT-6.3-Astra", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
+        { id: "gpt-6-sol", label: "GPT-6-Sol", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
+        { id: "gpt-6-luna", label: "GPT-6-Luna", efforts: ["low", "medium", "high", "xhigh", "max"] },
+      ],
+      efforts: [...CLAUDE_KIT.efforts, { id: "ultra", label: "Ultra" }],
+      model: "gpt-6.3-astra",
+      effort: "medium",
+    },
   },
   {
     id: "agy",
@@ -115,7 +124,7 @@ const HARNESSES: App["harnesses"] = [
   },
   { id: "opencode", label: "OpenCode", installed: false },
   { id: "gemini", label: "Gemini CLI", installed: false },
-  { id: "mcode", label: "MiniMax Code", installed: true, version: "0.8.2", path: "~/.local/bin/mcode" },
+  { id: "mcode", label: "MiniMax Code", installed: true, version: "0.8.2", path: "~/.local/bin/mcode", kitState: "unreadable" },
 ]
 
 const PERSONAS: App["personas"] = [

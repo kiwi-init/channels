@@ -245,6 +245,8 @@ const words = {
   "v2.route.disconnect": "Stop sending {role} work to {target}",
   "v2.route.more": "{count} more harnesses",
   "v2.route.fewer": "Fewer harnesses",
+  "v2.route.models.asking": "Reading its models",
+  "v2.route.models.unreadable": "Can't read its models",
   "v2.route.free": "Free",
   "v2.route.busy": "Working",
   "v2.hand.yours": "Your agents",

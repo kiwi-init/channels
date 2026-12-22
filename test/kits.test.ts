@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readHarnessRow, type HarnessRow } from "@kiwi/core/harnesses.ts";
-import { CLAUDE_KIT, pickFrom, readKit, type Kit } from "@kiwi/core/kits.ts";
+import { CLAUDE_KIT, effortsFor, pickFrom, readKit, type Kit } from "@kiwi/core/kits.ts";
 import { versionIn } from "@kiwi/core/harnesses.ts";
 import { codexKit, kitFromSession, kitsFor, versionOf } from "../src/headless/kits.ts";
 
@@ -88,6 +88,27 @@ describe("the catalog of models each harness runs on demand", () => {
     expect(readKit({ ...AGY_KIT, models: [{ id: "$(rm -rf)", label: "x" }] })).toBeNull();
     expect(readHarnessRow({ ...row("agy", "/bin/agy"), kit: AGY_KIT })?.kit).toEqual(AGY_KIT);
     expect(readHarnessRow({ ...row("agy", "/bin/agy"), kit: { models: "nope" } })).not.toHaveProperty("kit");
+  });
+
+  test("a model says which efforts it takes, and a row without a catalog says why", () => {
+    const kit = {
+      ...AGY_KIT,
+      models: [
+        { id: "a", label: "A", efforts: ["low", 3, "$x"] },
+        { id: "b", label: "B" },
+      ],
+      model: "a",
+    };
+    const read = readKit(kit);
+    expect(read?.models).toEqual([
+      { id: "a", label: "A", efforts: ["low"] },
+      { id: "b", label: "B" },
+    ]);
+    expect(read && effortsFor(read, "a").map((e) => e.id)).toEqual(["low"]);
+    expect(read && effortsFor(read, "b").map((e) => e.id)).toEqual(["low", "high"]);
+    expect(readHarnessRow({ ...row("codex", "/bin/codex"), kitState: "asking" })?.kitState).toBe("asking");
+    expect(readHarnessRow({ ...row("codex", "/bin/codex"), kitState: "lost" })).not.toHaveProperty("kitState");
+    expect(readHarnessRow({ ...row("agy", "/bin/agy"), kit: AGY_KIT, kitState: "asking" })).not.toHaveProperty("kitState");
   });
 
   test("codex's catalog is the model its config starts sessions with", () => {

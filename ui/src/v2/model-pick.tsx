@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties, type PointerEvent } from "react"
 import { isWord } from "@kiwi/core/agent-start.ts"
-import type { Choice, Kit } from "@kiwi/core/kits.ts"
+import { effortsFor, type Choice, type Kit } from "@kiwi/core/kits.ts"
 
 import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
@@ -14,8 +14,21 @@ export interface Chosen {
   effort?: string
 }
 
-function listed(choices: Choice[], value: string): Choice[] {
+export function listed(choices: Choice[], value: string): Choice[] {
   return !value || choices.some((c) => c.id === value) ? choices : [{ id: value, label: t("v2.agents.unlisted", { value }) }, ...choices]
+}
+
+export function startsAt(kit: Kit, chosen: Chosen): { model: string; effort: string; efforts: Choice[] } {
+  const model = chosen.model ?? kit.model ?? kit.models[0]?.id ?? ""
+  const efforts = effortsFor(kit, model)
+  const usual = efforts.find((e) => e.id === kit.effort) ?? efforts.find((e) => e.id === "medium") ?? efforts[0]
+  return { model, effort: chosen.effort ?? usual?.id ?? "", efforts }
+}
+
+export function retuned(kit: Kit, chosen: Chosen, model: string): Chosen {
+  const own = kit.models.find((m) => m.id === model)?.efforts
+  const keeps = chosen.effort && (!own || own.includes(chosen.effort))
+  return { model, ...(keeps ? { effort: chosen.effort } : {}) }
 }
 
 function ModelField({ chosen, who, onChange }: { chosen: Chosen; who: string; onChange: (next: Chosen) => void }) {
@@ -53,15 +66,14 @@ export function ModelPick({ kit, chosen, who, onChange, className }: { kit: Kit 
         <ModelField key={chosen.model ?? ""} chosen={chosen} who={who} onChange={onChange} />
       </div>
     )
-  const model = chosen.model ?? kit.model ?? kit.models[0]?.id ?? ""
-  const effort = chosen.effort ?? kit.effort ?? ""
+  const { model, effort, efforts } = startsAt(kit, chosen)
   return (
     <div className={cx("v2-model-pick", className)}>
-      <Pick chips label={t("v2.agents.model", { role: who })} value={model} options={listed(kit.models, model)} onChange={(id) => onChange({ ...chosen, model: id })} />
-      {kit.efforts.length > 1 ? (
-        <EffortSlider label={t("v2.agents.effort", { role: who })} value={effort} options={kit.efforts} onChange={(id) => onChange({ ...chosen, effort: id })} />
+      <Pick chips label={t("v2.agents.model", { role: who })} value={model} options={listed(kit.models, model)} onChange={(id) => onChange(retuned(kit, chosen, id))} />
+      {efforts.length > 1 ? (
+        <EffortSlider label={t("v2.agents.effort", { role: who })} value={effort} options={efforts} onChange={(id) => onChange({ ...chosen, effort: id })} />
       ) : (
-        kit.efforts.length > 0 && <Pick label={t("v2.agents.effort", { role: who })} value={effort} options={listed(kit.efforts, effort)} onChange={(id) => onChange({ ...chosen, effort: id })} />
+        efforts.length > 0 && <Pick label={t("v2.agents.effort", { role: who })} value={effort} options={listed(efforts, effort)} onChange={(id) => onChange({ ...chosen, effort: id })} />
       )}
     </div>
   )

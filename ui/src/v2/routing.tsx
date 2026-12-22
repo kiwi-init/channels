@@ -31,13 +31,15 @@ import { motionOk } from "~/kit/motion"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
-import { kitOf, spawnChoices } from "~/live/harness-rows"
+import { spawnChoices } from "~/live/harness-rows"
 import type { Channel, Person } from "~/model"
 import { shown } from "~/names"
 import { useApp } from "~/nav"
 import { agentsOf, roleWord } from "~/v2/agents"
 import { lineOf } from "~/v2/lead-state"
 import { rankMove } from "~/v2/arrows"
+import type { Chosen } from "~/v2/model-pick"
+import { RoleTune } from "~/v2/role-tune"
 import { customRoles, makeUndo, type Undoable } from "~/v2/route-undo"
 import { areasFrom, freeName, isSentence, nameFrom, roleSlug, suggestedRoles } from "~/v2/role-words"
 
@@ -78,6 +80,8 @@ function routeWord(channel: Channel, person: Person): string {
   const { tone, word } = lineOf(state)
   return tone === "off" || tone === "trouble" || state.kind === "starting" ? word : t("v2.route.free")
 }
+
+const chosenOf = (m: RoleModel): Chosen => ({ ...(m.model ? { model: m.model } : {}), ...(m.effort ? { effort: m.effort } : {}) })
 
 function placed<T>(list: readonly T[], item: T, at: number): T[] {
   const rest = list.filter((x) => x !== item)
@@ -228,10 +232,10 @@ export function RoutingPage({ channel }: { channel: Channel }) {
       place(role, target, Infinity)
     }
   }
-  const tune = (role: RoleName, harness: SpawnHarness, change: { model?: string; effort?: string }) =>
+  const tune = (role: RoleName, harness: SpawnHarness, next: Chosen) =>
     saveModels(
       role,
-      modelsOf(role).map((m) => (m.harness === harness ? { ...m, ...change } : m))
+      modelsOf(role).map((m) => (m.harness === harness ? { harness, ...(m.max ? { max: m.max } : {}), ...next } : m))
     )
   const addRole = (name: string, brief: string, areas: readonly string[]) => {
     haptic("generic")
@@ -529,7 +533,6 @@ export function RoutingPage({ channel }: { channel: Channel }) {
                 {models.map((m, i) => {
                   const id = `h:${m.harness}`
                   const target: Target = byId.get(id) ?? { kind: "harness", id: m.harness, installed: false }
-                  const kit = kitOf(app.harnesses, m.harness)
                   const name = harnessName(m.harness)
                   return (
                     <li key={id} className="v2-hand-slot">
@@ -549,36 +552,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
                         <button type="button" className="v2-glyph-btn v2-hand-x" aria-label={t("v2.route.disconnect", { role: roleWord(role), target: name })} onClick={() => toggle(role, target)}>
                           <Icon name="close" size={10} />
                         </button>
-                        {kit && kit.models.length > 0 && (
-                          <span className="v2-hand-tune">
-                            <select
-                              className="v2-hand-chip"
-                              aria-label={t("v2.agents.model", { role: roleWord(role) })}
-                              value={m.model ?? kit.model ?? kit.models[0]!.id}
-                              onChange={(e) => tune(role, m.harness, { model: e.target.value })}
-                            >
-                              {kit.models.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.label}
-                                </option>
-                              ))}
-                            </select>
-                            {kit.efforts.length > 0 && (
-                              <select
-                                className="v2-hand-chip"
-                                aria-label={t("v2.agents.effort", { role: roleWord(role) })}
-                                value={m.effort ?? kit.effort ?? kit.efforts[0]!.id}
-                                onChange={(e) => tune(role, m.harness, { effort: e.target.value })}
-                              >
-                                {kit.efforts.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.label}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                          </span>
-                        )}
+                        <RoleTune harness={app.harnesses.find((h) => h.id === m.harness)} chosen={chosenOf(m)} who={roleWord(role)} onChange={(next) => tune(role, m.harness, next)} />
                       </div>
                     </li>
                   )

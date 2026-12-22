@@ -6,7 +6,19 @@ import { harnessOf } from "~/live/map"
 import { SOON_MS } from "~/live/paced"
 import type { App, Harness } from "~/model"
 
-export const LISTED: Partial<Record<Harness, KnownHarness>> = { claude: "claude", codex: "codex", opencode: "opencode", gemini: "gemini", cursor: "cursor", grok: "grok", agy: "agy", mcode: "mcode" }
+export const LISTED: Partial<Record<Harness, KnownHarness>> = {
+  claude: "claude",
+  codex: "codex",
+  opencode: "opencode",
+  gemini: "gemini",
+  cursor: "cursor",
+  grok: "grok",
+  kimi: "kimi",
+  mimo: "mimo",
+  pi: "pi",
+  agy: "agy",
+  mcode: "mcode",
+}
 
 export function harnessChoices(rows: readonly HarnessRow[]): App["harnesses"] {
   const out = new Map<string, App["harnesses"][number]>()
@@ -20,6 +32,7 @@ export function harnessChoices(rows: readonly HarnessRow[]): App["harnesses"] {
       ...(r.version ? { version: r.version } : {}),
       ...(r.path ? { path: r.path } : {}),
       ...(r.kit ? { kit: r.kit } : {}),
+      ...(r.kitState ? { kitState: r.kitState } : {}),
     })
   }
   return [...out.values()]
@@ -33,10 +46,10 @@ export function spawnChoices(harnesses: App["harnesses"]): { id: SpawnHarness; i
 }
 
 export function waitsForKit(rows: readonly HarnessRow[]): boolean {
-  return rows.some((r) => !!r.path && !r.kit && (KIT_PROBED as readonly string[]).includes(r.harness))
+  return rows.some((r) => !!r.path && !r.kit && (r.kitState ? r.kitState === "asking" : (KIT_PROBED as readonly string[]).includes(r.harness)))
 }
 
-export const KIT_AGAIN_MS = 12_000
+export const KIT_AGAIN_MS = 4_000
 
 export function askAgainIn(rows: readonly HarnessRow[]): number | null {
   if (!rows.length) return SOON_MS
