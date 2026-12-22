@@ -1,0 +1,157 @@
+use crate::relay::{Dialer, FIRST_RETRY, Pending, SeatKey, jitter};
+use crate::session::relay_api::{Gone, Refusal};
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tokio::time::Instant;
+
+const MAX_WAIT: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Want {
+    Epoch(u64),
+    Newest,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum NoKeys {
+    Gone(Gone),
+    Failed(String),
+}
+
+impl From<Refusal> for NoKeys {
+    fn from(r: Refusal) -> NoKeys {
+        match r {
+            Refusal::Gone(g) => NoKeys::Gone(g),
+            other => NoKeys::Failed(other.text()),
+        }
+    }
+}
+
+pub(crate) type LastFetch = Arc<tokio::sync::Mutex<Option<Instant>>>;
+
+pub(crate) fn last_fetch(home: &Path, room: &str) -> LastFetch {
+    static ROOMS: OnceLock<Mutex<HashMap<(PathBuf, String), LastFetch>>> = OnceLock::new();
+    ROOMS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .entry((home.to_owned(), room.to_string()))
+        .or_default()
+        .clone()
+}
+
+type Asking<'a> = (Want, Pending<'a, Result<bool, NoKeys>>);
+
+pub(crate) struct Rekey<'a> {
+    asking: Option<Asking<'a>>,
+    want: Option<Want>,
+    not_before: Option<Instant>,
+    wait: Duration,
+    held: VecDeque<Value>,
+    covered: usize,
+    lacking: BTreeSet<u64>,
+}
+
+impl<'a> Rekey<'a> {
+    pub fn new() -> Rekey<'a> {
+        Rekey {
+            asking: None,
+            want: None,
+            not_before: None,
+            wait: FIRST_RETRY,
+            held: VecDeque::new(),
+            covered: 0,
+            lacking: BTreeSet::new(),
+        }
+    }
+
+    pub fn want(&mut self, w: Want) {
+        if self.asking.as_ref().is_none_or(|(asked, _)| *asked != w) {
+            self.want = self.want.max(Some(w));
+        }
+    }
+
+    pub fn opened(&mut self) {
+        self.held.clear();
+        self.covered = 0;
+        self.lacking.clear();
+        self.not_before = None;
+        self.wait = FIRST_RETRY;
+        self.want(Want::Newest);
+    }
+
+    pub fn rotated(&mut self, epoch: Option<u64>) {
+        self.lacking.clear();
+        self.want(epoch.map_or(Want::Newest, Want::Epoch));
+    }
+
+    pub fn ready(&mut self, f: Value, lacks: Option<u64>) -> Option<Value> {
+        let missing = lacks.filter(|e| !self.lacking.contains(e));
+        if self.held.is_empty() && missing.is_none() {
+            return Some(f);
+        }
+        if let Some(e) = missing {
+            self.want(Want::Epoch(e));
+        }
+        self.held.push_back(f);
+        if self.held.len() > crate::agent::INBOX_KEEP {
+            self.held.pop_front();
+            self.covered = self.covered.saturating_sub(1);
+        }
+        None
+    }
+
+    pub async fn answer(
+        &mut self,
+        dialer: &'a dyn Dialer,
+        seat: &SeatKey,
+    ) -> (Want, Result<bool, NoKeys>) {
+        if self.asking.is_none()
+            && self.want.is_some()
+            && let Some(at) = self.not_before
+        {
+            tokio::time::sleep_until(at).await;
+        }
+        if self.asking.is_none()
+            && let Some(want) = self.want.take()
+        {
+            self.covered = self.held.len();
+            self.asking = Some((want, dialer.refresh_keys(seat, want)));
+        }
+        let Some((want, asked)) = self.asking.as_mut() else {
+            return std::future::pending().await;
+        };
+        let done = (*want, asked.await);
+        self.asking = None;
+        done
+    }
+
+    pub fn fetched(&mut self) {
+        self.not_before = None;
+        self.wait = FIRST_RETRY;
+    }
+
+    pub fn failed(&mut self, want: Want) -> bool {
+        let first = self.wait == FIRST_RETRY;
+        self.not_before = Some(Instant::now() + jitter(self.wait));
+        self.wait = (self.wait * 2).min(MAX_WAIT);
+        self.want(want);
+        first
+    }
+
+    pub fn next_held(&mut self, lacks: impl Fn(&Value) -> Option<u64>) -> Option<Value> {
+        let missing = lacks(self.held.front()?).filter(|e| !self.lacking.contains(e));
+        if let Some(e) = missing {
+            if self.covered == 0 {
+                self.want(Want::Epoch(e));
+                return None;
+            }
+            self.lacking.insert(e);
+        }
+        self.covered = self.covered.saturating_sub(1);
+        self.held.pop_front()
+    }
+}

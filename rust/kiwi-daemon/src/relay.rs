@@ -74,6 +74,16 @@ pub trait Dialer: Send + Sync + 'static {
     ) -> Option<String> {
         None
     }
+    fn lacks_key(&self, _seat: &SeatKey, _frame: &Value) -> Option<u64> {
+        None
+    }
+    fn refresh_keys(
+        &self,
+        _seat: &SeatKey,
+        _want: crate::rekey::Want,
+    ) -> Pending<'_, Result<bool, crate::rekey::NoKeys>> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 /// What a link tells the seat's owner.

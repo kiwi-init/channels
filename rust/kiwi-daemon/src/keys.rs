@@ -3,6 +3,7 @@
 //! the channel key for their epoch (`config.json` `channels.*.keys`), exactly as the
 //! TypeScript client does.
 
+use crate::rekey::{NoKeys, Want};
 use crate::relay::{Dial, Dialer, SeatKey, WS_PROTOCOL};
 use kiwi_proto::Identity;
 use serde_json::{Map, Value};
@@ -154,6 +155,16 @@ impl ProtoKeys {
     }
 }
 
+fn epoch_of(ch: &Map<String, Value>) -> u64 {
+    ch.get("epoch").and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn holds(ch: &Map<String, Value>, epoch: u64) -> bool {
+    ch.get("keys")
+        .and_then(|k| k.get(epoch.to_string()))
+        .is_some_and(Value::is_string)
+}
+
 /// `ws(s)://<relay>/v1/rooms/<room>/ws?since=N`.
 pub fn room_url(relay: &str, room: &str, query: &str) -> String {
     let base = relay.trim_end_matches('/');
@@ -265,6 +276,56 @@ impl Dialer for ProtoKeys {
         full.insert("e".into(), Value::from(epoch));
         let sealed = kiwi_proto::crypto::seal(key, &seat.room, &Value::Object(full), false)?;
         Some(serde_json::json!({ "t": "eph", "iv": sealed.iv, "ct": sealed.ct }).to_string())
+    }
+
+    fn lacks_key(&self, seat: &SeatKey, frame: &Value) -> Option<u64> {
+        let ch = self.channel(&seat.room);
+        let epoch = frame
+            .get("e")
+            .and_then(Value::as_u64)
+            .unwrap_or_else(|| ch.as_deref().map_or(0, epoch_of));
+        (!ch.is_some_and(|ch| holds(&ch, epoch))).then_some(epoch)
+    }
+
+    fn refresh_keys(
+        &self,
+        seat: &SeatKey,
+        want: Want,
+    ) -> crate::relay::Pending<'_, Result<bool, NoKeys>> {
+        let seat = seat.clone();
+        let asked = tokio::time::Instant::now();
+        let before = self.channel(&seat.room).as_deref().map(epoch_of);
+        Box::pin(async move {
+            let last = crate::rekey::last_fetch(&self.home, &seat.room);
+            let mut last = last.lock().await;
+            let ch = self.channel(&seat.room).ok_or_else(|| {
+                NoKeys::Failed("config.json has no channel for this room".to_string())
+            })?;
+            let saved = match want {
+                Want::Epoch(e) => epoch_of(&ch) >= e && holds(&ch, e),
+                Want::Newest => last.is_some_and(|started| started >= asked),
+            };
+            if !saved {
+                let started = tokio::time::Instant::now();
+                let mut access = self
+                    .identity(&seat.room, &seat.agent)
+                    .and_then(|id| crate::session::history::Access::from_channel(&ch, id))
+                    .ok_or_else(|| {
+                        NoKeys::Failed(format!("no local key for {} in this room", seat.agent))
+                    })?;
+                if access.refresh_keys(crate::store::now_ms()).await? {
+                    let (home, room) = (self.home.clone(), seat.room.clone());
+                    crate::codex_queue::on_blocking_pool(move || {
+                        crate::session::join::keep_keys(&home, &room, access.epoch, &access.keys)
+                    })
+                    .await
+                    .and_then(|kept| kept)
+                    .map_err(NoKeys::Failed)?;
+                }
+                *last = Some(started);
+            }
+            Ok(self.channel(&seat.room).as_deref().map(epoch_of) != before)
+        })
     }
 }
 
