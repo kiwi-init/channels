@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub type Env = BTreeMap<String, String>;
 
-const TAIL: u64 = 512 * 1024;
+pub(crate) const TAIL: u64 = 512 * 1024;
 const CACHED_MAX: usize = 1024;
 const MISSING_FOR: Duration = Duration::from_secs(15);
 const SAME_PROCESS_FOR: Duration = Duration::from_secs(60);
@@ -184,7 +184,7 @@ pub struct Reads {
 
 type KnownConfig = (Stamp, Option<Arc<SeatRecords>>);
 
-fn slug(v: Option<&Value>) -> Option<String> {
+pub(crate) fn slug(v: Option<&Value>) -> Option<String> {
     let s = v?.as_str()?.trim();
     (!s.is_empty()
         && kiwi_core::js::len(s) <= 120
@@ -202,17 +202,17 @@ fn tokens(v: Option<&Value>) -> i64 {
     v.and_then(Value::as_i64).filter(|n| *n > 0).unwrap_or(0)
 }
 
-fn kind(v: &Value) -> Option<&str> {
+pub(crate) fn kind(v: &Value) -> Option<&str> {
     v.get("type").and_then(Value::as_str)
 }
 
-fn session_id(s: &str) -> bool {
+pub(crate) fn session_id(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-fn model_in(lines: &[String]) -> Option<String> {
+pub(crate) fn model_in(lines: &[String]) -> Option<String> {
     lines
         .iter()
         .rev()
@@ -372,7 +372,7 @@ fn codex_context(lines: &[String]) -> Option<ContextUse> {
     None
 }
 
-fn codex_model(home: &Path, thread: &str) -> Option<String> {
+pub(crate) fn codex_model(home: &Path, thread: &str) -> Option<String> {
     let indexed = in_threads(
         home,
         thread,
@@ -412,6 +412,19 @@ fn opencode(file: &Path, session: &str) -> Option<Activity> {
         _ => Doing::Working { tool: None },
     });
     now.since = idle.filter(|_| now.doing == Doing::Idle);
+    now.model = opencode_model(file, session);
+    Some(now)
+}
+
+pub(crate) fn opencode_db(env: &Env) -> PathBuf {
+    var(env, "XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_of(env).join(".local").join("share"))
+        .join("opencode")
+        .join("opencode.db")
+}
+
+pub(crate) fn opencode_model(file: &Path, session: &str) -> Option<String> {
     let model: Option<String> = files::with_db(
         file,
         |db| {
@@ -423,13 +436,33 @@ fn opencode(file: &Path, session: &str) -> Option<Activity> {
         },
         None,
     );
-    now.model = model
-        .and_then(|m| json_line(&m))
-        .and_then(|m| slug(m.get("id")));
-    Some(now)
+    slug(json_line(&model?)?.get("id"))
 }
 
-fn grok_model(dir: &Path) -> Option<String> {
+pub(crate) fn grok_home(env: &Env) -> PathBuf {
+    var(env, "GROK_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_of(env).join(".grok"))
+}
+
+pub(crate) fn grok_hosted_dir(home: &Path, session: &str) -> PathBuf {
+    home.join("agent-host").join("sessions").join(session)
+}
+
+pub(crate) fn grok_hosted_model(dir: &Path) -> Option<String> {
+    let model = std::fs::read_to_string(dir.join("grok-session-model")).ok()?;
+    slug(Some(&Value::String(model)))
+}
+
+pub(crate) fn claude_file(dir: &Path, session: &str) -> Option<PathBuf> {
+    let projects = dir.join("projects");
+    files::names(&projects)
+        .into_iter()
+        .map(|p| projects.join(p).join(format!("{session}.jsonl")))
+        .find(|f| f.exists())
+}
+
+pub(crate) fn grok_model(dir: &Path) -> Option<String> {
     let summary = json_line(&std::fs::read_to_string(dir.join("summary.json")).ok()?)?;
     let model = summary
         .get("current_model_id")
@@ -454,11 +487,11 @@ fn grok_host_runs(host: &Path, session: &str, procs: &dyn Procs) -> bool {
     })
 }
 
-fn grok_hosted(host: &Path, session: &str, procs: &dyn Procs) -> Option<Activity> {
-    if !grok_host_runs(host, session, procs) {
+fn grok_hosted(home: &Path, session: &str, procs: &dyn Procs) -> Option<Activity> {
+    if !grok_host_runs(&home.join("agent-host"), session, procs) {
         return None;
     }
-    let dir = host.join("sessions").join(session);
+    let dir = grok_hosted_dir(home, session);
     let (doing, since) = match files::mtime_ms(&dir.join("grok-started-run")) {
         Some(at) => (Doing::Working { tool: None }, Some(at)),
         None => (
@@ -466,12 +499,11 @@ fn grok_hosted(host: &Path, session: &str, procs: &dyn Procs) -> Option<Activity
             files::mtime_ms(&dir.join("grok-last-active-at")),
         ),
     };
-    let model = std::fs::read_to_string(dir.join("grok-session-model")).ok();
     Some(Activity {
         doing,
         since,
         context: None,
-        model: slug(model.map(Value::String).as_ref()),
+        model: grok_hosted_model(&dir),
     })
 }
 
@@ -538,13 +570,9 @@ impl Reads {
         if !session_id(session) {
             return None;
         }
-        let projects = dir.join("projects");
         self.found
-            .file(format!("{}\0{session}", projects.display()), || {
-                files::names(&projects)
-                    .into_iter()
-                    .map(|p| projects.join(p).join(format!("{session}.jsonl")))
-                    .find(|f| f.exists())
+            .file(format!("{}\0{session}", dir.display()), || {
+                claude_file(dir, session)
             })
     }
 
@@ -619,12 +647,9 @@ impl Reads {
     }
 
     fn opencode(&self, env: &Env, session: &str) -> Option<Activity> {
-        let data = var(env, "XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home_of(env).join(".local").join("share"))
-            .join("opencode");
-        let file = data.join("opencode.db");
-        let stamps = [Some(stamp(&file)?), stamp(&data.join("opencode.db-wal"))];
+        let file = opencode_db(env);
+        let wal = file.with_file_name("opencode.db-wal");
+        let stamps = [Some(stamp(&file)?), stamp(&wal)];
         self.opencode
             .while_unchanged(session, stamps, || opencode(&file, session))
     }
@@ -633,12 +658,9 @@ impl Reads {
         if !session_id(session) {
             return None;
         }
-        let home = var(env, "GROK_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home_of(env).join(".grok"));
-        let host = home.join("agent-host");
-        if host.join("sessions").join(session).exists() {
-            return grok_hosted(&host, session, procs);
+        let home = grok_home(env);
+        if grok_hosted_dir(&home, session).exists() {
+            return grok_hosted(&home, session, procs);
         }
         let sessions = home.join("sessions");
         let file = self
