@@ -16,9 +16,11 @@ pub mod request;
 pub mod tree;
 
 use clap::CommandFactory;
+use kiwi_ipc::{CmdParams, HookParams};
 use output::Style;
 use serde_json::{Map, Value};
 use std::io::{IsTerminal, Write};
+use std::path::Path;
 
 /// The release build stamps KIWI_VERSION; the installer checks the last word of `--version`.
 pub const VERSION: &str = match option_env!("KIWI_VERSION") {
@@ -29,9 +31,39 @@ pub const VERSION: &str = match option_env!("KIWI_VERSION") {
 /// The name help, completions and every `fix:` line use. `chn` is the same binary.
 pub const NAME: &str = "channels";
 
-/// Run one command line (without the program name). Returns the exit code.
-pub fn run(args: &[String]) -> i32 {
-    run_as(NAME, args)
+/// A command's reply, or why there is none.
+pub type Answer = Result<Map<String, Value>, client::Error>;
+
+/// What the binary, which carries the daemon too, does in this process while no daemon runs.
+pub struct Alone {
+    /// Answer a command that only touches files here: `hooks`, `doctor`, `update`.
+    pub cmd: fn(&Path, &CmdParams) -> Answer,
+    /// Whether a hook that found no daemon should start one: its session has a seat here.
+    pub wants_daemon: fn(&Path, &HookParams) -> bool,
+}
+
+/// What a command does when no daemon answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Missing {
+    /// Start it, then ask.
+    Start,
+    /// Do it in this process, as the TypeScript CLI did, so it also works on a computer whose
+    /// daemon can't start.
+    Alone,
+    /// Nothing to stop.
+    Stopped,
+    /// Say so: `channels daemon` shows a daemon, it doesn't make one.
+    Tell,
+}
+
+fn missing(path: &[String]) -> Missing {
+    let words: Vec<&str> = path.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["daemon", "stop"] => Missing::Stopped,
+        ["daemon", ..] => Missing::Tell,
+        ["hooks" | "doctor" | "update", ..] => Missing::Alone,
+        _ => Missing::Start,
+    }
 }
 
 /// What the binary was started as (`channels`, `chn` or the old `kiwi`), from argv0.
@@ -44,10 +76,10 @@ pub fn invoked_as(argv0: &str) -> &str {
 const HELP_ALL: &str = include_str!("help_all.txt");
 
 /// Run one command line started under `name`. Returns the exit code.
-pub fn run_as(name: &str, args: &[String]) -> i32 {
+pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     // The hook fast path: no argument parser, no allocation it doesn't need.
     if args.first().map(String::as_str) == Some("hook") {
-        return hook::run(&args[1..]);
+        return hook::run(&args[1..], alone.wants_daemon);
     }
     // `--harness H hook EVENT`, the shape installed hook commands take.
     let lead = match args.first().map(String::as_str) {
@@ -58,7 +90,7 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
     if lead > 0 && args.get(lead).map(String::as_str) == Some("hook") {
         let mut rest: Vec<String> = args[lead + 1..].to_vec();
         rest.extend_from_slice(&args[..lead]);
-        return hook::run(&rest);
+        return hook::run(&rest, alone.wants_daemon);
     }
     if matches!(
         args.first().map(String::as_str),
@@ -209,9 +241,19 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         stop_loop_on_signal(&body);
     }
     let sock = kiwi_ipc::socket_path(&client::home());
+    let without = missing(&params.path);
     let ask = || {
+        // Only the first connection starts a daemon: a listener that lost its own waits for it to
+        // come back, so `daemon stop` holds.
+        let mut first = without == Missing::Start;
         reconnect::run(
-            || client::Conn::open(None),
+            || {
+                if std::mem::take(&mut first) {
+                    daemon::open()
+                } else {
+                    client::Conn::open(None)
+                }
+            },
             &sock,
             &body,
             reconnect::Patience::DAEMON,
@@ -226,6 +268,13 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
         && daemon::start().is_ok()
     {
         reply = ask();
+    }
+    if let Err(client::Error::NoDaemon(_)) = reply {
+        match without {
+            Missing::Alone => reply = (alone.cmd)(&client::home(), &params),
+            Missing::Stopped => reply = Ok(not_running()),
+            Missing::Start | Missing::Tell => {}
+        }
     }
     match reply {
         Ok(r) => print_reply(style, json, &r),
@@ -244,6 +293,13 @@ pub fn run_as(name: &str, args: &[String]) -> i32 {
             e.exit()
         }
     }
+}
+
+fn not_running() -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert("text".into(), "the channels daemon isn't running".into());
+    m.insert("data".into(), serde_json::json!({ "stopping": false }));
+    m
 }
 
 /// A foreground `kiwi loop` (TS run.ts) takes SIGTERM, SIGINT and SIGHUP as "stop": the loop
@@ -761,6 +817,32 @@ mod tests {
                 parsed.err().map(|e| e.to_string()).unwrap_or_default()
             );
         }
+    }
+
+    #[test]
+    fn what_a_command_does_without_a_daemon() {
+        let of = |line: &str| {
+            let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+            let args = aliases::rewrite(&args).map_or(args, |(new, _)| new);
+            let cli =
+                tree::Cli::try_parse_from(std::iter::once(NAME.to_string()).chain(args)).unwrap();
+            missing(&request::of(&cli).path)
+        };
+        for line in ["", "send hi", "task", "listen", "lock", "agent", "join abc"] {
+            assert_eq!(of(line), Missing::Start, "{line}");
+        }
+        for line in [
+            "doctor",
+            "setup",
+            "cleanup --quiet",
+            "hooks",
+            "hooks install",
+            "upgrade",
+        ] {
+            assert_eq!(of(line), Missing::Alone, "{line}");
+        }
+        assert_eq!(of("daemon"), Missing::Tell);
+        assert_eq!(of("daemon stop"), Missing::Stopped);
     }
 
     #[test]

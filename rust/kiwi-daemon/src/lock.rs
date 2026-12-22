@@ -132,39 +132,8 @@ impl Drop for DaemonLock {
 
 fn guard(path: &Path) -> std::io::Result<Option<fs::File>> {
     let at = guard_path(path);
-    try_guard(&at)
+    kiwi_ipc::try_exclusive(&at)
         .map_err(|e| std::io::Error::new(e.kind(), format!("can't lock {}: {e}", at.display())))
-}
-
-#[cfg(unix)]
-fn try_guard(at: &Path) -> std::io::Result<Option<fs::File>> {
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(at)?;
-    match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(file)),
-        Err(e) if e == rustix::io::Errno::WOULDBLOCK => Ok(None),
-        Err(e) => Err(e.into()),
-    }
-}
-
-#[cfg(windows)]
-fn try_guard(at: &Path) -> std::io::Result<Option<fs::File>> {
-    use std::os::windows::fs::OpenOptionsExt;
-    const ERROR_SHARING_VIOLATION: i32 = 32;
-    match fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .share_mode(0)
-        .open(at)
-    {
-        Ok(file) => Ok(Some(file)),
-        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => Ok(None),
-        Err(e) => Err(e),
-    }
 }
 
 fn guard_path(path: &Path) -> PathBuf {

@@ -60,7 +60,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
             Some("bind") => off_thread(shared, c, seat_bind).await,
             _ => Err(fail(SEAT_USAGE)),
         }),
-        ["hooks", "status"] => Some(super::tools::status(shared, c)),
+        ["hooks", "status"] => Some(super::tools::status(&shared.home, c)),
         ["agent", "invite"] => Some(invite(shared, c).await),
         ["agent", "switch"] => Some(super::run::agent_switch(shared, c).await),
         ["run"] => Some(super::run::cmd(shared, c).await),

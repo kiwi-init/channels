@@ -86,7 +86,12 @@ Unchanged from the TypeScript daemon, so the desktop app keeps working:
   `path: []` is the bare `kiwi` dashboard; `stream: true` keeps sending `status` lines (`kiwi -w`).
 - New verb `hook`: `{event, harness?, input, cwd, env}` → `{answers: [{kind, text}], exit?}`. The
   CLI renders each harness's envelope from the answers, keeps the `KIWI_IN_HOOK` guard and the
-  1.8 s / 5 s deadlines, and with no daemon or on timeout prints nothing and exits 0.
+  1.8 s / 5 s deadlines, and on timeout prints nothing and exits 0. With no daemon it starts one
+  where its session has a seat, and elsewhere prints nothing.
+- A command that finds no daemon starts one and waits for it, up to 15 s. Commands at the same
+  moment take turns on `daemon.spawning`, so one of them starts it. `hooks`, `doctor` and `update`
+  run in the CLI's own process instead, `daemon stop` has nothing to do, `daemon` says none runs, and
+  a listener that loses its daemon waits for it without starting another.
 
 ## The relay link
 

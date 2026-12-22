@@ -48,6 +48,8 @@ test("processes are told apart by what they run", () => {
   expect(classify("/home/u/.kiwi/bin/kiwi", ["kiwi", "run", "--harness", "claude"], "/stub")).toEqual({ kind: "kiwi", role: "runner" });
   expect(classify("/data/bin/kiwi-2026.12.7 (deleted)", ["kiwi-2026.12.7", "hook", "listen"], "/stub")).toEqual({ kind: "kiwi", role: "hook" });
   expect(classify("/usr/bin/bun", ["bun", "/stub/claude", "-p"], "/stub")).toEqual({ kind: "harness", role: "harness" });
+  expect(classify("/home/u/.kiwi/versions/2026.12.7/channels", ["/home/u/.kiwi/bin/channels", "daemon", "run"], "/stub")).toEqual({ kind: "kiwi", role: "daemon" });
+  expect(classify("C:\\Users\\u\\.kiwi\\bin\\channels.exe", ["C:\\Users\\u\\.kiwi\\bin\\channels.exe", "daemon", "run"], "/stub")).toEqual({ kind: "kiwi", role: "daemon" });
   expect(classify("/tmp/x/channels", ["/tmp/x/channels --type=renderer --lang=en"], "/stub")).toEqual({ kind: "app", role: "app renderer" });
   expect(classify("/usr/bin/git", ["git", "status"], "/stub")).toEqual({ kind: "other", role: "git" });
 });

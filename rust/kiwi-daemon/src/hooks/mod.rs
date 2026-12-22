@@ -412,6 +412,101 @@ pub fn run(home: &Path, p: HookParams, peer: Option<u32>, listeners: Vec<Listene
     run_planned(home, p, peer, listeners).0
 }
 
+/// The harness session a hook runs for (the first half of TS hook()).
+fn who_of(
+    p: &HookParams,
+    input: &Map<String, Value>,
+    env: &procs::Env,
+    tree: &Tree,
+    host: &str,
+) -> Here {
+    let kimi = p.event == KIMI_STOP;
+    let model = text(input, "model")
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string);
+    let cursor = (input.get("cursor_version").is_some_and(Value::is_string)
+        && !here::on_grok_bot(env, host))
+    .then(|| {
+        text(input, "conversation_id")
+            .filter(|c| !c.is_empty())
+            .map(str::to_string)
+    })
+    .flatten();
+    if kimi {
+        here::kimi_hook_here(tree)
+    } else if let Some(c) = cursor {
+        Here {
+            harness: Some("cursor".into()),
+            session: Some(c),
+            pid: None,
+            model: model.clone(),
+        }
+    } else {
+        let mut w = here::here_as(p.harness.as_deref(), env, tree, host);
+        if let Some(sess) = text(input, "session_id").filter(|x| !x.is_empty()) {
+            if w.harness.as_deref() != Some("zcode") {
+                w.session = Some(sess.to_string());
+            }
+        }
+        if model.is_some() {
+            w.model = model.clone();
+        }
+        w
+    }
+}
+
+/// What a hook does before there is a daemon: it brings an older MiMo plugin up to date, as it
+/// would with one, and tells whether to start one. That is only where its session holds a seat or
+/// its folder has one to offer, so a session outside every channel never starts a daemon.
+pub fn wants_daemon(home: &Path, p: &HookParams, pid: u32) -> bool {
+    let env = env_of(p);
+    if seats::in_headless(&env) {
+        return false;
+    }
+    let mut input = p.input.as_object().cloned().unwrap_or_default();
+    if p.harness.as_deref() == Some("agy") {
+        here::from_agy(&mut input);
+    }
+    let procs = procs::System;
+    let tree = Tree {
+        procs: &procs,
+        pid: Some(pid),
+    };
+    let who = who_of(p, &input, &env, &tree, &here::hostname());
+    if p.event == LISTEN && who.harness.as_deref() == Some("mimo") {
+        crate::cmds::tools::migrate_mimo(home, &reach::as_map(&env));
+    }
+    let cwd = hook_cwd(p, &input);
+    let ctx = Ctx {
+        home,
+        env: &env,
+        tree: &tree,
+        cwd: &cwd,
+        listeners: file_listeners(home, &procs),
+        now: config::now_ms(),
+    };
+    let mut passed = vec![];
+    !served_here(&ctx, &who, &mut passed).is_empty() || !passed.is_empty()
+}
+
+fn hook_cwd(p: &HookParams, input: &Map<String, Value>) -> PathBuf {
+    text(input, "cwd")
+        .filter(|c| !c.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| p.cwd.clone())
+}
+
+fn served_here(ctx: &Ctx, who: &Here, passed: &mut Vec<Passed>) -> Vec<Binding> {
+    let cwd = ctx.cwd.to_string_lossy();
+    let project = ctx
+        .env
+        .get("CLAUDE_PROJECT_DIR")
+        .filter(|d| !d.is_empty())
+        .map_or(&*cwd, String::as_str);
+    seats::seats_served(ctx, Some(project), &cwd, who, passed)
+}
+
 /// run, and what is left to answer from the channel.
 pub fn run_planned(
     home: &Path,
@@ -438,44 +533,9 @@ pub fn run_planned(
     };
     let host = here::hostname();
     let kimi = p.event == KIMI_STOP;
-    let model = text(&input, "model")
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .map(str::to_string);
-    let cursor = (input.get("cursor_version").is_some_and(Value::is_string)
-        && !here::on_grok_bot(&env, &host))
-    .then(|| {
-        text(&input, "conversation_id")
-            .filter(|c| !c.is_empty())
-            .map(str::to_string)
-    })
-    .flatten();
-    let who = if kimi {
-        here::kimi_hook_here(&tree)
-    } else if let Some(c) = cursor {
-        Here {
-            harness: Some("cursor".into()),
-            session: Some(c),
-            pid: None,
-            model: model.clone(),
-        }
-    } else {
-        let mut w = here::here_as(p.harness.as_deref(), &env, &tree, &host);
-        if let Some(sess) = text(&input, "session_id").filter(|x| !x.is_empty()) {
-            if w.harness.as_deref() != Some("zcode") {
-                w.session = Some(sess.to_string());
-            }
-        }
-        if model.is_some() {
-            w.model = model.clone();
-        }
-        w
-    };
+    let who = who_of(&p, &input, &env, &tree, &host);
     listeners.extend(file_listeners(home, &procs));
-    let cwd: PathBuf = text(&input, "cwd")
-        .filter(|c| !c.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| p.cwd.clone());
+    let cwd = hook_cwd(&p, &input);
     let ctx = Ctx {
         home,
         env: &env,
@@ -484,19 +544,8 @@ pub fn run_planned(
         listeners,
         now: config::now_ms(),
     };
-    let cwd_s = cwd.to_string_lossy().into_owned();
-    let project = env
-        .get("CLAUDE_PROJECT_DIR")
-        .filter(|d| !d.is_empty())
-        .cloned();
     let mut passed: Vec<Passed> = vec![];
-    let seats = seats::seats_served(
-        &ctx,
-        Some(project.as_deref().unwrap_or(&cwd_s)),
-        &cwd_s,
-        &who,
-        &mut passed,
-    );
+    let seats = served_here(&ctx, &who, &mut passed);
     seats::note_place(&ctx, &seats);
     if p.event == "session-start" {
         seats::note_launch_seen(&ctx, &seats, who.session.as_deref());

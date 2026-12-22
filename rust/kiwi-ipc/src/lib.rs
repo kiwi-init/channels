@@ -101,6 +101,41 @@ pub struct HookResult {
     pub stderr: Option<String>,
 }
 
+/// Open `at` and hold it alone until the file is dropped or this process ends; None while
+/// another process holds it.
+#[cfg(unix)]
+pub fn try_exclusive(at: &Path) -> std::io::Result<Option<std::fs::File>> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(at)?;
+    match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(file)),
+        Err(e) if e == rustix::io::Errno::WOULDBLOCK => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Open `at` and hold it alone until the file is dropped or this process ends; None while
+/// another process holds it.
+#[cfg(windows)]
+pub fn try_exclusive(at: &Path) -> std::io::Result<Option<std::fs::File>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(at)
+    {
+        Ok(file) => Ok(Some(file)),
+        Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Where the socket lives for a kiwi home: `daemon.sock` in it, or on Windows the named
 /// pipe `\\.\pipe\kiwi-daemon-<tag>` that `daemonSock` in src/daemon/protocol.ts names.
 pub fn socket_path(home: &Path) -> PathBuf {

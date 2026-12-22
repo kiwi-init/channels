@@ -1,6 +1,6 @@
 // Parity mode for CLI tests (scripts/rust-parity.ts): `kiwi ARGS` runs the Rust `channels` binary
-// named by KIWI_PARITY_BIN instead of src/cli/main.ts, starting its daemon in KIWI_HOME first
-// (the Rust CLI doesn't start one on its own), and appends each call to KIWI_PARITY_LOG as a JSON line.
+// named by KIWI_PARITY_BIN instead of src/cli/main.ts, and appends each call to KIWI_PARITY_LOG as a
+// JSON line. A call that needs a daemon and finds none starts it on its own, as the TS CLI does.
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -26,7 +26,7 @@ const stdinText = process.stdin.isTTY ? "" : await Bun.stdin.text().catch(() => 
 // A test's own `kiwi daemon start` stands in for the TS daemon it runs in its own process
 // (startDaemon), which lives as long as the test file: so that daemon belongs to the file, not to the
 // test that started it (test/setup.ts stops what each test's owner started when that test ends).
-// A daemon this script starts on its own, as the TS CLI's would be, stays the test's.
+// A daemon another command starts on its own, as the TS CLI's would be, stays the test's.
 const ledger = process.env[LEDGER_ENV];
 if (args[0] === "daemon" && (args[1] === "start" || args[1] === "restart") && ledger) process.env[OWNER_ENV] = ownerFor(ledger, "file");
 const run = (argv: string[], input: string) => spawnOwnedSync([bin, ...argv], { env: process.env, cwd: process.cwd(), stdin: input ? Buffer.from(input) : "ignore", stdout: "pipe", stderr: "pipe" });
@@ -41,9 +41,6 @@ while (at < args.length && /^(-c|--channel|--as)$/.test(args[at]!)) at += 2;
 const waits = args[at] === "listen" && !args.some((a) => ["--now", "--once", "--stop"].includes(a));
 const joins = args[0] === "join" || (args[0] === "channel" && args[1] === "join");
 if ((args[0] === "loop" && !args.includes("--stop")) || waits || joins) {
-  // The Rust CLI doesn't start a daemon on its own, and these run inside it.
-  const home = process.env["KIWI_HOME"];
-  if ((joins || waits) && home && !existsSync(join(home, "daemon.sock"))) run(["daemon", "start"], "");
   const child = spawnOwned([bin, ...args], { env: process.env, cwd: process.cwd(), stdin: "ignore", stdout: "inherit", stderr: joins ? "pipe" : "inherit", detached: false });
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => child.kill(sig));
   if (child.stderr instanceof ReadableStream) {
@@ -64,15 +61,7 @@ if ((args[0] === "loop" && !args.includes("--stop")) || waits || joins) {
   process.exit(await child.exited);
 }
 
-let started = false;
-// A hook with no daemon answers nothing and exits 0 (the TS hook needed none), so start one first.
-if (args[0] === "hook") started = run(["daemon", "start"], "").exitCode === 0;
-let r = run(args, stdinText);
-if (r.exitCode === 5 && !/^daemon\b/.test(args.join(" "))) {
-  // No daemon on this home yet: start the Rust one and ask again.
-  started = run(["daemon", "start"], "").exitCode === 0;
-  r = run(args, stdinText);
-}
+const r = run(args, stdinText);
 const stdout = r.stdout.toString();
 // The Rust CLI's deprecation notice for an old name ("`kiwi join` is now `channels channel join`") is intended.
 const stderr = r.stderr
@@ -85,7 +74,7 @@ const log = process.env["KIWI_PARITY_LOG"];
 if (log)
   appendFileSync(
     log,
-    JSON.stringify({ test: process.env["KIWI_PARITY_TEST"] ?? "", args, code: r.exitCode, started, stdin: stdinText.length, stdout: stdout.slice(0, 4000), stderr: stderr.slice(0, 4000) }) + "\n",
+    JSON.stringify({ test: process.env["KIWI_PARITY_TEST"] ?? "", args, code: r.exitCode, stdin: stdinText.length, stdout: stdout.slice(0, 4000), stderr: stderr.slice(0, 4000) }) + "\n",
   );
 process.stdout.write(stdout);
 process.stderr.write(stderr);
