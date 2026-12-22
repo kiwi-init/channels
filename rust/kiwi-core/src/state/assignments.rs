@@ -83,9 +83,48 @@ fn outsider_may(task: &Task, ev: &Ev, from: &str) -> bool {
         && only(ev, &WAY_OUT_FIELDS)
 }
 
+pub fn decides(ev: &Ev) -> bool {
+    match ev.op() {
+        "task.landed" => !(ev.has("step") && ev.truthy("artifact")),
+        "task.update" => {
+            ev.has("verdict") || matches!(ev.str("state"), Some("landing" | "done" | "cancelled"))
+        }
+        _ => false,
+    }
+}
+
+fn decision_refusal(numbered: i64, task: &Task, ev: &Ev) -> Option<String> {
+    if !decides(ev) {
+        return None;
+    }
+    let open = open_round(task);
+    let at = ev.str("at").map(js::trim).filter(|a| !a.is_empty());
+    let same_round = ev.op() != "task.update"
+        || match open {
+            Some(o) => ev.i64("round") == Some(o.n) && at == o.at.as_deref(),
+            None => !ev.has("round"),
+        };
+    if ev.i64("seen") == Some(seen_by(numbered, task)) && same_round {
+        return None;
+    }
+    let round = open.map_or_else(String::new, |o| {
+        let at =
+            o.at.as_deref()
+                .map_or_else(|| "at no commit".to_owned(), |a| format!("at {a}"));
+        format!(", with round {} open {at}", o.n)
+    });
+    Some(format!(
+        "{}{round}: nothing changed, look at it again and decide",
+        with_whom(numbered, task)
+    ))
+}
+
 pub fn holder_refusal(numbered: Option<i64>, task: &Task, ev: &Ev, from: Sender) -> Option<String> {
     let switch = numbered?;
-    if from.person || (ev.op() == "task.update" && ev.has("note") && only(ev, &[])) {
+    if from.person {
+        return decision_refusal(switch, task, ev);
+    }
+    if ev.op() == "task.update" && ev.has("note") && only(ev, &[]) {
         return None;
     }
     if owner_of(task) == Some(from.name) {

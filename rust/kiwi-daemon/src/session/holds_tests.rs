@@ -188,6 +188,12 @@ impl World {
         let ev = json!({ "op": "task.update", "task": task, "owner": to });
         self.seat("jon").sends(ev).await.unwrap()
     }
+
+    async fn finish(&self, task: i64) {
+        let mut jon = self.seat("jon");
+        jon.reads(task).await;
+        jon.sends(done(task)).await.unwrap();
+    }
 }
 
 impl Seat<'_> {
@@ -533,7 +539,7 @@ async fn left_on_a_detached_commit(w: &World, finish: bool) {
         .await
         .unwrap();
     if finish {
-        w.seat("jon").sends(done(t)).await.unwrap();
+        w.finish(t).await;
     }
     let file = w.folder().join("file");
     std::fs::write(&file, "edits of the next session").unwrap();
@@ -582,7 +588,7 @@ async fn a_session_goes_on_with_its_finished_task_when_it_is_opened_again() {
     let mut ann = w.seat("ann1");
     ann.reads(t).await;
     ann.sends(review(t, HEAD)).await.unwrap();
-    w.seat("jon").sends(done(t)).await.unwrap();
+    w.finish(t).await;
     ann.session.look_again();
     ann.session.save_left_work(&w.store).await;
     w.seat("jon").sends(doing(t)).await.unwrap();
@@ -1029,4 +1035,73 @@ async fn a_task_the_loop_took_goes_to_the_session_that_reads_it_not_to_one_that_
     let mut next = w.seat("ann2");
     next.starts(t).await;
     next.sends(review(t, HEAD)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_persons_late_decision_changes_nothing_and_a_fresh_look_makes_it_count() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let mut ann = w.seat("ann1");
+    ann.reads(t).await;
+    ann.sends(review(t, HEAD)).await.unwrap();
+    let mut jon = w.seat("jon");
+    let why = jon.sends(done(t)).await.unwrap_err();
+    assert!(why.contains("You haven't read it since"), "{why}");
+    jon.reads(t).await;
+    let late = w.reads();
+    w.give(t, Some("bob")).await;
+    let mut bob = w.seat("bob1");
+    bob.reads(t).await;
+    bob.sends(review(t, NEXT)).await.unwrap();
+    let cancel = json!({ "op": "task.update", "task": t, "state": "cancelled" });
+    let close = json!({ "op": "task.update", "task": t, "state": "done", "close": "enough" });
+    let before = w.head().await;
+    for ev in [done(t), cancel, close] {
+        let why = jon.sends(ev).await.unwrap_err();
+        assert!(why.contains(NEXT), "{why}");
+        assert!(why.contains("You haven't read it since"), "{why}");
+    }
+    jon.reads(t).await;
+    jon.sends_issued(done(t), late).await.unwrap_err();
+    assert_eq!(w.head().await, before, "nothing was sent");
+    jon.sends(done(t)).await.unwrap();
+    let task = w.task(t).await;
+    assert_eq!(task.state, TaskState::Done);
+    assert_eq!(task.approved_by.as_deref(), Some("jon"));
+}
+
+#[tokio::test]
+async fn a_person_decides_on_the_round_they_read_and_against_the_reviewer() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let (mut ann, mut rev, mut jon) = (w.seat("ann1"), w.seat("rev1"), w.seat("jon"));
+    ann.reads(t).await;
+    ann.sends(review(t, HEAD)).await.unwrap();
+    jon.reads(t).await;
+    ann.sends(review(t, NEXT)).await.unwrap();
+    let why = jon.sends(done(t)).await.unwrap_err();
+    assert!(why.contains(NEXT), "{why}");
+    jon.reads(t).await;
+    rev.reads(t).await;
+    let reject = json!({ "op": "task.update", "task": t, "state": "doing", "verdict": "rejected", "round": 2, "at": NEXT, "note": "tests" });
+    rev.sends(reject).await.unwrap();
+    let why = jon.sends(done(t)).await.unwrap_err();
+    assert!(why.contains("no review round open"), "{why}");
+    jon.reads(t).await;
+    jon.sends(done(t)).await.unwrap();
+    assert_eq!(w.task(t).await.state, TaskState::Done);
+}
+
+#[tokio::test]
+async fn a_person_changes_the_rest_of_a_task_without_reading_it() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let mut jon = w.seat("jon");
+    for ev in [
+        json!({ "op": "task.update", "task": t, "title": "Better" }),
+        json!({ "op": "task.update", "task": t, "note": "nice" }),
+        json!({ "op": "task.update", "task": t, "state": "todo" }),
+    ] {
+        jon.sends(ev).await.unwrap();
+    }
 }

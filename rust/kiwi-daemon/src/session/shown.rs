@@ -164,7 +164,7 @@ impl Looks {
                 .is_some_and(|l| l.number == Some(now))
     }
 
-    pub(super) fn round(&self, task: i64, started: i64) -> Option<Round> {
+    pub(super) fn round(&self, task: i64, started: i64) -> Option<Option<Round>> {
         self.tasks
             .get(&task)?
             .iter()
@@ -173,7 +173,7 @@ impl Looks {
             .find_map(|l| match &l.source {
                 Source::Task { round } => Some(round.clone()),
                 Source::Board => None,
-            })?
+            })
     }
 }
 
