@@ -33,7 +33,7 @@ export function receiptsOf(
   }
   for (const m of new Set(last.values())) {
     const on = onItOf(m, state, marks, pkOf, busy, replied(m), now)
-    const said = on ? { receipt: onItWords(on) } : underOf(waitsOf(m, messages, state, marks, pkOf, reached, busy, replied(m)), receiptOf(m, state, marks, pkOf), time)
+    const said = on ? { receipt: onItWords(on) } : underOf(waitsOf(m, messages, state, marks, pkOf, reached, busy, replied(m)), receiptOf(m, state, marks, pkOf, reached), time)
     if (said) out.set(m.seq, said)
   }
   return out
@@ -101,7 +101,9 @@ export function reachedOf(online: ReadonlyMap<string, unknown>, agent: (name: st
   return (name) => {
     const kind = agent(name)?.kind
     if (kind === "starting") return null
-    return online.has(name) || kind === "asleep" ? "here" : kind === "deaf" ? "asleep" : answered ? "silent" : null
+    if (online.has(name) || kind === "asleep") return "here"
+    if (kind === "ended") return "ended"
+    return kind === "deaf" ? "asleep" : answered ? "silent" : null
   }
 }
 

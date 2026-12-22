@@ -76,6 +76,49 @@ describe("the line under a person's message says who is not there (T614)", () =>
   })
 })
 
+describe("an agent that is gone on purpose is not in the line under a message", () => {
+  const states = (ended: string[], unreachable: string[]) => (name: string) =>
+    ended.includes(name) ? { kind: "ended" as const, why: "T3 is done" } : unreachable.includes(name) ? { kind: "deaf" as const } : undefined
+
+  test("one that ended is not named, to everyone or by name, while one still here that nothing can wake is", () => {
+    const all = wire({ from: "jow", body: "anyone?" })
+    const named = wire({ from: "jow", to: ["win"], body: "win?" })
+    const off = reachedOf(new Map(), states(["win", "atlas"], ["dev"]), true)
+    const marks = addMarks(new Map(), [{ pk: "pk-win", seq: 1, at: 1 }])
+    expect(under([all], led([all]), marks, {}, off)).toEqual([[all.seq, { sign: { gone: "dev can't be woken" } }]])
+    expect(under([named], led([named]), marks, {}, off)).toEqual([])
+  })
+
+  test("what it read before it ended still says so, and it doesn't hold back Read by everyone", () => {
+    const m = wire({ from: "jow", body: "anyone?" })
+    const off = reachedOf(
+      new Map([
+        ["dev", {}],
+        ["atlas", {}],
+      ]),
+      states(["win"], []),
+      true
+    )
+    const read = (...names: string[]) =>
+      addMarks(
+        new Map(),
+        ["win", "dev", "atlas"].map((n) => ({ pk: `pk-${n}`, seq: names.includes(n) ? m.seq : 1, at: 1 }))
+      )
+    expect(under([m], led([m]), read("win"), {}, off)).toEqual([[m.seq, { receipt: "Read by win" }]])
+    expect(under([m], led([m]), read("dev", "atlas"), {}, off)).toEqual([[m.seq, { receipt: "Read by everyone 1" }]])
+  })
+
+  test("one that was removed or left is not named", () => {
+    const m = wire({ from: "jow", to: ["win", "dev"], body: "any news?" })
+    const without = fold(
+      [m],
+      roster.map((r) => (r.name === "win" ? { ...r, active: false } : r)),
+      0
+    )
+    expect(under([m], without, new Map(), {}, reachedOf(new Map(), deaf("win", "dev"), true))).toEqual([[m.seq, { sign: { gone: "dev can't be woken" } }]])
+  })
+})
+
 describe("a message in a room counts only the agents the room reaches (T1000)", () => {
   const made = wire({ from: "jow", kind: "event", body: "", ev: { op: "room.create", id: "side0001", name: "side" } })
   const posted = wire({ from: "win", room: "side0001", body: "I read this room" })

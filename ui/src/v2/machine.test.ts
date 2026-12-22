@@ -28,14 +28,21 @@ describe("each agent shows its machine, and a role's needs gate who can take it"
 })
 
 describe("T705: an agent the coordinator ended shows as ended", () => {
-  const turn = (seat: string, at: number) => ({ seq: at, at, seat, session: "s", commit: null })
+  const turn = (seat: string, at: number, session = "s") => ({ seq: at, at, seat, session, commit: null })
   const fact = { key: "ended.fox", value: "T3 is done", by: "lead", at: 100 }
 
   test("the coordinator's why shows until the agent takes a turn after the end", () => {
     expect(endedWhy({ facts: [fact], turns: [turn("fox", 90)] }, "fox")).toBe("T3 is done")
     expect(endedWhy({ facts: [fact] }, "fox")).toBe("T3 is done")
-    expect(endedWhy({ facts: [fact], turns: [turn("fox", 90), turn("fox", 120)] }, "fox")).toBeNull()
+    expect(endedWhy({ facts: [fact], turns: [turn("fox", 90), turn("fox", 120, "s2")] }, "fox")).toBeNull()
+    expect(endedWhy({ facts: [fact], turns: [turn("fox", 90), turn("fox", 120), turn("fox", 130)] }, "fox")).toBeNull()
     expect(endedWhy({ facts: [fact] }, "owl")).toBeNull()
+  })
+
+  test("the turn it was in when it was ended doesn't bring it back; joining again does", () => {
+    expect(endedWhy({ facts: [fact], turns: [turn("fox", 120)] }, "fox")).toBe("T3 is done")
+    expect(endedWhy({ facts: [fact], turns: [turn("fox", 90), turn("fox", 120)] }, "fox", 50)).toBe("T3 is done")
+    expect(endedWhy({ facts: [fact] }, "fox", 110)).toBeNull()
   })
 })
 
