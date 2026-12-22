@@ -39,12 +39,11 @@ pub fn assignment_of(numbered: Option<i64>, task: &Task) -> Option<i64> {
 }
 
 pub fn seen_by(numbered: i64, task: &Task) -> i64 {
-    let had_owner = owner_of(task).is_some() || task.left_by.is_some();
     task.assigned
         .as_ref()
         .map(|a| a.since)
         .or(task.freed)
-        .unwrap_or(if had_owner { numbered } else { task.id })
+        .unwrap_or(task.id.max(numbered))
 }
 
 fn moved_on(numbered: i64, task: &Task) -> String {
@@ -107,6 +106,22 @@ pub fn holder_refusal(numbered: Option<i64>, task: &Task, ev: &Ev, from: Sender)
         });
     }
     (ev.i64("seen") != Some(seen_by(switch, task))).then(|| moved_on(switch, task))
+}
+
+pub fn credited(
+    numbered: Option<i64>,
+    task: &Task,
+    said: Option<&Ev>,
+    from: &str,
+    person: bool,
+) -> bool {
+    let Some(switch) = numbered.filter(|_| !person) else {
+        return true;
+    };
+    if owner_of(task) == Some(from) {
+        return said.and_then(|ev| ev.i64("on")) == assignment_of(numbered, task);
+    }
+    said.is_none_or(|ev| ev.i64("seen") == Some(seen_by(switch, task)))
 }
 
 pub fn moves(task: &Task, owner: Option<Option<&str>>) -> bool {

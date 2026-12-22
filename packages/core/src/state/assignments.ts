@@ -24,7 +24,7 @@ const only = (ev: object, fields: ReadonlySet<string>): boolean => Object.entrie
 
 export const assignmentOf = (numbered: number | null, task: Frozen<Task>): number | undefined => (numbered === null || !task.owner ? undefined : (task.assigned?.seq ?? numbered));
 
-export const seenBy = (numbered: number, task: Frozen<Task>): number => task.assigned?.since ?? task.freed ?? (task.owner || task.leftBy ? numbered : task.id);
+export const seenBy = (numbered: number, task: Frozen<Task>): number => task.assigned?.since ?? task.freed ?? Math.max(task.id, numbered);
 
 const movedOn = (numbered: number, task: Frozen<Task>): string => `${withWhom(numbered, task)}: look at it again before you change it`;
 
@@ -76,6 +76,12 @@ export function claimRefusal(numbered: number | null, task: Frozen<Task>, ev: { 
   if (task.owner === from.name) return holdRefusal(numbered, task, ev.on ?? -1, from.name);
   if (ev.on !== undefined) return withWhom(numbered, task);
   return from.person || ev.seen === seenBy(numbered, task) ? null : movedOn(numbered, task);
+}
+
+export function credited(numbered: number | null, task: Frozen<Task>, ev: Event | undefined, from: Omit<Sender, "lead">): boolean {
+  if (numbered === null || from.person) return true;
+  if (task.owner === from.name) return !!ev && "on" in ev && ev.on === assignmentOf(numbered, task);
+  return !ev || ("seen" in ev && ev.seen === seenBy(numbered, task));
 }
 
 export const moves = (task: Frozen<Task>, owner: string | null | undefined): boolean => owner !== undefined && (owner || undefined) !== task.owner;

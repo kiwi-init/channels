@@ -20,6 +20,7 @@ use crate::room_rules::{in_room, root_of, sent_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
 use crate::state::asks::{AskLookup, ask_head_of, ask_of_message, file_task, read_handed_over};
+use crate::state::assignments::credited;
 use crate::state::authors::{pack_authors, unpack_authors};
 use crate::state::checks::{
     CheckMessage, answer_checks, check_from, close_check, open_check, replace_refusal,
@@ -2241,7 +2242,11 @@ impl Cursor {
             }
             if let Place::Task { task } = place {
                 touch(self.tasks.get_mut(&task), &m.from, at);
-                self.tick_task(task, m.seq, at, Some(&m.from), true);
+                let counts = self
+                    .tasks
+                    .get(&task)
+                    .is_some_and(|t| credited(self.numbered, t, None, &m.from, member_person));
+                self.tick_task(task, m.seq, at, counts.then_some(m.from.as_str()), true);
             }
             if let Some(holds) = m.holds.as_ref().filter(|h| !h.is_empty()) {
                 if is_ask(m) && m.permission().is_none() {
@@ -2840,6 +2845,10 @@ impl Cursor {
             None
         };
         let owned_by = before.and_then(|b| self.tasks[&b].owner.clone());
+        let counts = before.is_none_or(|b| {
+            let person = is_person(&self.members[&m.from]);
+            credited(self.numbered, &self.tasks[&b], Some(&ev), &m.from, person)
+        });
         if op == "task.nudge" {
             match before {
                 None => self.reject(seq, format!("no task T{}", jsv(ev.get("task")))),
@@ -2934,7 +2943,7 @@ impl Cursor {
                 let keeps_wait = op == "task.snapshot"
                     || op == "task.hold"
                     || (op == "task.update" && ev.bool("checkpoint") == Some(true));
-                self.tick_task(s, seq, at, Some(&m.from), !keeps_wait);
+                self.tick_task(s, seq, at, counts.then_some(m.from.as_str()), !keeps_wait);
                 let ids: Vec<i64> = self.tasks.keys().copied().collect();
                 for id in ids {
                     if id == s {
