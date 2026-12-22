@@ -213,6 +213,7 @@ export interface Task {
   snapshot?: TaskSnapshot;
   wait?: TaskWait;
   assigned?: { seq: number; since: number; hold?: string; place?: TaskPlace };
+  freed?: number;
   past?: PastAssignment[];
 }
 
