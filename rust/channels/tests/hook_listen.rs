@@ -1,9 +1,6 @@
-#![cfg(unix)]
-
 use serde_json::{Map, Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
@@ -144,6 +141,7 @@ impl Home {
         c.args(line.split_whitespace())
             .env("CHANNELS_HOME", self.kiwi())
             .env("HOME", self.dir.path())
+            .env("USERPROFILE", self.dir.path())
             .env("KIWI_RELAY", "http://127.0.0.1:9")
             .current_dir(self.work())
             .stdin(Stdio::null())
@@ -202,7 +200,13 @@ struct Session(Child);
 
 impl Session {
     fn start() -> Session {
-        Session(Command::new("sleep").arg("120").spawn().unwrap())
+        let (program, args): (_, &[&str]) = if cfg!(windows) {
+            ("ping", &["-n", "120", "127.0.0.1"])
+        } else {
+            ("sleep", &["120"])
+        };
+        let mut waits = Command::new(program);
+        Session(waits.args(args).stdout(Stdio::null()).spawn().unwrap())
     }
 
     fn end(&mut self) {
@@ -289,8 +293,10 @@ fn a_hook_waiting_for_a_daemon_ends_with_its_session() {
     assert!(o.stdout.is_empty(), "{}", said(&o));
 }
 
+#[cfg(unix)]
 #[test]
 fn the_other_hooks_dont_wait_for_a_lost_daemon() {
+    use std::os::unix::net::UnixListener;
     for event in ["session-start", "prompt", "stop", "permission"] {
         let home = Home::new();
         let session = Session::start();
