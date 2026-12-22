@@ -2,7 +2,9 @@
 //! and wakes. No process per agent; a harness process runs only while the agent has
 //! work, started through [`Harness`].
 
+use crate::rekey::{NoKeys, Rekey, Want};
 use crate::relay::{Dialer, LinkEvent, RelayHub, SeatKey};
+use crate::session::relay_api::Gone;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -289,7 +291,7 @@ pub fn start(
     dialer: Arc<dyn Dialer>,
     harness: Arc<dyn Harness>,
 ) -> AgentHandle {
-    let (ev_tx, ev_rx) = mpsc::channel(64);
+    let (ev_tx, ev_rx) = mpsc::channel(crate::relay::LINK_EVENTS);
     let host = hub.clone();
     let link = dialer.clone();
     begin(spec, hub, dialer, harness, ev_rx, move |seat, since| {
@@ -368,7 +370,7 @@ fn doc_frame(f: &Value) -> bool {
 async fn run(
     h: AgentHandle,
     seat: Option<SeatKey>,
-    out: Option<crate::relay::Outbox>,
+    mut out: Option<crate::relay::Outbox>,
     hub: RelayHub,
     dialer: Arc<dyn Dialer>,
     harness: Arc<dyn Harness>,
@@ -394,7 +396,19 @@ async fn run(
         h.state.lock().unwrap().link = "none";
     }
     let mut found_bin: Option<PathBuf> = h.spec.bin.clone();
+    let mut rekey = Rekey::new();
     loop {
+        if linked
+            && rekey.must_reopen()
+            && let (Some(seat), Some(old)) = (&seat, &out)
+            && let Some((new, link)) = hub.reopen(seat, old, dialer.clone(), h.since.clone())
+        {
+            rekey.opened(h.head());
+            h.wire.closed();
+            h.state.lock().unwrap().link = "opening";
+            out = Some(new);
+            events = link;
+        }
         let at = pending.at;
         let sleep = async {
             match at {
@@ -408,10 +422,17 @@ async fn run(
                 None => std::future::pending().await,
             }
         };
+        let rekeyed = async {
+            match &seat {
+                Some(seat) => rekey.answer(&*dialer, seat).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             e = events.recv(), if linked => match e {
                 Some(LinkEvent::Open) => {
                     h.wire.opened();
+                    rekey.opened(h.head());
                     {
                         let mut s = h.state.lock().unwrap();
                         s.link = "open";
@@ -424,7 +445,9 @@ async fn run(
                     }
                 }
                 Some(LinkEvent::Closed { code, reason }) => {
-                    last_close = Some(code);
+                    if !last_close.is_some_and(crate::relay::final_close) {
+                        last_close = Some(code);
+                    }
                     h.wire.closed();
                     let mut s = h.state.lock().unwrap();
                     s.link = "retrying";
@@ -442,6 +465,16 @@ async fn run(
                         if let Some(seat) = &seat {
                             crate::admitter::watch_room(&seat.relay, &seat.room, 0);
                         }
+                    }
+                    if f.get("t").and_then(Value::as_str) == Some("epoch") {
+                        rekey.rotated(f.get("epoch").and_then(Value::as_u64));
+                        continue;
+                    }
+                    if f.get("t").and_then(Value::as_str) == Some("ready") {
+                        if f.get("more") == Some(&json!(true)) {
+                            rekey.more_behind(h.head());
+                        }
+                        continue;
                     }
                     if f.get("t").and_then(Value::as_str) == Some("eph") {
                         let Some(seat) = &seat else { continue };
@@ -468,33 +501,61 @@ async fn run(
                     }
                     if f.get("t").and_then(Value::as_str) != Some("msg") { continue }
                     let Some(seat) = &seat else { continue };
-                    let Some(m) = dialer.open(seat, &f) else { continue };
-                    let wake = should_wake(&h.spec, &m);
-                    if !take(&h, m) { continue }
-                    if !wake { continue }
-                    let due = tokio::time::Instant::now()
-                        + if h.spec.headless {
-                            Duration::from_millis(500)
-                        } else {
-                            WAKE_DELAY
-                        };
-                    let target = if h.spec.headless {
-                        due
-                    } else {
-                        let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
-                        due.max(gap)
-                    };
-                    pending.at.get_or_insert(target);
-                    wake_why = "unread messages".into();
+                    let lacks = dialer.lacks_key(seat, &f);
+                    let Some(f) = rekey.ready(f, lacks) else { continue };
+                    if hear(&h, seat, &*dialer, &f) {
+                        pending.at.get_or_insert(message_wake(&h.spec, last_wake));
+                        wake_why = "unread messages".into();
+                    }
                 }
                 None => {
                     // The link gave up (seat removed or room closed): keep the agent, offline.
                     h.wire.closed();
                     h.state.lock().unwrap().link = "gone";
                     linked = false;
+                    rekey = Rekey::new();
                     if last_close.is_some_and(crate::relay::final_close) {
                         pending.cancel();
                         harness.seat_gone(&h.spec.channel, &h.spec.agent, h.spec.token.as_deref());
+                    }
+                }
+            },
+            (want, got) = rekeyed, if linked => {
+                let Some(seat) = &seat else { continue };
+                match got {
+                    Ok(changed) => {
+                        rekey.fetched();
+                        while let Some(f) = rekey.next_held(|f| dialer.lacks_key(seat, f)) {
+                            if hear(&h, seat, &*dialer, &f) {
+                                pending.at.get_or_insert(message_wake(&h.spec, last_wake));
+                                wake_why = "unread messages".into();
+                            }
+                            tokio::task::yield_now().await;
+                        }
+                        let open = h.state.lock().is_ok_and(|s| s.link == "open");
+                        if open && (changed || want != Want::Newest) {
+                            announce(&h, seat, &hub, &*dialer, &mut last_beacon);
+                        }
+                    }
+                    Err(NoKeys::Gone(gone)) => {
+                        let code = match gone {
+                            Gone::Removed(_) => crate::relay::CLOSE_REMOVED,
+                            Gone::Closed => crate::relay::CLOSE_CLOSED,
+                        };
+                        last_close = Some(code);
+                        h.state.lock().unwrap().last_close = Some(format!("{code} {}", gone.message()));
+                        rekey = Rekey::new();
+                        if let Some(out) = &out {
+                            hub.drop_seat_of(seat, out);
+                        }
+                    }
+                    Err(NoKeys::Failed(why)) => {
+                        if rekey.failed(want) {
+                            crate::log(format!(
+                                "{} in {}: couldn't refresh the channel keys, trying again: {why}",
+                                h.spec.agent, h.spec.channel
+                            ));
+                        }
                     }
                 }
             },
@@ -700,6 +761,33 @@ fn announce(h: &AgentHandle, seat: &SeatKey, hub: &RelayHub, dialer: &dyn Dialer
     if let Some(frame) = dialer.seal_eph(seat, &f) {
         hub.send(seat, frame);
     }
+}
+
+fn message_wake(spec: &AgentSpec, last_wake: Option<tokio::time::Instant>) -> tokio::time::Instant {
+    let now = tokio::time::Instant::now();
+    if spec.headless {
+        return now + Duration::from_millis(500);
+    }
+    let due = now + WAKE_DELAY;
+    due.max(last_wake.map_or(due, |t| t + WAKE_GAP))
+}
+
+fn hear(h: &AgentHandle, seat: &SeatKey, dialer: &dyn Dialer, f: &Value) -> bool {
+    let seq = seq_of(f);
+    if seq != 0 && seq <= h.since.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Some(m) = dialer.open(seat, f) else {
+        let epoch = f.get("e").and_then(Value::as_u64).unwrap_or(0);
+        crate::log(format!(
+            "{} in {}: couldn't open message {seq} (key epoch {epoch}), skipped it",
+            h.spec.agent, h.spec.channel
+        ));
+        h.since.fetch_max(seq, Ordering::Relaxed);
+        return false;
+    };
+    let wake = should_wake(&h.spec, &m);
+    take(h, m) && wake
 }
 
 fn should_wake(spec: &AgentSpec, m: &Value) -> bool {

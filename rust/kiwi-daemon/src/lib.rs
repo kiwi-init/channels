@@ -33,6 +33,9 @@ pub mod paths;
 #[cfg(any(windows, test))]
 mod pipe;
 pub mod presence;
+pub mod rekey;
+#[cfg(test)]
+mod rekey_tests;
 pub mod relay;
 pub mod runner_live;
 pub mod seat_wake;

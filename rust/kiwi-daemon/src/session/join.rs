@@ -523,6 +523,33 @@ pub fn keep(home: &Path, alias: &str, relay: &str, room: &str, j: &Joined) -> Re
     config::update(home, |c| keep_in(c, alias, relay, room, j))
 }
 
+pub fn keep_keys(
+    home: &Path,
+    room: &str,
+    epoch: i64,
+    keys: &Map<String, Value>,
+) -> Result<(), String> {
+    config::update(home, |c| {
+        let channels = c.get_mut("channels").and_then(Value::as_object_mut);
+        for ch in channels
+            .into_iter()
+            .flat_map(Map::values_mut)
+            .filter_map(Value::as_object_mut)
+            .filter(|ch| ch.get("roomId").and_then(Value::as_str) == Some(room))
+        {
+            let held_keys = ch
+                .get("keys")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let held_epoch = ch.get("epoch").and_then(Value::as_i64).unwrap_or(0);
+            let (epoch, keys) = keep_held(held_epoch, &held_keys, Some(epoch), keys);
+            ch.insert("epoch".into(), json!(epoch));
+            ch.insert("keys".into(), Value::Object(keys));
+        }
+    })
+}
+
 pub fn keep_in(c: &mut config::Config, alias: &str, relay: &str, room: &str, j: &Joined) {
     let channels = c
         .entry("channels")
