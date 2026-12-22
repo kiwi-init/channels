@@ -18,7 +18,7 @@ import { acceptSeat, withAccess } from "../../desktop/src/seats.ts";
 import { needsOf } from "./needs.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
-import { Room } from "./room.ts";
+import { Room, SentError } from "./room.ts";
 import type { Ask, EnrollStart, Fetched, HiddenSeat, Push, Reply, RoomView, Saved } from "./wire.ts";
 
 interface Handler {
@@ -688,7 +688,7 @@ async function ask(json: string): Promise<string> {
   try {
     reply = { ok: true, value: (await handle(JSON.parse(json) as Ask)) ?? null };
   } catch (e) {
-    reply = { ok: false, error: withoutPurchaseLinks(e instanceof Error ? e.message : String(e)) };
+    reply = { ok: false, error: withoutPurchaseLinks(e instanceof Error ? e.message : String(e)), sent: e instanceof SentError };
   }
   return JSON.stringify(reply);
 }
