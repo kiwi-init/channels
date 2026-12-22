@@ -1007,7 +1007,7 @@ export interface Usage {
 export type Finding = { ok: true; what: string } | { ok: false; what: string; how: string }
 
 export interface ThisComputer {
-  kiwi: { running: boolean; version?: string }
+  kiwi: { at: "running"; version?: string } | { at: "stopped" } | { at: "unknown" }
   hooks: { harness: HookHarness; label: string; state: Exclude<HookState, "absent"> }[]
   contextLine: boolean | null
   back: { down: UpOutcome[]; apart: UpOutcome[] } | null

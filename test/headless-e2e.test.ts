@@ -229,6 +229,33 @@ describe("v2 headless lifecycle e2e harness", () => {
     expect((await env.kiwi(["status"], { env: asLead })).stdout).not.toContain("finished and still running");
   });
 
+  test.skipIf(!process.env["KIWI_PARITY_BIN"])("an agent a person stops is noted as ended until it runs again; the coordinator isn't", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true } });
+    const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+    const alias = Object.keys(env.readConfig().channels)[0]!;
+    const asLead = { KIWI_CHANNEL: alias, KIWI_AS: coord.handle, KIWI_SEAT_TOKEN: env.events(coord.handle).find((e) => e.ev === "spawn")!.token! };
+    const spawned = await env.kiwi(["spawn", "--role", "coder", "--json"], { env: asLead });
+    const worker = JSON.parse(spawned.stdout.trim().split("\n").at(-1) ?? "{}") as { handle: string; dir: string };
+    const lead = (await env.owner.ownerCh.members()).find((m) => m.name === coord.handle)!;
+    await env.until(async () => (await env!.admitSpawned(lead.pk)) > 0, "worker admitted on lead invite");
+    await env.until(() => env!.events(worker.handle).some((e) => e.ev === "spawn" && e.token), "worker started");
+    const noted = async (name: string) => {
+      const { messages } = await env!.owner.ownerCh.history(0);
+      return messages.flatMap((m) => (m.ev && "key" in m.ev && m.ev.key === `ended.${name}` ? [m.ev.op] : []));
+    };
+
+    expect((await env.kiwi(["run", "--stop", "-c", alias, "--as", worker.handle])).code).toBe(0);
+    expect(await noted(worker.handle)).toEqual(["fact.set"]);
+
+    const again = await env.kiwi(["run", "--harness", "claude", "-c", alias, "--as", worker.handle], { cwd: worker.dir });
+    expect([again.code, again.stderr]).toEqual([0, ""]);
+    await env.until(async () => (await noted(worker.handle)).length === 2, "its end cleared");
+    expect(await noted(worker.handle)).toEqual(["fact.set", "fact.del"]);
+
+    expect((await env.kiwi(["run", "--stop", "-c", alias, "--as", coord.handle])).code).toBe(0);
+    expect(await noted(coord.handle)).toEqual([]);
+  });
+
   test("T705: kiwi end waits for the agent's turn to end before it stops it", async () => {
     env = await createHeadlessE2e({ stub: { autoListen: true } });
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });

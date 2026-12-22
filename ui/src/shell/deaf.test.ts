@@ -31,4 +31,10 @@ describe("the member list says when nothing would wake an agent (#22013)", () =>
     expect(statusOf(deaf, channel)).toBe("not listening: messages won't wake it")
     expect(statusOf({ ...deaf, deaf: undefined }, channel)).not.toContain("not listening")
   })
+
+  test("an agent that ended isn't one that stopped listening", () => {
+    const ended = { ...channel, facts: [{ key: "ended.patient-otter", value: "T3 is done", by: "jow", at: 100 }] } as Channel
+    const otter = { name: "patient-otter", kind: "agent", presence: "offline", lastSeen: 0, joined: 0, deaf: true } as Person
+    expect(statusOf(otter, ended)).not.toContain("not listening")
+  })
 })

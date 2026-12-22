@@ -18,6 +18,7 @@ import {
 } from "electron";
 
 import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
+import { childGoneError, KEYS_SERVICE } from "./child-gone.ts";
 import { keepDaemon } from "./bundled-daemon.ts";
 import { keepLinuxEntry } from "./linux-entry.ts";
 import { stopCliWork } from "./cli.ts";
@@ -48,6 +49,7 @@ import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault } from "./store-sealed.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
 import { minWindowWidth } from "./window-size.ts";
+import { windowStart } from "./window-start.ts";
 
 declare const KIWI_EL_IDENTIFIER: string;
 declare const KIWI_EL_CHANNEL: string;
@@ -84,7 +86,7 @@ app.on("open-url", (e, url) => {
 });
 
 function utilityWorker(file: string): KeysWorker {
-  const p = utilityProcess.fork(file, [], { serviceName: "Channels Keys", stdio: "inherit" });
+  const p = utilityProcess.fork(file, [], { serviceName: KEYS_SERVICE, stdio: "inherit" });
   return {
     post: (m) => p.postMessage(m),
     onMessage: (fn) => void p.on("message", (m: FromWorker) => fn(m)),
@@ -210,11 +212,11 @@ function act(a: MenuAction): void {
   if (step) return host.push("textStep", step);
   const command = uiCommandOf(a);
   if (command) {
-    showWindow();
+    appWindow.open();
     return host.push("command", command);
   }
   const win = page?.win;
-  if (a === "open") showWindow();
+  if (a === "open") appWindow.open();
   else if (a === "restart") host.restartToUpdate();
   else if (a === "quit") app.quit();
   else if (a === "reload") host.reload();
@@ -224,11 +226,12 @@ function act(a: MenuAction): void {
   else if (a === "fullscreen") win?.setFullScreen(!win.isFullScreen());
 }
 
-function showWindow(): void {
-  if (!app.isReady()) return;
-  if (!page || page.win.isDestroyed()) createWindow();
-  else host.showWindow();
-}
+const appWindow = windowStart({
+  alive: () => !!page && !page.win.isDestroyed(),
+  create: createWindow,
+  show: () => host.showWindow(),
+  openLink: handleDeepLink,
+});
 
 const linuxIcon = (): string | undefined => [path.join(process.resourcesPath, "icon.png"), path.join(app.getAppPath(), "icon.png")].find((f) => fs.existsSync(f));
 
@@ -312,15 +315,12 @@ let flushed = false;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", (_e, argv) => {
-    const link = linkIn(argv);
-    if (link) handleDeepLink(link);
-    showWindow();
-  });
+  app.on("second-instance", (_e, argv) => appWindow.open(linkIn(argv)));
   app.on("web-contents-created", (_e, wc) => lockContents(wc));
-  app.on("activate", () => showWindow());
+  app.on("activate", () => appWindow.open());
   app.on("child-process-gone", (_e, d) => {
-    if (d.reason !== "clean-exit") logMainError(new Error(`Electron's ${d.name ?? d.type} process ended (${d.reason}, exit ${d.exitCode})`));
+    const error = childGoneError(d, flushed);
+    if (error) logMainError(error);
   });
   app.on("window-all-closed", () => {
     if (!mac) app.quit();
@@ -356,9 +356,7 @@ else {
     nativeTheme.on("updated", () => page?.win.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors)));
     followAccent();
     if (mac && !app.isPackaged) app.dock?.setIcon(path.join(app.getAppPath(), "icon.png"));
-    createWindow();
-    const link = linkIn(process.argv);
-    if (link) handleDeepLink(link);
+    appWindow.started(linkIn(process.argv));
     let tray: ReturnType<typeof makeTray> | null = null;
     try {
       tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());

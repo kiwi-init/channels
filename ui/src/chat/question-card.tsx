@@ -16,11 +16,13 @@ import { GlyphIcon } from "~/kit/icons"
 import { clock, day } from "~/kit/time"
 import { announce } from "~/kit/toasts"
 import type { Channel, QuestionAsk } from "~/model"
+import { useAnswering } from "~/live/answering"
 import { openMessage } from "~/live/open-message"
 import { useAct } from "~/nav"
 import { nickname } from "~/names"
 import { viewImage } from "~/chat/image-view"
 import { earlierAnswer, oneLine } from "~/chat/earlier"
+import { heldKey } from "~/v2/held"
 
 type Handoff = NonNullable<QuestionAsk["handoff"]>
 
@@ -86,6 +88,7 @@ function ClosedAsk({ channel, closed }: { channel: Channel; closed: Closed }) {
 
 export default function QuestionCard({ channel, ask, joined = false }: { channel: Channel; ask: QuestionAsk; joined?: boolean }) {
   const { actions } = useAct()
+  const busy = useAnswering().has(heldKey(channel.code, ask.id))
   const free = !ask.step && !ask.handoff && ask.options.length === 0
   const [other, setOther] = useState<string | null>(free ? "" : null)
   const now = useNow(ask.answer ? undefined : ask.handoff?.expiresAt)
@@ -130,10 +133,10 @@ export default function QuestionCard({ channel, ask, joined = false }: { channel
         {ask.handoff && <HandoffLink handoff={ask.handoff} now={now} />}
         {ask.handoff && other === null && ask.handoff.expiresAt > now && (
           <div className="actions">
-            <button type="button" className="btn is-small" onClick={() => actions.answerQuestion(channel.code, ask.id, HANDOFF_DONE)}>
+            <button type="button" className="btn is-small" disabled={busy} onClick={() => actions.answerQuestion(channel.code, ask.id, HANDOFF_DONE)}>
               {t("chat.question.card.done")}
             </button>
-            <button type="button" className="btn is-quiet is-small" onClick={() => actions.answerQuestion(channel.code, ask.id, HANDOFF_FAILED)}>
+            <button type="button" className="btn is-quiet is-small" disabled={busy} onClick={() => actions.answerQuestion(channel.code, ask.id, HANDOFF_FAILED)}>
               {t("chat.question.card.couldnt")}
             </button>
             <button type="button" className="btn is-quiet is-small" onClick={() => setOther("")}>
@@ -142,12 +145,12 @@ export default function QuestionCard({ channel, ask, joined = false }: { channel
           </div>
         )}
         {ask.step && <StepHow step={ask.step} you={[channel.you, nickname(channel, channel.you)]} text={(s) => <InlineText text={s} channel={channel} before={Number(ask.id)} />} />}
-        {ask.step && other === null && <StepAnswer onAnswer={(reply) => actions.answerStep(channel.code, ask.id, reply)} onElse={() => setOther("")} />}
+        {ask.step && other === null && <StepAnswer busy={busy} onAnswer={(reply) => actions.answerStep(channel.code, ask.id, reply)} onElse={() => setOther("")} />}
         {ask.options.length > 0 && (
           <ol className="ask-options">
             {ask.options.map((o, i) => (
               <li key={wordsRaw(o)}>
-                <button type="button" className="ask-option" onClick={() => actions.answerQuestion(channel.code, ask.id, wordsRaw(o))}>
+                <button type="button" className="ask-option" disabled={busy} onClick={() => actions.answerQuestion(channel.code, ask.id, wordsRaw(o))}>
                   <span className="ask-letter">{String.fromCharCode(65 + i)}</span>
                   {wordsPlain(o, channel.nicknames)}
                 </button>
@@ -180,7 +183,7 @@ export default function QuestionCard({ channel, ask, joined = false }: { channel
                 placeholder={t("chat.question.card.reply.placeholder", { asker })}
                 onKeyDown={(e) => e.key === "Escape" && !free && setOther(null)}
               />
-              <button type="submit" className="btn is-primary is-small" disabled={!other.trim()}>
+              <button type="submit" className="btn is-primary is-small" disabled={busy || !other.trim()}>
                 {t("chat.question.card.reply")}
               </button>
             </div>

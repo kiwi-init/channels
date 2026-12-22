@@ -23,6 +23,7 @@ import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
 import { lastIn, seenKeyOf } from "~/live/seen-place"
 import { closeOpened, leavingOnPurpose, openedRun, type Run } from "~/live/store"
+import { answerOnce } from "~/live/answering"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
 import { refusal } from "~/live/refused"
 
@@ -138,14 +139,16 @@ export function makeActions(): Actions {
       }),
     editMessage: (code, seq, text) => attempt(t("live.actions.not.edited"), async () => (await rare()).change(code, seq, text)),
     deleteMessage: (code, seq) => attempt(t("live.actions.not.deleted"), async () => (await rare()).change(code, seq, null)),
-    answerPermission: (code, id, allow) => attempt(t("live.actions.not.answered"), async () => (await rare()).answerPermission(code, id, allow)),
+    answerPermission: (code, id, allow) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerPermission(code, id, allow))),
     answerQuestion: (code, id, text) =>
-      attempt(t("live.actions.not.answered"), async () => {
-        const run = need(code)
-        const m = run.messages.find((x) => x.seq === Number(id))
-        if (!m) throw new Error(t("live.actions.question.gone"))
-        await run.send(text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
-      }),
+      attempt(t("live.actions.not.answered"), () =>
+        answerOnce(code, id, async () => {
+          const run = need(code)
+          const m = run.messages.find((x) => x.seq === Number(id))
+          if (!m) throw new Error(t("live.actions.question.gone"))
+          return run.send(text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
+        })
+      ),
     overrule: (code, id, text) =>
       attempt(t("live.actions.not.sent"), async () => {
         const run = need(code)
@@ -154,8 +157,9 @@ export function makeActions(): Actions {
         const handed = handedAskOf(m, (seq) => run.messages.find((x) => x.seq === seq))
         await run.send(text, { to: handed ? [m.from, handed.from] : [m.from], re: [m.seq], kind: "msg" })
       }),
-    answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), async () => (await rare()).answerStep(code, id, reply)),
-    answerJoin: (code, id, yes, choice) => attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), async () => (await manage()).answerJoin(code, id, yes, choice)),
+    answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerStep(code, id, reply))),
+    answerJoin: (code, id, yes, choice) =>
+      attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), () => answerOnce(code, id, async () => (await manage()).answerJoin(code, id, yes, choice))),
     endStep: (code, id, step) => attempt(t("live.actions.step.not.ended"), async () => (await rare()).endStep(code, id, step)),
     approveTask: (code, id, approve, why) => attempt(t(approve ? "live.actions.not.approved" : "live.actions.not.sent.back"), async () => (await rare()).approveTask(code, id, approve, why)),
     addTask: (code, ask, title) =>

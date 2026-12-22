@@ -54,6 +54,8 @@ type Reply = { id: number; ok: boolean; error?: string } & Record<string, unknow
 
 class DaemonReplied extends Error {}
 
+class DaemonUnreached extends Error {}
+
 function daemonTokenFile(home: string): string {
   return path.join(home, "daemon.token");
 }
@@ -73,6 +75,7 @@ function call(home: string, verb: string, params: object = {}, timeoutMs = 5_000
   return new Promise((resolve, reject) => {
     const conn = net.createConnection(daemonSocketPath(home));
     let settled = false;
+    let connected = false;
     const settle = (finish: () => void): void => {
       if (settled) return;
       settled = true;
@@ -82,7 +85,10 @@ function call(home: string, verb: string, params: object = {}, timeoutMs = 5_000
     };
     const timer = setTimeout(() => settle(() => reject(new Error("the daemon didn't answer"))), timeoutMs);
     let buf = "";
-    conn.on("connect", () => conn.write(`${JSON.stringify({ ...params, id: 1, verb, ...(token ? { token } : {}) })}\n`));
+    conn.on("connect", () => {
+      connected = true;
+      conn.write(`${JSON.stringify({ ...params, id: 1, verb, ...(token ? { token } : {}) })}\n`);
+    });
     conn.on("data", (chunk) => {
       buf += chunk.toString("utf8");
       const nl = buf.indexOf("\n");
@@ -98,12 +104,12 @@ function call(home: string, verb: string, params: object = {}, timeoutMs = 5_000
         }
       });
     });
-    conn.on("error", (err) => settle(() => reject(err)));
+    conn.on("error", (err) => settle(() => reject(connected ? err : new DaemonUnreached(err.message, { cause: err }))));
     conn.on("close", () => settle(() => reject(new Error("the daemon closed the connection"))));
   });
 }
 
-export type HelloProbe = { kind: "silent" } | { kind: "unusable" } | { kind: "hello"; hello: HelloResult };
+export type HelloProbe = { kind: "absent" } | { kind: "silent" } | { kind: "unusable" } | { kind: "hello"; hello: HelloResult };
 
 function readHello(r: Reply): HelloResult | null {
   if (typeof r["version"] !== "string" || typeof r["machine"] !== "string" || typeof r["mxpk"] !== "string") return null;
@@ -121,8 +127,9 @@ export async function probeDaemon(home: string = kiwiHome(), timeoutMs = 5_000):
   try {
     reply = await call(home, "hello", {}, timeoutMs);
   } catch (err) {
-    // A refusal or a garbled line is a reply; a timeout, a connection error or a close is none.
-    return err instanceof DaemonReplied ? { kind: "unusable" } : { kind: "silent" };
+    // A refusal or a garbled line is a reply; a socket nobody listens on is no daemon; a timeout or a close is one that said nothing.
+    if (err instanceof DaemonReplied) return { kind: "unusable" };
+    return err instanceof DaemonUnreached ? { kind: "absent" } : { kind: "silent" };
   }
   const hello = readHello(reply);
   return hello ? { kind: "hello", hello } : { kind: "unusable" };
@@ -167,6 +174,26 @@ function processRuns(pid: number): boolean {
 export function liveDaemonPid(home: string = kiwiHome()): number | null {
   const lock = readDaemonLock(home);
   return lock && lock.ageMs < LOCK_STALE_MS && processRuns(lock.pid) ? lock.pid : null;
+}
+
+export type DaemonState = { kind: "running"; hello: HelloResult } | { kind: "slow" } | { kind: "stopped" };
+
+export async function daemonState(home: string = kiwiHome(), timeoutMs = 5_000): Promise<DaemonState> {
+  const probe = await probeDaemon(home, timeoutMs);
+  switch (probe.kind) {
+    case "hello":
+      return { kind: "running", hello: probe.hello };
+    case "silent":
+      return { kind: "slow" };
+    case "absent":
+      return liveDaemonPid(home) === null ? { kind: "stopped" } : { kind: "slow" };
+    case "unusable":
+      return { kind: "stopped" };
+    default: {
+      const never: never = probe;
+      throw new Error(`unknown hello probe ${JSON.stringify(never)}`);
+    }
+  }
 }
 
 /** Ask the daemon to stop (an older one, before a newer starts). True once it said it would. */

@@ -9,5 +9,5 @@ export const swapStuck = (platform: string, daemon: string | undefined): boolean
 
 export async function stuckHere(b: Pick<KiwiBridge, "daemonStatus">, platform: string = navigator.platform): Promise<boolean> {
   const daemon = await b.daemonStatus().catch(() => null)
-  return swapStuck(platform, daemon?.version)
+  return swapStuck(platform, daemon && "version" in daemon ? daemon.version : undefined)
 }

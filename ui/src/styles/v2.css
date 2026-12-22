@@ -2004,6 +2004,13 @@
   transform: scale(var(--press));
 }
 
+.v2-chip:disabled {
+  background: var(--wash-2);
+  box-shadow: none;
+  color: var(--ink-3);
+  transform: none;
+}
+
 .v2-chip-letter {
   display: inline-grid;
   place-items: center;
@@ -3394,7 +3401,7 @@
   box-shadow: none;
 }
 
-.v2 .ask-option:hover {
+.v2 .ask-option:hover:not(:disabled) {
   background: var(--wash);
 }
 

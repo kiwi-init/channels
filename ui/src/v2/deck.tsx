@@ -11,11 +11,13 @@ import { isDown, stateIn, tickOf } from "~/agent-state"
 import { useNow } from "~/kit/time"
 import { lineOf, type StateLine } from "~/v2/lead-state"
 import { pulseWords } from "~/v2/pulse"
+import { useAnswering } from "~/live/answering"
 import type { Channel, Person, QuestionAsk } from "~/model"
 import { useActions } from "~/nav"
 import { shown } from "~/names"
 import { wordsPlain, wordsRaw } from "~/words"
 import { altHint, dialogOpen } from "~/kit/keys"
+import { heldKey } from "~/v2/held"
 import { answerKey, coordinatorOf, openDecisions, optionParts } from "~/v2/parts"
 import { cutText } from "~/kit/cut-text"
 
@@ -62,6 +64,7 @@ type Held = { ask: string; text: string; shown: string; until: number }
 
 function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel; ask: QuestionAsk; draft: Draft; place: { at: number; of: number }; onNext: () => void }) {
   const actions = useActions()
+  const busy = useAnswering().has(heldKey(channel.code, ask.id))
   const [held, setHeld] = useState<Held | null>(null)
   const sending = useRef<Held | null>(null)
   useEffect(() => {
@@ -99,7 +102,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
   useEffect(() => {
     latest.current = { options, pick }
   })
-  const waiting = held !== null
+  const waiting = held !== null || busy
   const count = options.length
   useEffect(() => {
     if (waiting) return
@@ -154,6 +157,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
               key={raw}
               type="button"
               className="v2-chip"
+              disabled={busy}
               title={altHint(letter)}
               aria-keyshortcuts={`Alt+${letter}`}
               onMouseDown={(e) => e.preventDefault()}
@@ -168,6 +172,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
           <button
             type="button"
             className="v2-chip is-typed"
+            disabled={busy}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               pick(typed, `“${typed.length > 40 ? `${cutText(typed, 40)}…` : typed}”`)

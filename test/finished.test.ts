@@ -28,10 +28,15 @@ describe("T705: which spawned agents have finished", () => {
     expect(finishedAgents(s, ["owl"])).toEqual([]);
   });
 
-  test("an ended agent stays ended until it takes a turn after the end", () => {
-    expect(endedNow({ at: 100 }, undefined)).toBe(true);
-    expect(endedNow({ at: 100 }, 90)).toBe(true);
-    expect(endedNow({ at: 100 }, 120)).toBe(false);
-    expect(endedNow(undefined, 50)).toBe(false);
+  test("an ended agent stays ended until it takes a turn begun after the end, or joins again", () => {
+    const turn = (at: number, session = "s1") => ({ at, session });
+    expect(endedNow({ at: 100 }, [])).toBe(true);
+    expect(endedNow({ at: 100 }, [turn(90)])).toBe(true);
+    expect(endedNow({ at: 100 }, [turn(90), turn(120)])).toBe(true);
+    expect(endedNow({ at: 100 }, [turn(120)])).toBe(true);
+    expect(endedNow({ at: 100 }, [turn(90), turn(120, "s2")])).toBe(false);
+    expect(endedNow({ at: 100 }, [turn(90), turn(120), turn(130)])).toBe(false);
+    expect(endedNow({ at: 100 }, [], 110)).toBe(false);
+    expect(endedNow(undefined, [turn(50)])).toBe(false);
   });
 });

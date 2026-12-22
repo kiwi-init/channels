@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { minisignVerifies, readPublicKey } from "../desktop/src/minisign.ts";
 import { RELEASE_KEY } from "../desktop/src/release-key.ts";
 import { throwawayKey } from "./minisign-sign.ts";
+import { spawnOwnedSync } from "./owned.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "minisign");
 const fixture = (name: string): string => readFileSync(join(FIXTURES, name), "utf8");
@@ -34,6 +35,23 @@ describe("a minisign signature, as minisign 0.12 makes it with a throwaway key",
     expect(minisignVerifies(sums, [sig, trusted, global].join("\n"), keyLine)).toBe(false);
     expect(minisignVerifies(sums, "", keyLine)).toBe(false);
     expect(minisignVerifies(sums, signed, "")).toBe(false);
+  });
+
+  test("verifies and refuses alike where node:crypto has no BLAKE2, as in Electron", () => {
+    const script = `
+      const crypto = require("node:crypto");
+      const { createHash } = crypto;
+      crypto.createHash = (name, options) => {
+        if (/^blake2/i.test(name)) throw new Error("Digest method not supported");
+        return createHash(name, options);
+      };
+      const { minisignVerifies } = await import(${JSON.stringify(join(import.meta.dir, "..", "desktop", "src", "minisign.ts"))});
+      const sums = Buffer.from(${JSON.stringify(sums.toString("base64"))}, "base64");
+      const check = (data) => minisignVerifies(data, ${JSON.stringify(signed)}, ${JSON.stringify(keyLine)});
+      console.log(check(sums), check(Buffer.concat([sums, Buffer.from("x")])));
+    `;
+    const ran = spawnOwnedSync([process.execPath, "-e", script]);
+    expect(ran.stdout.toString().trim()).toBe("true false");
   });
 
   test("a key is minisign's Ed25519 key line and nothing else", () => {
