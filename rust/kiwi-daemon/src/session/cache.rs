@@ -422,12 +422,15 @@ impl Store {
             tx.commit()?;
             Ok(!saved.copies.is_empty())
         })?;
-        let files = left_in_files(home, room);
+        let mut files = left_in_files(home, room);
+        let backups = files.len();
+        files.retain(|end, _| !end.contains(".aside"));
+        let backups = backups > files.len();
         let files_kept = files_hold_private(&files);
         if !files_kept {
             remove_unchanged(home, room, &files);
         }
-        Ok(aside || kept || files_kept)
+        Ok(aside || kept || files_kept || backups)
     }
 
     pub fn log_aside(&self, room: &str) -> Result<bool> {
@@ -660,6 +663,35 @@ mod tests {
         assert_eq!(s.base_read(home.path(), "R").unwrap().unwrap()["n"], 2);
         keep(5);
         assert_eq!(s.base_read(home.path(), "R").unwrap().unwrap()["n"], 5);
+    }
+
+    #[test]
+    fn leaving_keeps_copies_another_client_set_aside_later() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let s = Store::memory().unwrap();
+        s.log_load(home.path(), "R").unwrap();
+        let kept = ["R.jsonl.aside", "R.jsonl.base.aside.1"];
+        for name in kept {
+            std::fs::write(cache.join(name), "only copy").unwrap();
+        }
+        for name in ["R.jsonl", "R.jsonl.seq", "R.jsonl.base"] {
+            std::fs::write(cache.join(name), "{}").unwrap();
+        }
+        assert!(s.log_forget(home.path(), "R").unwrap());
+        let mut left: Vec<String> = std::fs::read_dir(&cache)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, kept);
+        for name in kept {
+            assert_eq!(
+                std::fs::read_to_string(cache.join(name)).unwrap(),
+                "only copy"
+            );
+        }
     }
 
     #[test]
