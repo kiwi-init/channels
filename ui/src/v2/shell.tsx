@@ -86,6 +86,8 @@ export function V2Shell({ broken }: { broken?: Broken }) {
     <Title value={thread.title} />
   ) : nav.tab === "chat" && nav.where.kind === "dm" ? (
     nickname(channel, nav.where.with)
+  ) : view?.kind === "specs" ? (
+    t("v2.board")
   ) : view || place ? (
     placeName(channel, nav)
   ) : null
@@ -566,6 +568,10 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
             <span className="v2-rail-count num is-needs">{asks}</span>
           </button>
         )}
+        <button type="button" className={cx("v2-rail-row", nav.tab === "specs" && nav.spec === undefined && "is-current")} onClick={() => leave(() => go({ to: "spec", ask: null }))}>
+          <span className="v2-dot is-todo" aria-hidden="true" />
+          <span className="v2-rail-name">{t("v2.board")}</span>
+        </button>
         <GithubRow channel={channel} onPick={leave} />
       </div>
       <SpecsSection channel={channel} onPick={() => leave(() => {})} />

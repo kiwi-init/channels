@@ -15,6 +15,8 @@ import type { Channel, Spec } from "~/model"
 import { useActions, useGo } from "~/nav"
 import { SpecMark } from "~/specs/card"
 import { SPEC_TEMPLATE, stageLine } from "~/specs/read"
+import { boardDecisions, boardNeeds, boardTasks } from "~/v2/board"
+import { BoardDecisions, BoardDone, BoardNeeds, BoardOpen } from "~/v2/board-lists"
 import { specGroupsOf } from "~/v2/parts"
 import { holdSpecAction, holdSpecBatch, specQuickKind, undoSpecAction, undoSpecBatch, useNewSpecRequest, useSpecHold, useSpecHolds, useSpecPulse, type SpecHoldKind } from "~/v2/spec-holds"
 
@@ -97,12 +99,11 @@ function batchLabel(specs: readonly Spec[]): string {
   return t("v2.specs.clear.all", { count: specs.length })
 }
 
-function Group({ channel, title, specs, needs }: { channel: Channel; title: string; specs: Spec[]; needs?: boolean }) {
+function Batch({ channel, specs }: { channel: Channel; specs: Spec[] }) {
   const actions = useActions()
   const holds = useSpecHolds(channel.code)
-  if (!specs.length) return null
-  const pending = needs ? specs.filter((s) => !holds.has(s.ask) && specQuickKind(s) !== null) : []
-  const batches = needs ? specs.flatMap((s) => holds.get(s.ask)?.meta.batch ?? []) : []
+  const pending = specs.filter((s) => !holds.has(s.ask) && specQuickKind(s) !== null)
+  const batches = specs.flatMap((s) => holds.get(s.ask)?.meta.batch ?? [])
   const batch = batches.length ? Math.max(...batches) : null
   const inBatch = batch === null ? 0 : batches.filter((b) => b === batch).length
   const runBatch = () => {
@@ -121,31 +122,17 @@ function Group({ channel, title, specs, needs }: { channel: Channel; title: stri
       })
     )
   }
+  if (batch !== null && inBatch >= 2)
+    return (
+      <button type="button" className="v2-specs-batch" onClick={() => undoSpecBatch(channel.code, batch)}>
+        {t("v2.specs.undo.all")}
+      </button>
+    )
+  if (pending.length < 2) return null
   return (
-    <section className="v2-specs-group">
-      <div className="v2-specs-group-head">
-        <h2 className={cx(needs && "is-needs")}>
-          {title}
-          <span className="num">{specs.length}</span>
-        </h2>
-        {batch !== null && inBatch >= 2 ? (
-          <button type="button" className="v2-specs-batch" onClick={() => undoSpecBatch(channel.code, batch)}>
-            {t("v2.specs.undo.all")}
-          </button>
-        ) : (
-          pending.length >= 2 && (
-            <button type="button" className="v2-specs-batch" onClick={runBatch}>
-              {batchLabel(pending)}
-            </button>
-          )
-        )}
-      </div>
-      <ul className="v2-spec-lines">
-        {specs.map((s) => (
-          <SpecLine key={s.ask} channel={channel} spec={s} needs={needs} />
-        ))}
-      </ul>
-    </section>
+    <button type="button" className="v2-specs-batch" onClick={runBatch}>
+      {batchLabel(pending)}
+    </button>
   )
 }
 
@@ -227,11 +214,13 @@ export function SpecsPage({ channel }: { channel: Channel }) {
   const openComposer = useCallback(() => setMaking(true), [])
   useNewSpecRequest(openComposer)
   const groups = specGroupsOf(channel)
-  const any = groups.needs.length + groups.working.length + groups.next.length + groups.resolved.length > 0
+  const line = (specs: Spec[], needs?: boolean) => specs.map((s) => <SpecLine key={s.ask} channel={channel} spec={s} needs={needs} />)
+  const specs = groups.needs.length + groups.working.length + groups.next.length + groups.resolved.length
+  const any = specs + boardTasks(channel).length + boardNeeds(channel).length + boardDecisions(channel).length > 0
   return (
     <div className="v2-specs-page">
       <header className="v2-specs-top">
-        <h1>{t("v2.specs")}</h1>
+        <h1>{t("v2.board")}</h1>
         {!making && (
           <button
             type="button"
@@ -249,13 +238,13 @@ export function SpecsPage({ channel }: { channel: Channel }) {
       {making && <InlineNewSpec channel={channel} onClose={() => setMaking(false)} />}
       {any ? (
         <>
-          <Group channel={channel} title={t("v2.specs.needs")} specs={groups.needs} needs />
-          <Group channel={channel} title={t("v2.specs.working")} specs={groups.working} />
-          <Group channel={channel} title={t("v2.specs.next")} specs={groups.next} />
-          <Group channel={channel} title={t("v2.specs.done")} specs={groups.resolved} />
+          <BoardNeeds channel={channel} specs={line(groups.needs, true)} action={<Batch channel={channel} specs={groups.needs} />} />
+          <BoardOpen channel={channel} specs={line([...groups.working, ...groups.next])} />
+          <BoardDecisions channel={channel} />
+          <BoardDone specs={line(groups.resolved)} />
         </>
       ) : (
-        !making && <p className="v2-specs-none">{t("specs.view.empty")}</p>
+        !making && <p className="v2-specs-none">{t("v2.board.empty")}</p>
       )}
     </div>
   )
