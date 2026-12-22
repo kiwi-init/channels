@@ -30,11 +30,24 @@ const EMIT_MS = 60;
 const RETRY_FIRST_MS = 500;
 const RETRY_MOST_MS = 30_000;
 const RESUME_VERSION = 1;
+const CONFIRM_MS = 10_000;
 
 const merged = (prev: readonly Message[], more: readonly Message[]): Message[] => {
   const seen = new Set(prev.map((p) => p.seq));
   return [...prev, ...more.filter((m) => !seen.has(m.seq))].sort((a, b) => a.seq - b.seq);
 };
+
+async function within<T>(work: Promise<T>, ms: number, late: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, fail) => {
+    timer = setTimeout(() => fail(new Error(late)), ms);
+  });
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const errorText = (e: WireError): string => (e.kind === "gone" ? `the channel was ${e.why}` : e.message);
 
@@ -76,6 +89,7 @@ interface RoomHooks {
   log: (line: string) => void;
   devices: (links: unknown) => void;
   needs?: NeedsOf;
+  confirmMs?: number;
 }
 
 export class Room {
@@ -110,6 +124,7 @@ export class Room {
   private tendAgain = false;
   private tendedAt = 0;
   private readonly told = new Set<string>();
+  private readonly unfolded = new Map<number, (refused: string | null) => void>();
 
   constructor(
     private readonly keyring: Keyring,
@@ -328,9 +343,14 @@ export class Room {
     const state = this.state;
     const task = this.reviewing(id);
     if (!state) throw new Error("this channel hasn't loaded yet");
+    const digest = closedDigest(state, this.messages, task, { by: this.me });
     const seq = await this.post(approveTask(task));
-    await this.post(closedDigest(state, this.messages, task, { by: this.me }));
-    return seq;
+    const closed = this.outcome(seq).then(async (refused) => {
+      if (refused !== null) throw new Error(`${taskId(id)} wasn't approved: ${refused}`);
+      await this.post(digest);
+      return seq;
+    });
+    return within(closed, this.hooks.confirmMs ?? CONFIRM_MS, `the approval of ${taskId(id)} was sent, but the channel hasn't confirmed it yet: look at the task before you approve again`);
   }
 
   async sendBack(id: number, why: string): Promise<number> {
@@ -384,6 +404,21 @@ export class Room {
       this.schedule();
     } catch {
       // A failed look at join requests keeps the last list: the next Request or Open event asks again.
+    }
+  }
+
+  private outcome(seq: number): Promise<string | null> {
+    return new Promise((done) => {
+      this.unfolded.set(seq, done);
+      this.schedule();
+    });
+  }
+
+  private settle(state: ChannelState): void {
+    for (const [seq, done] of this.unfolded) {
+      if (!this.messages.some((m) => m.seq === seq)) continue;
+      this.unfolded.delete(seq);
+      done(state.rejected.get(seq) ?? null);
     }
   }
 
@@ -537,6 +572,7 @@ export class Room {
     const floor = this.messages.at(-WINDOW - 1)?.seq;
     if (floor !== undefined) for (const seq of this.rows.keys()) if (seq <= floor) this.rows.delete(seq);
     this.state = fold(this.messages, roster, now, this.rooms, this.guard, this.base);
+    this.settle(this.state);
     const keyOf = new Map(admitted.filter((m) => m.active).map((m) => [m.name, m.pk]));
     this.hooks.emit(
       roomView({
