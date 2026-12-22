@@ -33,6 +33,14 @@ async function raw(from: string, ev: Event, ops = NUMBERED_OPS): Promise<number>
   return seq;
 }
 
+async function say(from: string, about: number): Promise<number> {
+  seq++;
+  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "msg" as const, body: "on it", ts: seq, task: about });
+  expect(wellFormed(p)).toBe(true);
+  log.push({ ...p, seq, rts: seq, sigOk: await verify(p) });
+  return seq;
+}
+
 const state = () => {
   const whole = fold(log, roster, seq);
   let base: FoldBase | undefined;
@@ -426,6 +434,21 @@ describe("what someone other than the owner sends counts for the owner they saw"
       expect(refusal(await send(kind.from, kind.ev(t)))).toBeUndefined();
     });
 
+  test("a reviewer's note counts only when it saw the task as it is now", async () => {
+    await on();
+    const t = await add("ann");
+    await reviewed("ann", t, t, HEAD, 1, false);
+    const saw = seenNow(t);
+    await reviewed("bob", t, await give(t, "bob"), NEXT, 2, false);
+    const clock = task(t).clock;
+    await raw("rev", { op: "task.update", task: t, note: "looking", seen: saw });
+    expect(task(t).clock).toEqual(clock);
+    const n = await send("rev", { op: "task.update", task: t, note: "looking again" });
+    expect(task(t).clock?.seq).toBe(n);
+    const m = await say("rev", t);
+    expect(task(t).clock?.seq).toBe(m);
+  });
+
   test("the agent that filed a task can't cancel it late, once someone else has it", async () => {
     await on();
     const t = await send("rev", { op: "task.add", title: "Work", review: "owl" });
@@ -465,6 +488,27 @@ describe("what someone other than the owner sends counts for the owner they saw"
     expect(refusal(await send("ann", { ...claim, seen: seenNow(t) }))).toBeUndefined();
   });
 
+  test("a claim from before numbering was turned off and on again doesn't take a free task", async () => {
+    const early = await add();
+    const from = await on();
+    const late = await add();
+    const claims = [early, late].map((t) => ({ op: "task.claim" as const, task: t, hold: "ann-claims", seen: seenNow(t) }));
+    expect(claims.map((c) => c.seen)).toEqual([from, late]);
+    for (const claim of claims) {
+      expect(refusal(await raw("ann", claim))).toBeUndefined();
+      await give(claim.task, "bob");
+      await send("owl", { op: "task.update", task: claim.task, owner: null });
+    }
+    await send("jon", { op: "numbered.set", on: false });
+    await on();
+    for (const claim of claims) {
+      expect(refusal(await raw("ann", claim))).toBe(`T${claim.task} is with nobody now: look at it again before you change it`);
+      expect(task(claim.task).owner).toBeUndefined();
+      expect(refusal(await send("ann", { op: "task.claim", task: claim.task, hold: "ann-fresh" }))).toBeUndefined();
+      expect(task(claim.task).owner).toBe("ann");
+    }
+  });
+
   test("work on a free task doesn't count for the next time it is free", async () => {
     await on();
     const t = await add("ann");
@@ -474,6 +518,73 @@ describe("what someone other than the owner sends counts for the owner they saw"
     await send("owl", { op: "task.update", task: t, owner: null });
     expect(refusal(await raw("owl", { op: "task.update", task: t, title: "Late", seen: saw }))).toMatch(/is with nobody now/);
     expect(refusal(await send("owl", { op: "task.update", task: t, title: "Fresh" }))).toBeUndefined();
+  });
+});
+
+describe("whose activity counts", () => {
+  const wait = (id: number, n: number) => send("ann", { op: "task.wait", task: id, reason: "a build", on: n });
+  const backWithAnn = async () => {
+    await on();
+    const t = await add("ann");
+    const old = await hold("ann", t, t, "ann-first");
+    await give(t, "bob");
+    const now = await hold("ann", t, await give(t, "ann"), "ann-second");
+    await send("ann", { op: "task.update", task: t, state: "doing", on: now });
+    return { t, old, now };
+  };
+
+  const STALE: { name: string; send: (t: number, old: number) => Promise<number> }[] = [
+    { name: "a note with an old number", send: (t, old) => raw("ann", { op: "task.update", task: t, note: "old session", on: old }) },
+    { name: "a note with no number", send: (t) => raw("ann", { op: "task.update", task: t, note: "old session" }) },
+    { name: "a snapshot of work left behind", send: (t, old) => raw("ann", { op: "task.snapshot", task: t, ...facts("/w/ann-first"), on: old }) },
+    { name: "a message in the task's thread", send: (t) => say("ann", t) },
+  ];
+  for (const stale of STALE) {
+    test(`${stale.name} is kept, but doesn't count as the new session's progress`, async () => {
+      const { t, old } = await backWithAnn();
+      const clock = task(t).clock;
+      expect(refusal(await stale.send(t, old))).toBeUndefined();
+      expect(task(t).clock).toEqual(clock);
+    });
+
+    test(`${stale.name} is kept, but doesn't end the new session's wait`, async () => {
+      const { t, old, now } = await backWithAnn();
+      const w = await wait(t, now);
+      const clock = task(t).clock;
+      expect(refusal(await stale.send(t, old))).toBeUndefined();
+      expect(task(t).wait?.seq).toBe(w);
+      expect(task(t).clock).toEqual(clock);
+    });
+  }
+
+  test("the current session's own note still ends its wait and counts", async () => {
+    const { t, now } = await backWithAnn();
+    const n = await send("ann", { op: "task.update", task: t, note: "still here", on: now });
+    expect(task(t).clock?.seq).toBe(n);
+    await wait(t, now);
+    await send("ann", { op: "task.update", task: t, note: "the build is done", on: now });
+    expect(task(t).wait).toBeUndefined();
+  });
+
+  test("a person who holds a task counts without a number", async () => {
+    await on();
+    const t = await add("jon");
+    await send("jon", { op: "task.update", task: t, state: "doing" });
+    await send("jon", { op: "task.wait", task: t, reason: "a call" });
+    await say("jon", t);
+    expect(task(t).wait).toBeUndefined();
+  });
+
+  test("while numbering is off, any note or message of the owner ends its wait, as today", async () => {
+    for (const act of [(t: number) => raw("ann", { op: "task.update", task: t, note: "n", on: 1 }), (t: number) => say("ann", t)]) {
+      const t = await add("ann");
+      await send("ann", { op: "task.update", task: t, state: "doing" });
+      await send("ann", { op: "task.wait", task: t, reason: "a build" });
+      expect(task(t).wait).toBeDefined();
+      const at = await act(t);
+      expect(task(t).wait).toBeUndefined();
+      expect(task(t).clock?.seq).toBe(at);
+    }
   });
 });
 
