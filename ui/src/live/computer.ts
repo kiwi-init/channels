@@ -4,9 +4,10 @@ import type { ComputerSettings, SeatWake } from "@kiwi/core/computer-settings.ts
 import type { HookHarness, HookRow, HookState } from "@kiwi/core/harnesses.ts"
 import type { LauncherAnswer, UpChoices, UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
-import { bridge } from "@kiwi/secrets/secrets.ts"
+import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
+import { askAgain, SOON_MS } from "~/live/paced"
 import { store } from "~/live/value"
 import type { BackRun, Finding, ThisComputer } from "~/model"
 
@@ -24,12 +25,46 @@ function need() {
 
 export const computerNow = computer.get
 
-export async function loadComputer(): Promise<void> {
+type Kiwi = ThisComputer["kiwi"]
+type Status = Awaited<ReturnType<KiwiBridge["daemonStatus"]>>
+
+const started = (version: string | undefined): Kiwi => ({ at: "running", ...(version ? { version } : {}) })
+
+function kiwiOf(s: Status): Kiwi {
+  switch (s.kind) {
+    case "running":
+      return started(s.version)
+    case "stopped":
+      return { at: "stopped" }
+    case "slow": {
+      const was = computer.get()?.kiwi
+      return was?.at === "running" ? was : { at: "unknown" }
+    }
+    case undefined:
+      return s.running ? started(s.version) : { at: "stopped" }
+    default:
+      s satisfies never
+      return { at: "unknown" }
+  }
+}
+
+const againAfter = (s: Status): number | null => (s.kind === "slow" ? SOON_MS : null)
+
+export async function loadKiwi(): Promise<number | null> {
   const b = bridge()
-  if (!b) return
+  if (!b) return null
+  const status = await b.daemonStatus()
+  const now = computer.get()
+  if (now) computer.set({ ...now, kiwi: kiwiOf(status) })
+  return againAfter(status)
+}
+
+export async function loadComputer(): Promise<number | null> {
+  const b = bridge()
+  if (!b) return null
   const [daemon, hooks, line] = await Promise.all([b.daemonStatus(), b.hooks().catch((): HookRow[] => []), b.contextLine().catch(() => null)])
   computer.set({
-    kiwi: { running: daemon.running, ...(daemon.version ? { version: daemon.version } : {}) },
+    kiwi: kiwiOf(daemon),
     hooks: shown(hooks),
     contextLine: line === null ? null : line === "on",
     back: backPrompt(plan.get()),
@@ -37,6 +72,7 @@ export async function loadComputer(): Promise<void> {
     launcher: canSetLauncher(),
     run: lastRun.get(),
   })
+  return againAfter(daemon)
 }
 
 function setRun(run: BackRun): void {
@@ -48,10 +84,13 @@ function setRun(run: BackRun): void {
 export function useComputer(): ThisComputer | null {
   useEffect(() => void loadUpPlan().catch(() => {}), [])
   useEffect(() => {
-    const again = () => void loadComputer().catch(() => {})
-    again()
-    window.addEventListener("focus", again)
-    return () => window.removeEventListener("focus", again)
+    const asking = askAgain((again) => (again ? loadKiwi() : loadComputer()))
+    asking.load()
+    window.addEventListener("focus", asking.load)
+    return () => {
+      asking.stop()
+      window.removeEventListener("focus", asking.load)
+    }
   }, [])
   return useSyncExternalStore(computer.subscribe, computer.get)
 }

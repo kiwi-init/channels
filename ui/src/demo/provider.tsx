@@ -126,7 +126,7 @@ const PERSONAS: App["personas"] = [
 ]
 
 const COMPUTER: ThisComputer = {
-  kiwi: { running: true, version: "2026.10.8" },
+  kiwi: { at: "running", version: "2026.10.8" },
   hooks: [
     { harness: "claude", label: "Claude Code", state: "installed" },
     { harness: "codex", label: "Codex", state: "outdated" },

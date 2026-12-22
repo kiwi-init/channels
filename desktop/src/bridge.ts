@@ -347,11 +347,15 @@ export type EnrollKeptView = { stage: "done"; person: PublicPerson; channels: { 
 export type EnrollStatusView = { stage: "asking" } | { stage: "digits"; digits: string } | { stage: "check"; person: EnrollPersonView } | EnrollKeptView | { stage: "gone" };
 
 /** "kiwi daemon" as the app sees it. */
-export interface DaemonStatus {
+export type DaemonStatus =
+  | { kind: "running"; running: true; version: string; machinePk: string; pairedPerson: { pk: string; name: string } | null }
+  | { kind: "slow"; running: true }
+  | { kind: "stopped"; running: false };
+
+interface DaemonStatusBefore322 {
+  kind?: undefined;
   running: boolean;
   version?: string;
-  machinePk?: string;
-  pairedPerson?: { pk: string; name: string } | null;
 }
 
 export type SignInResult = { token: string } | { dev: true };
@@ -432,7 +436,7 @@ export interface KiwiBridge {
   renewDevice(id: string): Promise<void>;
   deviceNews(): Promise<DeviceNewsView | null>;
   keepAgents(code: string, agents: { pk: string; from: string }[]): Promise<KeepView | null>;
-  daemonStatus(): Promise<DaemonStatus>;
+  daemonStatus(): Promise<DaemonStatus | DaemonStatusBefore322>;
   doctor(): Promise<DoctorFinding[] | null>;
   /** Runs `kiwi up` on this computer: each seat comes back in its own tmux window, with its outcome. */
   bringBack(): Promise<UpOutcome[] | null>;
