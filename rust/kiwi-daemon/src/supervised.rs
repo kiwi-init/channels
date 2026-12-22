@@ -395,6 +395,22 @@ impl Harness for Supervised {
     }
 }
 
+fn lost_track(e: &SupEvent) -> Option<(&str, bool)> {
+    match e {
+        SupEvent::SessionDropped { agent, .. } => Some((agent, true)),
+        SupEvent::Reviving {
+            agent,
+            resume: Some(_),
+            ..
+        } => Some((agent, false)),
+        SupEvent::Agent {
+            agent,
+            event: AgentEvent::Compacted,
+        } => Some((agent, false)),
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn keep_sessions(
     home: PathBuf,
@@ -421,6 +437,17 @@ async fn keep_sessions(
                     sup.deliver(id.clone(), text);
                 });
             }
+        }
+        if let Some((id, fresh)) = lost_track(&e)
+            && let Some((channel, name)) = split(id)
+        {
+            let (r, sup, id) = (runners.clone(), sup.clone(), id.to_string());
+            let (channel, name) = (channel.to_string(), name.to_string());
+            tokio::spawn(async move {
+                if let Some(text) = r.standing(&channel, &name, fresh).await {
+                    sup.remind(id, text);
+                }
+            });
         }
         if let SupEvent::Stalled { agent, quiet } = &e
             && let Some((_, name)) = split(agent)
@@ -523,6 +550,38 @@ async fn keep_sessions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restart_a_compaction_or_a_lost_session_calls_for_the_whole_picture() {
+        let agent = || "main/wren".to_owned();
+        let reviving = |resume: Option<&str>| SupEvent::Reviving {
+            agent: agent(),
+            after: std::time::Duration::ZERO,
+            resume: resume.map(str::to_owned),
+        };
+        assert_eq!(
+            lost_track(&reviving(Some("s-1"))),
+            Some(("main/wren", false))
+        );
+        assert_eq!(lost_track(&reviving(None)), None);
+        assert_eq!(
+            lost_track(&SupEvent::SessionDropped {
+                agent: agent(),
+                session: "s-1".into(),
+                why: "gone".into(),
+            }),
+            Some(("main/wren", true))
+        );
+        let said = |event| SupEvent::Agent {
+            agent: agent(),
+            event,
+        };
+        assert_eq!(
+            lost_track(&said(AgentEvent::Compacted)),
+            Some(("main/wren", false))
+        );
+        assert_eq!(lost_track(&said(AgentEvent::text("hi"))), None);
+    }
 
     fn ask(harness: &str, unread: usize) -> WakeAsk {
         WakeAsk {

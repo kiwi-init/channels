@@ -195,6 +195,18 @@ const SET = Date.parse("2026-12-01T00:00:00Z");
 const scenarios: unknown[] = [];
 let made = 0;
 const usedTests = new Set<string>();
+const BOARD_STATES = ["todo", "doing", "review", "landing", "done"];
+const boardSizes = [1, 13, 40, 150];
+const boardRooms = [9000, 4000, 1500, 400, 150];
+function crowded(state: ChannelState, size: number, owner: string): ChannelState {
+  const [first] = [...state.tasks.values()];
+  const tasks = new Map(state.tasks);
+  for (let n = 0; n < size; n++) {
+    const id = 20_000 + n;
+    tasks.set(id, { ...first!, id, title: `Item ${n} é${"t".repeat(n)}`, owner: n % 7 === 6 ? null : owner, state: BOARD_STATES[n % 5], notes: [] } as never);
+  }
+  return { ...state, tasks };
+}
 for (let i = 0; i < cases.length && made < 3; i++) {
   let k: ReturnType<typeof kinds>;
   try {
@@ -250,6 +262,7 @@ for (let i = 0; i < cases.length && made < 3; i++) {
     }),
     briefs: [briefText(state, lead, "c", "Go.", nows[0]!, "kiwi"), briefText(state, other, "c", null, nows[0]!, "mc", "security")],
     reentry: [lead, other].flatMap((me) => [4000, 2500, 900, 300, 100, 30].map((max) => reentryText(state, me, nows[0]!, max, "kiwi"))),
+    boards: boardSizes.flatMap((size) => boardRooms.map((max) => reentryText(crowded(state, size, other), lead, nows[0]!, max, "kiwi"))),
   });
 }
 

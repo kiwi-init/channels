@@ -152,6 +152,7 @@ pub enum Launch {
 enum Cmd {
     Add(AgentId, Box<Launch>, Option<String>),
     Deliver(AgentId, String),
+    Remind(AgentId, String),
     Interrupt(AgentId),
     Park(AgentId),
     End(AgentId),
@@ -195,6 +196,10 @@ impl Supervisor {
     /// Gives the agent a message, starting its harness if it's parked.
     pub fn deliver(&self, agent: impl Into<AgentId>, text: impl Into<String>) {
         let _ = self.tx.send(Cmd::Deliver(agent.into(), text.into()));
+    }
+
+    pub fn remind(&self, agent: impl Into<AgentId>, text: impl Into<String>) {
+        let _ = self.tx.send(Cmd::Remind(agent.into(), text.into()));
     }
 
     /// Stops the running turn. Claude Code can't do that mid-process, so its agent is parked instead.
@@ -249,6 +254,7 @@ struct Slot {
     state: State,
     /// Messages delivered that no turn has answered yet, oldest first.
     owed: VecDeque<String>,
+    reminder: Option<String>,
     began: Instant,
     last: Instant,
     resumed: Option<String>,
@@ -352,6 +358,7 @@ impl Actor {
                     session,
                     state: State::Parked,
                     owed: VecDeque::new(),
+                    reminder: None,
                     began: now,
                     last: now,
                     resumed: None,
@@ -377,6 +384,21 @@ impl Actor {
                     State::Reviving(_) => {}
                 }
             }
+            Cmd::Remind(agent, text) => {
+                let Some(slot) = self.slots.get_mut(&agent) else {
+                    return;
+                };
+                match slot.state {
+                    State::Parked => {}
+                    State::Live(host) if slot.stopping.is_none() => {
+                        slot.owed.push_back(text.clone());
+                        self.on_lane(host, &agent, |h, out| h.send(&text, out));
+                    }
+                    State::Live(_) | State::Reviving(_) | State::Stuck => {
+                        slot.reminder = Some(text);
+                    }
+                }
+            }
             Cmd::Interrupt(agent) => {
                 let Some(State::Live(host)) = self.slots.get(&agent).map(|s| s.state) else {
                     return;
@@ -395,6 +417,7 @@ impl Actor {
                 Some(slot) if matches!(slot.state, State::Live(_)) => self.stop(&agent, Why::Park),
                 Some(slot) => {
                     slot.owed.clear();
+                    slot.reminder = None;
                     if slot.state != State::Parked {
                         slot.state = State::Parked;
                         let session = slot.session.clone();
@@ -467,9 +490,14 @@ impl Actor {
         if revive {
             parts.insert(0, knobs.revive_text.clone());
         }
-        let brief = parts.join("\n\n");
+        let owed = parts.join("\n\n");
         // The brief is one turn, so it is one thing owed.
-        slot.owed.push_back(brief.clone());
+        slot.owed.push_back(owed.clone());
+        let brief = match slot.reminder.take() {
+            Some(text) if owed.is_empty() => text,
+            Some(text) => format!("{text}\n\n{owed}"),
+            None => owed,
+        };
         let resume = slot.session.clone();
         let now = Instant::now();
         slot.began = now;

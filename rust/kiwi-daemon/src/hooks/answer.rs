@@ -269,6 +269,13 @@ pub async fn start(
         Some(_) if budgets.reentry > 0 => {
             kiwi_core::reentry::reentry_text(&state, agent, now, budgets.reentry as usize, f.mc)
         }
+        None if budgets.reentry > 0 => kiwi_core::reentry::lead_resumed_text(
+            &state,
+            agent,
+            now,
+            budgets.reentry as usize,
+            f.mc,
+        ),
         _ => None,
     };
     let max = budgets.unread(reentry.as_deref().map_or(0, len));

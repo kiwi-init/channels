@@ -11,7 +11,7 @@ use kiwi_core::format::{
     ago, card_line, clean_body, describe_event, left, marked_text, proof_label, task_state_word,
     tokens_word,
 };
-use kiwi_core::reentry::{REENTRY_MAX, lead_checkpoint_refusal, reentry_text};
+use kiwi_core::reentry::{REENTRY_MAX, lead_checkpoint_refusal, lead_resumed_text, reentry_text};
 use kiwi_core::roles::{
     areas_of_roles, balanced, briefs_of_roles, pref_for, read_areas, read_brief, read_role_pref,
     read_route, role_for_areas, role_models, role_pref_text, roles_of, route_text,
@@ -593,6 +593,27 @@ fn patched(folds: &[Value], i: usize, patch: &Value) -> ChannelState {
     serde_json::from_value(s).unwrap()
 }
 
+fn crowded(state: &ChannelState, size: i64, owner: &str) -> ChannelState {
+    let mut s = serde_json::to_value(state).unwrap();
+    let first = s["tasks"][0][1].clone();
+    let states = ["todo", "doing", "review", "landing", "done"];
+    for n in 0..size {
+        let id = 20_000 + n;
+        let mut t = first.clone();
+        t["id"] = json!(id);
+        t["title"] = json!(format!("Item {n} é{}", "t".repeat(n as usize)));
+        t["owner"] = if n % 7 == 6 {
+            Value::Null
+        } else {
+            json!(owner)
+        };
+        t["state"] = json!(states[n as usize % 5]);
+        t["notes"] = json!([]);
+        s["tasks"].as_array_mut().unwrap().push(json!([id, t]));
+    }
+    serde_json::from_value(s).unwrap()
+}
+
 fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
     let i = sc["case"].as_u64().unwrap() as usize;
     let state = patched(folds, i, &sc["patch"]);
@@ -647,4 +668,32 @@ fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
         json!(reentry),
         &sc["reentry"],
     );
+    let boards: Vec<Value> = [1, 13, 40, 150]
+        .into_iter()
+        .flat_map(|size| {
+            let state = crowded(&state, size, other);
+            [9000, 4000, 1500, 400, 150]
+                .into_iter()
+                .map(|max| opt(reentry_text(&state, lead, nows[0], max, "kiwi")))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    c.eq(
+        || format!("scenario {i}: boards"),
+        json!(boards),
+        &sc["boards"],
+    );
+    let whole = |text: Option<String>| text.unwrap().split_once('\n').unwrap().1.to_owned();
+    let (at, room) = (nows[0], 100_000);
+    let resumed = lead_resumed_text(&state, lead, at, room, "kiwi");
+    assert!(
+        resumed.as_deref().unwrap().starts_with(
+            "Where your work stands now, from the channel:\nThe board you keep as lead:"
+        )
+    );
+    assert_eq!(
+        whole(resumed),
+        whole(reentry_text(&state, lead, at, room, "kiwi"))
+    );
+    assert_eq!(lead_resumed_text(&state, other, at, room, "kiwi"), None);
 }

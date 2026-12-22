@@ -264,6 +264,37 @@ async fn a_harness_that_dies_mid_turn_is_revived_resuming_its_session_and_told_a
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_reminder_given_while_a_harness_restarts_is_read_once_before_what_it_owes() {
+    let mut w = World::new(
+        "remind",
+        Knobs {
+            backoff: Duration::from_millis(400),
+            backoff_max: Duration::from_millis(400),
+            quick_end: Duration::from_secs(30),
+            park_after: None,
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.remind("wren", "nobody is running");
+    w.sup.deliver("wren", "please #crash");
+    w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+        .await;
+    w.sup.remind("wren", "OLD BOARD");
+    w.sup.remind("wren", "THE BOARD");
+    assert!(ok(&w.answer("wren").await));
+    let last = w.said("wren").pop().unwrap();
+    assert!(
+        last.starts_with("echo: THE BOARD\n\nKiwi restarted") && last.contains("please #crash"),
+        "{last}"
+    );
+    w.sup.remind("wren", "the board again");
+    assert!(ok(&w.answer("wren").await));
+    assert_eq!(w.said("wren").pop().unwrap(), "echo: the board again");
+    assert_eq!(w.sup.status().await[0].owed, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_session_that_cant_be_resumed_is_dropped_and_the_agent_starts_fresh() {
     let mut w = World::new("dead", knobs());
     w.add(HarnessKind::Claude, "wren", Some("dead-1"));
@@ -320,6 +351,9 @@ async fn a_turn_that_hangs_is_restarted_and_after_the_limit_the_agent_is_stuck_u
     assert!(ok(&w.answer("wren").await));
 
     w.sup.deliver("wren", "#hangforever");
+    w.until("first stall", |e| matches!(e, SupEvent::Reviving { .. }))
+        .await;
+    w.sup.remind("wren", "THE BOARD");
     w.until("stuck", |e| matches!(e, SupEvent::Stuck { stalls: 2, .. }))
         .await;
     let spawns = w

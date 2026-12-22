@@ -203,6 +203,7 @@ impl Runners {
                     });
                     Some(activity(l, "idle", None))
                 }
+                AgentEvent::Compacted => None,
                 AgentEvent::Exit { .. } => {
                     l.busy = false;
                     Some(activity(l, "unknown", None))
@@ -256,6 +257,27 @@ impl Runners {
             lead_name,
             seqs: msgs.iter().map(|m| m.seq).collect(),
         })
+    }
+
+    pub async fn standing(&self, channel: &str, agent: &str, fresh: bool) -> Option<String> {
+        let shared = self.shared()?;
+        let seat = shared.session(channel, agent)?;
+        let mut s = seat.lock().await;
+        s.look_again();
+        let now = crate::store::now_ms();
+        let state = s.state(&shared.store, now).await.ok()?.state;
+        if fresh {
+            return Some(kiwi_core::brief::brief_text(
+                &state, agent, channel, None, now, "kiwi", None,
+            ));
+        }
+        kiwi_core::reentry::lead_resumed_text(
+            &state,
+            agent,
+            now,
+            kiwi_core::reentry::REENTRY_MAX,
+            "kiwi",
+        )
     }
 
     /// The configured harness of a hosted agent (`claude`), for what Kiwi says about it.
