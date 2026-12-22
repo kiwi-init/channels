@@ -149,10 +149,17 @@ pub enum Launch {
     Tmux(crate::tmux::TmuxSpec),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reminder {
+    pub text: String,
+    pub if_briefed: String,
+}
+
 enum Cmd {
     Add(AgentId, Box<Launch>, Option<String>),
     Deliver(AgentId, String),
-    Remind(AgentId, String),
+    Brief(AgentId, String, String),
+    Remind(AgentId, Reminder),
     Interrupt(AgentId),
     Park(AgentId),
     End(AgentId),
@@ -198,8 +205,19 @@ impl Supervisor {
         let _ = self.tx.send(Cmd::Deliver(agent.into(), text.into()));
     }
 
-    pub fn remind(&self, agent: impl Into<AgentId>, text: impl Into<String>) {
-        let _ = self.tx.send(Cmd::Remind(agent.into(), text.into()));
+    pub fn brief(
+        &self,
+        agent: impl Into<AgentId>,
+        text: impl Into<String>,
+        standing: impl Into<String>,
+    ) {
+        let _ = self
+            .tx
+            .send(Cmd::Brief(agent.into(), text.into(), standing.into()));
+    }
+
+    pub fn remind(&self, agent: impl Into<AgentId>, reminder: Reminder) {
+        let _ = self.tx.send(Cmd::Remind(agent.into(), reminder));
     }
 
     /// Stops the running turn. Claude Code can't do that mid-process, so its agent is parked instead.
@@ -248,9 +266,23 @@ enum State {
     Stuck,
 }
 
+#[derive(Default)]
 struct Owed {
     text: String,
+    standing: Option<String>,
     reminds: bool,
+}
+
+impl Owed {
+    fn forget_standing(&mut self) {
+        if let Some(old) = self.standing.as_mut().filter(|old| !old.is_empty()) {
+            self.text =
+                self.text
+                    .replacen(&format!("\n\n{old}"), "", 1)
+                    .replacen(old.as_str(), "", 1);
+            old.clear();
+        }
+    }
 }
 
 struct Slot {
@@ -375,33 +407,24 @@ impl Actor {
                 };
                 self.slots.insert(agent, slot);
             }
-            Cmd::Deliver(agent, text) => {
+            Cmd::Deliver(agent, text) => self.deliver(&agent, text, None),
+            Cmd::Brief(agent, text, standing) => self.deliver(&agent, text, Some(standing)),
+            Cmd::Remind(agent, reminder) => {
                 let Some(slot) = self.slots.get_mut(&agent) else {
                     return;
                 };
-                slot.owed.push_back(Owed {
-                    text: text.clone(),
-                    reminds: false,
-                });
-                slot.stalls = 0;
-                match slot.state {
-                    State::Parked | State::Stuck => self.wake(&agent, false),
-                    // A harness on its way out: the message waits for the next start.
-                    State::Live(_) if slot.stopping.is_some() => {}
-                    State::Live(host) => self.on_lane(host, &agent, |h, out| h.send(&text, out)),
-                    State::Reviving(_) => {}
-                }
-            }
-            Cmd::Remind(agent, text) => {
-                let Some(slot) = self.slots.get_mut(&agent) else {
-                    return;
+                let text = if slot.owed.iter().any(|o| o.standing.is_some()) {
+                    reminder.if_briefed
+                } else {
+                    reminder.text
                 };
                 match slot.state {
                     State::Parked => {}
+                    State::Live(_) if slot.stopping.is_none() && text.is_empty() => {}
                     State::Live(host) if slot.stopping.is_none() => {
                         slot.owed.push_back(Owed {
-                            text: String::new(),
                             reminds: true,
+                            ..Owed::default()
                         });
                         slot.reminder = Some(text.clone());
                         self.on_lane(host, &agent, |h, out| h.send(&text, out));
@@ -493,12 +516,35 @@ impl Actor {
         }
     }
 
+    fn deliver(&mut self, agent: &AgentId, text: String, standing: Option<String>) {
+        let Some(slot) = self.slots.get_mut(agent) else {
+            return;
+        };
+        slot.owed.push_back(Owed {
+            text: text.clone(),
+            standing,
+            reminds: false,
+        });
+        slot.stalls = 0;
+        match slot.state {
+            State::Parked | State::Stuck => self.wake(agent, false),
+            // A harness on its way out: the message waits for the next start.
+            State::Live(_) if slot.stopping.is_some() => {}
+            State::Live(host) => self.on_lane(host, agent, |h, out| h.send(&text, out)),
+            State::Reviving(_) => {}
+        }
+    }
+
     /// Starts (or revives) an agent's harness with everything it owes as the brief.
     fn wake(&mut self, agent: &AgentId, revive: bool) {
         let knobs = self.knobs.clone();
         let Some(slot) = self.slots.get_mut(agent) else {
             return;
         };
+        if slot.reminder.is_some() {
+            slot.owed.iter_mut().for_each(Owed::forget_standing);
+        }
+        let standing = slot.owed.iter().find_map(|o| o.standing.clone());
         let mut parts: Vec<String> = slot
             .owed
             .drain(..)
@@ -512,9 +558,10 @@ impl Actor {
         // The brief is one turn, so it is one thing owed.
         slot.owed.push_back(Owed {
             text: owed.clone(),
+            standing,
             reminds: slot.reminder.is_some(),
         });
-        let brief = match slot.reminder.clone() {
+        let brief = match slot.reminder.clone().filter(|text| !text.is_empty()) {
             Some(text) if owed.is_empty() => text,
             Some(text) => format!("{text}\n\n{owed}"),
             None => owed,

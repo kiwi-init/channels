@@ -4,6 +4,7 @@
 
 use crate::agent::{BinLookup, DOC_LINE, Harness, Inventory, UNREAD_MESSAGES, WakeAsk};
 use crate::harness_path::{self, HarnessPath};
+use crate::runner_live::LostTrack;
 use crate::store::Store;
 use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
 use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
@@ -333,7 +334,10 @@ impl Harness for Supervised {
         }
         self.runners
             .delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
-        self.sup.deliver(id, nudge(&ask));
+        match &ask.standing {
+            Some(standing) if ask.unread == 0 => self.sup.brief(id, nudge(&ask), standing),
+            _ => self.sup.deliver(id, nudge(&ask)),
+        }
         Ok(())
     }
 
@@ -395,18 +399,18 @@ impl Harness for Supervised {
     }
 }
 
-fn lost_track(e: &SupEvent) -> Option<(&str, bool)> {
+fn lost_track(e: &SupEvent) -> Option<(&str, LostTrack)> {
     match e {
-        SupEvent::SessionDropped { agent, .. } => Some((agent, true)),
         SupEvent::Reviving {
             agent,
-            resume: Some(_),
+            resume: None,
             ..
-        } => Some((agent, false)),
+        } => Some((agent, LostTrack::Fresh)),
+        SupEvent::Reviving { agent, .. } => Some((agent, LostTrack::Restarted)),
         SupEvent::Agent {
             agent,
             event: AgentEvent::Compacted,
-        } => Some((agent, false)),
+        } => Some((agent, LostTrack::Compacted)),
         _ => None,
     }
 }
@@ -438,14 +442,14 @@ async fn keep_sessions(
                 });
             }
         }
-        if let Some((id, fresh)) = lost_track(&e)
+        if let Some((id, lost)) = lost_track(&e)
             && let Some((channel, name)) = split(id)
         {
             let (r, sup, id) = (runners.clone(), sup.clone(), id.to_string());
             let (channel, name) = (channel.to_string(), name.to_string());
             tokio::spawn(async move {
-                if let Some(text) = r.standing(&channel, &name, fresh).await {
-                    sup.remind(id, text);
+                if let Some(reminder) = r.standing(&channel, &name, lost).await {
+                    sup.remind(id, reminder);
                 }
             });
         }
@@ -561,16 +565,11 @@ mod tests {
         };
         assert_eq!(
             lost_track(&reviving(Some("s-1"))),
-            Some(("main/wren", false))
+            Some(("main/wren", LostTrack::Restarted))
         );
-        assert_eq!(lost_track(&reviving(None)), None);
         assert_eq!(
-            lost_track(&SupEvent::SessionDropped {
-                agent: agent(),
-                session: "s-1".into(),
-                why: "gone".into(),
-            }),
-            Some(("main/wren", true))
+            lost_track(&reviving(None)),
+            Some(("main/wren", LostTrack::Fresh))
         );
         let said = |event| SupEvent::Agent {
             agent: agent(),
@@ -578,7 +577,7 @@ mod tests {
         };
         assert_eq!(
             lost_track(&said(AgentEvent::Compacted)),
-            Some(("main/wren", false))
+            Some(("main/wren", LostTrack::Compacted))
         );
         assert_eq!(lost_track(&said(AgentEvent::text("hi"))), None);
     }

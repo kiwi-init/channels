@@ -5,13 +5,14 @@ use std::io::Read;
 
 use kiwi_core::ChannelState;
 use kiwi_core::brief::{
-    Seen, brief_text, next_work, nudge, restarted, role_brief, roles_line, scheduled_run, work_name,
+    Seen, brief_text, briefing, next_work, nudge, restarted, role_brief, roles_line, scheduled_run,
+    work_name,
 };
 use kiwi_core::format::{
     Snapshot, ago, card_line, clean_body, describe_event, format_status, left, marked_text,
     proof_label, task_state_word, tokens_word,
 };
-use kiwi_core::reentry::{REENTRY_MAX, lead_checkpoint_refusal, lead_resumed_text, reentry_text};
+use kiwi_core::reentry::{REENTRY_MAX, lead_checkpoint_refusal, reentry_text, resumed_text};
 use kiwi_core::roles::{
     areas_of_roles, balanced, briefs_of_roles, pref_for, read_areas, read_brief, read_role_pref,
     read_route, role_for_areas, role_models, role_pref_text, roles_of, route_text,
@@ -713,7 +714,7 @@ fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
     );
     let whole = |text: Option<String>| text.unwrap().split_once('\n').unwrap().1.to_owned();
     let (at, room) = (nows[0], 100_000);
-    let resumed = lead_resumed_text(&state, lead, at, room, "kiwi");
+    let resumed = resumed_text(&state, lead, at, room, "kiwi");
     assert!(
         resumed.as_deref().unwrap().starts_with(
             "Where your work stands now, from the channel:\nThe board you keep as lead:"
@@ -723,5 +724,16 @@ fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
         whole(resumed),
         whole(reentry_text(&state, lead, at, room, "kiwi"))
     );
-    assert_eq!(lead_resumed_text(&state, other, at, room, "kiwi"), None);
+    let first = briefing(&state, lead, "c", Some("Go."), at, "kiwi", None);
+    assert!(
+        first
+            .standing
+            .starts_with("Where your work stands, from the channel")
+    );
+    assert_eq!(
+        first.text.matches(&first.standing).count(),
+        1,
+        "the standing is one part of the brief"
+    );
+    assert!(first.text.ends_with("\n\nGo."));
 }

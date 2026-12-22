@@ -414,16 +414,13 @@ pub fn reentry_text(
     standing(HEADER, state, me, now, max, mc)
 }
 
-pub fn lead_resumed_text(
+pub fn resumed_text(
     state: &ChannelState,
     me: &str,
     now: i64,
     max: usize,
     mc: &str,
 ) -> Option<String> {
-    if state.lead.as_deref() != Some(me) {
-        return None;
-    }
     standing(RESUMED_HEADER, state, me, now, max, mc)
 }
 

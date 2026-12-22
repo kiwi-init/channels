@@ -4,7 +4,7 @@
 use kiwi_harness::env::agent_env;
 use kiwi_harness::process::alive;
 use kiwi_harness::supervisor::{AgentState, Launch};
-use kiwi_harness::{AgentEvent, HarnessKind, Knobs, SessionSpec, SupEvent, Supervisor};
+use kiwi_harness::{AgentEvent, HarnessKind, Knobs, Reminder, SessionSpec, SupEvent, Supervisor};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -263,6 +263,50 @@ async fn a_harness_that_dies_mid_turn_is_revived_resuming_its_session_and_told_a
     );
 }
 
+fn told(text: impl Into<String>) -> Reminder {
+    let text = text.into();
+    Reminder {
+        if_briefed: text.clone(),
+        text,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_brief_given_again_carries_only_the_newest_standing() {
+    let given_again = [
+        ("BOARD B", "BOARD B", "BOARD B\n\n"),
+        ("", "BOARD B", "BOARD B\n\n"),
+        ("WHOLE NEW BRIEF, BOARD B", "BOARD B", "BOARD B\n\n"),
+        ("", "", ""),
+    ];
+    for (n, (text, if_briefed, head)) in given_again.into_iter().enumerate() {
+        let mut w = World::new(&format!("brief-{n}"), knobs());
+        w.add(HarnessKind::Claude, "wren", None);
+        w.sup.brief(
+            "wren",
+            "INSTRUCTIONS\n\nBOARD A: T1 open\n\nstart with #crash",
+            "BOARD A: T1 open",
+        );
+        w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+            .await;
+        w.sup.remind(
+            "wren",
+            Reminder {
+                text: text.into(),
+                if_briefed: if_briefed.into(),
+            },
+        );
+        assert!(ok(&w.answer("wren").await));
+        assert_eq!(
+            w.said("wren").pop().unwrap(),
+            format!(
+                "echo: {head}{}\n\nINSTRUCTIONS\n\nstart with #crash",
+                Knobs::default().revive_text
+            )
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reminder_given_while_a_harness_restarts_is_read_once_before_what_it_owes() {
     let mut w = World::new(
@@ -276,19 +320,19 @@ async fn a_reminder_given_while_a_harness_restarts_is_read_once_before_what_it_o
         },
     );
     w.add(HarnessKind::Claude, "wren", None);
-    w.sup.remind("wren", "nobody is running");
+    w.sup.remind("wren", told("nobody is running"));
     w.sup.deliver("wren", "please #crash");
     w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
         .await;
-    w.sup.remind("wren", "OLD BOARD");
-    w.sup.remind("wren", "THE BOARD");
+    w.sup.remind("wren", told("OLD BOARD"));
+    w.sup.remind("wren", told("THE BOARD"));
     assert!(ok(&w.answer("wren").await));
     let last = w.said("wren").pop().unwrap();
     assert!(
         last.starts_with("echo: THE BOARD\n\nKiwi restarted") && last.contains("please #crash"),
         "{last}"
     );
-    w.sup.remind("wren", "the board again");
+    w.sup.remind("wren", told("the board again"));
     assert!(ok(&w.answer("wren").await));
     assert_eq!(w.said("wren").pop().unwrap(), "echo: the board again");
     assert_eq!(w.sup.status().await[0].owed, 0);
@@ -322,7 +366,7 @@ async fn a_reminder_lost_with_its_harness_is_replaced_by_the_newest_and_the_work
     .await;
     for n in 1..=3 {
         w.sup
-            .remind("wren", format!("#hangforever live BOARD {n}."));
+            .remind("wren", told(format!("#hangforever live BOARD {n}.")));
         while !w.log().iter().any(|l| {
             l["ev"] == "input"
                 && l["text"]
@@ -342,7 +386,7 @@ async fn a_reminder_lost_with_its_harness_is_replaced_by_the_newest_and_the_work
         w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
             .await;
         let last = if n == 3 { "" } else { "#hangforever " };
-        w.sup.remind("wren", format!("{last}new BOARD {n}."));
+        w.sup.remind("wren", told(format!("{last}new BOARD {n}.")));
         pid = w.spawned("wren").await.0;
     }
     assert!(ok(&w.answer("wren").await));
@@ -419,7 +463,7 @@ async fn a_turn_that_hangs_is_restarted_and_after_the_limit_the_agent_is_stuck_u
     w.sup.deliver("wren", "#hangforever");
     w.until("first stall", |e| matches!(e, SupEvent::Reviving { .. }))
         .await;
-    w.sup.remind("wren", "THE BOARD");
+    w.sup.remind("wren", told("THE BOARD"));
     w.until("stuck", |e| matches!(e, SupEvent::Stuck { stalls: 2, .. }))
         .await;
     let spawns = w

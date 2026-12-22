@@ -761,7 +761,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                         .map(|next| next.state)
                         .unwrap_or(v.state);
                     let lead = state.lead.as_deref() == Some(task.handle.as_str());
-                    let brief = kiwi_core::brief::brief_text(
+                    let brief = kiwi_core::brief::briefing(
                         &state,
                         &task.handle,
                         &alias,
@@ -779,7 +779,8 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                     format!(
                         "You're {} in \"{alias}\". Check `kiwi listen --now`.",
                         task.handle
-                    ),
+                    )
+                    .into(),
                 ),
             }
         }
@@ -789,7 +790,8 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             format!(
                 "You're {} in \"{alias}\". Check `kiwi listen --now`.",
                 task.handle
-            ),
+            )
+            .into(),
         ),
     };
 
@@ -807,7 +809,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             .map(|p| p.to_string_lossy().into_owned()),
         relay: Some(task.relay.clone()),
         room: Some(task.room_id.clone()),
-        brief: Some(brief.clone()),
+        brief: Some(brief.text.clone()),
         at: now_ms(),
     };
     let _ = shared.store.put_agent(&row);
@@ -824,7 +826,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         }),
         session: None,
         worktree: task.worktree.clone(),
-        brief: Some(brief.clone()),
+        brief: Some(brief.text.clone()),
         token: Some(token),
         path: task.caller_env.get("PATH").cloned(),
         bin: Some(task.bin.clone()),
@@ -834,7 +836,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         initial_since: head,
     };
     let h = shared.host_spec(&row, spec);
-    h.tell(Ctl::Due(brief));
+    h.tell(Ctl::Brief(brief));
 }
 
 async fn from_app(shared: &Arc<Shared>, c: &CmdParams, raw_code: &str) -> Out {
