@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
 import { forkPoint, forkSeats } from "@kiwi/core/fork.ts"
+import type { Kit } from "@kiwi/core/kits.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { specRoomId } from "@kiwi/core/state/rooms.ts"
 import type { Turn } from "@kiwi/core/turns.ts"
@@ -12,11 +13,11 @@ import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { ago, clock, day } from "~/kit/time"
 import { kitOf, spawnChoices } from "~/live/harness-rows"
-import type { Channel, Room, Spec } from "~/model"
+import type { Channel, ForkAsk, Room, Spec } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
 import { nickname } from "~/names"
 import { FolderPick, noteFolder } from "~/v2/folder-pick"
-import { ModelPick } from "~/v2/model-pick"
+import { ModelPick, settled } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { useTrap } from "~/v2/trap"
 import { wordsRaw } from "~/words"
@@ -77,6 +78,10 @@ interface Chosen {
   effort?: string
 }
 
+export function forkAsk(kit: Kit | undefined, pick: Chosen, from: Pick<ForkAsk, "from" | "at" | "commit">): ForkAsk {
+  return { ...from, folder: pick.folder.trim(), harness: pick.harness, ...settled(kit, pick) }
+}
+
 function ForkSheet({ channel, spec, at, point, onClose }: { channel: Channel; spec: Spec; at: number; point: Turn; onClose: () => void }) {
   const { app } = useApp()
   const actions = useActions()
@@ -95,24 +100,14 @@ function ForkSheet({ channel, spec, at, point, onClose }: { channel: Channel; sp
     return () => window.removeEventListener("keydown", onKey)
   }, [busy, onClose])
   const kit = kitOf(app.harnesses, pick.harness)
-  const model = pick.model ?? kit?.model ?? kit?.models[0]?.id
-  const effort = pick.effort ?? kit?.effort
-  const ready = !!pick.folder.trim() && !!model && !busy
+  const ready = !!pick.folder.trim() && !!settled(kit, pick).model && !busy
   const fork = async () => {
-    if (!ready || !model) return
+    if (!ready) return
     setBusy(true)
     setFailed(null)
     noteFolder(pick.folder)
     try {
-      const room = await actions.forkRoom(channel.code, {
-        from: specRoomId(spec.ask),
-        at,
-        commit: point.commit!,
-        folder: pick.folder.trim(),
-        harness: pick.harness,
-        model,
-        ...(effort ? { effort } : {}),
-      })
+      const room = await actions.forkRoom(channel.code, forkAsk(kit, pick, { from: specRoomId(spec.ask), at, commit: point.commit! }))
       onClose()
       go({ to: "where", where: { kind: "room", room } })
     } catch (err) {

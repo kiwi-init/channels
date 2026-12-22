@@ -5,7 +5,14 @@ export const KIT_PROBED = Object.keys(ACP_ARGS) as readonly SpawnHarness[];
 export interface Choice {
   id: string;
   label: string;
+  efforts?: string[];
 }
+
+const KIT_STATES = ["asking", "unreadable"] as const;
+
+export type KitState = (typeof KIT_STATES)[number];
+
+export const isKitState = (v: unknown): v is KitState => typeof v === "string" && (KIT_STATES as readonly string[]).includes(v);
 
 export interface Kit {
   models: Choice[];
@@ -40,9 +47,10 @@ function choices(v: unknown): Choice[] | null {
   const out: Choice[] = [];
   for (const c of v) {
     if (!c || typeof c !== "object") return null;
-    const { id, label } = c as Record<string, unknown>;
+    const { id, label, efforts } = c as Record<string, unknown>;
     if (typeof id !== "string" || !WORD.test(id) || typeof label !== "string" || label.length > 120) return null;
-    out.push({ id, label });
+    const takes = Array.isArray(efforts) ? efforts.filter((e): e is string => typeof e === "string" && WORD.test(e)) : null;
+    out.push({ id, label, ...(takes ? { efforts: takes } : {}) });
   }
   return out;
 }
@@ -56,6 +64,11 @@ export function readKit(x: unknown): Kit | null {
   const model = typeof k.model === "string" && models.some((m) => m.id === k.model) ? k.model : null;
   const effort = typeof k.effort === "string" && efforts.some((e) => e.id === k.effort) ? k.effort : null;
   return { models, efforts, model, effort, ...(k.complete === true ? { complete: true as const } : {}) };
+}
+
+export function effortsFor(kit: Kit, model: string): Choice[] {
+  const own = kit.models.find((m) => m.id === model)?.efforts;
+  return own ? kit.efforts.filter((e) => own.includes(e.id)) : kit.efforts;
 }
 
 export interface Picked {

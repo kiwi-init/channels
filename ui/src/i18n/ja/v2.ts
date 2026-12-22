@@ -244,6 +244,8 @@ export default {
   "v2.route.disconnect": "{role}の作業を{target}へ回すのをやめる",
   "v2.route.more": "ほかのハーネス {count} 件",
   "v2.route.fewer": "ハーネスを減らす",
+  "v2.route.models.asking": "モデルを読み込み中",
+  "v2.route.models.unreadable": "モデルを読み取れません",
   "v2.route.free": "空き",
   "v2.route.busy": "作業中",
   "v2.hand.yours": "あなたのエージェント",

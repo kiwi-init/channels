@@ -244,6 +244,8 @@ export default {
   "v2.route.disconnect": "{role} 작업을 {target}에게 그만 보내기",
   "v2.route.more": "하네스 {count}개 더",
   "v2.route.fewer": "하네스 줄이기",
+  "v2.route.models.asking": "모델을 읽는 중",
+  "v2.route.models.unreadable": "모델을 읽을 수 없음",
   "v2.route.free": "여유",
   "v2.route.busy": "작업 중",
   "v2.hand.yours": "내 에이전트",

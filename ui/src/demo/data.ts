@@ -1245,6 +1245,8 @@ export const DEMO_CHANNEL: Channel = {
   facts: [
     { key: "release", value: "2026.10.8 is out; 2026.10.9 cuts Friday", by: "atlas", at: m(30) },
     { key: "staging", value: "https://staging.kiwi.example", by: "win", at: m(60 * 3) },
+    { key: "role.coder", value: "claude claude-opus-5-6 medium", by: "maya", at: m(60 * 4) },
+    { key: "role.reviewer", value: "codex gpt-6-luna high | mcode", by: "maya", at: m(60 * 4) },
   ],
   former: [
     {

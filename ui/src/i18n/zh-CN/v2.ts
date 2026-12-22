@@ -243,6 +243,8 @@ export default {
   "v2.route.disconnect": "不再把{role}的工作交给{target}",
   "v2.route.more": "另外 {count} 个 harness",
   "v2.route.fewer": "收起 harness",
+  "v2.route.models.asking": "正在读取模型",
+  "v2.route.models.unreadable": "无法读取模型",
   "v2.route.free": "空闲",
   "v2.route.busy": "工作中",
   "v2.hand.yours": "你的智能体",

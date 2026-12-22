@@ -244,6 +244,8 @@ export default {
   "v2.route.disconnect": "Parar de mandar trabalho de {role} para {target}",
   "v2.route.more": "Mais {count} harnesses",
   "v2.route.fewer": "Menos harnesses",
+  "v2.route.models.asking": "Lendo os modelos",
+  "v2.route.models.unreadable": "Não foi possível ler os modelos",
   "v2.route.free": "Livre",
   "v2.route.busy": "Trabalhando",
   "v2.hand.yours": "Seus agentes",

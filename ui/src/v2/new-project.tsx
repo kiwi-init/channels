@@ -16,7 +16,7 @@ import { useActions, useApp, useGo } from "~/nav"
 import { FolderPick, folderName, noteFolder, usableFolder } from "~/v2/folder-pick"
 import { useNow } from "~/kit/time"
 import { tally } from "~/v2/lead-state"
-import { ModelPick } from "~/v2/model-pick"
+import { ModelPick, settled } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { firstAsks, holdFirstAsk, mark, starts } from "~/v2/first-ask"
 import { useTrap } from "~/v2/trap"
@@ -82,15 +82,14 @@ function usePick(): [Pick, (p: Partial<Pick>) => void] {
   return [pick, (p) => setPick((was) => ({ ...was, ...p }))]
 }
 
-async function startOn(actions: Actions, code: string, pick: Pick): Promise<void> {
+export async function startOn(actions: { startCoordinator: Actions["startCoordinator"] }, code: string, pick: Pick, kit: ReturnType<typeof kitOf>): Promise<void> {
   keepPick(pick)
   mark(code, { kind: "starting", at: Date.now() })
   try {
     const log = await actions.startCoordinator(code, {
       folder: pick.folder.trim(),
       harness: pick.harness,
-      ...(pick.model ? { model: pick.model } : {}),
-      ...(pick.effort ? { effort: pick.effort } : {}),
+      ...settled(kit, pick),
     })
     const was = starts.get().get(code)
     if (log && was?.kind === "starting") mark(code, { ...was, log })
@@ -133,11 +132,10 @@ function InviteLead({ code }: { code: string }) {
   )
 }
 
-function whoWords(pick: Pick, kit: ReturnType<typeof kitOf>): string {
-  const modelId = pick.model ?? kit?.model ?? kit?.models[0]?.id
-  const model = kit?.models.find((m) => m.id === modelId)?.label ?? modelId
-  const effortId = pick.effort ?? kit?.effort
-  const effort = (kit?.efforts.length ?? 0) > 1 ? kit?.efforts.find((e) => e.id === effortId)?.label : undefined
+export function whoWords(pick: Pick, kit: ReturnType<typeof kitOf>): string {
+  const start = settled(kit, pick)
+  const model = kit?.models.find((m) => m.id === start.model)?.label ?? start.model
+  const effort = kit?.efforts.find((e) => e.id === start.effort)?.label ?? start.effort
   return [harnessName(pick.harness), model, effort].filter(Boolean).join(" · ")
 }
 
@@ -202,6 +200,7 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
 }
 
 export function NewProjectSheet() {
+  const { app } = useApp()
   const go = useGo()
   const actions = useActions()
   const [name, setName] = useState("")
@@ -238,7 +237,7 @@ export function NewProjectSheet() {
       go({ to: "channel", code })
       // Nothing starts on its own: a local orchestrator starts only when that was the pick,
       // an invited one waits for whoever runs the join command the channel then shows.
-      if (pick.where === "here") void startOn(actions, code, pick)
+      if (pick.where === "here") void startOn(actions, code, pick, kitOf(app.harnesses, pick.harness))
       else keepPick(pick)
     } catch (err) {
       setBusy(false)
@@ -317,6 +316,7 @@ function QueuedAsk({ code, text, onUndo }: { code: string; text: string; onUndo?
 }
 
 export function NoCoordinator({ channel }: { channel: Channel }) {
+  const { app } = useApp()
   const actions = useActions()
   const [pick, set] = usePick()
   const now = useSyncExternalStore(starts.subscribe, starts.get, starts.get).get(channel.code)
@@ -342,7 +342,7 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
       className="v2-new is-inline"
       onSubmit={(e) => {
         e.preventDefault()
-        if (pick.where === "here" && usableFolder(pick.folder)) void startOn(actions, channel.code, pick)
+        if (pick.where === "here" && usableFolder(pick.folder)) void startOn(actions, channel.code, pick, kitOf(app.harnesses, pick.harness))
       }}
     >
       <div className="v2-new-head">

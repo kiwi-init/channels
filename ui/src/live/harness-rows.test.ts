@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { type HarnessRow } from "@kiwi/core/harnesses.ts"
+import { SPAWN_HARNESSES } from "@kiwi/core/spawn-harnesses.ts"
 import { askAgainIn, harnessAsk, harnessChoices, KIT_AGAIN_MS, LISTED, waitsForKit } from "~/live/harness-rows"
 import { harnessOf } from "~/live/map"
 import { SOON_MS } from "~/live/paced"
@@ -20,6 +21,11 @@ describe("the harnesses Settings lists for this computer", () => {
 
   test("one that's missing is listed as not installed", () => {
     expect(harnessChoices([row("codex", { path: null, version: null })])).toEqual([{ id: "codex", label: "Codex", installed: false }])
+  })
+
+  test("every harness a role can name is listed, with why its models aren't there", () => {
+    const rows = SPAWN_HARNESSES.map((h) => row(h, { kitState: "unreadable" }))
+    expect(harnessChoices(rows).map((h) => [h.id as string, h.kitState])).toEqual(SPAWN_HARNESSES.map((h) => [h, "unreadable"]))
   })
 
   test("each harness shows once", () => {
@@ -55,6 +61,8 @@ describe("the app asks for the harnesses once more while a catalog is still bein
     expect(askAgainIn([])).toBe(SOON_MS)
     expect(askAgainIn([row("agy")])).toBe(KIT_AGAIN_MS)
     expect(askAgainIn([row("agy", { kit })])).toBeNull()
+    expect(waitsForKit([row("codex", { kitState: "asking" })])).toBe(true)
+    expect(waitsForKit([row("codex", { kitState: "unreadable" }), row("agy", { kitState: "unreadable" })])).toBe(false)
     expect(waitsForKit([row("agy", { path: null, version: null }), row("codex"), row("claude")])).toBe(false)
   })
 })

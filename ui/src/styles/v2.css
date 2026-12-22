@@ -7580,6 +7580,19 @@
   cursor: pointer;
 }
 
+.v2-hand-saved,
+.v2-hand-untold {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-3);
+  font: 400 var(--t-stamp) var(--ui);
+}
+
+.v2-hand-saved {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
 .v2-hand-chip:hover {
   background: var(--wash-2);
   color: var(--ink);

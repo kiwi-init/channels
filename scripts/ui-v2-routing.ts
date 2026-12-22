@@ -94,8 +94,10 @@ try {
   const name = (await role.getAttribute("data-spot")) ?? "";
   expect((await spots.count()) > 1 && name !== "", `the page shows roles to deal into (${await spots.count()})`);
   const card = cards.last();
+  const before = await where(card);
+  expect(!before.toLowerCase().includes(name.toLowerCase()), `the dragged card starts outside ${name} (${before})`);
   await drag(page, card, role, true);
-  expect((await where(card)) === NONE, "Escape mid-drag drops the card nowhere");
+  expect((await where(card)) === before, "Escape mid-drag drops the card nowhere");
   expect(await page.getByRole("dialog", { name: "Channel settings" }).isVisible(), "Escape mid-drag leaves Channel settings open");
   await drag(page, card, role, false);
   expect((await where(card)).toLowerCase().includes(name.toLowerCase()), `a card dragged onto ${name} is dealt there`);
