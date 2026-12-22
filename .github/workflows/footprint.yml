@@ -41,8 +41,8 @@ env:
 jobs:
   linux:
     name: footprint / real user, linux
-    runs-on: depot-ubuntu-24.04
-    timeout-minutes: 40
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -72,8 +72,8 @@ jobs:
 
   mac:
     name: footprint / real user, mac
-    runs-on: depot-macos-26
-    timeout-minutes: 40
+    runs-on: macos-26
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -101,8 +101,8 @@ jobs:
 
   windows:
     name: footprint / real user, windows
-    runs-on: depot-windows-2025
-    timeout-minutes: 45
+    runs-on: windows-2025
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
