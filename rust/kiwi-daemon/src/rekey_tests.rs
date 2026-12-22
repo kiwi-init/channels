@@ -2,6 +2,7 @@ use crate::agent::{self, AgentHandle, AgentSpec, Harness, SeatSpec, WakeAsk};
 use crate::keys::{ProtoKeys, safe};
 use crate::relay::{CLOSE_REMOVED, RelayHub, WS_PROTOCOL};
 use futures_util::{SinkExt, StreamExt};
+use kiwi_core::wire::speaking;
 use kiwi_proto::Identity;
 use kiwi_proto::crypto::{new_channel_key, open, seal, seal_to};
 use serde_json::{Value, json};
@@ -121,13 +122,13 @@ impl FakeRelay {
     }
 
     fn member_asking(&self, head: &str) -> Option<&Identity> {
-        if !head.starts_with(&format!("GET /v1/rooms/{ROOM}/keys ")) {
+        if !head.starts_with(&format!("GET /v1/rooms/{ROOM}{} ", speaking("/keys"))) {
             return None;
         }
         let token = head
             .lines()
             .find_map(|l| l.split_once("Bearer ").map(|(_, t)| t.trim()))?;
-        Some(self.member(token, "/keys"))
+        Some(self.member(token, &speaking("/keys")))
     }
 
     fn keys_for(&self, member: &Identity) -> (&'static str, Value) {
@@ -159,7 +160,12 @@ impl FakeRelay {
     }
 
     fn backlog(&self, query: &str) -> Vec<String> {
-        let since: u64 = query.strip_prefix("since=").unwrap().parse().unwrap();
+        let since: u64 = query
+            .split('&')
+            .find_map(|p| p.strip_prefix("since="))
+            .unwrap()
+            .parse()
+            .unwrap();
         let room = self.room.lock().unwrap();
         let past: Vec<_> = room.log.iter().filter(|(seq, _)| *seq > since).collect();
         let more = past.len() > room.page;

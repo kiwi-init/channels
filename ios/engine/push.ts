@@ -1,5 +1,6 @@
 import { signRequest } from "@kiwi/core/auth.ts";
 import { b64url, decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { speaking } from "@kiwi/core/protocol.ts";
 import { PUSH_PATH, type PushRegistration } from "@kiwi/core/push.ts";
 
 import type { ChannelIdentityView } from "../../desktop/src/bridge.ts";
@@ -34,10 +35,10 @@ export const roomOf = (seat: ChannelIdentityView): string | null => {
   }
 };
 
-const pushUrl = (relay: string, roomId: string): URL => new URL(`/v1/rooms/${roomId}${PUSH_PATH}`, relay);
+const pushUrl = (relay: string, roomId: string): URL => new URL(`/v1/rooms/${roomId}${speaking(PUSH_PATH)}`, relay);
 
 const signed = (seat: ChannelIdentityView, roomId: string, method: string, body = ""): Promise<string> =>
-  signRequest({ name: seat.idName ?? seat.label, pk: seat.pk, sk: seat.sk }, roomId, method, PUSH_PATH, body);
+  signRequest({ name: seat.idName ?? seat.label, pk: seat.pk, sk: seat.sk }, roomId, method, speaking(PUSH_PATH), body);
 
 const failure = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 

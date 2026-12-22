@@ -1,6 +1,7 @@
 import { signRequest } from "@kiwi/core/auth.ts";
 import type { ChannelAccess } from "@kiwi/core/crypto.ts";
 import { LIVE_TOKEN_PATH, type LiveTokens } from "@kiwi/core/live.ts";
+import { speaking } from "@kiwi/core/protocol.ts";
 
 import type { ChannelIdentityView } from "../../desktop/src/bridge.ts";
 import { roomOf } from "./push.ts";
@@ -27,10 +28,10 @@ const ready = (seats: readonly ChannelIdentityView[]) => seats.filter((s) => s.c
 
 async function call(relay: string, seat: ChannelIdentityView, roomId: string, method: "PUT" | "DELETE", body: string, f: typeof fetch): Promise<LiveTokenResult> {
   try {
-    const auth = await signRequest({ name: seat.idName ?? seat.label, pk: seat.pk, sk: seat.sk }, roomId, method, LIVE_TOKEN_PATH, body);
+    const auth = await signRequest({ name: seat.idName ?? seat.label, pk: seat.pk, sk: seat.sk }, roomId, method, speaking(LIVE_TOKEN_PATH), body);
     const headers: Record<string, string> = { authorization: `Bearer ${auth}` };
     if (body) headers["content-type"] = "application/json";
-    const res = await f(new URL(`/v1/rooms/${roomId}${LIVE_TOKEN_PATH}`, relay), { method, headers, ...(body ? { body } : {}) });
+    const res = await f(new URL(`/v1/rooms/${roomId}${speaking(LIVE_TOKEN_PATH)}`, relay), { method, headers, ...(body ? { body } : {}) });
     return res.ok ? { room: roomId, ok: true } : { room: roomId, ok: false, error: `the relay returned ${res.status}` };
   } catch (err) {
     return { room: roomId, ok: false, error: err instanceof Error ? err.message : String(err) };

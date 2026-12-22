@@ -3,7 +3,7 @@ import { signRequest } from "@kiwi/core/auth.ts";
 import type { Channel } from "@kiwi/core/client.ts";
 import { LIVE_PATH, liveState, sealLive, type LiveState } from "@kiwi/core/live.ts";
 import { inlineText } from "@kiwi/core/membership.ts";
-import type { Activity, Message } from "@kiwi/core/protocol.ts";
+import { speaking, type Activity, type Message } from "@kiwi/core/protocol.ts";
 import type { ChannelState, Task } from "@kiwi/core/state/types.ts";
 import { needsPerson } from "@kiwi/core/work.ts";
 
@@ -124,9 +124,9 @@ export function relayLiveIo(ch: Channel, about: () => Promise<LiveAbout | null>,
   const call = async (method: "PUT" | "DELETE", body?: object): Promise<number> => {
     const roomId = ch.access.roomId;
     const text = body ? JSON.stringify(body) : "";
-    const headers: Record<string, string> = { authorization: `Bearer ${await signRequest(ch.identity, roomId, method, LIVE_PATH, text)}` };
+    const headers: Record<string, string> = { authorization: `Bearer ${await signRequest(ch.identity, roomId, method, speaking(LIVE_PATH), text)}` };
     if (text) headers["content-type"] = "application/json";
-    const res = await f(new URL(`/v1/rooms/${roomId}${LIVE_PATH}`, ch.relay), { method, headers, ...(text ? { body: text } : {}) });
+    const res = await f(new URL(`/v1/rooms/${roomId}${speaking(LIVE_PATH)}`, ch.relay), { method, headers, ...(text ? { body: text } : {}) });
     await res.body?.cancel().catch(() => {});
     return res.status;
   };

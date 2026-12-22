@@ -192,7 +192,7 @@ impl Dialer for ProtoKeys {
         let id = self
             .identity(&seat.room, &seat.agent)
             .ok_or_else(|| format!("no local key for {} in this room", seat.agent))?;
-        let query = format!("since={since}");
+        let query = kiwi_core::wire::speaking_query(&format!("since={since}"));
         let token = kiwi_proto::auth::sign_request(
             &id,
             &seat.room,
@@ -373,13 +373,13 @@ mod tests {
         let d = keys.dial(&seat, 7).unwrap();
         assert_eq!(
             d.url,
-            format!("wss://relay.example/v1/rooms/{room}/ws?since=7")
+            format!("wss://relay.example/v1/rooms/{room}/ws?since=7&ops=36")
         );
         let pk = kiwi_proto::auth::verify_request(
             &d.protocols[1],
             &room,
             "GET",
-            "/ws?since=7",
+            "/ws?since=7&ops=36",
             "",
             crate::store::now_ms() as f64,
         );

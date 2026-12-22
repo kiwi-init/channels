@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Schedule from "effect/Schedule";
 import { signRequest } from "../auth.ts";
 import type { Identity } from "../identity.ts";
+import { EVENT_OPS_VERSION, OPS_PARAM, speaking } from "../protocol.ts";
 import { RelayError, Unreachable, type Refusal } from "./errors.ts";
 
 export type HumanSession = () => Promise<string | null>;
@@ -86,6 +87,7 @@ export const fetchRelay: RelayApi = {
     Effect.suspend(() => {
       const u = new URL(`/v1/rooms/${roomId}${path}`, relay);
       for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
+      u.searchParams.set(OPS_PARAM, String(EVENT_OPS_VERSION));
       const method = (init.method ?? "GET").toUpperCase();
       const body = init.body ?? "";
       const { identity, human } = init;
@@ -108,7 +110,7 @@ export const fetchRelay: RelayApi = {
     ),
   blob: (relay, roomId, id, identity, put) =>
     Effect.suspend(() => {
-      const path = `/blobs/${id}`;
+      const path = speaking(`/blobs/${id}`);
       const method = put ? "PUT" : "GET";
       const once = Effect.gen(function* () {
         const authorization = `Bearer ${yield* Effect.promise(() => signRequest(identity, roomId, method, path, ""))}`;

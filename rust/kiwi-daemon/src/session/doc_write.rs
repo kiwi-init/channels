@@ -234,7 +234,7 @@ impl Session {
     ) -> Result<T, String> {
         let until = Instant::now() + DOC_WAIT;
         crate::relay::tls_provider();
-        let query = format!("since={}", since.max(0));
+        let query = kiwi_core::wire::speaking_query(&format!("since={}", since.max(0)));
         let token = kiwi_proto::auth::sign_request(
             &self.access.id,
             &self.access.room,
