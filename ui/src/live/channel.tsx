@@ -20,7 +20,7 @@ import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { usePendingStart } from "~/live/lead-start"
 import { withReach } from "~/live/reach"
-import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, retryUnsent, unsentBlock, unsentIn } from "~/live/unsent"
+import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, factsOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useBoard, useStable } from "~/live/board"
@@ -50,7 +50,7 @@ import { dailyLimit, refusal } from "~/live/refused"
 import { myUsage } from "~/live/usage"
 import { loadUsage, showLimit } from "~/usage/store"
 import { backWords, composerKey, giveBack } from "~/chat/drafts"
-import { giveBackBlock } from "~/chat/doc/give-back"
+import { giveBackBlock, takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
 import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
@@ -376,9 +376,12 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const post = useCallback(
     async (where: Where, text: string, extras: SendExtras): Promise<number> => {
       if (where.kind === "theirs") throw new Error(t("live.channel.theirs"))
-      const opts = inDoc(state, me, where, extras)
-      const key = nextUnsentKey()
       const body = text.trim()
+      const again = typedAgain(landedOut(unsentIn(roomId), mine), Date.now(), where, body, extras)
+      const line = extras.block?.id
+      if (again && line) queueMicrotask(() => takeOutBlock(line))
+      const opts = inDoc(state, me, where, again ? resendOf(again) : extras)
+      const key = nextUnsentKey()
       const imgs = opts.images?.length ? { imgs: opts.images } : {}
       const id = opts.id ?? newSendId()
       const plain = { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...imgs }
@@ -412,7 +415,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         ...(opts.block ? { block: opts.block } : {}),
         ...(opts.media ? { media: opts.media } : {}),
       }
-      setPending((list) => capUnsent([...list.filter((p) => p.seq === undefined || !landed.has(p.seq)), next], PENDING_MAX))
+      setPending((list) => capUnsent([...list.filter((p) => p.key !== again?.key && (p.seq === undefined || !landed.has(p.seq))), next], PENDING_MAX))
       try {
         const seq = await inTurn(async () => {
           const room = where.kind === "dm" ? await sealedIn(where.with) : undefined
@@ -447,6 +450,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         }
         setPending((list) => list.filter((p) => p.key !== key))
         if (opts.block) {
+          if (again) giveBackBlock(opts.block.id)
           announce(t("live.channel.not.sent", { why }), "error")
           throw err
         }
@@ -455,7 +459,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         throw err
       }
     },
-    [state, messages, me, send, inTurn, dmOnce, setPending, channel, roster, ch, code]
+    [state, messages, me, mine, send, inTurn, dmOnce, setPending, channel, roster, ch, code, roomId]
   )
 
   const discard = useCallback((key: number) => setPending((list) => list.filter((p) => p.key !== key)), [setPending])

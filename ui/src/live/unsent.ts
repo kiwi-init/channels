@@ -4,6 +4,7 @@ import { t } from "~/i18n/i18n"
 import type { Pending } from "~/live/map"
 import { limitWords, refusal } from "~/live/refused"
 import { isUpload, type BlockFiles, type SendExtras, type Where } from "~/model"
+import { sameWhere } from "~/nav"
 
 type Shelf = Pick<Storage, "getItem" | "setItem">
 
@@ -157,6 +158,24 @@ export async function retryUnsent(list: readonly Pending[], key: number, drop: (
 }
 
 const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !(p.failed !== undefined && limitWords(p.failed)) && now - (p.first ?? p.at) < FRESH
+
+const beingResent = (p: Pending): boolean => p.first !== undefined && p.failed === undefined && p.seq === undefined
+
+const wordsOnly = (p: Pick<Pending, "images" | "media">): boolean => !p.images?.length && !p.media
+
+export const typedAgain = (list: readonly Pending[], now: number, where: Where, text: string, extras: SendExtras): Pending | undefined =>
+  extras.id || !wordsOnly(extras)
+    ? undefined
+    : list.find(
+        (p) =>
+          (dueAgain(p, now) || beingResent(p)) &&
+          wordsOnly(p) &&
+          p.text === text &&
+          sameWhere(p.where, where) &&
+          p.inThread === extras.inThread &&
+          p.replyTo === extras.replyTo &&
+          !!p.side === !!extras.side
+      )
 
 export async function resendDue(room: string, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string> = new Set()): Promise<void> {
   if (resending.has(room)) return
