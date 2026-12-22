@@ -93,6 +93,16 @@ describe("a draft survives a quit, an update or a crash (T1756)", () => {
     expect(on.box.size).toBe(0)
   })
 
+  test("a sent draft doesn't come back when the page dies right after sending", () => {
+    const on = shelf()
+    const before = keptDrafts(on)
+    const key = composerKey("c9", { kind: "room", room: "general" })
+    before.set(key, "sent soon")
+    before.flush()
+    before.set(key, "")
+    expect(keptDrafts(on).has(key)).toBe(false)
+  })
+
   test("junk or no storage starts empty", () => {
     const on = shelf()
     on.setItem("kiwi:drafts", "{not json")
