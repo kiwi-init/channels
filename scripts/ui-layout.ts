@@ -92,6 +92,21 @@ const placesOf = (page: Page, selectors: readonly string[] = CONTROLS): Promise<
     [...selectors],
   );
 
+const slideEnds = (page: Page, bare: boolean): Promise<boolean> =>
+  page
+    .waitForFunction(
+      (bare) => {
+        const parts = [...document.querySelectorAll(".side, .rail .tile")];
+        return !!document.querySelector(".chan.is-bare") === bare && parts.every((el) => el.getAnimations().every((a) => a.playState !== "running"));
+      },
+      bare,
+      { timeout: 5_000 },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+
 const moved = (a: Places, b: Places, skip: readonly string[] = []): string[] =>
   Object.keys(a)
     .filter((k) => !skip.includes(k) && a[k] && b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]))
@@ -247,6 +262,7 @@ try {
     const chatBefore = await boxOf(page, ".main");
     await page.click(".top-drawer");
     await page.waitForTimeout(900);
+    expect(await slideEnds(page, true), "the sidebar finishes sliding away");
     const hidden = moved(before, await placesOf(page, HEAD));
     const chatHidden = await boxOf(page, ".main");
     expect(hidden.length === 0, `hiding the sidebar moves no control${hidden.length ? `: ${hidden.join("; ")}` : ""}`);
@@ -297,6 +313,7 @@ try {
     );
     await page.click(".top-drawer");
     await page.waitForTimeout(900);
+    expect(await slideEnds(page, false), "the sidebar finishes sliding back");
     const chatShown = await boxOf(page, ".main");
     const shown = [...moved(before, await placesOf(page, HEAD)), ...moved(sideBefore, await placesOf(page, SIDE))];
     expect(shown.length === 0 && !!chatShown && !!chatBefore && near(chatShown.left, chatBefore.left), `showing it again puts everything back${shown.length ? `: ${shown.join("; ")}` : ""}`);
