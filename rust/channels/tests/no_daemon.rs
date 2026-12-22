@@ -126,6 +126,28 @@ fn a_command_starts_the_daemon_it_needs() {
 }
 
 #[test]
+fn it_starts_on_the_home_the_command_found() {
+    let home = Home::new();
+    let old = home.dir.path().join(".kiwi");
+    std::fs::create_dir_all(&old).unwrap();
+    let run = |line: &str| {
+        home.command(line)
+            .env_remove("CHANNELS_HOME")
+            .output()
+            .unwrap()
+    };
+    let o = run("lock");
+    assert!(o.status.success(), "{}", said(&o));
+    assert!(old.join("daemon.lock").exists());
+    assert!(!home.kiwi().exists(), "the app still looks in ~/.kiwi");
+    assert!(run("daemon stop").status.success());
+    let until = Instant::now() + Duration::from_secs(5);
+    while old.join("daemon.lock").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn commands_at_once_start_one_daemon() {
     let home = Home::new();
     let all: Vec<_> = (0..12)

@@ -118,9 +118,10 @@ pub fn run(args: &[String], wants_daemon: fn(&Path, &HookParams) -> bool) -> i32
 
     let conn = match Conn::open(None) {
         Err(Error::NoDaemon(_)) => {
+            let home = crate::client::home();
             let asked = serde_json::from_str::<HookParams>(&format!("{{{params}}}"));
-            if !asked.is_ok_and(|p| wants_daemon(&crate::client::home(), &p))
-                || crate::daemon::start().is_err()
+            if !asked.is_ok_and(|p| wants_daemon(&home, &p))
+                || crate::daemon::start_in(Some(&home)).is_err()
             {
                 return 0;
             }

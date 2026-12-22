@@ -48,15 +48,22 @@ pub fn answering() -> bool {
 pub fn open() -> Result<Conn, Error> {
     match Conn::open(None) {
         Err(Error::NoDaemon(_)) => {
-            start()?;
+            start_in(Some(&client::home()))?;
             Conn::open(None)
         }
         r => r,
     }
 }
 
-/// Start it unless it's already up. Ok(true) when this call started it.
+/// Start it unless it's already up. Ok(true) when this call started it. It picks its own home, and
+/// folds `~/.kiwi` into `~/.channels`.
 pub fn start() -> Result<bool, Error> {
+    start_in(None)
+}
+
+/// As [`start`], on the home this command just looked in. The app may be starting its own daemon
+/// on `~/.kiwi` at that moment, so a command it runs must not move that folder away.
+pub fn start_in(on: Option<&Path>) -> Result<bool, Error> {
     if answering() {
         return Ok(false);
     }
@@ -90,7 +97,7 @@ pub fn start() -> Result<bool, Error> {
         if let Some(f) = &turn {
             stamp(f);
         }
-        child = Some(spawn(&home)?);
+        child = Some(spawn(&home, on)?);
     }
     loop {
         let gone = match (&mut child, tried) {
@@ -136,7 +143,7 @@ fn didnt_start(home: &Path) -> Error {
     }
 }
 
-fn spawn(home: &Path) -> Result<Child, Error> {
+fn spawn(home: &Path, on: Option<&Path>) -> Result<Child, Error> {
     let exe = std::env::current_exe().map_err(|e| Error::Io(e.to_string()))?;
     let mut cmd = Command::new(stable_exe(&exe));
     cmd.args(["daemon", "run"])
@@ -158,6 +165,9 @@ fn spawn(home: &Path) -> Result<Child, Error> {
     // only means the same folder from here.
     if home.is_absolute() {
         cmd.current_dir(home);
+    }
+    if let Some(on) = on.filter(|h| h.is_absolute()) {
+        cmd.env_remove("CHANNELS_HOME").env("KIWI_HOME", on);
     }
     detach(&mut cmd);
     cmd.spawn()
