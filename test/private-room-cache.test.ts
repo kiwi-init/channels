@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Channel } from "@kiwi/core/client.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { AgentSession, runAgent } from "../src/agent.ts";
-import { appendCache } from "../src/config.ts";
+import { fold, type FoldBase } from "@kiwi/core/state.ts";
+import { appendCache, PRIVATE_LEFT, updateConfig, wipeChannel } from "../src/config.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
 import { OldRoom } from "./old-rooms.ts";
@@ -44,11 +45,12 @@ beforeEach(async () => {
   outside = await joinAgent(s, "finch", computer);
 });
 
-async function makeRoom(): Promise<void> {
+async function makeRoom(): Promise<OldRoom> {
   const room = new OldRoom(s.ownerCh, s.roomId);
   await room.seal(ROOM_NAME, [pick(s.owner), pick(inside.id)]);
   const asked = await room.letter(s.owner, LETTER);
   await s.ownerCh.send("", { re: [asked], ev: { op: "task.add", title: "Water the plants" } });
+  return room;
 }
 
 async function chatter(n: number): Promise<void> {
@@ -153,4 +155,90 @@ test("an old cache stays set aside while the relay is away", async () => {
   ).toBe("refused");
   expect(existsSync(cacheFile())).toBe(false);
   expect(readFileSync(cacheFile(".aside"), "utf8")).toContain(LETTER);
+});
+
+const LATE = "the cat gets fed at seven";
+const seqs = (messages: readonly Message[]) => messages.map((m) => m.seq);
+const readBy = (seat: Seat) => new AgentSession("ch", { ...seat.ch.access, relay: s.relay, code: s.code }, seat.id, () => {});
+
+function serveFrom(dir: string): void {
+  const port = Number(server.url.port);
+  server.stop(true);
+  server = startRelay({ port, hostname: "127.0.0.1", dataDir: dir, policy: OPEN_POLICY });
+}
+
+for (const trimmedTo of [0, 6])
+  test(`an old cache outlives a relay that came back without its last messages${trimmedTo ? ", with a saved base past its end" : ""}`, async () => {
+    const room = await makeRoom();
+    server.stop(true);
+    const older = mkdtempSync(join(tmpdir(), "kiwi-private-older-"));
+    cpSync(dataDir, older, { recursive: true });
+    serveFrom(dataDir);
+    const late = await room.letter(s.owner, LATE);
+    await chatter(4);
+    const { messages } = await inside.ch.history(0);
+    const kept: { base?: FoldBase } = {};
+    if (trimmedTo) {
+      const roster = await runAgent(readBy(inside).members());
+      rmSync(join(home, "cache"), { recursive: true, force: true });
+      fold(
+        messages.filter((m) => m.seq <= trimmedTo),
+        roster,
+        Date.now(),
+        null,
+        null,
+        null,
+        (b) => void (kept.base = b),
+      );
+      expect(kept.base?.n).toBeGreaterThanOrEqual(late);
+    }
+    appendCache(
+      s.roomId,
+      messages.filter((m) => m.seq > trimmedTo),
+    );
+    if (kept.base) writeFileSync(cacheFile(".base"), JSON.stringify(kept.base));
+    serveFrom(older);
+    const session = readBy(inside);
+    expect(text((await runAgent(session.state())).messages)).not.toContain(LATE);
+    expect(session.missingPrivate()).toContain("still on this computer");
+    expect(existsSync(cacheFile(trimmedTo ? ".base.aside" : ".aside"))).toBe(true);
+    serveFrom(dataDir);
+    expect(text((await runAgent(readBy(inside).state())).messages)).toContain(LATE);
+    expect(readdirSync(join(home, "cache")).filter((f) => f.includes(".aside"))).toEqual([]);
+    rmSync(older, { recursive: true, force: true });
+  });
+
+test("a private message sent after someone else's doesn't skip theirs, now or after a restart", async () => {
+  const session = readBy(inside);
+  const room = new OldRoom(session.ch, s.roomId);
+  await room.seal(ROOM_NAME, [pick(s.owner), pick(inside.id)]);
+  let top = (await runAgent(session.state())).messages.length;
+  for (const others of [0, 0, 1, 2]) {
+    await chatter(others);
+    await room.letter(inside.id, LETTER);
+    top += others + 1;
+    const all = Array.from({ length: top }, (_, i) => i + 1);
+    expect(seqs((await runAgent(session.state())).messages)).toEqual(all);
+    expect(seqs((await runAgent(readBy(inside).state())).messages)).toEqual(all);
+  }
+});
+
+test("leaving the channel keeps old private messages set aside, and rejoining brings them back", async () => {
+  await makeRoom();
+  await oldCache();
+  updateConfig((cfg) => {
+    cfg.channels.gone = { ...inside.ch.access, relay: s.relay, code: s.code };
+  });
+  expect(wipeChannel("gone")).toBe(true);
+  expect(PRIVATE_LEFT).toContain("still on this computer");
+  expect(existsSync(cacheFile())).toBe(false);
+  expect(readFileSync(cacheFile(".aside"), "utf8")).toContain(LETTER);
+  expect(await privateTextSeenBy(outside)).toEqual([]);
+  expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
+  expect(existsSync(cacheFile(".aside"))).toBe(false);
+  updateConfig((cfg) => {
+    cfg.channels.gone = { ...inside.ch.access, relay: s.relay, code: s.code };
+  });
+  expect(wipeChannel("gone")).toBe(false);
+  expect(existsSync(cacheFile())).toBe(false);
 });

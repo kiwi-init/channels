@@ -26,8 +26,8 @@ export interface KeystoreApi {
   readonly saveIdentity: (id: Identity, roomId: string) => Effect.Effect<void>;
   readonly forgetIdentities: (roomId: string) => Effect.Effect<void>;
   readonly saveAccess: (alias: string, access: ChannelAccess) => Effect.Effect<void>;
-  readonly forgetMember: (alias: string, name: string) => Effect.Effect<void>;
-  readonly wipeChannel: (alias: string) => Effect.Effect<void>;
+  readonly forgetMember: (alias: string, name: string) => Effect.Effect<boolean>;
+  readonly wipeChannel: (alias: string) => Effect.Effect<boolean>;
   readonly budget: SigningBudget;
   readonly records: RecordMemory;
   readonly answers?: AnswerMemory;
@@ -40,7 +40,7 @@ export class Cache extends Context.Service<
   Cache,
   {
     readonly aside: (roomId: string) => Effect.Effect<boolean>;
-    readonly restore: (roomId: string, messages: Message[]) => Effect.Effect<void>;
+    readonly restore: (roomId: string, head: number, messages: Message[]) => Effect.Effect<boolean>;
     readonly read: (roomId: string) => Effect.Effect<Message[]>;
     readonly append: (roomId: string, messages: Message[]) => Effect.Effect<void>;
     readonly replace: (roomId: string, messages: Message[]) => Effect.Effect<void>;
@@ -84,7 +84,7 @@ export const LocalFiles: Layer.Layer<Keystore | Cache | Cursor> = Layer.mergeAll
   Layer.succeed(Keystore, fileKeystore),
   Layer.succeed(Cache, {
     aside: (roomId) => Effect.sync(() => cacheAside(roomId)),
-    restore: (roomId, messages) => Effect.sync(() => restoreCache(roomId, messages)),
+    restore: (roomId, head, messages) => Effect.sync(() => restoreCache(roomId, head, messages)),
     read: (roomId) => Effect.sync(() => readCache(roomId)),
     append: (roomId, messages) => Effect.sync(() => appendCache(roomId, messages)),
     replace: (roomId, messages) => Effect.sync(() => replaceCache(roomId, messages)),
