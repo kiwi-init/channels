@@ -490,6 +490,19 @@ pub fn wants_daemon(home: &Path, p: &HookParams, pid: u32) -> bool {
     !served_here(&ctx, &who, &mut passed).is_empty() || !passed.is_empty()
 }
 
+pub fn session_up(p: &HookParams, pid: u32) -> Box<dyn Fn() -> bool> {
+    let tree = Tree {
+        procs: &procs::System,
+        pid: Some(pid),
+    };
+    let input = p.input.as_object().cloned().unwrap_or_default();
+    let who = who_of(p, &input, &env_of(p), &tree, &here::hostname());
+    Box::new(move || {
+        who.pid
+            .is_none_or(|pid| procs::Procs::alive(&procs::System, pid))
+    })
+}
+
 fn hook_cwd(p: &HookParams, input: &Map<String, Value>) -> PathBuf {
     text(input, "cwd")
         .filter(|c| !c.is_empty())
