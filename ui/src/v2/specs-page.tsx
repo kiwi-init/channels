@@ -15,7 +15,7 @@ import type { Channel, Spec } from "~/model"
 import { useActions, useGo } from "~/nav"
 import { SpecMark } from "~/specs/card"
 import { SPEC_TEMPLATE, stageLine } from "~/specs/read"
-import { boardDecisions, boardNeeds, boardTasks } from "~/v2/board"
+import { boardDecisions, boardNeeds, boardTasks, boardTitle } from "~/v2/board"
 import { BoardDecisions, BoardDone, BoardNeeds, BoardOpen } from "~/v2/board-lists"
 import { specGroupsOf } from "~/v2/parts"
 import { holdSpecAction, holdSpecBatch, specQuickKind, undoSpecAction, undoSpecBatch, useNewSpecRequest, useSpecHold, useSpecHolds, useSpecPulse, type SpecHoldKind } from "~/v2/spec-holds"
@@ -61,7 +61,7 @@ function SpecLine({ channel, spec, needs }: { channel: Channel; spec: Spec; need
         </span>
         <span className="v2-spec-line-text">
           <span className="v2-spec-line-title">
-            <Title value={spec.title} bare />
+            <Title value={boardTitle(spec.ask, spec.text)} bare />
           </span>
           <span className={cx("v2-spec-line-meta", needs && !active && "is-needs")}>
             {active ? (

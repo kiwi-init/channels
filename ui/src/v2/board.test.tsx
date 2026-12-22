@@ -104,6 +104,31 @@ describe("older decisions the app hasn't loaded", () => {
   })
 })
 
+describe("an approval stays with the words that were approved", () => {
+  const LOCAL = "# Export\n\nKeep local.\n\n## Done when\n- [ ] it exports"
+  const SENT = "# Upload\n\nSend externally.\n\n## Done when\n- [ ] it uploads"
+  const approved = [
+    wire(1, "jow", { body: "Please add an export" }),
+    ev(2, "atlas", { op: "spec.set", ask: 1, text: LOCAL }),
+    ev(3, "atlas", { op: "spec.ready", ask: 1, v: 2 }),
+    ev(4, "jow", { op: "spec.approve", ask: 1, v: 2 }),
+  ]
+  const edited = [...approved, ev(5, "win", { op: "spec.set", ask: 1, text: SENT }), ev(6, "win", { op: "spec.ready", ask: 1, v: 5 })]
+
+  test("an edit nobody approved doesn't show under the approver, until they approve it", () => {
+    const channel = channelOf(edited)
+    expect(channel.specs?.[0]?.changed).toBe(true)
+    expect(boardDecisions(channel)).toMatchObject([{ by: "Jow", at: START + 4, answer: "Approved: Export", question: "Keep local." }])
+    const again = channelOf([...edited, ev(7, "jow", { op: "spec.approve", ask: 1, v: 5 })])
+    expect(boardDecisions(again)).toMatchObject([{ by: "Jow", at: START + 7, answer: "Approved: Upload", question: "Send externally." }])
+  })
+
+  test("a verdict shows the spec it was given on, and its note", () => {
+    const dropped = channelOf([...edited, ev(7, "jow", { op: "spec.result", ask: 1, verdict: "dropped", note: "Not now" })])
+    expect(boardDecisions(dropped)).toMatchObject([{ by: "Jow", at: START + 7, answer: "Dropped: Upload", question: "Not now" }])
+  })
+})
+
 describe("text from a members-only room stays with its members", () => {
   const SECRET = "The buyer is Example Corp"
   const ID = "r-private"
@@ -133,6 +158,19 @@ describe("text from a members-only room stays with its members", () => {
     expect(shows([opened, question, work, removed], "atlas")).not.toContain(SECRET)
     expect(shows([...answered, removed], "atlas")).not.toContain(SECRET)
     expect(shows([...answered, removed], "win")).not.toContain(SECRET)
+  })
+
+  test("a spec with no heading, on a request made in the room, shows by its number wherever it is on the page", () => {
+    const request = wire(2, "jow", { body: SECRET, ...inside })
+    const draft = [opened, request, ev(3, "win", { op: "spec.set", ask: 2, text: "- [ ] it is announced" }), ev(4, "win", { op: "spec.ready", ask: 2, v: 3 })]
+    const approved = [...draft, ev(5, "jow", { op: "spec.approve", ask: 2, v: 3 })]
+    const dropped = [...approved, ev(6, "jow", { op: "spec.result", ask: 2, verdict: "dropped" })]
+    expect(channelOf([...approved, removed], "atlas").specs).toHaveLength(1)
+    expect(shows([...draft, removed], "atlas")).not.toContain(SECRET)
+    expect(shows([...approved, removed], "atlas")).not.toContain(SECRET)
+    expect(shows([...dropped, removed], "atlas")).not.toContain(SECRET)
+    expect(boardDecisions(channelOf([...approved, removed], "atlas"))).toMatchObject([{ answer: "Approved: #2" }])
+    expect(boardDecisions(channelOf([...dropped, removed], "atlas"))).toMatchObject([{ answer: "Dropped: #2" }])
   })
 
   test("the copies the app keeps of older messages carry only the room, and stay hidden too", () => {

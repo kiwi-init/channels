@@ -1,11 +1,13 @@
+import { specTitle } from "@kiwi/core/state.ts"
+
 import { oneLine } from "~/chat/earlier"
 import { lineOf } from "~/home"
 import { t } from "~/i18n/i18n"
-import type { Channel, Spec, Task } from "~/model"
+import type { Channel, Task } from "~/model"
 import { openAsks } from "~/needs/open"
 import { nickname } from "~/names"
 import { openTasks } from "~/tasks/open"
-import { wordsPlain, wordsRaw, wrote } from "~/words"
+import { wordsPlain, wordsRaw, wrote, type Words } from "~/words"
 
 export interface Need {
   id: string
@@ -48,8 +50,10 @@ function asked(text: string): { question: string; why: string } {
   return { question: first.trim(), why: rest.join(" ").replace(/\s+/g, " ").trim() }
 }
 
-function summaryOf(channel: Channel, spec: Spec): string {
-  const line = wordsRaw(spec.text)
+export const boardTitle = (ask: number, text: Words): Words => wrote(specTitle({ ask, text: wordsRaw(text) }))
+
+function summaryOf(channel: Channel, text: Words): string {
+  const line = wordsRaw(text)
     .split("\n")
     .find((l) => l.trim() && !/^\s*(#|[-*+] |\d+\. |```|\|)/.test(l))
   return line ? oneLine(wrote(line), channel.nicknames) : ""
@@ -78,15 +82,16 @@ export function boardDecisions(channel: Channel): Decision[] {
     const verdict = s.result?.auto ? undefined : s.result
     const mark = verdict ?? s.approved
     if (!mark) return []
+    const text = verdict ? s.text : (s.approved?.text ?? s.text)
     const said = verdict ? (verdict.verdict === "accepted" ? "v2.board.accepted" : "v2.board.dropped") : "v2.board.approved"
     return [
       {
         id: `spec-${s.ask}`,
         at: mark.at,
         by: nickname(channel, mark.by),
-        question: verdict?.note ? plain(verdict.note) : summaryOf(channel, s),
+        question: verdict?.note ? plain(verdict.note) : summaryOf(channel, text),
         why: "",
-        answer: t(said, { title: plain(s.title) }),
+        answer: t(said, { title: plain(boardTitle(s.ask, text)) }),
         opens: { to: "spec", ask: s.ask },
       },
     ]
