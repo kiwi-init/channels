@@ -267,13 +267,10 @@ impl Harness for Supervised {
                 let (runners, home) = (self.runners.clone(), self.home.clone());
                 let books = self.codex.clone();
                 tokio::spawn(async move {
-                    let wanted = tokio::time::timeout(
-                        crate::codex_queue::UNREAD_CHECK,
-                        runners.wanted(&ask.channel, &ask.agent),
-                    );
-                    let seqs = match wanted.await {
-                        Ok(Some(w)) => w.seqs,
-                        Ok(None) | Err(_) => return,
+                    let Some(seqs) =
+                        crate::seat_wake::unread(&runners, &home, &ask.channel, &ask.agent).await
+                    else {
+                        return;
                     };
                     if !seqs.is_empty() {
                         let env = std::env::vars().collect();
