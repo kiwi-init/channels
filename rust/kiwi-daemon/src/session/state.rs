@@ -1024,6 +1024,199 @@ mod tests {
         server.abort();
     }
 
+    const LETTER: &str = "the spare key is under the blue pot";
+    const PRIVATE_ASK: &str = "should the surprise party be on friday";
+    const ROOM_NAME: &str = "party planning";
+
+    struct PrivateRoom {
+        url: String,
+        server: tokio::task::JoinHandle<()>,
+        key: String,
+        owner_pk: String,
+        inside: kiwi_proto::Identity,
+        outside: kiwi_proto::Identity,
+        dir: tempfile::TempDir,
+    }
+
+    impl PrivateRoom {
+        fn store(&self, name: &str) -> Store {
+            Store::open(&self.dir.path().join(name)).unwrap()
+        }
+
+        fn session(&self, id: &kiwi_proto::Identity) -> Session {
+            let access = Access {
+                relay: self.url.clone(),
+                room: "ROOM".into(),
+                owner_pk: self.owner_pk.clone(),
+                epoch: 0,
+                keys: json!({"0": self.key}).as_object().cloned().unwrap(),
+                id: id.clone(),
+            };
+            Session::new("ch", self.dir.path().to_path_buf(), access)
+        }
+
+        async fn look(&self, id: &kiwi_proto::Identity, store: &Store) -> View {
+            self.session(id).state(store, 50_000).await.unwrap()
+        }
+    }
+
+    async fn private_room(chatter: i64) -> PrivateRoom {
+        use kiwi_proto::crypto::{new_channel_key, room_box_info, seal, seal_to};
+        let owner = kiwi_proto::Identity::generate("ash");
+        let inside = kiwi_proto::Identity::generate("wren");
+        let outside = kiwi_proto::Identity::generate("finch");
+        let (key, room_key) = (new_channel_key(), new_channel_key());
+        let bound = "ROOM/room/r1/1";
+        let signed = |id: &kiwi_proto::Identity, seq: i64, rest: Value| {
+            let mut p = json!({"v": 1, "id": format!("m{seq}"), "from": id.name, "kind": "event", "body": "", "ts": 1});
+            for (k, v) in rest.as_object().unwrap() {
+                p[k] = v.clone();
+            }
+            Value::Object(id.sign(p.as_object().unwrap()).unwrap())
+        };
+        let sent = |seq: i64, p: Value| {
+            let s = seal(&key, "ROOM", &p, false).unwrap();
+            json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+        };
+        let letter = |id: &kiwi_proto::Identity, seq: i64, rest: Value| {
+            let mut rest = rest;
+            rest["id"] = json!(format!("inner{seq}"));
+            rest["room"] = json!("r1");
+            let s = seal(&room_key, bound, &signed(id, seq, rest), false).unwrap();
+            let ev = json!({"op": "room.msg", "room": "r1", "n": 1, "iv": s.iv, "ct": s.ct});
+            sent(seq, signed(id, seq, json!({"ev": ev})))
+        };
+        let boxes: Vec<String> = [&owner, &inside]
+            .iter()
+            .map(|m| {
+                let xpk = m.xpk.as_deref().unwrap();
+                seal_to(xpk, &room_key, &room_box_info("ROOM", "r1", 1)).unwrap()
+            })
+            .collect();
+        let who = [&owner, &inside].map(|m| json!({"name": m.name, "pk": m.pk}));
+        let meta = seal(
+            &room_key,
+            bound,
+            &json!({"name": ROOM_NAME, "members": who}),
+            false,
+        )
+        .unwrap();
+        let made = json!({"op": "room.seal", "id": "r1", "n": 1, "keys": boxes, "meta": {"iv": meta.iv, "ct": meta.ct}});
+        let task = json!({"op": "task.add", "title": "Water the plants", "owner": "finch"});
+        let spec = json!({"op": "spec.set", "ask": 2, "text": "- [ ] plants watered"});
+        let mut envs = vec![
+            sent(1, signed(&owner, 1, json!({"ev": made}))),
+            letter(&owner, 2, json!({"kind": "msg", "body": LETTER})),
+            letter(
+                &inside,
+                3,
+                json!({"kind": "ask", "to": ["ash"], "body": PRIVATE_ASK}),
+            ),
+            sent(4, signed(&owner, 4, json!({"re": [2], "ev": task}))),
+            sent(5, signed(&owner, 5, json!({"ev": spec}))),
+            letter(
+                &owner,
+                6,
+                json!({"kind": "msg", "re": [2], "body": "any news?"}),
+            ),
+        ];
+        envs.extend((7..7 + chatter).map(|seq| envelope(&owner, &key, seq, "hello all")));
+        let members = json!([
+            record(&owner, &key, &owner),
+            record(&owner, &key, &inside),
+            record(&owner, &key, &outside)
+        ]);
+        let (url, server) = relay_with(envs, members).await;
+        PrivateRoom {
+            url,
+            server,
+            key,
+            owner_pk: owner.pk.clone(),
+            inside,
+            outside,
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn private_text_in(view: &View, me: &str) -> Vec<String> {
+        let state = &view.state;
+        let restart = kiwi_core::reentry::reentry_text(state, me, 50_000, 4_000, "kiwi");
+        let places = [
+            ("log", json!(view.messages)),
+            ("ask_heads", json!(state.ask_heads)),
+            ("open_asks", json!(state.open_asks)),
+            ("rooms", json!(state.rooms)),
+            ("secret", json!(state.secret)),
+            ("restart text", json!(restart)),
+        ];
+        let mut found = Vec::new();
+        for (place, held) in &places {
+            let held = held.to_string();
+            for (what, text) in [
+                ("letter", LETTER),
+                ("ask", PRIVATE_ASK),
+                ("room name", ROOM_NAME),
+            ] {
+                if held.contains(text) {
+                    found.push(format!("{place}: {what}"));
+                }
+            }
+        }
+        found
+    }
+
+    #[tokio::test]
+    async fn a_member_reads_the_private_room_and_an_outsider_with_their_own_store_does_not() {
+        let r = private_room(4).await;
+        let inside = r.look(&r.inside, &r.store("inside.db")).await;
+        let found = private_text_in(&inside, "wren");
+        for place in [
+            "log: letter",
+            "log: ask",
+            "ask_heads: letter",
+            "open_asks: ask",
+            "rooms: room name",
+        ] {
+            assert!(found.iter().any(|f| f == place), "{place} not in {found:?}");
+        }
+        let outside = r.look(&r.outside, &r.store("outside.db")).await;
+        assert_eq!(private_text_in(&outside, "finch"), Vec::<String>::new());
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn an_outsider_sharing_the_store_sees_no_private_text_before_a_trim() {
+        let r = private_room(4).await;
+        let store = r.store("kiwi.db");
+        r.look(&r.inside, &store).await;
+        assert!(store.base_read(r.dir.path(), "ROOM").unwrap().is_none());
+        let outside = r.look(&r.outside, &store).await;
+        assert_eq!(private_text_in(&outside, "finch"), Vec::<String>::new());
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn an_outsider_sharing_the_store_sees_no_private_text_after_a_trim() {
+        let r = private_room(900).await;
+        let store = r.store("kiwi.db");
+        r.look(&r.inside, &store).await;
+        assert!(store.base_read(r.dir.path(), "ROOM").unwrap().is_some());
+        let outside = r.look(&r.outside, &store).await;
+        assert_eq!(private_text_in(&outside, "finch"), Vec::<String>::new());
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_member_still_reads_the_private_room_after_an_outsider_filled_the_store() {
+        let r = private_room(4).await;
+        let store = r.store("kiwi.db");
+        r.look(&r.outside, &store).await;
+        let inside = r.look(&r.inside, &store).await;
+        let found = private_text_in(&inside, "wren");
+        assert!(found.iter().any(|f| f == "log: letter"), "{found:?}");
+        r.server.abort();
+    }
+
     #[test]
     fn newer_events_outgrow_the_cache() {
         let m: Message = serde_json::from_value(json!({"v": 1, "id": "a", "from": "w", "kind": "msg", "body": "", "ts": 1, "seq": 1, "sigOk": true, "newer": {"op": "msg.edit"}})).unwrap();
