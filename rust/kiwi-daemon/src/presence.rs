@@ -97,6 +97,9 @@ fn mine(h: &AgentHandle) -> Value {
     let s = h.state.lock().unwrap();
     let mut p = json!({ "v": kiwi_proto::message::PROTOCOL_VERSION, "type": "presence", "from": h.spec.agent,
                         "client": "daemon", "ts": crate::store::now_ms() });
+    if let Some(a) = kiwi_core::presence::clean_activity(s.activity.as_ref()) {
+        p["activity"] = a;
+    }
     if let Some(r) = s.reach {
         p["reach"] = json!(r);
     }

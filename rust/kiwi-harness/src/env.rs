@@ -61,6 +61,41 @@ pub fn foreign(key: &str) -> bool {
         || HOST_SESSION.iter().any(|p| key.starts_with(p))
 }
 
+pub const HEADLESS: &str = "KIWI_HEADLESS";
+
+pub const SHARED_PROCESS: &str = "shared";
+
+const IDENTITY: &[&str] = &[
+    "AS",
+    "CHANNEL",
+    "SEAT_TOKEN",
+    "RELAY",
+    "HARNESS",
+    "MODEL",
+    "LOOP",
+    "LOOP_TASK",
+    "UP",
+    "UP_TICKET",
+    "HEADLESS",
+];
+
+fn kiwi_var(key: &str) -> Option<&str> {
+    key.strip_prefix("CHANNELS_")
+        .or_else(|| key.strip_prefix("KIWI_"))
+}
+
+pub fn thread_env(env: &[(String, String)]) -> impl Iterator<Item = &(String, String)> {
+    env.iter().filter(|(k, _)| kiwi_var(k).is_some())
+}
+
+pub fn shared_process_env(env: &[(String, String)]) -> Vec<(String, String)> {
+    env.iter()
+        .filter(|(k, _)| kiwi_var(k).is_none_or(|name| !IDENTITY.contains(&name)))
+        .cloned()
+        .chain([(HEADLESS.to_owned(), SHARED_PROCESS.to_owned())])
+        .collect()
+}
+
 /// `parent` without other sessions' variables, then `seat` on top (later wins), with `path_first`
 /// put in front of PATH: the folder that holds the agent's `kiwi`.
 pub fn agent_env(

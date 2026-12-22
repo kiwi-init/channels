@@ -1778,6 +1778,9 @@ async fn join_code(
         Some(opened),
         kimi_session.as_deref(),
     );
+    if let Some(h) = shared.agent(&alias, &name) {
+        h.tell(crate::agent::Ctl::Announce);
+    }
     if may_post {
         let real = here::real_session(who);
         let _ = s.refresh_card(store, &detected, &given, real).await;
@@ -1852,6 +1855,7 @@ async fn join_code(
         });
     }
     if mode != Mode::Read {
+        f.resumes();
         // join.ts keeps the seat's listener running after the join (grok's monitor): each
         // message for this seat prints as it arrives, until the caller hangs up.
         let mc = crate::hooks::mc_bin(&w.env, home);

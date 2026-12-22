@@ -5,8 +5,8 @@
 
 use super::files::{self, CLOCK_MS};
 use super::recipe::{Bound, Idle, Launch, Recipe, Started};
+use crate::joined_activity::{CodexTurn, codex_turn};
 use kiwi_core::loop_recipes::{CodexStart, codex_argv};
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -83,30 +83,8 @@ fn codex_thread(
     None
 }
 
-/// `codexTurn` (src/harness.ts) reduced to idle: the newest turn event of the rollout.
 fn turn_idle(rollout: &Path) -> bool {
-    for line in files::tail_lines(rollout, 128 * 1024).iter().rev() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let Some(l) = files::json_line(line) else {
-            continue;
-        };
-        let t = l
-            .get("payload")
-            .and_then(|p| p.get("type"))
-            .and_then(Value::as_str)
-            .or_else(|| l.get("type").and_then(Value::as_str));
-        match t {
-            Some("task_complete" | "turn_aborted") => return true,
-            Some(
-                "function_call" | "custom_tool_call" | "task_started" | "agent_reasoning"
-                | "reasoning" | "message",
-            ) => return false,
-            _ => {}
-        }
-    }
-    false
+    codex_turn(&files::tail_lines(rollout, 128 * 1024)) == Some(CodexTurn::Idle)
 }
 
 /// `codexIdle`.

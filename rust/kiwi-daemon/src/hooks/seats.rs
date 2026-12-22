@@ -58,7 +58,11 @@ pub fn up_launch(env: &Env) -> Option<String> {
 }
 
 pub fn in_headless(env: &Env) -> bool {
-    env.get("KIWI_HEADLESS").map(String::as_str) == Some("1") && var(env, SEAT_TOKEN).is_some()
+    match var(env, kiwi_harness::env::HEADLESS) {
+        Some(kiwi_harness::env::SHARED_PROCESS) => true,
+        Some("1") => var(env, SEAT_TOKEN).is_some(),
+        _ => false,
+    }
 }
 
 fn pid_of(b: &Map<String, Value>) -> Option<u32> {
@@ -1775,6 +1779,25 @@ mod tests {
                 why: "this computer no longer has that channel"
             }]
         );
+    }
+
+    #[test]
+    fn hooks_stay_quiet_under_a_headless_agent_or_a_process_several_share() {
+        let env = |vars: &[(&str, &str)]| -> Env {
+            vars.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        assert!(!in_headless(&env(&[])));
+        assert!(!in_headless(&env(&[("KIWI_HEADLESS", "1")])));
+        assert!(in_headless(&env(&[
+            ("KIWI_HEADLESS", "1"),
+            ("KIWI_SEAT_TOKEN", "t")
+        ])));
+        let agent = env(&[("KIWI_HEADLESS", "1"), ("KIWI_SEAT_TOKEN", "t")]);
+        let agent: Vec<(String, String)> = agent.into_iter().collect();
+        let shared = kiwi_harness::env::shared_process_env(&agent);
+        assert!(in_headless(&shared.into_iter().collect()));
     }
 
     #[test]

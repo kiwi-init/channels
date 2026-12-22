@@ -2,12 +2,16 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Channel } from "@kiwi/core/client.ts";
+import { markSent, newBlock } from "@kiwi/core/doc/blocks.ts";
 import { wakePrompt } from "@kiwi/core/wake.ts";
+import type { Identity } from "@kiwi/core/identity.ts";
+import type { Config } from "../src/config.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 import { kiwiCmd } from "./owner.ts";
 
-setDefaultTimeout(90_000);
+setDefaultTimeout(120_000);
 
 const made: string[] = [];
 const scratch = (tag: string): string => {
@@ -94,6 +98,51 @@ describe("a message wakes the agent that joined, in its own session", () => {
     await ok(owner, ["send", "--to", me, "sent after it ended"]);
     await Bun.sleep(5_000);
     expect(read(calls)).toBe("");
+    expect(read(join(home, "wake.log"))).toBe("");
+  });
+
+  const inGeneral = async (name: string, ended: boolean): Promise<{ home: string; woken: () => string[]; listen: () => Promise<string> }> => {
+    const { owner, code, letIn } = await channel(name);
+    const home = scratch(name);
+    const bin = scratch(`${name}-bin`);
+    const calls = join(bin, "calls");
+    writeFileSync(join(bin, "opencode"), `#!/bin/sh\necho "$2" >> '${calls}'\n`, { mode: 0o755 });
+    const env = { OPENCODE_SESSION_ID: "ses_1", PATH: `${bin}:${process.env.PATH ?? ""}` };
+    const joining = ok(home, ["join", code, "--timeout", "40s"], env);
+    await letIn();
+    const me = nameIn(await joining);
+    if (ended) await ok(owner, ["note", `ended.${me}`, "stopped"]);
+
+    const access = (JSON.parse(read(join(owner, "config.json"))) as Config).channels[name]!;
+    const boss = new Channel(access, server!.url.origin, JSON.parse(read(join(owner, "identities", access.roomId, "human.json"))) as Identity);
+    const stop = new AbortController();
+    try {
+      await new Promise<void>((done) => void boss.stream(0, () => {}, { signal: stop.signal, onReady: () => done() }));
+      const general = await boss.threadDoc("main");
+      await general.whenSynced();
+      for (const text of ["nothing for anyone here", `@${me} what do you think?`]) markSent(general.doc, newBlock(general.doc, "text", "human", text).id);
+      await general.flush();
+      await until("the queued doc line", () => read(join(home, "doc-wakes", name, `${me}.wakes`)).includes("what do you think?"));
+    } finally {
+      stop.abort();
+    }
+    return { home, woken: () => read(calls).split("\n").filter(Boolean), listen: () => ok(home, ["listen", "--now"], env) };
+  };
+
+  test("a mention in #general's doc, with no message, wakes the agent once", async () => {
+    const { home, woken, listen } = await inGeneral("wake-doc", false);
+    await until("the doc wake", () => woken().length > 0, 75_000);
+    await Bun.sleep(5_000);
+    expect(woken()).toEqual(["session.prompt"]);
+    await until("the wake's row", () => read(join(home, "wake.log")).includes("\topencode-api\t1\tok\t"));
+    expect(await listen()).toContain("what do you think?");
+    expect(await listen()).not.toContain("what do you think?");
+  });
+
+  test.skipIf(!process.env.KIWI_PARITY_BIN)("a mention in #general's doc doesn't wake an agent that was ended", async () => {
+    const { home, woken } = await inGeneral("wake-doc-ended", true);
+    await Bun.sleep(6_000);
+    expect(woken()).toEqual([]);
     expect(read(join(home, "wake.log"))).toBe("");
   });
 

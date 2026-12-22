@@ -134,6 +134,21 @@ pub fn rewrite(args: &[String]) -> Option<(Vec<String>, String)> {
     let at = command_index(args)?;
     let old = args[at].as_str();
     let rest = &args[at + 1..];
+    if old == "help" {
+        let word = rest.first()?.as_str();
+        let path: &[&str] = if INTERNAL.contains(&word) {
+            &["internal"]
+        } else {
+            simple(word)?
+        };
+        let mut help = vec!["help".to_string()];
+        help.extend(
+            path.iter()
+                .take_while(|w| !w.starts_with('-'))
+                .map(|w| w.to_string()),
+        );
+        return Some(finish(args, at, help, 1));
+    }
     let new: Vec<String> = if INTERNAL.contains(&old) {
         vec!["internal".into(), old.into()]
     } else if old == "lock" {
@@ -289,6 +304,36 @@ mod tests {
             assert_eq!(re(s), None, "{s}");
         }
         assert_eq!(re("daemon stop"), None);
+    }
+
+    const OLD: &str = "status who members charter s waiting since ask-human escalate ask tail wait \
+        read watch show thread save log query tasks t goal gate specs spec compact facts get set \
+        unset spawn end fork invite runner loop seat hold harnesses unlock channels rooms create \
+        quick join leave use up icon requests check approve deny kick close role scope mode room \
+        lead color card hello prompt login unpair setup cleanup upgrade answering context-line \
+        aborted wake now try demo relay tui web";
+
+    #[test]
+    fn help_takes_every_old_name() {
+        for old in v(OLD) {
+            let argv = v(&format!("help {old}"));
+            let (new, _) = rewrite(&argv).unwrap_or_else(|| panic!("{old} has no help"));
+            let shown = crate::tree::lean()
+                .try_get_matches_from(std::iter::once("channels".to_string()).chain(new.clone()))
+                .unwrap_err();
+            assert_eq!(
+                shown.kind(),
+                clap::error::ErrorKind::DisplayHelp,
+                "help {old} became {new:?}"
+            );
+        }
+        assert_eq!(re("help ask-human").as_deref(), Some("help send"));
+        assert_eq!(
+            re("help spec write").as_deref(),
+            Some("help task spec write")
+        );
+        assert_eq!(re("help task"), None);
+        assert_eq!(re("help"), None);
     }
 
     #[test]

@@ -40,6 +40,7 @@ pub struct Alone {
     pub cmd: fn(&Path, &CmdParams) -> Answer,
     /// Whether a hook that found no daemon should start one: its session has a seat here.
     pub wants_daemon: fn(&Path, &HookParams) -> bool,
+    pub session_up: fn(&HookParams) -> Box<dyn Fn() -> bool>,
 }
 
 /// What a command does when no daemon answers.
@@ -79,7 +80,7 @@ const HELP_ALL: &str = include_str!("help_all.txt");
 pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     // The hook fast path: no argument parser, no allocation it doesn't need.
     if args.first().map(String::as_str) == Some("hook") {
-        return hook::run(&args[1..], alone.wants_daemon);
+        return hook::run(&args[1..], alone);
     }
     // `--harness H hook EVENT`, the shape installed hook commands take.
     let lead = match args.first().map(String::as_str) {
@@ -90,7 +91,7 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     if lead > 0 && args.get(lead).map(String::as_str) == Some("hook") {
         let mut rest: Vec<String> = args[lead + 1..].to_vec();
         rest.extend_from_slice(&args[..lead]);
-        return hook::run(&rest, alone.wants_daemon);
+        return hook::run(&rest, alone);
     }
     if matches!(
         args.first().map(String::as_str),
@@ -245,14 +246,12 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     let ask = || {
         // Only the first connection starts a daemon: a listener that lost its own waits for it to
         // come back, so `daemon stop` holds.
-        let mut first = without == Missing::Start;
+        let mut first = true;
         reconnect::run(
-            || {
-                if std::mem::take(&mut first) {
-                    daemon::open()
-                } else {
-                    client::Conn::open(None)
-                }
+            || match std::mem::take(&mut first) {
+                true if without == Missing::Start => daemon::open(),
+                true => daemon::connect(),
+                false => client::Conn::open(None),
             },
             &sock,
             &body,
@@ -336,11 +335,16 @@ fn daemon_here(style: Style, json: bool, d: &tree::Daemon) -> Option<i32> {
     }
     let done = (if restart { daemon::stop() } else { Ok(()) }).and_then(|_| daemon::start());
     Some(match done {
-        Ok(started) => {
-            let said = if started || restart {
-                "the channels daemon is running"
-            } else {
-                "the channels daemon was already running"
+        Ok(begun) => {
+            let started = begun == daemon::Begun::Started;
+            let said = match &begun {
+                daemon::Begun::KeptOlder(v) => format!(
+                    "the channels daemon was already running; it is {v}, older than this one ({VERSION}), and agents or commands still depend on it. To replace it anyway: channels daemon restart"
+                ),
+                daemon::Begun::Running if !restart => {
+                    "the channels daemon was already running".to_string()
+                }
+                _ => "the channels daemon is running".to_string(),
             };
             if json {
                 println!(
@@ -348,7 +352,7 @@ fn daemon_here(style: Style, json: bool, d: &tree::Daemon) -> Option<i32> {
                     serde_json::json!({ "running": true, "started": started })
                 );
             } else {
-                println!("{}", output::paint_text(style, said));
+                println!("{}", output::paint_text(style, &said));
             }
             0
         }

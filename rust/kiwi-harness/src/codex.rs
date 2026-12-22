@@ -115,13 +115,9 @@ impl Codex {
     fn open_thread(&mut self, out: &mut Out) {
         let mut params = thread_params(&self.spec);
         if self.shared {
-            // One process serves every Codex agent, so its environment is the first agent's. Each
-            // thread's commands get their own agent's KIWI_* variables through Codex's config.
-            let seat: Map<String, Value> = self
-                .spec
-                .env
-                .iter()
-                .filter(|(k, _)| k.starts_with("KIWI_"))
+            // One process serves every Codex agent, so its environment names none of them. Each
+            // thread's commands get their own agent's variables through Codex's config.
+            let seat: Map<String, Value> = crate::env::thread_env(&self.spec.env)
                 .map(|(k, v)| (k.clone(), json!(v)))
                 .collect();
             if !seat.is_empty() {
