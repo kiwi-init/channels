@@ -1,3 +1,4 @@
+use crate::seat_wake::Unread;
 use crate::wake_log::{self, WakeRow};
 use crate::wake_pane::Typed;
 use kiwi_core::wake::{WakeCommand, wake_argv};
@@ -369,7 +370,7 @@ pub(crate) trait World: Clone + Send + Sync + 'static {
     fn take_ms(&self) -> i64;
     fn current(&self) -> bool;
     fn record(&self) -> impl Future<Output = Option<Value>> + Send;
-    fn unread(&self) -> impl Future<Output = Option<Vec<i64>>> + Send;
+    fn unread(&self) -> impl Future<Output = Option<Vec<Unread>>> + Send;
     fn exe(&self, cmd: &str) -> impl Future<Output = Result<String, String>> + Send;
     fn run(&self, argv: Vec<String>) -> impl Future<Output = Ran> + Send;
     fn rollout(&self, thread: &str) -> impl Future<Output = Option<PathBuf>> + Send;
@@ -388,16 +389,16 @@ pub(crate) trait World: Clone + Send + Sync + 'static {
 
 #[derive(Clone, Debug)]
 struct Outstanding {
-    seqs: Vec<i64>,
+    unread: Vec<Unread>,
     to: String,
     at: i64,
 }
 
 impl Outstanding {
-    fn covers(&self, to: &str, seqs: &[i64], now: i64) -> bool {
+    fn covers(&self, to: &str, unread: &[Unread], now: i64) -> bool {
         self.to == to
             && now - self.at < WAKE_OUTSTANDING_MS
-            && self.seqs.iter().all(|s| seqs.contains(s))
+            && self.unread.iter().all(|u| unread.contains(u))
     }
 }
 
@@ -448,12 +449,18 @@ impl Books {
         .flatten()
     }
 
-    pub(crate) fn waits_to_be_read(&self, key: &str, to: &str, seqs: &[i64], now: i64) -> bool {
+    pub(crate) fn waits_to_be_read(
+        &self,
+        key: &str,
+        to: &str,
+        unread: &[Unread],
+        now: i64,
+    ) -> bool {
         self.with(key, |b| {
             let waits = b
                 .outstanding
                 .as_ref()
-                .is_some_and(|p| p.covers(to, seqs, now));
+                .is_some_and(|p| p.covers(to, unread, now));
             if !waits {
                 b.outstanding = None;
             }
@@ -462,8 +469,10 @@ impl Books {
         .unwrap_or(false)
     }
 
-    pub(crate) fn handed(&self, key: &str, to: String, seqs: Vec<i64>, at: i64) {
-        self.with(key, |b| b.outstanding = Some(Outstanding { seqs, to, at }));
+    pub(crate) fn handed(&self, key: &str, to: String, unread: Vec<Unread>, at: i64) {
+        self.with(key, |b| {
+            b.outstanding = Some(Outstanding { unread, to, at })
+        });
     }
 }
 
@@ -544,10 +553,10 @@ pub(crate) async fn fire<W: World>(
     books: &Books,
     session: &str,
     prompt: &str,
-    seqs: Vec<i64>,
+    unread: Vec<Unread>,
 ) {
     let key = key_of(w);
-    let unread = seqs.len();
+    let count = unread.len();
     let to = format!("{VIA} {session}");
     let now = w.now();
     let busy = books.with(&key, |b| {
@@ -555,7 +564,7 @@ pub(crate) async fn fire<W: World>(
             return Some("a wake for this seat is still running".to_owned());
         }
         if let Some(p) = &b.outstanding {
-            if p.covers(&to, &seqs, now) {
+            if p.covers(&to, &unread, now) {
                 return Some(format!(
                     "Kiwi queued a wake for thread {session} at {} for these messages and waits for a turn to read them",
                     utc(p.at)
@@ -567,12 +576,12 @@ pub(crate) async fn fire<W: World>(
         None
     });
     match busy {
-        Some(Some(why)) => return log(w, unread, "skipped", Some(&why)),
+        Some(Some(why)) => return log(w, count, "skipped", Some(&why)),
         Some(None) => {}
         None => {
             return log(
                 w,
-                unread,
+                count,
                 "failed",
                 Some("Kiwi's wake bookkeeping can't be read"),
             );
@@ -594,7 +603,7 @@ pub(crate) async fn fire<W: World>(
         b.waking = false;
         if why.is_none() {
             b.outstanding = Some(Outstanding {
-                seqs: seqs.clone(),
+                unread: unread.clone(),
                 to,
                 at,
             });
@@ -602,7 +611,7 @@ pub(crate) async fn fire<W: World>(
     });
     log(
         w,
-        unread,
+        count,
         if why.is_none() { "ok" } else { "failed" },
         why.as_deref(),
     );
@@ -612,7 +621,7 @@ pub(crate) async fn fire<W: World>(
             books,
             Taking {
                 thread: session.to_owned(),
-                seqs,
+                unread,
                 at,
                 resumed: false,
             },
@@ -623,7 +632,7 @@ pub(crate) async fn fire<W: World>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Taking {
     pub thread: String,
-    pub seqs: Vec<i64>,
+    pub unread: Vec<Unread>,
     pub at: i64,
     pub resumed: bool,
 }
@@ -656,7 +665,7 @@ pub(crate) fn watch<W: World>(w: &W, books: &Books, t: Taking) {
 fn set_untaken<W: World>(w: &W, t: &Taking, why: Option<String>) {
     let text = why.map(|s| kiwi_core::js::slice_to(&s, UNTAKEN_WHY_MAX).to_owned());
     if w.untaken(text.as_deref()) && text.is_some() {
-        log(w, t.seqs.len(), "failed", text.as_deref());
+        log(w, t.unread.len(), "failed", text.as_deref());
     }
 }
 
@@ -676,7 +685,7 @@ enum Left {
 async fn left<W: World>(w: &W, t: &Taking) -> Left {
     match w.unread().await {
         None => Left::Unknown,
-        Some(now) if t.seqs.iter().any(|s| now.contains(s)) => Left::Owed,
+        Some(now) if t.unread.iter().any(|u| now.contains(u)) => Left::Owed,
         Some(_) => Left::Read,
     }
 }
@@ -903,7 +912,7 @@ async fn resume_paused<W: World>(
         ),
         QueueStart::Failed { why } => ("failed", why.clone()),
     };
-    log(w, t.seqs.len(), result, Some(&why));
+    log(w, t.unread.len(), result, Some(&why));
     if let QueueStart::Failed { why } = started {
         set_untaken(
             w,
@@ -1213,7 +1222,7 @@ impl World for Live {
             .flatten()
     }
 
-    async fn unread(&self) -> Option<Vec<i64>> {
+    async fn unread(&self) -> Option<Vec<Unread>> {
         crate::seat_wake::unread(&self.runners, &self.home, &self.alias, &self.agent).await
     }
 
@@ -1487,7 +1496,7 @@ mod tests {
         now: i64,
         current: bool,
         record: Option<Value>,
-        unread: Option<Vec<i64>>,
+        unread: Option<Vec<Unread>>,
         exe: Result<String, String>,
         ran: Ran,
         runs: Vec<Vec<String>>,
@@ -1520,7 +1529,7 @@ mod tests {
                     record: Some(
                         json!({ "alias": "test", "as": "claude", "harness": "codex", "session": THREAD }),
                     ),
-                    unread: Some(vec![7]),
+                    unread: Some(messages(&[7])),
                     exe: Ok("/opt/codex/bin/codex".into()),
                     ran: Ran::Exited {
                         code: 0,
@@ -1609,7 +1618,7 @@ mod tests {
         async fn record(&self) -> Option<Value> {
             self.get(|s| s.record.clone())
         }
-        async fn unread(&self) -> Option<Vec<i64>> {
+        async fn unread(&self) -> Option<Vec<Unread>> {
             self.get(|s| s.unread.clone())
         }
         async fn exe(&self, _cmd: &str) -> Result<String, String> {
@@ -1674,10 +1683,14 @@ mod tests {
             .collect()
     }
 
+    fn messages(seqs: &[i64]) -> Vec<Unread> {
+        seqs.iter().copied().map(Unread::Message).collect()
+    }
+
     fn taking() -> Taking {
         Taking {
             thread: THREAD.into(),
-            seqs: vec![7],
+            unread: messages(&[7]),
             at: ms("2026-12-18T09:59:00Z"),
             resumed: false,
         }
@@ -1812,7 +1825,7 @@ mod tests {
         );
         let fake = Fake::new(home);
         let books = Books::default();
-        assert!(crate::seat_wake::wake(&fake, &books, vec![7], 0).await);
+        assert!(crate::seat_wake::wake(&fake, &books, messages(&[7]), 0).await);
         let runs = fake.get(|s| s.runs.clone());
         assert_eq!(
             runs,
@@ -1849,7 +1862,7 @@ mod tests {
                     "hold": { "holder": { "pid": pid, "started": started } } }),
         );
         let fake = Fake::new(home);
-        assert!(!crate::seat_wake::wake(&fake, &Books::default(), vec![7], 0).await);
+        assert!(!crate::seat_wake::wake(&fake, &Books::default(), messages(&[7]), 0).await);
         assert!(fake.get(|s| s.runs.is_empty()));
         assert!(rows(home).is_empty());
     }
@@ -1867,7 +1880,7 @@ mod tests {
         fake.set(|s| s.holder_hangs = true);
         let woke = tokio::time::timeout(
             Duration::from_secs(60),
-            crate::seat_wake::wake(&fake, &Books::default(), vec![7], 0),
+            crate::seat_wake::wake(&fake, &Books::default(), messages(&[7]), 0),
         )
         .await;
         assert_eq!(woke, Ok(true));
@@ -1915,7 +1928,7 @@ mod tests {
         opencode(home);
         let fake = Fake::new(home);
         fake.set(|s| s.exe = Ok("/opt/opencode".into()));
-        assert!(crate::seat_wake::wake(&fake, &Books::default(), vec![7, 8], 0).await);
+        assert!(crate::seat_wake::wake(&fake, &Books::default(), messages(&[7, 8]), 0).await);
         let mut want = wake_argv(WakeCommand::OpencodeApi, "ses_1", &prompt()).unwrap();
         want[0] = "/opt/opencode".into();
         assert_eq!(fake.get(|s| s.runs.clone()), vec![want]);
@@ -1938,9 +1951,9 @@ mod tests {
                 err: "no such session".into(),
             }
         });
-        assert!(crate::seat_wake::wake(&fake, &books, vec![7], 0).await);
+        assert!(crate::seat_wake::wake(&fake, &books, messages(&[7]), 0).await);
         assert_eq!(rows(home)[0][5..7], ["failed", "exit 1: no such session"]);
-        assert!(crate::seat_wake::wake(&fake, &books, vec![7, 8], 0).await);
+        assert!(crate::seat_wake::wake(&fake, &books, messages(&[7, 8]), 0).await);
         assert_eq!(fake.get(|s| s.runs.len()), 2);
     }
 
@@ -1952,7 +1965,7 @@ mod tests {
         let fake = Fake::new(home);
         fake.set(|s| s.panes = [not_now(), not_now(), Ok(())].into());
         let from = tokio::time::Instant::now();
-        assert!(crate::seat_wake::wake(&fake, &Books::default(), vec![7], 0).await);
+        assert!(crate::seat_wake::wake(&fake, &Books::default(), messages(&[7]), 0).await);
         assert!(from.elapsed() >= Duration::from_secs(20));
         assert_eq!(
             fake.get(|s| s.typed.clone()),
@@ -1980,7 +1993,7 @@ mod tests {
                 s.panes = [not_now()].into();
                 ended(s);
             });
-            assert!(crate::seat_wake::wake(&fake, &Books::default(), vec![7], 0).await);
+            assert!(crate::seat_wake::wake(&fake, &Books::default(), messages(&[7]), 0).await);
             assert_eq!(fake.get(|s| s.typed.len()), 1);
             assert!(rows(home).is_empty());
         }
@@ -1999,7 +2012,7 @@ mod tests {
             })]
             .into()
         });
-        assert!(crate::seat_wake::wake(&fake, &Books::default(), vec![7], 0).await);
+        assert!(crate::seat_wake::wake(&fake, &Books::default(), messages(&[7]), 0).await);
         assert_eq!(fake.get(|s| s.typed.len()), 1);
         assert_eq!(rows(home)[0][5..7], ["failed", "its tmux pane is gone"]);
     }
@@ -2011,16 +2024,16 @@ mod tests {
         agy(home);
         let fake = Fake::new(home);
         let books = Books::default();
-        assert!(crate::seat_wake::wake(&fake, &books, vec![7], 0).await);
-        fake.set(|s| s.unread = Some(vec![7, 8]));
+        assert!(crate::seat_wake::wake(&fake, &books, messages(&[7]), 0).await);
+        fake.set(|s| s.unread = Some(messages(&[7, 8])));
         let waiting = tokio::spawn({
             let (fake, books) = (fake.clone(), books.clone());
-            async move { crate::seat_wake::wake(&fake, &books, vec![7, 8], 0).await }
+            async move { crate::seat_wake::wake(&fake, &books, messages(&[7, 8]), 0).await }
         });
         tokio::time::sleep(Duration::from_secs(150)).await;
-        assert!(crate::seat_wake::wake(&fake, &books, vec![7, 8], 0).await);
+        assert!(crate::seat_wake::wake(&fake, &books, messages(&[7, 8]), 0).await);
         assert_eq!(fake.get(|s| s.typed.len()), 1);
-        fake.set(|s| s.unread = Some(vec![8]));
+        fake.set(|s| s.unread = Some(messages(&[8])));
         tokio::time::sleep(Duration::from_secs(61)).await;
         assert_eq!(fake.get(|s| s.typed.len()), 2);
         fake.set(|s| s.now += WAKE_OUTSTANDING_MS);
@@ -2040,10 +2053,10 @@ mod tests {
             }
         });
         let books = Books::default();
-        fire(&fake, &books, THREAD, &prompt(), vec![7]).await;
+        fire(&fake, &books, THREAD, &prompt(), messages(&[7])).await;
         let rows = rows(dir.path());
         assert_eq!(rows[0][5..7], ["failed", "exit 3: thread not found"]);
-        fire(&fake, &books, THREAD, &prompt(), vec![7]).await;
+        fire(&fake, &books, THREAD, &prompt(), messages(&[7])).await;
         assert_eq!(fake.get(|s| s.runs.len()), 2);
     }
 
@@ -2052,7 +2065,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake = Fake::new(dir.path());
         fake.set(|s| s.ran = Ran::Late(WAKE_RUN));
-        fire(&fake, &Books::default(), THREAD, &prompt(), vec![7]).await;
+        fire(&fake, &Books::default(), THREAD, &prompt(), messages(&[7])).await;
         assert_eq!(rows(dir.path())[0][5..7], ["failed", "no answer in 60 s"]);
     }
 
@@ -2172,7 +2185,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake = Fake::new(dir.path());
         fake.set(|s| s.exe = Err("codex not found on PATH".into()));
-        fire(&fake, &Books::default(), THREAD, &prompt(), vec![7]).await;
+        fire(&fake, &Books::default(), THREAD, &prompt(), messages(&[7])).await;
         assert!(fake.get(|s| s.runs.is_empty()));
         assert_eq!(
             rows(dir.path())[0][5..7],
@@ -2185,20 +2198,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake = Fake::new(dir.path());
         let books = Books::default();
-        fire(&fake, &books, THREAD, &prompt(), vec![7]).await;
-        fire(&fake, &books, THREAD, &prompt(), vec![7, 8]).await;
+        fire(&fake, &books, THREAD, &prompt(), messages(&[7])).await;
+        fire(&fake, &books, THREAD, &prompt(), messages(&[7, 8])).await;
         assert_eq!(fake.get(|s| s.runs.len()), 1);
         let rows1 = rows(dir.path());
         assert_eq!(rows1[1][5], "skipped");
         assert!(rows1[1][6].starts_with(&format!(
             "Kiwi queued a wake for thread {THREAD} at 10:00 UTC"
         )));
-        fire(&fake, &books, OTHER, &prompt(), vec![7]).await;
+        fire(&fake, &books, OTHER, &prompt(), messages(&[7])).await;
         assert_eq!(fake.get(|s| s.runs.len()), 2);
-        fire(&fake, &books, OTHER, &prompt(), vec![8]).await;
+        fire(&fake, &books, OTHER, &prompt(), messages(&[8])).await;
         assert_eq!(fake.get(|s| s.runs.len()), 3);
         fake.set(|s| s.now += WAKE_OUTSTANDING_MS);
-        fire(&fake, &books, OTHER, &prompt(), vec![8]).await;
+        fire(&fake, &books, OTHER, &prompt(), messages(&[8])).await;
         assert_eq!(fake.get(|s| s.runs.len()), 4);
     }
 
@@ -2207,7 +2220,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake = Fake::new(dir.path());
         let books = Books::default();
-        fire(&fake, &books, THREAD, &prompt(), vec![7]).await;
+        fire(&fake, &books, THREAD, &prompt(), messages(&[7])).await;
         fake.set(|s| s.unread = Some(vec![]));
         tokio::time::sleep(Duration::from_millis(1_100)).await;
         assert_eq!(fake.get(|s| s.untaken.clone()), None);
@@ -2224,7 +2237,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake = Fake::new(dir.path());
         let books = Books::default();
-        fire(&fake, &books, THREAD, &prompt(), vec![7]).await;
+        fire(&fake, &books, THREAD, &prompt(), messages(&[7])).await;
         let watch = books
             .with("test/claude", |b| b.taking.clone())
             .flatten()
@@ -2301,7 +2314,7 @@ mod tests {
         );
         assert_eq!(check_take(&fake, taking()).await, Take::Again(taking()));
         assert_eq!(rows(dir.path()).len(), 1);
-        fake.set(|s| s.unread = Some(vec![9]));
+        fake.set(|s| s.unread = Some(messages(&[9])));
         assert_eq!(check_take(&fake, taking()).await, Take::Settled);
         assert_eq!(fake.get(|s| s.untaken.clone()), None);
     }

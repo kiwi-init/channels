@@ -1778,6 +1778,9 @@ async fn join_code(
         Some(opened),
         kimi_session.as_deref(),
     );
+    if let Some(h) = shared.agent(&alias, &name) {
+        h.tell(crate::agent::Ctl::Announce);
+    }
     if may_post {
         let real = here::real_session(who);
         let _ = s.refresh_card(store, &detected, &given, real).await;

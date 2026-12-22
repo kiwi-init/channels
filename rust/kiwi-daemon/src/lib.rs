@@ -246,11 +246,17 @@ impl Shared {
             agent: row.agent.clone(),
         };
         // Docs are followed only for a seat something can wake: a harness the daemon
-        // starts, or a session's listen hook.
+        // starts, a session's listen hook, or a command that prompts a joined session.
         let me = self.me.clone();
         let (alias, agent, harness) = (row.channel.clone(), row.agent.clone(), row.harness.clone());
+        let state = h.state.clone();
         let wanted = move || {
             harness != "none"
+                || state.lock().is_ok_and(|s| {
+                    s.wake
+                        .and_then(kiwi_core::wake::WakeVia::parse)
+                        .is_some_and(kiwi_core::wake::WakeVia::is_command)
+                })
                 || me.upgrade().is_some_and(|s| {
                     hooks::daemon_listeners(&s)
                         .iter()

@@ -132,6 +132,17 @@ impl WakeVia {
     pub fn parse(s: &str) -> Option<WakeVia> {
         WAKE_VIA.into_iter().find(|v| v.as_str() == s)
     }
+
+    pub fn is_command(self) -> bool {
+        matches!(
+            self,
+            WakeVia::CodexQueue
+                | WakeVia::OpencodeApi
+                | WakeVia::Webhook
+                | WakeVia::KimiServer
+                | WakeVia::TmuxTyping
+        )
+    }
 }
 
 impl From<WakeCommand> for WakeVia {
