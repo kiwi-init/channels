@@ -5,6 +5,7 @@ use super::shown::{Looks, Started, UnknownStart};
 use super::state::{Session, View};
 use crate::hooks::config as cfgf;
 use crate::hooks::here;
+use crate::hooks::procs;
 use crate::hooks::seats;
 use crate::hooks::snapshot;
 use crate::store::Store;
@@ -82,6 +83,7 @@ struct Holder {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Left {
     number: i64,
+    session: Option<String>,
     path: Option<String>,
     saved: bool,
 }
@@ -161,10 +163,11 @@ impl Record {
         }
     }
 
-    fn leave(&mut self, number: i64, path: Option<String>) {
+    fn leave(&mut self, number: i64, holder: Holder) {
         self.left.push(Left {
             number,
-            path,
+            session: holder.session,
+            path: holder.path,
             saved: false,
         });
         let over = self.left.len().saturating_sub(PAST_ASSIGNMENTS_KEPT);
@@ -182,16 +185,29 @@ impl Record {
         id
     }
 
+    fn close(&mut self, accepted: Option<i64>) {
+        let Some(holder) = self.holder.take() else {
+            return;
+        };
+        let number = match holder.stage {
+            Stage::Held { number } => Some(number),
+            Stage::Asked { .. } => accepted,
+        };
+        if let Some(number) = number {
+            self.leave(number, holder);
+        }
+    }
+
     fn settle(&mut self, task: &Task, current: Option<i64>, accepted: Option<i64>) -> bool {
         let Some(holder) = self.holder.clone() else {
             return false;
         };
         let mine = task.assigned.as_ref().and_then(|a| a.hold.as_deref()) == Some(&holder.hold);
-        match (holder.stage, current) {
+        match (holder.stage.clone(), current) {
             (Stage::Held { number }, Some(now)) if number == now => false,
             (Stage::Held { number }, _) => {
                 self.holder = None;
-                self.leave(number, holder.path);
+                self.leave(number, holder);
                 false
             }
             (Stage::Asked { .. }, Some(now)) if mine => {
@@ -205,7 +221,7 @@ impl Record {
                 self.held(holder.session.as_deref());
                 self.holder = None;
                 if let Some(number) = accepted {
-                    self.leave(number, holder.path);
+                    self.leave(number, holder);
                 }
                 true
             }
@@ -329,13 +345,10 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
             me = ask.me
         ));
     }
-    if let Some(Holder {
-        stage: Stage::Held { number },
-        path,
-        ..
-    }) = record.holder.clone()
+    if let Some(holder) = record.holder.clone()
+        && let Stage::Held { number } = holder.stage
     {
-        record.leave(number, path);
+        record.leave(number, holder);
     }
     let id = pending.unwrap_or_else(|| record.ask(who, ask.path, Some(on)));
     Next::Hold { id, on }
@@ -714,24 +727,26 @@ impl Session {
         let me = self.me().to_string();
         for (id, mut record) in open {
             let before = record.clone();
-            match view.state.tasks.get(&id) {
-                Some(task) if view.state.numbered.is_some() => {
-                    let current =
-                        assignment_of(view.state.numbered, task).filter(|_| owned_by(task, &me));
-                    let accepted = record
-                        .holder
-                        .as_ref()
-                        .and_then(|h| accepted_hold(&view, &me, &h.hold));
-                    record.settle(task, current, accepted);
-                    let mut kept = vec![];
-                    for left in std::mem::take(&mut record.left) {
-                        kept.extend(self.save_left(store, task, left).await);
+            let task = view.state.tasks.get(&id);
+            if view.state.numbered.is_none() {
+                record.holder = None;
+                record.left.clear();
+            } else {
+                let accepted = record
+                    .holder
+                    .as_ref()
+                    .and_then(|h| accepted_hold(&view, &me, &h.hold));
+                match task {
+                    Some(task) => {
+                        let current = assignment_of(view.state.numbered, task)
+                            .filter(|_| owned_by(task, &me));
+                        record.settle(task, current, accepted);
                     }
-                    record.left = kept;
+                    None => record.close(accepted),
                 }
-                _ => {
-                    record.holder = None;
-                    record.left.clear();
+                for left in std::mem::take(&mut record.left) {
+                    let kept = self.save_left(store, id, task, left).await;
+                    record.left.extend(kept);
                 }
             }
             if record != before {
@@ -740,10 +755,29 @@ impl Session {
         }
     }
 
-    async fn save_left(&mut self, store: &Store, task: &Task, mut left: Left) -> Option<Left> {
+    async fn has_ended(&self, session: Option<&str>) -> bool {
+        let Some(session) = session.map(str::to_string) else {
+            return false;
+        };
+        let (home, alias, me) = (self.home.clone(), self.alias.clone(), self.me().to_string());
+        crate::codex_queue::on_blocking_pool(move || {
+            cfgf::load(&home)
+                .is_ok_and(|cfg| !seats::runs(&cfg, &alias, &me, &session, &procs::System))
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    async fn save_left(
+        &mut self,
+        store: &Store,
+        id: i64,
+        task: Option<&Task>,
+        mut left: Left,
+    ) -> Option<Left> {
         let past = task
-            .past
-            .iter()
+            .and_then(|t| t.past.as_ref())
+            .into_iter()
             .flatten()
             .find(|p| p.seq == left.number && p.owner == self.me());
         let path = left
@@ -751,25 +785,29 @@ impl Session {
             .clone()
             .or_else(|| Some(past?.snapshot.as_ref()?.path.clone()))
             .filter(|p| Path::new(p).is_dir())?;
+        left.path = Some(path.clone());
+        let over = task.is_none_or(|t| t.state == TaskState::Done);
+        let ended = over && self.has_ended(left.session.as_deref()).await;
         let Some(tree) = snapshot::tree_at(&path).await else {
             return Some(left);
         };
         if left.saved && tree.branch.is_some() {
-            return Some(left);
+            return (!ended).then_some(left);
         }
         let name = format!(
             "refs/kiwi/left/{}/{}-{}",
             ref_part(&self.alias, &self.access.room),
-            task_id(task.id),
+            task_id(id),
             left.number
         );
         if !snapshot::keep_commit(&path, &name, &tree.head).await {
             return Some(left);
         }
-        if task.state == TaskState::Done {
+        if ended {
             return None;
         }
-        if left.saved {
+        if left.saved || over {
+            left.saved = true;
             return Some(left);
         }
         let Some(facts) = snapshot::facts_at(&path).await else {
@@ -782,9 +820,9 @@ impl Session {
                     .is_some_and(|old| snapshot::same_as(old, &facts))
         });
         if !told {
-            let mut ev = snapshot::event_of(task.id, &facts);
+            let mut ev = snapshot::event_of(id, &facts);
             ev["on"] = json!(left.number);
-            let body = format!("{}: the work left in {path}", task_id(task.id));
+            let body = format!("{}: the work left in {path}", task_id(id));
             let payload = event_payload(self.me(), ev, &body, &[], None, crate::store::now_ms());
             if self.send(store, payload, &Post::default()).await.is_err() {
                 return Some(left);

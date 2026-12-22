@@ -743,6 +743,95 @@ async fn later_commits_of_a_replaced_session_stay_recoverable_too() {
     assert_eq!(w.head().await, head, "the channel hears of it once");
 }
 
+async fn commits_after_the_task_is_over(deleted: bool) {
+    let w = World::new().await;
+    std::fs::create_dir(w.folder()).unwrap();
+    w.git(&["init", "-q"]);
+    w.commits("start");
+    let t = w.add("ann").await;
+    w.seat("ann1").starts(t).await;
+    let number = w.task(t).await.assigned.unwrap().seq;
+    w.git(&["checkout", "-q", "--detach"]);
+    w.commits("first");
+    w.give(t, Some("bob")).await;
+    let end = if deleted {
+        json!({ "op": "task.delete", "task": t })
+    } else {
+        done(t)
+    };
+    w.seat("jon").sends(end).await.unwrap();
+    let before = w.head().await;
+    let name = format!("refs/kiwi/left/ch-ROOM/T{t}-{number}");
+    let looks = async || {
+        let mut ann = w.seat("ann2");
+        ann.session.look_again();
+        ann.session.save_left_work(&w.store).await;
+        ann.session.hold_record(&w.store, t).unwrap().left.len()
+    };
+    assert_eq!(looks().await, 1);
+    let second = w.commits("second");
+    assert_eq!(looks().await, 1);
+    w.git(&["checkout", "-q", "main"]);
+    assert_eq!(looks().await, 1);
+    w.git(&["reflog", "expire", "--expire=now", "--all"]);
+    w.git(&["gc", "-q", "--prune=now"]);
+    assert_eq!(w.git(&["rev-parse", &name]), second);
+
+    w.git(&["checkout", "-q", "--detach", &second]);
+    let last = w.commits("last");
+    let binds = json!([{ "alias": "ch", "as": "ann", "session": "ann2" }]);
+    let config = json!({ "channels": {}, "bindings": { "/w": binds } });
+    std::fs::write(w.dir.path().join("config.json"), config.to_string()).unwrap();
+    assert_eq!(looks().await, 0, "the session ended: one last look");
+    assert_eq!(w.git(&["rev-parse", &name]), last);
+    w.commits("by somebody else");
+    looks().await;
+    assert_eq!(w.git(&["rev-parse", &name]), last);
+    assert_eq!(w.head().await, before, "nothing more is sent");
+}
+
+#[tokio::test]
+async fn commits_after_a_finished_task_stay_recoverable_until_their_session_ends() {
+    commits_after_the_task_is_over(false).await;
+}
+
+#[tokio::test]
+async fn commits_after_a_deleted_task_stay_recoverable_until_their_session_ends() {
+    commits_after_the_task_is_over(true).await;
+}
+
+#[test]
+fn a_session_runs_while_its_seat_or_its_process_does() {
+    let me = std::process::id();
+    let started = procs::Procs::start(&procs::System, me);
+    let live = json!({ "pid": me, "started": started });
+    let dead = json!({ "pid": me, "started": "another process" });
+    let runs = |more: Value| {
+        let mut bind = json!({ "alias": "ch", "as": "ann", "session": "ann1" });
+        let more = more.as_object().unwrap().clone();
+        bind.as_object_mut().unwrap().extend(more);
+        let cfg = json!({ "bindings": { "/w": bind } });
+        seats::runs(
+            cfg.as_object().unwrap(),
+            "ch",
+            "ann",
+            "ann1",
+            &procs::System,
+        )
+    };
+    assert!(runs(json!({})));
+    assert!(runs(live.clone()));
+    assert!(!runs(dead.clone()));
+    assert!(!runs(json!({ "session": "ann2" })));
+    let hold = |holder: &Value| json!({ "hold": { "key": "k", "holder": holder } });
+    assert!(runs(hold(&live)));
+    assert!(!runs(hold(&dead)));
+    let mut between_turns = hold(&live);
+    between_turns["pid"] = dead["pid"].clone();
+    between_turns["started"] = dead["started"].clone();
+    assert!(runs(between_turns));
+}
+
 #[tokio::test]
 async fn a_hold_from_outside_git_learns_its_folder_later() {
     let w = World::new().await;
