@@ -51,6 +51,10 @@ pub fn arg<'a>(c: &'a CmdParams, k: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
+pub fn count(c: &CmdParams, k: &str) -> Option<usize> {
+    usize::try_from(c.args.get(k)?.as_u64()?).ok()
+}
+
 /// The `i`th positional argument.
 pub fn pos(c: &CmdParams, i: usize) -> Option<&str> {
     c.args

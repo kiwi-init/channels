@@ -233,8 +233,10 @@ name = "channels"
 version = "0.0.0"
 dependencies = [
  "kiwi-cli",
+ "kiwi-core",
  "kiwi-daemon",
  "kiwi-ipc",
+ "kiwi-proto",
  "serde_json",
  "tempfile",
 ]

@@ -4,7 +4,7 @@
 //! (POST a prompt to that server), a routine webhook (grok-bot), OpenCode's service, typing into
 //! its tmux pane (wake_pane.rs) and Codex's queue (codex_queue.rs). Each wake is a wake.log row.
 
-use crate::agent::{WAKE_DELAY, WAKE_GAP};
+use crate::agent::{JoinedActivity, WAKE_DELAY, WAKE_GAP};
 use crate::codex_queue::{Books, Flight, World, key_of, ran_why};
 use crate::hooks::config::Config;
 use crate::hooks::procs::Env;
@@ -14,6 +14,7 @@ use kiwi_core::wake::{
     wake_prompt, wake_words,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::time::Duration;
 
 const WAKE_RUN: Duration = Duration::from_secs(60);
@@ -25,12 +26,6 @@ pub(crate) fn one_line(text: &str) -> String {
 
 /// TS seatRecordFor: the seat's newest record in config.json's bindings.
 pub(crate) fn record_for(cfg: &Config, alias: &str, agent: &str) -> Option<Value> {
-    let when = |r: &Value| {
-        r.get("seen")
-            .or_else(|| r.get("at"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0)
-    };
     cfg.get("bindings")?
         .as_object()?
         .values()
@@ -46,6 +41,38 @@ pub(crate) fn record_for(cfg: &Config, alias: &str, agent: &str) -> Option<Value
             Some(b) if when(&b) >= when(&r) => Some(b),
             _ => Some(r),
         })
+}
+
+fn when(r: &Value) -> i64 {
+    r.get("seen")
+        .or_else(|| r.get("at"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+pub(crate) type SeatRecords = HashMap<(String, String), Value>;
+
+pub(crate) fn records_by_seat(cfg: &Config) -> SeatRecords {
+    let mut newest = SeatRecords::new();
+    let bindings = cfg.get("bindings").and_then(Value::as_object);
+    for r in bindings
+        .into_iter()
+        .flat_map(|b| b.values())
+        .flat_map(|v| match v {
+            Value::Array(xs) => xs.as_slice(),
+            x => std::slice::from_ref(x),
+        })
+    {
+        let said = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_owned);
+        let (Some(alias), Some(agent)) = (said("alias"), said("as")) else {
+            continue;
+        };
+        let seat = newest.entry((alias, agent)).or_insert_with(|| r.clone());
+        if when(r) > when(seat) {
+            *seat = r.clone();
+        }
+    }
+    newest
 }
 
 fn daemon_env() -> Env {
@@ -107,32 +134,44 @@ async fn post_wake(
     }
 }
 
-/// What a joined seat hasn't read, for a wake: nothing once it was ended or stopped. None
-/// when that can't be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Unread {
+    Message(i64),
+    Doc(String),
+}
+
+/// What a joined seat hasn't read, messages and lines in shared docs, for a wake: nothing
+/// once it was ended or stopped. None when that can't be read.
 pub(crate) async fn unread(
     runners: &crate::runner_live::Runners,
     home: &std::path::Path,
     alias: &str,
     agent: &str,
-) -> Option<Vec<i64>> {
+) -> Option<Vec<Unread>> {
     let wanted = tokio::time::timeout(
         crate::codex_queue::UNREAD_CHECK,
         runners.wanted(alias, agent),
     )
     .await
     .ok()??;
-    let Some(at) = wanted.ended else {
-        return Some(wanted.seqs);
-    };
     let (home, alias, agent) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
-    let back = crate::codex_queue::off_thread(move || {
-        let cfg = crate::hooks::config::load(&home).ok()?;
-        let record = record_for(&cfg, &alias, &agent)?;
-        Some(back_since(&record, at, &crate::hooks::procs::System))
+    crate::codex_queue::off_thread(move || {
+        let gone = wanted.ended.is_some_and(|at| {
+            !crate::hooks::config::load(&home)
+                .ok()
+                .and_then(|cfg| record_for(&cfg, &alias, &agent))
+                .is_some_and(|r| back_since(&r, at, &crate::hooks::procs::System))
+        });
+        if gone {
+            return vec![];
+        }
+        let docs = crate::doc_wakes::DocWakes::new(&home, &alias, &agent).pending();
+        let messages = wanted.seqs.into_iter().map(Unread::Message);
+        messages
+            .chain(docs.into_iter().map(|w| Unread::Doc(w.block)))
+            .collect()
     })
-    .await?
-    .unwrap_or(false);
-    Some(if back { wanted.seqs } else { vec![] })
+    .await
 }
 
 fn back_since(record: &Value, ended: i64, procs: &dyn crate::hooks::procs::Procs) -> bool {
@@ -141,17 +180,17 @@ fn back_since(record: &Value, ended: i64, procs: &dyn crate::hooks::procs::Procs
 
 /// Wake a joined seat (no harness the daemon runs) that has `unread` new lines, when its
 /// record names a way this port knows. Returns whether it tried.
-pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor: i64) -> bool {
+pub(crate) async fn wake<W: World>(w: &W, books: &Books, unread: Vec<Unread>, cursor: i64) -> bool {
     let mut flight = None;
-    let mut seqs = seqs;
+    let mut unread = unread;
     loop {
-        let mut wait = match attempt(w, books, &mut flight, seqs, cursor).await {
+        let mut wait = match attempt(w, books, &mut flight, unread, cursor).await {
             Attempt::NoWay => return false,
             Attempt::Done if flight.as_ref().is_none_or(Flight::lands) => return true,
             Attempt::Done => WAKE_GAP,
             Attempt::Later(wait) => wait,
         };
-        seqs = loop {
+        unread = loop {
             tokio::time::sleep(wait).await;
             if !w.current() {
                 return true;
@@ -176,11 +215,11 @@ async fn attempt<W: World>(
     w: &W,
     books: &Books,
     flight: &mut Option<Flight>,
-    seqs: Vec<i64>,
+    unread: Vec<Unread>,
     cursor: i64,
 ) -> Attempt {
     let (home, alias, agent) = (w.home(), w.alias(), w.agent());
-    let unread = seqs.len();
+    let count = unread.len();
     let env = daemon_env();
     let prepared = {
         let (home, alias, agent, env) = (
@@ -213,7 +252,7 @@ async fn attempt<W: World>(
                 alias,
                 agent,
                 via,
-                unread: i64::try_from(unread).unwrap_or(i64::MAX),
+                unread: i64::try_from(count).unwrap_or(i64::MAX),
                 result,
                 why,
                 cursor,
@@ -231,7 +270,7 @@ async fn attempt<W: World>(
     let prompt = wake_prompt(alias, agent);
     let (word, why) = match via {
         WakeCommand::CodexQueue => {
-            crate::codex_queue::fire(w, books, &session, &prompt, seqs).await;
+            crate::codex_queue::fire(w, books, &session, &prompt, unread).await;
             return Attempt::Done;
         }
         WakeCommand::KimiServer => {
@@ -247,7 +286,7 @@ async fn attempt<W: World>(
                 hook.as_ref().unwrap_or(&Value::Null),
                 alias,
                 agent,
-                unread,
+                count,
                 &prompt,
             )
             .await,
@@ -262,7 +301,7 @@ async fn attempt<W: World>(
             }
             let word = WakeVia::from(via).as_str();
             let to = format!("{word} {session}");
-            if books.waits_to_be_read(&key, &to, &seqs, w.now()) {
+            if books.waits_to_be_read(&key, &to, &unread, w.now()) {
                 return Attempt::Later(WAKE_GAP);
             }
             let why = if via == WakeCommand::TmuxTyping {
@@ -277,7 +316,7 @@ async fn attempt<W: World>(
                 return Attempt::Done;
             }
             if why.is_none() {
-                books.handed(&key, to, seqs, w.now());
+                books.handed(&key, to, unread, w.now());
             }
             (word, why)
         }
@@ -427,32 +466,83 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
     pulled_path(&path, seat.as_ref(), attached)
 }
 
-pub fn joined_reach(shared: &crate::Shared, alias: &str, agent: &str) -> crate::agent::JoinedReach {
-    joined_reach_with(shared, alias, agent, &crate::hooks::procs::System)
+pub fn joined_activity(
+    shared: &crate::Shared,
+    reads: &crate::joined_activity::Reads,
+    env: &crate::joined_activity::Env,
+    alias: &str,
+    agent: &str,
+) -> JoinedActivity {
+    let run = shared.held.lock().is_ok_and(|h| {
+        h.iter().any(|(_, l)| {
+            let said = |k: &str| l.get(k).and_then(Value::as_str);
+            said("kind") == Some("runner")
+                && said("channel") == Some(alias)
+                && said("agent") == Some(agent)
+        })
+    });
+    let Some(records) = reads.records(&shared.home).filter(|_| !run) else {
+        return JoinedActivity::Reported;
+    };
+    JoinedActivity::Read(
+        records
+            .get(&(alias.to_owned(), agent.to_owned()))
+            .and_then(|r| reads.now(&shared.home, r, env, &crate::hooks::procs::System)),
+    )
+}
+
+pub fn joined_reach(
+    shared: &crate::Shared,
+    alias: &str,
+    agent: &str,
+    working: bool,
+) -> crate::agent::JoinedReach {
+    joined_reach_with(shared, alias, agent, working, &crate::hooks::procs::System)
 }
 
 fn joined_reach_with(
     shared: &crate::Shared,
     alias: &str,
     agent: &str,
+    working: bool,
     procs: &dyn crate::hooks::procs::Procs,
 ) -> crate::agent::JoinedReach {
     let cfg = crate::hooks::config::load(&shared.home).unwrap_or_default();
     let path = joined_path(shared, alias, agent);
     let via =
         kiwi_core::wake::via_of(&path).filter(|_| crate::hooks::reach::wake_on(&cfg, alias, agent));
-    let session_runs = !matches!(path, WakePath::None { .. })
-        && record_for(&cfg, alias, agent).is_some_and(|r| record_runs(&r, procs));
+    let heard = working || !matches!(path, WakePath::None { .. });
+    let session_runs = record_for(&cfg, alias, agent).is_some_and(|r| {
+        if pid_of(&r).is_some() {
+            heard && record_runs(&r, procs)
+        } else {
+            working && writes_without_a_pid(&r)
+        }
+    });
     crate::agent::JoinedReach { via, session_runs }
 }
 
-fn record_runs(r: &Value, procs: &dyn crate::hooks::procs::Procs) -> bool {
-    let Some(pid) = r
-        .get("pid")
+fn writes_without_a_pid(r: &Value) -> bool {
+    let said = |k: &str| r.get(k).and_then(Value::as_str);
+    match (said("harness"), said("session")) {
+        (Some("grok"), _) => true,
+        (Some("codex"), Some(thread)) => {
+            let home = crate::loops::codex::codex_home(&std::env::vars().collect());
+            crate::codex_queue::writing(&home, thread, crate::store::now_ms())
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn pid_of(r: &Value) -> Option<u32> {
+    r.get("pid")
         .and_then(Value::as_u64)
         .and_then(|p| u32::try_from(p).ok())
         .filter(|p| *p > 0)
-    else {
+}
+
+pub(crate) fn record_runs(r: &Value, procs: &dyn crate::hooks::procs::Procs) -> bool {
+    let Some(pid) = pid_of(r) else {
         return false;
     };
     if !procs.alive(pid) {
@@ -516,16 +606,18 @@ mod tests {
         let gone = FakeProcs::default();
         let record = json!({ "alias": "main", "as": "wren", "harness": "codex", "session": "t1", "pid": 41, "started": "s41", "at": 1 });
         bound(home.path(), record.clone());
-        let reach = joined_reach_with(&d.shared, "main", "wren", &live);
+        let reach = joined_reach_with(&d.shared, "main", "wren", false, &live);
         assert_eq!(reach.via, Some(WakeVia::CodexQueue));
         assert!(reach.session_runs);
-        assert!(!joined_reach_with(&d.shared, "main", "wren", &gone).session_runs);
+        assert!(!joined_reach_with(&d.shared, "main", "wren", false, &gone).session_runs);
         let mut sessionless = record;
         sessionless["session"] = Value::Null;
         bound(home.path(), sessionless);
-        let reach = joined_reach_with(&d.shared, "main", "wren", &live);
+        let reach = joined_reach_with(&d.shared, "main", "wren", false, &live);
         assert_eq!(reach.via, None);
         assert!(!reach.session_runs);
+        assert!(joined_reach_with(&d.shared, "main", "wren", true, &live).session_runs);
+        assert!(!joined_reach_with(&d.shared, "main", "wren", true, &gone).session_runs);
         d.shared.stop();
         d.wait().await;
     }
@@ -547,7 +639,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let reach = joined_reach_with(&d.shared, "main", "wren", &live);
+        let reach = joined_reach_with(&d.shared, "main", "wren", false, &live);
         assert_eq!(reach.via, None);
         assert!(reach.session_runs);
         d.shared.stop();

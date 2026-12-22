@@ -22,11 +22,13 @@ mod home;
 pub mod hooks;
 pub mod host;
 pub mod invite;
+mod joined_activity;
 pub mod keys;
 pub mod kits;
 pub mod live;
 pub mod lock;
 pub mod loops;
+mod mcode;
 pub mod minisign;
 mod mux;
 pub mod pairing;
@@ -247,11 +249,17 @@ impl Shared {
             agent: row.agent.clone(),
         };
         // Docs are followed only for a seat something can wake: a harness the daemon
-        // starts, or a session's listen hook.
+        // starts, a session's listen hook, or a command that prompts a joined session.
         let me = self.me.clone();
         let (alias, agent, harness) = (row.channel.clone(), row.agent.clone(), row.harness.clone());
+        let state = h.state.clone();
         let wanted = move || {
             harness != "none"
+                || state.lock().is_ok_and(|s| {
+                    s.wake
+                        .and_then(kiwi_core::wake::WakeVia::parse)
+                        .is_some_and(kiwi_core::wake::WakeVia::is_command)
+                })
                 || me.upgrade().is_some_and(|s| {
                     hooks::daemon_listeners(&s)
                         .iter()
@@ -660,6 +668,24 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
     }
+    let served = std::thread::Builder::new()
+        .name("daemon".into())
+        .stack_size(STACK_BYTES)
+        .spawn(move || serve(home, old));
+    match served {
+        Ok(t) => t
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(e) => {
+            eprintln!("kiwi daemon: {e}");
+            1
+        }
+    }
+}
+
+const STACK_BYTES: usize = 8 * 1024 * 1024;
+
+fn serve(home: PathBuf, old: Option<PathBuf>) -> i32 {
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

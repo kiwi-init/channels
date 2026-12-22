@@ -6,6 +6,7 @@
 //! or past its deadline it prints nothing on stdout and exits 0.
 
 use crate::client::{Conn, Error};
+use crate::reconnect::{self, Patience};
 use kiwi_ipc::HookParams;
 use serde_json::{Map, Value, json, value::RawValue};
 use std::io::{IsTerminal, Read, Write};
@@ -47,7 +48,7 @@ pub fn deadline(event: &str, harness: Option<&str>, raw_input: &str) -> Option<u
 }
 
 /// `args` is everything after `hook`.
-pub fn run(args: &[String], wants_daemon: fn(&Path, &HookParams) -> bool) -> i32 {
+pub fn run(args: &[String], alone: &crate::Alone) -> i32 {
     if std::env::var_os(IN_HOOK_ENV).is_some() || std::env::var_os(IN_HOOK_ENV_OLD).is_some() {
         return 0;
     }
@@ -116,11 +117,15 @@ pub fn run(args: &[String], wants_daemon: fn(&Path, &HookParams) -> bool) -> i32
     params.push_str(",\"env\":");
     params.push_str(&serde_json::to_string(&crate::request::env()).unwrap_or_else(|_| "{}".into()));
 
+    let asked = || serde_json::from_str::<HookParams>(&format!("{{{params}}}"));
+    let session_up: Box<dyn Fn() -> bool> = match (event == LISTEN).then(asked) {
+        Some(Ok(p)) => (alone.session_up)(&p),
+        _ => Box::new(|| true),
+    };
     let conn = match Conn::open(None) {
         Err(Error::NoDaemon(_)) => {
             let home = crate::client::home();
-            let asked = serde_json::from_str::<HookParams>(&format!("{{{params}}}"));
-            if !asked.is_ok_and(|p| wants_daemon(&home, &p))
+            if !asked().is_ok_and(|p| (alone.wants_daemon)(&home, &p))
                 || crate::daemon::start_in(Some(&home)).is_err()
             {
                 return 0;
@@ -130,8 +135,13 @@ pub fn run(args: &[String], wants_daemon: fn(&Path, &HookParams) -> bool) -> i32
         r => r,
     };
     let reply = conn.and_then(|mut c| {
-        let id = c.send_raw("hook", &params)?;
-        c.answer(id, |_| {})
+        if event == LISTEN {
+            let sock = kiwi_ipc::socket_path(&crate::client::home());
+            let open = || Conn::open(None);
+            listen(c, open, &sock, &params, Patience::DAEMON, session_up)
+        } else {
+            ask(&mut c, &params)
+        }
     });
     match reply {
         Ok(r) => emit(event, &r),
@@ -143,6 +153,29 @@ pub fn run(args: &[String], wants_daemon: fn(&Path, &HookParams) -> bool) -> i32
                 e.line()
             );
             0
+        }
+    }
+}
+
+fn ask(conn: &mut Conn, params: &str) -> Result<Map<String, Value>, Error> {
+    let id = conn.send_raw("hook", params)?;
+    conn.answer(id, |_| {})
+}
+
+fn listen(
+    mut conn: Conn,
+    mut open: impl FnMut() -> Result<Conn, Error>,
+    sock: &Path,
+    params: &str,
+    patience: Patience,
+    session_up: impl Fn() -> bool,
+) -> Result<Map<String, Value>, Error> {
+    loop {
+        match ask(&mut conn, params) {
+            Err(Error::Io(_)) => {
+                conn = reconnect::wait_for(&mut open, sock, patience, &session_up)?;
+            }
+            answer => return answer,
         }
     }
 }
@@ -329,5 +362,33 @@ mod tests {
         let exit: Map<String, Value> =
             serde_json::from_str(r#"{"ok":true,"answers":[],"exit":2}"#).unwrap();
         assert_eq!(emit("listen", &exit), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_listen_that_lost_its_daemon_gives_up_at_the_limit() {
+        use std::os::unix::net::UnixListener;
+        let dir = std::env::temp_dir().join(format!("kiwi-cli-hook-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("daemon.sock");
+        let l = UnixListener::bind(&sock).unwrap();
+        let conn = Conn::open_at(&dir, &sock, None).unwrap();
+        drop(l.accept().unwrap());
+        drop(l);
+        std::fs::remove_file(&sock).unwrap();
+        let limit = Duration::from_millis(60);
+        let patience = Patience {
+            first: Duration::from_millis(1),
+            most: Duration::from_millis(5),
+            limit,
+        };
+        let since = std::time::Instant::now();
+        let open = || Conn::open_at(&dir, &sock, None);
+        let got = listen(conn, open, &sock, "", patience, || true);
+        assert!(matches!(got, Err(Error::NoDaemon(_))));
+        assert!(since.elapsed() >= limit);
+        assert!(since.elapsed() < Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
