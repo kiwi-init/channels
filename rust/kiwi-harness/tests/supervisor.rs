@@ -19,6 +19,10 @@ struct World {
     seen: Vec<SupEvent>,
 }
 
+fn outside_env() -> impl Iterator<Item = (String, String)> {
+    std::env::vars().filter(|(k, _)| !k.starts_with("KIWI_") && !k.starts_with("CHANNELS_"))
+}
+
 fn knobs() -> Knobs {
     Knobs {
         park_after: Some(Duration::from_millis(400)),
@@ -51,7 +55,7 @@ impl World {
         let mut spec = SessionSpec::new(kind, FAKE, &self.dir, "");
         let log = self.log_path();
         spec.env = agent_env(
-            std::env::vars(),
+            outside_env(),
             &[("FAKE_LOG", log.to_str().unwrap()), ("KIWI_AS", agent)],
             None,
         );
@@ -476,8 +480,8 @@ async fn codex_agents_of_different_channels_keep_their_own_identity_on_one_serve
     let agents = ["wren", "otter", "finch"];
     for (agent, session) in agents.into_iter().zip([None, None, Some("th-old")]) {
         let mut spec = w.spec(HarnessKind::Codex, agent);
-        spec.env
-            .retain(|(k, _)| !k.starts_with("KIWI_") && !k.starts_with("CHANNELS_"));
+        spec.env.retain(|(k, _)| k != "KIWI_AS");
+        spec.env.push(("FAKE_LOG_IDENTITY".into(), "1".into()));
         spec.env.push(("CHANNELS_HOME".into(), "/kiwi".into()));
         spec.env.extend(identity(agent));
         w.sup
@@ -567,7 +571,7 @@ async fn an_interactive_harness_in_a_tmux_pane_is_typed_to_and_its_turn_end_seen
     );
     spec.settle = Duration::from_millis(300);
     spec.env = agent_env(
-        std::env::vars(),
+        outside_env(),
         &[("FAKE_LOG", w.log_path().to_str().unwrap())],
         None,
     );

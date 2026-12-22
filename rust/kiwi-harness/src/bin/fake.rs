@@ -83,7 +83,9 @@ fn main() {
     } else {
         "acp"
     };
+    let told = std::env::var_os("FAKE_LOG_IDENTITY").is_some();
     let kiwi: serde_json::Map<String, Value> = std::env::vars()
+        .filter(|_| told)
         .filter(|(k, _)| k.starts_with("KIWI_") || k.starts_with("CHANNELS_"))
         .map(|(k, v)| (k, json!(v)))
         .collect();
