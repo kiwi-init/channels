@@ -46,7 +46,7 @@ describe("one function says what an agent's state is", () => {
 
   test("in a channel, the coordinator's end counts until the agent takes a turn", () => {
     const facts = [{ key: "ended.win", value: "done", by: "lead", at: 100 }]
-    const turns = [{ seq: 1, at: 120, seat: "win", session: "s", commit: null }]
+    const turns = [90, 120].map((at) => ({ seq: at, at, seat: "win", session: `s${at}`, commit: null }))
     expect(stateIn({ facts }, agent(), NOW)).toEqual({ kind: "ended", why: "done" })
     expect(stateIn({ facts, turns }, agent(), NOW)).toEqual({ kind: "listening" })
   })

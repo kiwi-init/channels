@@ -119,7 +119,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   const facts = useMemo(() => new Map((channel.facts ?? []).map((f) => [f.key, { value: f.value }])), [channel.facts])
   const roles = useMemo(() => rolesOf(facts), [facts])
   const routeOf = (role: RoleName): string[] => readRoute(facts.get(`${ROUTE_FACT}${role}`)?.value ?? "")
-  const invited = agentsOf(channel).filter((p) => p.name !== channel.lead && !endedWhy(channel, p.name))
+  const invited = agentsOf(channel).filter((p) => p.name !== channel.lead && !endedWhy(channel, p.name, p.joined))
   const base = roles.get("default")?.harness ?? FALLBACK
   const inherited = (role: RoleName): SpawnHarness => (role === "default" ? FALLBACK : base)
   const modelsOf = (role: RoleName): RoleModel[] => {

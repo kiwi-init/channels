@@ -74,6 +74,10 @@ export function recipients(m: Message, state: Reach): string[] {
   });
 }
 
+function hearers(m: Message, state: Reach, marks: Marks, pkOf: (name: string) => string | undefined, reached: (name: string) => Reached | null): string[] {
+  return recipients(m, state).filter((n) => reached(n) !== "ended" || readAt(marks, pkOf(n), m.seq) !== null);
+}
+
 const nickOf = (state: Pick<ChannelState, "members">, name: string): string => state.members.get(name)?.display || name;
 
 /**
@@ -83,8 +87,8 @@ const nickOf = (state: Pick<ChannelState, "members">, name: string): string => s
  */
 export type Receipt = { kind: "delivered" } | { kind: "read"; at?: number } | { kind: "everyone"; at?: number } | { kind: "some"; names: string[] } | { kind: "count"; read: number; of: number };
 
-export function receiptOf(m: Message, state: Reach, marks: Marks, pkOf: (name: string) => string | undefined): Receipt | null {
-  const to = recipients(m, state).filter((n) => {
+export function receiptOf(m: Message, state: Reach, marks: Marks, pkOf: (name: string) => string | undefined, reached: (name: string) => Reached | null = () => null): Receipt | null {
+  const to = hearers(m, state, marks, pkOf, reached).filter((n) => {
     const pk = pkOf(n);
     return !!pk && marks.has(pk);
   });
@@ -164,7 +168,7 @@ export function onIt(...args: Parameters<typeof onItOf>): string | null {
   return o.busy ? `${o.name} is on it · ${o.busy.text}${lasted(o.minutes)}` : `${o.name} is on it`;
 }
 
-export type Reached = "here" | "asleep" | "silent";
+export type Reached = "here" | "asleep" | "silent" | "ended";
 
 export interface Behind {
   name: string;
@@ -207,7 +211,7 @@ export function waitsOf(
   replied: (from: readonly string[]) => boolean,
   shown: (name: string) => string = (n) => nickOf(state, n),
 ): Waits | null {
-  const to = recipients(m, state);
+  const to = hearers(m, state, marks, pkOf, reached);
   if (!to.length || replied(to)) return null;
   const unread = to.filter((n) => readAt(marks, pkOf(n), m.seq) === null);
   const asleep = unread.filter((n) => reached(n) === "asleep");
