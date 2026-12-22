@@ -55,11 +55,16 @@ struct Counted {
 pub(crate) struct Reads(Mutex<Counted>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Started {
-    After(i64),
+pub(super) enum UnknownStart {
     BeforeRestart,
     Unreadable,
     Unsaid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Started {
+    After(i64),
+    Unknown(UnknownStart),
 }
 
 impl Reads {
@@ -69,7 +74,7 @@ impl Reads {
 
     pub(super) fn started(&self, said: Option<&str>) -> Started {
         let Some(said) = said else {
-            return Started::Unsaid;
+            return Started::Unknown(UnknownStart::Unsaid);
         };
         if said == kiwi_ipc::NO_READS {
             return Started::After(0);
@@ -78,13 +83,13 @@ impl Reads {
             .split_once(' ')
             .and_then(|(g, n)| Some((g, n.parse::<i64>().ok()?)))
         else {
-            return Started::Unreadable;
+            return Started::Unknown(UnknownStart::Unreadable);
         };
         let now = self.counted();
         if generation == now.generation && count <= now.count {
             Started::After(count)
         } else {
-            Started::BeforeRestart
+            Started::Unknown(UnknownStart::BeforeRestart)
         }
     }
 
@@ -206,8 +211,12 @@ impl Session {
 
     pub(super) async fn moved_it(&self, store: &Store, seq: i64) {
         if let Some(session) = self.calling_session().await {
-            self.keep_read(store, &session, |looks, at| looks.moved_it(seq, at));
+            self.knows(store, &session, seq);
         }
+    }
+
+    pub(super) fn knows(&self, store: &Store, session: &str, seq: i64) {
+        self.keep_read(store, session, |looks, at| looks.moved_it(seq, at));
     }
 
     async fn note_looks(&self, store: &Store, state: &ChannelState, seen: Vec<(&Task, Source)>) {

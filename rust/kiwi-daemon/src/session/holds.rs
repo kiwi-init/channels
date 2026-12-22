@@ -1,7 +1,7 @@
 use super::resolve;
 use super::send::{Post, SendError, event_payload, random_b64};
-use super::shown::Started;
 use super::shown::round_of;
+use super::shown::{Looks, Started, UnknownStart};
 use super::state::{Session, View};
 use crate::hooks::config as cfgf;
 use crate::hooks::here;
@@ -247,7 +247,6 @@ struct Ask<'a> {
     op: &'a str,
     path: Option<String>,
     accepted: Option<i64>,
-    read: Result<(), String>,
 }
 
 fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
@@ -263,7 +262,7 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
     if let (Some(now), Some(holder)) = (current, record.holder.clone())
         && matches!(holder.stage, Stage::Held { .. })
     {
-        let binds = ask.read.is_ok()
+        let binds = ask.op != "task.snapshot"
             && holder.session.is_none()
             && matches!(who, Who::Session { id, serves: true } if !record.sessions.contains(id));
         if binds {
@@ -330,9 +329,6 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
             me = ask.me
         ));
     }
-    if let Err(why) = ask.read {
-        return Next::Refuse(why);
-    }
     if let Some(Holder {
         stage: Stage::Held { number },
         path,
@@ -360,7 +356,7 @@ fn started(store: &Store) -> Started {
             Caller::Command { reads, .. } => store.reads.started(reads.as_deref()),
             Caller::Hook { .. } | Caller::Loop => store.reads.now(),
         })
-        .unwrap_or(Started::Unsaid)
+        .unwrap_or(Started::Unknown(UnknownStart::Unsaid))
 }
 
 pub(super) fn gives_a_task(ev: &Value) -> bool {
@@ -378,22 +374,56 @@ fn judges(ev: &Value) -> bool {
         && ev.get("round").is_none()
 }
 
-fn unknown_start(started: Started, home: &Path, task: i64) -> Option<SendError> {
+enum Known {
+    Now,
+    Read { looks: Looks, reads: i64 },
+    Nothing,
+}
+
+fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Value, SendError> {
+    let open = round_of(task);
+    let read = match known {
+        Known::Nothing => return Ok(ev),
+        Known::Now => open.clone(),
+        Known::Read { looks, reads } => looks.round(task.id, *reads),
+    };
+    ev["seen"] = json!(seen_by(numbered, task));
+    if !judges(&ev) || (open.is_none() && task.review.is_none()) {
+        return Ok(ev);
+    }
+    let Some(round) = read.filter(|r| Some(r) == open.as_ref()) else {
+        let id = task_id(task.id);
+        let what = match open {
+            Some(r) => format!(
+                "round {} of {id} is open at {}",
+                r.n,
+                r.at.as_deref().unwrap_or("no commit")
+            ),
+            None => format!("{id} has no review round open"),
+        };
+        return Err(reread(&what, task.id));
+    };
+    ev["round"] = json!(round.n);
+    if let Some(at) = round.at {
+        ev["at"] = json!(at);
+    }
+    Ok(ev)
+}
+
+fn unknown_start(start: UnknownStart, home: &Path, task: i64) -> SendError {
     let id = task_id(task);
-    let why = match started {
-        Started::After(_) => return None,
-        Started::BeforeRestart => format!(
+    rejected(match start {
+        UnknownStart::BeforeRestart => format!(
             "Kiwi restarted since this session read {id}, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
         ),
-        Started::Unreadable => format!(
-            "`kiwi` can't read {} here, so it can't tell what this session had read of {id}, and nothing was sent: reading {id} again won't help until the agent's sandbox lets it read that file",
+        UnknownStart::Unreadable => format!(
+            "`kiwi` can't read {} here, so it can't tell what this session had read of {id}, and nothing was sent: reading {id} again won't help until `kiwi` may read that file",
             kiwi_ipc::reads_path(home).display()
         ),
-        Started::Unsaid => format!(
-            "this command doesn't say what its session had read when it was started, so nothing was sent: update the `kiwi` command if it's older than the running daemon, read {id} with `kiwi task show {id}`, then run it again"
+        UnknownStart::Unsaid => format!(
+            "this command doesn't say what this session had read when it was started, so nothing was sent: update the `kiwi` command if it's older than the running daemon, read {id} with `kiwi task show {id}`, then run it again"
         ),
-    };
-    Some(rejected(why))
+    })
 }
 
 fn reread(what: &str, task: i64) -> SendError {
@@ -498,6 +528,8 @@ impl Session {
         if view.state.members.get(&me).is_some_and(is_person) || ev.get("on").is_some() {
             return Ok(ev);
         }
+        let (who, cwd) = who_calls(&self.home, &self.alias, &me).await;
+        let known = self.known(store, &who, numbered, task, &ev)?;
         if owned_by(task, &me) && (plain_note(&ev) || task.state == TaskState::Done) {
             if let Some(on) = self.speaks_on(store, &view.state, Some(id)).await {
                 ev["on"] = json!(on);
@@ -508,29 +540,15 @@ impl Session {
             if op == "task.snapshot" {
                 return Ok(ev);
             }
-            ev = self.seen(store, numbered, task, ev).await?;
+            ev = seen(numbered, task, ev, &known)?;
             if op != "task.claim" || !free(task) {
                 return Ok(ev);
             }
         }
         let mut record = self.hold_record(store, id)?;
         let before = record.clone();
-        let (who, cwd) = who_calls(&self.home, &self.alias, &me).await;
         let place = place_at(cwd.as_deref()).await;
-        let started = started(store);
-        let read = match (&who, started) {
-            (Who::Session { id: session, .. }, Started::After(reads)) => self
-                .looks(store, session)
-                .saw_number(numbered, task, reads)
-                .then_some(())
-                .ok_or_else(|| reread(&with_whom(task, numbered), id).text()),
-            (Who::Session { .. }, _) => {
-                unknown_start(started, &self.home, id).map_or(Ok(()), |why| Err(why.text()))
-            }
-            _ => Ok(()),
-        };
         let ask = Ask {
-            read,
             task,
             numbered,
             me: &me,
@@ -557,7 +575,11 @@ impl Session {
                 return Ok(ev);
             }
             Next::Hold { id: hold, on } => {
-                self.take_hold(store, id, record, &hold, on, place).await?
+                let number = self.take_hold(store, id, record, &hold, on, place).await?;
+                if let Some(session) = who.session() {
+                    self.knows(store, session, number);
+                }
+                number
             }
         };
         ev["on"] = json!(on);
@@ -569,67 +591,39 @@ impl Session {
         who.session().map(str::to_string)
     }
 
-    async fn seen(
+    fn known(
         &self,
         store: &Store,
+        who: &Who,
         numbered: i64,
         task: &Task,
-        mut ev: Value,
-    ) -> Result<Value, SendError> {
-        let note = plain_note(&ev);
-        let (who, _) = who_calls(&self.home, &self.alias, self.me()).await;
-        let looks = match &who {
-            Who::Loop => None,
-            Who::Session { id, .. } => Some(self.looks(store, id)),
-            Who::Unknown if note => return Ok(ev),
-            Who::Unknown => {
-                return Err(rejected(format!(
-                    "this command doesn't say which agent session it comes from, so Kiwi can't tell what that session last read of {}: run it from the agent's own session",
-                    task_id(task.id)
-                )));
-            }
-        };
-        let at = started(store);
-        let Started::After(reads) = at else {
-            return match unknown_start(at, &self.home, task.id).filter(|_| !note) {
-                Some(why) => Err(why),
-                None => Ok(ev),
-            };
-        };
-        if looks
-            .as_ref()
-            .is_some_and(|l| !l.saw(numbered, task, reads))
-        {
-            return match note {
-                true => Ok(ev),
-                false => Err(reread(&with_whom(task, numbered), task.id)),
-            };
-        }
-        ev["seen"] = json!(seen_by(numbered, task));
-        let open = round_of(task);
-        if judges(&ev) && (open.is_some() || task.review.is_some()) {
-            let read = match &looks {
-                Some(l) => l.round(task.id, reads),
-                None => open.clone(),
-            };
-            let Some(round) = read.filter(|r| Some(r) == open.as_ref()) else {
-                let id = task_id(task.id);
-                let what = match open {
-                    Some(r) => format!(
-                        "round {} of {id} is open at {}",
-                        r.n,
-                        r.at.as_deref().unwrap_or("no commit")
-                    ),
-                    None => format!("{id} has no review round open"),
+        ev: &Value,
+    ) -> Result<Known, SendError> {
+        let id = task_id(task.id);
+        let read = match (who, started(store)) {
+            (Who::Loop, _) => return Ok(Known::Now),
+            (Who::Session { id: session, .. }, Started::After(reads)) => {
+                let looks = self.looks(store, session);
+                let saw = match owned_by(task, self.me()) {
+                    true => looks.saw_number(numbered, task, reads),
+                    false => looks.saw(numbered, task, reads),
                 };
-                return Err(reread(&what, task.id));
-            };
-            ev["round"] = json!(round.n);
-            if let Some(at) = round.at {
-                ev["at"] = json!(at);
+                match saw {
+                    true => Ok(Known::Read { looks, reads }),
+                    false => Err(reread(&with_whom(task, numbered), task.id)),
+                }
             }
+            (Who::Session { .. }, Started::Unknown(why)) => {
+                Err(unknown_start(why, &self.home, task.id))
+            }
+            (Who::Unknown, _) => Err(rejected(format!(
+                "this command doesn't say which agent session it comes from, so Kiwi can't tell what that session last read of {id}: run it from the agent's own session"
+            ))),
+        };
+        match read {
+            Err(_) if ev["op"] == "task.snapshot" || plain_note(ev) => Ok(Known::Nothing),
+            read => read,
         }
-        Ok(ev)
     }
 
     pub(super) async fn speaks_on(

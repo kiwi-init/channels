@@ -24,11 +24,17 @@ fn two_reads_at_once_never_get_the_same_count() {
     let said = kiwi_ipc::reads_at(home.path());
     assert_eq!(reads.started(Some(&said)), Started::After(100));
     let restarted = Reads::default();
-    assert_eq!(restarted.started(Some(&said)), Started::BeforeRestart);
+    assert_eq!(
+        restarted.started(Some(&said)),
+        Started::Unknown(UnknownStart::BeforeRestart)
+    );
     for _ in 0..200 {
         restarted.keep(home.path(), "k", |_, _| {}).unwrap();
     }
-    assert_eq!(restarted.started(Some(&said)), Started::BeforeRestart);
+    assert_eq!(
+        restarted.started(Some(&said)),
+        Started::Unknown(UnknownStart::BeforeRestart)
+    );
 }
 
 #[test]
@@ -41,6 +47,6 @@ fn a_read_that_could_not_be_published_does_not_count() {
     assert_eq!(reads.looks("k"), Looks::default());
     assert_eq!(
         reads.started(Some(&kiwi_ipc::reads_at(home.path()))),
-        Started::Unreadable
+        Started::Unknown(UnknownStart::Unreadable)
     );
 }

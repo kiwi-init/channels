@@ -311,6 +311,7 @@ async fn a_replaced_session_changes_nothing_and_can_not_take_its_task_back() {
     w.give(t, Some("ann")).await;
     third.starts(t).await;
     let before = w.head().await;
+    first.reads(t).await;
     let why = first.sends(review(t, HEAD)).await.unwrap_err();
     assert!(why.contains("this session held it before"), "{why}");
     assert_eq!(w.head().await, before, "nothing was sent");
@@ -329,7 +330,9 @@ async fn a_replaced_session_stays_out_after_a_restart() {
     w.give(t, Some("bob")).await;
     w.give(t, Some("ann")).await;
     let w = w.restarted();
-    let why = w.seat("ann1").sends(doing(t)).await.unwrap_err();
+    let mut first = w.seat("ann1");
+    first.reads(t).await;
+    let why = first.sends(doing(t)).await.unwrap_err();
     assert!(why.contains("this session held it before"), "{why}");
     w.seat("ann2").starts(t).await;
 }
@@ -463,7 +466,7 @@ async fn a_hold_the_channel_took_before_a_crash_is_not_taken_twice() {
     let t = w.add("ann").await;
     let taken = w.seat("ann1").asks_to_hold(t).await.unwrap();
     let w = w.restarted();
-    w.seat("ann1").sends(doing(t)).await.unwrap();
+    w.seat("ann1").starts(t).await;
     let assigned = w.task(t).await.assigned.unwrap();
     assert_eq!(assigned.seq, taken, "one hold, not two");
     w.seat("ann2").starts(t).await;
@@ -477,7 +480,7 @@ async fn two_first_holds(first: &World, second: &World, t: i64) {
     for _ in 0..3 {
         second.seat("ann2").sends(doing(t)).await.unwrap_err();
     }
-    first.seat("ann1").sends(doing(t)).await.unwrap();
+    first.seat("ann1").starts(t).await;
     assert_eq!(first.task(t).await.assigned.unwrap().seq, taken);
 }
 
@@ -603,8 +606,11 @@ async fn a_command_that_does_not_say_what_was_read_is_refused_until_it_does() {
     for (reads, says) in [
         (None, "update the `kiwi` command"),
         (Some(ahead), "Kiwi restarted"),
-        (Some("torn".into()), "sandbox"),
-        (Some(kiwi_ipc::UNREADABLE_READS.into()), "sandbox"),
+        (Some("torn".into()), "may read that file"),
+        (
+            Some(kiwi_ipc::UNREADABLE_READS.into()),
+            "may read that file",
+        ),
         (Some(kiwi_ipc::NO_READS.into()), "hasn't read it since"),
     ] {
         let why = rev.sends_issued(done(t), reads).await.unwrap_err();
@@ -638,7 +644,11 @@ async fn a_first_command_from_an_earlier_assignment_does_not_take_the_task() {
         .await
         .unwrap_err();
     assert_eq!(w.head().await, before, "nothing was sent");
-    w.seat("ann2").sends(review(t, NEXT)).await.unwrap();
+    let mut second = w.seat("ann2");
+    let why = second.sends(review(t, NEXT)).await.unwrap_err();
+    assert!(why.contains("Kiwi restarted"), "{why}");
+    second.reads(t).await;
+    second.sends(review(t, NEXT)).await.unwrap();
 }
 
 #[tokio::test]
@@ -793,4 +803,135 @@ async fn off_means_no_extra_request_row_or_file() {
     assert_eq!(w.asked.lock().unwrap().len(), 1);
     assert_eq!(rows(&w), before);
     assert_eq!(w.reads().as_deref(), Some(kiwi_ipc::NO_READS));
+}
+
+#[tokio::test]
+async fn an_old_command_stays_refused_after_its_session_reads_again_and_starts() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let mut ann = w.seat("ann1");
+    ann.reads(t).await;
+    let queued = w.reads();
+    w.give(t, Some("bob")).await;
+    w.give(t, Some("ann")).await;
+    let old = [review(t, HEAD), doing(t)];
+    for ev in old.clone() {
+        ann.sends_issued(ev, queued.clone()).await.unwrap_err();
+    }
+    ann.starts(t).await;
+    for ev in old {
+        ann.sends_issued(ev, queued.clone()).await.unwrap_err();
+    }
+    assert!(w.task(t).await.rounds.is_empty());
+    ann.sends(review(t, NEXT)).await.unwrap();
+}
+
+#[tokio::test]
+async fn after_a_restart_the_holder_reads_again_and_its_older_commands_stay_out() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let mut ann = w.seat("ann1");
+    ann.starts(t).await;
+    ann.sends(json!({ "op": "task.update", "task": t, "title": "Same" }))
+        .await
+        .unwrap();
+    let queued = w.reads();
+    let number = w.task(t).await.assigned.unwrap().seq;
+    let w = w.restarted();
+    let mut ann = w.seat("ann1");
+    let old = review(t, HEAD);
+    ann.sends_issued(old.clone(), queued.clone())
+        .await
+        .unwrap_err();
+    let snapshot = json!({ "op": "task.snapshot", "task": t, "path": "/w", "branch": null, "head": HEAD, "subject": "x", "dirty": [] });
+    ann.sends(snapshot).await.unwrap();
+    ann.sends(json!({ "op": "task.update", "task": t, "note": "here" }))
+        .await
+        .unwrap();
+    ann.reads(t).await;
+    ann.sends_issued(old, queued).await.unwrap_err();
+    ann.sends(review(t, NEXT)).await.unwrap();
+    assert_eq!(w.task(t).await.assigned.unwrap().seq, number, "still held");
+}
+
+fn one_of_each(t: i64) -> Vec<Value> {
+    let each: Vec<Value> = NUMBERED_OPS
+        .iter()
+        .map(|op| match *op {
+            "task.update" => done(t),
+            "task.claim" | "task.wait.end" | "task.first" | "task.delete" => {
+                json!({ "op": op, "task": t })
+            }
+            "task.wait" => json!({ "op": op, "task": t, "reason": "a build" }),
+            "task.landed" => json!({ "op": op, "task": t, "step": "pr" }),
+            "task.steps" => json!({ "op": op, "task": t, "edit": { "kind": "run", "step": "pr" } }),
+            "task.snapshot" => {
+                json!({ "op": op, "task": t, "path": "/w", "branch": null, "head": HEAD, "subject": "x", "dirty": [] })
+            }
+            new => panic!("{new} needs a case here"),
+        })
+        .collect();
+    each
+}
+
+async fn each_write_counts(w: &World, t: i64, reads: &Option<String>, counts: bool) {
+    for name in ["ann1", "rev1"] {
+        for ev in one_of_each(t) {
+            let mut seat = w.seat(name);
+            let caller = seat.caller(reads.clone());
+            let numbered = seat.session.numbered(&w.store, ev.clone());
+            let sent = called_by(caller, numbered).await;
+            let by_itself = ev["op"] == "task.snapshot";
+            assert_eq!(
+                sent.is_ok(),
+                counts || by_itself,
+                "{name} {ev} {reads:?} {:?}",
+                sent.map_err(|e| e.text())
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_numbered_write_needs_what_its_session_read_of_the_task_as_it_is() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    for name in ["ann1", "rev1"] {
+        w.seat(name).reads(t).await;
+    }
+    let stale = w.reads();
+    w.give(t, Some("bob")).await;
+    w.give(t, Some("ann")).await;
+    w.seat("ann1").starts(t).await;
+    w.seat("ann1").sends(review(t, HEAD)).await.unwrap();
+    w.seat("rev1").reads(t).await;
+    let fresh = w.reads();
+    each_write_counts(&w, t, &stale, false).await;
+    each_write_counts(&w, t, &fresh, true).await;
+    let w = w.restarted();
+    each_write_counts(&w, t, &fresh, false).await;
+    for name in ["ann1", "rev1"] {
+        w.seat(name).reads(t).await;
+    }
+    each_write_counts(&w, t, &fresh, false).await;
+    each_write_counts(&w, t, &w.reads(), true).await;
+}
+
+#[tokio::test]
+async fn a_task_the_loop_took_goes_to_the_session_that_reads_it_not_to_one_that_ends() {
+    let w = World::new().await;
+    let t = w.add("bob").await;
+    w.give(t, None).await;
+    let mut ann = w.seat("ann1");
+    let claim = json!({ "op": "task.claim", "task": t });
+    let post = Post::default();
+    let sent = ann
+        .session
+        .event(&w.store, claim, "event", &[], None, &post);
+    called_by(Caller::Loop, sent).await.unwrap();
+    let snapshot = json!({ "op": "task.snapshot", "task": t, "path": "/w", "branch": null, "head": HEAD, "subject": "x", "dirty": [] });
+    ann.sends(snapshot).await.unwrap_err();
+    let mut next = w.seat("ann2");
+    next.starts(t).await;
+    next.sends(review(t, HEAD)).await.unwrap();
 }
