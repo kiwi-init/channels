@@ -81,10 +81,12 @@ function setRun(run: BackRun): void {
   if (now) computer.set({ ...now, run })
 }
 
+export const computerAsking = () => askAgain((again) => (again && computer.get() ? loadKiwi() : loadComputer()))
+
 export function useComputer(): ThisComputer | null {
   useEffect(() => void loadUpPlan().catch(() => {}), [])
   useEffect(() => {
-    const asking = askAgain((again) => (again ? loadKiwi() : loadComputer()))
+    const asking = computerAsking()
     asking.load()
     window.addEventListener("focus", asking.load)
     return () => {

@@ -10,6 +10,7 @@ let answer: "normal" | "none" | "no tmux" | "throws" = "normal"
 type Status = Awaited<ReturnType<KiwiBridge["daemonStatus"]>>
 const RUNNING: Status = { kind: "running", running: true, version: "2026.10.8", machinePk: "m", pairedPerson: null }
 let daemon: Status = RUNNING
+let refusals = 0
 let line: "on" | "off" = "off"
 let hooks: HookRow[] = [
   { harness: "claude", state: "installed", text: "" },
@@ -18,7 +19,10 @@ let hooks: HookRow[] = [
 ]
 
 const fake = {
-  daemonStatus: async () => daemon,
+  daemonStatus: async () => {
+    if (refusals-- > 0) throw new Error("the app didn't answer")
+    return daemon
+  },
   hooks: async () => hooks,
   setHooks: async (harness: KnownHarness, to: "on" | "off") => {
     calls.push(`${harness} ${to}`)
@@ -98,6 +102,7 @@ const {
   backPrompt,
   bringAgentsBack,
   checkComputer,
+  computerAsking,
   loadUpPlan,
   upPlanNow,
   computerNow,
@@ -117,6 +122,13 @@ const { dismissBack } = await import("~/shell/back-dismissed")
 const { t } = await import("~/i18n/i18n")
 const { SOON_MS } = await import("~/live/paced")
 
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+}
+const soon = async () => {
+  jest.advanceTimersByTime(SOON_MS)
+  await settle()
+}
 const toasts: [string, string][] = []
 const card = () =>
   backCard(
@@ -136,6 +148,25 @@ describe("Settings > Agents shows this computer", () => {
     expect(computerNow()).toBeNull()
     await expect(bringAgentsBack()).rejects.toThrow("this needs the Channels desktop app")
     bridged = true
+  })
+
+  test("a first load that's refused is tried again soon, and then shows the whole computer", async () => {
+    jest.useFakeTimers()
+    try {
+      refusals = 2
+      const asking = computerAsking()
+      asking.load()
+      await settle()
+      expect(computerNow()).toBeNull()
+      await soon()
+      expect(computerNow()).toBeNull()
+      await soon()
+      expect(computerNow()?.kiwi).toEqual({ at: "running", version: "2026.10.8" })
+      expect(computerNow()?.hooks.map((h) => h.harness)).toEqual(["claude", "codex"])
+      asking.stop()
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   test("kiwi's version, and the hooks of every harness that takes them", async () => {
@@ -226,6 +257,26 @@ describe("Settings > Agents shows this computer", () => {
     daemon = { kind: "slow", running: true }
     expect(await loadKiwi()).toBe(SOON_MS)
     expect(computerNow()?.kiwi).toEqual({ at: "running", version: "2026.10.8" })
+  })
+
+  test("a refused ask doesn't leave a stopped kiwi shown as running", async () => {
+    daemon = RUNNING
+    await loadKiwi()
+    jest.useFakeTimers()
+    try {
+      daemon = { kind: "stopped", running: false }
+      refusals = 2
+      const asking = computerAsking()
+      asking.load()
+      await settle()
+      await soon()
+      expect(computerNow()?.kiwi).toEqual({ at: "running", version: "2026.10.8" })
+      await soon()
+      expect(computerNow()?.kiwi).toEqual({ at: "stopped" })
+      asking.stop()
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   test("an app from before contract 3.22.0 still says running or stopped", async () => {

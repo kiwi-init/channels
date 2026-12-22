@@ -94,10 +94,12 @@ function useHarnesses(): App["harnesses"] {
   useEffect(() => {
     const b = bridge()
     if (!b && !import.meta.env.DEV) return
-    const asking = askAgain(harnessAsk(b ? () => b.harnesses() : devHarnesses, setRows))
+    let live = true
+    const asking = askAgain(harnessAsk(b ? () => b.harnesses() : devHarnesses, (r) => void (live && setRows(r))))
     asking.load()
     window.addEventListener("focus", asking.load)
     return () => {
+      live = false
       asking.stop()
       window.removeEventListener("focus", asking.load)
     }

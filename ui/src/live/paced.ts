@@ -4,18 +4,28 @@ const ASK_TRIES = 8
 
 export function askAgain(ask: (again: boolean) => Promise<number | null>): { load: () => void; stop: () => void } {
   let stopped = false
+  let asking = false
+  let wanted = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  const run = (left: number, again: boolean): void =>
-    void ask(again).then(
-      (wait) => {
+  const run = (left: number, again: boolean): void => {
+    asking = true
+    void ask(again)
+      .catch(() => SOON_MS)
+      .then((wait) => {
+        asking = false
         if (stopped) return
-        clearTimeout(timer)
-        if (left > 0 && wait !== null) timer = setTimeout(() => run(left - 1, true), wait)
-      },
-      () => {}
-    )
+        if (wanted) {
+          wanted = false
+          run(ASK_TRIES, false)
+        } else if (left > 0 && wait !== null) timer = setTimeout(() => run(left - 1, true), wait)
+      })
+  }
   return {
-    load: () => run(ASK_TRIES, false),
+    load: () => {
+      clearTimeout(timer)
+      if (asking) wanted = true
+      else run(ASK_TRIES, false)
+    },
     stop: () => {
       stopped = true
       clearTimeout(timer)
