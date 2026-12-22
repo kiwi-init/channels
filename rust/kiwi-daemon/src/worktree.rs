@@ -12,7 +12,8 @@ const OWN: &[&str] = &["bin", "logs", "starting"];
 /// Untouched this long before a sweep removes a worktree.
 pub const SWEEP_IDLE_MS: u128 = 30 * 60_000;
 const MADE: &str = "kiwi-made";
-const REBUILDABLE: &[&str] = &["node_modules", "__pycache__", ".DS_Store"];
+const REBUILDABLE_DIRS: &[&str] = &["node_modules", "__pycache__"];
+const REBUILDABLE_FILE: &str = ".DS_Store";
 
 fn git(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
     Command::new("git")
@@ -164,9 +165,28 @@ fn rebuildable(dir: &Path, ignored: &str) -> bool {
     Path::new(ignored).components().any(|part| {
         at.push(part);
         let name = part.as_os_str();
-        REBUILDABLE.iter().any(|r| name == *r)
-            || (name == "target" && at.join("CACHEDIR.TAG").is_file())
+        let Ok(meta) = std::fs::symlink_metadata(&at) else {
+            return false;
+        };
+        if meta.is_dir() {
+            REBUILDABLE_DIRS.iter().any(|r| name == *r)
+                || (name == "target" && at.join("CACHEDIR.TAG").is_file())
+        } else {
+            meta.is_file() && name == REBUILDABLE_FILE
+        }
     })
+}
+
+fn hidden_from_status(dir: &Path) -> Result<Option<String>, String> {
+    let listed = match git(dir, &["ls-files", "-v", "-z"]) {
+        Ok(o) if o.status.success() => o,
+        _ => return Err("git can't list its files".into()),
+    };
+    Ok(String::from_utf8_lossy(&listed.stdout)
+        .split('\0')
+        .filter_map(|row| row.split_once(' '))
+        .find(|(tag, _)| *tag == "S" || tag.starts_with(|c: char| c.is_ascii_lowercase()))
+        .map(|(_, file)| file.to_owned()))
 }
 
 fn counted(n: usize, one: &str, many: &str) -> String {
@@ -200,6 +220,9 @@ fn work_in(dir: &Path) -> Result<(), String> {
             "uncommitted or untracked file",
             "uncommitted or untracked files",
         ));
+    }
+    if let Some(file) = hidden_from_status(dir)? {
+        return Err(format!("git is told not to report changes to {file}"));
     }
     let ignored: Vec<&str> = ignored
         .into_iter()
@@ -620,6 +643,74 @@ mod tests {
             remove(&dir, &root, &[]),
             Removal::Kept("1 uncommitted or untracked file".into())
         );
+    }
+
+    #[test]
+    fn edits_hidden_by_an_index_flag_are_kept() {
+        let r = repo();
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("agents");
+        std::fs::write(r.path().join("draft"), "first").unwrap();
+        for args in [
+            &["add", "draft"][..],
+            &[
+                "-c",
+                "user.email=k@k",
+                "-c",
+                "user.name=k",
+                "commit",
+                "-qm",
+                "draft",
+            ],
+        ] {
+            assert!(git(r.path(), args).unwrap().status.success());
+        }
+        for (agent, flag, undo) in [
+            ("wren", "--assume-unchanged", "--no-assume-unchanged"),
+            ("finch", "--skip-worktree", "--no-skip-worktree"),
+        ] {
+            let branch = format!("kiwi/{agent}");
+            let dir = create(r.path(), &root, "main", agent, &branch, None).unwrap();
+            let set = |flag: &str| {
+                let done = git(&dir, &["update-index", flag, "draft"]).unwrap();
+                assert!(done.status.success());
+            };
+            set(flag);
+            std::fs::write(dir.join("draft"), "edited").unwrap();
+            let why = "git is told not to report changes to draft".to_owned();
+            let s = sweep(&root, &[], hour_later(), SWEEP_IDLE_MS);
+            assert_eq!(s.kept, vec![(dir.clone(), why.clone())]);
+            assert_eq!(remove(&dir, &root, &[]), Removal::Kept(why));
+            set(undo);
+            std::fs::write(dir.join("draft"), "first").unwrap();
+            assert_eq!(remove(&dir, &root, &[]), Removal::Removed);
+        }
+    }
+
+    #[test]
+    fn a_rebuildable_name_on_the_wrong_kind_of_file_is_work() {
+        let r = repo();
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("agents");
+        ignore(r.path(), "node_modules\n__pycache__\n.DS_Store\n");
+        let dir = create(r.path(), &root, "main", "wren", "kiwi/wren", None).unwrap();
+        for file in ["node_modules", "__pycache__"] {
+            std::fs::write(dir.join(file), "notes").unwrap();
+            assert_eq!(
+                remove(&dir, &root, &[]),
+                Removal::Kept(format!("git-ignored work in it: {file}"))
+            );
+            std::fs::remove_file(dir.join(file)).unwrap();
+        }
+        std::fs::create_dir(dir.join(".DS_Store")).unwrap();
+        std::fs::write(dir.join(".DS_Store/notes.md"), "notes").unwrap();
+        assert_eq!(
+            remove(&dir, &root, &[]),
+            Removal::Kept("git-ignored work in it: .DS_Store/".into())
+        );
+        std::fs::remove_dir_all(dir.join(".DS_Store")).unwrap();
+        std::fs::write(dir.join(".DS_Store"), "x").unwrap();
+        assert_eq!(remove(&dir, &root, &[]), Removal::Removed);
     }
 
     #[test]
