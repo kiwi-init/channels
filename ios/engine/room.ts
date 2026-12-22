@@ -37,10 +37,12 @@ const merged = (prev: readonly Message[], more: readonly Message[]): Message[] =
   return [...prev, ...more.filter((m) => !seen.has(m.seq))].sort((a, b) => a.seq - b.seq);
 };
 
+export class SentError extends Error {}
+
 async function within<T>(work: Promise<T>, ms: number, late: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>((_, fail) => {
-    timer = setTimeout(() => fail(new Error(late)), ms);
+    timer = setTimeout(() => fail(new SentError(late)), ms);
   });
   try {
     return await Promise.race([work, limit]);
@@ -345,12 +347,14 @@ export class Room {
     if (!state) throw new Error("this channel hasn't loaded yet");
     const digest = closedDigest(state, this.messages, task, { by: this.me });
     const seq = await this.post(approveTask(task));
-    const closed = this.outcome(seq).then(async (refused) => {
-      if (refused !== null) throw new Error(`${taskId(id)} wasn't approved: ${refused}`);
-      await this.post(digest);
-      return seq;
-    });
-    return within(closed, this.hooks.confirmMs ?? CONFIRM_MS, `the approval of ${taskId(id)} was sent, but the channel hasn't confirmed it yet: look at the task before you approve again`);
+    const outcome = this.outcome(seq);
+    outcome
+      .then((refused) => (refused === null ? this.post(digest) : null))
+      .catch((e: unknown) => this.hooks.log(`${taskId(id)} is approved, but its summary didn't go out: ${e instanceof Error ? e.message : String(e)}`));
+    const late = `The approval of ${taskId(id)} was sent, but the channel hasn't confirmed it yet. Look at the task before you approve again.`;
+    const refused = await within(outcome, this.hooks.confirmMs ?? CONFIRM_MS, late);
+    if (refused !== null) throw new SentError(`${taskId(id)} wasn't approved: ${refused}`);
+    return seq;
   }
 
   async sendBack(id: number, why: string): Promise<number> {
@@ -416,7 +420,7 @@ export class Room {
 
   private settle(state: ChannelState): void {
     for (const [seq, done] of this.unfolded) {
-      if (!this.messages.some((m) => m.seq === seq)) continue;
+      if (!state.trust.has(seq)) continue;
       this.unfolded.delete(seq);
       done(state.rejected.get(seq) ?? null);
     }
