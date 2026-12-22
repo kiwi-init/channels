@@ -19,6 +19,7 @@ pub mod channels;
 pub mod context_line;
 pub mod join;
 pub mod leases;
+pub mod login;
 pub mod ops;
 pub mod people;
 pub mod review;

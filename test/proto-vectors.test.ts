@@ -13,6 +13,8 @@ import { b64url, decodeJoinCode, encodeJoinCode, fromB64url, open, openBlob, ope
 import { blocksOf } from "@kiwi/core/doc/blocks.ts";
 import { writerFloor } from "@kiwi/core/doc/level.ts";
 import { canonical, sign, signText, verify, verifyText, type Identity } from "@kiwi/core/identity.ts";
+import { enrollDigits, enrollMailbox } from "@kiwi/core/enroll.ts";
+import { personFingerprint } from "@kiwi/core/fingerprint.ts";
 import { knownOp, malformationOf, wellFormedEvent } from "@kiwi/core/protocol.ts";
 import { commitTo, joinCheckCode, joinNonce, ownerNonceStatement, signedJoinNonce } from "@kiwi/core/sas.ts";
 
@@ -68,6 +70,19 @@ describe("vectors.json is still what TypeScript writes", () => {
     for (const c of v.joinCodes) {
       expect(await ownerFingerprint(c.ownerPk)).toBe(c.ownerFp);
       expect(encodeJoinCode({ roomId: c.roomId, ownerFp: c.ownerFp })).toBe(c.code);
+    }
+  });
+
+  test("a computer enrolling with an app: digits, key and mailbox", async () => {
+    const { cases }: Any = JSON.parse(readFileSync(join(dir, "enroll.json"), "utf8"));
+    expect(cases).toHaveLength(3);
+    for (const c of cases) {
+      expect(await enrollDigits(c.ask, c.answer, c.nonce)).toBe(c.digits);
+      expect(await personFingerprint(c.app.pk)).toBe(c.fingerprint);
+      const relay = Object.assign(async () => Response.json({ box: c.box }), { preconnect: fetch.preconnect });
+      const mailbox = await enrollMailbox("http://127.0.0.1:9", c.asker, { id: c.id, at: c.ask.at, ask: c.ask, answer: c.answer, reveal: { nonce: c.nonce, at: 0 } }, relay);
+      expect(mailbox.id).toBe(c.mailbox);
+      expect(JSON.stringify(await mailbox.get(c.slot))).toBe(c.text);
     }
   });
 
