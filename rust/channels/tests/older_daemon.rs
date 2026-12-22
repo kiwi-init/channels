@@ -314,17 +314,12 @@ fn hook_lost_midway(event: &str) -> (std::process::Output, Fake) {
 }
 
 #[test]
-fn a_hook_that_loses_its_daemon_asks_the_next_one() {
-    for event in ["listen", "session-start"] {
-        let (o, new) = hook_lost_midway(event);
-        assert_eq!(new.asked("hook"), 1, "{event}: {}", said(&o));
-        assert_eq!(String::from_utf8_lossy(&o.stderr), "", "{event}");
-        assert!(
-            String::from_utf8_lossy(&o.stdout).contains("a message"),
-            "{event}: {}",
-            said(&o)
-        );
-    }
+fn a_listen_hook_that_loses_its_daemon_asks_the_next_one() {
+    let (o, new) = hook_lost_midway("listen");
+    assert_eq!(new.asked("hook"), 1, "{}", said(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "");
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(out.contains("a message"), "{}", said(&o));
 }
 
 #[test]

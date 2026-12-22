@@ -40,6 +40,7 @@ pub struct Alone {
     pub cmd: fn(&Path, &CmdParams) -> Answer,
     /// Whether a hook that found no daemon should start one: its session has a seat here.
     pub wants_daemon: fn(&Path, &HookParams) -> bool,
+    pub session_up: fn(&HookParams) -> Box<dyn Fn() -> bool>,
 }
 
 /// What a command does when no daemon answers.
@@ -79,7 +80,7 @@ const HELP_ALL: &str = include_str!("help_all.txt");
 pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     // The hook fast path: no argument parser, no allocation it doesn't need.
     if args.first().map(String::as_str) == Some("hook") {
-        return hook::run(&args[1..], alone.wants_daemon);
+        return hook::run(&args[1..], alone);
     }
     // `--harness H hook EVENT`, the shape installed hook commands take.
     let lead = match args.first().map(String::as_str) {
@@ -90,7 +91,7 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     if lead > 0 && args.get(lead).map(String::as_str) == Some("hook") {
         let mut rest: Vec<String> = args[lead + 1..].to_vec();
         rest.extend_from_slice(&args[..lead]);
-        return hook::run(&rest, alone.wants_daemon);
+        return hook::run(&rest, alone);
     }
     if matches!(
         args.first().map(String::as_str),

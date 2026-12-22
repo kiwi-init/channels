@@ -243,16 +243,17 @@ pub fn run(
         plan = next;
         body = resend;
         event(Event::Waiting);
-        let conn = wait_for(&mut open, sock, patience)?;
+        let conn = wait_for(&mut open, sock, patience, || true)?;
         event(Event::Back);
         outcome = attempt(conn, &body, &mut plan, &mut frame);
     }
 }
 
-fn wait_for(
+pub fn wait_for(
     open: &mut impl FnMut() -> Result<Conn, Error>,
     sock: &Path,
     patience: Patience,
+    wanted: impl Fn() -> bool,
 ) -> Result<Conn, Error> {
     let since = Instant::now();
     let mut pause = patience.first;
@@ -263,6 +264,9 @@ fn wait_for(
         }
         std::thread::sleep(pause.min(left));
         pause = (pause * 2).min(patience.most);
+        if !wanted() {
+            return Err(Error::NoDaemon(sock.to_path_buf()));
+        }
         match open() {
             Ok(c) => return Ok(c),
             Err(_) => {
