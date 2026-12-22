@@ -89,10 +89,17 @@ struct Room {
 }
 
 fn replaced(rooms: &HashMap<u64, Room>, by_key: &HashMap<SeatKey, u64>, p: &Parked) -> bool {
-    by_key
+    let late = by_key
         .get(&p.key)
         .and_then(|ch| rooms.get(ch))
-        .is_some_and(|r| r.p.id > p.id)
+        .is_some_and(|r| r.p.id > p.id);
+    if late {
+        crate::log(format!(
+            "{}: an earlier hosting of its seat reached the relay link after the current one; dropped the earlier one",
+            p.key.agent
+        ));
+    }
+    late
 }
 
 fn mux_url(relay: &str) -> String {
@@ -541,6 +548,35 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn a_replaced_hosting_never_takes_the_seat_when_the_mux_gives_up() {
+        let hub = RelayHub::new(true);
+        let key = SeatKey {
+            relay: "http://127.0.0.1:1".into(),
+            room: "0".repeat(32),
+            agent: "wren".into(),
+        };
+        let since = || Arc::new(AtomicU64::new(7));
+        let (tx, _rx) = mpsc::channel(16);
+        hub.host(key.clone(), Arc::new(Signed), tx, since());
+        let (late_tx, mut late) = mpsc::channel(16);
+        hub.mux_refused(
+            &key.relay,
+            vec![Parked {
+                key: key.clone(),
+                dialer: Arc::new(Signed),
+                events: late_tx,
+                since: since(),
+                id: 0,
+            }],
+        );
+        let heard = tokio::time::timeout(Duration::from_secs(5), late.recv()).await;
+        assert!(
+            matches!(heard, Ok(None)),
+            "the replaced hosting opened no link: {heard:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn an_old_relay_gets_a_socket_per_seat() {
         // An HTTP server that answers 404 to everything, like a relay before /v1/mux.
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -570,7 +606,12 @@ mod tests {
             room: "0".repeat(32),
             agent: "a".into(),
         };
-        hub.host(seat, Arc::new(Signed), tx, Arc::new(AtomicU64::new(0)));
+        let out = hub.host(
+            seat.clone(),
+            Arc::new(Signed),
+            tx,
+            Arc::new(AtomicU64::new(0)),
+        );
         for _ in 0..100 {
             if hub.no_mux_for(&format!("http://{addr}")) {
                 break;
@@ -584,5 +625,12 @@ mod tests {
             1,
             "the seat is still hosted, on its own socket"
         );
+        let (moved, _events) = hub
+            .reopen(&seat, &out, Arc::new(Signed), Arc::new(AtomicU64::new(0)))
+            .expect("its agent can still reopen it");
+        hub.drop_seat_of(&seat, &out);
+        assert_eq!(hub.relays().len(), 1, "a replaced outbox drops nothing");
+        hub.drop_seat_of(&seat, &moved);
+        assert!(hub.relays().is_empty(), "its agent can still drop it");
     }
 }

@@ -103,6 +103,7 @@ struct Hosted {
     id: u64,
     stop: watch::Sender<bool>,
     out: Outbox,
+    owner: Outbox,
 }
 
 /// Every relay link in the process.
@@ -148,15 +149,19 @@ impl RelayHub {
         self.no_mux.lock().unwrap().insert(relay.to_string());
         self.muxes.lock().unwrap().remove(relay);
         for p in seats {
-            let current = self
-                .seats
-                .lock()
-                .unwrap()
-                .get(&p.key)
-                .is_some_and(|h| h.id == p.id);
-            if current {
-                self.host_alone(p.key, p.dialer, p.events, p.since);
+            let (stop_tx, stop_rx) = watch::channel(false);
+            let (out_tx, out_rx) = mpsc::unbounded_channel();
+            {
+                let mut hosted = self.seats.lock().unwrap();
+                let Some(h) = hosted.get_mut(&p.key).filter(|h| h.id == p.id) else {
+                    continue;
+                };
+                let _ = std::mem::replace(&mut h.stop, stop_tx).send(true);
+                h.out = out_tx;
             }
+            tokio::spawn(run_seat(
+                p.key, p.dialer, p.events, p.since, stop_rx, out_rx,
+            ));
         }
     }
 
@@ -167,7 +172,16 @@ impl RelayHub {
     fn replace(&self, seat: &SeatKey, stop: watch::Sender<bool>, out: Outbox) -> u64 {
         let mut seats = self.seats.lock().unwrap();
         let id = crate::mux::next_id();
-        if let Some(old) = seats.insert(seat.clone(), Hosted { id, stop, out }) {
+        let owner = out.clone();
+        if let Some(old) = seats.insert(
+            seat.clone(),
+            Hosted {
+                id,
+                stop,
+                out,
+                owner,
+            },
+        ) {
             let _ = old.stop.send(true);
         }
         id
@@ -233,7 +247,7 @@ impl RelayHub {
     /// close the link its successor opened for the same seat.
     pub fn drop_seat_of(&self, seat: &SeatKey, out: &Outbox) {
         let mut seats = self.seats.lock().unwrap();
-        if seats.get(seat).is_some_and(|h| h.out.same_channel(out))
+        if seats.get(seat).is_some_and(|h| h.owner.same_channel(out))
             && let Some(h) = seats.remove(seat)
         {
             let _ = h.stop.send(true);
@@ -252,7 +266,7 @@ impl RelayHub {
             .lock()
             .unwrap()
             .get(seat)
-            .is_some_and(|h| h.out.same_channel(out));
+            .is_some_and(|h| h.owner.same_channel(out));
         ours.then(|| {
             let (events, link) = mpsc::channel(LINK_EVENTS);
             (self.host(seat.clone(), dialer, events, since), link)
