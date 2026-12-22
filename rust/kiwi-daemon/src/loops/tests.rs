@@ -287,6 +287,28 @@ mod driver {
     }
 
     #[test]
+    fn a_session_that_exits_before_it_is_found_backs_off_like_one_that_never_shows() {
+        let stop = Stop::default();
+        let (exited, silent) = (never_bound(true, &stop), never_bound(false, &stop));
+        assert_eq!(exited, Ended::Unbound { exited: true });
+        assert_eq!(silent, Ended::Unbound { exited: false });
+        let mut lost = 0;
+        let mut wait_after = |ended: &Ended| {
+            lost = lost_in_a_row(lost, ended);
+            (lost > 0).then(|| lost_pause(lost).as_secs())
+        };
+        assert_eq!(wait_after(&exited), Some(30));
+        assert_eq!(wait_after(&exited), Some(60));
+        assert_eq!(wait_after(&silent), Some(120));
+        assert_eq!(wait_after(&exited), Some(240));
+        assert_eq!(wait_after(&Ended::Own { lived_ms: 35_000 }), None);
+        assert_eq!(wait_after(&exited), Some(30));
+        stop.ask();
+        assert_eq!(never_bound(true, &stop), Ended::Stopped);
+        assert_eq!(never_bound(false, &stop), Ended::Stopped);
+    }
+
+    #[test]
     fn a_session_starts_with_the_callers_env_minus_other_sessions() {
         let env = session_env(&seat(), &Work::Coding { task: 5 });
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());

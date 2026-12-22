@@ -157,7 +157,7 @@ pub enum Ended {
     Done(Work),
     Fresh(Work, kiwi_core::loop_work::FreshWhy),
     Own { lived_ms: i64 },
-    Unbound,
+    Unbound { exited: bool },
     Stopped,
 }
 
@@ -345,13 +345,18 @@ async fn take_planning(
     }
 }
 
-/// How long the loop waits after `lost` sessions in a row that it never found: each start can
-/// cost paid usage, so the wait doubles.
 pub fn lost_pause(lost: u32) -> Duration {
     let first = Duration::from_millis(QUICK_END_MS as u64);
     first
         .saturating_mul(2u32.saturating_pow(lost.saturating_sub(1)))
         .min(LOST_PAUSE_MAX)
+}
+
+pub fn lost_in_a_row(lost: u32, ended: &Ended) -> u32 {
+    match ended {
+        Ended::Unbound { .. } => lost.saturating_add(1),
+        Ended::Done(_) | Ended::Fresh(..) | Ended::Own { .. } | Ended::Stopped => 0,
+    }
 }
 
 fn in_words(d: Duration) -> String {
@@ -437,7 +442,7 @@ pub async fn cycles(
         )
         .await?;
         hold_again(&shared.home, seat).await?;
-        lost = if ended == Ended::Unbound { lost + 1 } else { 0 };
+        lost = lost_in_a_row(lost, &ended);
         match &ended {
             Ended::Done(w) => said.say(&format!("{} is over; its session ended", work_name(w))),
             Ended::Fresh(w, why) => said.say(&match why {
@@ -450,10 +455,15 @@ pub async fn cycles(
                     work_name(w)
                 ),
             }),
-            Ended::Unbound => {
+            Ended::Unbound { exited } => {
                 let pause = lost_pause(lost);
+                let what = if *exited {
+                    "the session ended before it reported its id"
+                } else {
+                    "the session never reported its id; ended it"
+                };
                 said.say(&format!(
-                    "the session never reported its id; ended it, and the next one starts in {}",
+                    "{what}, and the next one starts in {}",
                     in_words(pause)
                 ));
                 stop.pause(pause).await;
@@ -536,15 +546,11 @@ fn login_argv(env: &[(String, String)], argv: Vec<String>) -> Vec<String> {
     out
 }
 
-fn stopped_or_lost(exited: bool, stop: &Stop, started: i64) -> Ended {
-    if exited {
-        Ended::Own {
-            lived_ms: now_ms() - started,
-        }
-    } else if stop.asked() {
+pub(crate) fn never_bound(exited: bool, stop: &Stop) -> Ended {
+    if stop.asked() {
         Ended::Stopped
     } else {
-        Ended::Unbound
+        Ended::Unbound { exited }
     }
 }
 
@@ -810,7 +816,7 @@ async fn watch(
         }};
     }
     if recipe.screen("").is_some() && !type_first(recipe, child, launched, stop, said).await {
-        end!(stopped_or_lost(!child.alive(), stop, started_at));
+        end!(never_bound(!child.alive(), stop));
     }
     let binding = tokio::time::Instant::now();
     while found.is_none() && child.alive() && !stop.asked() && binding.elapsed() < BIND {
@@ -820,7 +826,7 @@ async fn watch(
         }
     }
     let Some(live) = found.take() else {
-        end!(stopped_or_lost(!child.alive(), stop, started_at));
+        end!(never_bound(!child.alive(), stop));
     };
     bind_held(shared, seat, &live.bound).await?;
     said.say(&format!(

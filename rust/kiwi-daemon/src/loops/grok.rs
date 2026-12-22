@@ -2,8 +2,6 @@
 //! first prompt as an argument and keeps each session in
 //! `<GROK_HOME or ~/.grok>/sessions/<folder, URI-encoded>/<uuid v7>/`; the session whose chat or
 //! update stream holds the launch's nonce is ours, and its last update says whether it is idle.
-//! Grok 2.0.21 keeps them in `<GROK_HOME or ~/.grok>/agent-host/` instead: the session leased to
-//! our process, or whose transcript holds the nonce, is ours, and a marker file says it works.
 //! Kiwi can't wake Grok from outside, so the first prompt also starts its own listener.
 
 use super::files::{self, CLOCK_MS};
