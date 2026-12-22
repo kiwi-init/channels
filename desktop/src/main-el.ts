@@ -18,6 +18,7 @@ import {
 } from "electron";
 
 import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
+import { childGoneError, KEYS_SERVICE } from "./child-gone.ts";
 import { keepDaemon } from "./bundled-daemon.ts";
 import { keepLinuxEntry } from "./linux-entry.ts";
 import { stopCliWork } from "./cli.ts";
@@ -84,7 +85,7 @@ app.on("open-url", (e, url) => {
 });
 
 function utilityWorker(file: string): KeysWorker {
-  const p = utilityProcess.fork(file, [], { serviceName: "Channels Keys", stdio: "inherit" });
+  const p = utilityProcess.fork(file, [], { serviceName: KEYS_SERVICE, stdio: "inherit" });
   return {
     post: (m) => p.postMessage(m),
     onMessage: (fn) => void p.on("message", (m: FromWorker) => fn(m)),
@@ -320,7 +321,8 @@ else {
   app.on("web-contents-created", (_e, wc) => lockContents(wc));
   app.on("activate", () => showWindow());
   app.on("child-process-gone", (_e, d) => {
-    if (d.reason !== "clean-exit") logMainError(new Error(`Electron's ${d.name ?? d.type} process ended (${d.reason}, exit ${d.exitCode})`));
+    const error = childGoneError(d, flushed);
+    if (error) logMainError(error);
   });
   app.on("window-all-closed", () => {
     if (!mac) app.quit();

@@ -1,4 +1,6 @@
-import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";
+import { createPublicKey, verify, type KeyObject } from "node:crypto";
+
+import { blake2b } from "@noble/hashes/blake2.js";
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const TRUSTED = "trusted comment: ";
@@ -35,7 +37,7 @@ export function minisignVerifies(data: Uint8Array, signature: string, publicKey:
   if (!sig || !global || !sig.subarray(2, 10).equals(pk.id)) return false;
   const alg = sig.subarray(0, 2).toString("latin1");
   if (alg !== "ED" && alg !== "Ed") return false;
-  const signed = alg === "ED" ? createHash("blake2b512").update(data).digest() : Buffer.from(data);
+  const signed = alg === "ED" ? blake2b(data) : Buffer.from(data);
   const bytes = sig.subarray(10);
   if (!verify(null, signed, pk.key, bytes)) return false;
   return verify(null, Buffer.concat([bytes, Buffer.from(trustedLine.slice(TRUSTED.length), "utf8")]), pk.key, global);
