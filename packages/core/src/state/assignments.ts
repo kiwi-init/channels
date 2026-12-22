@@ -55,6 +55,24 @@ export function moveRefusal(numbered: number | null, task: Frozen<Task>, ev: Ext
   return null;
 }
 
+export function judgeRefusal(numbered: number | null, task: Frozen<Task>, ev: Extract<Event, { op: "task.update" }>, from: Sender): string | null {
+  if (numbered === null || from.person || task.owner === from.name) return null;
+  const open = openRound(task);
+  const settles = (ev.state === "done" || ev.state === "landing") && ev.close === undefined && (!!task.review || !!ev.review || !!open);
+  if (ev.verdict === undefined && !settles) return null;
+  const id = taskId(task.id);
+  if (ev.round === undefined) return `a verdict on ${id} names the round it judges`;
+  if (!open) return `${id} has no review round open`;
+  if (open.n !== ev.round) return `round ${ev.round} of ${id} isn't the open one: round ${open.n} is`;
+  return ev.at === undefined || ev.at.trim() === open.at ? null : `round ${open.n} of ${id} is ${open.at ? `at ${open.at}` : "at no commit"}, not at ${ev.at.trim()}`;
+}
+
+export function claimRefusal(numbered: number | null, task: Frozen<Task>, on: number | undefined, from: string): string | null {
+  if (numbered === null) return null;
+  if (task.owner === from) return holdRefusal(numbered, task, on ?? -1, from);
+  return on === undefined ? null : withWhom(numbered, task);
+}
+
 export const moves = (task: Frozen<Task>, owner: string | null | undefined): boolean => owner !== undefined && (owner || undefined) !== task.owner;
 
 export function holdRefusal(numbered: number | null, task: Frozen<Task>, on: number, from: string): string | null {

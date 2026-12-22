@@ -66,7 +66,7 @@ import {
   verdictRefusal,
   worked,
 } from "./tasks.ts";
-import { holderRefusal, holdRefusal, moveRefusal, moves, reassign, saveSnapshot, takeHold } from "./assignments.ts";
+import { claimRefusal, holderRefusal, holdRefusal, judgeRefusal, moveRefusal, moves, reassign, saveSnapshot, takeHold } from "./assignments.ts";
 import { addResetRefusal, clearOnCard, markReset, resetRefusal } from "./reset.ts";
 import type { Charter, CheckpointAsk, Compact, DutyNote, Fact, FoldMember, Hold, LeadCheckpoint, Lease, Nickname, PersonaLead, Room, SecretRoom, Task } from "./types.ts";
 import { checkpointAskRefusal, keepAsk } from "./checkpoint-asks.ts";
@@ -704,15 +704,13 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       else if (task.state === "done") reject(`${taskId(task.id)} is already done`);
       else if (task.state === "landing") reject(`${taskId(task.id)} is approved: its lander lands it`);
       else if (task.owner && task.owner !== m.from && !departed(c, task.owner)) reject(`${taskId(task.id)} is owned by ${task.owner}`);
-      else if (c.numbered !== null && task.owner === m.from) {
-        const wrong = holdRefusal(c.numbered, task, ev.on ?? -1, m.from);
-        if (wrong) reject(wrong);
-        else {
-          if (task.state === "todo") task.state = "doing";
-          task.updatedAt = at;
+      else {
+        const wrong = claimRefusal(c.numbered, task, ev.on, m.from);
+        if (wrong) {
+          reject(wrong);
+          break;
         }
-      } else {
-        if (c.numbered !== null) reassign(c.numbered, task, m.seq, m.from, ev);
+        if (c.numbered !== null && task.owner !== m.from) reassign(c.numbered, task, m.seq, m.from, ev);
         task.owner = m.from;
         if (task.state === "todo") task.state = "doing";
         task.updatedAt = at;
@@ -894,7 +892,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         break;
       }
       const open = openRound(task);
-      const verdictWrong = ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null;
+      const verdictWrong = (ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null) ?? judgeRefusal(c.numbered, task, ev, sender);
       if (verdictWrong) {
         reject(verdictWrong);
         break;

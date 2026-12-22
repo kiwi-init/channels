@@ -287,6 +287,82 @@ describe("a new owner starts with no approval", () => {
   });
 });
 
+describe("a verdict counts for the round it names", () => {
+  const roundless: { name: string; ev: { state: "done" | "doing"; verdict?: "approved" | "rejected" } }[] = [
+    { name: "an approval", ev: { state: "done", verdict: "approved" } },
+    { name: "a rejection", ev: { state: "doing", verdict: "rejected" } },
+    { name: "a plain done", ev: { state: "done" } },
+  ];
+  for (const from of ["rev", "owl"])
+    for (const review of [from, "*"])
+      for (const late of roundless)
+        test(`${late.name} by ${from} with no round, reviewed by ${review}, changes nothing on bob's task before or during its review`, async () => {
+          await on();
+          const t = await add("ann", review);
+          const a = await hold("ann", t, t);
+          await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: a });
+          const b = await hold("bob", t, await give(t, "bob"));
+          const says = `a verdict on T${t} names the round it judges`;
+          expect(refusal(await send(from, { op: "task.update", task: t, ...late.ev }))).toBe(says);
+          expect(task(t)).toMatchObject({ state: "todo", owner: "bob" });
+          await send("bob", { op: "task.update", task: t, state: "review", at: NEXT, on: b });
+          expect(refusal(await send(from, { op: "task.update", task: t, ...late.ev }))).toBe(says);
+          expect(refusal(await send(from, { op: "task.update", task: t, ...late.ev, round: 1 }))).toBe(`round 1 of T${t} isn't the open one: round 2 is`);
+          expect(refusal(await send(from, { op: "task.update", task: t, ...late.ev, round: 2, at: HEAD }))).toBe(`round 2 of T${t} is at ${NEXT}, not at ${HEAD}`);
+          expect(task(t)).toMatchObject({ state: "review", owner: "bob" });
+          expect(task(t).approvedBy).toBeUndefined();
+          expect(refusal(await send(from, { op: "task.update", task: t, ...late.ev, round: 2, at: NEXT }))).toBeUndefined();
+          expect(task(t)).toMatchObject({ state: late.ev.state, owner: "bob" });
+        });
+
+  test("with no round ever opened, a delayed approval doesn't finish bob's task", async () => {
+    await on();
+    const t = await add("ann");
+    await hold("ann", t, t);
+    await hold("bob", t, await give(t, "bob"));
+    const pass = await send("rev", { op: "task.update", task: t, state: "done", verdict: "approved" });
+    expect(refusal(pass)).toBe(`a verdict on T${t} names the round it judges`);
+    expect(refusal(await send("rev", { op: "task.update", task: t, state: "done", round: 1 }))).toBe(`T${t} has no review round open`);
+    expect(task(t)).toMatchObject({ state: "todo", owner: "bob" });
+  });
+
+  test("the lead can't finish an open round by naming itself the reviewer, and still closes a task with a reason", async () => {
+    await on();
+    const t = await add("ann");
+    const a = await hold("ann", t, t);
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: a });
+    for (const review of ["owl", null]) expect(refusal(await send("owl", { op: "task.update", task: t, state: "done", review }))).toBe(`a verdict on T${t} names the round it judges`);
+    expect(task(t)).toMatchObject({ state: "review", review: "rev" });
+    expect(refusal(await send("owl", { op: "task.update", task: t, state: "done", close: "not needed" }))).toBeUndefined();
+    expect(task(t).state).toBe("done");
+  });
+});
+
+describe("a claim with an old number", () => {
+  async function freed(how: "cleared" | "left"): Promise<{ t: number; a: number }> {
+    await on();
+    const t = await add("ann");
+    const a = await hold("ann", t, t);
+    await give(t, "bob");
+    if (how === "cleared") await send("owl", { op: "task.update", task: t, owner: null });
+    else await send("jon", { op: "member.gone", member: "bob", pk: ids.bob!.pk });
+    return { t, a };
+  }
+
+  for (const how of ["cleared", "left"] as const)
+    test(`doesn't take back a task whose next owner ${how === "cleared" ? "was cleared" : "left"}, and a fresh claim does`, async () => {
+      const { t, a } = await freed(how);
+      const before = task(t).owner;
+      const late = await send("ann", { op: "task.claim", task: t, on: a, hold: "ann-again" });
+      expect(refusal(late)).toMatch(how === "cleared" ? /is with nobody now$/ : /is with bob since/);
+      expect(task(t)).toMatchObject({ state: "todo" });
+      expect(task(t).owner).toBe(before);
+      const c = await send("ann", { op: "task.claim", task: t, hold: "ann-fresh" });
+      expect(refusal(c)).toBeUndefined();
+      expect(task(t)).toMatchObject({ state: "doing", owner: "ann", assigned: { seq: c, hold: "ann-fresh" } });
+    });
+});
+
 describe("who may do what", () => {
   test("an agent claims a free task and can't take one through an update", async () => {
     await on();
