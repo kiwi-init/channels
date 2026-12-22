@@ -80,9 +80,9 @@ describe("what the Lead settled itself shows to the person who decides (T506)", 
     expect(one && [wordsRaw(one.question), wordsRaw(one.answer)]).toEqual(["Hide agents that left?", "B: dim"])
   })
 
-  test("one the Lead sent on to a person isn't settled, and a day later it's gone", () => {
+  test("one the Lead sent on to a person isn't settled, and one it settled stays however old it is", () => {
     expect(settledOf([handed, passed])).toEqual([])
-    expect(settledOf([handed, settle], "jow", 1 + 86_400_001)).toEqual([])
+    expect(settledOf([handed, settle], "jow", 1 + 30 * 86_400_000)).toHaveLength(1)
   })
 
   test("your reply to it is the overrule", () => {

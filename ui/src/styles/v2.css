@@ -4371,6 +4371,12 @@
   transition: color var(--fast);
 }
 
+.v2-board-note {
+  margin-top: 8px;
+  color: var(--ink-3);
+  font: var(--t-meta) / 1.5 var(--ui);
+}
+
 .v2-board-more:hover {
   color: var(--ink);
 }

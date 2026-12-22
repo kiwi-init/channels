@@ -29,6 +29,7 @@ const words = {
   "v2.board.nobody": "nobody has it yet",
   "v2.board.decided": "Decided",
   "v2.board.instead": "instead of {who}'s “{answer}”",
+  "v2.board.older": "Older decisions may exist: this list covers the messages the app has loaded.",
   "v2.board.empty": "Nothing here yet. Specs, tasks, decisions and what needs you show up on this page.",
   "v2.specs.needs": "Waiting on you",
   "v2.specs.working": "Working",

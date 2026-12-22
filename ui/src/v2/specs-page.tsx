@@ -216,7 +216,7 @@ export function SpecsPage({ channel }: { channel: Channel }) {
   const groups = specGroupsOf(channel)
   const line = (specs: Spec[], needs?: boolean) => specs.map((s) => <SpecLine key={s.ask} channel={channel} spec={s} needs={needs} />)
   const specs = groups.needs.length + groups.working.length + groups.next.length + groups.resolved.length
-  const any = specs + boardTasks(channel).length + boardNeeds(channel).length + boardDecisions(channel).length > 0
+  const any = specs + boardTasks(channel).length + boardNeeds(channel).length + boardDecisions(channel).length > 0 || !!channel.partial
   return (
     <div className="v2-specs-page">
       <header className="v2-specs-top">

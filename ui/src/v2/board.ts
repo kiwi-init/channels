@@ -1,11 +1,11 @@
 import { oneLine } from "~/chat/earlier"
 import { lineOf } from "~/home"
 import { t } from "~/i18n/i18n"
-import type { Channel, Task } from "~/model"
+import type { Channel, Spec, Task } from "~/model"
 import { openAsks } from "~/needs/open"
 import { nickname } from "~/names"
 import { openTasks } from "~/tasks/open"
-import { wordsPlain } from "~/words"
+import { wordsPlain, wordsRaw, wrote } from "~/words"
 
 export interface Need {
   id: string
@@ -48,6 +48,13 @@ function asked(text: string): { question: string; why: string } {
   return { question: first.trim(), why: rest.join(" ").replace(/\s+/g, " ").trim() }
 }
 
+function summaryOf(channel: Channel, spec: Spec): string {
+  const line = wordsRaw(spec.text)
+    .split("\n")
+    .find((l) => l.trim() && !/^\s*(#|[-*+] |\d+\. |```|\|)/.test(l))
+  return line ? oneLine(wrote(line), channel.nicknames) : ""
+}
+
 const messageAt = (id: string): Decision["opens"] => (/^\d+$/.test(id) ? { to: "message", seq: Number(id) } : null)
 
 export function boardDecisions(channel: Channel): Decision[] {
@@ -68,15 +75,16 @@ export function boardDecisions(channel: Channel): Decision[] {
     }
   })
   const specs = (channel.specs ?? []).flatMap((s): Decision[] => {
-    const mark = s.result ?? s.approved
+    const verdict = s.result?.auto ? undefined : s.result
+    const mark = verdict ?? s.approved
     if (!mark) return []
-    const said = s.result ? (s.result.verdict === "accepted" ? "v2.board.accepted" : "v2.board.dropped") : "v2.board.approved"
+    const said = verdict ? (verdict.verdict === "accepted" ? "v2.board.accepted" : "v2.board.dropped") : "v2.board.approved"
     return [
       {
         id: `spec-${s.ask}`,
         at: mark.at,
         by: nickname(channel, mark.by),
-        question: s.result?.note ? plain(s.result.note) : oneLine(s.words, channel.nicknames),
+        question: verdict?.note ? plain(verdict.note) : summaryOf(channel, s),
         why: "",
         answer: t(said, { title: plain(s.title) }),
         opens: { to: "spec", ask: s.ask },

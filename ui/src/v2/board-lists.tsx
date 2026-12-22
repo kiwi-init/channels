@@ -20,11 +20,12 @@ interface Listed {
   rows: readonly ReactNode[]
   needs?: boolean
   action?: ReactNode
+  note?: string | undefined
 }
 
-function List({ title, rows, needs, action }: Listed) {
+function List({ title, rows, needs, action, note }: Listed) {
   const [all, setAll] = useState(false)
-  if (!rows.length) return null
+  if (!rows.length && !note) return null
   return (
     <section className="v2-specs-group">
       <div className="v2-specs-group-head">
@@ -40,6 +41,7 @@ function List({ title, rows, needs, action }: Listed) {
           {all ? t("specs.view.show.fewer") : t("specs.view.show.more", { count: rows.length - SHOWN })}
         </button>
       )}
+      {note && <p className="v2-board-note">{note}</p>}
     </section>
   )
 }
@@ -106,7 +108,7 @@ export function BoardDecisions({ channel }: { channel: Channel }) {
       <span className="v2-board-why">{[d.question, d.why].filter(Boolean).join(" ")}</span>
     </Line>
   ))
-  return <List title={t("v2.board.decided")} rows={rows} />
+  return <List title={t("v2.board.decided")} rows={rows} note={channel.partial && t("v2.board.older")} />
 }
 
 export function BoardDone({ specs }: { specs: readonly ReactNode[] }) {

@@ -26,6 +26,7 @@ import type { Broken } from "~/shell/root"
 import { opening } from "~/shell/opening"
 import { WindowControls } from "~/shell/rail"
 import { isSideKey } from "~/shell/side"
+import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
@@ -79,6 +80,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const setRailOpen = (open: boolean) => setAsked({ wide, open })
   const [column, setColumn] = useState(storedColumn)
   const channel = app.channel
+  useWantedJump(channel ?? null, find.jump, find.setJump)
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const place = channel && !view && !thread && !isMainChat(nav.where)
