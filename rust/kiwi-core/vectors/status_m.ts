@@ -2,7 +2,7 @@
 // (formatStatus, statusJson in format.ts; seqAt, sinceOf, sinceLines in since.ts), over
 // every channel state recorded in fold.json.gz, for several seats each (the lead, an agent,
 // a person, the owner, a non-member), at several times, with and without presence (seats
-// listening, unreachable, unarmed, running, a guest that isn't a member), local seat notes,
+// listening, unreachable, unarmed, running, idle, a guest that isn't a member), local seat notes,
 // unread counts and --all; then over states with a hold, compaction, standby leads, leases,
 // settings and memory facts, hand-overs and asks of every kind patched in.
 // tests/status_m_vectors.rs reads each case's messages and state from fold.json.gz, applies
@@ -84,6 +84,7 @@ function presence(state: ChannelState, now: number, flip: boolean): Map<string, 
     { client: "daemon", reach: "unreachable", wake: "listener", unarmed: { since: now - 10 * MIN, why: "no hook\nfired ‮yet" }, untaken: { since: now - 2 * HOUR, why: "busy" } },
     { client: "tail", role: "lead" },
     { client: "daemon", reach: "running", wake: "bogus" as never, unarmed: { since: now - MIN, why: "x" } },
+    { client: "daemon", reach: "running", activity: { state: "idle" } },
     { client: "daemon", reach: "unreachable" },
     { client: "daemon", wake: "codex-queue", readAt: now + 5_000 },
     { client: "daemon", reach: "unreachable", wake: "pi-extension" },
