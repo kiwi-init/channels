@@ -1,12 +1,15 @@
 //! `kiwi hook <event> [--harness H]`: what Claude Code and the other harnesses
 //! run on every session start, prompt and stop. It runs before clap and before
 //! anything else: read stdin, one request to the daemon, print the harness's
-//! envelope, exit. A hook never blocks its session: with no daemon, a refusal
+//! envelope, exit. With no daemon it starts one, but only where its session has a
+//! seat. A hook never blocks its session: with a daemon that won't start, a refusal
 //! or past its deadline it prints nothing on stdout and exits 0.
 
 use crate::client::{Conn, Error};
+use kiwi_ipc::HookParams;
 use serde_json::{Map, Value, json, value::RawValue};
 use std::io::{IsTerminal, Read, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -44,7 +47,7 @@ pub fn deadline(event: &str, harness: Option<&str>, raw_input: &str) -> Option<u
 }
 
 /// `args` is everything after `hook`.
-pub fn run(args: &[String]) -> i32 {
+pub fn run(args: &[String], wants_daemon: fn(&Path, &HookParams) -> bool) -> i32 {
     if std::env::var_os(IN_HOOK_ENV).is_some() || std::env::var_os(IN_HOOK_ENV_OLD).is_some() {
         return 0;
     }
@@ -113,7 +116,19 @@ pub fn run(args: &[String]) -> i32 {
     params.push_str(",\"env\":");
     params.push_str(&serde_json::to_string(&crate::request::env()).unwrap_or_else(|_| "{}".into()));
 
-    let reply = Conn::open(None).and_then(|mut c| {
+    let conn = match Conn::open(None) {
+        Err(Error::NoDaemon(_)) => {
+            let asked = serde_json::from_str::<HookParams>(&format!("{{{params}}}"));
+            if !asked.is_ok_and(|p| wants_daemon(&crate::client::home(), &p))
+                || crate::daemon::start().is_err()
+            {
+                return 0;
+            }
+            Conn::open(None)
+        }
+        r => r,
+    };
+    let reply = conn.and_then(|mut c| {
         let id = c.send_raw("hook", &params)?;
         c.answer(id, |_| {})
     });

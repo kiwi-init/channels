@@ -16,6 +16,7 @@ const RUNTIME: &[&str] = &[
     "daemon.lock.guard",
     "daemon.sock",
     "daemon.token",
+    "daemon.spawning",
     "kiwi.db",
     "kiwi.db-wal",
     "kiwi.db-shm",

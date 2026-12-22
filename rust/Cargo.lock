@@ -234,6 +234,9 @@ version = "0.0.0"
 dependencies = [
  "kiwi-cli",
  "kiwi-daemon",
+ "kiwi-ipc",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -912,6 +915,7 @@ dependencies = [
 name = "kiwi-ipc"
 version = "0.0.0"
 dependencies = [
+ "rustix 0.38.44",
  "serde",
  "serde_json",
 ]

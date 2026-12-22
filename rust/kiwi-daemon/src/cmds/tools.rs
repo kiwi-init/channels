@@ -23,13 +23,30 @@ use std::sync::Arc;
 
 /// Answer this group's paths; `None` for any other path.
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
+    answer(&shared.home, Some(shared), c).await
+}
+
+/// This group's paths in the caller's own process: they only read and write files, so the CLI
+/// runs them here when no daemon is up, as the TypeScript CLI did, instead of starting one.
+pub fn cmd_alone(home: &Path, c: &CmdParams) -> Option<Out> {
+    crate::relay::tls_provider();
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt.block_on(answer(home, None, c)),
+        Err(e) => Some(Err(fail(e.to_string()))),
+    }
+}
+
+async fn answer(home: &Path, running: Option<&Arc<Shared>>, c: &CmdParams) -> Option<Out> {
     let path: Vec<&str> = c.path.iter().map(String::as_str).collect();
     match path.as_slice() {
-        ["hooks"] | ["hooks", "status"] => Some(status(shared, c)),
-        ["hooks", "install"] => Some(install(shared, c)),
-        ["hooks", "uninstall"] => Some(uninstall(shared, c)),
-        ["doctor"] => Some(doctor(shared, c).await),
-        ["update"] => Some(update(shared, c).await),
+        ["hooks"] | ["hooks", "status"] => Some(status(home, c)),
+        ["hooks", "install"] => Some(install(home, c)),
+        ["hooks", "uninstall"] => Some(uninstall(home, c)),
+        ["doctor"] => Some(doctor(home, c).await),
+        ["update"] => Some(update(home, running).await),
         _ => None,
     }
 }
@@ -579,14 +596,14 @@ fn extra_hooks_status(h: &str, env: &Map<String, Value>) -> &'static str {
     "not installed"
 }
 
-pub fn status(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+pub fn status(home: &Path, c: &CmdParams) -> Out {
     let name = pos(c, 0).or_else(|| arg(c, "harness"));
     if let Some(raw) = name {
         if raw != "claude" && !EXTRA_HARNESSES.contains(&raw) {
             return Err(fail(HOOKS_USAGE));
         }
     }
-    let cfg = config::load(&shared.home).unwrap_or_default();
+    let cfg = config::load(home).unwrap_or_default();
     let claude_off = cfg.get("claudeHooks").and_then(Value::as_str) == Some("off");
     let choice = cfg.get("harnessHooks").and_then(Value::as_object);
 
@@ -955,16 +972,16 @@ fn uninstall_extra_at(home: &Path, h: &str, env: &Map<String, Value>) -> Result<
     Ok(path)
 }
 
-fn install(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+fn install(home: &Path, c: &CmdParams) -> Out {
     let harness = arg(c, "harness");
     if let Some(why) = source_hooks_refused(&c.env) {
         return Err(fail(why));
     }
     if let Some(h) = harness.filter(|h| *h != "claude") {
         ensure_ported(h)?;
-        set_harness_choice(&shared.home, &[(h, "on")]).map_err(fail)?;
+        set_harness_choice(home, &[(h, "on")]).map_err(fail)?;
         let bin = self_bin()?;
-        let path = install_extra_at(&shared.home, h, &c.env, &bin).map_err(fail)?;
+        let path = install_extra_at(home, h, &c.env, &bin).map_err(fail)?;
         return done(
             format!("installed hooks in {}", path.display()),
             json!({ "path": path.display().to_string() }),
@@ -977,19 +994,19 @@ fn install(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .unwrap_or(false);
     let path = settings_path(&c.env).map_err(fail)?;
     let bin = self_bin()?;
-    config::update(&shared.home, |cfg| {
+    config::update(home, |cfg| {
         cfg.insert("claudeHooks".into(), json!("on"));
     })
     .map_err(fail)?;
     if harness.is_none() {
-        set_harness_choice(&shared.home, &EXTRA_HARNESSES.map(|h| (h, "on"))).map_err(fail)?;
+        set_harness_choice(home, &EXTRA_HARNESSES.map(|h| (h, "on"))).map_err(fail)?;
     }
     install_settings(&path, &bin, listen, version_of(&c.env)).map_err(fail)?;
     let mut paths = vec![path.display().to_string()];
     if harness.is_none() {
         for h in PORTED_EXTRA {
             if harness_present(h, &c.env) {
-                let written = install_extra_at(&shared.home, h, &c.env, &bin).map_err(fail)?;
+                let written = install_extra_at(home, h, &c.env, &bin).map_err(fail)?;
                 paths.push(written.display().to_string());
             }
         }
@@ -1004,30 +1021,30 @@ fn install(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     )
 }
 
-fn uninstall(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+fn uninstall(home: &Path, c: &CmdParams) -> Out {
     let harness = arg(c, "harness");
     if let Some(h) = harness.filter(|h| *h != "claude") {
         ensure_ported(h)?;
-        set_harness_choice(&shared.home, &[(h, "off")]).map_err(fail)?;
-        let path = uninstall_extra_at(&shared.home, h, &c.env).map_err(fail)?;
+        set_harness_choice(home, &[(h, "off")]).map_err(fail)?;
+        let path = uninstall_extra_at(home, h, &c.env).map_err(fail)?;
         return done(
             format!("removed hooks from {}", path.display()),
             json!({ "path": path.display().to_string() }),
         );
     }
     let path = settings_path(&c.env).map_err(fail)?;
-    config::update(&shared.home, |cfg| {
+    config::update(home, |cfg| {
         cfg.insert("claudeHooks".into(), json!("off"));
     })
     .map_err(fail)?;
     if harness.is_none() {
-        set_harness_choice(&shared.home, &EXTRA_HARNESSES.map(|h| (h, "off"))).map_err(fail)?;
+        set_harness_choice(home, &EXTRA_HARNESSES.map(|h| (h, "off"))).map_err(fail)?;
     }
     uninstall_settings(&path).map_err(fail)?;
     let mut paths = vec![path.display().to_string()];
     if harness.is_none() {
         for h in PORTED_EXTRA {
-            let removed = uninstall_extra_at(&shared.home, h, &c.env).map_err(fail)?;
+            let removed = uninstall_extra_at(home, h, &c.env).map_err(fail)?;
             paths.push(removed.display().to_string());
         }
         return done(
@@ -1253,16 +1270,16 @@ fn hooks_finding(env: &Map<String, Value>, home: &Path) -> Finding {
     dr::hooks(claude_dir_exists, unreadable, installed, config_off)
 }
 
-async fn doctor(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+async fn doctor(home: &Path, c: &CmdParams) -> Out {
     if c.args.get("fix").and_then(Value::as_bool).unwrap_or(false) {
-        let (shared, c) = (shared.clone(), c.clone());
-        return tokio::task::spawn_blocking(move || cleanup_reply(&shared, &c))
+        let (home, c) = (home.to_path_buf(), c.clone());
+        return tokio::task::spawn_blocking(move || cleanup_reply(&home, &c))
             .await
             .map_err(|e| fail(format!("doctor --fix: {e}")));
     }
     let exe = std::env::current_exe().map_err(|e| fail(e.to_string()))?;
-    let relay = relay_findings(&shared.home, &c.env).await;
-    let findings = doctor_findings(&shared.home, &c.env, &exe, &relay);
+    let relay = relay_findings(home, &c.env).await;
+    let findings = doctor_findings(home, &c.env, &exe, &relay);
     // TS exits 1 when a finding needs fixing; the CLI takes the exit code from `exit`.
     let exit = dr::exit_code(&findings);
     Ok(json!({
@@ -1559,8 +1576,8 @@ pub fn cleanup_at(places: &Places) -> Cleaned {
 
 /// `doctor --fix`: the cleanup, reported line by line as TS cleanup does. `quiet` drops the
 /// "nothing to clean up" line.
-fn cleanup_reply(shared: &Arc<Shared>, c: &CmdParams) -> Value {
-    let places = Places::from_env(&shared.home, &c.env);
+fn cleanup_reply(home: &Path, c: &CmdParams) -> Value {
+    let places = Places::from_env(home, &c.env);
     let done = cleanup_at(&places);
     let quiet = c
         .args
@@ -1767,9 +1784,8 @@ fn version_of_link(link: &Path, versions: &Path) -> Option<String> {
 /// `update`: fetch the latest stable release, check it, and link it in, keeping the one before
 /// (the versioned layout of the release plan). Never downgrades; Homebrew and the desktop app
 /// keep their own updates.
-async fn update(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let _ = c;
-    let root = shared.home.clone();
+async fn update(home: &Path, running: Option<&Arc<Shared>>) -> Out {
+    let root = home.to_path_buf();
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .map_err(|e| fail(e.to_string()))?;
@@ -1905,11 +1921,12 @@ async fn update(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     // The daemon was started from the old version. Stop it after this reply goes out; the next
     // `channels` command starts the new one (TS cleanup does the same).
-    let stopper = shared.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        stopper.stop();
-    });
+    if let Some(stopper) = running.cloned() {
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            stopper.stop();
+        });
+    }
     done(
         format!(
             "upgraded channels {installed} → {version} at {}. The daemon restarts on the next channels command.",
@@ -2215,7 +2232,7 @@ mod hooks_status_tests {
         });
         let d = Daemon::start(&home, Plugins::default()).await.unwrap();
         let out = status(
-            &d.shared,
+            &home,
             &params(&["hooks", "status"], json!({}), env.clone(), false),
         )
         .unwrap();
@@ -2248,7 +2265,7 @@ mod hooks_status_tests {
         assert!(plain.contains("agy: installed"));
 
         let one = status(
-            &d.shared,
+            &home,
             &params(
                 &["hooks", "status"],
                 json!({ "_": ["cursor"] }),
@@ -2264,7 +2281,7 @@ mod hooks_status_tests {
         );
 
         let bad = status(
-            &d.shared,
+            &home,
             &params(&["hooks", "status"], json!({ "_": ["bogus"] }), env, false),
         )
         .unwrap_err();

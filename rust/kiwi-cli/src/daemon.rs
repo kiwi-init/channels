@@ -1,14 +1,24 @@
-//! `kiwi daemon start` and `restart`: the two commands that can't ask the
-//! daemon, because it isn't running yet. They start `kiwi daemon run` in the
-//! background, detached from this terminal, and wait until it answers.
+//! Starting and stopping the daemon from the CLI. `channels daemon start` does it by name, and any
+//! command that needs a daemon and finds none does it on its own. It runs `channels daemon run` in
+//! the background, detached from this terminal, and waits until it answers.
+//!
+//! Commands that find no daemon at the same moment take turns on `daemon.spawning`, so one of them
+//! starts it and the rest wait for that one.
 
 use crate::client::{self, Conn, Error};
 use serde_json::Map;
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime};
 
-const READY_WAIT: Duration = Duration::from_secs(5);
+/// How long a command waits for the daemon it started, or that another one is starting.
+const READY_WAIT: Duration = Duration::from_secs(15);
+const STOP_WAIT: Duration = Duration::from_secs(5);
+/// How soon after its start a daemon holds `daemon.lock`.
+const LOCKS_WITHIN: Duration = Duration::from_secs(2);
+const PAUSE: Duration = Duration::from_millis(20);
 
 /// The kiwi to start: `<x>/bin/kiwi` when this one is `<x>/versions/<v>/kiwi`,
 /// so the daemon keeps running across updates (the link moves, the path holds).
@@ -34,6 +44,17 @@ pub fn answering() -> bool {
         .is_ok()
 }
 
+/// Connect to the daemon, starting it first when none is running.
+pub fn open() -> Result<Conn, Error> {
+    match Conn::open(None) {
+        Err(Error::NoDaemon(_)) => {
+            start()?;
+            Conn::open(None)
+        }
+        r => r,
+    }
+}
+
 /// Start it unless it's already up. Ok(true) when this call started it.
 pub fn start() -> Result<bool, Error> {
     if answering() {
@@ -41,39 +62,112 @@ pub fn start() -> Result<bool, Error> {
     }
     let home = client::home();
     let _ = std::fs::create_dir_all(&home);
+    let (since, until) = (SystemTime::now(), Instant::now() + READY_WAIT);
+    let mark = home.join("daemon.spawning");
+    let turn = loop {
+        match kiwi_ipc::try_exclusive(&mark) {
+            Ok(Some(f)) => break Some(f),
+            Ok(None) => {}
+            // A home that can't hold the mark still gets a daemon: `daemon.lock` keeps it to one.
+            Err(_) => break None,
+        }
+        if answering() {
+            return Ok(false);
+        }
+        if Instant::now() > until {
+            return Err(didnt_start(&home));
+        }
+        std::thread::sleep(PAUSE);
+    };
+    if answering() {
+        return Ok(false);
+    }
+    // Someone else's turn started one while this call waited for its own: a second would fail the
+    // same way, so this call only waits for that one.
+    let tried = turn.as_ref().and_then(|f| spawned_at(f, since));
+    let mut child = None;
+    if tried.is_none() {
+        if let Some(f) = &turn {
+            stamp(f);
+        }
+        child = Some(spawn(&home)?);
+    }
+    loop {
+        let gone = match (&mut child, tried) {
+            (Some(c), _) => matches!(c.try_wait(), Ok(Some(_))),
+            (None, Some(at)) => at.elapsed().is_ok_and(|age| age > LOCKS_WITHIN),
+            (None, None) => true,
+        };
+        if answering() {
+            let started = child.is_some();
+            if let Some(c) = child {
+                reap(c);
+            }
+            return Ok(started);
+        }
+        // One that ended because another daemon holds the home leaves that one to wait for.
+        if Instant::now() > until || (gone && !client::home().join("daemon.lock").exists()) {
+            return Err(didnt_start(&home));
+        }
+        std::thread::sleep(PAUSE);
+    }
+}
+
+/// When the last daemon was started through this mark, if that was after `since`.
+fn spawned_at(mark: &File, since: SystemTime) -> Option<SystemTime> {
+    let m = mark.metadata().ok()?;
+    m.modified().ok().filter(|at| m.len() > 0 && *at >= since)
+}
+
+fn stamp(mut mark: &File) {
+    let _ = mark.set_len(0);
+    let _ = mark.write_all(std::process::id().to_string().as_bytes());
+    let _ = mark.set_modified(SystemTime::now());
+}
+
+fn didnt_start(home: &Path) -> Error {
+    Error::Refused {
+        error: format!(
+            "the channels daemon didn't start; its log is {}",
+            home.join("daemon.log").display()
+        ),
+        fix: Some("channels daemon run".into()),
+        exit: Some(5),
+    }
+}
+
+fn spawn(home: &Path) -> Result<Child, Error> {
     let exe = std::env::current_exe().map_err(|e| Error::Io(e.to_string()))?;
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(home.join("daemon.log"))
-        .map_err(|e| Error::Io(e.to_string()))?;
-    let log2 = log.try_clone().map_err(|e| Error::Io(e.to_string()))?;
     let mut cmd = Command::new(stable_exe(&exe));
     cmd.args(["daemon", "run"])
         .stdin(Stdio::null())
-        .stdout(log)
-        .stderr(log2)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .env_remove(crate::hook::IN_HOOK_ENV)
         .env_remove(crate::hook::IN_HOOK_ENV_OLD);
+    // No log is better than no daemon.
+    if let Ok(log) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(home.join("daemon.log"))
+        && let Ok(log2) = log.try_clone()
+    {
+        cmd.stdout(log).stderr(log2);
+    }
+    // It outlives this command, so it must not hold the folder this one ran in. A relative home
+    // only means the same folder from here.
+    if home.is_absolute() {
+        cmd.current_dir(home);
+    }
     detach(&mut cmd);
     cmd.spawn()
-        .map_err(|e| Error::Io(format!("couldn't start the daemon: {e}")))?;
-    let until = Instant::now() + READY_WAIT;
-    while Instant::now() < until {
-        if answering() {
-            return Ok(true);
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    Err(Error::Refused {
-        error: format!(
-            "the daemon started but didn't answer in {}s; its log is {}",
-            READY_WAIT.as_secs(),
-            home.join("daemon.log").display()
-        ),
-        fix: Some("channels doctor".into()),
-        exit: None,
-    })
+        .map_err(|e| Error::Io(format!("couldn't start the daemon: {e}")))
+}
+
+/// A `listen` or a `loop` can outlive the daemon it started: collected when it ends, a dead daemon
+/// doesn't linger as a process that looks alive to the next one.
+fn reap(mut child: Child) {
+    std::thread::spawn(move || child.wait());
 }
 
 /// Ask it to stop, then wait until it's gone.
@@ -96,7 +190,7 @@ pub fn stop() -> Result<(), Error> {
         let _ = stop_legacy();
         return Ok(());
     }
-    let until = Instant::now() + READY_WAIT;
+    let until = Instant::now() + STOP_WAIT;
     while Instant::now() < until && answering() {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -110,7 +204,7 @@ pub fn stop_legacy() -> Result<(), Error> {
         Err(e) => return Err(e),
     };
     let _ = c.call("stop", &Map::new());
-    let until = Instant::now() + READY_WAIT;
+    let until = Instant::now() + STOP_WAIT;
     while Instant::now() < until && answering() {
         std::thread::sleep(Duration::from_millis(50));
     }

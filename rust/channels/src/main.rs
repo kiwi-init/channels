@@ -3,7 +3,21 @@
 //! managers start) runs the daemon; everything else is a client.
 //! Owner: the cli thread (dispatch) and the release thread (packaging).
 
+use kiwi_cli::client::Error;
 use std::io::IsTerminal;
+
+const ALONE: kiwi_cli::Alone = kiwi_cli::Alone {
+    cmd: |home, c| match kiwi_daemon::cmds::tools::cmd_alone(home, c) {
+        Some(Ok(serde_json::Value::Object(m))) => Ok(m),
+        Some(Err(f)) => Err(Error::Refused {
+            error: f.error,
+            fix: f.fix,
+            exit: f.exit,
+        }),
+        Some(Ok(_)) | None => Err(Error::NoDaemon(kiwi_ipc::socket_path(home))),
+    },
+    wants_daemon: |home, p| kiwi_daemon::hooks::wants_daemon(home, p, std::process::id()),
+};
 
 fn main() {
     let argv0 = std::env::args().next().unwrap_or_default();
@@ -11,7 +25,7 @@ fn main() {
     let code = if runs_daemon(&args, std::io::stdout().is_terminal()) {
         kiwi_daemon::run(&args[1..])
     } else {
-        let code = kiwi_cli::run_as(kiwi_cli::invoked_as(&argv0), &args);
+        let code = kiwi_cli::run_as(kiwi_cli::invoked_as(&argv0), &args, &ALONE);
         kiwi_cli::measure::report();
         code
     };
