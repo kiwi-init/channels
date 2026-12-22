@@ -21,8 +21,8 @@ use crate::scopes::read_scopes;
 use crate::serde_util::OMap;
 use crate::stage::{approved_at, same_head};
 use crate::state::assignments::{
-    Sender, hold_refusal, holder_refusal, move_refusal, moves, place_in, reassign, save_snapshot,
-    take_hold,
+    Sender, claim_refusal, hold_refusal, holder_refusal, judge_refusal, move_refusal, moves,
+    place_in, reassign, save_snapshot, take_hold,
 };
 use crate::state::checkpoint_asks::{AskEvent, AskView, checkpoint_ask_refusal, keep_ask};
 use crate::state::fold::{Cursor, Ev, Malformed, Step, jsv, step_mark};
@@ -1280,21 +1280,14 @@ impl Cursor {
                     .filter(|o| !o.is_empty() && *o != m.from && !self.departed(o))
                 {
                     self.no(seq, format!("{tid} is owned by {owner}"));
-                } else if self.numbered.is_some() && task.owner.as_deref() == Some(m.from.as_str())
-                {
-                    if let Some(w) = hold_refusal(self.numbered, task, ev.i64("on"), &m.from) {
-                        self.no(seq, w);
-                    } else {
-                        let task = self.tasks.get_mut(&id).unwrap();
-                        if task.state == TaskState::Todo {
-                            task.state = TaskState::Doing;
-                        }
-                        task.updated_at = at;
-                    }
+                } else if let Some(w) = claim_refusal(self.numbered, task, ev.i64("on"), &m.from) {
+                    self.no(seq, w);
                 } else {
                     let numbered = self.numbered;
                     let task = self.tasks.get_mut(&id).unwrap();
-                    if let Some(n) = numbered {
+                    if let Some(n) =
+                        numbered.filter(|_| task.owner.as_deref() != Some(m.from.as_str()))
+                    {
                         let hold = ev.str("hold").map(str::to_owned);
                         reassign(n, task, seq, Some(&m.from), hold, place_in(&ev));
                     }
@@ -2198,6 +2191,9 @@ impl Cursor {
                 may_finish,
                 open.map(|i| &task.rounds[i]),
             )
+        });
+        let verdict_wrong = verdict_wrong.or_else(|| {
+            judge_refusal(self.numbered, task, &ev, ev_review.flatten(), ev_at, sender)
         });
         if let Some(w) = verdict_wrong {
             self.no(seq, w);
