@@ -42,11 +42,21 @@ impl Reader {
 
     /// decrypt: an opened envelope as a message, or None (malformed, hidden, forged).
     pub fn message(&mut self, o: &Opened) -> Option<Message> {
-        let Some(m) = wire::receive(&o.payload, o.seq, o.rts, o.sig_ok, o.occ.as_deref()) else {
-            self.malformed.insert(o.seq);
-            return None;
-        };
+        let m = self.received(o)?;
         self.unseal(m)
+    }
+
+    pub fn older(&mut self, o: &Opened) -> Option<Message> {
+        let m = self.received(o)?;
+        self.open(m)
+    }
+
+    fn received(&mut self, o: &Opened) -> Option<Message> {
+        let m = wire::receive(&o.payload, o.seq, o.rts, o.sig_ok, o.occ.as_deref());
+        if m.is_none() {
+            self.malformed.insert(o.seq);
+        }
+        m
     }
 
     /// settle: a message as the room cache sees it, learning rooms and seals.
@@ -60,10 +70,16 @@ impl Reader {
 
     /// unseal: a `room.msg` letter opened with its room key; anything else as is.
     pub(crate) fn unseal(&mut self, m: Message) -> Option<Message> {
+        if m.op() == Some("room.msg") {
+            self.letters.insert(m.seq, m.clone());
+        }
+        self.open(m)
+    }
+
+    fn open(&mut self, m: Message) -> Option<Message> {
         if m.op() != Some("room.msg") {
             return Some(m);
         }
-        self.letters.insert(m.seq, m.clone());
         let letter: Option<RoomLetter> =
             m.ev.as_ref()
                 .and_then(|ev| serde_json::from_value(ev.clone()).ok());

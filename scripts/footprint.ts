@@ -501,6 +501,21 @@ export function logTails(kiwiHome: string, lines = 30): string[] {
   });
 }
 
+interface SeatRow {
+  agent: string;
+  state: { link: string; unread: number; wakes: number; last_close: string | null };
+}
+
+export function seatLinks(listed: string): string[] {
+  try {
+    const rows = JSON.parse(listed) as SeatRow[];
+    return rows.map(({ agent, state }) => `${agent}: link ${state.link}, ${state.unread} unread, ${state.wakes} wakes${state.last_close ? `, last closed: ${state.last_close}` : ""}`);
+  } catch {
+    // A failed run's report still shows what kiwi said, whatever its shape.
+    return [listed.trim().slice(0, 300)];
+  }
+}
+
 /** Git for Windows' bash, as Claude Code finds it to run commands; null elsewhere. */
 function gitBash(): string | null {
   if (process.platform !== "win32") return null;
@@ -969,6 +984,8 @@ async function main(): Promise<void> {
         sections.push("### What the stub harness noted (replies went missing)", "", "```", ...readText(events).trimEnd().split(/\r?\n/).slice(-20), "```", "");
         const tails = logTails(kiwiHome, 60);
         if (tails.length) sections.push("### What kiwi logged while replies went missing", "", ...tails);
+        const seats = await kiwi(["agent", "--json"]);
+        sections.push("### Each agent's relay link while replies went missing", "", "```", ...(seats.code === 0 ? seatLinks(seats.out) : [(seats.err || seats.out).trim().slice(0, 300)]), "```", "");
         // Where a Mac's daemon spends its time when it stops answering: macOS's sampler.
         const daemon = (await snap()).find((p) => p.role === "daemon");
         if (daemon && process.platform === "darwin") {

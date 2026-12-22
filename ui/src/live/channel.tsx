@@ -19,7 +19,7 @@ import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/thre
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { usePendingStart } from "~/live/lead-start"
-import { withReach } from "~/live/reach"
+import { startsLate, withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, factsOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
@@ -151,6 +151,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   } = live
   const messages = useMemo(() => withReach(reach, shownWire, state.openAsks), [reach, shownWire, state.openAsks])
   const since = shownWire[0]?.seq
+  const partial = startsLate(reach, shownWire)
   const me = member.identity.name
   const roomId = member.access.roomId
   const code = member.code
@@ -295,6 +296,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       nicknames,
       messages: mapped,
       ...(since !== undefined && since !== messages[0]?.seq ? { since } : {}),
+      ...(partial ? { partial: true as const } : {}),
       ...(leftOut.length ? { leftOut } : {}),
       tasks,
       taskGroups,
@@ -354,6 +356,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       nicknames,
       mapped,
       since,
+      partial,
       messages,
       leftOut,
       tasks,

@@ -524,6 +524,13 @@ impl Session {
         }
     }
 
+    pub(super) fn signed_by_member(&self, m: &Message) -> bool {
+        self.roster
+            .iter()
+            .flatten()
+            .any(|r| r.name == m.from && Some(r.pk.as_str()) == m.pk.as_deref())
+    }
+
     fn is_owner(&self) -> bool {
         !self.access.owner_pk.is_empty() && self.access.id.pk == self.access.owner_pk
     }
@@ -807,12 +814,17 @@ fn to_values(ms: &[Message]) -> Vec<Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    fn envelope(id: &kiwi_proto::Identity, key: &str, seq: i64, body: &str) -> Value {
+    pub(in crate::session) fn envelope(
+        id: &kiwi_proto::Identity,
+        key: &str,
+        seq: i64,
+        body: &str,
+    ) -> Value {
         let p = id
             .sign(json!({"v": 1, "id": format!("m{seq}"), "from": id.name, "kind": "msg", "body": body, "ts": 1}).as_object().unwrap())
             .unwrap();
@@ -825,7 +837,11 @@ mod tests {
         relay_with(envs, json!([])).await
     }
 
-    fn record(owner: &kiwi_proto::Identity, key: &str, who: &kiwi_proto::Identity) -> Value {
+    pub(in crate::session) fn record(
+        owner: &kiwi_proto::Identity,
+        key: &str,
+        who: &kiwi_proto::Identity,
+    ) -> Value {
         let mut rec = json!({"room": "ROOM", "member": who.pk, "mxpk": who.xpk, "name": who.name, "kind": "agent", "at": 1});
         if who.pk == owner.pk {
             rec["owner"] = json!(true);
@@ -841,7 +857,10 @@ mod tests {
         json!({"pk": who.pk, "xpk": who.xpk, "rec": sealed, "e": 0, "active": 1})
     }
 
-    async fn relay_with(envs: Vec<Value>, members: Value) -> (String, tokio::task::JoinHandle<()>) {
+    pub(in crate::session) async fn relay_with(
+        envs: Vec<Value>,
+        members: Value,
+    ) -> (String, tokio::task::JoinHandle<()>) {
         relay_serving(envs, members, Value::Null).await
     }
 
@@ -918,15 +937,18 @@ mod tests {
                     envs.push(json!({"seq": seq, "ts": 2000 + seq, "e": sent["e"], "iv": sent["iv"], "ct": sent["ct"]}));
                     json!({"seq": seq, "ts": 2000 + seq}).to_string()
                 } else {
-                    let since: i64 = req
-                        .split("since=")
-                        .nth(1)
-                        .and_then(|r| r.split(['&', ' ']).next())
-                        .and_then(|x| x.parse().ok())
-                        .unwrap_or(0);
+                    let asked = |k: &str| -> Option<usize> {
+                        req.split(k)
+                            .nth(1)
+                            .and_then(|r| r.split(['&', ' ']).next())
+                            .and_then(|x| x.parse().ok())
+                    };
+                    let since = asked("since=").unwrap_or(0) as i64;
+                    let limit = asked("limit=").unwrap_or(1_000);
                     let list: Vec<&Value> = envs
                         .iter()
                         .filter(|e| e["seq"].as_i64().unwrap() > since)
+                        .take(limit)
                         .collect();
                     let head = envs.last().map_or(0, |e| e["seq"].as_i64().unwrap());
                     json!({"messages": list, "head": head, "members": members, "snapshot": snapshot})
@@ -1010,7 +1032,13 @@ mod tests {
         server.abort();
     }
 
-    fn reply(id: &kiwi_proto::Identity, key: &str, seq: i64, body: &str, re: i64) -> Value {
+    pub(in crate::session) fn reply(
+        id: &kiwi_proto::Identity,
+        key: &str,
+        seq: i64,
+        body: &str,
+        re: i64,
+    ) -> Value {
         let p = id
             .sign(json!({"v": 1, "id": format!("m{seq}"), "from": id.name, "kind": "msg", "body": body, "re": [re], "ts": 1}).as_object().unwrap())
             .unwrap();
@@ -1536,6 +1564,93 @@ mod tests {
             assert_eq!(view.state.open_asks[0].body, "#3");
             assert_eq!(told.contains(ROOM_NAME), id.name == "wren");
             assert_eq!(s.missing_private().is_some(), id.name == "wren");
+        }
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn showing_an_older_private_message_leaves_the_shared_log_and_its_trims_alone() {
+        let mut r = private_room(0, 0).await;
+        let mut envs = r.envs[..2].to_vec();
+        envs[0] = envelope(&r.owner, &r.key, 1, "hello all");
+        envs.extend((3..=1_110).map(|seq| envelope(&r.owner, &r.key, seq, "hello all")));
+        r.envs = envs.clone();
+        r.serve(1, Value::Null).await;
+        let base = r.base(false, 300).await;
+        assert_eq!(base.n, 300);
+        let snapshot = r.sealed(&base);
+        for id in [&r.inside.clone(), &r.outside.clone()] {
+            let store = r.store(&format!("{}.db", id.name));
+            r.serve_only(envs[..300].to_vec(), snapshot.clone()).await;
+            let mut s = r.session(id);
+            let view = s.state(&store, 50_000).await.unwrap();
+            assert_eq!(s.base.as_ref().map(|b| b.n), Some(300));
+            let held = s.held;
+            let found = s.message(2, &view.messages, &view.state).await.unwrap();
+            assert!(found.is_none());
+            s.earlier(vec![], &view.state, 10_000, 0, &|_| true).await;
+            s.look_again();
+            s.state(&store, 50_000).await.unwrap();
+            assert_eq!(s.held, held);
+            assert!(store.log_read(r.dir.path(), "ROOM").unwrap().is_empty());
+
+            r.serve_only(envs.clone(), snapshot.clone()).await;
+            s.access.relay = r.url.clone();
+            s.look_again();
+            s.state(&store, 50_000).await.unwrap();
+            assert_eq!(s.held, 1_110);
+            assert_eq!(s.base.as_ref().map(|b| b.n), Some(810));
+        }
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn older_private_messages_are_shown_to_their_member_only_and_never_saved_open() {
+        use super::super::post::EscalateAsk;
+        use kiwi_core::send::SendOptions;
+        let mut r = private_room(0, 100).await;
+        let snapshot = r.sealed(&r.base(false, 100).await);
+        r.serve(2, snapshot).await;
+        let store = r.store("kiwi.db");
+        for id in [&r.inside, &r.outside, &r.inside] {
+            let member = id.name == "wren";
+            let mut s = r.session(id);
+            let View {
+                mut messages,
+                state,
+            } = s.state(&store, 50_000).await.unwrap();
+            messages.retain(|m| m.seq > 100);
+            let before = store.log_read(r.dir.path(), "ROOM").unwrap();
+            let letter = s.message(2, &messages, &state).await.unwrap();
+            assert_eq!(
+                letter.as_ref().map(|m| m.body.as_str()),
+                member.then_some(LETTER)
+            );
+            let task = s.message(4, &messages, &state).await.unwrap().unwrap();
+            let thread = s.with_thread(&task, &messages, &state).await;
+            let all = s.earlier(messages, &state, 10_000, 0, &|_| true).await;
+            for read in [thread, all] {
+                assert!(read.stopped.is_none());
+                let told = json!(read.messages).to_string();
+                assert_eq!(told.contains(LETTER), member);
+            }
+            s.look_again();
+            s.state(&store, 50_000).await.unwrap();
+            assert_eq!(store.log_read(r.dir.path(), "ROOM").unwrap(), before);
+            let said = s
+                .reply_placed(&store, 2, "noted", "msg", SendOptions::default())
+                .await;
+            let asked = s
+                .escalate(&store, "and now?", Some(2), EscalateAsk::default())
+                .await;
+            if !member {
+                assert_eq!(said.unwrap_err().text(), "no message #2");
+                assert_eq!(asked.unwrap_err().text(), "no message #2");
+            }
+            let outside = r.look(&r.outside, &store).await;
+            assert_eq!(private_text_in(&outside, "finch"), Vec::<String>::new());
+            let left = r.on_disk("kiwi.db");
+            assert!(!left.contains(LETTER) && !left.contains(PRIVATE_ASK));
         }
         r.server.abort();
     }

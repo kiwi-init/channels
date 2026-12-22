@@ -1047,14 +1047,18 @@ interface AsksMap {
   settled: Settled[]
 }
 
-const SETTLED_FOR = 86_400_000
+function outsideRoom(state: ChannelState, m: Wire, me: string): boolean {
+  const id = roomOfMessage(state, m)
+  const room = state.rooms.get(id)
+  return room ? !!room.members && !sentTo(room, me, state.members) : state.secret.has(id)
+}
 
-function settledOf(messages: readonly Wire[], bySeq: ReadonlyMap<number, Wire>, replies: ReadonlyMap<number, readonly Wire[]>, me: string, ignore: (m: Wire) => boolean, now: number): Settled[] {
+function settledOf(messages: readonly Wire[], bySeq: ReadonlyMap<number, Wire>, replies: ReadonlyMap<number, readonly Wire[]>, me: string, ignore: (m: Wire) => boolean): Settled[] {
   const out: Settled[] = []
   for (const m of messages) {
-    if (m.esc || m.kind === "event" || now - m.ts > SETTLED_FOR || ignore(m)) continue
+    if (m.esc || m.kind === "event" || ignore(m)) continue
     const handed = handedAskOf(m, (seq) => bySeq.get(seq))
-    if (!handed) continue
+    if (!handed || ignore(handed)) continue
     const body = String(handed.body ?? "")
     const overrule = (replies.get(m.seq) ?? []).find((r) => r.from === me && r.kind !== "event" && !ignore(r))
     out.push({
@@ -1093,6 +1097,7 @@ export function asksOf(
   pins: ReadonlyMap<string, string | null>,
   now = Date.now()
 ): AsksMap {
+  const hidden = (m: Wire): boolean => ignored(state.trust.get(m.seq)) || state.deleted.has(m.seq) || outsideRoom(state, m, me)
   const open = new Set(state.openAsks.filter((m) => holdsWork(state, m)).map((m) => m.seq))
   const pending = new Set(state.openAsks.map((m) => m.seq))
   const decides = answersDecisions(state.members, me)
@@ -1116,7 +1121,7 @@ export function asksOf(
     if (m.ev?.op === "ask.close" && !state.rejected.has(m.seq) && !ignored(state.trust.get(m.seq)) && !closes.has(m.ev.ask))
       closes.set(m.ev.ask, { by: m.from, at: m.ts, ...(m.ev.why ? { why: m.ev.why } : {}) })
   for (const m of messages) {
-    if (m.from === me || (!m.permission && !isQuestion(m)) || ignored(state.trust.get(m.seq))) continue
+    if (m.from === me || (!m.permission && !isQuestion(m)) || hidden(m)) continue
     const place = state.placeOf.get(m.seq)
     const task = place?.kind === "task" ? place.task : m.task
     const id = String(m.seq)
@@ -1159,7 +1164,7 @@ export function asksOf(
     const toMe = handed ? !!sentTo?.includes(me) : !m.to?.length || m.to.includes(me) || m.to.includes("*") || (decides && !!m.esc && !m.handoff)
     if (!toMe) continue
     const tapOnly = state.tapToAnswer && !!m.esc
-    const chat = (replies.get(m.seq) ?? []).filter((r) => r.kind !== "event")
+    const chat = (replies.get(m.seq) ?? []).filter((r) => r.kind !== "event" && !hidden(r))
     const said = chat.filter((r) => (recorded ? r.from === me : answersAsk(state.members, m, r.from)))
     const answer = recorded ? chat.find((r) => r.seq === recorded.answer?.seq) : said.find((r) => !tapOnly || r.pick || r.stepReply)
     const typed = tapOnly && !answer ? said.at(-1) : undefined
@@ -1234,7 +1239,7 @@ export function asksOf(
   const me_ = state.members.get(me)
   for (const t of reviewsFor(state.tasks.values(), me, !!me_ && isPerson(me_))) asks.push({ kind: "review", id: `review-${t.id}`, at: t.updatedAt, from: t.owner ?? t.createdBy, task: t.id })
   if (owner) asks.push(...quietAsks(state, now))
-  const settled = decides || owner ? settledOf(messages, bySeq, replies, me, (m) => ignored(state.trust.get(m.seq)), now) : []
+  const settled = decides || owner ? settledOf(messages, bySeq, replies, me, hidden) : []
   return { asks, askOf, held, settled }
 }
 
