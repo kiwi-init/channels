@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json, value::RawValue};
 use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A hook started from inside another one (a shim that resolves back to a
 /// hook, a harness a hook started) does nothing and ends at once.
@@ -22,6 +22,12 @@ pub const IN_HOOK_ENV_OLD: &str = "KIWI_IN_HOOK";
 /// Today's budgets: most hooks 1.8 s, a session's start 5 s.
 pub const HOOK_MS: u64 = 1_800;
 pub const START_MS: u64 = 5_000;
+
+const LISTEN_BACK: Duration = Duration::from_secs(60);
+const HOOK_BACK: Duration = Duration::from_secs(1);
+const LASTED: Duration = Duration::from_secs(10);
+const LISTEN_LOST: u32 = 5;
+const BACK_PAUSE: Duration = Duration::from_millis(100);
 
 pub const PERMISSION: &str = "permission";
 pub const LISTEN: &str = "listen";
@@ -129,10 +135,26 @@ pub fn run(args: &[String], wants_daemon: fn(&Path, &HookParams) -> bool) -> i32
         }
         r => r,
     };
-    let reply = conn.and_then(|mut c| {
+    let ask = |mut c: Conn| {
         let id = c.send_raw("hook", &params)?;
         c.answer(id, |_| {})
-    });
+    };
+    let mut asked = Instant::now();
+    let mut reply = conn.and_then(ask);
+    let mut lost = 0;
+    while let Err(Error::Io(_)) = reply {
+        lost = if asked.elapsed() < LASTED {
+            lost + 1
+        } else {
+            1
+        };
+        if lost > if event == LISTEN { LISTEN_LOST } else { 1 } {
+            break;
+        }
+        let Some(c) = back(event) else { break };
+        asked = Instant::now();
+        reply = ask(c);
+    }
     match reply {
         Ok(r) => emit(event, &r),
         Err(Error::NoDaemon(_)) | Err(Error::Timeout) => 0,
@@ -145,6 +167,22 @@ pub fn run(args: &[String], wants_daemon: fn(&Path, &HookParams) -> bool) -> i32
             0
         }
     }
+}
+
+fn back(event: &str) -> Option<Conn> {
+    let wait = match event {
+        LISTEN => LISTEN_BACK,
+        PERMISSION => return None,
+        _ => HOOK_BACK,
+    };
+    let until = Instant::now() + wait;
+    while Instant::now() < until {
+        std::thread::sleep(BACK_PAUSE);
+        if let Ok(c) = Conn::open(None) {
+            return Some(c);
+        }
+    }
+    None
 }
 
 /// Print a `hook` reply the way the harness expects it. Returns the exit code.
