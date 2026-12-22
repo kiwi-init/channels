@@ -33,9 +33,9 @@ async function raw(from: string, ev: Event, ops = NUMBERED_OPS): Promise<number>
   return seq;
 }
 
-async function say(from: string, about: number): Promise<number> {
+async function say(from: string, about: number, on?: number): Promise<number> {
   seq++;
-  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "msg" as const, body: "on it", ts: seq, task: about });
+  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "msg" as const, body: "on it", ts: seq, task: about, ...(on !== undefined ? { on } : {}) });
   expect(wellFormed(p)).toBe(true);
   log.push({ ...p, seq, rts: seq, sigOk: await verify(p) });
   return seq;
@@ -538,6 +538,7 @@ describe("whose activity counts", () => {
     { name: "a note with no number", send: (t) => raw("ann", { op: "task.update", task: t, note: "old session" }) },
     { name: "a snapshot of work left behind", send: (t, old) => raw("ann", { op: "task.snapshot", task: t, ...facts("/w/ann-first"), on: old }) },
     { name: "a message in the task's thread", send: (t) => say("ann", t) },
+    { name: "a message with an old number", send: (t, old) => say("ann", t, old) },
   ];
   for (const stale of STALE) {
     test(`${stale.name} is kept, but doesn't count as the new session's progress`, async () => {
@@ -563,6 +564,15 @@ describe("whose activity counts", () => {
     expect(task(t).clock?.seq).toBe(n);
     await wait(t, now);
     await send("ann", { op: "task.update", task: t, note: "the build is done", on: now });
+    expect(task(t).wait).toBeUndefined();
+  });
+
+  test("a message from the session that holds the task ends its wait and counts", async () => {
+    const { t, now } = await backWithAnn();
+    const n = await say("ann", t, now);
+    expect(task(t).clock?.seq).toBe(n);
+    await wait(t, now);
+    await say("ann", t, now);
     expect(task(t).wait).toBeUndefined();
   });
 

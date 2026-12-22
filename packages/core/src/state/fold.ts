@@ -37,7 +37,7 @@ import { linkSafe, prKey, releasesFrom, repoKey, runKey } from "./github.ts";
 import { reposOf } from "./repos.ts";
 import { roomName, specRoom, specRoomId } from "./rooms.ts";
 import { settle, type LeftLine } from "./leases.ts";
-import { credited } from "./assignments.ts";
+import { eventCounts, messageCounts } from "./assignments.ts";
 import { nudge, QUIET_MS, roll, rolled, tick, timedStep, waitEndedBy, wakeGot, type ClockView } from "./clocks.ts";
 
 const CLOCK_BLIND_OPS: ReadonlySet<string> = new Set([
@@ -844,7 +844,7 @@ export function cursor(
         if (posted && !posted.posters?.includes(m.from)) posted.posters = [...(posted.posters ?? []), m.from];
         if (place.kind === "task") touch(tasks.get(place.task), m.from, at);
         const about = place.kind === "task" ? tasks.get(place.task) : undefined;
-        if (about) tickTask(about, m.seq, at, credited(ctx.numbered, about, undefined, { name: m.from, person: isPerson(member) }) ? m.from : undefined);
+        if (about) tickTask(about, m.seq, at, messageCounts(ctx.numbered, about, m.on, { name: m.from, person: isPerson(member) }) ? m.from : undefined);
         if (m.holds?.length && (m.kind === "ask" || m.kind === "blocking") && !m.permission) {
           holding.push(m);
           holdsOf.set(m.seq, m.holds);
@@ -1055,7 +1055,7 @@ export function cursor(
       const taskAsk = ev.op === "task.update" || ev.op === "task.delete" ? tasks.get(ev.task)?.ask : undefined;
       const before = "task" in ev && ev.op !== "lease.take" ? tasks.get(ev.task) : undefined;
       const ownedBy = before?.owner;
-      const mover = !before || credited(ctx.numbered, before, ev, { name: m.from, person: isPerson(member) }) ? m.from : undefined;
+      const mover = !before || eventCounts(ctx.numbered, before, ev, { name: m.from, person: isPerson(member) }) ? m.from : undefined;
       if (ev.op === "task.nudge") {
         const wrong = before ? nudge(clockView(), before, ev, { seq: m.seq, at, by: m.from }, { agentQueue: agentHere, lead: leadHere, stands: standsFor }) : `no task ${taskId(ev.task)}`;
         if (wrong) reject(wrong);

@@ -9,7 +9,7 @@ use crate::store::Store;
 use kiwi_core::room_rules::is_person;
 use kiwi_core::state::assignments::assignment_of;
 use kiwi_core::state::tasks::task_id;
-use kiwi_core::state::types::Task;
+use kiwi_core::state::types::{ChannelState, Task};
 use kiwi_core::task_place::{TaskPlace, is_task_place};
 use kiwi_core::wire::TaskState;
 use serde::{Deserialize, Serialize};
@@ -301,6 +301,15 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
     Next::Hold { id, on }
 }
 
+fn speaks(holder: &Holder, who: &Who, current: i64) -> bool {
+    let same = match who {
+        Who::Session { id, .. } => holder.session.as_deref() == Some(id),
+        Who::Loop => holder.session.is_none(),
+        Who::Unknown => false,
+    };
+    same && holder.stage == (Stage::Held { number: current })
+}
+
 async fn who_calls(home: &Path, alias: &str, me: &str) -> (Who, Option<PathBuf>) {
     let (env, cwd) = match CALLER.try_with(Clone::clone) {
         Ok(Caller::Command { env, cwd }) => (env, cwd),
@@ -437,6 +446,20 @@ impl Session {
         };
         ev["on"] = json!(on);
         Ok(ev)
+    }
+
+    pub(super) async fn speaks_on(
+        &self,
+        store: &Store,
+        state: &ChannelState,
+        about: Option<i64>,
+    ) -> Option<i64> {
+        let task = state.tasks.get(&about?)?;
+        let me = self.me();
+        let current = assignment_of(state.numbered, task).filter(|_| owned_by(task, me))?;
+        let holder = self.hold_record(store, task.id).ok()?.holder?;
+        let (who, _) = who_calls(&self.home, &self.alias, me).await;
+        speaks(&holder, &who, current).then_some(current)
     }
 
     async fn take_hold(

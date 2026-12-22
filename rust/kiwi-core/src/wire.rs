@@ -219,6 +219,12 @@ pub struct Message {
     pub side: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pick: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "lenient_i64",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub on: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub esc: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -251,6 +257,10 @@ pub struct Message {
     pub sig_ok: bool,
     #[serde(flatten)]
     pub rest: Map<String, Value>,
+}
+
+fn lenient_i64<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    Ok(Value::deserialize(d)?.as_i64())
 }
 
 fn lenient_seqs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<i64>>, D::Error> {
@@ -2154,6 +2164,9 @@ const PAYLOAD: &[Clause] = &[
     }),
     ("its task must be a task number", |m| {
         m.get("task").is_none() || pos(m.get("task"))
+    }),
+    ("its assignment must be a number", |m| {
+        m.get("on").is_none() || pos(m.get("on"))
     }),
     ("a direct message is marked with true", |m| {
         m.get("dm").is_none() || is_true(m.get("dm"))
