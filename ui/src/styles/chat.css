@@ -930,8 +930,12 @@ button.msg-image-spot:hover {
   transition: background var(--fast);
 }
 
-.ask-option:hover {
+.ask-option:hover:not(:disabled) {
   background: var(--wash-2);
+}
+
+.ask-option:disabled {
+  color: var(--ink-3);
 }
 
 .ask-option.is-else {

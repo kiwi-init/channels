@@ -94,6 +94,21 @@ export function runWhenOpened(code: string, ms: number): Promise<Run | null> {
   })
 }
 
+export function whenLanded(code: string, seq: number): Promise<void> {
+  const landed = () => (openedRun(code)?.messages.at(-1)?.seq ?? 0) >= seq
+  if (landed()) return Promise.resolve()
+  return new Promise((resolve) => {
+    const check = () => {
+      if (!landed()) return
+      listeners.delete(check)
+      homeListeners.delete(check)
+      resolve()
+    }
+    listeners.add(check)
+    homeListeners.add(check)
+  })
+}
+
 export function useHome(): HomeChannel[] {
   return useSyncExternalStore(
     (l) => {

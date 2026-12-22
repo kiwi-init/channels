@@ -24,6 +24,7 @@ import { nickname } from "~/names"
 import { SendBack } from "~/tasks/send-back"
 import { isOpen, openAsks } from "~/needs/open"
 import { SpecNeedCard } from "~/specs/card"
+import { useAnswering } from "~/live/answering"
 import { heldKey, hold, undoHeld, useHeld } from "~/v2/held"
 import { authored, esc, face, type Stranger } from "~/panes/engine"
 import { card, join, link, main, maker, newTag, PageFrame, PageText, prTail, steps, taskRow, type Maker } from "~/panes/page"
@@ -321,6 +322,7 @@ function usePast(at: number | undefined): boolean {
 
 function PermissionActs({ channel, ask }: { channel: Channel; ask: PermissionAsk }) {
   const { app } = useApp()
+  const busy = useAnswering().has(heldKey(channel.code, ask.id))
   const expired = usePast(ask.expiresAt)
   const open = !ask.answer && !expired
   if (expired && !ask.answer && ask.expiresAt !== undefined) return <p className="dim">{t("needs.permission.stopped", { time: clock(ask.expiresAt) })}</p>
@@ -328,12 +330,12 @@ function PermissionActs({ channel, ask }: { channel: Channel; ask: PermissionAsk
   return (
     <div className="needs-foot">
       {ask.canDeny && (
-        <button type="button" className="btn" onClick={() => app.actions.answerPermission(channel.code, ask.id, false)}>
+        <button type="button" className="btn" disabled={busy} onClick={() => app.actions.answerPermission(channel.code, ask.id, false)}>
           {t("needs.permission.deny")}
         </button>
       )}
       {ask.canAllow && (
-        <button type="button" className="btn is-primary" onClick={() => app.actions.answerPermission(channel.code, ask.id, true)}>
+        <button type="button" className="btn is-primary" disabled={busy} onClick={() => app.actions.answerPermission(channel.code, ask.id, true)}>
           {t("needs.permission.allow")}
         </button>
       )}
@@ -415,6 +417,7 @@ function JoinGate({ channel, ask }: { channel: Channel; ask: JoinAsk }) {
   const blocked = pinWaits || pinGone
   const key = heldKey(channel.code, ask.id)
   const held = useHeld().find((h) => h.id === key)
+  const busy = useAnswering().has(key)
   const who = ask.freeName ?? ask.name
   const settle = (label: string, run: () => void) => {
     haptic("generic")
@@ -525,15 +528,15 @@ function JoinGate({ channel, ask }: { channel: Channel; ask: JoinAsk }) {
         </div>
       ) : (
         <div className="needs-foot">
-          <button type="button" className="btn is-danger" onClick={turnAway}>
+          <button type="button" className="btn is-danger" disabled={busy} onClick={turnAway}>
             {t("needs.join.turn.away")}
           </button>
           {ask.revoked ? null : unchecked ? (
-            <button type="button" className="btn is-primary" onClick={() => app.actions.answerJoin(channel.code, ask.id, true)}>
+            <button type="button" className="btn is-primary" disabled={busy} onClick={() => app.actions.answerJoin(channel.code, ask.id, true)}>
               {agent ? t("needs.join.show.its.code") : t("needs.join.show.their.code")}
             </button>
           ) : (
-            <button type="button" className="btn is-primary" disabled={!ready || blocked} onClick={letIn}>
+            <button type="button" className="btn is-primary" disabled={busy || !ready || blocked} onClick={letIn}>
               {!ready
                 ? t("needs.join.waiting.code", { name: ask.name })
                 : pinGone

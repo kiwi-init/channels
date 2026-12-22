@@ -53,7 +53,7 @@ export function StepHow({ step, you = [], text = asIs }: { step: Step; you?: rea
   )
 }
 
-export function StepAnswer({ onAnswer, onElse }: { onAnswer: (reply: StepReply) => void; onElse: () => void }) {
+export function StepAnswer({ busy, onAnswer, onElse }: { busy: boolean; onAnswer: (reply: StepReply) => void; onElse: () => void }) {
   const [output, setOutput] = useState("")
   const [mode, setMode] = useState<"cant" | "not-needed" | null>(null)
   const [reason, setReason] = useState("")
@@ -69,7 +69,7 @@ export function StepAnswer({ onAnswer, onElse }: { onAnswer: (reply: StepReply) 
         onChange={(e) => setOutput(e.target.value)}
       />
       <div className="actions">
-        <button type="button" className="btn is-primary is-small" onClick={() => onAnswer({ outcome: "done", ...(output.trim() ? { output } : {}) })}>
+        <button type="button" className="btn is-primary is-small" disabled={busy} onClick={() => onAnswer({ outcome: "done", ...(output.trim() ? { output } : {}) })}>
           {t("chat.step.done")}
         </button>
         <button type="button" className="btn is-quiet is-small" aria-pressed={mode === "cant"} onClick={() => setMode(mode === "cant" ? null : "cant")}>
@@ -99,7 +99,7 @@ export function StepAnswer({ onAnswer, onElse }: { onAnswer: (reply: StepReply) 
             placeholder={mode === "cant" ? t("chat.step.why.cant") : t("chat.step.why.not.needed")}
             onKeyDown={(e) => e.key === "Escape" && setMode(null)}
           />
-          <button type="submit" className="btn is-primary is-small" disabled={!reason.trim()}>
+          <button type="submit" className="btn is-primary is-small" disabled={busy || !reason.trim()}>
             {t("chat.step.send")}
           </button>
         </form>
