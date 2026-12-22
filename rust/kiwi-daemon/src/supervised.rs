@@ -21,6 +21,8 @@ pub struct Supervised {
     home: PathBuf,
     runners: crate::runner_live::Runners,
     codex: crate::codex_queue::Books,
+    reads: crate::joined_activity::Reads,
+    env: crate::joined_activity::Env,
 }
 
 /// `<channel>/<agent>`, the supervisor's name for an agent.
@@ -184,6 +186,8 @@ impl Supervised {
             home,
             runners,
             codex: Default::default(),
+            reads: Default::default(),
+            env: std::env::vars().collect(),
         }
     }
 
@@ -366,10 +370,19 @@ impl Harness for Supervised {
         Some(self.ended.clone())
     }
 
-    fn joined_reach(&self, channel: &str, agent: &str) -> crate::agent::JoinedReach {
+    fn joined_reach(&self, channel: &str, agent: &str, working: bool) -> crate::agent::JoinedReach {
         self.runners
             .shared()
-            .map(|shared| crate::seat_wake::joined_reach(&shared, channel, agent))
+            .map(|shared| crate::seat_wake::joined_reach(&shared, channel, agent, working))
+            .unwrap_or_default()
+    }
+
+    fn joined_activity(&self, channel: &str, agent: &str) -> crate::agent::JoinedActivity {
+        self.runners
+            .shared()
+            .map(|shared| {
+                crate::seat_wake::joined_activity(&shared, &self.reads, &self.env, channel, agent)
+            })
             .unwrap_or_default()
     }
 }

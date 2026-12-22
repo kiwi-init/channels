@@ -34,6 +34,26 @@ fn state_db_number(name: &str) -> Option<u64> {
 }
 
 pub fn rollout(codex_home: &Path, thread: &str) -> Option<PathBuf> {
+    in_threads(
+        codex_home,
+        thread,
+        "SELECT rollout_path FROM threads WHERE id = ?1",
+        |path| Some(PathBuf::from(path)).filter(|p| p.exists()),
+    )
+}
+
+pub(crate) fn writing(codex_home: &Path, thread: &str, now: i64) -> bool {
+    rollout(codex_home, thread)
+        .and_then(|file| mtime_ms(&file))
+        .is_some_and(|at| now - at < CODEX_QUIET_MS)
+}
+
+pub(crate) fn in_threads<T>(
+    codex_home: &Path,
+    thread: &str,
+    sql: &str,
+    read: impl Fn(String) -> Option<T>,
+) -> Option<T> {
     let mut dbs: Vec<(u64, PathBuf)> = std::fs::read_dir(codex_home)
         .ok()?
         .flatten()
@@ -49,15 +69,7 @@ pub fn rollout(codex_home: &Path, thread: &str) -> Option<PathBuf> {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .ok()?;
-        let path: String = conn
-            .query_row(
-                "SELECT rollout_path FROM threads WHERE id = ?1",
-                [thread],
-                |r| r.get(0),
-            )
-            .ok()?;
-        let path = PathBuf::from(path);
-        path.exists().then_some(path)
+        read(conn.query_row(sql, [thread], |r| r.get(0)).ok()?)
     })
 }
 
