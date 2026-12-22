@@ -131,6 +131,10 @@ impl World {
         }
     }
 
+    fn reads(&self) -> Option<i64> {
+        kiwi_ipc::reads_at(self.dir.path())
+    }
+
     fn restarted(self) -> World {
         let store = Store::open(&self.dir.path().join("kiwi.db")).unwrap();
         World { store, ..self }
@@ -177,25 +181,21 @@ impl World {
 }
 
 impl Seat<'_> {
-    fn caller(&self, issued: impl Into<Option<i64>>) -> Caller {
+    fn caller(&self, reads: Option<i64>) -> Caller {
         let env = json!({ "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": self.name });
         Caller::Command {
             env: env.as_object().cloned().unwrap(),
             cwd: self.world.folder(),
-            issued: issued.into(),
+            reads,
         }
     }
 
     async fn sends(&mut self, ev: Value) -> Result<i64, String> {
-        Box::pin(self.sends_issued(ev, now_ms())).await
+        Box::pin(self.sends_issued(ev, self.world.reads())).await
     }
 
-    async fn sends_issued(
-        &mut self,
-        ev: Value,
-        issued: impl Into<Option<i64>>,
-    ) -> Result<i64, String> {
-        let caller = self.caller(issued);
+    async fn sends_issued(&mut self, ev: Value, reads: Option<i64>) -> Result<i64, String> {
+        let caller = self.caller(reads);
         self.session.look_again();
         let store = &self.world.store;
         let post = Post::default();
@@ -228,7 +228,7 @@ impl Seat<'_> {
     }
 
     async fn says(&mut self, task: i64, body: &str) -> i64 {
-        let caller = self.caller(now_ms());
+        let caller = self.caller(self.world.reads());
         self.session.look_again();
         let opts = kiwi_core::send::SendOptions {
             task: Some(task),
@@ -250,8 +250,12 @@ impl Seat<'_> {
         let read = self
             .session
             .read_task(&self.world.store, &state, &state.tasks[&task]);
-        called_by(self.caller(now_ms()), read).await;
-        pause().await;
+        called_by(self.caller(self.world.reads()), read).await;
+    }
+
+    async fn starts(&mut self, task: i64) {
+        self.reads(task).await;
+        self.sends(doing(task)).await.unwrap();
     }
 
     async fn is_woken(&mut self) {
@@ -261,10 +265,6 @@ impl Seat<'_> {
         let u = self.session.unread(store, now_ms(), &d).await.unwrap();
         self.session.commit(store, &u, None).await;
     }
-}
-
-async fn pause() {
-    tokio::time::sleep(std::time::Duration::from_millis(3)).await;
 }
 
 fn doing(task: i64) -> Value {
@@ -288,9 +288,9 @@ async fn a_replaced_session_changes_nothing_and_can_not_take_its_task_back() {
     let w = World::new().await;
     let t = w.add("ann").await;
     let (mut first, mut bob, mut third) = (w.seat("ann1"), w.seat("bob1"), w.seat("ann2"));
-    first.sends(doing(t)).await.unwrap();
+    first.starts(t).await;
     w.give(t, Some("bob")).await;
-    bob.sends(doing(t)).await.unwrap();
+    bob.starts(t).await;
     assert!(
         first
             .sends(review(t, HEAD))
@@ -299,7 +299,7 @@ async fn a_replaced_session_changes_nothing_and_can_not_take_its_task_back() {
             .contains("is with bob")
     );
     w.give(t, Some("ann")).await;
-    third.sends(doing(t)).await.unwrap();
+    third.starts(t).await;
     let before = w.head().await;
     let why = first.sends(review(t, HEAD)).await.unwrap_err();
     assert!(why.contains("this session held it before"), "{why}");
@@ -315,13 +315,13 @@ async fn a_replaced_session_changes_nothing_and_can_not_take_its_task_back() {
 async fn a_replaced_session_stays_out_after_a_restart() {
     let w = World::new().await;
     let t = w.add("ann").await;
-    w.seat("ann1").sends(doing(t)).await.unwrap();
+    w.seat("ann1").starts(t).await;
     w.give(t, Some("bob")).await;
     w.give(t, Some("ann")).await;
     let w = w.restarted();
     let why = w.seat("ann1").sends(doing(t)).await.unwrap_err();
     assert!(why.contains("this session held it before"), "{why}");
-    w.seat("ann2").sends(doing(t)).await.unwrap();
+    w.seat("ann2").starts(t).await;
 }
 
 #[tokio::test]
@@ -329,10 +329,10 @@ async fn a_message_counts_for_the_session_that_holds_the_task_only() {
     let w = World::new().await;
     let t = w.add("ann").await;
     let (mut old, mut new) = (w.seat("ann1"), w.seat("ann2"));
-    old.sends(doing(t)).await.unwrap();
+    old.starts(t).await;
     w.give(t, Some("bob")).await;
     w.give(t, Some("ann")).await;
-    new.sends(doing(t)).await.unwrap();
+    new.starts(t).await;
     let wait = json!({ "op": "task.wait", "task": t, "reason": "a build" });
     new.sends(wait.clone()).await.unwrap();
     old.says(t, "still on it").await;
@@ -350,13 +350,15 @@ async fn commands_queued_from_an_old_view_fail_until_the_session_reads_again() {
     let w = World::new().await;
     let t = w.add("ann").await;
     let mut ann = w.seat("ann1");
+    ann.reads(t).await;
     ann.sends(review(t, HEAD)).await.unwrap();
     let mut rev = w.seat("rev1");
     rev.reads(t).await;
-    let queued = now_ms();
-    pause().await;
+    let queued = w.reads();
     w.give(t, Some("bob")).await;
-    w.seat("bob1").sends(review(t, NEXT)).await.unwrap();
+    let mut bob = w.seat("bob1");
+    bob.reads(t).await;
+    bob.sends(review(t, NEXT)).await.unwrap();
     let before = w.head().await;
 
     let why = rev
@@ -391,10 +393,10 @@ async fn a_plain_done_finishes_the_round_the_reviewer_read_and_no_other() {
     let w = World::new().await;
     let t = w.add("ann").await;
     let (mut ann, mut rev) = (w.seat("ann1"), w.seat("rev1"));
+    ann.reads(t).await;
     ann.sends(review(t, HEAD)).await.unwrap();
     rev.reads(t).await;
-    let queued = now_ms();
-    pause().await;
+    let queued = w.reads();
     ann.sends(review(t, NEXT)).await.unwrap();
     let why = rev.sends(done(t)).await.unwrap_err();
     assert!(why.contains(NEXT), "{why}");
@@ -408,13 +410,14 @@ async fn a_plain_done_finishes_the_round_the_reviewer_read_and_no_other() {
 async fn the_board_shows_who_has_a_task_but_not_which_commit_is_in_review() {
     let w = World::new().await;
     let t = w.add("ann").await;
-    w.seat("ann1").sends(review(t, HEAD)).await.unwrap();
+    let mut ann = w.seat("ann1");
+    ann.reads(t).await;
+    ann.sends(review(t, HEAD)).await.unwrap();
     let mut rev = w.seat("rev1");
     let state = rev.session.state(&w.store, now_ms()).await.unwrap().state;
     let row = format!("  T{t}  working  @ann Work");
     let read = rev.session.read_board(&w.store, &state, &row);
-    called_by(rev.caller(now_ms()), read).await;
-    pause().await;
+    called_by(rev.caller(w.reads()), read).await;
     rev.sends(done(t)).await.unwrap_err();
     rev.sends(approve(t, 1, HEAD)).await.unwrap();
 }
@@ -426,8 +429,7 @@ async fn an_old_claim_does_not_take_a_task_that_came_free_again() {
     w.give(t, None).await;
     let mut ann = w.seat("ann1");
     ann.reads(t).await;
-    let queued = now_ms();
-    pause().await;
+    let queued = w.reads();
     w.give(t, Some("bob")).await;
     w.give(t, None).await;
     let claim = json!({ "op": "task.claim", "task": t });
@@ -447,14 +449,14 @@ async fn a_hold_the_channel_took_before_a_crash_is_not_taken_twice() {
     w.seat("ann1").sends(doing(t)).await.unwrap();
     let assigned = w.task(t).await.assigned.unwrap();
     assert_eq!(assigned.seq, taken, "one hold, not two");
-    let why = w.seat("ann2").sends(doing(t)).await;
-    assert!(why.is_ok(), "a newer session takes over: {why:?}");
+    w.seat("ann2").starts(t).await;
     w.seat("ann1").sends(doing(t)).await.unwrap_err();
 }
 
 async fn two_first_holds(first: &World, second: &World, t: i64) {
     let taken = first.seat("ann1").asks_to_hold(t).await.unwrap();
     second.seat("ann2").asks_to_hold(t).await.unwrap_err();
+    second.seat("ann2").reads(t).await;
     for _ in 0..3 {
         second.seat("ann2").sends(doing(t)).await.unwrap_err();
     }
@@ -480,12 +482,10 @@ async fn a_session_knows_the_moves_it_made_and_its_older_commands_do_not() {
     let t = w.add("ann").await;
     let mut rev = w.seat("rev1");
     rev.reads(t).await;
-    let queued = now_ms();
-    pause().await;
+    let queued = w.reads();
     let to_bob = json!({ "op": "task.update", "task": t, "owner": "bob" });
     let title = json!({ "op": "task.update", "task": t, "title": "Better work" });
     rev.sends(to_bob).await.unwrap();
-    pause().await;
     rev.sends_issued(title.clone(), queued).await.unwrap_err();
     rev.sends(title).await.unwrap();
 }
@@ -496,12 +496,13 @@ async fn left_on_a_detached_commit(w: &World, finish: bool) {
     w.commits("start");
     let t = w.add("ann").await;
     let mut ann = w.seat("ann1");
-    ann.sends(doing(t)).await.unwrap();
+    ann.starts(t).await;
     let number = w.task(t).await.assigned.unwrap().seq;
     w.git(&["checkout", "-q", "--detach"]);
     let left = w.commits("work nobody pushed");
     w.give(t, Some("bob")).await;
     let mut bob = w.seat("bob1");
+    bob.reads(t).await;
     bob.sends(review(t, HEAD)).await.unwrap();
     let facts = crate::hooks::snapshot::facts_at(&w.folder().to_string_lossy())
         .await
@@ -557,6 +558,7 @@ async fn a_session_goes_on_with_its_finished_task_when_it_is_opened_again() {
     let w = World::new().await;
     let t = w.add("ann").await;
     let mut ann = w.seat("ann1");
+    ann.reads(t).await;
     ann.sends(review(t, HEAD)).await.unwrap();
     w.seat("jon").sends(done(t)).await.unwrap();
     ann.session.look_again();
@@ -566,15 +568,21 @@ async fn a_session_goes_on_with_its_finished_task_when_it_is_opened_again() {
 }
 
 #[tokio::test]
-async fn a_command_that_does_not_say_when_it_started_is_refused_until_it_does() {
+async fn a_command_that_does_not_say_what_was_read_is_refused_until_it_does() {
     let w = World::new().await;
     let t = w.add("ann").await;
     let (mut ann, mut rev) = (w.seat("ann1"), w.seat("rev1"));
-    ann.sends_issued(review(t, HEAD), None).await.unwrap();
+    ann.reads(t).await;
+    let why = ann.sends_issued(review(t, HEAD), None).await.unwrap_err();
+    assert!(why.contains("update the `kiwi` command"), "{why}");
+    ann.sends(review(t, HEAD)).await.unwrap();
     rev.reads(t).await;
     let before = w.head().await;
-    let why = rev.sends_issued(done(t), None).await.unwrap_err();
-    assert!(why.contains("update the `kiwi` command"), "{why}");
+    let ahead = w.reads().map(|n| n + 1);
+    for unknown in [None, ahead] {
+        let why = rev.sends_issued(done(t), unknown).await.unwrap_err();
+        assert!(why.contains("update the `kiwi` command"), "{why}");
+    }
     assert_eq!(w.head().await, before, "nothing was sent");
     let note = json!({ "op": "task.update", "task": t, "note": "reading it" });
     rev.sends_issued(note, None).await.unwrap();
@@ -582,21 +590,94 @@ async fn a_command_that_does_not_say_when_it_started_is_refused_until_it_does() 
 }
 
 #[test]
-fn a_start_time_counts_only_when_it_reads_and_has_passed() {
-    let started = |at: Option<String>| {
+fn a_command_carries_the_reads_it_started_after() {
+    let started = |reads: Option<&str>| {
         let mut env = Map::new();
-        if let Some(at) = at {
-            env.insert("CHANNELS_ISSUED_AT".into(), json!(at));
+        if let Some(n) = reads {
+            env.insert(kiwi_ipc::READS.into(), json!(n));
         }
         let c = json!({ "path": ["task"], "args": {}, "cwd": "/w", "env": env, "json": false });
         match Caller::of(&serde_json::from_value(c).unwrap()) {
-            Caller::Command { issued, .. } => issued,
+            Caller::Command { reads, .. } => reads,
             other => panic!("{other:?}"),
         }
     };
-    let past = now_ms() - 5;
-    assert_eq!(started(Some(past.to_string())), Some(past));
+    assert_eq!(started(Some("12")), Some(12));
     assert_eq!(started(None), None);
-    assert_eq!(started(Some("soon".into())), None);
-    assert_eq!(started(Some((now_ms() + 60_000).to_string())), None);
+    assert_eq!(started(Some("soon")), None);
+}
+
+#[tokio::test]
+async fn a_first_command_from_an_earlier_assignment_does_not_take_the_task() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let (mut first, mut second) = (w.seat("ann1"), w.seat("ann2"));
+    first.reads(t).await;
+    let queued = w.reads();
+    w.give(t, Some("bob")).await;
+    w.give(t, Some("ann")).await;
+    second.starts(t).await;
+    let before = w.head().await;
+    first
+        .sends_issued(review(t, HEAD), queued)
+        .await
+        .unwrap_err();
+    let w = w.restarted();
+    let mut first = w.seat("ann1");
+    first
+        .sends_issued(review(t, HEAD), queued)
+        .await
+        .unwrap_err();
+    assert_eq!(w.head().await, before, "nothing was sent");
+    w.seat("ann2").sends(review(t, NEXT)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_first_command_from_before_another_session_started_does_not_take_the_task() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let (mut first, mut second) = (w.seat("ann1"), w.seat("ann2"));
+    first.reads(t).await;
+    let queued = w.reads();
+    second.starts(t).await;
+    let why = first.sends_issued(doing(t), queued).await.unwrap_err();
+    assert!(why.contains(&format!("kiwi task show T{t}")), "{why}");
+    first.reads(t).await;
+    first.sends_issued(doing(t), queued).await.unwrap_err();
+    first.sends(doing(t)).await.unwrap();
+}
+
+#[tokio::test]
+async fn progress_right_after_a_claim_counts_also_after_a_restart() {
+    for restart in [false, true] {
+        let w = World::new().await;
+        let t = w.add("bob").await;
+        w.give(t, None).await;
+        let mut ann = w.seat("ann1");
+        ann.reads(t).await;
+        ann.sends(json!({ "op": "task.claim", "task": t }))
+            .await
+            .unwrap();
+        let w = if restart { w.restarted() } else { w };
+        let said = w.seat("ann1").says(t, "going").await;
+        assert_eq!(w.task(t).await.clock.unwrap().seq, said);
+        w.seat("ann2").says(t, "not mine").await;
+        assert_eq!(w.task(t).await.clock.unwrap().seq, said);
+    }
+}
+
+#[tokio::test]
+async fn a_lost_read_count_asks_for_one_read_and_goes_on() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let (mut ann, mut rev) = (w.seat("ann1"), w.seat("rev1"));
+    ann.reads(t).await;
+    ann.sends(review(t, HEAD)).await.unwrap();
+    rev.reads(t).await;
+    let before = w.reads();
+    std::fs::remove_file(kiwi_ipc::reads_path(w.dir.path())).unwrap();
+    rev.sends(done(t)).await.unwrap_err();
+    rev.reads(t).await;
+    assert!(w.reads() > before, "the count never goes back");
+    rev.sends(done(t)).await.unwrap();
 }

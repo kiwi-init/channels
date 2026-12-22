@@ -10,7 +10,6 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 const BEAT: Duration = Duration::from_secs(5);
-const SAVE_LEFT: std::time::Duration = std::time::Duration::from_secs(10);
 const SWEEP: Duration = Duration::from_secs(600);
 /// How often joined channels are checked for new agent keys.
 const SEATS: Duration = Duration::from_secs(30);
@@ -60,7 +59,7 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
         }
         if t >= sweep_at {
             sweep_at = t + SWEEP;
-            let _ = tokio::time::timeout(SAVE_LEFT, save_left_work(shared.clone())).await;
+            tokio::spawn(save_left_work(shared.clone()));
             let s = shared.sweep(crate::worktree::SWEEP_IDLE_MS).await;
             if !s.removed.is_empty() {
                 eprintln!("daemon: removed {} stale agent worktrees", s.removed.len());

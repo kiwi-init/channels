@@ -173,6 +173,20 @@ pub fn token_path(home: &Path) -> PathBuf {
     home.join("daemon.token")
 }
 
+pub const READS: &str = "CHANNELS_READS";
+
+pub fn reads_path(home: &Path) -> PathBuf {
+    home.join("reads")
+}
+
+pub fn reads_at(home: &Path) -> Option<i64> {
+    match std::fs::read_to_string(reads_path(home)) {
+        Ok(n) => n.trim().parse().ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(0),
+        Err(_) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -36,7 +36,7 @@ pub enum Caller {
     Command {
         env: Map<String, Value>,
         cwd: PathBuf,
-        issued: Option<i64>,
+        reads: Option<i64>,
     },
     Hook {
         session: Option<String>,
@@ -46,14 +46,11 @@ pub enum Caller {
 
 impl Caller {
     pub fn of(c: &kiwi_ipc::CmdParams) -> Caller {
-        let issued = c.env.get("CHANNELS_ISSUED_AT").and_then(Value::as_str);
-        let arrived = now_ms();
+        let reads = c.env.get(kiwi_ipc::READS).and_then(Value::as_str);
         Caller::Command {
             env: c.env.clone(),
             cwd: c.cwd.clone(),
-            issued: issued
-                .and_then(|at| at.parse().ok())
-                .filter(|at| *at <= arrived),
+            reads: reads.and_then(|n| n.parse().ok()),
         }
     }
 }
@@ -233,6 +230,7 @@ struct Ask<'a> {
     op: &'a str,
     path: Option<String>,
     accepted: Option<i64>,
+    read: Result<(), String>,
 }
 
 fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
@@ -248,7 +246,8 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
     if let (Some(now), Some(holder)) = (current, record.holder.clone())
         && matches!(holder.stage, Stage::Held { .. })
     {
-        let binds = holder.session.is_none()
+        let binds = ask.read.is_ok()
+            && holder.session.is_none()
             && matches!(who, Who::Session { id, serves: true } if !record.sessions.contains(id));
         if binds {
             let session = who.session().map(str::to_string);
@@ -311,6 +310,9 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
             ask.me
         ));
     }
+    if let Err(why) = ask.read {
+        return Next::Refuse(why);
+    }
     if let Some(Holder {
         stage: Stage::Held { number },
         path,
@@ -332,11 +334,11 @@ fn speaks(holder: &Holder, who: &Who, current: i64) -> bool {
     same && holder.stage == (Stage::Held { number: current })
 }
 
-fn issued() -> Option<i64> {
+fn started_at() -> Option<i64> {
     CALLER
         .try_with(|c| match c {
-            Caller::Command { issued, .. } => *issued,
-            Caller::Hook { .. } | Caller::Loop => Some(now_ms()),
+            Caller::Command { reads, .. } => *reads,
+            Caller::Hook { .. } | Caller::Loop => Some(i64::MAX),
         })
         .ok()
         .flatten()
@@ -355,6 +357,13 @@ fn judges(ev: &Value) -> bool {
         && matches!(ev["state"].as_str(), Some("done" | "landing"))
         && ev.get("close").is_none()
         && ev.get("round").is_none()
+}
+
+fn undated(task: i64) -> SendError {
+    let id = task_id(task);
+    rejected(format!(
+        "this command doesn't say what its session had read when it was started, so nothing was sent: update the `kiwi` command if it's older than the running daemon, read {id} with `kiwi task show {id}`, then run it again"
+    ))
 }
 
 fn reread(what: &str, task: i64) -> SendError {
@@ -479,7 +488,19 @@ impl Session {
         let before = record.clone();
         let (who, cwd) = who_calls(&self.home, &self.alias, &me).await;
         let place = place_at(cwd.as_deref()).await;
+        let read = match (&who, self.started(store)) {
+            (Who::Session { id: session, .. }, Some(started))
+                if !self
+                    .looks(store, session)
+                    .saw_number(numbered, task, started) =>
+            {
+                Err(reread(&with_whom(task, numbered), id).text())
+            }
+            (Who::Session { .. }, None) => Err(undated(id).text()),
+            _ => Ok(()),
+        };
         let ask = Ask {
+            read,
             task,
             numbered,
             me: &me,
@@ -518,12 +539,8 @@ impl Session {
         who.session().map(str::to_string)
     }
 
-    pub(super) async fn moved_it(&self, store: &Store, seq: i64) {
-        if let Some(session) = self.calling_session().await {
-            let mut looks = self.looks(store, &session);
-            looks.moved_it(seq);
-            self.keep_looks(store, &session, &looks);
-        }
+    fn started(&self, store: &Store) -> Option<i64> {
+        started_at().filter(|n| *n == i64::MAX || *n <= self.reads_kept(store))
     }
 
     async fn seen(
@@ -546,18 +563,15 @@ impl Session {
                 )));
             }
         };
-        let Some(issued) = issued() else {
+        let Some(started) = self.started(store) else {
             return match note {
                 true => Ok(ev),
-                false => Err(rejected(format!(
-                    "this command doesn't say when it was started, or names a time this computer's clock hasn't reached, so Kiwi can't tell what its session had read of {id}. Nothing was sent: update the `kiwi` command if it's older than the running daemon, read {id} with `kiwi task show {id}`, then run it again",
-                    id = task_id(task.id)
-                ))),
+                false => Err(undated(task.id)),
             };
         };
         if looks
             .as_ref()
-            .is_some_and(|l| !l.saw(numbered, task, issued))
+            .is_some_and(|l| !l.saw(numbered, task, started))
         {
             return match note {
                 true => Ok(ev),
@@ -568,7 +582,7 @@ impl Session {
         let open = round_of(task);
         if judges(&ev) && (open.is_some() || task.review.is_some()) {
             let read = match &looks {
-                Some(l) => l.round(task.id, issued),
+                Some(l) => l.round(task.id, started),
                 None => open.clone(),
             };
             let Some(round) = read.filter(|r| Some(r) == open.as_ref()) else {
@@ -600,7 +614,15 @@ impl Session {
         let task = state.tasks.get(&about?)?;
         let me = self.me();
         let current = assignment_of(state.numbered, task).filter(|_| owned_by(task, me))?;
-        let holder = self.hold_record(store, task.id).ok()?.holder?;
+        let mut record = self.hold_record(store, task.id).ok()?;
+        if matches!(record.holder.as_ref()?.stage, Stage::Asked { .. }) {
+            record.settle(task, Some(current), None);
+            let held = record.holder.as_ref()?.stage == (Stage::Held { number: current });
+            if !held || self.keep_hold(store, task.id, &record).is_err() {
+                return None;
+            }
+        }
+        let holder = record.holder?;
         let (who, _) = who_calls(&self.home, &self.alias, me).await;
         speaks(&holder, &who, current).then_some(current)
     }
