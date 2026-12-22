@@ -17,6 +17,7 @@ const ALONE: kiwi_cli::Alone = kiwi_cli::Alone {
         Some(Ok(_)) | None => Err(Error::NoDaemon(kiwi_ipc::socket_path(home))),
     },
     wants_daemon: |home, p| kiwi_daemon::hooks::wants_daemon(home, p, std::process::id()),
+    session_up: |p| kiwi_daemon::hooks::session_up(p, std::process::id()),
 };
 
 fn main() {
