@@ -50,7 +50,8 @@ export function moveRefusal(numbered: number | null, task: Frozen<Task>, ev: Ext
   if (numbered === null || !moves(task, ev.owner)) return null;
   const id = taskId(task.id);
   if (ev.owner && !from.person && !from.lead) return ev.owner === from.name ? `${id} is taken with a claim` : `only the lead or a person gives ${id} to ${ev.owner}`;
-  if (ev.verdict !== undefined || ev.kept !== undefined || (ev.state !== undefined && JUDGING_STATES.has(ev.state))) return `${id} changes owner on its own: send the rest of this separately`;
+  if (ev.verdict !== undefined || ev.kept !== undefined || (ev.state !== undefined && JUDGING_STATES.has(ev.state)))
+    return `nothing changed: ${id}'s owner and its state or review change in two steps, one after the other`;
   return null;
 }
 
