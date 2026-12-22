@@ -70,6 +70,8 @@ export class SessionState {
   protected partial = false;
   private aside = false;
   private held = 0;
+  private outgrown = false;
+  private refused = false;
   private readonly letters: ReadonlyMap<number, Message>;
   private replayed: { page: WholeLog | null } | null = null;
   private folded: ChannelState | null = null;
@@ -163,13 +165,14 @@ export class SessionState {
     if (!page) return;
     const cache = yield* Cache;
     const reach = this.pageEnd(page);
-    if (!(yield* cache.restore(this.cfg.roomId, page.head, this.sharedForm(page.messages, 0, reach)))) {
+    if (!(yield* cache.change(this.cfg.roomId, { kind: "replay", head: page.head, messages: this.sharedForm(page.messages, 0, reach) }))) {
       this.aside = yield* cache.aside(this.cfg.roomId);
       return;
     }
     this.held = this.saved = reach;
     this.base = null;
     this.partial = false;
+    this.outgrown = false;
     this.aside = false;
     this.log = page.messages;
   });
@@ -177,14 +180,11 @@ export class SessionState {
   readonly sync = Effect.fn("AgentSession.sync")({ self: this }, function* (this: SessionState, peeked?: DaemonPeek | null) {
     const cache = yield* Cache;
     if (!this.log) {
-      const aside = yield* cache.aside(this.cfg.roomId);
-      const cached = yield* cache.read(this.cfg.roomId);
-      const base = yield* cache.base(this.cfg.roomId);
-      if (outgrownCache(cached, base)) {
-        yield* cache.replace(this.cfg.roomId, []);
-        yield* cache.dropBase(this.cfg.roomId);
-        this.log ??= [];
-      } else {
+      const { log: cached, base, aside } = yield* cache.load(this.cfg.roomId);
+      const outgrown = outgrownCache(cached, base);
+      if (outgrown && (yield* cache.change(this.cfg.roomId, { kind: "clear" }))) this.log ??= [];
+      else {
+        this.outgrown = outgrown;
         this.saved = Math.max(this.saved, lastSeq(cached));
         this.held = Math.max(this.held, this.saved);
         const openedBase = base && (yield* this.ch.fx.openRooms(base));
@@ -198,13 +198,17 @@ export class SessionState {
       this.aside ||= aside;
     }
     yield* this.replayPrivate();
-    const replaced = this.base && olderRules(this.base) && !coversSealed(this.base) ? yield* this.wholeLog() : null;
+    const stale = this.outgrown || (this.base && olderRules(this.base) && !coversSealed(this.base));
+    const replaced = stale && !this.refused ? yield* this.wholeLog() : null;
     if (replaced) {
-      this.base = null;
-      this.log = replaced.messages;
-      this.held = this.saved = Math.max(this.held, this.pageEnd(replaced));
-      yield* cache.replace(this.cfg.roomId, this.sharedForm(replaced.messages, 0));
-      yield* cache.dropBase(this.cfg.roomId);
+      const upto = Math.max(this.held, this.pageEnd(replaced));
+      this.refused = !(yield* cache.change(this.cfg.roomId, { kind: "replay", head: replaced.head, messages: this.sharedForm(replaced.messages, 0, upto) }));
+      if (!this.refused) {
+        this.base = null;
+        this.outgrown = false;
+        this.log = replaced.messages;
+        this.held = this.saved = upto;
+      }
     }
     const look = yield* Look;
     const seen = peeked === undefined ? yield* this.peek() : peeked;
@@ -235,9 +239,9 @@ export class SessionState {
         if (gap) {
           this.partial = true;
           this.base = null;
-          yield* cache.dropBase(this.cfg.roomId);
+          yield* cache.change(this.cfg.roomId, { kind: "dropBase" });
         } else if (fetched) {
-          yield* cache.keepBase(this.cfg.roomId, fetched);
+          yield* cache.change(this.cfg.roomId, { kind: "keepBase", base: fetched });
           this.base ??= yield* this.ch.fx.openRooms(fetched);
           this.partial ||= coversSealed(fetched);
         }
@@ -245,7 +249,7 @@ export class SessionState {
           const bySeq = new Map(this.log!.map((m) => [m.seq, m]));
           for (const m of page.messages) bySeq.set(m.seq, m);
           this.log = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-          yield* cache.replace(this.cfg.roomId, this.sharedForm(this.log, this.base?.n ?? 0));
+          yield* cache.change(this.cfg.roomId, { kind: "merge", messages: this.sharedForm(this.log, this.base?.n ?? 0) });
           this.saved = this.held;
         } else {
           const fresh = page.messages.filter((m) => m.seq > lastSeq(this.log!));
@@ -270,7 +274,7 @@ export class SessionState {
     let messages = synced;
     if (this.base && !this.healed && poisoned(this.base, roster)) {
       this.healed = true;
-      yield* (yield* Cache).dropBase(this.cfg.roomId);
+      yield* (yield* Cache).change(this.cfg.roomId, { kind: "dropBase" });
       this.base = null;
       messages = yield* this.sync(seen);
     }
@@ -349,10 +353,7 @@ export class SessionState {
         };
         let older = trimmed();
         if (older && strangers(older.rejected, since) && !fresh) older = (yield* refresh) ? trimmed() : undefined;
-        if (older) {
-          yield* (yield* Cache).trim(this.cfg.roomId, older);
-          yield* this.keepTail(older);
-        }
+        if (older && (yield* (yield* Cache).change(this.cfg.roomId, { kind: "trim", base: older }))) yield* this.keepTail(older);
       }
       return state;
     });

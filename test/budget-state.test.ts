@@ -96,18 +96,13 @@ const inProcess = async (label: string, run: (s: AgentSession) => Effect.Effect<
   let reads = 0;
   const counted = {
     aside: () => Effect.succeed(false),
-    restore: () => Effect.succeed(true),
-    read: (roomId: string) =>
+    load: (roomId: string) =>
       Effect.sync(() => {
         reads++;
-        return readCache(roomId);
+        return { log: readCache(roomId), base: null, aside: false };
       }),
     append: (roomId: string, messages: Message[]) => Effect.sync(() => appendCache(roomId, messages)),
-    base: () => Effect.succeed(null),
-    replace: () => Effect.void,
-    keepBase: () => Effect.void,
-    dropBase: () => Effect.void,
-    trim: () => Effect.void,
+    change: () => Effect.succeed(true),
   };
   const was = process.env.KIWI_HOME;
   process.env.KIWI_HOME = agent;
@@ -165,8 +160,7 @@ describe("one fetch of the log per agent command", () => {
     const written: number[] = [];
     const flaky = {
       aside: () => Effect.succeed(false),
-      restore: () => Effect.succeed(true),
-      read: (roomId: string) => Effect.sync(() => readCache(roomId)),
+      load: (roomId: string) => Effect.sync(() => ({ log: readCache(roomId), base: null, aside: false })),
       append: (roomId: string, messages: Message[]) =>
         Effect.sync(() => {
           if (failNext) {
@@ -176,11 +170,7 @@ describe("one fetch of the log per agent command", () => {
           written.push(...messages.map((m) => m.seq));
           appendCache(roomId, messages);
         }),
-      base: () => Effect.succeed(null),
-      replace: () => Effect.void,
-      keepBase: () => Effect.void,
-      dropBase: () => Effect.void,
-      trim: () => Effect.void,
+      change: () => Effect.succeed(true),
     };
     const was = process.env.KIWI_HOME;
     process.env.KIWI_HOME = agent;

@@ -3,6 +3,7 @@
 //! through it. It keeps the decrypted log (cached in kiwi.db), the fold base, the
 //! rooms and guard floors, and folds them with kiwi-core.
 
+use super::cache::Change;
 use super::history::{self, Access};
 use super::receive::Reader;
 use super::relay_api::Refusal;
@@ -61,6 +62,8 @@ pub struct Session {
     partial: bool,
     aside: bool,
     replayed: bool,
+    outgrown: bool,
+    refused: bool,
     /// Fetched once per look: a sync after that trusts the log unless it is owed more.
     fetched: bool,
     pub rooms_floor: Option<Option<RoomsFloor>>,
@@ -132,6 +135,8 @@ impl Session {
             partial: false,
             aside: false,
             replayed: false,
+            outgrown: false,
+            refused: false,
             fetched: false,
             rooms_floor: None,
             guard_floor: None,
@@ -225,25 +230,23 @@ impl Session {
             return Ok(());
         }
         let room = self.room();
-        if store.log_prepare(&self.home, &room).is_err() {
+        let Ok(loaded) = store.log_load(&self.home, &room) else {
             self.log = Some(Vec::new());
             return Ok(());
-        }
-        self.aside = store.log_aside(&room).unwrap_or(true);
+        };
+        self.aside = loaded.aside;
         let read = |v: Vec<Value>| -> Vec<Message> {
             v.into_iter()
                 .filter_map(|m| serde_json::from_value(m).ok())
                 .collect()
         };
-        let cached = read(store.log_read(&self.home, &room).unwrap_or_default());
-        let base: Option<FoldBase> = store
-            .base_read(&self.home, &room)
-            .ok()
-            .flatten()
+        let cached = read(loaded.log);
+        let base: Option<FoldBase> = loaded
+            .base
             .and_then(|b| kiwi_core::base_wire::base_from_wire(&b));
-        if outgrown_cache(&cached, base.as_ref()) {
-            let _ = store.log_replace(&room, &[]);
-            let _ = store.base_drop(&room);
+        self.outgrown = outgrown_cache(&cached, base.as_ref());
+        if self.outgrown && store.log_change(&room, Change::Clear).unwrap_or(false) {
+            self.outgrown = false;
             self.log = Some(Vec::new());
             return Ok(());
         }
@@ -323,7 +326,11 @@ impl Session {
         let before = std::mem::replace(&mut self.held, 0);
         self.took(&messages, page.head);
         let rows = self.shared_form(&messages, 0);
-        if !store.log_restore(&room, page.head, &rows).unwrap_or(false) {
+        let change = Change::Replay {
+            head: page.head,
+            rows: &rows,
+        };
+        if !store.log_change(&room, change).unwrap_or(false) {
             self.held = before;
             self.aside = store.log_aside(&room).unwrap_or(true);
             return;
@@ -331,6 +338,7 @@ impl Session {
         self.saved = self.held;
         self.base = None;
         self.partial = false;
+        self.outgrown = false;
         self.aside = false;
         self.log = Some(messages);
     }
@@ -340,16 +348,24 @@ impl Session {
         self.cached(store)?;
         self.replay_private(store, now).await;
         let room = self.room();
-        if self.base.as_ref().is_some_and(|b| older_rules(b.rules))
+        if (self.outgrown || self.base.as_ref().is_some_and(|b| older_rules(b.rules)))
             && !self.covers_sealed()
+            && !self.refused
             && let Some((whole, head)) = self.whole_log(now).await
         {
-            self.base = None;
+            let before = self.held;
             self.took(&whole, head);
-            self.saved = self.held;
-            let _ = store.log_replace(&room, &self.shared_form(&whole, 0));
-            let _ = store.base_drop(&room);
-            self.log = Some(whole);
+            let rows = self.shared_form(&whole, 0);
+            let change = Change::Replay { head, rows: &rows };
+            if store.log_change(&room, change).unwrap_or(false) {
+                self.base = None;
+                self.outgrown = false;
+                self.saved = self.held;
+                self.log = Some(whole);
+            } else {
+                self.held = before;
+                self.refused = true;
+            }
         }
         let log = self.log.clone().unwrap_or_default();
         let floor = self.base.as_ref().map(|b| b.n).unwrap_or(0);
@@ -416,9 +432,10 @@ impl Session {
             if gap {
                 self.partial = true;
                 self.base = None;
-                let _ = store.base_drop(&room);
+                let _ = store.log_change(&room, Change::DropBase);
             } else if let Some(f) = fetched {
-                let _ = store.base_keep(&room, &kiwi_core::base_wire::to_wire(&f));
+                let base = kiwi_core::base_wire::to_wire(&f);
+                let _ = store.log_change(&room, Change::KeepBase { base: &base });
                 if self.base.is_none() {
                     self.partial |= covers_sealed(&f);
                     self.base = Some(self.open_rooms(&f));
@@ -433,7 +450,8 @@ impl Session {
                 }
                 next = by_seq.into_values().collect();
                 let low = self.base.as_ref().map_or(0, |b| b.n);
-                let _ = store.log_replace(&room, &self.shared_form(&next, low));
+                let rows = self.shared_form(&next, low);
+                let _ = store.log_change(&room, Change::Merge { rows: &rows });
                 self.saved = self.held;
             } else {
                 let top = last_seq(&next);
@@ -595,7 +613,7 @@ impl Session {
                 .is_some_and(|b| kiwi_core::agent_state::poisoned(b, &roster))
         {
             self.healed = true;
-            let _ = store.base_drop(&self.room());
+            let _ = store.log_change(&self.room(), Change::DropBase);
             self.base = None;
             self.look_again();
             messages = self.sync(store, now).await?;
@@ -675,9 +693,11 @@ impl Session {
         {
             return None;
         }
+        let base = kiwi_core::base_wire::to_wire(&older);
         store
-            .log_trim(&self.room(), &kiwi_core::base_wire::to_wire(&older))
-            .ok()?;
+            .log_change(&self.room(), Change::Trim { base: &base })
+            .ok()
+            .filter(|done| *done)?;
         let me = self.me().to_string();
         let read_to = store
             .cursor_read(&self.home, &self.alias, &me)
@@ -1234,16 +1254,13 @@ mod tests {
         }
 
         async fn legacy(&self, store: &Store, trimmed: Option<i64>) {
-            let mut view = self.look(&self.inside, &Store::memory().unwrap()).await;
-            if let Some(upto) = trimmed {
-                let base = self.base(true, upto).await;
-                view.messages.retain(|m| m.seq > base.n);
-                store
-                    .base_keep("ROOM", &kiwi_core::base_wire::to_wire(&base))
-                    .unwrap();
-            }
+            let view = self.look(&self.inside, &Store::memory().unwrap()).await;
+            let base = match trimmed {
+                Some(upto) => Some(kiwi_core::base_wire::to_wire(&self.base(true, upto).await)),
+                None => None,
+            };
             store
-                .log_replace("ROOM", &to_values(&view.messages))
+                .older_version_wrote("ROOM", &to_values(&view.messages), base.as_ref())
                 .unwrap();
         }
 
@@ -1563,12 +1580,13 @@ mod tests {
     async fn an_old_cache_outlives_a_relay_that_came_back_without_its_last_messages() {
         for trimmed in [None, Some(110)] {
             let mut r = private_room(92, 100).await;
-            let store = r.store("kiwi.db");
-            r.legacy(&store, trimmed).await;
             let all = r.envs.clone();
             let mut regrown = all[..90].to_vec();
             regrown.extend((91..=all.len() as i64).map(|s| envelope(&r.owner, &r.key, s, "new")));
-            for served in [all[..90].to_vec(), regrown] {
+            for (served, back) in [(regrown, false), (all[..90].to_vec(), true)] {
+                let store = r.store(&format!("{back}.db"));
+                r.serve(1, Value::Null).await;
+                r.legacy(&store, trimmed).await;
                 r.serve_only(served, Value::Null).await;
                 for id in [&r.outside, &r.inside] {
                     let mut s = r.session(id);
@@ -1577,12 +1595,13 @@ mod tests {
                 }
                 let aside = store.doc("log-aside", "ROOM").unwrap().unwrap().to_string();
                 assert!(aside.contains(PRIVATE_ASK));
+                if back {
+                    r.serve(1, Value::Null).await;
+                    clean(&r.look(&r.outside, &store).await);
+                    assert!(!store.log_aside("ROOM").unwrap());
+                    reads_it(&r.look(&r.inside, &store).await);
+                }
             }
-            let _ = store.log_replace("ROOM", &[]);
-            r.serve_only(all, Value::Null).await;
-            clean(&r.look(&r.outside, &store).await);
-            assert!(!store.log_aside("ROOM").unwrap());
-            reads_it(&r.look(&r.inside, &store).await);
             r.server.abort();
         }
     }
@@ -1683,12 +1702,137 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn no_refresh_from_a_short_relay_takes_a_private_room_from_its_member() {
+        for case in [
+            "older rules",
+            "outgrown",
+            "poisoned",
+            "holed",
+            "gap",
+            "plain",
+        ] {
+            let mut r = private_room(20, 4).await;
+            let store = r.store("kiwi.db");
+            let had = r.look(&r.inside, &store).await;
+            let base = kiwi_core::base_wire::to_wire(&r.base(false, 15).await);
+            store
+                .log_change("ROOM", Change::Trim { base: &base })
+                .unwrap();
+            let mut base = store.base_read(r.dir.path(), "ROOM").unwrap().unwrap();
+            assert!(base["secret"].as_array().is_none_or(Vec::is_empty));
+            match case {
+                "older rules" => base["rules"] = json!(1),
+                "outgrown" => {
+                    base["skipped"] = json!(true);
+                    base["folded"] = json!(1);
+                }
+                "poisoned" => base["rejected"] = json!([[1, "wren isn't a member"]]),
+                "holed" => {
+                    store.log_change("ROOM", Change::DropBase).unwrap();
+                }
+                _ => {}
+            }
+            store
+                .with(|db| db.execute("UPDATE log_base SET base = ?1", [base.to_string()]))
+                .unwrap();
+            let top = r.envs.len();
+            let served = match case {
+                "gap" => {
+                    let more = (top as i64 + 1..top as i64 + 9)
+                        .map(|s| envelope(&r.owner, &r.key, s, "later"));
+                    r.envs.extend(more);
+                    r.envs[top + 4..].to_vec()
+                }
+                _ => r.envs[..20].to_vec(),
+            };
+            r.serve_only(served, Value::Null).await;
+            for _ in 0..2 {
+                clean(&r.look(&r.outside, &store).await);
+                let view = r.look(&r.inside, &store).await;
+                reads_it(&view);
+                let titles = |v: &View| -> Vec<String> {
+                    v.state.tasks.values().map(|t| t.title.clone()).collect()
+                };
+                assert_eq!(titles(&view), titles(&had), "{case}");
+            }
+            r.serve(1, Value::Null).await;
+            clean(&r.look(&r.outside, &store).await);
+            reads_it(&r.look(&r.inside, &store).await);
+            assert!(!store.log_aside("ROOM").unwrap(), "{case}");
+            r.server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn what_an_older_version_wrote_after_an_update_is_never_shown_or_lost() {
+        let mut r = private_room(0, 10).await;
+        let store = r.store("kiwi.db");
+        let all = r.envs.clone();
+        let opened = r.look(&r.inside, &Store::memory().unwrap()).await.messages;
+        r.serve_only(all[..1].to_vec(), Value::Null).await;
+        clean(&r.look(&r.outside, &store).await);
+        let mut running = r.session(&r.inside);
+        running.state(&store, 50_000).await.unwrap();
+        for copies in 1..=2 {
+            let later: Vec<Message> = opened.iter().filter(|m| m.seq > 1).cloned().collect();
+            store
+                .older_version_wrote("ROOM", &to_values(&later), None)
+                .unwrap();
+            running.state(&store, 50_000).await.unwrap();
+            clean(&r.look(&r.outside, &store).await);
+            clean(&r.look(&r.outside, &store).await);
+            let aside = store.doc("log-aside", "ROOM").unwrap().unwrap();
+            assert_eq!(aside.as_array().unwrap().len(), copies);
+            assert_eq!(aside.to_string().matches(PRIVATE_ASK).count(), copies);
+        }
+        r.serve_only(all.clone(), Value::Null).await;
+        clean(&r.look(&r.outside, &store).await);
+        reads_it(&r.look(&r.inside, &store).await);
+        assert!(!store.log_aside("ROOM").unwrap());
+        assert!(!r.on_disk("kiwi.db").contains(PRIVATE_ASK));
+
+        let store = r.store("skipped.db");
+        r.serve_only(all[..1].to_vec(), Value::Null).await;
+        clean(&r.look(&r.outside, &store).await);
+        let public: Vec<Message> = opened
+            .iter()
+            .filter(|m| m.seq > 1 && m.sealed.is_none())
+            .cloned()
+            .collect();
+        store
+            .older_version_wrote("ROOM", &to_values(&public), None)
+            .unwrap();
+        r.serve_only(all, Value::Null).await;
+        reads_it(&r.look(&r.inside, &store).await);
+        r.server.abort();
+    }
+
+    #[test]
+    fn a_store_from_before_this_version_gains_the_form_column_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kiwi.db");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE log (room TEXT NOT NULL, seq INTEGER NOT NULL, msg TEXT NOT NULL,
+               PRIMARY KEY (room, seq)) WITHOUT ROWID;
+             CREATE TABLE log_base (room TEXT PRIMARY KEY, n INTEGER NOT NULL, base TEXT NOT NULL);
+             INSERT INTO log VALUES ('ROOM', 1, '{\"seq\":1}');",
+        )
+        .unwrap();
+        drop(db);
+        for _ in 0..2 {
+            let store = Store::open(&path).unwrap();
+            assert_eq!(store.log_load(dir.path(), "ROOM").unwrap().log.len(), 1);
+        }
+    }
+
+    #[tokio::test]
     async fn leaving_keeps_the_set_aside_copy_and_the_other_seats_history() {
         use super::super::people::{forget_member, identity_dir};
         let mut r = private_room(0, 10).await;
         let store = r.store("kiwi.db");
         r.legacy(&store, None).await;
-        store.log_replace("OTHER", &[json!({"seq": 1})]).unwrap();
+        store.log_append("OTHER", &[json!({"seq": 1})]).unwrap();
         let home = r.dir.path().to_path_buf();
         std::fs::write(
             home.join("config.json"),

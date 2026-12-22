@@ -8,7 +8,9 @@ import { AgentSession, runAgent } from "../src/agent.ts";
 import { outgrownCache } from "../src/agent/state.ts";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { saveIdentity } from "../src/config.ts";
-import { keepBase, readBase } from "../src/config/cache.ts";
+import { changeCache, readBase } from "../src/config/cache.ts";
+
+const keepBase = (roomId: string, base: FoldBase) => changeCache(roomId, { kind: "keepBase", base });
 import * as Effect from "effect/Effect";
 import { fetchRelay, Relay } from "@kiwi/core/client.ts";
 import { newChannelKey, seal, type ChannelAccess } from "@kiwi/core/crypto.ts";
