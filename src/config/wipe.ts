@@ -16,7 +16,7 @@ export function wipeChannel(alias: string): void {
   });
   if (c) {
     rmSync(identityDir(c.roomId), { recursive: true, force: true });
-    for (const suffix of ["", ".seq", ".base"]) rmSync(cachePath(c.roomId) + suffix, { force: true });
+    for (const suffix of ["", ".seq", ".base", ".form", ".aside", ".base.aside"]) rmSync(cachePath(c.roomId) + suffix, { force: true });
     rmSync(join(home(), "downloads", c.roomId), { recursive: true, force: true });
     rmSync(join(home(), "answers", safe(c.roomId)), { recursive: true, force: true });
     rmSync(blobDir(c.roomId), { recursive: true, force: true });

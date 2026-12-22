@@ -542,7 +542,7 @@ export const answer = Effect.fn("Hooks.answer")(function* (event: string, input:
     const seat = state.members.get(b.as);
     const local = loadConfig();
     const listen = howMessagesReachYou(mc, wakeOn(local, b.alias, b.as), who, wakeHooked(local, b.alias, b.as));
-    const brief = briefText({
+    const said = briefText({
       alias: b.alias,
       agent: b.as,
       mc,
@@ -556,6 +556,8 @@ export const answer = Effect.fn("Hooks.answer")(function* (event: string, input:
       ...(seat?.persona ? { persona: seat.persona } : {}),
       contextLine: contextLineOn(local),
     });
+    const missing = s.missingPrivate();
+    const brief = missing ? `${said}\n${missing}` : said;
     const budgets = startBudgets(b.alias, budget, brief.length);
     const reentry = fresh === null || budgets.reentry === 0 ? null : reentryText(state, b.as, Date.now(), budgets.reentry, mc);
     const unreadMax = budgets.unread(reentry?.length ?? 0);

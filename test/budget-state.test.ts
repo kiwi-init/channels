@@ -95,6 +95,8 @@ const measure = async (label: string, run: () => Promise<unknown>): Promise<Traf
 const inProcess = async (label: string, run: (s: AgentSession) => Effect.Effect<unknown, unknown, Agent>) => {
   let reads = 0;
   const counted = {
+    aside: () => Effect.succeed(false),
+    restore: () => Effect.void,
     read: (roomId: string) =>
       Effect.sync(() => {
         reads++;
@@ -162,6 +164,8 @@ describe("one fetch of the log per agent command", () => {
     let failNext = true;
     const written: number[] = [];
     const flaky = {
+      aside: () => Effect.succeed(false),
+      restore: () => Effect.void,
       read: (roomId: string) => Effect.sync(() => readCache(roomId)),
       append: (roomId: string, messages: Message[]) =>
         Effect.sync(() => {

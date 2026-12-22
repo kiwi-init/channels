@@ -58,6 +58,8 @@ type Folds = { roster: Roster | null; foldState(messages: Message[], roster: Ros
 test("a trim folded under a short roster refolds with the whole roster before it saves a base (T1004)", async () => {
   const trims: FoldBase[] = [];
   const cache = {
+    aside: () => Effect.succeed(false),
+    restore: () => Effect.void,
     read: () => Effect.succeed([] as Message[]),
     append: () => Effect.void,
     base: () => Effect.succeed(null),
@@ -122,6 +124,8 @@ test("a cached log that starts past the base refetches the gap instead of foldin
   const live = messages.filter((m) => m.seq > later);
   const replaced: Message[][] = [];
   const cache = {
+    aside: () => Effect.succeed(false),
+    restore: () => Effect.void,
     read: () => Effect.succeed(live),
     append: () => Effect.void,
     replace: (_room: string, log: Message[]) => Effect.sync(() => void replaced.push(log)),
@@ -162,6 +166,8 @@ test("a cached base that called a current member a non-member is dropped and reb
   expect(bad.tasks.find((t) => t.id === task)).toBeUndefined();
   const dropped: string[] = [];
   const cache = {
+    aside: () => Effect.succeed(false),
+    restore: () => Effect.void,
     read: () => Effect.succeed(messages.filter((m) => m.seq > bad.n)),
     append: () => Effect.void,
     replace: () => Effect.void,
@@ -190,6 +196,8 @@ test("a base that rejected a computer's name isn't treated as poisoned, so nothi
   const base = { ...kept.base!, rejected: [...kept.base!.rejected, [kept.base!.n, "laptop isn't a member"] as [number, string]] };
   const dropped: string[] = [];
   const cache = {
+    aside: () => Effect.succeed(false),
+    restore: () => Effect.void,
     read: () => Effect.succeed([] as Message[]),
     append: () => Effect.void,
     replace: () => Effect.void,

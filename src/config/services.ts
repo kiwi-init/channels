@@ -7,7 +7,7 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { SigningBudget } from "@kiwi/core/sas.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
-import { appendCache, dropBase, fileAnswerMemory, fileBlobMemory, fileRecordMemory, keepBase, readBase, readCache, replaceCache, trimCache } from "./cache.ts";
+import { appendCache, cacheAside, dropBase, fileAnswerMemory, fileBlobMemory, fileRecordMemory, keepBase, readBase, readCache, replaceCache, restoreCache, trimCache } from "./cache.ts";
 import { markSeen, readCursor, readSeen, writeCursor } from "./cursors.ts";
 import { loadConfig, saveAccess, updateConfig, type Config } from "./file.ts";
 import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, loadIdentity, saveIdentity } from "./identities.ts";
@@ -39,6 +39,8 @@ export class Keystore extends Context.Service<Keystore, KeystoreApi>()("kiwi/Key
 export class Cache extends Context.Service<
   Cache,
   {
+    readonly aside: (roomId: string) => Effect.Effect<boolean>;
+    readonly restore: (roomId: string, messages: Message[]) => Effect.Effect<void>;
     readonly read: (roomId: string) => Effect.Effect<Message[]>;
     readonly append: (roomId: string, messages: Message[]) => Effect.Effect<void>;
     readonly replace: (roomId: string, messages: Message[]) => Effect.Effect<void>;
@@ -81,6 +83,8 @@ const fileKeystore: KeystoreApi = {
 export const LocalFiles: Layer.Layer<Keystore | Cache | Cursor> = Layer.mergeAll(
   Layer.succeed(Keystore, fileKeystore),
   Layer.succeed(Cache, {
+    aside: (roomId) => Effect.sync(() => cacheAside(roomId)),
+    restore: (roomId, messages) => Effect.sync(() => restoreCache(roomId, messages)),
     read: (roomId) => Effect.sync(() => readCache(roomId)),
     append: (roomId, messages) => Effect.sync(() => appendCache(roomId, messages)),
     replace: (roomId, messages) => Effect.sync(() => replaceCache(roomId, messages)),
