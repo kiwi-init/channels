@@ -22,10 +22,10 @@ export const tickOf = (p: Pick<Person, "unarmed">): number | null => (p.unarmed 
 
 export type Ends = Pick<Channel, "facts" | "turns">
 
-export function endedWhy(channel: Ends, name: string): string | null {
+export function endedWhy(channel: Ends, name: string, joined?: number): string | null {
   const fact = channel.facts?.find((f) => f.key === endedKey(name))
-  const last = channel.turns?.filter((turn) => turn.seat === name).at(-1)?.at
-  return fact && endedNow(fact, last) ? fact.value : null
+  const turns = channel.turns?.filter((turn) => turn.seat === name) ?? []
+  return fact && endedNow(fact, turns, joined) ? fact.value : null
 }
 
 export function agentStateOf(p: Pick<Person, "presence" | "activity" | "reach" | "wakes" | "unarmed" | "deaf" | "starting">, ended: string | null, now = Date.now()): AgentState {
@@ -45,7 +45,7 @@ export function agentStateOf(p: Pick<Person, "presence" | "activity" | "reach" |
   return { kind: p.wakes ? "asleep" : p.starting ? "starting" : "off" }
 }
 
-export const stateIn = (channel: Ends, p: Person, now?: number): AgentState => agentStateOf(p, endedWhy(channel, p.name), now)
+export const stateIn = (channel: Ends, p: Person, now?: number): AgentState => agentStateOf(p, endedWhy(channel, p.name, p.joined), now)
 
 export const isDown = (state: AgentState): boolean => state.kind === "ended" || state.kind === "deaf" || state.kind === "off"
 

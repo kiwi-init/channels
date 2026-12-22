@@ -674,6 +674,17 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
                         .get(&req.name)
                         .map(|m| m.scopes.clone())
                         .unwrap_or_else(|| kiwi_core::scopes::SCOPES.to_vec());
+                    let ended = format!("ended.{}", req.name);
+                    if v.state.facts.contains_key(&ended)
+                        && let Err(e) = s.del_fact(&shared.store, &ended).await
+                    {
+                        crate::log(format!(
+                            "{} in {}: couldn't clear its end: {}",
+                            req.name,
+                            req.alias,
+                            e.text()
+                        ));
+                    }
                     if kiwi_core::scopes::can_post(&scopes) {
                         let _ = s
                             .refresh_card(&shared.store, &detected, &given_card, None)
@@ -763,6 +774,29 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
     Ok(true)
 }
 
+async fn note_stopped(shared: &Arc<Shared>, alias: &str, name: &str) {
+    let Some(seat) = shared.session(alias, name) else {
+        return;
+    };
+    let mut s = seat.lock().await;
+    let Ok(view) = s.state(&shared.store, now_ms()).await else {
+        return;
+    };
+    let member = view.state.members.get(name).is_some_and(|m| m.active);
+    if !member || view.state.lead.as_deref() == Some(name) {
+        return;
+    }
+    if let Err(e) = s
+        .set_fact(&shared.store, &format!("ended.{name}"), "stopped", None)
+        .await
+    {
+        crate::log(format!(
+            "{name} in {alias}: couldn't record that it was stopped: {}",
+            e.text()
+        ));
+    }
+}
+
 async fn stop_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if arg(c, "code").is_some() && arg(c, "as").is_none() {
         return Err(fail(format!(
@@ -772,6 +806,9 @@ async fn stop_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     let (alias, name) = resolve_seat_off_thread(shared, c, None, "--stop").await?;
     let how = stop_runner(shared, &alias, &name).await;
+    if how != "not-running" {
+        note_stopped(shared, &alias, &name).await;
+    }
     let text = match how {
         "not-running" => format!("{name} in {alias} isn't running"),
         "stopped" => format!("stopped {name} in {alias}"),

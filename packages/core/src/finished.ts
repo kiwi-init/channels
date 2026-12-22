@@ -19,6 +19,10 @@ export function finishedAgents(state: Pick<ChannelState, "members" | "tasks">, s
   return out;
 }
 
-export function endedNow(fact: { at: number } | undefined, lastTurnAt: number | undefined): boolean {
-  return !!fact && (lastTurnAt === undefined || lastTurnAt <= fact.at);
+export function endedNow(fact: { at: number } | undefined, turns: readonly { at: number; session: string }[], joined?: number): boolean {
+  if (!fact || (joined !== undefined && joined > fact.at)) return false;
+  const after = turns.filter((turn) => turn.at > fact.at);
+  if (after.length > 1) return false;
+  const before = turns.findLast((turn) => turn.at <= fact.at);
+  return !after[0] || !before || after[0].session === before.session;
 }

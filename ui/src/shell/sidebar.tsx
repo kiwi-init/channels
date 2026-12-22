@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from "react"
+import { endedWhy } from "~/agent-state"
 import { liveOf, restOf, unsureOf } from "~/doing"
 
 import { Avatar, Count, cx, Heading, IconButton, STATUS_WORDS } from "~/kit/bits"
@@ -326,7 +327,7 @@ const rank = (p: Person): number => (liveOf(p) ? 0 : 3) + (p.role === "lead" ? 0
 export function statusOf(p: Person, channel: Channel, now = Date.now()): string {
   const unarmed = p.kind === "agent" ? unarmedAlert(p.unarmed, now) : null
   if (unarmed) return t("shell.sidebar.unarmed", { why: unarmed })
-  if (p.kind === "agent" && p.deaf) return t("doing.deaf")
+  if (p.kind === "agent" && p.deaf && endedWhy(channel, p.name, p.joined) === null) return t("doing.deaf")
   const live = liveOf(p)
   if (live) return live.text
   const task = taskOf(p, channel)
@@ -406,6 +407,7 @@ function Member({ person, channel, direct }: { person: Person; channel: Channel;
   const live = agent ? liveOf(person) : null
   const now = useNow(agent && person.unarmed ? UNARMED_TICK_MS : null)
   const unarmed = agent && unarmedAlert(person.unarmed, now) !== null
+  const deaf = agent && !!person.deaf && endedWhy(channel, person.name, person.joined) === null
   const task = live ? taskOf(person, channel) : undefined
   return (
     <li>
@@ -439,7 +441,7 @@ function Member({ person, channel, direct }: { person: Person; channel: Channel;
             </span>
           )
         )}
-        {!live && !unarmed && person.deaf && <span className="side-state">{t("doing.deaf.short")}</span>}
+        {!live && !unarmed && deaf && <span className="side-state">{t("doing.deaf.short")}</span>}
         {!live && !unarmed && !person.deaf && unsureOf(person) && <span className="side-state">{t("doing.unknown")}</span>}
         <Count n={unread} loud />
       </button>
