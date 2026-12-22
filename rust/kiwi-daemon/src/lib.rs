@@ -17,6 +17,7 @@ pub mod codex_queue;
 pub mod devices;
 pub mod doc_follow;
 pub mod doc_wakes;
+mod harness_model;
 pub mod harness_path;
 mod home;
 pub mod hooks;
