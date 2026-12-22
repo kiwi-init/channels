@@ -217,7 +217,7 @@ export interface Task {
   past?: PastAssignment[];
 }
 
-export interface PastAssignment {
+interface PastAssignment {
   seq: number;
   owner: string;
   place?: TaskPlace;
