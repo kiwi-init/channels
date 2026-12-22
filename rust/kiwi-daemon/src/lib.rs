@@ -25,6 +25,7 @@ mod inflight;
 pub mod invite;
 mod joined_activity;
 pub mod keys;
+pub mod kits;
 pub mod live;
 pub mod lock;
 pub mod loops;

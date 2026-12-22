@@ -137,7 +137,10 @@ impl Codex {
 
     fn pump(&mut self, out: &mut Out) {
         if let Some(text) = self.turns.take() {
-            let params = json!({ "threadId": self.thread, "input": [{ "type": "text", "text": text, "textElements": [] }] });
+            let mut params = json!({ "threadId": self.thread, "input": [{ "type": "text", "text": text, "textElements": [] }] });
+            if let Some(effort) = &self.spec.effort {
+                params["effort"] = json!(effort);
+            }
             self.rpc.request("turn/start", params, Req::Turn, out);
         }
     }
@@ -385,6 +388,25 @@ mod tests {
         assert_eq!(threads, [json!("th-1"), json!("th-1")]);
         assert!(peer.methods().contains(&"initialized".to_owned()));
         assert_eq!(c.session_id(), Some("th-1"));
+    }
+
+    #[test]
+    fn every_turn_asks_for_the_agents_effort_and_none_when_it_has_none() {
+        for effort in [Some("high"), None] {
+            let mut peer = server();
+            let mut sp = spec();
+            sp.effort = effort.map(str::to_owned);
+            let mut c = Codex::shared(&sp);
+            peer.run(&mut c, |c, out| c.start(out));
+            peer.run(&mut c, |c, out| c.send("more", out));
+            let asked: Vec<_> = peer
+                .seen
+                .iter()
+                .filter(|r| r["method"] == "turn/start")
+                .map(|r| r["params"].get("effort").and_then(Value::as_str))
+                .collect();
+            assert_eq!(asked, [effort, effort]);
+        }
     }
 
     #[test]

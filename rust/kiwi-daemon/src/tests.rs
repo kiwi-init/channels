@@ -640,6 +640,52 @@ async fn the_app_pairs_this_computer_over_the_socket_and_unpair_tells_the_relay(
     d.wait().await;
 }
 
+struct SlowList;
+impl Harness for SlowList {
+    fn wake(&self, _ask: WakeAsk) -> Result<(), String> {
+        Ok(())
+    }
+    fn inventory(&self) -> agent::Inventory {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            vec![json!({ "harness": "codex", "kitState": "asking" })]
+        })
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn listing_the_harnesses_holds_up_no_other_request() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = Daemon::start(
+        h,
+        Plugins {
+            harness: Arc::new(SlowList),
+            supervise: false,
+            ..Plugins::default()
+        },
+    )
+    .await
+    .unwrap();
+    let mut c = Client::new(h).await;
+    let list = c.send("harnesses", json!({})).await;
+    let hello = c.send("hello", json!({})).await;
+    assert_eq!(c.line().await["id"], hello);
+    let way = c.send("give-way", json!({})).await;
+    let kept = c.line().await;
+    assert_eq!(kept["id"], way);
+    assert_eq!(kept["stopping"], false, "the list is still owed: {kept}");
+    let listed = c.line().await;
+    assert_eq!(listed["id"], list);
+    assert_eq!(listed["ok"], true);
+    assert_eq!(
+        listed["harnesses"],
+        json!([{ "harness": "codex", "kitState": "asking" }])
+    );
+    d.shared.stop();
+    d.wait().await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn it_gives_way_once_nothing_depends_on_it() {
     let home = tempfile::tempdir().unwrap();

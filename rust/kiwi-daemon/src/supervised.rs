@@ -2,7 +2,7 @@
 //! starts when it has work, parks when idle, resumes its session, and the session id is
 //! kept in the store so a restart resumes it too.
 
-use crate::agent::{BinLookup, DOC_LINE, Harness, UNREAD_MESSAGES, WakeAsk};
+use crate::agent::{BinLookup, DOC_LINE, Harness, Inventory, UNREAD_MESSAGES, WakeAsk};
 use crate::harness_path::{self, HarnessPath};
 use crate::store::Store;
 use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
@@ -21,6 +21,7 @@ pub struct Supervised {
     home: PathBuf,
     runners: crate::runner_live::Runners,
     codex: crate::codex_queue::Books,
+    kits: crate::kits::Kits,
     reads: crate::joined_activity::Reads,
     env: crate::joined_activity::Env,
 }
@@ -179,6 +180,7 @@ impl Supervised {
             renudge_ms,
         ));
         Supervised {
+            kits: crate::kits::Kits::new(&home),
             sup,
             added: Mutex::new(HashSet::new()),
             active,
@@ -370,6 +372,10 @@ impl Harness for Supervised {
 
     fn ended_notify(&self) -> Option<Arc<Notify>> {
         Some(self.ended.clone())
+    }
+
+    fn inventory(&self) -> Inventory {
+        Box::pin(self.kits.clone().rows(HarnessPath::here()))
     }
 
     fn joined_reach(&self, channel: &str, agent: &str, working: bool) -> crate::agent::JoinedReach {

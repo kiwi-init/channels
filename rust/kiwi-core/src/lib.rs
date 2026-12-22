@@ -36,6 +36,7 @@ pub mod hook_text;
 pub mod js;
 pub mod js_regex;
 pub mod js_url;
+pub mod kits;
 pub mod lead_lines;
 pub mod load;
 pub mod loop_recipes;

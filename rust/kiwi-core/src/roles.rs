@@ -52,7 +52,7 @@ const SPLIT: &str = "|";
 const MAX_PRIORITY: f64 = 99.0;
 
 /// `/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,79}$/`
-fn is_word(v: &str) -> bool {
+pub fn is_word(v: &str) -> bool {
     let b = v.as_bytes();
     !b.is_empty()
         && b.len() <= 80

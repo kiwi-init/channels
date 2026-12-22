@@ -115,6 +115,8 @@ pub struct WakeAsk {
 pub type BinLookup =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<PathBuf, String>> + Send>>;
 
+pub type Inventory = std::pin::Pin<Box<dyn std::future::Future<Output = Vec<Value>> + Send>>;
+
 /// Starts or resumes the harness for an agent that has work, and parks it when idle.
 /// kiwi-harness implements it; the default only records the ask.
 pub trait Harness: Send + Sync + 'static {
@@ -138,8 +140,8 @@ pub trait Harness: Send + Sync + 'static {
     fn ended_notify(&self) -> Option<Arc<tokio::sync::Notify>> {
         None
     }
-    fn inventory(&self) -> Vec<Value> {
-        Vec::new()
+    fn inventory(&self) -> Inventory {
+        Box::pin(std::future::ready(Vec::new()))
     }
     fn joined_reach(&self, _channel: &str, _agent: &str, _working: bool) -> JoinedReach {
         JoinedReach::default()
