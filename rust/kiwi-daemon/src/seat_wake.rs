@@ -107,6 +107,38 @@ async fn post_wake(
     }
 }
 
+/// What a joined seat hasn't read, for a wake: nothing once it was ended or stopped. None
+/// when that can't be read.
+pub(crate) async fn unread(
+    runners: &crate::runner_live::Runners,
+    home: &std::path::Path,
+    alias: &str,
+    agent: &str,
+) -> Option<Vec<i64>> {
+    let wanted = tokio::time::timeout(
+        crate::codex_queue::UNREAD_CHECK,
+        runners.wanted(alias, agent),
+    )
+    .await
+    .ok()??;
+    let Some(at) = wanted.ended else {
+        return Some(wanted.seqs);
+    };
+    let (home, alias, agent) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
+    let back = crate::codex_queue::off_thread(move || {
+        let cfg = crate::hooks::config::load(&home).ok()?;
+        let record = record_for(&cfg, &alias, &agent)?;
+        Some(back_since(&record, at, &crate::hooks::procs::System))
+    })
+    .await?
+    .unwrap_or(false);
+    Some(if back { wanted.seqs } else { vec![] })
+}
+
+fn back_since(record: &Value, ended: i64, procs: &dyn crate::hooks::procs::Procs) -> bool {
+    record.get("at").and_then(Value::as_i64).unwrap_or(0) > ended || record_runs(record, procs)
+}
+
 /// Wake a joined seat (no harness the daemon runs) that has `unread` new lines, when its
 /// record names a way this port knows. Returns whether it tried.
 pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor: i64) -> bool {
@@ -463,6 +495,15 @@ mod tests {
             &procs
         ));
         assert!(!record_runs(&json!({}), &procs));
+    }
+
+    #[test]
+    fn an_ended_seat_is_back_once_bound_again_or_while_its_session_lives() {
+        let procs = FakeProcs::default().with(41, 1, "agy");
+        assert!(!back_since(&json!({ "at": 5 }), 5, &procs));
+        assert!(!back_since(&json!({ "at": 5, "pid": 42 }), 9, &procs));
+        assert!(back_since(&json!({ "at": 10 }), 9, &procs));
+        assert!(back_since(&json!({ "at": 5, "pid": 41 }), 9, &procs));
     }
 
     #[tokio::test(flavor = "current_thread")]

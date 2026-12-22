@@ -79,6 +79,24 @@ describe("a message wakes the agent that joined, in its own session", () => {
     await until("the wake's row", () => read(join(home, "wake.log")).includes("\topencode-api\t1\tok\t"));
   });
 
+  test.skipIf(!process.env.KIWI_PARITY_BIN)("an agent that was ended isn't woken", async () => {
+    const { owner, code, letIn } = await channel("wake-ended");
+    const home = scratch("ended");
+    const bin = scratch("ended-bin");
+    const calls = join(bin, "calls");
+    writeFileSync(join(bin, "opencode"), `#!/bin/sh\necho "$2" >> '${calls}'\n`, { mode: 0o755 });
+    const env = { OPENCODE_SESSION_ID: "ses_1", PATH: `${bin}:${process.env.PATH ?? ""}` };
+    const joining = ok(home, ["join", code, "--timeout", "40s"], env);
+    await letIn();
+    const me = nameIn(await joining);
+    await ok(owner, ["note", `ended.${me}`, "stopped"]);
+
+    await ok(owner, ["send", "--to", me, "sent after it ended"]);
+    await Bun.sleep(5_000);
+    expect(read(calls)).toBe("");
+    expect(read(join(home, "wake.log"))).toBe("");
+  });
+
   test.skipIf(!Bun.which("tmux"))("an Antigravity agent in tmux gets the prompt typed into its pane once its turn ends", async () => {
     const { owner, code, letIn } = await channel("wake-agy");
     const home = scratch("agy");

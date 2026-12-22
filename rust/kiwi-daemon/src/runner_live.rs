@@ -96,6 +96,8 @@ pub struct Wanted {
     /// Who leads the channel.
     pub lead_name: Option<String>,
     pub seqs: Vec<i64>,
+    /// When it was ended or stopped, unless it joined again since.
+    pub ended: Option<i64>,
 }
 
 /// Per hosted agent (`<channel>/<agent>`), what its harness is doing.
@@ -235,7 +237,19 @@ impl Runners {
             ..Default::default()
         };
         let msgs = s.unread(&shared.store, now, &d).await.ok()?.messages;
+        let ended = view
+            .state
+            .facts
+            .get(&format!("ended.{agent}"))
+            .map(|f| f.ts)
+            .filter(|at| {
+                view.state
+                    .members
+                    .get(agent)
+                    .is_none_or(|m| m.joined <= *at)
+            });
         Some(Wanted {
+            ended,
             unread: msgs.len(),
             lead,
             latest: msgs.iter().map(|m| m.seq).max(),

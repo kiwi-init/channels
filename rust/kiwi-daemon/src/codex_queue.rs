@@ -1214,11 +1214,7 @@ impl World for Live {
     }
 
     async fn unread(&self) -> Option<Vec<i64>> {
-        tokio::time::timeout(UNREAD_CHECK, self.runners.wanted(&self.alias, &self.agent))
-            .await
-            .ok()
-            .flatten()
-            .map(|w| w.seqs)
+        crate::seat_wake::unread(&self.runners, &self.home, &self.alias, &self.agent).await
     }
 
     async fn exe(&self, cmd: &str) -> Result<String, String> {
