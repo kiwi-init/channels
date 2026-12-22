@@ -67,9 +67,11 @@ class Kept extends Map<string, string> {
   }
 
   override set(key: string, text: string): this {
+    const emptied = !text.trim() && !!super.get(key)?.trim()
     super.delete(key)
     super.set(key, text)
     this.soon()
+    if (emptied) this.flush()
     return this
   }
 
