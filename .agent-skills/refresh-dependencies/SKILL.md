@@ -1,6 +1,6 @@
 ---
 name: refresh-dependencies
-description: Refresh every Bun workspace dependency to what `ncu --workspaces --root` reports, move the pinned surfaces outside npm (Android, Electrobun/Livewire, GitHub Actions) when they have releases, and deliver the result as one issue and one PR. Use when asked to update or refresh dependencies, apply an ncu inventory, or take a specific dependency major.
+description: Refresh every Bun workspace dependency to what `ncu --workspaces --root` reports, move the pinned surfaces outside npm (Rust, Android, Electrobun/Livewire, GitHub Actions) when they have releases, and deliver the result as one issue and one PR. Use when asked to update or refresh dependencies, apply an ncu inventory, or take a specific dependency major.
 ---
 
 # Refresh dependencies
@@ -12,13 +12,13 @@ Android and Electrobun together), #1051 (a Livewire re-pin on its own) and
 
 ## Set up
 
-1. `git fetch origin main`, then check that nobody is already doing this:
+1. `git fetch origin v2`, then check that nobody is already doing this:
    `gh pr list --repo kiwi-init/channels --search "deps in:title"`.
 2. Take the inventory (step 1 below) before filing anything. It decides how
    big the PR is.
 3. Open the issue first. Its body starts with the `Agent:` line and states the
    inventory, the majors and anything you will hold back.
-4. Branch `<issue>-refresh-deps` from `origin/main`.
+4. Branch `<issue>-refresh-deps` from `origin/v2`.
 
 Keep every log outside the repository (your scratchpad). `.scratch/` is not
 ignored here.
@@ -59,7 +59,7 @@ bun install --frozen-lockfile
 ```
 
 Confirm with `git diff --stat` that only dependency blocks and `bun.lock`
-changed. Never resolve a conflicted `bun.lock` by hand: take `origin/main`'s
+changed. Never resolve a conflicted `bun.lock` by hand: take `origin/v2`'s
 copy and run `bun install` again.
 
 ## 3. Decide each major out loud
@@ -78,6 +78,10 @@ A major blocked by another dependency's pin is the owner's call, not a skip.
 
 Look at each one and say in the PR whether it moved.
 
+- **Rust:** `rust/Cargo.toml` and `rust/Cargo.lock`. From `rust/`,
+  `cargo update` moves what the declared ranges allow, and
+  `cargo update --dry-run --verbose` lists what they hold back. Decide each
+  of those as in step 3.
 - **Android:** `android/gradle/libs.versions.toml` and
   `android/gradle/wrapper/gradle-wrapper.properties`. Compare each entry with
   its latest stable release. Regenerate the wrapper with Gradle's `wrapper`
@@ -120,11 +124,13 @@ bun run ui:build && bun scripts/ui-bundle.ts
 bun run smoke:ui
 bun scripts/ci-tests.ts unit
 bun scripts/ci-tests.ts flows
+(cd rust && cargo clippy --workspace --all-targets --locked -- -D warnings)
+(cd rust && cargo test --workspace --locked)
 ```
 
 Some tests fail because of the host, not the change. For example,
 `harnesses.test.ts` finds a `cursor-agent` installed in `/usr/bin`. Confirm
-such a failure on `origin/main` before you set it aside.
+such a failure on `origin/v2` before you set it aside.
 
 A PR's CI runs only `repo / static` and `test / unit`, and a refresh reaches
 every job. Dispatch the rest on the branch:
