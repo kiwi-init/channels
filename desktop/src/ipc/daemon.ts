@@ -1,7 +1,7 @@
 import type { DaemonStatus } from "../bridge.ts";
 import { adoptDaemon, installCli } from "../bundled-daemon.ts";
 import type { Serves } from "../calls.ts";
-import { daemonHello } from "../daemon-client.ts";
+import { daemonState, type HelloResult } from "../daemon-client.ts";
 import type { DeviceHost } from "../devices.ts";
 import { readDoctorFindings } from "../doctor-view.ts";
 import { osName } from "./devices.ts";
@@ -15,6 +15,14 @@ const REPORTS_MS = 15_000;
 const START_MS = 60_000;
 const STOP_MS = 30_000;
 
+const running = (hello: HelloResult): DaemonStatus => ({
+  kind: "running",
+  running: true,
+  version: hello.version,
+  machinePk: hello.machine.pk,
+  pairedPerson: hello.paired ? { pk: hello.paired.person, name: hello.paired.name } : null,
+});
+
 export function daemonCalls(
   devices: DeviceHost,
 ): Serves<
@@ -22,9 +30,19 @@ export function daemonCalls(
 > {
   return {
     daemonStatus: async (): Promise<DaemonStatus> => {
-      const hello = await daemonHello();
-      if (!hello) return { running: false };
-      return { running: true, version: hello.version, machinePk: hello.machine.pk, pairedPerson: hello.paired ? { pk: hello.paired.person, name: hello.paired.name } : null };
+      const state = await daemonState();
+      switch (state.kind) {
+        case "stopped":
+          return { kind: "stopped", running: false };
+        case "slow":
+          return { kind: "slow", running: true };
+        case "running":
+          return running(state.hello);
+        default: {
+          const never: never = state;
+          throw new Error(`unknown daemon state ${JSON.stringify(never)}`);
+        }
+      }
     },
     daemonAdopt: () => adoptDaemon((m) => devices.addComputer({ ...m, os: osName() })),
     installCli: () => installCli(),

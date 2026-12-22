@@ -19,7 +19,8 @@
   },
   "dependencies": {
     "@kiwi/core": "workspace:*",
-    "@napi-rs/keyring": "2.1.2"
+    "@napi-rs/keyring": "2.1.2",
+    "@noble/hashes": "2.5.1"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

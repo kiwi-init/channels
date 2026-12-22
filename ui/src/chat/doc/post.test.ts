@@ -9,7 +9,7 @@ import { ySyncPlugin } from "y-prosemirror"
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
 import { blockAfter, blocks, startBlock } from "~/chat/doc/blocks"
 import { docFeed } from "~/chat/doc/feed-of"
-import { giveBackBlock, onGiveBack } from "~/chat/doc/give-back"
+import { giveBackBlock, onGiveBack, takeOutBlock } from "~/chat/doc/give-back"
 import type { Pending } from "~/live/map"
 import { unsentBlock } from "~/live/unsent"
 import { LiveDoc } from "~/chat/doc/live"
@@ -293,6 +293,20 @@ describe("a person's block posts as their message when they press Enter", () => 
     giveBackBlock(elsewhere)
     expect(sentOf(b, elsewhere)).toBe(true)
   })
+})
+
+test("a line taken out leaves its own doc, and nothing is taken out once posting stops", async () => {
+  const doc = new Y.Doc()
+  const posting = postFinished(doc, { me: "jow", local: (o) => o !== REMOTE }, () => {})
+  const first = start(doc, "jow", "ship it")
+  const second = start(doc, "jow", "ship it")
+  start(doc, "jow")
+  await wait(0)
+  takeOutBlock(second)
+  expect(blocksOf(doc).map((b) => b.id)).not.toContain(second)
+  posting.stop()
+  takeOutBlock(first)
+  expect(blocksOf(doc).map((b) => b.id)).toContain(first)
 })
 
 describe("Back to draft keeps the line in the doc, so it's never resent (T1678)", () => {

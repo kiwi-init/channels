@@ -94,6 +94,24 @@ export function runWhenOpened(code: string, ms: number): Promise<Run | null> {
   })
 }
 
+export function whenLandedOrClosed(code: string, seq: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      listeners.delete(check)
+      homeListeners.delete(check)
+      resolve()
+    }
+    const check = () => {
+      const run = openedRun(code)
+      if (!run) queueMicrotask(() => openedRun(code) || done())
+      else if ((run.messages.at(-1)?.seq ?? 0) >= seq) done()
+    }
+    listeners.add(check)
+    homeListeners.add(check)
+    check()
+  })
+}
+
 export function useHome(): HomeChannel[] {
   return useSyncExternalStore(
     (l) => {

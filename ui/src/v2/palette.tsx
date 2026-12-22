@@ -21,6 +21,7 @@ import { lineOf } from "~/v2/lead-state"
 import { projectCards, roomsOf, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
 import { earlierOf, humansOf, presenceWord } from "~/v2/people"
 import { ranked } from "~/v2/palette-rank"
+import { useAnswering } from "~/live/answering"
 import { heldKey, hold, undoHeld, useHeld, type Held } from "~/v2/held"
 import { useTrap } from "~/v2/trap"
 import { wordsPlain } from "~/words"
@@ -314,7 +315,8 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   const ids = useId()
   const rowId = (i: number) => `${ids}-row-${i}`
   const held = useHeld()
-  const away = new Set(held.map((h) => h.id))
+  const answering = useAnswering()
+  const away = new Set([...held.map((h) => h.id), ...answering])
   const all = usePaletteItems(channel, close).filter((item) => !away.has(item.key))
   const q = query.trim()
   const shownItems = q ? ranked(all, q) : all

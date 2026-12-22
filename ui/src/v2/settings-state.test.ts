@@ -71,7 +71,7 @@ describe("settings attention badges and batch helpers", () => {
       update: { version: "1.1.0", state: "available" },
     } as unknown as Account
     const computer: ThisComputer = {
-      kiwi: { running: true },
+      kiwi: { at: "running" },
       hooks: [
         { harness: "claude", label: "Claude Code", state: "installed" },
         { harness: "codex", label: "Codex", state: "outdated" },

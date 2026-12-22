@@ -1,0 +1,258 @@
+import "~/i18n/en/v2"
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, spyOn, test } from "bun:test"
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+
+import * as members from "@kiwi/channel/store.ts"
+import * as channels from "@kiwi/channel/use-channel.ts"
+import type { SendOptions } from "@kiwi/core/client.ts"
+import { fold, type Roster } from "@kiwi/core/state.ts"
+import { onTakeOut } from "~/chat/doc/give-back"
+import { OpenMember } from "~/live/channel"
+import { openedRun } from "~/live/store"
+import { restoreUnsent, unsentIn } from "~/live/unsent"
+import type { SendExtras, Where } from "~/model"
+
+const NOW = 1_800_000_000_000
+const general: Where = { kind: "room", room: "general" }
+const roster: Roster = [{ name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human" }]
+const member = { code: "kiwi", identity: { name: "jow", pk: "pk-jow" }, access: { roomId: "room" }, at: 0 } as unknown as members.StoredMember
+const state = fold([], roster, NOW)
+
+type Answer = (body: string, opts: SendOptions) => Promise<number>
+
+function handleOf(connection: "live" | "reconnecting", send: Answer): channels.ChannelHandle {
+  const none = async () => {}
+  return {
+    ch: { syncMarks: () => new Promise(() => {}) },
+    connection,
+    gone: null,
+    messages: [],
+    reach: [],
+    roster,
+    rosterIn: true,
+    state,
+    online: new Map(),
+    asleep: [],
+    answered: true,
+    isOwner: false,
+    requests: [],
+    send,
+    refreshRequests: none,
+    refreshRoster: none,
+    head: 0,
+    marks: new Map(),
+    pkOf: (name: string) => `pk-${name}`,
+    foldFrom: () => state,
+    snapshotTooBig: false,
+    github: null,
+    ready: true,
+    caughtUp: true,
+    older: {},
+    docLines: {},
+    keepDocLines: () => {},
+  } as unknown as channels.ChannelHandle
+}
+
+const container = () => ({
+  nodeType: 1,
+  tagName: "DIV",
+  nodeName: "DIV",
+  namespaceURI: "http://www.w3.org/1999/xhtml",
+  addEventListener() {},
+  removeEventListener() {},
+  ownerDocument: { addEventListener() {}, removeEventListener() {}, defaultView: { HTMLIFrameElement: class {}, document: { activeElement: null } } },
+})
+
+const GLOBALS = ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const
+const saved = GLOBALS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+const spies: { mockRestore: () => void }[] = []
+const kept = new Map<string, string>()
+const storage = { length: 0, key: () => null, getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }
+let root: Root | null = null
+
+const set = (name: (typeof GLOBALS)[number], value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+
+beforeAll(() => {
+  set("localStorage", storage)
+  set("window", globalThis)
+  set("document", { hidden: false, addEventListener() {}, removeEventListener() {} })
+  set("IS_REACT_ACT_ENVIRONMENT", true)
+})
+
+afterAll(() => {
+  for (const [name, was] of saved) {
+    if (was) Object.defineProperty(globalThis, name, was)
+    else Reflect.deleteProperty(globalThis, name)
+  }
+})
+
+beforeEach(() => {
+  kept.clear()
+  restoreUnsent(null)
+  jest.useFakeTimers({ now: NOW })
+})
+
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  root = null
+  restoreUnsent(null)
+  for (const spy of spies.splice(0)) spy.mockRestore()
+  jest.useRealTimers()
+})
+
+const offline: Answer = () => Promise.reject(new Error("offline"))
+
+async function opened() {
+  const relay = new Map<string, string>()
+  const tried: { body: string; id: string | undefined; block: string | undefined }[] = []
+  const land: Answer = async (body, opts) => {
+    const id = opts.cid ?? `new-${relay.size}`
+    if (!relay.has(id)) relay.set(id, body)
+    return [...relay.keys()].indexOf(id) + 1
+  }
+  let answer = offline
+  const send: Answer = (body, opts) => {
+    tried.push({ body, id: opts.cid, block: opts.block?.id })
+    return answer(body, opts)
+  }
+  let handle = handleOf("reconnecting", send)
+  spies.push(spyOn(channels, "useChannel").mockImplementation(() => handle))
+  root = createRoot(container() as unknown as HTMLElement)
+  const draw = () => act(async () => root?.render(<OpenMember member={member} view={{ where: null, task: null, thread: null }} />))
+  await draw()
+  return {
+    relay,
+    tried,
+    say: (text: string, extras: SendExtras = {}, where = general) =>
+      act(
+        async () =>
+          void openedRun("kiwi")
+            ?.post(where, text, extras)
+            .catch(() => {})
+      ),
+    discard: (key: number) => act(async () => openedRun("kiwi")?.discard(key)),
+    live: async (next: Answer = land) => {
+      answer = next
+      handle = handleOf("live", send)
+      await draw()
+    },
+    answers: (next: Answer) => void (answer = next),
+    land,
+    pass: (ms: number) => act(async () => void jest.advanceTimersByTime(ms)),
+  }
+}
+
+describe("a message that couldn't be sent, then typed again", () => {
+  test("arrives once when the connection is back", async () => {
+    const ch = await opened()
+    await ch.say("ship it")
+    await ch.say(" ship it ")
+    await ch.live()
+    await ch.pass(60_000)
+    expect([...ch.relay.values()]).toEqual(["ship it"])
+  })
+
+  test("arrives once when it is typed again while the first is being resent", async () => {
+    const ch = await opened()
+    await ch.say("ship it")
+    const { promise, reject } = Promise.withResolvers<number>()
+    await ch.live(() => promise)
+    expect(unsentIn("room").map((p) => p.failed)).toEqual([undefined])
+    ch.answers(ch.land)
+    await ch.say("ship it")
+    await act(async () => reject(new Error("offline")))
+    await ch.pass(60_000)
+    expect([...ch.relay.values()]).toEqual(["ship it"])
+  })
+
+  test("a discarded one never goes", async () => {
+    const ch = await opened()
+    await ch.say("ship it")
+    await ch.discard(unsentIn("room")[0]?.key ?? 0)
+    await ch.live()
+    await ch.pass(60_000)
+    expect(ch.tried).toHaveLength(1)
+    expect(ch.relay.size).toBe(0)
+  })
+
+  test("in a doc, the first line goes and the second leaves the doc", async () => {
+    const ch = await opened()
+    const out: string[] = []
+    const off = onTakeOut((id) => void out.push(id))
+    await ch.say("ship it", { block: { th: "th1", id: "b1" } })
+    await ch.say("ship it", { block: { th: "th1", id: "b2" } })
+    off()
+    expect(out).toEqual(["b2"])
+    await ch.live()
+    await ch.pass(60_000)
+    expect([...ch.relay.values()]).toEqual(["ship it"])
+    expect(ch.tried.at(-1)?.block).toBe("b1")
+  })
+
+  test("the same words in another place, another thread, or after the first landed are their own message", async () => {
+    const ch = await opened()
+    await ch.say("ship it")
+    await ch.say("ship it", {}, { kind: "room", room: "ops" })
+    await ch.say("ship it", { inThread: 7 })
+    expect(unsentIn("room")).toHaveLength(3)
+    await ch.live()
+    await ch.pass(60_000)
+    await ch.say("ship it")
+    expect(ch.relay.size).toBe(4)
+  })
+
+  test("the same words sent twice in a row, neither failed, are two messages", async () => {
+    const ch = await opened()
+    await ch.live()
+    await ch.say("+1")
+    await ch.say("+1")
+    expect([...ch.relay.values()]).toEqual(["+1", "+1"])
+  })
+
+  const reloadedMidResend = async (ms: number) => {
+    restoreUnsent(storage)
+    const before = await opened()
+    await before.say("ship it")
+    const { promise, reject } = Promise.withResolvers<number>()
+    await before.live(() => promise)
+    expect(before.tried).toHaveLength(2)
+    const onDisk = new Map(kept)
+    await act(async () => root?.unmount())
+    await act(async () => reject(new Error("page closed")))
+    for (const [k, v] of onDisk) kept.set(k, v)
+    jest.advanceTimersByTime(ms)
+    restoreUnsent(storage)
+    expect(unsentIn("room")).toMatchObject([{ text: "ship it", first: NOW, resend: true }])
+    return { id: before.tried[0]?.id, ch: await opened() }
+  }
+
+  test("after a reload in the middle of a resend, it still goes under its first id", async () => {
+    const { id, ch } = await reloadedMidResend(60_000)
+    await ch.say("ship it")
+    expect(ch.tried.map((t) => t.id)).toEqual([id])
+    expect(unsentIn("room")).toHaveLength(1)
+  })
+
+  test("after a reload in the middle of a resend and past its 50 minutes, the new one is its own message and the old one stays", async () => {
+    const { id, ch } = await reloadedMidResend(61 * 60_000)
+    await ch.live()
+    await ch.say("ship it")
+    await ch.pass(60_000)
+    expect(ch.tried).toHaveLength(1)
+    expect(ch.tried[0]?.id).not.toBe(id)
+    expect(unsentIn("room").map((p) => p.id)).toContain(id)
+  })
+
+  test("one too old to send itself waits for Retry, and the new one goes on its own", async () => {
+    const ch = await opened()
+    await ch.say("ship it")
+    await ch.pass(51 * 60_000)
+    await ch.live()
+    await ch.say("ship it")
+    await ch.pass(60_000)
+    expect([...ch.relay.values()]).toEqual(["ship it"])
+    expect(unsentIn("room").filter((p) => p.failed !== undefined)).toHaveLength(1)
+  })
+})
