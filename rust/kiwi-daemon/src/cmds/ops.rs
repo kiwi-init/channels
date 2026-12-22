@@ -68,8 +68,8 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     }
 }
 
-/// How many trailing lines `agent log` shows (`TAIL_LINES` in spawn.ts).
-const TAIL_LINES: usize = 6;
+/// How many trailing lines `agent log` shows without `-n`.
+const TAIL_LINES: usize = 50;
 
 /// `agent show <name> --channel C`: one running agent's state, as `agent` lists it.
 fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
@@ -107,7 +107,8 @@ fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let body = std::fs::read_to_string(&path)
         .map_err(|_| fail(format!("no log for {name} at {}", path.display())))?;
     let lines: Vec<&str> = body.trim().lines().collect();
-    let tail: Vec<&str> = lines[lines.len().saturating_sub(TAIL_LINES)..].to_vec();
+    let count = super::count(c, "lines").unwrap_or(TAIL_LINES);
+    let tail: Vec<&str> = lines[lines.len().saturating_sub(count)..].to_vec();
     let text = tail.join("\n");
     done(
         text,

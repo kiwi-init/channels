@@ -16,7 +16,7 @@ use crate::state::specs::{changed_after_approval, spec_title_of};
 use crate::state::tasks::task_id;
 use crate::state::{ChannelState, Task};
 use crate::steps::{span_text_of as span_text, step_by_id};
-use crate::wire::{Card, Message, Power, TaskState, power_change, truthy};
+use crate::wire::{Card, GITHUB_SYNCED, Message, Power, TaskState, power_change, truthy};
 
 /// JavaScript's `Math.round`: halves go up.
 pub fn js_round(x: f64) -> f64 {
@@ -94,6 +94,59 @@ fn is_running(i: &Value) -> bool {
         i.get("event").and_then(Value::as_str),
         Some("check_run" | "workflow_run")
     ) && i.get("conclusion").is_none()
+}
+
+const QUIET_OPS: &[&str] = &[
+    "hello",
+    "card",
+    "picture.set",
+    "react",
+    "msg.edit",
+    "msg.delete",
+    "member.gone",
+    "member.back",
+    "fact.set",
+    "fact.del",
+    "lease.take",
+    "lease.free",
+    "task.claim",
+    "claim",
+    "release",
+    "github.rules",
+    "github.release",
+    "devices",
+    "spec.set",
+    "doc.open",
+    "task.snapshot",
+    "turn",
+];
+
+fn nothing_new(items: &[Value]) -> bool {
+    !items.is_empty()
+        && items.iter().all(|i| {
+            is_running(i) || i.get("action").and_then(Value::as_str) == Some(GITHUB_SYNCED)
+        })
+}
+
+pub fn is_quiet(m: &Message) -> bool {
+    if m.kind != "event" {
+        return false;
+    }
+    if m.newer.is_some() {
+        return true;
+    }
+    let Some(ev) = m.ev.as_ref() else {
+        return false;
+    };
+    match m.op() {
+        Some("room.create") => ev.get("self") == Some(&Value::Bool(true)),
+        Some("github") => ev
+            .get("items")
+            .and_then(Value::as_array)
+            .is_some_and(|items| nothing_new(items)),
+        Some(op) => QUIET_OPS.contains(&op),
+        None => false,
+    }
 }
 
 /// `artifactWords(a)` (state/landing-steps.ts) over a raw CheckArtifact, whatever it holds.

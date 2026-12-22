@@ -7,7 +7,7 @@ use crate::session::doc_write::doc_place_of;
 use crate::session::post::Placed;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
-use kiwi_core::format::{Online, Snapshot, format_status, status_json};
+use kiwi_core::format::{Online, Snapshot, format_status, is_quiet, status_json};
 use kiwi_core::query::{
     Cell, Checked, MAX_ROWS, QUERY_MS, Tables, USAGE as QUERY_USAGE, query_tables, read_only_sql,
     schema_text,
@@ -695,14 +695,14 @@ fn send_opts(c: &CmdParams) -> Result<SendOptions, Failure> {
     })
 }
 
-/// The text of a send: the words, `--text`, stdin, or `--file`'s contents read where the CLI runs
+/// The text of a command: the words, `--text`, stdin, or `--file`'s contents read where the CLI runs
 /// (input.ts text and readText): one trailing newline dropped, and not both words and a file.
-fn send_text(c: &CmdParams) -> Result<String, Failure> {
+fn text_or_file(c: &CmdParams, at: usize) -> Result<String, Failure> {
     let file = match arg(c, "file") {
         Some(f) if f != "-" => f,
-        _ => return Ok(body_text(c, 0).unwrap_or_default()),
+        _ => return Ok(body_text(c, at).unwrap_or_default()),
     };
-    if pos(c, 0).is_some() || arg(c, "text").is_some() {
+    if pos(c, at).is_some() || arg(c, "text").is_some() {
         return Err(fail("give the text as words or with --file, not both"));
     }
     let raw = std::fs::read_to_string(c.cwd.join(file))
@@ -718,7 +718,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if !item_list(c, "option").is_empty() {
         return Err(fail("--option goes with kiwi ask-human: nothing was sent"));
     }
-    let body = send_text(c)?;
+    let body = text_or_file(c, 0)?;
     if body.trim().is_empty() {
         return Err(fail("empty message"));
     }
@@ -965,7 +965,7 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if let Some(raw) = arg(c, "close") {
         return close_ask(shared, c, raw).await;
     }
-    let body = body_text(c, 0).unwrap_or_default();
+    let body = text_or_file(c, 0)?;
     if body.trim().is_empty() {
         return Err(fail(ASK_USAGE));
     }
@@ -1506,7 +1506,7 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .and_then(|s| s.parse().ok())
         .filter(|n| *n != 0)
         .ok_or_else(|| fail("usage: channels reply N \"text\""))?;
-    let body = body_text(c, 1).unwrap_or_default();
+    let body = text_or_file(c, 1)?;
     if body.trim().is_empty() {
         return Err(fail("empty reply"));
     }
@@ -1603,11 +1603,7 @@ async fn query(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if c.args.get("schema").and_then(Value::as_bool) == Some(true) {
         return done(schema_text().trim_end().to_string(), json!(null));
     }
-    let input = arg(c, "sql")
-        .or_else(|| pos(c, 0))
-        .or_else(|| arg(c, "stdin"))
-        .unwrap_or("")
-        .to_string();
+    let input = text_or_file(c, 0)?;
     let sql = match read_only_sql(&input) {
         Checked::Usage => return Err(fail(QUERY_USAGE)),
         Checked::Refused(m) => return Err(fail(m.trim_end())),
@@ -1826,14 +1822,13 @@ fn finished_agents(
     out
 }
 
+const LOG_MESSAGES: usize = 30;
+
 /// `log`: the last messages here, oldest first, as they read (messageCommands.log). `-n N`
 /// (30 by default), `--task T`, `--room NAME`, `--json`. Compaction is not ported yet, so
 /// the whole history is read.
 async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let count: usize = arg(c, "n")
-        .or_else(|| pos(c, 0))
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(30);
+    let count = super::count(c, "count").unwrap_or(LOG_MESSAGES);
     let task = match arg(c, "task") {
         None => None,
         Some(t) => Some(
@@ -1884,6 +1879,7 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .messages
         .iter()
         .filter(|m| m.seq > since)
+        .filter(|m| all || !is_quiet(m))
         .filter(|m| !ignored(state.trust.get(&m.seq).copied()))
         .filter(|m| {
             // messageCommands.log inTask: placed in the task's thread, the task itself, or an
@@ -2036,7 +2032,7 @@ async fn close_ask(shared: &Arc<Shared>, c: &CmdParams, raw: &str) -> Out {
         .ok_or_else(|| {
             fail("usage: kiwi ask-human --close N \"why\": closes your ask #N once you have its answer some other way")
         })?;
-    let why = body_text(c, 0).unwrap_or_default().trim().to_owned();
+    let why = text_or_file(c, 0)?.trim().to_owned();
     let (alias, agent) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
         .await
         .map_err(fail)?;
