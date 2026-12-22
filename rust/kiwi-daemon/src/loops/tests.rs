@@ -280,6 +280,13 @@ mod driver {
     }
 
     #[test]
+    fn each_session_lost_in_a_row_doubles_the_wait_up_to_an_hour() {
+        let waits: Vec<u64> = (1..=9).map(|n| lost_pause(n).as_secs()).collect();
+        assert_eq!(waits, [30, 60, 120, 240, 480, 960, 1920, 3600, 3600]);
+        assert_eq!(lost_pause(u32::MAX).as_secs(), 3600);
+    }
+
+    #[test]
     fn a_session_starts_with_the_callers_env_minus_other_sessions() {
         let env = session_env(&seat(), &Work::Coding { task: 5 });
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());

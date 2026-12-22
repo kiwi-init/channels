@@ -37,6 +37,7 @@ pub const ANSWER_MIN_MS: i64 = 20_000;
 pub const IDLE_WAIT: Duration = Duration::from_secs(15 * 60);
 pub const TERM_GRACE: Duration = Duration::from_secs(15);
 pub const QUICK_END_MS: i64 = 30_000;
+pub const LOST_PAUSE_MAX: Duration = Duration::from_secs(60 * 60);
 pub const PAUSE: Duration = Duration::from_secs(5);
 pub const STARTING: Duration = Duration::from_secs(2 * 60);
 pub const WAIT_TELL_MS: i64 = 30 * 60_000;
@@ -344,6 +345,22 @@ async fn take_planning(
     }
 }
 
+/// How long the loop waits after `lost` sessions in a row that it never found: each start can
+/// cost paid usage, so the wait doubles.
+pub fn lost_pause(lost: u32) -> Duration {
+    let first = Duration::from_millis(QUICK_END_MS as u64);
+    first
+        .saturating_mul(2u32.saturating_pow(lost.saturating_sub(1)))
+        .min(LOST_PAUSE_MAX)
+}
+
+fn in_words(d: Duration) -> String {
+    match d.as_secs() {
+        s if s < 120 => format!("{s}s"),
+        s => format!("{} minutes", s / 60),
+    }
+}
+
 /// The cycles of one loop, until it is asked to stop.
 pub async fn cycles(
     shared: &Arc<Shared>,
@@ -354,6 +371,7 @@ pub async fn cycles(
     launcher: &dyn Launcher,
 ) -> Result<(), Failure> {
     let mut claims: HashMap<String, i64> = HashMap::new();
+    let mut lost = 0;
     let session = shared
         .session(&seat.alias, &seat.me)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
@@ -419,6 +437,7 @@ pub async fn cycles(
         )
         .await?;
         hold_again(&shared.home, seat).await?;
+        lost = if ended == Ended::Unbound { lost + 1 } else { 0 };
         match &ended {
             Ended::Done(w) => said.say(&format!("{} is over; its session ended", work_name(w))),
             Ended::Fresh(w, why) => said.say(&match why {
@@ -432,11 +451,12 @@ pub async fn cycles(
                 ),
             }),
             Ended::Unbound => {
+                let pause = lost_pause(lost);
                 said.say(&format!(
-                    "the session never reported its id; ended it, and the next one starts in {}s",
-                    QUICK_END_MS / 1000
+                    "the session never reported its id; ended it, and the next one starts in {}",
+                    in_words(pause)
                 ));
-                stop.pause(Duration::from_millis(QUICK_END_MS as u64)).await;
+                stop.pause(pause).await;
             }
             Ended::Own { lived_ms } => {
                 let pause = if *lived_ms < QUICK_END_MS {
