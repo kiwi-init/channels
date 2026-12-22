@@ -270,8 +270,10 @@ impl Runners {
         let mut s = seat.lock().await;
         s.look_again();
         let now = crate::store::now_ms();
-        let state = s.state(&shared.store, now).await.ok()?.state;
-        reminder_of(&state, channel, agent, lost, now)
+        match s.state(&shared.store, now).await {
+            Ok(view) => reminder_of(&view.state, channel, agent, lost, now),
+            Err(_) => Some(unread_reminder()),
+        }
     }
 
     /// The configured harness of a hosted agent (`claude`), for what Kiwi says about it.
@@ -571,6 +573,14 @@ pub enum LostTrack {
     Restarted,
     Fresh,
     Compacted,
+}
+
+fn unread_reminder() -> kiwi_harness::Reminder {
+    let text = "Kiwi couldn't read the channel just now. See your open work with `kiwi task` and `kiwi status`.";
+    kiwi_harness::Reminder {
+        text: text.into(),
+        if_briefed: text.into(),
+    }
 }
 
 fn reminder_of(

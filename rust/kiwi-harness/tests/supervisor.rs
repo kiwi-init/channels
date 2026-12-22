@@ -308,6 +308,57 @@ async fn a_first_brief_given_again_carries_only_the_newest_standing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_restart_that_beats_its_reminder_still_never_repeats_an_old_board() {
+    for (n, (live, late)) in [
+        (false, ""),
+        (false, "BOARD B"),
+        (true, ""),
+        (true, "BOARD B"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut w = World::new(
+            &format!("late-{n}"),
+            Knobs {
+                stall: Duration::from_millis(300),
+                park_after: None,
+                ..knobs()
+            },
+        );
+        w.add(HarnessKind::Claude, "wren", None);
+        w.sup.brief(
+            "wren",
+            "INSTRUCTIONS\n\nBOARD A\n\nUSER #hang on",
+            "BOARD A",
+        );
+        w.spawned("wren").await;
+        if live {
+            w.sup.remind("wren", told("#hangforever BOARD L"));
+        }
+        let e = w
+            .until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+            .await;
+        assert!(matches!(e, SupEvent::Reviving { after, .. } if after.is_zero()));
+        w.spawned("wren").await;
+        w.sup.remind("wren", told(late));
+        assert!(ok(&w.answer("wren").await));
+        assert_eq!(
+            w.said("wren").pop().unwrap(),
+            format!(
+                "echo: {}\n\nINSTRUCTIONS\n\nUSER #hang on",
+                Knobs::default().revive_text
+            )
+        );
+        if !late.is_empty() {
+            assert!(ok(&w.answer("wren").await));
+            assert_eq!(w.said("wren").pop().unwrap(), format!("echo: {late}"));
+        }
+        assert_eq!(w.sup.status().await[0].owed, 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_reminder_given_while_a_harness_restarts_is_read_once_before_what_it_owes() {
     let mut w = World::new(
         "remind",
@@ -485,9 +536,21 @@ async fn a_turn_that_hangs_is_restarted_and_after_the_limit_the_agent_is_stuck_u
         "a stuck agent isn't restarted"
     );
 
+    w.sup.remind("wren", told("A BOARD THAT AGED"));
     w.sup.deliver("wren", "something new");
+    let e = w
+        .until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+        .await;
+    assert!(matches!(
+        e,
+        SupEvent::Reviving {
+            resume: Some(_),
+            ..
+        }
+    ));
     w.spawned("wren").await;
     assert!(ok(&w.answer("wren").await));
+    assert_eq!(w.said("wren").pop().unwrap(), "echo: something new");
 }
 
 #[tokio::test(flavor = "multi_thread")]

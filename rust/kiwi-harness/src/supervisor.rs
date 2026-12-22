@@ -419,7 +419,7 @@ impl Actor {
                     reminder.text
                 };
                 match slot.state {
-                    State::Parked => {}
+                    State::Parked | State::Stuck => {}
                     State::Live(_) if slot.stopping.is_none() && text.is_empty() => {}
                     State::Live(host) if slot.stopping.is_none() => {
                         slot.owed.push_back(Owed {
@@ -429,7 +429,7 @@ impl Actor {
                         slot.reminder = Some(text.clone());
                         self.on_lane(host, &agent, |h, out| h.send(&text, out));
                     }
-                    State::Live(_) | State::Reviving(_) | State::Stuck => {
+                    State::Live(_) | State::Reviving(_) => {
                         slot.reminder = Some(text);
                     }
                 }
@@ -527,7 +527,16 @@ impl Actor {
         });
         slot.stalls = 0;
         match slot.state {
-            State::Parked | State::Stuck => self.wake(agent, false),
+            State::Parked => self.wake(agent, false),
+            State::Stuck => {
+                let resume = slot.session.clone();
+                self.emit(SupEvent::Reviving {
+                    agent: agent.clone(),
+                    after: Duration::ZERO,
+                    resume,
+                });
+                self.wake(agent, false);
+            }
             // A harness on its way out: the message waits for the next start.
             State::Live(_) if slot.stopping.is_some() => {}
             State::Live(host) => self.on_lane(host, agent, |h, out| h.send(&text, out)),
@@ -541,9 +550,6 @@ impl Actor {
         let Some(slot) = self.slots.get_mut(agent) else {
             return;
         };
-        if slot.reminder.is_some() {
-            slot.owed.iter_mut().for_each(Owed::forget_standing);
-        }
         let standing = slot.owed.iter().find_map(|o| o.standing.clone());
         let mut parts: Vec<String> = slot
             .owed
@@ -992,6 +998,7 @@ impl Actor {
             if slot.stalls >= knobs.stall_limit {
                 slot.state = State::Stuck;
                 slot.owed.clear();
+                slot.reminder = None;
                 events.push(SupEvent::Stuck {
                     agent: agent.clone(),
                     stalls: slot.stalls,
@@ -1017,6 +1024,8 @@ impl Actor {
             } else {
                 knobs.backoff_for(slot.quick_ends.max(1))
             };
+            slot.reminder = None;
+            slot.owed.iter_mut().for_each(Owed::forget_standing);
             slot.state = State::Reviving(Instant::now() + after);
             events.push(SupEvent::Reviving {
                 agent: agent.clone(),
