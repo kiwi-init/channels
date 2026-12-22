@@ -291,7 +291,7 @@ pub fn start(
     dialer: Arc<dyn Dialer>,
     harness: Arc<dyn Harness>,
 ) -> AgentHandle {
-    let (ev_tx, ev_rx) = mpsc::channel(64);
+    let (ev_tx, ev_rx) = mpsc::channel(crate::relay::LINK_EVENTS);
     let host = hub.clone();
     let link = dialer.clone();
     begin(spec, hub, dialer, harness, ev_rx, move |seat, since| {
@@ -370,7 +370,7 @@ fn doc_frame(f: &Value) -> bool {
 async fn run(
     h: AgentHandle,
     seat: Option<SeatKey>,
-    out: Option<crate::relay::Outbox>,
+    mut out: Option<crate::relay::Outbox>,
     hub: RelayHub,
     dialer: Arc<dyn Dialer>,
     harness: Arc<dyn Harness>,
@@ -398,6 +398,17 @@ async fn run(
     let mut found_bin: Option<PathBuf> = h.spec.bin.clone();
     let mut rekey = Rekey::new();
     loop {
+        if linked
+            && rekey.must_reopen()
+            && let (Some(seat), Some(old)) = (&seat, &out)
+            && let Some((new, link)) = hub.reopen(seat, old, dialer.clone(), h.since.clone())
+        {
+            rekey.opened(h.head());
+            h.wire.closed();
+            h.state.lock().unwrap().link = "opening";
+            out = Some(new);
+            events = link;
+        }
         let at = pending.at;
         let sleep = async {
             match at {
@@ -421,7 +432,7 @@ async fn run(
             e = events.recv(), if linked => match e {
                 Some(LinkEvent::Open) => {
                     h.wire.opened();
-                    rekey.opened();
+                    rekey.opened(h.head());
                     {
                         let mut s = h.state.lock().unwrap();
                         s.link = "open";
@@ -457,6 +468,12 @@ async fn run(
                     }
                     if f.get("t").and_then(Value::as_str) == Some("epoch") {
                         rekey.rotated(f.get("epoch").and_then(Value::as_u64));
+                        continue;
+                    }
+                    if f.get("t").and_then(Value::as_str) == Some("ready") {
+                        if f.get("more") == Some(&json!(true)) {
+                            rekey.more_behind(h.head());
+                        }
                         continue;
                     }
                     if f.get("t").and_then(Value::as_str) == Some("eph") {
@@ -496,6 +513,7 @@ async fn run(
                     h.wire.closed();
                     h.state.lock().unwrap().link = "gone";
                     linked = false;
+                    rekey = Rekey::new();
                     if last_close.is_some_and(crate::relay::final_close) {
                         pending.cancel();
                         harness.seat_gone(&h.spec.channel, &h.spec.agent, h.spec.token.as_deref());
@@ -512,6 +530,7 @@ async fn run(
                                 pending.at.get_or_insert(message_wake(&h.spec, last_wake));
                                 wake_why = "unread messages".into();
                             }
+                            tokio::task::yield_now().await;
                         }
                         let open = h.state.lock().is_ok_and(|s| s.link == "open");
                         if open && (changed || want != Want::Newest) {

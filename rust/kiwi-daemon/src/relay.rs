@@ -94,6 +94,8 @@ pub enum LinkEvent {
     Closed { code: u16, reason: String },
 }
 
+pub(crate) const LINK_EVENTS: usize = 64;
+
 /// A frame for the relay, sent on the seat's socket.
 pub type Outbox = mpsc::UnboundedSender<String>;
 
@@ -236,6 +238,25 @@ impl RelayHub {
         {
             let _ = h.stop.send(true);
         }
+    }
+
+    pub(crate) fn reopen(
+        &self,
+        seat: &SeatKey,
+        out: &Outbox,
+        dialer: Arc<dyn Dialer>,
+        since: Arc<std::sync::atomic::AtomicU64>,
+    ) -> Option<(Outbox, mpsc::Receiver<LinkEvent>)> {
+        let ours = self
+            .seats
+            .lock()
+            .unwrap()
+            .get(seat)
+            .is_some_and(|h| h.out.same_channel(out));
+        ours.then(|| {
+            let (events, link) = mpsc::channel(LINK_EVENTS);
+            (self.host(seat.clone(), dialer, events, since), link)
+        })
     }
 
     pub fn send(&self, seat: &SeatKey, frame: String) -> bool {

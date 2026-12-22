@@ -8,6 +8,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 const MAX_WAIT: Duration = Duration::from_secs(300);
+pub(crate) const FETCH_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Want {
@@ -53,6 +54,8 @@ pub(crate) struct Rekey<'a> {
     held: VecDeque<Value>,
     covered: usize,
     lacking: BTreeSet<u64>,
+    opened_at: u64,
+    gap: bool,
 }
 
 impl<'a> Rekey<'a> {
@@ -65,6 +68,8 @@ impl<'a> Rekey<'a> {
             held: VecDeque::new(),
             covered: 0,
             lacking: BTreeSet::new(),
+            opened_at: 0,
+            gap: false,
         }
     }
 
@@ -74,7 +79,9 @@ impl<'a> Rekey<'a> {
         }
     }
 
-    pub fn opened(&mut self) {
+    pub fn opened(&mut self, since: u64) {
+        self.opened_at = since;
+        self.gap = false;
         self.held.clear();
         self.covered = 0;
         self.lacking.clear();
@@ -88,7 +95,19 @@ impl<'a> Rekey<'a> {
         self.want(epoch.map_or(Want::Newest, Want::Epoch));
     }
 
+    pub fn more_behind(&mut self, since: u64) {
+        self.gap |= since > self.opened_at || !self.held.is_empty();
+    }
+
+    pub fn must_reopen(&self) -> bool {
+        self.gap && self.held.is_empty()
+    }
+
     pub fn ready(&mut self, f: Value, lacks: Option<u64>) -> Option<Value> {
+        self.gap |= self.held.len() >= crate::agent::INBOX_KEEP;
+        if self.gap {
+            return None;
+        }
         let missing = lacks.filter(|e| !self.lacking.contains(e));
         if self.held.is_empty() && missing.is_none() {
             return Some(f);
@@ -97,10 +116,6 @@ impl<'a> Rekey<'a> {
             self.want(Want::Epoch(e));
         }
         self.held.push_back(f);
-        if self.held.len() > crate::agent::INBOX_KEEP {
-            self.held.pop_front();
-            self.covered = self.covered.saturating_sub(1);
-        }
         None
     }
 

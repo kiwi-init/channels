@@ -67,6 +67,11 @@ impl Wire {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn head(&self) -> i64 {
+        self.0.lock().unwrap().head
+    }
+
     /// A socket opened: nothing is current until its `ready`.
     pub fn opened(&self) {
         let mut i = self.0.lock().unwrap();

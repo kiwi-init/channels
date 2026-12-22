@@ -313,7 +313,13 @@ impl Dialer for ProtoKeys {
                     .ok_or_else(|| {
                         NoKeys::Failed(format!("no local key for {} in this room", seat.agent))
                     })?;
-                if access.refresh_keys(crate::store::now_ms()).await? {
+                let fetched = tokio::time::timeout(
+                    crate::rekey::FETCH_WAIT,
+                    access.refresh_keys(crate::store::now_ms()),
+                )
+                .await
+                .map_err(|_| NoKeys::Failed("the relay took too long to answer".to_string()))?;
+                if fetched? {
                     let (home, room) = (self.home.clone(), seat.room.clone());
                     crate::codex_queue::on_blocking_pool(move || {
                         crate::session::join::keep_keys(&home, &room, access.epoch, &access.keys)
