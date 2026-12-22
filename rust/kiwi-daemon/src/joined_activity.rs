@@ -442,6 +442,39 @@ fn grok_model(dir: &Path) -> Option<String> {
     })
 }
 
+fn grok_host_runs(host: &Path, session: &str, procs: &dyn Procs) -> bool {
+    let lease = host.join("session-leases").join(format!("{session}.lock"));
+    let Ok(lease) = std::fs::read_to_string(lease) else {
+        return false;
+    };
+    let mut lines = lease.lines();
+    [lines.next(), lines.nth(1)].into_iter().all(|pid| {
+        pid.and_then(|p| p.trim().parse().ok())
+            .is_some_and(|p| procs.alive(p))
+    })
+}
+
+fn grok_hosted(host: &Path, session: &str, procs: &dyn Procs) -> Option<Activity> {
+    if !grok_host_runs(host, session, procs) {
+        return None;
+    }
+    let dir = host.join("sessions").join(session);
+    let (doing, since) = match files::mtime_ms(&dir.join("grok-started-run")) {
+        Some(at) => (Doing::Working { tool: None }, Some(at)),
+        None => (
+            Doing::Idle,
+            files::mtime_ms(&dir.join("grok-last-active-at")),
+        ),
+    };
+    let model = std::fs::read_to_string(dir.join("grok-session-model")).ok();
+    Some(Activity {
+        doing,
+        since,
+        context: None,
+        model: slug(model.map(Value::String).as_ref()),
+    })
+}
+
 impl Reads {
     pub fn records(&self, home: &Path) -> Option<Arc<SeatRecords>> {
         let at = stamp(&home.join("config.json"));
@@ -596,14 +629,18 @@ impl Reads {
             .while_unchanged(session, stamps, || opencode(&file, session))
     }
 
-    fn grok(&self, env: &Env, session: &str, now_ms: i64) -> Option<Activity> {
+    fn grok(&self, env: &Env, session: &str, now_ms: i64, procs: &dyn Procs) -> Option<Activity> {
         if !session_id(session) {
             return None;
         }
-        let sessions = var(env, "GROK_HOME")
+        let home = var(env, "GROK_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| home_of(env).join(".grok"))
-            .join("sessions");
+            .unwrap_or_else(|| home_of(env).join(".grok"));
+        let host = home.join("agent-host");
+        if host.join("sessions").join(session).exists() {
+            return grok_hosted(&host, session, procs);
+        }
+        let sessions = home.join("sessions");
         let file = self
             .found
             .file(format!("{}\0{session}", sessions.display()), || {
@@ -665,7 +702,7 @@ impl Reads {
             "claude" => self.claude(env, pid?, session, procs),
             "codex" => self.codex(env, session?, pid),
             "opencode" => self.opencode(env, session?),
-            "grok" => self.grok(env, session?, config::now_ms()),
+            "grok" => self.grok(env, session?, config::now_ms(), procs),
             "mcode" => {
                 let bound = mcode::bound(record, env, procs)?;
                 mcode::remember(home, record, &bound);
@@ -879,7 +916,10 @@ mod tests {
         );
         let later = config::now_ms() + GROK_QUIET_MS + 5_000;
         assert_eq!(
-            Reads::default().grok(&env_, "g-1", later).unwrap().doing,
+            Reads::default()
+                .grok(&env_, "g-1", later, &live())
+                .unwrap()
+                .doing,
             Doing::Idle
         );
         put(
@@ -887,6 +927,50 @@ mod tests {
             &[up("tool_call"), up("turn_completed")],
         );
         assert_eq!(state(&seat, &env_, &live()).as_deref(), Some("idle"));
+    }
+
+    #[test]
+    fn grok_on_its_agent_host_works_from_the_start_of_a_run_until_it_ends_or_is_interrupted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = env("GROK_HOME", tmp.path());
+        let host = tmp.path().join("agent-host");
+        let dir = host.join("sessions/g-2");
+        let run = dir.join("grok-started-run");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(host.join("session-leases")).unwrap();
+        std::fs::write(
+            host.join("session-leases/g-2.lock"),
+            "41\n/w/daemon-41.sock\n42\n1\nlease",
+        )
+        .unwrap();
+        std::fs::write(dir.join("grok-session-model"), "grok-4").unwrap();
+        std::fs::write(dir.join("grok-last-active-at"), "2026-01-01T00:00:00+00:00").unwrap();
+        let old = tmp.path().join("sessions/%2Fw/g-2/updates.jsonl");
+        put(
+            &old,
+            &[json!({ "params": { "update": { "sessionUpdate": "turn_completed" } } })],
+        );
+        let seat = json!({ "harness": "grok", "session": "g-2" });
+        let both = || live().with(42, 1, "node");
+        let ended = files::mtime_ms(&dir.join("grok-last-active-at"));
+        let idle = Some(json!({ "state": "idle", "since": ended, "model": "grok-4" }));
+        assert_eq!(see(&seat, &env, &both()), idle);
+        std::fs::write(&run, "run").unwrap();
+        let started = files::mtime_ms(&run);
+        assert_eq!(
+            see(&seat, &env, &both()),
+            Some(json!({ "state": "working", "since": started, "model": "grok-4" }))
+        );
+        assert_eq!(see(&seat, &env, &live()), None, "its host was killed");
+        assert_eq!(
+            see(&seat, &env, &FakeProcs::default().with(42, 1, "node")),
+            None,
+            "Grok was killed and left its marker"
+        );
+        std::fs::remove_file(&run).unwrap();
+        assert_eq!(see(&seat, &env, &both()), idle);
+        std::fs::remove_file(host.join("session-leases/g-2.lock")).unwrap();
+        assert_eq!(see(&seat, &env, &both()), None);
     }
 
     #[test]
