@@ -121,7 +121,7 @@ pub fn move_refusal(
         Some("review" | "landing" | "done" | "cancelled")
     );
     (ev.has("verdict") || ev.has("kept") || judges)
-        .then(|| format!("{id} changes owner on its own: send the rest of this separately"))
+        .then(|| format!("nothing changed: {id}'s owner and its state or review change in two steps, one after the other"))
 }
 
 pub fn hold_refusal(
