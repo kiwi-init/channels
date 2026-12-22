@@ -1,0 +1,374 @@
+import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
+import { EVENT_OPS_VERSION, type Event, type Message, NUMBERED_OPS, wellFormed } from "@kiwi/core/protocol.ts";
+import { fold, type FoldBase, type Roster, type Task } from "@kiwi/core/state.ts";
+
+const HEAD = "a".repeat(40);
+const NEXT = "b".repeat(40);
+const placeOn = (computer: string, path: string) => ({ computer, path, branch: null, head: HEAD });
+const facts = (path: string, head = HEAD) => ({ path, branch: null, head, subject: "work", dirty: ["edited.ts"] });
+
+const ids: Record<string, Identity> = {};
+let roster: Roster;
+let seq = 0;
+let log: Message[] = [];
+
+beforeAll(async () => {
+  for (const n of ["jon", "owl", "ann", "bob", "rev"]) ids[n] = await generateIdentity(n);
+  const agent = (name: string, at: number) => ({ name, pk: ids[name]!.pk, owner: false, at, active: true, kind: "agent" as const });
+  roster = [{ name: "jon", pk: ids.jon!.pk, owner: true, at: 0, active: true, kind: "human" }, { ...agent("owl", 1), role: "lead" }, agent("ann", 2), agent("bob", 3), agent("rev", 4)];
+});
+
+beforeEach(() => {
+  seq = 0;
+  log = [];
+});
+
+async function send(from: string, ev: Event, ops = NUMBERED_OPS): Promise<number> {
+  seq++;
+  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "event" as const, body: "", ts: seq, ops, ev });
+  log.push({ ...p, seq, rts: seq, sigOk: await verify(p) });
+  return seq;
+}
+
+const state = () => {
+  const whole = fold(log, roster, seq);
+  let base: FoldBase | undefined;
+  fold(log.slice(0, Math.floor(log.length / 2)), roster, seq, undefined, undefined, undefined, (b) => (base = JSON.parse(JSON.stringify(b)) as FoldBase));
+  const resumed = fold(log, roster, seq, undefined, undefined, base);
+  expect([...resumed.tasks]).toEqual([...whole.tasks]);
+  return whole;
+};
+const task = (id: number) => state().tasks.get(id)!;
+const refusal = (at: number) => state().rejected.get(at);
+
+const on = () => send("jon", { op: "numbered.set", on: true });
+const add = (owner?: string, review = "rev") => send("owl", { op: "task.add", title: "Work", review, ...(owner ? { owner } : {}) });
+const hold = (from: string, id: number, at: number, name = `hold-${from}-${at}`, path = `/w/${name}`) => send(from, { op: "task.hold", task: id, on: at, hold: name, place: placeOn("laptop", path) });
+const give = (id: number, to: string, from = "owl") => send(from, { op: "task.update", task: id, owner: to });
+
+type Late = { name: string; event: (id: number, n: number) => Event };
+const LATE: Late[] = [
+  { name: "sends for review", event: (id, n) => ({ op: "task.update", task: id, state: "review", at: HEAD, on: n }) },
+  { name: "adds proof", event: (id, n) => ({ op: "task.update", task: id, proof: { url: "https://example.com/p" }, on: n }) },
+  { name: "finishes", event: (id, n) => ({ op: "task.update", task: id, state: "done", on: n }) },
+  { name: "takes it back", event: (id, n) => ({ op: "task.update", task: id, owner: "ann", state: "doing", on: n }) },
+  { name: "writes a checkpoint", event: (id, n) => ({ op: "task.update", task: id, note: "where I am", checkpoint: true, on: n }) },
+  { name: "mixes a note with proof", event: (id, n) => ({ op: "task.update", task: id, note: "done", title: "Mine", proof: { url: "https://example.com/p" }, on: n }) },
+  { name: "lands", event: (id, n) => ({ op: "task.landed", task: id, artifact: { kind: "run", id: "run-1" }, on: n }) },
+  { name: "waits", event: (id, n) => ({ op: "task.wait", task: id, reason: "a build", on: n }) },
+  { name: "ends a wait", event: (id, n) => ({ op: "task.wait.end", task: id, on: n }) },
+  { name: "saves a snapshot", event: (id, n) => ({ op: "task.snapshot", task: id, ...facts("/w/other"), on: n }) },
+  { name: "claims", event: (id) => ({ op: "task.claim", task: id }) },
+];
+
+describe("off, the default", () => {
+  test("nothing is numbered or refused, a number on an event changes nothing, and a hold does nothing", async () => {
+    const t = await add("ann");
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: 999 });
+    expect(task(t)).toMatchObject({ state: "review", owner: "ann" });
+    expect(task(t).assigned).toBeUndefined();
+    const held = await hold("ann", t, t);
+    expect(refusal(held)).toBe("this channel doesn't number its assignments");
+    await give(t, "bob");
+    const late = await send("ann", { op: "task.update", task: t, proof: { url: "https://example.com/p" } });
+    expect(refusal(late)).toBeUndefined();
+    expect(task(t)).toMatchObject({ state: "review", owner: "bob" });
+    expect(task(t).rounds.at(-1)?.result.kind).toBe("open");
+    await send("bob", { op: "task.snapshot", task: t, ...facts("/w/b"), on: 4 });
+    expect(task(t).snapshot).toEqual({ ...facts("/w/b"), seq, by: "bob", ts: seq });
+    expect(task(t).past).toBeUndefined();
+  });
+
+  test("only the owner switches it, and switching off gives today's rules back", async () => {
+    const byLead = await send("owl", { op: "numbered.set", on: true });
+    expect(refusal(byLead)).toBe("only the owner turns numbered assignments on or off");
+    const first = await on();
+    await on();
+    expect(state().numbered).toBe(first);
+    const t = await add("ann");
+    expect(task(t).assigned).toEqual({ seq: t, since: t });
+    await send("jon", { op: "numbered.set", on: false });
+    expect(state().numbered).toBeNull();
+    expect(task(t).assigned).toBeUndefined();
+    const free = await send("ann", { op: "task.update", task: t, state: "doing" });
+    expect(refusal(free)).toBeUndefined();
+  });
+});
+
+test("a build that only folds the numbers can't switch them on", async () => {
+  expect(EVENT_OPS_VERSION).toBeLessThan(NUMBERED_OPS);
+  const early = await send("jon", { op: "numbered.set", on: true }, EVENT_OPS_VERSION);
+  expect(refusal(early)).toBe("numbered assignments are turned on from a newer version of Channels");
+  expect(state().numbered).toBeNull();
+});
+
+describe("the number", () => {
+  test("a task owned before the switch counts from the switch, and one hold takes it", async () => {
+    const t = await add("ann");
+    const s = await on();
+    const bare = await send("ann", { op: "task.update", task: t, state: "doing" });
+    expect(refusal(bare)).toBe(`T${t} is with ann since #${s}, held by another session or none yet`);
+    const h = await hold("ann", t, s);
+    expect(task(t).assigned).toEqual({ seq: h, since: s, hold: `hold-ann-${s}`, place: placeOn("laptop", `/w/hold-ann-${s}`) });
+    await send("ann", { op: "task.update", task: t, state: "doing", on: h });
+    expect(task(t).state).toBe("doing");
+  });
+
+  test("of two first holds only the one the channel took first counts, in either order", async () => {
+    for (const order of [
+      ["holdOne1", "holdTwo2"],
+      ["holdTwo2", "holdOne1"],
+    ] as const) {
+      seq = 0;
+      log = [];
+      await on();
+      const t = await add("ann");
+      const a = await hold("ann", t, t, order[0]);
+      const b = await hold("ann", t, t, order[1]);
+      expect(refusal(a)).toBeUndefined();
+      expect(refusal(b)).toBe(`T${t} is with ann since #${t}`);
+      expect(task(t).assigned).toMatchObject({ seq: a, hold: order[0] });
+    }
+  });
+
+  test("a hold sent twice after a lost reply makes no second takeover", async () => {
+    await on();
+    const t = await add("ann");
+    const h = await hold("ann", t, t, "samehold");
+    const again = await hold("ann", t, t, "samehold");
+    expect(refusal(again)).toBeDefined();
+    expect(task(t).assigned).toMatchObject({ seq: h, hold: "samehold" });
+    expect(task(t).past).toBeUndefined();
+  });
+
+  test("a replacement session takes over: the first one's delayed work is refused and its place is kept", async () => {
+    await on();
+    const t = await add("ann");
+    const one = await hold("ann", t, t, "first-session", "/w/ann-1");
+    await send("ann", { op: "task.snapshot", task: t, ...facts("/w/ann-1"), on: one });
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: one });
+    const two = await hold("ann", t, one, "second-session", "/w/ann-2");
+    expect(task(t)).toMatchObject({ state: "review", assigned: { seq: two, since: t } });
+    for (const late of LATE) expect([late.name, refusal(await send("ann", late.event(t, one))) !== undefined && late.name]).toEqual([late.name, late.name === "saves a snapshot" ? false : late.name]);
+    expect(task(t).past).toMatchObject([{ seq: one, owner: "ann", place: placeOn("laptop", "/w/ann-1"), snapshot: { path: "/w/ann-1" }, late: { path: "/w/other" } }]);
+    expect(task(t).snapshot).toBeUndefined();
+    await send("ann", { op: "task.update", task: t, state: "review", at: NEXT, on: two });
+    expect(task(t).rounds.at(-1)?.at).toBe(NEXT);
+  });
+});
+
+describe("the task moves from ann to bob", () => {
+  async function moved(): Promise<{ t: number; a: number; b: number }> {
+    await on();
+    const t = await add("ann");
+    const a = await hold("ann", t, t, "ann-session", "/w/ann");
+    await send("ann", { op: "task.snapshot", task: t, ...facts("/w/ann"), on: a });
+    const g = await give(t, "bob");
+    const b = await hold("bob", t, g, "bob-session", "/w/bob");
+    return { t, a, b };
+  }
+
+  for (const late of LATE)
+    for (const numbered of [true, false])
+      test(`ann ${late.name} late, ${numbered ? "with its old number" : "with no number"}: refused whole`, async () => {
+        const { t, a } = await moved();
+        const before = structuredClone(task(t)) as Task;
+        const ev = late.event(t, a);
+        if (!numbered && "on" in ev) delete ev.on;
+        const at = await send("ann", ev);
+        const now = structuredClone(task(t)) as Task;
+        if (late.name === "saves a snapshot" && numbered) {
+          expect(refusal(at)).toBeUndefined();
+          expect(now.past?.[0]?.late?.path).toBe("/w/other");
+          delete now.past?.[0]?.late;
+        } else expect(refusal(at)).toMatch(/with bob|owned by bob|or bob lands|only T\d+'s owner/);
+        for (const x of [before, now]) delete x.clock;
+        expect({ ...now, updatedAt: 0 }).toEqual({ ...before, updatedAt: 0 });
+      });
+
+  test("a note with nothing else passes from anyone, with any number", async () => {
+    const { t, a } = await moved();
+    for (const [from, n] of [
+      ["ann", a],
+      ["ann", undefined],
+      ["rev", undefined],
+      ["bob", undefined],
+    ] as const)
+      expect(refusal(await send(from, { op: "task.update", task: t, note: `from ${from}`, ...(n ? { on: n } : {}) }))).toBeUndefined();
+    expect(task(t).notes.length).toBe(4);
+  });
+
+  test("bob's own work goes through, and its review ends the task", async () => {
+    const { t, b } = await moved();
+    await send("bob", { op: "task.update", task: t, state: "review", at: HEAD, on: b });
+    const round = task(t).rounds.at(-1)!.n;
+    await send("rev", { op: "task.update", task: t, state: "done", verdict: "approved", round, at: HEAD });
+    expect(task(t)).toMatchObject({ state: "done", approvedBy: "rev", owner: "bob" });
+  });
+
+  test("ann may save its left work once, on its own record, and bob's snapshot stays", async () => {
+    const { t, a, b } = await moved();
+    await send("bob", { op: "task.snapshot", task: t, ...facts("/w/bob"), on: b });
+    const theirs = await send("bob", { op: "task.snapshot", task: t, ...facts("/w/x"), on: a });
+    expect(refusal(theirs)).toBeDefined();
+    await send("ann", { op: "task.snapshot", task: t, ...facts("/w/ann", NEXT), on: a });
+    const twice = await send("ann", { op: "task.snapshot", task: t, ...facts("/w/ann"), on: a });
+    expect(refusal(twice)).toContain("was already saved again");
+    expect(task(t).snapshot?.path).toBe("/w/bob");
+    expect(task(t).past).toMatchObject([{ seq: a, owner: "ann", place: { path: "/w/ann" }, snapshot: { head: HEAD }, late: { head: NEXT } }]);
+  });
+
+  test("and back to ann: its first session's number is still dead", async () => {
+    const { t, a } = await moved();
+    const g = await give(t, "ann");
+    for (const late of LATE.filter((l) => l.name !== "saves a snapshot")) expect(refusal(await send("ann", late.event(t, a)))).toBeDefined();
+    const c = await hold("ann", t, g, "ann-second");
+    expect(task(t).past?.map((p) => p.owner)).toEqual(["ann", "bob"]);
+    await send("ann", { op: "task.update", task: t, state: "review", at: NEXT, on: c });
+    expect(task(t).state).toBe("review");
+  });
+});
+
+describe("a new owner starts with no approval", () => {
+  test("an open round is withdrawn and an old PASS has nothing to approve", async () => {
+    await on();
+    const t = await add("ann");
+    const a = await hold("ann", t, t);
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: a });
+    await give(t, "bob");
+    expect(task(t)).toMatchObject({ state: "todo", owner: "bob" });
+    expect(task(t).rounds[0]?.result.kind).toBe("withdrawn");
+    const pass = await send("rev", { op: "task.update", task: t, state: "done", verdict: "approved", round: 1, at: HEAD });
+    expect(refusal(pass)).toBe(`T${t} has no review round open`);
+    expect(task(t).state).toBe("todo");
+    expect(task(t).workedBy).toEqual(["ann", "bob"]);
+  });
+
+  test("an approved task goes back to todo, its lander can't land it, and the old approval never holds again", async () => {
+    await on();
+    const t = await send("owl", { op: "task.add", title: "Work", owner: "ann", review: "rev", lander: "rev", then: "run" });
+    const a = await hold("ann", t, t);
+    await send("ann", { op: "task.update", task: t, run: { id: "run-1" }, on: a });
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: a });
+    await send("rev", { op: "task.update", task: t, state: "done", verdict: "approved", round: 1, at: HEAD });
+    expect(task(t)).toMatchObject({ state: "landing", approvedBy: "rev" });
+    const g = await give(t, "bob");
+    expect(task(t).state).toBe("todo");
+    expect(task(t).approvedBy).toBeUndefined();
+    expect(task(t).rounds.map((r) => r.result.kind)).toEqual(["withdrawn"]);
+    const landed = await send("rev", { op: "task.landed", task: t, artifact: { kind: "run", id: "run-1" } });
+    expect(refusal(landed)).toContain("isn't approved and landing");
+    const b = await hold("bob", t, g);
+    const kept = await send("bob", { op: "task.update", task: t, kept: { head: NEXT, approved: HEAD, how: "same-tree", repo: "o/r", ref: "v2", tip: HEAD }, on: b });
+    expect(refusal(kept)).toContain("no approval");
+  });
+
+  test("an approved task its owner lands goes back to todo as well, with no new round", async () => {
+    await on();
+    const t = await send("owl", { op: "task.add", title: "Work", owner: "ann", review: "rev", then: "run" });
+    const a = await hold("ann", t, t);
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: a });
+    await send("rev", { op: "task.update", task: t, state: "done", verdict: "approved", round: 1, at: HEAD });
+    expect(task(t).state).toBe("landing");
+    await give(t, "bob");
+    expect(task(t).state).toBe("todo");
+    expect(task(t).rounds.map((r) => r.result.kind)).toEqual(["withdrawn"]);
+  });
+
+  test("a change of owner carries nothing that judges or finishes", async () => {
+    await on();
+    const t = await add("ann");
+    for (const s of ["review", "done", "cancelled"] as const) {
+      const at = await send("owl", { op: "task.update", task: t, owner: "bob", state: s });
+      expect(refusal(at)).toContain("changes owner on its own");
+    }
+    expect(task(t).owner).toBe("ann");
+  });
+});
+
+describe("who may do what", () => {
+  test("an agent claims a free task and can't take one through an update", async () => {
+    await on();
+    const t = await add();
+    const self = await send("ann", { op: "task.update", task: t, owner: "ann" });
+    expect(refusal(self)).toBe(`T${t} has no owner: claim it first`);
+    const work = await send("ann", { op: "task.update", task: t, state: "doing" });
+    expect(refusal(work)).toBe(`T${t} has no owner: claim it first`);
+    const c = await send("ann", { op: "task.claim", task: t, hold: "claimhold", place: placeOn("laptop", "/w/c") });
+    expect(task(t)).toMatchObject({ state: "doing", owner: "ann", assigned: { seq: c, since: c, hold: "claimhold" } });
+    const second = await send("ann", { op: "task.claim", task: t, hold: "otherhold" });
+    expect(refusal(second)).toBeDefined();
+    const taken = await send("bob", { op: "task.claim", task: t, hold: "bobs-hold" });
+    expect(refusal(taken)).toBe(`T${t} is owned by ann`);
+    const off = await send("ann", { op: "task.update", task: t, owner: "bob", on: c });
+    expect(refusal(off)).toBe(`only the lead or a person gives T${t} to bob`);
+    await send("ann", { op: "task.update", task: t, owner: null, on: c });
+    expect(task(t).owner).toBeUndefined();
+    expect(task(t).assigned).toBeUndefined();
+  });
+
+  test("the lead directs any task, but needs the number for one it holds itself", async () => {
+    await on();
+    const theirs = await add("ann");
+    expect(refusal(await send("owl", { op: "task.update", task: theirs, title: "Renamed" }))).toBeUndefined();
+    const own = await add("owl");
+    expect(refusal(await send("owl", { op: "task.update", task: own, state: "doing" }))).toBeDefined();
+    const h = await hold("owl", own, own);
+    expect(refusal(await send("owl", { op: "task.update", task: own, state: "doing", on: h }))).toBeUndefined();
+  });
+
+  test("a lead that gave its task away can't move it with work from when it held it", async () => {
+    await on();
+    const t = await add("owl");
+    const h = await hold("owl", t, t);
+    const g = await send("owl", { op: "task.update", task: t, owner: "bob", on: h });
+    expect(refusal(g)).toBeUndefined();
+    const late = await send("owl", { op: "task.update", task: t, state: "review", at: HEAD, on: h });
+    expect(refusal(late)).toBe(`T${t} is with bob since #${g}`);
+    expect(refusal(await send("owl", { op: "task.update", task: t, title: "Renamed" }))).toBeUndefined();
+  });
+
+  test("a person is never asked for a number", async () => {
+    await on();
+    const t = await add("ann");
+    expect(refusal(await send("jon", { op: "task.update", task: t, state: "review" }))).toBeUndefined();
+    expect(refusal(await send("jon", { op: "task.update", task: t, owner: "jon" }))).toBeUndefined();
+    expect(refusal(await send("jon", { op: "task.update", task: t, state: "doing" }))).toBeUndefined();
+  });
+
+  test("another agent changes nothing, and a reviewer's verdict carries nothing else", async () => {
+    await on();
+    const t = await add("ann");
+    const a = await hold("ann", t, t);
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, on: a });
+    expect(refusal(await send("bob", { op: "task.update", task: t, proof: { url: "https://example.com/p" } }))).toBe(`T${t} is with ann since #${t}`);
+    const mixed = await send("rev", { op: "task.update", task: t, state: "done", verdict: "approved", round: 1, at: HEAD, title: "Mine" });
+    expect(refusal(mixed)).toBeDefined();
+    expect(task(t)).toMatchObject({ state: "review", title: "Work" });
+    await send("rev", { op: "task.update", task: t, state: "doing", verdict: "rejected", round: 1, at: HEAD, note: "tests" });
+    expect(task(t).state).toBe("doing");
+  });
+});
+
+test("the new events and fields are checked before they reach the fold", () => {
+  const base = { v: 1 as const, id: "x", from: "ann", kind: "event" as const, body: "", ts: 1, sig: "s", pk: "p" };
+  const ok = (ev: Record<string, unknown>) => wellFormed({ ...base, ev });
+  const place = placeOn("laptop", "/w/a");
+  expect(ok({ op: "task.hold", task: 1, on: 1, hold: "abcdefgh", place })).toBe(true);
+  expect(ok({ op: "task.hold", task: 1, on: 1, hold: "abcdefgh" })).toBe(true);
+  for (const bad of [
+    { on: "1" },
+    { on: -1 },
+    { hold: "short" },
+    { hold: "has space" },
+    { place: { ...place, path: "w/a" } },
+    { place: { ...place, head: "abc" } },
+    { place: { ...place, extra: 1 } },
+    { place: { ...place, computer: "" } },
+  ])
+    expect([bad, ok({ op: "task.hold", task: 1, on: 1, hold: "abcdefgh", place, ...bad })]).toEqual([bad, false]);
+  expect(ok({ op: "numbered.set", on: "yes" })).toBe(false);
+  expect(ok({ op: "task.update", task: 1, note: "n", on: 1.5 })).toBe(false);
+  expect(ok({ op: "task.claim", task: 1, hold: "x" })).toBe(false);
+});
