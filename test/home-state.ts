@@ -69,3 +69,31 @@ export function cachedLog(home: string, roomId: string, file: string): { lines: 
     db.close();
   }
 }
+
+export function cachedRows(home: string, roomId: string): { seqs: Set<number>; bytes: number } {
+  const file = join(home, "cache", `${roomId}.jsonl`);
+  const db = fromDb(home);
+  if (db) {
+    try {
+      const rows = db.query("SELECT seq, length(CAST(msg AS BLOB)) AS bytes FROM log WHERE room = ?1").all(roomId) as { seq: number; bytes: number }[];
+      return { seqs: new Set(rows.map((r) => r.seq)), bytes: rows.reduce((n, r) => n + r.bytes, 0) };
+    } catch {
+      // a db without the table yet has no cached messages
+      return { seqs: new Set(), bytes: 0 };
+    } finally {
+      db.close();
+    }
+  }
+  if (!existsSync(file)) return { seqs: new Set(), bytes: 0 };
+  const text = readFileSync(file, "utf8");
+  const seqs = new Set<number>();
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    try {
+      seqs.add((JSON.parse(line) as { seq: number }).seq);
+    } catch {
+      // the listener is still writing this line
+    }
+  }
+  return { seqs, bytes: Buffer.byteLength(text) };
+}

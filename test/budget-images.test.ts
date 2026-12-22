@@ -1,6 +1,6 @@
 import { spawnOwned } from "./owned.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { packRow } from "@kiwi/core/cache-row.ts";
@@ -8,6 +8,7 @@ import { Channel } from "@kiwi/core/client.ts";
 import { loadConfig, loadIdentity } from "../src/config.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { startRelay } from "../src/relay/bun.ts";
+import { cachedRows } from "./home-state.ts";
 import { kiwiCmd } from "./owner.ts";
 import { sum, trafficProxy, type Traffic } from "./traffic.ts";
 
@@ -58,22 +59,6 @@ async function until(pred: () => boolean | Promise<boolean>, label: string, ms =
     await Bun.sleep(50);
   }
 }
-
-const cacheFile = (home: string, roomId: string) => join(home, "cache", `${roomId}.jsonl`);
-const cacheSize = (home: string, roomId: string) => (existsSync(cacheFile(home, roomId)) ? statSync(cacheFile(home, roomId)).size : 0);
-const parsedSeq = (line: string): number | undefined => {
-  try {
-    return (JSON.parse(line) as { seq: number }).seq;
-  } catch {
-    return undefined;
-  }
-};
-
-const cached = (home: string, roomId: string, seq: number) =>
-  existsSync(cacheFile(home, roomId)) &&
-  readFileSync(cacheFile(home, roomId), "utf8")
-    .split("\n")
-    .some((l) => l.startsWith(`{`) && parsedSeq(l) === seq);
 
 interface Run {
   traffic: Traffic;
@@ -129,16 +114,16 @@ async function scenario(mode: "inline" | "refs"): Promise<Run> {
   const listeners = agents.map((home) => spawn(home, ["listen"]));
   const started = Date.now();
   await until(() => ready && proxy!.stats.sockets >= AGENTS + 1 && Date.now() - started > 3000 && Date.now() - lastSeen > 1500, "listeners");
-  const before = agents.map((home) => cacheSize(home, roomId));
+  const before = agents.map((home) => cachedRows(home, roomId).bytes);
 
   proxy!.reset();
   const seqs: number[] = [];
   for (const [i, file] of files.entries()) seqs.push(Number(/sent #(\d+)/.exec(await ok(owner, "--as", "lead", "send", `shot ${i}`, "--image", file))![1]));
   const last = seqs.at(-1)!;
-  await until(() => seen.some((m) => m.seq === last) && agents.every((home) => cached(home, roomId, last)), "delivery");
+  await until(() => seen.some((m) => m.seq === last) && agents.every((home) => cachedRows(home, roomId).seqs.has(last)), "delivery");
   await Bun.sleep(300);
   const traffic = proxy!.reset();
-  const cache = agents.reduce((n, home, i) => n + cacheSize(home, roomId) - before[i]!, 0);
+  const cache = agents.reduce((n, home, i) => n + cachedRows(home, roomId).bytes - before[i]!, 0);
 
   for (const l of listeners) l.kill();
   stop.abort();

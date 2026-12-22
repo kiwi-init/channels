@@ -1,4 +1,5 @@
 use crate::wake_log::{self, WakeRow};
+use crate::wake_pane::Typed;
 use kiwi_core::wake::{WakeCommand, wake_argv};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -332,7 +333,7 @@ pub enum Ran {
     NotStarted(String),
 }
 
-fn ran_why(ran: &Ran) -> Option<String> {
+pub(crate) fn ran_why(ran: &Ran) -> Option<String> {
     match ran {
         Ran::Exited { code: 0, .. } => None,
         Ran::Exited { code, err } => {
@@ -369,7 +370,7 @@ pub(crate) trait World: Clone + Send + Sync + 'static {
     fn current(&self) -> bool;
     fn record(&self) -> impl Future<Output = Option<Value>> + Send;
     fn unread(&self) -> impl Future<Output = Option<Vec<i64>>> + Send;
-    fn exe(&self) -> impl Future<Output = Result<String, String>> + Send;
+    fn exe(&self, cmd: &str) -> impl Future<Output = Result<String, String>> + Send;
     fn run(&self, argv: Vec<String>) -> impl Future<Output = Ran> + Send;
     fn rollout(&self, thread: &str) -> impl Future<Output = Option<PathBuf>> + Send;
     fn last_turn(&self, rollout: &Path) -> impl Future<Output = LastTurn> + Send;
@@ -382,6 +383,7 @@ pub(crate) trait World: Clone + Send + Sync + 'static {
     fn app_server(&self) -> impl Future<Output = Result<Self::Conn, String>> + Send;
     fn untaken(&self, why: Option<&str>) -> bool;
     fn held_away(&self) -> impl Future<Output = Option<bool>> + Send;
+    fn type_in(&self, record: &Value, prompt: &str) -> impl Future<Output = Typed> + Send;
 }
 
 #[derive(Clone, Debug)]
@@ -391,9 +393,18 @@ struct Outstanding {
     at: i64,
 }
 
+impl Outstanding {
+    fn covers(&self, to: &str, seqs: &[i64], now: i64) -> bool {
+        self.to == to
+            && now - self.at < WAKE_OUTSTANDING_MS
+            && self.seqs.iter().all(|s| seqs.contains(s))
+    }
+}
+
 #[derive(Default)]
 struct Book {
     waking: bool,
+    flight: Option<Arc<Mutex<bool>>>,
     outstanding: Option<Outstanding>,
     taking: Option<tokio::task::AbortHandle>,
 }
@@ -417,9 +428,85 @@ impl Books {
         let mut books = self.0.lock().ok()?;
         Some(f(books.entry(key.to_owned()).or_default()))
     }
+
+    pub(crate) fn take_off(&self, key: &str) -> Option<Flight> {
+        self.with(key, |b| {
+            if let Some(aloft) = &b.flight {
+                if let Ok(mut again) = aloft.lock() {
+                    *again = true;
+                }
+                return None;
+            }
+            let again = Arc::new(Mutex::new(false));
+            b.flight = Some(again.clone());
+            Some(Flight {
+                books: self.clone(),
+                key: key.to_owned(),
+                again,
+            })
+        })
+        .flatten()
+    }
+
+    pub(crate) fn waits_to_be_read(&self, key: &str, to: &str, seqs: &[i64], now: i64) -> bool {
+        self.with(key, |b| {
+            let waits = b
+                .outstanding
+                .as_ref()
+                .is_some_and(|p| p.covers(to, seqs, now));
+            if !waits {
+                b.outstanding = None;
+            }
+            waits
+        })
+        .unwrap_or(false)
+    }
+
+    pub(crate) fn handed(&self, key: &str, to: String, seqs: Vec<i64>, at: i64) {
+        self.with(key, |b| b.outstanding = Some(Outstanding { seqs, to, at }));
+    }
 }
 
-fn key_of<W: World>(w: &W) -> String {
+pub(crate) struct Flight {
+    books: Books,
+    key: String,
+    again: Arc<Mutex<bool>>,
+}
+
+impl Flight {
+    pub(crate) fn lands(&self) -> bool {
+        let Ok(mut books) = self.books.0.lock() else {
+            return true;
+        };
+        if let Ok(mut again) = self.again.lock()
+            && std::mem::take(&mut *again)
+        {
+            return false;
+        }
+        self.leave(&mut books);
+        true
+    }
+
+    fn leave(&self, books: &mut HashMap<String, Book>) {
+        if let Some(b) = books.get_mut(&self.key)
+            && b.flight
+                .as_ref()
+                .is_some_and(|f| Arc::ptr_eq(f, &self.again))
+        {
+            b.flight = None;
+        }
+    }
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        if let Ok(mut books) = self.books.0.lock() {
+            self.leave(&mut books);
+        }
+    }
+}
+
+pub(crate) fn key_of<W: World>(w: &W) -> String {
     kiwi_core::wake::wake_key(w.alias(), w.agent())
 }
 
@@ -468,10 +555,7 @@ pub(crate) async fn fire<W: World>(
             return Some("a wake for this seat is still running".to_owned());
         }
         if let Some(p) = &b.outstanding {
-            if p.to == to
-                && now - p.at < WAKE_OUTSTANDING_MS
-                && p.seqs.iter().all(|s| seqs.contains(s))
-            {
+            if p.covers(&to, &seqs, now) {
                 return Some(format!(
                     "Kiwi queued a wake for thread {session} at {} for these messages and waits for a turn to read them",
                     utc(p.at)
@@ -496,7 +580,7 @@ pub(crate) async fn fire<W: World>(
     }
     let why = match (
         wake_argv(WakeCommand::CodexQueue, session, prompt),
-        w.exe().await,
+        w.exe("codex").await,
     ) {
         (None, _) => Some("command not found on PATH".to_owned()),
         (Some(_), Err(why)) => Some(why),
@@ -954,7 +1038,7 @@ where
     }
 }
 
-async fn probe(program: &str, args: &[&str], env: &[(&str, &str)]) -> Option<String> {
+pub(crate) async fn probe(program: &str, args: &[&str], env: &[(&str, &str)]) -> Option<String> {
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args)
         .envs(env.iter().copied())
@@ -992,6 +1076,7 @@ fn exe_for(
     alias: &str,
     agent: &str,
     env: &crate::hooks::procs::Env,
+    cmd: &str,
 ) -> Result<String, String> {
     let record = record_in(home, alias, agent);
     let field = |k: &str| {
@@ -1001,20 +1086,20 @@ fn exe_for(
             .and_then(Value::as_str)
             .map(str::to_owned)
     };
-    let codex_seat = field("harness").as_deref() == Some("codex");
-    if let Some(bin) = field("bin").filter(|_| codex_seat) {
+    let own_seat = field("harness").as_deref() == Some(cmd);
+    if let Some(bin) = field("bin").filter(|_| own_seat) {
         return if crate::hooks::seats::runnable(Path::new(&bin)) {
             Ok(bin)
         } else {
             Err(format!(
-                "codex pinned at {bin} is gone; join again from the harness to pin it anew"
+                "{cmd} pinned at {bin} is gone; join again from the harness to pin it anew"
             ))
         };
     }
-    let Some(found) = crate::hooks::seats::on_path(env, "codex") else {
-        return Err("codex not found on PATH".into());
+    let Some(found) = crate::hooks::seats::on_path(env, cmd) else {
+        return Err(format!("{cmd} not found on PATH"));
     };
-    if codex_seat {
+    if own_seat {
         pin_seat_bin(home, alias, agent, field("session").as_deref(), &found);
     }
     Ok(found)
@@ -1136,12 +1221,12 @@ impl World for Live {
             .map(|w| w.seqs)
     }
 
-    async fn exe(&self) -> Result<String, String> {
+    async fn exe(&self, cmd: &str) -> Result<String, String> {
         let (home, alias, agent) = (self.home.clone(), self.alias.clone(), self.agent.clone());
-        let env = self.env.clone();
-        off_thread(move || exe_for(&home, &alias, &agent, &env))
+        let (env, wanted) = (self.env.clone(), cmd.to_owned());
+        off_thread(move || exe_for(&home, &alias, &agent, &env, &wanted))
             .await
-            .unwrap_or_else(|| Err("Kiwi's look for codex ended on an error".into()))
+            .unwrap_or_else(|| Err(format!("Kiwi's look for {cmd} ended on an error")))
     }
 
     async fn run(&self, argv: Vec<String>) -> Ran {
@@ -1223,6 +1308,10 @@ impl World for Live {
         off_thread(move || held_away_in(&home, &env, &alias, &agent))
             .await
             .flatten()
+    }
+
+    async fn type_in(&self, record: &Value, prompt: &str) -> Typed {
+        crate::wake_pane::type_in(&self.env, record, prompt).await
     }
 
     fn untaken(&self, why: Option<&str>) -> bool {
@@ -1414,6 +1503,8 @@ mod tests {
         hooks: Vec<(String, Hook)>,
         untaken: Option<String>,
         holder_hangs: bool,
+        typed: Vec<String>,
+        panes: std::collections::VecDeque<Typed>,
     }
 
     #[derive(Clone)]
@@ -1448,6 +1539,8 @@ mod tests {
                     hooks: vec![],
                     untaken: None,
                     holder_hangs: false,
+                    typed: vec![],
+                    panes: Default::default(),
                 })),
             }
         }
@@ -1523,7 +1616,7 @@ mod tests {
         async fn unread(&self) -> Option<Vec<i64>> {
             self.get(|s| s.unread.clone())
         }
-        async fn exe(&self) -> Result<String, String> {
+        async fn exe(&self, _cmd: &str) -> Result<String, String> {
             self.get(|s| s.exe.clone())
         }
         async fn run(&self, argv: Vec<String>) -> Ran {
@@ -1559,6 +1652,12 @@ mod tests {
                 None => was.is_some(),
                 Some(w) => was.as_deref() != Some(w),
             }
+        }
+        async fn type_in(&self, record: &Value, prompt: &str) -> Typed {
+            let pane = record["tmux"]["pane"].as_str().unwrap_or_default();
+            let mut st = self.st.lock().unwrap();
+            st.typed.push(format!("{pane} {prompt}"));
+            st.panes.pop_front().unwrap_or(Ok(()))
         }
         async fn held_away(&self) -> Option<bool> {
             if self.get(|s| s.holder_hangs) {
@@ -1791,29 +1890,147 @@ mod tests {
         );
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn an_unsendable_path_leaves_a_skipped_row() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path();
+    fn opencode(home: &Path) {
         bind(
             home,
             json!({ "alias": "test", "as": "claude", "harness": "opencode", "session": "ses_1" }),
         );
+    }
+
+    fn agy(home: &Path) {
+        bind(
+            home,
+            json!({ "alias": "test", "as": "claude", "harness": "agy", "session": "conv-1",
+                    "tmux": { "socket": "/tmp/t.sock", "pane": "%4" } }),
+        );
+    }
+
+    fn not_now() -> Typed {
+        Err(crate::wake_pane::Untyped {
+            why: "it's in the middle of a turn".into(),
+            retry: true,
+        })
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_opencode_seat_is_woken_through_its_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        opencode(home);
         let fake = Fake::new(home);
+        fake.set(|s| s.exe = Ok("/opt/opencode".into()));
         assert!(crate::seat_wake::wake(&fake, &Books::default(), vec![7, 8], 0).await);
-        assert!(fake.get(|s| s.runs.is_empty()));
+        let mut want = wake_argv(WakeCommand::OpencodeApi, "ses_1", &prompt()).unwrap();
+        want[0] = "/opt/opencode".into();
+        assert_eq!(fake.get(|s| s.runs.clone()), vec![want]);
         assert_eq!(
             rows(home)[0][1..],
-            [
-                "test",
-                "claude",
-                "opencode-api",
-                "2",
-                "skipped",
-                "this daemon can't wake it via OpenCode's service yet",
-                "0"
-            ]
+            ["test", "claude", "opencode-api", "2", "ok", "", "0"]
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_opencode_wake_that_fails_says_why_and_the_next_message_tries_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        opencode(home);
+        let fake = Fake::new(home);
+        let books = Books::default();
+        fake.set(|s| {
+            s.ran = Ran::Exited {
+                code: 1,
+                err: "no such session".into(),
+            }
+        });
+        assert!(crate::seat_wake::wake(&fake, &books, vec![7], 0).await);
+        assert_eq!(rows(home)[0][5..7], ["failed", "exit 1: no such session"]);
+        assert!(crate::seat_wake::wake(&fake, &books, vec![7, 8], 0).await);
+        assert_eq!(fake.get(|s| s.runs.len()), 2);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_busy_pane_is_tried_again_until_it_takes_the_wake() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        agy(home);
+        let fake = Fake::new(home);
+        fake.set(|s| s.panes = [not_now(), not_now(), Ok(())].into());
+        let from = tokio::time::Instant::now();
+        assert!(crate::seat_wake::wake(&fake, &Books::default(), vec![7], 0).await);
+        assert!(from.elapsed() >= Duration::from_secs(20));
+        assert_eq!(
+            fake.get(|s| s.typed.clone()),
+            vec![format!("%4 {}", prompt()); 3]
+        );
+        let rows = rows(home);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0][1..],
+            ["test", "claude", "tmux-typing", "1", "ok", "", "0"]
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn waiting_on_a_busy_pane_ends_when_the_messages_are_read_or_the_seat_goes() {
+        for ended in [
+            (|s: &mut St| s.unread = Some(vec![])) as fn(&mut St),
+            |s: &mut St| s.current = false,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path();
+            agy(home);
+            let fake = Fake::new(home);
+            fake.set(|s| {
+                s.panes = [not_now()].into();
+                ended(s);
+            });
+            assert!(crate::seat_wake::wake(&fake, &Books::default(), vec![7], 0).await);
+            assert_eq!(fake.get(|s| s.typed.len()), 1);
+            assert!(rows(home).is_empty());
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_gone_pane_is_logged_once_and_not_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        agy(home);
+        let fake = Fake::new(home);
+        fake.set(|s| {
+            s.panes = [Err(crate::wake_pane::Untyped {
+                why: "its tmux pane is gone".into(),
+                retry: false,
+            })]
+            .into()
+        });
+        assert!(crate::seat_wake::wake(&fake, &Books::default(), vec![7], 0).await);
+        assert_eq!(fake.get(|s| s.typed.len()), 1);
+        assert_eq!(rows(home)[0][5..7], ["failed", "its tmux pane is gone"]);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_wake_not_read_yet_isnt_typed_twice_until_it_is_read_or_ten_minutes_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        agy(home);
+        let fake = Fake::new(home);
+        let books = Books::default();
+        assert!(crate::seat_wake::wake(&fake, &books, vec![7], 0).await);
+        fake.set(|s| s.unread = Some(vec![7, 8]));
+        let waiting = tokio::spawn({
+            let (fake, books) = (fake.clone(), books.clone());
+            async move { crate::seat_wake::wake(&fake, &books, vec![7, 8], 0).await }
+        });
+        tokio::time::sleep(Duration::from_secs(150)).await;
+        assert!(crate::seat_wake::wake(&fake, &books, vec![7, 8], 0).await);
+        assert_eq!(fake.get(|s| s.typed.len()), 1);
+        fake.set(|s| s.unread = Some(vec![8]));
+        tokio::time::sleep(Duration::from_secs(61)).await;
+        assert_eq!(fake.get(|s| s.typed.len()), 2);
+        fake.set(|s| s.now += WAKE_OUTSTANDING_MS);
+        tokio::time::sleep(Duration::from_secs(61)).await;
+        assert_eq!(fake.get(|s| s.typed.len()), 3);
+        assert_eq!(waiting.await.ok(), Some(true));
     }
 
     #[tokio::test(flavor = "current_thread")]

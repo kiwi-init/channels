@@ -245,12 +245,12 @@ pub fn reach_facts(env: &Env, who: &Here, webhook: bool) -> ReachFacts {
     ReachFacts {
         headless: false,
         kimi_served: kimi_served(env, who),
-        path: crate::seat_wake::dispatchable(wake_path(
+        path: wake_path(
             record.as_ref(),
             hooks_listen(env, who),
             webhook,
             WakeExtensions::default(),
-        )),
+        ),
     }
 }
 
@@ -434,9 +434,15 @@ mod tests {
         );
         assert_eq!(codex_by.as_deref(), Some("codex queue"));
         let (opencode, opencode_by) = tell("opencode", "ses_1");
-        assert!(opencode.starts_with(
-            "Kiwi can't wake you in this session: this daemon can't wake it via OpenCode's service yet."
+        assert_eq!(
+            opencode,
+            "Kiwi wakes you in this session when a message for you arrives (OpenCode's service). Don't keep a listener running."
+        );
+        assert_eq!(opencode_by.as_deref(), Some("OpenCode's service"));
+        let (unthreaded, unthreaded_by) = tell("codex", "");
+        assert!(unthreaded.starts_with(
+            "Kiwi can't wake you in this session: Codex didn't say which thread this is."
         ));
-        assert_eq!(opencode_by, None);
+        assert_eq!(unthreaded_by, None);
     }
 }

@@ -634,7 +634,7 @@ pub fn mcode_here(session: &Value, dir: &str) -> bool {
 
 const PANE_FACTS: &str = "#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_in_mode}\t#{pane_current_command}\t#{pane_current_path}\t#{session_name}:#{window_index}\t#{start_time}";
 
-const OLDER_PANE_WHY: &str = "its pane was recorded by an older Kiwi, which can't tell it from a later pane with the same number";
+pub(crate) const OLDER_PANE_WHY: &str = "its pane was recorded by an older Kiwi, which can't tell it from a later pane with the same number";
 
 const SESSION_MARKERS: &[&str] = &[
     "AI_AGENT",

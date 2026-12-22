@@ -1,19 +1,17 @@
 //! Waking a joined seat's harness from outside it, when a message for it arrives: part of
 //! src/daemon/wake.ts (seatWakes). The seat's newest record in config.json says which harness
 //! and session it is; `wake_path` says how. Ported: a Kimi Code session its Kimi server hosts
-//! (POST a prompt to that server), a routine webhook (grok-bot) and Codex's queue. Each try is a
-//! wake.log row.
-//!
-//! Codex's queue is in codex_queue.rs. Not here yet: opencode-api and tmux typing; a wake that
-//! would take one is a skipped wake.log row.
+//! (POST a prompt to that server), a routine webhook (grok-bot), OpenCode's service, typing into
+//! its tmux pane (wake_pane.rs) and Codex's queue (codex_queue.rs). Each wake is a wake.log row.
 
-use crate::codex_queue::{Books, World};
+use crate::agent::{WAKE_DELAY, WAKE_GAP};
+use crate::codex_queue::{Books, Flight, World, key_of, ran_why};
 use crate::hooks::config::Config;
 use crate::hooks::procs::Env;
 use crate::hooks::reach::kimi_server;
 use kiwi_core::wake::{
-    WakeCommand, WakeHarness, WakePath, WakeRecord, WakeVia, wake_key, wake_path, wake_prompt,
-    wake_words,
+    WakeCommand, WakeHarness, WakePath, WakeRecord, WakeVia, wake_argv, wake_key, wake_path,
+    wake_prompt, wake_words,
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -109,32 +107,46 @@ async fn post_wake(
     }
 }
 
-pub fn unsent(via: WakeCommand) -> Option<String> {
-    match via {
-        WakeCommand::CodexQueue | WakeCommand::KimiServer | WakeCommand::Webhook => None,
-        WakeCommand::OpencodeApi | WakeCommand::TmuxTyping => Some(format!(
-            "this daemon can't wake it via {} yet",
-            wake_words(via.into())
-        )),
-    }
-}
-
-pub fn dispatchable(path: WakePath) -> WakePath {
-    match &path {
-        WakePath::Command { via, .. } => match unsent(*via) {
-            Some(why) => WakePath::None { why },
-            None => path,
-        },
-        WakePath::Hooks
-        | WakePath::Extension { .. }
-        | WakePath::Listener
-        | WakePath::None { .. } => path,
-    }
-}
-
 /// Wake a joined seat (no harness the daemon runs) that has `unread` new lines, when its
 /// record names a way this port knows. Returns whether it tried.
 pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor: i64) -> bool {
+    let mut flight = None;
+    let mut seqs = seqs;
+    loop {
+        let mut wait = match attempt(w, books, &mut flight, seqs, cursor).await {
+            Attempt::NoWay => return false,
+            Attempt::Done if flight.as_ref().is_none_or(Flight::lands) => return true,
+            Attempt::Done => WAKE_GAP,
+            Attempt::Later(wait) => wait,
+        };
+        seqs = loop {
+            tokio::time::sleep(wait).await;
+            if !w.current() {
+                return true;
+            }
+            match w.unread().await {
+                None => wait = WAKE_GAP,
+                Some(left) if !left.is_empty() => break left,
+                Some(_) if flight.as_ref().is_none_or(Flight::lands) => return true,
+                Some(_) => wait = WAKE_DELAY,
+            }
+        };
+    }
+}
+
+enum Attempt {
+    NoWay,
+    Done,
+    Later(Duration),
+}
+
+async fn attempt<W: World>(
+    w: &W,
+    books: &Books,
+    flight: &mut Option<Flight>,
+    seqs: Vec<i64>,
+    cursor: i64,
+) -> Attempt {
     let (home, alias, agent) = (w.home(), w.alias(), w.agent());
     let unread = seqs.len();
     let env = daemon_env();
@@ -149,11 +161,17 @@ pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor:
             .await
             .flatten()
     };
-    let Some(Prepared { path, kimi, hook }) = prepared else {
-        return false;
+    let Some(Prepared {
+        record,
+        path,
+        kimi,
+        hook,
+    }) = prepared
+    else {
+        return Attempt::NoWay;
     };
     let WakePath::Command { via, session } = path else {
-        return false;
+        return Attempt::NoWay;
     };
     let row = |via: &str, result: &str, why: Option<&str>| {
         crate::wake_log::append(
@@ -172,17 +190,17 @@ pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor:
     };
     match tokio::time::timeout(HOLD_CHECK, w.held_away()).await {
         Ok(Some(false)) => {}
-        Ok(Some(true)) => return false,
+        Ok(Some(true)) => return Attempt::NoWay,
         Ok(None) | Err(_) => {
             row(WakeVia::from(via).as_str(), "skipped", Some(HOLDER_UNKNOWN));
-            return true;
+            return Attempt::Done;
         }
     }
     let prompt = wake_prompt(alias, agent);
     let (word, why) = match via {
         WakeCommand::CodexQueue => {
             crate::codex_queue::fire(w, books, &session, &prompt, seqs).await;
-            return true;
+            return Attempt::Done;
         }
         WakeCommand::KimiServer => {
             let why = match kimi {
@@ -203,12 +221,33 @@ pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor:
             .await,
         ),
         WakeCommand::OpencodeApi | WakeCommand::TmuxTyping => {
-            row(
-                WakeVia::from(via).as_str(),
-                "skipped",
-                unsent(via).as_deref(),
-            );
-            return true;
+            let key = key_of(w);
+            if flight.is_none() {
+                *flight = books.take_off(&key);
+            }
+            if flight.is_none() {
+                return Attempt::Done;
+            }
+            let word = WakeVia::from(via).as_str();
+            let to = format!("{word} {session}");
+            if books.waits_to_be_read(&key, &to, &seqs, w.now()) {
+                return Attempt::Later(WAKE_GAP);
+            }
+            let why = if via == WakeCommand::TmuxTyping {
+                match w.type_in(&record, &prompt).await {
+                    Err(e) if e.retry => return Attempt::Later(TYPE_RETRY),
+                    typed => typed.err().map(|e| e.why),
+                }
+            } else {
+                run_command(w, via, &session, &prompt).await
+            };
+            if !w.current() {
+                return Attempt::Done;
+            }
+            if why.is_none() {
+                books.handed(&key, to, seqs, w.now());
+            }
+            (word, why)
         }
     };
     row(
@@ -216,8 +255,28 @@ pub(crate) async fn wake<W: World>(w: &W, books: &Books, seqs: Vec<i64>, cursor:
         if why.is_none() { "ok" } else { "failed" },
         why.as_deref(),
     );
-    true
+    Attempt::Done
 }
+
+async fn run_command<W: World>(
+    w: &W,
+    via: WakeCommand,
+    session: &str,
+    prompt: &str,
+) -> Option<String> {
+    let Some(mut argv) = wake_argv(via, session, prompt) else {
+        return Some("command not found on PATH".into());
+    };
+    match w.exe(&argv[0]).await {
+        Ok(exe) => {
+            argv[0] = exe;
+            ran_why(&w.run(argv).await)
+        }
+        Err(why) => Some(why),
+    }
+}
+
+const TYPE_RETRY: Duration = Duration::from_secs(10);
 
 const HOLD_CHECK: Duration = Duration::from_secs(5);
 
@@ -225,9 +284,15 @@ pub const HOLDER_UNKNOWN: &str =
     "Kiwi can't tell whether the loop holding this seat still runs, so it doesn't wake it";
 
 struct Prepared {
+    record: Value,
     path: WakePath,
     kimi: Option<crate::hooks::reach::KimiServer>,
     hook: Option<Value>,
+}
+
+fn pane_of(record: &Value) -> Option<String> {
+    let pane = record.get("tmux")?.get("pane")?;
+    pane.as_str().map(str::to_string)
 }
 
 fn prepare(home: &std::path::Path, alias: &str, agent: &str, env: &Env) -> Option<Prepared> {
@@ -250,7 +315,7 @@ fn prepare(home: &std::path::Path, alias: &str, agent: &str, env: &Env) -> Optio
         harness_session: s("harnessSession"),
         served: kimi.is_some(),
         held: false,
-        tmux_pane: None,
+        tmux_pane: pane_of(&rec),
     };
     let hook = cfg
         .get("wakeHooks")
@@ -258,7 +323,12 @@ fn prepare(home: &std::path::Path, alias: &str, agent: &str, env: &Env) -> Optio
         .filter(|v| v.is_object())
         .cloned();
     let path = wake_path(Some(&record), false, hook.is_some(), Default::default());
-    Some(Prepared { path, kimi, hook })
+    Some(Prepared {
+        record: rec,
+        path,
+        kimi,
+        hook,
+    })
 }
 
 /// How a joined seat (no harness the daemon runs) is woken now, as `wake` says it (wake.ts
@@ -300,11 +370,7 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
             served: harness == Some(WakeHarness::Kimi)
                 && pid.is_some_and(|p| kimi_server(&env, p).is_some()),
             held: r.get("hold").is_some(),
-            tmux_pane: r
-                .get("tmux")
-                .and_then(|t| t.get("pane"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            tmux_pane: pane_of(r),
         }
     });
     let as_env: serde_json::Map<String, Value> =
@@ -326,7 +392,7 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
         harness: r.harness,
         held: r.held,
     });
-    dispatchable(pulled_path(&path, seat.as_ref(), attached))
+    pulled_path(&path, seat.as_ref(), attached)
 }
 
 pub fn joined_reach(shared: &crate::Shared, alias: &str, agent: &str) -> crate::agent::JoinedReach {
