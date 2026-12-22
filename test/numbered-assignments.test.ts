@@ -281,7 +281,7 @@ describe("a new owner starts with no approval", () => {
     const t = await add("ann");
     for (const s of ["review", "done", "cancelled"] as const) {
       const at = await send("owl", { op: "task.update", task: t, owner: "bob", state: s });
-      expect(refusal(at)).toContain("changes owner on its own");
+      expect(refusal(at)).toBe(`nothing changed: T${t}'s owner and its state or review change in two steps, one after the other`);
     }
     expect(task(t).owner).toBe("ann");
   });
