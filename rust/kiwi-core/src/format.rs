@@ -2272,6 +2272,22 @@ pub struct Online {
     pub unarmed: Option<crate::wire::Unarmed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub untaken: Option<crate::wire::Unarmed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<OnlineActivity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnlineActivity {
+    pub state: ActivityState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActivityState {
+    Working,
+    Waiting,
+    Idle,
+    Unknown,
 }
 
 fn wake_via(wake: Option<&str>) -> Option<crate::wake::WakeVia> {
@@ -2291,9 +2307,15 @@ pub fn presence_words(on: &Online, now: i64) -> String {
     if on.client != "daemon" {
         return format!("online ({})", inline_text(&on.client, 40));
     }
+    let working = on
+        .activity
+        .is_some_and(|a| a.state == ActivityState::Working);
     let wake = match wake_via(on.wake.as_deref()) {
+        Some(via) if working => format!("working · wakes via {}", crate::wake::wake_words(via)),
         Some(via) => format!("wakes via {}", crate::wake::wake_words(via)),
-        None if on.reach == Some(crate::wire::Reach::Running) => {
+        None if on.reach == Some(crate::wire::Reach::Running)
+            || (working && on.reach == Some(crate::wire::Reach::Listening)) =>
+        {
             "working; reads its messages when this turn ends".to_owned()
         }
         None => "can't be woken".to_owned(),
