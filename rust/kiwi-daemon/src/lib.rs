@@ -391,19 +391,26 @@ impl Shared {
 
     /// Remove agent worktrees no hosted agent uses and nobody touched for `idle_ms`.
     pub async fn sweep(&self, idle_ms: u128) -> worktree::Swept {
-        let live: Vec<PathBuf> = self
-            .agents
+        let live = self.folders_in_use();
+        let root = paths::agents_dir(&self.home);
+        let swept = tokio::task::spawn_blocking(move || {
+            worktree::sweep(&root, &live, std::time::SystemTime::now(), idle_ms)
+        })
+        .await
+        .unwrap_or_default();
+        for dir in &swept.removed {
+            log(format!("removed the idle agent worktree {}", dir.display()));
+        }
+        swept
+    }
+
+    pub(crate) fn folders_in_use(&self) -> Vec<PathBuf> {
+        self.agents
             .lock()
             .unwrap()
             .values()
             .map(|a| a.spec.dir.clone())
-            .collect();
-        let root = paths::agents_dir(&self.home);
-        tokio::task::spawn_blocking(move || {
-            worktree::sweep(&root, &live, std::time::SystemTime::now(), idle_ms)
-        })
-        .await
-        .unwrap_or_default()
+            .collect()
     }
 }
 
@@ -508,12 +515,6 @@ impl Daemon {
             log(format!("opened {seats} seats from config.json"));
         }
         let swept = shared.sweep(worktree::SWEEP_IDLE_MS).await;
-        if !swept.removed.is_empty() {
-            log(format!(
-                "removed {} stale agent worktrees",
-                swept.removed.len()
-            ));
-        }
         for (dir, why) in &swept.kept {
             log(format!("kept {}: {why}", dir.display()));
         }

@@ -5,12 +5,14 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// Folders under `agents/` that hold kiwi's own files, never a checkout.
 const OWN: &[&str] = &["bin", "logs", "starting"];
 /// Untouched this long before a sweep removes a worktree.
 pub const SWEEP_IDLE_MS: u128 = 30 * 60_000;
+const MADE: &str = "kiwi-made";
+const REBUILDABLE: &[&str] = &["node_modules", "__pycache__", ".DS_Store"];
 
 fn git(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
     Command::new("git")
@@ -123,17 +125,99 @@ pub fn agent_worktrees(root: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn last_touched(dir: &Path, git_dir: &Path) -> SystemTime {
-    [
-        dir.to_path_buf(),
-        git_dir.join("index"),
-        git_dir.join("HEAD"),
-        dir.join(".git"),
-    ]
-    .iter()
-    .filter_map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
-    .max()
-    .unwrap_or(SystemTime::UNIX_EPOCH)
+pub fn record_made(dir: &Path) -> std::io::Result<()> {
+    let git_dir = worktree_git_dir(dir).ok_or(std::io::ErrorKind::NotFound)?;
+    std::fs::write(git_dir.join(MADE), "")
+}
+
+fn made_by_kiwi(dir: &Path) -> bool {
+    worktree_git_dir(dir).is_some_and(|git_dir| git_dir.join(MADE).is_file())
+}
+
+fn untouched_since(at: &Path, since: SystemTime) -> std::io::Result<bool> {
+    let meta = std::fs::symlink_metadata(at)?;
+    if meta.modified()? > since {
+        return Ok(false);
+    }
+    if meta.is_dir() {
+        for entry in std::fs::read_dir(at)? {
+            if !untouched_since(&entry?.path(), since)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn idle_since(dir: &Path, git_dir: &Path, since: SystemTime) -> std::io::Result<bool> {
+    for file in ["index", "HEAD"] {
+        let file = git_dir.join(file);
+        if file.exists() && !untouched_since(&file, since)? {
+            return Ok(false);
+        }
+    }
+    untouched_since(dir, since)
+}
+
+fn rebuildable(dir: &Path, ignored: &str) -> bool {
+    let mut at = dir.to_path_buf();
+    Path::new(ignored).components().any(|part| {
+        at.push(part);
+        let name = part.as_os_str();
+        REBUILDABLE.iter().any(|r| name == *r)
+            || (name == "target" && at.join("CACHEDIR.TAG").is_file())
+    })
+}
+
+fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn work_in(dir: &Path) -> Result<(), String> {
+    let status = match git(
+        dir,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignored=matching",
+        ],
+    ) {
+        Ok(o) if o.status.success() => o,
+        _ => return Err("git can't read it".into()),
+    };
+    let said = String::from_utf8_lossy(&status.stdout).into_owned();
+    let (ignored, dirty): (Vec<&str>, Vec<&str>) = said
+        .split('\0')
+        .filter(|row| !row.is_empty())
+        .partition(|row| row.starts_with("!! "));
+    if !dirty.is_empty() {
+        return Err(counted(
+            dirty.len(),
+            "uncommitted or untracked file",
+            "uncommitted or untracked files",
+        ));
+    }
+    let ignored: Vec<&str> = ignored
+        .into_iter()
+        .map(|row| &row[3..])
+        .filter(|path| !rebuildable(dir, path))
+        .collect();
+    if let Some(first) = ignored.first() {
+        let more = match ignored.len() - 1 {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        return Err(format!("git-ignored work in it: {first}{more}"));
+    }
+    match git(dir, &["for-each-ref", "--count=1", "--contains", "HEAD"]) {
+        Ok(o) if o.status.success() && !o.stdout.is_empty() => Ok(()),
+        Ok(o) if o.status.success() => Err("commits no branch has".into()),
+        _ => Err("git can't read its commits".into()),
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -142,26 +226,24 @@ pub enum Removal {
     Kept(String),
 }
 
-/// Remove one agent worktree, unless it holds uncommitted or untracked work.
-/// The branch and its commits stay in the repository.
-pub fn remove(dir: &Path, root: &Path) -> Removal {
+/// Remove one agent worktree Kiwi made, unless a live agent works in it or it holds work
+/// git would lose. The branch and its commits stay in the repository.
+pub fn remove(dir: &Path, root: &Path, live: &[PathBuf]) -> Removal {
     if !under_agents(dir, root) {
         return Removal::Kept("not an agent folder".into());
     }
     if worktree_git_dir(dir).is_none() {
         return Removal::Kept("not a git worktree".into());
     }
-    let status = match git(dir, &["status", "--porcelain"]) {
-        Ok(o) if o.status.success() => o,
-        _ => return Removal::Kept("git can't read it".into()),
-    };
-    let dirty = String::from_utf8_lossy(&status.stdout).trim().to_string();
-    if !dirty.is_empty() {
-        let n = dirty.lines().count();
-        return Removal::Kept(format!(
-            "{n} uncommitted or untracked {}",
-            if n == 1 { "file" } else { "files" }
-        ));
+    if !made_by_kiwi(dir) {
+        return Removal::Kept("Kiwi has no record of making it".into());
+    }
+    let at = real(dir);
+    if live.iter().any(|d| real(d).starts_with(&at)) {
+        return Removal::Kept("another agent works in it".into());
+    }
+    if let Err(why) = work_in(dir) {
+        return Removal::Kept(why);
     }
     // Run from the main repository, not inside the folder being removed: Windows won't
     // delete a process's working directory.
@@ -208,7 +290,7 @@ pub struct Swept {
     pub kept: Vec<(PathBuf, String)>,
 }
 
-/// Remove every agent worktree no live agent uses and nobody touched for `idle_ms`.
+/// Remove every agent worktree Kiwi made that no live agent uses and nobody touched for `idle_ms`.
 pub fn sweep(root: &Path, live: &[PathBuf], now: SystemTime, idle_ms: u128) -> Swept {
     let live: Vec<PathBuf> = live.iter().map(|d| real(d)).collect();
     let mut out = Swept::default();
@@ -220,14 +302,24 @@ pub fn sweep(root: &Path, live: &[PathBuf], now: SystemTime, idle_ms: u128) -> S
         let Some(gd) = worktree_git_dir(&dir) else {
             continue;
         };
-        let age = now
-            .duration_since(last_touched(&dir, &gd))
-            .map(|d| d.as_millis())
-            .unwrap_or(0);
-        if age < idle_ms {
+        if !made_by_kiwi(&dir) {
+            out.kept
+                .push((dir, "Kiwi has no record of making it".into()));
             continue;
         }
-        match remove(&dir, root) {
+        if idle_ms > 0 {
+            let idle = now - Duration::from_millis(idle_ms as u64);
+            match idle_since(&dir, &gd, idle) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    out.kept
+                        .push((dir, format!("couldn't read all of it: {e}")));
+                    continue;
+                }
+            }
+        }
+        match remove(&dir, root, &live) {
             Removal::Removed => out.removed.push(dir),
             Removal::Kept(why) => out.kept.push((dir, why)),
         }
@@ -314,13 +406,13 @@ fn add(repo: &Path, dir: &Path, branch: &str, base: Option<&str>) -> Result<Path
             .trim_start_matches("fatal: ")
             .to_string());
     }
+    record_made(&dir).map_err(|e| format!("couldn't note that Kiwi made it: {e}"))?;
     Ok(dir)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     fn repo() -> tempfile::TempDir {
         let t = tempfile::tempdir().unwrap();
@@ -395,11 +487,11 @@ mod tests {
         );
         std::fs::write(dir.join("notes.txt"), "wip").unwrap();
         assert_eq!(
-            remove(&dir, &root),
+            remove(&dir, &root, &[]),
             Removal::Kept("1 uncommitted or untracked file".into())
         );
         std::fs::remove_file(dir.join("notes.txt")).unwrap();
-        assert_eq!(remove(&dir, &root), Removal::Removed);
+        assert_eq!(remove(&dir, &root, &[]), Removal::Removed);
         assert!(!dir.exists());
         let b = git(r.path(), &["rev-parse", "--verify", "refs/heads/kiwi/wren"]).unwrap();
         assert!(b.status.success(), "branch stays");
@@ -450,7 +542,149 @@ mod tests {
         );
         assert!(live.exists());
         assert!(under_agents(&live_cwd, &root));
-        assert_eq!(remove(&live_cwd, &root), Removal::Removed);
+        assert_eq!(remove(&live_cwd, &root, &[]), Removal::Removed);
         assert!(!live.exists());
+    }
+
+    fn hour_later() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(3600)
+    }
+
+    fn ignore(repo: &Path, patterns: &str) {
+        std::fs::write(repo.join(".git/info/exclude"), patterns).unwrap();
+    }
+
+    #[test]
+    fn a_worktree_kiwi_did_not_make_is_kept() {
+        let r = repo();
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("agents");
+        let dir = root.join("main").join("by-hand");
+        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        let path = dir.to_string_lossy().into_owned();
+        let made = git(r.path(), &["worktree", "add", "-b", "mine", &path]).unwrap();
+        assert!(made.status.success());
+        let why = "Kiwi has no record of making it".to_owned();
+        let s = sweep(&root, &[], hour_later(), SWEEP_IDLE_MS);
+        assert!(s.removed.is_empty());
+        assert_eq!(s.kept, vec![(dir.clone(), why.clone())]);
+        assert_eq!(
+            create(r.path(), &root, "main", "by-hand", "mine", None).unwrap(),
+            dir
+        );
+        assert_eq!(remove(&dir, &root, &[]), Removal::Kept(why));
+        assert!(dir.exists());
+    }
+
+    #[test]
+    fn ignored_work_is_kept_and_what_can_be_rebuilt_is_not() {
+        let r = repo();
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("agents");
+        ignore(r.path(), ".scratch/\nnode_modules/\ntarget/\n*.log\n");
+        let dir = create(r.path(), &root, "main", "wren", "kiwi/wren", None).unwrap();
+        let put = |file: &str| {
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+        };
+        put("ui/node_modules/a/index.js");
+        put("target/debug/app");
+        put(".scratch/notes.md");
+        put("run.log");
+        let kept = |why: &str| {
+            let s = sweep(&root, &[], hour_later(), SWEEP_IDLE_MS);
+            assert_eq!(s.kept, vec![(dir.clone(), why.to_owned())]);
+            assert_eq!(remove(&dir, &root, &[]), Removal::Kept(why.to_owned()));
+        };
+        kept("git-ignored work in it: .scratch/ and 2 more");
+        std::fs::remove_dir_all(dir.join(".scratch")).unwrap();
+        std::fs::remove_file(dir.join("run.log")).unwrap();
+        kept("git-ignored work in it: target/");
+        put("target/CACHEDIR.TAG");
+        let s = sweep(&root, &[], hour_later(), SWEEP_IDLE_MS);
+        assert_eq!(s.removed, vec![dir.clone()]);
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn untracked_files_count_even_when_git_is_told_to_hide_them() {
+        let r = repo();
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("agents");
+        let dir = create(r.path(), &root, "main", "wren", "kiwi/wren", None).unwrap();
+        let set = git(r.path(), &["config", "status.showUntrackedFiles", "no"]).unwrap();
+        assert!(set.status.success());
+        std::fs::write(dir.join("notes.md"), "draft").unwrap();
+        assert_eq!(
+            remove(&dir, &root, &[]),
+            Removal::Kept("1 uncommitted or untracked file".into())
+        );
+    }
+
+    #[test]
+    fn commits_on_no_branch_are_kept() {
+        let r = repo();
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("agents");
+        let dir = create(r.path(), &root, "main", "wren", "kiwi/wren", None).unwrap();
+        for args in [
+            &["checkout", "-q", "--detach"][..],
+            &[
+                "-c",
+                "user.email=k@k",
+                "-c",
+                "user.name=k",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "loose",
+            ],
+        ] {
+            assert!(git(&dir, args).unwrap().status.success());
+        }
+        assert_eq!(
+            remove(&dir, &root, &[]),
+            Removal::Kept("commits no branch has".into())
+        );
+        assert!(git(&dir, &["branch", "saved"]).unwrap().status.success());
+        assert_eq!(remove(&dir, &root, &[]), Removal::Removed);
+    }
+
+    #[test]
+    fn a_recent_write_deep_in_the_folder_counts_as_use() {
+        let r = repo();
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("agents");
+        ignore(r.path(), "node_modules/\n");
+        let dir = create(r.path(), &root, "main", "wren", "kiwi/wren", None).unwrap();
+        let file = dir.join("node_modules/a/b/state.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        let later = hour_later();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(later - Duration::from_secs(60))
+            .unwrap();
+        let s = sweep(&root, &[], later, SWEEP_IDLE_MS);
+        assert!(s.removed.is_empty() && dir.exists());
+        let s = sweep(&root, &[], later + Duration::from_secs(3600), SWEEP_IDLE_MS);
+        assert_eq!(s.removed, vec![dir]);
+    }
+
+    #[test]
+    fn ending_an_agent_keeps_a_folder_another_one_works_in() {
+        let r = repo();
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("agents");
+        let dir = create(r.path(), &root, "main", "wren", "kiwi/wren", None).unwrap();
+        assert_eq!(
+            remove(&dir, &root, &[dir.join("ui")]),
+            Removal::Kept("another agent works in it".into())
+        );
+        assert_eq!(remove(&dir, &root, &[]), Removal::Removed);
     }
 }
