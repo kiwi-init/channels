@@ -7,7 +7,8 @@ use kiwi_core::membership::inline_text;
 use kiwi_core::state::assignments::{decides, seen_by};
 use kiwi_core::state::fold::Ev;
 use kiwi_core::state::tasks::task_id;
-use kiwi_core::state::types::Task;
+use kiwi_core::state::types::{LandingStep, Task};
+use kiwi_core::steps::{current_step, step_text, well_formed_step_id};
 use kiwi_ipc::Question;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -28,36 +29,55 @@ impl Asked {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    Owner,
+    Round(Round),
+    Step(String),
+}
+
 enum Shown {
     Now,
     Older,
     Never,
 }
 
-fn word(seen: i64, round: Option<&Round>) -> String {
-    match round {
-        None => seen.to_string(),
-        Some(Round { n, at: None }) => format!("{seen}:{n}"),
-        Some(Round { n, at: Some(at) }) => format!("{seen}:{n}@{at}"),
+fn word(seen: i64, target: &Target) -> String {
+    match target {
+        Target::Owner => seen.to_string(),
+        Target::Round(Round { n, at: None }) => format!("{seen}:{n}"),
+        Target::Round(Round { n, at: Some(at) }) => format!("{seen}:{n}@{at}"),
+        Target::Step(step) => format!("{seen}:{step}"),
     }
 }
 
-fn said(word: &str) -> Option<(i64, Option<Round>)> {
+fn said(word: &str) -> Option<(i64, Target)> {
     let Some((seen, round)) = word.split_once(':') else {
-        return Some((word.parse().ok()?, None));
+        return Some((word.parse().ok()?, Target::Owner));
     };
+    if well_formed_step_id(&json!(round)) {
+        return Some((seen.parse().ok()?, Target::Step(round.to_string())));
+    }
     let (n, at) = match round.split_once('@') {
         Some((n, at)) if !at.is_empty() => (n, Some(at.to_string())),
         Some(_) => return None,
         None => (round, None),
     };
     let n = n.parse().ok()?;
-    Some((seen.parse().ok()?, Some(Round { n, at })))
+    Some((seen.parse().ok()?, Target::Round(Round { n, at })))
 }
 
 fn short(at: &str) -> &str {
     let commit = at.len() == 40 && at.bytes().all(|b| b.is_ascii_hexdigit());
     if commit { &at[..SHA_SHOWN] } else { at }
+}
+
+fn step_now<'a>(ev: &Value, task: &'a Task) -> Option<&'a LandingStep> {
+    current_step(task.steps.as_deref()).filter(|s| ev["step"] == json!(s.id))
+}
+
+fn step_words(step: &LandingStep) -> String {
+    step_text(&step.id, &inline_text(&step.words, TITLE_SHOWN))
 }
 
 fn question(ev: &Value, numbered: i64, task: &Task) -> Question {
@@ -71,11 +91,11 @@ fn question(ev: &Value, numbered: i64, task: &Task) -> Question {
         let at = r.at.as_deref().map_or("no commit", short);
         format!("at {at}")
     };
-    let step = ev["step"].as_str();
+    let step = step_now(ev, task);
     let deed = match (ev["op"].as_str(), ev["state"].as_str()) {
         (Some("task.delete"), _) => "Delete".to_string(),
         (Some("task.landed"), _) => match step {
-            Some(s) => format!("End step {s} of"),
+            Some(s) => format!("End step {} of", step_words(s)),
             None => "End the landing of".into(),
         },
         _ if ev["verdict"] == "approved" => "Approve".into(),
@@ -96,12 +116,22 @@ fn question(ev: &Value, numbered: i64, task: &Task) -> Question {
             "{deed} {what} (“{}”)?",
             inline_text(&task.title, TITLE_SHOWN)
         ),
-        seen: word(seen_by(numbered, task), open.as_ref()),
+        seen: word(
+            seen_by(numbered, task),
+            &match (step, open) {
+                (Some(s), _) => Target::Step(s.id.clone()),
+                (None, Some(r)) => Target::Round(r),
+                (None, None) => Target::Owner,
+            },
+        ),
     }
 }
 
-fn standing(numbered: i64, task: &Task) -> String {
+fn standing(ev: &Value, numbered: i64, task: &Task) -> String {
     let who = with_whom(task, numbered);
+    if let Some(step) = step_now(ev, task) {
+        return format!("{who}, at step {}", step_words(step));
+    }
     match round_of(task) {
         Some(r) => format!(
             "{who}, with round {} open at {}",
@@ -120,7 +150,14 @@ fn shown(ev: &Value, numbered: i64, task: &Task, looks: &Looks, reads: i64) -> S
         };
     }
     if ev["op"] == "task.landed" {
-        return Shown::Now;
+        let Some(step) = step_now(ev, task) else {
+            return Shown::Now;
+        };
+        return match looks.step_shown(task.id, reads) {
+            Some(Some(shown)) if shown == step.id => Shown::Now,
+            Some(_) => Shown::Older,
+            None => Shown::Never,
+        };
     }
     let open = round_of(task);
     let judged = ev["round"].as_i64();
@@ -154,13 +191,22 @@ impl Session {
         let from = caller();
         let shown = match from.as_ref().and_then(Caller::stated) {
             Some(stated) => {
-                let (seen, round) = said(stated).ok_or_else(|| {
+                let (seen, target) = said(stated).ok_or_else(|| {
                     rejected(format!(
                         "\"{stated}\" isn't what `--seen` takes: use the value Kiwi named for {id}"
                     ))
                 })?;
-                let looks = Looks::stated(task.id, Look::stated(seen, round));
-                shown(&ev, numbered, task, &looks, 0)
+                let stepless = !matches!(target, Target::Step(_));
+                let (round, step) = match target {
+                    Target::Owner => (None, None),
+                    Target::Round(r) => (Some(r), None),
+                    Target::Step(s) => (None, Some(s)),
+                };
+                let looks = Looks::stated(task.id, Look::stated(seen, round, step));
+                match shown(&ev, numbered, task, &looks, 0) {
+                    Shown::Older if stepless && step_now(&ev, task).is_some() => Shown::Never,
+                    other => other,
+                }
             }
             None => match (from.as_ref().and_then(Caller::terminal), started(store)) {
                 (_, Started::Unknown(UnknownStart::Unsaid)) => {
@@ -176,13 +222,17 @@ impl Session {
         match shown {
             Shown::Now => {}
             Shown::Older => {
-                return Err(reread("You haven't", &standing(numbered, task), task.id));
+                return Err(reread(
+                    "You haven't",
+                    &standing(&ev, numbered, task),
+                    task.id,
+                ));
             }
             Shown::Never => {
                 let question = question(&ev, numbered, task);
                 let text = format!(
                     "this terminal hasn't shown {id} as it is now, so nothing was sent. {}. Read it with `kiwi task show {id}` and decide again here, or say that this is what you decide on: `--seen {}`",
-                    standing(numbered, task),
+                    standing(&ev, numbered, task),
                     question.seen
                 );
                 if let Some(Caller::Command { asked, .. }) = &from {
@@ -215,15 +265,20 @@ mod tests {
             at: at.map(str::to_string),
         };
         for (text, seen, open) in [
-            ("12", 12, None),
-            ("12:2", 12, Some(round(2, None))),
-            ("12:2@abc", 12, Some(round(2, Some("abc")))),
-            ("12:3@run:a/b@1", 12, Some(round(3, Some("run:a/b@1")))),
+            ("12", 12, Target::Owner),
+            ("12:2", 12, Target::Round(round(2, None))),
+            ("12:2@abc", 12, Target::Round(round(2, Some("abc")))),
+            (
+                "12:3@run:a/b@1",
+                12,
+                Target::Round(round(3, Some("run:a/b@1"))),
+            ),
+            ("12:s2", 12, Target::Step("s2".into())),
         ] {
-            assert_eq!(word(seen, open.as_ref()), text);
+            assert_eq!(word(seen, &open), text);
             assert_eq!(said(text), Some((seen, open)));
         }
-        for bad in ["", "x", "12:", "12:x", "12:2@", ":2@abc"] {
+        for bad in ["", "x", "12:", "12:x", "12:2@", ":2@abc", "12:s", ":s1"] {
             assert_eq!(said(bad), None, "{bad}");
         }
     }

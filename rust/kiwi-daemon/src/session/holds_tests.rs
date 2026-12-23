@@ -1246,3 +1246,94 @@ async fn the_board_shows_who_has_a_task_but_not_its_round() {
     c.sends(done(t)).await.unwrap_err();
     assert!(c.question.is_some());
 }
+
+async fn landing_in_two_steps(w: &World) -> i64 {
+    let steps = json!([{ "words": "merge" }, { "words": "release" }]);
+    let ev = json!({ "op": "task.add", "title": "Work", "owner": "ann", "review": "rev", "steps": steps });
+    let t = w.seat("jon").sends(ev).await.unwrap();
+    let mut ann = w.seat("ann1");
+    ann.reads(t).await;
+    ann.sends(review(t, HEAD)).await.unwrap();
+    let mut jon = w.seat("jon1");
+    jon.reads(t).await;
+    jon.sends(approve(t, 1, HEAD)).await.unwrap();
+    assert_eq!(w.task(t).await.state, TaskState::Landing);
+    t
+}
+
+async fn lands(
+    seat: &mut Seat<'_>,
+    task: i64,
+    step: Option<&str>,
+) -> (Result<String, String>, Option<kiwi_ipc::Question>) {
+    let caller = seat.caller(seat.world.reads());
+    seat.session.look_again();
+    let landed = seat
+        .session
+        .task_landed(&seat.world.store, task, step, None, None);
+    let ended = Box::pin(called_by(caller.clone(), landed)).await;
+    (
+        ended.map(|(_, step)| step).map_err(|e| e.text()),
+        caller.question(),
+    )
+}
+
+#[tokio::test]
+async fn a_yes_to_the_step_that_is_still_open_ends_it() {
+    let w = World::new().await;
+    let t = Box::pin(landing_in_two_steps(&w)).await;
+    let mut c = w.seat("jon3");
+    c.states = Some(lands(&mut c, t, None).await.1.unwrap().seen);
+    assert_eq!(lands(&mut c, t, None).await.0.unwrap(), "s1");
+    assert_eq!(current(&w, t).await.as_deref(), Some("s2"));
+}
+
+async fn current(w: &World, task: i64) -> Option<String> {
+    let task = w.task(task).await;
+    kiwi_core::steps::current_step(task.steps.as_deref()).map(|s| s.id.clone())
+}
+
+#[tokio::test]
+async fn a_person_ends_the_step_they_were_shown_and_never_the_next_one() {
+    let w = World::new().await;
+    let t = Box::pin(landing_in_two_steps(&w)).await;
+    let (mut a, mut b, mut c) = (w.seat("jon1"), w.seat("jon2"), w.seat("jon3"));
+    a.reads(t).await;
+    let (refused, question) = lands(&mut c, t, None).await;
+    let question = question.unwrap();
+    assert_eq!(question.seen, format!("{t}:s1"));
+    assert_eq!(
+        question.text,
+        format!("End step s1 “merge” of T{t}, owner ann (“Work”)?")
+    );
+    let why = refused.unwrap_err();
+    assert!(why.contains(&format!("--seen {t}:s1")), "{why}");
+
+    b.reads(t).await;
+    assert_eq!(lands(&mut b, t, None).await.0.unwrap(), "s1");
+    let before = w.head().await;
+    c.states = Some(question.seen);
+    for (seat, step) in [("a", None), ("c", None), ("c", Some("s2"))] {
+        let seat = if seat == "a" { &mut a } else { &mut c };
+        let (refused, question) = lands(seat, t, step).await;
+        let why = refused.unwrap_err();
+        assert!(why.contains("at step s2 “release”"), "{why}");
+        assert!(why.contains("You haven't read it since"), "{why}");
+        assert_eq!(question, None);
+    }
+    for stated in [t.to_string(), format!("{t}:1@{HEAD}")] {
+        c.states = Some(stated);
+        let (refused, question) = lands(&mut c, t, None).await;
+        refused.unwrap_err();
+        assert_eq!(question.unwrap().seen, format!("{t}:s2"));
+    }
+    let mut d = w.seat("jon4");
+    d.sees_the_board(t).await;
+    assert!(lands(&mut d, t, None).await.1.is_some());
+    assert_eq!(w.head().await, before, "nothing was sent");
+    assert_eq!(current(&w, t).await.as_deref(), Some("s2"));
+
+    c.states = Some(format!("{t}:s2"));
+    assert_eq!(lands(&mut c, t, None).await.0.unwrap(), "s2");
+    assert_eq!(current(&w, t).await, None);
+}

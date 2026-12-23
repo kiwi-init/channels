@@ -623,7 +623,7 @@ pub enum TaskCmd {
         link: Vec<String>,
         #[arg(long)]
         note: Option<String>,
-        #[arg(long, value_name = "NUMBER[:ROUND@COMMIT]")]
+        #[arg(long, value_name = "NUMBER:STEP")]
         seen: Option<String>,
     },
     Steps {

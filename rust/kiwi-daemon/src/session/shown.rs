@@ -5,6 +5,7 @@ use crate::store::Store;
 use kiwi_core::state::assignments::{assignment_of, seen_by};
 use kiwi_core::state::tasks::open_round;
 use kiwi_core::state::types::{ChannelState, Task};
+use kiwi_core::steps::current_step;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
@@ -21,7 +22,10 @@ pub(super) struct Round {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Source {
     Board,
-    Task { round: Option<Round> },
+    Task {
+        round: Option<Round>,
+        step: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,12 +125,12 @@ impl Reads {
 }
 
 impl Look {
-    pub(super) fn stated(seen: i64, round: Option<Round>) -> Look {
+    pub(super) fn stated(seen: i64, round: Option<Round>, step: Option<String>) -> Look {
         Look {
             seen,
             number: None,
             at: 0,
-            source: Source::Task { round },
+            source: Source::Task { round, step },
         }
     }
 }
@@ -191,13 +195,21 @@ impl Looks {
     }
 
     pub(super) fn round_shown(&self, task: i64, started: i64) -> Option<Option<Round>> {
+        Some(self.task_shown(task, started)?.0.clone())
+    }
+
+    pub(super) fn step_shown(&self, task: i64, started: i64) -> Option<Option<&str>> {
+        Some(self.task_shown(task, started)?.1.as_deref())
+    }
+
+    fn task_shown(&self, task: i64, started: i64) -> Option<(&Option<Round>, &Option<String>)> {
         self.tasks
             .get(&task)?
             .iter()
             .rev()
             .filter(|l| l.at <= started)
             .find_map(|l| match &l.source {
-                Source::Task { round } => Some(round.clone()),
+                Source::Task { round, step } => Some((round, step)),
                 Source::Board => None,
             })
     }
@@ -272,9 +284,11 @@ impl Session {
     }
 
     pub async fn read_task(&self, store: &Store, state: &ChannelState, task: &Task) {
-        let round = round_of(task);
-        self.note_looks(store, state, vec![(task, Source::Task { round })])
-            .await;
+        let source = Source::Task {
+            round: round_of(task),
+            step: current_step(task.steps.as_deref()).map(|s| s.id.clone()),
+        };
+        self.note_looks(store, state, vec![(task, source)]).await;
     }
 
     pub async fn read_board(&self, store: &Store, state: &ChannelState, text: &str) {
