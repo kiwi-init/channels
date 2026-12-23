@@ -105,3 +105,25 @@ test("the session refuses bad frames and caps nothing it can't name", async () =
   expect(s.rooms()).toBe(1);
   expect([refusedCode(403), refusedCode(410), refusedCode(200)]).toEqual([4403, 4410, 4500]);
 });
+
+test("a room closed while it was still opening leaves no second link behind", async () => {
+  const sent: Frame[] = [];
+  const closed: number[] = [];
+  const opening: ((l: RoomLink) => void)[] = [];
+  const s = muxSession(
+    (f) => void sent.push(JSON.parse(f) as Frame),
+    () => new Promise((resolve) => void opening.push(resolve)),
+  );
+  const open = (ch: number) => s.message(JSON.stringify({ t: "open", ch, room: "a".repeat(32), query: "since=0", auth: "x" }));
+  open(1);
+  s.message(JSON.stringify({ t: "close", ch: 1 }));
+  open(2);
+  opening.forEach((resolve, i) => resolve({ send: () => {}, close: () => void closed.push(i + 1) }));
+  await Bun.sleep(0);
+  expect(sent).toEqual([
+    { t: "closed", ch: 1, code: 1000, reason: "closed by the client" },
+    { t: "opened", ch: 2 },
+  ]);
+  expect(closed).toEqual([1]);
+  expect(s.rooms()).toBe(1);
+});
