@@ -12,6 +12,7 @@ import { omit } from "@kiwi/core/omit.ts"
 import { INVITE_TTL_MS } from "@kiwi/core/invite.ts"
 
 import { stepReplyText } from "@kiwi/app/step-reply.ts"
+import { spawnIn, START_WAIT_MS, startingIn } from "~/v2/spawning"
 import { DEMO_ACCOUNT, DEMO_CHANNEL, DEMO_DEVICES, DEMO_EMPTY, DEMO_GUEST, DEMO_GUEST_MEMBER, DEMO_INTERLINKED, DEMO_LAUNCHED, DEMO_PREFS, DEMO_TILES, DEMO_WAITING } from "~/demo/data"
 import { longFeed } from "~/demo/long"
 import { withOwnBubbles } from "~/demo/own-bubbles"
@@ -280,6 +281,11 @@ const LEAD_OFF: Partial<Person> = { presence: "offline", activity: { state: "idl
 const LEAD_BUSY: Partial<Person> = { activity: { state: "working", tool: "Bash", since: Date.now() - 2 * 60_000 } }
 const LEAD_BACK: Partial<Person> = { presence: "online", activity: { state: "idle" }, reach: "listening", lastSeen: Date.now() }
 
+const COMMANDS: Readonly<Record<string, Partial<Person>>> = {
+  atlas: { reach: "running", activity: { state: "idle", tool: "waits for its command: Run the full test suite", command: { kind: "waits", what: "Run the full test suite" } } },
+  win: { reach: "running", activity: { state: "idle", tool: "its command was ended after 2 hours", command: { kind: "ended", after: 2 * 60 * 60_000 } } },
+}
+const withCommands = (c: Channel): Channel => ({ ...c, people: c.people.map((p) => ({ ...p, ...COMMANDS[p.name] })) })
 const withLead = (c: Channel, more: Partial<Person>): Channel => ({ ...c, people: c.people.map((p) => (p.name === c.lead ? { ...p, ...more } : p)) })
 
 function withLeftOut(c: Channel): Channel {
@@ -541,6 +547,7 @@ export type Scenario =
   | "agent-limit"
   | "lead-off"
   | "lead-busy"
+  | "agent-command"
   | "side-unread"
   | "slow-open"
   | "specs-behind"
@@ -594,11 +601,14 @@ export type Scenario =
   | "github-code"
   | "github-signed-in"
   | "github-gate"
+  | "github-unreachable"
   | "task-body"
   | "activity-unknown"
   | "task-quote"
   | "task-quote-read-only"
   | "github-checking"
+  | "agent-late"
+  | "waiting-failing"
   | "thread-fetching"
   | "thread-unloaded"
   | "specs"
@@ -801,13 +811,14 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
                                                                   ? withLead(DEMO_CHANNEL, scenario === "lead-off" ? LEAD_OFF : LEAD_BUSY)
                                                                   : DEMO_CHANNEL,
       DEMO_EMPTY,
-      DEMO_WAITING,
+      scenario === "waiting-failing" && DEMO_WAITING.waiting ? { ...DEMO_WAITING, waiting: { ...DEMO_WAITING.waiting, problem: "Couldn't check the request. Still trying…" } } : DEMO_WAITING,
       DEMO_INTERLINKED,
       scenario === "member" ? DEMO_GUEST_MEMBER : DEMO_GUEST,
     ].map((c) => [c.code, { ...c, docs: demoDocs(c.code) }])
   )
   if (scenario === "markdown-nodes") channels.set("kiwi", { ...withMarkdownNodes(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "opening-first") channels.set("kiwi", { ...DEMO_EMPTY, code: "kiwi", title: DEMO_CHANNEL.title, people: [], connection: "connecting", loading: true, docs: demoDocs("kiwi") })
+  if (scenario === "agent-command") channels.set("kiwi", { ...withCommands(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "idle-ask") channels.set("kiwi", { ...withIdleAsk(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "held-message") channels.set("kiwi", { ...withHeldMessage(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })
@@ -857,6 +868,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
     return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, enrolling: { stage: "check", person: { name: "Jow", fingerprint: "3f9a 0c41 77e2 b8d5 1a06" } } }
   if (scenario === "signed-out") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000 }
   if (scenario === "github-checking") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, signIn: { stage: "checking" } }
+  if (scenario === "github-unreachable") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, signIn: { stage: "unreachable" } }
   if (scenario === "github-sign-in") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, signIn: { stage: "sign-in", code: null, problem: null } }
   if (scenario === "github-code")
     return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, signIn: { stage: "sign-in", code: { code: "8F3A-29KD", url: "https://github.com/login/device" }, problem: null } }
@@ -948,6 +960,11 @@ const tabsDemo = (scenario: Scenario): boolean => scenario === "tabs-3" || scena
 export function useDemo(scenario: Scenario, open: string | null, look: Partial<Prefs> = {}, usage: Partial<Usage> = {}): App {
   const [state, setState] = useState(() => {
     const s = initial(scenario, look)
+    if (scenario === "agent-late" && !startingIn("kiwi").length) {
+      const never = { start: () => new Promise<string>(() => {}), stop: () => {} }
+      void spawnIn("kiwi", "coder", "claude", never, Date.now() - START_WAIT_MS)
+      void spawnIn("kiwi", "tester", "codex", never)
+    }
     return { ...s, channels: withDemoDocLines(s.channels) }
   })
   const [shownUsage] = useState(usage)
@@ -1590,6 +1607,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setTimeout(() => setState((s) => (s.signIn?.stage === "sign-in" && s.signIn.code ? { ...s, signIn: s.account ? null : { stage: "signed-in", login: "ojowwalker77" } } : s)), 1500)
       },
       cancelGithubSignIn: () => setState((s) => (s.signIn?.stage === "sign-in" ? { ...s, signIn: { stage: "sign-in", code: null, problem: null } } : s)),
+      retrySignInCheck: () => setState((s) => (s.signIn?.stage === "unreachable" ? { ...s, signIn: { stage: "sign-in", code: null, problem: null } } : s)),
       enrollBegin: () => {
         setState((s) => ({ ...s, enrolling: { stage: "asking" } }))
         setTimeout(() => setState((s) => (s.enrolling ? { ...s, enrolling: { stage: "digits", digits: "482915" } } : s)), 1500)

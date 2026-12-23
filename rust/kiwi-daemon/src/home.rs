@@ -14,6 +14,7 @@ const KEEP_NEW: &[&str] = &["bin", "versions"];
 const RUNTIME: &[&str] = &[
     "daemon.lock",
     "daemon.lock.guard",
+    "daemon.lock.started",
     "daemon.sock",
     "daemon.token",
     "daemon.spawning",
@@ -165,6 +166,7 @@ mod tests {
         fs::write(old.join("agents/runners.json"), "[]").unwrap();
         fs::write(old.join("config.json"), "old config").unwrap();
         fs::write(old.join("daemon.lock"), "123").unwrap();
+        fs::write(old.join("daemon.lock.started"), "123 old").unwrap();
         fs::write(old.join("daemon.token"), "t").unwrap();
         // The installer already made ~/.channels with its bin and versions, and a config.
         fs::create_dir_all(new.join("bin")).unwrap();
@@ -172,6 +174,7 @@ mod tests {
         fs::create_dir_all(new.join("versions/1")).unwrap();
         fs::write(new.join("config.json"), "new config").unwrap();
         fs::write(new.join("daemon.lock"), "456").unwrap();
+        fs::write(new.join("daemon.lock.started"), "456 new").unwrap();
 
         assert!(pending(&old));
         let m = fold(&old, &new).unwrap();
@@ -200,6 +203,11 @@ mod tests {
             fs::read_to_string(new.join("daemon.lock")).unwrap(),
             "456",
             "the running daemon's lock stays"
+        );
+        assert_eq!(
+            fs::read_to_string(new.join("daemon.lock.started")).unwrap(),
+            "456 new",
+            "and its start"
         );
         assert!(
             !new.join("daemon.token").exists(),

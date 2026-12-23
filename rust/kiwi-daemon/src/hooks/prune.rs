@@ -1,5 +1,6 @@
 use super::listen::is_token;
 use super::marks::encode_uri_component;
+use crate::lock::Alive;
 use serde_json::Value;
 use std::fs::File;
 use std::io::Read;
@@ -24,12 +25,22 @@ pub fn prune_hook_files(
     sessions: &[String],
     stopping: &dyn Fn() -> bool,
 ) -> usize {
+    prune_asking(home, now, sessions, stopping, &crate::lock::alive)
+}
+
+fn prune_asking(
+    home: &Path,
+    now: SystemTime,
+    sessions: &[String],
+    stopping: &dyn Fn() -> bool,
+    alive: &dyn Fn(u32) -> Alive,
+) -> usize {
     let mut held: Vec<String> = sessions
         .iter()
         .filter(|s| !s.is_empty())
         .map(|s| encode_uri_component(s))
         .collect();
-    let Some(slots) = slot_sessions(&home.join("listen-hooks"), stopping) else {
+    let Some(slots) = slot_sessions(&home.join("listen-hooks"), stopping, alive) else {
         return 0;
     };
     held.extend(slots);
@@ -63,7 +74,11 @@ pub fn prune_hook_files(
     pruned
 }
 
-fn slot_sessions(listen_hooks: &Path, stopping: &dyn Fn() -> bool) -> Option<Vec<String>> {
+fn slot_sessions(
+    listen_hooks: &Path,
+    stopping: &dyn Fn() -> bool,
+    alive: &dyn Fn(u32) -> Alive,
+) -> Option<Vec<String>> {
     let Some(folder) = Folder::open(listen_hooks) else {
         return Some(vec![]);
     };
@@ -87,7 +102,11 @@ fn slot_sessions(listen_hooks: &Path, stopping: &dyn Fn() -> bool) -> Option<Vec
         let Some(text) = folder.read(name) else {
             continue;
         };
-        if text.trim().parse().is_ok_and(may_run) {
+        if text
+            .trim()
+            .parse()
+            .is_ok_and(|pid| alive(pid) != Alive::Gone)
+        {
             out.push(name.to_string());
             out.push(parts[2..].join("."));
             if !ours("listen-hooks", name, &text) {
@@ -97,10 +116,6 @@ fn slot_sessions(listen_hooks: &Path, stopping: &dyn Fn() -> bool) -> Option<Vec
     }
     out.retain(|s| !s.is_empty());
     Some(out)
-}
-
-fn may_run(pid: u32) -> bool {
-    cfg!(not(unix)) || crate::lock::running(pid)
 }
 
 struct Folder {
@@ -511,8 +526,33 @@ mod tests {
     fn a_pending_file_with_only_a_number_goes_once_no_such_process_can_run() {
         let home = tempfile::tempdir().unwrap();
         let file = "listen-hooks/main.wren.s.0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b01.pending";
-        write(home.path(), file, "999999999", OLD);
-        assert_eq!(prune(home.path(), &[]), usize::from(cfg!(unix)));
+        let mut ended = crate::lock::brief_process();
+        ended.wait().unwrap();
+        write(home.path(), file, &ended.id().to_string(), OLD);
+        assert_eq!(prune(home.path(), &[]), 1);
+    }
+
+    #[test]
+    fn a_process_nobody_can_tell_about_keeps_its_files() {
+        let home = tempfile::tempdir().unwrap();
+        for (file, text) in KINDS {
+            write(home.path(), &file.replace("SESSION", "busy"), text, OLD);
+        }
+        let pending = "listen-hooks/main.wren.s.0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b01.pending";
+        write(home.path(), "listen-hooks/main.wren.busy", "4242", OLD);
+        write(home.path(), pending, "4243", OLD);
+        let all = left(home.path());
+        let pruned = |alive| {
+            let now = SystemTime::now();
+            prune_asking(home.path(), now, &[], &|| false, &|pid| {
+                assert!([4242, 4243].contains(&pid));
+                alive
+            })
+        };
+        assert_eq!(pruned(Alive::Unknown), 0);
+        assert_eq!(pruned(Alive::Runs), 0);
+        assert_eq!(left(home.path()), all);
+        assert_eq!(pruned(Alive::Gone), KINDS.len() + 1);
     }
 
     #[test]
@@ -572,11 +612,27 @@ mod tests {
         write(home.path(), file, "7 0 main wren", OLD);
         let held = writing();
         std::thread::scope(|s| {
-            let pruned = s.spawn(|| prune(home.path(), &[]));
-            std::thread::sleep(Duration::from_millis(100));
-            std::fs::write(home.path().join(file), "8 0 main wren").unwrap();
+            let (at_the_file, reached) = std::sync::mpsc::channel();
+            let (done, pruned) = std::sync::mpsc::channel();
+            let home = home.path();
+            s.spawn(move || {
+                let asked = std::cell::Cell::new(0);
+                let stopping = || {
+                    asked.set(asked.get() + 1);
+                    if asked.get() == 2 {
+                        at_the_file.send(()).unwrap();
+                    }
+                    false
+                };
+                done.send(prune_hook_files(home, SystemTime::now(), &[], &stopping))
+            });
+            let soon = Duration::from_secs(10);
+            reached.recv_timeout(soon).unwrap();
+            let waits = pruned.recv_timeout(Duration::from_millis(100));
+            assert!(waits.is_err(), "the clean-up didn't wait for the writer");
+            std::fs::write(home.join(file), "8 0 main wren").unwrap();
             drop(held);
-            assert_eq!(pruned.join().unwrap(), 0);
+            assert_eq!(pruned.recv_timeout(soon).unwrap(), 0);
         });
         let text = std::fs::read_to_string(home.path().join(file)).unwrap();
         assert_eq!(text, "8 0 main wren");

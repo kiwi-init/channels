@@ -166,7 +166,7 @@ export type HostToKeys =
   | { type: "done"; id: number; error?: string; claim?: JoinClaims | null; token?: string | null };
 
 export type KeysToHost =
-  | { type: "save"; id: number; entry: ChannelIdentityView }
+  | { type: "save"; id: number; entry: ChannelIdentityView; approvedRequest: string | undefined }
   | { type: "access"; id: number; code: string; pk: string; access: ChannelAccess }
   | { type: "forget"; id: number; code: string }
   | { type: "prove"; id: number; code: string; memberPk: string }

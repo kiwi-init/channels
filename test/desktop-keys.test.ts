@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,10 +7,10 @@ import type { ChannelIdentityView, ChannelOps, DocEvent, FollowEvent, KeysAsk, K
 import { snapshotOf } from "../desktop/src/guard.ts";
 import { editable, Keyring, type KeyHost } from "../desktop/src/keyring.ts";
 import { serveKeys } from "../desktop/src/keys-server.ts";
-import { acceptSeat, mergePublicChannels, migrateEntries, movedRelay, publicChannel, withAccess } from "../desktop/src/seats.ts";
+import { acceptSeat, mergePublicChannels, migrateEntries, movedRelay, publicChannel, REQUEST_GONE, withAccess } from "../desktop/src/seats.ts";
 import { fromWire, toWire } from "../desktop/src/wire.ts";
 import { remoteOps } from "@kiwi/channel/channel-remote.ts";
-import { ChannelGone } from "@kiwi/core/client.ts";
+import { Channel, ChannelGone } from "@kiwi/core/client.ts";
 import { b64url, decodeJoinCode, encodeJoinCode, fromB64url, newRoomId } from "@kiwi/core/crypto.ts";
 import { DOC_LEVEL, raiseWriterFloor } from "@kiwi/core/doc/level.ts";
 import { fileDocStore } from "@kiwi/core/node/doc-store.ts";
@@ -47,7 +47,7 @@ function memHost(person: Identity | null): { host: KeyHost; store: Store } {
   const host: KeyHost = {
     relay: () => relay,
     seats: () => store.seats,
-    save: async (entry) => void (store.seats = acceptSeat(store.seats, entry)),
+    save: async (entry, approvedRequest) => void (store.seats = acceptSeat(store.seats, entry, approvedRequest)),
     access: async (code, pk, access) => void (store.seats = withAccess(store.seats, code, pk, access)),
     forget: async (code) => void (store.seats = store.seats.filter((c) => c.code !== code)),
     prove: async (code, memberPk) => (person ? { person: await provePerson(person, decodeJoinCode(code).roomId, memberPk) } : null),
@@ -250,6 +250,112 @@ function mirror(ops: ChannelOps, code: string, thread: string, th: string | null
   });
   return { doc, events, pipe };
 }
+
+describe("a join request that is approved while it is being cancelled", () => {
+  const approved = async () => {
+    const owner = new Keyring(memHost(await generateIdentity("Ada")).host);
+    const guest = memHost(await generateIdentity("Bo"));
+    const code = (await owner.create("Cancel test", null, { name: "Ada" })).code!;
+    const keys = new Keyring(guest.host);
+    const asked = await keys.requestJoin(code, "bo");
+    await owner.call(code, "requests");
+    await keys.joinStatus(code);
+    await owner.call(
+      code,
+      "approve",
+      (await owner.call(code, "requests")).find((r) => r.pk === asked.pk)!,
+    );
+    return {
+      keys,
+      guest,
+      code,
+      check: () =>
+        keys.joinStatus(code).then(
+          ({ status }) => status as string,
+          (e: Error) => e.message,
+        ),
+    };
+  };
+
+  const heldMembers = () => {
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<Member[]>();
+    const spy = spyOn(Channel.prototype, "members").mockImplementation(() => {
+      asked.resolve();
+      return answer.promise;
+    });
+    return {
+      asked: asked.promise,
+      release: () => {
+        answer.resolve([]);
+        spy.mockRestore();
+      },
+    };
+  };
+
+  test("writes nothing and isn't a success once the request is gone", async () => {
+    const { keys, guest, code, check } = await approved();
+    const members = heldMembers();
+    const late = check();
+    await members.asked;
+    await keys.forget(code);
+    members.release();
+    expect(await late).toBe(REQUEST_GONE);
+    expect(guest.store.seats).toEqual([]);
+  });
+
+  test("leaves the request that took its place alone", async () => {
+    const { keys, guest, code, check } = await approved();
+    const members = heldMembers();
+    const late = check();
+    await members.asked;
+    await keys.forget(code);
+    await keys.requestJoin(code, "bo");
+    const newer = structuredClone(guest.store.seats);
+    members.release();
+    expect(await late).toBe(REQUEST_GONE);
+    expect(newer).toHaveLength(1);
+    expect(guest.store.seats).toEqual(newer);
+  });
+
+  test("isn't a success when the cancel comes while the approval is being written", async () => {
+    const { keys, guest, code, check } = await approved();
+    const save = guest.host.save;
+    let cancelled: Promise<void> | undefined;
+    guest.host.save = async (entry, approvedRequest) => {
+      await save(entry, approvedRequest);
+      cancelled = keys.forget(code);
+    };
+    expect(await check()).toBe(REQUEST_GONE);
+    await cancelled;
+    expect(guest.store.seats).toEqual([]);
+  });
+
+  test("cancels every check that was running, and only those", async () => {
+    const { keys, guest, code, check } = await approved();
+    const members = heldMembers();
+    const both = [check(), check()];
+    await members.asked;
+    await keys.forget(code);
+    members.release();
+    expect(await Promise.all(both)).toEqual([REQUEST_GONE, REQUEST_GONE]);
+    expect(guest.store.seats).toEqual([]);
+  });
+
+  test("a cancel with no check running leaves the next request alone", async () => {
+    const { keys, guest, code, check } = await approved();
+    const waiting = structuredClone(guest.store.seats);
+    await keys.forget(code);
+    guest.store.seats = waiting;
+    expect(await check()).toBe("in");
+  });
+
+  test("one left alone joins", async () => {
+    const { guest, check } = await approved();
+    expect(await check()).toBe("in");
+    expect(guest.store.seats[0]?.access).toBeDefined();
+  });
+});
 
 describe("the editor's doc crosses the window like the feed (T597, T693)", () => {
   test("two windows share #general's, a members-only room's and a DM's doc through their own keys, and no key reaches either window", async () => {

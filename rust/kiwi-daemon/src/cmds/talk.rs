@@ -1640,7 +1640,13 @@ async fn query(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .state(&shared.store, now_ms())
             .await
             .map_err(|e| fail(e.text()))?;
-        query_tables(&view.state, &view.messages, s.me())
+        let state = &view.state;
+        let kept: Vec<_> = view
+            .messages
+            .into_iter()
+            .map(|m| as_kept(m, state))
+            .collect();
+        query_tables(state, &kept, s.me())
     };
     tokio::task::spawn_blocking(move || run_query(&sql, &tables))
         .await
@@ -1931,8 +1937,12 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         Some(e) => return Err(fail(e.text())),
         None => {}
     }
-    let shown: Vec<&kiwi_core::wire::Message> =
-        read.messages.iter().filter(|m| visible(m)).collect();
+    let shown: Vec<kiwi_core::wire::Message> = read
+        .messages
+        .into_iter()
+        .filter(visible)
+        .map(|m| as_kept(m, state))
+        .collect();
     let start = shown.len().saturating_sub(count);
     let last = &shown[start..];
     let text = last

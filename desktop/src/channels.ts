@@ -96,7 +96,7 @@ async function asked(msg: Ask): Promise<Done> {
 const keyring = new Keyring({
   relay: () => relay,
   seats: () => seats,
-  save: async (entry) => void (await asked({ type: "save", entry })),
+  save: async (entry, approvedRequest) => void (await asked({ type: "save", entry, approvedRequest })),
   access: async (code, pk, access) => void (await asked({ type: "access", code, pk, access })),
   forget: async (code) => {
     const gone = dir ? seats.flatMap((s) => (s.code === code && s.roomId ? [docsDir(s.roomId, s.pk)] : [])) : [];

@@ -446,7 +446,12 @@ async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
     };
-    end_agent(shared, &channel, &agent).await
+    let mut ended = end_agent(shared, &channel, &agent).await?;
+    if let Some(left) = crate::cmds::spawn::forget_or_say(shared, &channel, &agent).await {
+        let text = ended["text"].as_str().unwrap_or_default();
+        ended["text"] = json!(format!("{text}\n{left}"));
+    }
+    Ok(ended)
 }
 
 /// End `agent` in `channel` as `kiwi agent end` does: stop its task, forget it in kiwi.db,

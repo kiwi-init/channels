@@ -117,8 +117,8 @@ function start(next: Saved, kept: Record<string, unknown> = {}): number {
   const ring = new Keyring({
     relay: () => saved?.relay ?? next.relay,
     seats,
-    save: async (entry) => {
-      if (saved) keep({ ...saved, seats: acceptSeat(saved.seats, entry) });
+    save: async (entry, approvedRequest) => {
+      if (saved) keep({ ...saved, seats: acceptSeat(saved.seats, entry, approvedRequest) });
     },
     access: async (code, pk, access) => {
       if (saved) keep({ ...saved, seats: withAccess(saved.seats, code, pk, access) });

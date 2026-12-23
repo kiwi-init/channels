@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { WS_PROTOCOL } from "@kiwi/core/protocol.ts";
-import { startRelay } from "../src/relay/bun.ts";
-import { muxSession, MUX_PATH, refusedCode, type RoomLink } from "../src/relay/mux.ts";
+import { dialRoomAt, startRelay } from "../src/relay/bun.ts";
+import { muxSession, MUX_PATH, refusedCode, type DialRoom, type MuxSession, type RoomLink } from "../src/relay/mux.ts";
 import { setupChannel } from "./owner.ts";
 
 setDefaultTimeout(30_000);
@@ -126,4 +126,167 @@ test("a room closed while it was still opening leaves no second link behind", as
   ]);
   expect(closed).toEqual([1]);
   expect(s.rooms()).toBe(1);
+});
+
+async function until(done: () => boolean) {
+  for (let i = 0; i < 100 && !done(); i++) await Bun.sleep(20);
+  return done();
+}
+
+function silentRelay(refusesUpgrades: boolean) {
+  const asked: string[] = [];
+  let open = 0;
+  const server = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      open: () => void open++,
+      close: () => void open--,
+      data(socket, bytes) {
+        const upgrade = /^upgrade: websocket/im.test(bytes.toString());
+        asked.push(upgrade ? "upgrade" : "why");
+        if (upgrade && refusesUpgrades) socket.end("HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+      },
+    },
+  });
+  const sent: Frame[] = [];
+  const session = (within: number) =>
+    muxSession(
+      (f) => void sent.push(JSON.parse(f) as Frame),
+      dialRoomAt(() => `127.0.0.1:${server.port}`),
+      within,
+    );
+  return { asked, sent, session, connections: () => open, [Symbol.dispose]: () => server.stop(true) };
+}
+
+const openRoom = (ch: number) => JSON.stringify({ t: "open", ch, room: "a".repeat(32), query: "since=0", auth: "x" });
+
+for (const [what, refuses, asks] of [
+  ["a room that never answers", false, ["upgrade"]],
+  ["a refusal that never says why", true, ["upgrade", "why"]],
+] as const) {
+  test(`${what} is closed in time and its socket let go`, async () => {
+    using relay = silentRelay(refuses);
+    const s = relay.session(300);
+    s.message(openRoom(1));
+    expect(await until(() => relay.sent.length > 0)).toBe(true);
+    expect(relay.sent).toEqual([{ t: "closed", ch: 1, code: 4504, reason: "the room didn't open in 0.3 s" }]);
+    expect(relay.asked).toEqual([...asks]);
+    expect(await until(() => relay.connections() === 0)).toBe(true);
+    expect(s.rooms()).toBe(0);
+    await Bun.sleep(100);
+    expect(relay.sent.length).toBe(1);
+  });
+}
+
+for (const [who, leave] of [
+  ["the client closes it", (s: MuxSession) => s.message(JSON.stringify({ t: "close", ch: 1 }))],
+  ["the client goes away", (s: MuxSession) => s.close()],
+] as const) {
+  test(`a room still opening lets its socket go when ${who}`, async () => {
+    using relay = silentRelay(false);
+    const s = relay.session(60_000);
+    s.message(openRoom(1));
+    expect(await until(() => relay.asked.length === 1)).toBe(true);
+    leave(s);
+    expect(await until(() => relay.connections() === 0)).toBe(true);
+    expect(s.rooms()).toBe(0);
+  });
+}
+
+test("a late refusal of a room the client closed doesn't close the room that took its number", async () => {
+  const sent: Frame[] = [];
+  const refuse: (() => void)[] = [];
+  const s = muxSession(
+    (f) => void sent.push(JSON.parse(f) as Frame),
+    (_room, _query, _auth, on) => new Promise(() => void refuse.push(() => on.closed(4403, "removed"))),
+  );
+  s.message(openRoom(1));
+  s.message(JSON.stringify({ t: "close", ch: 1 }));
+  s.message(openRoom(1));
+  refuse[0]!();
+  expect(s.rooms()).toBe(1);
+  expect(sent).toEqual([{ t: "closed", ch: 1, code: 1000, reason: "closed by the client" }]);
+  s.close();
+});
+
+test("a room that opened stays open past the time it had to open in", async () => {
+  const sent: Frame[] = [];
+  const s = muxSession(
+    (f) => void sent.push(JSON.parse(f) as Frame),
+    async () => ({ send: () => {}, close: () => {} }),
+    50,
+  );
+  s.message(openRoom(1));
+  await Bun.sleep(150);
+  expect(sent).toEqual([{ t: "opened", ch: 1 }]);
+  expect(s.rooms()).toBe(1);
+});
+
+for (const replacement of ["still opening", "open"] as const) {
+  test(`what an ended room still says never reaches the room that took its number, ${replacement}`, async () => {
+    const sent: Frame[] = [];
+    const rooms: { on: Parameters<DialRoom>[3]; signal: AbortSignal; open: () => void; heard: string[]; closed: number }[] = [];
+    const s = muxSession(
+      (f) => void sent.push(JSON.parse(f) as Frame),
+      (_room, _query, _auth, on, signal) =>
+        new Promise((resolve) => {
+          const room = { on, signal, heard: [] as string[], closed: 0, open: () => resolve({ send: (f) => void room.heard.push(f), close: () => void room.closed++ }) };
+          rooms.push(room);
+        }),
+      200,
+    );
+    s.message(openRoom(1));
+    rooms[0]!.open();
+    await Bun.sleep(0);
+    s.message(JSON.stringify({ t: "close", ch: 1 }));
+    s.message(openRoom(1));
+    if (replacement === "open") {
+      rooms[1]!.open();
+      await Bun.sleep(0);
+    }
+    rooms[0]!.on.frame("old");
+    rooms[0]!.on.closed(1000, "closed by the client");
+    const taken = replacement === "open" ? [{ t: "opened", ch: 1 }] : [];
+    expect(sent).toEqual([{ t: "opened", ch: 1 }, { t: "closed", ch: 1, code: 1000, reason: "closed by the client" }, ...taken]);
+    expect(s.rooms()).toBe(1);
+
+    rooms[1]!.open();
+    await Bun.sleep(0);
+    rooms[1]!.on.frame("new");
+    s.message(JSON.stringify({ t: "send", ch: 1, f: "hello" }));
+    expect(sent.slice(-2)).toEqual([
+      { t: "opened", ch: 1 },
+      { ch: 1, f: "new" },
+    ]);
+    expect([rooms[0]!.heard, rooms[1]!.heard]).toEqual([[], ["hello"]]);
+    const said = sent.length;
+    s.close();
+    await Bun.sleep(300);
+    expect([rooms[0]!.closed, rooms[1]!.closed]).toEqual([1, 1]);
+    expect(sent.length).toBe(said);
+    expect(s.rooms()).toBe(0);
+  });
+}
+
+test("a room still opening when its number was taken over ends with the link", async () => {
+  const signals: AbortSignal[] = [];
+  const rooms: ((l: RoomLink) => void)[] = [];
+  const old: Parameters<DialRoom>[3][] = [];
+  const s = muxSession(
+    () => {},
+    (_room, _query, _auth, on, signal) => {
+      signals.push(signal);
+      old.push(on);
+      return new Promise((resolve) => void rooms.push(resolve));
+    },
+  );
+  s.message(openRoom(1));
+  rooms[0]!({ send: () => {}, close: () => {} });
+  await Bun.sleep(0);
+  s.message(JSON.stringify({ t: "close", ch: 1 }));
+  s.message(openRoom(1));
+  old[0]!.closed(1000, "closed by the client");
+  s.close();
+  expect(signals.map((x) => x.aborted)).toEqual([false, true]);
 });

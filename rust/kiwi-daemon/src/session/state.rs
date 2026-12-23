@@ -621,7 +621,7 @@ impl Session {
             .iter()
             .filter(fresh)
             .filter(|m| wants(&me, m, Some(&state), d))
-            .cloned()
+            .map(|m| super::not_shown::as_kept(m.clone(), &state))
             .collect();
         let all = kiwi_core::agent_state::Delivery::default();
         let held = if narrows(d) {

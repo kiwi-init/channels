@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
 import { newRoomId } from "@kiwi/core/crypto.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
-import type { Event } from "@kiwi/core/protocol.ts";
+import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { saveConfig, saveIdentity } from "../src/config.ts";
 import { cachePath } from "../src/config/cache.ts";
 import { daemonSock, stopDaemon } from "../src/daemon.ts";
@@ -29,6 +29,7 @@ let roomId = "";
 let earlyLetter = 0;
 let lateLetter = 0;
 type Changed = { removed: number; edit: number; above: number; below: number; kept: number; keptEdit: number };
+let ownerCh: Channel;
 let early: Changed;
 let late: Changed;
 
@@ -37,7 +38,7 @@ const letter: Event = { op: "room.msg", room: newRoomId(), n: 1, iv: "AAAA", ct:
 async function changed(ch: Channel): Promise<Changed> {
   const edited = async (seq: number, body: string) => ch.send(`edited #${seq}`, { kind: "event", ev: { op: "msg.edit", seq, body } });
   const above = await ch.send("what it answered");
-  const removed = await ch.send("said by mistake", { re: [above] });
+  const removed = await ch.send("said by mistake", { re: [above], imgs: [{ name: "mistake.png", mime: "image/png", data: "QUJD" }] });
   const below = await ch.send("an answer to it", { re: [removed] });
   const edit = await edited(removed, "said by mistake, twice");
   await ch.send(`deleted #${removed}`, { kind: "event", ev: { op: "msg.delete", seq: removed } });
@@ -55,7 +56,7 @@ beforeAll(async () => {
   for (let i = 0; i < SENDERS; i++) senders.push(await generateIdentity(`s${i}`));
   const made = await Channel.create(relay, owner, { name: "human" }, [{ ...reader, info: { name: "claude" } }, ...senders.map((s) => ({ ...s, info: { name: s.name } }))]);
   roomId = made.access.roomId;
-  const ownerCh = new Channel(made.access, relay, owner);
+  ownerCh = new Channel(made.access, relay, owner);
   await ownerCh.send("early task", { kind: "event", ev: { op: "task.add", title: "a task from early on" } });
   await ownerCh.send("charter", { kind: "event", ev: { op: "charter.set", text: "the charter from early on" } });
   earlyLetter = await ownerCh.send("", { kind: "event", ev: letter });
@@ -145,4 +146,78 @@ test("a removed message stays removed before and after trimming, in its edit, it
     expect(await kiwi(["show", String(at.below)])).toContain("[deleted]");
     expect(await kiwi(["show", String(at.kept)])).toContain("better words");
   }
+});
+
+function expectKept(said: string): void {
+  for (const gone of ["said by mistake", "mistake.png"]) expect(said).not.toContain(gone);
+  expect(said).toContain("[deleted]");
+}
+
+test("the log, the unread messages and a query show no text of a removed message or its edits", async () => {
+  await kiwi(["listen", "--now"]);
+  const at = await changed(ownerCh);
+  const log = await kiwi(["log", "--all", "-n", "2000"]);
+  expectKept(log);
+  expect(log).toContain("better words");
+  for (const args of [
+    ["log", "--all", "-n", "60", "--json"],
+    ["listen", "--now", "--all", "--json"],
+  ]) {
+    const said = await kiwi(args);
+    expectKept(said);
+    const rows = said
+      .trim()
+      .split("\n")
+      .flatMap((line) => JSON.parse(line) as Message | Message[]);
+    const row = (seq: number) => rows.find((m) => m.seq === seq);
+    expect(row(at.removed)?.body).toBe("[deleted]");
+    expect(row(at.edit)?.ev).toMatchObject({ op: "msg.edit", seq: at.removed, body: "[deleted]" });
+    expect(row(at.kept)?.body).toBe("first words");
+    expect(row(at.keptEdit)?.ev).toMatchObject({ op: "msg.edit", seq: at.kept, body: "better words" });
+  }
+  expectKept(await kiwi(["query", `select body from messages where seq = ${late.removed}`]));
+});
+
+test("a listener that finds messages already removed hands on none of their text", async () => {
+  await kiwi(["listen", "--now"]);
+  await changed(ownerCh);
+  await kiwi(["status"]);
+  const said = await kiwi(["listen", "--once", "--all", "--timeout", "30s"]);
+  expectKept(said);
+  expect(said).toContain("better words");
+});
+
+test("a webhook gets no text or file name of a removed message, and an edit that stands whole", async () => {
+  await kiwi(["listen", "--now"]);
+  const at = await changed(ownerCh);
+  await kiwi(["status"]);
+  const posts: { seq: number; text: string; images: string[] }[] = [];
+  const done = Promise.withResolvers<void>();
+  const hook = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (req) => {
+      const post = (await req.json()) as (typeof posts)[number];
+      posts.push(post);
+      if (post.seq === at.keptEdit) done.resolve();
+      return new Response("ok");
+    },
+  });
+  const watch = spawnOwned(kiwiCmd(["-c", "test", "--as", "claude", "listen", "--all", "--webhook", `http://127.0.0.1:${hook.port}/`]), {
+    cwd: home,
+    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, CLAUDECODE: "" },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    await done.promise;
+  } finally {
+    watch.kill();
+    await watch.exited;
+    hook.stop(true);
+  }
+  expectKept(JSON.stringify(posts));
+  expect(posts.find((p) => p.seq === at.removed)).toMatchObject({ text: "[deleted]", images: [] });
+  expect(posts.find((p) => p.seq === at.edit)?.text).toContain("[deleted]");
+  expect(posts.find((p) => p.seq === at.keptEdit)?.text).toContain("better words");
 });
