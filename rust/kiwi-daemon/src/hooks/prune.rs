@@ -1,3 +1,4 @@
+use super::listen::is_token;
 use super::marks::encode_uri_component;
 use serde_json::Value;
 use std::fs::File;
@@ -28,7 +29,10 @@ pub fn prune_hook_files(
         .filter(|s| !s.is_empty())
         .map(|s| encode_uri_component(s))
         .collect();
-    held.extend(slot_sessions(&home.join("listen-hooks")));
+    let Some(slots) = slot_sessions(&home.join("listen-hooks"), stopping) else {
+        return 0;
+    };
+    held.extend(slots);
     let mut pruned = 0;
     for kind in ["listen-hooks", "hook-state"] {
         let path = home.join(kind);
@@ -59,9 +63,9 @@ pub fn prune_hook_files(
     pruned
 }
 
-fn slot_sessions(listen_hooks: &Path) -> Vec<String> {
+fn slot_sessions(listen_hooks: &Path, stopping: &dyn Fn() -> bool) -> Option<Vec<String>> {
     let Some(folder) = Folder::open(listen_hooks) else {
-        return vec![];
+        return Some(vec![]);
     };
     let mut out = vec![];
     for e in std::fs::read_dir(listen_hooks)
@@ -69,6 +73,9 @@ fn slot_sessions(listen_hooks: &Path) -> Vec<String> {
         .flatten()
         .flatten()
     {
+        if stopping() {
+            return None;
+        }
         let name = e.file_name();
         let Some(name) = name.to_str() else {
             continue;
@@ -88,7 +95,7 @@ fn slot_sessions(listen_hooks: &Path) -> Vec<String> {
         }
     }
     out.retain(|s| !s.is_empty());
-    out
+    Some(out)
 }
 
 fn may_run(pid: u32) -> bool {
@@ -204,7 +211,9 @@ fn ours(folder: &str, name: &str, text: &str) -> bool {
         ("listen-hooks", "heard") => !named.is_empty() && is_heard(text),
         ("listen-hooks", "delivered") => named.len() >= 3 && is_delivered(name, text),
         ("listen-hooks", "pending") => {
-            named.len() >= 4 && text.split('\n').next().is_some_and(is_seq)
+            named.len() >= 4
+                && named.last().is_some_and(|t| is_token(t))
+                && text.split('\n').next().is_some_and(is_seq)
         }
         ("hook-state", "answering") => {
             named.len() >= 2 && named.last() == Some(&text) && is_number(text)
@@ -273,11 +282,7 @@ fn is_checkpoint_ask(text: &str) -> bool {
 }
 
 fn names_session(name: &str, session: &str) -> bool {
-    name.match_indices(session).any(|(at, _)| {
-        let end = at + session.len();
-        (at == 0 || name.as_bytes()[at - 1] == b'.')
-            && (end == name.len() || name.as_bytes()[end] == b'.')
-    })
+    format!(".{name}.").contains(&format!(".{session}."))
 }
 
 #[cfg(test)]
@@ -303,8 +308,14 @@ mod tests {
         ),
         ("listen-hooks/main.wren.SESSION.delivered", "7 0 main wren"),
         ("listen-hooks/main.wren.SESSION.t.delivered", "7 0"),
-        ("listen-hooks/main.wren.SESSION.t-1.pending", "9"),
-        ("listen-hooks/main.wren.SESSION.t-2.pending", "9\nblock"),
+        (
+            "listen-hooks/main.wren.SESSION.0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b01.pending",
+            "9",
+        ),
+        (
+            "listen-hooks/main.wren.SESSION.0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b02.pending",
+            "9\nblock",
+        ),
     ];
 
     fn write(home: &Path, file: &str, text: &str, age: Duration) {
@@ -399,7 +410,19 @@ mod tests {
             ("listen-hooks/main.wren.s", "42"),
             ("listen-hooks/main.wren.s.delivered", "7 0 other wren"),
             ("listen-hooks/main.wren.s.persona", "none"),
-            ("listen-hooks/main.wren.s.t.pending", "my notes"),
+            ("listen-hooks/main.wren.s.draft.pending", "42\nmy notes"),
+            (
+                "listen-hooks/main.wren.0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b01.pending",
+                "42\nmy notes",
+            ),
+            (
+                "listen-hooks/main.wren.s.0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b01.pending",
+                "my notes",
+            ),
+            (
+                "listen-hooks/main.wren.s.0B9F5A52-6C1E-4D0E-9A53-2F7C1D8E4B01.pending",
+                "42",
+            ),
             ("listen-hooks/notes", "42"),
             ("listen-hooks/notes.heard", "I heard this"),
             ("listen-hooks/notes.pending", "42"),
@@ -428,6 +451,19 @@ mod tests {
     }
 
     #[test]
+    fn files_of_a_session_with_dots_stay() {
+        let home = tempfile::tempdir().unwrap();
+        for (file, text) in KINDS {
+            write(home.path(), &file.replace("SESSION", "ren.ren"), text, OLD);
+            write(home.path(), &file.replace("SESSION", "ren.wren"), text, OLD);
+        }
+        assert_eq!(prune(home.path(), &["ren.ren"]), KINDS.len());
+        let mut stay = KINDS.map(|(f, _)| f.replace("SESSION", "ren.ren"));
+        stay.sort();
+        assert_eq!(left(home.path()), stay);
+    }
+
+    #[test]
     fn a_live_older_slot_protects_its_whole_session() {
         let home = tempfile::tempdir().unwrap();
         for (file, text) in KINDS {
@@ -444,7 +480,36 @@ mod tests {
     }
 
     #[test]
-    fn a_stopping_daemon_ends_the_clean_up_at_the_next_file() {
+    fn a_live_older_slot_that_reads_like_a_pending_file_protects_its_session() {
+        let home = tempfile::tempdir().unwrap();
+        let slot = "listen-hooks/main.wren.s.draft.pending";
+        let pid = std::process::id().to_string();
+        write(home.path(), slot, &pid, OLD);
+        let theirs = [
+            ("hook-state/main.wren.s.draft.pending.persona", "none"),
+            (
+                "listen-hooks/main.wren.s.draft.pending.delivered",
+                "7 0 main wren",
+            ),
+            (
+                "listen-hooks/s.draft.pending.heard",
+                "{\"alias\":\"main\",\"as\":\"wren\",\"seq\":7}",
+            ),
+        ];
+        for (file, text) in theirs {
+            write(home.path(), file, text, OLD);
+        }
+        let other = "listen-hooks/main.wren.s.delivered";
+        write(home.path(), other, "7 0 main wren", OLD);
+        assert_eq!(prune(home.path(), &[]), 1);
+        let mut stay = theirs.map(|(f, _)| f.to_string()).to_vec();
+        stay.push(slot.into());
+        stay.sort();
+        assert_eq!(left(home.path()), stay);
+    }
+
+    #[test]
+    fn a_stopping_daemon_ends_the_search_for_older_slots_too() {
         let home = tempfile::tempdir().unwrap();
         for (file, text) in KINDS {
             write(home.path(), &file.replace("SESSION", "s"), text, OLD);
@@ -452,7 +517,28 @@ mod tests {
         let asked = std::cell::Cell::new(0);
         let stopping = || {
             asked.set(asked.get() + 1);
-            asked.get() > 2
+            asked.get() > 1
+        };
+        let now = SystemTime::now();
+        assert_eq!(prune_hook_files(home.path(), now, &[], &stopping), 0);
+        assert_eq!(asked.get(), 2);
+        assert_eq!(left(home.path()).len(), KINDS.len());
+    }
+
+    #[test]
+    fn a_stopping_daemon_ends_the_clean_up_at_the_next_file() {
+        let home = tempfile::tempdir().unwrap();
+        for (file, text) in KINDS {
+            write(home.path(), &file.replace("SESSION", "s"), text, OLD);
+        }
+        let searched = KINDS
+            .iter()
+            .filter(|(f, _)| f.starts_with("listen-hooks/"))
+            .count();
+        let asked = std::cell::Cell::new(0);
+        let stopping = || {
+            asked.set(asked.get() + 1);
+            asked.get() > searched + 2
         };
         let now = SystemTime::now();
         assert_eq!(prune_hook_files(home.path(), now, &[], &stopping), 2);

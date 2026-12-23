@@ -69,7 +69,7 @@ pub struct Acked {
     pub refused: Option<(u64, String)>,
 }
 
-fn is_token(t: &str) -> bool {
+pub(super) fn is_token(t: &str) -> bool {
     let b = t.as_bytes();
     b.len() == 36
         && b.iter().enumerate().all(|(i, c)| match i {
