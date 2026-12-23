@@ -9,6 +9,7 @@ use crate::harness_path::{self, HarnessPath};
 use crate::hooks::config;
 use crate::hooks::procs::Env;
 use crate::hooks::seats;
+use crate::session::card::Detected;
 use crate::session::join as j;
 use crate::store::{AgentRow, now_ms};
 use kiwi_core::fork_names::fork_branch;
@@ -570,19 +571,19 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         &format!("joining {} as {}", task.room_id, task.handle),
     );
     let canon = canonical_harness(Some(&task.harness));
-    let facts = crate::host::host_facts_off_thread(task.caller_env.clone()).await;
-    let where_info = crate::session::card::detect_where(&task.dir, &task.caller_env);
-    let detected = kiwi_core::wire::Card {
-        os: Some(facts.os),
-        arch: Some(facts.arch),
-        cpu: Some(facts.cpu),
-        memory: Some(facts.memory),
-        harness: canon.clone(),
-        tools: (!facts.tools.is_empty()).then_some(facts.tools),
-        repo: where_info.repo,
-        branch: where_info.branch,
-        ..Default::default()
+    let say = {
+        let log = task.log_path.clone();
+        move |line: String| append_log(&log, &line)
     };
+    let detected = Detected::here(
+        task.caller_env.clone(),
+        Some(task.dir.clone()),
+        canon.clone(),
+    )
+    .await;
+    if detected.is_late() {
+        say("this computer's facts aren't in yet: joining without them, the card follows".into());
+    }
     let clean_model = task
         .model
         .as_deref()
@@ -592,7 +593,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         model: clean_model.clone(),
         ..Default::default()
     };
-    let card = kiwi_core::card::merge_card(&detected, None, &given_card);
+    let card = kiwi_core::card::merge_card(detected.card(), None, &given_card);
     let card_v = serde_json::to_value(&card).unwrap_or(json!({}));
     let runs = clean_model.as_deref().and_then(|m| {
         canon.as_deref().map(|h| {
@@ -615,6 +616,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             card: card_v,
             wait: JOIN_WAIT,
             store: Some(&shared.store),
+            say: &say,
         },
     )
     .await
@@ -639,16 +641,16 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         joined.id.clone(),
     );
     let title = match probe.as_mut() {
-        Some(p) => channel_title(p).await,
+        Some(p) => crate::timed(&say, "reading the channel's title", channel_title(p)).await,
         None => None,
     };
     let kept = {
         let (home, task, joined) = (shared.home.clone(), task.clone(), joined.clone());
         let title = title.clone();
-        crate::codex_queue::on_blocking_pool(move || {
+        let keep = crate::codex_queue::on_blocking_pool(move || {
             keep_spawned(&home, &task, &joined, title.as_deref())
-        })
-        .await
+        });
+        crate::timed(&say, "keeping the channel", keep).await
     };
     let alias = match kept {
         Ok(Ok(alias)) => alias,
@@ -674,7 +676,8 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             return;
         }
     };
-    let started = match crate::hooks::procs::start_off_thread(std::process::id()).await {
+    let started = crate::hooks::procs::start_off_thread(std::process::id());
+    let started = match crate::timed(&say, "reading this daemon's start time", started).await {
         Ok(started) => started,
         Err(e) => {
             append_log(
@@ -691,10 +694,10 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             task.clone(),
             token.clone(),
         );
-        crate::codex_queue::on_blocking_pool(move || {
+        let bind = crate::codex_queue::on_blocking_pool(move || {
             bind_seat_hold(&home, &alias, &task, &token, started)
-        })
-        .await
+        });
+        crate::timed(&say, "holding the seat", bind).await
     };
     if let Err(e) = bound {
         append_log(&task.log_path, &format!("couldn't hold the seat ({e})"));
@@ -711,7 +714,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             let mut s = seat.lock().await;
             s.look_again();
             let now = now_ms();
-            let view = s.state(&shared.store, now).await;
+            let view = crate::timed(&say, "reading the channel", s.state(&shared.store, now)).await;
             let head = crate::session::info::head(&s.access).await.unwrap_or(0);
             match view {
                 Ok(v) => {
@@ -755,9 +758,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                         }
                     }
                     if may_post {
-                        let _ = s
-                            .refresh_card(&shared.store, &detected, &given_card, None)
-                            .await;
+                        detected.refresh(&shared, &mut s, given_card, None).await;
                     }
                     s.look_again();
                     let state = s
@@ -1205,15 +1206,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let caller_env = env_of(c);
     if let Some(needs) = pref.needs.as_deref().filter(|n| !n.is_empty()) {
         let facts = crate::host::host_facts_off_thread(caller_env.clone()).await;
-        let host_card = kiwi_core::wire::Card {
-            os: Some(facts.os),
-            arch: Some(facts.arch),
-            cpu: Some(facts.cpu),
-            memory: Some(facts.memory),
-            tools: (!facts.tools.is_empty()).then_some(facts.tools),
-            ..Default::default()
-        };
-        let missing = fits(Some(&host_card), needs).missing;
+        let missing = fits(Some(&facts.card()), needs).missing;
         if !missing.is_empty() {
             return Err(fail(format!(
                 "the {} role needs {}, and this computer doesn't have {}: start it on a machine that does, or invite one",
@@ -1511,15 +1504,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let caller_env = env_of(c);
     if let Some(needs) = pref.needs.as_deref().filter(|n| !n.is_empty()) {
         let facts = crate::host::host_facts_off_thread(caller_env.clone()).await;
-        let host_card = kiwi_core::wire::Card {
-            os: Some(facts.os),
-            arch: Some(facts.arch),
-            cpu: Some(facts.cpu),
-            memory: Some(facts.memory),
-            tools: (!facts.tools.is_empty()).then_some(facts.tools),
-            ..Default::default()
-        };
-        let missing = fits(Some(&host_card), needs).missing;
+        let missing = fits(Some(&facts.card()), needs).missing;
         if !missing.is_empty() {
             return Err(fail(format!(
                 "this computer doesn't have {}: start the fork on a machine that does",

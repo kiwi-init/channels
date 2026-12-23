@@ -731,3 +731,17 @@ async fn it_gives_way_once_nothing_depends_on_it() {
         .await
         .unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_step_that_takes_long_is_written_down_and_a_quick_one_is_not() {
+    let said = Mutex::new(Vec::new());
+    let say = |line: String| said.lock().unwrap().push(line);
+    let step = async |secs: u64| tokio::time::sleep(Duration::from_secs(secs)).await;
+    timed(&say, "reading", step(2)).await;
+    assert!(said.lock().unwrap().is_empty());
+    timed(&say, "reading", step(8)).await;
+    assert_eq!(
+        *said.lock().unwrap(),
+        ["still reading after 3 s", "reading took 8.0 s"]
+    );
+}

@@ -4,11 +4,17 @@
 
 use super::send::{Post, SendError};
 use super::state::Session;
+use crate::Shared;
+use crate::hooks::procs::Env;
 use crate::store::Store;
+use kiwi_core::card::Given;
 use kiwi_core::wire::Card;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::task::JoinHandle;
 
 /// Where the agent works: its repo (`owner/name`) and branch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -127,6 +133,118 @@ pub fn detect_where(cwd: &Path, env: &std::collections::HashMap<String, String>)
             .and_then(repo_name),
         branch: git(&["rev-parse", "--abbrev-ref", "HEAD"], cwd).filter(|b| b != "HEAD"),
     }
+}
+
+const CARD_WAIT: Duration = Duration::from_secs(1);
+
+pub enum Detected {
+    Whole(Card),
+    Late {
+        at_hand: Card,
+        whole: JoinHandle<Card>,
+    },
+}
+
+impl Detected {
+    pub async fn here(env: Env, dir: Option<PathBuf>, harness: Option<String>) -> Detected {
+        let at_hand = Card {
+            harness: harness.clone(),
+            ..crate::host::facts_at_hand().card()
+        };
+        let look = move || {
+            let place = dir.map_or_else(Where::default, |d| detect_where(&d, &env));
+            Card {
+                harness,
+                repo: place.repo,
+                branch: place.branch,
+                ..crate::host::host_facts(&env).card()
+            }
+        };
+        Self::within(CARD_WAIT, at_hand, look).await
+    }
+
+    async fn within(
+        limit: Duration,
+        at_hand: Card,
+        look: impl FnOnce() -> Card + Send + 'static,
+    ) -> Detected {
+        let mut whole = tokio::task::spawn_blocking(look);
+        match tokio::time::timeout(limit, &mut whole).await {
+            Ok(Ok(card)) => Detected::Whole(card),
+            Ok(Err(_)) => Detected::Whole(at_hand),
+            Err(_) => Detected::Late { at_hand, whole },
+        }
+    }
+
+    pub fn card(&self) -> &Card {
+        match self {
+            Detected::Whole(card) | Detected::Late { at_hand: card, .. } => card,
+        }
+    }
+
+    pub fn is_late(&self) -> bool {
+        matches!(self, Detected::Late { .. })
+    }
+
+    pub async fn refresh(
+        self,
+        shared: &Arc<Shared>,
+        s: &mut Session,
+        given: Given,
+        real: Option<&str>,
+    ) {
+        match self {
+            Detected::Whole(card) => {
+                let _ = s.refresh_card(&shared.store, &card, &given, real).await;
+            }
+            Detected::Late { whole, .. } => {
+                let real = real.map(str::to_string);
+                follow(
+                    shared,
+                    s.alias.clone(),
+                    s.me().to_string(),
+                    whole,
+                    given,
+                    real,
+                );
+            }
+        }
+    }
+
+    pub fn follow(self, shared: &Arc<Shared>, alias: &str, me: &str, given: Given) {
+        if let Detected::Late { whole, .. } = self {
+            follow(
+                shared,
+                alias.to_string(),
+                me.to_string(),
+                whole,
+                given,
+                None,
+            );
+        }
+    }
+}
+
+fn follow(
+    shared: &Arc<Shared>,
+    alias: String,
+    me: String,
+    whole: JoinHandle<Card>,
+    given: Given,
+    real: Option<String>,
+) {
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        let Ok(card) = whole.await else { return };
+        let Some(seat) = shared.session(&alias, &me) else {
+            return;
+        };
+        let mut s = seat.lock().await;
+        s.look_again();
+        let _ = s
+            .refresh_card(&shared.store, &card, &given, real.as_deref())
+            .await;
+    });
 }
 
 /// session-print.ts sessionFingerprint: what a card shows of a harness session id.
@@ -262,7 +380,7 @@ impl Session {
         &mut self,
         store: &Store,
         detected: &Card,
-        given: &kiwi_core::card::Given,
+        given: &Given,
         real: Option<&str>,
     ) -> Result<bool, SendError> {
         let now = crate::store::now_ms();
@@ -372,6 +490,107 @@ mod tests {
             ..a.clone()
         };
         assert!(!same_card(Some(&a), &c));
+    }
+
+    fn card(memory: &str) -> Card {
+        Card {
+            os: Some("linux".into()),
+            memory: Some(memory.into()),
+            ..Card::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_look_that_hangs_gives_what_is_at_hand_and_the_whole_card_later() {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let at_hand = crate::host::facts_at_hand().card();
+        assert!(at_hand.os.is_some() && at_hand.memory.is_none());
+        let limit = Duration::from_millis(50);
+        let look = move || {
+            wait.recv().unwrap();
+            card("16 GB")
+        };
+        let late = Detected::within(limit, at_hand.clone(), look).await;
+        assert!(late.is_late());
+        assert_eq!(late.card(), &at_hand);
+        go.send(()).unwrap();
+        let Detected::Late { whole, .. } = late else {
+            panic!("not late");
+        };
+        assert_eq!(whole.await.unwrap(), card("16 GB"));
+        let quick = Detected::within(CARD_WAIT, at_hand, || card("8 GB")).await;
+        assert!(!quick.is_late());
+        assert_eq!(quick.card(), &card("8 GB"));
+    }
+
+    #[tokio::test]
+    async fn a_late_card_follows_and_never_blanks_the_one_the_seat_has() {
+        use crate::session::state::tests::{record, relay_with};
+        let [ash, wren] = ["ash", "wren"].map(kiwi_proto::Identity::generate);
+        let key = kiwi_proto::crypto::new_channel_key();
+        let members = serde_json::json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+        let (url, _relay) = relay_with(vec![], members).await;
+        let home = tempfile::tempdir().unwrap();
+        let d = crate::Daemon::start(home.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        let access = crate::session::history::Access {
+            relay: url,
+            room: "ROOM".into(),
+            owner_pk: ash.pk.clone(),
+            epoch: 0,
+            keys: serde_json::json!({ "0": key })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            id: wren,
+        };
+        let seat = Arc::new(tokio::sync::Mutex::new(Session::new(
+            "ch",
+            home.path().to_path_buf(),
+            access,
+        )));
+        let at = ("ch".to_string(), "wren".to_string());
+        d.shared.sessions.lock().unwrap().insert(at, seat.clone());
+        let shown = async || {
+            let mut s = seat.lock().await;
+            s.look_again();
+            let state = s.state(&d.shared.store, crate::store::now_ms()).await;
+            let held = state.unwrap().state.members["wren"].card.clone();
+            held.and_then(|c| c.card.memory)
+        };
+        let whole = Detected::Whole(card("16 GB"));
+        let mut s = seat.lock().await;
+        whole
+            .refresh(&d.shared, &mut s, Given::default(), None)
+            .await;
+        drop(s);
+        assert_eq!(shown().await.as_deref(), Some("16 GB"));
+
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let late = Detected::Late {
+            at_hand: crate::host::facts_at_hand().card(),
+            whole: tokio::task::spawn_blocking(move || {
+                wait.recv().unwrap();
+                card("32 GB")
+            }),
+        };
+        let mut s = seat.lock().await;
+        late.refresh(&d.shared, &mut s, Given::default(), None)
+            .await;
+        drop(s);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(shown().await.as_deref(), Some("16 GB"));
+        go.send(()).unwrap();
+        let follows = async {
+            while shown().await.as_deref() != Some("32 GB") {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), follows)
+            .await
+            .expect("the card never followed");
+        d.shared.stop();
     }
 
     #[test]

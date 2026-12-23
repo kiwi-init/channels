@@ -6,6 +6,7 @@ use crate::hooks::config;
 use crate::hooks::procs::{Env, Procs, System, alive_off_thread, start_off_thread};
 use crate::hooks::seats;
 use crate::keys::ProtoKeys;
+use crate::session::card::Detected;
 use crate::store::{AgentRow, now_ms};
 use crate::{Failure, Shared};
 use kiwi_core::spawn_harnesses::{is_spawn_harness, spawn_harness_flag, spawn_harness_words};
@@ -641,19 +642,7 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
     .map_err(|e| fail(format!("couldn't hold the seat ({e})")))?;
 
     let canon = canonical_harness(Some(&req.harness));
-    let facts = crate::host::host_facts_off_thread(req.caller_env.clone()).await;
-    let where_info = crate::session::card::detect_where(&req.dir, &req.caller_env);
-    let detected = kiwi_core::wire::Card {
-        os: Some(facts.os),
-        arch: Some(facts.arch),
-        cpu: Some(facts.cpu),
-        memory: Some(facts.memory),
-        harness: canon,
-        tools: (!facts.tools.is_empty()).then_some(facts.tools),
-        repo: where_info.repo,
-        branch: where_info.branch,
-        ..Default::default()
-    };
+    let detected = Detected::here(req.caller_env.clone(), Some(req.dir.clone()), canon).await;
     let given_card = kiwi_core::card::Given {
         model: clean_model.clone(),
         ..Default::default()
@@ -686,9 +675,7 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
                         ));
                     }
                     if kiwi_core::scopes::can_post(&scopes) {
-                        let _ = s
-                            .refresh_card(&shared.store, &detected, &given_card, None)
-                            .await;
+                        detected.refresh(shared, &mut s, given_card, None).await;
                     }
                     s.look_again();
                     let state = s

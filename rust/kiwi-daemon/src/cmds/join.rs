@@ -22,6 +22,7 @@ use crate::hooks::config::{self, Binding, Config, s};
 use crate::hooks::here::{self, Here};
 use crate::hooks::procs::{self, Env, Tree};
 use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
+use crate::session::card::Detected;
 use crate::session::join as j;
 use crate::session::relay_api::{self, Answer, Call, Refusal};
 use crate::store::now_ms;
@@ -348,28 +349,6 @@ async fn detect_model(env: &Env, tree: &Tree<'_>, cwd: &Path, wait_ms: i64) -> O
             return found;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-}
-
-/// card.ts detectCard: this computer as far as it can tell, for the caller's folder.
-fn detect_card(
-    facts: crate::host::HostFacts,
-    env: &Env,
-    who: &Here,
-    cwd: &Path,
-    host: &str,
-) -> kiwi_core::wire::Card {
-    let w = crate::session::card::detect_where(cwd, env);
-    kiwi_core::wire::Card {
-        os: Some(facts.os),
-        arch: Some(facts.arch),
-        cpu: Some(facts.cpu),
-        memory: Some(facts.memory),
-        harness: detect_harness(env, who, host),
-        tools: (!facts.tools.is_empty()).then_some(facts.tools),
-        repo: w.repo,
-        branch: w.branch,
-        ..Default::default()
     }
 }
 
@@ -1342,15 +1321,15 @@ async fn join_code(
     let (mut id, existed) = j::load_identity(home, &room, &name).map_err(die)?;
     let mut created = !existed;
     let unpinned = model == "default";
-    let facts = crate::host::host_facts_off_thread(w.env.clone()).await;
-    let detected = detect_card(facts, &w.env, who, cwd, &w.host);
+    let harness = detect_harness(&w.env, who, &w.host);
+    let detected = Detected::here(w.env.clone(), Some(cwd.to_path_buf()), harness).await;
     let started = canonical_harness(
         arg(c, "harness")
             .map(|h| h.trim().to_lowercase())
             .or_else(|| var(&w.env, &["KIWI_HARNESS"]).map(str::to_lowercase))
             .as_deref(),
     );
-    let mut base = detected.clone();
+    let mut base = detected.card().clone();
     if base.harness.is_none() {
         base.harness = started.clone();
     }
@@ -1361,7 +1340,7 @@ async fn join_code(
     let card = kiwi_core::card::merge_card(&base, None, &given);
     let card_v = serde_json::to_value(&card).unwrap_or(json!({}));
     if !unpinned {
-        let harness = started.clone().or_else(|| detected.harness.clone());
+        let harness = started.clone().or_else(|| detected.card().harness.clone());
         if let Some(h) = harness {
             info.insert(
                 "runs".into(),
@@ -1732,7 +1711,7 @@ async fn join_code(
     }
     if may_post {
         let real = here::real_session(who);
-        let _ = s.refresh_card(store, &detected, &given, real).await;
+        detected.refresh(shared, &mut s, given, real).await;
     }
     f.err(&format!(
         "{} \"{alias}\" as {name} (key {})",

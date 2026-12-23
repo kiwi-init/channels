@@ -51,6 +51,8 @@ pub mod supervised;
 mod turn_reason;
 pub mod wake_log;
 mod wake_pane;
+#[cfg(windows)]
+mod win;
 pub mod worktree;
 
 use agent::{AgentHandle, Harness, NoHarness};
@@ -426,6 +428,26 @@ pub struct Daemon {
 
 pub(crate) fn log(line: impl AsRef<str>) {
     eprintln!("{} daemon: {}", store::now_ms(), line.as_ref());
+}
+
+const SLOW_STEP: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub(crate) async fn timed<T>(
+    say: &(dyn Fn(String) + Sync),
+    step: &str,
+    work: impl Future<Output = T>,
+) -> T {
+    let from = tokio::time::Instant::now();
+    let mut work = Box::pin(work);
+    tokio::select! {
+        biased;
+        done = &mut work => return done,
+        () = tokio::time::sleep(SLOW_STEP) => {}
+    }
+    say(format!("still {step} after {} s", SLOW_STEP.as_secs()));
+    let done = work.await;
+    say(format!("{step} took {:.1} s", from.elapsed().as_secs_f64()));
+    done
 }
 
 impl Daemon {
