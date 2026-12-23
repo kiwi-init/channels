@@ -113,6 +113,15 @@ impl Turns {
         tokio::spawn(async move { turns.when_it_may(&id, why, ask).await });
     }
 
+    fn after(&self, id: &str) {
+        let (turns, agent) = (self.clone(), id.to_string());
+        let home = self.home.clone();
+        self.runners
+            .after_turn(id, self.first_ms, home, move |why| {
+                turns.begin(agent, why, None)
+            });
+    }
+
     async fn when_it_may(&self, id: &str, why: Start, ask: Option<WakeAsk>) {
         let Some((channel, agent)) = split(id) else {
             return;
@@ -244,7 +253,11 @@ fn sync_runner_session(home: &std::path::Path, channel: &str, agent: &str, sessi
 impl Supervised {
     pub fn start(home: PathBuf, store: Store, runners: crate::runner_live::Runners) -> Supervised {
         let renudge_ms = knob("KIWI_RENUDGE_MS").unwrap_or(crate::runner_live::RENUDGE_MS);
-        Supervised::start_with(home, store, runners, renudge_ms)
+        let mut knobs = Knobs::default();
+        if let Some(ms) = knob("KIWI_TURN_STALL_MS") {
+            knobs.stall = std::time::Duration::from_millis(ms);
+        }
+        Supervised::start_with(home, store, runners, renudge_ms, knobs)
     }
 
     pub(crate) fn start_with(
@@ -252,11 +265,8 @@ impl Supervised {
         store: Store,
         runners: crate::runner_live::Runners,
         renudge_ms: u64,
+        knobs: Knobs,
     ) -> Supervised {
-        let mut knobs = Knobs::default();
-        if let Some(ms) = knob("KIWI_TURN_STALL_MS") {
-            knobs.stall = std::time::Duration::from_millis(ms);
-        }
         let (sup, events) = Supervisor::start(knobs);
         let active = Arc::new(Mutex::new(HashSet::new()));
         let ended = Arc::new(Notify::new());
@@ -509,15 +519,25 @@ async fn keep_sessions(
         match &e {
             SupEvent::Spawned { agent, .. } => runners.began(agent),
             SupEvent::Unanswered { agent, error } => runners.unanswered(agent, error),
+            SupEvent::Failed {
+                agent,
+                given_again: true,
+                ..
+            } => {
+                runners.stopped(agent, true);
+            }
+            SupEvent::Failed { agent, .. } | SupEvent::Stuck { agent, .. } => {
+                let blocked = runners.stopped(agent, false);
+                if blocked {
+                    turns.after(agent);
+                }
+            }
             _ => {}
         }
         if let SupEvent::Agent { agent, event } = &e {
             runners.event(agent, event);
             if matches!(event, AgentEvent::TurnEnd { .. }) {
-                let (turns, id) = (turns.clone(), agent.clone());
-                runners.after_turn(agent, turns.first_ms, home.clone(), move |why| {
-                    turns.begin(id, why, None)
-                });
+                turns.after(agent);
             }
         }
         if let Some((id, run, lost)) = lost_track(&e)
@@ -577,7 +597,7 @@ async fn keep_sessions(
                     append_agent_log(&home, name, &line);
                 }
             }
-            SupEvent::Failed { agent, error } => {
+            SupEvent::Failed { agent, error, .. } => {
                 if let Some((_, name)) = split(agent) {
                     append_agent_log(&home, name, &format!("harness didn't start: {error}"));
                 }
@@ -611,7 +631,7 @@ async fn keep_sessions(
                 );
                 continue;
             }
-            SupEvent::Failed { agent, error } => {
+            SupEvent::Failed { agent, error, .. } => {
                 eprintln!("daemon: {agent}'s harness didn't start: {error}");
                 continue;
             }

@@ -148,6 +148,7 @@ pub enum SupEvent {
     Failed {
         agent: AgentId,
         error: String,
+        given_again: bool,
     },
     /// The agent is gone from the supervisor.
     Ended {
@@ -336,6 +337,7 @@ struct Slot {
     fresh: bool,
     briefed: bool,
     unanswered: bool,
+    failed_starts: u32,
     run: Run,
     began: Instant,
     last: Instant,
@@ -345,6 +347,22 @@ struct Slot {
     quick_ends: u32,
     stalls: u32,
     pid: Option<u32>,
+}
+
+impl Slot {
+    fn revive(&mut self, agent: &AgentId, after: Duration) -> SupEvent {
+        self.reminder = None;
+        self.fresh |= self.session.is_none();
+        self.owed.iter_mut().for_each(Owed::forget_standing);
+        self.state = State::Reviving(Instant::now() + after);
+        SupEvent::Reviving {
+            agent: agent.clone(),
+            after,
+            resume: self.session.clone(),
+            fresh: self.fresh,
+            run: self.run,
+        }
+    }
 }
 
 enum Io {
@@ -445,6 +463,7 @@ impl Actor {
                     fresh: false,
                     briefed: false,
                     unanswered: false,
+                    failed_starts: 0,
                     run: self.last_run.next(),
                     began: now,
                     last: now,
@@ -647,6 +666,7 @@ impl Actor {
                 if let Some(slot) = self.slots.get_mut(agent) {
                     slot.state = State::Live(host);
                     slot.pid = Some(pid);
+                    slot.failed_starts = 0;
                 }
                 self.emit(SupEvent::Spawned {
                     agent: agent.clone(),
@@ -657,16 +677,26 @@ impl Actor {
                 });
             }
             Err(error) => {
+                let mut reviving = None;
                 if let Some(slot) = self.slots.get_mut(agent) {
-                    slot.state = State::Parked;
-                    slot.owed.clear();
-                    slot.reminder = None;
                     slot.run = self.last_run.next();
+                    if revive {
+                        slot.failed_starts += 1;
+                        reviving = Some(slot.revive(agent, knobs.backoff_for(slot.failed_starts)));
+                    } else {
+                        slot.state = State::Parked;
+                        slot.owed.clear();
+                        slot.reminder = None;
+                    }
                 }
                 self.emit(SupEvent::Failed {
                     agent: agent.clone(),
                     error,
+                    given_again: revive,
                 });
+                if let Some(reviving) = reviving {
+                    self.emit(reviving);
+                }
             }
         }
     }
@@ -1115,17 +1145,7 @@ impl Actor {
             } else {
                 knobs.backoff_for(slot.quick_ends.max(1))
             };
-            slot.reminder = None;
-            slot.fresh |= slot.session.is_none();
-            slot.owed.iter_mut().for_each(Owed::forget_standing);
-            slot.state = State::Reviving(Instant::now() + after);
-            events.push(SupEvent::Reviving {
-                agent: agent.clone(),
-                after,
-                resume: slot.session.clone(),
-                fresh: slot.fresh,
-                run: slot.run,
-            });
+            events.push(slot.revive(agent, after));
         }
         for e in events {
             self.emit(e);

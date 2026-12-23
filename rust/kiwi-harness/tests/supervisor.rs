@@ -1034,6 +1034,43 @@ async fn acp_and_pi_agents_run_through_the_supervisor() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn work_owed_outlives_a_restart_that_finds_no_program() {
+    let mut w = World::new("vanished", knobs());
+    let bin = w.dir.join("claude");
+    std::os::unix::fs::symlink(FAKE, &bin).unwrap();
+    let mut spec = w.spec(HarnessKind::Claude, "wren");
+    spec.bin = bin.clone();
+    w.sup.add("wren", Launch::Headless(spec), None);
+    w.sup
+        .brief("wren", "INSTRUCTIONS\n\nBOARD A\n\nUSER #crash", "BOARD A");
+    w.until("exit", |e| {
+        matches!(
+            e,
+            SupEvent::Agent {
+                event: AgentEvent::Exit { .. },
+                ..
+            }
+        )
+    })
+    .await;
+    std::fs::remove_file(&bin).unwrap();
+    for _ in 0..2 {
+        w.until("failure", |e| matches!(e, SupEvent::Failed { .. }))
+            .await;
+        w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+            .await;
+        w.remind("wren", told("BOARD B"));
+    }
+    std::os::unix::fs::symlink(FAKE, &bin).unwrap();
+    assert!(ok(&w.answer("wren").await));
+    let said = w.said("wren").join("\n");
+    let count = |what: &str| said.matches(what).count();
+    assert_eq!((count("INSTRUCTIONS"), count("USER")), (1, 1), "{said}");
+    assert_eq!((count("BOARD A"), count("BOARD B")), (0, 1), "{said}");
+    assert_eq!(w.sup.status().await[0].owed, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_harness_that_cant_start_is_reported() {
     let mut w = World::new("missing", knobs());
     let mut spec = w.spec(HarnessKind::Claude, "wren");

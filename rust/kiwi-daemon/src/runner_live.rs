@@ -224,6 +224,24 @@ impl Runners {
         self.heard(id, &AgentEvent::turn_failed(error), true);
     }
 
+    pub fn stopped(&self, id: &str, given_again: bool) -> bool {
+        let (act, blocked) = {
+            let mut all = self.live.lock().unwrap();
+            let Some(l) = all.get_mut(id) else {
+                return false;
+            };
+            l.busy = false;
+            if !given_again {
+                let given = std::mem::take(&mut l.given);
+                l.held.splice(0..0, given);
+                l.missed = true;
+            }
+            (activity(l, "unknown", None), l.blocked.is_some())
+        };
+        self.report(id, act);
+        blocked
+    }
+
     /// One event from the agent's harness.
     pub fn event(&self, id: &str, e: &AgentEvent) {
         self.heard(id, e, false);

@@ -396,6 +396,10 @@ struct Scene {
 
 impl Scene {
     async fn start(said: &str, first_ms: u64) -> Scene {
+        Scene::start_with(said, first_ms, kiwi_harness::Knobs::default()).await
+    }
+
+    async fn start_with(said: &str, first_ms: u64, knobs: kiwi_harness::Knobs) -> Scene {
         let [ash, wren, bee] = ["ash", "wren", "bee"].map(Identity::generate);
         let key = kiwi_proto::crypto::new_channel_key();
         let members = json!([
@@ -447,6 +451,7 @@ impl Scene {
             daemon.shared.store.clone(),
             runners.clone(),
             first_ms,
+            knobs,
         );
         let watching = tempfile::tempdir().unwrap();
         let watcher = Watcher {
@@ -542,6 +547,17 @@ impl Scene {
     fn limit(&self) -> Option<Value> {
         let s = self.hosted.state.lock().unwrap();
         s.activity.as_ref().and_then(|a| a.get("limit").cloned())
+    }
+
+    fn runs(&mut self, harness: &str, script: &str) {
+        let script = script.replace("DIR", &self.work.path().to_string_lossy());
+        std::fs::write(self.ask.bin.as_ref().unwrap(), script).unwrap();
+        self.ask.harness = harness.into();
+    }
+
+    fn agent_log(&self) -> String {
+        let log = self.home.path().join("agents/logs/wren.log");
+        std::fs::read_to_string(log).unwrap_or_default()
     }
 
     fn asks(&self) -> Vec<String> {
@@ -892,6 +908,111 @@ printf '%s\n' "$line" >> DIR/asked
     assert_eq!(asks.len(), 2, "{asks:#?}");
     assert_eq!(asks[1].matches("Time to stand up").count(), 1, "{asks:#?}");
     assert!(!asks[1].contains("last turn failed"), "{asks:#?}");
+    s.stop();
+}
+
+fn quick() -> kiwi_harness::Knobs {
+    kiwi_harness::Knobs {
+        stall: Duration::from_millis(400),
+        grace: Duration::from_millis(200),
+        backoff: Duration::from_millis(200),
+        backoff_max: Duration::from_millis(400),
+        fresh_after: 100,
+        ..kiwi_harness::Knobs::default()
+    }
+}
+
+const CODEX: &str = r#"#!/bin/sh
+echo $$ > DIR/pid
+while read -r line; do
+  if [ -e DIR/silent ]; then continue; fi
+  id=$(printf '%s' "$line" | grep -o '"id":[^,}]*' | head -n 1)
+  case "$line" in
+    *'"method":"initialize"'*) echo "{$id,\"result\":{}}" ;;
+    *'"method":"thread/'*) echo "{$id,\"result\":{\"thread\":{\"id\":\"th-1\"}}}" ;;
+    *'"method":"turn/start"'*)
+      echo x >> DIR/turns
+      echo "{$id,\"result\":{\"turn\":{\"id\":\"tu\"}}}"
+      how='"status":"completed"'
+      if [ -e DIR/bad ]; then how='"status":"failed","error":{"message":"Claude usage limit reached"}'; fi
+      echo "{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"th-1\",\"turn\":{\"id\":\"tu\",$how}}}" ;;
+  esac
+done
+"#;
+
+#[tokio::test]
+async fn a_blocked_agent_whose_restarts_hang_until_it_is_stuck_can_still_be_woken() {
+    let mut s = Scene::start_with("", 60_000, quick()).await;
+    s.runs("codex", CODEX);
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    assert_eq!(s.turns(), 1);
+    s.mark("silent");
+    s.kill_agent();
+    s.watcher.until("is stuck.**").await;
+    assert!(!s.runners.busy("ch/wren"));
+    assert!(s.limit().is_some(), "a hang is no success");
+
+    std::fs::remove_file(s.work.path().join("silent")).unwrap();
+    s.mend();
+    let ash = s.ash.clone();
+    s.ch.tell_wren(&ash, "I raised the limit").await;
+    s.wake();
+    s.watcher.until("works again.**").await;
+    assert_eq!(s.turns(), 2);
+    assert_eq!(s.limit(), None);
+    assert_eq!(s.watcher.letters().await.len(), 2);
+    s.stop();
+}
+
+const PI: &str = r#"#!/bin/sh
+while read -r line; do
+  id=$(printf '%s' "$line" | grep -o '"id":[^,}]*' | head -n 1)
+  case "$line" in
+    *'"type":"get_state"'*) echo "{\"type\":\"response\",$id,\"success\":true,\"data\":{\"sessionId\":\"s1\"}}" ;;
+    *'"type":"prompt"'*)
+      printf '%s\n' "$line" >> DIR/asked
+      if [ -e DIR/vanishes ]; then rm DIR/vanishes; mv "$0" DIR/gone; exit 3; fi
+      echo "{\"type\":\"response\",$id,\"success\":true,\"data\":{}}"
+      if [ -e DIR/bad ]; then echo '{"type":"message_update","assistantMessageEvent":{"type":"error","reason":"Claude usage limit reached"}}'; fi
+      echo '{"type":"agent_settled"}' ;;
+  esac
+done
+"#;
+
+#[tokio::test]
+async fn a_schedule_survives_an_exit_and_a_restart_that_finds_no_program() {
+    let mut s = Scene::start_with("", 100, quick()).await;
+    s.runs("pi", PI);
+    s.read_up_to(4);
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    s.read_all().await;
+    s.mark("vanishes");
+    s.wake_for("Time to stand up").await;
+    s.until_asked(2).await;
+    for _ in 0..200 {
+        if s.agent_log().matches("harness didn't start").count() > 1 {
+            break;
+        }
+        pause(25).await;
+    }
+    assert!(s.agent_log().contains("harness didn't start"));
+
+    s.mend();
+    let bin = s.ask.bin.clone().unwrap();
+    std::fs::rename(s.work.path().join("gone"), bin).unwrap();
+    let ash = s.ash.clone();
+    s.ch.tell_wren(&ash, "it is installed again").await;
+    s.ask.why = UNREAD_MESSAGES.into();
+    s.ask.unread = 1;
+    s.wake();
+    s.watcher.until("works again.**").await;
+    s.read_all().await;
+    pause(800).await;
+    let after = s.asks().split_off(2).join("\n");
+    assert_eq!(after.matches("Time to stand up").count(), 1, "{after}");
+    assert_eq!(s.watcher.letters().await.len(), 2);
     s.stop();
 }
 
