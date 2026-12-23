@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FLOWS, MAC, PHONE } from "./ci-flows.ts";
 import { noteLine, shouldKill, SILENT_MS, verdict, watching } from "./ci-watchdog.ts";
-import { GRACE_MS, stopOwned } from "./ci-owned.ts";
+import { GRACE_MS, ledgersIn, removeTree, stopOwned } from "./ci-owned.ts";
 
 const [group = "", ...extra] = process.argv.slice(2);
 const all = [...new Glob("test/*.test.ts").scanSync(), ...new Glob("ui/src/**/*.test.{ts,tsx}").scanSync(), ...new Glob("packages/*/src/**/*.test.{ts,tsx}").scanSync()].sort();
@@ -45,14 +45,14 @@ if (missing.length) {
 function tmpBehindSymlink(): { dir: string; cleanup: () => void } {
   const tmp = resolve(tmpdir());
   const real = mkdtempSync(join(tmp, "kiwi-tmp-"));
-  if (realpathSync(tmp) !== tmp) return { dir: real, cleanup: () => rmSync(real, { recursive: true, force: true }) };
+  if (realpathSync(tmp) !== tmp) return { dir: real, cleanup: () => removeTree(real) };
   const link = `${real}.link`;
   symlinkSync(real, link);
   return {
     dir: link,
     cleanup: () => {
       rmSync(link, { force: true });
-      rmSync(real, { recursive: true, force: true });
+      removeTree(real);
     },
   };
 }
@@ -64,7 +64,7 @@ const proc = Bun.spawn(["bun", "test", "--parallel", ...files.map((f) => `./${f}
   env: { ...inherited, TMPDIR: tmp.dir },
 });
 const stopRun = async (): Promise<void> => {
-  for (const ledger of new Glob("kiwi-test-harness-*/spawns.jsonl").scanSync({ cwd: tmp.dir, absolute: true })) await stopOwned(ledger, 0, { sweep: true });
+  for (const ledger of ledgersIn(tmp.dir)) await stopOwned(ledger, 0, { sweep: true });
 };
 let stopping = false;
 for (const [sig, exitCode] of [

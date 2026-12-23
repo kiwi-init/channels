@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { type Proc, procOf, procTable } from "../src/daemon/procs.ts";
 
 export const LEDGER_ENV = "KIWI_TEST_SPAWNS";
@@ -7,6 +8,8 @@ export const OWNER_ENV = "KIWI_TEST_OWNER";
 export const GRACE_MS = 2_000;
 const KILLED_MS = 1_000;
 const POLL_MS = 50;
+const REMOVE_TRIES = 20;
+export const HARNESS_DIR = "kiwi-test-harness-";
 
 type Entry = { pid: number; start: string | null; group: boolean };
 
@@ -133,6 +136,17 @@ export async function stopOwned(path = process.env[LEDGER_ENV], from = 0, option
     await Bun.sleep(POLL_MS);
   }
   return [...termed];
+}
+
+export function ledgersIn(dir: string): string[] {
+  return readdirSync(dir)
+    .filter((name) => name.startsWith(HARNESS_DIR))
+    .map((name) => join(dir, name, "spawns.jsonl"));
+}
+
+export function removeTree(dir: string, remove: (dir: string) => void = (d) => rmSync(d, { recursive: true, force: true })): void {
+  for (let i = 0; i < REMOVE_TRIES && existsSync(dir); i++) remove(dir);
+  if (existsSync(dir)) throw new Error(`${dir} is still there after ${REMOVE_TRIES} removals`);
 }
 
 if (import.meta.main) {

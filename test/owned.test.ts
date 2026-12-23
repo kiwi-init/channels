@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
-import { GRACE_MS, running, stopOwned } from "../scripts/ci-owned.ts";
+import { GRACE_MS, removeTree, running, stopOwned } from "../scripts/ci-owned.ts";
 import { ledgerSize, spawnOwned } from "./owned.ts";
 
 setDefaultTimeout(60_000);
@@ -101,6 +101,18 @@ test("a parallel run under scripts/ci-tests.ts stopped by SIGINT or SIGTERM leav
     expect({ signal, sentinel: running(sentinel.pid) }).toEqual({ signal, sentinel: true });
     sentinel.kill();
   }
+});
+
+test("removing a run's temp root goes on until it is gone, and says so when it can't: a removal that meets another one can return early without an error", () => {
+  const root = join(dir, "half-removed");
+  mkdirSync(join(root, "kept"), { recursive: true });
+  let calls = 0;
+  removeTree(root, (d) => {
+    if (++calls === 2) rmSync(d, { recursive: true, force: true });
+  });
+  expect({ calls, left: existsSync(root) }).toEqual({ calls: 2, left: false });
+  mkdirSync(root);
+  expect(() => removeTree(root, () => {})).toThrow("is still there");
 });
 
 const fields = (node: unknown): Record<string, unknown> => (node && typeof node === "object" && !Array.isArray(node) ? Object.fromEntries(Object.entries(node)) : {});
