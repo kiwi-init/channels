@@ -41,6 +41,14 @@ pub async fn unread_text(
     let me = s.me().to_string();
     let wakes = DocWakes::new(&s.home, &s.alias, &me);
     let docs = wakes.pending();
+    let gone = u.gone.map(crate::session::behind::gone_note);
+    let max = max - gone.as_deref().map_or(0, |g| len(g) + 1);
+    if gone.is_some() && max <= 0 {
+        return Ok(UnreadText {
+            text: String::new(),
+            messages: 0,
+        });
+    }
     let t = text::unread_text(&u.messages, &docs, &u.state, &me, mc, max, now);
     if t.messages == u.messages.len() {
         s.commit(store, &u, None).await;
@@ -52,9 +60,17 @@ pub async fn unread_text(
     let shown: Vec<String> = docs[..t.docs].iter().map(|w| w.block.clone()).collect();
     let _ = wakes.tell(&shown);
     Ok(UnreadText {
-        text: t.text,
+        text: joined_lines(gone, t.text),
         messages: t.messages,
     })
+}
+
+fn joined_lines(gone: Option<String>, text: String) -> String {
+    match gone {
+        Some(gone) if text.is_empty() => gone,
+        Some(gone) => format!("{gone}\n{text}"),
+        None => text,
+    }
 }
 
 /// answer.ts seatBudget: the context budget split across the seats one hook serves.

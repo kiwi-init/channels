@@ -2014,12 +2014,13 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();
     let mut lines: Vec<String> = u
-        .messages
-        .iter()
-        .map(|m| {
+        .gone
+        .map(crate::session::behind::gone_note)
+        .into_iter()
+        .chain(u.messages.iter().map(|m| {
             let trust = u.state.trust.get(&m.seq).copied();
             kiwi_core::format::delivered_message(m, "channels", trust, Some(&u.state), Some(&me))
-        })
+        }))
         .collect();
     let mut data = serde_json::to_value(&u.messages).map_err(|e| fail(e.to_string()))?;
     // A browser handoff's link is the person's alone: it stays out of every printed view.

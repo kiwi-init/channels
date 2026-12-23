@@ -256,6 +256,9 @@ pub(crate) async fn hand(
     let mut n = 0;
     let mut last_ok: Option<i64> = None;
     let mut failed = false;
+    if let (None, Some(gone)) = (hook, u.gone) {
+        f.line(&crate::session::behind::gone_note(gone));
+    }
     for m in &u.messages {
         match hook {
             None => {

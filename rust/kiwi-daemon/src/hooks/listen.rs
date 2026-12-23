@@ -666,6 +666,10 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
         let me = s.me().to_string();
         let mc = seat.mc.as_str();
         let head = listen_head(&seat.alias, mc, share, !u.messages.is_empty());
+        let head = match u.gone {
+            Some(gone) => format!("{head}\n{}", crate::session::behind::gone_note(gone)),
+            None => head,
+        };
         let waits = kiwi_core::format::handed_note(&u.state, &me, mc, &[], now);
         let items: Vec<_> = u
             .messages

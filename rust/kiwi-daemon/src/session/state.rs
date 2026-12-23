@@ -3,6 +3,7 @@
 //! through it. It keeps the decrypted log (cached in kiwi.db), the fold base, the
 //! rooms and guard floors, and folds them with kiwi-core.
 
+use super::behind::{Behind, CaughtUp, only_for_me};
 use super::history::{self, Access};
 use super::receive::Reader;
 use super::relay_api::Refusal;
@@ -73,6 +74,7 @@ pub struct Session {
     seen: Option<crate::live::Probe>,
     /// The stream's roster/info changes this session's roster and floors were read at.
     changes_at: Option<u64>,
+    pub(super) behind: Behind,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -87,6 +89,8 @@ pub struct Unread {
     pub state: ChannelState,
     since: i64,
     held: Option<i64>,
+    pub gone: Option<(i64, i64)>,
+    for_me: bool,
 }
 
 impl Unread {
@@ -134,6 +138,7 @@ impl Session {
             live: None,
             seen: None,
             changes_at: None,
+            behind: Behind::default(),
         }
     }
 
@@ -262,6 +267,7 @@ impl Session {
             && let Some(whole) = self.whole_log(now).await
         {
             self.base = None;
+            self.behind = Behind::default();
             self.saved = last_seq(&whole);
             let _ = store.log_replace(&room, &to_values(&whole));
             let _ = store.base_drop(&room);
@@ -323,6 +329,7 @@ impl Session {
             if gap {
                 self.partial = true;
                 self.base = None;
+                self.behind = Behind::default();
                 let _ = store.base_drop(&room);
             } else if let Some(f) = fetched {
                 let _ = store.base_keep(&room, &kiwi_core::base_wire::to_wire(&f));
@@ -509,6 +516,7 @@ impl Session {
             self.healed = true;
             let _ = store.base_drop(&self.room());
             self.base = None;
+            self.behind = Behind::default();
             self.look_again();
             messages = self.sync(store, now).await?;
         }
@@ -593,7 +601,9 @@ impl Session {
             .filter(|m| m.seq > read_to && m.seq <= older.n && !seen.contains(&m.seq))
             .cloned()
             .collect();
-        let kept = &unread[unread.len().saturating_sub(UNREAD_KEPT)..];
+        let (dropped, kept) = unread.split_at(unread.len().saturating_sub(UNREAD_KEPT));
+        self.behind
+            .trimmed(since, read_to, dropped.last().map(|m| m.seq));
         let mut next: Vec<Message> = kept.to_vec();
         next.extend(log.into_iter().filter(|m| m.seq > older.n));
         self.base = Some(older);
@@ -612,6 +622,14 @@ impl Session {
         use kiwi_core::agent_state::{narrows, wants};
         let since = self.cursor(store).await?;
         let View { messages, state } = self.state(store, now).await?;
+        let CaughtUp {
+            messages,
+            held: held_below,
+            gone,
+            told,
+        } = self
+            .catch_up(store, messages, &state, since, d, now)
+            .await?;
         let me = self.me().to_string();
         let seen = store
             .seen_read(&self.home, &self.alias, &me)
@@ -633,11 +651,16 @@ impl Session {
         } else {
             None
         };
+        if told && unread.is_empty() && gone.is_none() {
+            let _ = store.told_write(&self.access.room, &me, state.head);
+        }
         Ok(Unread {
             messages: unread,
             state,
             since,
-            held,
+            held: held_below.into_iter().chain(held).min(),
+            gone,
+            for_me: only_for_me(d),
         })
     }
 
@@ -666,12 +689,19 @@ impl Session {
         let ahead: Vec<i64> = shown.iter().map(|m| m.seq).filter(|s| *s > up_to).collect();
         let me = self.me().to_string();
         let _ = store.cursor_write(&self.home, &self.alias, &me, up_to);
+        if u.for_me && reach > up_to {
+            let _ = store.told_write(&self.access.room, &me, reach);
+        }
         if !ahead.is_empty() {
             let _ = store.seen_mark(&self.home, &self.alias, &me, &ahead);
         }
         if let Some(l) = last {
             self.mark_read(l).await;
         }
+    }
+
+    pub(super) fn hold(&mut self, log: Vec<Message>) {
+        self.log = Some(log);
     }
 
     /// Whether this session's view lost older messages to a gap the relay couldn't fill.
