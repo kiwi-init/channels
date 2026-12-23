@@ -1,6 +1,3 @@
-//! Why an agent's turns fail, in Kiwi's own words: what a provider writes stays in the agent's
-//! log on its computer, and only one of these fixed reasons reaches the channel.
-
 use jiff::Timestamp;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -163,16 +160,12 @@ fn notice(said: &str) -> bool {
             && clause.ends_with(" limit")
             && NOTICE_STARTS.iter().any(|s| clause.starts_with(s)))
 }
-
-/// The usage limit a turn hit when the provider's notice came as the whole answer.
 pub(crate) fn limit_in_answer(said: Option<&str>, now: i64) -> Option<Reason> {
     let said = said.filter(|s| notice(s))?;
     Some(Reason::Limit {
         until: until(said, now),
     })
 }
-
-/// Why a turn failed, and whether that is a spent allowance, which no quick retry can fix.
 pub(crate) fn why_failed(error: Option<&str>, now: i64) -> (Reason, bool) {
     let text = error.unwrap_or_default();
     let low = plain(text);

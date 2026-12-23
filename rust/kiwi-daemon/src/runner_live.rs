@@ -293,16 +293,14 @@ impl Runners {
             .await
             .map_err(|e| e.text())?;
         let there = view.messages.iter().any(|m| m.from == agent && m.id == cid);
-        let ((to, text), tried) = {
+        let (to, text) = {
             let mut all = self.live.lock().unwrap();
             let Some(next) = all.get_mut(id).and_then(|l| l.news_front(cid)) else {
                 return Ok(());
             };
-            let letter = next
-                .letter
+            next.letter
                 .get_or_insert_with(|| (to, news.text(agent, &w.owes)))
-                .clone();
-            (letter, std::mem::replace(&mut next.tried, true))
+                .clone()
         };
         let sent = if there {
             Ok(0)
@@ -329,9 +327,14 @@ impl Runners {
         };
         if let SendError::Rejected(_) = &e {
             next.letter = None;
-            next.tried = tried;
         }
         Err(e.text())
+    }
+
+    pub fn covered(&self, id: &str, person: Option<i64>) {
+        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
+            l.person_tried = l.person_tried.max(person);
+        }
     }
 
     pub fn may_try(&self, id: &str, person: Option<i64>, first_ms: u64) -> Try {
@@ -657,7 +660,6 @@ struct Pending {
     cid: String,
     news: News,
     letter: Option<(String, String)>,
-    tried: bool,
 }
 
 impl News {
@@ -743,15 +745,10 @@ impl Live {
     }
 
     fn queue(&mut self, news: News) -> bool {
-        if self.news.back().is_some_and(|last| !last.tried) {
-            self.news.pop_back();
-            return false;
-        }
         self.news.push_back(Pending {
             cid: crate::session::send::random_b64(16),
             news,
             letter: None,
-            tried: false,
         });
         !std::mem::replace(&mut self.telling, true)
     }

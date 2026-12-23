@@ -81,18 +81,14 @@ fn an_interrupted_turn_counts_neither_way_whatever_the_agent_said() {
 }
 
 #[test]
-fn news_nobody_heard_yet_cancels_out_and_news_maybe_heard_does_not() {
-    let news = || blocked("no", None).unwrap();
+fn a_recovery_waits_behind_the_blockage_nobody_heard_of_yet() {
+    let blocked = blocked("no", None).unwrap();
+    let works = News::Works { fails: 1 };
     let mut l = Live::default();
-    assert!(l.queue(news()));
-    assert!(!l.queue(News::Works { fails: 1 }));
-    assert!(l.news.is_empty());
-    l.queue(news());
-    l.news[0].tried = true;
-    l.queue(News::Works { fails: 1 });
-    assert_eq!(l.news.len(), 2);
-    l.queue(news());
-    assert_eq!(l.news.len(), 1);
+    assert!(l.queue(blocked.clone()));
+    assert!(!l.queue(works.clone()));
+    let news: Vec<News> = l.news.iter().map(|p| p.news.clone()).collect();
+    assert_eq!(news, [blocked, works]);
 }
 
 #[test]
@@ -295,6 +291,7 @@ struct Scene {
     bee: Identity,
     daemon: crate::Daemon,
     sup: Supervised,
+    runners: Runners,
     hosted: crate::agent::AgentHandle,
     watcher: Watcher,
     ask: WakeAsk,
@@ -356,7 +353,7 @@ impl Scene {
         let sup = Supervised::start_with(
             home.path().to_path_buf(),
             daemon.shared.store.clone(),
-            runners,
+            runners.clone(),
             first_ms,
         );
         let watching = tempfile::tempdir().unwrap();
@@ -381,6 +378,7 @@ impl Scene {
             bee,
             daemon,
             sup,
+            runners,
             hosted,
             watcher,
             ask,
@@ -399,6 +397,14 @@ impl Scene {
         store
             .cursor_write(self.home.path(), "ch", "wren", seq)
             .unwrap();
+    }
+
+    async fn read_all(&mut self) {
+        self.watcher.session.look_again();
+        let log = self.watcher.session.sync(&self.watcher.store, 5_000).await;
+        self.read_up_to(log.unwrap().iter().map(|m| m.seq).max().unwrap());
+        let w = self.runners.wanted("ch", "wren").await.unwrap();
+        assert_eq!(w.unread, 0);
     }
 
     fn wake(&self) {
@@ -487,7 +493,7 @@ async fn an_agent_whose_turns_all_fail_is_blocked_told_once_and_back_after_a_goo
 #[tokio::test]
 async fn an_agent_that_read_its_work_before_failing_is_still_held_and_tried_again() {
     let ends = crate::store::now_ms() / 1000 + 86_400;
-    let mut s = Scene::start(&format!("Claude usage limit reached|{ends}"), 100).await;
+    let mut s = Scene::start(&format!("Claude usage limit reached|{ends}"), 250).await;
     s.read_up_to(4);
     s.wake();
     let blocked = s.watcher.until("can't work right now").await;
@@ -499,12 +505,33 @@ async fn an_agent_that_read_its_work_before_failing_is_still_held_and_tried_agai
     s.wake();
     pause(300).await;
     assert_eq!(s.turns(), 1, "the hold outlives the work it read");
-    s.read_up_to(5);
+    s.read_all().await;
 
     s.mend();
     s.watcher.until("works again.**").await;
     assert_eq!(s.turns(), 2, "tried again with nothing unread");
     assert_eq!(s.limit(), None);
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_persons_message_the_first_turn_already_had_gives_no_early_try() {
+    let mut s = Scene::start("Claude usage limit reached", 1_000).await;
+    let (ash, bee) = (s.ash.clone(), s.bee.clone());
+    s.ch.tell_wren(&ash, "start with the tray").await;
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    assert_eq!(s.turns(), 1);
+
+    s.ch.tell_wren(&bee, "and this").await;
+    s.wake();
+    pause(500).await;
+    assert_eq!(s.turns(), 1, "only the agent's message is new, so it waits");
+
+    s.ch.tell_wren(&ash, "I raised the limit").await;
+    s.wake();
+    pause(500).await;
+    assert_eq!(s.turns(), 2, "a new one from a person tries it");
     s.stop();
 }
 
@@ -533,5 +560,35 @@ async fn the_lead_hears_it_once_and_alone_when_posts_and_answers_get_lost() {
     pause(8_000).await;
     assert_eq!(s.watcher.letters().await.len(), 1);
     assert_eq!(s.turns(), 1);
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_blockage_that_ended_before_any_post_got_through_is_still_told_in_order() {
+    let mut s = Scene::start("Claude usage limit reached", 50).await;
+    s.read_up_to(4);
+    s.line(Line::NoPosts);
+    s.wake();
+    for _ in 0..200 {
+        if s.limit().is_some() {
+            break;
+        }
+        pause(5).await;
+    }
+    assert!(s.limit().is_some());
+    s.mend();
+    for _ in 0..600 {
+        if s.limit().is_none() {
+            break;
+        }
+        pause(50).await;
+    }
+    assert_eq!(s.limit(), None);
+    assert!(s.watcher.letters().await.is_empty());
+    s.line(Line::Open);
+    s.watcher.until("works again.**").await;
+    let letters = s.watcher.letters().await;
+    assert_eq!(letters.len(), 2);
+    assert!(letters[0].seq < letters[1].seq);
     s.stop();
 }

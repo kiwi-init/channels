@@ -360,7 +360,17 @@ impl Harness for Supervised {
         }
         self.runners
             .delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
-        self.sup.deliver(id, nudge(&ask));
+        if !ask.headless {
+            self.sup.deliver(id, nudge(&ask));
+            return Ok(());
+        }
+        let (sup, runners) = (self.sup.clone(), self.runners.clone());
+        tokio::spawn(async move {
+            if let Some(w) = runners.wanted(&ask.channel, &ask.agent).await {
+                runners.covered(&id, w.person);
+            }
+            sup.deliver(id, nudge(&ask));
+        });
         Ok(())
     }
 
