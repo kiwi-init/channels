@@ -54,6 +54,7 @@ struct Live {
     failed: bool,
     key: Option<(Option<i64>, usize)>,
     tries: u32,
+    nudged: Option<i64>,
     /// Bumped on every delivery, so a re-nudge timer set before it stands down.
     generation: u64,
 }
@@ -655,12 +656,6 @@ impl Runners {
         self.live.lock().unwrap().remove(id);
     }
 
-    pub fn found_lead(&self, channel: &str, agent: &str, lead: bool) {
-        if let Some(h) = self.shared().and_then(|s| s.agent(channel, agent)) {
-            h.found_lead(lead);
-        }
-    }
-
     pub(crate) fn shared(&self) -> Option<Arc<Shared>> {
         self.shared.get()?.upgrade()
     }
@@ -796,6 +791,7 @@ impl Live {
         let person = now.map(|w| w.person).unwrap_or_default();
         let when = match why {
             Start::First => Try::Now,
+            Start::Messages | Start::Doc if self.knows_of(now) => Try::Later,
             Start::Messages | Start::Doc | Start::Due(_) => self.may_try(person, first_ms, at),
             Start::Again(generation) => match now {
                 Some(w)
@@ -837,8 +833,16 @@ impl Live {
         }
         if when == Try::Now {
             self.person_tried = self.person_tried.with(person);
+            if *why != Start::First {
+                self.nudged = now.and_then(|w| w.latest);
+            }
         }
         when
+    }
+
+    fn knows_of(&self, now: Option<&Wanted>) -> bool {
+        let latest = now.and_then(|w| w.latest);
+        self.busy && self.blocked.is_none() && latest.is_some() && latest <= self.nudged
     }
 
     fn may_try(&mut self, person: Heard, first_ms: u64, now: Instant) -> Try {

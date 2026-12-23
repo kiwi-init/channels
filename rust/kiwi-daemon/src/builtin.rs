@@ -662,7 +662,7 @@ pub fn spec_of(row: &AgentRow) -> AgentSpec {
         bin: None,
         extra_env: Vec::new(),
         headless: row.harness != "none",
-        lead: None,
+        lead: false,
         initial_since: 0,
     }
 }

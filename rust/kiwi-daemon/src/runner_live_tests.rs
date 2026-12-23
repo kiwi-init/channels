@@ -1149,30 +1149,119 @@ fn what_is_held_during_a_try_is_owed_a_turn_after_it() {
 }
 
 #[tokio::test]
-async fn a_restored_agent_that_read_everything_starts_no_turn_and_learns_who_leads() {
+async fn a_look_that_finds_nothing_starts_no_turn_and_one_with_a_message_starts_it_cold() {
     let mut s = Scene::start("", 60_000).await;
     s.mend();
     s.read_all().await;
-    assert_eq!(s.hosted.leads(), None);
     s.ask.unread = 8_228;
     s.wake();
     pause(400).await;
     assert_eq!(s.turns(), 0, "nothing waits for it");
     assert!(!s.sup.is_live("ch", "wren"));
-    assert_eq!(s.hosted.leads(), Some(false));
 
     let ash = s.ash.clone();
     s.ch.tell_wren(&ash, "one more").await;
     s.wake();
     s.until_asked(1).await;
     assert!(s.last_ask().contains("A message waits for you"));
+    assert!(s.last_ask().contains("--for-me"));
     assert!(s.sup.is_live("ch", "wren"));
+    s.stop();
+}
 
-    let ev = json!({ "op": "role.set", "member": "wren", "role": "lead" });
-    s.ch.event(&ash, ev).await;
+#[tokio::test]
+async fn who_a_message_is_for_is_decided_by_the_one_rule_for_an_agent_and_for_the_lead() {
+    let mut s = Scene::start("", 60_000).await;
+    s.mend();
+    let ash = s.ash.clone();
+    let role =
+        |member: &str, role: &str| json!({ "op": "role.set", "member": member, "role": role });
+    s.ch.event(&ash, role("wren", "reviewer")).await;
+    let mut asked = 0;
+    for (lead, to, body, wakes) in [
+        (false, json!(["*"]), "everyone", true),
+        (false, json!(["role:reviewer"]), "all reviewers", true),
+        (false, json!(["bee"]), "ask @wren too", true),
+        (false, json!(["bee"]), "only you", false),
+        (false, json!([]), "in general", false),
+        (true, json!([]), "in general", true),
+        (true, json!(["bee"]), "only you", false),
+    ] {
+        if lead {
+            s.ch.event(&ash, role("wren", "lead")).await;
+        }
+        s.read_all().await;
+        s.ch.send(&ash, json!({ "kind": "msg", "body": body, "to": to }))
+            .await;
+        s.wake();
+        if wakes {
+            asked += 1;
+            s.until_asked(asked).await;
+            assert_eq!(s.last_ask().contains("--for-me"), !lead, "{to} {body}");
+        }
+        pause(300).await;
+        assert_eq!(s.asks().len(), asked, "lead: {lead}, to {to}: {body}");
+    }
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_look_that_fails_starts_no_turn_and_is_tried_again_until_it_can_tell() {
+    let mut s = Scene::start("", 600).await;
+    s.mend();
+    s.read_all().await;
+    s.line(Line::Cut);
     s.wake();
+    pause(700).await;
+    assert_eq!(s.turns(), 0, "it can't know whether something waits");
+    s.line(Line::Open);
+    pause(1_500).await;
+    assert_eq!(s.turns(), 0, "nothing waits");
+
+    s.line(Line::Cut);
+    let ash = s.ash.clone();
+    s.wake();
+    pause(200).await;
+    let lead = json!({ "op": "role.set", "member": "wren", "role": "lead" });
+    s.ch.event(&ash, lead).await;
+    s.ch.send(&ash, json!({ "kind": "msg", "body": "for the lead" }))
+        .await;
+    s.wake_for("Time to stand up").await;
+    s.until_asked(1).await;
+    assert!(s.last_ask().contains("Time to stand up"));
+    pause(400).await;
+    assert_eq!(s.turns(), 1, "a schedule needs no relay, a message does");
+    s.line(Line::Open);
     s.until_asked(2).await;
-    assert_eq!(s.hosted.leads(), Some(true));
+    pause(400).await;
+    assert_eq!(
+        s.turns(),
+        2,
+        "one turn, once it can tell, with no new message"
+    );
+    assert!(s.last_ask().contains("`kiwi listen --now`"));
+    s.stop();
+}
+
+#[tokio::test]
+async fn two_looks_at_the_same_message_start_one_turn() {
+    let mut s = Scene::start("", 60_000).await;
+    s.mend();
+    s.mark("slow");
+    s.wake();
+    s.wake();
+    s.until_asked(1).await;
+    s.wake();
+    s.wake();
+    pause(400).await;
+    assert_eq!(s.asks().len(), 1);
+
+    let ash = s.ash.clone();
+    s.ch.tell_wren(&ash, "one more").await;
+    s.wake();
+    s.wake();
+    pause(5_000).await;
+    assert_eq!(s.asks().len(), 2, "a new message is told once");
     s.stop();
 }
 

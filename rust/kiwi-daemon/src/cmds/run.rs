@@ -755,7 +755,7 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
         bin: Some(req.bin),
         extra_env: forwarded_extra_env(&req.caller_env),
         headless: true,
-        lead: Some(lead),
+        lead,
         initial_since: head,
     };
     let h = shared.host_spec(&row, spec);

@@ -8,10 +8,12 @@ use crate::runner_live::{Carry, LostTrack, Start, Try, Wanted};
 use crate::store::Store;
 use kiwi_harness::supervisor::{Knobs, Launch, Run, SupEvent, Supervisor};
 use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
 
 pub struct Supervised {
@@ -103,8 +105,43 @@ fn nudge_again(now: &Wanted, carry: &Carry) -> String {
     parts.join("\n\n")
 }
 
+#[derive(Debug, PartialEq)]
+enum Look {
+    Done,
+    Failed,
+}
+
+struct Looking {
+    ask: Mutex<Option<WakeAsk>>,
+    again: AtomicBool,
+    bell: Notify,
+}
+
+type Lookers = Arc<Mutex<HashMap<String, Arc<Looking>>>>;
+
+struct Looker {
+    all: Lookers,
+    id: String,
+    mine: Arc<Looking>,
+}
+
+impl Drop for Looker {
+    fn drop(&mut self) {
+        let Ok(mut all) = self.all.lock() else {
+            return;
+        };
+        if all
+            .get(&self.id)
+            .is_some_and(|l| Arc::ptr_eq(l, &self.mine))
+        {
+            all.remove(&self.id);
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Turns {
+    looking: Lookers,
     sup: Supervisor,
     runners: crate::runner_live::Runners,
     added: Arc<Mutex<HashSet<String>>>,
@@ -116,7 +153,51 @@ struct Turns {
 impl Turns {
     fn begin(&self, id: String, why: Start, ask: Option<WakeAsk>) {
         let turns = self.clone();
-        tokio::spawn(async move { turns.when_it_may(&id, why, ask).await });
+        if why != Start::Messages {
+            tokio::spawn(async move { turns.when_it_may(&id, why, ask).await });
+            return;
+        }
+        let looker = {
+            let mut all = self.looking.lock().unwrap();
+            if let Some(looking) = all.get(&id) {
+                *looking.ask.lock().unwrap() = ask;
+                looking.again.store(true, Ordering::Relaxed);
+                looking.bell.notify_one();
+                return;
+            }
+            let mine = Arc::new(Looking {
+                ask: Mutex::new(ask),
+                again: AtomicBool::new(false),
+                bell: Notify::new(),
+            });
+            all.insert(id.clone(), mine.clone());
+            Looker {
+                all: self.looking.clone(),
+                id,
+                mine,
+            }
+        };
+        tokio::spawn(async move { turns.look(looker).await });
+    }
+
+    async fn look(&self, looker: Looker) {
+        let (id, looking) = (looker.id.as_str(), looker.mine.as_ref());
+        let mut pause = Duration::from_millis(self.first_ms / 6);
+        loop {
+            looking.again.store(false, Ordering::Relaxed);
+            let ask = looking.ask.lock().unwrap().clone();
+            let seen = self.when_it_may(id, Start::Messages, ask).await;
+            if seen == Look::Failed && self.added.lock().unwrap().contains(id) {
+                let _ = tokio::time::timeout(pause, looking.bell.notified()).await;
+                pause = (pause * 2).min(Duration::from_millis(self.first_ms * 10));
+                continue;
+            }
+            let mut all = self.looking.lock().unwrap();
+            if !looking.again.load(Ordering::Relaxed) {
+                all.remove(id);
+                return;
+            }
+        }
     }
 
     fn after(&self, id: &str) {
@@ -128,30 +209,30 @@ impl Turns {
             });
     }
 
-    async fn when_it_may(&self, id: &str, why: Start, ask: Option<WakeAsk>) {
+    async fn when_it_may(&self, id: &str, why: Start, ask: Option<WakeAsk>) -> Look {
         let Some((channel, agent)) = split(id) else {
-            return;
+            return Look::Done;
         };
         let headless = ask.as_ref().is_none_or(|ask| ask.headless);
         let now = loop {
             let now = self.runners.wanted(channel, agent).await;
-            if let Some(now) = &now {
-                self.runners.found_lead(channel, agent, now.lead);
-            }
-            let nothing = now.as_ref().is_some_and(|w| w.unread == 0);
-            if headless && nothing && why == Start::Messages {
-                return;
+            if headless && why == Start::Messages {
+                match now.as_ref().map(|w| w.unread) {
+                    None => return Look::Failed,
+                    Some(0) => return Look::Done,
+                    Some(_) => {}
+                }
             }
             match self.runners.start(id, &why, now.as_ref(), self.first_ms) {
                 Try::Now => break now,
-                Try::Later => return,
+                Try::Later => return Look::Done,
                 Try::After(wait) => tokio::time::sleep(wait).await,
             }
         };
         {
             let added = self.added.lock().unwrap();
             if !added.contains(id) {
-                return;
+                return Look::Done;
             }
             self.active.lock().unwrap().insert(id.to_string());
         }
@@ -187,6 +268,7 @@ impl Turns {
             Some(standing) => self.sup.brief(id, text, standing),
             None => self.sup.deliver(id, text),
         }
+        Look::Done
     }
 }
 
@@ -288,6 +370,7 @@ impl Supervised {
         let active = Arc::new(Mutex::new(HashSet::new()));
         let ended = Arc::new(Notify::new());
         let turns = Turns {
+            looking: Default::default(),
             sup: sup.clone(),
             runners: runners.clone(),
             added: added.clone(),

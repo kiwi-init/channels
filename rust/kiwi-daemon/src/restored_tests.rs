@@ -39,14 +39,18 @@ struct Restarted {
 
 impl Restarted {
     async fn with(harness: &str) -> Restarted {
+        Restarted::in_session(harness, Some("s-1")).await
+    }
+
+    async fn in_session(harness: &str, session: Option<&str>) -> Restarted {
         let key = new_channel_key();
         let relay = FakeRelay::start(&["wren"], &key).await;
         let home = relay.home(&key);
         let db = rusqlite::Connection::open(home.path().join("kiwi.db")).unwrap();
         db.execute_batch(OLD_TABLE).unwrap();
         db.execute(
-            "INSERT INTO agents VALUES ('main', 'wren', ?1, ?2, 'm-1', 'high', 's-1', NULL, ?3, ?4, 'you review', 1)",
-            rusqlite::params![home.path().to_str(), harness, relay.url, ROOM],
+            "INSERT INTO agents VALUES ('main', 'wren', ?1, ?2, 'm-1', 'high', ?5, NULL, ?3, ?4, 'you review', 1)",
+            rusqlite::params![home.path().to_str(), harness, relay.url, ROOM, session],
         )
         .unwrap();
         drop(db);
@@ -111,7 +115,6 @@ fn event(from: &str, op: &str) -> Value {
 async fn an_agent_an_older_kiwi_saved_is_not_woken_by_its_own_turns_after_a_restart() {
     let mut r = Restarted::with("claude").await;
     until("it looked for what it missed", || r.asked.wren().len() == 1).await;
-    r.wren.found_lead(false);
     r.sleeps_through(&[
         event("wren", "turn"),
         event("kit", "turn"),
@@ -119,19 +122,20 @@ async fn an_agent_an_older_kiwi_saved_is_not_woken_by_its_own_turns_after_a_rest
         event("kit", "card"),
         event("kit", "member"),
         json!({"from": "wren", "text": "done"}),
-        json!({"from": "kit", "to": ["ash"], "text": "for ash"}),
     ])
     .await;
 
-    r.wakes_for(json!({"from": "kit", "to": ["wren"], "text": "for you"}))
+    for to in [
+        json!(["wren"]),
+        json!(["*"]),
+        json!(["role:reviewer"]),
+        json!([]),
+    ] {
+        r.wakes_for(json!({"from": "kit", "to": to, "text": "for you"}))
+            .await;
+    }
+    r.wakes_for(json!({"from": "kit", "to": ["ash"], "text": "ask @wren too"}))
         .await;
-    r.wakes_for(json!({"from": "kit", "text": "@all look"}))
-        .await;
-
-    r.wren.found_lead(true);
-    r.wakes_for(json!({"from": "kit", "to": ["ash"], "text": "the lead hears this"}))
-        .await;
-    assert!(r.asked.wren().pop().unwrap().lead);
 
     let before = r.asked.wren().len();
     r.wren.tell(Ctl::Due("stand up".into()));
@@ -141,12 +145,23 @@ async fn an_agent_an_older_kiwi_saved_is_not_woken_by_its_own_turns_after_a_rest
 }
 
 #[tokio::test]
-async fn a_restored_agent_may_lead_until_someone_looked() {
-    let mut r = Restarted::with("claude").await;
-    assert_eq!(r.wren.leads(), None);
-    r.wakes_for(json!({"from": "kit", "to": ["ash"], "text": "for ash"}))
-        .await;
+async fn an_agent_whose_first_turn_never_came_gets_its_brief_after_a_restart() {
+    let briefed = |r: &Restarted| {
+        let all = r.asked.wren();
+        all.iter()
+            .filter(|a| a.why == "you review" && a.standing.is_some())
+            .count()
+    };
+    let r = Restarted::in_session("claude", None).await;
+    until("it got its brief", || briefed(&r) == 1).await;
     r.daemon.shared.stop();
+
+    for (harness, session) in [("claude", Some("s-1")), ("none", None)] {
+        let r = Restarted::in_session(harness, session).await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert_eq!(briefed(&r), 0, "{harness} {session:?}");
+        r.daemon.shared.stop();
+    }
 }
 
 #[tokio::test]
@@ -187,5 +202,11 @@ fn a_saved_agent_comes_back_with_everything_its_row_says() {
     assert_eq!(spec.session.as_deref(), Some("s-1"));
     assert_eq!(spec.worktree.as_deref(), Some(Path::new("/t")));
     assert_eq!(spec.brief.as_deref(), Some("you review"));
-    assert!(spec.headless);
+    for harness in ["claude", "codex", "opencode", "gemini", "kimi", "grok"] {
+        let row = crate::store::AgentRow {
+            harness: harness.into(),
+            ..row.clone()
+        };
+        assert!(crate::builtin::spec_of(&row).headless, "{harness}");
+    }
 }
