@@ -60,15 +60,17 @@ try {
   await Bun.sleep(1_000);
   for (const [where, p] of others) check(running(p), `channels.exe from ${where} runs`);
 
-  const first = await startApp();
-  await timed("installing over the running app", setup, ["/S", `/D=${installed}`]);
-  check(!running(first), "the install ended the running app");
-  for (const [where, p] of others) check(running(p), `channels.exe from ${where} still runs after the install`);
+  for (const folder of [installed, `${installed}\\`]) {
+    const app = await startApp();
+    await timed(`installing over the running app with /D=${folder}`, setup, ["/S", `/D=${folder}`]);
+    check(!running(app), "the install ended the running app");
+    for (const [where, p] of others) check(running(p), `channels.exe from ${where} still runs after the install`);
+  }
 
-  const second = await startApp();
+  const last = await startApp();
   await timed("uninstalling the running app", path.join(installed, "Uninstall Channels.exe"), ["/S"]);
   check(await gone(path.join(installed, "Channels.exe")), "the uninstall removed the app");
-  check(!running(second), "the uninstall ended the running app");
+  check(!running(last), "the uninstall ended the running app");
   for (const [where, p] of others) check(running(p), `channels.exe from ${where} still runs after the uninstall`);
 } finally {
   if (values["without-powershell"]) spawnSync("reg", ["delete", BLOCK, "/v", "Debugger", "/f"], { stdio: "inherit" });

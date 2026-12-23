@@ -10,13 +10,19 @@
   StrCpy $ownRunning 0
   StrCpy $ownFolder $INSTDIR
   !insertmacro longPath $ownFolder
+  System::Call 'shlwapi::PathIsRootW(w "$ownFolder") i .r8'
   StrCpy $ownFolder "$ownFolder\"
+  System::Call 'shlwapi::PathIsRootW(w "$ownFolder") i .r9'
   StrLen $7 $ownFolder
   System::Call 'kernel32::GetCurrentProcessId() i .r6'
   System::Alloc 65536
   Pop $0
   System::Call 'kernel32::K32EnumProcesses(p r0, i 65536, *i 0 r1) i .r2'
   IntOp $1 $1 / 4
+  ${If} $8 <> 0
+  ${OrIf} $9 <> 0
+    StrCpy $1 0
+  ${EndIf}
   StrCpy $2 0
   ${DoWhile} $2 < $1
     IntOp $3 $2 * 4
