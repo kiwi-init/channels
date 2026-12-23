@@ -564,32 +564,55 @@ impl Runners {
         home: PathBuf,
         begin: impl FnOnce(Start) + Send + 'static,
     ) {
-        let retry = {
+        let (generation, blocked) = {
             let mut all = self.live.lock().unwrap();
             let Some(l) = all.get_mut(id).filter(|l| !l.busy) else {
                 return;
             };
-            l.blocked.is_some().then(|| {
+            let blocked = l.blocked.is_some();
+            if blocked {
                 let wait = Duration::from_millis(blocked_delay(l.retries, first_ms));
                 l.retry_at = Some(Instant::now() + wait);
-                l.generation
-            })
+            }
+            (l.generation, blocked)
         };
-        if let Some(generation) = retry {
+        if blocked {
             return begin(Start::Retry(generation));
         }
         let (this, id) = (self.clone(), id.to_string());
         tokio::spawn(async move {
-            if let Some((generation, wait)) = this.renudge_in(&id, first_ms, home).await {
+            let Some(now) = this.wanted_while(&id, generation, first_ms).await else {
+                return;
+            };
+            if let Some((generation, wait)) = this.renudge_in(&id, now, first_ms, home) {
                 tokio::time::sleep(wait).await;
                 begin(Start::Again(generation));
             }
         });
     }
 
-    async fn renudge_in(&self, id: &str, first_ms: u64, home: PathBuf) -> Option<(u64, Duration)> {
+    async fn wanted_while(&self, id: &str, generation: u64, first_ms: u64) -> Option<Wanted> {
         let (channel, me) = split(id)?;
-        let w = self.wanted(channel, me).await?;
+        let mut pause = Duration::from_millis(first_ms / 6);
+        loop {
+            if let Some(now) = self.wanted(channel, me).await {
+                return Some(now);
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_millis(first_ms * 10));
+            let all = self.live.lock().unwrap();
+            all.get(id).filter(|l| l.idle_since(generation))?;
+        }
+    }
+
+    fn renudge_in(
+        &self,
+        id: &str,
+        w: Wanted,
+        first_ms: u64,
+        home: PathBuf,
+    ) -> Option<(u64, Duration)> {
+        let (channel, me) = split(id)?;
         let log = home.join("agents").join("logs").join(format!("{me}.log"));
         let mut all = self.live.lock().unwrap();
         let l = all.get_mut(id).filter(|l| !l.busy)?;
@@ -794,6 +817,9 @@ impl Live {
             Start::Messages | Start::Doc if self.knows_of(now) => Try::Later,
             Start::Messages | Start::Doc | Start::Due(_) => self.may_try(person, first_ms, at),
             Start::Again(generation) => match now {
+                None if self.idle_since(*generation) && self.blocked.is_none() => {
+                    Try::After(Duration::from_millis(first_ms))
+                }
                 Some(w)
                     if self.idle_since(*generation)
                         && self.blocked.is_none()

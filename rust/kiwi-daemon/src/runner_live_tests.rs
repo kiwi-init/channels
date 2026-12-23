@@ -1244,6 +1244,24 @@ async fn a_look_that_fails_starts_no_turn_and_is_tried_again_until_it_can_tell()
 }
 
 #[tokio::test]
+async fn what_a_turn_left_unread_is_told_again_once_the_relay_is_back() {
+    let mut s = Scene::start("", 600).await;
+    s.mend();
+    s.mark("slow");
+    s.wake();
+    s.until_asked(1).await;
+    s.line(Line::Cut);
+    pause(3_500).await;
+    assert_eq!(s.asks().len(), 1);
+    assert!(!s.runners.busy("ch/wren"), "the turn is over");
+    s.line(Line::Open);
+    s.until_asked(2).await;
+    assert!(s.last_ask().contains("A message waits for you"));
+    s.read_all().await;
+    s.stop();
+}
+
+#[tokio::test]
 async fn two_looks_at_the_same_message_start_one_turn() {
     let mut s = Scene::start("", 60_000).await;
     s.mend();
