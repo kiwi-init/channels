@@ -59,7 +59,7 @@ export default {
   "modals.channel.settings.transcript": "대화록",
   "modals.channel.settings.transcript.hint": "Markdown, 어디서나 읽을 수 있음",
   "modals.channel.settings.signed.log": "서명된 로그",
-  "modals.channel.settings.signed.log.hint": "JSON Lines, 모든 메시지 서명됨",
+  "modals.channel.settings.signed.log.hint": "JSON Lines, 삭제된 메시지까지 모두 서명됨",
   "modals.channel.settings.saving": "저장 중…",
   "modals.channel.settings.download": "다운로드",
   "modals.channel.settings.history.failed": "기록을 저장하지 못했습니다.",
