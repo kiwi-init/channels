@@ -143,27 +143,29 @@ export function startRelay(
   const file = (roomId: string) => join(dataDir, `${roomId}.sqlite`);
   // Signed-in people's owned channels (room ids and join codes only): the quota on POST /create.
   const people = new Database(join(dataDir, "people.sqlite"), { create: true });
-  people.run("CREATE TABLE IF NOT EXISTS owned (user TEXT NOT NULL, room TEXT NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (user, room))");
-  // One-time pairing mailboxes (src/relay/mailbox.ts): id-hashed, sealed
-  // boxes the relay can't read. Expired rows are deleted on read and below.
-  people.run("CREATE TABLE IF NOT EXISTS mailboxes (id TEXT PRIMARY KEY, rec TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS github_routes (repo TEXT NOT NULL, room TEXT NOT NULL, PRIMARY KEY (repo, room))");
-  people.run("CREATE TABLE IF NOT EXISTS machines (mpk TEXT PRIMARY KEY, person TEXT NOT NULL, mxpk TEXT NOT NULL, cert_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)");
-  if (!(people.query("PRAGMA table_info(machines)").all() as { name: string }[]).some((c) => c.name === "label")) people.run("ALTER TABLE machines ADD COLUMN label TEXT NOT NULL DEFAULT ''");
-  people.run("CREATE INDEX IF NOT EXISTS machines_person ON machines (person)");
-  people.run("CREATE TABLE IF NOT EXISTS machine_floors (mpk TEXT PRIMARY KEY, cert_at INTEGER NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS machine_boxes (mpk TEXT NOT NULL, id TEXT NOT NULL, box TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mpk, id))");
-  people.run("CREATE TABLE IF NOT EXISTS revoked_keys (pk TEXT PRIMARY KEY)");
-  people.run("CREATE TABLE IF NOT EXISTS machine_links (mpk TEXT PRIMARY KEY, links TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS account_links (user TEXT NOT NULL, seq INTEGER NOT NULL, link TEXT NOT NULL, PRIMARY KEY (user, seq))");
-  people.run("DROP TABLE IF EXISTS account_recovery");
-  people.run("DROP TABLE IF EXISTS account_vaults");
-  people.run("CREATE TABLE IF NOT EXISTS account_asks (user TEXT PRIMARY KEY, rec TEXT NOT NULL, at INTEGER NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS account_fresh (user TEXT PRIMARY KEY, rec TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS book_links (person TEXT PRIMARY KEY, links TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS book_slots (person TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL, boxes TEXT NOT NULL, PRIMARY KEY (person, device))");
-  people.run("DROP TABLE IF EXISTS account_moves");
-  people.run("DROP TABLE IF EXISTS account_adoptions");
+  people.transaction(() => {
+    people.run("CREATE TABLE IF NOT EXISTS owned (user TEXT NOT NULL, room TEXT NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (user, room))");
+    // One-time pairing mailboxes (src/relay/mailbox.ts): id-hashed, sealed
+    // boxes the relay can't read. Expired rows are deleted on read and below.
+    people.run("CREATE TABLE IF NOT EXISTS mailboxes (id TEXT PRIMARY KEY, rec TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS github_routes (repo TEXT NOT NULL, room TEXT NOT NULL, PRIMARY KEY (repo, room))");
+    people.run("CREATE TABLE IF NOT EXISTS machines (mpk TEXT PRIMARY KEY, person TEXT NOT NULL, mxpk TEXT NOT NULL, cert_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)");
+    if (!(people.query("PRAGMA table_info(machines)").all() as { name: string }[]).some((c) => c.name === "label")) people.run("ALTER TABLE machines ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+    people.run("CREATE INDEX IF NOT EXISTS machines_person ON machines (person)");
+    people.run("CREATE TABLE IF NOT EXISTS machine_floors (mpk TEXT PRIMARY KEY, cert_at INTEGER NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS machine_boxes (mpk TEXT NOT NULL, id TEXT NOT NULL, box TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mpk, id))");
+    people.run("CREATE TABLE IF NOT EXISTS revoked_keys (pk TEXT PRIMARY KEY)");
+    people.run("CREATE TABLE IF NOT EXISTS machine_links (mpk TEXT PRIMARY KEY, links TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS account_links (user TEXT NOT NULL, seq INTEGER NOT NULL, link TEXT NOT NULL, PRIMARY KEY (user, seq))");
+    people.run("DROP TABLE IF EXISTS account_recovery");
+    people.run("DROP TABLE IF EXISTS account_vaults");
+    people.run("CREATE TABLE IF NOT EXISTS account_asks (user TEXT PRIMARY KEY, rec TEXT NOT NULL, at INTEGER NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS account_fresh (user TEXT PRIMARY KEY, rec TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS book_links (person TEXT PRIMARY KEY, links TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS book_slots (person TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL, boxes TEXT NOT NULL, PRIMARY KEY (person, device))");
+    people.run("DROP TABLE IF EXISTS account_moves");
+    people.run("DROP TABLE IF EXISTS account_adoptions");
+  })();
   const machineSockets = new Map<string, { ws: ServerWebSocket<SocketData>; since: number }>();
   const instance = crypto.randomUUID();
   const machines: MachineStore = {
@@ -357,11 +359,14 @@ export function startRelay(
   };
   /** Creates in flight, by room: a refused one removes the file only when no other create of that id is still running. */
   const creating = new Map<string, number>();
-  const book = new PeopleBook({
-    run: (q, ...p) => void people.query(q).run(...p),
-    all: <T>(q: string, ...p: SqlParam[]) => people.query(q).all(...p) as T[],
-    transaction: <T>(work: () => T): T => people.transaction(work)(),
-  });
+  const book = people.transaction(
+    () =>
+      new PeopleBook({
+        run: (q, ...p) => void people.query(q).run(...p),
+        all: <T>(q: string, ...p: SqlParam[]) => people.query(q).all(...p) as T[],
+        transaction: <T>(work: () => T): T => people.transaction(work)(),
+      }),
+  )();
   const ownedCount = (user: string) => (people.query("SELECT COUNT(*) AS n FROM owned WHERE user = ?").get(user) as { n: number }).n;
   const noteOf = (user: string) => book.note(book.summary(user, utcDay(clock()), ownedCount(user), clock()));
   const leaseNoted = (user: string, ask: LeaseAsk) => {

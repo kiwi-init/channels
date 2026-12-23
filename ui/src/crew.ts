@@ -19,6 +19,7 @@ function homeState(state: AgentState): HomeAgent["state"] {
     case "starting":
     case "unarmed":
     case "limit":
+    case "command":
     case "unsure":
     case "listening":
     case "asleep":

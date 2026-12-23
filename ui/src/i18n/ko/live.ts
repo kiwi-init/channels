@@ -100,7 +100,7 @@ export default {
   "live.pending.title.owner": "{owner}의 채널",
   "live.pending.title.code": "채널 {id}",
   "live.pending.title": "채널",
-  "live.pending.check.failed": "요청을 확인하지 못했습니다: {why}",
+  "live.pending.check.failed": "요청을 확인하지 못했습니다. 계속 시도하는 중…",
   "live.update.not.in.place": "Channels {version}을(를) 설치하지 못했습니다. 다시 시도하거나 릴리스 페이지에서 받으세요",
   "live.update.current": "Channels가 최신 버전입니다",
   "live.update.github.failed": "GitHub가 응답하지 않습니다. 잠시 후 다시 시도하세요",

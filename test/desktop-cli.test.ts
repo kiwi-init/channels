@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { kiwiCli } from "../desktop/src/bundled-daemon.ts";
-import { agentShim, appBun, keepCli, launcherScript } from "../desktop/src/cli.ts";
+import { agentShim, appBun, keepCli, launcherScript, versioned } from "../desktop/src/cli.ts";
 import { useHost } from "../desktop/src/host.ts";
 import { fakeHost } from "./fake-host.ts";
 
@@ -265,6 +265,117 @@ test.skipIf(process.platform === "win32")(
     expect(readdirSync(join(dir, "bin"))).toEqual(["kiwi"]);
   },
   60_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "an installed CLI that is only slow stays, whatever happens to the copy meant to replace it",
+  async () => {
+    const dir = folder();
+    const dest = join(dir, "bin", "kiwi");
+    process.env["KIWI_INSTALL"] = join(dir, "bin");
+    const busy = join(dir, "busy");
+    const bundleOf = (name: string, body: string) => {
+      mkdirSync(join(dir, name));
+      const file = join(dir, name, "channels");
+      writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      return file;
+    };
+    const good = bundleOf("good", `[ -e ${JSON.stringify(busy)} ] && exec sleep 20\necho "channels 9.9.9"`);
+    const exe = join(dir, "versions", "9.9.9", "channels");
+    const waits = { probe: 300, patient: 600 };
+    const update = (bundle: string) => versioned(bundle, "9.9.9", dest, null, waits);
+
+    writeFileSync(busy, "");
+    await expect(update(good)).rejects.toThrow("didn't say its version within 0.6 s");
+    expect(existsSync(join(dir, "versions", "9.9.9"))).toBe(false);
+    rmSync(busy);
+    await keepCli(good, "9.9.9", []);
+    expect(realpathSync(dest)).toBe(realpathSync(exe));
+
+    writeFileSync(busy, "");
+    await expect(update(good)).rejects.toThrow("didn't say its version");
+    await expect(update(bundleOf("wrong", 'echo "channels 1.0.0"'))).rejects.toThrow("says it is 1.0.0, not 9.9.9");
+    await expect(update(bundleOf("broken", "exit 3"))).rejects.toThrow("doesn't run");
+    await expect(update(bundleOf("crashes", "kill -SEGV $$"))).rejects.toThrow("doesn't run");
+    await expect(update(join(dir, "gone", "channels"))).rejects.toThrow("ENOENT");
+    rmSync(busy);
+    expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("channels 9.9.9");
+    expect(readdirSync(join(dir, "versions", "9.9.9"))).toEqual(["channels"]);
+
+    writeFileSync(busy, "");
+    const fixed = bundleOf("fixed", 'echo "channels 9.9.9"');
+    expect(await Promise.all([update(fixed), update(fixed)])).toEqual([exe, exe]);
+    expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("channels 9.9.9");
+    expect(readdirSync(join(dir, "versions", "9.9.9"))).toEqual(["channels"]);
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "another Channels app installing the same version at the same time keeps its install when this one's check fails",
+  async () => {
+    const dir = folder();
+    const dest = join(dir, "bin", "kiwi");
+    process.env["KIWI_INSTALL"] = join(dir, "bin");
+    const asked = join(dir, "asked");
+    const slow = join(dir, "slow", "channels");
+    const good = join(dir, "good", "channels");
+    for (const at of [slow, good]) mkdirSync(join(at, ".."));
+    writeFileSync(slow, `#!/bin/sh\necho >> ${JSON.stringify(asked)}\nexec sleep 20\n`, { mode: 0o755 });
+    writeFileSync(good, '#!/bin/sh\necho "channels 9.9.9"\n', { mode: 0o755 });
+    const script = join(dir, "other.ts");
+    writeFileSync(
+      script,
+      `import { versioned } from ${JSON.stringify(join(import.meta.dir, "../desktop/src/cli.ts"))};\n` +
+        `await versioned(${JSON.stringify(slow)}, "9.9.9", ${JSON.stringify(dest)}, null, { probe: 1500, patient: 1500 }).then(() => console.log("installed"), (e: Error) => console.log(e.message));\n`,
+    );
+    const other = new Promise<string>((resolve, reject) => execFile(process.execPath, [script], { timeout: 20_000 }, (err, stdout) => (err ? reject(err) : resolve(stdout))));
+    for (let i = 0; i < 200 && !existsSync(asked); i++) await Bun.sleep(25);
+    expect(existsSync(asked)).toBe(true);
+    await keepCli(good, "9.9.9", []);
+    expect(await other).toContain("didn't say its version within 1.5 s");
+    expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("channels 9.9.9");
+    expect(readdirSync(join(dir, "versions", "9.9.9"))).toEqual(["channels"]);
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a CLI that crashes is broken, not slow: a new one is removed again, and an installed one is replaced",
+  async () => {
+    const dir = folder();
+    const dest = join(dir, "bin", "kiwi");
+    process.env["KIWI_INSTALL"] = join(dir, "bin");
+    mkdirSync(join(dir, "bin"));
+    const bundle = join(dir, "channels");
+    writeFileSync(bundle, "#!/bin/sh\nkill -SEGV $$\n", { mode: 0o755 });
+    await expect(versioned(bundle, "9.9.9", dest)).rejects.toThrow("doesn't run");
+    expect(existsSync(join(dir, "versions", "9.9.9"))).toBe(false);
+    writeFileSync(dest, "#!/bin/sh\nkill -SEGV $$\n", { mode: 0o755 });
+    writeFileSync(bundle, '#!/bin/sh\necho "channels 9.9.9"\n', { mode: 0o755 });
+    expect(await keepCli(bundle, "9.9.9", [])).toEqual({ path: dest, version: "9.9.9", updated: true, homebrew: false });
+    expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("channels 9.9.9");
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "the wait for a version ends in time, also when the CLI ignores being stopped or a child of it holds its output open",
+  async () => {
+    const dir = folder();
+    const dest = join(dir, "bin", "kiwi");
+    process.env["KIWI_INSTALL"] = join(dir, "bin");
+    mkdirSync(join(dir, "bin"));
+    const bundle = join(dir, "channels");
+    writeFileSync(bundle, '#!/bin/sh\necho "channels 9.9.9"\n', { mode: 0o755 });
+    for (const body of ["trap '' TERM\nsleep 6\nsleep 6", "sleep 6 &\nwait"]) {
+      writeFileSync(dest, `#!/bin/sh\n${body}\necho kiwi 99.0.0\n`, { mode: 0o755 });
+      const asked = Date.now();
+      expect(await keepCli(bundle, "9.9.9", [], 300)).toMatchObject({ path: dest, unsure: true });
+      expect(Date.now() - asked).toBeLessThan(3_000);
+    }
+  },
+  30_000,
 );
 
 test.skipIf(process.platform === "win32")("a newer kiwi installed on its own is folded into the versions folder, so the computer has one install", async () => {

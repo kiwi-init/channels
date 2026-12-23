@@ -50,6 +50,7 @@ pub fn note_heard(home: &Path, session: Option<&str>, alias: &str, agent: &str, 
     if seqs.is_empty() {
         return;
     }
+    let _writing = crate::hooks::prune::writing();
     let mut kept = read_heard(home, session);
     kept.extend(
         seqs.iter()

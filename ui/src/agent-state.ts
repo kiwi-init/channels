@@ -1,6 +1,6 @@
 import { endedKey, endHolds, STOPPED } from "@kiwi/core/finished.ts"
 import { unarmedAlert } from "@kiwi/core/protocol.ts"
-import { liveOf } from "~/doing"
+import { commandOf, liveOf } from "~/doing"
 import type { Channel, Person } from "~/model"
 
 export type AgentState =
@@ -12,6 +12,7 @@ export type AgentState =
   | { kind: "limit"; why: string }
   | { kind: "working"; text: string; since?: number }
   | { kind: "waiting"; text: string }
+  | { kind: "command"; text: string }
   | { kind: "unsure" }
   | { kind: "listening" }
   | { kind: "asleep" }
@@ -39,6 +40,8 @@ export function agentStateOf(p: Pick<Person, "presence" | "activity" | "reach" |
     const live = liveOf(p)
     if (live?.busy) return { kind: "working", text: live.text, ...(live.since ? { since: live.since } : {}) }
     if (live) return { kind: "waiting", text: live.text }
+    const command = commandOf(p)
+    if (command) return { kind: "command", text: command }
     if (p.activity?.state === "unknown") return { kind: "unsure" }
     if (p.reach !== "wakes") return { kind: "listening" }
     return { kind: "asleep" }

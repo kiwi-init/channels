@@ -665,6 +665,7 @@ export interface AfterUninstall {
   bytes: number;
   folders: { path: string; bytes: number }[];
   files: LeftFile[];
+  notOurs: LeftFile[];
   unread: Unread[];
 }
 
@@ -673,7 +674,7 @@ function seen<T>(at: string, look: () => T, unread: Unread[]): T | null {
     return look();
   } catch (err) {
     // Gone since its folder was listed: not left behind. Anything else goes in the report.
-    const why = err instanceof Error && "code" in err ? String(err.code) : String(err);
+    const why = codeOf(err);
     if (why !== "ENOENT") unread.push({ path: at, why });
     return null;
   }
@@ -689,8 +690,13 @@ function filesUnder(at: string, unread: Unread[]): LeftFile[] {
 const total = (rows: readonly { bytes: number }[]): number => rows.reduce((sum, r) => sum + r.bytes, 0);
 const biggestFirst = (a: { bytes: number }, b: { bytes: number }): number => b.bytes - a.bytes;
 
-export function leftAfterUninstall(home: string): AfterUninstall {
+const POWERSHELL_CACHE = path.join("AppData", "Local", "Microsoft", "Windows", "PowerShell", "ModuleAnalysisCache");
+
+export function leftAfterUninstall(home: string, platform: NodeJS.Platform = process.platform): AfterUninstall {
   const unread: Unread[] = [];
+  const notOurs: LeftFile[] = [];
+  const named = (at: string): string => (platform === "win32" ? at.toLowerCase() : at);
+  const counts = (f: LeftFile): boolean => named(path.relative(home, f.path)) !== named(POWERSHELL_CACHE);
   const folders: AfterUninstall["folders"] = [];
   const files: LeftFile[] = [];
   for (const side of ["Local", "Roaming"]) {
@@ -698,12 +704,68 @@ export function leftAfterUninstall(home: string): AfterUninstall {
     for (const name of seen(dir, () => fs.readdirSync(dir), unread) ?? []) {
       if (name === "Temp" || name.startsWith("com.kiwiinit.")) continue;
       const full = path.join(dir, name);
-      const found = filesUnder(full, unread);
+      const all = filesUnder(full, unread);
+      const found = all.filter(counts);
+      notOurs.push(...all.filter((f) => !counts(f)));
       folders.push({ path: full, bytes: total(found) });
       files.push(...found);
     }
   }
-  return { bytes: total(files), folders: folders.filter((f) => f.bytes > 0).sort(biggestFirst), files: files.sort(biggestFirst), unread };
+  return { bytes: total(files), folders: folders.filter((f) => f.bytes > 0).sort(biggestFirst), files: files.sort(biggestFirst), notOurs, unread };
+}
+
+const codeOf = (err: unknown): string => (err instanceof Error && "code" in err ? String(err.code) : String(err));
+
+function unlessGone<T>(look: () => T, gone: T): T {
+  try {
+    return look();
+  } catch (err) {
+    // Not there is an answer; anything else is for the caller to report.
+    if (codeOf(err) === "ENOENT") return gone;
+    throw err;
+  }
+}
+
+export function shortcutsLeft(home: string): string[] {
+  const folders = [path.join(home, "Desktop"), path.join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs")];
+  return folders.flatMap((dir) =>
+    unlessGone(() => fs.readdirSync(dir), [])
+      .filter((name) => /^channels.*\.lnk$/i.test(name))
+      .map((name) => path.join(dir, name)),
+  );
+}
+
+export interface Uninstalled {
+  failed: string | null;
+  shortcuts: string[] | null;
+}
+
+export function startUninstaller(uninstaller: string, env: NodeJS.ProcessEnv, within: number): string | null {
+  const r = spawnSync(uninstaller, ["/S"], { env, timeout: within });
+  if (r.error) return `it couldn't be run (${codeOf(r.error)})`;
+  return r.status === 0 ? null : `it exited ${r.status ?? r.signal}`;
+}
+
+export async function uninstall(home: string, uninstaller: string, start: (within: number) => string | null, within = 60_000, every = 1_000): Promise<Uninstalled> {
+  const until = Date.now() + within;
+  const look = (): Uninstalled => {
+    try {
+      const there = unlessGone(() => !!fs.lstatSync(uninstaller), false);
+      return { failed: there ? `${uninstaller} was still there after ${within / 1000} s` : null, shortcuts: shortcutsLeft(home) };
+    } catch (err) {
+      // A file on its way out can refuse a look: only the last look counts, and it is reported.
+      return { failed: `couldn't look for what is left (${codeOf(err)})`, shortcuts: null };
+    }
+  };
+  if (!fs.existsSync(uninstaller)) return { ...look(), failed: `there is no ${uninstaller}` };
+  const rest = (): number => until - Date.now();
+  const wrong = rest() > 0 ? start(rest()) : "there was no time left to start it";
+  let last = look();
+  while (!wrong && (last.failed || last.shortcuts?.length) && rest() > 0) {
+    await Bun.sleep(Math.min(every, rest()));
+    last = look();
+  }
+  return { ...last, failed: wrong ?? last.failed };
 }
 
 export function uninstallNotes(home: string, left: AfterUninstall, most = 10): string[] {
@@ -714,6 +776,7 @@ export function uninstallNotes(home: string, left: AfterUninstall, most = 10): s
     ...left.folders.map((f) => `Uninstalling left ${mb(f.bytes)} MB in ${at(f.path)}.`),
     ...left.files.slice(0, most).map((f) => `Left after the uninstall: ${kb(f.bytes)} KB in ${at(f.path)}, written ${f.written}.`),
     ...(rest.length ? [`Left after the uninstall: ${kb(total(rest))} KB in ${rest.length} smaller files, all named in footprint.json.`] : []),
+    ...left.notOurs.map((f) => `Left after the uninstall but not counted, because Windows PowerShell keeps it for itself: ${kb(f.bytes)} KB in ${at(f.path)}, written ${f.written}.`),
     ...left.unread.map((u) => `Left after the uninstall but not counted, because it couldn't be read (${u.why}): ${at(u.path)}.`),
   ];
 }
@@ -847,12 +910,16 @@ async function main(): Promise<void> {
   };
 
   const cleanup = async (): Promise<void> => {
-    const uninstaller = path.join(home, "AppData", "Local", "Programs", "Channels", "Uninstall Channels.exe");
-    if (process.platform === "win32" && fs.existsSync(uninstaller) && !(await snap()).some((p) => p.kind === "app" && p.role !== "app crashpad-handler")) {
-      spawnSync(uninstaller, ["/S"], { env: { ...process.env, ...userEnv } });
-      const asked = Date.now();
-      while (fs.existsSync(uninstaller) && Date.now() - asked < 60_000) await Bun.sleep(1_000);
-      if (fs.existsSync(uninstaller)) notes.push("Windows: the uninstaller was still there 60 s after `Uninstall Channels.exe /S`.");
+    if (process.platform === "win32" && values.app?.toLowerCase().endsWith(".exe")) {
+      const uninstaller = path.join(home, "AppData", "Local", "Programs", "Channels", "Uninstall Channels.exe");
+      const running = (await snap()).some((p) => p.kind === "app" && p.role !== "app crashpad-handler");
+      const ended = running
+        ? { failed: "not tried, the app was still running", shortcuts: null }
+        : await uninstall(home, uninstaller, (within) => startUninstaller(uninstaller, { ...process.env, ...userEnv }, within));
+      measured["install.uninstall_failed"] = ended.failed ? 1 : 0;
+      if (ended.failed) notes.push(`Windows: the uninstall failed: ${ended.failed.replace(home, "~")}.`);
+      if (ended.shortcuts) measured["install.shortcuts_left"] = ended.shortcuts.length;
+      notes.push(...(ended.shortcuts ?? []).map((f) => `Windows: a shortcut was left by the uninstall: \`${f.replace(home, "~")}\`.`));
       afterUninstall = leftAfterUninstall(home);
       measured["install.left_after_uninstall_mb"] = mb(afterUninstall.bytes);
       notes.push(...uninstallNotes(home, afterUninstall));

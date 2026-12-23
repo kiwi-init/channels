@@ -143,7 +143,7 @@ function deviceNotices(news: DeviceNewsView | null): Pick<Account, "forgotten" |
   return { ...(older.length ? { forgotten: older } : {}), ...(news.removed && !news.removed.wiped ? { forgotHere: { by: news.removed.by } } : {}) }
 }
 
-async function refreshGithub(): Promise<void> {
+export async function refreshGithub(still: () => boolean = () => true): Promise<void> {
   const b = bridge()
   if (!b) {
     github.set(null)
@@ -151,6 +151,7 @@ async function refreshGithub(): Promise<void> {
   }
   listenForCodes()
   const s = await b.githubStatus()
+  if (!still()) return
   github.set(s.account ? { login: s.account.login } : null)
   githubGate.set(!s.signIn ? "off" : s.account ? "signed-in" : "needed")
 }

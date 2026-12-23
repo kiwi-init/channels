@@ -565,6 +565,11 @@ impl Scene {
         s.activity.as_ref().and_then(|a| a.get("limit").cloned())
     }
 
+    fn command(&self) -> Option<Value> {
+        let s = self.hosted.state.lock().unwrap();
+        s.activity.as_ref().and_then(|a| a.get("command").cloned())
+    }
+
     fn runs(&mut self, harness: &str, script: &str) {
         let script = script.replace("DIR", &self.work.path().to_string_lossy());
         std::fs::write(self.ask.bin.as_ref().unwrap(), script).unwrap();
@@ -579,6 +584,24 @@ impl Scene {
     fn asks(&self) -> Vec<String> {
         let asked = std::fs::read_to_string(self.work.path().join("asked")).unwrap_or_default();
         asked.lines().map(str::to_string).collect()
+    }
+
+    fn last_told(&self) -> String {
+        let row: Value = serde_json::from_str(&self.last_ask()).unwrap();
+        row["message"]["content"].as_str().unwrap().to_string()
+    }
+
+    async fn until_last_told(&self, at_least: usize, fits: impl Fn(&str) -> bool) -> String {
+        for _ in 0..600 {
+            if self.asks().len() >= at_least {
+                let last = self.last_told();
+                if fits(&last) {
+                    return last;
+                }
+            }
+            pause(25).await;
+        }
+        panic!("{:#?}", self.asks());
     }
 
     fn mark(&self, what: &str) {
@@ -954,6 +977,185 @@ async fn a_restarted_lead_reads_the_board_as_it_is_when_the_wait_ends() {
     s.stop();
 }
 
+const ROLE: &str = "You were started for the security role. People said it's for: \"finds holes in payments\" It takes the work in src/auth, src/payments.";
+
+async fn has_role(s: &mut Scene) {
+    crate::cmds::spawn::note_spawned(s.home.path(), "ch", "wren", "bee", Some("security"));
+    let ash = s.ash.clone();
+    for (key, value) in [
+        ("brief.security", "finds holes in payments"),
+        ("areas.security", "src/auth src/payments"),
+    ] {
+        let ev = json!({ "op": "fact.set", "key": key, "value": value });
+        s.ch.event(&ash, ev).await;
+    }
+}
+
+#[tokio::test]
+async fn a_fresh_session_is_told_the_role_the_agent_was_started_for() {
+    let knobs = kiwi_harness::Knobs {
+        fresh_after: 1,
+        ..quick()
+    };
+    let mut s = Scene::start_with("", 60_000, knobs).await;
+    s.mend();
+    s.wake();
+    s.watcher.until("finished a turn").await;
+    has_role(&mut s).await;
+    s.kill_agent();
+    s.until_asked(2).await;
+    s.watcher.until("finished a turn").await;
+    let told: Vec<String> = s
+        .asks()
+        .split_off(1)
+        .iter()
+        .map(|line| {
+            let row: Value = serde_json::from_str(line).unwrap();
+            row["message"]["content"].as_str().unwrap().to_string()
+        })
+        .collect();
+    let told = told.join("\n");
+    assert!(told.contains("You're wren in the Kiwi Channels"), "{told}");
+    assert_eq!(told.matches(ROLE).count(), 1, "{told}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_role_is_told_as_it_is_now_and_not_at_all_once_it_is_removed() {
+    let mut s = Scene::start("", 60_000).await;
+    let fresh = |r: &Runners| {
+        let r = r.clone();
+        async move { r.standing("ch", "wren", LostTrack::Fresh).await.unwrap() }
+    };
+    let line = "You were started for";
+    assert!(!fresh(&s.runners).await.text.contains(line));
+    has_role(&mut s).await;
+    assert!(fresh(&s.runners).await.text.contains(ROLE));
+
+    let ash = s.ash.clone();
+    let edit = json!({ "op": "fact.set", "key": "brief.security", "value": "reads every login" });
+    s.ch.event(&ash, edit).await;
+    let told = fresh(&s.runners).await.text;
+    assert!(told.contains("\"reads every login\""), "{told}");
+    assert!(!told.contains("finds holes"), "{told}");
+
+    for key in ["brief.security", "areas.security"] {
+        let gone = json!({ "op": "fact.del", "key": key });
+        s.ch.event(&ash, gone).await;
+    }
+    let told = fresh(&s.runners).await.text;
+    assert!(told.contains("You're wren in the Kiwi Channels"), "{told}");
+    assert!(!told.contains(line), "{told}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_first_brief_that_is_never_answered_is_given_again_with_the_role_as_it_is_now() {
+    for says in ["", INIT] {
+        let mut s = Scene::start_with("", 60_000, quick()).await;
+        let script = format!(
+            "#!/bin/sh\nread -r line\n{says}printf '%s\\n' \"$line\" >> DIR/asked\nsleep 0.1\nexit 3\n"
+        );
+        s.runs("claude", &script);
+        has_role(&mut s).await;
+        let now = crate::store::now_ms();
+        s.watcher.session.look_again();
+        let view = s.watcher.session.state(&s.watcher.store, now).await;
+        let state = view.unwrap().state;
+        let role = Some("security");
+        let brief =
+            kiwi_core::brief::briefing(&state, "wren", "ch", Some("THE WORK"), 1, "kiwi", role);
+        assert_eq!(brief.text.matches(ROLE).count(), 1);
+        s.ask.why = brief.text;
+        s.ask.standing = Some(brief.standing);
+        s.ask.unread = 0;
+        s.wake();
+        let ash = s.ash.clone();
+        let line = "You were started for";
+        let last = s.until_last_told(3, |t| t.matches(ROLE).count() == 1).await;
+        assert_eq!(last.matches("THE WORK").count(), 1, "{last}");
+
+        let edit = json!({ "op": "fact.set", "key": "brief.security", "value": "reads logins" });
+        s.ch.event(&ash, edit).await;
+        let last = s.until_last_told(4, |t| t.contains("reads logins")).await;
+        assert_eq!(last.matches(line).count(), 1, "{last}");
+        assert_eq!(last.matches("You're wren in the Kiwi").count(), 1, "{last}");
+
+        for key in ["brief.security", "areas.security"] {
+            s.ch.event(&ash, json!({ "op": "fact.del", "key": key }))
+                .await;
+        }
+        let last = s.until_last_told(5, |t| !t.contains(line)).await;
+        assert_eq!(last.matches("THE WORK").count(), 1, "{last}");
+        assert_eq!(last.matches("You're wren in the Kiwi").count(), 1, "{last}");
+        s.stop();
+    }
+}
+
+const INIT: &str = r#"echo '{"type":"system","subtype":"init","session_id":"s1"}'
+"#;
+
+#[tokio::test]
+async fn an_agent_without_a_session_is_told_its_instructions_when_a_message_wakes_it() {
+    for session in [None, Some("s1".to_string())] {
+        let mut s = Scene::start("", 60_000).await;
+        s.mend();
+        has_role(&mut s).await;
+        s.ask.session = session.clone();
+        s.wake();
+        s.until_asked(1).await;
+        let first = s.last_told();
+        let times = usize::from(session.is_none());
+        assert_eq!(first.matches("You're wren in the Kiwi").count(), times);
+        assert_eq!(first.matches(ROLE).count(), times, "{first}");
+        assert!(first.contains("A message waits for you"), "{first}");
+        s.watcher.until("finished a turn").await;
+
+        s.read_all().await;
+        let bee = s.bee.clone();
+        s.ch.tell_wren(&bee, "and this").await;
+        s.wake();
+        s.until_asked(2).await;
+        assert!(!s.last_told().contains("You're wren in the Kiwi"));
+        s.stop();
+    }
+}
+
+#[tokio::test]
+async fn an_agent_started_again_by_kiwi_run_is_told_its_role() {
+    let mut s = Scene::start("", 60_000).await;
+    has_role(&mut s).await;
+    let home = s.home.path();
+    let ids = home.join("identities").join(crate::keys::safe("ROOM"));
+    std::fs::create_dir_all(&ids).unwrap();
+    let id = json!({ "name": "wren", "pk": "aa", "sk": "bb" });
+    std::fs::write(ids.join("wren.json"), id.to_string()).unwrap();
+    let cfg =
+        json!({ "channels": { "ch": { "roomId": "ROOM", "relay": s.ch.url, "as": "wren" } } });
+    std::fs::write(home.join("config.json"), cfg.to_string()).unwrap();
+    let runners =
+        json!([{ "alias": "ch", "as": "wren", "dir": s.work.path(), "harness": "claude" }]);
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    std::fs::write(home.join("agents/runners.json"), runners.to_string()).unwrap();
+    let ask = kiwi_ipc::CmdParams {
+        path: vec!["run".into()],
+        args: json!({ "revive": true }).as_object().cloned().unwrap(),
+        cwd: s.work.path().to_path_buf(),
+        env: json!({ "PATH": s.work.path(), "HOME": s.work.path() })
+            .as_object()
+            .cloned()
+            .unwrap(),
+        json: false,
+        stream: false,
+    };
+    let ran = crate::cmds::run::cmd(&s.daemon.shared, &ask).await.unwrap();
+    assert_eq!(ran["data"]["started"], json!(["ch/wren"]), "{ran}");
+    let rows = s.daemon.shared.store.agents().unwrap();
+    let brief = rows[0].brief.as_deref().unwrap();
+    assert_eq!(brief.matches(ROLE).count(), 1, "{brief}");
+    s.stop();
+}
+
 fn quick() -> kiwi_harness::Knobs {
     kiwi_harness::Knobs {
         stall: Duration::from_millis(400),
@@ -1044,17 +1246,23 @@ async fn status_says_what_an_idle_agent_waits_for_and_that_it_was_ended_until_th
     s.wake();
     let waits = json!(["idle", "waits for its command: Start the site"]);
     s.until_doing(&waits).await;
+    let what = json!({"kind": "waits", "what": "Start the site"});
+    assert_eq!(s.command(), Some(what));
     s.until_doing(&json!(["working", null])).await;
+    assert_eq!(s.command(), None);
     assert!(s.runners.busy("ch/wren"), "a turn it started by itself");
     s.until_doing(&waits).await;
     let ended = json!(["idle", "its command was ended after 0 minutes"]);
     s.until_doing(&ended).await;
     pause(300).await;
     assert_eq!(s.doing(), ended);
+    let cut = json!({"kind": "ended", "after": 1_500});
+    assert_eq!(s.command(), Some(cut));
 
     s.wake_for("Time to stand up").await;
     s.until_asked(2).await;
     s.until_doing(&json!(["idle", null])).await;
+    assert_eq!(s.command(), None);
     let told = s.last_ask();
     assert!(told.contains("“Start the site”"), "{told}");
     assert!(!told.contains("token"), "{told}");

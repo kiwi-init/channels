@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { Member } from "@kiwi/core/membership.ts";
 import { FOLD_RULES, PROTOCOL_VERSION, SNAPSHOT_EVERY, SNAPSHOT_TOO_LARGE, type Message } from "@kiwi/core/protocol.ts";
 import { fold, type FoldBase } from "@kiwi/core/state.ts";
+import { ChannelGone } from "@kiwi/core/client/relay-errors.ts";
 import type { ChannelOps, FollowEvent } from "../../../desktop/src/bridge.ts";
 import { ChannelLink } from "./channel-ops.ts";
 import { APP_BEACON_MS, ChannelStore, foldOnLoaded, PAGE, PRESENCE_SETTLE_MS, REACH, WINDOW } from "./channel-store.ts";
@@ -223,6 +224,127 @@ describe("a channel store", () => {
     await Promise.all(more);
     expect(asked).toHaveLength(4);
     close();
+  });
+
+  test("a join request that was approved stays gone when an older answer comes in late", async () => {
+    const waiting = [{ id: "r-1", name: "calm-heron" }];
+    const asked: ((requests: object[]) => void)[] = [];
+    let held = false;
+    const r = relay(0, { owner: true, answers: { requests: () => (held ? new Promise<object[]>((answer) => asked.push(answer)) : waiting) } });
+    const { store, close } = await opened(r);
+    await until(() => store.handle.value.requests.length === 1);
+    held = true;
+    r.say({ _tag: "Request" });
+    await until(() => asked.length === 1);
+    const afterApproval = store.handle.value.refreshRequests();
+    await sleep(5);
+    asked[1]?.([]);
+    await sleep(5);
+    asked[0]!(waiting);
+    await until(() => asked.length === 2);
+    asked[1]!([]);
+    await afterApproval;
+    await sleep(5);
+    expect(store.handle.value.requests).toEqual([]);
+    close();
+  });
+
+  test("the channel's rules and rooms never go back to an older answer that comes in late", async () => {
+    const at = (since: number) => ({ guard: { charter: { text: `v${since}`, since }, hold: null, repos: null }, rooms: { list: [{ id: `r${since}`, name: `room-${since}` }], since } });
+    const guards: ((guard: object) => void)[] = [];
+    const rooms: ((rooms: object) => void)[] = [];
+    let held = false;
+    const r = relay(0, {
+      answers: {
+        guard: () => (held ? new Promise<object>((answer) => guards.push(answer)) : at(1).guard),
+        rooms: () => (held ? new Promise<object>((answer) => rooms.push(answer)) : at(1).rooms),
+      },
+    });
+    const page = Object.getOwnPropertyDescriptor(globalThis, "window");
+    Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
+    const { store, close } = await opened(r);
+    await until(() => store.handle.value.state.charter?.text === "v1");
+    held = true;
+    r.say({ _tag: "Info" });
+    r.say({ _tag: "Info" });
+    if (page) Object.defineProperty(globalThis, "window", page);
+    else Reflect.deleteProperty(globalThis, "window");
+    await until(() => guards.length > 0);
+    await sleep(5);
+    guards[1]?.(at(3).guard);
+    rooms[1]?.(at(3).rooms);
+    await sleep(5);
+    guards[0]!(at(2).guard);
+    rooms[0]!(at(2).rooms);
+    await until(() => guards.length === 2);
+    guards[1]!(at(3).guard);
+    rooms[1]!(at(3).rooms);
+    await sleep(5);
+    expect(store.handle.value.state.charter?.text).toBe("v3");
+    expect([...store.handle.value.state.rooms.keys()].filter((id) => /^r\d$/.test(id))).toEqual(["r3"]);
+    close();
+  });
+
+  test("a setting that changes while the last one is being copied to the relay is copied too, with no more messages", async () => {
+    let kept: { text: string | null; since: number } | null = null;
+    const waiting: (() => void)[] = [];
+    let held = false;
+    const guard = () => ({ charter: kept, hold: null, repos: null });
+    const r = relay(0, {
+      owner: true,
+      answers: {
+        members: () => [{ ...person("me", ME), owner: true, kind: "human" }],
+        setCharter: (charter) => void (kept = charter as typeof kept),
+        guard: () => (held ? new Promise((answer) => waiting.push(() => answer(guard()))) : guard()),
+        title: () => (held ? new Promise(() => {}) : null),
+      },
+    });
+    const { store, close } = await opened(r);
+    await until(() => store.handle.value.rosterIn && store.handle.value.caughtUp);
+    held = true;
+    const charter = (seq: number, text: string): Message => ({ ...msg(seq), from: "me", pk: ME, kind: "event", ev: { op: "charter.set", text } });
+    r.say({ _tag: "Message", message: charter(1, "A"), row: null });
+    await until(() => waiting.length === 1);
+    r.say({ _tag: "Message", message: charter(2, "B"), row: null });
+    await until(() => store.handle.value.state.charter?.text === "B");
+    held = false;
+    waiting[0]!();
+    await until(() => r.called("setCharter").length === 2);
+    expect(r.called("setCharter").map((c) => c.args[0])).toMatchObject([{ text: "A" }, { text: "B" }]);
+    close();
+  });
+
+  test("a read from before the store closed changes nothing and forgets nothing, also after it opens again", async () => {
+    const requests: { ok: (list: object[]) => void; no: (err: Error) => void }[] = [];
+    const rosters: ((roster: Member[]) => void)[] = [];
+    let held = false;
+    const answers = {
+      requests: () => (held ? new Promise<object[]>((ok, no) => requests.push({ ok, no })) : []),
+      members: () => (held ? new Promise<Member[]>((ok) => rosters.push(ok)) : [person("atlas", "pk-atlas")]),
+    };
+    const r = relay(0, { owner: true, answers });
+    const { store, close } = await opened(r);
+    await until(() => store.handle.value.rosterIn);
+    held = true;
+    const late = [store.handle.value.refreshRequests(), store.handle.value.refreshRequests(), store.handle.value.refreshRoster()];
+    await until(() => requests.length === 2 && rosters.length === 1);
+    close();
+    const closeAgain = opening(store);
+    const shown = new Set<string>();
+    const stop = store.subscribe(() => {
+      const { gone, requests, roster } = store.handle.value;
+      for (const name of [...(gone ? ["gone"] : []), ...requests.map((q) => q.name), ...roster.map((m) => m.name)]) shown.add(name);
+    });
+    requests[0]!.no(new ChannelGone("closed"));
+    requests[1]!.ok([{ id: "r-old", name: "late" }]);
+    rosters[0]!([person("late", "pk-late")]);
+    await Promise.all(late);
+    await sleep(5);
+    expect([...shown].filter((name) => name !== "atlas")).toEqual([]);
+    expect(store.handle.value).toMatchObject({ gone: null, requests: [] });
+    expect(store.handle.value.roster.map((m) => m.name)).toEqual(["atlas"]);
+    stop();
+    closeAgain();
   });
 
   test("a roster answer that comes after the store closed is dropped, and the keys are not rotated", async () => {

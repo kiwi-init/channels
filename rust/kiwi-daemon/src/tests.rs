@@ -345,6 +345,39 @@ async fn socket_verbs_agents_schedules_leases() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn ending_an_agent_without_a_reason_forgets_its_role_or_says_that_it_could_not() {
+    use crate::cmds::spawn::{note_spawned, role_here};
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let work = tempfile::tempdir().unwrap();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let in_the_way = h.join(format!("agents/spawned.tmp{}", std::process::id()));
+    for fails in [false, true] {
+        let row = json!({ "channel": "main", "agent": "wren", "dir": work.path(), "harness": "none", "at": 1 });
+        let row = serde_json::from_value(row).unwrap();
+        d.shared.store.put_agent(&row).unwrap();
+        d.shared.host(&row);
+        note_spawned(h, "main", "wren", "bee", Some("security"));
+        if fails {
+            std::fs::create_dir(&in_the_way).unwrap();
+        }
+        let ask = kiwi_ipc::CmdParams {
+            path: vec!["agent".into(), "end".into()],
+            args: json!({ "_": ["wren"] }).as_object().cloned().unwrap(),
+            cwd: work.path().to_path_buf(),
+            ..Default::default()
+        };
+        let ended = crate::builtin::cmd(&d.shared, &ask).await.unwrap().unwrap();
+        let text = ended["text"].as_str().unwrap();
+        assert!(text.starts_with("ended wren"), "{text}");
+        assert_eq!(text.contains("its record stays"), fails, "{text}");
+        let left = role_here(h, "main", "wren");
+        assert_eq!(left.as_deref(), fails.then_some("security"));
+    }
+    d.shared.stop();
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn agents_come_back_after_a_restart() {
     let home = tempfile::tempdir().unwrap();
     let h = home.path();
@@ -521,6 +554,101 @@ async fn a_hook_listener_whose_caller_dies_gives_its_slot_back_while_its_session
     assert_eq!(heard, 0, "nothing was handed to the dead caller");
     d.shared.stop();
     d.wait().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn old_hook_files_go_on_the_clock_but_not_a_listening_sessions() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 3600);
+    std::fs::create_dir_all(h.join("hook-state")).unwrap();
+    let mark = |session: &str| h.join(format!("hook-state/main.wren.{session}.persona"));
+    for session in ["s1", "s2"] {
+        std::fs::write(mark(session), "none").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(mark(session))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    let mut c = Client::new(h).await;
+    let held = c
+        .call(
+            "hold",
+            json!({ "channel": "main", "as": "wren", "kind": "listen", "session": "s1" }),
+        )
+        .await;
+    assert_eq!(held["held"], true, "{held}");
+    assert!(mark("s2").exists());
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(601)).await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while mark("s2").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(mark("s1").exists(), "its session listens");
+    d.shared.stop();
+    d.wait().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_stopped_daemon_keeps_its_lock_until_the_hook_file_clean_up_ends() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let dir = h.join("hook-state");
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in 0..3 {
+        let file = dir.join(format!("main.wren.s{n}.persona"));
+        std::fs::write(&file, "none").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 3600))
+            .unwrap();
+    }
+    let (held, is_held) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let writer = std::thread::spawn(move || {
+        let _writing = hooks::prune::writing();
+        held.send(()).unwrap();
+        let _ = wait.recv();
+    });
+    is_held.recv().unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let holders = Arc::strong_count(&d._lock);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(601)).await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while Arc::strong_count(&d._lock) == holders {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    d.shared.stop();
+    d.wait().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let lock = paths::daemon_lock(h);
+    assert!(lock.exists(), "the clean-up still runs");
+    go.send(()).unwrap();
+    writer.join().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while lock.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(std::fs::read_dir(&dir).unwrap().count() >= 2);
 }
 
 async fn one_request() -> (String, tokio::sync::oneshot::Receiver<String>) {
@@ -730,4 +858,18 @@ async fn it_gives_way_once_nothing_depends_on_it() {
     tokio::time::timeout(Duration::from_secs(5), d.wait())
         .await
         .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_that_takes_long_is_written_down_and_a_quick_one_is_not() {
+    let said = Mutex::new(Vec::new());
+    let say = |line: String| said.lock().unwrap().push(line);
+    let step = async |secs: u64| tokio::time::sleep(Duration::from_secs(secs)).await;
+    timed(&say, "reading", step(2)).await;
+    assert!(said.lock().unwrap().is_empty());
+    timed(&say, "reading", step(8)).await;
+    assert_eq!(
+        *said.lock().unwrap(),
+        ["still reading after 3 s", "reading took 8.0 s"]
+    );
 }

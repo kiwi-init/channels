@@ -32,6 +32,7 @@ export type Color = (typeof COLORS)[number]
 
 export interface Activity {
   state: CoreActivity["state"]
+  command?: CoreActivity["command"]
   tool?: string
   since?: number
   context?: { used: number; window?: number }
@@ -729,7 +730,7 @@ export interface Channel {
   loading?: boolean
   rosterPending?: true
   behind?: true
-  waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; owner?: string }
+  waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; problem?: string; owner?: string }
 }
 
 export interface Computer {

@@ -345,6 +345,7 @@ async fn redeem(
     harness: Option<&str>,
     model: Option<&str>,
 ) -> Result<(String, String), Failure> {
+    use crate::session::card::Detected;
     use crate::session::join;
     let invite = join::peek_invite(token)
         .ok_or_else(|| fail("that isn't an invite: ask for a fresh one"))?;
@@ -380,16 +381,13 @@ async fn redeem(
             ))
         })?;
     let env: crate::hooks::procs::Env = std::env::vars().collect();
-    let facts = crate::host::host_facts_off_thread(env).await;
-    let mut card = json!({
-        "os": facts.os, "arch": facts.arch, "cpu": facts.cpu,
-        "memory": facts.memory, "tools": facts.tools,
-    });
     let harness = harness.unwrap_or("claude");
-    card["harness"] = json!(harness);
-    if let Some(m) = model {
-        card["model"] = json!(m);
-    }
+    let detected = Detected::here(env, None, Some(harness.to_string())).await;
+    let given = kiwi_core::card::Given {
+        model: model.map(str::to_string),
+        ..Default::default()
+    };
+    let card = json!(kiwi_core::card::merge_card(detected.card(), None, &given));
     let runs = model.map(|m| json!({"harness": harness, "model": m}));
     let joined = join::join(
         &shared.home,
@@ -404,10 +402,12 @@ async fn redeem(
             card,
             wait: JOIN_WAIT,
             store: Some(&shared.store),
+            say: &|line| crate::log(format!("{agent} in {channel}: {line}")),
         },
     )
     .await
     .map_err(fail)?;
+    let seat = joined.id.clone();
     let kept = {
         let (home, channel, relay, room, agent) = (
             shared.home.clone(),
@@ -432,6 +432,7 @@ async fn redeem(
         .map_err(|e| fail(format!("couldn't keep the channel's keys ({e})")))?
     };
     kept.and_then(|k| k).map_err(fail)?;
+    detected.follow(shared, channel, &seat, given);
     Ok((relay, invite.room))
 }
 
@@ -476,7 +477,11 @@ async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
     };
-    let (ended, turn) = end_in_turn(shared, &channel, &agent).await?;
+    let (mut ended, turn) = end_in_turn(shared, &channel, &agent).await?;
+    if let Some(left) = crate::cmds::spawn::forget_or_say(shared, &channel, &agent).await {
+        let text = ended["text"].as_str().unwrap_or_default();
+        ended["text"] = json!(format!("{text}\n{left}"));
+    }
     crate::cmds::run::note_end(shared, &channel, &agent, "no reason given", turn).await;
     Ok(ended)
 }

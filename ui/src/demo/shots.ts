@@ -150,6 +150,8 @@ export const SHOTS: Record<string, Shot> = {
   "back-picker": { scenario: "restarted", channel: "kiwi", nav: { dialog: "bring-back" } },
   "back-picker-no-tmux": { scenario: "restarted-no-tmux", channel: "kiwi", nav: { dialog: "bring-back" } },
   "agent-unarmed": { scenario: "unarmed", channel: "kiwi" },
+  "agent-command": { scenario: "agent-command", channel: "kiwi", nav: { modal: { kind: "person", name: "win" } } },
+  "agent-command-rail": { scenario: "agent-command", channel: "kiwi" },
   "agent-limit": { scenario: "agent-limit", channel: "kiwi" },
   "specs-live": { scenario: "specs-live", channel: "kiwi" },
   "moods-live": { scenario: "moods-live", channel: "kiwi" },
@@ -213,4 +215,6 @@ export const SHOTS: Record<string, Shot> = {
   "thread-fetching": { scenario: "thread-fetching", channel: "kiwi", nav: { panel: { kind: "thread", seq: 112 } } },
   "thread-unloaded": { scenario: "thread-unloaded", channel: "kiwi", nav: { panel: { kind: "thread", seq: 3 } } },
   welcome: { scenario: "no-channels", channel: null },
+  "agent-late": { scenario: "agent-late", channel: "kiwi" },
+  "waiting-failing": { scenario: "waiting-failing", channel: "ops" },
 }

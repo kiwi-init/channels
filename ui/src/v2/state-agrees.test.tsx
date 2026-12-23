@@ -77,6 +77,8 @@ const CASES: { kind: AgentState["kind"]; lead: Partial<Person>; facts?: typeof e
   { kind: "limit", lead: { activity: { state: "idle", limit: "used up" } }, card: null, label: "kiwi" },
   { kind: "working", lead: { activity: { state: "working", tool: "Bash" } }, card: "working", label: "kiwi, 1 working" },
   { kind: "waiting", lead: { activity: { state: "waiting" } }, card: null, label: "kiwi" },
+  { kind: "command", lead: { reach: "running", activity: { state: "idle", command: { kind: "waits", what: "Run the tests" } } }, card: null, label: "kiwi" },
+  { kind: "command", lead: { activity: { state: "idle", command: { kind: "ended", after: 7_200_000 } } }, card: null, label: "kiwi" },
   { kind: "unsure", lead: { activity: { state: "unknown" } }, card: null, label: "kiwi" },
   { kind: "listening", lead: { reach: "listening" }, card: null, label: "kiwi" },
   { kind: "asleep", lead: { presence: "offline", wakes: true }, card: null, label: "kiwi" },

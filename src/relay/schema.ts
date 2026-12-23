@@ -31,7 +31,7 @@ export const MemberRecord = Schema.Struct({
   pk: Key,
   xpk: Key,
   rec: Schema.String.check(Schema.isMaxLength(MAX_RECORD)),
-  // By epoch. Record keys aren't checked by the schema: putMember checks them against the channel's epoch.
+  // By epoch. Record keys aren't checked by the schema: memberFits checks them against the channel's epoch.
   keys: Schema.optional(Schema.Record(Schema.String, Schema.String.check(Schema.isMaxLength(MAX_WRAPPED)))),
   post: Schema.optional(Schema.Boolean),
 });

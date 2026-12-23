@@ -7,6 +7,7 @@ use crate::hooks::procs::{Env, Procs, System, alive_off_thread, start_off_thread
 use crate::hooks::seats;
 use crate::keys::ProtoKeys;
 use crate::seat_turns::Turn;
+use crate::session::card::Detected;
 use crate::store::{AgentRow, now_ms};
 use crate::{Failure, Shared};
 use kiwi_core::finished::{STOPPED, ended_key};
@@ -833,19 +834,7 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
     .map_err(|e| fail(format!("couldn't hold the seat ({e})")))?;
 
     let canon = canonical_harness(Some(&req.harness));
-    let facts = crate::host::host_facts_off_thread(req.caller_env.clone()).await;
-    let where_info = crate::session::card::detect_where(&req.dir, &req.caller_env);
-    let detected = kiwi_core::wire::Card {
-        os: Some(facts.os),
-        arch: Some(facts.arch),
-        cpu: Some(facts.cpu),
-        memory: Some(facts.memory),
-        harness: canon,
-        tools: (!facts.tools.is_empty()).then_some(facts.tools),
-        repo: where_info.repo,
-        branch: where_info.branch,
-        ..Default::default()
-    };
+    let detected = Detected::here(req.caller_env.clone(), Some(req.dir.clone()), canon).await;
     let given_card = kiwi_core::card::Given {
         model: clean_model.clone(),
         ..Default::default()
@@ -872,9 +861,7 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
                         uncleared = clear_end(&mut s, shared, &v.state).await;
                     }
                     if still() && kiwi_core::scopes::can_post(&scopes) {
-                        let _ = s
-                            .refresh_card(&shared.store, &detected, &given_card, None)
-                            .await;
+                        detected.refresh(shared, &mut s, given_card, None).await;
                     }
                     s.look_again();
                     let state = s
@@ -890,7 +877,8 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
                         None,
                         now_ms(),
                         "kiwi",
-                        None,
+                        crate::cmds::spawn::role_here(&shared.home, &req.alias, &req.name)
+                            .as_deref(),
                     );
                     let latest_head = crate::session::info::head(&s.access).await.unwrap_or(head);
                     (latest_head.max(0) as u64, lead, brief)
