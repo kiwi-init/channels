@@ -65,7 +65,7 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
         }
         if t >= prune_at {
             prune_at = t + crate::hooks::prune::EVERY;
-            shared.prune_hook_files().await;
+            shared.prune_hook_files();
         }
         if t >= sweep_at {
             sweep_at = t + SWEEP;

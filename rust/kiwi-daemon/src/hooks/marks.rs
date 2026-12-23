@@ -38,6 +38,7 @@ fn write(path: &Path, text: &str) {
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
         let _ = b.create(dir);
     }
+    let _writing = super::prune::writing();
     let _ = std::fs::write(path, text);
 }
 
