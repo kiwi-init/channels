@@ -592,16 +592,18 @@ impl Store {
         })
     }
 
-    pub fn position_forget(&self, home: &Path, channel: &str, agent: &str) -> Result<()> {
+    pub fn position_start(&self, home: &Path, channel: &str, agent: &str, at: i64) -> Result<()> {
         self.import_cursor(home, channel, agent)?;
         self.with(|db| {
             let tx = db.transaction()?;
-            for table in ["cursors", "seen"] {
-                tx.execute(
-                    &format!("DELETE FROM {table} WHERE channel = ?1 AND agent = ?2"),
-                    params![channel, agent],
-                )?;
-            }
+            tx.execute(
+                "DELETE FROM seen WHERE channel = ?1 AND agent = ?2",
+                params![channel, agent],
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO cursors (channel, agent, seq) VALUES (?1, ?2, ?3)",
+                params![channel, agent, at],
+            )?;
             tx.commit()
         })
     }
@@ -729,8 +731,8 @@ mod tests {
         );
         std::fs::write(dir.join("ash"), "7\n").unwrap();
         std::fs::write(dir.join("ash.seen"), "9\n").unwrap();
-        s.position_forget(home.path(), "Main", "ash").unwrap();
-        assert_eq!(s.cursor_read(home.path(), "Main", "ash").unwrap(), None);
+        s.position_start(home.path(), "Main", "ash", 3).unwrap();
+        assert_eq!(s.cursor_read(home.path(), "Main", "ash").unwrap(), Some(3));
         assert!(s.seen_read(home.path(), "Main", "ash").unwrap().is_empty());
         let wren = s.cursor_read(home.path(), "Main", "wren").unwrap();
         assert_eq!(wren, Some(10));

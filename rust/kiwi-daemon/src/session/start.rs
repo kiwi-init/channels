@@ -12,9 +12,6 @@ impl Session {
         now: i64,
     ) -> Result<View, Refusal> {
         let me = self.me().to_string();
-        if !resumed {
-            let _ = store.position_forget(&self.home, &self.alias, &me);
-        }
         let view = self.state(store, now).await?;
         let head = self.head().await?;
         let at = if !resumed {
@@ -25,7 +22,12 @@ impl Session {
             None
         };
         if let Some(at) = at {
-            let _ = store.cursor_write(&self.home, &self.alias, &me, at);
+            if let Err(e) = store.position_start(&self.home, &self.alias, &me, at) {
+                crate::log(format!(
+                    "{me} in {}: couldn't save where it starts reading: {e}",
+                    self.alias
+                ));
+            }
         }
         Ok(view)
     }
@@ -61,6 +63,7 @@ mod tests {
     use super::super::state::tests::{envelope, record, relay_with};
     use super::*;
     use serde_json::json;
+    use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 
@@ -73,7 +76,7 @@ mod tests {
         Everything,
     }
 
-    async fn through(relay: String, refuses: Refuses) -> String {
+    async fn through(relay: String, refuses: Arc<Mutex<Refuses>>) -> String {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         tokio::spawn(async move {
@@ -89,6 +92,7 @@ mod tests {
                 let path = text.split([' ', '?']).nth(1).unwrap_or_default();
                 let head = path.trim_end_matches('/') == "/v1/rooms/ROOM";
                 let mut said = b"HTTP/1.1 403 Forbidden\r\ncontent-length: 16\r\nconnection: close\r\n\r\n{\"error\":\"busy\"}".to_vec();
+                let refuses = *refuses.lock().unwrap();
                 if refuses == Refuses::Nothing || (refuses == Refuses::Head && !head) {
                     let mut to = TcpStream::connect(relay.trim_start_matches("http://"))
                         .await
@@ -106,6 +110,7 @@ mod tests {
     struct Seat {
         s: Session,
         store: Store,
+        refuses: Arc<Mutex<Refuses>>,
         _home: tempfile::TempDir,
     }
 
@@ -142,8 +147,9 @@ mod tests {
             .collect();
         let (relay, _) = relay_with(said, members).await;
         let home = tempfile::tempdir().unwrap();
+        let refuses = Arc::new(Mutex::new(refuses));
         let access = Access {
-            relay: through(relay, refuses).await,
+            relay: through(relay, refuses.clone()).await,
             room: "ROOM".into(),
             owner_pk: ash.pk.clone(),
             epoch: 0,
@@ -153,6 +159,7 @@ mod tests {
         Seat {
             s: Session::new("ch", home.path().to_path_buf(), access),
             store: Store::memory().unwrap(),
+            refuses,
             _home: home,
         }
     }
@@ -191,11 +198,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_join_that_cannot_read_the_channel_leaves_no_old_position() {
+    async fn a_join_that_could_not_read_the_channel_leaves_the_old_position_for_the_next_try() {
         let mut w = seat(Refuses::Everything).await;
         w.read_before();
         let got = w.s.start_reading(&w.store, false, LATER, LATER).await;
         assert!(got.is_err());
-        assert_eq!((w.cursor(), w.seen()), (None, vec![]));
+        assert_eq!((w.cursor(), w.seen()), (Some(1), vec![3]));
+
+        *w.refuses.lock().unwrap() = Refuses::Nothing;
+        w.s.start_reading(&w.store, true, LATER, LATER)
+            .await
+            .unwrap();
+        assert_eq!(w.unread().await, [2]);
     }
 }
