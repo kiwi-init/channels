@@ -4,7 +4,7 @@ import { certUntil, nextLink, readDeviceList, rootLink, type DeviceClaim, type D
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import type { Member } from "@kiwi/core/membership.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
-import { goneOwn, keepAgents, postedKeeps, postedLists, postList, tendLists, type ListsApi } from "./device-lists";
+import { goneOwn, keepAgents, placeList, postedKeeps, postedLists, postList, tendLists, type ListsApi, type PlacedApi } from "./device-lists";
 import { revokedComputer } from "./forgotten-computers";
 
 const store = new Map<string, string>();
@@ -96,6 +96,35 @@ test("a list is posted once per version into each channel", async () => {
   expect(await postList("mc2-a", revoked, api)).toBe(true);
   expect(await postList("mc2-a", [], api)).toBe(false);
   expect(sent.map((l) => l.length)).toEqual([2, 2, 3]);
+});
+
+test("a list a phone may have missed is posted again only in one quiet channel the phone is in, and only once 200 messages passed", async () => {
+  const { phone, added } = await lists();
+  const laptop = await device("laptop");
+  const person = await generateIdentity("jow");
+  const desk = await device("desk");
+  const root = [await rootLink(person, { pk: desk.pk, xpk: desk.xpk!, label: "desk", os: "macOS", as: "desktop" })];
+  const until = certUntil(Date.now());
+  const withPhone = await grow(root, desk, { op: "add", device: phone.pk, dxpk: phone.xpk!, label: "phone", os: "iOS", as: "phone", approve: false, until });
+  const withLaptop = await grow(withPhone, desk, { op: "add", device: laptop.pk, dxpk: laptop.xpk!, label: "laptop", os: "Linux", as: "desktop", approve: true, until });
+  const heads: Record<string, number> = { busy: 1_000, quiet: 10, away: 5 };
+  const apiOf = (code: string): PlacedApi => ({
+    send: async () => ++heads[code]!,
+    head: async () => heads[code]!,
+    members: async () => (code === "away" ? [] : [{ active: true, device: { pk: phone.pk, label: "phone", as: "phone" } }]),
+  });
+  const codes = ["busy", "quiet", "away"];
+  expect(await placeList(codes, added, apiOf)).toEqual([]);
+  expect(await placeList(codes, withPhone, apiOf)).toEqual([]);
+  expect(await placeList(codes, withLaptop, apiOf)).toEqual(["busy"]);
+  expect(await placeList(codes, withLaptop, apiOf)).toEqual([]);
+  heads["busy"]! += 199;
+  expect(await placeList(codes, withLaptop, apiOf)).toEqual([]);
+  heads["busy"]! += 1;
+  expect(await placeList(codes, withLaptop, apiOf)).toEqual(["quiet"]);
+  heads["busy"]! += 5_000;
+  heads["quiet"]! += 50;
+  expect(await placeList(codes, withLaptop, apiOf)).toEqual([]);
 });
 
 test("a person's own app logs the cut of its revoked devices once per channel and list version, and never for a list that revokes nothing (T1408)", async () => {

@@ -91,6 +91,7 @@ export default {
   "live.actions.enroll.keep.failed": "내 기기로 참여하지 못했습니다",
   "live.actions.enroll.cancel.failed": "요청을 취소하지 못했습니다",
   "live.actions.change.failed": "변경하지 못했습니다",
+  "live.devices.unsent": "새 채널이 휴대폰에 반영되지 않을 수 있습니다. 이 컴퓨터가 목록을 보내지 못합니다. 이유는 설정의 컴퓨터 및 휴대폰에 있습니다",
   "live.account.github.code": "GitHub에 {code}을(를) 입력하세요 (복사됨)",
   "live.account.cant.approve": "이 Channels 앱은 기기를 승인할 수 없습니다. 업데이트하세요",
   "live.channel.theirs": "다이렉트 메시지에는 그 두 사람만 쓸 수 있습니다",

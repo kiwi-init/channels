@@ -57,8 +57,8 @@ function readBook(x: unknown): (ChannelBook & { pk: string; sig: string }) | nul
   return { kind: "kiwi-channel-book", v: 1, person, device, at, channels: read as BookEntry[], pk, sig };
 }
 
-export function nextEntries(before: readonly BookEntry[], now: readonly { label: string; code: string }[], at: number): BookEntry[] {
-  if (now.length === 0 && before.some((e) => !("left" in e))) return [...before];
+export function nextEntries(before: readonly BookEntry[], now: readonly { label: string; code: string }[], at: number, forgotten: ReadonlySet<string> = new Set()): BookEntry[] {
+  if (now.length === 0) return before.map((e) => ("left" in e || !forgotten.has(e.room) ? e : { room: e.room, at, left: true }));
   const held = new Map(before.map((e) => [e.room, e]));
   const out = new Map<string, BookEntry>();
   for (const c of now) {

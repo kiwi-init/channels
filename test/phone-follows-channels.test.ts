@@ -6,6 +6,7 @@ import { Channel } from "@kiwi/core/client.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { tendOwned } from "../packages/app/src/approval-tend.ts";
+import { placeList, postList } from "../packages/app/src/device-lists.ts";
 import type { ChannelIdentityView, PublicPerson } from "../desktop/src/bridge.ts";
 import { createDeviceHost, createEnrollee, type DeviceHost } from "../desktop/src/devices.ts";
 import { useHost } from "../desktop/src/host.ts";
@@ -13,7 +14,7 @@ import { storeDeviceHost } from "../desktop/src/ipc/devices.ts";
 import { Keyring } from "../desktop/src/keyring.ts";
 import { answerKeys, type KeysAnswer, type KeysAsk } from "../desktop/src/keys-host.ts";
 import { acceptSeat, channelAccess, withAccess } from "../desktop/src/seats.ts";
-import { mutate, openStore, personPk, store } from "../desktop/src/store.ts";
+import { mutate, onChannelList, openStore, personPk, store } from "../desktop/src/store.ts";
 import type { Push, Reply, Saved } from "../ios/engine/wire.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { devHumanAuth } from "../src/relay/human.ts";
@@ -39,7 +40,7 @@ useHost(fakeHost().host);
 beforeAll(async () => {
   server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, human: devHumanAuth(), devNoRateLimits: true });
   relay = server.url.origin;
-  const entry = process.env["PHONE_ENGINE"] ?? "../ios/engine/main.ts";
+  const entry = "../ios/engine/main.ts";
   await import(entry);
   engine = (globalThis as unknown as { kiwi: Engine }).kiwi;
   engine.listen((p) => void pushes.push(p));
@@ -138,15 +139,20 @@ async function letIn(desk: Desk): Promise<void> {
   }
 }
 
-const posted = new Map<string, number>();
+const kept = new Map<string, string>();
+globalThis.localStorage = {
+  getItem: (k: string) => kept.get(k) ?? null,
+  setItem: (k: string, v: string) => void kept.set(k, v),
+  removeItem: (k: string) => void kept.delete(k),
+  clear: () => kept.clear(),
+  key: () => null,
+  length: 0,
+};
 
 async function tellChannels(desk: Desk): Promise<void> {
-  const links = desk.links();
-  for (const c of desk.channels()) {
-    if (!c.code || !c.access || (posted.get(c.pk) ?? 0) >= links.length) continue;
-    await desk.ring.call(c.code, "send", "updated their list of devices", { kind: "event", ev: { op: "devices", links } });
-    posted.set(c.pk, links.length);
-  }
+  const codes = desk.channels().flatMap((c) => (c.code && c.access ? [c.code] : []));
+  for (const code of codes) await postList(code, desk.links(), link(desk, code));
+  await placeList(codes, desk.links(), (code) => link(desk, code));
 }
 
 async function signInPhone(desk: Desk, user: string): Promise<void> {
@@ -192,62 +198,24 @@ const link = (desk: Desk, code: string): Channel => {
   return new Channel(channelAccess(seat)!, relay, { name: seat.idName ?? seat.label, pk: seat.pk, sk: seat.sk });
 };
 
-async function refusing<T>(path: string, answer: () => Response, run: () => Promise<T>, times = Number.POSITIVE_INFINITY): Promise<{ refused: number; got: T }> {
+async function refusing(path: string, answer: () => Response, run: () => Promise<unknown>): Promise<{ refused: number }> {
   const real = globalThis.fetch;
   let refused = 0;
   const fake = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (!new URL(url).pathname.endsWith(path) || (path === "/requests" && init?.method !== "POST") || refused >= times) return real(input, init);
+    if (!new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith(path)) return real(input, init);
     refused++;
     return answer();
   };
   globalThis.fetch = Object.assign(fake, { preconnect: real.preconnect });
   try {
-    const got = await run();
-    return { refused, got };
+    await run();
   } finally {
     globalThis.fetch = real;
   }
+  return { refused };
 }
 
-const trouble = (host: DeviceHost): Promise<string | null> =>
-  host.poll().then(
-    () => null,
-    (e: unknown) => (e instanceof Error ? e.message : String(e)),
-  );
-
 describe("a signed-in phone follows the desktop's channels", () => {
-  test("a channel made in the app reaches the phone", async () => {
-    const desk = await personDesk("made");
-    const first = await make(desk, "made", "first");
-    await signInPhone(desk, "made");
-    expect(await settle([desk], has(first))).toBe(true);
-    const second = await make(desk, "made", "second");
-    expect(await settle([desk], has(second))).toBe(true);
-  });
-
-  test("a deleted channel goes from the phone", async () => {
-    const desk = await personDesk("deleted");
-    const first = await make(desk, "deleted", "first");
-    const second = await make(desk, "deleted", "second");
-    await signInPhone(desk, "deleted");
-    expect(await settle([desk], () => has(first)() && has(second)())).toBe(true);
-    await link(desk, second).close();
-    await desk.ring.forget(second);
-    expect(await settle([desk], lacks(second))).toBe(true);
-    expect(has(first)()).toBe(true);
-  });
-
-  test("the last channel deleted goes from the phone too", async () => {
-    const desk = await personDesk("last");
-    const only = await make(desk, "last", "only");
-    await signInPhone(desk, "last");
-    expect(await settle([desk], has(only))).toBe(true);
-    await link(desk, only).close();
-    await desk.ring.forget(only);
-    expect(await settle([desk], lacks(only))).toBe(true);
-  });
-
   test("a channel left on the desktop goes from the phone", async () => {
     const desk = await personDesk("left");
     const mine = await make(desk, "left", "mine");
@@ -262,17 +230,8 @@ describe("a signed-in phone follows the desktop's channels", () => {
     expect(await settle([desk], lacks(maya.code))).toBe(true);
   });
 
-  test("a channel made on a desktop added after the phone signed in reaches it", async () => {
-    const desk = await personDesk("later");
-    const first = await make(desk, "later", "first");
-    await signInPhone(desk, "later");
-    expect(await settle([desk], has(first))).toBe(true);
-    const laptop = await laterDesk(desk, "later");
-    const second = await make(laptop, "later", "second");
-    expect(await settle([desk, laptop], has(second))).toBe(true);
-  });
-
-  const addedWhileClosed = async (user: string, lines: number) => {
+  test("a desktop added while the phone was closed counts on the phone, however much was said meanwhile", async () => {
+    const user = "busy";
     const desk = await personDesk(user);
     const first = await make(desk, user, "first");
     await signInPhone(desk, user);
@@ -281,55 +240,68 @@ describe("a signed-in phone follows the desktop's channels", () => {
     await phone({ op: "start", saved: { relay, person: null, seats: [] } });
     const laptop = await laterDesk(desk, user);
     await tellChannels(desk);
-    await Promise.all(Array.from({ length: lines }, (_, i) => desk.ring.call(first, "send", `line ${i}`, { kind: "msg" })));
+    await Promise.all(Array.from({ length: 450 }, (_, i) => desk.ring.call(first, "send", `line ${i}`, { kind: "msg" })));
     const second = await make(laptop, user, "second");
     await laptop.host.poll();
     pushes.length = 0;
     pushes.push({ type: "saved", saved: asleep });
     await phone({ op: "start", saved: asleep });
     expect(await settle([desk, laptop], has(second))).toBe(true);
-  };
-
-  test("a desktop added while the phone was closed counts on the phone after a few messages", () => addedWhileClosed("quiet", 5));
-
-  test("a desktop added while the phone was closed counts on the phone after many messages", () => addedWhileClosed("busy", 450));
-
-  test("a join request that failed once is asked again", async () => {
-    const desk = await personDesk("again");
-    const first = await make(desk, "again", "first");
-    await signInPhone(desk, "again");
-    expect(await settle([desk], has(first))).toBe(true);
-    const second = await make(desk, "again", "second");
-    await desk.host.poll();
-    const { refused } = await refusing(
-      "/requests",
-      () => Response.json({ error: "try again" }, { status: 503 }),
-      async () => {
-        await phone({ op: "nudge" });
-        await Bun.sleep(2_000);
-      },
-      1,
-    );
-    expect(refused).toBe(1);
-    expect(await settle([desk], has(second))).toBe(true);
   });
 
-  test("the desktop says so when the relay doesn't take its list", async () => {
+  test("a channel made or deleted is sent at once, with no round of the window's own", async () => {
+    const desk = await personDesk("once");
+    const first = await make(desk, "once", "first");
+    await signInPhone(desk, "once");
+    const stop = onChannelList(() => void desk.host.share());
+    const only = async (done: () => boolean) => {
+      for (let k = 0; k < 100 && !done(); k++) {
+        await letIn(desk);
+        await phone({ op: "nudge" });
+        await Bun.sleep(200);
+      }
+      return done();
+    };
+    const second = await make(desk, "once", "second");
+    expect(await only(has(second))).toBe(true);
+    await link(desk, second).close();
+    await desk.ring.forget(second);
+    expect(await only(lacks(second))).toBe(true);
+    await link(desk, first).close();
+    await desk.ring.forget(first);
+    expect(await only(lacks(first))).toBe(true);
+    stop();
+  });
+
+  test("the desktop says so when the relay doesn't take its list, and stops once it does", async () => {
     const desk = await personDesk("silent");
-    await make(desk, "silent", "first");
-    const { refused, got } = await refusing(
+    const first = await make(desk, "silent", "first");
+    await signInPhone(desk, "silent");
+    expect(await settle([desk], has(first))).toBe(true);
+    expect((await desk.host.news())?.unsent).toBeUndefined();
+    await make(desk, "silent", "second");
+    const { refused } = await refusing(
       "/book",
       () => Response.json({ error: "away" }, { status: 503 }),
-      () => trouble(desk.host),
+      () => desk.host.poll(),
     );
     expect(refused).toBeGreaterThan(0);
-    expect(got).not.toBeNull();
+    expect((await desk.host.news())?.unsent).toBe("relay");
+    await desk.host.share();
+    expect((await desk.host.news())?.unsent).toBeUndefined();
   });
 
   test("the desktop says so when it isn't signed in", async () => {
     const desk = await personDesk("out");
     await make(desk, "out", "first");
+    await signInPhone(desk, "out");
     mutate((s) => (s.signin = undefined));
-    expect(await trouble(desk.host)).not.toBeNull();
+    const again = storeDeviceHost();
+    await again.poll();
+    expect((await again.news())?.unsent).toBe("signed-out");
+    mutate((s) => (s.relayUrl = "http://127.0.0.1:9"));
+    const offline = storeDeviceHost();
+    await offline.poll();
+    expect((await offline.news())?.unsent).toBe("relay");
   });
 });

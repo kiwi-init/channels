@@ -257,6 +257,11 @@ export default {
   "settings.computers.how.computer": "Rode isto no outro computador. Este app então pede os 6 dígitos que ele mostra.",
   "settings.computers.copy.command": "Copiar o comando",
   "settings.computers.stuck.computer": "Não dá para ver o computador: {error}.",
+  "settings.computers.unsent.relay": "Seus celulares podem não ver os canais em que você entra ou de que sai. Este computador não está conseguindo enviar a lista de canais e continua tentando.",
+  "settings.computers.unsent.signed.out":
+    "Seus celulares não acompanham os canais em que você entra ou de que sai, porque este computador não está conectado à sua conta. Entre com o GitHub em Conta.",
+  "settings.computers.unsent.expired":
+    "Seus celulares não acompanham os canais em que você entra ou de que sai aqui, porque o prazo deste computador entre os seus dispositivos venceu. Renove em outro dispositivo seu.",
   "settings.computers.stuck.phone": "Não dá para ver o celular: {error}.",
   "settings.computers.waiting.computer": "Esperando o computador…",
   "settings.computers.waiting.phone": "Esperando o celular…",
