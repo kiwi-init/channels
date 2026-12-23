@@ -156,6 +156,34 @@ impl Store {
         })
     }
 
+    pub fn forget_reads(&self, channel: &str, agent: &str) -> Result<()> {
+        self.with(|db| {
+            let tx = db.transaction()?;
+            tx.execute(
+                "DELETE FROM cursors WHERE channel = ?1 AND agent = ?2",
+                params![channel, agent],
+            )?;
+            tx.execute(
+                "DELETE FROM seen WHERE channel = ?1 AND agent = ?2",
+                params![channel, agent],
+            )?;
+            tx.commit()
+        })
+    }
+
+    pub fn forget_room(&self, room: &str) -> Result<()> {
+        self.with(|db| {
+            let tx = db.transaction()?;
+            tx.execute("DELETE FROM log WHERE room = ?1", params![room])?;
+            tx.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
+            tx.execute(
+                "DELETE FROM docs WHERE ns = ?1",
+                params![super::members::ns(room)],
+            )?;
+            tx.commit()
+        })
+    }
+
     /// What the TypeScript kiwi cached for this room, once.
     fn import_cache(&self, home: &Path, room: &str) -> Result<()> {
         if self.imported(&format!("cache:{room}"))? {

@@ -3,13 +3,16 @@
 //! `leave` (channel.ts). `icon` waits on a Session room accessor.
 
 use super::{Out, arg, done, fail, pos};
-use crate::Shared;
-use crate::session::people::OWNER_CANT_LEAVE;
+use crate::session::people::{
+    Leaving, OWNER_CANT_LEAVE, OWNER_KEY_STAYS, forget_member, identities_in,
+};
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
 use crate::store::now_ms;
+use crate::{Failure, Shared};
 use kiwi_core::membership::inline_text;
 use kiwi_core::room_rules::sent_to;
+use kiwi_core::wake::{as_option, channel_option};
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -27,7 +30,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["me", "hello"] => hello(shared, c).await,
         ["me", "unpair"] => unpair(shared).await,
         ["rooms"] | ["channel", "rooms"] => rooms(shared, c).await,
-        ["leave"] | ["channel", "leave"] => leave(shared, c).await,
+        ["leave"] | ["channel", "leave"] => Box::pin(leave(shared, c)).await,
         _ => return None,
     })
 }
@@ -112,8 +115,51 @@ async fn color(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(text, json!({ "color": color }))
 }
 
-/// `kiwi leave`: this seat leaves the channel and its key is forgotten here (channel.ts leave).
+fn flag(c: &CmdParams, k: &str) -> bool {
+    c.args.get(k).and_then(Value::as_bool) == Some(true)
+}
+
+struct Forgotten {
+    others: Vec<String>,
+}
+
+impl Forgotten {
+    fn text(&self, me: &str, alias: &str) -> String {
+        match self.others.as_slice() {
+            [] => format!(
+                "forgot \"{alias}\" on this computer: {me}'s key, the channel's messages and its downloads are deleted here"
+            ),
+            others => format!(
+                "forgot {me} in \"{alias}\" on this computer: its key and what it had read are deleted here. The channel stays here for {}",
+                others.join(", ")
+            ),
+        }
+    }
+}
+
+fn forget_here(shared: &Shared, alias: &str, me: &str, room: &str) -> Result<Forgotten, Failure> {
+    forget_member(&shared.home, alias, me).map_err(fail)?;
+    if let Some(h) = shared.agent(alias, me).filter(|h| h.spec.harness == "none") {
+        shared.close_seat(alias, me);
+        h.tell(crate::agent::Ctl::Stop);
+    }
+    let kept = |e: rusqlite::Error| {
+        fail(format!(
+            "{me}'s key is deleted, but some of what Kiwi kept of \"{alias}\" could not be: {e}"
+        ))
+    };
+    shared.store.forget_reads(alias, me).map_err(kept)?;
+    let others = identities_in(&shared.home, room);
+    if others.is_empty() {
+        shared.store.forget_room(room).map_err(kept)?;
+    }
+    Ok(Forgotten { others })
+}
+
+/// `kiwi leave [--here]`: this seat leaves the channel and its key is forgotten here
+/// (channel.ts leave). `--here` also forgets it when the relay can't be reached.
 async fn leave(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let here = flag(c, "here");
     let (alias, agent) = session::seat_for_cmd_off_thread(&shared.home, c)
         .await
         .map_err(fail)?;
@@ -122,13 +168,52 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
     let mut s = seat.lock().await;
     let me = s.me().to_string();
-    let (back, failed) = s
-        .leave(&shared.store, &shared.home)
-        .await
-        .map_err(|e| match e {
-            crate::session::send::SendError::Rejected(m) if m == OWNER_CANT_LEAVE => fail(m),
-            other => fail(other.text()),
-        })?;
+    if s.owns_channel() {
+        return Err(fail(if here {
+            OWNER_KEY_STAYS
+        } else {
+            OWNER_CANT_LEAVE
+        }));
+    }
+    let flags = format!("{} {}", channel_option(&alias), as_option(&me));
+    if here
+        && shared
+            .agent(&alias, &me)
+            .is_some_and(|h| h.spec.harness != "none")
+    {
+        return Err(fail(format!(
+            "the daemon runs {me}, so nothing was forgotten: end it first with `kiwi agent end {me} {}`",
+            channel_option(&alias)
+        )));
+    }
+    let left = s.leave(&shared.store).await.map_err(|e| fail(e.text()))?;
+    let room = s.access.room.clone();
+    let (back, failed) = match left {
+        Leaving::Left { back, failed } => (back, failed),
+        Leaving::NotReached(u) if !here => {
+            return Err(fail(format!(
+                "couldn't reach the relay at {} ({}), so nothing was forgotten: it may only be down for a moment. If it is gone for good, `kiwi leave --here {flags}` forgets the channel on this computer only; the relay may still list {me}",
+                u.origin, u.why
+            )));
+        }
+        Leaving::NotReached(u) => {
+            let gone = forget_here(shared, &alias, &me, &room)?;
+            return done(
+                format!(
+                    "{}\nthe relay at {} couldn't be reached, so it may still list {me}, with its tasks in its name. To come back, {me} needs a new join code from the owner",
+                    gone.text(&me, &alias),
+                    u.origin
+                ),
+                json!({
+                    "left": null,
+                    "forgotten": alias,
+                    "member": me,
+                    "stillHere": gone.others,
+                }),
+            );
+        }
+    };
+    forget_here(shared, &alias, &me, &room)?;
     let mut lines = Vec::new();
     if !back.is_empty() {
         let ids: Vec<String> = back.iter().map(|id| format!("T{id}")).collect();

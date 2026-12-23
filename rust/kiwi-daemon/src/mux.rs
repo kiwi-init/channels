@@ -59,6 +59,9 @@ pub fn attach(
     mut out: mpsc::UnboundedReceiver<String>,
     hub: &RelayHub,
 ) {
+    if *stop.borrow() {
+        return;
+    }
     let key = p.key.clone();
     let id = p.id;
     if let Err(mpsc::error::SendError(MuxCmd::Add(p))) = tx.send(MuxCmd::Add(p)) {
@@ -134,6 +137,9 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
     let mut wait = FIRST_RETRY;
     let mut ever_opened = false;
     loop {
+        if hub.mux_unused(&relay) {
+            return;
+        }
         // Connect.
         let mut req = match mux_url(&relay).into_client_request() {
             Ok(r) => r,
@@ -574,6 +580,60 @@ mod tests {
             matches!(heard, Ok(None)),
             "the replaced hosting opened no link: {heard:?}"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_relay_that_is_gone_is_tried_only_while_a_seat_is_on_it() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        drop(l);
+        let relay = format!("http://{addr}");
+        let hub = RelayHub::new(true);
+        let host = |agent: &str| {
+            let (tx, rx) = mpsc::channel(16);
+            let seat = SeatKey {
+                relay: relay.clone(),
+                room: "0".repeat(32),
+                agent: agent.into(),
+            };
+            let since = Arc::new(AtomicU64::new(0));
+            hub.host(seat.clone(), Arc::new(Signed), tx, since);
+            (seat, rx)
+        };
+        let (a, _a) = host("a");
+        let (b, _b) = host("b");
+        hub.drop_seat(&a);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(hub.mux_links(), 1, "b still waits for the relay");
+        hub.drop_seat(&b);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while hub.mux_links() > 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("nobody is on the relay, and it is still tried");
+        let conns = Arc::new(AtomicU64::new(0));
+        let l = TcpListener::bind(addr).await.unwrap();
+        let count = conns.clone();
+        tokio::spawn(async move {
+            loop {
+                let _ = l.accept().await.unwrap();
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(conns.load(Ordering::SeqCst), 0);
+        let (_c, _events) = host("c");
+        assert_eq!(hub.mux_links(), 1);
+        assert!(!hub.no_mux_for(&relay));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while conns.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("a new seat calls the relay again");
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -208,6 +208,13 @@ impl Shared {
             .cloned()
     }
 
+    pub fn close_seat(&self, alias: &str, agent: &str) {
+        let key = (alias.to_string(), agent.to_string());
+        self.agents.lock().unwrap().remove(&key);
+        self.sessions.lock().unwrap().remove(&key);
+        let _ = self.store.drop_agent(alias, agent);
+    }
+
     /// Start an agent's task from its stored row.
     pub fn host(&self, row: &AgentRow) -> AgentHandle {
         self.host_spec(row, builtin::spec_of(row))

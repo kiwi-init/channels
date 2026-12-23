@@ -8,7 +8,8 @@ import { spawnedHere } from "../../headless/spawned.ts";
 import { sharedLines, sharedSeats } from "../../shared-seats.ts";
 import { forgetDeparted } from "../../seats.ts";
 import { daemonHosting, daemonSeat, type DaemonSeat } from "../../daemon.ts";
-import { isWakeVia, wakeKey, wakeWords } from "@kiwi/core/wake.ts";
+import { asOption, channelOption, isWakeVia, wakeKey, wakeWords } from "@kiwi/core/wake.ts";
+import { reason } from "@kiwi/core/client.ts";
 import { ago, holdLine, formatRooms, formatStatus, parseDuration, statusJson } from "@kiwi/core/format.ts";
 import { seqAt, sinceLines, sinceOf } from "@kiwi/core/since.ts";
 import { reviewCheckOf } from "@kiwi/core/protocol.ts";
@@ -18,6 +19,8 @@ import { setWake, wakeSeats } from "../../wake-seats.ts";
 import { args, opt } from "../args.ts";
 import { agentName, type Command, die, noteRead, out, readSession, seatHere, session } from "../context.ts";
 import { ADMIN_GONE } from "./admin.ts";
+
+const OWNER_KEY_STAYS = "this key owns the channel, so it stays on this computer: a deleted owner's key can't be brought back, and if the relay came back, nobody could manage the channel any more";
 
 export const channelCommands: Record<string, Command> = {
   rooms: () =>
@@ -29,7 +32,24 @@ export const channelCommands: Record<string, Command> = {
   leave: () =>
     Effect.gen(function* () {
       const s = yield* session();
-      if (s.identity.pk === s.cfg.ownerPk) return yield* die("this key owns the channel; close it from the Channels app");
+      if (s.identity.pk === s.cfg.ownerPk) return yield* die(opt.here ? OWNER_KEY_STAYS : "this key owns the channel; close it from the Channels app");
+      const unreached = yield* s.ch.fx.unreached();
+      if (unreached) {
+        const at = unreached.url ?? s.cfg.relay;
+        if (!opt.here)
+          return yield* die(
+            `couldn't reach the relay at ${at} (${reason(unreached)}), so nothing was forgotten: it may only be down for a moment. If it is gone for good, \`kiwi leave --here ${channelOption(s.alias)} ${asOption(s.me)}\` forgets the channel on this computer only; the relay may still list ${s.me}`,
+          );
+        const keys = yield* Keystore;
+        yield* keys.forgetMember(s.alias, s.me);
+        const others = yield* keys.identitiesIn(s.cfg.roomId);
+        out(
+          others.length
+            ? `forgot ${s.me} in "${s.alias}" on this computer: its key and what it had read are deleted here. The channel stays here for ${others.join(", ")}`
+            : `forgot "${s.alias}" on this computer: ${s.me}'s key, the channel's messages and its downloads are deleted here`,
+        );
+        return out(`the relay at ${at} couldn't be reached, so it may still list ${s.me}, with its tasks in its name. To come back, ${s.me} needs a new join code from the owner`);
+      }
       const back = yield* s.handBack().pipe(
         Effect.catch((e) =>
           Effect.sync((): number[] => {

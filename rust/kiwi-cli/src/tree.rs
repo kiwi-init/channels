@@ -1204,7 +1204,11 @@ pub enum ChannelCmd {
     /// Join one with an invite code
     Join(AgentJoin),
     /// Leave it and forget it on this computer
-    Leave,
+    Leave {
+        /// Forget it here even when its relay can't be reached
+        #[arg(long)]
+        here: bool,
+    },
     /// Make it this folder's channel
     Use { alias: String },
     /// Its rooms

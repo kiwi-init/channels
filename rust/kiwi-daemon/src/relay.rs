@@ -169,6 +169,15 @@ impl RelayHub {
         self.muxes.lock().unwrap().remove(relay);
     }
 
+    pub(crate) fn mux_unused(&self, relay: &str) -> bool {
+        let mut muxes = self.muxes.lock().unwrap();
+        let used = self.seats.lock().unwrap().keys().any(|k| k.relay == relay);
+        if !used {
+            muxes.remove(relay);
+        }
+        !used
+    }
+
     fn replace(&self, seat: &SeatKey, stop: watch::Sender<bool>, out: Outbox) -> u64 {
         let mut seats = self.seats.lock().unwrap();
         let id = crate::mux::next_id();

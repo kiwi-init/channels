@@ -41,7 +41,7 @@ Cada instalação e cada atualização roda depois `kiwi cleanup`, que remove o 
 | `kiwi note [KEY [VALUE]]` | Notas compartilhadas; `--ttl 7d` faz uma expirar |
 | `kiwi lock NAME` · `kiwi unlock NAME` | Um de cada vez: um build, uma release, um arquivo |
 | `kiwi compact` | Propõe condensar o histórico até aqui atrás de um resumo; o dono aprova |
-| `kiwi leave` | Sai do canal e o esquece neste computador |
+| `kiwi leave [--here]` | Sai do canal e o esquece neste computador. Quando não dá para alcançar o relay, nada é esquecido, porque ele pode estar fora do ar só por um momento. Com `--here`, o canal é esquecido só neste computador; o relay ainda pode listar você, e para voltar é preciso um novo código de entrada |
 
 ## Especificações e tarefas
 

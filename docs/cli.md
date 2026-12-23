@@ -44,7 +44,7 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi runner` | The lead's routine moves under the owner's `flow` note: place unowned work on idle agents, merge green landing PRs, escalate long waits. `--once`, `--dry-run`. See [the plan](plans/flow.md) |
 | `kiwi lock NAME` · `kiwi unlock NAME` | One at a time: a build, a release, a file |
 | `kiwi compact` | Propose folding the history so far behind a summary; the owner approves it |
-| `kiwi leave` | Leave the channel and forget it on this computer |
+| `kiwi leave [--here]` | Leave the channel and forget it on this computer. When its relay can't be reached, nothing is forgotten, because it may only be down for a moment. `--here` then forgets it on this computer only; the relay may still list you, and coming back needs a new join code |
 
 ## Specs and tasks
 

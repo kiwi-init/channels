@@ -731,3 +731,249 @@ async fn it_gives_way_once_nothing_depends_on_it() {
         .await
         .unwrap();
 }
+
+type Reply = fn(&str) -> Option<&'static str>;
+
+fn on_the_daemons_stack(test: impl AsyncFnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(test())
+        })
+        .unwrap()
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+struct FakeRelay {
+    at: std::net::SocketAddr,
+    asked: Arc<Mutex<Vec<String>>>,
+    serving: tokio::task::JoinHandle<()>,
+}
+
+impl FakeRelay {
+    fn url(&self) -> String {
+        format!("http://{}", self.at)
+    }
+    fn seat_calls(&self) -> Vec<String> {
+        let asked = self.asked.lock().unwrap();
+        let seats = asked.iter().filter(|head| !head.contains("/delegation"));
+        seats.cloned().collect()
+    }
+    async fn goes_away(&mut self) {
+        self.serving.abort();
+        let _ = (&mut self.serving).await;
+    }
+}
+
+async fn relay_that(replies: Reply) -> FakeRelay {
+    relay_on("127.0.0.1:0".parse().unwrap(), replies).await
+}
+
+async fn relay_on(at: std::net::SocketAddr, replies: Reply) -> FakeRelay {
+    use tokio::io::AsyncReadExt;
+    let l = tokio::net::TcpListener::bind(at).await.unwrap();
+    let at = l.local_addr().unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let heads = asked.clone();
+    let serving = tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = s.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let head = head.lines().next().unwrap_or("");
+            heads.lock().unwrap().push(head.to_string());
+            if let Some(r) = replies(head) {
+                let _ = s.write_all(r.as_bytes()).await;
+            }
+        }
+    });
+    FakeRelay { at, asked, serving }
+}
+
+const OK: &str = "HTTP/1.1 200 OK\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}";
+
+async fn in_channels(h: &Path, channels: &[(&str, &str, &[&str])]) -> Daemon {
+    let mut all = serde_json::Map::new();
+    for (alias, relay, agents) in channels {
+        let room = format!("room-{alias}");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let owner = kiwi_proto::Identity::generate("boss");
+        for name in *agents {
+            let id = match *name {
+                "boss" => owner.clone(),
+                name => kiwi_proto::Identity::generate(name),
+            };
+            session::join::save_identity(h, &room, &id).unwrap();
+        }
+        all.insert(
+            alias.to_string(),
+            json!({ "roomId": room, "relay": relay, "ownerPk": owner.pk, "epoch": 0, "keys": { "0": key } }),
+        );
+    }
+    let config = json!({ "channels": all }).to_string();
+    std::fs::write(h.join("config.json"), config).unwrap();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    for (alias, _, agents) in channels {
+        d.shared
+            .store
+            .log_append(
+                &format!("room-{alias}"),
+                &[json!({ "seq": 1, "body": "hi" })],
+            )
+            .unwrap();
+        for name in *agents {
+            d.shared.store.cursor_write(h, alias, name, 1).unwrap();
+        }
+    }
+    d
+}
+
+async fn leaves(h: &Path, channel: &str, name: &str, here: bool) -> Value {
+    let args = json!({ "channel": channel, "as": name, "here": here });
+    Client::new(h)
+        .await
+        .cmd(&["channel", "leave"], args, h)
+        .await
+}
+
+fn has_key(h: &Path, channel: &str, name: &str) -> bool {
+    h.join("identities")
+        .join(format!("room-{channel}"))
+        .join(format!("{name}.json"))
+        .exists()
+}
+
+#[test]
+fn a_channel_whose_relay_is_gone_is_forgotten_only_when_asked_and_no_longer_called() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let mut relay = relay_that(|_| None).await;
+        let url = relay.url();
+        let d = in_channels(
+            h,
+            &[
+                ("away", &url, &["ann", "bob"]),
+                ("near", "http://127.0.0.1:9", &["cat"]),
+            ],
+        )
+        .await;
+        let store = &d.shared.store;
+        let near = || {
+            let cfg = crate::hooks::config::load(h).unwrap();
+            (
+                crate::hooks::config::channel(&cfg, "near").cloned(),
+                store.log_last("room-near").unwrap(),
+                store.cursor_read(h, "near", "cat").unwrap(),
+                has_key(h, "near", "cat"),
+            )
+        };
+        let untouched = near();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!relay.seat_calls().is_empty(), "never called the relay");
+        relay.goes_away().await;
+
+        let plain = leaves(h, "away", "ann", false).await;
+        assert_eq!(plain["ok"], false, "{plain}");
+        let why = plain["error"].as_str().unwrap();
+        assert!(why.contains("nothing was forgotten"), "{why}");
+        assert!(
+            why.contains("`kiwi leave --here -c away --as ann`"),
+            "{why}"
+        );
+        assert!(has_key(h, "away", "ann"));
+        assert!(d.shared.agent("away", "ann").is_some());
+
+        let one = leaves(h, "away", "ann", true).await;
+        assert_eq!(one["data"]["stillHere"], json!(["bob"]), "{one}");
+        assert!(!has_key(h, "away", "ann") && has_key(h, "away", "bob"));
+        assert!(d.shared.agent("away", "ann").is_none());
+        assert_eq!(store.cursor_read(h, "away", "ann").unwrap(), None);
+        assert_eq!(store.log_last("room-away").unwrap(), 1);
+
+        let last = leaves(h, "away", "bob", true).await;
+        assert_eq!(last["data"]["forgotten"], "away", "{last}");
+        assert_eq!(store.log_last("room-away").unwrap(), 0);
+        let cfg = crate::hooks::config::load(h).unwrap();
+        assert!(crate::hooks::config::channel(&cfg, "away").is_none());
+        assert!(d.shared.agent("away", "bob").is_none());
+        assert_eq!(near(), untouched);
+        assert!(d.shared.agent("near", "cat").is_some());
+
+        let back = relay_on(relay.at, |_| None).await;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(back.seat_calls(), Vec::<String>::new());
+    });
+}
+
+#[test]
+fn a_relay_that_answers_is_not_gone_and_a_leave_that_fails_halfway_forgets_nothing() {
+    on_the_daemons_stack(async || {
+        let fails: Reply = |_| {
+            Some(
+                "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+            )
+        };
+        let drops_the_leave: Reply = |head| (!head.starts_with("DELETE")).then_some(OK);
+        for (relay, said) in [
+            (relay_that(fails).await.url(), "the relay returned 500"),
+            (relay_that(drops_the_leave).await.url(), "couldn't reach"),
+            (relay_that(|_| None).await.url(), "broke off"),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let _d = in_channels(h, &[("away", &relay, &["ann"])]).await;
+            for here in [false, true] {
+                let left = leaves(h, "away", "ann", here).await;
+                assert_eq!(left["ok"], false, "{left}");
+                let why = left["error"].as_str().unwrap();
+                assert!(why.contains(said), "{why}");
+                assert!(has_key(h, "away", "ann"));
+            }
+        }
+    });
+}
+
+#[test]
+fn the_owners_key_and_an_agent_the_daemon_runs_are_not_forgotten() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["boss", "ann"])]).await;
+        let owner = leaves(h, "away", "boss", true).await;
+        let why = owner["error"].as_str().unwrap();
+        assert!(why.contains("can't be brought back"), "{why}");
+        assert!(has_key(h, "away", "boss"));
+
+        d.shared.host(&crate::store::AgentRow {
+            channel: "away".into(),
+            agent: "ann".into(),
+            dir: h.to_string_lossy().into_owned(),
+            harness: "claude".into(),
+            model: None,
+            effort: None,
+            session: None,
+            worktree: None,
+            relay: Some("http://127.0.0.1:9".into()),
+            room: Some("room-away".into()),
+            brief: None,
+            at: store::now_ms(),
+        });
+        let run = leaves(h, "away", "ann", true).await;
+        let why = run["error"].as_str().unwrap();
+        assert!(why.contains("`kiwi agent end ann -c away`"), "{why}");
+        assert!(has_key(h, "away", "ann"));
+        let ended = json!({ "_": ["ann"], "channel": "away" });
+        let ended = Client::new(h).await.cmd(&["agent", "end"], ended, h).await;
+        assert_eq!(ended["ok"], true, "{ended}");
+        let gone = leaves(h, "away", "ann", true).await;
+        assert_eq!(gone["data"]["member"], "ann", "{gone}");
+        assert!(!has_key(h, "away", "ann") && has_key(h, "away", "boss"));
+    });
+}
