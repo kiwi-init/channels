@@ -693,8 +693,9 @@ mod tests {
                 let e = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv());
                 match e.await.expect("an event").expect("the supervisor") {
                     SupEvent::Spawned { .. } => starts += 1,
-                    SupEvent::Reviving { .. } => sup.remind(
+                    SupEvent::Reviving { run, .. } => sup.remind(
                         "lab/boss",
+                        run,
                         reminder_of(&is, "lab", "boss", LostTrack::Restarted, 3).unwrap(),
                     ),
                     _ => {}

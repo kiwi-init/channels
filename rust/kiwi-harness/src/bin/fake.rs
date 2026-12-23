@@ -61,6 +61,12 @@ fn act(text: &str) -> Act {
     }
 }
 
+fn hear(text: &str) {
+    if text.contains("#unheard") && !text.contains("Kiwi restarted") {
+        std::process::exit(3);
+    }
+}
+
 fn after(args: &[String], flag: &str) -> Option<String> {
     args.iter()
         .position(|a| a == flag)
@@ -127,6 +133,9 @@ fn claude(session: String) {
                 json!({ "type": "system", "subtype": "init", "session_id": session, "model": "fake-1" }),
             );
         }
+        if text.contains("#compact") {
+            say(json!({ "type": "system", "subtype": "compact_boundary" }));
+        }
         match act(&text) {
             Act::Hang => {}
             Act::Fail => say(
@@ -171,6 +180,7 @@ fn codex() {
             Some("turn/start") => {
                 let th = params["threadId"].clone();
                 let text = params["input"][0]["text"].as_str().unwrap_or("").to_owned();
+                hear(&text);
                 say(json!({ "id": id, "result": { "turn": { "id": "tu" } } }));
                 let done = |status: &str| {
                     say(
@@ -213,6 +223,7 @@ fn acp() {
                     .as_str()
                     .unwrap_or("")
                     .to_owned();
+                hear(&text);
                 match act(&text) {
                     Act::Hang => {}
                     Act::Fail => reply(json!({ "stopReason": "refusal" })),
@@ -239,6 +250,7 @@ fn pi(session: String) {
             ),
             Some("prompt") => {
                 let text = row["message"].as_str().unwrap_or("").to_owned();
+                hear(&text);
                 say(
                     json!({ "type": "response", "id": id, "success": true, "data": { "disposition": "started" } }),
                 );

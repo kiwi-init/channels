@@ -40,7 +40,7 @@ mod testkit;
 pub use kind::{HarnessKind, Wire};
 pub use protocol::{Harness, Out};
 pub use spec::{AgentEvent, Capabilities, Permission, SessionSpec, TurnUsage};
-pub use supervisor::{Knobs, Reminder, SupEvent, Supervisor};
+pub use supervisor::{Knobs, Reminder, Run, SupEvent, Supervisor};
 
 /// The adapter for a spec's harness, for a session in a process of its own.
 pub fn adapter(spec: &SessionSpec) -> Box<dyn Harness> {

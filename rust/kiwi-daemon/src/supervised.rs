@@ -6,7 +6,7 @@ use crate::agent::{BinLookup, DOC_LINE, Harness, Inventory, UNREAD_MESSAGES, Wak
 use crate::harness_path::{self, HarnessPath};
 use crate::runner_live::LostTrack;
 use crate::store::Store;
-use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
+use kiwi_harness::supervisor::{Knobs, Launch, Run, SupEvent, Supervisor};
 use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -399,18 +399,16 @@ impl Harness for Supervised {
     }
 }
 
-fn lost_track(e: &SupEvent) -> Option<(&str, LostTrack)> {
+fn lost_track(e: &SupEvent) -> Option<(&str, Run, LostTrack)> {
     match e {
         SupEvent::Reviving {
             agent,
-            resume: None,
+            fresh: true,
+            run,
             ..
-        } => Some((agent, LostTrack::Fresh)),
-        SupEvent::Reviving { agent, .. } => Some((agent, LostTrack::Restarted)),
-        SupEvent::Agent {
-            agent,
-            event: AgentEvent::Compacted,
-        } => Some((agent, LostTrack::Compacted)),
+        } => Some((agent, *run, LostTrack::Fresh)),
+        SupEvent::Reviving { agent, run, .. } => Some((agent, *run, LostTrack::Restarted)),
+        SupEvent::Compacted { agent, run } => Some((agent, *run, LostTrack::Compacted)),
         _ => None,
     }
 }
@@ -442,14 +440,14 @@ async fn keep_sessions(
                 });
             }
         }
-        if let Some((id, lost)) = lost_track(&e)
+        if let Some((id, run, lost)) = lost_track(&e)
             && let Some((channel, name)) = split(id)
         {
             let (r, sup, id) = (runners.clone(), sup.clone(), id.to_string());
             let (channel, name) = (channel.to_string(), name.to_string());
             tokio::spawn(async move {
                 if let Some(reminder) = r.standing(&channel, &name, lost).await {
-                    sup.remind(id, reminder);
+                    sup.remind(id, run, reminder);
                 }
             });
         }
@@ -558,28 +556,34 @@ mod tests {
     #[test]
     fn a_restart_a_compaction_or_a_lost_session_calls_for_the_whole_picture() {
         let agent = || "main/wren".to_owned();
-        let reviving = |resume: Option<&str>| SupEvent::Reviving {
+        let reviving = |fresh| SupEvent::Reviving {
             agent: agent(),
             after: std::time::Duration::ZERO,
-            resume: resume.map(str::to_owned),
+            resume: Some("s-1".to_owned()),
+            fresh,
+            run: Run::default(),
         };
         assert_eq!(
-            lost_track(&reviving(Some("s-1"))),
-            Some(("main/wren", LostTrack::Restarted))
+            lost_track(&reviving(false)),
+            Some(("main/wren", Run::default(), LostTrack::Restarted))
         );
         assert_eq!(
-            lost_track(&reviving(None)),
-            Some(("main/wren", LostTrack::Fresh))
+            lost_track(&reviving(true)),
+            Some(("main/wren", Run::default(), LostTrack::Fresh))
         );
-        let said = |event| SupEvent::Agent {
+        let compacted = SupEvent::Compacted {
             agent: agent(),
-            event,
+            run: Run::default(),
         };
         assert_eq!(
-            lost_track(&said(AgentEvent::Compacted)),
-            Some(("main/wren", LostTrack::Compacted))
+            lost_track(&compacted),
+            Some(("main/wren", Run::default(), LostTrack::Compacted))
         );
-        assert_eq!(lost_track(&said(AgentEvent::text("hi"))), None);
+        let said = SupEvent::Agent {
+            agent: agent(),
+            event: AgentEvent::Compacted,
+        };
+        assert_eq!(lost_track(&said), None);
     }
 
     fn ask(harness: &str, unread: usize) -> WakeAsk {

@@ -81,17 +81,35 @@ impl Knobs {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Run(u64);
+
+impl Run {
+    fn next(&mut self) -> Run {
+        self.0 += 1;
+        *self
+    }
+}
+
 /// What the supervisor tells the daemon.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SupEvent {
     /// Something the agent's harness reported.
-    Agent { agent: AgentId, event: AgentEvent },
+    Agent {
+        agent: AgentId,
+        event: AgentEvent,
+    },
     /// A harness process started (or, shared, took on this agent's thread).
     Spawned {
         agent: AgentId,
         pid: u32,
         resume: Option<String>,
         shared: bool,
+        run: Run,
+    },
+    Compacted {
+        agent: AgentId,
+        run: Run,
     },
     /// No process runs for the agent now. The session is kept for the next message.
     Parked {
@@ -99,12 +117,17 @@ pub enum SupEvent {
         session: Option<String>,
     },
     /// A turn gave no sign of life for this long; the harness is being restarted.
-    Stalled { agent: AgentId, quiet: Duration },
+    Stalled {
+        agent: AgentId,
+        quiet: Duration,
+    },
     /// The harness ended while it still owed an answer; it starts again after `after`.
     Reviving {
         agent: AgentId,
         after: Duration,
         resume: Option<String>,
+        fresh: bool,
+        run: Run,
     },
     /// The session can't be resumed, or kept failing: the next start is fresh.
     SessionDropped {
@@ -113,11 +136,19 @@ pub enum SupEvent {
         why: String,
     },
     /// Hung `stalls` times on the same work: not restarted until something new is delivered.
-    Stuck { agent: AgentId, stalls: u32 },
+    Stuck {
+        agent: AgentId,
+        stalls: u32,
+    },
     /// The harness couldn't be started at all.
-    Failed { agent: AgentId, error: String },
+    Failed {
+        agent: AgentId,
+        error: String,
+    },
     /// The agent is gone from the supervisor.
-    Ended { agent: AgentId },
+    Ended {
+        agent: AgentId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +190,7 @@ enum Cmd {
     Add(AgentId, Box<Launch>, Option<String>),
     Deliver(AgentId, String),
     Brief(AgentId, String, String),
-    Remind(AgentId, Reminder),
+    Remind(AgentId, Run, Reminder),
     Interrupt(AgentId),
     Park(AgentId),
     End(AgentId),
@@ -186,6 +217,7 @@ impl Supervisor {
             slots: HashMap::new(),
             hosts: HashMap::new(),
             next_host: 1,
+            last_run: Run::default(),
             io_tx,
             closing: None,
         };
@@ -216,8 +248,8 @@ impl Supervisor {
             .send(Cmd::Brief(agent.into(), text.into(), standing.into()));
     }
 
-    pub fn remind(&self, agent: impl Into<AgentId>, reminder: Reminder) {
-        let _ = self.tx.send(Cmd::Remind(agent.into(), reminder));
+    pub fn remind(&self, agent: impl Into<AgentId>, run: Run, reminder: Reminder) {
+        let _ = self.tx.send(Cmd::Remind(agent.into(), run, reminder));
     }
 
     /// Stops the running turn. Claude Code can't do that mid-process, so its agent is parked instead.
@@ -285,6 +317,11 @@ impl Owed {
     }
 }
 
+fn whole(parts: impl IntoIterator<Item = String>) -> String {
+    let said: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+    said.join("\n\n")
+}
+
 struct Slot {
     launch: Launch,
     session: Option<String>,
@@ -292,6 +329,8 @@ struct Slot {
     /// Messages delivered that no turn has answered yet, oldest first.
     owed: VecDeque<Owed>,
     reminder: Option<String>,
+    fresh: bool,
+    run: Run,
     began: Instant,
     last: Instant,
     resumed: Option<String>,
@@ -342,6 +381,7 @@ struct Actor {
     slots: HashMap<AgentId, Slot>,
     hosts: HashMap<u64, Host>,
     next_host: u64,
+    last_run: Run,
     io_tx: mpsc::UnboundedSender<(u64, ProcMsg)>,
     closing: Option<(oneshot::Sender<()>, Instant)>,
 }
@@ -396,6 +436,8 @@ impl Actor {
                     state: State::Parked,
                     owed: VecDeque::new(),
                     reminder: None,
+                    fresh: false,
+                    run: self.last_run.next(),
                     began: now,
                     last: now,
                     resumed: None,
@@ -409,8 +451,8 @@ impl Actor {
             }
             Cmd::Deliver(agent, text) => self.deliver(&agent, text, None),
             Cmd::Brief(agent, text, standing) => self.deliver(&agent, text, Some(standing)),
-            Cmd::Remind(agent, reminder) => {
-                let Some(slot) = self.slots.get_mut(&agent) else {
+            Cmd::Remind(agent, run, reminder) => {
+                let Some(slot) = self.slots.get_mut(&agent).filter(|s| s.run == run) else {
                     return;
                 };
                 let text = if slot.owed.iter().any(|o| o.standing.is_some()) {
@@ -454,6 +496,7 @@ impl Actor {
                 Some(slot) => {
                     slot.owed.clear();
                     slot.reminder = None;
+                    slot.run = self.last_run.next();
                     if slot.state != State::Parked {
                         slot.state = State::Parked;
                         let session = slot.session.clone();
@@ -530,10 +573,14 @@ impl Actor {
             State::Parked => self.wake(agent, false),
             State::Stuck => {
                 let resume = slot.session.clone();
+                slot.fresh |= resume.is_none();
+                let (fresh, run) = (slot.fresh, slot.run);
                 self.emit(SupEvent::Reviving {
                     agent: agent.clone(),
                     after: Duration::ZERO,
                     resume,
+                    fresh,
+                    run,
                 });
                 self.wake(agent, false);
             }
@@ -551,27 +598,17 @@ impl Actor {
             return;
         };
         let standing = slot.owed.iter().find_map(|o| o.standing.clone());
-        let mut parts: Vec<String> = slot
-            .owed
-            .drain(..)
-            .map(|o| o.text)
-            .filter(|text| !text.is_empty())
-            .collect();
-        if revive {
-            parts.insert(0, knobs.revive_text.clone());
-        }
-        let owed = parts.join("\n\n");
+        let owed = whole(slot.owed.drain(..).map(|o| o.text));
         // The brief is one turn, so it is one thing owed.
         slot.owed.push_back(Owed {
             text: owed.clone(),
             standing,
             reminds: slot.reminder.is_some(),
         });
-        let brief = match slot.reminder.clone().filter(|text| !text.is_empty()) {
-            Some(text) if owed.is_empty() => text,
-            Some(text) => format!("{text}\n\n{owed}"),
-            None => owed,
-        };
+        let reminder = slot.reminder.clone().unwrap_or_default();
+        let notice = revive.then(|| knobs.revive_text.clone());
+        let brief = whole([reminder, notice.unwrap_or_default(), owed]);
+        let run = slot.run;
         let resume = slot.session.clone();
         let now = Instant::now();
         slot.began = now;
@@ -604,6 +641,7 @@ impl Actor {
                     pid,
                     resume,
                     shared,
+                    run,
                 });
             }
             Err(error) => {
@@ -611,6 +649,7 @@ impl Actor {
                     slot.state = State::Parked;
                     slot.owed.clear();
                     slot.reminder = None;
+                    slot.run = self.last_run.next();
                 }
                 self.emit(SupEvent::Failed {
                     agent: agent.clone(),
@@ -755,6 +794,7 @@ impl Actor {
             slot.last = now;
         }
         for event in out.events {
+            let mut compacted = None;
             if let Some(slot) = self.slots.get_mut(agent) {
                 slot.last = now;
                 match &event {
@@ -765,11 +805,15 @@ impl Actor {
                     AgentEvent::Started { .. } => slot.said_started = true,
                     AgentEvent::TurnEnd { .. } => {
                         let ended = slot.owed.pop_front();
+                        slot.fresh &= !ended
+                            .as_ref()
+                            .is_some_and(|o| o.reminds || o.standing.is_some());
                         if ended.is_some_and(|o| o.reminds) && !slot.owed.iter().any(|o| o.reminds)
                         {
                             slot.reminder = None;
                         }
                     }
+                    AgentEvent::Compacted => compacted = Some(slot.run),
                     _ => {}
                 }
             }
@@ -777,6 +821,12 @@ impl Actor {
                 agent: agent.clone(),
                 event,
             });
+            if let Some(run) = compacted {
+                self.emit(SupEvent::Compacted {
+                    agent: agent.clone(),
+                    run,
+                });
+            }
         }
         if out.kill {
             let shared = self.hosts.get(&host).is_some_and(|h| h.mux.is_some());
@@ -921,13 +971,16 @@ impl Actor {
             if let Some(lane) = h.lanes.get_mut(&agent) {
                 lane.closed(&mut out);
             }
-            out.writes.clear();
-            out.kill = false;
             out.events.push(AgentEvent::Exit {
                 code,
                 error: error.clone(),
             });
-            self.apply(host, &agent, out);
+            for event in out.events {
+                self.emit(SupEvent::Agent {
+                    agent: agent.clone(),
+                    event,
+                });
+            }
             self.ended(&agent);
         }
     }
@@ -940,6 +993,7 @@ impl Actor {
         };
         let why = slot.stopping.take();
         slot.pid = None;
+        slot.run = self.last_run.next();
         let session = slot.session.clone();
         match why {
             Some(Why::End) => {
@@ -1025,12 +1079,15 @@ impl Actor {
                 knobs.backoff_for(slot.quick_ends.max(1))
             };
             slot.reminder = None;
+            slot.fresh |= slot.session.is_none();
             slot.owed.iter_mut().for_each(Owed::forget_standing);
             slot.state = State::Reviving(Instant::now() + after);
             events.push(SupEvent::Reviving {
                 agent: agent.clone(),
                 after,
                 resume: slot.session.clone(),
+                fresh: slot.fresh,
+                run: slot.run,
             });
         }
         for e in events {
