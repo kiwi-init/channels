@@ -56,6 +56,12 @@ export class OldRoom {
     return this.sealed(from, { kind: "msg", body });
   }
 
+  letterWithoutSeal(from: Identity, body: string): Promise<number> {
+    this.n = 1;
+    this.key = newChannelKey();
+    return this.letter(from, body);
+  }
+
   change(from: Identity, ev: Extract<Event, { op: "msg.edit" | "msg.delete" }>): Promise<number> {
     return this.sealed(from, { kind: "event", body: "", ev });
   }

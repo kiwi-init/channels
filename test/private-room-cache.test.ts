@@ -416,6 +416,31 @@ test("a listener outside a private room leaves no gap where its messages are", a
   expect(text((await runAgent(readBy(inside).state())).messages)).toContain(LATE);
 });
 
+test("looking at an old private message doesn't stop the saved history from being trimmed", async () => {
+  await s.ownerCh.send("hello all");
+  const stray = await new OldRoom(s.ownerCh, s.roomId).letterWithoutSeal(s.owner, LETTER);
+  await s.ownerCh.send("later");
+  expect(await runAgent(s.ownerCh.fx.snapshotIfDue(1))).toBeGreaterThan(stray);
+  await s.ownerCh.send("latest");
+  const session = readBy(inside);
+  const { messages } = await runAgent(session.state());
+  expect(seqs(messages)).not.toContain(stray);
+  expect(await runAgent(session.message(stray, messages))).toBeNull();
+  const before = loadCache(s.roomId).base!.n;
+  await chatter(850);
+  await runAgent(session.state());
+  expect(loadCache(s.roomId).base!.n).toBeGreaterThan(before);
+});
+
+test("a look at messages the relay dropped gives nothing newer in their place", async () => {
+  await chatter(5);
+  const pruned = await withoutTheFirst(3);
+  expect(seqs(await inside.ch.page(0, 1))).toEqual([]);
+  expect(seqs(await inside.ch.page(1, 3))).toEqual([4]);
+  expect(seqs(await inside.ch.page(3, 10))).toEqual([4, 5]);
+  rmSync(pruned, { recursive: true, force: true });
+});
+
 test("a private message below the relay's snapshot is shown to its member only", async () => {
   await s.ownerCh.send("hello all");
   await makeRoom();
