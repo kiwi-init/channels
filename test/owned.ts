@@ -39,10 +39,15 @@ export function ledgerSize(path = ledger()): number {
   return statSync(path, { throwIfNoEntry: false })?.size ?? 0;
 }
 
-export async function pidIn(file: string, ms = 10_000): Promise<number> {
+function pidNow(file: string, key?: string): number {
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  return key && text ? Number(JSON.parse(text)[key]) : Number(text);
+}
+
+export async function pidIn(file: string, ms = 10_000, key?: string): Promise<number> {
   const end = Date.now() + ms;
   for (;;) {
-    const pid = existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+    const pid = pidNow(file, key);
     if (Number.isSafeInteger(pid) && pid > 0) return pid;
     if (Date.now() >= end) throw new Error(`no pid in ${file} after ${ms} ms`);
     await Bun.sleep(20);

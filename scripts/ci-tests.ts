@@ -1,10 +1,10 @@
 import { Glob } from "bun";
-import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FLOWS, MAC, PHONE } from "./ci-flows.ts";
 import { noteLine, shouldKill, SILENT_MS, verdict, watching } from "./ci-watchdog.ts";
-import { GRACE_MS, stopOwned } from "./ci-owned.ts";
+import { GRACE_MS, ledgerLine, ledgersIn, removeTree, RUN_ENV, stopOwned } from "./ci-owned.ts";
 
 const [group = "", ...extra] = process.argv.slice(2);
 const all = [...new Glob("test/*.test.ts").scanSync(), ...new Glob("ui/src/**/*.test.{ts,tsx}").scanSync(), ...new Glob("packages/*/src/**/*.test.{ts,tsx}").scanSync()].sort();
@@ -45,26 +45,29 @@ if (missing.length) {
 function tmpBehindSymlink(): { dir: string; cleanup: () => void } {
   const tmp = resolve(tmpdir());
   const real = mkdtempSync(join(tmp, "kiwi-tmp-"));
-  if (realpathSync(tmp) !== tmp) return { dir: real, cleanup: () => rmSync(real, { recursive: true, force: true }) };
+  if (realpathSync(tmp) !== tmp) return { dir: real, cleanup: () => removeTree(real) };
   const link = `${real}.link`;
   symlinkSync(real, link);
   return {
     dir: link,
     cleanup: () => {
       rmSync(link, { force: true });
-      rmSync(real, { recursive: true, force: true });
+      removeTree(real);
     },
   };
 }
 
 const tmp = tmpBehindSymlink();
 const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "KIWI_CI_SHARD" && name !== "KIWI_CI_ONLY"));
+const runLedger = join(tmp.dir, "run");
 const proc = Bun.spawn(["bun", "test", "--parallel", ...files.map((f) => `./${f}`)], {
   stdio: ["inherit", "pipe", "pipe"],
-  env: { ...inherited, TMPDIR: tmp.dir },
+  env: { ...inherited, TMPDIR: tmp.dir, [RUN_ENV]: runLedger },
 });
+appendFileSync(runLedger, ledgerLine(proc.pid, false, ["bun", "test"]));
 const stopRun = async (): Promise<void> => {
-  for (const ledger of new Glob("kiwi-test-harness-*/spawns.jsonl").scanSync({ cwd: tmp.dir, absolute: true })) await stopOwned(ledger, 0, { sweep: true });
+  await stopOwned(runLedger);
+  for (const ledger of ledgersIn(tmp.dir)) await stopOwned(ledger, 0, { sweep: true });
 };
 let stopping = false;
 for (const [sig, exitCode] of [
