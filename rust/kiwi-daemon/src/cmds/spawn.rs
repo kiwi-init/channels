@@ -544,9 +544,17 @@ fn change_spawned(home: &Path, edit: impl FnOnce(&mut Vec<Value>)) -> Result<(),
     })
 }
 
+pub(crate) async fn forget_or_say(shared: &Arc<Shared>, alias: &str, name: &str) -> Option<String> {
+    let home = shared.home.clone();
+    let (of, who) = (alias.to_string(), name.to_string());
+    let forgot = crate::codex_queue::on_blocking_pool(move || forget_spawned(&home, &of, &who));
+    let why = forgot.await.and_then(|done| done).err()?;
+    Some(still_has_record(name, &why))
+}
+
 fn still_has_record(name: &str, why: &str) -> String {
     format!(
-        "its record stays, so a new agent called @{name} could be told the same role: {why}. Run it again once that is fixed"
+        "its record stays, so a new agent called @{name} could be told the same role: {why}. Once that is fixed, the lead clears it with: kiwi end {name} \"why\""
     )
 }
 
@@ -1908,17 +1916,7 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             ));
         }
     }
-    {
-        let (home, alias, name) = (shared.home.clone(), alias.clone(), name.clone());
-        let forgot = crate::codex_queue::on_blocking_pool({
-            let name = name.clone();
-            move || forget_spawned(&home, &alias, &name)
-        })
-        .await;
-        if let Err(why) = forgot.and_then(|done| done) {
-            lines.push(still_has_record(&name, &why));
-        }
-    }
+    lines.extend(forget_or_say(shared, &alias, &name).await);
     {
         let mut s = seat.lock().await;
         s.set_fact(&shared.store, &format!("ended.{name}"), &why, None)
