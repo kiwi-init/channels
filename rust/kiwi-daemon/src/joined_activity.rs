@@ -177,12 +177,17 @@ pub struct Reads {
     found: Found,
     running: Mutex<HashMap<(u32, String), Instant>>,
     #[cfg(test)]
-    parsed: std::sync::atomic::AtomicUsize,
+    pub(crate) parsed: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     looked: std::sync::atomic::AtomicUsize,
 }
 
-type KnownConfig = (Stamp, Option<Arc<SeatRecords>>);
+type KnownConfig = (Stamp, Option<Arc<ReadConfig>>);
+
+pub struct ReadConfig {
+    pub cfg: config::Config,
+    pub records: Arc<SeatRecords>,
+}
 
 pub(crate) fn slug(v: Option<&Value>) -> Option<String> {
     let s = v?.as_str()?.trim();
@@ -512,21 +517,26 @@ fn grok_hosted(home: &Path, session: &str, procs: &dyn Procs) -> Option<Activity
 
 impl Reads {
     pub fn records(&self, home: &Path) -> Option<Arc<SeatRecords>> {
+        self.config(home).map(|c| c.records.clone())
+    }
+
+    pub fn config(&self, home: &Path) -> Option<Arc<ReadConfig>> {
         let at = stamp(&home.join("config.json"));
         let mut known = self.config.lock().ok()?;
-        if let Some((seen, records)) = known.as_ref()
+        if let Some((seen, read)) = known.as_ref()
             && *seen == at
         {
-            return records.clone();
+            return read.clone();
         }
         #[cfg(test)]
         self.parsed
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let records = config::load(home)
-            .ok()
-            .map(|cfg| Arc::new(records_by_seat(&cfg)));
-        *known = Some((at, records.clone()));
-        records
+        let read = config::load(home).ok().map(|cfg| {
+            let records = Arc::new(records_by_seat(&cfg));
+            Arc::new(ReadConfig { cfg, records })
+        });
+        *known = Some((at, read.clone()));
+        read
     }
 
     fn still(

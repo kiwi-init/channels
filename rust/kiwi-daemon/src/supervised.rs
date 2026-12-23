@@ -26,7 +26,7 @@ pub struct Supervised {
     turns: Turns,
     codex: crate::codex_queue::Books,
     kits: crate::kits::Kits,
-    reads: crate::joined_activity::Reads,
+    pub(crate) ways: crate::seat_wake::Ways,
     env: crate::joined_activity::Env,
 }
 
@@ -418,7 +418,7 @@ impl Supervised {
             runners,
             turns,
             codex: Default::default(),
-            reads: Default::default(),
+            ways: Default::default(),
             env: std::env::vars().collect(),
         }
     }
@@ -490,6 +490,34 @@ impl Supervised {
     }
 }
 
+impl Supervised {
+    fn wake_joined(&self, channel: String, agent: String) {
+        let (runners, home) = (self.runners.clone(), self.home.clone());
+        let (books, ways) = (self.codex.clone(), self.ways.clone());
+        tokio::spawn(async move {
+            if !ways.open_soon(&runners, &home, &channel, &agent).await {
+                return;
+            }
+            let Some(unread) = crate::seat_wake::unread(&runners, &home, &channel, &agent).await
+            else {
+                return;
+            };
+            if !unread.is_empty() {
+                let env = std::env::vars().collect();
+                let live = crate::codex_queue::Live::new(
+                    &home,
+                    &channel,
+                    &agent,
+                    runners,
+                    env,
+                    crate::codex_queue::WAKE_RUN,
+                );
+                crate::seat_wake::wake(&live, &books, unread, 0).await;
+            }
+        });
+    }
+}
+
 impl Harness for Supervised {
     fn bin_lookup(&self, ask: &WakeAsk) -> Option<BinLookup> {
         self.lookup_in(ask, HarnessPath::here())
@@ -502,27 +530,7 @@ impl Harness for Supervised {
             if [UNREAD_MESSAGES, DOC_LINE].contains(&ask.why.as_str())
                 && tokio::runtime::Handle::try_current().is_ok()
             {
-                let (runners, home) = (self.runners.clone(), self.home.clone());
-                let books = self.codex.clone();
-                tokio::spawn(async move {
-                    let Some(unread) =
-                        crate::seat_wake::unread(&runners, &home, &ask.channel, &ask.agent).await
-                    else {
-                        return;
-                    };
-                    if !unread.is_empty() {
-                        let env = std::env::vars().collect();
-                        let live = crate::codex_queue::Live::new(
-                            &home,
-                            &ask.channel,
-                            &ask.agent,
-                            runners,
-                            env,
-                            crate::codex_queue::WAKE_RUN,
-                        );
-                        crate::seat_wake::wake(&live, &books, unread, 0).await;
-                    }
-                });
+                self.wake_joined(ask.channel, ask.agent);
             }
             return Ok(());
         }
@@ -604,17 +612,31 @@ impl Harness for Supervised {
     }
 
     fn joined_reach(&self, channel: &str, agent: &str, working: bool) -> crate::agent::JoinedReach {
-        self.runners
+        let reach = self
+            .runners
             .shared()
             .map(|shared| crate::seat_wake::joined_reach(&shared, channel, agent, working))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if reach.via.is_some()
+            && tokio::runtime::Handle::try_current().is_ok()
+            && self.ways.waited(channel, agent)
+        {
+            self.wake_joined(channel.to_owned(), agent.to_owned());
+        }
+        reach
     }
 
     fn joined_activity(&self, channel: &str, agent: &str) -> crate::agent::JoinedActivity {
         self.runners
             .shared()
             .map(|shared| {
-                crate::seat_wake::joined_activity(&shared, &self.reads, &self.env, channel, agent)
+                crate::seat_wake::joined_activity(
+                    &shared,
+                    &self.ways.reads,
+                    &self.env,
+                    channel,
+                    agent,
+                )
             })
             .unwrap_or_default()
     }

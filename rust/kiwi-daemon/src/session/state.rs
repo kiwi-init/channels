@@ -172,6 +172,11 @@ impl Session {
         &self.access.id.name
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_read(&self) -> bool {
+        self.log.is_some()
+    }
+
     /// The relay took a message of ours at `seq`: the next sync fetches up to it.
     pub fn owe(&mut self, seq: i64) {
         self.owed = self.owed.max(seq);
@@ -518,8 +523,9 @@ impl Session {
             return Ok(c);
         }
         let head = super::info::head(&self.access).await?;
-        let _ = store.cursor_write(&self.home, &self.alias, &me, head);
-        Ok(head)
+        Ok(store
+            .cursor_start(&self.home, &self.alias, &me, head)
+            .unwrap_or(head))
     }
 
     /// commitDelivered (hooks/delivered.ts): the seat's cursor moves up to what its listeners
