@@ -4,6 +4,7 @@
 
 use crate::agent::{BinLookup, DOC_LINE, Harness, Inventory, UNREAD_MESSAGES, WakeAsk};
 use crate::harness_path::{self, HarnessPath};
+use crate::runner_live::Try;
 use crate::store::Store;
 use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
 use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
@@ -20,6 +21,7 @@ pub struct Supervised {
     ended: Arc<Notify>,
     home: PathBuf,
     runners: crate::runner_live::Runners,
+    renudge_ms: u64,
     codex: crate::codex_queue::Books,
     kits: crate::kits::Kits,
     reads: crate::joined_activity::Reads,
@@ -73,8 +75,14 @@ fn knob(name: &str) -> Option<u64> {
         .filter(|n| *n > 0)
 }
 
-/// The text a running headless agent is nudged with for what it hasn't read.
+const FAILED_TURN: &str = "Your last turn failed before it finished. Go on with what you were doing; if nothing is left to do, end the turn.";
+
+/// The text a running headless agent is nudged with for what it hasn't read, or for a turn
+/// that failed with nothing left unread.
 pub fn headless_nudge(unread: usize, lead: bool) -> String {
+    if unread == 0 {
+        return FAILED_TURN.into();
+    }
     nudge(&WakeAsk {
         unread,
         lead,
@@ -196,6 +204,7 @@ impl Supervised {
             ended,
             home,
             runners,
+            renudge_ms,
             codex: Default::default(),
             reads: Default::default(),
             env: std::env::vars().collect(),
@@ -312,15 +321,24 @@ impl Harness for Supervised {
             // runner.ts nudge: a running headless agent is nudged only for what it wants
             // now, read from its seat (a lead takes everything, others what is for them),
             // so a lead handoff reaches it without a restart.
-            let (sup, runners) = (self.sup.clone(), self.runners.clone());
+            let (sup, runners, first_ms) =
+                (self.sup.clone(), self.runners.clone(), self.renudge_ms);
             tokio::spawn(async move {
                 let mut ask = ask;
-                if let Some(w) = runners.wanted(&ask.channel, &ask.agent).await {
-                    if w.unread == 0 || runners.holds(&id, w.person) {
+                loop {
+                    let w = runners.wanted(&ask.channel, &ask.agent).await;
+                    if w.as_ref().is_some_and(|w| w.unread == 0) {
                         return;
                     }
-                    ask.unread = w.unread;
-                    ask.lead = w.lead;
+                    if let Some(w) = &w {
+                        ask.unread = w.unread;
+                        ask.lead = w.lead;
+                    }
+                    match runners.may_try(&id, w.and_then(|w| w.person), first_ms) {
+                        Try::Now => break,
+                        Try::Later => return,
+                        Try::After(wait) => tokio::time::sleep(wait).await,
+                    }
                 }
                 runners.delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
                 sup.deliver(id, nudge(&ask));

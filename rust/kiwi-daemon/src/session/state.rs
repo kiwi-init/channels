@@ -738,6 +738,7 @@ pub(crate) mod tests {
         let url = format!("http://{}", l.local_addr().unwrap());
         let mut envs = envs;
         let mut blobs: std::collections::HashMap<String, Vec<u8>> = Default::default();
+        let mut cids: std::collections::HashMap<String, i64> = Default::default();
         let h = tokio::spawn(async move {
             loop {
                 let Ok((mut s, _)) = l.accept().await else {
@@ -798,8 +799,13 @@ pub(crate) mod tests {
                     let sent: Value =
                         serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("{}"))
                             .unwrap_or_default();
-                    let seq = envs.len() as i64 + 1;
-                    envs.push(json!({"seq": seq, "ts": 2000 + seq, "e": sent["e"], "iv": sent["iv"], "ct": sent["ct"]}));
+                    let cid = sent["cid"].as_str().map(str::to_string);
+                    let before = cid.as_ref().and_then(|c| cids.get(c).copied());
+                    let seq = before.unwrap_or(envs.len() as i64 + 1);
+                    if before.is_none() {
+                        cids.extend(cid.map(|c| (c, seq)));
+                        envs.push(json!({"seq": seq, "ts": 2000 + seq, "e": sent["e"], "iv": sent["iv"], "ct": sent["ct"]}));
+                    }
                     json!({"seq": seq, "ts": 2000 + seq}).to_string()
                 } else {
                     let asked = |k: &str| -> Option<usize> {

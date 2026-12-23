@@ -97,7 +97,7 @@ describe("T119: a headless coordinator never goes silent", () => {
     const before = inputs(env, coord.handle);
     await env.owner.ownerCh.send("are you there?", { kind: "msg" });
     const said = await env.until(async () => (await env!.owner.ownerCh.history(0)).messages.find((m) => m.from === coord.handle && m.body.includes("can't work")), "the quota notice", 60_000);
-    expect(said.body).toContain("Individual quota reached");
+    expect(said.body).toContain(process.env["KIWI_PARITY_BIN"] ? "usage limit reached" : "Individual quota reached");
     await Bun.sleep(5_000);
     expect(inputs(env, coord.handle) - before).toBe(1);
     expect((await env.owner.ownerCh.history(0)).messages.filter((m) => m.from === coord.handle && m.body.includes("can't work")).length).toBe(1);
