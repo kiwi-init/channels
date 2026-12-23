@@ -408,6 +408,19 @@ impl Shared {
         swept
     }
 
+    pub(crate) fn prune_hook_files(&self) {
+        let sessions: Vec<String> = self
+            .held
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(_, l)| l["session"].as_str().map(str::to_string))
+            .collect();
+        let stopping = || *self.stop_tx.borrow();
+        let now = std::time::SystemTime::now();
+        hooks::prune::prune_hook_files(&self.home, now, &sessions, &stopping);
+    }
+
     pub(crate) fn folders_in_use(&self) -> Vec<PathBuf> {
         self.agents
             .lock()

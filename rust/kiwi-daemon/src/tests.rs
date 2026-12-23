@@ -523,6 +523,101 @@ async fn a_hook_listener_whose_caller_dies_gives_its_slot_back_while_its_session
     d.wait().await;
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn old_hook_files_go_on_the_clock_but_not_a_listening_sessions() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 3600);
+    std::fs::create_dir_all(h.join("hook-state")).unwrap();
+    let mark = |session: &str| h.join(format!("hook-state/main.wren.{session}.persona"));
+    for session in ["s1", "s2"] {
+        std::fs::write(mark(session), "none").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(mark(session))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    let mut c = Client::new(h).await;
+    let held = c
+        .call(
+            "hold",
+            json!({ "channel": "main", "as": "wren", "kind": "listen", "session": "s1" }),
+        )
+        .await;
+    assert_eq!(held["held"], true, "{held}");
+    assert!(mark("s2").exists());
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(601)).await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while mark("s2").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(mark("s1").exists(), "its session listens");
+    d.shared.stop();
+    d.wait().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_stopped_daemon_keeps_its_lock_until_the_hook_file_clean_up_ends() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let dir = h.join("hook-state");
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in 0..3 {
+        let file = dir.join(format!("main.wren.s{n}.persona"));
+        std::fs::write(&file, "none").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 3600))
+            .unwrap();
+    }
+    let (held, is_held) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let writer = std::thread::spawn(move || {
+        let _writing = hooks::prune::writing();
+        held.send(()).unwrap();
+        let _ = wait.recv();
+    });
+    is_held.recv().unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let holders = Arc::strong_count(&d._lock);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(601)).await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while Arc::strong_count(&d._lock) == holders {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    d.shared.stop();
+    d.wait().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let lock = paths::daemon_lock(h);
+    assert!(lock.exists(), "the clean-up still runs");
+    go.send(()).unwrap();
+    writer.join().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while lock.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(std::fs::read_dir(&dir).unwrap().count() >= 2);
+}
+
 async fn one_request() -> (String, tokio::sync::oneshot::Receiver<String>) {
     use tokio::io::AsyncReadExt;
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
