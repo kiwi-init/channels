@@ -1,10 +1,10 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { GRACE_MS, removeTree, running, stopOwned } from "../scripts/ci-owned.ts";
-import { ledgerSize, spawnOwned } from "./owned.ts";
+import { ledgerSize, pidIn, spawnOwned } from "./owned.ts";
 
 setDefaultTimeout(60_000);
 
@@ -101,6 +101,38 @@ test("a parallel run under scripts/ci-tests.ts stopped by SIGINT or SIGTERM leav
     expect({ signal, sentinel: running(sentinel.pid) }).toEqual({ signal, sentinel: true });
     sentinel.kill();
   }
+});
+
+test("a test that ignores the stop is stopped before the temp root goes, so nothing makes it again: run by bun itself or by a worker, after SIGINT, after SIGTERM, and when bun is killed", async () => {
+  const late = "./test/fixtures/owned-late.ts";
+  const two = `${late},./test/ci-watchdog.test.ts`;
+  const cases = [
+    { files: late, how: "SIGINT" },
+    { files: late, how: "SIGTERM" },
+    { files: two, how: "SIGINT" },
+    { files: two, how: "SIGTERM" },
+    { files: two, how: "bun killed" },
+  ] as const;
+  const results = await Promise.all(
+    cases.map(async ({ files, how }, i) => {
+      const report = join(dir, `late-${i}.json`);
+      const own = join(dir, `late-tmp-${i}`);
+      mkdirSync(own);
+      const runner = spawnOwned([process.execPath, "scripts/ci-tests.ts", "all"], {
+        cwd: ROOT,
+        env: { ...process.env, TMPDIR: own, KIWI_CI_ONLY: files, OWNED_REPORT: report },
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      const worker = await pidIn(report, 30_000, "worker");
+      if (how === "bun killed") process.kill(await pidIn(report, 1_000, "coordinator"), "SIGKILL");
+      else runner.kill(how);
+      const code = await Promise.race([runner.exited, Bun.sleep(20_000).then(() => null)]);
+      await Bun.sleep(500);
+      return { files, how, exited: code !== null, alive: running(worker), left: readdirSync(own) };
+    }),
+  );
+  expect(results).toEqual(cases.map((c) => ({ ...c, exited: true, alive: false, left: [] })));
 });
 
 test("removing a run's temp root goes on until it is gone, and says so when it can't: a removal that meets another one can return early without an error", () => {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FLOWS, MAC, PHONE } from "./ci-flows.ts";
 import { noteLine, shouldKill, SILENT_MS, verdict, watching } from "./ci-watchdog.ts";
-import { GRACE_MS, ledgersIn, removeTree, stopOwned } from "./ci-owned.ts";
+import { GRACE_MS, ledgersIn, OWNER_ENV, ownerFor, removeTree, stopOwned } from "./ci-owned.ts";
 
 const [group = "", ...extra] = process.argv.slice(2);
 const all = [...new Glob("test/*.test.ts").scanSync(), ...new Glob("ui/src/**/*.test.{ts,tsx}").scanSync(), ...new Glob("packages/*/src/**/*.test.{ts,tsx}").scanSync()].sort();
@@ -59,11 +59,13 @@ function tmpBehindSymlink(): { dir: string; cleanup: () => void } {
 
 const tmp = tmpBehindSymlink();
 const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "KIWI_CI_SHARD" && name !== "KIWI_CI_ONLY"));
+const runLedger = join(tmp.dir, "run");
 const proc = Bun.spawn(["bun", "test", "--parallel", ...files.map((f) => `./${f}`)], {
   stdio: ["inherit", "pipe", "pipe"],
-  env: { ...inherited, TMPDIR: tmp.dir },
+  env: { ...inherited, TMPDIR: tmp.dir, [OWNER_ENV]: ownerFor(runLedger, "run") },
 });
 const stopRun = async (): Promise<void> => {
+  await stopOwned(runLedger, 0, { sweep: true });
   for (const ledger of ledgersIn(tmp.dir)) await stopOwned(ledger, 0, { sweep: true });
 };
 let stopping = false;
