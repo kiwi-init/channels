@@ -540,8 +540,7 @@ impl Scene {
     }
 
     fn last_ask(&self) -> String {
-        let asked = std::fs::read_to_string(self.work.path().join("asked")).unwrap();
-        asked.lines().last().unwrap_or_default().to_string()
+        self.asks().pop().unwrap_or_default()
     }
 
     fn doing(&self) -> Value {
@@ -583,7 +582,8 @@ impl Scene {
 
     fn asks(&self) -> Vec<String> {
         let asked = std::fs::read_to_string(self.work.path().join("asked")).unwrap_or_default();
-        asked.lines().map(str::to_string).collect()
+        let whole = |line: &str| line.strip_suffix('\n').map(str::to_string);
+        asked.split_inclusive('\n').filter_map(whole).collect()
     }
 
     fn last_told(&self) -> String {

@@ -892,10 +892,11 @@ mod tests {
             said = type_in(&Env::new(), &record, PROMPT).await;
         }
         let until = std::time::Instant::now() + Duration::from_secs(5);
-        while !got.exists() && std::time::Instant::now() < until {
+        let mut read = std::fs::read_to_string(&got);
+        while !matches!(&read, Ok(text) if text == PROMPT) && std::time::Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(50)).await;
+            read = std::fs::read_to_string(&got);
         }
-        let read = std::fs::read_to_string(&got);
         let _ = tmux(&["-S", &socket, "kill-server"]);
         assert_eq!(said, Ok(()));
         assert_eq!(read.unwrap(), PROMPT);
