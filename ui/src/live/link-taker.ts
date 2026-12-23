@@ -6,6 +6,7 @@ export function linkTaker(joined: (code: string) => boolean): { take: (go: Open,
   let known = false
   let kept: string | null = null
   const take = (go: Open, code: string, jump?: true): void => {
+    kept = null
     if (joined(code)) return go({ to: "channel", code, ...(jump ? { jump } : {}) })
     if (known) return go({ to: "invite", code })
     kept = code

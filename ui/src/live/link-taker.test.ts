@@ -33,3 +33,16 @@ test("a link to a channel this person is in opens at once, relay or not", () => 
     { to: "channel", code: "joined" },
   ])
 })
+
+test("a newer link that opens at once drops the invite kept before it", () => {
+  const gone: Go[] = []
+  const go = (g: Go) => void gone.push(g)
+  const taker = linkTaker((code) => code === "joined")
+  taker.know(go, false)
+  taker.take(go, "invited")
+  taker.take(go, "joined")
+  taker.know(go, true)
+  taker.know(go, false)
+  taker.know(go, true)
+  expect(gone).toEqual([{ to: "channel", code: "joined" }])
+})
