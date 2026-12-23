@@ -29,7 +29,7 @@ import { useUsage, type SeenUsage } from "~/usage/store"
 import { canUpgrade, levelOf, planHint, planName, resetsIn, seemsUnlimited, upgradeLabel, usageHint, usedOf } from "~/usage/words"
 import { setV2Look, v2LookOn, v2Offered } from "~/v2/flag"
 import { FontPicker, SettingsHeld, SizeSlider } from "~/v2/settings-controls"
-import { changeUndoable, holdUnlink, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
+import { canUnlink, changeUndoable, holdUnlink, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 
 function hostOf(url: string): string {
   try {
@@ -88,11 +88,11 @@ function accountPage(
     row({ label: t("settings.sections.name"), tip: t("settings.sections.name.tip"), line: esc(account.name) }),
     row({
       label: "GitHub",
-      hint: account.githubSignIn ? say("settings.sections.github.sign.in") : github ? "" : say("settings.sections.github.why"),
+      hint: account.githubSignIn === "yes" ? say("settings.sections.github.sign.in") : github ? "" : say("settings.sections.github.why"),
       line: unlinking
         ? ""
         : github
-          ? [esc(`@${github.login}`), account.githubSignIn ? "" : a.act(t("settings.sections.github.unlink"), hooks.unlink)].filter(Boolean).join(" ")
+          ? [esc(`@${github.login}`), canUnlink(account) ? a.act(t("settings.sections.github.unlink"), hooks.unlink) : ""].filter(Boolean).join(" ")
           : main(a.act(t("settings.sections.github.link"), hooks.linkGithub)),
       nested: unlinking ? [field("unlink-hold")] : [],
     }),

@@ -146,6 +146,11 @@ function deviceNotices(news: DeviceNewsView | null): Pick<Account, "forgotten" |
   return { ...(older.length ? { forgotten: older } : {}), ...(news.removed && !news.removed.wiped ? { forgotHere: { by: news.removed.by } } : {}) }
 }
 
+export function takesSignIn(gate: ReturnType<typeof githubGate.get>): Pick<Account, "githubSignIn"> {
+  if (gate === "unknown") return {}
+  return { githubSignIn: gate === "off" ? "no" : "yes" }
+}
+
 export async function refreshGithub(still: () => boolean = () => true): Promise<void> {
   const b = bridge()
   if (!b) {
@@ -343,7 +348,7 @@ export function useAccount(): Account | null {
       name: person.name,
       handle: handleFor(person.name),
       ...(linked ? { github: linked } : {}),
-      ...(gate === "signed-in" ? { githubSignIn: true } : {}),
+      ...takesSignIn(gate),
       computers: [...computers.map((c) => computerOf(c, online, agents)), ...phones.map(phoneOf)],
       version,
       ...(update && stuck
