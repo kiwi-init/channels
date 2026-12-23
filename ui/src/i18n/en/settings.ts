@@ -224,6 +224,10 @@ const words = {
   "settings.computers.expires.in": { one: "expires in {count} day", other: "expires in {count} days" },
   "settings.computers.agents.only": "agents only",
   "settings.computers.runs.agents": "runs your agents",
+  "settings.computers.list.split":
+    "This computer got a devices list that doesn't continue the one it has, and kept its own. If you added or removed a device lately and this computer doesn't know it, run kiwi unpair on it and pair it again. If not, there is nothing to do.",
+  "settings.computers.list.refused":
+    "The relay refused this computer's devices list, because it holds a newer or different one. Your devices may not reach this computer until the lists match. It keeps trying.",
   "settings.computers.forgot.here": "{who} forgot this app: it can't approve or change your devices any more.",
   "settings.computers.forgot": "{who} forgot {device} on {day}, and you had {device} longer. If that wasn't you, forget {who}.",
   "settings.computers.forget": "Forget",

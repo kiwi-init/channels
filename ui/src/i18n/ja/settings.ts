@@ -223,6 +223,10 @@ export default {
   "settings.computers.expires.in": { other: "{count} 日後に期限切れ" },
   "settings.computers.agents.only": "エージェント専用",
   "settings.computers.runs.agents": "あなたのエージェントを実行",
+  "settings.computers.list.split":
+    "このコンピューターは、手元のデバイス一覧の続きではない一覧を受け取り、手元の一覧を残しました。最近デバイスを追加または削除し、それがこのコンピューターに反映されていない場合は、このコンピューターで kiwi unpair を実行してから、もう一度ペアリングしてください。そうでなければ、何もする必要はありません。",
+  "settings.computers.list.refused":
+    "リレーが、より新しい、または異なる一覧を持っているため、このコンピューターのデバイス一覧を拒否しました。一覧が一致するまで、ほかのデバイスからこのコンピューターに届かないことがあります。再試行を続けます。",
   "settings.computers.forgot.here": "{who} がこのアプリを削除しました。今後はデバイスの承認や変更ができません。",
   "settings.computers.forgot": "{who} が {day} に {device} を削除しました。{device} はあなたの方が長く使っているデバイスです。心当たりがなければ、{who} を削除してください。",
   "settings.computers.forget": "削除",

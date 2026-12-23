@@ -1,3 +1,4 @@
+import { readListNotes } from "@kiwi/core/list-notes.ts";
 import { procOf } from "./procs.ts";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -197,6 +198,7 @@ export async function tryHello(sock: string, dir?: string): Promise<DaemonHello 
         relay: typeof r.relay === "string" ? r.relay : null,
         person: (r.person ?? null) as PairedPerson | null,
         certified: r.certified === true,
+        listNotes: readListNotes(r.listNotes),
       };
     } finally {
       c.close();

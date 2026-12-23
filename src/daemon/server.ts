@@ -6,7 +6,8 @@ import { AFTER_SKEW_MS, KEEP_MAX, type Message } from "@kiwi/core/protocol.ts";
 import { DEFAULT_RELAY, hasKiwiState, home, identitiesIn, loadConfig, loadIdentity, saveAccess, updateConfig, writePrivate, type Config } from "../config.ts";
 import { readCursor } from "../config/cursors.ts";
 import { savedIdentityKey } from "../config/identities.ts";
-import { keepProof, saveMachine, takeDeviceList } from "../machine.ts";
+import type { ListNote } from "@kiwi/core/list-notes.ts";
+import { keepProof, listSplit, saveMachine, takeDeviceList } from "../machine.ts";
 import { isNewerList, listedComputer, readDeviceList, type DeviceLink } from "@kiwi/core/devices.ts";
 import { readMachineCert } from "@kiwi/core/person.ts";
 import { VERSION } from "../version.ts";
@@ -723,6 +724,9 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     }
   };
 
+  let listRefused = false;
+  const listNotes = (): ListNote[] => [...(listSplit() ? ["split" as const] : []), ...(listRefused ? ["refused" as const] : [])];
+
   const heardList = (m: Message): void => {
     if (!m.sigOk || m.kind !== "event" || m.ev?.op !== "devices") return;
     void takeDeviceList(m.ev.links).catch(() => {
@@ -881,6 +885,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
       switch (verb as DaemonVerb) {
         case "hello": {
           const m = loadPairedMachine();
+          const notes = listNotes();
           sendLine(
             conn,
             JSON.stringify({
@@ -895,6 +900,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
               relay: m?.relay ?? null,
               person: m?.person ?? m?.device?.person ?? null,
               certified: !!m?.cert || !!m?.device?.links.length,
+              ...(notes.length ? { listNotes: notes } : {}),
             }),
           );
           break;
@@ -1091,6 +1097,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     const m = loadPairedMachine();
     if (m?.cert || m?.device) {
       saveMachine({ identity: m.identity, label: m.label, relay: m.relay });
+      listRefused = false;
       relayForget = relayForget
         .then(() => forgetAtRelay(m))
         .catch(() => {
@@ -1100,6 +1107,9 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
     inbox.close();
   };
   const inbox = startMachineInbox({
+    refused: (is) => {
+      listRefused = is;
+    },
     dir,
     machine: loadPairedMachine,
     unpaired: unpairHere,

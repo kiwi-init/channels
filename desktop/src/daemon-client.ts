@@ -20,6 +20,7 @@ import path from "node:path";
 
 import { readHarnessRow, type HarnessRow } from "@kiwi/core/harnesses.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
+import { readListNotes, type ListNote } from "@kiwi/core/list-notes.ts";
 import { isDeviceKeep } from "@kiwi/core/protocol.ts";
 import type { MachineCert } from "@kiwi/core/person.ts";
 
@@ -30,6 +31,7 @@ export interface HelloResult {
   version: string;
   machine: { pk: string; xpk: string };
   paired: { person: string; name: string; label: string } | null;
+  listNotes?: ListNote[];
 }
 
 export type AdoptParams = ({ cert: MachineCert } | { links: DeviceLink[] }) & { person: { pk: string; xpk: string; name: string } };
@@ -106,11 +108,13 @@ export async function daemonHello(home: string = kiwiHome(), timeoutMs = 5_000):
     const r = await call(home, "hello", {}, timeoutMs);
     if (typeof r["version"] !== "string" || typeof r["machine"] !== "string" || typeof r["mxpk"] !== "string") return null;
     const person = r["person"] as { pk?: unknown; name?: unknown } | null;
+    const notes = readListNotes(r["listNotes"]);
     const label = typeof r["label"] === "string" ? r["label"] : "";
     return {
       version: r["version"],
       machine: { pk: r["machine"], xpk: r["mxpk"] },
       paired: r["certified"] && person && typeof person.pk === "string" ? { person: person.pk, name: typeof person.name === "string" ? person.name : "", label } : null,
+      ...(notes.length ? { listNotes: notes } : {}),
     };
   } catch {
     return null;

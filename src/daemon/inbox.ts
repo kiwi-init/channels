@@ -21,6 +21,7 @@ export interface InboxDeps {
   run: (args: MachineArgs, id: string) => Promise<unknown>;
   unpaired: () => Promise<void>;
   listed: (links: unknown) => Promise<boolean>;
+  refused?: (is: boolean) => void;
   settled?: () => Promise<unknown> | null;
   now?: () => number;
   checkMs?: number;
@@ -156,6 +157,7 @@ export function startMachineInbox(deps: InboxDeps): { stop(): void; close(): voi
     held = key;
     await deps.settled?.();
     const registered = await register(m, deps.listed);
+    if (registered) deps.refused?.(registered.status === 409);
     if (!registered?.ok || stopped || held !== key) {
       held = null;
       retryAt = now() + wait;
