@@ -911,6 +911,33 @@ printf '%s\n' "$line" >> DIR/asked
     s.stop();
 }
 
+#[tokio::test]
+async fn a_restarted_lead_reads_the_board_as_it_is_when_the_wait_ends() {
+    let mut s = Scene::start("", 60_000).await;
+    s.mend();
+    let ash = s.ash.clone();
+    let lead = json!({ "op": "role.set", "member": "wren", "role": "lead" });
+    s.ch.event(&ash, lead).await;
+    let add = |title: &str| json!({ "op": "task.add", "title": title, "owner": "bee" });
+    s.ch.event(&ash, add("Paint it")).await;
+    s.wake();
+    s.watcher.until("finished a turn").await;
+    s.kill_agent();
+    pause(1_000).await;
+    s.ch.event(&ash, add("Added while it was down")).await;
+    s.until_asked(2).await;
+    let again = s.last_ask();
+    assert!(again.contains("The board you keep as lead"), "{again}");
+    assert!(again.contains("Added while it was down"), "{again}");
+    pause(500).await;
+    assert_eq!(
+        s.turns(),
+        2,
+        "the board comes with the restart, not after it"
+    );
+    s.stop();
+}
+
 fn quick() -> kiwi_harness::Knobs {
     kiwi_harness::Knobs {
         stall: Duration::from_millis(400),

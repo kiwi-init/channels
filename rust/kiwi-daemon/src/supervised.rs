@@ -491,6 +491,8 @@ impl Harness for Supervised {
     }
 }
 
+const BOARD_READ: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn lost_track(e: &SupEvent) -> Option<(&str, Run, LostTrack)> {
     match e {
         SupEvent::Reviving {
@@ -545,7 +547,12 @@ async fn keep_sessions(
         {
             let (r, sup, id) = (runners.clone(), turns.sup.clone(), id.to_string());
             let (channel, name) = (channel.to_string(), name.to_string());
+            let wait = match &e {
+                SupEvent::Reviving { after, .. } => after.saturating_sub(BOARD_READ),
+                _ => std::time::Duration::ZERO,
+            };
             tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
                 if let Some(reminder) = r.standing(&channel, &name, lost).await {
                     sup.remind(id, run, reminder);
                 }
