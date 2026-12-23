@@ -8,7 +8,6 @@ import { parseHash } from "@kiwi/channel/hash.ts"
 import { loadMember, loadPending } from "@kiwi/channel/store.ts"
 import { useChannelList, type ChannelRow } from "@kiwi/channel/list.ts"
 import { joinCodeFromLink } from "@kiwi/app/deep-link.ts"
-import { adoptThisComputer } from "@kiwi/app/computers.ts"
 import { useIcons, useMemberIcons } from "@kiwi/app/icons.ts"
 import { lastChannel, rememberChannel, reopenable } from "@kiwi/app/last-channel.ts"
 import { isMuted } from "~/live/mute"
@@ -31,6 +30,7 @@ import { useGone, useHome, useOpened } from "~/live/store"
 import type { App, ChannelTile, HomeChannel } from "~/model"
 import { useOwned } from "~/live/owned"
 import { later } from "~/kit/later"
+import { pairThisComputer } from "~/live/pair-computer"
 import type { Go } from "~/nav"
 
 const HomeMembers = later(() => import("~/live/home").then((m) => m.HomeMembers))
@@ -117,7 +117,7 @@ function useDuties(rows: ChannelRow[], person: string | undefined) {
   useMemberIcons(members)
   useDeviceLists(members)
   useEffect(() => {
-    if (person) void adoptThisComputer().catch(() => {})
+    if (person) void pairThisComputer()
   }, [person])
 }
 

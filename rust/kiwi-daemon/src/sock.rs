@@ -22,6 +22,11 @@ static CONN_IDS: AtomicU64 = AtomicU64::new(1);
 pub struct Out(mpsc::Sender<String>);
 
 impl Out {
+    #[cfg(test)]
+    pub(crate) fn to(tx: mpsc::Sender<String>) -> Out {
+        Out(tx)
+    }
+
     pub fn send(&self, v: Value) -> bool {
         self.0.try_send(v.to_string()).is_ok()
     }
