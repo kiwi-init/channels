@@ -133,6 +133,7 @@ export const channelCommands: Record<string, Command> = {
             ...(isWakeVia(p.wake) ? { wake: p.wake } : {}),
             ...(p.unarmed ? { unarmed: p.unarmed } : {}),
             ...(p.untaken ? { untaken: p.untaken } : {}),
+            ...(p.activity ? { activity: p.activity } : {}),
           },
         ]),
       );

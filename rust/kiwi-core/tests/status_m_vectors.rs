@@ -73,6 +73,7 @@ fn presence(state: &ChannelState, now: i64, flip: bool) -> OMap<String, Online> 
         json!({ "client": "daemon", "reach": "unreachable", "wake": "listener", "unarmed": { "since": now - 10 * MIN, "why": "no hook\nfired \u{202e}yet" }, "untaken": { "since": now - 2 * HOUR, "why": "busy" } }),
         json!({ "client": "tail", "role": "lead" }),
         json!({ "client": "daemon", "reach": "running", "wake": "bogus", "unarmed": { "since": now - MIN, "why": "x" } }),
+        json!({ "client": "daemon", "reach": "running", "activity": { "state": "idle", "limit": "Stopped by\nthe \u{202e}policy" } }),
         json!({ "client": "daemon", "reach": "unreachable" }),
         json!({ "client": "daemon", "wake": "codex-queue", "readAt": now + 5_000 }),
         json!({ "client": "daemon", "reach": "unreachable", "wake": "pi-extension" }),

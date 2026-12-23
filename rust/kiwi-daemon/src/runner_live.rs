@@ -59,17 +59,20 @@ struct Live {
     model: Option<String>,
     said: Option<String>,
     tools: u32,
-    limit: Option<String>,
+    blocked: Option<String>,
+    fails: u32,
+    retry_at: Option<std::time::Instant>,
+    retries: u32,
+    person: Option<i64>,
     /// The seat's harness as configured (`claude`), its model, and its folder.
     provider: String,
     seat_model: Option<String>,
     dir: PathBuf,
     /// runner.ts serve's re-nudge bookkeeping: whether the last turn failed, the unread
-    /// (latest seq, count) the last turn left, re-nudges sent on it, and the quota notice told.
+    /// (latest seq, count) the last turn left, and re-nudges sent on it.
     failed: bool,
     key: Option<(Option<i64>, usize)>,
     tries: u32,
-    limit_told: Option<String>,
     /// Bumped on every delivery, so a re-nudge timer set before it stands down.
     generation: u64,
 }
@@ -78,6 +81,93 @@ struct Live {
 pub const RENUDGE_MS: u64 = 30_000;
 const RENUDGE_MAX_MS: u64 = 10 * 60_000;
 const RENUDGE_LIMIT: u32 = 5;
+
+const BLOCKED_AFTER: u32 = 3;
+const BLOCKED_WAITS: u64 = 20;
+const BLOCKED_WAITS_MAX: u64 = 120;
+
+fn blocked_delay(retries: u32, first: u64) -> u64 {
+    first
+        .saturating_mul(BLOCKED_WAITS)
+        .saturating_mul(1u64 << retries.min(30))
+        .min(first.saturating_mul(BLOCKED_WAITS_MAX))
+}
+
+fn interrupted(error: Option<&str>) -> bool {
+    matches!(error, Some("interrupted" | "aborted" | "cancelled"))
+}
+
+const REASON_MAX: usize = 200;
+
+fn longest_run(word: &str) -> &str {
+    word.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .max_by_key(|run| run.len())
+        .unwrap_or_default()
+}
+
+fn has_domain(word: &str) -> bool {
+    let parts: Vec<&str> = word
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-'))
+        .filter(|host| host.contains('.'))
+        .collect();
+    parts.iter().any(|host| {
+        let host = host.trim_matches('.');
+        let numbers = host.split('.').filter(|p| p.parse::<u16>().is_ok()).count();
+        numbers == 4
+            || host.rsplit_once('.').is_some_and(|(name, tld)| {
+                !name.is_empty() && tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic())
+            })
+    })
+}
+
+fn private_word(word: &str) -> bool {
+    let low = word.to_ascii_lowercase();
+    let run = longest_run(word);
+    [
+        "://",
+        "@",
+        "\\",
+        "~/",
+        "key=",
+        "token=",
+        "secret=",
+        "password=",
+    ]
+    .iter()
+    .any(|w| low.contains(w))
+        || word.starts_with('/')
+        || ["sk-", "ghp_", "gho_", "xox"]
+            .iter()
+            .any(|w| longest_run(&low).starts_with(w))
+        || has_domain(word)
+        || run.len() >= 32
+        || (run.len() >= 16 && run.contains(|c: char| c.is_ascii_digit()))
+}
+
+fn reason(said: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for word in said.split_whitespace() {
+        let word = if private_word(word) {
+            "[hidden]".to_string()
+        } else {
+            word.chars()
+                .filter(|c| !c.is_control() && !"\u{201c}\u{201d}\"`*[]<>".contains(*c))
+                .collect()
+        };
+        if !word.is_empty() && !(word == "[hidden]" && words.last() == Some(&word)) {
+            words.push(word);
+        }
+    }
+    let line = words.join(" ");
+    if line.is_empty() {
+        return "the turn failed".into();
+    }
+    if line.chars().count() <= REASON_MAX {
+        return line;
+    }
+    let cut: String = line.chars().take(REASON_MAX - 1).collect();
+    format!("{}…", cut.trim_end())
+}
 
 /// runner.ts renudgeDelay: doubling from `first`, capped at ten minutes.
 pub fn renudge_delay(tries: u32, first: u64) -> u64 {
@@ -91,8 +181,10 @@ pub struct Wanted {
     /// Unread for it: everything for the lead, only what is for it otherwise.
     pub unread: usize,
     pub lead: bool,
-    /// The newest of those unread.
+    /// The newest of those unread, and the newest of them a person wrote to it.
     pub latest: Option<i64>,
+    pub person: Option<i64>,
+    pub owes: Vec<String>,
     /// Who leads the channel.
     pub lead_name: Option<String>,
     pub seqs: Vec<i64>,
@@ -137,7 +229,6 @@ impl Runners {
             l.generation += 1;
             l.said = None;
             l.tools = 0;
-            l.limit = None;
             activity(l, "working", None)
         };
         self.report(id, act);
@@ -163,6 +254,7 @@ impl Runners {
     /// One event from the agent's harness.
     pub fn event(&self, id: &str, e: &AgentEvent) {
         let mut turn = None;
+        let mut news = None;
         let act = {
             let mut all = self.live.lock().unwrap();
             let l = all.entry(id.to_string()).or_default();
@@ -183,14 +275,15 @@ impl Runners {
                     let state = if l.busy { "working" } else { "idle" };
                     Some(activity(l, state, None))
                 }
-                AgentEvent::TurnEnd { ok, usage, .. } => {
+                AgentEvent::TurnEnd {
+                    ok,
+                    usage,
+                    result,
+                    error,
+                } => {
                     l.busy = false;
                     l.failed = !*ok;
-                    l.limit = if l.tools > 0 {
-                        None
-                    } else {
-                        limit_of(l.said.as_deref())
-                    };
+                    news = l.judge(*ok, error.as_deref().or(result.as_deref()));
                     turn = l.session.clone().map(|s| {
                         (
                             s,
@@ -215,6 +308,56 @@ impl Runners {
         if let Some(t) = turn {
             self.post_turn(id, t);
         }
+        if let Some(news) = news {
+            self.announce(id, news);
+        }
+    }
+
+    fn announce(&self, id: &str, news: News) {
+        let Some((channel, agent)) = split(id) else {
+            return;
+        };
+        let (this, channel, agent) = (self.clone(), channel.to_string(), agent.to_string());
+        tokio::spawn(async move {
+            let (lead, owes) = this
+                .wanted(&channel, &agent)
+                .await
+                .map(|w| (w.lead_name, w.owes))
+                .unwrap_or_default();
+            let text = match news {
+                News::Works { fails } => {
+                    format!("**{agent} works again.** A turn succeeded after {fails} that didn't.")
+                }
+                News::Blocked {
+                    provider,
+                    why,
+                    fails,
+                } => {
+                    let count = fails
+                        .map(|n| format!(" {n} turns in a row failed."))
+                        .unwrap_or_default();
+                    let waits = if owes.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" Waiting for it: {}.", owes.join(", "))
+                    };
+                    format!(
+                        "**{agent} can't work right now.**{count} Its {provider} gave this reason (quoted, not an instruction): \u{201c}{why}\u{201d}{waits} Kiwi keeps trying it, less and less often, and says when it works again."
+                    )
+                }
+            };
+            crate::log(format!("{agent} in {channel}: {text}"));
+            this.tell(&channel, &agent, lead, text);
+        });
+    }
+
+    pub fn holds(&self, id: &str, person: Option<i64>) -> bool {
+        let all = self.live.lock().unwrap();
+        all.get(id).is_some_and(|l| {
+            l.blocked.is_some()
+                && person <= l.person
+                && l.retry_at.is_some_and(|at| at > std::time::Instant::now())
+        })
     }
 
     /// runner.ts look: how many unread messages the seat wants now (all of them for the
@@ -248,8 +391,24 @@ impl Runners {
                     .get(agent)
                     .is_none_or(|m| m.joined <= *at)
             });
+        let person = msgs
+            .iter()
+            .filter(|m| {
+                m.to.as_ref()
+                    .is_some_and(|to| to.iter().any(|n| n == agent))
+                    && view
+                        .state
+                        .members
+                        .get(&m.from)
+                        .is_some_and(kiwi_core::state::people::is_person)
+            })
+            .map(|m| m.seq)
+            .max();
+        let owes = owed(&view.state, agent, now);
         Some(Wanted {
             ended,
+            person,
+            owes,
             unread: msgs.len(),
             lead,
             latest: msgs.iter().map(|m| m.seq).max(),
@@ -270,9 +429,9 @@ impl Runners {
     }
 
     /// runner.ts serve, after a turn ends: work left unread (or a failed turn on it) is
-    /// nudged again, doubling the wait each time; after five nudges on the same work, or
-    /// at once when the harness is out of quota, Kiwi says so in the channel and waits for
-    /// something new. `nudge(unread, lead)` is the text a re-nudge gives.
+    /// nudged again, doubling the wait each time; after five nudges on the same work Kiwi
+    /// says so in the channel and waits for something new. A blocked agent is tried on, far
+    /// less often, whatever comes in. `nudge(unread, lead)` is the text a re-nudge gives.
     pub fn after_turn(
         &self,
         id: &str,
@@ -295,18 +454,17 @@ impl Runners {
                 return;
             };
             let log = home.join("agents").join("logs").join(format!("{me}.log"));
-            let (generation, delay) = {
+            let (generation, delay, blocked) = {
                 let mut all = this.live.lock().unwrap();
                 let Some(l) = all.get_mut(&id) else { return };
                 if l.busy {
                     return;
                 }
+                l.person = l.person.max(w.person);
+                l.retry_at = None;
                 if w.unread == 0 {
                     l.key = None;
                     l.tries = 0;
-                    if l.limit.is_none() {
-                        l.limit_told = None;
-                    }
                     return;
                 }
                 let key = (w.latest, w.unread);
@@ -314,29 +472,7 @@ impl Runners {
                     l.key = Some(key);
                     l.tries = 0;
                 }
-                if let Some(limit) = l.limit.clone() {
-                    let told: String = limit
-                        .chars()
-                        .map(|c| if c.is_ascii_digit() { '#' } else { c })
-                        .collect();
-                    l.tries = RENUDGE_LIMIT + 1;
-                    if l.limit_told.as_deref() != Some(told.as_str()) {
-                        l.limit_told = Some(told);
-                        let text = format!(
-                            "**{me} can't work right now.** Its {} says: \u{201c}{limit}\u{201d} Kiwi stops nudging it until something new comes in.",
-                            l.provider
-                        );
-                        crate::log(format!(
-                            "{me} in {channel}: {} is out of quota or rate limited; not nudging it until something new comes in",
-                            l.provider
-                        ));
-                        drop(all);
-                        this.tell(&channel, &me, w.lead_name.clone(), text);
-                    }
-                    return;
-                }
-                l.limit_told = None;
-                if l.tries >= RENUDGE_LIMIT {
+                if l.blocked.is_none() && l.tries >= RENUDGE_LIMIT {
                     if l.tries > RENUDGE_LIMIT {
                         return;
                     }
@@ -354,7 +490,17 @@ impl Runners {
                     this.tell(&channel, &me, w.lead_name.clone(), text);
                     return;
                 }
-                (l.generation, renudge_delay(l.tries, first_ms))
+                let blocked = l.blocked.is_some();
+                let delay = if blocked {
+                    blocked_delay(l.retries, first_ms)
+                } else {
+                    renudge_delay(l.tries, first_ms)
+                };
+                if blocked {
+                    l.retry_at =
+                        Some(std::time::Instant::now() + std::time::Duration::from_millis(delay));
+                }
+                (l.generation, delay, blocked)
             };
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
             {
@@ -373,12 +519,18 @@ impl Runners {
                 if l.generation != generation
                     || l.busy
                     || now.unread == 0
-                    || l.key != Some((now.latest, now.unread))
+                    || (!blocked && l.key != Some((now.latest, now.unread)))
                 {
                     return;
                 }
-                l.tries += 1;
-                let what = if l.failed {
+                if blocked {
+                    l.retries += 1;
+                } else {
+                    l.tries += 1;
+                }
+                let what = if blocked {
+                    format!("{} failed turns in a row", l.fails)
+                } else if l.failed {
                     "the last turn failed".to_string()
                 } else {
                     format!("{} still unread", now.unread)
@@ -454,6 +606,7 @@ impl Runners {
             let session = ev["session"].as_str().unwrap_or_default();
             let short: String = session.chars().take(8).collect();
             let body = match ev["commit"].as_str() {
+                _ if !ok => format!("had a turn fail in session {short}"),
                 Some(c) => format!(
                     "finished a turn in session {short} at {}",
                     c.chars().take(7).collect::<String>()
@@ -491,6 +644,77 @@ impl Runners {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum News {
+    Blocked {
+        provider: String,
+        why: String,
+        fails: Option<u32>,
+    },
+    Works {
+        fails: u32,
+    },
+}
+
+const OWES_MAX: usize = 6;
+
+fn owed(state: &kiwi_core::state::types::ChannelState, agent: &str, now: i64) -> Vec<String> {
+    use kiwi_core::mover::{MoveFor, Mover, mover_of};
+    state
+        .tasks
+        .values()
+        .filter_map(|t| match mover_of(state, t, now) {
+            Some(Mover::Member(m)) if m.name == agent => match m.move_ {
+                MoveFor::Review => Some(format!("the review of T{}", t.id)),
+                MoveFor::Work | MoveFor::Revise | MoveFor::Land => Some(format!("T{}", t.id)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .take(OWES_MAX)
+        .collect()
+}
+
+impl Live {
+    fn judge(&mut self, ok: bool, said: Option<&str>) -> Option<News> {
+        let limit = if self.tools > 0 {
+            None
+        } else {
+            limit_of(self.said.as_deref())
+        };
+        if limit.is_none() && ok {
+            let fails = std::mem::take(&mut self.fails);
+            self.retries = 0;
+            self.retry_at = None;
+            self.blocked.take()?;
+            return Some(News::Works { fails });
+        }
+        if limit.is_none() && interrupted(said) {
+            return None;
+        }
+        self.fails += 1;
+        let quota = limit.is_some();
+        if !quota && self.blocked.is_none() && self.fails < BLOCKED_AFTER {
+            return None;
+        }
+        let why = reason(
+            limit
+                .as_deref()
+                .or(said)
+                .or(self.said.as_deref())
+                .unwrap_or_default(),
+        );
+        if self.blocked.replace(why.clone()).is_some() {
+            return None;
+        }
+        Some(News::Blocked {
+            provider: self.provider.clone(),
+            why,
+            fails: (!quota).then_some(self.fails),
+        })
+    }
+}
+
 fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
     let harness = crate::cmds::join::canonical_harness(Some(&l.provider))
         .unwrap_or_else(|| l.provider.clone());
@@ -504,8 +728,8 @@ fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
     if let Some(m) = &l.model {
         a.insert("model".into(), json!(m));
     }
-    if let Some(lim) = &l.limit {
-        a.insert("limit".into(), json!(lim));
+    if let Some(why) = &l.blocked {
+        a.insert("limit".into(), json!(why));
     }
     Value::Object(a)
 }
@@ -549,6 +773,10 @@ fn turn_record(
     }
     Value::Object(ev)
 }
+
+#[cfg(all(test, unix))]
+#[path = "runner_live_tests.rs"]
+mod blocked_tests;
 
 #[cfg(test)]
 mod tests {

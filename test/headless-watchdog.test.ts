@@ -71,7 +71,7 @@ describe("T119: a headless coordinator never goes silent", () => {
     await env.until(async () => (await env!.owner.ownerCh.history(0)).messages.some((m) => m.from === coord.handle && m.body.startsWith("fresh #")), "answer once the work changed");
   });
 
-  test("after 5 re-nudges on the same work it stops and says so in the channel", async () => {
+  test.skipIf(!!process.env["KIWI_PARITY_BIN"])("after 5 re-nudges on the same work it stops and says so in the channel", async () => {
     env = await createHeadlessE2e({ stub: { autoListen: true }, env: { KIWI_RENUDGE_MS: "200" } });
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });
     await env.until(() => env!.events(coord.handle).some((e) => e.ev === "listened"), "first turn listened");

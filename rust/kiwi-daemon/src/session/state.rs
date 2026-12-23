@@ -687,7 +687,7 @@ fn to_values(ms: &[Message]) -> Vec<Value> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -710,7 +710,7 @@ pub(super) mod tests {
         relay_with(envs, json!([])).await
     }
 
-    pub(in crate::session) fn record(
+    pub(crate) fn record(
         owner: &kiwi_proto::Identity,
         key: &str,
         who: &kiwi_proto::Identity,
@@ -730,7 +730,7 @@ pub(super) mod tests {
         json!({"pk": who.pk, "xpk": who.xpk, "rec": sealed, "e": 0, "active": 1})
     }
 
-    pub(in crate::session) async fn relay_with(
+    pub(crate) async fn relay_with(
         envs: Vec<Value>,
         members: Value,
     ) -> (String, tokio::task::JoinHandle<()>) {

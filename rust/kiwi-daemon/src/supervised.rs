@@ -161,11 +161,20 @@ fn sync_runner_session(home: &std::path::Path, channel: &str, agent: &str, sessi
 
 impl Supervised {
     pub fn start(home: PathBuf, store: Store, runners: crate::runner_live::Runners) -> Supervised {
+        let renudge_ms = knob("KIWI_RENUDGE_MS").unwrap_or(crate::runner_live::RENUDGE_MS);
+        Supervised::start_with(home, store, runners, renudge_ms)
+    }
+
+    pub(crate) fn start_with(
+        home: PathBuf,
+        store: Store,
+        runners: crate::runner_live::Runners,
+        renudge_ms: u64,
+    ) -> Supervised {
         let mut knobs = Knobs::default();
         if let Some(ms) = knob("KIWI_TURN_STALL_MS") {
             knobs.stall = std::time::Duration::from_millis(ms);
         }
-        let renudge_ms = knob("KIWI_RENUDGE_MS").unwrap_or(crate::runner_live::RENUDGE_MS);
         let (sup, events) = Supervisor::start(knobs);
         let active = Arc::new(Mutex::new(HashSet::new()));
         let ended = Arc::new(Notify::new());
@@ -307,7 +316,7 @@ impl Harness for Supervised {
             tokio::spawn(async move {
                 let mut ask = ask;
                 if let Some(w) = runners.wanted(&ask.channel, &ask.agent).await {
-                    if w.unread == 0 {
+                    if w.unread == 0 || runners.holds(&id, w.person) {
                         return;
                     }
                     ask.unread = w.unread;
