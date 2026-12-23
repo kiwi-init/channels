@@ -20,6 +20,7 @@ import { withSigns } from "~/demo/signs"
 import { withTheirs } from "~/demo/theirs"
 import { withDepartedDms } from "./departed-dms.ts"
 import { withDepartedReviewer } from "./departed-reviewer.ts"
+import { numberedDemo, withNumbered } from "~/demo/numbered"
 import { demoAround, demoFetchOlder, demoOlder } from "~/demo/older"
 import { withSpecs } from "~/demo/specs"
 import { homeOf } from "~/home"
@@ -618,6 +619,7 @@ export type Scenario =
   | "home-calm"
   | "departed-dms"
   | "departed-reviewer"
+  | "numbered"
   | "departed-reviewer-readonly"
 
 function withReviewReset(c: Channel): Channel {
@@ -813,6 +815,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-reviewer" || scenario === "departed-reviewer-readonly")
     channels.set("kiwi", { ...withDepartedReviewer(DEMO_CHANNEL, scenario === "departed-reviewer-readonly"), docs: demoDocs("kiwi") })
+  if (scenario === "numbered") channels.set("kiwi", { ...withNumbered(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "updates")
     return { account: { ...DEMO_ACCOUNT, uiUpdate: { version: "dev-1542" }, update: { version: "2026.10.7", ready: true, state: "ready" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "update-ready") return { account: { ...DEMO_ACCOUNT, update: { version: "2026.10.7", ready: true } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
@@ -1680,6 +1683,13 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     }
   }, [shownUsage, scenario])
 
+  const numbered = useMemo(
+    () => (scenario === "numbered" ? numberedDemo((change) => setState((s) => ({ ...s, channels: new Map([...s.channels].map(([code, c]) => [code, code === "kiwi" ? change(c) : c])) }))) : null),
+    [scenario]
+  )
+  useEffect(() => numbered?.start(), [numbered])
+  const guarded = useMemo(() => numbered?.guard(actions) ?? actions, [numbered, actions])
+
   const home = useMemo(() => [...state.channels.values()].map((c) => homeOf(c)), [state.channels])
   const opened = shown && state.gone?.code !== shown ? state.channels.get(shown) : undefined
   const channel = useMemo(() => (opened ? { ...opened, people: withAgentColors(opened.people) } : null), [opened])
@@ -1698,6 +1708,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     computer,
     enrolling: state.enrolling ?? null,
     signIn: state.signIn ?? null,
-    actions,
+    actions: guarded,
   }
 }
