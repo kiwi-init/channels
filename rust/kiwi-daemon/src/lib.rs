@@ -192,7 +192,14 @@ impl Shared {
             agent: agent.to_string(),
             room,
         }));
-        let s = Arc::new(tokio::sync::Mutex::new(session));
+        let s = Arc::new_cyclic(|seat| {
+            session.reached_by(session::behind::Way {
+                seat: seat.clone(),
+                shared: self.me.clone(),
+                patience: session::behind::ANSWER_WAIT,
+            });
+            tokio::sync::Mutex::new(session)
+        });
         Some(
             self.sessions
                 .lock()
