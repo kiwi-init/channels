@@ -142,9 +142,10 @@ try {
   lost = true;
   await say(page, UNSURE);
   const lostBy = Date.now() + 120_000;
-  const mostPosts = () => Math.max(0, ...[...sends.values()].map((l) => l.answers.length));
-  while (mostPosts() < 3 && Date.now() < lostBy) await page.waitForTimeout(250);
-  check("the relay stored a message whose every answer was lost", mostPosts() >= 3 ? null : `only ${mostPosts()} lost answers to one message in 120 s`);
+  const allLost = () => [...sends.values()].some((l) => l.acks.length >= 1 && l.answers.length >= 3);
+  while (!allLost() && Date.now() < lostBy) await page.waitForTimeout(250);
+  const counts = [...sends.values()].map((l) => `${l.acks.length} from the socket and ${l.answers.length} to posts`);
+  check("the relay stored a message whose every answer was lost", allLost() ? null : `lost answers in 120 s: ${counts.join("; ") || "none"}`);
   await page.waitForTimeout(5000);
   lost = false;
   const unsure = await settled(page, UNSURE, 60_000);
