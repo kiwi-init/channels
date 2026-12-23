@@ -467,7 +467,7 @@ pub fn brief_text(
     let lead = state.lead.as_deref() == Some(me);
     let parts = [
         format!(
-            "You're {me} in the Kiwi Channels project \"{alias}\", running on this computer with no terminal attached. You reach the project only through the `{mc}` CLI in your shell: `{}` reads what's for you, `{mc} send \"…\"` and `{mc} reply N \"…\"` answer, and `{mc} help` lists the rest. This session stays open: whenever something new is for you, it arrives here as your next message, so end your turn when you're waiting.",
+            "You're {me} in the Kiwi Channels project \"{alias}\", running on this computer with no terminal attached. Read and send this channel's messages with the `{mc}` CLI in your shell: `{}` reads what's for you, `{mc} send \"…\"` and `{mc} reply N \"…\"` answer, and `{mc} help` lists the rest. For the work itself, use your usual tools in your folder, within the permissions you were started with. This session stays open: whenever something new is for you, it arrives here as your next message, so end your turn when you're waiting.",
             listen_cmd(lead, mc)
         ),
         if lead {
