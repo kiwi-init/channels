@@ -650,47 +650,72 @@ function table(procs: Proc[]): string {
   return procs.map((p) => `${String(p.pid).padStart(7)} ${String(Math.round(p.rssKb / 1024)).padStart(5)} MB  ${p.kind.padEnd(7)} ${p.role.padEnd(16)} ${p.argv.join(" ").slice(0, 140)}`).join("\n");
 }
 
-function fileBytes(dir: string): number {
-  const st = fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (!st) return 0;
-  if (!st.isDirectory()) return st.blocks * 512;
-  return names(dir).reduce((sum, name) => sum + fileBytes(path.join(dir, name)), 0);
-}
-
 export interface LeftFile {
   path: string;
   bytes: number;
   written: string;
 }
 
-export function filesLeft(at: string): LeftFile[] {
-  const st = fs.lstatSync(at, { throwIfNoEntry: false });
+export interface Unread {
+  path: string;
+  why: string;
+}
+
+export interface AfterUninstall {
+  bytes: number;
+  folders: { path: string; bytes: number }[];
+  files: LeftFile[];
+  unread: Unread[];
+}
+
+function seen<T>(at: string, look: () => T, unread: Unread[]): T | null {
+  try {
+    return look();
+  } catch (err) {
+    // Gone since its folder was listed: not left behind. Anything else goes in the report.
+    const why = err instanceof Error && "code" in err ? String(err.code) : String(err);
+    if (why !== "ENOENT") unread.push({ path: at, why });
+    return null;
+  }
+}
+
+function filesUnder(at: string, unread: Unread[]): LeftFile[] {
+  const st = seen(at, () => fs.lstatSync(at), unread);
   if (!st) return [];
   if (!st.isDirectory()) return [{ path: at, bytes: st.blocks * 512, written: st.mtime.toISOString() }];
-  return names(at)
-    .flatMap((name) => filesLeft(path.join(at, name)))
-    .sort((a, b) => b.bytes - a.bytes);
+  return (seen(at, () => fs.readdirSync(at), unread) ?? []).flatMap((name) => filesUnder(path.join(at, name), unread));
 }
 
-export function biggestLeft(home: string, files: readonly LeftFile[], most = 10): string[] {
-  const kb = (bytes: number): number => Math.round(bytes / 1024);
-  const listed = files.slice(0, most).map((f) => `Left after the uninstall: ${kb(f.bytes)} KB in \`${f.path.replace(home, "~")}\`, written ${f.written}.`);
-  const rest = files.slice(most);
-  if (!rest.length) return listed;
-  return [...listed, `Left after the uninstall: ${kb(rest.reduce((sum, f) => sum + f.bytes, 0))} KB in ${rest.length} smaller files, all named in footprint.json.`];
-}
+const total = (rows: readonly { bytes: number }[]): number => rows.reduce((sum, r) => sum + r.bytes, 0);
+const biggestFirst = (a: { bytes: number }, b: { bytes: number }): number => b.bytes - a.bytes;
 
-export function leftAfterUninstall(home: string): { path: string; bytes: number }[] {
-  const rows: { path: string; bytes: number }[] = [];
+export function leftAfterUninstall(home: string): AfterUninstall {
+  const unread: Unread[] = [];
+  const folders: AfterUninstall["folders"] = [];
+  const files: LeftFile[] = [];
   for (const side of ["Local", "Roaming"]) {
     const dir = path.join(home, "AppData", side);
-    for (const name of names(dir)) {
+    for (const name of seen(dir, () => fs.readdirSync(dir), unread) ?? []) {
       if (name === "Temp" || name.startsWith("com.kiwiinit.")) continue;
       const full = path.join(dir, name);
-      rows.push({ path: full, bytes: fileBytes(full) });
+      const found = filesUnder(full, unread);
+      folders.push({ path: full, bytes: total(found) });
+      files.push(...found);
     }
   }
-  return rows.filter((r) => r.bytes > 0).sort((a, b) => b.bytes - a.bytes);
+  return { bytes: total(files), folders: folders.filter((f) => f.bytes > 0).sort(biggestFirst), files: files.sort(biggestFirst), unread };
+}
+
+export function uninstallNotes(home: string, left: AfterUninstall, most = 10): string[] {
+  const kb = (bytes: number): number => Math.round(bytes / 1024);
+  const at = (p: string): string => `\`${p.replace(home, "~")}\``;
+  const rest = left.files.slice(most);
+  return [
+    ...left.folders.map((f) => `Uninstalling left ${mb(f.bytes)} MB in ${at(f.path)}.`),
+    ...left.files.slice(0, most).map((f) => `Left after the uninstall: ${kb(f.bytes)} KB in ${at(f.path)}, written ${f.written}.`),
+    ...(rest.length ? [`Left after the uninstall: ${kb(total(rest))} KB in ${rest.length} smaller files, all named in footprint.json.`] : []),
+    ...left.unread.map((u) => `Left after the uninstall but not counted, because it couldn't be read (${u.why}): ${at(u.path)}.`),
+  ];
 }
 
 export function report(findings: Finding[], notes: string[], extra: string): string {
@@ -812,7 +837,7 @@ async function main(): Promise<void> {
   const skip = [project];
   let app: ChildProcess | null = null;
   let macBundle = "";
-  let afterUninstall: LeftFile[] = [];
+  let afterUninstall: AfterUninstall | null = null;
   const snap = (): Promise<Proc[]> => scan(home, stubDir, root);
 
   const kiwi = async (args: string[], env: Record<string, string> = {}, cwd = project): Promise<{ code: number; out: string; err: string }> => {
@@ -828,11 +853,9 @@ async function main(): Promise<void> {
       const asked = Date.now();
       while (fs.existsSync(uninstaller) && Date.now() - asked < 60_000) await Bun.sleep(1_000);
       if (fs.existsSync(uninstaller)) notes.push("Windows: the uninstaller was still there 60 s after `Uninstall Channels.exe /S`.");
-      const kept = leftAfterUninstall(home);
-      measured["install.left_after_uninstall_mb"] = mb(kept.reduce((sum, r) => sum + r.bytes, 0));
-      for (const r of kept) notes.push(`Uninstalling left ${mb(r.bytes)} MB in \`${r.path.replace(home, "~")}\`.`);
-      afterUninstall = kept.flatMap((r) => filesLeft(r.path)).sort((a, b) => b.bytes - a.bytes);
-      notes.push(...biggestLeft(home, afterUninstall));
+      afterUninstall = leftAfterUninstall(home);
+      measured["install.left_after_uninstall_mb"] = mb(afterUninstall.bytes);
+      notes.push(...uninstallNotes(home, afterUninstall));
     }
     for (const p of await snap()) {
       try {
