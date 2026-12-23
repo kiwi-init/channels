@@ -10,8 +10,8 @@ import { leadCheckpointKey, openRound, taskId, unnamedAsks, unnamedTasks, type C
 export const REENTRY_MAX = 4_000;
 const CHECKPOINT_SHOWN = 1_500;
 const NOTE_SHOWN = 300;
-const BOARD_SHOWN = 12;
 const FOOTER_IDS = 8;
+const COMMENTS_NAMED = 2;
 const pointer = (mc: string) => `Your open work: ${mc} task`;
 const HEADER = "Where your work stands, from the channel (this session starts without what an earlier one knew):";
 
@@ -20,7 +20,14 @@ type Part = "owner" | "reviewer";
 interface Block {
   text: string;
   task?: number;
+  comments?: number;
   elsewhere?: string;
+}
+
+interface Item {
+  id: string;
+  line: string;
+  kind: "task" | "question";
 }
 
 function partIn(t: Frozen<Task>, me: string): Part | null {
@@ -90,16 +97,61 @@ function taskBlock(t: Task, part: Part, now: number, mc: string): Block {
   return { text: [...lines, ...snap].join("\n"), task: t.id };
 }
 
-function boardBlock(state: ChannelState, me: string, mc: string): Block | null {
-  const open = [...state.tasks.values()].filter((t) => t.state !== "done" && t.state !== "landing" && !t.archived && t.owner !== me).sort((a, b) => a.id - b.id);
-  if (!open.length) return null;
-  const shown = open.slice(0, BOARD_SHOWN).map((t) => `${taskId(t.id)} ${taskStateWord(t)}${t.owner ? ` @${inlineText(t.owner, 40)}` : " unassigned"}: ${inlineText(t.title, 120)}`);
-  const rest = open.length - shown.length;
-  return { text: ["The board you keep as lead:", ...shown, ...(rest > 0 ? [`and ${rest} more: ${mc} task`] : [])].join("\n"), elsewhere: `the board (${mc} task)` };
+const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+function countsText(tasks: number, questions: number, mc: string): string {
+  return [...(tasks ? [`${many(tasks, "task")} (${mc} task)`] : []), ...(questions ? [`${many(questions, "question")} (${mc} status)`] : [])].join(", ");
+}
+
+const countItems = (items: readonly Item[], kind: Item["kind"]) => items.filter((x) => x.kind === kind).length;
+
+function boardItems(state: ChannelState, me: string): Item[] {
+  const tasks = [...state.tasks.values()].filter((t) => t.state !== "done" && !t.archived && partIn(t, me) === null).sort((a, b) => a.id - b.id);
+  const asks = [...state.openAsks].sort((a, b) => a.seq - b.seq);
+  return [
+    ...tasks.map((t): Item => ({
+      id: taskId(t.id),
+      line: `${taskId(t.id)} ${taskStateWord(t)}${t.owner ? ` @${inlineText(t.owner, 40)}` : " unassigned"}: ${inlineText(t.title, 120)}`,
+      kind: "task",
+    })),
+    ...asks.map((a): Item => ({
+      id: `#${a.seq}`,
+      line: `#${a.seq} question from ${inlineText(a.from, 40)} to ${a.to?.length ? inlineText(a.to.join(", "), 80) : "everyone"}: ${inlineText(a.body, 120)}`,
+      kind: "question",
+    })),
+  ];
+}
+
+function boardText(items: readonly Item[], room: number, mc: string): string | null {
+  const head = "The board you keep as lead:";
+  let lines = 0;
+  let used = head.length;
+  while (lines < items.length && used + 1 + items[lines]!.line.length <= room) used += 1 + items[lines++]!.line.length;
+  const textOf = (full: number, named: number): string => {
+    const rest = items.slice(full);
+    const byId = [...rest.filter((x) => x.kind === "question"), ...rest.filter((x) => x.kind === "task")];
+    const left = byId.slice(named);
+    const ids = byId.slice(0, named).map((x) => x.id);
+    const counted = countsText(countItems(left, "task"), countItems(left, "question"), mc);
+    const also = !rest.length
+      ? []
+      : [`also open: ${[...(ids.length ? [ids.join(", ")] : []), ...(left.length ? [counted] : [])].join(" and ")}${left.length ? "" : ` (${mc} task show T<n>, ${mc} show <n>)`}`];
+    return [head, ...items.slice(0, full).map((x) => x.line), ...also].join("\n");
+  };
+  for (let full = lines; full >= 0; full--) {
+    const text = textOf(full, items.length - full);
+    if (text.length <= room) return text;
+  }
+  for (let named = items.length - 1; named >= 0; named--) {
+    const text = textOf(0, named);
+    if (text.length <= room) return text;
+  }
+  return null;
 }
 
 function commentBlocks(state: ChannelState, me: string, mc: string): Block[] {
   return commentsWaiting(state, me).map(({ spec, seqs }) => ({
+    comments: spec.ask,
     text: `#${spec.ask}'s spec “${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 120)}”: ${commentsLine(spec.ask, seqs, mc)}`,
     elsewhere: `comments on #${spec.ask}'s spec (${mc} show ${spec.ask})`,
   }));
@@ -113,7 +165,10 @@ function footer(left: readonly Block[], mc: string): string {
     : ids.length > named.length
       ? [`${named.join(", ")} and ${ids.length - named.length} more of your tasks (${mc} task lists them all; ${mc} task show T<n> shows one)`]
       : [`${named.join(", ")} (${mc} task show ${named[0]})`];
-  return `Not shown here, to keep this short: ${[...tasks, ...left.flatMap((b) => (b.elsewhere ? [b.elsewhere] : []))].join("; ")}`;
+  const comments = left.filter((b) => b.comments !== undefined).length;
+  const others = left.flatMap((b) => (b.elsewhere && (b.comments === undefined || comments <= COMMENTS_NAMED) ? [b.elsewhere] : []));
+  const counted = comments > COMMENTS_NAMED ? [`comments on ${comments} specs (${mc} status)`] : [];
+  return `Not shown here, to keep this short: ${[...tasks, ...others, ...counted].join("; ")}`;
 }
 
 function assemble(header: string | null, shown: readonly Block[], left: readonly Block[], mc: string): string {
@@ -125,14 +180,17 @@ export function reentryText(state: ChannelState, me: string, now = Date.now(), m
     .map((t) => ({ t, part: partIn(t, me) }))
     .filter((x): x is { t: Task; part: Part } => x.part !== null)
     .sort((a, b) => (a.part === b.part ? a.t.id - b.t.id : a.part === "owner" ? -1 : 1));
-  const board = state.lead === me ? boardBlock(state, me, mc) : null;
+  const items = state.lead === me ? boardItems(state, me) : [];
   const lead = leadCheckpoint(state, me);
   const comments = commentBlocks(state, me, mc);
+  const alone = !lead && !mine.length && !comments.length && !state.compact;
+  const board = items.length ? boardText(items, alone ? max : Math.floor(max / 2), mc) : null;
+  const boardCounts = countsText(countItems(items, "task"), countItems(items, "question"), mc);
   const blocks: Block[] = [
+    ...(items.length ? [{ text: board ?? "", elsewhere: `the board: ${boardCounts}` }] : []),
     ...(lead ? [leadBlock(lead, now, mc)] : []),
     ...mine.map(({ t, part }) => taskBlock(t, part, now, mc)),
     ...comments,
-    ...(board ? [board] : []),
     ...(state.compact
       ? [{ text: `The channel's history is compacted through #${state.compact.through}: ${inlineText(state.compact.summary, 400)}`, elsewhere: `the compacted history (${mc} compact)` }]
       : []),
@@ -143,7 +201,7 @@ export function reentryText(state: ChannelState, me: string, now = Date.now(), m
   let used = 0;
   for (const block of blocks) {
     const cost = (used ? 1 : (header?.length ?? -1) + 1) + block.text.length;
-    if (used + cost <= max) {
+    if (block.text && used + cost <= max) {
       shown.push(block);
       used += cost;
     }
@@ -155,6 +213,11 @@ export function reentryText(state: ChannelState, me: string, now = Date.now(), m
     text = assemble(header, shown, leftOf(), mc);
   }
   if (text.length <= max) return text;
-  const pointers = [...(lead ? [`${pointer(mc)}; your lead checkpoint: ${leadNote(lead, mc)}`] : []), pointer(mc)];
+  const open = [
+    countsText(mine.length + countItems(items, "task"), countItems(items, "question"), mc),
+    ...(comments.length ? [`comments on ${many(comments.length, "spec")} (${mc} status)`] : []),
+  ].filter((x) => x);
+  const counted = open.length ? `Your open work: ${open.join(", ")}` : pointer(mc);
+  const pointers = [...(lead ? [`${counted}; your lead checkpoint: ${leadNote(lead, mc)}`] : []), counted, pointer(mc)];
   return pointers.find((p) => p.length <= max) ?? null;
 }

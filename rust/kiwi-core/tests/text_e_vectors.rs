@@ -5,13 +5,14 @@ use std::io::Read;
 
 use kiwi_core::ChannelState;
 use kiwi_core::brief::{
-    Seen, brief_text, next_work, nudge, restarted, role_brief, roles_line, scheduled_run, work_name,
+    Seen, brief_text, briefing, next_work, nudge, restarted, role_brief, roles_line, scheduled_run,
+    work_name,
 };
 use kiwi_core::format::{
-    ago, card_line, clean_body, describe_event, left, marked_text, proof_label, task_state_word,
-    tokens_word,
+    Snapshot, ago, card_line, clean_body, describe_event, format_status, left, marked_text,
+    proof_label, task_state_word, tokens_word,
 };
-use kiwi_core::reentry::{REENTRY_MAX, lead_checkpoint_refusal, reentry_text};
+use kiwi_core::reentry::{REENTRY_MAX, lead_checkpoint_refusal, reentry_text, resumed_text};
 use kiwi_core::roles::{
     areas_of_roles, balanced, briefs_of_roles, pref_for, read_areas, read_brief, read_role_pref,
     read_route, role_for_areas, role_models, role_pref_text, roles_of, route_text,
@@ -593,6 +594,33 @@ fn patched(folds: &[Value], i: usize, patch: &Value) -> ChannelState {
     serde_json::from_value(s).unwrap()
 }
 
+const SET: i64 = 1_796_083_200_000;
+
+fn crowded(state: &ChannelState, size: i64, owner: &str) -> ChannelState {
+    let mut s = serde_json::to_value(state).unwrap();
+    let first = s["tasks"][0][1].clone();
+    let states = ["todo", "doing", "review", "landing", "done"];
+    for n in 0..size {
+        let id = 20_000 + n;
+        let mut t = first.clone();
+        t["id"] = json!(id);
+        t["title"] = json!(format!("Item {n} é{}", "t".repeat(n as usize)));
+        t["owner"] = if n % 7 == 6 {
+            Value::Null
+        } else {
+            json!(owner)
+        };
+        t["state"] = json!(states[n as usize % 5]);
+        t["notes"] = json!([]);
+        s["tasks"].as_array_mut().unwrap().push(json!([id, t]));
+        s["openAsks"].as_array_mut().unwrap().push(json!({
+            "v": 1, "id": format!("q{n}"), "from": owner, "to": ["worker-z"], "ts": SET,
+            "seq": 30_000 + n, "rts": SET, "kind": "ask", "body": format!("Question {n}?"), "sigOk": true,
+        }));
+    }
+    serde_json::from_value(s).unwrap()
+}
+
 fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
     let i = sc["case"].as_u64().unwrap() as usize;
     let state = patched(folds, i, &sc["patch"]);
@@ -647,4 +675,65 @@ fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
         json!(reentry),
         &sc["reentry"],
     );
+    let asked = format_status(&Snapshot {
+        alias: "c",
+        check: "x",
+        me: lead,
+        state: &crowded(&state, 40, other),
+        online: &Default::default(),
+        local_seat_notes: None,
+        unread: 0,
+        now: nows[0],
+        all: false,
+    });
+    for n in 30_000..30_040 {
+        assert!(
+            asked.contains(&format!("  #{n} ")),
+            "#{n} isn't in: {asked}"
+        );
+    }
+    c.eq(
+        || format!("scenario {i}: status with questions between others"),
+        json!(asked),
+        &sc["asked"],
+    );
+    let boards: Vec<Value> = [1, 13, 40, 150]
+        .into_iter()
+        .flat_map(|size| {
+            let state = crowded(&state, size, other);
+            [9000, 4000, 1500, 400, 150]
+                .into_iter()
+                .map(|max| opt(reentry_text(&state, lead, nows[0], max, "kiwi")))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    c.eq(
+        || format!("scenario {i}: boards"),
+        json!(boards),
+        &sc["boards"],
+    );
+    let whole = |text: Option<String>| text.unwrap().split_once('\n').unwrap().1.to_owned();
+    let (at, room) = (nows[0], 100_000);
+    let resumed = resumed_text(&state, lead, at, room, "kiwi");
+    assert!(
+        resumed.as_deref().unwrap().starts_with(
+            "Where your work stands now, from the channel:\nThe board you keep as lead:"
+        )
+    );
+    assert_eq!(
+        whole(resumed),
+        whole(reentry_text(&state, lead, at, room, "kiwi"))
+    );
+    let first = briefing(&state, lead, "c", Some("Go."), at, "kiwi", None);
+    assert!(
+        first
+            .standing
+            .starts_with("Where your work stands, from the channel")
+    );
+    assert_eq!(
+        first.text.matches(&first.standing).count(),
+        1,
+        "the standing is one part of the brief"
+    );
+    assert!(first.text.ends_with("\n\nGo."));
 }

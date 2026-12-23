@@ -103,6 +103,11 @@ pub fn events(line: &str) -> Vec<AgentEvent> {
                 None => vec![],
             }
         }
+        Some("system")
+            if row.get("subtype").and_then(Value::as_str) == Some("compact_boundary") =>
+        {
+            vec![AgentEvent::Compacted]
+        }
         Some("assistant") => {
             let Some(content) = obj(row.get("message"))
                 .get("content")
@@ -283,6 +288,10 @@ mod tests {
         assert_eq!(
             events(&json!({ "type": "system", "subtype": "init", "session_id": "s-9", "model": "claude-opus-5-5" }).to_string()),
             [AgentEvent::started("s-9", Some("claude-opus-5-5".into()))]
+        );
+        assert_eq!(
+            events(&json!({ "type": "system", "subtype": "compact_boundary", "session_id": "s-9", "compact_metadata": { "trigger": "auto", "pre_tokens": 150_000 } }).to_string()),
+            [AgentEvent::Compacted]
         );
         let assistant = json!({ "type": "assistant", "message": { "content": [
             { "type": "thinking", "thinking": "…" },

@@ -97,6 +97,8 @@ pub struct WakeAsk {
     pub unread: usize,
     pub why: String,
     #[serde(skip)]
+    pub standing: Option<String>,
+    #[serde(skip)]
     pub token: Option<String>,
     #[serde(skip)]
     pub path: Option<String>,
@@ -208,6 +210,7 @@ pub struct AgentState {
 pub enum Ctl {
     /// A schedule came due: wake the agent with this text.
     Due(String),
+    Brief(kiwi_core::brief::Briefing),
     /// Someone wrote to the agent in a shared doc (a doc wake was queued).
     DocWake,
     /// Someone read the inbox.
@@ -399,6 +402,7 @@ async fn run(
     let mut last_close: Option<u16> = None;
     let mut pending = Pending::default();
     let mut wake_why = String::new();
+    let mut wake_standing = None;
     let mut last_wake: Option<tokio::time::Instant> = None;
     let mut beacons = kiwi_core::presence::Beacons::default();
     let mut last_beacon = 0i64;
@@ -531,6 +535,7 @@ async fn run(
                     if hear(&h, seat, &*dialer, &f) {
                         pending.at.get_or_insert(message_wake(&h.spec, last_wake));
                         wake_why = UNREAD_MESSAGES.into();
+                        wake_standing = None;
                     }
                 }
                 None => {
@@ -588,6 +593,12 @@ async fn run(
                 Some(Ctl::Due(text)) => {
                     pending.at = Some(tokio::time::Instant::now());
                     wake_why = text;
+                    wake_standing = None;
+                }
+                Some(Ctl::Brief(brief)) => {
+                    pending.at = Some(tokio::time::Instant::now());
+                    wake_why = brief.text;
+                    wake_standing = Some(brief.standing);
                 }
                 Some(Ctl::DocWake) => {
                     let due = tokio::time::Instant::now() + WAKE_DELAY;
@@ -689,6 +700,7 @@ async fn run(
                         brief: h.spec.brief.clone(),
                         unread: s.unread,
                         why: std::mem::take(&mut wake_why),
+                        standing: wake_standing.take(),
                         token: h.spec.token.clone(),
                         path: h.spec.path.clone(),
                         bin: found_bin.clone(),

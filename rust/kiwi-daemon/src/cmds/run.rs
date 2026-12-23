@@ -697,7 +697,7 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
                         .map(|next| next.state)
                         .unwrap_or(v.state);
                     let lead = state.lead.as_deref() == Some(req.name.as_str());
-                    let brief = kiwi_core::brief::brief_text(
+                    let brief = kiwi_core::brief::briefing(
                         &state,
                         &req.name,
                         &req.alias,
@@ -715,7 +715,8 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
                     format!(
                         "You're {} in \"{}\". Check `kiwi listen --now`.",
                         req.name, req.alias
-                    ),
+                    )
+                    .into(),
                 ),
             }
         }
@@ -725,7 +726,8 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
             format!(
                 "You're {} in \"{}\". Check `kiwi listen --now`.",
                 req.name, req.alias
-            ),
+            )
+            .into(),
         ),
     };
 
@@ -743,7 +745,7 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
             .map(|p| p.to_string_lossy().into_owned()),
         relay: Some(relay.clone()),
         room: Some(room_id.clone()),
-        brief: Some(brief.clone()),
+        brief: Some(brief.text.clone()),
         at: now_ms(),
     };
     let _ = shared.store.put_agent(&row);
@@ -760,7 +762,7 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
         }),
         session: req.session,
         worktree: req.worktree,
-        brief: Some(brief.clone()),
+        brief: Some(brief.text.clone()),
         token: Some(token),
         path: req.caller_env.get("PATH").cloned(),
         bin: Some(req.bin),
@@ -770,7 +772,7 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
         initial_since: head,
     };
     let h = shared.host_spec(&row, spec);
-    h.tell(Ctl::Due(brief));
+    h.tell(Ctl::Brief(brief));
     Ok(true)
 }
 

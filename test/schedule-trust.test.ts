@@ -34,7 +34,7 @@ describe("only people and the orchestrator set scheduled tasks", () => {
     expect(schedulesOf(kept).map((s) => s.name)).toEqual(["mine"]);
     expect(kept.get("note.x")?.value).toBe("kept");
     const only = new Map([["schedule.sneaky", fact("ivy")]]);
-    const state = { lead: "atlas", facts: only, tasks: new Map(), specs: new Map(), members } as never;
+    const state = { lead: "atlas", facts: only, tasks: new Map(), specs: new Map(), openAsks: [], members } as never;
     expect(nudge({ state, forMe: 0 }, "atlas", null, "kiwi", monday).key ?? "").not.toContain("sched:");
     expect(briefText({ ...(state as object), facts: only } as never, "atlas", "atlas", null, monday)).not.toContain("sneaky");
   });

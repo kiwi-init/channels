@@ -208,8 +208,46 @@ impl Runners {
         }
     }
 
+    pub fn began(&self, id: &str) {
+        let act = {
+            let mut all = self.live.lock().unwrap();
+            let Some(l) = all.get_mut(id) else { return };
+            l.claim();
+            l.said = None;
+            l.tools = 0;
+            activity(l, "working", None)
+        };
+        self.report(id, act);
+    }
+
+    pub fn unanswered(&self, id: &str, error: &str) {
+        self.heard(id, &AgentEvent::turn_failed(error), true);
+    }
+
+    pub fn stopped(&self, id: &str, given_again: bool) -> bool {
+        let (act, blocked) = {
+            let mut all = self.live.lock().unwrap();
+            let Some(l) = all.get_mut(id) else {
+                return false;
+            };
+            l.busy = false;
+            if !given_again {
+                let given = std::mem::take(&mut l.given);
+                l.held.splice(0..0, given);
+                l.missed = true;
+            }
+            (activity(l, "unknown", None), l.blocked.is_some())
+        };
+        self.report(id, act);
+        blocked
+    }
+
     /// One event from the agent's harness.
     pub fn event(&self, id: &str, e: &AgentEvent) {
+        self.heard(id, e, false);
+    }
+
+    fn heard(&self, id: &str, e: &AgentEvent, given_again: bool) {
         let mut turn = None;
         let mut tell = false;
         let act = {
@@ -241,8 +279,13 @@ impl Runners {
                     l.busy = false;
                     l.failed = !*ok;
                     let agent = split(id).map_or(id, |(_, agent)| agent);
-                    if let Some(news) = l.judge(agent, *ok, error.as_deref().or(result.as_deref()))
-                    {
+                    let given = given_again.then(|| std::mem::take(&mut l.given));
+                    let news = l.judge(agent, *ok, error.as_deref().or(result.as_deref()));
+                    if let Some(given) = given {
+                        l.given = given;
+                        l.missed = false;
+                    }
+                    if let Some(news) = news {
                         tell = l.queue(news);
                     }
                     turn = l.session.clone().map(|s| {
@@ -257,6 +300,7 @@ impl Runners {
                     });
                     Some(activity(l, "idle", None))
                 }
+                AgentEvent::Compacted => None,
                 AgentEvent::Exit { .. } => {
                     l.busy = false;
                     Some(activity(l, "unknown", None))
@@ -464,6 +508,23 @@ impl Runners {
             owner: kiwi_core::mover::channel_owner(&view.state),
             seqs: msgs.iter().map(|m| m.seq).collect(),
         })
+    }
+
+    pub async fn standing(
+        &self,
+        channel: &str,
+        agent: &str,
+        lost: LostTrack,
+    ) -> Option<kiwi_harness::Reminder> {
+        let shared = self.shared()?;
+        let seat = shared.session(channel, agent)?;
+        let mut s = seat.lock().await;
+        s.look_again();
+        let now = crate::store::now_ms();
+        match s.state(&shared.store, now).await {
+            Ok(view) => reminder_of(&view.state, channel, agent, lost, now),
+            Err(_) => Some(unread_reminder()),
+        }
     }
 
     /// The configured harness of a hosted agent (`claude`), for what Kiwi says about it.
@@ -906,6 +967,52 @@ fn turn_record(
     Value::Object(ev)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LostTrack {
+    Restarted,
+    Fresh,
+    Compacted,
+}
+
+fn unread_reminder() -> kiwi_harness::Reminder {
+    let text = "Kiwi couldn't read the channel just now. See your open work with `kiwi task` and `kiwi status`.";
+    kiwi_harness::Reminder {
+        text: text.into(),
+        if_briefed: text.into(),
+    }
+}
+
+fn reminder_of(
+    state: &kiwi_core::ChannelState,
+    channel: &str,
+    agent: &str,
+    lost: LostTrack,
+    now: i64,
+) -> Option<kiwi_harness::Reminder> {
+    let lead = state.lead.as_deref() == Some(agent);
+    let resumed = || {
+        let max = kiwi_core::reentry::REENTRY_MAX;
+        kiwi_core::reentry::resumed_text(state, agent, now, max, "kiwi").unwrap_or_default()
+    };
+    match lost {
+        LostTrack::Fresh => {
+            let brief = kiwi_core::brief::briefing(state, agent, channel, None, now, "kiwi", None);
+            Some(kiwi_harness::Reminder {
+                text: brief.text,
+                if_briefed: brief.standing,
+            })
+        }
+        LostTrack::Restarted => Some(kiwi_harness::Reminder {
+            text: if lead { resumed() } else { String::new() },
+            if_briefed: resumed(),
+        }),
+        LostTrack::Compacted => lead.then(|| kiwi_harness::Reminder {
+            text: resumed(),
+            if_briefed: resumed(),
+        }),
+    }
+}
+
 #[cfg(all(test, unix))]
 #[path = "runner_live_tests.rs"]
 mod blocked_tests;
@@ -913,6 +1020,107 @@ mod blocked_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn asked(seq: i64, body: &str) -> kiwi_core::wire::Message {
+        serde_json::from_value(json!({
+            "v": 1, "id": format!("q{seq}"), "from": "bo", "to": ["cy"], "ts": 1,
+            "seq": seq, "rts": 1, "kind": "ask", "body": body, "sigOk": true,
+        }))
+        .unwrap()
+    }
+
+    fn led(lead: &str, asks: Vec<kiwi_core::wire::Message>) -> kiwi_core::ChannelState {
+        kiwi_core::ChannelState {
+            lead: Some(lead.into()),
+            open_asks: asks,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn what_a_seat_is_reminded_of_follows_how_it_lost_track_and_whether_it_leads() {
+        let of = |lead: &str, asks, lost| reminder_of(&led(lead, asks), "lab", "boss", lost, 2);
+        let open = || vec![asked(4, "still open?")];
+        let board = "The board you keep as lead:\n#4 question from bo to cy: still open?";
+        let both = |text: &str| {
+            Some(kiwi_harness::Reminder {
+                text: text.into(),
+                if_briefed: text.into(),
+            })
+        };
+        for lost in [LostTrack::Restarted, LostTrack::Compacted] {
+            assert_eq!(of("boss", open(), lost), both(board));
+            assert_eq!(of("boss", vec![], lost), both(""));
+        }
+        assert_eq!(of("ana", open(), LostTrack::Restarted), both(""));
+        assert_eq!(of("ana", open(), LostTrack::Compacted), None);
+        let fresh = of("boss", open(), LostTrack::Fresh).unwrap();
+        assert_eq!(fresh.if_briefed, board);
+        assert!(fresh.text.starts_with("You're boss in the Kiwi Channels"));
+        assert!(fresh.text.ends_with(board));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_lead_that_dies_in_its_first_turn_reads_its_instructions_again_with_the_board_as_it_is_now()
+     {
+        use kiwi_harness::supervisor::Launch;
+        use kiwi_harness::{HarnessKind, Knobs, SessionSpec, SupEvent, Supervisor};
+        use std::os::unix::fs::PermissionsExt;
+        for now_open in [vec![asked(9, "asked since")], vec![]] {
+            let tmp = tempfile::tempdir().unwrap();
+            let bin = tmp.path().join("claude");
+            let heard = tmp.path().join("heard");
+            let script = format!(
+                "#!/bin/sh\nread -r line\nprintf '%s\\n' \"$line\" >> '{}'\necho '{}'\nexit 3\n",
+                heard.display(),
+                json!({ "type": "system", "subtype": "init", "session_id": "s-1", "model": "m" })
+            );
+            std::fs::write(&bin, script).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let (sup, mut events) = Supervisor::start(Knobs {
+                backoff: std::time::Duration::from_millis(300),
+                backoff_max: std::time::Duration::from_millis(300),
+                fresh_after: 100,
+                ..Knobs::default()
+            });
+            let spec = SessionSpec::new(HarnessKind::Claude, &bin, tmp.path(), "");
+            sup.add("lab/boss", Launch::Headless(spec), None);
+            let was = led("boss", vec![asked(4, "closed in turn one")]);
+            let brief = kiwi_core::brief::briefing(&was, "boss", "lab", None, 2, "kiwi", None);
+            assert!(brief.text.contains("closed in turn one"));
+            sup.brief("lab/boss", brief.text, brief.standing);
+            let is = led("boss", now_open.clone());
+            let mut starts = 0;
+            while starts < 3 {
+                let e = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv());
+                match e.await.expect("an event").expect("the supervisor") {
+                    SupEvent::Spawned { .. } => starts += 1,
+                    SupEvent::Reviving { run, .. } => sup.remind(
+                        "lab/boss",
+                        run,
+                        reminder_of(&is, "lab", "boss", LostTrack::Restarted, 3).unwrap(),
+                    ),
+                    _ => {}
+                }
+            }
+            sup.shutdown().await;
+            let heard = std::fs::read_to_string(&heard).unwrap();
+            let again: Vec<&str> = heard.lines().skip(1).collect();
+            assert!(!again.is_empty());
+            for text in again {
+                let count = |what: &str| text.matches(what).count();
+                assert_eq!(count("closed in turn one"), 0, "{text}");
+                assert_eq!(count("You're boss in the Kiwi Channels"), 1, "{text}");
+                assert_eq!(
+                    count("The board you keep as lead"),
+                    now_open.len(),
+                    "{text}"
+                );
+                assert_eq!(count("asked since"), now_open.len(), "{text}");
+            }
+        }
+    }
 
     #[test]
     fn a_turn_record_carries_the_session_and_harness() {

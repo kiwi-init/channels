@@ -123,6 +123,7 @@ pub enum AgentEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<TurnUsage>,
     },
+    Compacted,
     Exit {
         code: Option<i32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,6 +185,7 @@ impl AgentEvent {
             AgentEvent::TurnEnd { error, .. } => {
                 format!("turn failed: {}", error.as_deref().unwrap_or("unknown"))
             }
+            AgentEvent::Compacted => "context compacted".into(),
             AgentEvent::Exit { code, error } => {
                 let code = code
                     .map(|c| c.to_string())

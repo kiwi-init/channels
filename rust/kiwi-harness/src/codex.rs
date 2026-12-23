@@ -63,6 +63,7 @@ pub fn item_event(item: &Map<String, Value>) -> Option<AgentEvent> {
                 tool_summary("Edit", &json!({ "file_path": paths.join(", ") })),
             ))
         }
+        "contextCompaction" => Some(AgentEvent::Compacted),
         "mcpToolCall" => {
             let tool = s(item.get("tool")).unwrap_or("mcp");
             Some(AgentEvent::tool(id, tool, tool))
@@ -323,6 +324,10 @@ mod tests {
         assert_eq!(
             item(json!({ "type": "agentMessage", "text": "hi" })),
             Some(AgentEvent::text("hi"))
+        );
+        assert_eq!(
+            item(json!({ "type": "contextCompaction", "id": "x1" })),
+            Some(AgentEvent::Compacted)
         );
         assert_eq!(
             item(json!({ "type": "commandExecution", "id": "c1", "command": "ls" })),

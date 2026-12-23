@@ -37,6 +37,7 @@
         "test/fixtures/home-probe.ts",
         "test/fixtures/launcher-wait.ts",
         "test/fixtures/place-quit.ts",
+        "test/fixtures/owned-late.ts",
         "test/fixtures/owned-run.ts",
         "test/fixtures/owned-daemon.ts",
         "test/fixtures/sqlite-cross.ts",
