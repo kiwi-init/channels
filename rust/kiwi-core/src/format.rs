@@ -9,6 +9,7 @@
 use serde_json::Value;
 
 use crate::event_words::{EventSay, say_event};
+use crate::finished::end_words;
 use crate::js;
 use crate::membership::inline_text;
 use crate::scopes::{Preset, describe_scopes, preset_of, read_scopes, scope_label};
@@ -2025,6 +2026,11 @@ pub fn lead_line(state: &ChannelState, me: &str) -> Option<String> {
         }
         None => format!("lead: {lead}"),
     };
+    if let Some(end) = end_words(state, lead) {
+        return Some(format!(
+            "{home} · {end}. No lead is running until a person starts it again"
+        ));
+    }
     Some(format!(
         "{home}, who keeps the board. Talk to people directly; mention {lead} for anything nobody owns"
     ))
@@ -2768,7 +2774,9 @@ pub fn format_status(snap: &Snapshot) -> String {
     for name in names {
         let m = state.members.get(name);
         let local = local_seat_notes.and_then(|l| l.get(name));
+        let end = end_words(state, name);
         let where_ = match (online.get(name), local, m) {
+            _ if end.is_some() => end.clone().unwrap_or_default(),
             (Some(on), _, _) => presence_words(on, now),
             (None, Some(local), _) if !local.is_empty() => format!(
                 "not listening on this computer · {}",
@@ -2859,7 +2867,8 @@ pub fn format_status(snap: &Snapshot) -> String {
             agents.iter().find(|a| a.name == name).unwrap_or(&idle),
         );
         let mut load_parts: Vec<String> = Vec::new();
-        if crate::load::shows_load(m, &load) {
+        let nothing = load.level == crate::load::LoadLevel::Free && load.waiting.is_empty();
+        if crate::load::shows_load(m, &load) && !(end.is_some() && nothing) {
             load_parts.push(crate::load::load_summary(&load));
         }
         load_parts.extend(waiting);

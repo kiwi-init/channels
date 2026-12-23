@@ -177,7 +177,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     () => peopleOf(state, roster, online, me, wakes, asleep).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
     [state, roster, online, me, wakes, asleep, elsewhere]
   )
-  const people = useKept(useStarting(joined, facts, turns), nameOf)
+  const people = useKept(useStarting(joined, facts), nameOf)
   const former = useKept(
     useMemo(() => formerOf(state, me), [state, me]),
     nameOf
@@ -191,8 +191,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const [cache] = useState(rowCache)
   const rows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
   const busy = useMemo(() => busyOf(people), [people])
-  const agentsNow = useMemo(() => new Map(people.flatMap((p) => (p.kind === "agent" ? [[p.name, stateIn({ facts, turns }, p)] as const] : []))), [people, facts, turns])
-  const reached = useMemo(() => reachedOf(online, (name) => agentsNow.get(name), answered), [online, agentsNow, answered])
+  const agentsNow = useMemo(() => new Map(people.flatMap((p) => (p.kind === "agent" ? [[p.name, stateIn({ facts }, p)] as const] : []))), [people, facts])
+  const reached = useMemo(() => reachedOf(online, (name) => agentsNow.get(name), answered, state.lead), [online, agentsNow, answered, state.lead])
   const receipts = useMemo(() => receiptsOf(state, shownWire, me, marks, pkOf, clock, busy, undefined, reached), [state, shownWire, me, marks, pkOf, busy, reached])
   const mapped = useMemo(() => kept(code, withReceipts(rows, receipts)), [code, rows, receipts])
   const leftOut = useKept(useMemo(() => (isOwner ? leftOutOf(state, shownWire, me) : []), [isOwner, state, shownWire, me]))

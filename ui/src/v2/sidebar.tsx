@@ -236,7 +236,7 @@ function ChannelRow({
   onMenu: (at: { x: number; y: number }) => void
   onRead: (() => void) | null
 }) {
-  const state = card.needsYou > 0 ? "needs" : card.working > 0 ? "working" : card.lead === "off" || card.lead === "deaf" ? "off" : null
+  const state = card.needsYou > 0 ? "needs" : card.working > 0 ? "working" : card.lead === "off" || card.lead === "deaf" || card.lead === "stopped" ? "off" : null
   const count = card.needsYou || card.unread
   return (
     <div className={cx("v2-side-item", onRead && "can-read")}>

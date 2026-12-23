@@ -140,7 +140,7 @@ describe("an agent stops being new at one moment, for every place that shows it"
   let renders = 0
 
   const Probe = ({ given }: { given: Person[] }) => {
-    people = useStarting(given, NONE, NONE)
+    people = useStarting(given, NONE)
     renders++
     return null
   }

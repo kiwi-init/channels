@@ -28,6 +28,7 @@ export default {
   "live.receipts.on.it.for": "{name} 님이 처리 중 · {doing} {time}",
   "live.receipts.asleep": "{names} 님을 깨울 수 없음",
   "live.receipts.silent": { other: "{names} 님이 수신 대기 중이 아님" },
+  "live.receipts.lead.stopped": "리드가 중지되었습니다. 답을 받으려면 시작하세요",
   "live.receipts.names.more": "{names} 외 {count}",
   "live.receipts.busy.task": "{name} 님이 {task} 작업 중",
   "live.receipts.busy.doing": "{name} 님이 작업 중 · {doing}",

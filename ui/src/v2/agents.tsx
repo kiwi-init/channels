@@ -7,7 +7,7 @@ import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import { taskId } from "@kiwi/core/state.ts"
 
-import { stateIn, tickOf, type AgentState } from "~/agent-state"
+import { endedWhy, stateIn, tickOf, type AgentState } from "~/agent-state"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
@@ -198,8 +198,8 @@ function AgentRow({
   )
 }
 
-export function shownAgents(channel: Pick<Channel, "people" | "lead" | "facts" | "turns">): Person[] {
-  return agentsOf(channel).filter((p) => p.name === channel.lead || (p.presence !== "offline" && stateIn(channel, p).kind !== "ended"))
+export function shownAgents(channel: Pick<Channel, "people" | "lead" | "facts">): Person[] {
+  return agentsOf(channel).filter((p) => p.name === channel.lead || (p.presence !== "offline" && endedWhy(channel, p.name, p.joined) === null))
 }
 
 export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean }) {
