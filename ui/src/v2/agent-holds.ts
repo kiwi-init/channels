@@ -59,12 +59,3 @@ export function makeHolds(wait: number, changed: (held: ReadonlyMap<string, Held
     },
   }
 }
-
-export interface Starting {
-  id: number
-  role: string
-  harness: SpawnHarness
-  handle?: string
-}
-
-export const stillStarting = (starting: readonly Starting[], joined: ReadonlySet<string>): Starting[] => starting.filter((s) => !(s.handle && joined.has(s.handle)))

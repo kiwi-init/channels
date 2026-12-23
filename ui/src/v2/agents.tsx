@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react"
+import { useEffect, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
 import { NO_AREA, type Score } from "@kiwi/core/outcomes.ts"
@@ -12,7 +12,8 @@ import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { lineOf } from "~/v2/lead-state"
-import { makeHolds, stillStarting, type Held, type Starting } from "~/v2/agent-holds"
+import { makeHolds, type Held } from "~/v2/agent-holds"
+import { forgetJoined, forgetStarting, isLate, spawnIn, startingIn, subscribeStarting, type Starting } from "~/v2/spawning"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Title } from "~/kit/title"
 import { spawnChoices } from "~/live/harness-rows"
@@ -67,10 +68,10 @@ function useHolds(commit: (name: string, held: Held) => void): { held: ReadonlyM
 
 const holdStyle = { "--hold": `${UNDO_HOLD_MS}ms` } as CSSProperties
 
-function Undo({ name, onUndo }: { name: string; onUndo: () => void }) {
+function Undo({ name, label = t("v2.agents.undo"), onUndo }: { name: string; label?: string; onUndo: () => void }) {
   return (
-    <button type="button" className="v2-rail-act v2-agent-undo" aria-label={`${t("v2.agents.undo")} · ${name}`} onClick={onUndo}>
-      {t("v2.agents.undo")}
+    <button type="button" className="v2-rail-act v2-agent-undo" aria-label={`${label} · ${name}`} onClick={onUndo}>
+      {label}
     </button>
   )
 }
@@ -201,44 +202,38 @@ export function shownAgents(channel: Pick<Channel, "people" | "lead" | "facts" |
   return agentsOf(channel).filter((p) => p.name === channel.lead || (p.presence !== "offline" && stateIn(channel, p).kind !== "ended"))
 }
 
-let startingId = 0
-
 export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean }) {
   const { app } = useApp()
   const agents = shownAgents(channel)
   const { held, hold, undo } = useHolds((name, h) => (h.kind === "stop" ? app.actions.stopAgent(channel.code, name) : app.actions.switchAgent(channel.code, name, h.to)))
-  const [starting, setStarting] = useState<readonly Starting[]>([])
-  const names = new Set(agents.map((p) => p.name))
-  const undone = useRef(new Set<number>())
-  const handles = useRef(new Map<number, string>())
-  const forget = (id: number) => setStarting((list) => list.filter((s) => s.id !== id))
+  const rows = () => startingIn(channel.code)
+  const starting = useSyncExternalStore(subscribeStarting, rows, rows)
+  const now = useNow(starting.length ? 5_000 : null)
+  const here = new Set(agents.map((p) => p.name))
+  const joined = [...here].join(" ")
+  useEffect(() => forgetJoined(channel.code, new Set(joined.split(" "))), [channel.code, joined, starting])
   const spawn = (role: string, harness: SpawnHarness) => {
-    const id = ++startingId
     haptic("alignment")
-    setStarting((list) => [...stillStarting(list, names), { id, role, harness }])
-    void app.actions.spawnAgent(channel.code, role, roleWord(role)).then((handle) => {
-      if (!handle) return forget(id)
-      if (undone.current.has(id)) {
-        app.actions.stopAgent(channel.code, handle)
-        return forget(id)
-      }
-      handles.current.set(id, handle)
-      haptic("generic")
-      setStarting((list) => list.map((s) => (s.id === id ? { ...s, handle } : s)))
+    const start = () => app.actions.spawnAgent(channel.code, role, roleWord(role))
+    const stop = (handle: string) => app.actions.stopAgent(channel.code, handle)
+    void spawnIn(channel.code, role, harness, { start, stop }).then((handle) => {
+      if (handle) haptic("generic")
     })
   }
-  const cancel = (id: number) => {
+  const cancel = (s: Starting & { late: boolean }) => {
     haptic("levelChange")
-    const handle = handles.current.get(id)
-    if (handle) app.actions.stopAgent(channel.code, handle)
-    else undone.current.add(id)
-    forget(id)
+    if (s.handle && !s.late) app.actions.stopAgent(channel.code, s.handle)
+    forgetStarting(channel.code, s.id)
   }
-  const shownStarting = stillStarting(starting, names)
+  const known = new Set(channel.people.map((p) => p.name))
+  const shownStarting = starting.flatMap((s) => {
+    const late = isLate(s, now)
+    return s.handle && (late ? known : here).has(s.handle) ? [] : [{ ...s, late }]
+  })
   const doing = (name: string) => channel.tasks.find((k) => k.owner === name && k.status === "doing")
   return (
     <>
-      {tray && channel.youOwn && <SpawnTray channel={channel} starting={shownStarting} onSpawn={spawn} />}
+      {tray && channel.youOwn && <SpawnTray channel={channel} starting={shownStarting.filter((s) => !s.late)} onSpawn={spawn} />}
       {agents.length === 0 && shownStarting.length === 0 ? (
         <p className="v2-rail-empty">{t("v2.agents.none")}</p>
       ) : (
@@ -246,15 +241,15 @@ export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean 
           {shownStarting.map((s) => (
             <div key={s.id} className="v2-rail-row v2-agent-row is-starting">
               <span className="v2-agent-open">
-                <span className="v2-rail-logo is-working">
+                <span className={cx("v2-rail-logo", !s.late && "is-working")}>
                   <HarnessLogo harness={s.harness} size={14} />
                 </span>
                 <span className="v2-rail-text">
                   <span className="v2-rail-name">{roleWord(s.role)}</span>
-                  <span className="v2-rail-meta is-live">{t("v2.agents.starting")}</span>
+                  <span className={cx("v2-rail-meta", s.late ? "is-needs" : "is-live")}>{s.late ? t("v2.agents.start.late") : t("v2.agents.starting")}</span>
                 </span>
               </span>
-              <Undo name={roleWord(s.role)} onUndo={() => cancel(s.id)} />
+              <Undo name={roleWord(s.role)} label={s.late ? t("v2.agents.dismiss") : t("v2.agents.undo")} onUndo={() => cancel(s)} />
             </div>
           ))}
           {agents.map((p) => (

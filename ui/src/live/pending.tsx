@@ -1,16 +1,25 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useState } from "react"
 
 import { decodeJoinCode } from "@kiwi/core/crypto.ts"
-import { checkJoin } from "@kiwi/channel/join.ts"
 import { type PendingJoin } from "@kiwi/channel/store.ts"
-import { isJoinBlip } from "@kiwi/app/join-blip.ts"
 import { t } from "~/i18n/i18n"
-import { announce } from "~/kit/toasts"
 import { inviteOwner } from "~/live/invites"
+import { OPEN_POLL_MS, pollJoin, type JoinNews } from "~/live/pending-joins"
 import { closeOpened, publish } from "~/live/store"
 import type { Channel } from "~/model"
 
-const POLL_MS = 2000
+const sameNews = (a: JoinNews, b: JoinNews): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+function waitingOn(news: JoinNews): Pick<NonNullable<Channel["waiting"]>, "state" | "problem"> {
+  switch (news.kind) {
+    case "failing":
+      return { state: "waiting", problem: t("live.pending.check.failed", { why: news.why }) }
+    case "waiting":
+    case "unreachable":
+    case "declined":
+      return { state: news.kind }
+  }
+}
 
 export function pendingTitle(code: string): string {
   const owner = inviteOwner(code)
@@ -23,37 +32,20 @@ export function pendingTitle(code: string): string {
 }
 
 export const OpenPending = memo(function OpenPending({ pending }: { pending: PendingJoin }) {
-  const [verify, setVerify] = useState<string | null>(null)
-  const [state, setState] = useState<"waiting" | "unreachable" | "declined">("waiting")
+  const [verify, setVerify] = useState("")
+  const [news, setNews] = useState<JoinNews>({ kind: "waiting", code: null })
   const [since] = useState(() => Date.now())
   const [owner] = useState(() => inviteOwner(pending.code))
   const code = pending.code
 
-  useEffect(() => {
-    let stop = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const tick = async () => {
-      if (stop) return
-      try {
-        const r = await checkJoin(pending)
-        if (stop) return
-        if (r === "denied") return setState("declined")
-        if ("access" in r) return
-        setState("waiting")
-        setVerify(r.code)
-      } catch (err) {
-        if (stop) return
-        if (isJoinBlip(err)) setState("unreachable")
-        else announce(t("live.pending.check.failed", { why: err instanceof Error ? err.message : String(err) }), "error")
-      }
-      timer = setTimeout(() => void tick(), POLL_MS)
-    }
-    void tick()
-    return () => {
-      stop = true
-      clearTimeout(timer)
-    }
-  }, [pending, code])
+  useEffect(
+    () =>
+      pollJoin(pending, OPEN_POLL_MS, (next) => {
+        setNews((was) => (sameNews(was, next) ? was : next))
+        if (next.kind === "waiting") setVerify(next.code ?? "")
+      }),
+    [pending]
+  )
 
   const channel = useMemo(
     (): Channel => ({
@@ -72,9 +64,9 @@ export const OpenPending = memo(function OpenPending({ pending }: { pending: Pen
       taskGroups: [],
       asks: [],
       connection: "live",
-      waiting: { code: verify ?? "", since, state, ...(owner ? { owner } : {}) },
+      waiting: { code: verify, since, ...waitingOn(news), ...(owner ? { owner } : {}) },
     }),
-    [code, pending.identity.name, verify, since, state, owner]
+    [code, pending.identity.name, verify, since, news, owner]
   )
 
   useLayoutEffect(() => publish({ code, channel, run: null }), [code, channel])
