@@ -27,6 +27,7 @@ import { owedBy } from "@kiwi/core/state/checkpoint-asks.ts";
 import { commitDelivered, noteHeard } from "./delivered.ts";
 import { isRecord } from "./files.ts";
 import { loopDelivery } from "./loop-wait.ts";
+import { LISTENER_ASKS, listenerAsked, nextListenerAsk, noteListenerAsk, noteListenerHeard } from "./listener-asks.ts";
 import { liveListeners, refreshListeners } from "./listeners.ts";
 import { notePersonaTold, personaChange, personaMark, personaTold } from "./persona-line.ts";
 import { howMessagesReachYou, startListener, wakeYourself } from "./reach.ts";
@@ -132,13 +133,15 @@ function grokMonitorJoins(tasks: readonly BackgroundTask[]): boolean {
 
 const LOGGED_CHARS = 300;
 
-function noteGrok(b: Binding, text: string): void {
+function noteStop(b: Binding, harness: string, text: string): void {
   try {
-    appendRotated(join(home(), "stop.log"), `${new Date().toISOString()}\t${b.alias}\t${b.as}\tgrok: ${text}\n`);
+    appendRotated(join(home(), "stop.log"), `${new Date().toISOString()}\t${b.alias}\t${b.as}\t${harness}: ${text}\n`);
   } catch {
-    // A home Kiwi can't write to keeps no stop log; the reminder still goes to the agent.
+    // A home Kiwi can't write to keeps no stop log; the stop is answered all the same.
   }
 }
+
+const noteGrok = (b: Binding, text: string): void => noteStop(b, "grok", text);
 
 function noteUnheard(b: Binding, tasks: readonly BackgroundTask[], commands: readonly string[]): void {
   const monitors = tasks.filter((t) => t.type === "monitor").map((t) => JSON.stringify(t.text.slice(0, LOGGED_CHARS)));
@@ -147,14 +150,14 @@ function noteUnheard(b: Binding, tasks: readonly BackgroundTask[], commands: rea
 
 const LISTENER_SETTLE_MS = 1_500;
 
-type ListenCheck = { kind: "skip" } | { kind: "check"; listens: () => boolean; settles: boolean };
+type ListenCheck = { kind: "skip" } | { kind: "check"; listens: () => boolean; settles: boolean; asks: boolean };
 
 function listenCheck(input: HookInput, b: Binding, who: Here, mc: string): ListenCheck {
   if (who.harness === "kimi" || who.harness === "cursor" || who.harness === "zcode" || who.harness === "agy") {
     if (who.harness === "kimi" && kimiServer(who.pid)) return { kind: "skip" };
-    if (who.harness === "agy" && (input.stop_hook_active || tmuxPlaceFrom(process.env).tmux)) return { kind: "skip" };
+    if (who.harness === "agy" && tmuxPlaceFrom(process.env).tmux) return { kind: "skip" };
     const heard = () => liveListeners().some((l) => l.alias === b.alias && l.as === b.as && ((!!who.session && l.session === who.session) || (!!who.pid && l.pid === who.pid)));
-    return { kind: "check", listens: heard, settles: true };
+    return { kind: "check", listens: heard, settles: true, asks: !(who.harness === "agy" && input.stop_hook_active) };
   }
   if (who.harness !== "grok") return { kind: "skip" };
   if (input.stop_hook_active) {
@@ -168,7 +171,7 @@ function listenCheck(input: HookInput, b: Binding, who: Here, mc: string): Liste
       if (!heard) noteGrok(b, "no backgroundTasks; no live listener");
       return heard;
     };
-    return { kind: "check", listens, settles: false };
+    return { kind: "check", listens, settles: false, asks: true };
   }
   const full = `${mcBin()} ${channelOption(b.alias)} ${asOption(b.as)}`;
   const commands = [COMMANDS.join(mc), COMMANDS.join(full), `${mc} listen`, `${full} listen`];
@@ -178,7 +181,7 @@ function listenCheck(input: HookInput, b: Binding, who: Here, mc: string): Liste
     if (!heard) noteUnheard(b, tasks, commands);
     return heard;
   };
-  return { kind: "check", listens, settles: false };
+  return { kind: "check", listens, settles: false, asks: true };
 }
 
 export interface Reminder {
@@ -191,19 +194,34 @@ const rearmText = Effect.fn("Hooks.rearmText")(function* (input: HookInput, b: B
   const start = startListener(mc, who.harness);
   if (!how || !start || !wakeOn(loadConfig(), b.alias, b.as)) return null;
   const check = listenCheck(input, b, who, mc);
-  if (check.kind === "skip" || check.listens()) return null;
+  if (check.kind === "skip") return null;
+  const heard = Effect.sync(() => {
+    noteListenerHeard(b.alias, b.as, who);
+    return null;
+  });
+  if (check.listens()) return yield* heard;
+  if (!check.asks) return null;
   if (check.settles) {
     yield* Effect.sleep(LISTENER_SETTLE_MS);
     yield* Effect.promise(() => refreshListeners());
-    if (check.listens()) return null;
+    if (check.listens()) return yield* heard;
+  }
+  const ask = nextListenerAsk(listenerAsked(b.alias, b.as, who));
+  if (ask === null || !noteListenerAsk(b.alias, b.as, who, ask)) {
+    noteStop(b, who.harness ?? "agent", ask === null ? `asked ${LISTENER_ASKS} times for a listener and none came: the turn may end` : "couldn't count the asks for a listener: the turn may end");
+    return null;
   }
   const subagent = who.harness === "kimi" ? " If you are a subagent, ignore this and end your turn." : "";
   const reminder: Reminder = {
     full: `Before you end this turn: no Kiwi listener of yours is running for ${b.alias}, so nothing would wake you when a message for you arrives.${subagent}\n${how}`,
     short: `Before you end this turn: no Kiwi listener of yours is running for ${b.alias}.${subagent} ${start}`,
   };
-  return reminder;
+  return ask === LISTENER_ASKS ? lastReminder(reminder) : reminder;
 });
+
+const LAST_ASK = "This is the last time Kiwi asks in this session. Without a listener you won't hear the channel by yourself from now on: messages wait until something else starts your next turn.";
+
+export const lastReminder = (r: Reminder): Reminder => ({ full: `${r.full}\n${LAST_ASK}`, short: `${r.short} ${LAST_ASK}` });
 
 export function fitReminder(r: Reminder | null, budget: number): string | null {
   if (!r) return null;

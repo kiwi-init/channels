@@ -35,6 +35,7 @@ import {
   grokMonitorListens,
   handOver,
   hookOutput,
+  lastReminder,
   kimiReason,
   noticeKind,
   printed,
@@ -52,6 +53,7 @@ import {
 } from "../../../src/hooks/answer.ts";
 import { crossing, nudgeShort, nudgeText, openTasksOf } from "../../../src/hooks/context-line.ts";
 import { owedMark, owedText } from "../../../src/hooks/checkpoint-ask.ts";
+import { LISTENER_ASKS, nextListenerAsk } from "../../../src/hooks/listener-asks.ts";
 import { personaChange, personaMark } from "../../../src/hooks/persona-line.ts";
 import { howMessagesReachYou, runInBackground, startListener, wakeYourself, wokenBy } from "../../../src/hooks/reach.ts";
 import { docWakeLine } from "../../../src/agent/docs.ts";
@@ -448,6 +450,7 @@ const grok = RAW_TASKS.map((raw) => {
   const tasks = backgroundTasks(raw);
   return { raw: raw === undefined ? "(undefined)" : raw, tasks, listens: SEAT_COMMANDS.map((c) => (tasks ? grokMonitorListens(tasks, c) : null)), joins: tasks ? grokMonitorJoins(tasks) : null };
 });
+const listenerAsks = { most: LISTENER_ASKS, last: lastReminder({ full: "whole\nü", short: "short" }), next: [null, "", "0", "1", "2", "3", "4", "03", "9999", "10000", "-1", "+1", " 1", "1\n", "1.0", "x", "２"].map((mark) => ({ mark, out: nextListenerAsk(mark) })) };
 const bin = mcBin();
 const listenCommands = ALIASES.concat(["-x", "it's"]).map((alias) => ({ alias, as: alias === "-x" ? "-y" : "g w", bin, mc: "kiwi", out: [COMMANDS.join("kiwi"), COMMANDS.join(`${bin} ${channelOption(alias)} ${asOption(alias === "-x" ? "-y" : "g w")}`), "kiwi listen", `${bin} ${channelOption(alias)} ${asOption(alias === "-x" ? "-y" : "g w")} listen`] }));
 
@@ -556,6 +559,7 @@ const out = {
   kinds,
   styles,
   grok,
+  listenerAsks,
   listenCommands,
   reach,
   listeners,

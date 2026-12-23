@@ -30,7 +30,7 @@ fn file(home: &Path, alias: &str, agent: &str, session: &str, ext: &str) -> Path
     ))
 }
 
-fn write(path: &Path, text: &str) {
+fn write(path: &Path, text: &str) -> bool {
     if let Some(dir) = path.parent() {
         let mut b = std::fs::DirBuilder::new();
         b.recursive(true);
@@ -38,7 +38,7 @@ fn write(path: &Path, text: &str) {
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
         let _ = b.create(dir);
     }
-    let _ = std::fs::write(path, text);
+    std::fs::write(path, text).is_ok()
 }
 
 /// The seat's marks in one session.
@@ -63,7 +63,7 @@ impl Marks<'_> {
 
     /// notePersonaTold.
     pub fn note_persona_told(&self, mark: &str) {
-        write(&self.path("persona"), mark);
+        let _ = write(&self.path("persona"), mark);
     }
 
     /// owedShown.
@@ -73,7 +73,19 @@ impl Marks<'_> {
 
     /// noteOwedShown.
     pub fn note_owed_shown(&self, mark: &str) {
-        write(&self.path("checkpoint-ask"), mark);
+        let _ = write(&self.path("checkpoint-ask"), mark);
+    }
+
+    pub fn listener_asked(&self) -> Option<String> {
+        std::fs::read_to_string(self.path("listener-asks")).ok()
+    }
+
+    pub fn note_listener_ask(&self, asked: u32) -> bool {
+        write(&self.path("listener-asks"), &asked.to_string())
+    }
+
+    pub fn note_listener_heard(&self) {
+        let _ = std::fs::remove_file(self.path("listener-asks"));
     }
 
     /// overLine.
@@ -85,7 +97,7 @@ impl Marks<'_> {
     pub fn note_over_line(&self, over: bool, head: i64) {
         let p = self.path("over-line");
         if over {
-            write(&p, &format!("seq {head}"));
+            let _ = write(&p, &format!("seq {head}"));
         } else {
             let _ = std::fs::remove_file(p);
         }

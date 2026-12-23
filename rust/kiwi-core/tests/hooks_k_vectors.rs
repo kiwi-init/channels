@@ -10,11 +10,12 @@ use std::io::Read;
 
 use kiwi_core::ChannelState;
 use kiwi_core::hook_text::answer::{
-    Answered, CLIP_MIN, Unread, background_tasks, context_nudge_text, cursor_follow,
+    Answered, CLIP_MIN, LISTENER_ASKS, Unread, background_tasks, context_nudge_text, cursor_follow,
     cursor_stop_followup, fit_reminder, fitting, fresh_at, grok_listen_commands,
-    grok_monitor_joins, grok_monitor_listens, hand_over, hook_output, kimi_reason, notice_kind,
-    printed, prompt_head, rearm_reminder, seat_budget, start_budgets, start_context, stop_head,
-    stop_lines_head, stop_reason, stop_style, stop_unread_max, unread_text, with_handed,
+    grok_monitor_joins, grok_monitor_listens, hand_over, hook_output, kimi_reason, last_reminder,
+    next_listener_ask, notice_kind, printed, prompt_head, rearm_reminder, seat_budget,
+    start_budgets, start_context, stop_head, stop_lines_head, stop_reason, stop_style,
+    stop_unread_max, unread_text, with_handed,
 };
 use kiwi_core::hook_text::checkpoint_ask::{owed_mark, owed_text};
 use kiwi_core::hook_text::context_line::{crossing, nudge_short, nudge_text, open_tasks_of};
@@ -541,6 +542,23 @@ fn made_up_inputs_match_typescript() {
 
     // answer: Grok's background tasks
     let commands: Vec<Vec<String>> = from(&v["seatCommands"]);
+    let asks = &v["listenerAsks"];
+    ck.eq(|| "LISTENER_ASKS".into(), to(LISTENER_ASKS), &asks["most"]);
+    ck.eq(
+        || "lastReminder".into(),
+        to(last_reminder(&kiwi_core::hook_text::answer::Reminder {
+            full: "whole\nü".into(),
+            short: "short".into(),
+        })),
+        &asks["last"],
+    );
+    for c in asks["next"].as_array().unwrap() {
+        ck.eq(
+            || format!("nextListenerAsk {}", c["mark"]),
+            to(next_listener_ask(c["mark"].as_str())),
+            &c["out"],
+        );
+    }
     for c in each("grok") {
         let raw = if c["raw"] == json!("(undefined)") {
             Value::Null
