@@ -11,7 +11,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function app(versionScript: string, body: string): { dir: string; seen: unknown } {
+function app(versionScript: string, body: string, installed?: string): { dir: string; seen: unknown } {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "kiwi-beside-")));
   dirs.push(dir);
   const at = (...p: string[]) => JSON.stringify(join(dir, ...p));
@@ -20,6 +20,10 @@ function app(versionScript: string, body: string): { dir: string; seen: unknown 
   const bundled = join(dir, "resources", "kiwi");
   writeFileSync(bundled, `#!/bin/sh\nif [ "$1" = daemon ]; then echo spawned >> ${at("spawned")}; else ${versionScript}; fi\n`);
   chmodSync(bundled, 0o755);
+  if (installed) {
+    mkdirSync(join(dir, "install"));
+    writeFileSync(join(dir, "install", "kiwi"), installed, { mode: 0o755 });
+  }
   const script = join(dir, "run.ts");
   writeFileSync(
     script,
@@ -79,6 +83,15 @@ test.skipIf(process.platform === "win32")(
   () => {
     const { dir, seen } = app(`sleep 1; ${VERSION}`, `const placed = startOwnCli(); print(await kiwiCli()); await placed;`);
     expect(seen).toBe(join(dir, "install", "kiwi"));
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "an installed CLI that never answers and ignores being stopped holds no command up for good",
+  () => {
+    const { dir, seen } = app(VERSION, `void startOwnCli(); print(await kiwiCli());`, "#!/bin/sh\ntrap '' TERM\nsleep 20\nsleep 20\n");
+    expect(seen).toBe(join(dir, "resources", "kiwi"));
   },
   30_000,
 );

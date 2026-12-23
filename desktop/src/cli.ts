@@ -66,10 +66,19 @@ function readSaid(stdout: string): Said | null {
   return version ? { kind: "unknown", version } : null;
 }
 
-/** What a kiwi binary says it is, null when it won't run, or SLOW when it was ended before it answered. */
+/** What a kiwi binary says it is, null when it won't run, or SLOW when it hasn't answered in time. */
 function said(bin: string, ms: number): Promise<Said | null | typeof SLOW> {
   return new Promise((resolve) => {
-    execFile(bin, ["--version"], { timeout: ms, env: childEnv() }, (err, stdout) => resolve(err ? (err.killed || err.signal ? SLOW : null) : readSaid(stdout)));
+    const child = execFile(bin, ["--version"], { env: childEnv() }, (err, stdout) => {
+      clearTimeout(late);
+      resolve(err ? null : readSaid(stdout));
+    });
+    const late = setTimeout(() => {
+      resolve(SLOW);
+      child.kill("SIGKILL");
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }, ms);
   });
 }
 
@@ -162,23 +171,14 @@ interface Waits {
 
 const WAITS: Waits = { probe: PROBE_MS, patient: 30_000 };
 
-class SlowKiwi extends Error {}
-
 /** The kiwi at bin runs and says it is version, or this throws (one slow to start gets a longer wait). */
 async function verify(bin: string, version: string, waits: Waits = WAITS): Promise<void> {
   let said = await versionOf(bin, waits.probe);
   if (said === SLOW) said = await versionOf(bin, waits.patient);
-  if (said === SLOW) throw new SlowKiwi(`the kiwi at ${bin} didn't say its version within ${waits.patient / 1000} s`);
+  if (said === SLOW) throw new Error(`the kiwi at ${bin} didn't say its version within ${waits.patient / 1000} s`);
   if (said === null) throw new Error(`the kiwi at ${bin} doesn't run`);
   // An app may know its version without the -rc.N its kiwi prints (or the other way round).
   if (said !== version && !said.startsWith(`${version}-`) && !version.startsWith(`${said}-`)) throw new Error(`the kiwi at ${bin} says it is ${said}, not ${version}`);
-}
-
-function runs(bin: string, version: string, waits: Waits): Promise<"runs" | "slow" | "broken"> {
-  return verify(bin, version, waits).then(
-    () => "runs" as const,
-    (e: unknown) => (e instanceof SlowKiwi ? ("slow" as const) : ("broken" as const)),
-  );
 }
 
 /** Where the link points now, as a full path, or null when dest is a plain file or missing. */
@@ -283,16 +283,32 @@ async function adopt(dest: string, version: string): Promise<void> {
 export async function versioned(bundled: string, version: string, dest: string = cliPath(), bun: string | null = null, waits: Waits = WAITS): Promise<string> {
   const folder = path.join(versionsDir(path.dirname(dest)), versionFolder(version));
   const exe = path.join(folder, rustBundle(bundled) ? exeName("channels") : path.basename(dest));
-  const there = fs.existsSync(exe) ? await runs(exe, version, waits) : "broken";
-  if (there === "runs") return exe;
+  const busy = checking.get(exe);
+  if (busy) return busy;
+  const done = checked(bundled, version, dest, bun, waits, folder, exe).finally(() => checking.delete(exe));
+  checking.set(exe, done);
+  return done;
+}
+
+const checking = new Map<string, Promise<string>>();
+
+async function checked(bundled: string, version: string, dest: string, bun: string | null, waits: Waits, folder: string, exe: string): Promise<string> {
+  if (
+    fs.existsSync(exe) &&
+    (await verify(exe, version, waits).then(
+      () => true,
+      () => false,
+    ))
+  )
+    return exe;
   const fresh = !fs.existsSync(folder);
-  let slow = there === "slow";
+  const next = path.join(folder, `new-${path.basename(exe)}`);
   try {
-    await place(bundled, exe, bun, dest);
-    slow = false;
-    await verify(exe, version, waits);
+    await place(bundled, next, bun, dest);
+    await verify(next, version, waits);
+    await fs.promises.rename(next, exe);
   } catch (e) {
-    if (!slow && !(e instanceof SlowKiwi)) await fs.promises.rm(fresh ? folder : exe, { recursive: true, force: true });
+    await fs.promises.rm(fresh ? folder : next, { recursive: true, force: true });
     throw e;
   }
   return exe;
