@@ -33,6 +33,7 @@ export const EVENT_WORDS = {
   "doc.open": "started the shared doc of {thread}",
   turn: "finished a turn in session {session} at {commit}",
   "turn.nocommit": "finished a turn in session {session}",
+  "turn.failed": "had a turn fail in session {session}",
   "room.rename.now": "renamed a room to #{room} (now #{now})",
   "room.rename": "renamed a room to #{room}",
   "seat.reclaim": "moved {name}'s seat to a new key ({from} → {to}): the old key is out",

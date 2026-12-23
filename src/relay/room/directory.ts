@@ -14,6 +14,7 @@ export interface Effects {
   reply?: string | string[];
   readers?: string[];
   disconnect?: { pk: string; how: GoneHow };
+  reopen?: boolean;
   wipe?: boolean;
   directory?: DirectoryUpdate[];
   github?: GithubLink[];

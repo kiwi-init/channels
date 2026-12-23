@@ -9,12 +9,12 @@ import { AgentSession, runAgent } from "../src/agent.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { forgetIdentity, identitiesIn, loadConfig, saveConfig, saveIdentity, type SeatRecord } from "../src/config.ts";
 import { activityEnv, reachOf, daemonHello, daemonListening, daemonSock, listenDaemon, reportRead, startDaemon, stopDaemon, type Daemon } from "../src/daemon.ts";
-import { presenceAnswers, presenceWords } from "@kiwi/core/format.ts";
+import { describeEvent, presenceAnswers, presenceWords } from "@kiwi/core/format.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import { installHooks } from "../src/hooks/install/claude.ts";
 import { installMimo } from "../src/hooks/install/mimo.ts";
-import type { Presence } from "@kiwi/core/protocol.ts";
+import type { Message, Presence } from "@kiwi/core/protocol.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { checked } from "./check.ts";
 import { processStart } from "../src/pid.ts";
@@ -618,6 +618,12 @@ describe("the CLI and the daemon", () => {
   });
 });
 
+test("a failed turn isn't called a finished one", () => {
+  const turn = (ok: boolean): Message => ({ v: 1, id: "m1", seq: 1, ts: 1, from: "wren", pk: "", sig: "", sigOk: true, kind: "event", body: "", ev: { op: "turn", session: "s1", at: 1, ok } });
+  expect(describeEvent(turn(false))).toBe("had a turn fail in session s1");
+  expect(describeEvent(turn(true))).toBe("finished a turn in session s1");
+});
+
 describe("presenceWords", () => {
   test("a daemon seat is reachable, with its read time when it has one", () => {
     const now = Date.now();
@@ -637,6 +643,8 @@ describe("presenceWords", () => {
     expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "working" } }, now)).toBe("reachable · working; reads its messages when this turn ends · not read yet");
     expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "idle" } }, now)).toBe("reachable · idle · not read yet");
     expect(presenceWords({ client: "daemon", reach: "running" }, now)).toBe("reachable · activity unknown · not read yet");
+    expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "idle", limit: "Not signed in" } }, now)).toBe("reachable · blocked: Not signed in · not read yet");
+    expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "working", limit: "Not signed in" } }, now)).toBe("reachable · blocked: Not signed in · not read yet");
     expect(presenceWords({ client: "daemon", reach: "unreachable" }, now)).toBe("not listening · can't be woken · not read yet");
     expect(presenceWords({ client: "daemon", reach: "running", wake: "pi-extension" }, now)).toBe("reachable · wakes via Kiwi's Pi extension · not read yet");
   });

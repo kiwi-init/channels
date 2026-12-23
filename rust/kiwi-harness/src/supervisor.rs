@@ -111,6 +111,10 @@ pub enum SupEvent {
         agent: AgentId,
         run: Run,
     },
+    Unanswered {
+        agent: AgentId,
+        error: String,
+    },
     /// No process runs for the agent now. The session is kept for the next message.
     Parked {
         agent: AgentId,
@@ -331,6 +335,7 @@ struct Slot {
     reminder: Option<String>,
     fresh: bool,
     briefed: bool,
+    unanswered: bool,
     run: Run,
     began: Instant,
     last: Instant,
@@ -439,6 +444,7 @@ impl Actor {
                     reminder: None,
                     fresh: false,
                     briefed: false,
+                    unanswered: false,
                     run: self.last_run.next(),
                     began: now,
                     last: now,
@@ -620,6 +626,7 @@ impl Actor {
         slot.last = now;
         slot.resumed = resume.clone();
         slot.said_started = false;
+        slot.unanswered = false;
         slot.stopping = None;
         let launch = slot.launch.clone();
         let started = match launch {
@@ -799,6 +806,15 @@ impl Actor {
             slot.last = now;
         }
         for event in out.events {
+            let started = self.slots.get(agent).is_some_and(|s| s.said_started);
+            if let AgentEvent::TurnEnd {
+                ok: false, error, ..
+            } = &event
+                && (out.kill || !started)
+            {
+                self.unanswered(agent, error.clone().unwrap_or_default());
+                continue;
+            }
             let mut compacted = None;
             if let Some(slot) = self.slots.get_mut(agent) {
                 slot.last = now;
@@ -808,7 +824,6 @@ impl Actor {
                         slot.said_started = true;
                     }
                     AgentEvent::Started { .. } => slot.said_started = true,
-                    AgentEvent::TurnEnd { ok: false, .. } if out.kill || !slot.said_started => {}
                     AgentEvent::TurnEnd { .. } => {
                         let ended = slot.owed.pop_front();
                         slot.fresh &= !ended
@@ -845,6 +860,19 @@ impl Actor {
                 h.stopping = true;
                 h.io.stop(self.knobs.grace);
             }
+        }
+    }
+
+    fn unanswered(&mut self, agent: &AgentId, error: String) {
+        let Some(slot) = self.slots.get_mut(agent) else {
+            return;
+        };
+        slot.last = Instant::now();
+        if !std::mem::replace(&mut slot.unanswered, true) {
+            self.emit(SupEvent::Unanswered {
+                agent: agent.clone(),
+                error,
+            });
         }
     }
 
@@ -977,16 +1005,18 @@ impl Actor {
             if let Some(lane) = h.lanes.get_mut(&agent) {
                 lane.closed(&mut out);
             }
-            out.events.push(AgentEvent::Exit {
-                code,
-                error: error.clone(),
-            });
             for event in out.events {
-                self.emit(SupEvent::Agent {
-                    agent: agent.clone(),
-                    event,
-                });
+                if let AgentEvent::TurnEnd { error, .. } = event {
+                    self.unanswered(&agent, error.unwrap_or_default());
+                }
             }
+            self.emit(SupEvent::Agent {
+                agent: agent.clone(),
+                event: AgentEvent::Exit {
+                    code,
+                    error: error.clone(),
+                },
+            });
             self.ended(&agent);
         }
     }

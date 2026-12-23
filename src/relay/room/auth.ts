@@ -1,10 +1,18 @@
 import * as Effect from "effect/Effect";
 import { verifyRequest } from "@kiwi/core/auth.ts";
-import { GONE_WORDS, WS_PROTOCOL, type GoneHow } from "@kiwi/core/protocol.ts";
+import { GONE_WORDS, OPS_PARAM, WS_PROTOCOL, type GoneHow } from "@kiwi/core/protocol.ts";
 import { ChannelGone, NotMember, Unauthorized, UpdateRequired } from "../failures.ts";
 import { RoomStore, type RoomDb } from "./db.ts";
 
 export const UPDATE_KIWI = "update kiwi to join or approve here: curl -fsSL https://channels.kiwiinit.com/install | sh";
+
+const UPDATE_CHANNELS = "update Channels: this channel needs a newer version of the app and the kiwi command (curl -fsSL https://channels.kiwiinit.com/install | sh)";
+
+export const newEnough = Effect.fn("Room.newEnough")(function* (url: URL) {
+  const db = yield* RoomStore;
+  const min = db.exists() ? db.minOps() : null;
+  if (min !== null && !(Number(url.searchParams.get(OPS_PARAM)) >= min)) return yield* new UpdateRequired({ message: UPDATE_CHANNELS });
+});
 
 export function missingFingerprint(method: string, path: string, url: URL): UpdateRequired | null {
   const m = method.toUpperCase();
@@ -66,6 +74,7 @@ export const authenticate = Effect.fn("Room.authenticate")(function* (req: Reque
     const how = goneOf(db, pk);
     return yield* how ? new NotMember({ message: `not a member of this channel: ${GONE_WORDS[how]}` }) : gone();
   }
+  yield* newEnough(new URL(req.url));
   return pk;
 });
 

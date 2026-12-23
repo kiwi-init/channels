@@ -349,6 +349,10 @@ async fn work_given_to_a_harness_that_never_started_its_session_is_given_again()
             .until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
             .await;
         assert!(matches!(e, SupEvent::Reviving { fresh: true, .. }));
+        let told_of = |hit: fn(&SupEvent) -> bool| w.seen.iter().filter(|e| hit(e)).count();
+        assert_eq!(told_of(|e| matches!(e, SupEvent::Unanswered { .. })), 1);
+        let ended = |e: &SupEvent| matches!(e, SupEvent::Agent { event, .. } if matches!(event, AgentEvent::TurnEnd { .. }));
+        assert_eq!(told_of(ended), 0, "{kind:?}");
         w.remind("wren", told("INSTRUCTIONS"));
         assert!(ok(&w.answer("wren").await));
         w.sup.deliver("wren", "LAST");

@@ -7,7 +7,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import * as Layer from "effect/Layer";
-import { CLOSE_CLOSED, CLOSE_REMOVED, GONE_WORDS, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
+import { CLOSE_CLOSED, CLOSE_REMOVED, CLOSE_UPDATE, GONE_WORDS, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { MUX_PATH, muxSession, refusedCode, type DialRoom } from "./mux.ts";
 import { NotFound, Refused, TooMany, UpdateRequired } from "./failures.ts";
 import { githubHumanAuth, Human, NO_ONE, type HumanAuth } from "./human.ts";
@@ -290,6 +290,7 @@ export class Channel extends DurableObject<Env> {
         if ((ws.deserializeAttachment() as { pk?: string } | null)?.pk === fx.disconnect.pk) close(ws, CLOSE_REMOVED, GONE_WORDS[fx.disconnect.how]);
       }
     }
+    if (fx.reopen) for (const ws of sockets) close(ws, CLOSE_UPDATE, "update Channels");
     if (fx.push && this.pusher) this.ctx.waitUntil(this.wake(this.pusher, fx.push).catch((e: unknown) => console.error(`wake: ${e instanceof Error ? e.message : "error"}`)));
     if (fx.live && this.pusher) this.ctx.waitUntil(this.liveOut(this.pusher, fx.live).catch((e: unknown) => console.error(`live: ${e instanceof Error ? e.message : "error"}`)));
     if (fx.github?.length) {

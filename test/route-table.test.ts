@@ -32,6 +32,7 @@ test("every route declares its check", () => {
     "PUT /checkpoints/schedule owner",
     "GET /checkpoints member",
     "PUT /title owner",
+    "PUT /min-ops owner",
     "PUT /settings owner",
     "PUT /github/repos owner",
     "GET /github/queue owner",

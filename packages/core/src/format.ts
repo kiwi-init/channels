@@ -178,6 +178,7 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
     case "doc.open":
       return say("doc.open", { thread: inlineText(ev.thread, 60) });
     case "turn":
+      if (ev.ok === false) return say("turn.failed", { session: ev.session.slice(0, 8) });
       return ev.commit ? say("turn", { session: ev.session.slice(0, 8), commit: ev.commit.slice(0, 7) }) : say("turn.nocommit", { session: ev.session.slice(0, 8) });
     case "room.rename": {
       // Rooms are named by id in the event; say which one it was, by its name now if it has another.
@@ -666,11 +667,17 @@ export function presenceAnswers(on: { client: string; reach?: Reach; wake?: stri
 const RUNNING_WORDS: Record<Activity["state"], string> = { working: "working; reads its messages when this turn ends", waiting: "waiting for a person", idle: "idle", unknown: "activity unknown" };
 
 export function presenceWords(
-  on: { client: string; reach?: Reach; readAt?: number; wake?: string; unarmed?: Unarmed; untaken?: Unarmed; activity?: Pick<Activity, "state"> },
+  on: { client: string; reach?: Reach; readAt?: number; wake?: string; unarmed?: Unarmed; untaken?: Unarmed; activity?: Pick<Activity, "state" | "limit"> },
   now = Date.now(),
 ): string {
   if (on.client !== "daemon") return `online (${inlineText(on.client, 40)})`;
-  const wake = isWakeVia(on.wake) ? `wakes via ${wakeWords(on.wake)}` : on.reach === "running" ? RUNNING_WORDS[on.activity?.state ?? "unknown"] : "can't be woken";
+  const wake = on.activity?.limit
+    ? `blocked: ${inlineText(on.activity.limit, 300)}`
+    : isWakeVia(on.wake)
+      ? `wakes via ${wakeWords(on.wake)}`
+      : on.reach === "running"
+        ? RUNNING_WORDS[on.activity?.state ?? "unknown"]
+        : "can't be woken";
   const alert = unarmedAlert(on.unarmed, now);
   const unarmed = alert ? ` · listener not armed for ${ago(on.unarmed?.since ?? now, now).replace(/ ago$/, "")}: ${inlineText(alert, 200)}` : "";
   const untaken = on.untaken ? ` · wake not taken for ${ago(on.untaken.since, now).replace(/ ago$/, "")}: ${inlineText(on.untaken.why, 300)}` : "";
@@ -682,7 +689,7 @@ export interface Snapshot {
   check: string;
   me: string;
   state: ChannelState;
-  online: Map<string, { client: string; role?: string; reach?: Reach; readAt?: number; wake?: WakeVia; activity?: Pick<Activity, "state"> }>;
+  online: Map<string, { client: string; role?: string; reach?: Reach; readAt?: number; wake?: WakeVia; activity?: Pick<Activity, "state" | "limit"> }>;
   localSeatNotes?: ReadonlyMap<string, string>;
   unread: number;
   now?: number;

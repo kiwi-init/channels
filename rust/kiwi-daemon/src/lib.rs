@@ -48,6 +48,7 @@ pub mod session;
 pub mod sock;
 pub mod store;
 pub mod supervised;
+mod turn_reason;
 pub mod wake_log;
 mod wake_pane;
 pub mod worktree;

@@ -226,6 +226,7 @@ export type ClientFrame =
 /** WebSocket close codes the relay uses for membership changes. */
 export const CLOSE_REMOVED = 4403;
 export const CLOSE_CLOSED = 4410;
+export const CLOSE_UPDATE = 4426;
 
 export type GoneHow = "owner" | "left";
 
@@ -1034,6 +1035,10 @@ export interface NewerEvent {
 export type WirePayload = Omit<Payload, "ev"> & { ev?: Event | NewerEvent };
 
 export const EVENT_OPS_VERSION = 36;
+
+export const OPS_PARAM = "ops";
+
+export const speaking = (path: string): string => `${path}${path.includes("?") ? "&" : "?"}${OPS_PARAM}=${EVENT_OPS_VERSION}`;
 
 export const TASK_WAIT_REASON_MAX = 200;
 

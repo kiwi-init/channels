@@ -30,6 +30,7 @@ export interface Info {
   blobs?: boolean;
   files?: boolean;
   sealedEpoch?: boolean;
+  minOps?: number | null;
 }
 
 export type MemberRow = { pk: string; xpk: string; rec: string; e: number; active: number; read_only?: number; d?: string };
@@ -38,6 +39,7 @@ export interface InfoFx {
   info(fp?: string): Effect.Effect<Info, Refusal, Relay>;
   title(): Effect.Effect<string | null, Refusal, Relay>;
   setTitle(name: string): Effect.Effect<void, Refused, Relay>;
+  setMinOps(min: number | null): Effect.Effect<void, Refused, Relay>;
   icon(): Effect.Effect<ChannelIcon | null, MemberRefusal, Relay>;
   setIcon(icon: ChannelIcon | null): Effect.Effect<void, Refused, Relay>;
   resealTitle(): Effect.Effect<void, Refused, Relay>;
@@ -111,6 +113,11 @@ export class ChannelInfo {
       if (opened.what !== undefined || opened.room !== undefined || opened.pk !== undefined || opened.sig !== undefined) return null;
       if ((yield* Effect.promise(() => titlesSigned(this.ch.roomId, info.ownerPk, info.titlesSig))) || this.ch.access.signedTitle) return null;
       return name;
+    }),
+
+    setMinOps: Effect.fn("Channel.setMinOps")({ self: this }, function* (this: ChannelInfo, min: number | null) {
+      yield* this.ch.ownerOnly();
+      yield* this.ch.request("/min-ops", { method: "PUT", body: JSON.stringify({ min }) }).pipe(Effect.ensuring(Effect.sync(() => this.forgetInfo())));
     }),
 
     setTitle: Effect.fn("Channel.setTitle")({ self: this }, function* (this: ChannelInfo, name: string) {
