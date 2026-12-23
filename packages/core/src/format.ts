@@ -933,6 +933,12 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     out.push("", `your unanswered questions (${mine.length}):`);
     for (const a of mine) out.push(`  #${a.seq} → ${a.to?.join(",") ?? "all"}: ${inlineText(a.body, 140)}`);
   }
+  const listed = new Set([...handed.map((h) => h.ask), ...toMe, ...others, ...mine].map((a) => a.seq));
+  const between = state.lead === me ? state.openAsks.filter((a) => !listed.has(a.seq)) : [];
+  if (between.length) {
+    out.push("", `other open questions (${between.length}), as you are the lead — read one with: kiwi show N`);
+    for (const a of between) out.push(`  #${a.seq} ${a.from} → ${a.to?.join(",") ?? "all"}: ${inlineText(a.body, 140)}`);
+  }
 
   const specs = [...state.specs.values()].filter((sp) => !sp.result).sort((a, b) => a.ask - b.ask);
   if (specs.length) {
