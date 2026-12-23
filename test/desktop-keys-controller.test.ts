@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { KeysReply, KeysRequest } from "../desktop/src/bridge.ts";
-import { FLUSH_MS, keysController, PULSE_MS, RESTARTED, SILENT_MS, type KeysClock, type KeysDeps, type KeysFrame, type KeysWorker } from "../desktop/src/keys-controller.ts";
+import { FLUSH_MS, keysController, LATE, LATE_BEATS, PULSE_MS, RESTARTED, SILENT_MS, type KeysClock, type KeysDeps, type KeysFrame, type KeysWorker } from "../desktop/src/keys-controller.ts";
 import type { KeysAnswer, KeysAsk } from "../desktop/src/keys-host.ts";
 import type { FromWorker, ToWorker } from "../desktop/src/keys-shim.ts";
 
@@ -61,11 +61,13 @@ function fakeClock(): FakeClock {
 }
 
 const req = (id: number): KeysRequest => ({ id, op: "nudge" }) as KeysRequest;
+const send = (id: number): KeysRequest => ({ id, op: "call", code: "room", name: "send", args: ["hello"] });
 const ok = (id: number): KeysReply => ({ id, ok: true, value: null });
 
 function setup(answer: KeysDeps["answer"] = (_m, done) => done()) {
   const workers: FakeWorker[] = [];
   const frames: KeysFrame[] = [];
+  const troubles: string[] = [];
   const clock = fakeClock();
   const pulse = fakeClock();
   const keys = keysController({
@@ -76,12 +78,13 @@ function setup(answer: KeysDeps["answer"] = (_m, done) => done()) {
     },
     init: () => ({ type: "init", relay: "https://r.example", dir: "/data", seats: [], person: null, mine: [] }),
     answer,
+    trouble: (text) => void troubles.push(text),
     toPage: (f) => void frames.push(f),
     clock,
     pulse,
   });
   const last = (): FakeWorker => workers.at(-1) as FakeWorker;
-  return { keys, workers, frames, clock, pulse, last };
+  return { keys, workers, frames, troubles, clock, pulse, last };
 }
 
 const settled = (p: Promise<unknown>, ms = 50): Promise<string> => Promise.race([p.then(() => "answered"), new Promise<string>((r) => setTimeout(() => r("unanswered"), ms))]);
@@ -171,7 +174,7 @@ describe("the keys Worker, from main", () => {
     s.keys.start();
     const waiting = s.keys.request(SESSION, req(1));
     s.last().exit();
-    expect(await waiting).toEqual({ id: 1, ok: false, error: { kind: "unreachable", message: RESTARTED } });
+    expect(await waiting).toEqual({ id: 1, ok: false, error: { kind: "unreachable", message: RESTARTED, lost: "restart" } });
     for (let i = 0; i < 6; i++) {
       s.clock.run();
       s.last().exit();
@@ -184,19 +187,28 @@ describe("the keys Worker, from main", () => {
     expect(s.workers.length).toBe(8);
   });
 
-  test("a request the page that lost its port made while the Worker is down gets the restart error and a restart frame, and never reaches the new Worker", async () => {
+  test("a request made while the Worker is down never ran, so it goes to the new Worker, once; the one under way when it died isn't repeated (T3026)", async () => {
     const s = setup();
     s.keys.start();
-    void s.keys.request(SESSION, req(1));
+    const under = s.keys.request(SESSION, send(1));
     s.last().exit();
-    const meanwhile = s.keys.request(SESSION, req(2));
+    const meanwhile = s.keys.request(SESSION, send(2));
     s.clock.run();
-    expect(await meanwhile).toEqual({ id: 2, ok: false, error: { kind: "unreachable", message: RESTARTED } });
+    expect(await under).toEqual({ id: 1, ok: false, error: { kind: "unreachable", message: RESTARTED, lost: "restart" } });
     expect(s.last().got).toEqual([
       { to: "host", m: { type: "init", relay: "https://r.example", dir: "/data", seats: [], person: null, mine: [] } },
       { to: "host", m: { type: "port" }, port: 2 },
+      { to: "port", port: 2, data: send(2) },
     ]);
-    expect(s.frames).toEqual([{ session: SESSION, restart: true }]);
+    s.last().send({ from: "port", port: 2, data: ok(2) });
+    expect(await meanwhile).toEqual(ok(2));
+    s.last().exit();
+    s.clock.run();
+    expect(s.last().got.filter((m) => m.to === "port")).toEqual([]);
+    expect(s.frames).toEqual([
+      { session: SESSION, restart: true },
+      { session: SESSION, restart: true },
+    ]);
   });
 
   test("a page that reloaded during the downtime had no port on the dead Worker: its requests go to the new one, with no restart error and no restart frame (#789 round 2)", async () => {
@@ -263,7 +275,7 @@ describe("the keys Worker, from main", () => {
     expect(hung.killed).toBe(false);
     for (let at = PULSE_MS; at < SILENT_MS; at += PULSE_MS) beat();
     expect(hung.killed).toBe(true);
-    expect(await waiting).toEqual({ id: 1, ok: false, error: { kind: "unreachable", message: RESTARTED } });
+    expect(await waiting).toEqual({ id: 1, ok: false, error: { kind: "unreachable", message: RESTARTED, lost: "restart" } });
     s.clock.run();
     expect(s.workers.length).toBe(2);
     expect(s.frames).toEqual([{ session: SESSION, restart: true }]);
@@ -281,6 +293,52 @@ describe("the keys Worker, from main", () => {
     }
     expect(w.killed).toBe(false);
     expect(s.workers.length).toBe(1);
+  });
+
+  test("follows, documents and what belongs to them don't go to the new Worker: the page opens those again itself (T3026)", async () => {
+    const s = setup();
+    s.keys.start();
+    void s.keys.request(SESSION, req(1));
+    s.last().exit();
+    const asked: KeysRequest[] = [
+      { id: 2, op: "follow", code: "room", since: 0 },
+      { id: 3, op: "doc", code: "room", thread: "t", th: null },
+      { id: 4, op: "docIn", sub: 9, update: "u" },
+      { id: 5, op: "undoc", sub: 9 },
+      { id: 6, op: "unfollow", sub: 8 },
+    ];
+    const replies = asked.map((r) => s.keys.request(SESSION, r));
+    s.clock.run();
+    for (const r of await Promise.all(replies)) expect(r).toMatchObject({ ok: false, error: { lost: "restart" } });
+    expect(s.last().got.filter((m) => m.to === "port")).toEqual([]);
+  });
+
+  test("a request with no answer for five minutes is given up while the Worker lives on, says it may have gone through, and its late answer goes nowhere (T3026)", async () => {
+    const s = setup();
+    s.keys.start();
+    const w = s.last();
+    const stuck = s.keys.request(SESSION, send(1));
+    const beat = (): void => {
+      w.send({ from: "host", m: { type: "pong", id: 0 } });
+      s.pulse.at += PULSE_MS;
+      s.pulse.run();
+    };
+    for (let i = 1; i < LATE_BEATS; i++) beat();
+    expect(await settled(stuck)).toBe("unanswered");
+    beat();
+    expect(LATE_BEATS * PULSE_MS).toBe(5 * 60_000);
+    expect(await stuck).toEqual({ id: 1, ok: false, error: { kind: "unreachable", message: LATE, lost: "late" } });
+    w.send({ from: "port", port: 1, data: ok(1) });
+    expect(w.killed).toBe(false);
+    expect(w.got.filter((m) => m.to === "port")).toHaveLength(1);
+  });
+
+  test("what the Worker says went wrong reaches the host, and the Worker stays (T3026)", () => {
+    const s = setup();
+    s.keys.start();
+    s.last().send({ from: "host", m: { type: "trouble", id: 0, text: "Error: boom" } });
+    expect(s.troubles).toEqual(["Error: boom"]);
+    expect(s.workers).toHaveLength(1);
   });
 
   test("a computer that slept isn't taken for a hung Worker: the silence is counted from when it woke", () => {

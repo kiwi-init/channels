@@ -121,6 +121,7 @@ const keys = keysController({
   spawn: () => utilityWorker(path.join(app.getAppPath(), "keys.mjs")),
   init: () => ({ type: "init", relay: store.relayUrl, dir: dataDir, seats: store.channels, person: personPk(), mine: store.computers.map((c) => c.machinePk) }),
   answer: answerKeys,
+  trouble: (text) => logMainLine(`keys process: ${text}`),
   toPage: (frame) => toPage(frame),
 });
 
