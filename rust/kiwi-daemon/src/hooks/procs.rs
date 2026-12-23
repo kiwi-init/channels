@@ -101,18 +101,7 @@ fn stat_fields(pid: u32) -> Option<(String, Vec<String>)> {
 
 #[cfg(windows)]
 fn win_start(pid: u32) -> Option<String> {
-    let script = format!("(Get-Process -Id {pid}).StartTime.ToFileTimeUtc()");
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let at: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
-    (at != 0).then(|| format!("win:{at}"))
+    crate::win::started(pid).map(|at| format!("win:{at}"))
 }
 
 #[cfg(not(windows))]
