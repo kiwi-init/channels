@@ -96,6 +96,8 @@ describe(`sanitizer output matches original callers at ${base.SANITIZER_BASE}`, 
     expect(command("idle", { kind: "waits", what: " Run\nthe tests ", x: 1 })).toEqual({ kind: "waits", what: "Run the tests" });
     expect(command("working", { kind: "waits", what: "Run the tests" })).toBeUndefined();
     expect(command("idle", { kind: "waits", what: "x".repeat(300) })).toEqual({ kind: "waits", what: "x".repeat(200) });
+    expect(command("idle", { kind: "waits", what: "x".repeat(199) + "😀" })).toEqual({ kind: "waits", what: "x".repeat(199) });
+    expect(command("idle", { kind: "waits", what: "x".repeat(198) + "😀" })).toEqual({ kind: "waits", what: "x".repeat(198) + "😀" });
     expect(command("idle", { kind: "ended", after: 7_200_000 })).toEqual({ kind: "ended", after: 7_200_000 });
     for (const bad of [
       "waits",

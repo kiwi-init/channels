@@ -293,6 +293,12 @@ mod tests {
         }
         let long = json!({"kind": "waits", "what": "x".repeat(300)});
         assert_eq!(command("idle", long).unwrap()["what"], "x".repeat(200));
+        let smile = |n: usize| {
+            let what = format!("{}😀", "x".repeat(n));
+            command("idle", json!({"kind": "waits", "what": what})).unwrap()["what"].clone()
+        };
+        assert_eq!(smile(199), "x".repeat(199));
+        assert_eq!(smile(198), format!("{}😀", "x".repeat(198)));
     }
 
     #[test]

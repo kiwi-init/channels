@@ -1143,7 +1143,7 @@ function ownCommand(x: unknown): OwnCommand | undefined {
   if (!x || typeof x !== "object") return undefined;
   const r = x as Record<string, unknown>;
   if (r.kind === "waits") {
-    const what = cleanLine(r.what, COMMAND_LINE);
+    const what = cleanLine(r.what, COMMAND_LINE).replace(/[\ud800-\udbff]$/, "");
     return what ? { kind: "waits", what } : undefined;
   }
   const after = r.after;
