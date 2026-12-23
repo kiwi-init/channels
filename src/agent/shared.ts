@@ -7,6 +7,7 @@ import { Cache, Cursor, Keystore, LocalFiles } from "../config.ts";
 import { holdListening } from "../hooks/listeners.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { isLocalRefusal } from "@kiwi/core/refusals.ts";
+import { omit } from "@kiwi/core/omit.ts";
 import type { ChannelState, GuardFloor, Roster, RoomsFloor } from "@kiwi/core/state.ts";
 import type { SessionState } from "./state.ts";
 
@@ -36,6 +37,13 @@ export type Agent = Relay | Keystore | Cache | Cursor;
 export const AgentLive: Layer.Layer<Agent> = Layer.mergeAll(Layer.succeed(Relay, fetchRelay), LocalFiles);
 
 export const runAgent = <A, E>(effect: Effect.Effect<A, E, Agent>): Promise<A> => Effect.runPromiseExit(Effect.provide(effect, AgentLive)).then(settle);
+
+export const notShown = (seq: number) => `#${seq} can't be shown here: it isn't sent yet, is no longer stored, isn't for you, or its signature doesn't check out`;
+
+export function asKept(m: Message, state: Pick<ChannelState, "deleted">): Message {
+  if (state.deleted.has(m.seq)) return { ...omit(m, "imgs", "files", "block"), body: "[deleted]" };
+  return m.ev?.op === "msg.edit" && state.deleted.has(m.ev.seq) ? { ...m, ev: { ...m.ev, body: "[deleted]" } } : m;
+}
 
 export const isAnswer = (err: unknown) => err instanceof ChannelGone || isLocalRefusal(err) || (err instanceof RelayError && err.status < 500 && err.status !== 429);
 

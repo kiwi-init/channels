@@ -3,6 +3,7 @@
 //! pass are kiwi-core's (state/tasks.rs); this reads the channel, refuses as TS does,
 //! builds the `task.*` event and confirms it was folded.
 
+use super::not_shown::not_shown;
 use super::post::resolve_to;
 use super::relay_api::{Call, Refusal};
 use super::send::{Post, SendError};
@@ -459,7 +460,7 @@ impl Session {
         if let Some(re) = opts.re
             && (!state.place_of.contains_key(&re) || ignored(state.trust.get(&re).copied()))
         {
-            return Err(rejected(format!("no message #{re}")));
+            return Err(rejected(not_shown(re)));
         }
         if let Some(from) = opts.from
             && !state.tasks.contains_key(&from)

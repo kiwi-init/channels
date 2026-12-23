@@ -3,6 +3,7 @@
 //! and its refusals are kiwi-core's (`kiwi_core::send`); this reads the channel, picks the
 //! room and thread, works out whom to wake, and posts through [`Session::send`].
 
+use super::not_shown::not_shown;
 use super::relay_api::Refusal;
 use super::send::{Post, SendError, uuid};
 use super::state::Session;
@@ -349,7 +350,7 @@ impl Session {
         let (messages, state) = (view.messages, view.state);
         let me = self.me().to_string();
         let Some(orig) = self.message(seq, &messages, &state).await? else {
-            return Err(rejected(format!("no message #{seq}")));
+            return Err(rejected(not_shown(seq)));
         };
         if orig.from != me
             && let Some(lead) = kiwi_core::state::asks::lead_holds_for(&state, &me)
@@ -503,7 +504,7 @@ impl Session {
         if let Some(r) = re
             && self.message(r, &messages, &state).await?.is_none()
         {
-            return Err(rejected(format!("no message #{r}")));
+            return Err(rejected(not_shown(r)));
         }
         let to = kiwi_core::state::people::escalation_targets(&state.members, &me);
         if to.is_empty() {
