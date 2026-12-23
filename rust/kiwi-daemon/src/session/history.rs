@@ -223,6 +223,31 @@ pub async fn history(a: &mut Access, since: i64, now: i64) -> Result<Page, Refus
     Ok(page)
 }
 
+pub async fn chunk(a: &mut Access, since: i64, now: i64) -> Result<(Page, i64), Refusal> {
+    let mut last = since;
+    let mut page = Page {
+        head: since,
+        through: since,
+        ..Page::default()
+    };
+    let got = a
+        .request(
+            "/messages",
+            Call {
+                params: vec![
+                    ("since", since.to_string()),
+                    ("limit", PAGE_LIMIT.to_string()),
+                ],
+                ..Call::default()
+            },
+        )
+        .await?;
+    let envelopes = list_in(&got, "GET /messages", &a.relay)?;
+    page.head = got.get("head").and_then(Value::as_i64).unwrap_or(since);
+    take(a, &envelopes, &mut last, &mut page, now).await;
+    Ok((page, last))
+}
+
 pub async fn range(a: &mut Access, since: i64, through: i64, now: i64) -> Result<Page, Refusal> {
     let mut since = since;
     let mut page = Page {

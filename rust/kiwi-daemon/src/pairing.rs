@@ -1,5 +1,6 @@
-use crate::devices::{is_newer_list, listed_computer, read_device_list};
+use crate::devices::{continues_list, is_newer_list, listed_computer, read_device_list};
 use kiwi_proto::Identity;
+use kiwi_proto::json::canonical;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -539,6 +540,121 @@ pub fn adopt(
         ));
     }
     save_machine(home, &paired)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    Longer,
+    Revoked,
+    Split,
+    Nothing,
+}
+
+pub fn trusts_a_person(home: &Path) -> bool {
+    read_only(home)
+        .ok()
+        .flatten()
+        .is_some_and(|m| present(m.get("device")).is_some() || certified_person(&m).is_some())
+}
+
+fn certified_person(m: &Machine) -> Option<&Value> {
+    let cert = m.get("cert")?;
+    let person = m.get("person")?;
+    let me = m.get("identity")?.get("pk")?.as_str()?;
+    let by = cert.get("pk")?.as_str()?;
+    (person.get("pk")?.as_str()? == by && cert.get("machine")?.as_str()? == me).then_some(person)
+}
+
+fn fork_of(links: &[Value], kept: &[Value]) -> Value {
+    links
+        .iter()
+        .enumerate()
+        .find(|(i, l)| kept.get(*i).map(canonical) != Some(canonical(l)))
+        .and_then(|(_, l)| l.get("sig"))
+        .cloned()
+        .unwrap_or_else(|| json!(""))
+}
+
+pub fn take_device_list(home: &Path, links: &[Value], now: i64) -> Result<Taken, String> {
+    let _held = PAIRING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut m) = load_machine(home)? else {
+        return Ok(Taken::Nothing);
+    };
+    let device = m.get("device").and_then(Value::as_object).cloned();
+    let person = match &device {
+        Some(d) => d.get("person").cloned(),
+        None => certified_person(&m).cloned(),
+    };
+    let Some(person) = person else {
+        return Ok(Taken::Nothing);
+    };
+    if device
+        .as_ref()
+        .is_some_and(|d| continues_list(held_links(d), links))
+    {
+        return Ok(Taken::Nothing);
+    }
+    let Ok(list) = read_device_list(links) else {
+        return Ok(Taken::Nothing);
+    };
+    if person.get("pk").and_then(Value::as_str) != Some(list.person.as_str()) {
+        return Ok(Taken::Nothing);
+    }
+    let me = m
+        .get("identity")
+        .and_then(|i| i.get("pk"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let Some(mut device) = device else {
+        let removed = m.get("removedBy").and_then(Value::as_str) == Some(list.person.as_str());
+        if removed || listed_computer(&list, &me, now).is_none() {
+            return Ok(Taken::Nothing);
+        }
+        m.insert("device".into(), json!({ "person": person, "links": links }));
+        save_machine(home, &m)?;
+        return Ok(Taken::Longer);
+    };
+    let split = present(device.get("split")).cloned();
+    let field = |k: &str| split.as_ref().and_then(|s| s.get(k)).cloned();
+    if let Ok(kept) = read_device_list(held_links(&device)) {
+        if !continues_list(links, held_links(&device)) {
+            let fork = fork_of(links, held_links(&device));
+            if field("kind") == Some(json!("open")) || field("fork").as_ref() == Some(&fork) {
+                return Ok(Taken::Nothing);
+            }
+            device.insert(
+                "split".into(),
+                json!({ "kind": "open", "at": now, "fork": fork }),
+            );
+            m.insert("device".into(), Value::Object(device));
+            save_machine(home, &m)?;
+            return Ok(Taken::Split);
+        }
+        if !is_newer_list(&list, &kept) {
+            return Ok(Taken::Nothing);
+        }
+    }
+    if list.revoked.contains(&me) {
+        m.shift_remove("device");
+        m.insert("removedBy".into(), json!(list.person));
+        save_machine(home, &m)?;
+        return Ok(Taken::Revoked);
+    }
+    device.insert("links".into(), json!(links));
+    if let Some(fork) = field("fork") {
+        device.insert("split".into(), json!({ "kind": "past", "fork": fork }));
+    }
+    m.insert("device".into(), Value::Object(device));
+    save_machine(home, &m)?;
+    Ok(Taken::Longer)
+}
+
+fn held_links(device: &Machine) -> &[Value] {
+    device
+        .get("links")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
