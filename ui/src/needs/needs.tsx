@@ -22,7 +22,9 @@ import { wakeLine } from "~/needs/wake-line"
 import SettledList from "~/needs/settled"
 import { nickname } from "~/names"
 import { useAsShown } from "~/tasks/as-shown"
+import { targetWords } from "~/tasks/round-words"
 import { SendBack } from "~/tasks/send-back"
+import { useShown } from "~/tasks/settled"
 import { isOpen, openAsks } from "~/needs/open"
 import { SpecNeedCard } from "~/specs/card"
 import { useAnswering } from "~/live/answering"
@@ -354,9 +356,12 @@ function ReviewActs({ channel, ask }: { channel: Channel; ask: ReviewAsk }) {
   const { app, toast } = useApp()
   const task = channel.tasks.find((k) => k.id === ask.task)
   const [sending, setSending] = useState(false)
-  const [asShown, lookAgain] = useAsShown(true, task?.onScreen)
+  const live = useShown(channel.code, task)
+  const [asShown, lookAgain] = useAsShown(sending, live.on, task?.onScreen)
+  const target = targetWords(task?.onScreen, task?.owner ? nickname(channel, task.owner) : null)
+  const about = target && <span className="needs-why">{target}</span>
   const decide = (approve: boolean, why?: string) => {
-    if (!app.actions.approveTask(channel.code, ask.task, approve, asShown, why)) return lookAgain()
+    if (!live.press((on) => app.actions.approveTask(channel.code, ask.task, approve, sending ? asShown : on, why))) return lookAgain()
     setSending(false)
     toast(approve ? t("needs.review.approved", { task: String(ask.task) }) : t("needs.review.sent.back", { task: String(ask.task), name: nickname(channel, task?.owner ?? ask.from) }))
   }
@@ -364,6 +369,7 @@ function ReviewActs({ channel, ask }: { channel: Channel; ask: ReviewAsk }) {
     return (
       <div className="needs-foot">
         <SendBack onSend={(why) => decide(false, why)} onCancel={() => setSending(false)} />
+        {about}
       </div>
     )
   return (
@@ -374,6 +380,7 @@ function ReviewActs({ channel, ask }: { channel: Channel; ask: ReviewAsk }) {
       <button type="button" className="btn" onClick={() => setSending(true)}>
         {t("needs.review.send.back")}
       </button>
+      {about}
     </div>
   )
 }

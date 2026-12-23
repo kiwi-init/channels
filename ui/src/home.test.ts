@@ -134,8 +134,9 @@ describe("homeOf", () => {
 
   test("a review carries the owner and round the task showed, so a late press can be told apart", () => {
     const on = { seen: 12, round: 2, at: "abc" }
-    const h = homeOf(channel({ tasks: [{ ...task(94, "Home"), onScreen: on }], asks: [{ kind: "review", id: "r94", at: 2, from: "mole", task: 94 }] }))
+    const h = homeOf(channel({ tasks: [{ ...task(94, "Home"), owner: "mole", onScreen: on }], asks: [{ kind: "review", id: "r94", at: 2, from: "mole", task: 94 }] }))
     expect(h.asks[0]?.act).toEqual({ kind: "approve-task", task: 94, on })
+    expect(h.asks[0]?.what).toBe("Review T94 · mole · round 2 at abc")
   })
 
   test("a spec to approve names agents by nickname in its title (#1763)", () => {

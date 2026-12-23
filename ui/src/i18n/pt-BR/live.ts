@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "a tarefa {id} não existe",
   "live.decide.moved": "{task} está com {name} agora, sem rodada de revisão aberta. Nada mudou: olhe de novo e decida",
   "live.decide.moved.round": "{task} está com {name} agora, com a rodada {n} aberta em {at}. Nada mudou: olhe de novo e decida",
+  "live.decide.round": "rodada {n} em {at}",
   "live.decide.nobody": "ninguém",
   "live.decide.no.commit": "nenhum commit",
   "live.run.task.needs.title": "uma tarefa precisa de um título",

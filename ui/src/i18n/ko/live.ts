@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "작업 {id}이(가) 없습니다",
   "live.decide.moved": "{task}의 현재 담당: {name}. 열린 리뷰 라운드가 없습니다. 변경된 것은 없습니다. 다시 확인한 뒤 결정하세요",
   "live.decide.moved.round": "{task}의 현재 담당: {name}. 라운드 {n}이(가) {at}에서 열려 있습니다. 변경된 것은 없습니다. 다시 확인한 뒤 결정하세요",
+  "live.decide.round": "{at}의 {n} 라운드",
   "live.decide.nobody": "없음",
   "live.decide.no.commit": "커밋 없음",
   "live.run.task.needs.title": "작업에는 제목이 필요합니다",

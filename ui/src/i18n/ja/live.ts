@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "タスク {id} はありません",
   "live.decide.moved": "{task} の担当は現在 {name} で、開いているレビューラウンドはありません。何も変更されていません。もう一度確認してから決めてください",
   "live.decide.moved.round": "{task} の担当は現在 {name} で、ラウンド {n} が {at} で開いています。何も変更されていません。もう一度確認してから決めてください",
+  "live.decide.round": "{at} のラウンド {n}",
   "live.decide.nobody": "なし",
   "live.decide.no.commit": "コミットなし",
   "live.run.task.needs.title": "タスクにはタイトルが必要です",

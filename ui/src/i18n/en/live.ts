@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "no task {id}",
   "live.decide.moved": "{task} is with {name} now, with no review round open. Nothing changed: look again, then decide",
   "live.decide.moved.round": "{task} is with {name} now, with round {n} open at {at}. Nothing changed: look again, then decide",
+  "live.decide.round": "round {n} at {at}",
   "live.decide.nobody": "nobody",
   "live.decide.no.commit": "no commit",
   "live.run.task.needs.title": "a task needs a title",

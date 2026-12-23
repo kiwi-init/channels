@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "没有任务 {id}",
   "live.decide.moved": "{task} 现在由 {name} 负责，没有进行中的审核轮。未做任何更改：请重新查看后再决定",
   "live.decide.moved.round": "{task} 现在由 {name} 负责，第 {n} 轮审核正在 {at} 上进行。未做任何更改：请重新查看后再决定",
+  "live.decide.round": "第 {n} 轮，提交 {at}",
   "live.decide.nobody": "无人",
   "live.decide.no.commit": "无提交",
   "live.run.task.needs.title": "任务需要标题",

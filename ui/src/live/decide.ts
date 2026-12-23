@@ -5,8 +5,7 @@ import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { attempt } from "~/live/run"
 import { openedRun, whenLandedOrClosed, type Run } from "~/live/store"
-
-const COMMIT = /^[0-9a-f]{40}$/
+import { commitWords } from "~/tasks/round-words"
 
 function nowWords(run: Run, id: number): string {
   const task = run.state.tasks.get(id)
@@ -14,8 +13,7 @@ function nowWords(run: Run, id: number): string {
   const open = openRound(task)
   const name = task.owner ? memberName(run.state.members.get(task.owner), task.owner) : t("live.decide.nobody")
   if (!open) return t("live.decide.moved", { task: taskId(id), name })
-  const at = open.at ? (COMMIT.test(open.at) ? open.at.slice(0, 9) : open.at) : t("live.decide.no.commit")
-  return t("live.decide.moved.round", { task: taskId(id), name, n: String(open.n), at })
+  return t("live.decide.moved.round", { task: taskId(id), name, n: String(open.n), at: commitWords(open.at) })
 }
 
 export function decide(code: string, id: number, on: OnScreen | undefined, what: string, send: () => Promise<void>): boolean {

@@ -38,7 +38,9 @@ import { moveWords, someone } from "~/panels/task-moves"
 import { moverWords, quietWords, TROUBLES, useTaskNow } from "~/tasks/mover"
 import { TONES } from "~/tasks/tones"
 import { useAsShown } from "~/tasks/as-shown"
+import { roundWords } from "~/tasks/round-words"
 import { SendBack } from "~/tasks/send-back"
+import { useShown } from "~/tasks/settled"
 import { personGo } from "~/person-go"
 import { viewImage } from "~/chat/image-view"
 
@@ -168,6 +170,7 @@ export function stepState(step: TaskStep, now: number): string | null {
 
 function Steps({ channel, task, steps, now }: { channel: Channel; task: Task; steps: TaskStep[]; now: number }) {
   const actions = useActions()
+  const live = useShown(channel.code, task)
   return (
     <ol className="tp-steps">
       {steps.map((step) => {
@@ -188,7 +191,7 @@ function Steps({ channel, task, steps, now }: { channel: Channel; task: Task; st
               )}
             </span>
             {step.yours && (
-              <button type="button" className="btn is-small" onClick={() => void actions.endStep(channel.code, task.id, step.id, task.onScreen)}>
+              <button type="button" className="btn is-small" onClick={() => void live.press((on) => actions.endStep(channel.code, task.id, step.id, on))}>
                 {t("panels.task.step.end")}
               </button>
             )}
@@ -454,7 +457,8 @@ function Review({ channel, task }: { channel: Channel; task: Task }) {
   const actions = useActions()
   const toast = useToast()
   const [sending, setSending] = useState(false)
-  const [asShown, lookAgain] = useAsShown(sending, task.onScreen)
+  const live = useShown(channel.code, task)
+  const [asShown, lookAgain] = useAsShown(sending, live.on, task.onScreen)
   const last: ReviewRound | undefined = task.rounds.at(-1)
   const yours = task.youReview !== undefined
   const brief = last?.result === "open" ? last.summary : undefined
@@ -503,7 +507,7 @@ function Review({ channel, task }: { channel: Channel; task: Task }) {
                 type="button"
                 className="btn is-primary"
                 onClick={() => {
-                  if (actions.approveTask(channel.code, task.id, true, task.onScreen)) toast(t("panels.task.approved", { task: String(task.id) }))
+                  if (live.press((on) => actions.approveTask(channel.code, task.id, true, on))) toast(t("panels.task.approved", { task: String(task.id) }))
                 }}
               >
                 {t("panels.task.approve")}
@@ -521,6 +525,7 @@ function Review({ channel, task }: { channel: Channel; task: Task }) {
 
 function TaskMenu({ channel, task }: { channel: Channel; task: Task }) {
   const actions = useActions()
+  const live = useShown(channel.code, task)
   const [editing, setEditing] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const label = `T${task.id}`
@@ -533,7 +538,7 @@ function TaskMenu({ channel, task }: { channel: Channel; task: Task }) {
           [
             {
               label: t("panels.task.menu.delete"),
-              run: () => void actions.deleteTask(channel.code, task.id, task.onScreen),
+              run: () => void live.press((on) => actions.deleteTask(channel.code, task.id, on)),
               confirm: { title: t("panels.task.delete.title", { task: String(task.id) }), sub: t("panels.task.delete.sub"), yes: t("panels.task.delete.yes") },
             },
           ],
@@ -603,6 +608,8 @@ export function EditTask({ channel, task, open, onClose }: { channel: Channel; t
 
 function State({ channel, task, may }: { channel: Channel; task: Task; may: boolean }) {
   const actions = useActions()
+  const live = useShown(channel.code, task)
+  const round = roundWords(task.onScreen)
   return (
     <div className="tp-state">
       <p className="tp-status" title={t("panels.task.created", { when: since(task.createdAt) })}>
@@ -610,6 +617,7 @@ function State({ channel, task, may }: { channel: Channel; task: Task; may: bool
         <span className={task.cancelled ? "dim" : TONES[task.status]}>{statusWord(task)}</span>
         {task.archived && <span className="dimmer">{t("panels.task.archived")}</span>}
         <span className="dimmer">· {since(task.updatedAt)}</span>
+        {round && <span className="dimmer">· {round}</span>}
       </p>
       {may && (
         <span className="tp-moves">
@@ -618,7 +626,7 @@ function State({ channel, task, may }: { channel: Channel; task: Task; may: bool
               {t("panels.task.reopen")}
             </button>
           ) : (
-            <button type="button" className="btn is-quiet is-small" onClick={() => void actions.finishTask(channel.code, task.id, task.onScreen)}>
+            <button type="button" className="btn is-quiet is-small" onClick={() => void live.press((on) => actions.finishTask(channel.code, task.id, on))}>
               {t("panels.task.mark.done")}
             </button>
           )}
@@ -632,7 +640,8 @@ export function Cancel({ channel, task, open, onClose }: { channel: Channel; tas
   const actions = useActions()
   const toast = useToast()
   const [why, setWhy] = useState("")
-  const [asShown, lookAgain] = useAsShown(open, task.onScreen)
+  const live = useShown(channel.code, task)
+  const [asShown, lookAgain] = useAsShown(open, live.on, task.onScreen)
   const close = () => {
     setWhy("")
     onClose()
