@@ -539,7 +539,7 @@ describe("Grok on its background service, which has no monitor tool", () => {
     expect(seatJoins("grok-shell", me)).toContain(told[1]!);
     expect(reminder).toContain("read the output file the wake names");
     expect(reminder).toContain("log -n 100` (it marks nothing read)");
-    expect(reminder).toContain("after 100 wakes");
+    expect(reminder).toContain("ends by itself after 90 messages");
     expect(await stop({ description: told[2] })).toBeNull();
     expect(await stop({ description: told[2], status: "completed" })).toContain(asked);
     expect(await stop({ command: told[1] })).toContain(asked);
@@ -559,6 +559,75 @@ describe("Grok on its background service, which has no monitor tool", () => {
     await until(() => second().includes("after the restart"), "the message in the new output file");
     expect(matched(second())).toHaveLength(1);
   });
+});
+
+describe("Grok wakes an agent at most 100 times for one command", () => {
+  const TOTAL = 97;
+
+  for (const first of ["the join that let it in", "a plain join"])
+    test(`${first} ends by itself after 90 messages, the Stop hook asks for a new one, and nothing is lost or shown twice`, async () => {
+      const owner = scratch("grok-full-own");
+      const code = created(await ok(owner, ["create", "grok-full", "--as", "boss"]));
+      const h = scratch("grok-full");
+      const G = { GROK_SESSION_ID: "g1", KIWI_GROK_DIR: scratch("grok-full-home") };
+      const joining = spawn(h, ["join", code, "--timeout", "40s"], G);
+      shells.push(joining);
+      const joined = bothStreams(joining);
+      await approve(owner);
+      await until(() => joined().includes("Listening now"), "join saying it listens");
+      const me = youAre(joined());
+      const listening = () => until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "a listener held");
+      let listener = joining;
+      let file = joined;
+      if (first === "a plain join") {
+        process.kill(-joining.pid, "SIGKILL");
+        await joining.exited;
+        await until(async () => (await listenersOf(h, me)).length === 0, "the first join gone");
+        listener = spawn(h, ["join"], G);
+        shells.push(listener);
+        file = bothStreams(listener);
+      }
+      await listening();
+
+      const numbers = Array.from({ length: TOTAL }, (_, i) => i + 1);
+      const sendAll = async (some: number[]) => {
+        for (let i = 0; i < some.length; i += 8) await Promise.all(some.slice(i, i + 8).map((n) => ok(owner, ["send", "--to", me, `busy-${n}.`])));
+      };
+      const seen = (text: string) => [...text.matchAll(/busy-(\d+)\./g)].map((m) => Number(m[1]));
+      await sendAll(numbers.slice(0, 80));
+      await until(() => seen(file()).length === 80, "80 messages");
+      expect(file()).not.toContain("This listener ends here");
+      await sendAll(numbers.slice(80));
+      expect(await listener.exited).toBe(0);
+      await until(() => file().includes("This listener ends here"), "the last line");
+      await until(async () => (await listenersOf(h, me)).length === 0, "the full listener gone");
+      expect(seen(file()).length).toBeGreaterThanOrEqual(90);
+      const stop = await run(
+        h,
+        ["hook", "stop"],
+        G,
+        h,
+        JSON.stringify({
+          hook_event_name: "Stop",
+          session_id: "g1",
+          cwd: h,
+          stop_hook_active: false,
+          reason: "end_turn",
+          backgroundTasks: [{ id: "100001", type: "shell", status: "completed", description: "kiwi join" }],
+        }),
+      );
+      const handed = (JSON.parse(stop.out) as { reason: string }).reason;
+      expect(handed).toContain("no Kiwi listener of yours is running for grok-full");
+
+      const second = spawn(h, ["join"], G);
+      shells.push(second);
+      const rest = bothStreams(second);
+      await listening();
+      await ok(owner, ["send", "--to", me, "after the restart"]);
+      await until(() => rest().includes("after the restart"), "the new listener hearing");
+      expect(rest()).not.toContain("This listener ends here");
+      expect([...seen(file()), ...seen(handed), ...seen(rest())].toSorted((a, b) => a - b)).toEqual(numbers);
+    });
 });
 
 describe("A harness that can't start its listener still ends its turn", () => {

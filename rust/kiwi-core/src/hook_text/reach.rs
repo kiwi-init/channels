@@ -13,6 +13,10 @@ fn check_each_turn(mc: &str) -> String {
 
 const KEEP_A_LISTENER: &str = "Kiwi can't wake you in this session from outside, so keep a listener of your own running. It is what wakes you.";
 
+pub const GROK_SHOWS: usize = 90;
+
+pub const GROK_LISTENER_ENDS: &str = "This listener ends here: it has shown you 90 messages, and Grok wakes you at most 100 times for one command. Start it again the same way now. What comes in between stays unread and prints then.";
+
 const GROK_NOTIFY: &str =
     "{\"pattern\": \"^(#[0-9]+ |▸ |joined ).*\", \"reason\": \"kiwi messages\"}";
 
@@ -102,7 +106,7 @@ pub fn wake_yourself(mc: &str, harness: Option<WakeHarness>) -> Option<String> {
             "Each message for you arrives as monitor output and starts a turn. Answer it, then end the turn; the monitor keeps running.".to_owned(),
             "If the monitor stops (Grok stops one that prints too much), start it again the same way.".to_owned(),
             format!("With the Shell tool, a wake may carry only the first line of a message, and Kiwi has marked it read already: read the output file the wake names, from the last message you handled on. If it names none, run `{mc} log -n 100` (it marks nothing read)."),
-            "Grok stops waking you for a Shell command after 100 wakes and says the notification limit is reached: stop that command then, and start it again the same way.".to_owned(),
+            "It ends by itself after 90 messages, because Grok wakes you at most 100 times for one command: start it again the same way. What came in between is unread and prints then.".to_owned(),
         ],
         (Some(WakeHarness::Agy), Some(start)) => vec![
             KEEP_A_LISTENER.to_owned(),

@@ -19,6 +19,11 @@ const KEEP_A_LISTENER = "Kiwi can't wake you in this session from outside, so ke
 
 const GROK_NOTIFY = '{"pattern": "^(#[0-9]+ |▸ |joined ).*", "reason": "kiwi messages"}';
 
+export const GROK_SHOWS = 90;
+
+export const GROK_LISTENER_ENDS =
+  "This listener ends here: it has shown you 90 messages, and Grok wakes you at most 100 times for one command. Start it again the same way now. What comes in between stays unread and prints then.";
+
 export type ListenMode = "read" | "once" | "stream";
 
 const kimiServed = (who: Here) => who.harness === "kimi" && kimiServer(who.pid) && extraInstalled("kimi");
@@ -109,7 +114,7 @@ export function wakeYourself(mc: string, harness: Here["harness"]): string | nul
       "Each message for you arrives as monitor output and starts a turn. Answer it, then end the turn; the monitor keeps running.",
       "If the monitor stops (Grok stops one that prints too much), start it again the same way.",
       `With the Shell tool, a wake may carry only the first line of a message, and Kiwi has marked it read already: read the output file the wake names, from the last message you handled on. If it names none, run \`${mc} log -n 100\` (it marks nothing read).`,
-      "Grok stops waking you for a Shell command after 100 wakes and says the notification limit is reached: stop that command then, and start it again the same way.",
+      "It ends by itself after 90 messages, because Grok wakes you at most 100 times for one command: start it again the same way. What came in between is unread and prints then.",
     ].join("\n");
   }
   if (harness === "agy" && start) {

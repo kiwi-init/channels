@@ -55,7 +55,7 @@ import { crossing, nudgeShort, nudgeText, openTasksOf } from "../../../src/hooks
 import { owedMark, owedText } from "../../../src/hooks/checkpoint-ask.ts";
 import { LISTENER_ASKS, lastReminder, nextListenerAsk } from "../../../src/hooks/listener-asks.ts";
 import { personaChange, personaMark } from "../../../src/hooks/persona-line.ts";
-import { howMessagesReachYou, runInBackground, startListener, wakeYourself, wokenBy } from "../../../src/hooks/reach.ts";
+import { GROK_LISTENER_ENDS, GROK_SHOWS, howMessagesReachYou, runInBackground, startListener, wakeYourself, wokenBy } from "../../../src/hooks/reach.ts";
 import { docWakeLine } from "../../../src/agent/docs.ts";
 import { addDocWake, pendingDocWakes, type DocWakeItem } from "../../../src/config/doc-wakes.ts";
 import { COMMANDS } from "../../../src/brief.ts";
@@ -570,6 +570,7 @@ const out = {
   listenCommands,
   reach,
   listeners,
+  grokEnds: { shows: GROK_SHOWS, text: GROK_LISTENER_ENDS },
   wakePaths,
   words,
   isVia,

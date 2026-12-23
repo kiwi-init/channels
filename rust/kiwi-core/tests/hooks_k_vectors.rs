@@ -22,7 +22,8 @@ use kiwi_core::hook_text::context_line::{crossing, nudge_short, nudge_text, open
 use kiwi_core::hook_text::docs::{DocWakeItem, doc_wake_line};
 use kiwi_core::hook_text::persona_line::{persona_change, persona_mark};
 use kiwi_core::hook_text::reach::{
-    ReachFacts, how_messages_reach_you, run_in_background, start_listener, wake_yourself, woken_by,
+    GROK_LISTENER_ENDS, GROK_SHOWS, ReachFacts, how_messages_reach_you, run_in_background,
+    start_listener, wake_yourself, woken_by,
 };
 use kiwi_core::state::checkpoint_asks::{Owed, owed_by};
 use kiwi_core::state::{CheckpointAsk, Persona};
@@ -633,6 +634,11 @@ fn made_up_inputs_match_typescript() {
             &c["woken"],
         );
     }
+    ck.eq(
+        || "GROK_SHOWS and GROK_LISTENER_ENDS".into(),
+        json!({ "shows": GROK_SHOWS, "text": GROK_LISTENER_ENDS }),
+        &v["grokEnds"],
+    );
     for c in each("listeners") {
         let h = harness(&c["harness"]);
         let mc = s(&c["mc"]);

@@ -1799,6 +1799,7 @@ async fn join_code(
         // Once (Kimi, Cursor, ZCode, Antigravity, MiniMax): the join is the background
         // listener, and ends once a message has come (and a burst behind it has landed).
         let mut got = false;
+        let mut shown = 0;
         while !f.is_closed() {
             if let Some(seat) = shared.session(&alias, &name) {
                 let n =
@@ -1813,6 +1814,10 @@ async fn join_code(
                     got = true;
                     tokio::time::sleep(Duration::from_millis(400)).await;
                     continue;
+                }
+                shown += n;
+                if mode == Mode::Stream && super::talk_stream::ends_full(f, c, who, shown) {
+                    break;
                 }
             }
             tokio::select! {
