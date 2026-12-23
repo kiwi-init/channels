@@ -82,5 +82,10 @@ describe("the feed shows what agents are doing (T603)", () => {
     expect([unsureOf(unsure), unsureOf(working), unsureOf({ ...unsure, presence: "offline" })]).toEqual([true, false, false])
     const idle = peopleOf(state, roster, said({ state: "idle" }), "jow", new Map()).find((p) => p.name === "busy-otter")!
     expect(restOf(idle)).toBe("idle")
+    const restsOn = (command: unknown) => restOf(peopleOf(state, roster, said({ state: "idle", tool: "in English", command }), "jow", new Map()).find((p) => p.name === "busy-otter")!)
+    expect(restsOn({ kind: "waits", what: "Run the tests" })).toBe("waits for its command: Run the tests")
+    expect(restsOn({ kind: "ended", after: 60 * 60_000 })).toBe("its command was ended after 1 hour")
+    expect(restsOn({ kind: "ended", after: 90 * 60_000 })).toBe("its command was ended after 90 minutes")
+    expect(restsOn({ kind: "later" })).toBe("idle")
   })
 })

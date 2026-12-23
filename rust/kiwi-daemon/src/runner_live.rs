@@ -28,7 +28,7 @@ type Turn = (
 struct Live {
     busy: bool,
     background: Vec<String>,
-    cut: Option<String>,
+    cut: Option<Duration>,
     session: Option<String>,
     model: Option<String>,
     said: Option<String>,
@@ -248,7 +248,7 @@ impl Runners {
         let act = {
             let mut all = self.live.lock().unwrap();
             let Some(l) = all.get_mut(id) else { return };
-            l.cut = Some(format!("its command was ended after {}", long(after)));
+            l.cut = Some(after);
             activity(l, "idle", None)
         };
         self.report(id, act);
@@ -933,13 +933,23 @@ fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
     a.insert("state".into(), json!(state));
     a.insert("since".into(), json!(crate::store::now_ms()));
     a.insert("harness".into(), json!(harness));
-    let waits = l
-        .background
-        .first()
-        .map(|what| format!("waits for its command: {what}"));
-    let waits = waits.or(l.cut.clone()).filter(|_| state == "idle");
-    if let Some(t) = tool.or(waits.as_deref()) {
+    let command = match (l.background.first(), l.cut) {
+        _ if state != "idle" => None,
+        (Some(what), _) => Some((
+            format!("waits for its command: {what}"),
+            json!({"kind": "waits", "what": what}),
+        )),
+        (None, Some(after)) => Some((
+            format!("its command was ended after {}", long(after)),
+            json!({"kind": "ended", "after": after.as_millis() as u64}),
+        )),
+        (None, None) => None,
+    };
+    if let Some(t) = tool.or(command.as_ref().map(|(words, _)| words.as_str())) {
         a.insert("tool".into(), json!(t));
+    }
+    if let Some((_, command)) = command {
+        a.insert("command".into(), command);
     }
     if let Some(m) = &l.model {
         a.insert("model".into(), json!(m));

@@ -1113,7 +1113,10 @@ export interface Activity {
   context?: ContextUse;
   harness?: string;
   limit?: string;
+  command?: OwnCommand;
 }
+
+type OwnCommand = { kind: "waits"; what: string } | { kind: "ended"; after: number };
 
 export interface ContextUse {
   used: number;
@@ -1133,6 +1136,20 @@ function contextUse(x: unknown): ContextUse | undefined {
   return used ? { used, ...(window ? { window } : {}) } : undefined;
 }
 
+const COMMAND_LINE = 200;
+const COMMAND_AFTER_MAX = 7 * 24 * 60 * 60_000;
+
+function ownCommand(x: unknown): OwnCommand | undefined {
+  if (!x || typeof x !== "object") return undefined;
+  const r = x as Record<string, unknown>;
+  if (r.kind === "waits") {
+    const what = cleanLine(r.what, COMMAND_LINE);
+    return what ? { kind: "waits", what } : undefined;
+  }
+  const after = r.after;
+  return r.kind === "ended" && typeof after === "number" && Number.isSafeInteger(after) && after > 0 && after <= COMMAND_AFTER_MAX ? { kind: "ended", after } : undefined;
+}
+
 /** An activity as someone else said it: only its fields, each short; null when it isn't one. */
 export function cleanActivity(x: unknown): Activity | null {
   if (!x || typeof x !== "object") return null;
@@ -1144,6 +1161,7 @@ export function cleanActivity(x: unknown): Activity | null {
   const context = contextUse(r.context);
   const harness = cleanLine(r.harness, 40);
   const limit = cleanLine(r.limit, LIMIT_LINE);
+  const command = r.state === "idle" ? ownCommand(r.command) : undefined;
   return {
     state: r.state,
     ...(tool ? { tool } : {}),
@@ -1152,6 +1170,7 @@ export function cleanActivity(x: unknown): Activity | null {
     ...(context ? { context } : {}),
     ...(harness ? { harness } : {}),
     ...(limit ? { limit } : {}),
+    ...(command ? { command } : {}),
   };
 }
 
