@@ -3,6 +3,7 @@
 
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
+use crate::session::behind::{STILL_FETCHING, gone_note};
 use crate::session::doc_write::doc_place_of;
 use crate::session::not_shown::{as_kept, not_shown};
 use crate::session::post::Placed;
@@ -1749,7 +1750,7 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
     let online = crate::presence::online(shared, &alias, &agent).await?;
     let now = now_ms();
-    let (view, unread, room, me) = {
+    let (view, (unread, more), room, me) = {
         let mut s = seat.lock().await;
         s.look_again();
         // channel.ts status reads the roster again each time (a 304 when nothing changed);
@@ -1778,10 +1779,18 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         all: c.args.get("all").and_then(Value::as_bool) == Some(true),
     };
     if c.json {
-        let data = status_json(&alias, &me, &view.state, &online, unread as i64, now);
+        let mut data = status_json(&alias, &me, &view.state, &online, unread as i64, now);
+        if more && let Some(data) = data.as_object_mut() {
+            data.insert("unreadAtLeast".into(), json!(true));
+        }
         return done(data.to_string(), data);
     }
     let mut text = format_status(&snap);
+    if more {
+        text.push_str(&format!(
+            "\nat least {unread} unread: older messages are not on this computer yet"
+        ));
+    }
     if view.state.lead.as_deref() == Some(me.as_str()) {
         let spawned = crate::cmds::spawn::spawned_here(&shared.home, &alias);
         let finished = finished_agents(&view.state, &spawned);
@@ -2014,12 +2023,13 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();
     let mut lines: Vec<String> = u
-        .messages
-        .iter()
-        .map(|m| {
+        .gone
+        .map(gone_note)
+        .into_iter()
+        .chain(u.messages.iter().map(|m| {
             let trust = u.state.trust.get(&m.seq).copied();
             kiwi_core::format::delivered_message(m, "channels", trust, Some(&u.state), Some(&me))
-        })
+        }))
         .collect();
     let mut data = serde_json::to_value(&u.messages).map_err(|e| fail(e.to_string()))?;
     // A browser handoff's link is the person's alone: it stays out of every printed view.
@@ -2052,10 +2062,19 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return Ok(json!({
             "text": "",
             "data": data,
-            "stderr": crate::session::resolve::nothing_unread(shared, &mc, &alias, &agent),
+            "stderr": match u.open {
+                true => STILL_FETCHING.to_owned(),
+                false => crate::session::resolve::nothing_unread(shared, &mc, &alias, &agent),
+            },
         }));
     }
-    done(lines.join("\n"), data)
+    let gone = u.gone.filter(|_| c.json).map(gone_note);
+    let open = u.open.then(|| STILL_FETCHING.to_owned());
+    let said: Vec<String> = gone.into_iter().chain(open).collect();
+    if said.is_empty() {
+        return done(lines.join("\n"), data);
+    }
+    Ok(json!({ "text": lines.join("\n"), "data": data, "stderr": said.join("\n") }))
 }
 
 /// `ask-human --close N "why"` (messaging.ts): close your own open ask once its answer came
