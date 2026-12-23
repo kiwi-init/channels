@@ -411,6 +411,13 @@ impl Session {
         }
     }
 
+    pub(super) fn signed_by_member(&self, m: &Message) -> bool {
+        self.roster
+            .iter()
+            .flatten()
+            .any(|r| r.name == m.from && Some(r.pk.as_str()) == m.pk.as_deref())
+    }
+
     fn is_owner(&self) -> bool {
         !self.access.owner_pk.is_empty() && self.access.id.pk == self.access.owner_pk
     }
@@ -680,12 +687,17 @@ fn to_values(ms: &[Message]) -> Vec<Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    fn envelope(id: &kiwi_proto::Identity, key: &str, seq: i64, body: &str) -> Value {
+    pub(in crate::session) fn envelope(
+        id: &kiwi_proto::Identity,
+        key: &str,
+        seq: i64,
+        body: &str,
+    ) -> Value {
         let p = id
             .sign(json!({"v": 1, "id": format!("m{seq}"), "from": id.name, "kind": "msg", "body": body, "ts": 1}).as_object().unwrap())
             .unwrap();
@@ -698,7 +710,11 @@ mod tests {
         relay_with(envs, json!([])).await
     }
 
-    fn record(owner: &kiwi_proto::Identity, key: &str, who: &kiwi_proto::Identity) -> Value {
+    pub(in crate::session) fn record(
+        owner: &kiwi_proto::Identity,
+        key: &str,
+        who: &kiwi_proto::Identity,
+    ) -> Value {
         let mut rec = json!({"room": "ROOM", "member": who.pk, "mxpk": who.xpk, "name": who.name, "kind": "agent", "at": 1});
         if who.pk == owner.pk {
             rec["owner"] = json!(true);
@@ -714,7 +730,10 @@ mod tests {
         json!({"pk": who.pk, "xpk": who.xpk, "rec": sealed, "e": 0, "active": 1})
     }
 
-    async fn relay_with(envs: Vec<Value>, members: Value) -> (String, tokio::task::JoinHandle<()>) {
+    pub(in crate::session) async fn relay_with(
+        envs: Vec<Value>,
+        members: Value,
+    ) -> (String, tokio::task::JoinHandle<()>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let mut envs = envs;
@@ -783,15 +802,18 @@ mod tests {
                     envs.push(json!({"seq": seq, "ts": 2000 + seq, "e": sent["e"], "iv": sent["iv"], "ct": sent["ct"]}));
                     json!({"seq": seq, "ts": 2000 + seq}).to_string()
                 } else {
-                    let since: i64 = req
-                        .split("since=")
-                        .nth(1)
-                        .and_then(|r| r.split(['&', ' ']).next())
-                        .and_then(|x| x.parse().ok())
-                        .unwrap_or(0);
+                    let asked = |k: &str| -> Option<usize> {
+                        req.split(k)
+                            .nth(1)
+                            .and_then(|r| r.split(['&', ' ']).next())
+                            .and_then(|x| x.parse().ok())
+                    };
+                    let since = asked("since=").unwrap_or(0) as i64;
+                    let limit = asked("limit=").unwrap_or(1_000);
                     let list: Vec<&Value> = envs
                         .iter()
                         .filter(|e| e["seq"].as_i64().unwrap() > since)
+                        .take(limit)
                         .collect();
                     json!({"messages": list, "head": envs.len(), "members": members}).to_string()
                 };
@@ -873,7 +895,13 @@ mod tests {
         server.abort();
     }
 
-    fn reply(id: &kiwi_proto::Identity, key: &str, seq: i64, body: &str, re: i64) -> Value {
+    pub(in crate::session) fn reply(
+        id: &kiwi_proto::Identity,
+        key: &str,
+        seq: i64,
+        body: &str,
+        re: i64,
+    ) -> Value {
         let p = id
             .sign(json!({"v": 1, "id": format!("m{seq}"), "from": id.name, "kind": "msg", "body": body, "re": [re], "ts": 1}).as_object().unwrap())
             .unwrap();

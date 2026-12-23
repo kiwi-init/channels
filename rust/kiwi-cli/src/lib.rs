@@ -215,7 +215,10 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     {
         return code;
     }
-    let params = request::of_in_matches(&cli, &command, Some(&matches));
+    let mut params = request::of_in_matches(&cli, &command, Some(&matches));
+    if params.path.as_slice() == ["me", "login"] && std::io::stdin().is_terminal() {
+        params.args.insert("asks".into(), Value::Bool(true));
+    }
     let json = params.json;
     let stream = params.stream;
     let listening = params.path.first().map(String::as_str) == Some("listen");
@@ -277,21 +280,19 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     }
     match reply {
         Ok(r) => print_reply(style, json, &r),
-        Err(e) => {
-            if json {
-                println!(
-                    "{}",
-                    serde_json::json!({ "ok": false, "error": e.line(), "fix": e.fix() })
-                );
-            }
-            output::error(
-                Style::stderr(cli.global.no_color),
-                &e.line(),
-                e.fix().as_deref(),
-            );
-            e.exit()
-        }
+        Err(e) => failed(Style::stderr(cli.global.no_color), json, &e),
     }
+}
+
+fn failed(style: Style, json: bool, e: &client::Error) -> i32 {
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({ "ok": false, "error": e.line(), "fix": e.fix() })
+        );
+    }
+    output::error(style, &e.line(), e.fix().as_deref());
+    e.exit()
 }
 
 fn not_running() -> Map<String, Value> {
@@ -410,11 +411,58 @@ fn frame(style: Style, json: bool, redraw: bool, listening: bool, f: &Map<String
             }
         }
     } else if let Some(e) = f.get("event") {
+        if let (Some(id), Some(question)) = (text_of(e, "ask"), text_of(e, "question")) {
+            drop(out);
+            if let Err(e) = ask_person(id, question, json) {
+                std::process::exit(failed(Style::stderr(false), json, &e));
+            }
+            return;
+        }
         if json {
             let _ = writeln!(out, "{}", serde_json::json!({ "event": e }));
         }
     }
     let _ = out.flush();
+}
+
+fn text_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str)
+}
+
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn ask_person(id: &str, question: &str, json: bool) -> Result<(), client::Error> {
+    if json {
+        eprint!("{question}");
+        let _ = std::io::stderr().flush();
+    } else {
+        print!("{question}");
+        let _ = std::io::stdout().flush();
+    }
+    let mut said = String::new();
+    let heard = std::io::stdin().read_line(&mut said).is_ok();
+    let answer = login_answer(id, heard && says_yes(&said));
+    client::Conn::open(Some(ANSWER_WAIT))?.call("cmd", &answer)?;
+    Ok(())
+}
+
+fn says_yes(line: &str) -> bool {
+    matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+fn login_answer(id: &str, yes: bool) -> Map<String, Value> {
+    let params = CmdParams {
+        path: vec!["me".into(), "login".into()],
+        args: Map::from_iter([
+            ("answer".into(), Value::String(id.into())),
+            ("yes".into(), Value::Bool(yes)),
+        ]),
+        ..CmdParams::default()
+    };
+    match serde_json::to_value(params) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
 }
 
 fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
@@ -847,6 +895,13 @@ mod tests {
         }
         assert_eq!(of("daemon"), Missing::Tell);
         assert_eq!(of("daemon stop"), Missing::Stopped);
+    }
+
+    #[test]
+    fn only_a_plain_yes_says_yes() {
+        assert!(["y\n", "YES\r\n", " yes "].into_iter().all(says_yes));
+        assert!(!["", "\n", "n\n", "yep\n", "y n"].into_iter().any(says_yes));
+        assert_eq!(login_answer("q", true)["args"]["yes"], true);
     }
 
     #[test]

@@ -66,7 +66,7 @@ fn mimo_chosen_model(env: &BTreeMap<String, String>) -> Option<String> {
     Some(format!("{provider}/{model}"))
 }
 
-fn db_of(env: &BTreeMap<String, String>) -> PathBuf {
+pub(crate) fn db_of(env: &BTreeMap<String, String>) -> PathBuf {
     mimo_root(Kind::Data, env).join("mimocode.db")
 }
 

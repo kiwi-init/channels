@@ -300,12 +300,11 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .state(&shared.store, now_ms())
         .await
         .map_err(|e| fail(e.text()))?;
-    let mut said = view
-        .messages
-        .iter()
-        .find(|m| m.seq == seq)
+    let mut said = s
+        .message(seq, &view.messages, &view.state)
+        .await
+        .map_err(|e| fail(e.text()))?
         .filter(|_| !ignored(view.state.trust.get(&seq).copied()))
-        .cloned()
         .ok_or_else(|| fail(format!("no message #{seq}")))?;
     // messaging.ts withBlockMedia: a line the app posted with only its block ref has its
     // images and files in the shared doc, not on the message: read them from there.
@@ -388,9 +387,10 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .to
             .as_ref()
             .is_some_and(|t| t.iter().any(|n| n == s.me()));
+    let thread = s.with_thread(&said, &view.messages, &view.state).await;
     let text = format_shown(
         &said,
-        &view.messages,
+        &thread.messages,
         &view.state,
         &saved.images,
         Some(s.me()),
@@ -402,8 +402,20 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     );
     let data = serde_json::to_value(&said).map_err(|e| fail(e.to_string()))?;
     let mut out = json!({ "text": text, "data": data });
-    if let Some(w) = saved.missing {
-        out["stderr"] = json!(format!("channels: {w}\n"));
+    let unread = thread.stopped.map(|e| {
+        format!(
+            "older messages of this thread are missing here: {}",
+            e.text()
+        )
+    });
+    let notes: String = saved
+        .missing
+        .into_iter()
+        .chain(unread)
+        .map(|w| format!("channels: {w}\n"))
+        .collect();
+    if !notes.is_empty() {
+        out["stderr"] = json!(notes);
     }
     Ok(out)
 }
@@ -1825,8 +1837,8 @@ fn finished_agents(
 const LOG_MESSAGES: usize = 30;
 
 /// `log`: the last messages here, oldest first, as they read (messageCommands.log). `-n N`
-/// (30 by default), `--task T`, `--room NAME`, `--json`. Compaction is not ported yet, so
-/// the whole history is read.
+/// (30 by default), `--task T`, `--room NAME`, `--json`. What the local log
+/// no longer holds is read from the relay.
 async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let count = super::count(c, "count").unwrap_or(LOG_MESSAGES);
     let task = match arg(c, "task") {
@@ -1853,6 +1865,10 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();
     let state = &view.state;
+    let room = match room.as_deref() {
+        Some(r) => Some(crate::session::post::room_id(state, Some(r)).map_err(fail)?),
+        None => None,
+    };
     if let Some(t) = task
         && !state.tasks.contains_key(&t)
     {
@@ -1875,16 +1891,11 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             out["text"] = Value::String(note);
         }
     }
-    let shown: Vec<&kiwi_core::wire::Message> = view
-        .messages
-        .iter()
-        .filter(|m| m.seq > since)
-        .filter(|m| all || !is_quiet(m))
-        .filter(|m| !ignored(state.trust.get(&m.seq).copied()))
-        .filter(|m| {
-            // messageCommands.log inTask: placed in the task's thread, the task itself, or an
-            // event about it.
-            task.is_none_or(|t| {
+    let visible = |m: &kiwi_core::wire::Message| {
+        m.seq > since
+            && (all || !is_quiet(m))
+            && !ignored(state.trust.get(&m.seq).copied())
+            && task.is_none_or(|t| {
                 m.task == Some(t)
                     || m.seq == t
                     || matches!(state.place_of.get(&m.seq), Some(kiwi_core::state::Place::Task { task }) if *task == t)
@@ -1894,16 +1905,32 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                         .and_then(Value::as_i64)
                         == Some(t)
             })
-        })
-        .filter(|m| {
-            room.as_deref().is_none_or(|r| {
-                m.room
-                    .as_deref()
-                    .and_then(|id| state.rooms.get(id))
-                    .is_some_and(|rm| rm.name.eq_ignore_ascii_case(r) || rm.id == r)
+            && room.as_deref().is_none_or(|r| {
+                m.kind != "event"
+                    && state
+                        .room_of
+                        .get(&m.seq)
+                        .or(m.room.as_ref())
+                        .map_or(kiwi_core::wire::GENERAL_ROOM, String::as_str)
+                        == r
             })
-        })
-        .collect();
+    };
+    let read = s
+        .earlier(view.messages, state, count, since, &visible)
+        .await;
+    match read.stopped {
+        Some(e @ crate::session::relay_api::Refusal::Unreachable(_)) => {
+            let note = format!("channels: older messages are missing here: {}", e.text());
+            out["stderr"] = Value::String(match out.get("stderr").and_then(Value::as_str) {
+                Some(said) => format!("{said}\n{note}"),
+                None => note,
+            });
+        }
+        Some(e) => return Err(fail(e.text())),
+        None => {}
+    }
+    let shown: Vec<&kiwi_core::wire::Message> =
+        read.messages.iter().filter(|m| visible(m)).collect();
     let start = shown.len().saturating_sub(count);
     let last = &shown[start..];
     let text = last

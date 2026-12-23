@@ -114,6 +114,7 @@ import com.kiwiinit.channels.engine.QuoteView
 import com.kiwiinit.channels.engine.ReactionView
 import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
+import com.kiwiinit.channels.engine.SentException
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Buzz
 import com.kiwiinit.channels.model.Pending
@@ -786,8 +787,9 @@ private fun ReviewCard(model: AppModel, room: RoomView, review: ReviewView, back
     val tone = Tone.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val unsent = stringResource(R.string.send_failed)
     var approving by remember(review.task) { mutableStateOf(false) }
-    var failed by remember(review.task) { mutableStateOf(false) }
+    var failed by remember(review.task) { mutableStateOf<String?>(null) }
     Column(
         Modifier.widthIn(max = 300.dp)
             .clip(RoundedCornerShape(Radius.bubble))
@@ -814,14 +816,14 @@ private fun ReviewCard(model: AppModel, room: RoomView, review: ReviewView, back
         Row(
             Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = !approving) {
                 approving = true
-                failed = false
+                failed = null
                 view.buzz(Buzz.Tap)
                 scope.launch {
                     try {
                         model.approve(room.code, review.task)
                         view.buzz(Buzz.Done)
                     } catch (e: EngineException) {
-                        failed = true
+                        failed = if (e is SentException) e.message else unsent
                         view.buzz(Buzz.Fail)
                     }
                     approving = false
@@ -843,8 +845,8 @@ private fun ReviewCard(model: AppModel, room: RoomView, review: ReviewView, back
             Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
             Text(stringResource(R.string.send_back_more), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
         }
-        if (failed) {
-            Text(stringResource(R.string.send_failed), style = MaterialTheme.typography.labelMedium, color = tone.alert, modifier = Modifier.padding(top = 4.dp))
+        failed?.let {
+            Text(it, style = MaterialTheme.typography.labelMedium, color = tone.alert, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }
