@@ -33,6 +33,21 @@ describe("the app smoke's CLI calls have time limits (#1612)", () => {
     expect(await runCall({ cmd: "sh", args: ["-c", "echo hello"], limitMs: 5_000 })).toBe("hello\n");
   });
 
+  test("output that is still on the way when the program has ended is returned as well", async () => {
+    const held = { cmd: "sh", args: ["-c", "(sleep 0.2; echo late; echo later >&2) & echo first"], limitMs: 10_000 };
+    const out = await runCall(held);
+    expect(out.trim().split("\n").sort()).toEqual(["first", "late", "later"]);
+  });
+
+  test("a child left behind with the output open does not keep the call waiting", async () => {
+    const start = performance.now();
+    const pid = Number(await runCall({ cmd: "sh", args: ["-c", "sleep 30 & echo $!"], limitMs: 20_000 }));
+    const ms = performance.now() - start;
+    expect(alive(pid)).toBe(true);
+    process.kill(pid);
+    expect(ms).toBeLessThan(5_000);
+  });
+
   test("a hung call is killed and reaped at its limit, and the failure names the call and its output", async () => {
     const { error, ms } = await caught(hung(300));
     expect(error).toBeInstanceOf(CallTimedOut);
