@@ -263,11 +263,12 @@ async fn settled_rearms(
     shared: &Arc<Shared>,
     plan: &Plan,
 ) -> Vec<Option<kiwi_core::hook_text::answer::Reminder>> {
-    let settles = plan.seats.iter().any(|s| {
-        s.rearm.is_some() && matches!(s.check, reach::ListenCheck::Live { settles: true })
-    });
+    let settles = plan
+        .seats
+        .iter()
+        .any(|s| s.rearm.is_some() && matches!(s.check, reach::ListenCheck::Live { .. }));
     if !settles {
-        return plan.seats.iter().map(|s| s.rearm.clone()).collect();
+        return plan.seats.iter().map(|s| asked_again(plan, s)).collect();
     }
     tokio::time::sleep(Duration::from_millis(LISTENER_SETTLE_MS)).await;
     let mut listeners = daemon_listeners(shared);
@@ -280,14 +281,82 @@ async fn settled_rearms(
     plan.seats
         .iter()
         .map(|s| {
-            let again = matches!(s.check, reach::ListenCheck::Live { settles: true });
+            let again = matches!(s.check, reach::ListenCheck::Live { .. });
             if again && reach::listens(&s.check, &listeners, &plan.who, &s.alias, &s.agent) {
+                note_listener_heard(&plan.home, &s.alias, &s.agent, &plan.who);
                 None
             } else {
-                s.rearm.clone()
+                asked_again(plan, s)
             }
         })
         .collect()
+}
+
+fn asks_session(who: &Here) -> String {
+    match (who.session.as_deref().filter(|s| !s.is_empty()), who.pid) {
+        (Some(session), _) => session.to_string(),
+        (None, Some(pid)) => format!("pid-{pid}"),
+        (None, None) => "none".to_string(),
+    }
+}
+
+pub(crate) fn note_listener_heard(home: &Path, alias: &str, agent: &str, who: &Here) {
+    listener_marks(home, alias, agent, &asks_session(who)).note_listener_heard();
+}
+
+fn listener_marks<'a>(
+    home: &'a Path,
+    alias: &'a str,
+    agent: &'a str,
+    session: &'a str,
+) -> marks::Marks<'a> {
+    marks::Marks {
+        home,
+        alias,
+        agent,
+        session,
+    }
+}
+
+fn asked_again(plan: &Plan, seat: &SeatPlan) -> Option<kiwi_core::hook_text::answer::Reminder> {
+    use kiwi_core::hook_text::answer::{
+        LISTENER_ASKS, ListenerAsk, last_reminder, next_listener_ask,
+    };
+    let rearm = seat.rearm.clone()?;
+    let session = asks_session(&plan.who);
+    let marks = listener_marks(&plan.home, &seat.alias, &seat.agent, &session);
+    let why = match next_listener_ask(marks.listener_asked().as_deref()) {
+        ListenerAsk::Ask(ask) if marks.note_listener_ask(ask) => {
+            return Some(if ask == LISTENER_ASKS {
+                last_reminder(&rearm)
+            } else {
+                rearm
+            });
+        }
+        ListenerAsk::Ask(_) | ListenerAsk::Uncounted => {
+            "couldn't count the asks for a listener: the turn may end".to_string()
+        }
+        ListenerAsk::Enough => {
+            format!("asked {LISTENER_ASKS} times for a listener and none came: the turn may end")
+        }
+    };
+    note_stop(
+        &plan.home,
+        &seat.alias,
+        &seat.agent,
+        plan.who.harness.as_deref().unwrap_or("agent"),
+        &why,
+        crate::store::now_ms(),
+    );
+    None
+}
+
+fn note_stop(home: &Path, alias: &str, agent: &str, harness: &str, why: &str, now: i64) {
+    let at = kiwi_core::shown::iso_ms(now).unwrap_or_default();
+    crate::wake_log::append_rotated(
+        &home.join("stop.log"),
+        &format!("{at}\t{alias}\t{agent}\t{harness}: {why}\n"),
+    );
 }
 
 fn deadline_ms(p: &HookParams) -> u64 {
@@ -651,7 +720,11 @@ pub fn run_planned(
                 if who.harness.as_deref() == Some("grok") {
                     note_grok_check(home, &input_v, &check, heard, &al, &ag, ctx.now);
                 }
-                let rearm = (!heard)
+                if heard && !matches!(check, reach::ListenCheck::Skip) {
+                    note_listener_heard(home, &al, &ag, &who);
+                }
+                let asks = !matches!(check, reach::ListenCheck::Live { asks: false });
+                let rearm = (!heard && asks)
                     .then(|| {
                         kiwi_core::hook_text::answer::rearm_reminder(
                             &al,
@@ -753,11 +826,7 @@ fn note_grok_check(
         }
         _ => return,
     };
-    let at = kiwi_core::shown::iso_ms(now).unwrap_or_default();
-    crate::wake_log::append_rotated(
-        &home.join("stop.log"),
-        &format!("{at}\t{alias}\t{agent}\tgrok: {why}\n"),
-    );
+    note_stop(home, alias, agent, "grok", &why, now);
 }
 
 /// The permission hook's checks, on the blocking side: which seat and call it is about.

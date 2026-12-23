@@ -11,7 +11,7 @@ MiMoCode 0.1.15 and Grok 1.0.60. No `src/` change; this is the input for choosin
 - **command**: the daemon runs a command for the seat's recorded session: `codex queue` or
   `opencode api session.prompt … delivery: queue`.
 - **none**: Grok, Gemini, Cursor, Kimi Code and MiMoCode. The brief tells the agent to run
-  `kiwi listen --now` each turn. In practice the agent forgets: in `inquizit-workflow` a Grok
+  `kiwi listen --now` each turn. In practice the agent forgets: in `platform-workflow` a Grok
   reviewer sat on a review task for 50 minutes.
 
 A running session can be woken from outside in two ways:
@@ -50,7 +50,7 @@ A running session can be woken from outside in two ways:
 - v2 still sets `OPENCODE_SESSION_ID` in the agent's shell. The shell tool's code in the binary
   reads `ae.env.AGENT="1",ae.env.OPENCODE="1",ae.env.AI_AGENT||="opencode",ae.env.OPENCODE_SESSION_ID=D.sessionID`,
   so `here()` records the session and the daemon can wake it.
-- Consistent with that, `kiwi status` in `inquizit-workflow` shows `glm-reviewer · reachable ·
+- Consistent with that, `kiwi status` in `platform-workflow` shows `glm-reviewer · reachable ·
   wakes via OpenCode's service`.
 
 Risk: an agent started with `--standalone` or `--server URL` runs on a private server, and
