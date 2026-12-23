@@ -521,6 +521,7 @@ async fn keep_sessions(
         match &e {
             SupEvent::Spawned { agent, .. } => runners.began(agent),
             SupEvent::Unanswered { agent, error } => runners.unanswered(agent, error),
+            SupEvent::BackgroundCut { agent, after } => runners.background_cut(agent, *after),
             SupEvent::Failed {
                 agent,
                 given_again: true,

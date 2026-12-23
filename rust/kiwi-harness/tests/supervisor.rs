@@ -888,6 +888,342 @@ async fn a_message_after_a_long_idle_time_gets_the_whole_limit_and_later_ones_do
     w.sup.shutdown().await;
 }
 
+async fn owed(w: &World) -> usize {
+    w.sup.status().await[0].owed
+}
+
+fn inputs(w: &World) -> Vec<String> {
+    let log = w.log();
+    let heard = log.iter().filter(|l| l["ev"] == "input");
+    heard
+        .map(|l| l["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_answered_in_one_turn_leave_an_idle_agent_that_is_parked_and_not_told_again() {
+    for text in ["#takes2 ONE", "#takes2 ONE #oldid", "#takes2 ONE #fail"] {
+        let mut w = World::new(
+            &format!("one-turn-{}", text.len()),
+            Knobs {
+                stall: Duration::from_millis(900),
+                ..knobs()
+            },
+        );
+        w.add(HarnessKind::Claude, "wren", None);
+        w.sup.deliver("wren", text);
+        w.sup.deliver("wren", "TWO");
+        w.sup.deliver("wren", "THREE");
+        w.answer("wren").await;
+        assert_eq!(owed(&w).await, 0, "{text}");
+        w.parked("wren").await;
+        w.sup.deliver("wren", "FOUR");
+        assert!(ok(&w.answer("wren").await));
+        assert_eq!(inputs(&w), [&format!("{text} + TWO + THREE"), "FOUR"]);
+        assert!(
+            !w.seen
+                .iter()
+                .any(|e| matches!(e, SupEvent::Stalled { .. } | SupEvent::Reviving { .. }))
+        );
+        w.sup.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_the_last_turn_did_not_answer_stays_open_and_is_the_only_one_given_again() {
+    let mut w = World::new(
+        "late",
+        Knobs {
+            stall: Duration::from_millis(900),
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "#takes2 ONE");
+    w.sup.deliver("wren", "TWO");
+    w.sup.deliver("wren", "THREE");
+    w.sup.deliver("wren", "#hang FOUR");
+    assert!(ok(&w.answer("wren").await));
+    assert_eq!(owed(&w).await, 1);
+    w.until("stall", |e| matches!(e, SupEvent::Stalled { .. }))
+        .await;
+    assert!(ok(&w.answer("wren").await));
+    let told = inputs(&w).pop().unwrap();
+    assert!(told.ends_with("#hang FOUR"), "{told}");
+    assert!(!told.contains("ONE") && !told.contains("TWO"), "{told}");
+    assert_eq!(owed(&w).await, 0);
+    w.parked("wren").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_claude_starts_by_itself_answers_no_message() {
+    let mut w = World::new(
+        "by-itself",
+        Knobs {
+            park_after: None,
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    for text in ["#alone #crash ONE", "#alone #crash TWO"] {
+        w.sup.deliver("wren", text);
+        assert!(ok(&w.answer("wren").await));
+        w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+            .await;
+        assert!(ok(&w.answer("wren").await));
+        assert!(ok(&w.answer("wren").await));
+        let told = inputs(&w).pop().unwrap();
+        assert!(told.ends_with(text), "{told}");
+        assert_eq!(owed(&w).await, 0);
+    }
+    w.sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_that_does_not_say_what_it_answered_is_parked_and_told_the_rest_with_the_next_message()
+ {
+    let mut w = World::new(
+        "no-list",
+        Knobs {
+            stall: Duration::from_millis(900),
+            ..knobs()
+        },
+    );
+    let mut spec = w.spec(HarnessKind::Claude, "wren");
+    spec.env.push(("FAKE_NO_LIST".into(), "1".into()));
+    w.sup.add("wren", Launch::Headless(spec), None);
+    w.sup.deliver("wren", "#takes2 ONE");
+    w.sup.deliver("wren", "TWO");
+    w.sup.deliver("wren", "THREE");
+    assert!(ok(&w.answer("wren").await));
+    w.parked("wren").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(w.sup.status().await[0].state, AgentState::Parked);
+
+    w.sup.deliver("wren", "FOUR");
+    assert!(ok(&w.answer("wren").await));
+    assert_eq!(
+        inputs(&w),
+        ["#takes2 ONE + TWO + THREE", "TWO\n\nTHREE\n\nFOUR"]
+    );
+    w.parked("wren").await;
+    assert_eq!(owed(&w).await, 0);
+
+    w.sup.deliver("wren", "#hang FIVE");
+    w.until("stall", |e| matches!(e, SupEvent::Stalled { .. }))
+        .await;
+    assert!(ok(&w.answer("wren").await));
+    assert!(inputs(&w).pop().unwrap().ends_with("#hang FIVE"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_waits_for_its_background_command_and_for_the_turn_it_starts() {
+    let mut w = World::new("bg-ends", knobs());
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "#bgends");
+    let (pid, ..) = w.spawned("wren").await;
+    assert!(ok(&w.answer("wren").await));
+    assert!(ok(&w.answer("wren").await));
+    assert!(
+        !w.seen.iter().any(|e| matches!(
+            e,
+            SupEvent::Parked { .. } | SupEvent::Stalled { .. } | SupEvent::Reviving { .. }
+        )),
+        "{:#?}",
+        w.seen
+    );
+    w.parked("wren").await;
+    assert!(gone(pid).await);
+    w.sup.deliver("wren", "NEXT");
+    assert!(ok(&w.answer("wren").await));
+    assert_eq!(inputs(&w), ["#bgends", "NEXT"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_command_past_the_limit_is_ended_and_the_agent_is_told_once() {
+    let limit = Duration::from_millis(1200);
+    let mut w = World::new(
+        "bg-limit",
+        Knobs {
+            background_limit: limit,
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "#bgruns");
+    assert!(ok(&w.answer("wren").await));
+    let idle = tokio::time::Instant::now();
+    w.parked("wren").await;
+    assert!(idle.elapsed() >= limit - Duration::from_millis(100));
+    w.until(
+        "the cut",
+        |e| matches!(e, SupEvent::BackgroundCut { after, .. } if *after == limit),
+    )
+    .await;
+    w.sup.deliver("wren", "NEXT #crash");
+    assert!(ok(&w.answer("wren").await));
+    w.sup.deliver("wren", "LAST");
+    assert!(ok(&w.answer("wren").await));
+    let heard = inputs(&w);
+    let told = |text: &String| text.matches("“Start the site”").count();
+    assert_eq!(heard.iter().map(told).collect::<Vec<_>>(), [0, 1, 1, 0]);
+    assert!(heard[1].ends_with("NEXT #crash"), "{}", heard[1]);
+    w.sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_survives_a_crash_after_the_empty_turn_that_follows_a_cut() {
+    let mut w = World::new(
+        "bg-cut-crash",
+        Knobs {
+            background_limit: Duration::from_millis(400),
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "#bgruns");
+    assert!(ok(&w.answer("wren").await));
+    w.parked("wren").await;
+    w.sup.deliver("wren", "#alone #crash NEXT");
+    assert!(ok(&w.answer("wren").await));
+    w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+        .await;
+    assert!(ok(&w.answer("wren").await));
+    assert!(ok(&w.answer("wren").await));
+    let told = inputs(&w).pop().unwrap();
+    assert!(told.contains("“Start the site”"), "{told}");
+    assert!(told.ends_with("#alone #crash NEXT"), "{told}");
+    assert_eq!(owed(&w).await, 0);
+    w.sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_background_limit_counts_from_the_last_turn_and_not_from_the_last_output() {
+    let limit = Duration::from_millis(2000);
+    let mut w = World::new(
+        "bg-chatty",
+        Knobs {
+            background_limit: limit,
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "#bgchats");
+    assert!(ok(&w.answer("wren").await));
+    tokio::time::sleep(limit * 3 / 5).await;
+    w.sup.deliver("wren", "NEXT");
+    assert!(ok(&w.answer("wren").await));
+    let turned = tokio::time::Instant::now();
+    w.parked("wren").await;
+    let took = turned.elapsed();
+    assert!(took >= limit - Duration::from_millis(100), "{took:?}");
+    assert!(took < limit * 2, "{took:?}");
+    w.sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_command_lost_in_a_crash_or_a_hang_is_named_to_the_agent() {
+    for how in ["#crash", "#hang"] {
+        let mut w = World::new(
+            &format!("bg-{}", &how[1..]),
+            Knobs {
+                stall: Duration::from_millis(900),
+                ..knobs()
+            },
+        );
+        w.add(HarnessKind::Claude, "wren", None);
+        w.sup.deliver("wren", "#bgruns");
+        assert!(ok(&w.answer("wren").await));
+        w.sup.deliver("wren", how);
+        assert!(ok(&w.answer("wren").await));
+        let told = inputs(&w).pop().unwrap();
+        assert_eq!(told.matches("“Start the site”").count(), 1, "{told}");
+        assert!(told.ends_with(how), "{told}");
+        w.sup.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_claude_started_by_itself_that_hangs_is_restarted() {
+    let mut w = World::new(
+        "bg-hangs",
+        Knobs {
+            stall: Duration::from_millis(1500),
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "#bghangs");
+    assert!(ok(&w.answer("wren").await));
+    w.until("stall", |e| matches!(e, SupEvent::Stalled { .. }))
+        .await;
+    w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+        .await;
+    w.spawned("wren").await;
+    assert!(ok(&w.answer("wren").await));
+    assert!(!w.seen.iter().any(|e| matches!(e, SupEvent::Parked { .. })));
+    let told = inputs(&w).pop().unwrap();
+    assert!(told.contains("Kiwi restarted"), "{told}");
+    assert!(!told.contains("#bghangs"), "{told}");
+    w.sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hung_turn_is_restarted_while_a_background_command_keeps_being_reported() {
+    let mut w = World::new(
+        "bg-chatty-hang",
+        Knobs {
+            stall: Duration::from_millis(900),
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "#bgchats #hang");
+    w.until("stall", |e| matches!(e, SupEvent::Stalled { .. }))
+        .await;
+    assert!(ok(&w.answer("wren").await));
+    assert!(inputs(&w).pop().unwrap().ends_with("#bgchats #hang"));
+    w.sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_finds_no_program_keeps_the_note_about_an_ended_command() {
+    let mut w = World::new(
+        "bg-cut-missing",
+        Knobs {
+            background_limit: Duration::from_millis(400),
+            ..knobs()
+        },
+    );
+    let bin = w.dir.join("claude");
+    std::os::unix::fs::symlink(FAKE, &bin).unwrap();
+    let mut spec = w.spec(HarnessKind::Claude, "wren");
+    spec.bin = bin.clone();
+    w.sup.add("wren", Launch::Headless(spec), None);
+    w.sup.deliver("wren", "#bgruns");
+    assert!(ok(&w.answer("wren").await));
+    w.parked("wren").await;
+    std::fs::remove_file(&bin).unwrap();
+    for _ in 0..2 {
+        w.sup.deliver("wren", "ONE");
+        w.until("failure", |e| matches!(e, SupEvent::Failed { .. }))
+            .await;
+    }
+    std::os::unix::fs::symlink(FAKE, &bin).unwrap();
+    for text in ["TWO", "THREE"] {
+        w.sup.deliver("wren", text);
+        assert!(ok(&w.answer("wren").await));
+    }
+    let told = |text: &String| text.matches("“Start the site”").count();
+    let heard = inputs(&w);
+    assert_eq!(
+        heard.iter().map(told).collect::<Vec<_>>(),
+        [0, 1, 0],
+        "{heard:?}"
+    );
+    w.sup.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn parking_and_ending_kill_everything_the_harness_started() {
     let mut w = World::new(

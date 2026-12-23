@@ -679,7 +679,7 @@ export function reachesOf(online: ReadonlyMap<string, Parameters<typeof presence
 const RUNNING_WORDS: Record<Activity["state"], string> = { working: "working; reads its messages when this turn ends", waiting: "waiting for a person", idle: "idle", unknown: "activity unknown" };
 
 export function presenceWords(
-  on: { client: string; reach?: Reach; readAt?: number; wake?: string; unarmed?: Unarmed; untaken?: Unarmed; activity?: Pick<Activity, "state" | "limit"> },
+  on: { client: string; reach?: Reach; readAt?: number; wake?: string; unarmed?: Unarmed; untaken?: Unarmed; activity?: Pick<Activity, "state" | "limit" | "tool"> },
   now = Date.now(),
 ): string {
   if (on.client !== "daemon") return `online (${inlineText(on.client, 40)})`;
@@ -688,7 +688,7 @@ export function presenceWords(
     : isWakeVia(on.wake)
       ? `wakes via ${wakeWords(on.wake)}`
       : on.reach === "running"
-        ? RUNNING_WORDS[on.activity?.state ?? "unknown"]
+        ? RUNNING_WORDS[on.activity?.state ?? "unknown"] + (on.activity?.state === "idle" && on.activity.tool ? `; ${inlineText(on.activity.tool, 60)}` : "")
         : "can't be woken";
   const alert = unarmedAlert(on.unarmed, now);
   const unarmed = alert ? ` · listener not armed for ${ago(on.unarmed?.since ?? now, now).replace(/ ago$/, "")}: ${inlineText(alert, 200)}` : "";
@@ -701,7 +701,7 @@ export interface Snapshot {
   check: string;
   me: string;
   state: ChannelState;
-  online: Map<string, { client: string; role?: string; reach?: Reach; readAt?: number; wake?: WakeVia; activity?: Pick<Activity, "state" | "limit"> }>;
+  online: Map<string, { client: string; role?: string; reach?: Reach; readAt?: number; wake?: WakeVia; activity?: Pick<Activity, "state" | "limit" | "tool"> }>;
   localSeatNotes?: ReadonlyMap<string, string>;
   unread: number;
   now?: number;

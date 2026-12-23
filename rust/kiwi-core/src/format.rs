@@ -2292,6 +2292,8 @@ pub struct Online {
 pub struct OnlineActivity {
     pub state: ActivityState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<String>,
 }
 
@@ -2341,12 +2343,15 @@ pub fn presence_words(on: &Online, now: i64) -> String {
             WORKING_WORDS.to_owned()
         }
         None if on.reach == Some(crate::wire::Reach::Running) => match doing {
-            Some(ActivityState::Working) => WORKING_WORDS,
-            Some(ActivityState::Waiting) => "waiting for a person",
-            Some(ActivityState::Idle) => "idle",
-            Some(ActivityState::Unknown) | None => "activity unknown",
-        }
-        .to_owned(),
+            Some(ActivityState::Working) => WORKING_WORDS.to_owned(),
+            Some(ActivityState::Waiting) => "waiting for a person".to_owned(),
+            Some(ActivityState::Idle) => match on.activity.as_ref().and_then(|a| a.tool.as_deref())
+            {
+                Some(why) => format!("idle; {}", inline_text(why, 60)),
+                None => "idle".to_owned(),
+            },
+            Some(ActivityState::Unknown) | None => "activity unknown".to_owned(),
+        },
         None => "can't be woken".to_owned(),
     };
     let for_ = |since: i64| {
@@ -3682,6 +3687,14 @@ mod status_m_tests {
             ),
             (json!({ "state": "waiting" }), "waiting for a person"),
             (json!({ "state": "idle", "since": 1 }), "idle"),
+            (
+                json!({ "state": "idle", "tool": "waits for its command: Run the tests" }),
+                "idle; waits for its command: Run the tests",
+            ),
+            (
+                json!({ "state": "waiting", "tool": "Bash" }),
+                "waiting for a person",
+            ),
             (json!({ "state": "unknown" }), "activity unknown"),
             (
                 json!({ "state": "idle", "limit": "not signed in" }),
