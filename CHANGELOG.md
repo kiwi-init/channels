@@ -2,6 +2,51 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.11 — 2026-12-23
+
+Tag [v2026.12.11](https://github.com/kiwi-init/channels/releases/tag/v2026.12.11) · commit [8395ad6](https://github.com/kiwi-init/channels/commit/8395ad63f3468bc4a1173a2c2e8ef93ab14f36de) · 2026-12-23
+
+First-load JS: 819,861 bytes (+501 since 2026.12.10)
+
+### Features
+
+- Drop the committed tsconfig.tsbuildinfo, a stale type-checker cache, and ignore *.tsbuildinfo ([#2880](https://github.com/kiwi-init/channels/pull/2880)) ([bca8317](https://github.com/kiwi-init/channels/commit/bca8317c6106833dc9ced635e133f0f62d32916f))
+- **knip:** drop ditto, pgrep and plutil from ignoreBinaries, which knip no longer needs ([#2881](https://github.com/kiwi-init/channels/pull/2881)) ([4b2538e](https://github.com/kiwi-init/channels/commit/4b2538e732fe617f3c7150b8d99da5d156099a57))
+- Screen readers follow the highlighted @, # and / suggestion as the arrows move ([#2885](https://github.com/kiwi-init/channels/pull/2885)) ([6749e96](https://github.com/kiwi-init/channels/commit/6749e964c8dbb047efe9a573bac247f59fad6f87))
+- Spec done-when boxes are named by their line for screen readers ([#2886](https://github.com/kiwi-init/channels/pull/2886)) ([c50f046](https://github.com/kiwi-init/channels/commit/c50f0465c8738eb2f7dbf1c82b403a9ede90b045))
+- Pane dividers resize from the keyboard: Tab to one, arrows move it ([#2887](https://github.com/kiwi-init/channels/pull/2887)) ([c9068be](https://github.com/kiwi-init/channels/commit/c9068be0764a33c2e1973c5fefb2dbd98ea12823))
+- Double-click a pane divider to put it back: even split, or the dock's own width ([#2892](https://github.com/kiwi-init/channels/pull/2892)) ([29c6b7b](https://github.com/kiwi-init/channels/commit/29c6b7b752509b6811e0804509fa2bb77f88aa07))
+- **kiwi:** a mistyped command names the one you meant ([#2894](https://github.com/kiwi-init/channels/pull/2894)) ([bbda527](https://github.com/kiwi-init/channels/commit/bbda527447f655b029ad855a5e32c51d53022e59))
+- Depot CI turns on: the Mac jobs run on Depot beside GitHub Actions ([#3025](https://github.com/kiwi-init/channels/pull/3025)) ([ff91dca](https://github.com/kiwi-init/channels/commit/ff91dca55d738b7d238ac58f9b527d291ecc042e))
+
+### Fixes
+
+- **UI:** the account and channel views recompute when a stuck update or kept doc lines change ([#2882](https://github.com/kiwi-init/channels/pull/2882)) ([c90bd30](https://github.com/kiwi-init/channels/commit/c90bd30b028e3239f7a17916e81910022ba2407a))
+- A wide Mermaid diagram stays inside its message and scrolls, instead of stretching the bubble off screen ([#2891](https://github.com/kiwi-init/channels/pull/2891)) ([24e59c5](https://github.com/kiwi-init/channels/commit/24e59c5cb12331138dcaaac1b185c26da6d53a18))
+- **Windows:** kiwi seat list sees a live session ([#3217](https://github.com/kiwi-init/channels/pull/3217)) ([9986e8f](https://github.com/kiwi-init/channels/commit/9986e8fdca3ac8a8a3f9dd3363467ddad5f6ddb0))
+- **CI:** no node_modules cache on Windows ([#3218](https://github.com/kiwi-init/channels/pull/3218)) ([3133962](https://github.com/kiwi-init/channels/commit/31339629aeafcc75b880138d7f7fce62e2b5445e))
+- Messages in older private rooms stay with their members ([#3476](https://github.com/kiwi-init/channels/pull/3476)) ([c01bd44](https://github.com/kiwi-init/channels/commit/c01bd442d09bd09fe9068be7244524d551c6d27c))
+- A device you removed stays removed ([#3477](https://github.com/kiwi-init/channels/pull/3477)) ([8395ad6](https://github.com/kiwi-init/channels/commit/8395ad63f3468bc4a1173a2c2e8ef93ab14f36de))
+
+### Docs
+
+- **Docs:** translated pages link to SECURITY.md and deploy/ from their own folder, so the links work on GitHub too ([#2896](https://github.com/kiwi-init/channels/pull/2896)) ([403d034](https://github.com/kiwi-init/channels/commit/403d034abb5c3e34281e74c9edb22efa3ae2cfc5))
+
+### Tests and CI
+
+- UI tests pass in one bun test run: no module mocks leaking across files ([#2883](https://github.com/kiwi-init/channels/pull/2883)) ([871bcc7](https://github.com/kiwi-init/channels/commit/871bcc76ae2ea0b93880f9eae8e8c48edd04fd56))
+- **CI:** desktop / mac fetches the Hutch toolchain when its cache is gone (main) ([#3397](https://github.com/kiwi-init/channels/pull/3397)) ([7f9f9c6](https://github.com/kiwi-init/channels/commit/7f9f9c637251568a6880e98e23327b66e521ddfd))
+- Release builds run on GitHub's machines while Depot is down (main) ([#3395](https://github.com/kiwi-init/channels/pull/3395)) ([8bb902a](https://github.com/kiwi-init/channels/commit/8bb902aae504f121268659aa3fcde37ba737dc76))
+- start-failure-check waits for a message box that stays, and says what it saw when it fails (#3310) ([#3479](https://github.com/kiwi-init/channels/pull/3479)) ([2f4d0a1](https://github.com/kiwi-init/channels/commit/2f4d0a1c17715b34a3721c6e9b5d7635acd86dd5))
+
+### Other changes
+
+- **desktop checks:** wait for the new channel's page after Create channel ([#2904](https://github.com/kiwi-init/channels/pull/2904)) ([b6a6b1d](https://github.com/kiwi-init/channels/commit/b6a6b1d6efde7aecc9b775035fd7b0d7bbc2c794))
+- Feed width check waits for the panel to load after narrowing the window ([#2915](https://github.com/kiwi-init/channels/pull/2915)) ([6d66ae3](https://github.com/kiwi-init/channels/commit/6d66ae34169afa401180ba486f1b97dfd42b2e9e))
+- Cut v2 RCs from Actions: cut-rc.yml tags a v2 commit with the Bus app token ([#3029](https://github.com/kiwi-init/channels/pull/3029)) ([018ba5a](https://github.com/kiwi-init/channels/commit/018ba5ad37dc358ac456ec7acba21e1ccdd6f778))
+- **CI:** prune-branches deletes stale branches from a cloud session ([#3034](https://github.com/kiwi-init/channels/pull/3034)) ([20c52d1](https://github.com/kiwi-init/channels/commit/20c52d16def0145476ab1371c72a1020605767c9))
+- Release builds run on Depot runners (main) ([#3032](https://github.com/kiwi-init/channels/pull/3032)) ([161ae99](https://github.com/kiwi-init/channels/commit/161ae99c8d253651f5a59c4fd62ea0cf6a5f3103))
+
 ## 2026.12.10 — 2026-12-14
 
 Tag [v2026.12.10](https://github.com/kiwi-init/channels/releases/tag/v2026.12.10) · commit [21630cc](https://github.com/kiwi-init/channels/commit/21630cc2893f6e93ae69d1efdc6e2f41f69f8460) · 2026-12-14
