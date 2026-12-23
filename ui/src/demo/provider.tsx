@@ -281,6 +281,11 @@ const LEAD_OFF: Partial<Person> = { presence: "offline", activity: { state: "idl
 const LEAD_BUSY: Partial<Person> = { activity: { state: "working", tool: "Bash", since: Date.now() - 2 * 60_000 } }
 const LEAD_BACK: Partial<Person> = { presence: "online", activity: { state: "idle" }, reach: "listening", lastSeen: Date.now() }
 
+const COMMANDS: Readonly<Record<string, Partial<Person>>> = {
+  atlas: { reach: "running", activity: { state: "idle", tool: "waits for its command: Run the full test suite", command: { kind: "waits", what: "Run the full test suite" } } },
+  win: { reach: "running", activity: { state: "idle", tool: "its command was ended after 2 hours", command: { kind: "ended", after: 2 * 60 * 60_000 } } },
+}
+const withCommands = (c: Channel): Channel => ({ ...c, people: c.people.map((p) => ({ ...p, ...COMMANDS[p.name] })) })
 const withLead = (c: Channel, more: Partial<Person>): Channel => ({ ...c, people: c.people.map((p) => (p.name === c.lead ? { ...p, ...more } : p)) })
 
 function withLeftOut(c: Channel): Channel {
@@ -542,6 +547,7 @@ export type Scenario =
   | "agent-limit"
   | "lead-off"
   | "lead-busy"
+  | "agent-command"
   | "side-unread"
   | "slow-open"
   | "specs-behind"
@@ -811,6 +817,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   )
   if (scenario === "markdown-nodes") channels.set("kiwi", { ...withMarkdownNodes(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "opening-first") channels.set("kiwi", { ...DEMO_EMPTY, code: "kiwi", title: DEMO_CHANNEL.title, people: [], connection: "connecting", loading: true, docs: demoDocs("kiwi") })
+  if (scenario === "agent-command") channels.set("kiwi", { ...withCommands(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "idle-ask") channels.set("kiwi", { ...withIdleAsk(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "held-message") channels.set("kiwi", { ...withHeldMessage(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })

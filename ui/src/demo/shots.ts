@@ -149,6 +149,8 @@ export const SHOTS: Record<string, Shot> = {
   "back-picker": { scenario: "restarted", channel: "kiwi", nav: { dialog: "bring-back" } },
   "back-picker-no-tmux": { scenario: "restarted-no-tmux", channel: "kiwi", nav: { dialog: "bring-back" } },
   "agent-unarmed": { scenario: "unarmed", channel: "kiwi" },
+  "agent-command": { scenario: "agent-command", channel: "kiwi", nav: { modal: { kind: "person", name: "win" } } },
+  "agent-command-rail": { scenario: "agent-command", channel: "kiwi" },
   "agent-limit": { scenario: "agent-limit", channel: "kiwi" },
   "specs-live": { scenario: "specs-live", channel: "kiwi" },
   "moods-live": { scenario: "moods-live", channel: "kiwi" },

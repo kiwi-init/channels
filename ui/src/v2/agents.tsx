@@ -134,7 +134,7 @@ function AgentRow({
       ? ((lead ? t("v2.agents.coordinator") : person.role) ?? person.model ?? (person.harness ? harnessName(person.harness) : undefined))
       : line.word
   const detail = [
-    line.why,
+    state.kind === "command" ? line.word : line.why,
     [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · "),
     [person.machine, machineLine(person)].filter(Boolean).join(" · "),
     person.specs,

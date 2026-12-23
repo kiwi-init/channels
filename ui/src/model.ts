@@ -32,6 +32,7 @@ export type Color = (typeof COLORS)[number]
 
 export interface Activity {
   state: CoreActivity["state"]
+  command?: CoreActivity["command"]
   tool?: string
   since?: number
   context?: { used: number; window?: number }

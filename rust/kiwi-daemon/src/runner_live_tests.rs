@@ -565,6 +565,11 @@ impl Scene {
         s.activity.as_ref().and_then(|a| a.get("limit").cloned())
     }
 
+    fn command(&self) -> Option<Value> {
+        let s = self.hosted.state.lock().unwrap();
+        s.activity.as_ref().and_then(|a| a.get("command").cloned())
+    }
+
     fn runs(&mut self, harness: &str, script: &str) {
         let script = script.replace("DIR", &self.work.path().to_string_lossy());
         std::fs::write(self.ask.bin.as_ref().unwrap(), script).unwrap();
@@ -1044,17 +1049,23 @@ async fn status_says_what_an_idle_agent_waits_for_and_that_it_was_ended_until_th
     s.wake();
     let waits = json!(["idle", "waits for its command: Start the site"]);
     s.until_doing(&waits).await;
+    let what = json!({"kind": "waits", "what": "Start the site"});
+    assert_eq!(s.command(), Some(what));
     s.until_doing(&json!(["working", null])).await;
+    assert_eq!(s.command(), None);
     assert!(s.runners.busy("ch/wren"), "a turn it started by itself");
     s.until_doing(&waits).await;
     let ended = json!(["idle", "its command was ended after 0 minutes"]);
     s.until_doing(&ended).await;
     pause(300).await;
     assert_eq!(s.doing(), ended);
+    let cut = json!({"kind": "ended", "after": 1_500});
+    assert_eq!(s.command(), Some(cut));
 
     s.wake_for("Time to stand up").await;
     s.until_asked(2).await;
     s.until_doing(&json!(["idle", null])).await;
+    assert_eq!(s.command(), None);
     let told = s.last_ask();
     assert!(told.contains("“Start the site”"), "{told}");
     assert!(!told.contains("token"), "{told}");
