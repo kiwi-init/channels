@@ -33,6 +33,7 @@ import {
   fitting,
   freshAt,
   grokMonitorListens,
+  grokShellListens,
   handOver,
   hookOutput,
   kimiReason,
@@ -443,11 +444,18 @@ const RAW_TASKS: unknown[] = [
   [{ type: "monitor", command: "[a\nb] kiwi listen" }],
   [{ type: "monitor", command: " [x]　kiwi listen " }],
   [{ type: "monitor", command: "[x]kiwi\tjoin" }],
+  [{ id: "100001", type: "shell", status: "running", description: "kiwi join" }],
+  [{ id: "100001", type: "shell", status: "running", description: " kiwi -c ch --as g listen " }],
+  [{ id: "100001", type: "shell", status: "completed", description: "kiwi join" }],
+  [{ id: "100001", type: "shell", description: "kiwi join" }],
+  [{ id: "100001", type: "shell", status: "running", command: "kiwi join" }],
+  [{ id: "100001", type: "shell", status: "running", description: "Join the channel with kiwi join" }],
+  [{ id: "100001", type: "monitor", status: "running", description: "kiwi join" }],
 ];
 const SEAT_COMMANDS = [["kiwi listen", "kiwi -c ch --as g listen"], ["kiwi -c ch --as g listen"], ["kiwi join"], []];
 const grok = RAW_TASKS.map((raw) => {
   const tasks = backgroundTasks(raw);
-  return { raw: raw === undefined ? "(undefined)" : raw, tasks, listens: SEAT_COMMANDS.map((c) => (tasks ? grokMonitorListens(tasks, c) : null)), joins: tasks ? grokMonitorJoins(tasks) : null };
+  return { raw: raw === undefined ? "(undefined)" : raw, tasks, listens: SEAT_COMMANDS.map((c) => (tasks ? grokMonitorListens(tasks, c) : null)), joins: tasks ? grokMonitorJoins(tasks) : null, shell: SEAT_COMMANDS.map((c) => grokShellListens(raw, c)) };
 });
 const listenerAsks = { most: LISTENER_ASKS, last: lastReminder({ full: "whole\nü", short: "short" }), next: [null, "", "0", "1", "2", "3", "4", "03", "9999", "10000", "-1", "+1", " 1", "1\n", "1.0", "x", "２"].map((mark) => ({ mark, out: nextListenerAsk(mark) })) };
 const bin = shellQuote("/opt/kiwi cli/bin/kiwi");

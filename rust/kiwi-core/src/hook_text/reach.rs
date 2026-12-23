@@ -13,6 +13,9 @@ fn check_each_turn(mc: &str) -> String {
 
 const KEEP_A_LISTENER: &str = "Kiwi can't wake you in this session from outside, so keep a listener of your own running. It is what wakes you.";
 
+const GROK_NOTIFY: &str =
+    "{\"pattern\": \"^(#[0-9]+ |▸ |joined ).*\", \"reason\": \"kiwi messages\"}";
+
 /// `startListener`: the one tool call that starts the agent's own listener, for the
 /// harnesses that pull their wakes; `None` for the rest.
 pub fn start_listener(mc: &str, harness: Option<WakeHarness>) -> Option<String> {
@@ -22,7 +25,7 @@ pub fn start_listener(mc: &str, harness: Option<WakeHarness>) -> Option<String> 
             "Now, from your main session (not a subagent), and again every time it wakes you: call the Bash tool with command `{join}`, run_in_background: true, disable_timeout: true, description \"kiwi messages\"."
         ),
         WakeHarness::Grok => format!(
-            "Now, once for this session: start the monitor tool with command `{join}`, description \"{join}\", persistent: true."
+            "Now, once for this session: start the monitor tool with command `{join}`, description \"{join}\", persistent: true. If you have no monitor tool, call the Shell tool instead with command `{join}`, description \"{join}\" (exactly that: Kiwi looks for it), block_until_ms: 0, notify_on_output: {GROK_NOTIFY}."
         ),
         WakeHarness::Zcode => format!(
             "Now, and again every time it wakes you: call the Bash tool with command `{join}`, run_in_background: true, and no timeout."
@@ -46,7 +49,9 @@ pub fn run_in_background(harness: Option<WakeHarness>) -> Option<&'static str> {
         WakeHarness::Kimi => {
             "with the Bash tool as a background task (run_in_background: true, disable_timeout: true)"
         }
-        WakeHarness::Grok => "with the monitor tool (persistent: true)",
+        WakeHarness::Grok => {
+            "with the monitor tool (persistent: true) or, if you have none, with the Shell tool (block_until_ms: 0, description \"kiwi join\", notify_on_output: {\"pattern\": \"^(#[0-9]+ |▸ |joined ).*\", \"reason\": \"kiwi messages\"})"
+        }
         WakeHarness::Zcode => {
             "with the Bash tool as a background task (run_in_background: true, no timeout)"
         }
@@ -96,6 +101,8 @@ pub fn wake_yourself(mc: &str, harness: Option<WakeHarness>) -> Option<String> {
             start,
             "Each message for you arrives as monitor output and starts a turn. Answer it, then end the turn; the monitor keeps running.".to_owned(),
             "If the monitor stops (Grok stops one that prints too much), start it again the same way.".to_owned(),
+            format!("With the Shell tool, a wake may carry only the first line of a message, and Kiwi has marked it read already: read the output file the wake names, from the last message you handled on. If it names none, run `{mc} log -n 100` (it marks nothing read)."),
+            "Grok stops waking you for a Shell command after 100 wakes and says the notification limit is reached: stop that command then, and start it again the same way.".to_owned(),
         ],
         (Some(WakeHarness::Agy), Some(start)) => vec![
             KEEP_A_LISTENER.to_owned(),
@@ -290,6 +297,8 @@ mod tests {
         let grok = reach("kiwi", true, WakeHarness::Grok, Some("g"));
         assert!(grok.contains("start the monitor tool with command `kiwi join`, description \"kiwi join\", persistent: true"));
         assert!(grok.contains("start it again the same way"));
+        assert!(grok.contains("If you have no monitor tool, call the Shell tool instead with command `kiwi join`, description \"kiwi join\""));
+        assert!(grok.contains("run `kiwi log -n 100` (it marks nothing read)"));
         assert!(!grok.contains("leader"));
         assert!(!says_listen(&grok));
         assert!(reach("kiwi", false, WakeHarness::Grok, Some("g")).contains("Run `kiwi join`"));

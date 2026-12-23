@@ -139,6 +139,18 @@ pub fn background_tasks(raw: &Value) -> Option<Vec<BackgroundTask>> {
     )
 }
 
+pub fn grok_shell_listens(raw: &Value, commands: &[String]) -> bool {
+    raw.as_array().is_some_and(|list| {
+        list.iter().any(|t| {
+            str_at(t, "type") == Some("shell")
+                && str_at(t, "status") == Some("running")
+                && str_at(t, "description")
+                    .map(js::trim)
+                    .is_some_and(|d| d == "kiwi join" || commands.iter().any(|c| c == d))
+        })
+    })
+}
+
 /// `.replace(TAGGED, "")`, `TAGGED = /^\[[^\]\n]{1,32}\]\s*/`: drops a leading `[tag] `.
 fn untagged(line: &str) -> &str {
     let Some(rest) = line.strip_prefix('[') else {

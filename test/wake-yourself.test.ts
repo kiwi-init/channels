@@ -59,6 +59,16 @@ function spawn(home: string, args: string[], env: Env = {}, cwd = home, stdin?: 
   });
 }
 
+function bothStreams(p: ReturnType<typeof spawn>): () => string {
+  let text = "";
+  const take = async (from: ReadableStream<Uint8Array>) => {
+    for await (const chunk of from) text += new TextDecoder().decode(chunk);
+  };
+  void take(p.stdout);
+  void take(p.stderr);
+  return () => text;
+}
+
 async function run(home: string, args: string[], env: Env = {}, cwd = home, stdin?: string, via: string[] = []): Promise<Ran> {
   const p = spawn(home, args, env, cwd, stdin, via);
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
@@ -368,7 +378,10 @@ describe("Grok keeps its own monitor running", () => {
     await until(() => joined().includes("You're \""), "the brief");
     const me = youAre(joined());
     expect(joined()).toMatch(/start the monitor tool with command `([^`]+)`, description "\1", persistent: true/);
-    await until(() => joined().includes("Listening now: each message for you prints here as it arrives. If this command is your monitor, don't start another"), "join saying it listens");
+    await until(
+      () => joined().includes("Listening now: each message for you prints here as it arrives. If this command is your monitor, or your Shell command with notify_on_output, don't start another"),
+      "join saying it listens",
+    );
     await until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "join streaming for this Grok session");
     await ok(owner, ["send", "--to", me, "streamed by join"]);
     await until(() => joined().includes("streamed by join"), "join printing the message");
@@ -463,6 +476,88 @@ describe("Grok keeps its own monitor running", () => {
     await monitor.exited;
     await until(async () => (await listenersOf(h, me)).length === 0, "the monitor's join gone");
     expect(await stop({ backgroundTasks: [{ id: "m8", type: "monitor", status: "running", description: listen.replace(/ join$/, " listen") }] })).toBeNull();
+  });
+});
+
+describe("Grok on its background service, which has no monitor tool", () => {
+  test("the Shell command Kiwi asks for wakes Grok once per message, and counts as the listener only while it runs in this session", async () => {
+    const owner = scratch("grok-shell-own");
+    const code = created(await ok(owner, ["create", "grok-shell", "--as", "boss"]));
+    const h = scratch("grok-shell");
+    const G = { GROK_SESSION_ID: "g1", KIWI_GROK_DIR: scratch("grok-shell-home") };
+    const joining = spawn(h, ["join", code, "--timeout", "40s"], G);
+    shells.push(joining);
+    const file = bothStreams(joining);
+    await until(() => file().includes("if you have none, with the Shell tool"), "the Shell hint");
+    const notify = JSON.parse(/notify_on_output: (\{.*?"\})/.exec(file())![1]!) as { pattern: string; reason: string };
+    expect(notify.reason.split(" ").length).toBeLessThanOrEqual(5);
+    const matched = (output: string) => [...output.matchAll(new RegExp(notify.pattern, "gm"))].map((m) => m[0]);
+    const wakes = () => matched(file());
+    expect(wakes()).toEqual([]);
+
+    await approve(owner);
+    await until(() => file().includes("Listening now"), "join saying it listens");
+    const me = youAre(file());
+    expect(wakes().filter((w) => w.startsWith("joined "))).toHaveLength(1);
+    await until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "join streaming for this Grok session");
+    const before = wakes().length;
+    await ok(owner, ["send", "--to", me, "first line\n#7 second line\njoined third line"]);
+    await until(() => file().includes("third line"), "the whole message in the output file");
+    const woke = wakes().slice(before);
+    expect(woke).toHaveLength(1);
+    expect(woke[0]).toContain("first line");
+    expect(woke[0]).not.toContain("second line");
+
+    const stop = async (task: Record<string, unknown>) => {
+      forgetAsks(h);
+      const r = await run(
+        h,
+        ["hook", "stop"],
+        G,
+        h,
+        JSON.stringify({
+          hook_event_name: "Stop",
+          hookEventName: "stop",
+          session_id: "g1",
+          cwd: h,
+          stopHookActive: false,
+          stop_hook_active: false,
+          reason: "end_turn",
+          backgroundTasks: [{ id: "100001", type: "shell", status: "running", ...task }],
+          sessionCrons: [],
+        }),
+      );
+      expect(r.code).toBe(0);
+      return r.out ? (JSON.parse(r.out) as { reason: string }).reason : null;
+    };
+    const asked = "no Kiwi listener of yours is running for grok-shell";
+    expect(await stop({ description: "kiwi join" })).toBeNull();
+    const reminder = await stop({ description: "Join the channel" });
+    expect(reminder).toContain(asked);
+    const told = /call the Shell tool instead with command `([^`]+)`, description "([^"]+)"/.exec(reminder!)!;
+    expect(told[1]).toBe(told[2]!);
+    expect(seatJoins("grok-shell", me)).toContain(told[1]!);
+    expect(reminder).toContain("read the output file the wake names");
+    expect(reminder).toContain("log -n 100` (it marks nothing read)");
+    expect(reminder).toContain("after 100 wakes");
+    expect(await stop({ description: told[2] })).toBeNull();
+    expect(await stop({ description: told[2], status: "completed" })).toContain(asked);
+    expect(await stop({ command: told[1] })).toContain(asked);
+
+    process.kill(-joining.pid, "SIGKILL");
+    await joining.exited;
+    await until(async () => (await listenersOf(h, me)).length === 0, "the crashed join gone");
+    expect(await stop({ description: told[2] })).toContain(asked);
+
+    const again = spawn(h, ["join"], G);
+    shells.push(again);
+    const second = bothStreams(again);
+    await until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "the new listener held");
+    expect(await stop({ description: told[2] })).toBeNull();
+    expect(matched(second())).toEqual([]);
+    await ok(owner, ["send", "--to", me, "after the restart"]);
+    await until(() => second().includes("after the restart"), "the message in the new output file");
+    expect(matched(second())).toHaveLength(1);
   });
 });
 

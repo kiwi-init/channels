@@ -17,6 +17,8 @@ const UNDER_RUNNER = "kiwi run, which sends each message for you as your next on
 
 const KEEP_A_LISTENER = "Kiwi can't wake you in this session from outside, so keep a listener of your own running. It is what wakes you.";
 
+const GROK_NOTIFY = '{"pattern": "^(#[0-9]+ |▸ |joined ).*", "reason": "kiwi messages"}';
+
 export type ListenMode = "read" | "once" | "stream";
 
 const kimiServed = (who: Here) => who.harness === "kimi" && kimiServer(who.pid) && extraInstalled("kimi");
@@ -46,7 +48,8 @@ export function startListener(mc: string, harness: Here["harness"]): string | nu
   const join = COMMANDS.join(mc);
   if (harness === "kimi")
     return `Now, from your main session (not a subagent), and again every time it wakes you: call the Bash tool with command \`${join}\`, run_in_background: true, disable_timeout: true, description "kiwi messages".`;
-  if (harness === "grok") return `Now, once for this session: start the monitor tool with command \`${join}\`, description "${join}", persistent: true.`;
+  if (harness === "grok")
+    return `Now, once for this session: start the monitor tool with command \`${join}\`, description "${join}", persistent: true. If you have no monitor tool, call the Shell tool instead with command \`${join}\`, description "${join}" (exactly that: Kiwi looks for it), block_until_ms: 0, notify_on_output: ${GROK_NOTIFY}.`;
   if (harness === "zcode") return `Now, and again every time it wakes you: call the Bash tool with command \`${join}\`, run_in_background: true, and no timeout.`;
   if (harness === "mcode") return `Now, and again every time it wakes you: call the Bash tool with command \`${join}\`, run_in_background: true, and the longest timeout it allows (24 h).`;
   if (harness === "cursor") return `Now, and again every time it wakes you: run \`${join}\` with the Shell tool as a background command (is_background: true).`;
@@ -56,7 +59,7 @@ export function startListener(mc: string, harness: Here["harness"]): string | nu
 
 export function runInBackground(harness: Here["harness"]): string | null {
   if (harness === "kimi") return "with the Bash tool as a background task (run_in_background: true, disable_timeout: true)";
-  if (harness === "grok") return "with the monitor tool (persistent: true)";
+  if (harness === "grok") return `with the monitor tool (persistent: true) or, if you have none, with the Shell tool (block_until_ms: 0, description "kiwi join", notify_on_output: ${GROK_NOTIFY})`;
   if (harness === "zcode") return "with the Bash tool as a background task (run_in_background: true, no timeout)";
   if (harness === "mcode") return "with the Bash tool as a background task (run_in_background: true, timeout_ms: 86400000)";
   if (harness === "cursor") return "with the Shell tool as a background command (is_background: true)";
@@ -105,6 +108,8 @@ export function wakeYourself(mc: string, harness: Here["harness"]): string | nul
       start,
       "Each message for you arrives as monitor output and starts a turn. Answer it, then end the turn; the monitor keeps running.",
       "If the monitor stops (Grok stops one that prints too much), start it again the same way.",
+      `With the Shell tool, a wake may carry only the first line of a message, and Kiwi has marked it read already: read the output file the wake names, from the last message you handled on. If it names none, run \`${mc} log -n 100\` (it marks nothing read).`,
+      "Grok stops waking you for a Shell command after 100 wakes and says the notification limit is reached: stop that command then, and start it again the same way.",
     ].join("\n");
   }
   if (harness === "agy" && start) {
