@@ -359,6 +359,14 @@ pub fn listed_computer<'a>(list: &'a DeviceList, pk: &str, now: i64) -> Option<&
         .filter(|d| d.until > now && d.kind == DeviceKind::Computer)
 }
 
+pub fn continues_list(next: &[Value], kept: &[Value]) -> bool {
+    kept.len() <= next.len()
+        && kept
+            .iter()
+            .zip(next)
+            .all(|(k, n)| kiwi_proto::json::canonical(k) == kiwi_proto::json::canonical(n))
+}
+
 pub fn is_newer_list(next: &DeviceList, kept: &DeviceList) -> bool {
     next.version > kept.version
 }

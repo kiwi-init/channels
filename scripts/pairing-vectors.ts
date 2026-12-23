@@ -13,7 +13,7 @@ process.env.KIWI_HOME = kiwiHome;
 process.env.KIWI_RELAY = relay;
 
 const { daemonSock, daemonUnpair, startDaemon } = await import("../src/daemon.ts");
-const { saveMachine } = await import("../src/machine.ts");
+const { saveMachine, takeDeviceList } = await import("../src/machine.ts");
 
 const at = Date.now();
 const id = async (name: string): Promise<Identity> => withExchangeKey(await generateIdentity(name));
@@ -183,9 +183,56 @@ for (const start of [byCert, byList, byRenewed, seed]) {
   unpairs.push({ start, stored: fileNow() });
 }
 
+const lost = await id("lost");
+const withLost = await grow(links, desk, addBody(lost, "desktop", true));
+const lostRemoved = await grow(withLost, desk, { op: "revoke", device: lost.pk });
+const lostBranch = await grow(await grow(withLost, lost, { op: "revoke", device: desk.pk }), lost, { op: "renew", device: machine.pk, until: certUntil(at) + 1 });
+const lostEqual = await grow(withLost, lost, { op: "revoke", device: desk.pk });
+const lostRemovesMachine = await grow(await grow(withLost, lost, { op: "renew", device: desk.pk, until: certUntil(at) + 1 }), lost, { op: "revoke", device: machine.pk });
+const ownerNext = await grow(lostRemoved, desk, { op: "renew", device: desk.pk, until: certUntil(at) + 1 });
+const branchForged = [...lostBranch.slice(0, -1), { ...lostBranch[lostBranch.length - 1]!, at: at + 1 }];
+
+const takes: unknown[] = [];
+async function take(start: object, given: unknown): Promise<object> {
+  saveMachine({ ...seed, ...start });
+  const before = fileNow();
+  const result = await takeDeviceList(given);
+  const after = fileNow();
+  takes.push({ start: before, links: given, result, after });
+  return after && typeof after === "object" ? after : {};
+}
+const holding = (l: DeviceLink[]) => ({ device: { person: named(person), links: l } });
+const byOldCert = { cert, person: named(person) };
+await take({}, links);
+await take(holding(links), renewed);
+await take(holding(renewed), links);
+await take(holding(links), links);
+await take(holding(links), root);
+await take(holding(links), "not a list");
+await take(holding(links), malloryLinks);
+await take(holding(links), tamper(renewed, 2, "at", at + 1));
+await take(holding(links), revoked);
+await take(byOldCert, links);
+await take(byOldCert, root);
+await take(byOldCert, malloryLinks);
+await take({ cert: malloryCert, person: named(person) }, links);
+await take({ cert: otherCert, person: named(person) }, links);
+await take(await take({ ...byOldCert, ...holding(links) }, revoked), links);
+await take(holding([]), links);
+await take(holding(lostRemoved), withLost);
+await take(holding(lostRemoved), lostEqual);
+await take(holding(lostRemoved), lostRemovesMachine);
+await take(holding(lostRemoved), branchForged);
+const split = await take(holding(lostRemoved), lostBranch);
+await take(split, lostBranch);
+await take(split, lostRemovesMachine);
+const past = await take(split, ownerNext);
+await take(past, lostBranch);
+await take(past, lostRemovesMachine);
+
 await daemon.stop();
 rmSync(kiwiHome, { recursive: true, force: true });
 
 mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, JSON.stringify({ at, relay, reads, adopts, unpairs }) + "\n");
-console.log(`wrote ${out}: ${reads.length} lists, ${adopts.length} adopts, ${unpairs.length} unpairs`);
+writeFileSync(out, JSON.stringify({ at, relay, reads, adopts, unpairs, takes }) + "\n");
+console.log(`wrote ${out}: ${reads.length} lists, ${adopts.length} adopts, ${unpairs.length} unpairs, ${takes.length} takes`);

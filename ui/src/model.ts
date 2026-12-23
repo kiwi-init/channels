@@ -1,3 +1,4 @@
+import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { Score } from "@kiwi/core/outcomes.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
@@ -765,6 +766,7 @@ export interface Account {
   devices?: Device[]
   forgotten?: { label: string; by: string; at: number }[]
   forgotHere?: { by: string }
+  listNotes?: ListNote[]
   githubCode?: { code: string; url: string }
 }
 

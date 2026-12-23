@@ -596,6 +596,7 @@ export type Scenario =
   | "enroll-desktop-check"
   | "devices-forgotten"
   | "forgot-here"
+  | "list-notes"
   | "link-stuck"
   | "github-sign-in"
   | "github-code"
@@ -861,6 +862,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
       prefs,
       seq: 1000,
     }
+  if (scenario === "list-notes") return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, listNotes: ["split", "refused"] }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "forgot-here") return { account: { ...DEMO_ACCOUNT, forgotHere: { by: "Jow's MacBook Air" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "enroll-desktop") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, enrolling: { stage: "asking" } }
   if (scenario === "enroll-desktop-digits") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, enrolling: { stage: "digits", digits: "482915" } }

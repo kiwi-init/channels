@@ -1200,6 +1200,9 @@ pub fn doctor_findings(
     }
     found.extend(relay.iter().cloned());
     found.push(dr::login(&login_state(home)));
+    if crate::pairing::list_split(home) {
+        found.push(Finding::ok(format!("devices  {}", dr::LIST_SPLIT)));
+    }
     found.push(hooks_finding(env, home));
     found
 }

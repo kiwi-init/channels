@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
 
+import type { ListNote } from "@kiwi/core/list-notes.ts"
 import { handleFor } from "@kiwi/core/membership.ts"
 import { useUnsealedKeys } from "@kiwi/secrets/keys-at-rest.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
@@ -318,6 +319,33 @@ const stuckSwap = (() => {
   }
 })()
 
+const listNotes = (() => {
+  const value = store<ListNote[] | null>(null)
+  let started = false
+  const load = () => {
+    const b = bridge()
+    if (!b || typeof b.daemonStatus !== "function") return
+    void b
+      .daemonStatus()
+      .then((s) => {
+        const got = s.kind === "running" && s.listNotes ? s.listNotes : null
+        if (JSON.stringify(got) !== JSON.stringify(value.get())) value.set(got)
+      })
+      .catch(() => {})
+  }
+  return {
+    get: value.get,
+    subscribe: (l: Listener) => {
+      if (!started) {
+        started = true
+        window.addEventListener("focus", load)
+        load()
+      }
+      return value.subscribe(l)
+    },
+  }
+})()
+
 export function useAccount(): Account | null {
   const { person, computers, phones } = useSecrets()
   const update = useUpdate()
@@ -333,6 +361,7 @@ export function useAccount(): Account | null {
   const trouble = useSyncExternalStore(enrollTrouble.subscribe, enrollTrouble.get)
   const signed = useSyncExternalStore(devices.subscribe, devices.get)
   const news = useSyncExternalStore(deviceNews.subscribe, deviceNews.get)
+  const notes = useSyncExternalStore(listNotes.subscribe, listNotes.get)
   const unsealed = useUnsealedKeys()
   useEffect(() => {
     if (person) void refreshGithub().catch(() => {})
@@ -370,7 +399,8 @@ export function useAccount(): Account | null {
       ...(trouble ? { enrollError: trouble } : {}),
       ...(signed ? { devices: signed } : {}),
       ...deviceNotices(news),
+      ...(notes ? { listNotes: notes } : {}),
       ...(code ? { githubCode: code } : {}),
     }
-  }, [person, linked, gate, computers, phones, online, agents, update, stuck, code, look, home, unsealed, enroll, trouble, signed, news])
+  }, [person, linked, gate, computers, phones, online, agents, update, stuck, code, look, home, notes, unsealed, enroll, trouble, signed, news])
 }

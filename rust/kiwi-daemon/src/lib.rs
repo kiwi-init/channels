@@ -14,6 +14,7 @@ mod admitter;
 mod clock;
 pub mod cmds;
 pub mod codex_queue;
+mod device_lists;
 pub mod devices;
 pub mod doc_follow;
 pub mod doc_wakes;
@@ -138,6 +139,7 @@ pub struct Shared {
     /// When the seats were last synced from config.json (ms), for `sync_seats_soon`.
     seats_synced: Mutex<i64>,
     pub(crate) inflight: inflight::InFlight,
+    pub(crate) device_marks: device_lists::Marks,
     stop_tx: watch::Sender<bool>,
     me: std::sync::Weak<Shared>,
 }
@@ -165,20 +167,24 @@ impl live::Peek for SeatPeek {
 }
 
 impl Shared {
+    pub(crate) fn access(&self, alias: &str, agent: &str) -> Option<session::history::Access> {
+        let cfg = crate::hooks::config::load(&self.home).ok()?;
+        let ch = crate::hooks::config::channel(&cfg, alias)?;
+        let id = crate::keys::ProtoKeys {
+            home: self.home.clone(),
+        }
+        .identity(ch.get("roomId")?.as_str()?, agent)?;
+        session::history::Access::from_channel(ch, id)
+    }
+
     /// The seat's session in the daemon, opened from config.json and its key on first use.
     pub fn session(&self, alias: &str, agent: &str) -> Option<crate::SeatSession> {
         let key = (alias.to_string(), agent.to_string());
         if let Some(s) = self.sessions.lock().unwrap().get(&key) {
             return Some(s.clone());
         }
-        let cfg = crate::hooks::config::load(&self.home).ok()?;
-        let ch = crate::hooks::config::channel(&cfg, alias)?.clone();
-        let room = ch.get("roomId")?.as_str()?.to_string();
-        let id = crate::keys::ProtoKeys {
-            home: self.home.clone(),
-        }
-        .identity(&room, agent)?;
-        let access = crate::session::history::Access::from_channel(&ch, id)?;
+        let access = self.access(alias, agent)?;
+        let room = access.room.clone();
         let mut session = crate::session::state::Session::new(alias, self.home.clone(), access);
         session.live = Some(Box::new(SeatPeek {
             shared: self.me.clone(),
@@ -239,6 +245,11 @@ impl Shared {
             old.tell(agent::Ctl::Replaced);
         }
         self.follow_docs(row, &h);
+        tokio::spawn(device_lists::run(
+            self.me.clone(),
+            row.channel.clone(),
+            h.clone(),
+        ));
         h
     }
 
@@ -533,6 +544,7 @@ impl Daemon {
             started_ms: store::now_ms(),
             seats_synced: Mutex::new(0),
             inflight: inflight::InFlight::default(),
+            device_marks: device_lists::Marks::default(),
             stop_tx,
         });
         let _ = runners.shared.set(Arc::downgrade(&shared));

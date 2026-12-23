@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { newRoomId } from "@kiwi/core/crypto.ts";
 import { certUntil, checkDevice, checkKeep, nextLink, readDeviceList, rootLink, type DeviceLink, type DeviceLinkBody } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
+import { certifyMachine } from "@kiwi/core/person.ts";
 import { keepProof, loadMachine, newMachine, saveMachine, takeDeviceList, type MachineFile } from "../src/machine.ts";
 import { readKeepAsk } from "../src/daemon/protocol.ts";
 
@@ -58,6 +59,59 @@ test("the same list, a shorter one, another person's or a forged one leaves mach
   expect(await takeDeviceList(forged)).toBeNull();
   expect(await takeDeviceList("not a list")).toBeNull();
   expect(loadMachine()?.device?.links).toEqual(links);
+});
+
+const adds = (d: Identity): DeviceLinkBody => ({ op: "add", device: d.pk, dxpk: d.xpk!, label: d.name, os: "macOS", as: "desktop", approve: true, until: certUntil(Date.now()) });
+
+async function withRemovedApp() {
+  const e = await enrolled();
+  const lost = await key("lost");
+  const before = await grow(e.links, e.desk, adds(lost));
+  const kept = await grow(before, e.desk, { op: "revoke", device: lost.pk });
+  saveMachine({ ...loadMachine()!, device: { person: { pk: e.person.pk, name: "jow", xpk: e.person.xpk! }, links: kept } });
+  const renew = (signer: Identity, links: DeviceLink[], device: string, more = 0) => grow(links, signer, { op: "renew", device, until: certUntil(Date.now()) + more });
+  return { ...e, lost, before, kept, renew };
+}
+
+test("a longer list that a removed app branched off before its removal is refused, and noted once", async () => {
+  const { desk, lost, before, kept, renew, m } = await withRemovedApp();
+  let branch = await grow(before, lost, { op: "revoke", device: desk.pk });
+  branch = await renew(lost, branch, m.identity.pk);
+  expect(branch.length).toBeGreaterThan(kept.length);
+  expect(await takeDeviceList(branch)).toBe("split");
+  const noted = loadMachine()!.device!;
+  expect(noted.links).toEqual(kept);
+  expect(noted.split?.kind).toBe("open");
+  expect(await takeDeviceList(branch)).toBeNull();
+  expect(await takeDeviceList(await renew(lost, branch, m.identity.pk, 5))).toBeNull();
+  expect(await takeDeviceList(await renew(lost, before, lost.pk, 9))).toBeNull();
+  expect(loadMachine()!.device).toEqual(noted);
+
+  const next = await renew(desk, kept, desk.pk, 7);
+  expect(await takeDeviceList(next)).toBe("longer");
+  expect(loadMachine()!.device!.links).toEqual(next);
+  expect(loadMachine()!.device!.split?.kind).toBe("past");
+  expect(await takeDeviceList(branch)).toBeNull();
+  expect(loadMachine()!.device!.split?.kind).toBe("past");
+});
+
+test("a branch as long as the kept list or shorter is noted too, and an older part of the kept list is not", async () => {
+  const { desk, before, kept, renew } = await withRemovedApp();
+  expect(await takeDeviceList(before)).toBeNull();
+  expect(loadMachine()!.device!.split).toBeUndefined();
+  const other = await renew(desk, before, desk.pk, 3);
+  expect(other.length).toBe(kept.length);
+  expect(await takeDeviceList(other)).toBe("split");
+  expect(loadMachine()!.device!.links).toEqual(kept);
+});
+
+test("a list this computer was removed from never comes back by a replay of an older one, also with its person's cert", async () => {
+  const { person, desk, m, links } = await enrolled();
+  const cert = await certifyMachine(person, { pk: m.identity.pk, xpk: m.identity.xpk!, label: "box" });
+  saveMachine({ ...loadMachine()!, ...{ cert, person: { pk: person.pk, name: "jow", xpk: person.xpk! } } });
+  expect(await takeDeviceList(await grow(links, desk, { op: "revoke", device: m.identity.pk }))).toBe("revoked");
+  expect(await takeDeviceList(links)).toBeNull();
+  expect(loadMachine()?.device).toBeUndefined();
 });
 
 test("a list that revokes this computer drops it from the person's devices, and keeps its key", async () => {

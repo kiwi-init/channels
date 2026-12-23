@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 #[path = "restored_tests.rs"]
 mod restored;
 
-const ROOM: &str = "0123456789abcdef0123456789abcdef";
+pub(crate) const ROOM: &str = "0123456789abcdef0123456789abcdef";
 
 #[derive(Default)]
 struct Room {
@@ -33,15 +33,16 @@ struct Room {
     page: usize,
     broken: usize,
     asked: usize,
+    reads: usize,
     last: String,
     beacons: Vec<Value>,
     sockets: usize,
     no_mux: bool,
 }
 
-struct FakeRelay {
+pub(crate) struct FakeRelay {
     url: String,
-    owner: Identity,
+    pub(crate) owner: Identity,
     seats: Vec<Identity>,
     room: Mutex<Room>,
     frames: broadcast::Sender<String>,
@@ -49,7 +50,7 @@ struct FakeRelay {
 }
 
 impl FakeRelay {
-    async fn start(names: &[&str], first: &str) -> Arc<FakeRelay> {
+    pub(crate) async fn start(names: &[&str], first: &str) -> Arc<FakeRelay> {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let relay = Arc::new(FakeRelay {
             url: format!("http://{}", l.local_addr().unwrap()),
@@ -100,6 +101,19 @@ impl FakeRelay {
             return self.socket(s, &head).await;
         }
         let _ = s.read(&mut buf).await;
+        if head.starts_with(&format!("GET /v1/rooms/{ROOM}/messages?")) {
+            let body = self.messages(&head);
+            let _ = s
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await;
+            return;
+        }
         let (status, body) = match self.member_asking(&head) {
             Some(member) => {
                 {
@@ -124,6 +138,32 @@ impl FakeRelay {
                 .as_bytes(),
             )
             .await;
+    }
+
+    fn messages(&self, head: &str) -> String {
+        let query = head.split_whitespace().nth(1).unwrap();
+        let query = query.split_once('?').unwrap().1;
+        let part = |k: &str| {
+            query
+                .split('&')
+                .find_map(|p| p.strip_prefix(k)?.parse::<u64>().ok())
+        };
+        let (since, limit) = (part("since=").unwrap(), part("limit=").unwrap_or(1_000));
+        let mut room = self.room.lock().unwrap();
+        room.reads += 1;
+        let found: Vec<Value> = room
+            .log
+            .iter()
+            .filter(|(seq, _)| *seq > since)
+            .take(usize::try_from(limit).unwrap())
+            .map(|(_, f)| serde_json::from_str(f).unwrap())
+            .collect();
+        let head = room.log.last().map_or(3, |(seq, _)| *seq);
+        json!({"head": head, "messages": found}).to_string()
+    }
+
+    pub(crate) fn reads(&self) -> usize {
+        self.room.lock().unwrap().reads
     }
 
     fn member(&self, token: &str, path: &str) -> &Identity {
@@ -328,7 +368,7 @@ impl FakeRelay {
         );
     }
 
-    fn say(&self, seq: u64, epoch: u64, key: &str, m: Value) {
+    pub(crate) fn say(&self, seq: u64, epoch: u64, key: &str, m: Value) {
         let sealed = seal(key, ROOM, &m, false).unwrap();
         let f =
             json!({"t": "msg", "seq": seq, "ts": 9, "e": epoch, "iv": sealed.iv, "ct": sealed.ct})
@@ -356,7 +396,7 @@ impl FakeRelay {
             .collect()
     }
 
-    fn home(&self, key: &str) -> tempfile::TempDir {
+    pub(crate) fn home(&self, key: &str) -> tempfile::TempDir {
         let home = tempfile::tempdir().unwrap();
         let ids = home.path().join("identities").join(safe(ROOM));
         std::fs::create_dir_all(&ids).unwrap();

@@ -203,6 +203,8 @@ pub fn login(state: &Login) -> Finding {
     }
 }
 
+pub const LIST_SPLIT: &str = "This computer got a devices list that does not continue the one it has, and kept its own. If you added or removed a device lately and this computer does not know it, run kiwi unpair here and pair it again. If not, there is nothing to do.";
+
 #[cfg(test)]
 mod login_tests {
     use super::*;

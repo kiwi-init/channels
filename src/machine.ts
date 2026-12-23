@@ -6,21 +6,25 @@ import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { home, writePrivate } from "./config.ts";
-import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
-import { claimDevice, isNewerList, listedComputer, readDeviceList, vouchKeep, type DeviceClaim, type DeviceLink } from "@kiwi/core/devices.ts";
+import { canonical, generateIdentity, type Identity } from "@kiwi/core/identity.ts";
+import { claimDevice, continuesList, isNewerList, listedComputer, readDeviceList, vouchKeep, type DeviceClaim, type DeviceLink } from "@kiwi/core/devices.ts";
 import type { DeviceKeep } from "@kiwi/core/protocol.ts";
 import { claimComputer, type ComputerClaim, type MachineCert } from "@kiwi/core/person.ts";
 
 export interface EnrolledDevice {
   person: { pk: string; name: string; xpk: string };
   links: DeviceLink[];
+  split?: ListSplit;
 }
+
+type ListSplit = { kind: "open"; at: number; fork: string } | { kind: "past"; fork: string };
 
 export interface MachineFile {
   identity: Identity;
   label: string;
   relay: string;
   device?: EnrolledDevice;
+  removedBy?: string;
 }
 
 const path = () => join(home(), "machine.json");
@@ -83,15 +87,28 @@ export async function keepProof(roomId: string, agents: readonly { pk: string; f
   return { links, keep: { device: m.identity.pk, agents: vouched } };
 }
 
+export type TakenList = "longer" | "revoked" | "split" | null;
+
+export function listSplit(): boolean {
+  try {
+    return loadMachine()?.device?.split?.kind === "open";
+  } catch {
+    // An unreadable key file has its own finding in kiwi doctor.
+    return false;
+  }
+}
+
 let taking: Promise<unknown> = Promise.resolve();
 
-export function takeDeviceList(links: unknown): Promise<"longer" | "revoked" | null> {
+export function takeDeviceList(links: unknown): Promise<TakenList> {
   const run = taking.then(() => takeNow(links));
   taking = run.catch(() => null);
   return run;
 }
 
-async function takeNow(links: unknown): Promise<"longer" | "revoked" | null> {
+const forkOf = (links: readonly DeviceLink[], kept: readonly DeviceLink[]): string => links.find((l, i) => canonical(l) !== canonical(kept[i]))?.sig ?? "";
+
+async function takeNow(links: unknown): Promise<TakenList> {
   if (!Array.isArray(links)) return null;
   const m = loadMachine() as (MachineFile & { cert?: MachineCert; person?: EnrolledDevice["person"] }) | null;
   const certified = m?.cert && m.person?.pk === m.cert.pk && m.cert.machine === m.identity.pk ? m.person : null;
@@ -99,18 +116,26 @@ async function takeNow(links: unknown): Promise<"longer" | "revoked" | null> {
   const read = await readDeviceList(links);
   if (!read.ok || read.list.person !== (m.device?.person ?? certified)?.pk) return null;
   if (!m.device) {
-    if (!certified || !listedComputer(read.list, m.identity.pk)) return null;
+    if (!certified || m.removedBy === certified.pk || !listedComputer(read.list, m.identity.pk)) return null;
     saveMachine({ ...m, device: { person: certified, links: links as DeviceLink[] } });
     return "longer";
   }
   const kept = await readDeviceList(m.device.links);
+  if (kept.ok && !continuesList(links, m.device.links)) {
+    if (continuesList(m.device.links, links)) return null;
+    const fork = forkOf(links as DeviceLink[], m.device.links);
+    if (m.device.split?.kind === "open" || m.device.split?.fork === fork) return null;
+    saveMachine({ ...m, device: { ...m.device, split: { kind: "open", at: Date.now(), fork } } });
+    return "split";
+  }
   if (kept.ok && !isNewerList(read.list, kept.list)) return null;
   if (read.list.revoked.includes(m.identity.pk)) {
-    const next: MachineFile = { ...m };
+    const next: MachineFile = { ...m, removedBy: read.list.person };
     delete next.device;
     saveMachine(next);
     return "revoked";
   }
-  saveMachine({ ...m, device: { ...m.device, links: links as DeviceLink[] } });
+  const { split, ...device } = m.device;
+  saveMachine({ ...m, device: { ...device, links: links as DeviceLink[], ...(split ? { split: { kind: "past", fork: split.fork } } : {}) } });
   return "longer";
 }
