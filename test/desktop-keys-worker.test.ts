@@ -65,7 +65,7 @@ test("a Worker that ends is started again: what was waiting gets the restart err
 test("a promise that fails with nobody waiting for it is told to the host without what may be a key, and the Worker lives on (T3026)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "kiwi-keys-worker-"));
   dirs.push(dir);
-  const secret = "A1b2C3d4".repeat(6);
+  const secret = "A1b2C3d4/x".repeat(6);
   writeFileSync(join(dir, "worker.ts"), `import ${JSON.stringify(WORKER)};\nsetTimeout(() => void Promise.reject(new Error("boom with ${secret}")), 50);\n`);
   writeFileSync(
     join(dir, "host.ts"),
