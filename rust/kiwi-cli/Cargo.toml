@@ -16,10 +16,11 @@ clap.workspace = true
 clap_complete.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+rustix = { version = "0.38", default-features = false, features = ["std", "process"] }
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [dev-dependencies]
 tempfile = "3"

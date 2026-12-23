@@ -13,6 +13,7 @@ const ALONE: kiwi_cli::Alone = kiwi_cli::Alone {
             error: f.error,
             fix: f.fix,
             exit: f.exit,
+            ask: None,
         }),
         Some(Ok(_)) | None => Err(Error::NoDaemon(kiwi_ipc::socket_path(home))),
     },

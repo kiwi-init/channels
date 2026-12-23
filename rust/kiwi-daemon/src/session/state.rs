@@ -74,6 +74,7 @@ pub struct Session {
     /// The stream's roster/info changes this session's roster and floors were read at.
     changes_at: Option<u64>,
     pub(super) numbering: Option<Option<i64>>,
+    pub(super) person: bool,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -129,6 +130,7 @@ impl Session {
             members_at: 0,
             healed: false,
             numbering: None,
+            person: false,
             rooms_checked_at: 0,
             roster_checked_at: 0,
             seen_marks: serde_json::Map::new(),
@@ -533,6 +535,10 @@ impl Session {
             messages = trimmed;
         }
         self.numbering = Some(state.numbered);
+        self.person = state
+            .members
+            .get(self.me())
+            .is_some_and(kiwi_core::room_rules::is_person);
         Ok(View { messages, state })
     }
 

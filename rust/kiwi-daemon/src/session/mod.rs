@@ -19,6 +19,7 @@ pub mod lease;
 pub mod members;
 pub mod people;
 pub mod permission;
+pub mod person_decides;
 pub mod post;
 pub mod receive;
 pub mod relay_api;

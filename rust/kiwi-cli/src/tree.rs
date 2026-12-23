@@ -523,6 +523,8 @@ pub enum TaskCmd {
         words: Vec<String>,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long, value_name = "NUMBER[:ROUND@COMMIT]")]
+        seen: Option<String>,
     },
     Note {
         id: String,
@@ -621,6 +623,8 @@ pub enum TaskCmd {
         link: Vec<String>,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long, value_name = "NUMBER:STEP")]
+        seen: Option<String>,
     },
     Steps {
         id: String,
@@ -664,18 +668,24 @@ pub enum TaskCmd {
         words: Vec<String>,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long, value_name = "NUMBER[:ROUND@COMMIT]")]
+        seen: Option<String>,
     },
     Cancel {
         id: String,
         words: Vec<String>,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long, value_name = "NUMBER[:ROUND@COMMIT]")]
+        seen: Option<String>,
     },
     Delete {
         id: String,
         words: Vec<String>,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long, value_name = "NUMBER[:ROUND@COMMIT]")]
+        seen: Option<String>,
     },
     Goal {
         n: Option<String>,
@@ -772,6 +782,8 @@ pub struct TaskVerdict {
     pub note: Option<String>,
     #[arg(long)]
     pub started: Option<String>,
+    #[arg(long, value_name = "NUMBER[:ROUND@COMMIT]")]
+    pub seen: Option<String>,
 }
 
 #[derive(Args, Serialize, Debug)]

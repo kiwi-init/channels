@@ -4,7 +4,7 @@ mod home;
 
 use home::{Home, said, write};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -349,4 +349,107 @@ fn a_command_says_how_many_reads_the_daemon_had_counted_when_it_started() {
     std::fs::remove_file(home.kiwi().join("reads")).unwrap();
     std::fs::create_dir(home.kiwi().join("reads")).unwrap();
     says("reads \"unreadable\"");
+}
+
+struct Screen {
+    keys: std::fs::File,
+    side: std::fs::File,
+}
+
+impl Screen {
+    fn open() -> Screen {
+        use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+        let main = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&main).unwrap();
+        unlockpt(&main).unwrap();
+        let path = ptsname(&main, vec![]).unwrap().into_string().unwrap();
+        let mut side = std::fs::OpenOptions::new();
+        Screen {
+            keys: main.into(),
+            side: side.read(true).write(true).open(path).unwrap(),
+        }
+    }
+
+    fn runs(&mut self, home: &Home, args: &[&str], keys: &str) -> (Option<i32>, String) {
+        let side = || self.side.try_clone().unwrap();
+        let mut command = home.command(args[0]);
+        command.args(&args[1..]).env("CHANNELS_TERMINAL", "stale");
+        command.stdin(side()).stdout(side()).stderr(side());
+        let mut child = command.spawn().unwrap();
+        self.keys.write_all(keys.as_bytes()).unwrap();
+        let code = child.wait().unwrap().code();
+        self.side.write_all(b"\nTHE END\n").unwrap();
+        let mut said = Vec::new();
+        while !said.ends_with(b"THE END\r\n") {
+            let mut byte = [0];
+            self.keys.read_exact(&mut byte).unwrap();
+            said.push(byte[0]);
+        }
+        (code, String::from_utf8(said).unwrap())
+    }
+}
+
+fn cancels_what_was_asked(req: &Value, _: usize) -> Option<Value> {
+    if req["path"] == json!(["lock"]) {
+        let terminal = req["env"]["CHANNELS_TERMINAL"].as_str().unwrap_or("none");
+        return Some(json!({ "text": format!("terminal={terminal}.") }));
+    }
+    if req["path"] != json!(["task", "cancel"]) {
+        return None;
+    }
+    Some(match req["args"]["seen"].as_str() {
+        Some("12:2@abc") => json!({ "text": "cancelled it" }),
+        Some(_) => json!({ "ok": false, "error": "not what was asked" }),
+        None => json!({
+            "ok": false,
+            "error": "not shown here: --seen 12:2@abc",
+            "ask": { "text": "Cancel T7?", "seen": "12:2@abc" },
+        }),
+    })
+}
+
+#[test]
+fn a_person_answers_on_the_terminal_and_a_script_is_told_the_option() {
+    let home = Home::new();
+    let fake = Fake::start(&home, "0.0.0", true, cancels_what_was_asked);
+    let mut screen = Screen::open();
+    let cancel = ["task", "cancel", "T7", "stale"];
+    let (code, said) = screen.runs(&home, &cancel, "y\n");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("Cancel T7? [y/N]"), "{said}");
+    assert!(said.contains("cancelled it"), "{said}");
+    assert_eq!(fake.asked("cmd"), 2);
+    let (code, said) = screen.runs(&home, &cancel, "\n");
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("nothing was sent"), "{said}");
+    assert_eq!(fake.asked("cmd"), 3);
+
+    let mut script = home.command("task");
+    script.args(&cancel[1..]);
+    let o = script.output().unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    let errors = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(errors.contains("--seen 12:2@abc"), "{errors}");
+    assert!(!errors.contains("[y/N]"), "{errors}");
+    script.args(["--seen", "12:2@abc"]);
+    assert_eq!(script.output().unwrap().status.code(), Some(0));
+}
+
+#[test]
+fn a_command_says_which_terminal_shows_what_it_prints() {
+    let home = Home::new();
+    let _fake = Fake::start(&home, "0.0.0", true, cancels_what_was_asked);
+    let (mut a, mut b) = (Screen::open(), Screen::open());
+    let name = |screen: &mut Screen| {
+        let (_, said) = screen.runs(&home, &["lock"], "");
+        let from = said.split("terminal=").nth(1).unwrap().to_string();
+        from.split('.').next().unwrap().to_string()
+    };
+    let (first, again, other) = (name(&mut a), name(&mut a), name(&mut b));
+    assert_eq!(first, again);
+    assert_ne!(first, other);
+    assert!(first != "none" && first != "stale" && other != "none");
+    let mut piped = home.command("lock");
+    let o = piped.env("CHANNELS_TERMINAL", "stale").output().unwrap();
+    assert!(said(&o).contains("terminal=none."), "{}", said(&o));
 }
