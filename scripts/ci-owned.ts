@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Proc, procOf, procTable } from "../src/daemon/procs.ts";
 
@@ -141,9 +141,10 @@ export async function stopOwned(path = process.env[LEDGER_ENV], from = 0, option
 }
 
 export function ledgersIn(dir: string): string[] {
-  return readdirSync(dir)
-    .filter((name) => name.startsWith(HARNESS_DIR))
-    .map((name) => join(dir, name, "spawns.jsonl"));
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name.startsWith(HARNESS_DIR))
+    .map((e) => join(dir, e.name, "spawns.jsonl"))
+    .filter((ledger) => lstatSync(ledger, { throwIfNoEntry: false })?.isFile());
 }
 
 export function removeTree(dir: string, remove: (dir: string) => void = (d) => rmSync(d, { recursive: true, force: true })): void {
