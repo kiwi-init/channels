@@ -4,6 +4,7 @@
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
 use crate::session::doc_write::doc_place_of;
+use crate::session::older::{as_kept, not_shown};
 use crate::session::post::Placed;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
@@ -304,7 +305,8 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .await
         .map_err(|e| fail(e.text()))?
         .filter(|_| !ignored(view.state.trust.get(&seq).copied()))
-        .ok_or_else(|| fail(format!("no message #{seq}")))?;
+        .map(|m| as_kept(m, &view.state))
+        .ok_or_else(|| fail(not_shown(seq)))?;
     // messaging.ts withBlockMedia: a line the app posted with only its block ref has its
     // images and files in the shared doc, not on the message: read them from there.
     let no_media = ["imgs", "files"].iter().all(|k| {

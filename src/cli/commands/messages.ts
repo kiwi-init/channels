@@ -38,6 +38,7 @@ import { bareHandleNote } from "../handles.ts";
 import { args, opt, unexpectedOptions } from "../args.ts";
 import { parseWhere } from "../where.ts";
 import { docPlaceOf } from "../../agent/docs.ts";
+import { asKept, notShown } from "../../agent/shared.ts";
 import { type Command, die, noteRead, offlineOk, out, type Quit, readSession, session } from "../context.ts";
 import { attachments, firstLine, images, list, render, text } from "../input.ts";
 
@@ -277,7 +278,7 @@ export const messageCommands: Record<string, Command> = {
       const seq = link?.seq ?? (Number((args[1] ?? "").replace(/^#/, "")) || (yield* die("usage: kiwi show N|LINK [dir] | kiwi show N|LINK --raw")));
       const { messages, state } = yield* s.state();
       const found = yield* s.message(seq, messages);
-      const said = found && !ignored(state.trust.get(seq)) ? found : yield* die(`no message #${seq}`);
+      const said = found && !ignored(state.trust.get(seq)) ? asKept(found, state) : yield* die(notShown(seq));
       if (opt.raw) {
         process.stdout.write(String(said.body ?? ""));
         yield* noteRead(s);
