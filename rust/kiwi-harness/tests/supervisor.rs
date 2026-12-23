@@ -318,6 +318,94 @@ async fn work_a_harness_never_answered_before_it_exited_is_given_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn work_given_to_a_harness_that_never_started_its_session_is_given_again() {
+    let mut lost = Vec::new();
+    for (kind, share_codex, session) in [
+        (HarnessKind::Claude, true, Some("dead-1")),
+        (HarnessKind::Codex, true, Some("dead-1")),
+        (HarnessKind::Codex, false, Some("dead-1")),
+        (HarnessKind::Codex, true, None),
+        (HarnessKind::Codex, false, None),
+        (HarnessKind::Cursor, true, None),
+    ] {
+        let mut w = World::new(
+            &format!("setup-{kind:?}-{share_codex}-{}", session.is_some()),
+            Knobs {
+                share_codex,
+                park_after: None,
+                ..knobs()
+            },
+        );
+        let mut spec = w.spec(kind, "wren");
+        if session.is_none() {
+            let mark = w.dir.join("refused").to_str().unwrap().to_owned();
+            spec.env.push(("FAKE_REFUSES_FIRST".into(), mark));
+        }
+        w.sup
+            .add("wren", Launch::Headless(spec), session.map(str::to_owned));
+        w.sup.deliver("wren", "UNIQUE");
+        w.sup.deliver("wren", "AND THIS");
+        let e = w
+            .until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+            .await;
+        assert!(matches!(e, SupEvent::Reviving { fresh: true, .. }));
+        w.remind("wren", told("INSTRUCTIONS"));
+        assert!(ok(&w.answer("wren").await));
+        w.sup.deliver("wren", "LAST");
+        w.until("the last answer", |e| {
+            matches!(e, SupEvent::Agent { event: AgentEvent::Text { text }, .. } if text.contains("LAST"))
+        })
+        .await;
+        let said = w.said("wren").join("\n");
+        let once = ["UNIQUE", "AND THIS", "INSTRUCTIONS"]
+            .iter()
+            .all(|what| said.matches(what).count() == 1);
+        if !once {
+            lost.push((kind, share_codex, session, said));
+        }
+        w.sup.shutdown().await;
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reminder_later_than_the_answer_to_the_brief_never_repeats_the_instructions() {
+    for (n, board) in ["", "BOARD B"].into_iter().enumerate() {
+        let mut w = World::new(
+            &format!("after-answer-{n}"),
+            Knobs {
+                park_after: None,
+                ..knobs()
+            },
+        );
+        w.add(HarnessKind::Claude, "wren", Some("dead-1"));
+        w.sup
+            .brief("wren", "INSTRUCTIONS\n\nBOARD A\n\nUSER", "BOARD A");
+        w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+            .await;
+        assert!(ok(&w.answer("wren").await));
+        let from = w.said("wren").len() - 1;
+        w.remind(
+            "wren",
+            Reminder {
+                text: format!("INSTRUCTIONS\n\n{board}"),
+                if_briefed: board.into(),
+            },
+        );
+        w.sup.deliver("wren", "LAST");
+        w.until("the last answer", |e| {
+            matches!(e, SupEvent::Agent { event: AgentEvent::Text { text }, .. } if text.contains("LAST"))
+        })
+        .await;
+        let said = w.said("wren")[from..].join("\n");
+        let count = |what: &str| said.matches(what).count();
+        assert_eq!((count("INSTRUCTIONS"), count("USER")), (1, 1), "{said}");
+        assert_eq!((count("BOARD A"), count("BOARD B")), (0, n), "{said}");
+        w.sup.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_turn_the_harness_itself_failed_is_not_given_again() {
     let mut w = World::new("failed", knobs());
     w.add(HarnessKind::Codex, "wren", None);

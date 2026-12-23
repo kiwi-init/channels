@@ -330,6 +330,7 @@ struct Slot {
     owed: VecDeque<Owed>,
     reminder: Option<String>,
     fresh: bool,
+    briefed: bool,
     run: Run,
     began: Instant,
     last: Instant,
@@ -437,6 +438,7 @@ impl Actor {
                     owed: VecDeque::new(),
                     reminder: None,
                     fresh: false,
+                    briefed: false,
                     run: self.last_run.next(),
                     began: now,
                     last: now,
@@ -455,7 +457,8 @@ impl Actor {
                 let Some(slot) = self.slots.get_mut(&agent).filter(|s| s.run == run) else {
                     return;
                 };
-                let text = if slot.owed.iter().any(|o| o.standing.is_some()) {
+                let owes_brief = slot.owed.iter().any(|o| o.standing.is_some());
+                let text = if slot.briefed || owes_brief {
                     reminder.if_briefed
                 } else {
                     reminder.text
@@ -563,6 +566,7 @@ impl Actor {
         let Some(slot) = self.slots.get_mut(agent) else {
             return;
         };
+        slot.briefed |= standing.is_some() && matches!(slot.state, State::Live(_));
         slot.owed.push_back(Owed {
             text: text.clone(),
             standing,
@@ -599,6 +603,7 @@ impl Actor {
         };
         let standing = slot.owed.iter().find_map(|o| o.standing.clone());
         let owed = whole(slot.owed.drain(..).map(|o| o.text));
+        slot.briefed = standing.is_some();
         // The brief is one turn, so it is one thing owed.
         slot.owed.push_back(Owed {
             text: owed.clone(),
@@ -803,6 +808,7 @@ impl Actor {
                         slot.said_started = true;
                     }
                     AgentEvent::Started { .. } => slot.said_started = true,
+                    AgentEvent::TurnEnd { ok: false, .. } if out.kill || !slot.said_started => {}
                     AgentEvent::TurnEnd { .. } => {
                         let ended = slot.owed.pop_front();
                         slot.fresh &= !ended
@@ -993,6 +999,7 @@ impl Actor {
         };
         let why = slot.stopping.take();
         slot.pid = None;
+        slot.briefed = false;
         slot.run = self.last_run.next();
         let session = slot.session.clone();
         match why {

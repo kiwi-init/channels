@@ -61,6 +61,11 @@ fn act(text: &str) -> Act {
     }
 }
 
+fn refuses_first() -> bool {
+    std::env::var_os("FAKE_REFUSES_FIRST")
+        .is_some_and(|mark| std::fs::File::create_new(mark).is_ok())
+}
+
 fn hear(text: &str) {
     if text.contains("#unheard") && !text.contains("Kiwi restarted") {
         std::process::exit(3);
@@ -100,6 +105,11 @@ fn main() {
         json!({ "ev": "spawn", "pid": pid, "mode": mode, "resume": resume, "kiwi_as": std::env::var("KIWI_AS").ok(), "kiwi": kiwi }),
     );
     if resume.as_deref().is_some_and(|r| r.starts_with("dead-")) {
+        if mode == "claude" {
+            say(
+                json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "errors": ["No conversation found"] }),
+            );
+        }
         eprintln!(
             "No conversation found with session ID: {}",
             resume.unwrap_or_default()
@@ -159,6 +169,9 @@ fn codex() {
         let id = row["id"].clone();
         let params = &row["params"];
         match row["method"].as_str() {
+            Some("initialize") if refuses_first() => {
+                say(json!({ "id": id, "error": { "message": "not now" } }))
+            }
             Some("initialize") => say(json!({ "id": id, "result": {} })),
             Some("thread/start") => {
                 threads += 1;
@@ -210,6 +223,9 @@ fn acp() {
         let id = row["id"].clone();
         let reply = |result: Value| say(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
         match row["method"].as_str() {
+            Some("initialize") if refuses_first() => {
+                say(json!({ "jsonrpc": "2.0", "id": id, "error": { "message": "not now" } }))
+            }
             Some("initialize") => reply(
                 json!({ "protocolVersion": 1, "agentCapabilities": { "loadSession": true, "sessionCapabilities": { "resume": {} } } }),
             ),
