@@ -665,6 +665,7 @@ export interface AfterUninstall {
   bytes: number;
   folders: { path: string; bytes: number }[];
   files: LeftFile[];
+  notOurs: LeftFile[];
   unread: Unread[];
 }
 
@@ -689,8 +690,12 @@ function filesUnder(at: string, unread: Unread[]): LeftFile[] {
 const total = (rows: readonly { bytes: number }[]): number => rows.reduce((sum, r) => sum + r.bytes, 0);
 const biggestFirst = (a: { bytes: number }, b: { bytes: number }): number => b.bytes - a.bytes;
 
+const POWERSHELL_CACHE = path.join("AppData", "Local", "Microsoft", "Windows", "PowerShell", "ModuleAnalysisCache");
+
 export function leftAfterUninstall(home: string): AfterUninstall {
   const unread: Unread[] = [];
+  const notOurs: LeftFile[] = [];
+  const counts = (f: LeftFile): boolean => f.path !== path.join(home, POWERSHELL_CACHE);
   const folders: AfterUninstall["folders"] = [];
   const files: LeftFile[] = [];
   for (const side of ["Local", "Roaming"]) {
@@ -698,12 +703,26 @@ export function leftAfterUninstall(home: string): AfterUninstall {
     for (const name of seen(dir, () => fs.readdirSync(dir), unread) ?? []) {
       if (name === "Temp" || name.startsWith("com.kiwiinit.")) continue;
       const full = path.join(dir, name);
-      const found = filesUnder(full, unread);
+      const all = filesUnder(full, unread);
+      const found = all.filter(counts);
+      notOurs.push(...all.filter((f) => !counts(f)));
       folders.push({ path: full, bytes: total(found) });
       files.push(...found);
     }
   }
-  return { bytes: total(files), folders: folders.filter((f) => f.bytes > 0).sort(biggestFirst), files: files.sort(biggestFirst), unread };
+  return { bytes: total(files), folders: folders.filter((f) => f.bytes > 0).sort(biggestFirst), files: files.sort(biggestFirst), notOurs, unread };
+}
+
+export function shortcutsLeft(home: string): string[] {
+  const folders = [path.join(home, "Desktop"), path.join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs")];
+  return folders.flatMap((dir) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((name) => /^channels.*\.lnk$/i.test(name)).map((name) => path.join(dir, name)));
+}
+
+export async function uninstallEnds(home: string, uninstaller: string, within = 60_000, every = 1_000): Promise<string[]> {
+  const until = Date.now() + within;
+  const waiting = (): string[] => [...(fs.existsSync(uninstaller) ? [uninstaller] : []), ...shortcutsLeft(home)];
+  while (waiting().length && Date.now() < until) await Bun.sleep(every);
+  return waiting();
 }
 
 export function uninstallNotes(home: string, left: AfterUninstall, most = 10): string[] {
@@ -714,6 +733,7 @@ export function uninstallNotes(home: string, left: AfterUninstall, most = 10): s
     ...left.folders.map((f) => `Uninstalling left ${mb(f.bytes)} MB in ${at(f.path)}.`),
     ...left.files.slice(0, most).map((f) => `Left after the uninstall: ${kb(f.bytes)} KB in ${at(f.path)}, written ${f.written}.`),
     ...(rest.length ? [`Left after the uninstall: ${kb(total(rest))} KB in ${rest.length} smaller files, all named in footprint.json.`] : []),
+    ...left.notOurs.map((f) => `Left after the uninstall but not counted, because Windows PowerShell keeps it for itself: ${kb(f.bytes)} KB in ${at(f.path)}, written ${f.written}.`),
     ...left.unread.map((u) => `Left after the uninstall but not counted, because it couldn't be read (${u.why}): ${at(u.path)}.`),
   ];
 }
@@ -850,9 +870,9 @@ async function main(): Promise<void> {
     const uninstaller = path.join(home, "AppData", "Local", "Programs", "Channels", "Uninstall Channels.exe");
     if (process.platform === "win32" && fs.existsSync(uninstaller) && !(await snap()).some((p) => p.kind === "app" && p.role !== "app crashpad-handler")) {
       spawnSync(uninstaller, ["/S"], { env: { ...process.env, ...userEnv } });
-      const asked = Date.now();
-      while (fs.existsSync(uninstaller) && Date.now() - asked < 60_000) await Bun.sleep(1_000);
-      if (fs.existsSync(uninstaller)) notes.push("Windows: the uninstaller was still there 60 s after `Uninstall Channels.exe /S`.");
+      const still = await uninstallEnds(home, uninstaller);
+      notes.push(...still.map((f) => `Windows: still there 60 s after \`Uninstall Channels.exe /S\`: \`${f.replace(home, "~")}\`.`));
+      measured["install.shortcuts_left"] = shortcutsLeft(home).length;
       afterUninstall = leftAfterUninstall(home);
       measured["install.left_after_uninstall_mb"] = mb(afterUninstall.bytes);
       notes.push(...uninstallNotes(home, afterUninstall));

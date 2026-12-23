@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { leftAfterUninstall, uninstallNotes } from "../scripts/footprint.ts";
+import { leftAfterUninstall, shortcutsLeft, uninstallEnds, uninstallNotes } from "../scripts/footprint.ts";
 
 const MB = 1024 * 1024;
 const made: string[] = [];
@@ -31,7 +31,7 @@ test("what an uninstall leaves in AppData counts, the app's own data folder, tem
   const left = leftAfterUninstall(home);
   expect(left.folders.map((r) => path.relative(home, r.path).split(path.sep).join("/"))).toEqual(["AppData/Local/channels-updater", "AppData/Roaming/Channels"]);
   expect(left.folders[0]!.bytes).toBeGreaterThanOrEqual(64 * 1024);
-  expect(leftAfterUninstall(scratch())).toEqual({ bytes: 0, folders: [], files: [], unread: [] });
+  expect(leftAfterUninstall(scratch())).toEqual({ bytes: 0, folders: [], files: [], notOurs: [], unread: [] });
 });
 
 test("the biggest files an uninstall leaves are named with their size, the smaller ones counted", () => {
@@ -59,6 +59,43 @@ test("the biggest files an uninstall leaves are named with their size, the small
   expect(said[1]).toContain(`\`${path.join("~", "AppData", "Local", "Microsoft", "Windows", "Caches", "big.db")}\``);
   expect(said[1]).toMatch(/ \d{4} KB in .*, written 1970-01-01T00:16:40\.000Z\.$/);
   expect(said[2]).toContain("smaller files, all named in footprint.json");
+});
+
+test("PowerShell's module cache is named but not counted, and nothing beside it is left out", () => {
+  const home = scratch();
+  const folder = path.join(home, "AppData", "Local", "Microsoft", "Windows", "PowerShell");
+  fs.mkdirSync(folder, { recursive: true });
+  for (const name of ["ModuleAnalysisCache", "ModuleAnalysisCache2", "other.dat"]) fs.writeFileSync(path.join(folder, name), Buffer.alloc(1520 * 1024, 1));
+  const left = leftAfterUninstall(home);
+  expect(left.files.map((f) => path.basename(f.path)).sort()).toEqual(["ModuleAnalysisCache2", "other.dat"]);
+  expect(left.notOurs.map((f) => f.path)).toEqual([path.join(folder, "ModuleAnalysisCache")]);
+  expect(left.bytes).toBe(left.files.reduce((n, f) => n + f.bytes, 0));
+  expect(left.folders.map((f) => f.bytes)).toEqual([left.bytes]);
+  const named = uninstallNotes(home, left).filter((n) => n.includes(`ModuleAnalysisCache\``));
+  expect(named).toHaveLength(1);
+  expect(named[0]).toMatch(/not counted, .* \d{4} KB in /);
+});
+
+test("the uninstall has ended once the shortcuts are gone too, and one that stays is found", async () => {
+  const home = scratch();
+  const uninstaller = path.join(home, "Uninstall Channels.exe");
+  const menu = path.join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs");
+  const inMenu = path.join(menu, "Channels.lnk");
+  const onDesktop = path.join(home, "Desktop", "Channels.lnk");
+  fs.mkdirSync(menu, { recursive: true });
+  fs.mkdirSync(path.dirname(onDesktop));
+  for (const f of [uninstaller, inMenu, onDesktop, path.join(menu, "Other.lnk")]) fs.writeFileSync(f, "x");
+  const ends = uninstallEnds(home, uninstaller, 10_000, 10);
+  fs.rmSync(uninstaller);
+  await Bun.sleep(50);
+  fs.rmSync(inMenu);
+  await Bun.sleep(50);
+  fs.rmSync(onDesktop);
+  expect(await ends).toEqual([]);
+  fs.writeFileSync(inMenu, "x");
+  expect(await uninstallEnds(home, uninstaller, 50, 10)).toEqual([inMenu]);
+  expect(shortcutsLeft(home)).toEqual([inMenu]);
+  expect(shortcutsLeft(scratch())).toEqual([]);
 });
 
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("what can't be read after an uninstall is named, and the rest still counts", () => {

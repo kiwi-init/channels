@@ -31,7 +31,12 @@
     "install.left_after_uninstall_mb": {
       "max": 1,
       "unit": "MB",
-      "what": "what uninstalling the app leaves in AppData, its own data folder aside (Windows)"
+      "what": "what uninstalling the app leaves in AppData, its own data folder and PowerShell's module cache aside (Windows)"
+    },
+    "install.shortcuts_left": {
+      "max": 0,
+      "unit": "shortcuts",
+      "what": "Channels shortcuts in the start menu or on the desktop 60 s after the uninstall started (Windows)"
     },
     "install.stale_cli": {
       "max": 0,
