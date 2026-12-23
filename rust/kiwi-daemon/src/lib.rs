@@ -539,11 +539,8 @@ impl Daemon {
         for row in shared.store.agents().map_err(io)? {
             if Path::new(&row.dir).is_dir() {
                 let h = shared.host(&row);
-                if h.spec.headless
-                    && row.session.is_none()
-                    && let Some(brief) = row.brief.clone()
-                {
-                    h.tell(agent::Ctl::Brief(brief.into()));
+                if h.spec.headless && row.session.is_none() && row.brief.is_some() {
+                    h.tell(agent::Ctl::Brief(String::new().into()));
                 }
             } else {
                 log(format!(

@@ -56,7 +56,7 @@ pub fn nudge(ask: &WakeAsk) -> String {
             format!("{} messages wait for you: read with `{cmd}`.", ask.unread)
         };
         return match ask.why.as_str() {
-            "" | UNREAD_MESSAGES | DOC_LINE => waiting,
+            "" | UNREAD_MESSAGES => waiting,
             why => format!("{why}\n\n{waiting}"),
         };
     }
@@ -182,7 +182,7 @@ impl Turns {
 
     async fn look(&self, looker: Looker) {
         let (id, looking) = (looker.id.as_str(), looker.mine.as_ref());
-        let mut pause = Duration::from_millis(self.first_ms / 6);
+        let mut pause = crate::runner_live::first_pause(self.first_ms);
         loop {
             looking.again.store(false, Ordering::Relaxed);
             let ask = looking.ask.lock().unwrap().clone();
@@ -229,6 +229,8 @@ impl Turns {
                 Try::After(wait) => tokio::time::sleep(wait).await,
             }
         };
+        let in_order = self.runners.in_order(id);
+        let _turn = in_order.lock().await;
         {
             let added = self.added.lock().unwrap();
             if !added.contains(id) {
@@ -239,12 +241,13 @@ impl Turns {
         let carry = self.runners.carry(id);
         let standing = ask
             .as_ref()
-            .filter(|ask| ask.unread == 0)
+            .filter(|ask| !ask.why.is_empty())
             .and_then(|ask| ask.standing.clone());
-        let unbriefed = standing.is_none()
-            && ask
-                .as_ref()
-                .is_some_and(|ask| why == Start::First && ask.headless && ask.session.is_none());
+        let untold = ask
+            .as_ref()
+            .filter(|ask| ask.headless && ask.session.is_none())
+            .filter(|_| standing.is_none() && !self.runners.is_briefed(id))
+            .map(|ask| ask.brief.clone());
         let text = if let Some(mut ask) = ask {
             if let Some(now) = &now
                 && headless
@@ -268,18 +271,20 @@ impl Turns {
             self.runners.renudged(id);
             text
         };
-        let (text, standing) = if unbriefed
-            && let Some(brief) = self
-                .runners
-                .standing(channel, agent, LostTrack::Fresh)
-                .await
+        let (text, standing) = if let Some(saved) = untold
+            && let Some(brief) = self.runners.instructions(channel, agent, saved).await
         {
-            (format!("{}\n\n{text}", brief.text), Some(brief.if_briefed))
+            let mut parts = vec![brief.text, text];
+            parts.retain(|p| !p.is_empty());
+            (parts.join("\n\n"), Some(brief.if_briefed))
         } else {
             (text, standing)
         };
         match standing {
-            Some(standing) => self.sup.brief(id, text, standing),
+            Some(standing) => {
+                self.runners.briefed(id);
+                self.sup.brief(id, text, standing);
+            }
             None => self.sup.deliver(id, text),
         }
         Look::Done

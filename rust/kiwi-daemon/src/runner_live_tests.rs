@@ -1131,6 +1131,134 @@ async fn an_agent_without_a_session_is_told_its_instructions_when_a_message_wake
     }
 }
 
+const TOLD: &str = "You're wren in the Kiwi Channels project";
+
+async fn unbriefed(first_ms: u64) -> Scene {
+    let mut s = Scene::start("", first_ms).await;
+    s.mend();
+    has_role(&mut s).await;
+    s.ask.brief = Some("the instructions as they were saved".into());
+    s
+}
+
+#[tokio::test]
+async fn whatever_wakes_an_agent_first_it_is_told_its_instructions_once() {
+    for (way, heard) in [
+        ("message", "A message waits for you"),
+        ("doc line", DOC_LINE),
+        ("schedule", "stand up"),
+    ] {
+        for session in [None, Some("s1".to_string())] {
+            let times = usize::from(session.is_none());
+            let mut s = unbriefed(60_000).await;
+            s.ask.session = session;
+            match way {
+                "message" => s.wake(),
+                "doc line" => {
+                    s.read_all().await;
+                    s.doc_line("ash", 1).await;
+                }
+                _ => {
+                    s.read_all().await;
+                    s.wake_for("stand up").await;
+                }
+            }
+            s.until_asked(1).await;
+            let first = s.last_told();
+            assert_eq!(first.matches(TOLD).count(), times, "{way}: {first}");
+            assert_eq!(first.matches(ROLE).count(), times, "{way}: {first}");
+            assert!(first.contains(heard), "{way}: {first}");
+            assert!(!first.contains("as they were saved"), "{way}: {first}");
+            s.watcher.until("finished a turn").await;
+
+            s.wake_for("sit down").await;
+            s.until_asked(2).await;
+            assert!(s.last_told().contains("sit down"));
+            assert!(!s.last_told().contains(TOLD), "{way}: {}", s.last_told());
+            s.stop();
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_was_given_its_brief_is_not_told_it_again() {
+    for unread in [0, 1] {
+        let mut s = unbriefed(60_000).await;
+        s.ask.why = format!("{TOLD}, and this is the brief.");
+        s.ask.standing = Some("and this is the brief".into());
+        s.ask.unread = unread;
+        s.wake();
+        s.until_asked(1).await;
+        assert_eq!(s.last_told().matches(TOLD).count(), 1);
+        s.watcher.until("finished a turn").await;
+        s.ask.standing = None;
+        s.wake_for("stand up").await;
+        s.until_asked(2).await;
+        assert!(!s.last_told().contains(TOLD), "{}", s.last_told());
+        s.stop();
+    }
+}
+
+#[tokio::test]
+async fn a_look_that_finds_nothing_does_not_use_up_the_instructions() {
+    let mut s = unbriefed(60_000).await;
+    s.read_all().await;
+    s.wake();
+    pause(300).await;
+    assert!(s.asks().is_empty(), "nothing was unread");
+    let bee = s.bee.clone();
+    s.ch.tell_wren(&bee, "now there is").await;
+    s.wake();
+    s.until_asked(1).await;
+    assert_eq!(s.last_told().matches(TOLD).count(), 1, "{}", s.last_told());
+    s.stop();
+}
+
+#[tokio::test]
+async fn two_first_wakes_at_once_tell_the_instructions_once_and_first() {
+    let mut s = unbriefed(60_000).await;
+    s.read_all().await;
+    s.ask.unread = 0;
+    for why in ["stand up", "sit down"] {
+        s.ask.why = why.into();
+        s.wake();
+    }
+    for _ in 0..200 {
+        if s.asks().join("").contains("sit down") && s.asks().join("").contains("stand up") {
+            break;
+        }
+        pause(25).await;
+    }
+    let asks = s.asks();
+    assert_eq!(asks.join("\n").matches(TOLD).count(), 1, "{asks:#?}");
+    assert!(asks[0].contains(TOLD), "{asks:#?}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_restored_agent_gets_its_instructions_as_they_are_now_or_the_saved_ones_offline() {
+    for offline in [false, true] {
+        let mut s = unbriefed(60_000).await;
+        s.read_all().await;
+        s.ask.why = String::new();
+        s.ask.standing = Some(String::new());
+        s.ask.unread = 0;
+        if offline {
+            s.line(Line::Cut);
+        }
+        s.wake();
+        s.until_asked(1).await;
+        let first = s.last_told();
+        assert_eq!(
+            first.matches(ROLE).count(),
+            usize::from(!offline),
+            "{first}"
+        );
+        assert_eq!(first.contains("as they were saved"), offline, "{first}");
+        s.stop();
+    }
+}
+
 #[tokio::test]
 async fn an_agent_started_again_by_kiwi_run_is_told_its_role() {
     let mut s = Scene::start("", 60_000).await;
@@ -1489,6 +1617,39 @@ async fn two_looks_at_the_same_message_start_one_turn() {
     pause(5_000).await;
     assert_eq!(s.asks().len(), 2, "a new message is told once");
     s.stop();
+}
+
+#[tokio::test]
+async fn a_doc_line_written_during_a_turn_reaches_that_turn() {
+    for message_after in [false, true] {
+        let mut s = Scene::start("", 60_000).await;
+        s.mend();
+        s.mark("slow");
+        s.wake();
+        s.until_asked(1).await;
+        s.doc_line("ash", 1).await;
+        assert!(s.runners.busy("ch/wren"), "the first turn still runs");
+        if message_after {
+            let ash = s.ash.clone();
+            s.ch.tell_wren(&ash, "one more").await;
+            s.ask.why = UNREAD_MESSAGES.into();
+            s.ask.unread = 1;
+            s.wake();
+        }
+        s.until_asked(2 + usize::from(message_after)).await;
+        let asks = s.asks();
+        assert!(asks[1].contains(DOC_LINE), "{asks:#?}");
+        assert_eq!(asks.join("").matches(DOC_LINE).count(), 1, "{asks:#?}");
+        s.stop();
+    }
+}
+
+#[test]
+fn a_failed_look_always_pauses_before_the_next() {
+    for first_ms in [1, 5, 6] {
+        assert_eq!(first_pause(first_ms), Duration::from_millis(1));
+    }
+    assert_eq!(first_pause(30_000), Duration::from_secs(5));
 }
 
 #[tokio::test]

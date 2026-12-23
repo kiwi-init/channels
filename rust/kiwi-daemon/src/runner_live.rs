@@ -4,6 +4,7 @@
 //! event in the room for each finished turn, with its session and the folder's HEAD commit.
 
 use crate::Shared;
+use crate::session::relay_api::Refusal;
 use crate::session::send::{Post, SendError};
 use crate::turn_reason::{Reason, limit_in_answer, why_failed};
 use kiwi_harness::AgentEvent;
@@ -55,6 +56,8 @@ struct Live {
     key: Option<(Option<i64>, usize)>,
     tries: u32,
     nudged: Option<i64>,
+    briefed: bool,
+    in_order: Arc<tokio::sync::Mutex<()>>,
     /// Bumped on every delivery, so a re-nudge timer set before it stands down.
     generation: u64,
 }
@@ -172,6 +175,10 @@ fn git_line(dir: &Path, args: &[&str]) -> Option<String> {
         .ok()?;
     let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !line.is_empty()).then_some(line)
+}
+
+pub fn first_pause(first_ms: u64) -> Duration {
+    Duration::from_millis((first_ms / 6).max(1))
 }
 
 impl Runners {
@@ -450,6 +457,21 @@ impl Runners {
         }
     }
 
+    pub fn in_order(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let all = self.live.lock().unwrap();
+        all.get(id).map(|l| l.in_order.clone()).unwrap_or_default()
+    }
+
+    pub fn is_briefed(&self, id: &str) -> bool {
+        self.live.lock().unwrap().get(id).is_some_and(|l| l.briefed)
+    }
+
+    pub fn briefed(&self, id: &str) {
+        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
+            l.briefed = true;
+        }
+    }
+
     pub fn carry(&self, id: &str) -> Carry {
         let mut all = self.live.lock().unwrap();
         let Some(l) = all.get_mut(id) else {
@@ -531,18 +553,42 @@ impl Runners {
         agent: &str,
         lost: LostTrack,
     ) -> Option<kiwi_harness::Reminder> {
+        self.read_standing(channel, agent, lost)
+            .await?
+            .unwrap_or_else(|_| Some(unread_reminder()))
+    }
+
+    pub async fn instructions(
+        &self,
+        channel: &str,
+        agent: &str,
+        saved: Option<String>,
+    ) -> Option<kiwi_harness::Reminder> {
+        match self.read_standing(channel, agent, LostTrack::Fresh).await {
+            Some(Ok(fresh)) => fresh,
+            _ => saved.map(|text| kiwi_harness::Reminder {
+                text,
+                if_briefed: String::new(),
+            }),
+        }
+    }
+
+    async fn read_standing(
+        &self,
+        channel: &str,
+        agent: &str,
+        lost: LostTrack,
+    ) -> Option<Result<Option<kiwi_harness::Reminder>, Refusal>> {
         let shared = self.shared()?;
         let seat = shared.session(channel, agent)?;
         let mut s = seat.lock().await;
         s.look_again();
         let now = crate::store::now_ms();
-        match s.state(&shared.store, now).await {
-            Ok(view) => {
-                let role = crate::cmds::spawn::role_here(&shared.home, channel, agent);
-                reminder_of(&view.state, channel, agent, role.as_deref(), lost, now)
-            }
-            Err(_) => Some(unread_reminder()),
-        }
+        let view = s.state(&shared.store, now).await;
+        Some(view.map(|view| {
+            let role = crate::cmds::spawn::role_here(&shared.home, channel, agent);
+            reminder_of(&view.state, channel, agent, role.as_deref(), lost, now)
+        }))
     }
 
     /// The configured harness of a hosted agent (`claude`), for what Kiwi says about it.
@@ -596,7 +642,7 @@ impl Runners {
 
     async fn wanted_while(&self, id: &str, generation: u64, first_ms: u64) -> Option<Wanted> {
         let (channel, me) = split(id)?;
-        let mut pause = Duration::from_millis(first_ms / 6);
+        let mut pause = first_pause(first_ms);
         loop {
             if let Some(now) = self.wanted(channel, me).await {
                 return Some(now);
@@ -817,7 +863,7 @@ impl Live {
         let person = now.map(|w| w.person).unwrap_or_default();
         let when = match why {
             Start::First => Try::Now,
-            Start::Messages | Start::Doc if self.knows_of(now) => Try::Later,
+            Start::Messages if self.knows_of(now) => Try::Later,
             Start::Messages | Start::Doc | Start::Due(_) => self.may_try(person, first_ms, at),
             Start::Again(generation) => match now {
                 None if self.idle_since(*generation) && self.blocked.is_none() => {

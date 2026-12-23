@@ -149,7 +149,8 @@ async fn an_agent_whose_first_turn_never_came_gets_its_brief_after_a_restart() {
     let briefed = |r: &Restarted| {
         let all = r.asked.wren();
         all.iter()
-            .filter(|a| a.why == "you review" && a.standing.is_some())
+            .filter(|a| a.why.is_empty() && a.standing.is_some())
+            .filter(|a| a.session.is_none() && a.brief.as_deref() == Some("you review"))
             .count()
     };
     let r = Restarted::in_session("claude", None).await;
