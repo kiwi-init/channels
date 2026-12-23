@@ -62,7 +62,9 @@ export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | 
     saveComputers: (computers: ComputerView[]) => {
       const kept = new Set(computers.map((c) => c.machinePk));
       const gone = store.computers.filter((c) => !c.own && !kept.has(c.machinePk));
-      mutate((s) => (s.computers = [...s.computers.filter((c) => c.own && !kept.has(c.machinePk)), ...computers.map(publicComputer)]));
+      const own = store.computers.filter((c) => c.own);
+      const others = computers.filter((c) => !own.some((o) => o.machinePk === c.machinePk));
+      mutate((s) => (s.computers = [...own, ...others.map(publicComputer)]));
       unpair(gone);
     },
     forgetComputer: (machinePk: string) => {
