@@ -1887,6 +1887,50 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test(flavor = "current_thread")]
+    async fn a_new_agent_keeps_its_role_while_the_end_of_the_one_before_is_still_noted() {
+        use crate::cmds::spawn::{note_spawned, role_here};
+        let desk = desk().await;
+        let role = || role_here(&desk.home, "main", "fox");
+        desk.start().await.unwrap();
+        note_spawned(&desk.home, "main", "fox", "bee", Some("security"));
+        let seat = desk.d.shared.session("main", "fox").unwrap();
+        let slow_relay = seat.lock().await;
+        let ask = params(
+            &["agent", "end"],
+            json!({ "_": ["fox"], "channel": "main" }),
+            &desk.proj,
+            desk.env.clone(),
+        );
+        let shared = desk.d.shared.clone();
+        let mut end = std::pin::pin!(crate::builtin::cmd(&shared, &ask));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while role().is_some() {
+            assert!(Instant::now() < deadline, "the role waits for the relay");
+            assert!(
+                tokio::time::timeout(Duration::from_millis(20), &mut end)
+                    .await
+                    .is_err()
+            );
+        }
+        note_spawned(&desk.home, "main", "fox", "bee", Some("docs"));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), &mut end)
+                .await
+                .is_err()
+        );
+        drop(slow_relay);
+        let ended = tokio::time::timeout(Duration::from_secs(60), end)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(ended["data"]["ended"], "fox");
+        assert_eq!(role().as_deref(), Some("docs"));
+        desk.close().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
     async fn a_restart_refuses_a_folder_that_holds_another_project() {
         let desk = desk().await;
         git(&desk.proj, &["init", "-q"]);
