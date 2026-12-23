@@ -690,7 +690,8 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
                         None,
                         now_ms(),
                         "kiwi",
-                        None,
+                        crate::cmds::spawn::role_here(&shared.home, &req.alias, &req.name)
+                            .as_deref(),
                     );
                     let latest_head = s.head().await.unwrap_or(0);
                     (latest_head.max(0) as u64, lead, brief)

@@ -173,6 +173,7 @@ const day = (at: number): string => new Date(at).toLocaleDateString(undefined, {
 
 function notices(account: Account): string {
   return join([
+    ...(account.listNotes ?? []).map((n) => note(say(n === "split" ? "settings.computers.list.split" : "settings.computers.list.refused"))),
     account.forgotHere ? note(say("settings.computers.forgot.here", { who: account.forgotHere.by })) : "",
     ...(account.forgotten ?? []).map((f) => note(say("settings.computers.forgot", { who: f.by, device: f.label, day: day(f.at) }))),
   ])
@@ -387,7 +388,7 @@ export function ComputersPage() {
 
   const md = join([
     `# ${esc(t("settings.settings.computers"))}`,
-    !devices.length && account.forgotHere ? notices(account) : "",
+    !devices.length && (account.forgotHere || account.listNotes?.length) ? notices(account) : "",
     devices.length
       ? join([field("signed-in-head"), notices(account), deviceRows(devices, now, heldById, renewed, forgetting?.row.id ?? null, a, hooks), `## ${esc(t("settings.computers.paired"))}`])
       : "",

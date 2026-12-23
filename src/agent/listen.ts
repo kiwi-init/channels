@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import type * as Scoped from "effect/Scope";
 import { Channel, eachLive, QUIET_DROP_MS, reason, type ChannelGone, type Live, type Refused } from "@kiwi/core/client.ts";
-import { Cache, Cursor, Keystore } from "../config.ts";
+import { Cursor, Keystore } from "../config.ts";
 import { daemonPresence, daemonSeat } from "../daemon/rpc.ts";
 import { isReach, PROTOCOL_VERSION, type Message, type Presence } from "@kiwi/core/protocol.ts";
 import { addMarks, type Marks } from "@kiwi/core/receipts.ts";
@@ -13,7 +13,7 @@ import { Rejected } from "@kiwi/core/refusals.ts";
 import { TOO_MANY_REQUESTS } from "@kiwi/core/sas.ts";
 import type { ChannelState } from "@kiwi/core/state.ts";
 import { isWakeVia, viaOf } from "@kiwi/core/wake.ts";
-import { holding, isAnswer, MARK_EVERY_MS, type Agent, type Delivery, type Hearing } from "./shared.ts";
+import { asKept, holding, isAnswer, MARK_EVERY_MS, type Agent, type Delivery, type Hearing } from "./shared.ts";
 import { SessionState } from "./state.ts";
 import { narrows } from "./wants.ts";
 
@@ -37,7 +37,6 @@ export class SessionListen extends SessionState {
       const reached = yield* this.reach(status);
       const since = reached.since;
       let { messages, state } = reached;
-      const cache = yield* Cache;
       const cursor = yield* Cursor;
       const seen = yield* cursor.seen(this.alias, this.me);
       const aside = <E, R2>(e: Effect.Effect<unknown, E, R2>) => Effect.forkScoped(Effect.ignoreCause(e));
@@ -54,14 +53,14 @@ export class SessionListen extends SessionState {
         Effect.gen({ self: this }, function* () {
           if (m.seq > (messages.at(-1)?.seq ?? 0)) {
             messages = [...messages, m];
-            yield* cache.append(this.cfg.roomId, [m]);
+            yield* this.keepHeard(m);
             state = yield* this.foldState(messages, yield* this.members());
             if (state.trust.get(m.seq) === "forged") state = yield* this.foldState(messages, yield* this.members(true));
           }
           const fresh = !seen.has(m.seq);
           const wanted = fresh && this.wants(m, state, opts);
           if (wanted && (yield* lost)) return;
-          const delivered = wanted && (yield* onMessage(m, state)) !== false;
+          const delivered = wanted && (yield* onMessage(asKept(m, state), state)) !== false;
           if (delivered) readTo = m.seq;
           if (fresh && !delivered && (wanted || (narrowed && this.wants(m, state)))) held = true;
           if (yield* lost) return;

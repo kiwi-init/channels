@@ -333,7 +333,7 @@ export const messageCommands: Record<string, Command> = {
         if (!Number.isInteger(n) || n < 0) return yield* die(`-n takes a number of messages, like -n 30`);
         if (n === 0) return;
         const shown = (yield* s.earlier(held, n, visible)).filter(visible);
-        for (const m of shown.slice(-n)) out(render(m, state));
+        for (const m of shown.slice(-n)) out(render(asKept(m, state), state));
         const at = room === undefined || room === GENERAL_ROOM ? docPlaceOf(state, task === undefined ? {} : { task }) : null;
         if (!at || opt.json) return;
         const doc = yield* s.docText(at, LOG_DOC_MS, true).pipe(Effect.orElseSucceed(() => null));

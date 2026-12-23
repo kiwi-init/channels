@@ -1,7 +1,9 @@
 #![allow(unsafe_code)]
 
+use crate::lock::Alive;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_SUCCESS, FILETIME, GetLastError, HANDLE, STILL_ACTIVE,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, ERROR_SUCCESS, FILETIME,
+    GetLastError, HANDLE, STILL_ACTIVE,
 };
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -23,28 +25,42 @@ enum Found {
     Running(Process),
     NotOurs,
     Nothing,
+    Unknown,
 }
 
 fn find(pid: u32) -> Found {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
-        return match unsafe { GetLastError() } {
-            ERROR_ACCESS_DENIED if pid % 4 == 0 => Found::NotOurs,
-            _ => Found::Nothing,
-        };
+        return refused(pid, unsafe { GetLastError() });
     }
-    let p = Process(handle);
-    let mut code = 0;
-    let known = unsafe { GetProcessId(p.0) == pid && GetExitCodeProcess(p.0, &mut code) != 0 };
-    if known && code == STILL_ACTIVE as u32 {
-        Found::Running(p)
-    } else {
-        Found::Nothing
+    look(pid, Process(handle))
+}
+
+fn refused(pid: u32, error: u32) -> Found {
+    match error {
+        ERROR_ACCESS_DENIED if pid % 4 == 0 => Found::NotOurs,
+        ERROR_INVALID_PARAMETER => Found::Nothing,
+        _ => Found::Unknown,
     }
 }
 
-pub fn running(pid: u32) -> bool {
-    !matches!(find(pid), Found::Nothing)
+fn look(pid: u32, p: Process) -> Found {
+    let mut code = 0;
+    match unsafe { GetProcessId(p.0) } {
+        0 => Found::Unknown,
+        id if id != pid => Found::Nothing,
+        _ if unsafe { GetExitCodeProcess(p.0, &mut code) } == 0 => Found::Unknown,
+        _ if code == STILL_ACTIVE as u32 => Found::Running(p),
+        _ => Found::Nothing,
+    }
+}
+
+pub fn alive(pid: u32) -> Alive {
+    match find(pid) {
+        Found::Running(_) | Found::NotOurs => Alive::Runs,
+        Found::Nothing => Alive::Gone,
+        Found::Unknown => Alive::Unknown,
+    }
 }
 
 pub fn started(pid: u32) -> Option<u64> {
@@ -88,6 +104,12 @@ pub fn chip() -> Option<String> {
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_HANDLE, ERROR_NOT_ENOUGH_MEMORY};
+    use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
+
+    fn running(pid: u32) -> bool {
+        alive(pid) == Alive::Runs
+    }
 
     fn said(program: &str, args: &[&str]) -> String {
         let out = Command::new(program)
@@ -118,7 +140,7 @@ mod tests {
         }
         child.kill().unwrap();
         child.wait().unwrap();
-        assert!(!running(child.id()));
+        assert_eq!(alive(child.id()), Alive::Gone);
         assert_eq!(started(child.id()), None);
         assert_eq!(start_by_powershell(child.id()), None);
     }
@@ -131,6 +153,23 @@ mod tests {
             assert_eq!(started(pid), None);
         }
         assert!(running(4), "the system's own process");
+    }
+
+    #[test]
+    fn a_question_that_fails_is_not_taken_for_a_process_that_is_gone() {
+        for error in [ERROR_NOT_ENOUGH_MEMORY, ERROR_INVALID_HANDLE] {
+            assert!(matches!(refused(8, error), Found::Unknown), "{error}");
+        }
+        assert!(matches!(refused(8, ERROR_ACCESS_DENIED), Found::NotOurs));
+        assert!(matches!(refused(9, ERROR_ACCESS_DENIED), Found::Unknown));
+        assert!(matches!(
+            refused(8, ERROR_INVALID_PARAMETER),
+            Found::Nothing
+        ));
+        let me = std::process::id();
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, me) };
+        assert!(!handle.is_null());
+        assert!(matches!(look(me, Process(handle)), Found::Unknown));
     }
 
     #[test]

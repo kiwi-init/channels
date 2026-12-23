@@ -2,6 +2,8 @@
 // It does not change anything. The checks are Effects that return their
 // findings, so tests can read them; printing is separate.
 
+import { LIST_NOTE_WORDS } from "@kiwi/core/list-notes.ts";
+import { listNotesHere } from "../list-notes.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { spawn } from "node:child_process";
@@ -242,6 +244,7 @@ export const checks = Effect.fn("Doctor.checks")(function* () {
   found.push(relayCheck.finding);
   if (relayCheck.clock) found.push(relayCheck.clock);
   found.push(checkPaired());
+  found.push(...(yield* Effect.promise(listNotesHere)).map((n): Finding => ({ ok: true, what: `devices  ${LIST_NOTE_WORDS[n]}` })));
   found.push(checkHooks());
   return found;
 });

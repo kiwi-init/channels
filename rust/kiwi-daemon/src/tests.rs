@@ -345,6 +345,39 @@ async fn socket_verbs_agents_schedules_leases() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn ending_an_agent_without_a_reason_forgets_its_role_or_says_that_it_could_not() {
+    use crate::cmds::spawn::{note_spawned, role_here};
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let work = tempfile::tempdir().unwrap();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let in_the_way = h.join(format!("agents/spawned.tmp{}", std::process::id()));
+    for fails in [false, true] {
+        let row = json!({ "channel": "main", "agent": "wren", "dir": work.path(), "harness": "none", "at": 1 });
+        let row = serde_json::from_value(row).unwrap();
+        d.shared.store.put_agent(&row).unwrap();
+        d.shared.host(&row);
+        note_spawned(h, "main", "wren", "bee", Some("security"));
+        if fails {
+            std::fs::create_dir(&in_the_way).unwrap();
+        }
+        let ask = kiwi_ipc::CmdParams {
+            path: vec!["agent".into(), "end".into()],
+            args: json!({ "_": ["wren"] }).as_object().cloned().unwrap(),
+            cwd: work.path().to_path_buf(),
+            ..Default::default()
+        };
+        let ended = crate::builtin::cmd(&d.shared, &ask).await.unwrap().unwrap();
+        let text = ended["text"].as_str().unwrap();
+        assert!(text.starts_with("ended wren"), "{text}");
+        assert_eq!(text.contains("its record stays"), fails, "{text}");
+        let left = role_here(h, "main", "wren");
+        assert_eq!(left.as_deref(), fails.then_some("security"));
+    }
+    d.shared.stop();
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn agents_come_back_after_a_restart() {
     let home = tempfile::tempdir().unwrap();
     let h = home.path();

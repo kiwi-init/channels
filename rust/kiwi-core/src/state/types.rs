@@ -1773,4 +1773,6 @@ pub struct FoldBase {
     pub rules: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_only: Option<bool>,
 }

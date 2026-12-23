@@ -14,6 +14,9 @@ import type { Member, MemberInfo } from "@kiwi/core/membership.ts";
 import type { Persona } from "@kiwi/core/personality.ts";
 import { mintInvite } from "@kiwi/core/invite.ts";
 import { certifyMachine, claimComputer, provePerson, type MachineCert } from "@kiwi/core/person.ts";
+import { signRequest } from "@kiwi/core/auth.ts";
+import { sealSnapshot } from "@kiwi/core/snapshot.ts";
+import type { FoldBase } from "@kiwi/core/state.ts";
 import { checked, memoryBudget } from "./check.ts";
 
 /** A channel made the way the app makes one: the owner's record carries their person key. */
@@ -36,6 +39,17 @@ export async function setupChannel(relay: string, opts: { ownerName?: string; pe
   const info = { name: owner.name, kind: "human" as const, ...(opts.personInRecord === false ? {} : { person: person.pk }) };
   const { code, access } = await Channel.create(relay, owner, info, [], undefined, opts.human ?? null);
   return { relay, code, roomId: access.roomId, access, owner, person, ownerCh: new Channel(access, relay, owner) };
+}
+
+export async function storeSnapshot(s: OwnerSetup, base: FoldBase): Promise<number> {
+  const body = JSON.stringify({ snapshot: await sealSnapshot(s.owner, s.access, base) });
+  const res = await fetch(`${s.relay}/v1/rooms/${s.roomId}/snapshot`, {
+    method: "PUT",
+    headers: { "content-type": "application/json", authorization: `Bearer ${await signRequest(s.owner, s.roomId, "PUT", "/snapshot", body)}` },
+    body,
+  });
+  if (!res.ok) throw new Error(`the relay refused the snapshot: ${res.status} ${await res.text()}`);
+  return base.n;
 }
 
 /** A computer the person's app certified (what `kiwi login` stores as machine.json's cert). */

@@ -8,7 +8,9 @@ import { AgentSession, runAgent } from "../src/agent.ts";
 import { outgrownCache } from "../src/agent/state.ts";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { saveIdentity } from "../src/config.ts";
-import { keepBase, readBase } from "../src/config/cache.ts";
+import { changeCache, readBase } from "../src/config/cache.ts";
+
+const keepBase = (roomId: string, base: FoldBase) => changeCache(roomId, { kind: "keepBase", base });
 import * as Effect from "effect/Effect";
 import { fetchRelay, Relay } from "@kiwi/core/client.ts";
 import { newChannelKey, seal, type ChannelAccess } from "@kiwi/core/crypto.ts";
@@ -19,7 +21,7 @@ import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
 import { openSnapshot, sealSnapshot } from "@kiwi/core/snapshot.ts";
 import { fold, toRoster, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
-import { setupChannel } from "./owner.ts";
+import { setupChannel, storeSnapshot } from "./owner.ts";
 
 setDefaultTimeout(60_000);
 
@@ -386,7 +388,7 @@ describe("the relay keeps one snapshot per channel", () => {
         return n;
       };
       const before = bytes();
-      expect(await runAgent(s.ownerCh.fx.putSnapshot(base!))).toBe(5);
+      expect(await storeSnapshot(s, base!)).toBe(5);
       expect(bytes()).toBe(before + meta("snapshot").ct.length);
       expect(await runAgent(s.ownerCh.fx.snapshotAt())).toBe(5);
       expect(canonical(await runAgent(s.ownerCh.fx.snapshot()))).toBe(canonical(base));
@@ -722,7 +724,7 @@ describe("a base folded under older fold rules is set aside wherever the log can
     try {
       const task = await s.ownerCh.send("", { ev: { op: "task.add", title: "as the log says" } });
       await s.ownerCh.send("after");
-      await runAgent(s.ownerCh.fx.putSnapshot(await olderBase()));
+      await storeSnapshot(s, await olderBase());
       expect((await runAgent(s.ownerCh.fx.snapshot()))?.tasks[0]?.title).toBe("as older rules folded it");
       const { state } = await runAgent(cold("fresh").state());
       expect(state.tasks.get(task)?.title).toBe("as the log says");
@@ -739,7 +741,7 @@ describe("a base folded under older fold rules is set aside wherever the log can
       const before = await olderBase();
       const legacy = { ...before, rules: RULES_BEFORE_HELD_HEADS, askHeads: (before.askHeads ?? []).filter((h) => h.id !== held) };
       expect(olderRules(legacy)).toBe(true);
-      await runAgent(s.ownerCh.fx.putSnapshot(legacy));
+      await storeSnapshot(s, legacy);
       const { state } = await runAgent(cold("fresh").state());
       expect(state.askHeads.get(held)?.words).toBe("just simulate an ask");
       await s.ownerCh.send("one");
@@ -756,7 +758,7 @@ describe("a base folded under older fold rules is set aside wherever the log can
     const { s, done, olderBase } = await scene();
     try {
       const task = await s.ownerCh.send("", { ev: { op: "task.add", title: "as the log says" } });
-      await runAgent(s.ownerCh.fx.putSnapshot(await olderBase()));
+      await storeSnapshot(s, await olderBase());
       await s.ownerCh.send("one");
       await s.ownerCh.send("two");
       expect(await runAgent(s.ownerCh.fx.snapshotIfDue(1))).not.toBeNull();
@@ -775,7 +777,7 @@ describe("a base folded under older fold rules is set aside wherever the log can
       await s.ownerCh.send("one");
       await s.ownerCh.send("two");
       const older = await olderBase();
-      await runAgent(s.ownerCh.fx.putSnapshot(older));
+      await storeSnapshot(s, older);
       let sent = 0;
       while (sent < 40 && (await s.ownerCh.history(0)).first === 1) await s.ownerCh.send(`m${sent++} ${"x".repeat(300)}`);
       const first = (await s.ownerCh.history(0)).first ?? 0;
@@ -827,7 +829,7 @@ describe("a base folded under older fold rules is set aside wherever the log can
       const task = await s.ownerCh.send("", { ev: { op: "task.add", title: "as the log says" } });
       await s.ownerCh.send("after");
       const older = await olderBase();
-      await runAgent(s.ownerCh.fx.putSnapshot(older));
+      await storeSnapshot(s, older);
       keepBase(s.roomId, older);
       expect((await runAgent(cold("both").state())).state.tasks.get(task)?.title).toBe("as the log says");
       expect(readBase(s.roomId)).toBeNull();
