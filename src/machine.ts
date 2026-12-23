@@ -17,7 +17,7 @@ export interface EnrolledDevice {
   split?: ListSplit;
 }
 
-export type ListSplit = { kind: "open"; at: number; fork: string } | { kind: "past"; fork: string };
+type ListSplit = { kind: "open"; at: number; fork: string } | { kind: "past"; fork: string };
 
 export interface MachineFile {
   identity: Identity;
