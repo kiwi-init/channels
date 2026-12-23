@@ -96,29 +96,38 @@ pub fn serves(cfg: &Config, al: &str, ag: &str, session: &str, env: &Map<String,
     })
 }
 
-pub fn runs(cfg: &Config, al: &str, ag: &str, session: &str, procs: &dyn procs::Procs) -> bool {
+pub fn may_run(cfg: &Config, al: &str, ag: &str, session: &str, procs: &dyn procs::Procs) -> bool {
+    let ended = |of: &Map<String, Value>| {
+        pid_of(of).is_some_and(|pid| {
+            let known = s(of, "started").filter(|x| !x.is_empty());
+            !procs.alive(pid)
+                || matches!((procs.start(pid), known), (Some(now), Some(then)) if now != then)
+        })
+    };
     records_of(cfg, al, ag).iter().any(|b| {
         let hold = b.get("hold").and_then(Value::as_object);
         let key = hold.and_then(|h| s(h, "key"));
         let names = s(b, "session") == Some(session)
             || key.is_some_and(|k| session.strip_prefix("seat-") == Some(k));
-        let held = hold.map(|h| !holder_gone(h, procs));
-        let up = pid_of(b).map(|_| process_gone(b, procs) != Some(true));
-        names && [held, up].iter().flatten().max() != Some(&false)
+        let held = hold.is_some_and(|h| {
+            let holder = h.get("holder").and_then(Value::as_object);
+            holder.is_none_or(|x| !ended(x))
+        });
+        names && (held || !ended(b) && (pid_of(b).is_some() || hold.is_none()))
     })
 }
 
-fn holder_gone(hold: &Map<String, Value>, procs: &dyn procs::Procs) -> bool {
+fn holder_gone(hold: &Map<String, Value>, ctx: &Ctx) -> bool {
     let Some(holder) = hold.get("holder").and_then(Value::as_object) else {
         return false;
     };
     let Some(pid) = pid_of(holder) else {
         return true;
     };
-    if !procs.alive(pid) {
+    if !ctx.tree.procs.alive(pid) {
         return true;
     }
-    match procs.start(pid) {
+    match ctx.tree.procs.start(pid) {
         Some(started) => Some(started.as_str()) != s(holder, "started"),
         None => false,
     }
@@ -126,7 +135,7 @@ fn holder_gone(hold: &Map<String, Value>, procs: &dyn procs::Procs) -> bool {
 
 fn held_away(b: &Binding, ctx: &Ctx) -> bool {
     match b.get("hold").and_then(Value::as_object) {
-        Some(hold) => !holds_seat(b, ctx.env) && !holder_gone(hold, ctx.tree.procs),
+        Some(hold) => !holds_seat(b, ctx.env) && !holder_gone(hold, ctx),
         None => false,
     }
 }
@@ -345,18 +354,18 @@ fn same_process(ctx: &Ctx, b: &Binding, who: &Here) -> bool {
 }
 
 /// Some(true) gone, Some(false) runs, None can't tell.
-fn process_gone(b: &Binding, procs: &dyn procs::Procs) -> Option<bool> {
+fn process_gone(ctx: &Ctx, b: &Binding) -> Option<bool> {
     let pid = pid_of(b)?;
-    if !procs.alive(pid) {
+    if !ctx.tree.procs.alive(pid) {
         return Some(true);
     }
     s(b, "started")
         .filter(|x| !x.is_empty())
-        .map(|st| procs.start(pid).as_deref() != Some(st))
+        .map(|st| ctx.tree.procs.start(pid).as_deref() != Some(st))
 }
 
 fn process_running(ctx: &Ctx, b: &Binding) -> bool {
-    pid_of(b).is_some() && process_gone(b, ctx.tree.procs) != Some(true)
+    pid_of(b).is_some() && process_gone(ctx, b) != Some(true)
 }
 
 fn is_pid_session(s: &str) -> bool {

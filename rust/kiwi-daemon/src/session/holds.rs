@@ -762,7 +762,7 @@ impl Session {
         let (home, alias, me) = (self.home.clone(), self.alias.clone(), self.me().to_string());
         crate::codex_queue::on_blocking_pool(move || {
             cfgf::load(&home)
-                .is_ok_and(|cfg| !seats::runs(&cfg, &alias, &me, &session, &procs::System))
+                .is_ok_and(|cfg| !seats::may_run(&cfg, &alias, &me, &session, &procs::System))
         })
         .await
         .unwrap_or(false)

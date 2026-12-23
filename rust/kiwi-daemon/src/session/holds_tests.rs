@@ -801,35 +801,41 @@ async fn commits_after_a_deleted_task_stay_recoverable_until_their_session_ends(
 }
 
 #[test]
-fn a_session_runs_while_its_seat_or_its_process_does() {
-    let me = std::process::id();
-    let started = procs::Procs::start(&procs::System, me);
-    let live = json!({ "pid": me, "started": started });
-    let dead = json!({ "pid": me, "started": "another process" });
-    let runs = |more: Value| {
+fn a_session_has_ended_only_when_its_seat_and_its_process_are_known_to_be_gone() {
+    let mut procs = procs::fake::FakeProcs::default()
+        .with(41, 1, "agent")
+        .with(42, 1, "agent");
+    procs.table.get_mut(&42).unwrap().3 = None;
+    let may_run = |more: &Value| {
         let mut bind = json!({ "alias": "ch", "as": "ann", "session": "ann1" });
         let more = more.as_object().unwrap().clone();
         bind.as_object_mut().unwrap().extend(more);
         let cfg = json!({ "bindings": { "/w": bind } });
-        seats::runs(
-            cfg.as_object().unwrap(),
-            "ch",
-            "ann",
-            "ann1",
-            &procs::System,
-        )
+        seats::may_run(cfg.as_object().unwrap(), "ch", "ann", "ann1", &procs)
     };
-    assert!(runs(json!({})));
-    assert!(runs(live.clone()));
-    assert!(!runs(dead.clone()));
-    assert!(!runs(json!({ "session": "ann2" })));
+    let live = json!({ "pid": 41, "started": "s41" });
+    let reused = json!({ "pid": 41, "started": "s40" });
+    let dead = json!({ "pid": 43, "started": "s43" });
+    let start_unread = json!({ "pid": 42, "started": "s42" });
+    let start_unwritten = json!({ "pid": 41 });
+    assert!(may_run(&json!({})));
+    assert!(!may_run(&json!({ "session": "ann2" })));
     let hold = |holder: &Value| json!({ "hold": { "key": "k", "holder": holder } });
-    assert!(runs(hold(&live)));
-    assert!(!runs(hold(&dead)));
-    let mut between_turns = hold(&live);
-    between_turns["pid"] = dead["pid"].clone();
-    between_turns["started"] = dead["started"].clone();
-    assert!(runs(between_turns));
+    for (process, runs) in [
+        (&live, true),
+        (&start_unread, true),
+        (&start_unwritten, true),
+        (&reused, false),
+        (&dead, false),
+    ] {
+        assert_eq!(may_run(process), runs, "{process}");
+        assert_eq!(may_run(&hold(process)), runs, "holder {process}");
+        let mut between_turns = hold(process);
+        between_turns["pid"] = dead["pid"].clone();
+        between_turns["started"] = dead["started"].clone();
+        assert_eq!(may_run(&between_turns), runs, "holder {process}");
+    }
+    assert!(may_run(&json!({ "hold": { "key": "k" } })));
 }
 
 #[tokio::test]
