@@ -414,10 +414,9 @@ impl Shared {
             .iter()
             .filter_map(|(_, l)| l["session"].as_str().map(str::to_string))
             .collect();
-        let home = self.home.clone();
-        tokio::task::spawn_blocking(move || {
-            hooks::prune::prune_hook_files(&home, std::time::SystemTime::now(), &sessions)
-        });
+        let stopping = || *self.stop_tx.borrow();
+        let now = std::time::SystemTime::now();
+        hooks::prune::prune_hook_files(&self.home, now, &sessions, &stopping);
     }
 
     pub(crate) fn folders_in_use(&self) -> Vec<PathBuf> {

@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 pub const EVERY: Duration = Duration::from_secs(24 * 3600);
 const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
 const LARGEST: u64 = 1024 * 1024;
+const MOST: usize = 5_000;
 
 static WRITING: Mutex<()> = Mutex::new(());
 
@@ -16,12 +17,18 @@ pub(crate) fn writing() -> MutexGuard<'static, ()> {
     WRITING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn prune_hook_files(home: &Path, now: SystemTime, sessions: &[String]) -> usize {
-    let held: Vec<String> = sessions
+pub fn prune_hook_files(
+    home: &Path,
+    now: SystemTime,
+    sessions: &[String],
+    stopping: &dyn Fn() -> bool,
+) -> usize {
+    let mut held: Vec<String> = sessions
         .iter()
         .filter(|s| !s.is_empty())
         .map(|s| encode_uri_component(s))
         .collect();
+    held.extend(slot_sessions(&home.join("listen-hooks")));
     let mut pruned = 0;
     for kind in ["listen-hooks", "hook-state"] {
         let path = home.join(kind);
@@ -32,6 +39,9 @@ pub fn prune_hook_files(home: &Path, now: SystemTime, sessions: &[String]) -> us
             continue;
         };
         for e in entries.flatten() {
+            if pruned >= MOST || stopping() {
+                return pruned;
+            }
             let name = e.file_name();
             let Some(name) = name.to_str() else {
                 continue;
@@ -47,6 +57,42 @@ pub fn prune_hook_files(home: &Path, now: SystemTime, sessions: &[String]) -> us
         }
     }
     pruned
+}
+
+fn slot_sessions(listen_hooks: &Path) -> Vec<String> {
+    let Some(folder) = Folder::open(listen_hooks) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for e in std::fs::read_dir(listen_hooks)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let parts: Vec<&str> = name.split('.').collect();
+        let (Some(last), true) = (parts.last(), parts.len() >= 3) else {
+            continue;
+        };
+        let pid = folder
+            .read(name)
+            .filter(|text| !ours("listen-hooks", name, text))
+            .and_then(|text| text.trim().parse().ok());
+        if pid.is_some_and(may_run) {
+            out.push(name.to_string());
+            out.push(parts[2..].join("."));
+            out.push(last.to_string());
+        }
+    }
+    out.retain(|s| !s.is_empty());
+    out
+}
+
+fn may_run(pid: u32) -> bool {
+    cfg!(not(unix)) || crate::lock::running(pid)
 }
 
 struct Folder {
@@ -124,9 +170,20 @@ impl Folder {
 impl Folder {
     fn read_old(&self, name: &str, now: SystemTime) -> Option<String> {
         let file = self.file(name)?;
+        let written = file.metadata().ok()?.modified().ok()?;
+        if now.duration_since(written).ok()? <= KEEP {
+            return None;
+        }
+        Folder::text(file)
+    }
+
+    fn read(&self, name: &str) -> Option<String> {
+        Folder::text(self.file(name)?)
+    }
+
+    fn text(file: File) -> Option<String> {
         let m = file.metadata().ok()?;
-        let age = now.duration_since(m.modified().ok()?).ok()?;
-        if !m.is_file() || m.len() > LARGEST || age <= KEEP {
+        if !m.is_file() || m.len() > LARGEST {
             return None;
         }
         let mut text = String::new();
@@ -278,7 +335,7 @@ mod tests {
 
     fn prune(home: &Path, sessions: &[&str]) -> usize {
         let sessions: Vec<String> = sessions.iter().map(|s| s.to_string()).collect();
-        prune_hook_files(home, SystemTime::now(), &sessions)
+        prune_hook_files(home, SystemTime::now(), &sessions, &|| false)
     }
 
     #[test]
@@ -312,8 +369,11 @@ mod tests {
         assert_eq!(left(home.path()).len(), 5);
         assert_eq!(prune(home.path(), &[]), 0);
         let later = SystemTime::now() + OLD;
-        assert_eq!(prune_hook_files(home.path(), later, &["s/1".into()]), 0);
-        assert_eq!(prune_hook_files(home.path(), later, &[]), 5);
+        assert_eq!(
+            prune_hook_files(home.path(), later, &["s/1".into()], &|| false),
+            0
+        );
+        assert_eq!(prune_hook_files(home.path(), later, &[], &|| false), 5);
     }
 
     #[test]
@@ -364,6 +424,38 @@ mod tests {
         let mut stay = KINDS.map(|(f, _)| f.replace("SESSION", "busy"));
         stay.sort();
         assert_eq!(left(home.path()), stay);
+    }
+
+    #[test]
+    fn a_live_older_slot_protects_its_whole_session() {
+        let home = tempfile::tempdir().unwrap();
+        for (file, text) in KINDS {
+            write(home.path(), &file.replace("SESSION", "busy"), text, OLD);
+            write(home.path(), &file.replace("SESSION", "gone"), text, OLD);
+        }
+        let pid = std::process::id().to_string();
+        write(home.path(), "listen-hooks/main.wren.busy", &pid, OLD);
+        assert_eq!(prune(home.path(), &[]), KINDS.len());
+        let mut stay = KINDS.map(|(f, _)| f.replace("SESSION", "busy")).to_vec();
+        stay.push("listen-hooks/main.wren.busy".into());
+        stay.sort();
+        assert_eq!(left(home.path()), stay);
+    }
+
+    #[test]
+    fn a_stopping_daemon_ends_the_clean_up_at_the_next_file() {
+        let home = tempfile::tempdir().unwrap();
+        for (file, text) in KINDS {
+            write(home.path(), &file.replace("SESSION", "s"), text, OLD);
+        }
+        let asked = std::cell::Cell::new(0);
+        let stopping = || {
+            asked.set(asked.get() + 1);
+            asked.get() > 2
+        };
+        let now = SystemTime::now();
+        assert_eq!(prune_hook_files(home.path(), now, &[], &stopping), 2);
+        assert_eq!(left(home.path()).len(), KINDS.len() - 2);
     }
 
     #[test]

@@ -23,6 +23,7 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
     let mut seats_at = Instant::now() + SEATS;
     let mut running_at = Instant::now();
     let mut prune_at = Instant::now() + SWEEP;
+    let mut pruning: Option<tokio::task::JoinHandle<()>> = None;
     let mut told: Vec<(std::path::PathBuf, String)> = Vec::new();
     loop {
         let now = now_ms();
@@ -65,7 +66,13 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
         }
         if t >= prune_at {
             prune_at = t + crate::hooks::prune::EVERY;
-            shared.prune_hook_files();
+            if pruning.as_ref().is_none_or(|p| p.is_finished()) {
+                let (shared, lock) = (shared.clone(), lock.clone());
+                pruning = Some(tokio::task::spawn_blocking(move || {
+                    shared.prune_hook_files();
+                    drop(lock);
+                }));
+            }
         }
         if t >= sweep_at {
             sweep_at = t + SWEEP;
