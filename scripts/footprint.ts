@@ -657,6 +657,29 @@ function fileBytes(dir: string): number {
   return names(dir).reduce((sum, name) => sum + fileBytes(path.join(dir, name)), 0);
 }
 
+export interface LeftFile {
+  path: string;
+  bytes: number;
+  written: string;
+}
+
+export function filesLeft(at: string): LeftFile[] {
+  const st = fs.lstatSync(at, { throwIfNoEntry: false });
+  if (!st) return [];
+  if (!st.isDirectory()) return [{ path: at, bytes: st.blocks * 512, written: st.mtime.toISOString() }];
+  return names(at)
+    .flatMap((name) => filesLeft(path.join(at, name)))
+    .sort((a, b) => b.bytes - a.bytes);
+}
+
+export function biggestLeft(home: string, files: readonly LeftFile[], most = 10): string[] {
+  const kb = (bytes: number): number => Math.round(bytes / 1024);
+  const listed = files.slice(0, most).map((f) => `Left after the uninstall: ${kb(f.bytes)} KB in \`${f.path.replace(home, "~")}\`, written ${f.written}.`);
+  const rest = files.slice(most);
+  if (!rest.length) return listed;
+  return [...listed, `Left after the uninstall: ${kb(rest.reduce((sum, f) => sum + f.bytes, 0))} KB in ${rest.length} smaller files, all named in footprint.json.`];
+}
+
 export function leftAfterUninstall(home: string): { path: string; bytes: number }[] {
   const rows: { path: string; bytes: number }[] = [];
   for (const side of ["Local", "Roaming"]) {
@@ -789,6 +812,7 @@ async function main(): Promise<void> {
   const skip = [project];
   let app: ChildProcess | null = null;
   let macBundle = "";
+  let afterUninstall: LeftFile[] = [];
   const snap = (): Promise<Proc[]> => scan(home, stubDir, root);
 
   const kiwi = async (args: string[], env: Record<string, string> = {}, cwd = project): Promise<{ code: number; out: string; err: string }> => {
@@ -807,6 +831,8 @@ async function main(): Promise<void> {
       const kept = leftAfterUninstall(home);
       measured["install.left_after_uninstall_mb"] = mb(kept.reduce((sum, r) => sum + r.bytes, 0));
       for (const r of kept) notes.push(`Uninstalling left ${mb(r.bytes)} MB in \`${r.path.replace(home, "~")}\`.`);
+      afterUninstall = kept.flatMap((r) => filesLeft(r.path)).sort((a, b) => b.bytes - a.bytes);
+      notes.push(...biggestLeft(home, afterUninstall));
     }
     for (const p of await snap()) {
       try {
@@ -1207,7 +1233,7 @@ async function main(): Promise<void> {
   if (values.out) {
     fs.mkdirSync(values.out, { recursive: true });
     fs.writeFileSync(path.join(values.out, "footprint.md"), text);
-    fs.writeFileSync(path.join(values.out, "footprint.json"), JSON.stringify({ version: VERSION, measured, findings, notes }, null, 2));
+    fs.writeFileSync(path.join(values.out, "footprint.json"), JSON.stringify({ version: VERSION, measured, findings, notes, afterUninstall }, null, 2));
   }
   if (process.env["GITHUB_STEP_SUMMARY"]) fs.appendFileSync(process.env["GITHUB_STEP_SUMMARY"], text + "\n");
   process.exit(findings.some((f) => f.over) ? 1 : 0);
