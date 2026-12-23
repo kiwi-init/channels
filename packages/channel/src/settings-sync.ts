@@ -22,19 +22,18 @@ export function settingsSync(state: Pick<ChannelState, "repos" | "charter" | "ro
 }
 
 export async function syncSettings(
-  ch: Pick<ChannelLink, "setGithubRepos" | "setRepos" | "setCharter" | "setRooms" | "guard" | "rooms">,
+  ch: Pick<ChannelLink, "setGithubRepos" | "setRepos" | "setCharter" | "setRooms">,
   state: Pick<ChannelState, "repos" | "charter" | "rooms" | "head">,
   guard: GuardFloor | null,
   rooms: RoomsFloor | null,
-): Promise<{ guard: GuardFloor | null; rooms: RoomsFloor | null } | null> {
+): Promise<boolean> {
   const plan = settingsSync(state, guard, rooms);
-  if (!plan.repos && !plan.charter && !plan.rooms) return null;
+  if (!plan.repos && !plan.charter && !plan.rooms) return false;
   if (plan.repos) {
     await ch.setGithubRepos(plan.repos.list);
     await ch.setRepos(plan.repos);
   }
   if (plan.charter) await ch.setCharter(plan.charter);
   if (plan.rooms) await ch.setRooms(plan.rooms);
-  const [g, r] = await Promise.all([ch.guard(), ch.rooms()]);
-  return { guard: g, rooms: r };
+  return true;
 }

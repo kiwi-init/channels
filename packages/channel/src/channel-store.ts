@@ -125,6 +125,23 @@ const merged = (prev: Message[], more: Message[]) => {
   return [...prev, ...more.filter((m) => !seen.has(m.seq))].sort((a, b) => a.seq - b.seq);
 };
 
+const inTurn = <T>(load: () => Promise<T>): (() => Promise<T>) => {
+  let running: Promise<T> | null = null;
+  let next: Promise<T> | null = null;
+  const start = (): Promise<T> => {
+    const mine = load();
+    const ended = () => void (running = null);
+    running = mine;
+    void mine.then(ended, ended);
+    return mine;
+  };
+  const again = (): Promise<T> => {
+    next = null;
+    return start();
+  };
+  return () => next ?? (running ? (next = running.then(again, again)) : start());
+};
+
 export class ChannelStore {
   readonly ch: ChannelLink;
   readonly handle: ReadonlySignal<ChannelHandle>;
@@ -175,8 +192,6 @@ export class ChannelStore {
   private guardIn = false;
   private roomsIn = false;
   private closed = false;
-  private rosterLoad: Promise<boolean> | null = null;
-  private rosterAgain: Promise<boolean> | null = null;
   private snapshotNext = nextSnapshotTry(0, 0);
   private snapshotBusy = false;
   private checksBusy = false;
@@ -378,7 +393,7 @@ export class ChannelStore {
     }
   };
 
-  refreshRequests = async (): Promise<void> => {
+  refreshRequests = inTurn(async (): Promise<void> => {
     if (!this.ch.isOwner) return;
     try {
       const lead = this.state.value.lead;
@@ -387,14 +402,14 @@ export class ChannelStore {
     } catch (err) {
       this.onGone(err);
     }
-  };
+  });
 
   open(): () => void {
     this.closed = false;
     const stops = [
       effect(() => this.keepWarm()),
       effect(() => this.keepSealed()),
-      on(this.infoAt, () => this.readInfo()),
+      on(this.infoAt, () => void this.readInfo()),
       this.follow(),
       on(this.trimDue, (due) => (due < 0 ? undefined : this.trimSoon())),
       on(this.rosterDue, (due) => (due ? this.retryRoster() : undefined)),
@@ -464,19 +479,7 @@ export class ChannelStore {
     };
   }
 
-  private loadRoster(): Promise<boolean> {
-    if (this.rosterLoad)
-      return (this.rosterAgain ??= this.rosterLoad.then(() => {
-        this.rosterAgain = null;
-        return this.loadRoster();
-      }));
-    const load = this.askRoster();
-    this.rosterLoad = load;
-    void load.then(() => (this.rosterLoad = null));
-    return load;
-  }
-
-  private async askRoster(): Promise<boolean> {
+  private readonly loadRoster = inTurn(async (): Promise<boolean> => {
     if (this.closed) return false;
     try {
       const next = await this.ch.members();
@@ -488,7 +491,7 @@ export class ChannelStore {
       if (!this.closed) this.onGone(err);
       return false;
     }
-  }
+  });
 
   private keepWarm(): void {
     if (this.gone.value) return dropWarm(this.code);
@@ -531,29 +534,30 @@ export class ChannelStore {
     return () => clearTimeout(t);
   }
 
-  private readInfo(): void {
-    void this.ch
+  private readonly readInfo = inTurn(async (): Promise<void> => {
+    const title = this.ch
       .title()
       .then((name) => {
         const stored = loadMember(this.code);
         if (name && stored && stored.name !== name) void renameChannel(this.code, name);
       })
       .catch(() => {});
-    void this.ch.guard().then(
+    const guard = this.ch.guard().then(
       (g) => {
         this.guardIn = true;
         this.guardFloor.value = g;
       },
       () => {},
     );
-    void this.ch.rooms().then(
+    const rooms = this.ch.rooms().then(
       (r) => {
         this.roomsIn = true;
         this.roomsFloor.value = r;
       },
       () => {},
     );
-  }
+    await Promise.all([title, guard, rooms]);
+  });
 
   private follow(): () => void {
     if (this.human === null) return () => {};
@@ -715,7 +719,7 @@ export class ChannelStore {
           this.marks.value = addMarks(this.marks.peek(), ev.reads, ev.snapshot);
           return;
         case "Info":
-          this.infoAt.value = Date.now();
+          this.infoAt.value = this.infoAt.peek() + 1;
           window.dispatchEvent(new CustomEvent(ICON_LIVE, { detail: this.code }));
           return;
         case "Checkpoint":
@@ -869,12 +873,7 @@ export class ChannelStore {
     void import("./settings-sync.ts")
       .then((m) => m.syncSettings(this.ch, this.state.peek(), this.guardFloor.peek(), this.roomsFloor.peek()))
       .then(
-        (got) =>
-          got &&
-          batch(() => {
-            this.guardFloor.value = got.guard;
-            this.roomsFloor.value = got.rooms;
-          }),
+        (changed) => (changed ? this.readInfo() : undefined),
         () => {},
       )
       .finally(() => (this.syncing = false));

@@ -225,6 +225,64 @@ describe("a channel store", () => {
     close();
   });
 
+  test("a join request that was approved stays gone when an older answer comes in late", async () => {
+    const waiting = [{ id: "r-1", name: "calm-heron" }];
+    const asked: ((requests: object[]) => void)[] = [];
+    let held = false;
+    const r = relay(0, { owner: true, answers: { requests: () => (held ? new Promise<object[]>((answer) => asked.push(answer)) : waiting) } });
+    const { store, close } = await opened(r);
+    await until(() => store.handle.value.requests.length === 1);
+    held = true;
+    r.say({ _tag: "Request" });
+    await until(() => asked.length === 1);
+    const afterApproval = store.handle.value.refreshRequests();
+    await sleep(5);
+    asked[1]?.([]);
+    await sleep(5);
+    asked[0]!(waiting);
+    await until(() => asked.length === 2);
+    asked[1]!([]);
+    await afterApproval;
+    await sleep(5);
+    expect(store.handle.value.requests).toEqual([]);
+    close();
+  });
+
+  test("the channel's rules and rooms never go back to an older answer that comes in late", async () => {
+    const at = (since: number) => ({ guard: { charter: { text: `v${since}`, since }, hold: null, repos: null }, rooms: { list: [], since } });
+    const guards: ((guard: object) => void)[] = [];
+    const rooms: ((rooms: object) => void)[] = [];
+    let held = false;
+    const r = relay(0, {
+      answers: {
+        guard: () => (held ? new Promise<object>((answer) => guards.push(answer)) : at(1).guard),
+        rooms: () => (held ? new Promise<object>((answer) => rooms.push(answer)) : at(1).rooms),
+      },
+    });
+    const page = Object.getOwnPropertyDescriptor(globalThis, "window");
+    Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
+    const { store, close } = await opened(r);
+    await until(() => store.handle.value.state.charter?.text === "v1");
+    held = true;
+    r.say({ _tag: "Info" });
+    r.say({ _tag: "Info" });
+    if (page) Object.defineProperty(globalThis, "window", page);
+    else Reflect.deleteProperty(globalThis, "window");
+    await until(() => guards.length > 0);
+    await sleep(5);
+    guards[1]?.(at(3).guard);
+    rooms[1]?.(at(3).rooms);
+    await sleep(5);
+    guards[0]!(at(2).guard);
+    rooms[0]!(at(2).rooms);
+    await until(() => guards.length === 2);
+    guards[1]!(at(3).guard);
+    rooms[1]!(at(3).rooms);
+    await sleep(5);
+    expect(store.handle.value.state.charter?.text).toBe("v3");
+    close();
+  });
+
   test("a roster answer that comes after the store closed is dropped, and the keys are not rotated", async () => {
     let answer: (roster: Member[]) => void = () => {};
     let held = false;
