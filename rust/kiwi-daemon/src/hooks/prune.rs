@@ -84,14 +84,15 @@ fn slot_sessions(listen_hooks: &Path, stopping: &dyn Fn() -> bool) -> Option<Vec
         let (Some(last), true) = (parts.last(), parts.len() >= 3) else {
             continue;
         };
-        let pid = folder
-            .read(name)
-            .filter(|text| !ours("listen-hooks", name, text))
-            .and_then(|text| text.trim().parse().ok());
-        if pid.is_some_and(may_run) {
+        let Some(text) = folder.read(name) else {
+            continue;
+        };
+        if text.trim().parse().is_ok_and(may_run) {
             out.push(name.to_string());
             out.push(parts[2..].join("."));
-            out.push(last.to_string());
+            if !ours("listen-hooks", name, &text) {
+                out.push(last.to_string());
+            }
         }
     }
     out.retain(|s| !s.is_empty());
@@ -292,7 +293,7 @@ mod tests {
     const OLD: Duration = Duration::from_secs(7 * 24 * 3600 + 3600);
     const RECENT: Duration = Duration::from_secs(7 * 24 * 3600 - 3600);
 
-    const KINDS: [(&str, &str); 11] = [
+    const KINDS: [(&str, &str); 10] = [
         ("hook-state/SESSION.42.answering", "42"),
         ("hook-state/main.wren.SESSION.checkpoint-ask", "12:3,4:lead"),
         ("hook-state/main.wren.SESSION.listener-asks", "3"),
@@ -308,10 +309,6 @@ mod tests {
         ),
         ("listen-hooks/main.wren.SESSION.delivered", "7 0 main wren"),
         ("listen-hooks/main.wren.SESSION.t.delivered", "7 0"),
-        (
-            "listen-hooks/main.wren.SESSION.0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b01.pending",
-            "9",
-        ),
         (
             "listen-hooks/main.wren.SESSION.0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b02.pending",
             "9\nblock",
@@ -481,31 +478,45 @@ mod tests {
 
     #[test]
     fn a_live_older_slot_that_reads_like_a_pending_file_protects_its_session() {
-        let home = tempfile::tempdir().unwrap();
-        let slot = "listen-hooks/main.wren.s.draft.pending";
-        let pid = std::process::id().to_string();
-        write(home.path(), slot, &pid, OLD);
-        let theirs = [
-            ("hook-state/main.wren.s.draft.pending.persona", "none"),
-            (
-                "listen-hooks/main.wren.s.draft.pending.delivered",
-                "7 0 main wren",
-            ),
-            (
-                "listen-hooks/s.draft.pending.heard",
-                "{\"alias\":\"main\",\"as\":\"wren\",\"seq\":7}",
-            ),
-        ];
-        for (file, text) in theirs {
-            write(home.path(), file, text, OLD);
+        for part in ["draft", "0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b01"] {
+            let home = tempfile::tempdir().unwrap();
+            let session = format!("s.{part}.pending");
+            let slot = format!("listen-hooks/main.wren.{session}");
+            let pid = std::process::id().to_string();
+            write(home.path(), &slot, &pid, OLD);
+            let mut stay = vec![slot];
+            for (file, text) in KINDS {
+                let file = file.replace("SESSION", &session);
+                write(home.path(), &file, text, OLD);
+                stay.push(file);
+            }
+            let other = "listen-hooks/main.wren.s.delivered";
+            write(home.path(), other, "7 0 main wren", OLD);
+            assert_eq!(prune(home.path(), &[]), 1, "{part}");
+            stay.sort();
+            assert_eq!(left(home.path()), stay);
         }
-        let other = "listen-hooks/main.wren.s.delivered";
-        write(home.path(), other, "7 0 main wren", OLD);
-        assert_eq!(prune(home.path(), &[]), 1);
-        let mut stay = theirs.map(|(f, _)| f.to_string()).to_vec();
-        stay.push(slot.into());
-        stay.sort();
-        assert_eq!(left(home.path()), stay);
+    }
+
+    #[test]
+    fn a_pending_file_with_only_a_number_goes_once_no_such_process_can_run() {
+        let home = tempfile::tempdir().unwrap();
+        let file = "listen-hooks/main.wren.s.0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b01.pending";
+        write(home.path(), file, "999999999", OLD);
+        assert_eq!(prune(home.path(), &[]), usize::from(cfg!(unix)));
+    }
+
+    #[test]
+    fn a_pending_file_that_may_be_a_slot_does_not_keep_the_others() {
+        let home = tempfile::tempdir().unwrap();
+        let pid = std::process::id().to_string();
+        let unclear = "listen-hooks/main.wren.s.0b9f5a52-6c1e-4d0e-9a53-2f7c1d8e4b01.pending";
+        write(home.path(), unclear, &pid, OLD);
+        for (file, text) in KINDS {
+            write(home.path(), &file.replace("SESSION", "gone"), text, OLD);
+        }
+        assert_eq!(prune(home.path(), &[]), KINDS.len());
+        assert_eq!(left(home.path()), [unclear]);
     }
 
     #[test]
