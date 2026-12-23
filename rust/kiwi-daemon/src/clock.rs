@@ -22,12 +22,17 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
     let mut sweep_at = Instant::now() + SWEEP;
     let mut seats_at = Instant::now() + SEATS;
     let mut running_at = Instant::now();
+    let mut prune_at = Instant::now() + SWEEP;
     let mut told: Vec<(std::path::PathBuf, String)> = Vec::new();
     loop {
         let now = now_ms();
         let next_job = fire_due(&shared, now);
         let lease = shared.store.next_lock_expiry().ok().flatten();
-        let mut at = beat_at.min(sweep_at).min(seats_at).min(running_at);
+        let mut at = beat_at
+            .min(sweep_at)
+            .min(seats_at)
+            .min(running_at)
+            .min(prune_at);
         for ms in [next_job, lease].into_iter().flatten() {
             at = at
                 .min(Instant::now() + Duration::from_millis(ms.saturating_sub(now).max(0) as u64));
@@ -57,6 +62,10 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
                 crate::cmds::up::sample_running(&home, now_ms())
             })
             .await;
+        }
+        if t >= prune_at {
+            prune_at = t + crate::hooks::prune::EVERY;
+            shared.prune_hook_files().await;
         }
         if t >= sweep_at {
             sweep_at = t + SWEEP;

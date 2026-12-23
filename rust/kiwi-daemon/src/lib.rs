@@ -406,6 +406,26 @@ impl Shared {
         swept
     }
 
+    pub(crate) async fn prune_hook_files(&self) {
+        let sessions: Vec<String> = self
+            .held
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(_, l)| l["session"].as_str().map(str::to_string))
+            .collect();
+        let home = self.home.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            hooks::prune::prune_hook_files(
+                &home,
+                std::time::SystemTime::now(),
+                &sessions,
+                &lock::running,
+            )
+        })
+        .await;
+    }
+
     pub(crate) fn folders_in_use(&self) -> Vec<PathBuf> {
         self.agents
             .lock()
