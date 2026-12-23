@@ -218,6 +218,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_message_removed_before_it_was_read_is_handed_on_without_its_words() {
+        let ash = Identity::generate("ash");
+        let wren = Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let edit = |seq: i64, of: i64, body: &str| {
+            let ev = json!({"op": "msg.edit", "seq": of, "body": body});
+            signed(
+                &ash,
+                &key,
+                seq,
+                json!({"kind": "event", "to": ["wren"], "ev": ev}),
+            )
+        };
+        let envs = vec![
+            envelope(&ash, &key, 1, "@wren hello"),
+            signed(
+                &ash,
+                &key,
+                2,
+                json!({"body": "said by mistake", "to": ["wren"], "imgs": [{"name": "mistake.png", "mime": "image/png", "data": "QUJD"}]}),
+            ),
+            edit(3, 2, "said by mistake, twice"),
+            event(&ash, &key, 4, json!({"op": "msg.delete", "seq": 2})),
+            edit(5, 1, "@wren better words"),
+        ];
+        let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+        let (url, server) = relay_with(envs, members).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        let access = Access {
+            relay: url,
+            room: "ROOM".into(),
+            owner_pk: ash.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id: wren,
+        };
+        let mut session = Session::new("ch", dir.path().to_path_buf(), access);
+        store.cursor_write(dir.path(), "ch", "wren", 0).unwrap();
+        let unread = session
+            .unread(&store, 5_000, &Default::default())
+            .await
+            .unwrap();
+        let hook = |seq: i64| {
+            let m = unread.messages.iter().find(|m| m.seq == seq).unwrap();
+            kiwi_core::hook_text::answer::message_unread(m, "kiwi", &unread.state, "wren").line
+        };
+        for seq in [2, 3] {
+            assert!(hook(seq).contains("[deleted]"), "{}", hook(seq));
+            assert!(!hook(seq).contains("mistake"), "{}", hook(seq));
+        }
+        assert!(hook(5).contains("better words"), "{}", hook(5));
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn every_message_that_cannot_be_shown_is_refused_in_the_same_words() {
         let mut t = decided().await;
         let mut said = BTreeSet::new();

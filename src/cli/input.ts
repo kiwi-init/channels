@@ -8,11 +8,9 @@ import { args, opt } from "./args.ts";
 import { here } from "../seats.ts";
 import { noteHeard } from "../hooks/delivered.ts";
 import { loopDelivery } from "../hooks/loop-wait.ts";
-import { asKept } from "../agent/shared.ts";
 import { acting, die, Quit } from "./context.ts";
 
-export function render(said: Message, state?: ChannelState | null, delivered?: { mc: string }): string {
-  const m = state ? asKept(said, state) : said;
+export function render(m: Message, state?: ChannelState | null, delivered?: { mc: string }): string {
   if (acting.alias && acting.name) noteHeard(here().session, acting.alias, acting.name, [m.seq]);
   if (opt.json) return JSON.stringify({ ...m, ...(m.handoff ? { handoff: { vendor: m.handoff.vendor, expiresAt: m.handoff.expiresAt } } : {}), trust: state?.trust.get(m.seq) });
   const trust = state?.trust.get(m.seq);

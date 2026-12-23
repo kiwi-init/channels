@@ -2028,16 +2028,10 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .iter()
         .map(|m| {
             let trust = u.state.trust.get(&m.seq).copied();
-            let m = &as_kept(m.clone(), &u.state);
             kiwi_core::format::delivered_message(m, "channels", trust, Some(&u.state), Some(&me))
         })
         .collect();
-    let kept: Vec<_> = u
-        .messages
-        .iter()
-        .map(|m| as_kept(m.clone(), &u.state))
-        .collect();
-    let mut data = serde_json::to_value(&kept).map_err(|e| fail(e.to_string()))?;
+    let mut data = serde_json::to_value(&u.messages).map_err(|e| fail(e.to_string()))?;
     // A browser handoff's link is the person's alone: it stays out of every printed view.
     if let Some(list) = data.as_array_mut() {
         for m in list {
