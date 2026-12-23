@@ -3,7 +3,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 
-import { SETTLE_MS, useSettled } from "~/tasks/settled"
+import { SETTLE_MS } from "~/kit/hold"
+import { useSettled } from "~/tasks/settled"
 
 const container = () => ({
   nodeType: 1,
@@ -15,15 +16,24 @@ const container = () => ({
   ownerDocument: { addEventListener() {}, removeEventListener() {}, defaultView: { HTMLIFrameElement: class {}, document: { activeElement: null } } },
 })
 
-const saved = { window: Reflect.get(globalThis, "window"), act: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT") }
+const page = Object.assign(new EventTarget(), { visibilityState: "visible" })
+const show = (visibilityState: "visible" | "hidden") =>
+  act(async () => {
+    Object.assign(page, { visibilityState })
+    page.dispatchEvent(new Event("visibilitychange"))
+  })
+
+const saved = { window: Reflect.get(globalThis, "window"), document: Reflect.get(globalThis, "document"), act: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT") }
 
 beforeAll(() => {
   Reflect.set(globalThis, "window", globalThis)
+  Reflect.set(globalThis, "document", page)
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
 })
 
 afterAll(() => {
   Reflect.set(globalThis, "window", saved.window)
+  Reflect.set(globalThis, "document", saved.document)
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", saved.act)
 })
 
@@ -79,6 +89,57 @@ test("a change that has been on screen for a moment needs no extra press", async
   await view.render({ t: TWO })
   await view.passes(SETTLE_MS)
   expect(await view.press("t", TWO)).toBe(true)
+  await view.close()
+})
+
+test("time in a hidden window doesn't count, and coming back starts it again", async () => {
+  const view = await mounted({ t: ONE })
+  await show("hidden")
+  await view.render({ t: TWO })
+  await view.passes(SETTLE_MS * 5)
+  await show("visible")
+  expect(await view.press("t", TWO)).toBe(false)
+  expect(await view.press("t", TWO)).toBe(true)
+  await view.render({ t: ONE })
+  await view.passes(SETTLE_MS - 1)
+  await show("hidden")
+  await show("visible")
+  await view.passes(SETTLE_MS - 1)
+  expect(view.on("t")).toEqual(TWO)
+  await view.passes(1)
+  expect(view.on("t")).toEqual(ONE)
+  await view.close()
+})
+
+test("a refusal that comes while the window is hidden is no look either", async () => {
+  const view = await mounted({ t: ONE })
+  await view.render({ t: TWO })
+  await show("hidden")
+  expect(await view.press("t", TWO)).toBe(false)
+  await show("visible")
+  expect(await view.press("t", TWO)).toBe(false)
+  expect(await view.press("t", TWO)).toBe(true)
+  await view.close()
+})
+
+test("a refused press on one task is no look at another", async () => {
+  const view = await mounted({ t: ONE, u: ONE })
+  await view.render({ t: TWO, u: TWO })
+  expect(await view.press("t", TWO)).toBe(false)
+  expect(await view.press("u", TWO)).toBe(false)
+  expect(await view.press("t", TWO)).toBe(true)
+  expect(await view.press("u", TWO)).toBe(true)
+  await view.close()
+})
+
+test("a busy task doesn't hold up the others", async () => {
+  const view = await mounted({ t: ONE, u: ONE })
+  await view.render({ t: TWO, u: ONE })
+  await view.passes(SETTLE_MS - 1)
+  await view.render({ t: TWO, u: TWO })
+  await view.passes(1)
+  expect(view.on("t")).toEqual(TWO)
+  expect(view.on("u")).toEqual(ONE)
   await view.close()
 })
 

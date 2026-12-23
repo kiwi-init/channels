@@ -1,8 +1,7 @@
 import { join, resolve } from "node:path";
 import { chromium, type Locator, type Page } from "playwright-core";
 
-import { UNDO_HOLD_MS } from "../ui/src/kit/hold.ts";
-import { SETTLE_MS } from "../ui/src/tasks/settled.ts";
+import { SETTLE_MS, UNDO_HOLD_MS } from "../ui/src/kit/hold.ts";
 import { pageErrors } from "./page-errors.ts";
 import { serveDist } from "./serve-dist.ts";
 
@@ -97,7 +96,7 @@ const changed = async (page: Page, root: Locator, round: number) => {
     .first()
     .waitFor();
 };
-const refusals = (page: Page, round: number) => page.getByText(`T14 is with pixel now, with round ${round} open at`);
+const refusals = (page: Page, round: number) => page.getByText(`nothing was sent. T14 is now in round ${round} at`);
 const said = (l: Locator, state: "visible" | "hidden" = "visible") =>
   l
     .first()
@@ -114,12 +113,21 @@ interface Press {
   wait?: number;
 }
 
+const ended = (root: Locator, steps: number) =>
+  root
+    .locator(".tp-step.is-done, input[type=checkbox]:checked")
+    .nth(steps - 1)
+    .waitFor({ state: "attached", timeout: 3000 })
+    .then(
+      () => true,
+      () => false,
+    );
 const PALETTE_MS = UNDO_HOLD_MS + 1000;
 const approve: Press = { what: "Approve", target: (root) => button(root, "Approve").first(), counted: (root) => said(root.getByText(/round \d at/), "hidden") };
 const inPanel: Press[] = [
   { what: "Approve", target: (root) => button(root, "Approve"), counted: (root) => said(button(root, "Approve"), "hidden") },
   { what: "Mark done", target: (root) => button(root, "Mark done").first(), counted: (root) => said(button(root, "Reopen")) },
-  { what: "ending the landing step", target: (root) => root.getByText("Mark done", { exact: true }).nth(1), counted: (root) => said(root.getByText("Mark done", { exact: true }).nth(1), "hidden") },
+  { what: "ending the landing step", target: (root) => root.getByText("Mark done", { exact: true }).nth(1), counted: (root) => ended(root, 1) },
 ];
 
 const decide = async (page: Page, root: Locator, press: Press) => {
@@ -143,6 +151,63 @@ async function direct(screen: Screen, press: Press): Promise<void> {
     await decide(page, root, press);
     expect(await press.counted(root), `${at}: a second after the change a press counts at once`);
     expect((await refusals(page, 2).count()) === 0, `${at}: and nothing is refused`);
+  });
+}
+
+async function openedStep(screen: Screen): Promise<void> {
+  const at = `${screen.name}, a new step`;
+  await on(screen, async (page, root) => {
+    const end = root.getByText("Mark done", { exact: true }).nth(1);
+    const moved = page.getByText("at the step “Write the release note”");
+    await page.evaluate(() => window.dispatchEvent(new Event("demo:next-step")));
+    await page.clock.runFor(100);
+    await end.click();
+    expect(await said(moved), `${at}: ending a step that opened a moment ago is refused, and the note names the open step`);
+    expect(!(await ended(root, 2)), `${at}: the refused press decided nothing`);
+    await end.click();
+    expect(await ended(root, 2), `${at}: the next press counts`);
+  });
+}
+
+const seen = (page: Page, state: "visible" | "hidden") =>
+  page.evaluate((now) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => now });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, state);
+
+async function twoWindows(): Promise<void> {
+  const at = "two windows";
+  await on(PANEL, async (page, root) => {
+    await page.clock.resume();
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    const theirs = PANEL.root(other);
+    await theirs.getByText("round 1 at b81d07e55").first().waitFor();
+    await page.clock.pauseAt(Date.now() + 600_000);
+    await seen(page, "hidden");
+    await Promise.all([changed(page, root, 2), changed(other, theirs, 2)]);
+    await page.clock.runFor(SETTLE_MS);
+    await button(theirs, "Approve").click();
+    expect(await said(button(theirs, "Approve"), "hidden"), `${at}: the one that showed the change decides at once`);
+    await seen(page, "visible");
+    await button(root, "Approve").click();
+    expect(await said(refusals(page, 2)), `${at}: the hidden one refuses first`);
+    await button(root, "Approve").click();
+    expect(await said(button(root, "Approve"), "hidden"), `${at}: and then counts`);
+  });
+}
+
+async function away(screen: Screen, press: Press): Promise<void> {
+  const at = `${screen.name}, back from a hidden window`;
+  await on(screen, async (page, root) => {
+    await seen(page, "hidden");
+    await changed(page, root, 2);
+    await page.clock.runFor(SETTLE_MS * 10);
+    await seen(page, "visible");
+    await decide(page, root, press);
+    expect(await said(refusals(page, 2)), `${at}: a change made while away is not seen yet`);
+    await decide(page, root, press);
+    expect(await press.counted(root), `${at}: the next press counts`);
   });
 }
 
@@ -201,8 +266,24 @@ async function undoTime(): Promise<void> {
 }
 
 try {
-  await Promise.all([...inPanel.map((press) => direct(PANEL, press)), direct(NEEDS, approve), direct(PALETTE, { ...approve, wait: PALETTE_MS }), undoTime(), dialog(NEEDS, back)]);
-  await Promise.all([...inPanel.map((press) => direct(DETAIL, press)), ...boxes(fromMenu).map((box) => dialog(PANEL, box)), ...boxes(fromPage).map((box) => dialog(DETAIL, box))]);
+  await Promise.all([
+    ...inPanel.map((press) => direct(PANEL, press)),
+    direct(NEEDS, approve),
+    direct(PALETTE, { ...approve, wait: PALETTE_MS }),
+    undoTime(),
+    dialog(NEEDS, back),
+    openedStep(PANEL),
+    openedStep(DETAIL),
+    twoWindows(),
+  ]);
+  await Promise.all([
+    ...inPanel.map((press) => direct(DETAIL, press)),
+    ...boxes(fromMenu).map((box) => dialog(PANEL, box)),
+    ...boxes(fromPage).map((box) => dialog(DETAIL, box)),
+    ...inPanel.slice(0, 1).flatMap((press) => [away(PANEL, press), away(DETAIL, press)]),
+    away(NEEDS, approve),
+    away(PALETTE, { ...approve, wait: PALETTE_MS }),
+  ]);
 } finally {
   await browser.close();
   await server.stop(true);

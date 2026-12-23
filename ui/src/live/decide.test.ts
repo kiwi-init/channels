@@ -122,7 +122,7 @@ describe("a person's decision counts for what their screen showed", () => {
       expect(d.went()).toBe(false)
       expect(said).toHaveLength(1)
       expect(said[0]).toMatchObject({ tone: "error" })
-      expect(said[0]?.text).toContain("T2 is with mac now")
+      expect(said[0]?.text).toContain("T2 was reassigned and is now with mac.")
       sentAgain()
       expect(screen().onScreen).toMatchObject({ round: 2, at: SECOND })
       expect(d.press(makeActions(), screen().onScreen)).toBe(true)
@@ -142,7 +142,7 @@ describe("a person's decision counts for what their screen showed", () => {
       expect(d.went()).toBe(false)
       expect(said).toHaveLength(1)
       expect(said[0]).toMatchObject({ tone: "error" })
-      expect(said[0]?.text).toContain("T2 is with mac now")
+      expect(said[0]?.text).toContain("it was sent, but the channel refused it. T2 was reassigned and is now with mac.")
     })
 
     test(`${d.name}: with numbering off nothing extra is sent and a late press still counts`, async () => {
@@ -166,7 +166,7 @@ describe("a person's decision counts for what their screen showed", () => {
     post("win", { op: "task.update", task: TASK, state: "review", at: SECOND, on })
     show()
     expect(makeActions().approveTask("c1", TASK, true, old)).toBe(false)
-    expect(said[0]?.text).toContain(`round 2 open at ${SECOND.slice(0, 9)}`)
+    expect(said[0]?.text).toBe(`Not approved: nothing was sent. T2 is now in round 2 at ${SECOND.slice(0, 9)}. Check it and press again.`)
   })
 
   test("a screen that carries nothing is refused while numbering is on", () => {
@@ -174,16 +174,17 @@ describe("a person's decision counts for what their screen showed", () => {
     const length = log.length
     expect(makeActions().finishTask("c1", TASK, undefined)).toBe(false)
     expect(log).toHaveLength(length)
-    expect(said[0]?.text).toContain("no review round open")
+    expect(said[0]?.text).toContain("nothing was sent. T2 was reassigned and is now with win. Check it")
   })
 })
 
 describe("a landing step and closing without landing", () => {
-  const landing = () => {
+  const landing = (steps = [{ words: "deploy", by: "jow" }]) => {
     post("jow", { op: "numbered.set", on: true })
-    post("owl", { op: "task.add", title: "Work", owner: "win", review: "jow", steps: [{ words: "deploy", by: "jow" }] })
+    post("owl", { op: "task.add", title: "Work", owner: "win", review: "jow", steps })
     const on = post("win", { op: "task.hold", task: TASK, on: TASK, hold: "hold-one1", place: PLACE })
     post("win", { op: "task.update", task: TASK, state: "review", at: FIRST, on })
+    expect(screen().onScreen).toEqual({ seen: TASK, round: 1, at: FIRST })
     post("jow", { op: "task.update", task: TASK, state: "done", verdict: "approved", ...screen().onScreen })
     show()
     expect(task()?.state).toBe("landing")
@@ -206,6 +207,31 @@ describe("a landing step and closing without landing", () => {
     expect(makeActions().endStep("c1", TASK, step(), screen().onScreen)).toBe(true)
     await settle()
     expect(task()?.state).toBe("done")
+  })
+
+  test("a press on a step that opened a moment ago is refused, and says which step is open", async () => {
+    landing([
+      { words: "deploy", by: "jow" },
+      { words: "publish", by: "jow" },
+    ])
+    const old = screen().onScreen
+    post("jow", { op: "task.landed", task: TASK, step: step(), seen: old?.seen })
+    show()
+    expect(screen().onScreen).toEqual({ seen: old?.seen ?? 0, step: step() })
+    expect(makeActions().endStep("c1", TASK, step(), old)).toBe(false)
+    expect(makeActions().closeTask("c1", TASK, "moved elsewhere", old)).toBe(false)
+    expect(said.map((s) => s.text)).toEqual(["Step not marked done", "Not closed"].map((what) => `${what}: nothing was sent. T2 is now at the step “publish”. Check it and press again.`))
+    expect(task()?.state).toBe("landing")
+    expect(makeActions().endStep("c1", TASK, step(), screen().onScreen)).toBe(true)
+    await settle()
+    expect(task()?.state).toBe("done")
+  })
+
+  test("the step stays out of what is sent", async () => {
+    landing()
+    expect(makeActions().closeTask("c1", TASK, "moved elsewhere", screen().onScreen)).toBe(true)
+    await settle()
+    expect(log.at(-1)?.ev).toEqual({ op: "task.update", task: TASK, state: "done", close: "moved elsewhere", seen: screen().onScreen?.seen })
   })
 
   test("closing late is refused, and works after a fresh look", async () => {

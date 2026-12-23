@@ -1,5 +1,6 @@
 import type { Frozen } from "@kiwi/core/state.ts";
 import type { SendOptions } from "@kiwi/core/client.ts";
+import { omit } from "@kiwi/core/omit.ts";
 import { seenBy } from "@kiwi/core/state/assignments.ts";
 import { currentStep } from "@kiwi/core/steps.ts";
 import { openRound, taskId, type Task } from "@kiwi/core/state.ts";
@@ -39,11 +40,22 @@ function roundOf(t: Frozen<Task>): { round?: number; at?: string } {
   return open ? { round: open.n, ...(open.at ? { at: open.at } : {}) } : {};
 }
 
-export type OnScreen = { seen: number } & ReturnType<typeof roundOf>;
+type Decided = { seen: number } & ReturnType<typeof roundOf>;
 
-export const onScreen = (numbered: number | null, t: Frozen<Task>): OnScreen | undefined => (numbered === null ? undefined : { seen: seenBy(numbered, t), ...roundOf(t) });
+export type OnScreen = Decided & { step?: string };
 
-export const sameOnScreen = (a: OnScreen, b: OnScreen | undefined): boolean => a.seen === b?.seen && a.round === b.round && a.at === b.at;
+function stepOf(t: Frozen<Task>): { step?: string } {
+  const step = t.state === "landing" ? currentStep(t) : undefined;
+  return step ? { step: step.id } : {};
+}
+
+function decided(on: OnScreen | undefined): Decided | undefined {
+  return on && omit(on, "step");
+}
+
+export const onScreen = (numbered: number | null, t: Frozen<Task>): OnScreen | undefined => (numbered === null ? undefined : { seen: seenBy(numbered, t), ...roundOf(t), ...stepOf(t) });
+
+export const sameOnScreen = (a: OnScreen, b: OnScreen | undefined): boolean => a.seen === b?.seen && a.round === b.round && a.at === b.at && a.step === b.step;
 
 function toOwner(t: Frozen<Task>): { to: string[] } | Record<string, never> {
   return t.owner ? { to: [t.owner] } : {};
@@ -52,14 +64,14 @@ function toOwner(t: Frozen<Task>): { to: string[] } | Record<string, never> {
 export function approveTask(t: Frozen<Task>, on: OnScreen | undefined): TaskSend {
   return {
     body: `${taskId(t.id)} approved`,
-    opts: { kind: "event", ev: { op: "task.update", task: t.id, state: "done", verdict: "approved", note: "approved", ...(on ?? roundOf(t)) }, ...toOwner(t) },
+    opts: { kind: "event", ev: { op: "task.update", task: t.id, state: "done", verdict: "approved", note: "approved", ...(decided(on) ?? roundOf(t)) }, ...toOwner(t) },
   };
 }
 
 export function sendBackTask(t: Frozen<Task>, why: string, on: OnScreen | undefined): TaskSend {
   return {
     body: `${taskId(t.id)} rejected`,
-    opts: { kind: "event", ev: { op: "task.update", task: t.id, state: "doing", verdict: "rejected", note: why, ...(on ?? roundOf(t)) }, ...toOwner(t) },
+    opts: { kind: "event", ev: { op: "task.update", task: t.id, state: "doing", verdict: "rejected", note: why, ...(decided(on) ?? roundOf(t)) }, ...toOwner(t) },
   };
 }
 
@@ -68,14 +80,14 @@ export function cancelTask(t: Frozen<Task>, note: string, me: string, on: OnScre
   const to = [...new Set([...(t.owner ? [t.owner] : []), ...waiting])].filter((n) => n !== me);
   return {
     body: `${taskId(t.id)} cancelled: ${note}`,
-    opts: { kind: "event", ev: { op: "task.update", task: t.id, state: "cancelled", note, ...on }, ...(to.length ? { to } : {}) },
+    opts: { kind: "event", ev: { op: "task.update", task: t.id, state: "cancelled", note, ...decided(on) }, ...(to.length ? { to } : {}) },
   };
 }
 
 export function closeLanding(t: Frozen<Task>, why: string, on: OnScreen | undefined): TaskSend {
   return {
     body: `${taskId(t.id)} closed without landing: ${why}`,
-    opts: { kind: "event", ev: { op: "task.update", task: t.id, state: "done", close: why, ...on }, ...toOwner(t) },
+    opts: { kind: "event", ev: { op: "task.update", task: t.id, state: "done", close: why, ...decided(on) }, ...toOwner(t) },
   };
 }
 
@@ -85,7 +97,7 @@ const others = (names: (string | undefined)[], me: string): { to: string[] } | R
 };
 
 export function finishTask(t: Frozen<Task>, me: string, on: OnScreen | undefined): TaskSend {
-  return { body: `${taskId(t.id)} done`, opts: { kind: "event", ev: { op: "task.update", task: t.id, state: "done", ...on }, ...others([t.owner], me) } };
+  return { body: `${taskId(t.id)} done`, opts: { kind: "event", ev: { op: "task.update", task: t.id, state: "done", ...decided(on) }, ...others([t.owner], me) } };
 }
 
 export function endStep(t: Frozen<Task>, step: string, me: string, on: OnScreen | undefined): TaskSend {
@@ -94,14 +106,14 @@ export function endStep(t: Frozen<Task>, step: string, me: string, on: OnScreen 
 }
 
 export function deleteTask(t: Frozen<Task>, me: string, on: OnScreen | undefined): TaskSend {
-  return { body: `deleted ${taskId(t.id)}`, opts: { kind: "event", ev: { op: "task.delete", task: t.id, ...on }, ...others([t.owner, t.createdBy], me) } };
+  return { body: `deleted ${taskId(t.id)}`, opts: { kind: "event", ev: { op: "task.delete", task: t.id, ...decided(on) }, ...others([t.owner, t.createdBy], me) } };
 }
 
 export function closeFromGithub(t: Frozen<Task>, c: { cancelled: boolean; note: string }, on: OnScreen | undefined): TaskSend {
   const state = c.cancelled ? "cancelled" : currentStep(t) ? "landing" : "done";
   return {
     body: `${taskId(t.id)} ${state === "landing" ? "landing" : c.cancelled ? "cancelled" : "done"}: ${c.note}`,
-    opts: { kind: "event", ev: { op: "task.update", task: t.id, state, note: c.note, ...on }, ...toOwner(t) },
+    opts: { kind: "event", ev: { op: "task.update", task: t.id, state, note: c.note, ...decided(on) }, ...toOwner(t) },
   };
 }
 

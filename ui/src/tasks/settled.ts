@@ -1,35 +1,65 @@
 import type { OnScreen } from "@kiwi/channel/task-actions.ts"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
+import { SETTLE_MS } from "~/kit/hold"
 import type { Task } from "~/model"
-
-export const SETTLE_MS = 1000
 
 type Now = ReadonlyMap<string, OnScreen | undefined>
 type Send = (on: OnScreen | undefined) => boolean
 
+function onVisible(changed: () => void): () => void {
+  document.addEventListener("visibilitychange", changed)
+  return () => document.removeEventListener("visibilitychange", changed)
+}
+
+const visible = (): boolean => document.visibilityState === "visible"
+
+const markOf = (on: OnScreen | undefined): string => JSON.stringify(on ?? null)
+
+const sameKeys = (a: Now, b: Now): boolean => a.size === b.size && [...a.keys()].every((key) => b.has(key))
+
 export function useSettled(now: Now): { on: (key: string) => OnScreen | undefined; press: (key: string, send: Send) => boolean } {
-  const mark = JSON.stringify([...now])
-  const [last, keep] = useState({ mark, now })
-  if (last.mark !== mark) keep({ mark, now })
-  const latest = last.mark === mark ? last.now : now
-  const [held, hold] = useState(latest)
-  if ([...latest.keys()].some((key) => !held.has(key))) hold(new Map([...latest, ...held]))
-  const newest = useRef(latest)
+  const [held, hold] = useState(now)
+  if (!sameKeys(held, now)) hold(new Map([...now].map(([key, on]) => [key, held.has(key) ? held.get(key) : on])))
+  const shown = useSyncExternalStore(onVisible, visible, () => true)
+  const newest = useRef(now)
+  const waits = useRef(new Map<string, { mark: string; timer: ReturnType<typeof setTimeout> }>())
+  const take = useCallback((key: string) => hold((was) => (was.has(key) && newest.current.has(key) ? new Map(was).set(key, newest.current.get(key)) : was)), [])
   useEffect(() => {
-    newest.current = latest
-    if (held === latest) return
-    const timer = setTimeout(() => hold(latest), SETTLE_MS)
-    return () => clearTimeout(timer)
-  }, [held, latest])
+    newest.current = now
+    const stop = (key: string) => {
+      clearTimeout(waits.current.get(key)?.timer)
+      waits.current.delete(key)
+    }
+    for (const key of [...waits.current.keys()]) if (!shown || !now.has(key)) stop(key)
+    if (!shown) return
+    for (const [key, on] of now) {
+      const mark = markOf(on)
+      if (waits.current.get(key)?.mark === mark) continue
+      stop(key)
+      if (mark === markOf(held.get(key))) continue
+      const timer = setTimeout(() => {
+        waits.current.delete(key)
+        take(key)
+      }, SETTLE_MS)
+      waits.current.set(key, { mark, timer })
+    }
+  })
+  useEffect(() => {
+    const open = waits.current
+    return () => {
+      for (const { timer } of open.values()) clearTimeout(timer)
+      open.clear()
+    }
+  }, [])
   const on = useCallback((key: string) => held.get(key), [held])
   const press = useCallback(
     (key: string, send: Send) => {
       if (send(on(key))) return true
-      hold(newest.current)
+      if (visible()) take(key)
       return false
     },
-    [on]
+    [on, take]
   )
   return { on, press }
 }
