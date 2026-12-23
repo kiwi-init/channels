@@ -107,7 +107,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
   const { app, nav } = useApp()
   const go = useGo()
   const open = useOpenToType()
-  const live = useSettled(new Map(app.home.flatMap((h) => h.asks.flatMap(({ act }) => (act.kind === "approve-task" ? [[`${h.code}/${act.task}`, act.on] as const] : [])))))
+  const live = useSettled(new Map(app.home.flatMap((h) => h.asks.flatMap(({ act }) => (act.kind === "approve-task" ? [[`${h.code}/${act.task}`, act.on] as const] : [])))), "unseen")
   const answers: Answers = {
     ...app.actions,
     approveTask: (code, task, approve, _on, why) => live.press(`${code}/${task}`, (on) => app.actions.approveTask(code, task, approve, on, why)),

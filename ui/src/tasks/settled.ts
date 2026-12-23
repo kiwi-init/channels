@@ -2,7 +2,6 @@ import type { OnScreen } from "@kiwi/channel/task-actions.ts"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { SETTLE_MS } from "~/kit/hold"
-import type { Task } from "~/model"
 
 type Now = ReadonlyMap<string, OnScreen | undefined>
 type Send = (on: OnScreen | undefined) => boolean
@@ -12,15 +11,17 @@ function onVisible(changed: () => void): () => void {
   return () => document.removeEventListener("visibilitychange", changed)
 }
 
-const visible = (): boolean => document.visibilityState === "visible"
+const visible = (): boolean => typeof document === "undefined" || document.visibilityState === "visible"
+
+type Arriving = "opened" | "unseen"
 
 const markOf = (on: OnScreen | undefined): string => JSON.stringify(on ?? null)
 
 const sameKeys = (a: Now, b: Now): boolean => a.size === b.size && [...a.keys()].every((key) => b.has(key))
 
-export function useSettled(now: Now): { on: (key: string) => OnScreen | undefined; press: (key: string, send: Send) => boolean } {
-  const [held, hold] = useState(now)
-  if (!sameKeys(held, now)) hold(new Map([...now].map(([key, on]) => [key, held.has(key) ? held.get(key) : on])))
+export function useSettled(now: Now, arriving: Arriving): { on: (key: string) => OnScreen | undefined; press: (key: string, send: Send) => boolean } {
+  const [held, hold] = useState((): Now => (visible() ? now : new Map([...now.keys()].map((key) => [key, undefined]))))
+  if (!sameKeys(held, now)) hold(new Map([...now].map(([key, on]) => [key, held.has(key) ? held.get(key) : arriving === "opened" && visible() ? on : undefined])))
   const shown = useSyncExternalStore(onVisible, visible, () => true)
   const newest = useRef(now)
   const waits = useRef(new Map<string, { mark: string; timer: ReturnType<typeof setTimeout> }>())
@@ -64,13 +65,13 @@ export function useSettled(now: Now): { on: (key: string) => OnScreen | undefine
   return { on, press }
 }
 
-export interface Shown {
+export interface Live {
   on: OnScreen | undefined
   press: (send: Send) => boolean
 }
 
-export function useShown(code: string, task: Pick<Task, "id" | "onScreen"> | undefined): Shown {
-  const key = `${code}/${task?.id ?? ""}`
-  const { on, press } = useSettled(new Map([[key, task?.onScreen]]))
+export function useShown(code: string, id: number, now: OnScreen | undefined): Live {
+  const key = `${code}/${id}`
+  const { on, press } = useSettled(new Map([[key, now]]), "opened")
   return useMemo(() => ({ on: on(key), press: (send) => press(key, send) }), [key, on, press])
 }

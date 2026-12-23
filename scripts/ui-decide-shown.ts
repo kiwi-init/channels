@@ -211,6 +211,23 @@ async function away(screen: Screen, press: Press): Promise<void> {
   });
 }
 
+async function returning(screen: Screen, press: Press, state: "visible" | "hidden"): Promise<void> {
+  const at = `${screen.name}, sent back and open again in a ${state} window`;
+  await on(screen, async (page, root) => {
+    await seen(page, state);
+    await page.evaluate(() => window.dispatchEvent(new Event("demo:sent-back")));
+    await said(root.getByText(/round \d at/), "hidden");
+    await page.clock.runFor(SETTLE_MS * 3);
+    await changed(page, root, 2);
+    if (state === "hidden") await page.clock.runFor(SETTLE_MS * 3);
+    await seen(page, "visible");
+    await decide(page, root, press);
+    expect(await said(page.getByText(/nothing was sent\. T14 (is now in round 2|has only just appeared)/)), `${at}: the first press is refused`);
+    await decide(page, root, press);
+    expect(await press.counted(root), `${at}: the next press counts`);
+  });
+}
+
 interface Box {
   what: string;
   open: (root: Locator, page: Page) => Promise<void>;
@@ -284,6 +301,13 @@ try {
     away(NEEDS, approve),
     away(PALETTE, { ...approve, wait: PALETTE_MS }),
   ]);
+  await Promise.all(
+    (["hidden", "visible"] as const).flatMap((state) => [
+      ...inPanel.slice(0, 1).flatMap((press) => [returning(PANEL, press, state), returning(DETAIL, press, state)]),
+      returning(NEEDS, approve, state),
+      returning(PALETTE, { ...approve, wait: PALETTE_MS }, state),
+    ]),
+  );
 } finally {
   await browser.close();
   await server.stop(true);

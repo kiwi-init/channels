@@ -40,7 +40,7 @@ import { TONES } from "~/tasks/tones"
 import { useAsShown } from "~/tasks/as-shown"
 import { roundWords } from "~/tasks/round-words"
 import { SendBack } from "~/tasks/send-back"
-import { useShown } from "~/tasks/settled"
+import { useShown, type Live } from "~/tasks/settled"
 import { personGo } from "~/person-go"
 import { viewImage } from "~/chat/image-view"
 
@@ -59,6 +59,7 @@ const QUOTABLE = ".msg-body .md, .task-detail"
 
 export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
   const task = channel.tasks.find((k) => k.id === id)
+  const live = useShown(channel.code, id, task?.onScreen)
   const talk = useMemo(() => channel.messages.filter((m) => m.where.kind === "task" && m.where.task === id), [channel.messages, id])
   useWhole(channel.code, "task", talk)
   const names = useNames(channel)
@@ -103,7 +104,7 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
   return (
     <ReplyContext.Provider value={may ? replying : null}>
       <EditHere.Provider value="panel">
-        <PanelHead title={`T${task.id}`}>{may && <TaskMenu key={`menu-${task.id}`} channel={channel} task={task} />}</PanelHead>
+        <PanelHead title={`T${task.id}`}>{may && <TaskMenu key={`menu-${task.id}`} channel={channel} task={task} live={live} />}</PanelHead>
         {may && <QuotePick root={body} body={QUOTABLE} onQuote={quoteMessage} onQuoteTask={quoteTask} />}
         <div key={task.id} ref={body} className="panel-body task-body tp">
           <section className="panel-section tp-top">
@@ -115,14 +116,14 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
                 <Body text={wrote(parts.body)} seq={0} names={names} tasks={tasks} onImage={openImage} onMessage={onQuote} />
               </div>
             )}
-            <State key={`state-${task.id}`} channel={channel} task={task} may={may} />
+            <State key={`state-${task.id}`} channel={channel} task={task} live={live} may={may} />
           </section>
           <section className="panel-section">
-            <Props key={`props-${task.id}`} channel={channel} task={task} may={may} />
+            <Props key={`props-${task.id}`} channel={channel} task={task} live={live} may={may} />
             {may && task.suggested && !task.owner && <Suggested channel={channel} task={task} suggested={task.suggested} />}
           </section>
           {waits.length > 0 && <Waits channel={channel} waits={waits} />}
-          <Review key={`review-${task.id}`} channel={channel} task={task} />
+          <Review key={`review-${task.id}`} channel={channel} task={task} live={live} />
           {(task.pr || channel.issues?.some((i) => i.task === task.id)) && (
             <section className="panel-section tp-links">
               {task.pr && <PrCard pr={task.pr} />}
@@ -168,9 +169,8 @@ export function stepState(step: TaskStep, now: number): string | null {
   return step.trouble ? t(TROUBLES[step.trouble]) : t("panels.task.step.current")
 }
 
-function Steps({ channel, task, steps, now }: { channel: Channel; task: Task; steps: TaskStep[]; now: number }) {
+function Steps({ channel, task, live, steps, now }: { channel: Channel; task: Task; live: Live; steps: TaskStep[]; now: number }) {
   const actions = useActions()
-  const live = useShown(channel.code, task)
   return (
     <ol className="tp-steps">
       {steps.map((step) => {
@@ -202,7 +202,7 @@ function Steps({ channel, task, steps, now }: { channel: Channel; task: Task; st
   )
 }
 
-function Props({ channel, task, may }: { channel: Channel; task: Task; may: boolean }) {
+function Props({ channel, task, live, may }: { channel: Channel; task: Task; live: Live; may: boolean }) {
   const [picking, setPicking] = useState<"owner" | "reviewer" | null>(null)
   const open = may && task.status !== "done"
   const now = useTaskNow()
@@ -254,7 +254,7 @@ function Props({ channel, task, may }: { channel: Channel; task: Task; may: bool
           <>
             <dt>{t("panels.task.steps")}</dt>
             <dd>
-              <Steps channel={channel} task={task} steps={task.steps} now={now} />
+              <Steps channel={channel} task={task} live={live} steps={task.steps} now={now} />
             </dd>
           </>
         )}
@@ -453,11 +453,10 @@ function LinkedIssue({ channel, id }: { channel: Channel; id: number }) {
   )
 }
 
-function Review({ channel, task }: { channel: Channel; task: Task }) {
+function Review({ channel, task, live }: { channel: Channel; task: Task; live: Live }) {
   const actions = useActions()
   const toast = useToast()
   const [sending, setSending] = useState(false)
-  const live = useShown(channel.code, task)
   const [asShown, lookAgain] = useAsShown(sending, live.on, task.onScreen)
   const last: ReviewRound | undefined = task.rounds.at(-1)
   const yours = task.youReview !== undefined
@@ -523,9 +522,8 @@ function Review({ channel, task }: { channel: Channel; task: Task }) {
   )
 }
 
-function TaskMenu({ channel, task }: { channel: Channel; task: Task }) {
+function TaskMenu({ channel, task, live }: { channel: Channel; task: Task; live: Live }) {
   const actions = useActions()
-  const live = useShown(channel.code, task)
   const [editing, setEditing] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const label = `T${task.id}`
@@ -545,7 +543,7 @@ function TaskMenu({ channel, task }: { channel: Channel; task: Task }) {
         ]}
       />
       <EditTask channel={channel} task={task} open={editing} onClose={() => setEditing(false)} />
-      <Cancel channel={channel} task={task} open={cancelling} onClose={() => setCancelling(false)} />
+      <Cancel channel={channel} task={task} live={live} open={cancelling} onClose={() => setCancelling(false)} />
     </>
   )
 }
@@ -606,9 +604,8 @@ export function EditTask({ channel, task, open, onClose }: { channel: Channel; t
   )
 }
 
-function State({ channel, task, may }: { channel: Channel; task: Task; may: boolean }) {
+function State({ channel, task, live, may }: { channel: Channel; task: Task; live: Live; may: boolean }) {
   const actions = useActions()
-  const live = useShown(channel.code, task)
   const round = roundWords(task.onScreen)
   return (
     <div className="tp-state">
@@ -636,11 +633,10 @@ function State({ channel, task, may }: { channel: Channel; task: Task; may: bool
   )
 }
 
-export function Cancel({ channel, task, open, onClose }: { channel: Channel; task: Task; open: boolean; onClose: () => void }) {
+export function Cancel({ channel, task, live, open, onClose }: { channel: Channel; task: Task; live: Live; open: boolean; onClose: () => void }) {
   const actions = useActions()
   const toast = useToast()
   const [why, setWhy] = useState("")
-  const live = useShown(channel.code, task)
   const [asShown, lookAgain] = useAsShown(open, live.on, task.onScreen)
   const close = () => {
     setWhy("")

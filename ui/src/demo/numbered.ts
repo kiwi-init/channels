@@ -8,6 +8,7 @@ import { wrote } from "~/words"
 
 const NEXT_ROUND = "demo:next-round"
 const NEXT_STEP = "demo:next-step"
+const SENT_BACK = "demo:sent-back"
 const TASK = 14
 const COMMITS = ["3f2a91c04be7d15860a9cc21f04d7be9135a6c08", "b81d07e5520c4fa9e6d3718c2a90be44f1675d3e", "c94e6a17d02b58f3a1e07d9c46fb2083e5a71d6b"]
 
@@ -15,15 +16,18 @@ const STEPS = ["Try the icons on a real screen", "Write the release note", "Merg
 
 interface Now {
   round: number
+  open: boolean
   step: number
 }
 
-const shownAt = (now: Now): OnScreen => ({ seen: 1401, round: now.round, at: COMMITS[now.round % COMMITS.length] ?? "", step: `s${now.step}` })
+const shownAt = (now: Now): OnScreen => ({ seen: 1401, ...(now.open ? { round: now.round, at: COMMITS[now.round % COMMITS.length] ?? "" } : {}), step: `s${now.step}` })
 
 const at = (task: Task, now: Now): Task => ({
   ...task,
   onScreen: shownAt(now),
-  rounds: [{ n: now.round, by: "pixel", at: task.updatedAt, result: "open" }],
+  status: now.open ? "review" : "doing",
+  youReview: now.open ? "verdict" : undefined,
+  rounds: [{ n: now.round, by: "pixel", at: task.updatedAt, result: now.open ? "open" : "rejected" }],
   steps: STEPS.map((words, i) => ({
     id: `s${i + 1}`,
     words: wrote(words),
@@ -32,7 +36,17 @@ const at = (task: Task, now: Now): Task => ({
   })),
 })
 
-export const withNumbered = (c: Channel, now: Now = { round: 1, step: 1 }): Channel => ({ ...c, tasks: c.tasks.map((task) => (task.id === TASK ? at(task, now) : task)) })
+const asksOf = (c: Channel, now: Now): Channel["asks"] => {
+  const others = c.asks.filter((a) => a.kind !== "review" || a.task !== TASK)
+  const at = c.tasks.find((task) => task.id === TASK)?.updatedAt ?? 0
+  return now.open ? [{ kind: "review", id: "rev-14", at, from: "pixel", task: TASK }, ...others] : others
+}
+
+export const withNumbered = (c: Channel, now: Now = { round: 1, open: true, step: 1 }): Channel => ({
+  ...c,
+  asks: asksOf(c, now),
+  tasks: c.tasks.map((task) => (task.id === TASK ? at(task, now) : task)),
+})
 
 export interface NumberedDemo {
   start: () => () => void
@@ -40,13 +54,14 @@ export interface NumberedDemo {
 }
 
 export function numberedDemo(edit: (change: (c: Channel) => Channel) => void): NumberedDemo {
-  let now: Now = { round: 1, step: 1 }
+  let now: Now = { round: 1, open: true, step: 1 }
   const next = (change: Partial<Now>) => {
     now = { ...now, ...change }
     const then = now
     edit((c) => withNumbered(c, then))
   }
-  const nextRound = () => next({ round: now.round + 1 })
+  const nextRound = () => next({ round: now.round + 1, open: true })
+  const sentBack = () => next({ open: false })
   const nextStep = () => {
     next({ step: now.step + 1 })
     return true
@@ -62,9 +77,11 @@ export function numberedDemo(edit: (change: (c: Channel) => Channel) => void): N
     start: () => {
       window.addEventListener(NEXT_ROUND, nextRound)
       window.addEventListener(NEXT_STEP, nextStep)
+      window.addEventListener(SENT_BACK, sentBack)
       return () => {
         window.removeEventListener(NEXT_ROUND, nextRound)
         window.removeEventListener(NEXT_STEP, nextStep)
+        window.removeEventListener(SENT_BACK, sentBack)
       }
     },
     guard: (a) => ({

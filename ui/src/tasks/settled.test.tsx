@@ -43,10 +43,10 @@ afterEach(() => void jest.useRealTimers())
 const ONE: OnScreen = { seen: 5, round: 1, at: "a" }
 const TWO: OnScreen = { seen: 5, round: 2, at: "b" }
 
-async function mounted(first: Record<string, OnScreen>) {
+async function mounted(first: Record<string, OnScreen>, arriving: "opened" | "unseen" = "opened") {
   let live: ReturnType<typeof useSettled> | undefined
   const Probe = (p: { now: Record<string, OnScreen> }) => {
-    live = useSettled(new Map(Object.entries(p.now)))
+    live = useSettled(new Map(Object.entries(p.now)), arriving)
     return null
   }
   const root = createRoot(container() as unknown as HTMLElement)
@@ -119,6 +119,42 @@ test("a refusal that comes while the window is hidden is no look either", async 
   await show("visible")
   expect(await view.press("t", TWO)).toBe(false)
   expect(await view.press("t", TWO)).toBe(true)
+  await view.close()
+})
+
+test("a task that leaves a list and comes back changed starts as unseen", async () => {
+  for (const state of ["hidden", "visible"] as const) {
+    const view = await mounted({ t: ONE }, "unseen")
+    await show(state)
+    await view.render({})
+    await view.passes(SETTLE_MS * 2)
+    await view.render({ t: TWO })
+    if (state === "hidden") await view.passes(SETTLE_MS * 2)
+    await show("visible")
+    expect(await view.press("t", TWO)).toBe(false)
+    expect(await view.press("t", TWO)).toBe(true)
+    await view.close()
+  }
+})
+
+test("a new row in a list counts after a moment, what was there at the start at once", async () => {
+  const view = await mounted({ t: ONE }, "unseen")
+  expect(view.on("t")).toEqual(ONE)
+  await view.render({ t: ONE, u: TWO })
+  expect(view.on("u")).toBeUndefined()
+  await view.passes(SETTLE_MS)
+  expect(view.on("u")).toEqual(TWO)
+  await view.close()
+})
+
+test("a screen that opens in a hidden window has shown nothing yet", async () => {
+  await show("hidden")
+  const view = await mounted({ t: ONE })
+  expect(view.on("t")).toBeUndefined()
+  await view.render({ v: ONE })
+  await show("visible")
+  expect(await view.press("v", ONE)).toBe(false)
+  expect(await view.press("v", ONE)).toBe(true)
   await view.close()
 })
 

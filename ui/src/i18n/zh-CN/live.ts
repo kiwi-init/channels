@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "没有任务 {id}",
   "live.decide.unsent": "没有发送任何内容。",
   "live.decide.refused": "已发送，但被频道拒绝。",
+  "live.decide.now.new": "{task} 刚刚出现在这里。",
   "live.decide.now.owner": "{task} 已重新分配，现在由 {name} 负责。",
   "live.decide.now.round": "{task} 现在是第 {n} 轮，提交 {at}。",
   "live.decide.now.no.round": "{task} 现在没有进行中的审核。",

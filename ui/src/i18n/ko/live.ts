@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "작업 {id}이(가) 없습니다",
   "live.decide.unsent": "아무것도 보내지 않았습니다.",
   "live.decide.refused": "보냈지만 채널이 거부했습니다.",
+  "live.decide.now.new": "{task}이(가) 방금 여기에 나타났습니다.",
   "live.decide.now.owner": "{task}이(가) 다시 배정되어 현재 담당은 {name}입니다.",
   "live.decide.now.round": "{task}은(는) 현재 {at}의 {n} 라운드입니다.",
   "live.decide.now.no.round": "{task}에 현재 열린 리뷰가 없습니다.",

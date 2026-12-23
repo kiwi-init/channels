@@ -131,6 +131,17 @@ describe("a person's decision counts for what their screen showed", () => {
       expect(said.filter((s) => s.tone === "error")).toHaveLength(1)
     })
 
+    test(`${d.name}: a change after the press and before the send sends nothing at all`, async () => {
+      start(true, "review")
+      expect(d.press(makeActions(), screen().onScreen)).toBe(true)
+      moves()
+      const length = log.length
+      await settle()
+      expect(log).toHaveLength(length)
+      expect(d.went()).toBe(false)
+      expect(said.map((s) => s.text)).toEqual([expect.stringContaining("nothing was sent. T2 was reassigned and is now with mac.")])
+    })
+
     test(`${d.name}: a change that lands just before the decision refuses it, says so and posts nothing after`, async () => {
       start(true, "review")
       before = given
@@ -174,7 +185,7 @@ describe("a person's decision counts for what their screen showed", () => {
     const length = log.length
     expect(makeActions().finishTask("c1", TASK, undefined)).toBe(false)
     expect(log).toHaveLength(length)
-    expect(said[0]?.text).toContain("nothing was sent. T2 was reassigned and is now with win. Check it")
+    expect(said[0]?.text).toContain("nothing was sent. T2 has only just appeared here. Check it")
   })
 })
 
@@ -226,6 +237,30 @@ describe("a landing step and closing without landing", () => {
     await settle()
     expect(task()?.state).toBe("done")
   })
+
+  const onLanding: [string, (on: Task["onScreen"]) => boolean][] = [
+    ["cancel", (on) => makeActions().cancelTask("c1", TASK, "stop", on)],
+    ["close", (on) => makeActions().closeTask("c1", TASK, "stop", on)],
+    ["delete", (on) => makeActions().deleteTask("c1", TASK, on)],
+    ["done", (on) => makeActions().finishTask("c1", TASK, on)],
+    ["end the step", (on) => makeActions().endStep("c1", TASK, step(), on)],
+  ]
+  for (const [name, press] of onLanding)
+    test(`${name}: a step that ends after the press and before the send sends nothing at all`, async () => {
+      landing([
+        { words: "deploy", by: "jow" },
+        { words: "publish", by: "jow" },
+      ])
+      const on = screen().onScreen
+      expect(press(on)).toBe(true)
+      post("jow", { op: "task.landed", task: TASK, step: step(), seen: on?.seen })
+      show()
+      const length = log.length
+      await settle()
+      expect(log).toHaveLength(length)
+      expect(task()?.state).toBe("landing")
+      expect(said).toHaveLength(1)
+    })
 
   test("the step stays out of what is sent", async () => {
     landing()

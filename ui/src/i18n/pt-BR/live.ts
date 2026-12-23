@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "a tarefa {id} não existe",
   "live.decide.unsent": "nada foi enviado.",
   "live.decide.refused": "foi enviado, mas o canal recusou.",
+  "live.decide.now.new": "{task} acabou de aparecer aqui.",
   "live.decide.now.owner": "{task} foi reatribuída e agora está com {name}.",
   "live.decide.now.round": "{task} agora está na rodada {n} em {at}.",
   "live.decide.now.no.round": "{task} não tem revisão aberta agora.",

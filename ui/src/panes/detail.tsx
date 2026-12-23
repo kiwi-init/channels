@@ -35,7 +35,7 @@ import { moverWords, quietWords, useTaskNow } from "~/tasks/mover"
 import { useAsShown } from "~/tasks/as-shown"
 import { roundWords } from "~/tasks/round-words"
 import { SendBack } from "~/tasks/send-back"
-import { useShown, type Shown } from "~/tasks/settled"
+import { useShown, type Live } from "~/tasks/settled"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
 import { cutText } from "~/kit/cut-text"
 
@@ -57,7 +57,7 @@ export interface Ctx {
   ui: Ui
   setUi: Dispatch<SetStateAction<Ui>>
   open: (dialog: Dialog) => void
-  press: Shown["press"]
+  press: Live["press"]
 }
 
 const FRESH: Ui = { all: false, full: new Set(), checks: false }
@@ -329,7 +329,7 @@ export function Detail({ channel, view }: { channel: Channel; view: DetailView }
   const kind = view.kind
   const id = view.kind === "task" ? view.task : 0
   const task = kind === "task" ? channel.tasks.find((k) => k.id === id) : undefined
-  const live = useShown(channel.code, task)
+  const live = useShown(channel.code, id, task?.onScreen)
   const { press } = live
   const x = useMemo((): Ctx => ({ actions, go, toast, now, ui, setUi, open: setDialog, press }), [actions, go, toast, now, ui, press])
   const repo = view.kind === "task" ? "" : view.repo
@@ -352,7 +352,7 @@ export function Detail({ channel, view }: { channel: Channel; view: DetailView }
       <Assign channel={channel} task={task} open={dialog === "assign"} onClose={close} />
       <PickReviewer channel={channel} task={task} open={dialog === "reviewer"} onClose={close} />
       <EditTask channel={channel} task={task} open={dialog === "edit"} onClose={close} />
-      <Cancel channel={channel} task={task} open={dialog === "cancel"} onClose={close} />
+      <Cancel channel={channel} task={task} live={live} open={dialog === "cancel"} onClose={close} />
       <Confirm
         open={dialog === "delete"}
         title={t("panels.task.delete.title", { task: String(task.id) })}

@@ -18,14 +18,15 @@ interface Subject {
 
 function changes(who: Subject, now: OnScreen, on: OnScreen | undefined): string[] {
   const { task, name, step } = who
+  if (!on) return [t("live.decide.now.new", { task })]
   return [
-    now.seen === on?.seen ? "" : t("live.decide.now.owner", { task, name }),
-    now.round === on?.round && now.at === on?.at
+    now.seen === on.seen ? "" : t("live.decide.now.owner", { task, name }),
+    now.round === on.round && now.at === on.at
       ? ""
       : now.round === undefined
         ? t("live.decide.now.no.round", { task })
         : t("live.decide.now.round", { task, n: String(now.round), at: commitWords(now.at) }),
-    now.step === on?.step ? "" : now.step === undefined ? t("live.decide.now.no.step", { task }) : t("live.decide.now.step", { task, step }),
+    now.step === on.step ? "" : now.step === undefined ? t("live.decide.now.no.step", { task }) : t("live.decide.now.step", { task, step }),
   ]
 }
 

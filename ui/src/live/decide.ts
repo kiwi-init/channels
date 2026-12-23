@@ -17,16 +17,22 @@ function whyNot(how: "unsent" | "refused", run: Run, id: number, on: OnScreen | 
   return refusedWords(how, { task: taskId(id), name, step: step?.words || (now.step ?? "") }, now, on)
 }
 
-export function decide(code: string, id: number, on: OnScreen | undefined, what: string, send: () => Promise<void>): boolean {
-  const run = openedRun(code)
+function unlike(run: Run | null, id: number, on: OnScreen | undefined): string | null {
   const task = run?.state.tasks.get(id)
   const now = run && task && onScreen(run.state.numbered, task)
-  if (run && now && !sameOnScreen(now, on)) {
-    announce(t("live.run.failed", { what, why: whyNot("unsent", run, id, on) }), "error")
-    return false
-  }
-  attempt(what, send)
-  return true
+  return now && !sameOnScreen(now, on) ? whyNot("unsent", run, id, on) : null
+}
+
+export function decide(code: string, id: number, on: OnScreen | undefined, what: string, send: () => Promise<void>): boolean {
+  const why = unlike(openedRun(code), id, on)
+  if (why) announce(t("live.run.failed", { what, why }), "error")
+  else attempt(what, send)
+  return !why
+}
+
+export function unlessChanged(run: Run, id: number, on: OnScreen | undefined): void {
+  const why = unlike(run, id, on)
+  if (why) throw new Error(why)
 }
 
 export async function unlessRefused(code: string, id: number, on: OnScreen | undefined, seq: number): Promise<void> {

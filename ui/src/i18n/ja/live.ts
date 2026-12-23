@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "タスク {id} はありません",
   "live.decide.unsent": "何も送信されていません。",
   "live.decide.refused": "送信されましたが、チャンネルに拒否されました。",
+  "live.decide.now.new": "{task} はここに表示されたばかりです。",
   "live.decide.now.owner": "{task} は割り当てが変わり、現在の担当は {name} です。",
   "live.decide.now.round": "{task} は現在、{at} のラウンド {n} です。",
   "live.decide.now.no.round": "{task} には現在、開いているレビューがありません。",

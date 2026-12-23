@@ -29,7 +29,7 @@ import { Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
 import { ownPrefs, setPrefs } from "~/live/prefs"
 import { muteKey } from "~/live/mute"
-import { unlessRefused } from "~/live/decide"
+import { unlessChanged, unlessRefused } from "~/live/decide"
 import { event, memberOf, need, owner } from "~/live/run"
 import type { Run } from "~/live/store"
 import type { UpdateCheck } from "~/model"
@@ -40,6 +40,7 @@ async function sends(run: Run, ...all: TaskSend[]): Promise<void> {
 }
 
 async function decides(run: Run, id: number, on: OnScreen | undefined, decision: TaskSend, ...after: TaskSend[]): Promise<void> {
+  unlessChanged(run, id, on)
   const seq = await run.send(decision.body, decision.opts)
   await unlessRefused(run.code, id, on, seq)
   await sends(run, ...after)

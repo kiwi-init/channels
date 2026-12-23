@@ -1,7 +1,7 @@
 import "~/i18n/en/needs"
 import "~/styles/needs.css"
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react"
 import type { Color } from "@kiwi/core/protocol.ts"
 import { Swatches } from "~/kit/swatches"
 
@@ -24,7 +24,7 @@ import { nickname } from "~/names"
 import { useAsShown } from "~/tasks/as-shown"
 import { targetWords } from "~/tasks/round-words"
 import { SendBack } from "~/tasks/send-back"
-import { useShown } from "~/tasks/settled"
+import { useSettled } from "~/tasks/settled"
 import { isOpen, openAsks } from "~/needs/open"
 import { SpecNeedCard } from "~/specs/card"
 import { useAnswering } from "~/live/answering"
@@ -33,15 +33,21 @@ import { authored, esc, face, type Stranger } from "~/panes/engine"
 import { card, join, link, main, maker, newTag, PageFrame, PageText, prTail, steps, taskRow, type Maker } from "~/panes/page"
 import { cutText } from "~/kit/cut-text"
 
+const Looks = createContext<Pick<ReturnType<typeof useSettled>, "on" | "press">>({ on: () => undefined, press: (_, send) => send(undefined) })
+
 export function NeedsYou({ channel }: { channel: Channel }) {
   const go = useGo()
   const [tag] = useState(newTag)
   const now = useNow(TASK_TICK_MS)
   const built = useMemo(() => needsText(channel, go, tag, now), [channel, go, tag, now])
   const look = useMemo(() => ({ stranger: strangerOf(channel) }), [channel])
+  const { on, press } = useSettled(new Map(channel.asks.flatMap((a) => (a.kind === "review" ? [[String(a.task), channel.tasks.find((k) => k.id === a.task)?.onScreen] as const] : []))), "unseen")
+  const looks = useMemo(() => ({ on, press }), [on, press])
   return (
     <PageFrame kind="needs">
-      <PageText channel={channel} md={built.md} seal={built.m.seal} fields={built.m.fields} look={look} />
+      <Looks value={looks}>
+        <PageText channel={channel} md={built.md} seal={built.m.seal} fields={built.m.fields} look={look} />
+      </Looks>
     </PageFrame>
   )
 }
@@ -356,12 +362,13 @@ function ReviewActs({ channel, ask }: { channel: Channel; ask: ReviewAsk }) {
   const { app, toast } = useApp()
   const task = channel.tasks.find((k) => k.id === ask.task)
   const [sending, setSending] = useState(false)
-  const live = useShown(channel.code, task)
-  const [asShown, lookAgain] = useAsShown(sending, live.on, task?.onScreen)
+  const looks = useContext(Looks)
+  const key = String(ask.task)
+  const [asShown, lookAgain] = useAsShown(sending, looks.on(key), task?.onScreen)
   const target = targetWords(task?.onScreen, task?.owner ? nickname(channel, task.owner) : null)
   const about = target && <span className="needs-why">{target}</span>
   const decide = (approve: boolean, why?: string) => {
-    if (!live.press((on) => app.actions.approveTask(channel.code, ask.task, approve, sending ? asShown : on, why))) return lookAgain()
+    if (!looks.press(key, (on) => app.actions.approveTask(channel.code, ask.task, approve, sending ? asShown : on, why))) return lookAgain()
     setSending(false)
     toast(approve ? t("needs.review.approved", { task: String(ask.task) }) : t("needs.review.sent.back", { task: String(ask.task), name: nickname(channel, task?.owner ?? ask.from) }))
   }
