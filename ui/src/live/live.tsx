@@ -23,6 +23,7 @@ import { openFromNote } from "~/live/open-message"
 import { harnessAsk, harnessChoices } from "~/live/harness-rows"
 import { askAgain } from "~/live/paced"
 import { OpenPending, pendingTitle } from "~/live/pending"
+import { useWaitingJoins } from "~/live/pending-joins"
 import { usePrefs } from "~/live/prefs"
 import { useComputer } from "~/live/computer"
 import { useDeviceLists } from "~/live/devices"
@@ -32,6 +33,7 @@ import { useOwned } from "~/live/owned"
 import { later } from "~/kit/later"
 import { pairThisComputer } from "~/live/pair-computer"
 import type { Go } from "~/nav"
+import { keepStartingIn } from "~/v2/spawning"
 
 const HomeMembers = later(() => import("~/live/home").then((m) => m.HomeMembers))
 
@@ -128,6 +130,8 @@ export function useLive(open: string | null): App {
   const home = useHome()
   const channels = useTiles(rows, prefs.muted, home)
   useDuties(rows, useSecrets().person?.pk)
+  useWaitingJoins()
+  useEffect(() => keepStartingIn(new Set(rows.map((r) => r.code))), [rows])
   const opened = useOpened()
   const harnesses = useHarnesses()
   const ownPersonalities = useOwnPersonalities()

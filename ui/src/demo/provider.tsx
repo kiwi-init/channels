@@ -12,6 +12,7 @@ import { omit } from "@kiwi/core/omit.ts"
 import { INVITE_TTL_MS } from "@kiwi/core/invite.ts"
 
 import { stepReplyText } from "@kiwi/app/step-reply.ts"
+import { spawnIn, START_WAIT_MS, startingIn } from "~/v2/spawning"
 import { DEMO_ACCOUNT, DEMO_CHANNEL, DEMO_DEVICES, DEMO_EMPTY, DEMO_GUEST, DEMO_GUEST_MEMBER, DEMO_INTERLINKED, DEMO_LAUNCHED, DEMO_PREFS, DEMO_TILES, DEMO_WAITING } from "~/demo/data"
 import { longFeed } from "~/demo/long"
 import { withOwnBubbles } from "~/demo/own-bubbles"
@@ -599,6 +600,8 @@ export type Scenario =
   | "task-quote"
   | "task-quote-read-only"
   | "github-checking"
+  | "agent-late"
+  | "waiting-failing"
   | "thread-fetching"
   | "thread-unloaded"
   | "specs"
@@ -801,7 +804,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
                                                                   ? withLead(DEMO_CHANNEL, scenario === "lead-off" ? LEAD_OFF : LEAD_BUSY)
                                                                   : DEMO_CHANNEL,
       DEMO_EMPTY,
-      DEMO_WAITING,
+      scenario === "waiting-failing" && DEMO_WAITING.waiting ? { ...DEMO_WAITING, waiting: { ...DEMO_WAITING.waiting, problem: "Couldn't check the request. Still trying…" } } : DEMO_WAITING,
       DEMO_INTERLINKED,
       scenario === "member" ? DEMO_GUEST_MEMBER : DEMO_GUEST,
     ].map((c) => [c.code, { ...c, docs: demoDocs(c.code) }])
@@ -948,6 +951,11 @@ const tabsDemo = (scenario: Scenario): boolean => scenario === "tabs-3" || scena
 export function useDemo(scenario: Scenario, open: string | null, look: Partial<Prefs> = {}, usage: Partial<Usage> = {}): App {
   const [state, setState] = useState(() => {
     const s = initial(scenario, look)
+    if (scenario === "agent-late" && !startingIn("kiwi").length) {
+      const never = { start: () => new Promise<string>(() => {}), stop: () => {} }
+      void spawnIn("kiwi", "coder", "claude", never, Date.now() - START_WAIT_MS)
+      void spawnIn("kiwi", "tester", "codex", never)
+    }
     return { ...s, channels: withDemoDocLines(s.channels) }
   })
   const [shownUsage] = useState(usage)

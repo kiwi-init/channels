@@ -19,7 +19,7 @@ export function answerKeys(m: KeysAsk, done: (extra?: KeysAnswer) => void): void
   try {
     switch (m.type) {
       case "save":
-        mutate((s) => (s.channels = acceptSeat(s.channels, m.entry)));
+        mutate((s) => (s.channels = acceptSeat(s.channels, m.entry, m.approvedRequest)));
         return done();
       case "access":
         mutate((s) => (s.channels = withAccess(s.channels, m.code, m.pk, m.access)));

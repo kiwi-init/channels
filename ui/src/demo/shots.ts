@@ -212,4 +212,6 @@ export const SHOTS: Record<string, Shot> = {
   "thread-fetching": { scenario: "thread-fetching", channel: "kiwi", nav: { panel: { kind: "thread", seq: 112 } } },
   "thread-unloaded": { scenario: "thread-unloaded", channel: "kiwi", nav: { panel: { kind: "thread", seq: 3 } } },
   welcome: { scenario: "no-channels", channel: null },
+  "agent-late": { scenario: "agent-late", channel: "kiwi" },
+  "waiting-failing": { scenario: "waiting-failing", channel: "ops" },
 }
