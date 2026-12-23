@@ -10,7 +10,12 @@
 //! Every message is answered `echo: <message>`. Words in a message change what happens:
 //! `#hang` never answers and `#crash` exits 3 mid-turn (unless the message is a revive),
 //! `#hangforever` never answers at all, `#fail` fails the turn, `#child` starts a
-//! `sleep 300` grandchild first. A session id starting `dead-` can't be resumed. With `FAKE_LOG` set,
+//! `sleep 300` grandchild first. `#takes2` waits for two more messages and answers all three in
+//! one turn, `#alone` has Claude Code start and end a turn of its own first, and `#oldid` names a
+//! message from another run as answered too. With `FAKE_NO_LIST` set, Claude Code doesn't say which
+//! messages a turn answered, like its older versions. `#bgruns` leaves Claude Code with a background
+//! command that never ends, and `#bgchats` with one that is reported again every 0.1 s. `#bgends` leaves one that ends after 0.9 s and starts a turn, silent for
+//! 0.7 s, and with `#bghangs` that turn never ends. A session id starting `dead-` can't be resumed. With `FAKE_LOG` set,
 //! each start, message and child is appended to that file as a JSON line.
 
 use serde_json::{Value, json};
@@ -133,10 +138,68 @@ fn lines() -> impl Iterator<Item = Value> {
         .filter_map(|l| serde_json::from_str(&l).ok())
 }
 
+fn in_background(text: &str) {
+    let tasks = |tasks: Value| {
+        say(json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": tasks }));
+    };
+    let input = json!({ "command": "npm run dev -- --token x", "description": "Start the site" });
+    let call = json!({ "type": "tool_use", "id": "t1", "name": "Bash", "input": input });
+    say(json!({ "type": "assistant", "message": { "content": [call] } }));
+    tasks(json!([{ "task_id": "b1", "task_type": "local_bash", "description": "Start the site" }]));
+    say(
+        json!({ "type": "system", "subtype": "task_started", "task_id": "b1", "tool_use_id": "t1", "description": "Start the site" }),
+    );
+    if text.contains("#bgchats") {
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                tasks(json!([{ "task_id": "b1", "description": "Start the site" }]));
+            }
+        });
+        return;
+    }
+    let hangs = text.contains("#bghangs");
+    if !hangs && !text.contains("#bgends") {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        tasks(json!([]));
+        say(json!({ "type": "system", "subtype": "init", "session_id": "own", "model": "fake-1" }));
+        if hangs {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        say(json!({ "type": "result", "subtype": "success", "is_error": false, "result": "own" }));
+    });
+}
+
 fn claude(session: String) {
     let mut init = false;
-    for row in lines() {
-        let text = row["message"]["content"].as_str().unwrap_or("").to_owned();
+    let mut rows = lines();
+    while let Some(row) = rows.next() {
+        let mut took = vec![row.clone()];
+        if row["message"]["content"]
+            .as_str()
+            .is_some_and(|t| t.contains("#takes2"))
+        {
+            took.extend(rows.by_ref().take(2));
+        }
+        let texts: Vec<&str> = took
+            .iter()
+            .filter_map(|r| r["message"]["content"].as_str())
+            .collect();
+        let text = texts.join(" + ");
+        let mut ids: Vec<Value> = took.iter().map(|r| r["uuid"].clone()).collect();
+        if text.contains("#oldid") {
+            ids.push(json!("6f1c1b1e-0000-4000-8000-000000000000"));
+        }
+        let result = |mut v: Value| {
+            if std::env::var_os("FAKE_NO_LIST").is_none() {
+                v["user_message_uuids"] = json!(ids);
+            }
+            say(v);
+        };
         if !init {
             init = true;
             say(
@@ -146,16 +209,24 @@ fn claude(session: String) {
         if text.contains("#compact") {
             say(json!({ "type": "system", "subtype": "compact_boundary" }));
         }
+        if text.contains("#bg") {
+            in_background(&text);
+        }
+        if text.contains("#alone") {
+            say(
+                json!({ "type": "result", "subtype": "success", "is_error": false, "result": "by itself", "origin": { "kind": "task-notification" } }),
+            );
+        }
         match act(&text) {
             Act::Hang => {}
-            Act::Fail => say(
+            Act::Fail => result(
                 json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "errors": ["it failed"] }),
             ),
             Act::Answer => {
                 say(
                     json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": format!("echo: {text}") }] } }),
                 );
-                say(
+                result(
                     json!({ "type": "result", "subtype": "success", "is_error": false, "result": format!("echo: {text}") }),
                 );
             }
