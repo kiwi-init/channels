@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdirSync } from "node:fs"
+import { existsSync, mkdirSync, realpathSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { Plugin } from "vite"
 import { readStarted, readStopped, readSwitched, spawnArgs, stopArgs, switchArgs } from "../packages/core/src/agent-start.ts"
 
@@ -17,9 +17,24 @@ const MAX_BODY = 8_192
 
 type Home = { kind: "scratch" | "asked"; dir: string }
 
+const HOME_FILES = ["config.json", "machine.json"]
+
+function kiwiHome(asked: string): string {
+  const path = asked.replace(/^~(?=$|[\\/])/, homedir())
+  const refuse = (why: string): never => {
+    throw new Error(`KIWI_DEV_HOME=${asked} ${why}, so nothing was started. Give the full path of a Kiwi home, such as ~/.kiwi, or leave it out for a scratch home.`)
+  }
+  if (!isAbsolute(path)) return refuse("isn't a full path")
+  if (!HOME_FILES.every((name) => existsSync(join(path, name)))) return refuse("isn't a Kiwi home")
+  const dir = realpathSync(path)
+  const above = relative(dir, realpathSync(homedir()))
+  if (above !== ".." && !above.startsWith(`..${sep}`) && !isAbsolute(above)) return refuse("holds your own home folder")
+  return dir
+}
+
 function devHome(): Home {
   const asked = process.env.KIWI_DEV_HOME
-  if (asked) return { kind: "asked", dir: resolve(asked.replace(/^~(?=$|\/)/, homedir())) }
+  if (asked) return { kind: "asked", dir: kiwiHome(asked) }
   const checkout = createHash("sha256").update(ROOT).digest("hex").slice(0, 8)
   return { kind: "scratch", dir: join(homedir(), ".cache", "kiwi-ui-dev", checkout) }
 }
@@ -73,7 +88,7 @@ export function devSpawn(): Plugin {
         revive({ argv, env })
       } else {
         mkdirSync(home.dir, { recursive: true, mode: 0o700 })
-        console.log(`kiwi: using the scratch home ${home.dir}; your own agents and keys stay untouched (KIWI_DEV_HOME=<folder> picks another home)`)
+        console.log(`kiwi: using the scratch home ${home.dir}; your own agents and keys stay untouched (KIWI_DEV_HOME=~/.kiwi uses your real ones)`)
       }
       server.middlewares.use(HARNESSES, (req, res) => {
         if (req.method !== "GET" || req.headers["sec-fetch-site"] !== "same-origin") return reply(res, 403, { error: "only this dev page reads harnesses" })
