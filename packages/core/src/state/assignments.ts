@@ -1,0 +1,133 @@
+import type { Event } from "../protocol.ts";
+import type { TaskPlace } from "../task-place.ts";
+import type { TaskSnapshot } from "../task-snapshot.ts";
+import { openRound, revisedOut, taskId } from "./tasks.ts";
+import type { Frozen, Task } from "./types.ts";
+
+const PAST_ASSIGNMENTS_KEPT = 5;
+
+type NumberedEvent = Extract<Event, { op: "task.update" | "task.landed" | "task.steps" | "task.wait" | "task.wait.end" | "task.first" | "task.delete" }>;
+
+interface Sender {
+  name: string;
+  person: boolean;
+  lead: boolean;
+}
+
+const NOTE_FIELDS = new Set(["op", "task", "on", "seen", "note"]);
+const VERDICT_FIELDS = new Set([...NOTE_FIELDS, "state", "verdict", "round", "at", "body", "runs"]);
+const REVIEW_FIELDS = new Set([...NOTE_FIELDS, "review", "claim"]);
+const WAY_OUT_FIELDS = new Set([...NOTE_FIELDS, "state", "round"]);
+const JUDGING_STATES = new Set(["review", "landing", "done", "cancelled"]);
+
+const only = (ev: object, fields: ReadonlySet<string>): boolean => Object.entries(ev).every(([key, value]) => value === undefined || fields.has(key));
+
+const assignmentOf = (numbered: number | null, task: Frozen<Task>): number | undefined => (numbered === null || !task.owner ? undefined : (task.assigned?.seq ?? numbered));
+
+export const seenBy = (numbered: number, task: Frozen<Task>): number => task.assigned?.since ?? task.freed ?? Math.max(task.id, numbered);
+
+const movedOn = (numbered: number, task: Frozen<Task>): string => `${withWhom(numbered, task)}: look at it again before you change it`;
+
+function withWhom(numbered: number, task: Frozen<Task>): string {
+  return task.owner ? `${taskId(task.id)} is with ${task.owner} since #${task.assigned?.since ?? numbered}` : `${taskId(task.id)} is with nobody now`;
+}
+
+function outsiderMay(task: Frozen<Task>, ev: NumberedEvent, from: string): boolean {
+  if (ev.op !== "task.update") return true;
+  const reviews = task.review === from || (task.review === "*" && !task.workedBy.includes(from));
+  if (ev.claim || (ev.review !== undefined && task.review === from)) return only(ev, REVIEW_FIELDS);
+  if (reviews && (ev.verdict !== undefined || ev.state === "done")) return only(ev, VERDICT_FIELDS);
+  return ev.state === "cancelled" && ev.round !== undefined && revisedOut(task, from, openRound(task)) === ev.round && only(ev, WAY_OUT_FIELDS);
+}
+
+export function holderRefusal(numbered: number | null, task: Frozen<Task>, ev: NumberedEvent, from: Sender): string | null {
+  if (numbered === null || from.person) return null;
+  if (ev.op === "task.update" && ev.note !== undefined && only(ev, NOTE_FIELDS)) return null;
+  const current = assignmentOf(numbered, task);
+  if (task.owner === from.name) return ev.on === current ? null : `${withWhom(numbered, task)}, held by another session or none yet`;
+  if (ev.on !== undefined) return withWhom(numbered, task);
+  if (!from.lead && !outsiderMay(task, ev, from.name)) return task.owner ? withWhom(numbered, task) : `${taskId(task.id)} has no owner: claim it first`;
+  return ev.seen === seenBy(numbered, task) ? null : movedOn(numbered, task);
+}
+
+export function moveRefusal(numbered: number | null, task: Frozen<Task>, ev: Extract<Event, { op: "task.update" }>, from: Sender): string | null {
+  if (numbered === null || !moves(task, ev.owner)) return null;
+  const id = taskId(task.id);
+  if (ev.owner && !from.person && !from.lead) return ev.owner === from.name ? `${id} is taken with a claim` : `only the lead or a person gives ${id} to ${ev.owner}`;
+  if (ev.verdict !== undefined || ev.kept !== undefined || (ev.state !== undefined && JUDGING_STATES.has(ev.state)))
+    return `nothing changed: ${id}'s owner and its state or review change in two steps, one after the other`;
+  return null;
+}
+
+export function judgeRefusal(numbered: number | null, task: Frozen<Task>, ev: Extract<Event, { op: "task.update" }>, from: Sender): string | null {
+  if (numbered === null || from.person || task.owner === from.name) return null;
+  const open = openRound(task);
+  const settles = (ev.state === "done" || ev.state === "landing") && ev.close === undefined && (!!task.review || !!ev.review || !!open);
+  if (ev.verdict === undefined && !settles) return null;
+  const id = taskId(task.id);
+  if (ev.round === undefined) return `a verdict on ${id} names the round it judges`;
+  if (!open) return `${id} has no review round open`;
+  if (open.n !== ev.round) return `round ${ev.round} of ${id} isn't the open one: round ${open.n} is`;
+  return ev.at === undefined || ev.at.trim() === open.at ? null : `round ${open.n} of ${id} is ${open.at ? `at ${open.at}` : "at no commit"}, not at ${ev.at.trim()}`;
+}
+
+export function claimRefusal(numbered: number | null, task: Frozen<Task>, ev: { on?: number; seen?: number }, from: Omit<Sender, "lead">): string | null {
+  if (numbered === null) return null;
+  if (task.owner === from.name) return holdRefusal(numbered, task, ev.on ?? -1, from.name);
+  if (ev.on !== undefined) return withWhom(numbered, task);
+  return from.person || ev.seen === seenBy(numbered, task) ? null : movedOn(numbered, task);
+}
+
+export function credited(numbered: number | null, task: Frozen<Task>, ev: Event | undefined, from: Omit<Sender, "lead">): boolean {
+  if (numbered === null || from.person) return true;
+  if (task.owner === from.name) return !!ev && "on" in ev && ev.on === assignmentOf(numbered, task);
+  return !ev || ("seen" in ev && ev.seen === seenBy(numbered, task));
+}
+
+export const moves = (task: Frozen<Task>, owner: string | null | undefined): boolean => owner !== undefined && (owner || undefined) !== task.owner;
+
+export function holdRefusal(numbered: number | null, task: Frozen<Task>, on: number, from: string): string | null {
+  if (numbered === null) return "this channel doesn't number its assignments";
+  if (task.state === "done") return `${taskId(task.id)} is already done`;
+  return task.owner === from && assignmentOf(numbered, task) === on ? null : withWhom(numbered, task);
+}
+
+function remember(numbered: number, task: Task): void {
+  const seq = assignmentOf(numbered, task);
+  if (seq !== undefined && task.owner && (task.assigned?.place || task.snapshot))
+    task.past = [...(task.past ?? []), { seq, owner: task.owner, ...(task.assigned?.place ? { place: task.assigned.place } : {}), ...(task.snapshot ? { snapshot: task.snapshot } : {}) }].slice(
+      -PAST_ASSIGNMENTS_KEPT,
+    );
+  delete task.snapshot;
+}
+
+export function takeHold(numbered: number, task: Task, seq: number, hold: string, place: TaskPlace | undefined): void {
+  const since = task.assigned?.since ?? numbered;
+  remember(numbered, task);
+  task.assigned = { seq, since, hold, ...(place ? { place } : {}) };
+}
+
+export function reassign(numbered: number, task: Task, seq: number, owner: string | undefined, held: { hold?: string; place?: TaskPlace } = {}): void {
+  remember(numbered, task);
+  delete task.assigned;
+  delete task.freed;
+  if (!owner) task.freed = seq;
+  if (owner) task.assigned = { seq, since: seq, ...(held.hold !== undefined ? { hold: held.hold } : {}), ...(held.place ? { place: held.place } : {}) };
+  if (task.state === "done") return;
+  const last = task.rounds.at(-1);
+  if (last?.result.kind === "open" || last?.result.kind === "approved") last.result = { kind: "withdrawn", seq };
+  task.approvedBy = undefined;
+  if (task.state === "review" || task.state === "landing") task.state = "todo";
+}
+
+export function saveSnapshot(numbered: number, task: Task, on: number | undefined, snapshot: TaskSnapshot): string | null {
+  if (task.owner === snapshot.by && assignmentOf(numbered, task) === on) {
+    task.snapshot = snapshot;
+    return null;
+  }
+  const past = task.past?.find((p) => p.seq === on && p.owner === snapshot.by);
+  if (!past) return withWhom(numbered, task);
+  if (past.late) return `the work ${snapshot.by} left on ${taskId(task.id)} was already saved again after it moved on`;
+  past.late = snapshot;
+  return null;
+}

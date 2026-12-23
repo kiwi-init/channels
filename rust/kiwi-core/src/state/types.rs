@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::serde_util::{OMap, OSet, is_false};
+use crate::task_place::TaskPlace;
 use crate::wire::{
     Card, CheckpointOwed, Color, ForkedFrom, IssueRef, KeptHow, Landing, MemberPicture, Message,
     Power, RoomMember, RoomMeta, RoomSeal, SpecVerdict, TaskState, Trust, Verdict,
@@ -823,6 +824,34 @@ pub struct Task {
     pub snapshot: Option<TaskSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<TaskWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned: Option<Assigned>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freed: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub past: Option<Vec<PastAssignment>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assigned {
+    pub seq: i64,
+    pub since: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<TaskPlace>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PastAssignment {
+    pub seq: i64,
+    pub owner: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<TaskPlace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<TaskSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late: Option<TaskSnapshot>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1240,6 +1269,7 @@ pub struct ChannelState {
     pub branch_prefix: Option<String>,
     pub quiet_ms: i64,
     pub review_reset: bool,
+    pub numbered: Option<i64>,
     pub tap_to_answer: bool,
     pub main_lead_only: bool,
     pub checkpoint_daily: Option<CheckpointDaily>,
@@ -1627,6 +1657,8 @@ pub struct FoldBase {
     pub quiet_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_reset: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbered: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tap_to_answer: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -4,6 +4,7 @@ import {
   MAX_NICKNAME,
   MAX_ROOMS,
   MAX_TAGS,
+  NUMBERED_OPS,
   PROOF_MAX,
   TASK_TITLE_MAX_LENGTH,
   type Event,
@@ -65,6 +66,7 @@ import {
   verdictRefusal,
   worked,
 } from "./tasks.ts";
+import { claimRefusal, holderRefusal, holdRefusal, judgeRefusal, moveRefusal, moves, reassign, saveSnapshot, takeHold } from "./assignments.ts";
 import { addResetRefusal, clearOnCard, markReset, resetRefusal } from "./reset.ts";
 import type { Charter, CheckpointAsk, Compact, DutyNote, Fact, FoldMember, Hold, LeadCheckpoint, Lease, Nickname, PersonaLead, Room, SecretRoom, Task } from "./types.ts";
 import { checkpointAskRefusal, keepAsk } from "./checkpoint-asks.ts";
@@ -126,6 +128,7 @@ export interface FoldCtx {
   branchPrefix: string | null;
   quietMs: number;
   reviewReset: boolean;
+  numbered: number | null;
   tapToAnswer: boolean;
   mainLeadOnly: boolean;
   checkpointDaily: CheckpointDaily | null;
@@ -488,6 +491,24 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       break;
     }
 
+    case "numbered.set": {
+      if (!member.owner) {
+        reject("only the owner turns numbered assignments on or off");
+        break;
+      }
+      if (ev.on && (m.ops ?? 0) < NUMBERED_OPS) {
+        reject("numbered assignments are turned on from a newer version of Channels");
+        break;
+      }
+      c.numbered = ev.on ? (c.numbered ?? m.seq) : null;
+      if (!ev.on)
+        for (const t of tasks.values()) {
+          delete t.assigned;
+          delete t.freed;
+        }
+      break;
+    }
+
     case "asks.tap.set": {
       if (!member.owner) {
         reject("only the owner says whether a decision closes only from its card");
@@ -669,6 +690,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       else if (then && hasLanding(then)) seedSteps(added, stepsOfThen(then), "then");
       else if (ev.then === undefined && c.landingSteps) seedSteps(added, c.landingSteps);
       seeAnswered(added, c.passedAsks, { seq: m.seq, by: m.from, at, closed: c.closed });
+      if (c.numbered !== null && added.owner) reassign(c.numbered, added, m.seq, added.owner);
       tasks.set(m.seq, added);
       break;
     }
@@ -687,6 +709,12 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       else if (task.state === "landing") reject(`${taskId(task.id)} is approved: its lander lands it`);
       else if (task.owner && task.owner !== m.from && !departed(c, task.owner)) reject(`${taskId(task.id)} is owned by ${task.owner}`);
       else {
+        const wrong = claimRefusal(c.numbered, task, ev, { name: m.from, person: isPerson(member) });
+        if (wrong) {
+          reject(wrong);
+          break;
+        }
+        if (c.numbered !== null && task.owner !== m.from) reassign(c.numbered, task, m.seq, m.from, ev);
         task.owner = m.from;
         if (task.state === "todo") task.state = "doing";
         task.updatedAt = at;
@@ -695,10 +723,20 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       break;
     }
 
+    case "task.hold": {
+      const task = tasks.get(ev.task);
+      const wrong = task ? holdRefusal(c.numbered, task, ev.on, m.from) : `no task ${taskId(ev.task)}`;
+      if (wrong) reject(wrong);
+      else if (task && c.numbered !== null) takeHold(c.numbered, task, m.seq, ev.hold, ev.place);
+      break;
+    }
+
     case "task.delete": {
       const task = tasks.get(ev.task);
+      const late = task && holderRefusal(c.numbered, task, ev, { name: m.from, person: isPerson(member), lead: c.leads(member) });
       if (!task) reject(`no task ${taskId(ev.task)}`);
       else if (!isPerson(member) && !c.leads(member)) reject(`only a person or the lead deletes ${taskId(task.id)}`);
+      else if (late) reject(late);
       else tasks.delete(task.id);
       break;
     }
@@ -709,20 +747,24 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
 
     case "task.snapshot": {
       const task = tasks.get(ev.task);
-      const { op, task: _id, ...facts } = ev;
-      void [op, _id];
+      const facts = omit(ev, "op", "task", "on");
       if (!task) reject(`no task ${taskId(ev.task)}`);
-      else if (task.owner !== m.from) reject(`only ${taskId(task.id)}'s owner saves its snapshot`);
+      else if (c.numbered === null && task.owner !== m.from) reject(`only ${taskId(task.id)}'s owner saves its snapshot`);
       else if (task.state === "done") reject(`${taskId(task.id)} is already done`);
-      else task.snapshot = { ...facts, seq: m.seq, by: m.from, ts: at };
+      else if (c.numbered !== null) {
+        const wrong = saveSnapshot(c.numbered, task, ev.on, { ...facts, seq: m.seq, by: m.from, ts: at });
+        if (wrong) reject(wrong);
+      } else task.snapshot = { ...facts, seq: m.seq, by: m.from, ts: at };
       break;
     }
 
     case "task.wait":
     case "task.wait.end": {
       const task = tasks.get(ev.task);
+      const late = task && holderRefusal(c.numbered, task, ev, { name: m.from, person: isPerson(member), lead: c.leads(member) });
       if (!task) reject(`no task ${taskId(ev.task)}`);
       else if (task.state === "done") reject(`${taskId(task.id)} is already done`);
+      else if (late) reject(late);
       else if (task.owner !== m.from && !isPerson(member) && !c.leads(member)) reject(`only ${taskId(task.id)}'s owner, the lead or a person sets or ends its wait`);
       else if (ev.op === "task.wait.end") {
         if (!task.wait) reject(`${taskId(task.id)} isn't waiting`);
@@ -734,9 +776,11 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
 
     case "task.first": {
       const task = tasks.get(ev.task);
+      const late = task && holderRefusal(c.numbered, task, ev, { name: m.from, person: isPerson(member), lead: c.leads(member) });
       if (!task) reject(`no task ${taskId(ev.task)}`);
       else if (task.state === "done") reject(`${taskId(task.id)} is already done`);
       else if (!task.owner) reject(`${taskId(task.id)} has no owner to go first for`);
+      else if (late) reject(late);
       else task.first = m.seq;
       break;
     }
@@ -745,6 +789,11 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       const task = tasks.get(ev.task);
       if (!task) {
         reject(`no task ${taskId(ev.task)}`);
+        break;
+      }
+      const late = holderRefusal(c.numbered, task, ev, { name: m.from, person: isPerson(member), lead: c.leads(member) });
+      if (late) {
+        reject(late);
         break;
       }
       const mark = { seq: m.seq, by: m.from, at, closed: c.closed };
@@ -798,7 +847,8 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         reject(`no task ${taskId(ev.task)}`);
         break;
       }
-      const refused = stepEditRefusal(task, ev.edit, { name: m.from, person: isPerson(member), lead: c.leads(member) });
+      const from = { name: m.from, person: isPerson(member), lead: c.leads(member) };
+      const refused = holderRefusal(c.numbered, task, ev, from) ?? stepEditRefusal(task, ev.edit, from);
       if (refused) reject(refused);
       else {
         editSteps(task, ev.edit, { seq: m.seq, by: m.from, at, closed: c.closed });
@@ -816,6 +866,12 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         break;
       }
       const lead = c.leads(member);
+      const sender = { name: m.from, person: isPerson(member), lead };
+      const late = holderRefusal(c.numbered, task, ev, sender) ?? moveRefusal(c.numbered, task, ev, sender);
+      if (late) {
+        reject(late);
+        break;
+      }
       const reviewRefused = ev.claim ? reviewClaimRefusal(task, m.from, ev.review) : reviewMoveRefusal(task, { name: m.from, person: isPerson(member), lead }, ev.review);
       if (reviewRefused) {
         reject(reviewRefused);
@@ -844,7 +900,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         break;
       }
       const open = openRound(task);
-      const verdictWrong = ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null;
+      const verdictWrong = (ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null) ?? judgeRefusal(c.numbered, task, ev, sender);
       if (verdictWrong) {
         reject(verdictWrong);
         break;
@@ -863,7 +919,8 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         reject(`${taskId(task.id)} needs review by ${reviewerTitle(review)} before it lands`);
         break;
       }
-      const reopens = landingReopens(task, ev);
+      const moved = c.numbered !== null && moves(task, ev.owner);
+      const reopens = !moved && landingReopens(task, ev);
       const cancel = ev.state === "cancelled" && task.state !== "done";
       const lands = ev.verdict === "approved" && hasOpenSteps(task);
       const asked =
@@ -931,6 +988,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
       if (state && state !== "done") task.closedSeq = undefined;
       if (ev.owner !== undefined) {
         const next = ev.owner || undefined;
+        if (c.numbered !== null && moved) reassign(c.numbered, task, m.seq, next);
         if (task.owner && next !== task.owner) task.handedOff = { seq: m.seq, from: task.owner };
         if (next !== task.owner) task.first = undefined;
         task.owner = next;
