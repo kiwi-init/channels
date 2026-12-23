@@ -38,6 +38,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     const SENT: i64 = 850;
+    const EARLY_LETTER: i64 = 7;
     const QUESTION: i64 = 10;
     const ANSWER: i64 = 11;
     const SPEC_HEAD: i64 = 12;
@@ -77,20 +78,26 @@ mod tests {
         signed(id, key, seq, json!({"kind": "event", "ev": ev}))
     }
 
-    async fn decided() -> Trimmed {
+    async fn decided(letter_at_the_start: bool) -> Trimmed {
         let ash = Identity::generate("ash");
         let wren = Identity::generate("wren");
         let key = kiwi_proto::crypto::new_channel_key();
         let envs = (1..=SENT)
             .filter(|seq| *seq != LOST)
-            .map(|seq| decided_line(&ash, &wren, &key, seq))
+            .map(|seq| match seq {
+                EARLY_LETTER if letter_at_the_start => sealed_letter(&ash, &key, seq),
+                _ => decided_line(&ash, &wren, &key, seq),
+            })
             .collect();
-        trimmed_from(ash, wren, key, envs).await
+        let read = read_from(ash, wren, key, envs).await;
+        let trimmed = read.view.messages.iter().all(|m| m.seq > 500);
+        assert_eq!(trimmed, !letter_at_the_start);
+        read
     }
 
     fn decided_line(ash: &Identity, wren: &Identity, key: &str, seq: i64) -> Value {
         match seq {
-            7 | HELD_LETTER => sealed_letter(ash, key, seq),
+            HELD_LETTER => sealed_letter(ash, key, seq),
             QUESTION | OPEN => signed(
                 wren,
                 key,
@@ -120,7 +127,7 @@ mod tests {
         }
     }
 
-    async fn trimmed_from(ash: Identity, wren: Identity, key: String, envs: Vec<Value>) -> Trimmed {
+    async fn read_from(ash: Identity, wren: Identity, key: String, envs: Vec<Value>) -> Trimmed {
         let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
         let (url, server) = relay_with(envs, members).await;
         let dir = tempfile::tempdir().unwrap();
@@ -135,7 +142,6 @@ mod tests {
         };
         let mut session = Session::new("ch", dir.path().to_path_buf(), access);
         let view = session.state(&store, 5_000).await.unwrap();
-        assert!(view.messages.iter().all(|m| m.seq > 500));
         Trimmed {
             session,
             store,
@@ -147,7 +153,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_trimmed_answer_opens_with_its_question_options_person_and_time() {
-        let mut t = decided().await;
+        let mut t = decided(false).await;
         let View { messages, state } = &t.view;
         let said = t
             .session
@@ -190,7 +196,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_approved_spec_and_an_open_question_outlive_the_trimming() {
-        let t = decided().await;
+        let t = decided(false).await;
         let state = &t.view.state;
         let spec = state.specs.get(&SPEC_HEAD).unwrap();
         assert_eq!(spec.text, "the plan in full");
@@ -204,17 +210,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_removed_message_stays_removed_when_read_back() {
-        let mut t = decided().await;
-        let View { messages, state } = &t.view;
-        let found = t.session.message(REMOVED, messages, state).await.unwrap();
-        let mut stored = found.unwrap();
-        stored
-            .rest
-            .insert("imgs".into(), json!([{"name": "a.png"}]));
-        let said = as_kept(stored, state);
-        assert_eq!(said.body, "[deleted]");
-        assert!(!said.rest.contains_key("imgs"));
-        t.server.abort();
+        for letter_at_the_start in [false, true] {
+            let mut t = decided(letter_at_the_start).await;
+            let View { messages, state } = &t.view;
+            let found = t.session.message(REMOVED, messages, state).await.unwrap();
+            let mut stored = found.unwrap();
+            stored
+                .rest
+                .insert("imgs".into(), json!([{"name": "a.png"}]));
+            let said = as_kept(stored, state);
+            assert_eq!(said.body, "[deleted]");
+            assert!(!said.rest.contains_key("imgs"));
+            t.server.abort();
+        }
     }
 
     #[tokio::test]
@@ -275,18 +283,21 @@ mod tests {
 
     #[tokio::test]
     async fn every_message_that_cannot_be_shown_is_refused_in_the_same_words() {
-        let mut t = decided().await;
-        let mut said = BTreeSet::new();
-        for seq in [7, HELD_LETTER, LOST, SENT + 50] {
-            let e = t
-                .session
-                .reply_placed(&t.store, seq, "hello", "msg", SendOptions::default())
-                .await
-                .err()
-                .unwrap();
-            said.insert(e.text().replace(&format!("#{seq} "), "#N "));
+        for letter_at_the_start in [false, true] {
+            let mut t = decided(letter_at_the_start).await;
+            let mut said = BTreeSet::new();
+            let early = letter_at_the_start.then_some(EARLY_LETTER);
+            for seq in early.into_iter().chain([HELD_LETTER, LOST, SENT + 50]) {
+                let e = t
+                    .session
+                    .reply_placed(&t.store, seq, "hello", "msg", SendOptions::default())
+                    .await
+                    .err()
+                    .unwrap();
+                said.insert(e.text().replace(&format!("#{seq} "), "#N "));
+            }
+            assert_eq!(said, BTreeSet::from([not_shown(0).replace("#0 ", "#N ")]));
+            t.server.abort();
         }
-        assert_eq!(said, BTreeSet::from([not_shown(0).replace("#0 ", "#N ")]));
-        t.server.abort();
     }
 }

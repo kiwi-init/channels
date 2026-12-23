@@ -122,7 +122,7 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
     let mut s = seat.lock().await;
     let me = s.me().to_string();
-    let (back, failed) = s
+    let (back, failed, kept) = s
         .leave(&shared.store, &shared.home)
         .await
         .map_err(|e| match e {
@@ -140,6 +140,9 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     lines.push(format!(
         "{me} left \"{alias}\"; its key is gone from this machine"
     ));
+    if kept {
+        lines.push(crate::session::people::PRIVATE_LEFT.into());
+    }
     done(
         lines.join("\n"),
         json!({

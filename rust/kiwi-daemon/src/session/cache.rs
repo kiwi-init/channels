@@ -4,17 +4,293 @@
 
 use crate::keys::safe;
 use crate::store::{Result, Store};
-use rusqlite::{OptionalExtension, params};
-use serde_json::Value;
-use std::collections::BTreeSet;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 fn seq_of(m: &Value) -> Option<i64> {
     m.get("seq").and_then(Value::as_i64)
 }
 
+const ASIDE: &str = "log-aside";
+
+fn is_private(m: &Value) -> bool {
+    m.get("sealed").is_some()
+        || matches!(
+            m.pointer("/ev/op").and_then(Value::as_str),
+            Some("room.seal" | "room.msg")
+        )
+}
+
+fn holds_private(log: &[Value], base: Option<&Value>) -> bool {
+    log.iter().any(is_private)
+        || base
+            .and_then(|b| b.get("secret"))
+            .and_then(Value::as_array)
+            .is_some_and(|s| !s.is_empty())
+}
+
+fn files_hold_private(files: &BTreeMap<String, String>) -> bool {
+    let log = files.get("").map(|t| parse_log(t)).unwrap_or_default();
+    let base = files
+        .get(".base")
+        .and_then(|t| serde_json::from_str::<Value>(t).ok());
+    holds_private(&log, base.as_ref())
+}
+
 fn base_n(b: &Value) -> i64 {
     b.get("n").and_then(Value::as_i64).unwrap_or(0)
+}
+
+fn parse_log(text: &str) -> Vec<Value> {
+    let by_seq: BTreeMap<i64, Value> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|m| seq_of(&m).map(|s| (s, m)))
+        .collect();
+    by_seq.into_values().collect()
+}
+
+fn left_in_files(home: &Path, room: &str) -> BTreeMap<String, String> {
+    let dir = home.join("cache");
+    let name = format!("{room}.jsonl");
+    std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| {
+            let end = f.file_name().to_str()?.strip_prefix(&name)?.to_string();
+            let kept = matches!(end.as_str(), "" | ".base")
+                || end.starts_with(".aside")
+                || end.starts_with(".base.aside");
+            let text = kept.then(|| std::fs::read_to_string(f.path()).ok())??;
+            Some((end, text))
+        })
+        .collect()
+}
+
+fn remove_unchanged(home: &Path, room: &str, files: &BTreeMap<String, String>) {
+    let path = |end: &str| home.join("cache").join(format!("{room}.jsonl{end}"));
+    for (end, text) in files {
+        if std::fs::read_to_string(path(end)).is_ok_and(|now| now == *text) {
+            let _ = std::fs::remove_file(path(end));
+        }
+    }
+    if !path("").exists() {
+        let _ = std::fs::remove_file(path(".seq"));
+    }
+}
+
+fn relay_time(m: &Value) -> Option<f64> {
+    m.get("rts").or_else(|| m.get("ts")).and_then(Value::as_f64)
+}
+
+fn same_message(saved: &Value, row: &Value) -> bool {
+    let sealed = row.pointer("/ev/op").and_then(Value::as_str) == Some("room.msg");
+    saved.get("pk") == row.get("pk")
+        && if sealed {
+            relay_time(saved) == relay_time(row)
+        } else {
+            saved.get("id") == row.get("id")
+        }
+}
+
+struct Replay<'a> {
+    head: i64,
+    rows: BTreeMap<i64, &'a Value>,
+}
+
+impl<'a> Replay<'a> {
+    fn new(head: i64, rows: &'a [Value]) -> Replay<'a> {
+        let rows = rows
+            .iter()
+            .filter_map(|m| seq_of(m).map(|s| (s, m)))
+            .collect();
+        Replay { head, rows }
+    }
+
+    fn has_all(&self, saved: &[Value]) -> bool {
+        saved.iter().all(|m| {
+            seq_of(m)
+                .and_then(|s| self.rows.get(&s))
+                .is_some_and(|row| same_message(m, row))
+        })
+    }
+
+    fn agrees_with(&self, saved: &[Value]) -> bool {
+        saved.iter().all(|m| {
+            seq_of(m)
+                .and_then(|s| self.rows.get(&s))
+                .is_none_or(|row| same_message(m, row))
+        })
+    }
+
+    fn has_base(&self, base: &Value) -> bool {
+        base_n(base) <= self.head
+            && base
+                .get("asks")
+                .and_then(Value::as_array)
+                .is_none_or(|asks| self.has_all(asks))
+    }
+
+    fn has_copy(&self, kept: &Value) -> bool {
+        let log = kept.get("log").and_then(Value::as_array);
+        let base = kept.get("base").filter(|b| !b.is_null());
+        let files = kept.get("files").and_then(Value::as_object);
+        log.is_some_and(|l| self.has_all(l))
+            && base.is_none_or(|b| self.has_base(b))
+            && files.into_iter().flatten().all(|(end, text)| {
+                let text = text.as_str().unwrap_or_default();
+                if end.starts_with(".base") {
+                    serde_json::from_str::<Value>(text).is_ok_and(|b| self.has_base(&b))
+                } else {
+                    self.has_all(&parse_log(text))
+                }
+            })
+    }
+
+    fn has_all_of(&self, saved: &Saved) -> bool {
+        self.has_all(&saved.log)
+            && saved.base.as_ref().is_none_or(|b| self.has_base(b))
+            && saved.copies.iter().all(|c| self.has_copy(c))
+    }
+}
+
+pub struct Loaded {
+    pub log: Vec<Value>,
+    pub base: Option<Value>,
+    pub aside: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Change<'a> {
+    Replay { head: i64, rows: &'a [Value] },
+    Merge { rows: &'a [Value] },
+    Trim { base: &'a Value },
+    KeepBase { base: &'a Value },
+    DropBase,
+    Clear,
+}
+
+const OTHERS: i64 = 0;
+const OURS: i64 = 1;
+
+fn last_saved(db: &Connection, room: &str) -> Result<i64> {
+    db.query_row(
+        "SELECT COALESCE(MAX(seq), 0) FROM log WHERE room = ?1",
+        params![room],
+        |r| r.get(0),
+    )
+}
+
+fn write_rows<'a>(
+    db: &Connection,
+    room: &str,
+    rows: impl IntoIterator<Item = &'a Value>,
+    form: i64,
+) -> Result<()> {
+    let mut st = db.prepare_cached(
+        "INSERT OR REPLACE INTO log (room, seq, msg, form) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for m in rows {
+        if let Some(seq) = seq_of(m) {
+            st.execute(params![room, seq, m.to_string(), form])?;
+        }
+    }
+    Ok(())
+}
+
+fn delete_saved(db: &Connection, room: &str) -> Result<()> {
+    db.execute("DELETE FROM log WHERE room = ?1", params![room])?;
+    db.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
+    Ok(())
+}
+
+struct Saved {
+    log: Vec<Value>,
+    base: Option<Value>,
+    base_ours: bool,
+    ours: bool,
+    copies: Vec<Value>,
+}
+
+impl Saved {
+    fn read(db: &Connection, room: &str) -> Result<Saved> {
+        let mut ours = true;
+        let mut log = Vec::new();
+        {
+            let mut st =
+                db.prepare_cached("SELECT msg, form FROM log WHERE room = ?1 ORDER BY seq")?;
+            let mut rows = st.query(params![room])?;
+            while let Some(r) = rows.next()? {
+                ours &= r.get::<_, i64>(1)? == OURS;
+                if let Ok(m) = serde_json::from_str::<Value>(&r.get::<_, String>(0)?) {
+                    ours &= m.get("sealed").is_none();
+                    log.push(m);
+                }
+            }
+        }
+        let base: Option<(String, i64, i64)> = db
+            .query_row(
+                "SELECT base, n, form FROM log_base WHERE room = ?1",
+                params![room],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let base_ours = base.as_ref().is_none_or(|(_, n, form)| n == form);
+        ours &= base_ours;
+        let copies: Option<String> = db
+            .query_row(
+                "SELECT value FROM docs WHERE ns = ?1 AND key = ?2",
+                params![ASIDE, room],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let copies = copies.map(|t| match serde_json::from_str::<Vec<Value>>(&t) {
+            Ok(kept) => kept,
+            Err(_) => vec![Value::String(t)],
+        });
+        Ok(Saved {
+            log,
+            base: base.and_then(|(t, _, _)| serde_json::from_str(&t).ok()),
+            base_ours,
+            ours,
+            copies: copies.unwrap_or_default(),
+        })
+    }
+
+    fn set_aside(&mut self, db: &Connection, room: &str, copy: Value) -> Result<()> {
+        self.copies.push(copy);
+        db.execute(
+            "INSERT INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(ns, key) DO UPDATE SET value = excluded.value, updated = excluded.updated",
+            params![
+                ASIDE,
+                room,
+                Value::Array(self.copies.clone()).to_string(),
+                crate::store::now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn keep_base(&mut self, db: &Connection, room: &str, base: &Value) -> Result<()> {
+        let n = base_n(base);
+        if self.base.as_ref().map_or(0, base_n) < n {
+            if !self.base_ours
+                && holds_private(&[], self.base.as_ref())
+                && let Some(was) = self.base.take()
+            {
+                self.set_aside(db, room, json!({"log": [], "base": was}))?;
+            }
+            db.execute(
+                "INSERT OR REPLACE INTO log_base (room, n, base, form) VALUES (?1, ?2, ?3, ?2)",
+                params![room, n, base.to_string()],
+            )?;
+        }
+        Ok(())
+    }
 }
 
 impl Store {
@@ -27,27 +303,148 @@ impl Store {
         Ok(false)
     }
 
-    /// cache.ts readCache: the room's cached messages, oldest first.
-    pub fn log_read(&self, home: &Path, room: &str) -> Result<Vec<Value>> {
+    pub fn log_load(&self, home: &Path, room: &str) -> Result<Loaded> {
         self.import_cache(home, room)?;
+        let first = !self.imported(&format!("log-form:{room}"))?;
+        let files = match first {
+            true => left_in_files(home, room),
+            false => BTreeMap::new(),
+        };
+        let moves = files.keys().any(|end| end.contains(".aside")) || files_hold_private(&files);
+        let loaded = self.with(|db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut saved = Saved::read(&tx, room)?;
+            let distrusted = !saved.ours && holds_private(&saved.log, saved.base.as_ref());
+            if distrusted || moves {
+                let (log, base) = match distrusted {
+                    true => (std::mem::take(&mut saved.log), saved.base.take()),
+                    false => (Vec::new(), None),
+                };
+                saved.set_aside(&tx, room, json!({"log": log, "base": base, "files": files}))?;
+            }
+            if distrusted {
+                delete_saved(&tx, room)?;
+            }
+            tx.commit()?;
+            Ok(Loaded {
+                aside: !saved.copies.is_empty(),
+                log: saved.log,
+                base: saved.base,
+            })
+        })?;
+        if moves {
+            remove_unchanged(home, room, &files);
+        }
+        Ok(loaded)
+    }
+
+    pub fn log_change(&self, room: &str, change: Change) -> Result<bool> {
+        let (done, vacuum) = self.with(|db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut saved = Saved::read(&tx, room)?;
+            let private =
+                !saved.copies.is_empty() || holds_private(&saved.log, saved.base.as_ref());
+            let had_aside = !saved.copies.is_empty();
+            let done = match change {
+                Change::Replay { head, rows } => {
+                    let fits = !private || Replay::new(head, rows).has_all_of(&saved);
+                    if fits {
+                        delete_saved(&tx, room)?;
+                        write_rows(&tx, room, rows, OURS)?;
+                        tx.execute(
+                            "DELETE FROM docs WHERE ns = ?1 AND key = ?2",
+                            params![ASIDE, room],
+                        )?;
+                    }
+                    fits
+                }
+                Change::Merge { rows } => {
+                    let new = Replay::new(i64::MAX, rows);
+                    if private && !new.agrees_with(&saved.log) {
+                        let log = std::mem::take(&mut saved.log);
+                        saved.set_aside(&tx, room, json!({"log": log, "base": null}))?;
+                    }
+                    write_rows(&tx, room, rows, OURS)?;
+                    true
+                }
+                Change::Trim { base } => {
+                    let n = base_n(base);
+                    let fits = !saved
+                        .log
+                        .iter()
+                        .any(|m| seq_of(m).is_none_or(|s| s <= n) && is_private(m));
+                    if fits {
+                        saved.keep_base(&tx, room, base)?;
+                        tx.execute(
+                            "DELETE FROM log WHERE room = ?1 AND seq <= ?2",
+                            params![room, n],
+                        )?;
+                    }
+                    fits
+                }
+                Change::KeepBase { base } => {
+                    saved.keep_base(&tx, room, base)?;
+                    true
+                }
+                Change::DropBase => {
+                    if private && let Some(base) = saved.base.take() {
+                        saved.set_aside(&tx, room, json!({"log": [], "base": base}))?;
+                    }
+                    tx.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
+                    true
+                }
+                Change::Clear => {
+                    if !private {
+                        delete_saved(&tx, room)?;
+                    }
+                    !private
+                }
+            };
+            tx.commit()?;
+            Ok((done, done && had_aside))
+        })?;
+        if vacuum && !self.log_aside(room)? {
+            let _ = self.with(|db| db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"));
+        }
+        Ok(done)
+    }
+
+    pub fn log_forget(&self, home: &Path, room: &str) -> Result<bool> {
+        let aside = self.log_load(home, room)?.aside;
+        let kept = self.with(|db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut saved = Saved::read(&tx, room)?;
+            if !saved.ours && holds_private(&saved.log, saved.base.as_ref()) {
+                let (log, base) = (std::mem::take(&mut saved.log), saved.base.take());
+                saved.set_aside(&tx, room, json!({"log": log, "base": base}))?;
+            }
+            delete_saved(&tx, room)?;
+            tx.commit()?;
+            Ok(!saved.copies.is_empty())
+        })?;
+        let mut files = left_in_files(home, room);
+        let backups = files.len();
+        files.retain(|end, _| !end.contains(".aside"));
+        let backups = backups > files.len();
+        let files_kept = files_hold_private(&files);
+        if !files_kept {
+            remove_unchanged(home, room, &files);
+        }
+        Ok(aside || kept || files_kept || backups)
+    }
+
+    pub fn log_aside(&self, room: &str) -> Result<bool> {
         self.with(|db| {
-            let mut st = db.prepare_cached("SELECT msg FROM log WHERE room = ?1 ORDER BY seq")?;
-            let rows = st.query_map(params![room], |r| r.get::<_, String>(0))?;
-            Ok(rows
-                .filter_map(|t| t.ok())
-                .filter_map(|t| serde_json::from_str(&t).ok())
-                .collect())
+            db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM docs WHERE ns = ?1 AND key = ?2)",
+                params![ASIDE, room],
+                |r| r.get(0),
+            )
         })
     }
 
     pub fn log_last(&self, room: &str) -> Result<i64> {
-        self.with(|db| {
-            db.query_row(
-                "SELECT COALESCE(MAX(seq), 0) FROM log WHERE room = ?1",
-                params![room],
-                |r| r.get(0),
-            )
-        })
+        self.with(|db| last_saved(db, room))
     }
 
     /// cache.ts appendCache: only what's past the last cached seq.
@@ -56,103 +453,52 @@ impl Store {
             return Ok(());
         }
         self.with(|db| {
-            let tx = db.transaction()?;
-            let last: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(seq), 0) FROM log WHERE room = ?1",
-                params![room],
-                |r| r.get(0),
-            )?;
-            {
-                let mut st = tx.prepare_cached(
-                    "INSERT OR REPLACE INTO log (room, seq, msg) VALUES (?1, ?2, ?3)",
-                )?;
-                for m in messages {
-                    if let Some(seq) = seq_of(m).filter(|s| *s > last) {
-                        st.execute(params![room, seq, m.to_string()])?;
-                    }
-                }
-            }
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let last = last_saved(&tx, room)?;
+            let fresh = messages.iter().filter(|m| seq_of(m) > Some(last));
+            write_rows(&tx, room, fresh, OURS)?;
             tx.commit()
         })
     }
 
-    /// cache.ts replaceCache.
-    pub fn log_replace(&self, room: &str, messages: &[Value]) -> Result<()> {
-        self.with(|db| {
-            let tx = db.transaction()?;
-            tx.execute("DELETE FROM log WHERE room = ?1", params![room])?;
-            {
-                let mut st = tx.prepare_cached(
-                    "INSERT OR REPLACE INTO log (room, seq, msg) VALUES (?1, ?2, ?3)",
-                )?;
-                for m in messages {
-                    if let Some(seq) = seq_of(m) {
-                        st.execute(params![room, seq, m.to_string()])?;
-                    }
-                }
-            }
-            tx.commit()
-        })
-    }
-
-    /// cache.ts trimCache: keep the base if it's newer, drop what it covers. Returns how many.
-    pub fn log_trim(&self, room: &str, base: &Value) -> Result<usize> {
-        let n = base_n(base);
-        self.with(|db| {
-            let tx = db.transaction()?;
-            let had: Option<i64> = tx
-                .query_row(
-                    "SELECT n FROM log_base WHERE room = ?1",
-                    params![room],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if had.unwrap_or(0) < n {
-                tx.execute(
-                    "INSERT OR REPLACE INTO log_base (room, n, base) VALUES (?1, ?2, ?3)",
-                    params![room, n, base.to_string()],
-                )?;
-            }
-            let dropped = tx.execute(
-                "DELETE FROM log WHERE room = ?1 AND seq <= ?2",
-                params![room, n],
-            )?;
-            tx.commit()?;
-            Ok(dropped)
-        })
-    }
-
-    pub fn base_read(&self, home: &Path, room: &str) -> Result<Option<Value>> {
+    #[cfg(test)]
+    pub(crate) fn log_read(&self, home: &Path, room: &str) -> Result<Vec<Value>> {
         self.import_cache(home, room)?;
-        self.with(|db| {
-            let t: Option<String> = db
-                .query_row(
-                    "SELECT base FROM log_base WHERE room = ?1",
-                    params![room],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            Ok(t.and_then(|t| serde_json::from_str(&t).ok()))
-        })
+        self.with(|db| Ok(Saved::read(db, room)?.log))
     }
 
-    /// cache.ts keepBase: only a newer base replaces the kept one.
-    pub fn base_keep(&self, room: &str, base: &Value) -> Result<()> {
-        let n = base_n(base);
+    #[cfg(test)]
+    pub(crate) fn base_read(&self, home: &Path, room: &str) -> Result<Option<Value>> {
+        self.import_cache(home, room)?;
+        self.with(|db| Ok(Saved::read(db, room)?.base))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn older_version_wrote(
+        &self,
+        room: &str,
+        messages: &[Value],
+        base: Option<&Value>,
+    ) -> Result<()> {
         self.with(|db| {
-            db.execute(
-                "INSERT INTO log_base (room, n, base) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(room) DO UPDATE SET n = excluded.n, base = excluded.base WHERE excluded.n > log_base.n",
-                params![room, n, base.to_string()],
-            )?;
+            for m in messages {
+                db.execute(
+                    "INSERT OR REPLACE INTO log (room, seq, msg) VALUES (?1, ?2, ?3)",
+                    params![room, seq_of(m), m.to_string()],
+                )?;
+            }
+            if let Some(b) = base {
+                db.execute(
+                    "INSERT INTO log_base (room, n, base) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(room) DO UPDATE SET n = excluded.n, base = excluded.base WHERE excluded.n > log_base.n",
+                    params![room, base_n(b), b.to_string()],
+                )?;
+                db.execute(
+                    "DELETE FROM log WHERE room = ?1 AND seq <= ?2",
+                    params![room, base_n(b)],
+                )?;
+            }
             Ok(())
-        })
-    }
-
-    pub fn base_drop(&self, room: &str) -> Result<()> {
-        self.with(|db| {
-            db.execute("DELETE FROM log_base WHERE room = ?1", params![room])
-                .map(|_| ())
         })
     }
 
@@ -161,27 +507,24 @@ impl Store {
         if self.imported(&format!("cache:{room}"))? {
             return Ok(());
         }
-        let path = home.join("cache").join(format!("{room}.jsonl"));
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            let mut by_seq = std::collections::BTreeMap::new();
-            for line in text.lines().filter(|l| !l.is_empty()) {
-                if let Ok(m) = serde_json::from_str::<Value>(line) {
-                    if let Some(s) = seq_of(&m) {
-                        by_seq.insert(s, m);
-                    }
-                }
+        let read = |end: &str| {
+            std::fs::read_to_string(home.join("cache").join(format!("{room}.jsonl{end}"))).ok()
+        };
+        let log = read("").map(|t| parse_log(&t)).unwrap_or_default();
+        let base = read(".base").and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        self.with(|db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let last = last_saved(&tx, room)?;
+            let fresh = log.iter().filter(|m| seq_of(m) > Some(last));
+            write_rows(&tx, room, fresh, OTHERS)?;
+            if let Some(b) = &base {
+                tx.execute(
+                    "INSERT OR IGNORE INTO log_base (room, n, base, form) VALUES (?1, ?2, ?3, ?4)",
+                    params![room, base_n(b), b.to_string(), OTHERS],
+                )?;
             }
-            let all: Vec<Value> = by_seq.into_values().collect();
-            self.log_replace(room, &all)?;
-        }
-        if let Some(base) =
-            std::fs::read_to_string(home.join("cache").join(format!("{room}.jsonl.base")))
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        {
-            self.base_keep(room, &base)?;
-        }
-        Ok(())
+            tx.commit()
+        })
     }
 
     fn import_cursor(&self, home: &Path, channel: &str, agent: &str) -> Result<()> {
@@ -285,7 +628,6 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn imports_once_appends_past_the_end_and_trims() {
@@ -309,12 +651,47 @@ mod tests {
         // Deleting the file doesn't matter now: imported once.
         std::fs::remove_file(home.path().join("cache/R.jsonl")).unwrap();
         assert_eq!(s.log_last("R").unwrap(), 3);
-        assert_eq!(s.log_trim("R", &json!({"n": 2})).unwrap(), 2);
+        let trim = json!({"n": 2});
+        assert!(s.log_change("R", Change::Trim { base: &trim }).unwrap());
+        assert_eq!(s.log_read(home.path(), "R").unwrap().len(), 1);
         assert_eq!(s.base_read(home.path(), "R").unwrap().unwrap()["n"], 2);
-        s.base_keep("R", &json!({"n": 1})).unwrap();
+        let keep = |n: i64| {
+            let base = json!({"n": n});
+            s.log_change("R", Change::KeepBase { base: &base }).unwrap();
+        };
+        keep(1);
         assert_eq!(s.base_read(home.path(), "R").unwrap().unwrap()["n"], 2);
-        s.base_keep("R", &json!({"n": 5})).unwrap();
+        keep(5);
         assert_eq!(s.base_read(home.path(), "R").unwrap().unwrap()["n"], 5);
+    }
+
+    #[test]
+    fn leaving_keeps_copies_another_client_set_aside_later() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let s = Store::memory().unwrap();
+        s.log_load(home.path(), "R").unwrap();
+        let kept = ["R.jsonl.aside", "R.jsonl.base.aside.1"];
+        for name in kept {
+            std::fs::write(cache.join(name), "only copy").unwrap();
+        }
+        for name in ["R.jsonl", "R.jsonl.seq", "R.jsonl.base"] {
+            std::fs::write(cache.join(name), "{}").unwrap();
+        }
+        assert!(s.log_forget(home.path(), "R").unwrap());
+        let mut left: Vec<String> = std::fs::read_dir(&cache)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, kept);
+        for name in kept {
+            assert_eq!(
+                std::fs::read_to_string(cache.join(name)).unwrap(),
+                "only copy"
+            );
+        }
     }
 
     #[test]

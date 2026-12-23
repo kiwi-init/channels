@@ -575,6 +575,7 @@ export interface FoldBase {
   folded?: number;
   rules?: number;
   skipped?: true;
+  publicOnly?: true;
 }
 
 export interface RoomsFloor {

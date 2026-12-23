@@ -106,6 +106,14 @@ pub struct Page {
     pub malformed: Vec<i64>,
 }
 
+impl Page {
+    pub fn whole(&self) -> bool {
+        self.first == Some(1)
+            && self.through == self.head
+            && (self.opened.len() + self.malformed.len()) as i64 == self.head
+    }
+}
+
 pub const PAGE_LIMIT: i64 = 1_000;
 
 fn safe_int(v: Option<&Value>) -> Option<i64> {

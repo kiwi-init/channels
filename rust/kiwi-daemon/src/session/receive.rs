@@ -8,7 +8,7 @@ use kiwi_core::private_room::{self, RoomCache};
 use kiwi_core::room_rules::RoomLetter;
 use kiwi_core::wire::{self, Message, SealedMark};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One session's reading state (ChannelCore's roomKeys, memberRooms, malformed, hidden).
 pub struct Reader {
@@ -18,6 +18,7 @@ pub struct Reader {
     pub malformed: BTreeSet<i64>,
     /// Seqs in a private room this seat can't open.
     pub hidden: BTreeSet<i64>,
+    pub letters: BTreeMap<i64, Message>,
 }
 
 impl Reader {
@@ -31,6 +32,7 @@ impl Reader {
             rooms,
             malformed: BTreeSet::new(),
             hidden: BTreeSet::new(),
+            letters: BTreeMap::new(),
         }
     }
 
@@ -40,11 +42,21 @@ impl Reader {
 
     /// decrypt: an opened envelope as a message, or None (malformed, hidden, forged).
     pub fn message(&mut self, o: &Opened) -> Option<Message> {
-        let Some(m) = wire::receive(&o.payload, o.seq, o.rts, o.sig_ok, o.occ.as_deref()) else {
-            self.malformed.insert(o.seq);
-            return None;
-        };
+        let m = self.received(o)?;
         self.unseal(m)
+    }
+
+    pub fn older(&mut self, o: &Opened) -> Option<Message> {
+        let m = self.received(o)?;
+        self.open(m)
+    }
+
+    fn received(&mut self, o: &Opened) -> Option<Message> {
+        let m = wire::receive(&o.payload, o.seq, o.rts, o.sig_ok, o.occ.as_deref());
+        if m.is_none() {
+            self.malformed.insert(o.seq);
+        }
+        m
     }
 
     /// settle: a message as the room cache sees it, learning rooms and seals.
@@ -57,7 +69,14 @@ impl Reader {
     }
 
     /// unseal: a `room.msg` letter opened with its room key; anything else as is.
-    fn unseal(&mut self, m: Message) -> Option<Message> {
+    pub(crate) fn unseal(&mut self, m: Message) -> Option<Message> {
+        if m.op() == Some("room.msg") {
+            self.letters.insert(m.seq, m.clone());
+        }
+        self.open(m)
+    }
+
+    fn open(&mut self, m: Message) -> Option<Message> {
         if m.op() != Some("room.msg") {
             return Some(m);
         }

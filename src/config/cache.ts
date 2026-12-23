@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import type { AnswerMemory, BlobMemory } from "@kiwi/core/client.ts";
 import type { Member } from "@kiwi/core/membership.ts";
@@ -108,12 +108,180 @@ export function cachePath(roomId: string): string {
   return join(home(), "cache", `${roomId}.jsonl`);
 }
 
-export function readCache(roomId: string): Message[] {
+const ASIDE = [
+  ["", ".aside"],
+  [".base", ".base.aside"],
+] as const;
+
+export type CacheChange =
+  | { kind: "replay"; head: number; messages: readonly Message[] }
+  | { kind: "merge"; messages: readonly Message[] }
+  | { kind: "trim"; base: FoldBase }
+  | { kind: "keepBase"; base: FoldBase }
+  | { kind: "dropBase" }
+  | { kind: "clear" };
+
+export interface LoadedCache {
+  log: Message[];
+  base: FoldBase | null;
+  aside: boolean;
+}
+
+function asideFiles(roomId: string): { base: boolean; path: string }[] {
+  const dir = join(home(), "cache");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).flatMap((name) => {
+    const kept = ASIDE.find(([, to]) => name.startsWith(`${roomId}.jsonl${to}`));
+    return kept ? [{ base: kept[0] === ".base", path: join(dir, name) }] : [];
+  });
+}
+
+function freeName(path: string): string {
+  let n = 0;
+  while (existsSync(n ? `${path}.${n}` : path)) n++;
+  return n ? `${path}.${n}` : path;
+}
+
+const isPrivate = (m: Message): boolean => !!m.sealed || m.ev?.op === "room.seal" || m.ev?.op === "room.msg";
+const readable = (log: readonly Message[], base: FoldBase | null): boolean => log.some((m) => m.sealed) || !!base?.secret?.some(([, r]) => r.meta);
+const holdsPrivate = (log: readonly Message[], base: FoldBase | null): boolean => !!base?.secret?.length || log.some(isPrivate);
+
+const sizeOf = (path: string): string => String(statSync(path, { throwIfNoEntry: false })?.size ?? "-");
+const written = (path: string): string => `${sizeOf(path)}:${sizeOf(`${path}.base`)}`;
+
+function ours(path: string): boolean {
+  const now = written(path);
+  return now === "-:-" || (existsSync(`${path}.form`) && readFileSync(`${path}.form`, "utf8") === now);
+}
+
+function locked<T>(roomId: string, fn: (path: string) => T): T {
   const path = cachePath(roomId);
-  if (!existsSync(path)) return [];
+  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+  return withLock(`${path}.lock`, () => fn(path));
+}
+
+function writing<T>(roomId: string, fn: (path: string) => T): T {
+  return locked(roomId, (path) => {
+    const trusted = ours(path);
+    const done = fn(path);
+    if (trusted) writePrivate(`${path}.form`, written(path));
+    return done;
+  });
+}
+
+const rowsOf = (messages: readonly Message[]): string => messages.map((m) => JSON.stringify(m)).join("\n") + (messages.length ? "\n" : "");
+
+function writeLog(path: string, messages: readonly Message[]): void {
+  writePrivate(path, rowsOf(messages));
+  writePrivate(`${path}.seq`, String(messages.at(-1)?.seq ?? 0));
+}
+
+function moveAside(path: string, which: readonly ("" | ".base")[]): void {
+  for (const [from, to] of ASIDE) if (which.includes(from) && existsSync(path + from)) renameSync(path + from, freeName(path + to));
+  if (which.includes("")) rmSync(`${path}.seq`, { force: true });
+}
+
+export function loadCache(roomId: string): LoadedCache {
+  const path = cachePath(roomId);
+  const [log, base] = [readCache(roomId), readBase(roomId)];
+  if (!holdsPrivate(log, base) || (ours(path) && !readable(log, base))) return { log, base, aside: asideFiles(roomId).length > 0 };
+  return locked(roomId, () => {
+    const now = { log: parseLog(readText(path)).messages, base: baseAt(`${path}.base`) };
+    if (holdsPrivate(now.log, now.base) && (!ours(path) || readable(now.log, now.base))) {
+      moveAside(path, ["", ".base"]);
+      rmSync(`${path}.form`, { force: true });
+      return { log: [], base: null, aside: true };
+    }
+    return { ...now, aside: asideFiles(roomId).length > 0 };
+  });
+}
+
+export const cacheAside = (roomId: string): boolean => asideFiles(roomId).length > 0;
+
+export function changeCache(roomId: string, change: CacheChange): boolean {
+  return writing(roomId, (path) => {
+    const log = parseLog(readText(path)).messages;
+    const base = baseAt(`${path}.base`);
+    const aside = asideFiles(roomId);
+    const guarded = aside.length > 0 || holdsPrivate(log, base);
+    const putBase = (next: FoldBase): void => {
+      if ((base?.n ?? 0) >= next.n) return;
+      if (readable([], base) || (holdsPrivate([], base) && !ours(path))) moveAside(path, [".base"]);
+      writePrivate(`${path}.base`, JSON.stringify(next));
+    };
+    switch (change.kind) {
+      case "replay":
+        if (guarded && !covers(change.head, change.messages, [{ base: false, path }, { base: true, path: `${path}.base` }, ...aside])) return false;
+        writeLog(path, change.messages);
+        for (const f of [`${path}.base`, ...aside.map((a) => a.path)]) rmSync(f, { force: true });
+        writePrivate(`${path}.form`, written(path));
+        return true;
+      case "merge": {
+        const rows = new Map(change.messages.map((m) => [m.seq, m]));
+        if (guarded && log.some((m) => rows.has(m.seq) && !sameMessage(m, rows.get(m.seq)))) writePrivate(freeName(`${path}.aside`), rowsOf(log));
+        for (const m of log) if (!rows.has(m.seq)) rows.set(m.seq, m);
+        writeLog(
+          path,
+          [...rows.values()].sort((a, b) => a.seq - b.seq),
+        );
+        return true;
+      }
+      case "trim": {
+        if (log.some((m) => m.seq <= change.base.n && isPrivate(m))) return false;
+        putBase(change.base);
+        const kept = log.filter((m) => m.seq > change.base.n);
+        if (kept.length < log.length) writePrivate(path, rowsOf(kept));
+        return true;
+      }
+      case "keepBase":
+        putBase(change.base);
+        return true;
+      case "dropBase":
+        if (guarded) moveAside(path, [".base"]);
+        rmSync(`${path}.base`, { force: true });
+        return true;
+      case "clear":
+        if (guarded) return false;
+        writeLog(path, []);
+        rmSync(`${path}.base`, { force: true });
+        return true;
+      default:
+        return change satisfies never;
+    }
+  });
+}
+
+export function forgetCache(roomId: string): boolean {
+  if (!existsSync(join(home(), "cache"))) return false;
+  return locked(roomId, (path) => {
+    const [log, base] = [parseLog(readText(path)).messages, baseAt(`${path}.base`)];
+    if (readable(log, base) || (holdsPrivate(log, base) && !ours(path))) moveAside(path, ["", ".base"]);
+    for (const end of ["", ".seq", ".base", ".form"]) rmSync(path + end, { force: true });
+    return asideFiles(roomId).length > 0;
+  });
+}
+
+const relayTime = (m: Message): number => m.rts ?? m.ts;
+
+const sameMessage = (saved: Message, row: Message | undefined): boolean => !!row && saved.pk === row.pk && (row.ev?.op === "room.msg" ? relayTime(saved) === relayTime(row) : saved.id === row.id);
+
+function covers(head: number, messages: readonly Message[], saved: readonly { base: boolean; path: string }[]): boolean {
+  const rows = new Map(messages.map((m) => [m.seq, m]));
+  const hasAll = (kept: readonly Message[]) => kept.every((m) => sameMessage(m, rows.get(m.seq)));
+  return saved.every((f) => {
+    if (!existsSync(f.path)) return true;
+    if (!f.base) return hasAll(parseLog(readText(f.path)).messages);
+    const base = baseAt(f.path);
+    return !!base && base.n <= head && hasAll(base.asks);
+  });
+}
+
+const readText = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
+
+function parseLog(text: string): { messages: Message[]; lines: number } {
   const bySeq = new Map<number, Message>();
   let lines = 0;
-  for (const line of readFileSync(path, "utf8").split("\n")) {
+  for (const line of text.split("\n")) {
     if (!line) continue;
     lines++;
     try {
@@ -123,77 +291,35 @@ export function readCache(roomId: string): Message[] {
       // A torn final line from a crash mid-write; the next sync refetches it.
     }
   }
-  const messages = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-  if (lines > messages.length) {
-    withLock(`${path}.lock`, () => {
-      writePrivate(path, messages.map((m) => JSON.stringify(m)).join("\n") + (messages.length ? "\n" : ""));
-      writePrivate(`${path}.seq`, String(messages.at(-1)?.seq ?? 0));
-    });
-  }
+  return { messages: [...bySeq.values()].sort((a, b) => a.seq - b.seq), lines };
+}
+
+export function readCache(roomId: string): Message[] {
+  const { messages, lines } = parseLog(readText(cachePath(roomId)));
+  if (lines > messages.length) writing(roomId, (path) => writeLog(path, parseLog(readText(path)).messages));
   return messages;
 }
 
 export function appendCache(roomId: string, messages: Message[]): void {
   if (!messages.length) return;
-  const path = cachePath(roomId);
-  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-  withLock(`${path}.lock`, () => {
+  writing(roomId, (path) => {
     const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
     const fresh = messages.filter((m) => m.seq > last);
     if (!fresh.length) return;
-    appendFileSync(path, fresh.map((m) => JSON.stringify(m)).join("\n") + "\n", { mode: 0o600 });
+    appendFileSync(path, rowsOf(fresh), { mode: 0o600 });
     writePrivate(`${path}.seq`, String(fresh.at(-1)!.seq));
   });
 }
 
-export function replaceCache(roomId: string, messages: Message[]): void {
-  const path = cachePath(roomId);
-  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-  withLock(`${path}.lock`, () => {
-    writePrivate(path, messages.map((m) => JSON.stringify(m)).join("\n") + (messages.length ? "\n" : ""));
-    writePrivate(`${path}.seq`, String(messages.at(-1)?.seq ?? 0));
-  });
-}
-
-export function trimCache(roomId: string, base: FoldBase): number {
-  const path = cachePath(roomId);
-  if (!existsSync(path)) return 0;
-  return withLock(`${path}.lock`, () => {
-    if ((readBase(roomId)?.n ?? 0) < base.n) writePrivate(`${path}.base`, JSON.stringify(base));
-    const kept: string[] = [];
-    let dropped = 0;
-    for (const line of readFileSync(path, "utf8").split("\n")) {
-      if (!line) continue;
-      try {
-        if ((JSON.parse(line) as Message).seq > base.n) kept.push(line);
-        else dropped++;
-      } catch {
-        // A torn line: dropped with the rest, the next sync refetches what it held.
-        dropped++;
-      }
-    }
-    if (dropped) writePrivate(path, kept.join("\n") + (kept.length ? "\n" : ""));
-    return dropped;
-  });
-}
-
-export function readBase(roomId: string): FoldBase | null {
+function baseAt(path: string): FoldBase | null {
   try {
-    return JSON.parse(readFileSync(`${cachePath(roomId)}.base`, "utf8")) as FoldBase;
+    return JSON.parse(readFileSync(path, "utf8")) as FoldBase;
   } catch {
+    // Missing or torn: there is no base to read here.
     return null;
   }
 }
 
-export function dropBase(roomId: string): void {
-  rmSync(`${cachePath(roomId)}.base`, { force: true });
-}
-
-export function keepBase(roomId: string, base: FoldBase): void {
-  const path = cachePath(roomId);
-  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-  withLock(`${path}.lock`, () => {
-    if ((readBase(roomId)?.n ?? 0) >= base.n) return;
-    writePrivate(`${path}.base`, JSON.stringify(base));
-  });
+export function readBase(roomId: string): FoldBase | null {
+  return baseAt(`${cachePath(roomId)}.base`);
 }
